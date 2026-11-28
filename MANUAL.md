@@ -556,7 +556,7 @@ SeleneWatch aligns images in three places: **Guiding**, **Live detection stabili
 
 **Record** writes every frame, as the camera delivers it, to a SER video with each frame's time. It works in Preview and in Monitoring:
 - **Unlimited**, or a number of frames after which it stops by itself. While recording, the button turns into a red **Stop** that shows how long the recording is.
-- **Session → Schedule a recording…** records from a time you set, for a number of seconds, by the frames' own times. It starts and stops on the exact frames, while Monitoring runs. Start a little before the predicted time.
+- **Session → Schedule a recording…** records from a time you set, for a number of seconds, by the frames' own times. It starts and stops on the exact frames, while Monitoring runs. Pressing the recording's **Stop** button or hitting a write error or disk limit clears the schedule that started it. Start a little before the predicted time.
 
 Recordings made while monitoring are kept with that session; those made in Preview, under `recordings` in the output folder. If the disk gets too slow or too full, the recording stops cleanly and says why.
 

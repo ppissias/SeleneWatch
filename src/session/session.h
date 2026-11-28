@@ -179,7 +179,8 @@ public:
     // automatically after that many frames. False when stopped.
     bool requestRecording(bool record, uint64_t maxFrames = 0);
     // A scheduled recording: from start, for seconds, by frame time. It runs
-    // while Monitoring; a new schedule replaces the last.
+    // while Monitoring. Stopping it explicitly or by writer failure clears
+    // the schedule that started it. A new schedule replaces the last.
     struct Schedule
     {
         std::chrono::system_clock::time_point start{};
@@ -274,7 +275,8 @@ private:
     // Source thread: starts, feeds and ends the continuous recording.
     void updateRecording(const FramePtr& frame);
     void beginRecording(const FramePtr& first, const std::string& startedBy, uint64_t maxFrames = 0);
-    void endRecording(const std::string& reason);
+    void endRecording(const std::string& reason, bool discardSchedule = false);
+    void clearScheduleIfCurrent(uint64_t revision);
     void startClockCheck();
     // Source thread: computes optional sub-pixel shift and handles reset/recenter/logging.
     FrameShift stepStabilizer(const Frame& frame, bool enabled, const QString& logFolder);
@@ -345,12 +347,13 @@ private:
     bool recordStarting_{false}; // Under requestMutex_, between request and writer admission.
     uint64_t recordMaxFrames_{0};
     std::optional<Schedule> schedule_;
+    uint64_t scheduleRevision_{0}; // Under requestMutex_, changes on replacement.
     RecordingWriter recorder_;
     // Feature-36. After the recorder and the writer, which record its end;
     // finished before they shut down.
     SkyTimelapse skyTimelapse_;
     bool recording_{false};
-    bool scheduledRecording_{false};
+    std::optional<uint64_t> recordingScheduleRevision_; // Schedule that started the recording.
     std::string recordingName_;
     uint64_t recordingFirstIndex_{0}, recordingLastIndex_{0};
     uint64_t recordingFrames_{0}, recordingMaxFrames_{0};

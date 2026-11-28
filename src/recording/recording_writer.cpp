@@ -127,15 +127,16 @@ bool RecordingWriter::push(const FramePtr& frame)
     return true;
 }
 
-void RecordingWriter::stop(const std::string& reason)
+bool RecordingWriter::stop(const std::string& reason)
 {
     std::lock_guard lock(mutex_);
-    if (!accepting_) return;
+    if (!accepting_) return false;
     accepting_ = false;
     Job end;
     end.end = reason;
     queue_.push_back(std::move(end));
     ready_.notify_one();
+    return true;
 }
 
 void RecordingWriter::endItself(uint64_t generation, const std::string& reason)

@@ -163,6 +163,8 @@ class SessionRecordTest : public QObject
 private slots:
     void consecutiveRecordingsKeepTheirOwnWatch();
     void aScheduledRecordingTakesEveryFrameInItsSpan();
+    void aStoppedScheduledRecordingStaysStopped_data();
+    void aStoppedScheduledRecordingStaysStopped();
     void aRecordingStartedByTheObserverIsComplete();
     void aSlowDiskStopsTheRecordingWithoutLosingFrames();
     void theDiskReserveStopsTheRecording();
@@ -283,6 +285,57 @@ void SessionRecordTest::aScheduledRecordingTakesEveryFrameInItsSpan()
     for (const QString& clip : clips)
         named = named || contents(QDir(QDir(moonEvents + "/clips").filePath(clip)).filePath("event.txt")).contains("during_recording: " + folder.dirName() + "\n");
     QVERIFY(named);
+}
+
+void SessionRecordTest::aStoppedScheduledRecordingStaysStopped_data()
+{
+    QTest::addColumn<bool>("lowDiskSpace");
+    QTest::newRow("recording Stop button") << false;
+    QTest::newRow("disk reserve") << true;
+}
+
+void SessionRecordTest::aStoppedScheduledRecordingStaysStopped()
+{
+    QFETCH(bool, lowDiskSpace);
+    QTemporaryDir directory;
+    const QString input = makeRecording(directory.path(), 180, -1);
+    QVERIFY(!input.isEmpty());
+    const QString output = directory.filePath("events");
+    QObject context;
+    Session session(&context, output, {});
+    session.setSource(std::make_unique<RecordingSource>(std::filesystem::path(input.toStdWString())));
+    if (lowDiskSpace)
+    {
+        CaptureSettings capture;
+        capture.diskReserveBytes = 10 * kGiB;
+        session.setCaptureSettings(capture);
+        session.recordingWriter().setFreeSpace([](const QString&) { return std::optional<uint64_t>{kGiB}; });
+    }
+    session.scheduleRecording({timeOf(1), timeOf(170)});
+
+    QString error;
+    QVERIFY2(session.start(error, Session::Mode::Monitoring), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(session.recordingStatus().frames >= 5, 3000);
+    if (!lowDiskSpace) QVERIFY(session.requestRecording(false));
+    const std::string reason = lowDiskSpace ? "disk reserve:" : "stopped by the observer";
+    QTRY_VERIFY_WITH_TIMEOUT(session.recordingStatus().endReason.starts_with(reason), 3000);
+
+    // Keep replaying frames inside the original schedule after the stop.
+    const auto framesAfterStop = session.acquiredFrames() + 8;
+    QTRY_VERIFY_WITH_TIMEOUT(session.acquiredFrames() >= framesAfterStop, 1500);
+    QVERIFY(framesAfterStop < 170);
+    QCOMPARE(session.mode(), Session::Mode::Monitoring);
+    QVERIFY(!session.recordingStatus().active);
+    QVERIFY(!session.schedule());
+
+    session.stop();
+    session.recordingWriter().waitIdle();
+    const QDir recordings(QDir(session.lastWatchFolder()).filePath("recordings"));
+    const auto folders = recordings.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    QCOMPARE(folders.size(), 1);
+    const QString note = contents(recordings.filePath(folders.front() + "/recording.txt"));
+    QVERIFY2(note.contains("ended: " + QString::fromStdString(reason)) && note.endsWith("complete: yes\n"),
+        qPrintable(note));
 }
 
 // Done-when item 1, by the observer's request, while a file plays in real time.

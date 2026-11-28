@@ -88,7 +88,8 @@ public:
     // by a stop or by itself.
     bool push(const FramePtr& frame);
     // Any thread. Stops taking frames; those queued are still written.
-    void stop(const std::string& reason);
+    // Returns false if the writer had already stopped taking frames.
+    bool stop(const std::string& reason);
     [[nodiscard]] Status status() const;
     [[nodiscard]] bool active() const;
 

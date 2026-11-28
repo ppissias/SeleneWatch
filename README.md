@@ -165,7 +165,7 @@ From your phone's browser you can check what SeleneWatch is doing (Monitoring, P
 - **Preview first, then capture:** Preview always comes first across live cameras and recordings. See the camera's real pixels at any zoom, optionally stabilize the preview or detection against mount shake, stretch the display, read the histogram, let the detector adapt cleanly to the scene, and see what would trigger, without saving anything.
 - **Auto-tune:** measures the scene and suggests the exposure, gain and sensitivity for what you are watching.
 - **Unattended nights:** the session ends by itself at a time, after a duration, at dawn or when the Moon sets, and also when the camera, the guiding or the disk fails. You choose whether the mount then keeps tracking.
-- **Continuous and scheduled recording:** record every frame on demand, or over a time set in advance for a predicted event.
+- **Continuous and scheduled recording:** record every frame on demand, or over a time set in advance for a predicted event. [Recording controls](MANUAL.md#7-recording-every-frame)
 - **Lossless evidence:** every saved frame is kept exactly as the camera delivered it, with its time and index, and test signals are marked on every frame they touch.
 
 ---

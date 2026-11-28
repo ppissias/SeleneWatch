@@ -352,12 +352,19 @@ void Session::scheduleRecording(Schedule schedule)
 {
     std::lock_guard lock(requestMutex_);
     schedule_ = schedule;
+    ++scheduleRevision_;
 }
 
 void Session::cancelSchedule()
 {
     std::lock_guard lock(requestMutex_);
     schedule_.reset();
+}
+
+void Session::clearScheduleIfCurrent(uint64_t revision)
+{
+    std::lock_guard lock(requestMutex_);
+    if (scheduleRevision_ == revision) schedule_.reset();
 }
 
 std::optional<Session::Schedule> Session::schedule() const
@@ -378,6 +385,7 @@ void Session::updateRecording(const FramePtr& frame)
     std::optional<bool> request;
     uint64_t requestMaxFrames = 0;
     std::optional<Schedule> schedule;
+    uint64_t scheduleRevision;
     {
         std::lock_guard lock(requestMutex_);
         request = recordRequest_;
@@ -386,17 +394,22 @@ void Session::updateRecording(const FramePtr& frame)
         recordRequest_.reset();
         recordMaxFrames_ = 0;
         schedule = schedule_;
+        scheduleRevision = scheduleRevision_;
     }
     const bool monitoring = mode_.load() == Mode::Monitoring;
     if (recording_)
     {
-        if (scheduledRecording_ && !monitoring) endRecording("monitoring stopped");
-        else if (request && !*request) endRecording("stopped by the observer");
-        else if (scheduledRecording_ && schedule && frame->timestamp >= schedule->end)
+        if (recordingScheduleRevision_ && !monitoring) endRecording("monitoring stopped");
+        else if (request && !*request)
+        {
+            if (recordingScheduleRevision_ == scheduleRevision) schedule.reset();
+            endRecording("stopped by the observer", true);
+        }
+        else if (recordingScheduleRevision_ && schedule && frame->timestamp >= schedule->end)
         {
             endRecording("the scheduled end");
-            std::lock_guard lock(requestMutex_);
-            if (schedule_ && schedule_->end == schedule->end) schedule_.reset();
+            clearScheduleIfCurrent(scheduleRevision);
+            schedule.reset();
         }
     }
     if (recording_)
@@ -411,8 +424,7 @@ void Session::updateRecording(const FramePtr& frame)
         else
         {
             // It ended by itself; its writer has the reason and reports it.
-            recording_ = false;
-            scheduledRecording_ = false;
+            endRecording("the writer stopped");
         }
         if (request.value_or(false)) { std::lock_guard lock(requestMutex_); recordStarting_ = false; }
         return;
@@ -430,13 +442,12 @@ void Session::updateRecording(const FramePtr& frame)
         {
             beginRecording(frame, std::format("a schedule from {} for {:.1f} s", utcText(schedule->start).toStdString(),
                 std::chrono::duration<double>(schedule->end - schedule->start).count()));
-            scheduledRecording_ = recording_;
+            if (recording_) recordingScheduleRevision_ = scheduleRevision;
         }
         else
         {
             // Its end passed while not Monitoring.
-            std::lock_guard lock(requestMutex_);
-            if (schedule_ && schedule_->end == schedule->end) schedule_.reset();
+            clearScheduleIfCurrent(scheduleRevision);
             post(notifications_.recordingChanged);
         }
     }
@@ -476,12 +487,14 @@ void Session::beginRecording(const FramePtr& first, const std::string& startedBy
     post(notifications_.recordingChanged);
 }
 
-void Session::endRecording(const std::string& reason)
+void Session::endRecording(const std::string& reason, bool discardSchedule)
 {
     if (!recording_) return;
-    recorder_.stop(reason);
+    const bool wasAccepting = recorder_.stop(reason);
+    if (recordingScheduleRevision_ && (discardSchedule || !wasAccepting))
+        clearScheduleIfCurrent(*recordingScheduleRevision_);
     recording_ = false;
-    scheduledRecording_ = false;
+    recordingScheduleRevision_.reset();
 }
 
 void Session::setSource(std::unique_ptr<FrameSource> source)
