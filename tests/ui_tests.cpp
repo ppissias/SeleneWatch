@@ -57,6 +57,7 @@
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QListWidget>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QMenu>
 #include <QtWidgets/QMenuBar>
 #include <QtWidgets/QProgressDialog>
 #include <QtWidgets/QPushButton>
@@ -207,6 +208,7 @@ private slots:
     void previewZoomControlsSyncWithWidget();
     void cameraRoiDrawingPresetsAndAutoRounding();
     void guiLayoutThemesFocusViewAndPersistence();
+    void menuSeparatorsRemainVisibleAcrossThemes();
     void moonAndSkyEndToEndInjectionsRecordOnDisk();
     void stabilizeDetectionCheckboxIsForMoonOnlyAndShowsStatus();
     void observationWorkspacesSyncWatchDocksAndPrimaryAction();
@@ -4243,6 +4245,41 @@ void UiTest::guiLayoutThemesFocusViewAndPersistence()
 
 // Feature-50: stabilization checkbox is opt-in (off by default), visible on
 // Moon/Sun watches, hidden & forced off on Sky watches, and shows live status.
+void UiTest::menuSeparatorsRemainVisibleAcrossThemes()
+{
+    QTemporaryDir dir;
+    MainWindow window(nullptr, dir.path(), std::make_shared<FakeZwoApi>());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* sessionMenu = window.findChild<QMenu*>("sessionMenu");
+    QVERIFY(sessionMenu);
+
+    for (const char* theme : {"themeDarkAction", "themeNightRedAction", "themeSystemAction"})
+    {
+        auto* themeAction = window.findChild<QAction*>(theme);
+        QVERIFY(themeAction);
+        themeAction->trigger();
+        sessionMenu->show();
+        const QImage image = sessionMenu->grab().toImage();
+        const double scale = image.devicePixelRatio();
+        const auto grayAt = [&](int x, int y) { return qGray(image.pixel(qRound(x * scale), qRound(y * scale))); };
+
+        int separators = 0;
+        for (QAction* action : sessionMenu->actions())
+        {
+            if (!action->isSeparator()) continue;
+            ++separators;
+            const QRect row = sessionMenu->actionGeometry(action);
+            QVERIFY(!row.isEmpty());
+            const int y = row.center().y();
+            // The rule is inset, so the same row contains its background at the edge.
+            QVERIFY2(qAbs(grayAt(row.center().x(), y) - grayAt(row.left() + 3, y)) >= 60, theme);
+        }
+        QVERIFY(separators > 0);
+        sessionMenu->hide();
+    }
+}
+
 void UiTest::stabilizeDetectionCheckboxIsForMoonOnlyAndShowsStatus()
 {
     DetectionPanel panel;

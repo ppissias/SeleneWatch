@@ -103,6 +103,14 @@ QPalette makeNightRedPalette()
     return p;
 }
 
+QString separatorStyleSheet(const QString& color)
+{
+    return QStringLiteral(
+        "QMenu::separator { height: 2px; margin: 2px 8px; background: %1; }"
+        "QFrame[frameShape=\"HLine\"] { min-height: 1px; max-height: 1px; border: none; background: %1; }"
+        "QFrame[frameShape=\"VLine\"] { min-width: 1px; max-width: 1px; border: none; background: %1; }").arg(color);
+}
+
 QString darkStyleSheet()
 {
     return QStringLiteral(
@@ -194,7 +202,7 @@ void applyUiTheme(UiTheme theme)
             "QToolButton[toolWindowButton=\"true\"] { background: #d8eef2; color: #124852; border: 1px solid #6ab0bd; font-weight: 600; padding: 2px 9px; }"
             "QToolButton[toolWindowButton=\"true\"]:hover { background: #c4e4ea; color: #0c3942; border-color: #4696a6; }"
             "QToolButton[toolWindowButton=\"true\"]:checked { background: #1a6d7c; color: #ffffff; border: 1px solid #13535e; font-weight: bold; }"
-            "QStatusBar::item { border: none; }"));
+            "QStatusBar::item { border: none; }") + separatorStyleSheet("palette(window-text)"));
         return;
     }
 
@@ -203,12 +211,12 @@ void applyUiTheme(UiTheme theme)
     if (theme == UiTheme::Dark)
     {
         qApp->setPalette(makeDarkPalette());
-        qApp->setStyleSheet(darkStyleSheet());
+        qApp->setStyleSheet(darkStyleSheet() + separatorStyleSheet("#6f7e98"));
     }
     else
     {
         qApp->setPalette(makeNightRedPalette());
-        qApp->setStyleSheet(nightRedStyleSheet());
+        qApp->setStyleSheet(nightRedStyleSheet() + separatorStyleSheet("#c83232"));
     }
 }
 
