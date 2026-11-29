@@ -38,6 +38,7 @@ For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
 9. [Test signals](#9-test-signals)
 10. [Troubleshooting](#10-troubleshooting)
 11. [What has been tested](#11-what-has-been-tested)
+- [Annex A. How colour cameras are handled](#annex-a-how-colour-cameras-are-handled)
 
 ---
 
@@ -147,7 +148,7 @@ What you set in the **Display** window (**Tools → Display** or **View → Disp
 
 *The floating Display tool (**Tools → Display**) stretching a faint image on screen with Black / white levels while the histogram shows the camera's real values.*
 
-- **Display:** **Linear** shows the full range; **Black / white levels** stretches between two values you set; **Auto-stretch** chooses them from the image. **Invert brightness** and **Show Bayer colour** are for viewing only.
+- **Display:** **Linear** shows the full range; **Black / white levels** stretches between two values you set; **Auto-stretch** chooses them from the image. **Invert brightness** and **Show Bayer colour** are for viewing only ([Annex A](#annex-a-how-colour-cameras-are-handled)).
 - **The histogram** (**Histogram** on the preview bar, or **View → Histogram**) shows the camera's values before any stretch, with the share of pixels at zero and at the top of the range, where detail is lost.
 - **Capture & storage** (**Session → Capture & storage…**) sets clip timing (**Pre-event history**, **Quiet tail**, **Maximum after trigger**), **RAM ceiling**, and **Disk reserve**, which take effect at the next Start.
 
@@ -679,3 +680,39 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | **The window** | Automated tests of the window offscreen, and tests on the real Windows desktop |
 
 The design, the measurements and the history of each feature are recorded in [implemented features.md](implemented%20features.md) and [docs/](docs/).
+
+---
+
+## Annex A. How colour cameras are handled
+
+A colour astronomy camera places a tiny red, green and blue filter grid (a **Bayer mosaic**) over its pixels, so each pixel records only one colour. Turning that grid into a full-colour red-green-blue image is called **debayering**.
+
+SeleneWatch keeps raw evidence files untouched and debayers only for viewing and for finished stacked or presentation outputs.
+
+### Raw capture from the camera
+
+- **Raw mosaic only.** SeleneWatch captures raw 8-bit (**RAW8**) or 16-bit (**RAW16**) Bayer frames directly from ZWO, QHY, Player One and ToupTek cameras. Camera-driver debayering, image flips and driver dark subtraction are turned off so the pixel values and the colour grid stay unaltered.
+- **Region of interest (ROI).** When a crop starts on an odd row or column, SeleneWatch shifts the recorded Bayer pattern (`RGGB`, `GRBG`, `GBRG` or `BGGR`) to match pixel `(0, 0)` of the cropped frame.
+- **Binning.** Raw colour cameras are currently limited to **bin 1** until camera-specific colour binning layouts are verified.
+
+### Live screen preview
+
+- **Show Bayer colour** (in **Tools → Display**, on by default) debayers a copy of each frame for the screen using a fast 3×3 neighbourhood colour interpolation.
+- Turning **Show Bayer colour** on or off, or changing the display stretch, affects only the screen. Saved raw recordings and the detector are never altered.
+
+### Detection, stabilization and guiding
+
+- **Detection** runs directly on the raw Bayer mosaic without debayering. Each pixel is compared with its own history, so the fixed brightness differences between adjacent red, green and blue pixels cancel out.
+- **Stabilization** shifts and recenters the detector's reference in even (2-pixel) steps on raw Bayer frames, keeping red, green and blue pixels aligned with the learned background.
+- **Feature lock** and **Compensate for star drift** bin a raw Bayer mosaic 2×2 before measuring image shift, so the colour grid does not disturb subpixel tracking.
+
+### What each saved file contains
+
+| Output | Raw Bayer or debayered colour? | Notes |
+| --- | --- | --- |
+| **Continuous recording** (`.ser`) | **Raw Bayer** | Exact delivered pixels, with the Bayer pattern stored in the SER header (`ColorID` 8–11). SER players and stackers debayer it on playback. |
+| **Event evidence** (`event.ser`) | **Raw Bayer** | Untouched camera frames plus the Bayer pattern in the SER header and `event.txt`. |
+| **Event preview pictures** (`01_baseline.png`, `02_event_peak.png`, `04_event_preview.gif`) | **Debayered colour** | Viewing aids rendered from copies of the clip frames. |
+| **Lunar / planetary time-lapse stacks and videos** (`stacks/*.fits`, `sharpened/*.fits`, `timelapse.mp4`, `timelapse.gif`, `timelapse.ser`) | **Debayered colour** | Sharpness scoring reads raw green pixels directly; kept burst frames are debayered with edge-aware demosaicing into 3-channel 32-bit float FITS stacks, colour MP4/GIF videos and 8-bit RGB `timelapse.ser`. |
+| **Lunar / planetary time-lapse raw bursts** (`raw/*.ser`, optional) | **Raw Bayer** | Original unmodified camera frames stored as raw Bayer SER. |
+| **Sky time-lapse** (`frame_NNNNN.png` and `timelapse.mp4`) | **PNG: Raw Bayer**; **MP4: Debayered colour** | Each PNG keeps the camera's raw samples (with the Bayer pattern logged in `frames.txt`); `timelapse.mp4` is auto-stretched and debayered for playback. |
