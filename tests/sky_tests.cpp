@@ -19,7 +19,9 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <random>
+#include <vector>
 
 namespace {
 
@@ -58,6 +60,84 @@ struct CaptureWatch
     std::vector<EventClip> clips;
     EventCapture capture;
 };
+
+// Feature-54: an untracked star field over a flickering foreground below the
+// horizon. The image turns about the frame centre c: a star at sky position s
+// appears at c + R(rotation t)(s - c) + d(t), where d carries the drift
+// through the turn so that the sky at c always moves at the drift speed.
+// dx and dy are that movement at c plus the common seeing wobble. Each star
+// also wobbles and changes width on its own. The stars lie on an endless
+// lattice, so they enter and leave only at the edges.
+struct TripodSky
+{
+    static constexpr int kWidth = 320, kHeight = 240, kHorizon = 195;
+    double drift{0};    // pixels per second
+    double wobble{0};   // pixels of common seeing wobble
+    double rotation{0}; // radians per second
+
+    [[nodiscard]] double dx(double time) const { return drift * time + wobble * std::sin(time * 11); }
+    [[nodiscard]] double dy(double time) const { return drift * time * 0.19 + wobble * std::cos(time * 9); }
+
+    [[nodiscard]] std::shared_ptr<Frame> frame(uint64_t index, double fps, std::mt19937& random) const
+    {
+        const double time = static_cast<double>(index) / fps;
+        auto frame = skyFrame(kWidth, kHeight, index, fps, random, [index](int x, int y) {
+            return y >= kHorizon ? (index % 17 < 4 && x > 80 ? 160.0 : 75.0) : 0.0;
+        }, 22, 1.6);
+        const double centreX = kWidth / 2.0, centreY = kHeight / 2.0;
+        const double turn = rotation * time, cosTurn = std::cos(turn), sinTurn = std::sin(turn);
+        // d = R(turn) * integral of R(-rotation tau) v dtau, for the drift v.
+        const double vx = drift, vy = drift * 0.19;
+        const double along = rotation != 0 ? sinTurn / rotation : time;
+        const double across = rotation != 0 ? (1 - cosTurn) / rotation : 0;
+        const double ix = along * vx + across * vy, iy = -across * vx + along * vy;
+        const double shiftX = cosTurn * ix - sinTurn * iy + dx(time) - drift * time;
+        const double shiftY = sinTurn * ix + cosTurn * iy + dy(time) - drift * time * 0.19;
+        // The sky position now at the frame centre, and the lattice cells around it.
+        const double skyX = centreX + cosTurn * -shiftX + sinTurn * -shiftY;
+        const double skyY = centreY - sinTurn * -shiftX + cosTurn * -shiftY;
+        const int firstColumn = static_cast<int>(std::floor((skyX - 25 - 260) / 58)) - 1;
+        const int firstRow = static_cast<int>(std::floor((skyY - 24 - 200) / 43)) - 1;
+        for (int row = firstRow; row <= firstRow + 12; ++row)
+        {
+            for (int column = firstColumn; column <= firstColumn + 11; ++column)
+            {
+                const double phase = 3.7 * row + 8.1 * column;
+                const double sx = 25 + 58 * column + 8 * row - centreX;
+                const double sy = 24 + 43 * row + 4 * (((column % 3) + 3) % 3) - centreY;
+                const double cx = centreX + cosTurn * sx - sinTurn * sy + shiftX + 0.35 * wobble * std::sin(17 * time + phase);
+                const double cy = centreY + sinTurn * sx + cosTurn * sy + shiftY + 0.35 * wobble * std::cos(15 * time + phase);
+                if (cx < -7 || cx > kWidth + 7 || cy < -7 || cy > kHorizon + 7) continue;
+                const double spread = 1.30 + 0.21 * wobble * std::sin(8 * time + phase);
+                const double intensity = 170 + 24 * std::cos(phase);
+                const int left = std::max(0, static_cast<int>(std::floor(cx)) - 6);
+                const int top = std::max(0, static_cast<int>(std::floor(cy)) - 6);
+                for (int y = top; y <= std::min(kHorizon - 1, static_cast<int>(cy) + 6); ++y)
+                    for (int x = left; x <= std::min(kWidth - 1, static_cast<int>(cx) + 6); ++x)
+                    {
+                        const double r2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                        auto& value = frame->data[static_cast<size_t>(y) * kWidth + x];
+                        value = static_cast<uint8_t>(std::min(255L, std::lround(value + intensity * std::exp(-r2 / (2 * spread * spread)))));
+                    }
+            }
+        }
+        return frame;
+    }
+};
+
+// Stores a Mono8 frame as a raw RGGB mosaic of an unbalanced sky: the red and
+// blue pixels record less light.
+void recordAsMosaic(Frame& frame)
+{
+    frame.bayer = BayerPattern::RGGB;
+    for (int y = 0; y < frame.height; ++y)
+        for (int x = 0; x < frame.width; ++x)
+        {
+            const double gain = (x % 2 == 0 && y % 2 == 0) ? 0.55 : (x % 2 == 1 && y % 2 == 1) ? 0.7 : 1.0;
+            auto& value = frame.data[static_cast<size_t>(y) * frame.width + x];
+            value = static_cast<uint8_t>(std::lround(gain * value));
+        }
+}
 
 // Stars on a 73 x 60 pixel lattice, all moved dx pixels to the right, or
 // none when the sky is covered.
@@ -107,6 +187,8 @@ private slots:
     void starDriftFallsBackAndReacquires();
     void starDriftTracksAcrossLongerFrameIntervals();
     void starDriftCoastsThroughABriefLoss_data();
+    void starDriftHoldsRegistrationForMinutes_data();
+    void starDriftHoldsRegistrationForMinutes();
     void starDriftCoastsThroughABriefLoss();
     void shiftedSkyKeepsTheMaskAtCameraCoordinates();
     void aSkyPixelLearnsBeforeItMayTrigger();
@@ -140,7 +222,8 @@ void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates()
     QFETCH(double, drift);
     QFETCH(double, wobble);
     QFETCH(bool, bayer);
-    constexpr int width = 320, height = 240, horizon = 195;
+    constexpr int width = TripodSky::kWidth, height = TripodSky::kHeight, horizon = TripodSky::kHorizon;
+    const TripodSky sky{drift, wobble};
     constexpr double fps = 25;
     constexpr uint64_t frames = 350;
     constexpr std::array<uint64_t, 3> trails{125, 207, 285};
@@ -164,31 +247,8 @@ void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates()
     for (uint64_t index = 0; index < frames; ++index)
     {
         const double time = index / fps;
-        const double dx = drift * time + wobble * std::sin(time * 11);
-        const double dy = drift * time * 0.19 + wobble * std::cos(time * 9);
-        auto frame = skyFrame(width, height, index, fps, random, [index](int x, int y) {
-            return y >= horizon ? (index % 17 < 4 && x > 80 ? 160.0 : 75.0) : 0.0;
-        }, 22, 1.6);
-        for (int row = 0; row < 4; ++row)
-        {
-            for (int column = -3; column < 7; ++column)
-            {
-                const double phase = 3.7 * row + 8.1 * column;
-                const double cx = 25 + 58 * column + 8 * row + dx + 0.35 * wobble * std::sin(17 * time + phase);
-                const double cy = 24 + 43 * row + 4 * (column % 3) + dy + 0.35 * wobble * std::cos(15 * time + phase);
-                const double spread = 1.30 + 0.21 * wobble * std::sin(8 * time + phase);
-                const double intensity = 170 + 24 * std::cos(phase);
-                const int left = std::max(0, static_cast<int>(std::floor(cx)) - 6);
-                const int top = std::max(0, static_cast<int>(std::floor(cy)) - 6);
-                for (int y = top; y <= std::min(horizon - 1, static_cast<int>(cy) + 6); ++y)
-                    for (int x = left; x <= std::min(width - 1, static_cast<int>(cx) + 6); ++x)
-                    {
-                        const double r2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
-                        auto& value = frame->data[static_cast<size_t>(y) * width + x];
-                        value = static_cast<uint8_t>(std::min(255L, std::lround(value + intensity * std::exp(-r2 / (2 * spread * spread)))));
-                    }
-            }
-        }
+        const double dx = sky.dx(time), dy = sky.dy(time);
+        auto frame = sky.frame(index, fps, random);
         for (size_t event = 0; event < trails.size(); ++event)
             if (index >= trails[event] && index < trails[event] + 3)
             {
@@ -200,18 +260,7 @@ void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates()
                         value = static_cast<uint8_t>(std::min(255, value + 27));
                     }
             }
-        if (bayer)
-        {
-            // Red and blue pixels of an unbalanced raw sky record less light.
-            frame->bayer = BayerPattern::RGGB;
-            for (int y = 0; y < height; ++y)
-                for (int x = 0; x < width; ++x)
-                {
-                    const double gain = (x % 2 == 0 && y % 2 == 0) ? 0.55 : (x % 2 == 1 && y % 2 == 1) ? 0.7 : 1.0;
-                    auto& value = frame->data[static_cast<size_t>(y) * width + x];
-                    value = static_cast<uint8_t>(std::lround(gain * value));
-                }
-        }
+        if (bayer) recordAsMosaic(*frame);
         const auto step = tracker.step(*frame, settings.mask);
         if (step.resetDetector) compensated.reset(false);
         if (step.recenterStepX || step.recenterStepY)
@@ -388,6 +437,86 @@ void SkyTest::starDriftTracksAcrossLongerFrameIntervals()
         }
     }
     QVERIFY(locked >= 13);
+}
+
+// Three minutes of an untracked field at 10 frames a second. The registration
+// error at the frame centre should not wander within the Slow & faint sky
+// reference time, with or without the slow turn of the field on an
+// alt-azimuth tripod: 4e-4 rad/s here moves the corners as 1e-4 rad/s moves
+// those of a 1280-pixel frame.
+void SkyTest::starDriftHoldsRegistrationForMinutes_data()
+{
+    QTest::addColumn<double>("drift");
+    QTest::addColumn<double>("wobble");
+    QTest::addColumn<double>("rotation");
+    QTest::newRow("400mm-rough") << 7.8 << 0.65 << 0.0;
+    QTest::newRow("400mm-rough-turning") << 7.8 << 0.65 << 4e-4;
+    QTest::newRow("85mm-moderate-turning") << 1.6 << 0.30 << 4e-4;
+}
+
+void SkyTest::starDriftHoldsRegistrationForMinutes()
+{
+    QFETCH(double, drift);
+    QFETCH(double, wobble);
+    QFETCH(double, rotation);
+    const TripodSky sky{drift, wobble, rotation};
+    constexpr double fps = 10;
+    constexpr uint64_t frames = 1800;
+    // The error is averaged over each second, so the comparison over 10 s
+    // shows how the registration wanders rather than its frame-to-frame jitter.
+    constexpr uint64_t block = 10, apart = 10;
+    DetectionSettings settings = defaultDetectionSettings(Watch::Sky);
+    settings.mask = DetectionMask({DetectionMask::rectangle(0, TripodSky::kHorizon, TripodSky::kWidth,
+        TripodSky::kHeight - TripodSky::kHorizon)});
+    settings.compensateStarDrift = true;
+    FlashDetector detector(settings);
+    detector.setWarmupEnabled(true);
+    StarDriftTracker tracker;
+    std::mt19937 random(105);
+    int falseCandidates = 0, locked = 0, references = 0;
+    double movedX = 0, movedY = 0, wander = 0;
+    std::vector<std::array<double, 3>> blocks(frames / block); // summed x and y errors, and their frames
+    for (uint64_t index = 0; index < frames; ++index)
+    {
+        const double time = index / fps;
+        const auto frame = sky.frame(index, fps, random);
+        const auto step = tracker.step(*frame, settings.mask);
+        if (step.resetDetector)
+        {
+            detector.reset(false);
+            ++references;
+        }
+        if (step.recenterStepX || step.recenterStepY)
+        {
+            movedX += step.recenterStepX; movedY += step.recenterStepY;
+            detector.recenterReference(step.recenterStepX, step.recenterStepY, *frame, step.shift);
+        }
+        if (step.shift.state == StabilizationState::Locked)
+        {
+            ++locked;
+            auto& sums = blocks[index / block];
+            sums[0] += step.shift.dx + movedX - sky.dx(time);
+            sums[1] += step.shift.dy + movedY - sky.dy(time);
+            sums[2] += 1;
+        }
+        detector.analyze(*frame, {}, step.shift);
+        falseCandidates += static_cast<int>(detector.candidates().size());
+        detector.updateReference(*frame);
+    }
+    for (size_t k = apart; k < blocks.size(); ++k)
+    {
+        const auto& now = blocks[k];
+        const auto& then = blocks[k - apart];
+        if (now[2] < block || then[2] < block) continue;
+        wander = std::max(wander, std::hypot(now[0] / now[2] - then[0] / then[2], now[1] / now[2] - then[1] / then[2]));
+    }
+    qInfo("drift %.1f px/s, wobble %.2f px, rotation %.0e rad/s: false %d, locked %d of %d, references %d, "
+          "largest 10 s change of the 1 s mean registration %.3f px",
+        drift, wobble, rotation, falseCandidates, locked, static_cast<int>(frames), references, wander);
+    QVERIFY(locked > static_cast<int>(frames * 0.95));
+    // Replacing every star at once let the registration walk 0.44 px in
+    // 10 s without rotation and 0.85 px with it.
+    QVERIFY(wander < (rotation > 0 ? 0.35 : 0.15));
 }
 
 // The stars move 15 pixels a second and disappear for a moment: 0.4 s of a

@@ -13,7 +13,18 @@ constexpr int kBox = 10;
 constexpr int kMosaicBox = 16;
 constexpr int kSearch = 6;
 constexpr size_t kMinStars = 3;
+constexpr size_t kMaxStars = 9; // one for each of 3 x 3 tiles
 constexpr double kAgreementPixels = 0.8;
+constexpr double kMinMatchScore = 0.72;
+// Replacing stars.
+constexpr double kReplaceSeconds = 1.0;
+constexpr size_t kMaxReplaced = 2;
+// A turning field moves old stars off the others' shift; measured best at 6 s.
+constexpr double kMaxStarSeconds = 6.0;
+// Half a second of a fast watch averages seeing; a slow watch's exposures
+// already do, and its stars cross a tile in a few frames.
+constexpr int kCalibrationFrames = 2;
+constexpr double kCalibrationSeconds = 0.5;
 
 bool isMosaic(const Frame& frame)
 {
@@ -109,7 +120,7 @@ void StarDriftTracker::reset()
     anchors_.clear();
     excluded_ = BudgetVector<uint8_t>(excluded_.get_allocator());
     width_ = height_ = 0;
-    anchorX_ = anchorY_ = shiftX_ = shiftY_ = speedX_ = speedY_ = 0;
+    shiftX_ = shiftY_ = speedX_ = speedY_ = 0;
     sinceAnchors_ = lostSeconds_ = 0;
     speedSamples_ = 0;
     consecutiveMatches_ = 0;
@@ -129,56 +140,134 @@ bool StarDriftTracker::clearRegion(int x, int y, int size) const
     return true;
 }
 
-void StarDriftTracker::findAnchors(const Frame& frame)
+void StarDriftTracker::moveOrigins(double x, double y)
 {
-    // The brightest local detail in each of nine tiles gives the matches
-    // spatial separation. FeatureLock rejects flat regions and straight edges.
-    // A raw mosaic is searched by whole colour cells.
+    for (Anchor& anchor : anchors_)
+    {
+        anchor.originX += x; anchor.originY += y;
+        anchor.sumX += x * anchor.samples; anchor.sumY += y * anchor.samples;
+    }
+}
+
+void StarDriftTracker::addAnchors(const Frame& frame, bool asReference)
+{
+    // The brightest local details in each of nine tiles give the matches
+    // spatial separation. FeatureLock rejects flat regions and straight edges,
+    // and the next brightest is tried when it refuses one. A raw mosaic is
+    // searched by whole colour cells.
     constexpr int kTiles = 3;
+    constexpr size_t kCandidates = 3;
     const int cell = isMosaic(frame) ? 2 : 1;
     const int box = cell == 2 ? kMosaicBox : kBox;
     const int margin = box / 2 + kSearch + 2;
     const auto aligned = [cell](int value) { return (value + cell - 1) / cell * cell; };
+    // Where each kept star is now.
+    std::vector<StarPosition> stars;
+    for (const Anchor& anchor : anchors_)
+        stars.push_back({anchor.starX + shiftX_ - anchor.originX, anchor.starY + shiftY_ - anchor.originY});
+    const auto taken = [&stars, box](double x, double y) {
+        return std::any_of(stars.begin(), stars.end(), [=](const StarPosition& star) {
+            return std::abs(star.x - x) < box && std::abs(star.y - y) < box;
+        });
+    };
     std::vector<Anchor> found;
     for (int row = 0; row < kTiles; ++row)
     {
         for (int column = 0; column < kTiles; ++column)
         {
-            int best = 0, bestX = 0, bestY = 0;
-            for (int y = aligned(std::max(margin, row * frame.height / kTiles));
-                 y < std::min(frame.height - margin, (row + 1) * frame.height / kTiles); y += 2)
+            const int x0 = column * frame.width / kTiles, x1 = (column + 1) * frame.width / kTiles;
+            const int y0 = row * frame.height / kTiles, y1 = (row + 1) * frame.height / kTiles;
+            if (std::any_of(stars.begin(), stars.end(), [=](const StarPosition& star) {
+                    return star.x >= x0 && star.x < x1 && star.y >= y0 && star.y < y1;
+                })) continue;
+            struct Candidate { int local, x, y; };
+            std::array<Candidate, kCandidates> best{};
+            for (int y = aligned(std::max(margin, y0)); y < std::min(frame.height - margin, y1); y += 2)
             {
-                for (int x = aligned(std::max(margin, column * frame.width / kTiles));
-                     x < std::min(frame.width - margin, (column + 1) * frame.width / kTiles); x += 2)
+                for (int x = aligned(std::max(margin, x0)); x < std::min(frame.width - margin, x1); x += 2)
                 {
                     const size_t i = static_cast<size_t>(y) * frame.width + x;
                     if (!excluded_.empty() && excluded_[i]) continue;
                     const int background = cellBrightness(frame, x - 6, y, cell) + cellBrightness(frame, x + 6, y, cell)
                         + cellBrightness(frame, x, y - 6, cell) + cellBrightness(frame, x, y + 6, cell);
                     const int local = 4 * cellBrightness(frame, x, y, cell) - background;
-                    if (local <= best) continue;
+                    if (local <= best.back().local) continue;
                     const int neighbours = cellBrightness(frame, x - cell, y, cell) + cellBrightness(frame, x + cell, y, cell)
                         + cellBrightness(frame, x, y - cell, cell) + cellBrightness(frame, x, y + cell, cell);
                     // An isolated hot pixel can be brighter than every star.
                     if (neighbours - background < local / 4) continue;
                     if (!clearRegion(x - margin, y - margin, 2 * margin)) continue;
-                    best = local; bestX = x; bestY = y;
+                    // One candidate for each star: a brighter pixel of a star
+                    // already listed takes its place.
+                    auto same = std::find_if(best.begin(), best.end(), [&](const Candidate& c) {
+                        return c.local > 0 && std::abs(c.x - x) < box && std::abs(c.y - y) < box;
+                    });
+                    if (same != best.end())
+                    {
+                        if (local <= same->local) continue;
+                        *same = {local, x, y};
+                    }
+                    else best.back() = {local, x, y};
+                    std::sort(best.begin(), best.end(), [](const Candidate& a, const Candidate& b) { return a.local > b.local; });
                 }
             }
-            if (best == 0) continue;
-            std::string refusal;
-            // A cell's light is centred half a pixel past its corner.
-            const double half = (cell - 1) / 2.0;
-            const auto star = starCentre(frame, bestX + half, bestY + half, cell);
-            if (!star) continue;
-            if (auto lock = FeatureLock::take(frame, {bestX - box / 2, bestY - box / 2, box, box}, refusal, false))
-                found.push_back({std::move(*lock), star->x, star->y});
+            for (const Candidate& candidate : best)
+            {
+                if (candidate.local <= 0 || stars.size() >= kMaxStars) break;
+                // A cell's light is centred half a pixel past its corner.
+                const double half = (cell - 1) / 2.0;
+                const auto star = starCentre(frame, candidate.x + half, candidate.y + half, cell);
+                if (!star || taken(star->x, star->y)) continue;
+                std::string refusal;
+                auto lock = FeatureLock::take(frame, {candidate.x - box / 2, candidate.y - box / 2, box, box}, refusal, false);
+                if (!lock) continue;
+                Anchor anchor{std::move(*lock), star->x, star->y, shiftX_, shiftY_};
+                anchor.calibrated = asReference;
+                found.push_back(std::move(anchor));
+                stars.push_back(*star);
+                break;
+            }
         }
     }
-    if (found.size() < kMinStars) return;
-    anchors_ = std::move(found);
-    anchorX_ = shiftX_;
-    anchorY_ = shiftY_;
+    if (asReference && found.size() < kMinStars) return;
+    for (Anchor& anchor : found) anchors_.push_back(std::move(anchor));
+}
+
+void StarDriftTracker::replaceAnchors(const Frame& frame)
+{
+    // At most two stars a time, so the others keep the reference; a star
+    // that still agrees is given up only while enough others agree.
+    size_t agreeing = static_cast<size_t>(std::count_if(anchors_.begin(), anchors_.end(),
+        [](const Anchor& anchor) { return anchor.calibrated && anchor.agrees; }));
+    size_t removed = 0;
+    const auto removeWhere = [&](auto&& condition) {
+        for (auto it = anchors_.begin(); it != anchors_.end() && removed < kMaxReplaced;)
+        {
+            const bool counts = it->calibrated && it->agrees;
+            if (condition(*it) && (!counts || agreeing > kMinStars + 1))
+            {
+                if (counts) --agreeing;
+                it = anchors_.erase(it);
+                ++removed;
+            }
+            else ++it;
+        }
+    };
+    removeWhere([](const Anchor& anchor) { return !anchor.matched || (anchor.calibrated && !anchor.agrees); });
+    // A star whose search would reach the frame edge or the mask within a second.
+    removeWhere([&](const Anchor& anchor) {
+        const LockRegion box = anchor.lock.region();
+        const double x = box.x + shiftX_ - anchor.originX + speedX_, y = box.y + shiftY_ - anchor.originY + speedY_;
+        return !clearRegion(static_cast<int>(std::lround(x)) - kSearch, static_cast<int>(std::lround(y)) - kSearch,
+            box.width + 2 * kSearch);
+    });
+    // The oldest, as the field slowly turns on an alt-azimuth tripod.
+    const auto oldest = std::max_element(anchors_.begin(), anchors_.end(),
+        [](const Anchor& a, const Anchor& b) { return a.seconds < b.seconds; });
+    if (removed < kMaxReplaced && oldest != anchors_.end() && oldest->seconds > kMaxStarSeconds
+        && (!(oldest->calibrated && oldest->agrees) || agreeing > kMinStars + 1))
+        anchors_.erase(oldest);
+    addAnchors(frame, false);
 }
 
 FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const DetectionMask& mask)
@@ -186,6 +275,16 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
     using Clock = std::chrono::steady_clock;
     const auto started = Clock::now();
     FrameStabilizer::StepResult result;
+    const auto finish = [&] {
+        const bool aligned = state_ == StabilizationState::Locked || state_ == StabilizationState::GraceHold;
+        // While holding, the stars are taken to keep moving at their measured speed.
+        const double coast = state_ == StabilizationState::GraceHold ? lostSeconds_ : 0;
+        result.shift = {aligned ? ShiftMode::Subpixel : ShiftMode::Off, aligned ? shiftX_ + speedX_ * coast : 0,
+            aligned ? shiftY_ + speedY_ * coast : 0, state_, StabilizationMethod::StarField};
+        result.shift.estimatorMs = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+        result.shift.driftSpeed = std::hypot(speedX_, speedY_);
+        return result;
+    };
     if (frame.width != width_ || frame.height != height_ || mask != mask_
         || (!anchors_.empty() && !anchors_.front().lock.sameLayout(frame)))
     {
@@ -198,50 +297,61 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
             excluded_.assign(static_cast<size_t>(width_) * height_, 0);
             mask.fill(width_, height_, excluded_.data());
         }
-        findAnchors(frame);
+        // A new set of stars is first matched on the next frame.
+        addAnchors(frame, true);
+        lastTime_ = frame.timestamp;
+        return finish();
     }
     const double dt = lastTime_ ? std::clamp(std::chrono::duration<double>(frame.timestamp - *lastTime_).count(), 0.0, 5.0) : 0;
     lastTime_ = frame.timestamp;
     sinceAnchors_ += dt;
+    for (Anchor& anchor : anchors_) anchor.seconds += dt;
 
-    std::array<double, 9> x{}, y{};
-    size_t matches = 0;
     // The stars keep their speed through frames without a measurement.
     const double sinceMeasured = dt + lostSeconds_;
-    const double expectedX = shiftX_ - anchorX_ + speedX_ * sinceMeasured;
-    const double expectedY = shiftY_ - anchorY_ + speedY_ * sinceMeasured;
+    const double predictedX = shiftX_ + speedX_ * sinceMeasured;
+    const double predictedY = shiftY_ + speedY_ * sinceMeasured;
     // A site with long exposures can have tens of pixels of drift between
     // frames before the speed has settled. Keep the search bounded.
     const int radius = kSearch + std::min(32, static_cast<int>(16 * sinceMeasured));
     const int cell = isMosaic(frame) ? 2 : 1;
-    for (const Anchor& anchor : anchors_)
+    std::array<double, kMaxStars> x{}, y{};
+    size_t matches = 0;
+    for (Anchor& anchor : anchors_)
     {
+        anchor.matched = anchor.agrees = false;
         const LockRegion box = anchor.lock.region();
-        const auto match = anchor.lock.find(frame, expectedX, expectedY, radius);
-        if (!match.valid || match.score < 0.72) continue;
+        const auto match = anchor.lock.find(frame, predictedX - anchor.originX, predictedY - anchor.originY, radius);
+        if (!match.valid || match.score < kMinMatchScore) continue;
         if (!clearRegion(box.x + static_cast<int>(std::lround(match.dx)),
                          box.y + static_cast<int>(std::lround(match.dy)), box.width)) continue;
         const auto star = starCentre(frame, anchor.starX + match.dx, anchor.starY + match.dy, cell);
         if (!star) continue;
-        const double starDx = star->x - anchor.starX, starDy = star->y - anchor.starY;
+        anchor.dx = star->x - anchor.starX;
+        anchor.dy = star->y - anchor.starY;
         // The template and the centroid must describe the same star.
-        if (std::abs(starDx - match.dx) > 1.5 || std::abs(starDy - match.dy) > 1.5) continue;
-        x[matches] = starDx + anchorX_;
-        y[matches] = starDy + anchorY_;
+        if (std::abs(anchor.dx - match.dx) > 1.5 || std::abs(anchor.dy - match.dy) > 1.5) continue;
+        anchor.matched = true;
+        if (!anchor.calibrated || matches == kMaxStars) continue;
+        x[matches] = anchor.dx + anchor.originX;
+        y[matches] = anchor.dy + anchor.originY;
         ++matches;
     }
     size_t agreed = 0;
-    double dx = 0, dy = 0;
+    double sumX = 0, sumY = 0;
     if (matches >= kMinStars)
     {
         auto sortedX = x, sortedY = y;
         auto midX = sortedX.begin() + matches / 2, midY = sortedY.begin() + matches / 2;
         std::nth_element(sortedX.begin(), midX, sortedX.begin() + matches);
         std::nth_element(sortedY.begin(), midY, sortedY.begin() + matches);
-        for (size_t i = 0; i < matches; ++i)
+        for (Anchor& anchor : anchors_)
         {
-            if (std::hypot(x[i] - *midX, y[i] - *midY) > kAgreementPixels) continue;
-            dx += x[i]; dy += y[i];
+            if (!anchor.matched || !anchor.calibrated) continue;
+            const double atX = anchor.dx + anchor.originX, atY = anchor.dy + anchor.originY;
+            if (std::hypot(atX - *midX, atY - *midY) > kAgreementPixels) continue;
+            anchor.agrees = true;
+            sumX += atX; sumY += atY;
             ++agreed;
         }
     }
@@ -249,7 +359,7 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
     const bool wasAligned = state_ == StabilizationState::Locked || state_ == StabilizationState::GraceHold;
     if (reliable)
     {
-        const double newX = dx / agreed, newY = dy / agreed;
+        const double newX = sumX / agreed, newY = sumY / agreed;
         if (dt > 0)
         {
             // A time average of the measured displacement suppresses seeing
@@ -268,14 +378,28 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
         if (!wasAligned && state_ == StabilizationState::Locked)
         {
             // Initialize the reference on the frame that establishes the lock.
-            anchorX_ -= shiftX_; anchorY_ -= shiftY_;
+            moveOrigins(-shiftX_, -shiftY_);
             shiftX_ = shiftY_ = 0;
             result.resetDetector = true;
             result.logEvent = "registration_locked method=star_field";
         }
-        if (sinceAnchors_ >= 2)
+        // A new star's origin is where the others put it.
+        for (Anchor& anchor : anchors_)
         {
-            findAnchors(frame);
+            if (anchor.calibrated || !anchor.matched) continue;
+            anchor.sumX += shiftX_ - anchor.dx; anchor.sumY += shiftY_ - anchor.dy;
+            ++anchor.samples;
+            anchor.sampledSeconds += dt;
+            if (anchor.samples >= kCalibrationFrames && anchor.sampledSeconds >= kCalibrationSeconds)
+            {
+                anchor.originX = anchor.sumX / anchor.samples; anchor.originY = anchor.sumY / anchor.samples;
+                // It now sits at the others' mean.
+                anchor.calibrated = anchor.agrees = true;
+            }
+        }
+        if (sinceAnchors_ >= kReplaceSeconds)
+        {
+            replaceAnchors(frame);
             sinceAnchors_ = 0;
         }
     }
@@ -297,17 +421,17 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
             if (wasAligned || state_ == StabilizationState::LostFallback) state_ = StabilizationState::LostFallback;
             if (sinceAnchors_ >= 1)
             {
-                // New stars start a new measurement. The sky's speed on a
-                // fixed tripod does not change, so it is kept.
+                // New stars start a new measurement, first matched on the
+                // next frame. The sky's speed on a fixed tripod does not
+                // change, so it is kept.
                 anchors_.clear();
                 shiftX_ = shiftY_ = 0;
                 lostSeconds_ = 0;
-                findAnchors(frame);
+                addAnchors(frame, true);
                 sinceAnchors_ = 0;
             }
         }
     }
-    const bool aligned = state_ == StabilizationState::Locked || state_ == StabilizationState::GraceHold;
     if (state_ == StabilizationState::Locked)
     {
         const int bin = isMosaic(frame) ? 2 : 1;
@@ -316,13 +440,7 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
         };
         result.recenterStepX = recenter(shiftX_); result.recenterStepY = recenter(shiftY_);
         shiftX_ -= result.recenterStepX; shiftY_ -= result.recenterStepY;
-        anchorX_ -= result.recenterStepX; anchorY_ -= result.recenterStepY;
+        moveOrigins(-result.recenterStepX, -result.recenterStepY);
     }
-    // While holding, the stars are taken to keep moving at their measured speed.
-    const double coast = state_ == StabilizationState::GraceHold ? lostSeconds_ : 0;
-    result.shift = {aligned ? ShiftMode::Subpixel : ShiftMode::Off, aligned ? shiftX_ + speedX_ * coast : 0,
-        aligned ? shiftY_ + speedY_ * coast : 0, state_, StabilizationMethod::StarField};
-    result.shift.estimatorMs = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
-    result.shift.driftSpeed = std::hypot(speedX_, speedY_);
-    return result;
+    return finish();
 }
