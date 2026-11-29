@@ -418,7 +418,7 @@ add_test(NAME touptek COMMAND SeleneWatchToupTekTests -o -,tap)
 # Run by hand, with an explicit input and output path; never part of CTest.
 add_executable(SeleneWatchProbe tools/recording_probe.cpp tools/detection_probe.cpp tools/rearming_probe.cpp tools/translation_estimator.cpp
     tools/lock_probe.cpp tools/guide_probe.cpp tools/pulse_probe.cpp tools/overview_probe.cpp tools/darkening_probe.cpp
-    tools/stabilize_bench.cpp)
+    tools/stabilize_bench.cpp tools/star_drift_probe.cpp)
 # The probes include each other as "tools/…", from the repository root.
 target_include_directories(SeleneWatchProbe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(SeleneWatchProbe SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS})

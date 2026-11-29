@@ -3817,3 +3817,35 @@ Across the twelve cases, false candidates went from 350 to 35 and the detector r
 The Release build passed all 26 CTest suites and all four Windows desktop scenarios. The desktop Sky scenario enabled compensation in Preview, waited for the live drift readout, ran Auto-tune, and saved the synthetic meteor and lightning. The meteor metadata included the drift speed. Release packaging produced the ZIP and MSI, and the ZIP passed its dependency and launch checks.
 
 The processed ESO La Silla wide-field time-lapse was used to exercise fallback with real imagery. Its 223 presentation frames gave only brief lock, in 1 frame in the horizon crop with an exclusion mask and 8 frames in a sky-only crop. A sustained raw long-lens replay or live run is still a field check. [ESO La Silla time-lapse](https://www.eso.org/public/videos/lasilla-skyfix1/)
+
+### Review follow-up (2026-11-29)
+
+A review of the first version found five problems. Each was measured before it was changed, and each change has its own commit.
+
+1. **Raw colour cameras never locked.** The 10-pixel star templates fell below FeatureLock's smallest binned template on a raw Bayer mosaic, so every star was refused. The star search now works in whole 2 × 2 colour cells with 16-pixel templates. A template finds each star to about a pixel, and a Gaussian-windowed centroid gives its subpixel position. On a mosaic the centroid is measured separately in the four colour planes, each with its own background, and averaged, so channel gains drop out. With 2 × 2 binning alone, the raw colour replays registered with a spread of 0.13–0.34 px; with the centroid, 0.010–0.012 px in steady seeing, the same as mono (mono improved from 0.025–0.039 to 0.011–0.014 px). Before the change the RGGB replays locked on 0 of 350 frames.
+2. **Sky that came into view could trigger on its next frame.** A reference pixel newly visible past the frame edge, out of the mask or in a recentering strip was seeded from one frame with zero variance and scored against the dark sky's noise floor. Each aligned pixel now has an age instead of a visible flag, in the same byte, and averages its first frames evenly for about a second (at least 5 frames) before it may trigger. Masked and just-seeded pixels have their own marker, so `event.txt`'s protected-pixel count again counts only active patches. With true motion fed in, the RGGB detector's floor was 59 false candidates over the 12 cases; this change took both replays to 0.
+3. **Grace hold.** The tracker held the last shift for 0.5 s and searched where the stars had been one frame earlier, so at 15 px/s they moved 6–7 px past both the reference and the search window. A frame interval over 0.5 s skipped grace entirely. The search now uses the speed times the whole time since the last measurement. While holding, the shift moves on at the measured speed. Grace lasts the longer of 0.5 s and two frame intervals. The speed is kept through a loss, and its first measurements are averaged evenly before the 3-second average, so it is usable within a second of the first lock. A 0.4 s loss at 30 fps and a missed frame at 1 fps, both at 15 px/s, now coast with under 0.01 px error and keep the lock; both failed before.
+4. **All stars were replaced at once every 2 s** (every frame on a slow watch), which fixed that frame's star wobble and noise into the reference. Each star now keeps the shift at which it was taken. About once a second at most two are replaced: first those that stopped matching or agreeing, then those about to leave the view, then the oldest past 6 s. A new star counts only after it has been measured against the others for at least 2 frames and 0.5 s. Each tile tries up to three stars, and a new set is first matched on the next frame. Measured over three minutes at 10 fps, largest 10 s change of the 1 s mean registration error, old → new: 400 mm rough seeing 0.438 → 0.068 px; the same with the field turning 4e-4 rad/s (the corners of a 1280-pixel frame at 1e-4 rad/s) 0.847 → 0.238 px; 85 mm moderate, turning, 0.194 → 0.173 px. Maximum star ages of 10 s and 15 s measured 0.062/0.258/0.180 and 0.056/0.284/0.276 px.
+5. **Readouts.** The status bar shows the star drift state on a Sky watch. Turning star drift on no longer leaves the Moon's last stabilization text in the Detection panel, and candidates copy the drift speed with the rest of the stabilization context.
+
+The replay's star field became an endless lattice that turns about the frame centre, so stars now also enter at the top. That raised the uncompensated counts. With all five changes, false candidates with compensation off → on:
+
+| Equivalent focal length | Drift | Steady | Moderate | Rough |
+| --- | --- | --- | --- | --- |
+| 85 mm | 1.6 px/s | 0 → 0 | 0 → 0 | 119 → 0 |
+| 200 mm | 3.9 px/s | 0 → 0 | 24 → 0 | 33 → 0 |
+| 400 mm | 7.8 px/s | 34 → 0 | 34 → 0 | 36 → 0 |
+| 800 mm | 15.5 px/s | 43 → 0 | 43 → 0 | 43 → 0 |
+
+The raw RGGB rows give the same counts except 117 → 0 at 85 mm rough. In both, 33 of 36 trails were found with compensation off and 36 of 36 with it on. The tracker took 0.08–0.16 ms per 320 × 240 frame.
+
+**Real cameras, synthetic stars.** `SeleneWatchProbe star-drift` replays a recording through the Fast sky detector with compensation off and on. Given a drift speed, it first adds a synthetic star field that drifts, wobbles and turns slowly, plus three marked trails: test data over the camera's own noise, hot pixels and colour mosaic. Dark frames were recorded with the caps on, at 100 ms: an ASI120MM Mini (Mono8, gain 80, 598 frames over 61 s, about 12 steady hot pixels) and a QHY5L-II-C (raw GRBG, gain 18, 145 frames over 37 s, about 31). Without stars, neither detector produced a candidate and the tracker never locked on the hot pixels. With stars:
+
+| Camera | Drift | Off | On | Locked | Speed reported / true | Registration spread |
+| --- | --- | --- | --- | --- | --- | --- |
+| ASI120MM Mini | 7.8 px/s | 434, trails 3/3 | 0, trails 3/3 | 595 of 598 | 7.93 / 7.94 px/s | 0.056 px |
+| ASI120MM Mini | 15.5 px/s | 330, trails 3/3 | 0, trails 3/3 | 595 of 598 | 15.77 / 15.78 px/s | 0.081 px |
+| QHY5L-II-C | 7.8 px/s | 209, trails 2/2 | 0, trails 2/2 | 142 of 145 | 7.93 / 7.94 px/s | 0.062 px |
+| QHY5L-II-C | 15.5 px/s | 132, trails 2/2 | 0, trails 2/2 | 142 of 145 | 15.77 / 15.78 px/s | 0.053 px |
+
+A sustained replay or live run under real stars remains the field check in [features.md](features.md).
