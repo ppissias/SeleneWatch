@@ -402,10 +402,12 @@ void SkyTest::aSkyPixelLearnsBeforeItMayTrigger()
             const bool flash = i == 50 && x >= 20 && x < 30 && y >= 10 && y < 15;
             return star + (flash ? 60.0 : 0.0);
         });
-        const FrameShift shift{ShiftMode::Subpixel, dx, 0.25, StabilizationState::Locked, StabilizationMethod::StarField};
+        FrameShift shift{ShiftMode::Subpixel, dx, 0.25, StabilizationState::Locked, StabilizationMethod::StarField};
+        shift.driftSpeed = 50;
         detector.analyze(*frame, {}, shift);
         for (const auto& candidate : detector.candidates())
         {
+            QCOMPARE(candidate.starDriftSpeed, 50.0);
             if (i == 50 && candidate.peakY < 20) flashFound = true;
             else QFAIL(qPrintable(QString("frame %1: candidate at %2, %3").arg(i).arg(candidate.peakX).arg(candidate.peakY)));
         }

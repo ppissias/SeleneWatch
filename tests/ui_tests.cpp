@@ -4372,6 +4372,14 @@ void UiTest::stabilizeDetectionCheckboxIsForMoonOnlyAndShowsStatus()
     panel.setWatch(Watch::SkySlow);
     QVERIFY(box->isHidden());
     QVERIFY(!panel.settings().stabilizeDetection);
+    // Feature-54: star drift on a Sky watch does not show the Moon's last
+    // stabilization text while it waits for a frame.
+    QVERIFY(status->text().startsWith("Stabilization:"));
+    DetectionSettings skySettings = panel.settings();
+    skySettings.compensateStarDrift = true;
+    panel.setSettings(skySettings);
+    QVERIFY(!status->isHidden());
+    QVERIFY2(status->text().startsWith("Star drift:"), qPrintable(status->text()));
 
     // MainWindow status bar shows stabilizeReadout only when stabilization is ticked,
     // and previewStabilizedView button enables/disables with stabilization and hides on Sky.
@@ -4397,6 +4405,17 @@ void UiTest::stabilizeDetectionCheckboxIsForMoonOnlyAndShowsStatus()
     QVERIFY(!stabViewBtn->isChecked());
     chooseWatch(window, Watch::Sky);
     QVERIFY(stabViewBtn->isHidden());
+    // Feature-54: the status bar shows star drift on a Sky watch; the
+    // preview is not shifted for it.
+    QVERIFY(stabBar->isHidden());
+    auto* winDrift = window.findChild<QCheckBox*>("compensateStarDrift");
+    QVERIFY(winDrift);
+    winDrift->setChecked(true);
+    QVERIFY(!stabBar->isHidden());
+    QVERIFY2(stabBar->text().startsWith("Star drift:"), qPrintable(stabBar->text()));
+    QVERIFY(stabViewBtn->isHidden());
+    winDrift->setChecked(false);
+    QVERIFY(stabBar->isHidden());
 
     // When Stabilize detection is active in Moon Preview without a manual
     // Guiding lock box, PreviewWidget shows the visual auto-stabilize box and

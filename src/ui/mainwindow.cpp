@@ -3335,8 +3335,30 @@ void MainWindow::updateStabilizeReadout(const DetectionSummary& summary)
         }
     }
     if (!stabilizeLabel_ || !stabilizeSeparator_) return;
-    stabilizeSeparator_->setVisible(enabled);
-    stabilizeLabel_->setVisible(enabled);
+    // Feature-54: the Sky watches show star drift here too, for when the
+    // Detection dock is closed. The preview is not shifted for them.
+    const bool starDrift = sky && detectionPanel_ && detectionPanel_->settings().compensateStarDrift;
+    stabilizeSeparator_->setVisible(enabled || starDrift);
+    stabilizeLabel_->setVisible(enabled || starDrift);
+    if (starDrift)
+    {
+        switch (summary.stabilizationState)
+        {
+        case StabilizationState::Locked:
+            stabilizeLabel_->setText(QString("Star drift: %1 px/s").arg(summary.starDriftSpeed, 0, 'f', 1));
+            break;
+        case StabilizationState::GraceHold:
+            stabilizeLabel_->setText("Star drift: following");
+            break;
+        case StabilizationState::LostFallback:
+            stabilizeLabel_->setText("Star drift: lost");
+            break;
+        case StabilizationState::Off:
+            stabilizeLabel_->setText("Star drift: looking");
+            break;
+        }
+        return;
+    }
     if (!enabled) return;
     switch (summary.stabilizationState)
     {

@@ -956,7 +956,9 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     compensateStarDrift_->setChecked(settings.compensateStarDrift);
     const bool showStab = settings.stabilizeDetection || settings.compensateStarDrift;
     stabilizeStatus_->setVisible(showStab);
-    if (showStab && stabilizeStatus_->text().isEmpty())
+    // Until the next frame's summary, show the waiting text of the kind in
+    // use, not the last text of the other kind.
+    if (showStab && !stabilizeStatus_->text().startsWith(settings.compensateStarDrift ? "Star drift:" : "Stabilization:"))
         stabilizeStatus_->setText(settings.compensateStarDrift
             ? "Star drift: looking for stars" : "Stabilization: waiting for frames");
     compactness_->setValue(settings.patchMaxBoxRatio());

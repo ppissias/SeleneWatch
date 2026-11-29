@@ -770,6 +770,7 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
         candidate.stabilizationDx = summary_.stabilizationDx;
         candidate.stabilizationDy = summary_.stabilizationDy;
         candidate.stabilizationMs = summary_.stabilizationMs;
+        candidate.starDriftSpeed = summary_.starDriftSpeed;
     };
     for (auto& candidate : candidates_) copyContext(candidate);
     copyContext(strongest_);
