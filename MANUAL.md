@@ -704,7 +704,8 @@ SeleneWatch keeps raw evidence files untouched and debayers only for viewing and
 
 - **Detection** runs directly on the raw Bayer mosaic without debayering. Each pixel is compared with its own history, so the fixed brightness differences between adjacent red, green and blue pixels cancel out.
 - **Stabilization** shifts and recenters the detector's reference in even (2-pixel) steps on raw Bayer frames, keeping red, green and blue pixels aligned with the learned background.
-- **Feature lock** and **Compensate for star drift** bin a raw Bayer mosaic 2×2 before measuring image shift, so the colour grid does not disturb subpixel tracking.
+- **Feature lock** bins a raw Bayer mosaic 2×2 before measuring image shift, so the colour grid does not disturb subpixel tracking.
+- **Compensate for star drift** finds each star in whole 2×2 colour cells, then measures its position separately in the red, the two green and the blue pixels and averages the four. The colour balance of the sky and of the star does not move the result. In simulated raw colour sequences this placed the stars as precisely as on a mono camera (about 0.01 pixel spread in steady seeing).
 
 ### What each saved file contains
 

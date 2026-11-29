@@ -105,22 +105,27 @@ private slots:
 
 // Feature-54: fixed tripod, 3.75 µm pixels and near-equatorial drift.
 // Each row has the same stars and injected trails with different image
-// scales and common plus independent star wobble.
+// scales and common plus independent star wobble. The raw colour rows store
+// the same scene as an RGGB mosaic with unbalanced channel gains.
 void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates_data()
 {
     QTest::addColumn<double>("drift");
     QTest::addColumn<double>("wobble");
-    for (const auto& [focal, speed] : {std::pair{85, 1.6}, {200, 3.9}, {400, 7.8}, {800, 15.5}})
-    {
-        for (const auto& [name, amount] : {std::pair{"steady", 0.04}, {"moderate", 0.30}, {"rough", 0.65}})
-            QTest::newRow(qPrintable(QString("%1mm-%2").arg(focal).arg(name))) << speed << amount;
-    }
+    QTest::addColumn<bool>("bayer");
+    for (const bool bayer : {false, true})
+        for (const auto& [focal, speed] : {std::pair{85, 1.6}, {200, 3.9}, {400, 7.8}, {800, 15.5}})
+        {
+            for (const auto& [name, amount] : {std::pair{"steady", 0.04}, {"moderate", 0.30}, {"rough", 0.65}})
+                QTest::newRow(qPrintable(QString("%1mm-%2%3").arg(focal).arg(name).arg(bayer ? "-rggb" : "")))
+                    << speed << amount << bayer;
+        }
 }
 
 void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates()
 {
     QFETCH(double, drift);
     QFETCH(double, wobble);
+    QFETCH(bool, bayer);
     constexpr int width = 320, height = 240, horizon = 195;
     constexpr double fps = 25;
     constexpr uint64_t frames = 350;
@@ -137,6 +142,11 @@ void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates()
     std::array<bool, trails.size()> before{}, after{};
     int falseBefore = 0, falseAfter = 0, locked = 0, recentered = 0;
     double trackerMs = 0, detectorMs = 0;
+    // The registration error is the reported shift, with the recentering,
+    // less the common star motion. Its spread is what the detector sees.
+    double movedX = 0, movedY = 0;
+    std::array<double, 2> errorSum{}, errorSquares{};
+    int errorFrames = 0;
     for (uint64_t index = 0; index < frames; ++index)
     {
         const double time = index / fps;
@@ -176,6 +186,18 @@ void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates()
                         value = static_cast<uint8_t>(std::min(255, value + 27));
                     }
             }
+        if (bayer)
+        {
+            // Red and blue pixels of an unbalanced raw sky record less light.
+            frame->bayer = BayerPattern::RGGB;
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                {
+                    const double gain = (x % 2 == 0 && y % 2 == 0) ? 0.55 : (x % 2 == 1 && y % 2 == 1) ? 0.7 : 1.0;
+                    auto& value = frame->data[static_cast<size_t>(y) * width + x];
+                    value = static_cast<uint8_t>(std::lround(gain * value));
+                }
+        }
         const auto step = tracker.step(*frame, settings.mask);
         if (step.resetDetector) compensated.reset(false);
         if (step.recenterStepX || step.recenterStepY)
@@ -183,7 +205,18 @@ void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates()
             ++recentered;
             compensated.recenterReference(step.recenterStepX, step.recenterStepY, *frame, step.shift);
         }
-        if (step.shift.state == StabilizationState::Locked) ++locked;
+        movedX += step.recenterStepX; movedY += step.recenterStepY;
+        if (step.shift.state == StabilizationState::Locked)
+        {
+            ++locked;
+            const std::array<double, 2> error{step.shift.dx + movedX - dx, step.shift.dy + movedY - dy};
+            for (size_t axis = 0; axis < 2; ++axis)
+            {
+                errorSum[axis] += error[axis];
+                errorSquares[axis] += error[axis] * error[axis];
+            }
+            ++errorFrames;
+        }
         trackerMs += step.shift.estimatorMs;
 
         const auto score = [&](FlashDetector& detector, FrameShift shift, auto& recovered, int& falseCandidates) {
@@ -208,9 +241,16 @@ void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates()
         detectorMs += compensated.summary().processingMs;
     }
     const auto found = [](const auto& flags) { return std::count(flags.begin(), flags.end(), true); };
-    qInfo("drift %.1f px/s, wobble %.2f px: false %d -> %d, trails %lld -> %lld, locked %d, recentered %d, tracker %.2f ms/frame, detector %.2f ms/frame",
-        drift, wobble, falseBefore, falseAfter, static_cast<long long>(found(before)), static_cast<long long>(found(after)),
-        locked, recentered, trackerMs / frames, detectorMs / frames);
+    double variance = 0;
+    for (size_t axis = 0; axis < 2 && errorFrames; ++axis)
+    {
+        const double mean = errorSum[axis] / errorFrames;
+        variance += std::max(0.0, errorSquares[axis] / errorFrames - mean * mean);
+    }
+    const double spread = std::sqrt(variance);
+    qInfo("%s drift %.1f px/s, wobble %.2f px: false %d -> %d, trails %lld -> %lld, locked %d, recentered %d, registration spread %.3f px, tracker %.2f ms/frame, detector %.2f ms/frame",
+        bayer ? "rggb" : "mono", drift, wobble, falseBefore, falseAfter, static_cast<long long>(found(before)), static_cast<long long>(found(after)),
+        locked, recentered, spread, trackerMs / frames, detectorMs / frames);
     QVERIFY(locked > static_cast<int>(frames * 0.85));
     QVERIFY(drift < 3 || recentered > 0);
     QVERIFY(falseAfter <= falseBefore);

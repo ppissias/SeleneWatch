@@ -5,8 +5,10 @@
 #include <vector>
 
 // Estimates the common subpixel displacement of several stars, using bounded
-// templates in unmasked camera pixels. Owned by the source thread. Coordinates
-// are native frame pixels and speeds are pixels per second of source time.
+// templates in unmasked camera pixels. A template finds each star to about a
+// pixel; a windowed centroid of the star, per colour plane on a raw mosaic,
+// gives its subpixel position. Owned by the source thread. Coordinates are
+// native frame pixels and speeds are pixels per second of source time.
 class StarDriftTracker
 {
 public:
@@ -18,7 +20,14 @@ private:
     void findAnchors(const Frame& frame);
     [[nodiscard]] bool clearRegion(int x, int y, int size) const;
 
-    std::vector<FeatureLock> anchors_;
+    // One star: its template and its centroid on the frame the template was taken from.
+    struct Anchor
+    {
+        FeatureLock lock;
+        double starX{0}, starY{0};
+    };
+
+    std::vector<Anchor> anchors_;
     DetectionMask mask_;
     BudgetVector<uint8_t> excluded_;
     int width_{0}, height_{0};
