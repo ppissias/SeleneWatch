@@ -3,6 +3,7 @@
 #include "autotune/auto_tune_watch.h"
 #include "session/blip_injector.h"
 #include "session/frame_stabilizer.h"
+#include "session/star_drift_tracker.h"
 #include "capture/event_capture.h"
 #include "guiding/guider.h"
 #include "core/observing_site.h"
@@ -279,7 +280,8 @@ private:
     void clearScheduleIfCurrent(uint64_t revision);
     void startClockCheck();
     // Source thread: computes optional sub-pixel shift and handles reset/recenter/logging.
-    FrameShift stepStabilizer(const Frame& frame, bool enabled, const QString& logFolder);
+    FrameShift stepStabilizer(const Frame& frame, bool enabled, const QString& logFolder,
+        const DetectionMask* skyMask = nullptr);
     void resetStabilizer();
 
     QObject* context_;
@@ -301,6 +303,7 @@ private:
     EventCapture capture_;
     // Source thread only (Feature-50): shift estimator for stabilized detection.
     FrameStabilizer stabilizer_;
+    StarDriftTracker starDrift_{memory_};
     bool prevStabilizeEnabled_{false};
     std::chrono::system_clock::time_point lastStabilizerTime_{};
     LatestFrameSlot previewSlot_;

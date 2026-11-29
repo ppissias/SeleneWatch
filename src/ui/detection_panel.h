@@ -119,6 +119,7 @@ private:
     QDoubleSpinBox* minimumNoise_;
     QCheckBox* oneFrame_;
     QCheckBox* stabilize_;
+    QCheckBox* compensateStarDrift_;
     QLabel* stabilizeStatus_;
     QComboBox* overlay_;
     QComboBox* target_;

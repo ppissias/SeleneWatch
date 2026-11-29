@@ -2712,10 +2712,17 @@ void UiTest::watchesCanChangeInPreviewAndTransitControlsFollowTheMoon()
     QTRY_VERIFY(watch->isEnabled());
     QCOMPARE(panel->watch(), Watch::SkySlow);
     QCOMPARE(panel->settings().referenceTimeConstantSeconds, 10.0);
+    auto* drift = panel->findChild<QCheckBox*>("compensateStarDrift");
+    QVERIFY(drift && !drift->isHidden() && !drift->isChecked());
+    drift->setChecked(true);
+    QVERIFY(panel->settings().compensateStarDrift);
+    QTRY_VERIFY(!panel->findChild<QLabel*>("stabilizeStatus")->isHidden());
     QVERIFY(transits->isHidden());
     QVERIFY(!window.findChild<GuidingPanel*>()->isEnabled());
     chooseWatch(window, Watch::MoonFlashes);
     QTRY_VERIFY(watch->isEnabled());
+    QVERIFY(drift->isHidden());
+    QVERIFY(!panel->settings().compensateStarDrift);
     QVERIFY(!transits->isHidden());
     QVERIFY(window.findChild<GuidingPanel*>()->isEnabled());
 
@@ -2730,6 +2737,10 @@ void UiTest::watchesCanChangeInPreviewAndTransitControlsFollowTheMoon()
     panel->findChild<QDoubleSpinBox*>("detectionSigma")->setValue(15.0);
     chooseWatch(window, Watch::Sky);
     QTRY_VERIFY(watch->isEnabled());
+    QVERIFY(!drift->isChecked());
+    chooseWatch(window, Watch::SkySlow);
+    QTRY_VERIFY(watch->isEnabled());
+    QVERIFY(drift->isChecked());
     chooseWatch(window, Watch::MoonShadows);
     QTRY_VERIFY(watch->isEnabled());
     QCOMPARE(panel->settings().sigma, 15.0);

@@ -507,7 +507,11 @@ try {
     Start-Sleep -Milliseconds 300
 
     $null = Start-StreamUi "Start synthetic Sky preview"
-    Wait-DetectorAdapted "Sky preview"
+    $starDriftCheck = Find-UiaElement -Root $mainWin -IdSuffix "compensateStarDrift"
+    Set-UiaCheckBox $starDriftCheck $true
+    $starDriftStatus = Find-UiaElement -Root $mainWin -IdSuffix "stabilizeStatus"
+    Wait-Until { $starDriftStatus.Current.Name -like "Star drift:*tracking*px/s" } "Star drift tracking in Sky Preview"
+    Wait-DetectorAdapted "Sky preview with star drift compensation"
     Save-WindowScreenshot $mainWin (Join-Path $ScreenshotDir "02_synthetic_sky.png")
 
     # Feature-26: a quick auto-tune K watch on the synthetic sky (not a camera,
@@ -571,7 +575,10 @@ try {
         Wait-Until { Test-Path (Join-Path $d.FullName "04_event_preview.gif") } "Sky preview GIF written" -TimeoutMs 10000
         $evTxt = Get-Content (Join-Path $d.FullName "event.txt") -Raw
         Assert-True ($evTxt -match "mode: sky") "Sky clip missing mode: sky"
-        if ($evTxt -match "moving_streak|group: moving") { $sawSkyMeteor = $true }
+        if ($evTxt -match "moving_streak|group: moving") {
+            Assert-True ($evTxt -match "star_drift_px_s=") "Sky meteor clip missing star drift speed"
+            $sawSkyMeteor = $true
+        }
         if ($evTxt -match "kind=brightening|group: wide") { $sawSkyLightning = $true }
     }
     Assert-True $sawSkyMeteor "Expected Sky meteor clip in events\sky"

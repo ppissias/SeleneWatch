@@ -543,6 +543,11 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
         "disk centroid or an automatic crater patch. Falls back cleanly to unstabilized detection if lock is lost. "
         "Adds ~1.5–2 ms/frame at 1280×960 (~7 ms/frame at 2128×2128).");
     layout->addWidget(stabilize_, 7, 0, 1, 2);
+    compensateStarDrift_ = new QCheckBox("Compensate for star drift", essentialGrid);
+    compensateStarDrift_->setObjectName("compensateStarDrift");
+    compensateStarDrift_->setToolTip("Follow the common movement of several stars before looking for events. "
+        "The horizon mask stays in place. If tracking is lost, ordinary sky detection resumes.");
+    layout->addWidget(compensateStarDrift_, 7, 0, 1, 2);
     stabilizeStatus_ = new QLabel(essentialGrid);
     stabilizeStatus_->setObjectName("stabilizeStatus");
     stabilizeStatus_->setWordWrap(true);
@@ -689,6 +694,7 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
         connect(spin, &QDoubleSpinBox::valueChanged, this, [this] { controlsChanged(); });
     connect(oneFrame_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(stabilize_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
+    connect(compensateStarDrift_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(sigmaSlider_, &QSlider::valueChanged, this, [this](int p) { if (!updating_) sigma_->setValue(sigmaSlider_->number(p)); });
     connect(minSlider_, &QSlider::valueChanged, this, [this](int p) { if (!updating_) minimum_->setValue(static_cast<int>(std::round(minSlider_->number(p)))); });
     connect(maxSlider_, &QSlider::valueChanged, this, [this](int p) { if (!updating_) maximum_->setValue(static_cast<int>(std::round(maxSlider_->number(p)))); });
@@ -778,6 +784,7 @@ DetectionSettings DetectionPanel::settings() const
     values.minPixels = minimum_->value();
     values.oneFrame = oneFrame_->isChecked();
     values.stabilizeDetection = stabilize_->isChecked();
+    values.compensateStarDrift = compensateStarDrift_->isChecked();
     values.referenceTimeConstantSeconds = referenceTime_->value();
     values.minNoiseAdu = minimumNoise_->value();
     // Feature-45: Maximum patch and Maximum box / patch are the limits of
@@ -832,6 +839,7 @@ void DetectionPanel::setWatch(Watch watch)
     flashControls_->setVisible(watch == Watch::MoonFlashes);
     darkControls_->setVisible(watch == Watch::MoonShadows);
     stabilize_->setVisible(!isSky);
+    compensateStarDrift_->setVisible(isSky);
     if (isSky)
     {
         stabilize_->setChecked(false);
@@ -945,10 +953,12 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     sigma_->setValue(settings.sigma); minimum_->setValue(settings.minPixels); maximum_->setValue(settings.patchMaxPixels());
     oneFrame_->setChecked(settings.oneFrame);
     stabilize_->setChecked(settings.stabilizeDetection);
-    const bool showStab = watchTarget(watch_) != Target::Sky && settings.stabilizeDetection;
+    compensateStarDrift_->setChecked(settings.compensateStarDrift);
+    const bool showStab = settings.stabilizeDetection || settings.compensateStarDrift;
     stabilizeStatus_->setVisible(showStab);
     if (showStab && stabilizeStatus_->text().isEmpty())
-        stabilizeStatus_->setText("Stabilization: waiting for frames");
+        stabilizeStatus_->setText(settings.compensateStarDrift
+            ? "Star drift: looking for stars" : "Stabilization: waiting for frames");
     compactness_->setValue(settings.patchMaxBoxRatio());
     referenceTime_->setValue(settings.referenceTimeConstantSeconds);
     minimumNoise_->setValue(settings.minNoiseAdu);
@@ -1165,9 +1175,28 @@ void DetectionPanel::setView(const DetectionView& view)
             : QString("Allowed patch size %1–%2 px.").arg(shown.minPixels).arg(shown.patchMaxPixels()));
     }
     updateDecision();
-    const bool showStab = watchTarget(watch_) != Target::Sky && stabilize_->isChecked();
+    const bool showStarDrift = watchTarget(watch_) == Target::Sky && compensateStarDrift_->isChecked();
+    const bool showStab = showStarDrift || (watchTarget(watch_) != Target::Sky && stabilize_->isChecked());
     stabilizeStatus_->setVisible(showStab);
-    if (showStab)
+    if (showStarDrift)
+    {
+        switch (summary.stabilizationState)
+        {
+        case StabilizationState::Locked:
+            stabilizeStatus_->setText(QString("Star drift: tracking · %1 px/s").arg(summary.starDriftSpeed, 0, 'f', 1));
+            break;
+        case StabilizationState::GraceHold:
+            stabilizeStatus_->setText("Star drift: holding the last measured shift");
+            break;
+        case StabilizationState::LostFallback:
+            stabilizeStatus_->setText("Star drift: lost · ordinary sky detection");
+            break;
+        case StabilizationState::Off:
+            stabilizeStatus_->setText("Star drift: looking for stars");
+            break;
+        }
+    }
+    else if (showStab)
     {
         const QString methodLabel = summary.stabilizationMethod == StabilizationMethod::DiskCentroid
             ? "Disk centroid (isolated disk)"

@@ -58,6 +58,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-51 — Observation Workspaces & Instrument UI Redesign (Phases 1–4)](#feature-51--observation-workspaces--instrument-ui-redesign-phases-14)
 - [Feature-52 — Detector Learning Period & Preview-First Session Consistency](#feature-52--detector-learning-period--preview-first-session-consistency)
 - [Feature-53 — Continuous Recording Loop Modes (Ping-Pong & Forward Wrap)](#feature-53--continuous-recording-loop-modes-ping-pong--forward-wrap)
+- [Feature-54 — Star drift compensation for Sky](#feature-54--star-drift-compensation-for-sky)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -3785,3 +3786,34 @@ Allows observers and developers to repeat the first *X* seconds of a recorded SE
 - Added `UiTest::recordingContinuousLoopControlsAndPlayback` in `tests/ui_tests.cpp`.
 - Updated `MANUAL.md` and `PROJECT_DESCRIPTION.md`.
 - Built and verified on `Debug-x64` across the full CTest suite (leaving `out\build\release` untouched during a live overnight sky session; Release build and desktop GUI E2E deferred until observing finishes).
+
+## Feature-54 — Star drift compensation for Sky
+
+### Observing decision
+
+On a fixed tripod, stars move across the sensor and can repeatedly trigger the Sky detector. A longer lens makes the same apparent motion cross more pixels. **Compensate for star drift** is off by default and saved separately for Fast sky and Slow & faint sky, including profiles. In Preview the observer can see when the tracker is looking for stars, following them, holding its last measurement briefly, or back to ordinary detection. The tracking readout shows speed in pixels per second of source time. Monitoring continues with the reference learned in Preview when the lock is maintained. The detector continues to use the observer's chosen sensitivity and reference time.
+
+### Design and acceptance criteria
+
+- Learn a subpixel translation from several stars outside the exclusion mask. Find templates in separate tiles, reject isolated hot pixels, and require at least three agreeing matches and a majority of valid matches. Smooth the speed shown in the interface while using the measured displacement for each comparison. Keep the search bounded, with a larger search for longer frame intervals.
+- Refresh templates as new stars enter the view. Recenter the learned background and noise when the accumulated shift reaches 32 pixels, preserving the interior model. Start learning newly visible pixels before letting those pixels trigger. Move by whole Bayer cells when recentering a Bayer frame.
+- Keep the mask in camera coordinates. Each pixel used for interpolation must be outside it. The eligible sky area determines the fraction used for large-brightening detection. Display and saved frames retain their original pixels. Clip measurements and the session record carry the tracking state and shift, with the speed in clip measurements.
+- Hold the last displacement for up to half a second when stars stop agreeing. When the grace period expires, learn a new ordinary Sky background. Resume aligned detection with a new reference when reliable matches return. The detector marks each fresh reference as learning.
+- Use the same shifts and recentering in Sky sensitivity trials. A reference change cancels an in-progress sensitivity or noise measurement. The original camera frames are used to meter exposure and gain. The audit found that both **Tune camera** and **Follow the sky's brightness** already exclude the sky mask. A camera-tuning regression now covers brightness and temporal noise with a bright flickering masked foreground.
+
+### Verification and measured results
+
+The replay compares the ordinary and aligned detectors on twelve deterministic 14-second Mono8 sequences at 320 × 240 and 25 frames per second. The image scales represent an untracked field at the celestial equator with roughly 3.75 μm pixels. The inputs vary seeing through common wobble amplitudes of 0.04, 0.30 and 0.65 pixels, with additional individual star motion, changes in star width and a masked foreground. Each sequence contains three injected trails. Entries are false candidates with compensation off → on.
+
+| Equivalent focal length | Drift | Steady | Moderate | Rough |
+| --- | --- | --- | --- | --- |
+| 85 mm | 1.6 px/s | 0 → 0 | 0 → 0 | 117 → 0 |
+| 200 mm | 3.9 px/s | 0 → 0 | 24 → 2 | 29 → 4 |
+| 400 mm | 7.8 px/s | 28 → 0 | 28 → 4 | 28 → 8 |
+| 800 mm | 15.5 px/s | 32 → 0 | 32 → 3 | 32 → 14 |
+
+Across the twelve cases, false candidates went from 350 to 35 and the detector recovered 33 of 36 injected trails with compensation off and 36 of 36 with it on. The tracker averaged 0.07–0.08 ms per simulated frame on the development workstation. Additional tests covered losing and regaining the stars, a cadence of one frame per second at 15 pixels per second with isolated hot pixels, and a flash inside the mask when the reference is shifted. Settings and UI tests cover persistence and switching watches in Preview.
+
+The Release build passed all 26 CTest suites and all four Windows desktop scenarios. The desktop Sky scenario enabled compensation in Preview, waited for the live drift readout, ran Auto-tune, and saved the synthetic meteor and lightning. The meteor metadata included the drift speed. Release packaging produced the ZIP and MSI, and the ZIP passed its dependency and launch checks.
+
+The processed ESO La Silla wide-field time-lapse was used to exercise fallback with real imagery. Its 223 presentation frames gave only brief lock, in 1 frame in the horizon crop with an exclusion mask and 8 frames in a sky-only crop. A sustained raw long-lens replay or live run is still a field check. [ESO La Silla time-lapse](https://www.eso.org/public/videos/lasilla-skyfix1/)

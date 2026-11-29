@@ -78,6 +78,7 @@ QVariantMap detectionFields(const DetectionSettings& settings, Watch watch)
         fields.insert("stabilizeDetection", settings.stabilizeDetection);
     if (watchTarget(watch) == Target::Sky)
     {
+        fields.insert("compensateStarDrift", settings.compensateStarDrift);
         fields.insert("brighteningShare", settings.brighteningShare);
         fields.insert("releaseSeconds", settings.releaseSeconds);
     }
@@ -109,6 +110,7 @@ DetectionSettings detectionFromFields(const QVariantMap& fields, Watch watch)
         flag("stabilizeDetection", settings.stabilizeDetection);
     if (watchTarget(watch) == Target::Sky)
     {
+        flag("compensateStarDrift", settings.compensateStarDrift);
         real("brighteningShare", settings.brighteningShare);
         real("releaseSeconds", settings.releaseSeconds);
     }

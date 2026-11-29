@@ -115,6 +115,8 @@ The application is a **processing core** with a **Qt Widgets interface**. The co
 
 Switching watches in Preview sends the selected detector and capture settings together at that same source boundary. The source stays open. The detector reference, ring and auto-tune measurement reset for the new watch.
 
+Feature-54 adds optional star-drift compensation to both Sky watches. The source-thread tracker measures translation from several unmasked star patches with the existing feature matcher. The detector applies the measured sub-pixel shift to its comparison and learns reference pixels when they first become visible. The horizon mask belongs to the camera coordinates, including the samples used for interpolation. A failed lock returns to the ordinary Sky detector with a fresh reference. Published and saved frames retain their original bytes.
+
 The Moon time-lapse has an optional best-effort transit watch on its existing stream. `Session` reuses the shadows detector and clip writer when the burst collector and stack worker are idle. It releases the detector's history and working buffers at burst admission. A collecting or saving clip can delay a due burst within a five-second grace interval and the available cadence. The writer acknowledges completion asynchronously. `transits/session.txt` records the watch's pauses and resumes, and the usual evidence and candidate rules apply during its active intervals.
 
 ### Frame ownership

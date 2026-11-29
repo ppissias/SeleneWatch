@@ -38,6 +38,7 @@ QString detectorConfigLine(const char* kind, const DetectionSettings& d, const C
     if (d.ignoreAboveShare > 0) line += QString(" ignore_above_share=%1").arg(d.ignoreAboveShare, 0, 'g', 6);
     if (!d.mask.empty()) line += QString(" mask_shapes=%1").arg(d.mask.count());
     if (d.stabilizeDetection) line += " stabilize=yes";
+    if (d.compensateStarDrift) line += " star_drift=yes";
     if (c)
         line += QString(" history_s=%1 post_s=%2 max_post_s=%3")
                     .arg(c->historySeconds, 0, 'g', 6).arg(c->postSeconds, 0, 'g', 6).arg(c->maxPostSeconds, 0, 'g', 6);
@@ -1122,16 +1123,16 @@ void Session::closeTransitWatch(const std::string& reason)
 void Session::resetStabilizer()
 {
     stabilizer_.reset();
+    starDrift_.reset();
     prevStabilizeEnabled_ = false;
     lastStabilizerTime_ = {};
 }
 
-FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QString& logFolder)
+FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QString& logFolder, const DetectionMask* skyMask)
 {
     if (enabled != prevStabilizeEnabled_)
     {
-        stabilizer_.reset();
-        lastStabilizerTime_ = {};
+        resetStabilizer();
         capture_.resetDetector(false);
         prevStabilizeEnabled_ = enabled;
     }
@@ -1142,11 +1143,15 @@ FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QStri
         : (1.0 / 30.0);
     lastStabilizerTime_ = frame.timestamp;
 
-    std::optional<LockRegion> preferred;
-    const GuiderStatus gStatus = guider_.status();
-    if (gStatus.lock.state == LockState::Locked) preferred = gStatus.lock.region;
-
-    const FrameStabilizer::StepResult res = stabilizer_.step(frame, dt, preferred);
+    FrameStabilizer::StepResult res;
+    if (skyMask) res = starDrift_.step(frame, *skyMask);
+    else
+    {
+        std::optional<LockRegion> preferred;
+        const GuiderStatus gStatus = guider_.status();
+        if (gStatus.lock.state == LockState::Locked) preferred = gStatus.lock.region;
+        res = stabilizer_.step(frame, dt, preferred);
+    }
     if (res.resetDetector)
         capture_.resetDetector(false);
     else if (res.recenterStepX != 0 || res.recenterStepY != 0)
@@ -1155,6 +1160,9 @@ FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QStri
     if (!res.logEvent.empty() && !logFolder.isEmpty())
         writer_.logRecord(utcText(frame.timestamp) + " " + QString::fromStdString(res.logEvent) + "\n", logFolder, "session.txt");
 
+    res.shift.recenterX = res.recenterStepX;
+    res.shift.recenterY = res.recenterStepY;
+    res.shift.referenceReset = res.resetDetector;
     return res.shift;
 }
 
@@ -1166,8 +1174,10 @@ void Session::prepareCaptureBudget(const Frame& frame)
         // incoming/spare frames, and bounded sparse work before sharing the
         // rest between the open clip and all writer-held clips.
         const size_t pixels = static_cast<size_t>(frame.width) * frame.height;
-        const size_t working = std::max(captureSettings_.memoryBytes / 5,
-            pixels * 32 + frame.data.capacity() * 5 + size_t{4} * 1024 * 1024);
+        // Sky can opt in to a second mask and a map of visible reference pixels.
+        const size_t bytesPerPixel = captureSettings_.target == Target::Sky ? 34 : 32;
+        const size_t sized = pixels * bytesPerPixel + frame.data.capacity() * 5 + size_t{4} * 1024 * 1024;
+        const size_t working = std::max(captureSettings_.memoryBytes / 5, sized);
         if (working >= captureSettings_.memoryBytes) throw std::runtime_error("RAM ceiling too small for this frame layout and processing reserve; increase it");
         const size_t half = (captureSettings_.memoryBytes - working) / 2;
         const size_t previewAndNextFrame = pixels * sizeof(float) + frame.data.capacity();
@@ -1177,7 +1187,6 @@ void Session::prepareCaptureBudget(const Frame& frame)
         // A recording's backlog mostly shares its frames with the ring; past
         // the ring's allowance the disk is not keeping up (Feature-14).
         recordingQueueBytes_ = half / 2;
-        const size_t sized = pixels * 32 + frame.data.capacity() * 5 + size_t{4} * 1024 * 1024;
         tuneSpareBytes_.store(working > sized ? working - sized : 0);
         budgetPrepared_ = true;
     }
@@ -1286,12 +1295,13 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
             watchLoggedDetection_ = settings;
         }
     }
-    const bool stabilizeNow = !settling && settings.stabilizeDetection && captureSettings_.target != Target::Sky;
+    const bool sky = captureSettings_.target == Target::Sky;
+    const bool stabilizeNow = !settling && (sky ? settings.compensateStarDrift : settings.stabilizeDetection);
     const FrameShift shift = stepStabilizer(*published, stabilizeNow,
-        monitoring ? watchFolder_ : QString());
+        monitoring ? watchFolder_ : QString(), sky ? &settings.mask : nullptr);
     if (monitoring && stabilizeNow)
     {
-        if (stabilizer_.state() == StabilizationState::Locked || stabilizer_.state() == StabilizationState::GraceHold)
+        if (shift.state == StabilizationState::Locked || shift.state == StabilizationState::GraceHold)
             ++watchStabActiveFrames_;
         else
             ++watchStabFallbackFrames_;
@@ -1301,7 +1311,8 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     if (tuneWatch_.busy())
     {
         const bool adapting = settling || capture_.detectionSummary().warmingUp;
-        const AutoTuneWatch::Context context{settings, mode_.load() == Mode::Preview, adapting, tuneSpareBytes_.load()};
+        const AutoTuneWatch::Context context{settings, mode_.load() == Mode::Preview, adapting, tuneSpareBytes_.load(),
+            sky ? shift : FrameShift{}};
         if (const auto flash = tuneWatch_.onFrame(*published, capture_.detector(), capture_.detectionCandidates(), context))
         {
             if (recording_) tuneWatch_.cancel("A recording is running: the test flash would be written into it.");

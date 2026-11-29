@@ -47,6 +47,7 @@ DetectionSettings distinctDetection(Watch watch, double sigma)
     settings.referenceTimeConstantSeconds = sigma / 2;
     if (watchTarget(watch) == Target::Sky)
     {
+        settings.compensateStarDrift = watch == Watch::Sky;
         settings.releaseSeconds = sigma * 3;
         settings.mask = DetectionMask::fromText("10,10,40,30");
     }

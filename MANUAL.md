@@ -234,7 +234,7 @@ There are two sky watches, chosen under **Watching** at the top of the Detection
 What both share:
 - **Long trails and lightning.** Patches may be large and long (up to 3000 pixels and 30 times longer than wide). A clip keeps 3 seconds before a trigger and up to 20 after, and a long event, such as an aircraft crossing for minutes, continues into the next clip.
 - **The whole sky at once.** When a large share of the sky brightens at once (2% unless you change it), as with lightning or a bright fireball, that triggers too.
-- **Stars that drift.** With a fixed camera the stars move slowly across the pixels. A patch that keeps firing for 20 seconds is learned into the background, so a drifting star or planet stops triggering, while anything fast still does.
+- **Stars that drift.** A patch that keeps firing is allowed back into the background after 20 seconds in Fast sky or 60 seconds in Slow & faint sky. With a long lens on a tripod, turn on **Compensate for star drift** in Preview. The detector follows the movement several stars share and shows its speed in pixels per second. The horizon mask stays fixed to the camera. If the stars disappear, the detector goes back to ordinary sky detection and shows that in the readout. Saved frames keep their original pixels.
 - **A mask.** **Draw mask** and click around trees, roofs and streetlights; nothing is tested there. The saved frames keep those pixels as they were.
 - **Following the sky's brightness.** **Follow the sky's brightness** adjusts the exposure, and then the gain, within limits you set, to keep the sky between 8 and 30% of the camera's range from dusk to dawn. It changes at most once every two minutes.
 - **Ending at dawn.** **Ends → At dawn** stops Monitoring when the Sun rises ([1.8](#18-ending-a-session-by-itself)).
@@ -249,7 +249,7 @@ What both share:
 4. Set up the night:
    - **Change…** beside **Ends**: tick **At dawn**.
    - Tick **Follow the sky's brightness** and set its exposure and gain limits, or let auto-tune set them.
-   - **Auto-tune**, in full darkness ([1.7](#17-auto-tune)), suggests the exposure, gain and K.
+   - **Auto-tune**, in full darkness ([1.7](#17-auto-tune)), suggests the exposure, gain and K. Camera tuning and the brightness follower both measure the sky outside the exclusion mask.
    - **Time-lapse while monitoring** (slow and faint watch only): keeps one frame every 30 seconds (or what you choose) as a lossless image, and builds a video of the night as it goes, ready when Monitoring stops.
 5. Press **Start monitoring**. It runs until dawn, then stops by itself.
 6. In the morning, choose **Session → Open last nightly report** ([chapter 8](#8-the-report-and-the-saved-files)). Start with the **brief** events: meteors are among them.
@@ -292,7 +292,8 @@ What both share:
 | **Sensitivity K** | How far above its own noise a pixel must rise | 6 |
 | **Minimum / Maximum patch**, **Maximum box / patch** | How large a group of pixels may be, and how long and thin | 8 to 3000 pixels, 30 times |
 | **Large brightening** | The share of the sky that, brightening at once, triggers | 2% |
-| **Learn a patch after** | How long a patch may keep firing before it is learned | 20 s |
+| **Learn a patch after** | How long a patch may keep firing before it is learned | 20 s fast, 60 s slow |
+| **Compensate for star drift** | Follows the common movement of several stars inside the detector. Watch the speed and tracking state in Preview before arming | Off |
 | **Mask** | Areas left out | None |
 | **Follow the sky's brightness** | Keeps the sky between 8 and 30%, within your limits | Off |
 | **Time-lapse while monitoring** | Slow watch: a frame every interval, and a video | Off, 30 s |

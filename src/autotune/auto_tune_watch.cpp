@@ -137,6 +137,12 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
         sourceInterrupted("the recording started again from its beginning");
         return std::nullopt;
     }
+    if (context.starShift.referenceReset && working_.state == TuneWatchStatus::State::Measuring
+        && request_->kind != TuneWatchRequest::Kind::Brightness)
+    {
+        finish(TuneWatchStatus::State::Cancelled, "Star tracking changed during the measurement: watch again.");
+        return std::nullopt;
+    }
 
     if (working_.state == TuneWatchStatus::State::Waiting)
     {
@@ -170,7 +176,7 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
         // Brightness is measured from this frame; the K rows from the next.
         if (request_->kind == TuneWatchRequest::Kind::Sensitivity) return std::nullopt;
     }
-    measure(frame, live, liveCandidates);
+    measure(frame, live, liveCandidates, context.starShift);
     return std::nullopt;
 }
 
@@ -286,7 +292,8 @@ void AutoTuneWatch::record(KRowResult& result, const FlashDetector& detector,
     }
 }
 
-void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const std::vector<DetectionSummary>& liveCandidates)
+void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const std::vector<DetectionSummary>& liveCandidates,
+    FrameShift starShift)
 {
     const TuneWatchRequest& request = *request_;
     if (started_ == std::chrono::system_clock::time_point{}) started_ = frame.timestamp;
@@ -316,7 +323,9 @@ void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const
             {
                 try
                 {
-                    row.detector->analyze(frame);
+                    if (starShift.recenterX || starShift.recenterY)
+                        row.detector->recenterReference(starShift.recenterX, starShift.recenterY, frame, starShift);
+                    row.detector->analyze(frame, {}, starShift);
                     record(row.result, *row.detector, row.detector->candidates());
                     row.detector->updateReference(frame);
                 }

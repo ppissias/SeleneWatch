@@ -1,4 +1,5 @@
 #include "session/blip_injector.h"
+#include "session/star_drift_tracker.h"
 #include "capture/event_capture.h"
 #include "recording/clip_overview.h"
 #include "recording/event_writer.h"
@@ -15,6 +16,7 @@
 #include <QtTest/QTest>
 
 #include <cmath>
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <random>
@@ -31,7 +33,7 @@ std::chrono::system_clock::time_point timeOf(uint64_t index, double fps)
 
 // A Mono8 frame of a dark sky with Gaussian noise. add gives each pixel's
 // signal above the sky level.
-FramePtr skyFrame(int width, int height, uint64_t index, double fps, std::mt19937& random,
+std::shared_ptr<Frame> skyFrame(int width, int height, uint64_t index, double fps, std::mt19937& random,
     const std::function<double(int x, int y)>& add = {}, double level = 20, double noise = 2)
 {
     auto frame = std::make_shared<Frame>();
@@ -89,12 +91,215 @@ private slots:
     void lightningIsOneClipOfLargeBrighteningsOnlyInSkyMode();
     void aSlowRampFiresNothing();
     void aDriftingStarIsReleasedAndItsClipEnds();
+    void starDriftKeepsTrailsAndReducesFalseCandidates_data();
+    void starDriftKeepsTrailsAndReducesFalseCandidates();
+    void starDriftFallsBackAndReacquires();
+    void starDriftTracksAcrossLongerFrameIntervals();
+    void shiftedSkyKeepsTheMaskAtCameraCoordinates();
     void aMovingPointKeepsFiringPastTheReleaseLimit();
     void aMaskedFlashDoesNotFireAndItsPixelsAreSaved();
     void aClipBelowTheDiskReserveIsLoggedButNotWritten();
     void linkedSkyClipsDoNotRepeatTheirHistory();
     void syntheticSkySceneAndExtendedBlips();
 };
+
+// Feature-54: fixed tripod, 3.75 µm pixels and near-equatorial drift.
+// Each row has the same stars and injected trails with different image
+// scales and common plus independent star wobble.
+void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates_data()
+{
+    QTest::addColumn<double>("drift");
+    QTest::addColumn<double>("wobble");
+    for (const auto& [focal, speed] : {std::pair{85, 1.6}, {200, 3.9}, {400, 7.8}, {800, 15.5}})
+    {
+        for (const auto& [name, amount] : {std::pair{"steady", 0.04}, {"moderate", 0.30}, {"rough", 0.65}})
+            QTest::newRow(qPrintable(QString("%1mm-%2").arg(focal).arg(name))) << speed << amount;
+    }
+}
+
+void SkyTest::starDriftKeepsTrailsAndReducesFalseCandidates()
+{
+    QFETCH(double, drift);
+    QFETCH(double, wobble);
+    constexpr int width = 320, height = 240, horizon = 195;
+    constexpr double fps = 25;
+    constexpr uint64_t frames = 350;
+    constexpr std::array<uint64_t, 3> trails{125, 207, 285};
+    DetectionSettings settings = defaultDetectionSettings(Watch::Sky);
+    settings.mask = DetectionMask({DetectionMask::rectangle(0, horizon, width, height - horizon)});
+    FlashDetector baseline(settings);
+    settings.compensateStarDrift = true;
+    FlashDetector compensated(settings);
+    baseline.setWarmupEnabled(true);
+    compensated.setWarmupEnabled(true);
+    StarDriftTracker tracker;
+    std::mt19937 random(54);
+    std::array<bool, trails.size()> before{}, after{};
+    int falseBefore = 0, falseAfter = 0, locked = 0, recentered = 0;
+    double trackerMs = 0, detectorMs = 0;
+    for (uint64_t index = 0; index < frames; ++index)
+    {
+        const double time = index / fps;
+        const double dx = drift * time + wobble * std::sin(time * 11);
+        const double dy = drift * time * 0.19 + wobble * std::cos(time * 9);
+        auto frame = skyFrame(width, height, index, fps, random, [index](int x, int y) {
+            return y >= horizon ? (index % 17 < 4 && x > 80 ? 160.0 : 75.0) : 0.0;
+        }, 22, 1.6);
+        for (int row = 0; row < 4; ++row)
+        {
+            for (int column = -3; column < 7; ++column)
+            {
+                const double phase = 3.7 * row + 8.1 * column;
+                const double cx = 25 + 58 * column + 8 * row + dx + 0.35 * wobble * std::sin(17 * time + phase);
+                const double cy = 24 + 43 * row + 4 * (column % 3) + dy + 0.35 * wobble * std::cos(15 * time + phase);
+                const double spread = 1.30 + 0.21 * wobble * std::sin(8 * time + phase);
+                const double intensity = 170 + 24 * std::cos(phase);
+                const int left = std::max(0, static_cast<int>(std::floor(cx)) - 6);
+                const int top = std::max(0, static_cast<int>(std::floor(cy)) - 6);
+                for (int y = top; y <= std::min(horizon - 1, static_cast<int>(cy) + 6); ++y)
+                    for (int x = left; x <= std::min(width - 1, static_cast<int>(cx) + 6); ++x)
+                    {
+                        const double r2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                        auto& value = frame->data[static_cast<size_t>(y) * width + x];
+                        value = static_cast<uint8_t>(std::min(255L, std::lround(value + intensity * std::exp(-r2 / (2 * spread * spread)))));
+                    }
+            }
+        }
+        for (size_t event = 0; event < trails.size(); ++event)
+            if (index >= trails[event] && index < trails[event] + 3)
+            {
+                const int offset = 16 * static_cast<int>(index - trails[event]);
+                for (int y = 0; y < 16; ++y)
+                    for (int x = 0; x < 3; ++x)
+                    {
+                        auto& value = frame->data[static_cast<size_t>(45 + 38 * event + y) * width + 110 + offset + y + x];
+                        value = static_cast<uint8_t>(std::min(255, value + 27));
+                    }
+            }
+        const auto step = tracker.step(*frame, settings.mask);
+        if (step.resetDetector) compensated.reset(false);
+        if (step.recenterStepX || step.recenterStepY)
+        {
+            ++recentered;
+            compensated.recenterReference(step.recenterStepX, step.recenterStepY, *frame, step.shift);
+        }
+        if (step.shift.state == StabilizationState::Locked) ++locked;
+        trackerMs += step.shift.estimatorMs;
+
+        const auto score = [&](FlashDetector& detector, FrameShift shift, auto& recovered, int& falseCandidates) {
+            detector.analyze(*frame, {}, shift);
+            for (const auto& candidate : detector.candidates())
+            {
+                bool injected = false;
+                for (size_t event = 0; event < trails.size(); ++event)
+                    if (index >= trails[event] && index < trails[event] + 3
+                        && candidate.peakX >= 107 && candidate.peakX <= 167
+                        && candidate.peakY >= 42 + 38 * event && candidate.peakY <= 63 + 38 * event)
+                    {
+                        recovered[event] = true;
+                        injected = true;
+                    }
+                if (!injected) ++falseCandidates;
+            }
+            detector.updateReference(*frame);
+        };
+        score(baseline, {}, before, falseBefore);
+        score(compensated, step.shift, after, falseAfter);
+        detectorMs += compensated.summary().processingMs;
+    }
+    const auto found = [](const auto& flags) { return std::count(flags.begin(), flags.end(), true); };
+    qInfo("drift %.1f px/s, wobble %.2f px: false %d -> %d, trails %lld -> %lld, locked %d, recentered %d, tracker %.2f ms/frame, detector %.2f ms/frame",
+        drift, wobble, falseBefore, falseAfter, static_cast<long long>(found(before)), static_cast<long long>(found(after)),
+        locked, recentered, trackerMs / frames, detectorMs / frames);
+    QVERIFY(locked > static_cast<int>(frames * 0.85));
+    QVERIFY(drift < 3 || recentered > 0);
+    QVERIFY(falseAfter <= falseBefore);
+    QCOMPARE(found(after), static_cast<ptrdiff_t>(trails.size()));
+}
+
+void SkyTest::starDriftFallsBackAndReacquires()
+{
+    StarDriftTracker tracker;
+    std::mt19937 random(100);
+    bool held = false, fellBack = false, recovered = false;
+    for (uint64_t i = 0; i < 60; ++i)
+    {
+        const bool obscured = i >= 19 && i < 36;
+        const auto frame = skyFrame(120, 120, i, 10, random, [obscured](int x, int y) {
+            const int dx = x % 40 - 20, dy = y % 40 - 20;
+            return obscured ? 0.0 : 180 * std::exp(-(dx * dx + dy * dy) / 4.0);
+        });
+        const auto step = tracker.step(*frame, {});
+        if (i == 10) QCOMPARE(step.shift.state, StabilizationState::Locked);
+        if (obscured && step.shift.state == StabilizationState::GraceHold) held = true;
+        if (obscured && step.shift.state == StabilizationState::LostFallback && step.resetDetector)
+        {
+            fellBack = true;
+            QCOMPARE(step.shift.mode, ShiftMode::Off);
+        }
+        if (i >= 36 && step.shift.state == StabilizationState::Locked && step.resetDetector) recovered = true;
+    }
+    QVERIFY(held);
+    QVERIFY(fellBack);
+    QVERIFY(recovered);
+}
+
+void SkyTest::shiftedSkyKeepsTheMaskAtCameraCoordinates()
+{
+    DetectionSettings settings = defaultDetectionSettings(Watch::Sky);
+    settings.compensateStarDrift = true;
+    settings.mask = DetectionMask({DetectionMask::rectangle(0, 28, 80, 32)});
+    FlashDetector detector(settings);
+    std::mt19937 random(101);
+    for (uint64_t i = 0; i < 23; ++i)
+    {
+        const auto frame = skyFrame(80, 60, i, 25, random, [i](int x, int y) {
+            if (i == 20 && y >= 28) return 200.0;
+            if (i == 22 && y >= 22 && y < 27 && x > 25 && x < 42) return 150.0;
+            return 0.0;
+        });
+        FrameShift shift{ShiftMode::Subpixel, 0.5, i >= 18 ? 5.5 : 3.5,
+            StabilizationState::Locked, StabilizationMethod::StarField};
+        detector.analyze(*frame, {DetectionOverlay::Mask, -1, -1, true}, shift);
+        if (i == 20)
+        {
+            QVERIFY(detector.candidates().empty());
+            const auto view = detector.view();
+            QVERIFY(view.map && view.map->values[28 * 80 + 40] == 1.0f);
+        }
+        if (i == 22)
+        {
+            QVERIFY(!detector.candidates().empty());
+            QVERIFY(detector.candidates().front().peakY < 28);
+        }
+        detector.updateReference(*frame);
+    }
+}
+
+void SkyTest::starDriftTracksAcrossLongerFrameIntervals()
+{
+    StarDriftTracker tracker;
+    std::mt19937 random(102);
+    int locked = 0;
+    for (uint64_t i = 0; i < 16; ++i)
+    {
+        const auto frame = skyFrame(300, 210, i, 1, random, [i](int x, int y) {
+            // The next exposure has moved the stars 15 pixels. The fixed
+            // isolated bright pixel in each tile competes for anchor selection.
+            if (x % 100 == 24 && y % 70 == 46) return 235.0;
+            const int dx = (x + 300 - static_cast<int>(15 * i)) % 73 - 32;
+            const int dy = y % 64 - 28;
+            return 175 * std::exp(-dx * dx / 9.0 - dy * dy / 4.0);
+        });
+        const auto step = tracker.step(*frame, {});
+        if (step.shift.state == StabilizationState::Locked)
+        {
+            ++locked;
+            if (i >= 10) QVERIFY(std::abs(step.shift.driftSpeed - 15) < 2.0);
+        }
+    }
+    QVERIFY(locked >= 13);
+}
 
 // Done-when 2 and 8: a 3-pixel-wide streak at 45 degrees, 20 pixels a frame.
 void SkyTest::aDiagonalStreakFiresOnlyInSkyMode()

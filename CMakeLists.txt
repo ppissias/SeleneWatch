@@ -74,6 +74,7 @@ add_library(selenewatch_core STATIC
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
     src/session/session.cpp src/session/blip_injector.cpp src/session/clock_check.cpp src/session/session_end.cpp
     src/session/frame_stabilizer.cpp
+    src/session/star_drift_tracker.cpp
 )
 target_include_directories(selenewatch_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(selenewatch_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR})

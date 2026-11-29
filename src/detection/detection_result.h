@@ -27,7 +27,7 @@ enum class ChangeKind { Rise, LargeRise, Fall, LargeFall };
 
 // Feature-50: runtime shift stabilization state, active estimator, and why it was chosen.
 enum class StabilizationState { Off, Locked, GraceHold, LostFallback };
-enum class StabilizationMethod { None, FeatureLock, DiskCentroid };
+enum class StabilizationMethod { None, FeatureLock, DiskCentroid, StarField };
 enum class StabilizationSource { None, IsolatedDisk, GuidingBox, AutoPatch };
 
 [[nodiscard]] inline const char* stabilizationStateName(StabilizationState state)
@@ -49,6 +49,7 @@ enum class StabilizationSource { None, IsolatedDisk, GuidingBox, AutoPatch };
     case StabilizationMethod::None: return "none";
     case StabilizationMethod::FeatureLock: return "feature_lock";
     case StabilizationMethod::DiskCentroid: return "disk_centroid";
+    case StabilizationMethod::StarField: return "star_field";
     }
     return "none";
 }
@@ -101,6 +102,7 @@ struct DetectionSummary
     double stabilizationDx{0};
     double stabilizationDy{0};
     double stabilizationMs{0};
+    double starDriftSpeed{0}; // Pixels per second of source time.
     int stabilizationLockX{0};
     int stabilizationLockY{0};
     int stabilizationLockWidth{0};

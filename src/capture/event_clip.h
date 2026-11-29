@@ -50,6 +50,7 @@ struct ClipTrigger
     StabilizationMethod stabilizationMethod{StabilizationMethod::None};
     double stabilizationDx{0};
     double stabilizationDy{0};
+    double starDriftSpeed{0}; // Measured sky drift in pixels per second.
 };
 
 // A patch or large change in the clip that reached the release limit and

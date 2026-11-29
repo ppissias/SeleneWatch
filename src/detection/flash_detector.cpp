@@ -105,6 +105,14 @@ struct ShiftedView
         return rx >= rxMin && rx < rxMax && ry >= ryMin && ry < ryMax;
     }
 
+    [[nodiscard]] bool samplesMaskedPixel(int rx, int ry, const BudgetVector<uint8_t>& mask) const
+    {
+        if (mask.empty()) return false;
+        const size_t first = static_cast<size_t>(ry + oy) * width + (rx + ox);
+        const size_t lastRow = first + static_cast<size_t>(dyStep) * width;
+        return mask[first] || mask[first + dxStep] || mask[lastRow] || mask[lastRow + dxStep];
+    }
+
     [[nodiscard]] float rawAt(size_t i) const
     {
         switch (format)
@@ -264,7 +272,7 @@ FlashDetector::FlashDetector(DetectionSettings settings, MemoryBudget budget)
       grid_(BudgetAllocator<float>(budget_)), thresholdPixels_(BudgetAllocator<size_t>(budget_)),
       thresholdSigma_(BudgetAllocator<float>(budget_)), visited_(BudgetAllocator<uint8_t>(budget_)),
       pending_(BudgetAllocator<size_t>(budget_)), protected_(BudgetAllocator<uint8_t>(budget_)),
-      masked_(BudgetAllocator<uint8_t>(budget_))
+      masked_(BudgetAllocator<uint8_t>(budget_)), starReferenceValid_(BudgetAllocator<uint8_t>(budget_))
 {
     setSettings(settings);
 }
@@ -293,8 +301,10 @@ void FlashDetector::rearm()
 
 void FlashDetector::reset(bool releaseBuffers)
 {
+    starReferenceValid_.clear();
     if (releaseBuffers)
     {
+        starReferenceValid_ = BudgetVector<uint8_t>(starReferenceValid_.get_allocator());
         mean_ = BudgetVector<float>(mean_.get_allocator());
         variance_ = BudgetVector<float>(variance_.get_allocator());
         grid_ = BudgetVector<float>(grid_.get_allocator());
@@ -346,6 +356,7 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
     summary_.stabilizationDx = shift.dx;
     summary_.stabilizationDy = shift.dy;
     summary_.stabilizationMs = shift.estimatorMs;
+    summary_.starDriftSpeed = shift.driftSpeed;
     summary_.stabilizationLockX = shift.lockX;
     summary_.stabilizationLockY = shift.lockY;
     summary_.stabilizationLockWidth = shift.lockWidth;
@@ -357,6 +368,7 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
     if (!(frameInterval_ > 0) || !std::isfinite(frameInterval_)) frameInterval_ = 1.0/30;
     frameInterval_ = std::min(frameInterval_, 10.0);
 
+    const bool starsAligned = shift.method == StabilizationMethod::StarField && shift.mode != ShiftMode::Off;
     const auto syncMaskAndCeiling = [&](float& outCeiling) -> bool {
         if (settings_.mask != maskBuiltFor_ || maskWidth_ != width_ || maskHeight_ != height_)
         {
@@ -369,6 +381,42 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
             ? static_cast<float>(settings_.ignoreAboveShare * (format_ == PixelFormat::Mono16 ? (1 << bits_) - 1 : 255))
             : std::numeric_limits<float>::infinity();
         return !masked_.empty();
+    };
+    size_t eligibleStarPixels = 0;
+    const auto prepareStarReference = [&] {
+        if (!starsAligned) return;
+        float ceiling;
+        syncMaskAndCeiling(ceiling);
+        if (starReferenceValid_.size() != pixels) starReferenceValid_.assign(pixels, 0);
+        for (int ry = 0; ry < height_; ++ry)
+        {
+            const size_t start = static_cast<size_t>(ry) * width_;
+            const auto row = starReferenceValid_.begin() + start;
+            if (ry < view.ryMin || ry >= view.ryMax)
+            {
+                std::fill(row, row + width_, 0);
+                continue;
+            }
+            std::fill(row, row + view.rxMin, 0);
+            std::fill(row + view.rxMax, row + width_, 0);
+            for (int rx = view.rxMin; rx < view.rxMax; ++rx)
+            {
+                const size_t i = start + rx;
+                if (view.samplesMaskedPixel(rx, ry, masked_))
+                {
+                    starReferenceValid_[i] = 0;
+                    protected_[i] = 1;
+                }
+                else if (!starReferenceValid_[i])
+                {
+                    mean_[i] = view.sampleOne(rx, ry);
+                    variance_[i] = 0;
+                    starReferenceValid_[i] = 1;
+                    protected_[i] = 1;
+                }
+                else ++eligibleStarPixels;
+            }
+        }
     };
     const auto fillMaskOverlay = [&] {
         if (!display.makeMap || display.overlay != DetectionOverlay::Mask) return;
@@ -388,7 +436,8 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
                 {
                     const size_t i = rowOff + rx;
                     const int nx = std::clamp(rx + view.nativeDx, 0, width_ - 1);
-                    map->values[mapRowOff + nx] = ((masking && masked_[i]) || mean_[i] > ceiling) ? 1.0f : 0.0f;
+                    const bool excluded = starsAligned ? view.samplesMaskedPixel(rx, ry, masked_) : masking && masked_[i];
+                    map->values[mapRowOff + nx] = (excluded || mean_[i] > ceiling) ? 1.0f : 0.0f;
                 }
             }
             map_ = std::move(map);
@@ -415,6 +464,8 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
         active_.clear();
         history_.clear();
         largeChange_ = {}; holdAll_ = false;
+        starReferenceValid_.clear();
+        prepareStarReference();
         if (warmupEnabled_)
         {
             const double warmupTarget = std::clamp(settings_.referenceTimeConstantSeconds, 0.0, kMaxWarmupSeconds);
@@ -427,6 +478,7 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
     else
     {
         firstFrame_ = false;
+        prepareStarReference();
         const double warmupTarget = warmupEnabled_
             ? std::clamp(settings_.referenceTimeConstantSeconds, 0.0, kMaxWarmupSeconds)
             : 0.0;
@@ -449,7 +501,9 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
         // Feature-11 & Feature-31: polygon mask plus brightness ceiling (sunlit side).
         float ceiling = std::numeric_limits<float>::infinity();
         const bool masking = syncMaskAndCeiling(ceiling);
-        const auto isMasked = [&](size_t i) { return (masking && masked_[i]) || mean_[i] > ceiling; };
+        const auto isMasked = [&](size_t i) {
+            return (starsAligned ? protected_[i] != 0 : masking && masked_[i]) || mean_[i] > ceiling;
+        };
 
         // Median absolute deviation on a bounded grid within the valid overlap.
         // Removing the median difference keeps a uniform brightness step out of
@@ -469,7 +523,7 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
                 const size_t i = static_cast<size_t>(ry) * width_ + rx;
                 if (!isMasked(i)) grid_.push_back(view.sampleOne(rx, ry) - mean_[i]);
             }
-            if (grid_.empty())
+            if (grid_.empty() && !starsAligned)
             {
                 for (size_t k = 0; k < validPixels; k += step)
                 {
@@ -668,15 +722,16 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
         // so a flash does not raise the noise of the frames after it.
         const double largeShare = falls ? settings_.darkeningShare : settings_.brighteningShare;
         holdAll_ = false;
-        if (largeShare > 0 && unmaskedPixels_ > 0
-            && static_cast<double>(whole.brightPixels) >= largeShare * static_cast<double>(unmaskedPixels_))
+        const size_t eligible = starsAligned ? eligibleStarPixels : unmaskedPixels_;
+        if (largeShare > 0 && eligible > 0
+            && static_cast<double>(whole.brightPixels) >= largeShare * static_cast<double>(eligible))
         {
             LargeChange& state = largeChange_;
             if (!state.active) { state.onset = frame.frameIndex; state.seconds = 0; }
             else state.seconds += frameInterval_;
             DetectionSummary measured = whole;
             measured.change = falls ? ChangeKind::LargeFall : ChangeKind::LargeRise;
-            measured.share = static_cast<double>(whole.brightPixels) / static_cast<double>(unmaskedPixels_);
+            measured.share = static_cast<double>(whole.brightPixels) / static_cast<double>(eligible);
             measured.medianDifferenceAdu = centre;
             measured.passed = true;
             measured.triggered = !state.active;
@@ -800,6 +855,7 @@ void FlashDetector::recenterReference(int stepX, int stepY, const Frame& frame, 
                 const size_t srcIdx = srcRow + srcX;
                 mean_[dstIdx] = mean_[srcIdx];
                 variance_[dstIdx] = variance_[srcIdx];
+                if (!starReferenceValid_.empty()) starReferenceValid_[dstIdx] = starReferenceValid_[srcIdx];
             }
             else
             {
@@ -814,6 +870,7 @@ void FlashDetector::recenterReference(int stepX, int stepY, const Frame& frame, 
                     mean_[dstIdx] = 0.0f;
                 }
                 variance_[dstIdx] = 0.0f;
+                if (!starReferenceValid_.empty()) starReferenceValid_[dstIdx] = 0;
             }
         }
     }
@@ -865,6 +922,14 @@ void FlashDetector::difference(const Frame& frame, BudgetVector<float>& values) 
 double FlashDetector::pixelNoise(size_t pixel) const
 {
     if (pixel >= variance_.size() || !summary_.ready) return 0;
+    if (lastShift_.method == StabilizationMethod::StarField && lastShift_.mode != ShiftMode::Off)
+    {
+        const int x = static_cast<int>(pixel % width_) - static_cast<int>(std::lround(lastShift_.dx));
+        const int y = static_cast<int>(pixel / width_) - static_cast<int>(std::lround(lastShift_.dy));
+        if (x < 0 || x >= width_ || y < 0 || y >= height_) return 0;
+        pixel = static_cast<size_t>(y) * width_ + x;
+        if (!starReferenceValid_[pixel]) return 0;
+    }
     const double floor = summary_.noiseFloor;
     return std::sqrt(std::max(static_cast<double>(variance_[pixel]), floor * floor));
 }
@@ -874,5 +939,6 @@ size_t FlashDetector::workingBytes(size_t pixels, const DetectionSettings& setti
     // Reference and variance, the protected and mask maps, and the bounded
     // sparse search for the patches of the one direction looked for.
     const size_t sparse = std::max(size_t{4096}, static_cast<size_t>(settings.patchMaxPixels()) * 4);
-    return pixels * (2 * sizeof(float) + 2) + sparse * (sizeof(size_t) + sizeof(float) + 1 + sizeof(size_t)) + 4096 * sizeof(float);
+    return pixels * (2 * sizeof(float) + 2 + static_cast<size_t>(settings.compensateStarDrift))
+        + sparse * (sizeof(size_t) + sizeof(float) + 1 + sizeof(size_t)) + 4096 * sizeof(float);
 }

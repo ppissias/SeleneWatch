@@ -54,6 +54,8 @@ There are two ways to watch:
 - **Fast events**, with exposures up to 40 ms: meteors, lightning and anything that moves, with its path frame by frame.
 - **Slow and faint**, with exposures up to 2 seconds: faint light that lasts, such as aurora or airglow, with a time-lapse of the whole night beside it.
 
+For a long lens on a fixed tripod, **Compensate for star drift** helps the detector follow the stars as they move. [Watching the sky](MANUAL.md#2-watching-the-sky)
+
 In the morning, a report lists the night's events. It groups them by what was measured, not by guesses: **brief** (everything in one place within a fifth of a second, such as a meteor), **moving** (along a straight line, such as an aircraft), **wide** (a large part of the sky at once, such as lightning) and **other**. A long aircraft crossing saved as several clips is shown as one event. Each event shows its frames, plays its animation, and opens the original video in your SER player.
 
 <p align="center">

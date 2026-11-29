@@ -194,6 +194,7 @@ ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, bool 
     trigger.stabilizationMethod=measured.stabilizationMethod;
     trigger.stabilizationDx=measured.stabilizationDx;
     trigger.stabilizationDy=measured.stabilizationDy;
+    trigger.starDriftSpeed=measured.starDriftSpeed;
     return trigger;
 }
 

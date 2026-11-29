@@ -294,6 +294,7 @@ private slots:
     void aBrighterSkyLowersGainFirst();
     void twoMeasurementsGiveTheBlackLevel();
     void aFullyMaskedSkyGivesNoSuggestion();
+    void skyCameraRoundsMeasureBrightnessAndNoiseOutsideTheMask();
     void theFollowersLimitsAreOffered();
     void theLoopReachesEachAimInAFewRounds();
     void theLoopLearnsAnyGainCurve();
@@ -633,6 +634,28 @@ void AutoTuneTest::aFullyMaskedSkyGivesNoSuggestion()
     QVERIFY(s.verdict.find("mask covers the whole frame") != std::string::npos);
     const TuneArea masked = skyArea(DetectionMask({DetectionMask::rectangle(0, 0, kWidth, kHeight)}), kWidth, kHeight);
     QVERIFY(!measureBrightness(*flat([](int, int) { return 40.0; }), masked, false));
+}
+
+void AutoTuneTest::skyCameraRoundsMeasureBrightnessAndNoiseOutsideTheMask()
+{
+    DetectionSettings settings = quickSettings();
+    settings.mask = DetectionMask({DetectionMask::rectangle(0, 0, kWidth, 3 * kHeight / 4)});
+    Replay replay(settings);
+    TuneWatchRequest request;
+    request.kind = TuneWatchRequest::Kind::Brightness;
+    request.seconds = 1;
+    request.settings = settings;
+    request.area = skyArea(settings.mask, kWidth, kHeight);
+    replay.watch.start(request);
+    replay.run(60, [](uint64_t i, int, int y) {
+        return y < 3 * kHeight / 4 ? (i % 2 ? 180.0 : 80.0) : -30.0;
+    });
+    const auto status = replay.watch.status();
+    QCOMPARE(status.state, TuneWatchStatus::State::Finished);
+    QVERIFY(status.brightness);
+    QVERIFY(std::abs(status.brightness->level * 255 - 20) < 1);
+    QVERIFY(status.brightness->atMax == 0);
+    QVERIFY(status.brightness->noise * 255 > 1 && status.brightness->noise * 255 < 3);
 }
 
 void AutoTuneTest::theFollowersLimitsAreOffered()

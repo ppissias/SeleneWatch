@@ -77,11 +77,12 @@
     if (watch != Watch::MoonFlashes) settings.ignoreAboveShare = 0;
     if (watchTarget(watch) == Target::Sky)
     {
-        // Fixed-camera Sky watches have fixed horizon masks and intentionally drifting stars.
+        // Sky uses its own star estimator and keeps the horizon mask camera-fixed.
         settings.stabilizeDetection = false;
     }
     if (watchTarget(watch) != Target::Sky)
     {
+        settings.compensateStarDrift = false;
         settings.brighteningShare = 0;
         settings.releaseSeconds = 0;
         settings.mask = {};

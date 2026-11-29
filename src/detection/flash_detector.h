@@ -29,6 +29,9 @@ struct FrameShift
     // Current-frame visual bounds of the active stabilization lock (AutoPatch
     // or IsolatedDisk) so the preview can show where stabilization locked.
     int lockX{0}, lockY{0}, lockWidth{0}, lockHeight{0};
+    double driftSpeed{0}; // Pixels per second of source time, measured for the Sky watch.
+    int recenterX{0}, recenterY{0}; // Reference change already applied to the live detector.
+    bool referenceReset{false};
 };
 
 // Feature-9: per-pixel running reference and variance, in native sample
@@ -116,6 +119,7 @@ private:
     BudgetVector<uint8_t> protected_;
     // Feature-11: the mask as pixels, built for one mask and frame size.
     BudgetVector<uint8_t> masked_;
+    BudgetVector<uint8_t> starReferenceValid_; // Shifted sky reference pixels visible on the previous frame.
     DetectionMask maskBuiltFor_;
     int maskWidth_{0}, maskHeight_{0};
     size_t unmaskedPixels_{0};

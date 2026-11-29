@@ -50,6 +50,7 @@ struct DetectionSettings
     // (off by default; always off on fixed-camera Sky watches). Raw saved
     // frames remain untouched.
     bool stabilizeDetection{false};
+    bool compensateStarDrift{false}; // Sky only. Align the detector's reference to the star field.
 
     // Feature-45: the patch limits of the change the detector looks for, the
     // dark ones with darkening.
