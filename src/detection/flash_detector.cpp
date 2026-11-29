@@ -272,7 +272,7 @@ FlashDetector::FlashDetector(DetectionSettings settings, MemoryBudget budget)
       grid_(BudgetAllocator<float>(budget_)), thresholdPixels_(BudgetAllocator<size_t>(budget_)),
       thresholdSigma_(BudgetAllocator<float>(budget_)), visited_(BudgetAllocator<uint8_t>(budget_)),
       pending_(BudgetAllocator<size_t>(budget_)), protected_(BudgetAllocator<uint8_t>(budget_)),
-      masked_(BudgetAllocator<uint8_t>(budget_)), starReferenceValid_(BudgetAllocator<uint8_t>(budget_))
+      masked_(BudgetAllocator<uint8_t>(budget_)), starReferenceAge_(BudgetAllocator<uint8_t>(budget_))
 {
     setSettings(settings);
 }
@@ -301,10 +301,10 @@ void FlashDetector::rearm()
 
 void FlashDetector::reset(bool releaseBuffers)
 {
-    starReferenceValid_.clear();
+    starReferenceAge_.clear();
     if (releaseBuffers)
     {
-        starReferenceValid_ = BudgetVector<uint8_t>(starReferenceValid_.get_allocator());
+        starReferenceAge_ = BudgetVector<uint8_t>(starReferenceAge_.get_allocator());
         mean_ = BudgetVector<float>(mean_.get_allocator());
         variance_ = BudgetVector<float>(variance_.get_allocator());
         grid_ = BudgetVector<float>(grid_.get_allocator());
@@ -383,15 +383,16 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
         return !masked_.empty();
     };
     size_t eligibleStarPixels = 0;
+    const uint8_t starWarmup = starWarmupFrames();
     const auto prepareStarReference = [&] {
         if (!starsAligned) return;
         float ceiling;
         syncMaskAndCeiling(ceiling);
-        if (starReferenceValid_.size() != pixels) starReferenceValid_.assign(pixels, 0);
+        if (starReferenceAge_.size() != pixels) starReferenceAge_.assign(pixels, 0);
         for (int ry = 0; ry < height_; ++ry)
         {
             const size_t start = static_cast<size_t>(ry) * width_;
-            const auto row = starReferenceValid_.begin() + start;
+            const auto row = starReferenceAge_.begin() + start;
             if (ry < view.ryMin || ry >= view.ryMax)
             {
                 std::fill(row, row + width_, 0);
@@ -404,17 +405,17 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
                 const size_t i = start + rx;
                 if (view.samplesMaskedPixel(rx, ry, masked_))
                 {
-                    starReferenceValid_[i] = 0;
-                    protected_[i] = 1;
+                    starReferenceAge_[i] = 0;
+                    protected_[i] = kNotLearning;
                 }
-                else if (!starReferenceValid_[i])
+                else if (!starReferenceAge_[i])
                 {
                     mean_[i] = view.sampleOne(rx, ry);
                     variance_[i] = 0;
-                    starReferenceValid_[i] = 1;
-                    protected_[i] = 1;
+                    starReferenceAge_[i] = 1;
+                    protected_[i] = kNotLearning;
                 }
-                else ++eligibleStarPixels;
+                else if (starReferenceAge_[i] >= starWarmup) ++eligibleStarPixels;
             }
         }
     };
@@ -464,7 +465,7 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
         active_.clear();
         history_.clear();
         largeChange_ = {}; holdAll_ = false;
-        starReferenceValid_.clear();
+        starReferenceAge_.clear();
         prepareStarReference();
         if (warmupEnabled_)
         {
@@ -502,7 +503,8 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
         float ceiling = std::numeric_limits<float>::infinity();
         const bool masking = syncMaskAndCeiling(ceiling);
         const auto isMasked = [&](size_t i) {
-            return (starsAligned ? protected_[i] != 0 : masking && masked_[i]) || mean_[i] > ceiling;
+            return (starsAligned ? protected_[i] != 0 || starReferenceAge_[i] < starWarmup : masking && masked_[i])
+                || mean_[i] > ceiling;
         };
 
         // Median absolute deviation on a bounded grid within the valid overlap.
@@ -700,7 +702,7 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
                     if (!released)
                         for (int py = std::max(0, y0 - 1); py <= std::min(height_ - 1, y1 + 1); ++py)
                             std::fill(protected_.begin() + static_cast<ptrdiff_t>(py) * width_ + std::max(0, x0 - 1),
-                                protected_.begin() + static_cast<ptrdiff_t>(py) * width_ + std::min(width_, x1 + 2), uint8_t{1});
+                                protected_.begin() + static_cast<ptrdiff_t>(py) * width_ + std::min(width_, x1 + 2), kProtectedPatch);
                 }
                 const int priority = measured.triggered ? 3 : measured.firing ? 2 : passes ? 1 : 0;
                 if (priority > bestPriority || (priority == bestPriority && measured.peakSigma > best.peakSigma))
@@ -755,7 +757,7 @@ bool FlashDetector::analyze(const Frame& frame, DetectionDisplayRequest display,
     summary_.newCandidates = candidates_.size(); summary_.activePatches = active_.size();
     // A held brightening protects every pixel, so nothing learns this frame.
     summary_.protectedPixels = holdAll_ ? mean_.size()
-        : static_cast<size_t>(std::count(protected_.begin(), protected_.end(), uint8_t{1}));
+        : static_cast<size_t>(std::count(protected_.begin(), protected_.end(), kProtectedPatch));
     summary_.learningFrames = learnedFrames_;
     for (const auto& patch : active_) summary_.longestActiveSeconds = std::max(summary_.longestActiveSeconds, patch.seconds);
     const auto copyContext = [this](DetectionSummary& candidate) {
@@ -798,6 +800,11 @@ void FlashDetector::updateReference(const Frame& frame)
         const float alpha = static_cast<float>(std::max(1.0 / static_cast<double>(learnedFrames_ + 1),
             -std::expm1(-frameInterval_ / settings_.referenceTimeConstantSeconds)));
         const float keep = 1.0f - alpha;
+        // A sky pixel new to the aligned view averages its first frames
+        // evenly, so its own mean and noise are known before it may trigger.
+        const bool starsAligned = lastShift_.method == StabilizationMethod::StarField
+            && lastShift_.mode != ShiftMode::Off && !starReferenceAge_.empty();
+        const uint8_t starWarmup = starWarmupFrames();
         for (int ry = view.ryMin; ry < view.ryMax; ++ry)
         {
             view.fillRow(ry, rowBuf_.data());
@@ -806,9 +813,16 @@ void FlashDetector::updateReference(const Frame& frame)
             {
                 const size_t i = rowOff + rx;
                 if (protected_[i]) continue;
+                float rate = alpha, remain = keep;
+                if (starsAligned && starReferenceAge_[i] < starWarmup)
+                {
+                    rate = std::max(alpha, 1.0f / static_cast<float>(starReferenceAge_[i] + 1));
+                    remain = 1.0f - rate;
+                    ++starReferenceAge_[i];
+                }
                 const float delta = rowBuf_[rx] - mean_[i];
-                mean_[i] += alpha * delta;
-                variance_[i] = keep * (variance_[i] + alpha * delta * delta);
+                mean_[i] += rate * delta;
+                variance_[i] = remain * (variance_[i] + rate * delta * delta);
             }
         }
         if (learnedFrames_ < 1'000'000) ++learnedFrames_;
@@ -855,7 +869,7 @@ void FlashDetector::recenterReference(int stepX, int stepY, const Frame& frame, 
                 const size_t srcIdx = srcRow + srcX;
                 mean_[dstIdx] = mean_[srcIdx];
                 variance_[dstIdx] = variance_[srcIdx];
-                if (!starReferenceValid_.empty()) starReferenceValid_[dstIdx] = starReferenceValid_[srcIdx];
+                if (!starReferenceAge_.empty()) starReferenceAge_[dstIdx] = starReferenceAge_[srcIdx];
             }
             else
             {
@@ -870,7 +884,7 @@ void FlashDetector::recenterReference(int stepX, int stepY, const Frame& frame, 
                     mean_[dstIdx] = 0.0f;
                 }
                 variance_[dstIdx] = 0.0f;
-                if (!starReferenceValid_.empty()) starReferenceValid_[dstIdx] = 0;
+                if (!starReferenceAge_.empty()) starReferenceAge_[dstIdx] = 0;
             }
         }
     }
@@ -928,10 +942,17 @@ double FlashDetector::pixelNoise(size_t pixel) const
         const int y = static_cast<int>(pixel / width_) - static_cast<int>(std::lround(lastShift_.dy));
         if (x < 0 || x >= width_ || y < 0 || y >= height_) return 0;
         pixel = static_cast<size_t>(y) * width_ + x;
-        if (!starReferenceValid_[pixel]) return 0;
+        if (starReferenceAge_[pixel] < starWarmupFrames()) return 0;
     }
     const double floor = summary_.noiseFloor;
     return std::sqrt(std::max(static_cast<double>(variance_[pixel]), floor * floor));
+}
+
+uint8_t FlashDetector::starWarmupFrames() const
+{
+    // About a second of frames, and at least as many as the whole detector's warm-up.
+    const double frames = std::ceil(1.0 / (frameInterval_ > 0 ? frameInterval_ : 1.0 / 30));
+    return static_cast<uint8_t>(std::clamp(frames, static_cast<double>(kMinWarmupFrames), 255.0));
 }
 
 size_t FlashDetector::workingBytes(size_t pixels, const DetectionSettings& settings)

@@ -96,6 +96,7 @@ private slots:
     void starDriftFallsBackAndReacquires();
     void starDriftTracksAcrossLongerFrameIntervals();
     void shiftedSkyKeepsTheMaskAtCameraCoordinates();
+    void aSkyPixelLearnsBeforeItMayTrigger();
     void aMovingPointKeepsFiringPastTheReleaseLimit();
     void aMaskedFlashDoesNotFireAndItsPixelsAreSaved();
     void aClipBelowTheDiskReserveIsLoggedButNotWritten();
@@ -291,29 +292,64 @@ void SkyTest::shiftedSkyKeepsTheMaskAtCameraCoordinates()
     settings.mask = DetectionMask({DetectionMask::rectangle(0, 28, 80, 32)});
     FlashDetector detector(settings);
     std::mt19937 random(101);
-    for (uint64_t i = 0; i < 23; ++i)
+    // Each sky pixel learns for a second (25 frames) before it may trigger.
+    for (uint64_t i = 0; i < 43; ++i)
     {
         const auto frame = skyFrame(80, 60, i, 25, random, [i](int x, int y) {
-            if (i == 20 && y >= 28) return 200.0;
-            if (i == 22 && y >= 22 && y < 27 && x > 25 && x < 42) return 150.0;
+            if (i == 40 && y >= 28) return 200.0;
+            if (i == 42 && y >= 22 && y < 27 && x > 25 && x < 42) return 150.0;
             return 0.0;
         });
-        FrameShift shift{ShiftMode::Subpixel, 0.5, i >= 18 ? 5.5 : 3.5,
+        FrameShift shift{ShiftMode::Subpixel, 0.5, i >= 38 ? 5.5 : 3.5,
             StabilizationState::Locked, StabilizationMethod::StarField};
         detector.analyze(*frame, {DetectionOverlay::Mask, -1, -1, true}, shift);
-        if (i == 20)
+        if (i == 40)
         {
             QVERIFY(detector.candidates().empty());
             const auto view = detector.view();
             QVERIFY(view.map && view.map->values[28 * 80 + 40] == 1.0f);
         }
-        if (i == 22)
+        if (i == 42)
         {
             QVERIFY(!detector.candidates().empty());
             QVERIFY(detector.candidates().front().peakY < 28);
         }
         detector.updateReference(*frame);
     }
+}
+
+// A twinkling star drifts out of the camera-fixed mask, two pixels a frame.
+// Its pixels are new to the aligned reference, so they learn their own noise
+// before they may trigger. A flash on pixels that have learned is found.
+void SkyTest::aSkyPixelLearnsBeforeItMayTrigger()
+{
+    DetectionSettings settings = defaultDetectionSettings(Watch::Sky);
+    settings.compensateStarDrift = true;
+    settings.mask = DetectionMask({DetectionMask::rectangle(120, 0, 80, 60)});
+    FlashDetector detector(settings);
+    std::mt19937 random(103);
+    std::uniform_real_distribution<double> twinkle(0.7, 1.3);
+    bool flashFound = false;
+    for (uint64_t i = 0; i <= 50; ++i)
+    {
+        const double dx = -2.0 * static_cast<double>(i);
+        const double brightness = 150 * twinkle(random);
+        const auto frame = skyFrame(200, 60, i, 25, random, [&](int x, int y) {
+            const double r2 = (x - (160 + dx)) * (x - (160 + dx)) + (y - 40) * (y - 40);
+            const double star = brightness * std::exp(-r2 / (2 * 2.0 * 2.0));
+            const bool flash = i == 50 && x >= 20 && x < 30 && y >= 10 && y < 15;
+            return star + (flash ? 60.0 : 0.0);
+        });
+        const FrameShift shift{ShiftMode::Subpixel, dx, 0.25, StabilizationState::Locked, StabilizationMethod::StarField};
+        detector.analyze(*frame, {}, shift);
+        for (const auto& candidate : detector.candidates())
+        {
+            if (i == 50 && candidate.peakY < 20) flashFound = true;
+            else QFAIL(qPrintable(QString("frame %1: candidate at %2, %3").arg(i).arg(candidate.peakX).arg(candidate.peakY)));
+        }
+        detector.updateReference(*frame);
+    }
+    QVERIFY(flashFound);
 }
 
 void SkyTest::starDriftTracksAcrossLongerFrameIntervals()

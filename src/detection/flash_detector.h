@@ -116,10 +116,19 @@ private:
     BudgetVector<float> thresholdSigma_;
     BudgetVector<uint8_t> visited_;
     BudgetVector<size_t> pending_;
+    // Pixels that do not learn from this frame: kProtectedPatch around an
+    // active patch, kNotLearning for an aligned sky pixel that is masked or
+    // was just seeded. Only patches count as protected in the summary.
     BudgetVector<uint8_t> protected_;
+    static constexpr uint8_t kProtectedPatch = 1;
+    static constexpr uint8_t kNotLearning = 2;
     // Feature-11: the mask as pixels, built for one mask and frame size.
     BudgetVector<uint8_t> masked_;
-    BudgetVector<uint8_t> starReferenceValid_; // Shifted sky reference pixels visible on the previous frame.
+    // Aligned sky (Feature-54): the frames each shifted reference pixel has
+    // learned since it came into view, 0 when out of view. A pixel learns
+    // its own mean and noise for starWarmupFrames() before it may trigger.
+    BudgetVector<uint8_t> starReferenceAge_;
+    [[nodiscard]] uint8_t starWarmupFrames() const;
     DetectionMask maskBuiltFor_;
     int maskWidth_{0}, maskHeight_{0};
     size_t unmaskedPixels_{0};
