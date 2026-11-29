@@ -59,6 +59,17 @@ struct CaptureWatch
     EventCapture capture;
 };
 
+// Stars on a 73 x 60 pixel lattice, all moved dx pixels to the right, or
+// none when the sky is covered.
+std::shared_ptr<Frame> driftingStars(uint64_t index, double fps, double dx, bool covered, std::mt19937& random)
+{
+    return skyFrame(240, 180, index, fps, random, [dx, covered](int x, int y) {
+        if (covered) return 0.0;
+        const double sx = std::fmod(x - dx + 7300.0, 73.0) - 36, sy = y % 60 - 30 + 0.2 * std::floor((x - dx) / 73.0);
+        return 175 * std::exp(-(sx * sx + sy * sy) / (2 * 1.4 * 1.4));
+    });
+}
+
 QString contents(const QString& path)
 {
     QFile file(path);
@@ -95,6 +106,8 @@ private slots:
     void starDriftKeepsTrailsAndReducesFalseCandidates();
     void starDriftFallsBackAndReacquires();
     void starDriftTracksAcrossLongerFrameIntervals();
+    void starDriftCoastsThroughABriefLoss_data();
+    void starDriftCoastsThroughABriefLoss();
     void shiftedSkyKeepsTheMaskAtCameraCoordinates();
     void aSkyPixelLearnsBeforeItMayTrigger();
     void aMovingPointKeepsFiringPastTheReleaseLimit();
@@ -375,6 +388,56 @@ void SkyTest::starDriftTracksAcrossLongerFrameIntervals()
         }
     }
     QVERIFY(locked >= 13);
+}
+
+// The stars move 15 pixels a second and disappear for a moment: 0.4 s of a
+// fast watch, or one frame of a slow one. The shift keeps following them at
+// their measured speed and the lock continues without a new reference.
+void SkyTest::starDriftCoastsThroughABriefLoss_data()
+{
+    QTest::addColumn<double>("fps");
+    QTest::addColumn<int>("frames");
+    QTest::addColumn<int>("coveredFrom");
+    QTest::addColumn<int>("covered");
+    QTest::newRow("fast") << 30.0 << 180 << 150 << 12;
+    QTest::newRow("slow") << 1.0 << 20 << 12 << 1;
+}
+
+void SkyTest::starDriftCoastsThroughABriefLoss()
+{
+    QFETCH(double, fps);
+    QFETCH(int, frames);
+    QFETCH(int, coveredFrom);
+    QFETCH(int, covered);
+    StarDriftTracker tracker;
+    std::mt19937 random(104);
+    double moved = 0, before = 0, worst = 0;
+    for (int i = 0; i < frames; ++i)
+    {
+        const double dx = 15.0 * i / fps;
+        const bool hidden = i >= coveredFrom && i < coveredFrom + covered;
+        const auto frame = driftingStars(static_cast<uint64_t>(i), fps, dx, hidden, random);
+        const auto step = tracker.step(*frame, {});
+        moved += step.recenterStepX;
+        const double error = step.shift.dx + moved - dx;
+        if (i == coveredFrom - 1)
+        {
+            QCOMPARE(step.shift.state, StabilizationState::Locked);
+            before = error;
+        }
+        if (hidden)
+        {
+            QCOMPARE(step.shift.state, StabilizationState::GraceHold);
+            worst = std::max(worst, std::abs(error - before));
+        }
+        if (i >= coveredFrom + covered)
+        {
+            QVERIFY(!step.resetDetector);
+            QCOMPARE(step.shift.state, StabilizationState::Locked);
+        }
+    }
+    qInfo("largest coasting error %.2f px", worst);
+    QVERIFY(worst < 1.0);
 }
 
 // Done-when 2 and 8: a 3-pixel-wide streak at 45 degrees, 20 pixels a frame.

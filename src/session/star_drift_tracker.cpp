@@ -111,6 +111,7 @@ void StarDriftTracker::reset()
     width_ = height_ = 0;
     anchorX_ = anchorY_ = shiftX_ = shiftY_ = speedX_ = speedY_ = 0;
     sinceAnchors_ = lostSeconds_ = 0;
+    speedSamples_ = 0;
     consecutiveMatches_ = 0;
     lastTime_.reset();
     state_ = StabilizationState::Off;
@@ -205,11 +206,13 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
 
     std::array<double, 9> x{}, y{};
     size_t matches = 0;
-    const double expectedX = shiftX_ - anchorX_ + speedX_ * dt;
-    const double expectedY = shiftY_ - anchorY_ + speedY_ * dt;
+    // The stars keep their speed through frames without a measurement.
+    const double sinceMeasured = dt + lostSeconds_;
+    const double expectedX = shiftX_ - anchorX_ + speedX_ * sinceMeasured;
+    const double expectedY = shiftY_ - anchorY_ + speedY_ * sinceMeasured;
     // A site with long exposures can have tens of pixels of drift between
     // frames before the speed has settled. Keep the search bounded.
-    const int radius = kSearch + std::min(32, static_cast<int>(16 * dt));
+    const int radius = kSearch + std::min(32, static_cast<int>(16 * sinceMeasured));
     const int cell = isMosaic(frame) ? 2 : 1;
     for (const Anchor& anchor : anchors_)
     {
@@ -250,10 +253,13 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
         if (dt > 0)
         {
             // A time average of the measured displacement suppresses seeing
-            // in the speed readout without smoothing the actual alignment.
-            const double alpha = -std::expm1(-dt / 3.0);
-            speedX_ += alpha * ((newX - shiftX_) / (dt + lostSeconds_) - speedX_);
-            speedY_ += alpha * ((newY - shiftY_) / (dt + lostSeconds_) - speedY_);
+            // in the speed without smoothing the actual alignment. The first
+            // measurements are averaged evenly, so the speed is usable for
+            // coasting within a second of the first lock.
+            ++speedSamples_;
+            const double alpha = std::max(1.0 / speedSamples_, -std::expm1(-dt / 3.0));
+            speedX_ += alpha * ((newX - shiftX_) / sinceMeasured - speedX_);
+            speedY_ += alpha * ((newY - shiftY_) / sinceMeasured - speedY_);
         }
         shiftX_ = newX; shiftY_ = newY;
         lostSeconds_ = 0;
@@ -277,7 +283,9 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
     {
         consecutiveMatches_ = 0;
         lostSeconds_ += dt;
-        if (wasAligned && lostSeconds_ <= FrameStabilizer::kDefaultGraceSeconds)
+        // A slow watch's frames are seconds apart: hold through one missed frame.
+        const double grace = std::max(FrameStabilizer::kDefaultGraceSeconds, 2 * dt);
+        if (wasAligned && lostSeconds_ <= grace)
             state_ = StabilizationState::GraceHold;
         else
         {
@@ -289,8 +297,11 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
             if (wasAligned || state_ == StabilizationState::LostFallback) state_ = StabilizationState::LostFallback;
             if (sinceAnchors_ >= 1)
             {
+                // New stars start a new measurement. The sky's speed on a
+                // fixed tripod does not change, so it is kept.
                 anchors_.clear();
-                shiftX_ = shiftY_ = speedX_ = speedY_ = 0;
+                shiftX_ = shiftY_ = 0;
+                lostSeconds_ = 0;
                 findAnchors(frame);
                 sinceAnchors_ = 0;
             }
@@ -307,8 +318,10 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
         shiftX_ -= result.recenterStepX; shiftY_ -= result.recenterStepY;
         anchorX_ -= result.recenterStepX; anchorY_ -= result.recenterStepY;
     }
-    result.shift = {aligned ? ShiftMode::Subpixel : ShiftMode::Off, aligned ? shiftX_ : 0, aligned ? shiftY_ : 0,
-        state_, StabilizationMethod::StarField};
+    // While holding, the stars are taken to keep moving at their measured speed.
+    const double coast = state_ == StabilizationState::GraceHold ? lostSeconds_ : 0;
+    result.shift = {aligned ? ShiftMode::Subpixel : ShiftMode::Off, aligned ? shiftX_ + speedX_ * coast : 0,
+        aligned ? shiftY_ + speedY_ * coast : 0, state_, StabilizationMethod::StarField};
     result.shift.estimatorMs = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
     result.shift.driftSpeed = std::hypot(speedX_, speedY_);
     return result;

@@ -1186,7 +1186,7 @@ void DetectionPanel::setView(const DetectionView& view)
             stabilizeStatus_->setText(QString("Star drift: tracking · %1 px/s").arg(summary.starDriftSpeed, 0, 'f', 1));
             break;
         case StabilizationState::GraceHold:
-            stabilizeStatus_->setText("Star drift: holding the last measured shift");
+            stabilizeStatus_->setText("Star drift: stars lost for a moment · following at the measured speed");
             break;
         case StabilizationState::LostFallback:
             stabilizeStatus_->setText("Star drift: lost · ordinary sky detection");
