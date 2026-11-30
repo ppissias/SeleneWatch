@@ -160,25 +160,85 @@ private slots:
         trigger.onsetFrameIndex = trigger.triggerFrameIndex = 1;
         clip.triggers = {trigger};
         clip.site.site = "station </script>";
-        const auto worksheet = [&] {
-            const QString note = writeFlashPhotometry(QDir(dir.path()),clip);
-            if (!note.contains("1 candidate")) return QJsonObject{};
-            const QString html = read(dir.filePath("flash-1.html"));
+        clip.site.focalLengthMm = 2000.0;
+        clip.site.pixelSizeUm = 3.75;
+        clip.stream.serial = "SN-123";
+        clip.stream.offset = "10";
+        clip.stream.sensorBits = "12";
+        clip.stream.sampleLayout = "12-bit low-aligned";
+        const auto worksheetFile = [&](const QString& fileName) {
+            const QString html = read(dir.filePath(fileName));
             const QString json = html.section("<script id=\"data\" type=\"application/json\">",1).section("</script>",0,0);
             return QJsonDocument::fromJson(json.toUtf8()).object();
         };
+        const auto worksheet = [&] {
+            const QString note = writeFlashPhotometry(QDir(dir.path()),clip);
+            if (!note.contains("candidate")) return QJsonObject{};
+            return worksheetFile("flash-1.html");
+        };
         const auto data = worksheet();
+        const QString htmlText = read(dir.filePath("flash-1.html"));
+        QVERIFY(!htmlText.contains("<form"));
+        QVERIFY(htmlText.contains("Download candidate CSV"));
+        QVERIFY(htmlText.contains("Download light curve CSV"));
         QCOMPARE(data["site"].toString(),QString::fromStdString(clip.site.site));
+        QCOMPARE(data["significant_bits"].toInt(),8);
+        QCOMPARE(data["bit_alignment"].toString(),QString("low"));
+        QCOMPARE(data["code_ceiling"].toInt(),255);
+        QCOMPARE(data["camera_serial"].toString(),QString("SN-123"));
+        QCOMPARE(data["camera_offset"].toString(),QString("10"));
+        QCOMPARE(data["sensor_adc_bits"].toString(),QString("12"));
+        QCOMPARE(data["sample_layout_policy"].toString(),QString("12-bit low-aligned"));
+        QCOMPARE(data["stabilization"].toString(),QString("off"));
+        QVERIFY(data["arcsec_per_pixel"].toDouble() > 0.3 && data["arcsec_per_pixel"].toDouble() < 0.45);
         QVERIFY(data["test_data"].toBool());
         auto frames = data["frames"].toArray();
         QCOMPARE(frames.size(),3);
         const auto band = [&](int frame,int channel) { return frames[frame].toObject()["bands"].toArray()[channel].toObject(); };
         QCOMPARE(band(1,0)["pixels"].toInt(),29);
+        QCOMPARE(band(1,0)["aperture_at_ceiling"].toBool(),false);
+        QCOMPARE(band(1,0)["annulus_at_ceiling"].toBool(),false);
         QCOMPARE(band(1,0)["net_adu"].toDouble()-band(0,0)["net_adu"].toDouble(),360.);
         QVERIFY(band(1,0)["background_sigma_adu"].toDouble()>0);
         QCOMPARE(frames[2].toObject()["frame"].toString(),"3");
-        clip.frames = {sample(0,PixelFormat::Mono16,BitAlignment::High),sample(1,PixelFormat::Mono16)};
+
+        // A hot pixel at ceiling in the annulus must be flagged separately and sigma-clipped,
+        // without flagging aperture saturation or biasing the flash excess.
+        auto hot0 = std::make_shared<Frame>(*sample(0));
+        auto hot1 = std::make_shared<Frame>(*flash(1));
+        hot0->data[static_cast<size_t>(11) * 64 + 17] = 255; // r = 6 (inside annulus 5..8)
+        hot1->data[static_cast<size_t>(11) * 64 + 17] = 255;
+        auto sat2 = std::make_shared<Frame>(*sample(2));
+        sat2->data[static_cast<size_t>(11) * 64 + 11] = 255; // r = 0 (inside aperture)
+        clip.frames = {hot0, hot1, sat2};
         frames = worksheet()["frames"].toArray();
+        QCOMPARE(band(0,0)["aperture_at_ceiling"].toBool(),false);
+        QCOMPARE(band(0,0)["annulus_at_ceiling"].toBool(),true);
+        QVERIFY(band(0,0)["sky_used_pixels"].toInt() < band(0,0)["sky_pixels"].toInt());
+        QCOMPARE(band(1,0)["net_adu"].toDouble()-band(0,0)["net_adu"].toDouble(),360.);
+        QCOMPARE(band(2,0)["aperture_at_ceiling"].toBool(),true);
+        QCOMPARE(band(2,0)["annulus_at_ceiling"].toBool(),false);
+
+        // A later trigger whose onset precedes the first trigger's onset must not include
+        // its own onset frame in its pre-onset baseline.
+        ClipTrigger earlier;
+        earlier.peakX = 25;
+        earlier.peakY = 25;
+        earlier.onsetFrameIndex = 1;
+        earlier.triggerFrameIndex = 2;
+        clip.triggers[0].onsetFrameIndex = clip.triggers[0].triggerFrameIndex = 2;
+        clip.triggers.push_back(earlier);
+        QCOMPARE(writeFlashPhotometry(QDir(dir.path()),clip), QString("2 candidate worksheets"));
+        QCOMPARE(worksheetFile("flash-2.html")["baseline_before_frame"].toString(), QString("1"));
+        clip.triggers.resize(1);
+        clip.triggers[0].onsetFrameIndex = clip.triggers[0].triggerFrameIndex = 1;
+
+        clip.frames = {sample(0,PixelFormat::Mono16,BitAlignment::High),sample(1,PixelFormat::Mono16)};
+        const auto mono16Data = worksheet();
+        QCOMPARE(mono16Data["significant_bits"].toInt(),12);
+        QCOMPARE(mono16Data["bit_alignment"].toString(),QString("high"));
+        QCOMPARE(mono16Data["code_ceiling"].toInt(),4095);
+        frames = mono16Data["frames"].toArray();
         QCOMPARE(frames.size(),2);
         for (int c=0;c<3;++c) QCOMPARE(band(0,c),band(1,c));
         clip.frames = {sample(1,PixelFormat::RGB888)};

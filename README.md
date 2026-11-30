@@ -124,7 +124,7 @@ Small meteoroids hit the Moon all the time. On the part of the Moon lit only fai
 
 SeleneWatch tests each pixel against its own noise, so a faint flash on the dark side is noticed, while the bright sunlit side and the glare beside it are left out. Auto-tune sets the camera for the faint earthshine and measures the faintest flash that would be caught, by adding a marked test flash to the real frames. Guiding and the automatic end of the session work as for shadows.
 
-Open a flash in the nightly report to see the marked frame and its light curve. You can export measurements for another station, record lunar coordinates and compare brightness with a reference star. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
+Open a flash in the nightly report to see the marked trigger frame, its native-sample light curve, measured provenance and CSV exports for another station or external calibration. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
 
 <p align="center">
   <img src="docs/images/flash-nasa-2013.gif" alt="Animated preview of the 17 March 2013 Mare Imbrium lunar impact flash on NASA MSFC telescope footage" width="420">

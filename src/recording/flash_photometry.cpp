@@ -16,16 +16,93 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <vector>
 
 namespace
 {
-// Sum and local noise for a centre-inclusion circular aperture and disjoint annulus.
+// Aperture sum, ceiling flags, and annulus samples for one native channel.
 struct Aperture
 {
-    double sum{}, sky{}, skySquares{};
-    int pixels{}, skyPixels{};
-    bool ceiling{};
+    double sum{};
+    int pixels{};
+    bool apertureCeiling{};
+    bool annulusCeiling{};
+    std::vector<int> skySamples;
 };
+
+// Sigma-clipped annulus mean and sample variance so hot pixels or a bright
+// crater rim do not bias the background or inflate its noise estimate.
+struct BackgroundEstimate
+{
+    double mean{};
+    double variance{};
+    int usedPixels{};
+};
+
+double sortedMedian(const std::vector<int>& sorted)
+{
+    const size_t n = sorted.size();
+    return (n % 2 == 1) ? double(sorted[n / 2]) : 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
+}
+
+BackgroundEstimate robustBackground(std::vector<int>& samples, int ceiling)
+{
+    const size_t n = samples.size();
+    const size_t minKeep = std::max<size_t>(2, (n + 1) / 2);
+    std::sort(samples.begin(), samples.end());
+    const double med = sortedMedian(samples);
+
+    std::vector<int> absDev;
+    absDev.reserve(n);
+    for (int v : samples)
+        absDev.push_back(static_cast<int>(std::llround(std::abs(v - med))));
+    std::sort(absDev.begin(), absDev.end());
+    const double mad = sortedMedian(absDev);
+
+    std::vector<int> kept;
+    kept.reserve(n);
+    if (mad > 0.0)
+    {
+        const double cutoff = 3.5 * 1.4826 * mad;
+        for (int v : samples)
+            if (std::abs(v - med) <= cutoff)
+                kept.push_back(v);
+        if (kept.size() < minKeep)
+            kept = samples;
+    }
+    else
+    {
+        for (int v : samples)
+            if (v < ceiling)
+                kept.push_back(v);
+        if (kept.size() < minKeep)
+            kept = samples;
+        for (int iter = 0; iter < 3; ++iter)
+        {
+            double sum = 0.0;
+            for (int v : kept) sum += v;
+            const double mean = sum / kept.size();
+            double sq = 0.0;
+            for (int v : kept) { const double d = v - mean; sq += d * d; }
+            const double sigma = std::sqrt(sq / (kept.size() - 1));
+            if (sigma <= 0.0) break;
+            std::vector<int> next;
+            next.reserve(kept.size());
+            for (int v : kept)
+                if (std::abs(v - mean) <= 3.0 * sigma)
+                    next.push_back(v);
+            if (next.size() == kept.size() || next.size() < minKeep) break;
+            kept = std::move(next);
+        }
+    }
+
+    double sum = 0.0;
+    for (int v : kept) sum += v;
+    const double mean = sum / kept.size();
+    double sq = 0.0;
+    for (int v : kept) { const double d = v - mean; sq += d * d; }
+    return {mean, sq / (kept.size() - 1), static_cast<int>(kept.size())};
+}
 
 QJsonArray measure(const Frame& f, int cx, int cy, int radius, int inner, int outer)
 {
@@ -53,17 +130,16 @@ QJsonArray measure(const Frame& f, int cx, int cy, int radius, int inner, int ou
                     if (f.alignment == BitAlignment::High)
                         sample >>= 16 - f.significantBits;
                 }
-                a.ceiling |= sample >= ceiling;
                 if (r2 <= radius * radius)
                 {
+                    a.apertureCeiling |= sample >= ceiling;
                     a.sum += sample;
                     ++a.pixels;
                 }
                 else
                 {
-                    a.sky += sample;
-                    a.skySquares += double(sample) * sample;
-                    ++a.skyPixels;
+                    a.annulusCeiling |= sample >= ceiling;
+                    a.skySamples.push_back(sample);
                 }
             }
         }
@@ -71,15 +147,19 @@ QJsonArray measure(const Frame& f, int cx, int cy, int radius, int inner, int ou
     QJsonArray result;
     for (int c = 0; c < (rgb || mosaic ? 3 : 1); ++c)
     {
-        const auto& a = bands[c];
-        QJsonObject row{{"pixels", a.pixels}, {"sky_pixels", a.skyPixels}, {"at_ceiling", a.ceiling}};
-        if (a.pixels && a.skyPixels > 1)
+        auto& a = bands[c];
+        const int skyPixels = static_cast<int>(a.skySamples.size());
+        QJsonObject row{{"pixels", a.pixels},
+                        {"sky_pixels", skyPixels},
+                        {"aperture_at_ceiling", a.apertureCeiling},
+                        {"annulus_at_ceiling", a.annulusCeiling}};
+        if (a.pixels && skyPixels > 1)
         {
-            const double mean = a.sky / a.skyPixels;
-            const double variance = std::max(0., (a.skySquares - mean * a.sky) / (a.skyPixels - 1));
-            row["background_adu_per_pixel"] = mean;
-            row["net_adu"] = a.sum - a.pixels * mean;
-            row["background_sigma_adu"] = std::sqrt(variance * a.pixels * (1. + double(a.pixels) / a.skyPixels));
+            const BackgroundEstimate bg = robustBackground(a.skySamples, ceiling);
+            row["sky_used_pixels"] = bg.usedPixels;
+            row["background_adu_per_pixel"] = bg.mean;
+            row["net_adu"] = a.sum - a.pixels * bg.mean;
+            row["background_sigma_adu"] = std::sqrt(bg.variance * a.pixels * (1. + double(a.pixels) / bg.usedPixels));
         }
         result.append(row);
     }
@@ -143,9 +223,11 @@ try
                          {"site", string(clip.site.site)},
                          {"observer", string(clip.site.observer)},
                          {"camera", string(clip.stream.camera)},
+                         {"camera_serial", string(clip.stream.serial)},
                          {"telescope", string(clip.site.telescope)},
                          {"exposure", string(clip.stream.exposure)},
                          {"camera_gain_setting", string(clip.stream.gain)},
+                         {"camera_offset", string(clip.stream.offset)},
                          {"binning", string(clip.stream.binning)},
                          {"clock_check", string(clip.clockRecord)},
                          {"frame_time", string(clip.stream.frameTime)},
@@ -155,6 +237,12 @@ try
                          {"continuation", t.continuesPreviousClip},
                          {"pixel_format", pixelFormatName(first.format)},
                          {"bayer", bayerPatternName(first.bayer)},
+                         {"significant_bits", first.significantBits},
+                         {"bit_alignment", first.alignment == BitAlignment::High ? "high" : "low"},
+                         {"code_ceiling", (1 << first.significantBits) - 1},
+                         {"sensor_adc_bits", string(clip.stream.sensorBits)},
+                         {"sample_layout_policy", string(clip.stream.sampleLayout)},
+                         {"stabilization", stabilizationStateName(t.stabilizationState)},
                          {"aperture_radius_px", radius},
                          {"annulus_inner_px", inner},
                          {"annulus_outer_px", outer},
@@ -166,7 +254,9 @@ try
             data["site_longitude_deg"] = *clip.site.longitudeDeg;
         if (clip.site.heightM)
             data["site_height_m"] = *clip.site.heightM;
-        data["baseline_before_frame"] = QString::number(clip.triggers.front().onsetFrameIndex);
+        if (const auto scale = clip.site.arcsecPerPixel())
+            data["arcsec_per_pixel"] = *scale;
+        data["baseline_before_frame"] = QString::number(std::min(clip.triggers.front().onsetFrameIndex, t.onsetFrameIndex));
         data["test_data"] = std::any_of(clip.frames.begin(), clip.frames.end(), [](const FramePtr& f) {
             return f->testSource || f->syntheticFlash || f->blip.has_value();
         });
