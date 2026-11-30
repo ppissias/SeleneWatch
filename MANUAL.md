@@ -360,7 +360,7 @@ Shadows lengthen across craters near the terminator, Jupiter turns in ten hours,
 
 ### Watching for transits during a Moon time-lapse
 
-With **Also watch for transits**, the shadows watch runs between the bursts and while a stack is made. The Time-lapse panel and the top of the Detection panel show whether it is watching, saving, or paused for a burst. A crossing during a pause can be missed. If a crossing clip is still being saved when a burst is due, the burst waits up to five seconds, or is skipped and recorded. **Open transit clips** opens the crossings saved during the time-lapse.
+With **Also watch for transits**, the shadows watch runs between the bursts and while a stack is made. The Time-lapse panel and the top of the Detection panel show whether it is watching, saving, or paused for a burst. A crossing during a pause can be missed. If a crossing clip is still being saved when a burst is due, the burst waits up to five seconds, or is skipped and recorded. **Open transit clips** opens the crossings saved during the time-lapse. When the time-lapse finishes or you stop it, select **Open nightly report** to review the candidates and the intervals watched. Reopen it from **Session → Open last nightly report**.
 
 ### Time-lapse controls
 
@@ -608,6 +608,7 @@ At the top, the report says how many events of each group the session has. Each 
         timelapse.mp4, timelapse.gif, timelapse.ser  the video / SER sequence
         timelapse.txt                the settings, every stack, and why it ended
         transits/                    crossings saved during a Moon time-lapse
+          report.html                nightly transit report
 ```
 
 **Each clip** holds:

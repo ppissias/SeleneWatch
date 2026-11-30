@@ -214,7 +214,35 @@ private slots:
         QCOMPARE(finished->transitFolder, folder + "/transits");
         QVERIFY(read(clips.back().folder + "/event.txt").contains("complete: yes"));
         QVERIFY(read(folder + "/transits/session.txt").contains("transit_end"));
+        const auto report = read(folder + "/transits/report.html");
+        QVERIFY(report.contains("Time-lapse transit watch"));
+        QVERIFY(report.contains("2 monitoring intervals"));
+        QVERIFY(report.contains("2 clips"));
         QCOMPARE(session.mode(), Session::Mode::Preview);
+    }
+
+    void sourceEndingBeforeFirstBurstStillProducesAnEmptyTransitReport()
+    {
+        QTemporaryDir dir;
+        QObject context;
+        QString reportPath;
+        Session::Notifications notices;
+        notices.reportReady = [&](QString path, QString) { reportPath = path; };
+        Session session(&context, dir.path(), std::move(notices));
+        auto source = std::make_unique<ControlledSource>();
+        auto* controlled = source.get();
+        session.setSource(std::move(source));
+        TimelapseSettings settings;
+        settings.watchTransits = true;
+        settings.video.writeMp4 = false;
+        QString error;
+        QVERIFY2(session.startTimeLapse(settings, error), qPrintable(error));
+        const QString folder = session.timeLapseStatus().sessionDir;
+        controlled->boundary(1);
+        QTRY_COMPARE(reportPath, folder + "/transits/report.html");
+        const QString report = read(reportPath);
+        QVERIFY(report.contains("0 monitoring intervals"));
+        QVERIFY(report.contains("No saved clips"));
     }
 
     void previewNeverWritesAndArmingReconfirmsAnOngoingPatch()

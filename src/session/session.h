@@ -364,7 +364,7 @@ private:
     size_t recordingQueueBytes_{0};
 
     // Declared last, so it is stopped and destroyed before what it feeds.
-    void openTransitWatch(const QString& parent);
+    void openTransitWatch();
     void updateTransitWatch(const FramePtr& frame, TimelapseWork work);
     void setTransitState(TransitWatchState state, std::chrono::system_clock::time_point utc);
     void closeTransitWatch(const std::string& reason);
@@ -375,6 +375,7 @@ private:
     QString transitFolder_;
     std::atomic<TransitWatchState> transitState_{TransitWatchState::Off};
     std::atomic<unsigned> transitWrites_{0};
+    std::chrono::steady_clock::time_point transitWatchStart_{};
     std::chrono::system_clock::time_point transitFrameUtc_{};
     std::atomic<bool> captureResetRequested_{false};
     mutable std::mutex timelapseMutex_;

@@ -2051,6 +2051,12 @@ void MainWindow::setupSessionMenu()
                 break;
             }
         }
+        const QDir lapses(session_->timelapsesFolder());
+        for (const auto& lapse : lapses.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        {
+            const QFileInfo file(lapses.filePath(lapse + "/transits/report.html"));
+            if (file.isFile() && (!newest.exists() || file.lastModified() > newest.lastModified())) newest = file;
+        }
         if (!newest.exists() || !QDesktopServices::openUrl(QUrl::fromLocalFile(newest.absoluteFilePath())))
             showMessage("No nightly report could be opened in the selected output folder.");
     });

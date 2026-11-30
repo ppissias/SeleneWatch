@@ -796,6 +796,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     QStringList boundaries, detectorChanges;
     QString watchKind, detectorConfigLine, timelapseStartLine, timelapseStopLine;
     int starts = 0, ends = 0;
+    bool transitEnded = false;
     double seconds = 0;
     uint64_t totalFrames = 0, totalFrameGaps = 0, totalSourceDrops = 0;
     uint64_t totalStabActive = 0, totalStabFallback = 0;
@@ -836,6 +837,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
                 totalStabActive += field(line, "stab_active").toULongLong();
                 totalStabFallback += field(line, "stab_fallback").toULongLong();
             }
+            else if (line.endsWith(" transit_end")) transitEnded = true;
             else if (line.contains(" mount_at_end ")) boundaries << line;
             else if (line.contains(" detector_config "))
             {
@@ -882,12 +884,13 @@ QString writeNightlyReport(const QString& folder, QString& error)
         }
         if (!clipHasDarkening) allDarkeningClips = false;
     }
-    const bool shadowsOnly = hasShadowsWatch ? !hasFlashWatch : (!hasFlashWatch && allDarkeningClips);
+    const bool betweenBursts = root.dirName() == "transits";
+    const bool shadowsOnly = !hasFlashWatch && (betweenBursts || hasShadowsWatch || allDarkeningClips);
     QDir parent = root;
     parent.cdUp();
     const QString targetName = parent.dirName();
     const QString first = j.starts.isEmpty() ? root.dirName() : j.starts.front().section(' ',0,0);
-    const QString label = targetName.compare("sky", Qt::CaseInsensitive) == 0 ? "Sky" :
+    const QString label = betweenBursts ? "Time-lapse transit" : targetName.compare("sky", Qt::CaseInsensitive) == 0 ? "Sky" :
         targetName.compare("moon", Qt::CaseInsensitive) == 0
             ? (shadowsOnly ? "Moon (or Sun) shadows" : "Moon")
             : "Monitoring";
@@ -911,7 +914,8 @@ QString writeNightlyReport(const QString& folder, QString& error)
     const auto metric = [&](const QString& value, const QString& name) {
         out << "<div><strong>" << h(value) << "</strong>" << h(name) << "</div>";
     };
-    metric(starts > 0 && starts == ends ? duration(seconds) : "Unknown", "Monitoring time");
+    const bool completeCoverage = starts == ends && (starts > 0 || transitEnded);
+    metric(completeCoverage ? duration(seconds) : "Unknown", "Monitoring time");
     metric(QString::number(events.size()), "Events");
     metric(QString::number(clips.size()), "Clips");
     metric(QString::number(j.automatic), "Automatic triggers");
@@ -1067,10 +1071,10 @@ QString writeNightlyReport(const QString& folder, QString& error)
     out << "</div></section>";
 
     out << "<section id='coverage'><h2>Coverage</h2>";
-    if (starts && starts == ends)
+    if (completeCoverage)
         out << "<p>" << starts << (starts == 1 ? " monitoring interval" : " monitoring intervals")
             << " · " << h(duration(seconds)) << " monitored. Times below are host UTC.</p>";
-    if (!starts || starts != ends)
+    else
         out << "<p>Monitoring end times are incomplete. Total monitored time and the duration of gaps are unknown.</p>";
     coverageStrip(out, boundaries);
     if (boundaries.isEmpty()) for (const auto& s : j.starts)

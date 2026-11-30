@@ -1039,16 +1039,18 @@ TimelapseStatus Session::timeLapseStatus() const
     return status;
 }
 
-void Session::openTransitWatch(const QString& parent)
+void Session::openTransitWatch()
 {
     std::lock_guard lock(timelapseMutex_);
     if (!transitDetection_ || !transitFolder_.isEmpty()) return;
-    transitFolder_ = QDir(parent).filePath("transits");
+    const auto& run = timelapse_ ? timelapse_ : finishingTimelapses_.back().second;
+    transitFolder_ = QDir(run->sessionDir()).filePath("transits");
     capture_.reset();
     resetStabilizer();
     capture_.setDetectionSettings(*transitDetection_);
     capture_.setMonitoring(true);
     writer_.setOutputRoot(transitFolder_, true);
+    writer_.logRecord(detectorConfigLine("detector_config", *transitDetection_, &captureSettings_), transitFolder_, "session.txt");
     std::lock_guard requestLock(requestMutex_);
     writer_.logSessionStart(streamInfo_, site_, clockRecord_, testingTools_);
 }
@@ -1060,6 +1062,23 @@ void Session::setTransitState(TransitWatchState state, std::chrono::system_clock
     const auto watching = [](TransitWatchState value) {
         return value == TransitWatchState::Watching || value == TransitWatchState::Saving;
     };
+    if (watching(previous) != watching(state))
+    {
+        const auto now = std::chrono::steady_clock::now();
+        QString boundary;
+        if (watching(state))
+        {
+            transitWatchStart_ = now;
+            boundary = " monitoring_start target=moon watch=moon_shadows";
+        }
+        else
+        {
+            const double seconds = std::chrono::duration<double>(now - transitWatchStart_).count();
+            boundary = " monitoring_stop seconds=" + QString::number(seconds, 'f', 3)
+                + (state == TransitWatchState::Finished ? " reason=time-lapse ended" : " reason=time-lapse burst");
+        }
+        writer_.logRecord(utcText(std::chrono::system_clock::now()) + boundary + "\n", transitFolder_, "session.txt");
+    }
     QString line;
     if (state == TransitWatchState::Finished) line = "transit_end";
     else if (watching(state) && !watching(previous)) line = "transit_resume";
@@ -1092,6 +1111,7 @@ void Session::updateTransitWatch(const FramePtr& frame, TimelapseWork work)
 
 void Session::closeTransitWatch(const std::string& reason)
 {
+    openTransitWatch();
     {
         std::lock_guard lock(timelapseMutex_);
         if (!transitDetection_) return;
@@ -1103,7 +1123,11 @@ void Session::closeTransitWatch(const std::string& reason)
         capture_.setMonitoring(false);
         capture_.reset();
         resetStabilizer();
-        setTransitState(TransitWatchState::Finished, transitFrameUtc_);
+        setTransitState(TransitWatchState::Finished, transitState_.load() == TransitWatchState::Off
+            ? std::chrono::system_clock::now() : transitFrameUtc_);
+        writer_.finishReport(transitFolder_, [done = notifications_.reportReady](QString path, QString error) {
+            if (done) done(path, error);
+        });
         transitFolder_.clear();
         writer_.setOutputRoot(eventsRoot());
     }
@@ -1220,7 +1244,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
         const FramePtr published = std::move(frame);
         if (activeTl && activeTl->active())
         {
-            if (transitFolder_.isEmpty()) openTransitWatch(activeTl->sessionDir());
+            if (transitFolder_.isEmpty()) openTransitWatch();
             const TimelapseWork work = activeTl->onFrame(published, capture_.collectingClip() || transitWrites_.load());
             if (activeTl->active()) updateTransitWatch(published, work);
             else closeTransitWatch("time-lapse capture ended");
