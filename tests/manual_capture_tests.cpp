@@ -183,6 +183,9 @@ private slots:
         QVERIFY(htmlText.contains("Download light curve CSV"));
         QVERIFY(htmlText.contains("Solve lunar position (SkySolver)"));
         QVERIFY(htmlText.contains("skysolver.app/api/v1/solve/moon"));
+        QVERIFY(htmlText.contains("data-open=\"open\" href=\"event.ser\""));
+        QVERIFY(htmlText.contains("data-open=\"show\" href=\"event.ser\""));
+        QVERIFY(htmlText.contains("selenewatch:"));
         const QString solveJson = htmlText.section("<script id=\"solve_images\" type=\"application/json\">",1).section("</script>",0,0);
         const auto solveImgs = QJsonDocument::fromJson(solveJson.toUtf8()).object();
         QCOMPARE(solveImgs["width"].toInt(), 64);

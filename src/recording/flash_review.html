@@ -2,48 +2,108 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Lunar flash candidate · SeleneWatch</title>
 <style>
-:root{color-scheme:light dark;font:16px/1.5 system-ui}
-body{max-width:62rem;margin:auto;padding:1.5rem}
-h1,h2{line-height:1.2}
-figure{margin:1rem 0}
-img{max-width:100%;max-height:24rem;display:block}
-figcaption{margin-top:.4rem;font-size:.95rem;opacity:.85}
-canvas{width:100%;height:auto;background:#162333;border-radius:4px;display:block}
-#solveCanvas{width:auto;max-width:100%;max-height:30rem;cursor:crosshair;background:#0a1018;touch-action:none}
-.controls{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:.8rem 0}
-select,button{font:inherit;padding:.35rem .7rem}
-output{display:block;min-height:1.5em;margin:.35rem 0;font-family:ui-monospace,Consolas,monospace;font-size:.9rem}
-dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr));gap:.7rem 1.4rem;margin:1rem 0}
-.item{border-top:1px solid color-mix(in srgb,currentColor 18%,transparent);padding-top:.45rem}
-dt{font-weight:600;font-size:.88rem;opacity:.8}
-dd{margin:.1rem 0 0;overflow-wrap:anywhere}
-.note{font-size:.93rem;opacity:.85}
-.warn{color:#f59e0b;font-weight:600}
-a{color:inherit}
+:root{color-scheme:dark;--bg:#101822;--panel:#192632;--ink:#eff4f5;--muted:#afc3ca;--line:#344954;--accent:#86e0c4}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1320px;margin:auto;padding:40px clamp(16px,4vw,56px)}
+header{border-top:3px solid var(--accent);padding:24px 0 8px}
+.brand{letter-spacing:.16em;font-size:.75rem;font-weight:700;color:var(--accent)}
+h1{font:normal clamp(2.2rem,5vw,3.4rem)/1.08 Georgia,serif;margin:12px 0 0}
+header p,.hint,.note,figcaption{color:var(--muted)}
+h2{font:normal 1.9rem Georgia,serif;margin:0 0 18px}
+h3{margin:0 0 10px;font-size:.98rem;color:var(--accent)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:18px}
+.stats div{background:var(--panel);padding:14px;color:var(--muted);font-size:.86rem}
+.stats strong{display:block;font-size:1.3rem;color:var(--ink);font-variant-numeric:tabular-nums}
+a{color:var(--accent)}
+a:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid white;outline-offset:2px}
+nav,.tools,.fileLinks{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+nav{padding:18px 0;border-bottom:1px solid var(--line);justify-content:space-between}
+.navGroup{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+section{padding:30px 0;border-bottom:1px solid var(--line);scroll-margin:15px}
+.tools{margin:0 0 16px}
+button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:4px 11px;cursor:pointer}
+button:hover:not(:disabled),select:hover{border-color:var(--accent)}
+button:disabled{opacity:.55;cursor:wait}
+.primaryBtn{border-color:var(--accent);color:var(--accent);font-weight:600}
+.mediaCard{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.frameBox{background:#080d11;display:flex;justify-content:center;padding:8px}
+.frameBox img{max-width:100%;max-height:28rem;display:block}
+.mediaBody{padding:14px 18px}
+.mediaBody figcaption{margin:0 0 10px;font-size:.92rem}
+.plotCard{background:#0c141d;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 12px}
+canvas{width:100%;height:auto;background:#091018;border-radius:6px;display:block}
+#solveCanvas{width:auto;max-width:100%;max-height:34rem;margin:auto;cursor:crosshair;background:#080d11;touch-action:none}
+output{display:block;min-height:1.5em;margin:10px 0 4px;font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.88rem;color:var(--ink)}
+.hint,.note{font-size:.86rem}
+.configGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.configCard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.kv{width:100%;border-collapse:collapse;font-size:.88rem}
+.kv th{text-align:left;color:var(--muted);font-weight:500;padding:6px 14px 6px 0;vertical-align:top;white-space:nowrap}
+.kv td{color:var(--ink);padding:6px 0;overflow-wrap:anywhere}
+.kv tr+tr th,.kv tr+tr td{border-top:1px solid rgba(52,73,84,.55)}
+.warn{color:#f78c6b;font-weight:600}
+code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
+footer{border-top:1px solid var(--line);padding-top:12px;margin-top:10px;font-size:.88rem}
+[hidden]{display:none!important}
 </style>
-<h1>Lunar flash candidate</h1>
-<p id="identity"></p>
-<figure>
-  <img id="image" src="data:image/png;base64,@@IMAGE@@" alt="Trigger frame with aperture and background annulus marked">
-  <figcaption id="caption"></figcaption>
-</figure>
-<p><a href="event.txt">Clip metadata and gaps</a> · <a href="event.ser">Native SER</a></p>
+<body><main>
+<header>
+  <div class="brand">SELENEWATCH · LUNAR FLASH CANDIDATE</div>
+  <h1 id="headline">Lunar flash candidate</h1>
+  <p id="identity"></p>
+  <div class="stats" id="stats"></div>
+</header>
+<nav>
+  <div class="navGroup">
+    <a href="#trigger">Trigger frame</a>
+    <a href="#lightcurve">Light curve</a>
+    <a id="navSolve" href="#location">Lunar position</a>
+    <a href="#summarySection">Measured summary</a>
+  </div>
+  <div class="navGroup">
+    <a data-open="open" href="event.ser">Open SER</a>
+    <a data-open="show" href="event.ser">Show in folder</a>
+    <a href="event.txt" target="_blank" rel="noopener">Clip metadata</a>
+    <a href="../../report.html">← Nightly report</a>
+  </div>
+</nav>
 
-<h2>Light curve</h2>
-<div class="controls">
-  <label id="channel_wrap">Sensor channel <select id="channel"></select></label>
-  <button id="candidate" type="button">Download candidate CSV</button>
-  <button id="curve" type="button">Download light curve CSV</button>
-</div>
-<canvas id="plot" width="900" height="260" aria-label="Aperture flux by source frame"></canvas>
-<output id="hover">Move over the plot to inspect individual frames.</output>
-<p id="measurement"></p>
-<p class="note">Each point sums native samples inside the fixed circular aperture, subtracts the sigma-clipped mean of the surrounding annulus, and removes the mean pre-onset baseline. Error bars show ±1σ background noise from the annulus. Inspect the native SER for drift, uneven lunar terrain, or saturation. Both CSV files share the candidate ID.</p>
+<section id="trigger">
+  <h2>Trigger frame</h2>
+  <figure class="mediaCard" style="margin:0">
+    <div class="frameBox"><img id="image" src="data:image/png;base64,@@IMAGE@@" alt="Trigger frame with aperture and background annulus marked"></div>
+    <div class="mediaBody">
+      <figcaption id="caption"></figcaption>
+      <footer class="fileLinks">
+        <a data-open="open" href="event.ser">Open SER</a>
+        <a data-open="show" href="event.ser">Show in folder</a>
+        <a href="event.txt" target="_blank" rel="noopener">Clip metadata and gaps</a>
+        <a href="00_overview.png" target="_blank" rel="noopener">Clip overview</a>
+      </footer>
+    </div>
+  </figure>
+  <p class="hint"><b>Open SER</b> and <b>Show in folder</b> go through SeleneWatch, so the file opens in its own program instead of being downloaded. The browser asks first. They work on the computer where SeleneWatch last ran.</p>
+</section>
 
-<section id="solveSection">
+<section id="lightcurve">
+  <h2>Light curve</h2>
+  <div class="tools">
+    <label id="channel_wrap">Sensor channel <select id="channel"></select></label>
+    <button id="candidate" type="button">Download candidate CSV</button>
+    <button id="curve" type="button">Download light curve CSV</button>
+  </div>
+  <div class="plotCard">
+    <canvas id="plot" width="960" height="270" aria-label="Aperture flux by source frame"></canvas>
+    <output id="hover">Move over the plot to inspect individual frames.</output>
+  </div>
+  <p id="measurement" class="hint"></p>
+  <p class="note">Each point sums native samples inside the fixed circular aperture, subtracts the sigma-clipped mean of the surrounding annulus, and removes the mean pre-onset baseline. Error bars show ±1σ background noise from the annulus. Inspect the native SER for drift, uneven lunar terrain, or saturation. Both CSV files share the candidate ID.</p>
+</section>
+
+<section id="location">
   <h2>Lunar position (optional online plate solve)</h2>
-  <div class="controls">
-    <button id="solveBtn" type="button">Solve lunar position (SkySolver)</button>
+  <div class="tools">
+    <button id="solveBtn" class="primaryBtn" type="button">Solve lunar position (SkySolver)</button>
     <label>Stacked view
       <select id="solveMode">
         <option value="clahe">Enhanced earthshine (CLAHE)</option>
@@ -52,14 +112,31 @@ a{color:inherit}
     </label>
     <button id="clearCrop" type="button" hidden>Clear crop</button>
   </div>
-  <canvas id="solveCanvas" aria-label="Aligned and stretched clip stack with optional lunar plate-solve overlay"></canvas>
-  <output id="solveStatus"></output>
-  <dl id="solveSummary" hidden></dl>
-  <p class="note">Offline until clicked. Sends only the stretched clip stack below to <code>skysolver.app/api/v1/solve/moon</code> and projects the trigger pixel through the returned orthographic view. Always verify the green crater labels and yellow limb circle visually. Drag on the image to crop out a dark baffle or bright glare edge if needed.</p>
+  <div class="plotCard">
+    <canvas id="solveCanvas" aria-label="Aligned and stretched clip stack with optional lunar plate-solve overlay"></canvas>
+    <output id="solveStatus"></output>
+  </div>
+  <div id="solveSummaryCard" class="configCard" hidden>
+    <h3>Plate-solve result (SkySolver)</h3>
+    <table class="kv" id="solveSummary"></table>
+  </div>
+  <p class="note">Offline until clicked. Sends only the stretched clip stack above to <code>skysolver.app/api/v1/solve/moon</code> and projects the trigger pixel through the returned orthographic view. Always verify the green crater labels and yellow limb circle visually. Drag on the image to crop out a dark baffle or bright glare edge if needed.</p>
 </section>
 
-<h2>Measured summary</h2>
-<dl id="summary"></dl>
+<section id="summarySection">
+  <h2>Measured summary</h2>
+  <div class="configGrid">
+    <div class="configCard">
+      <h3>Photometry &amp; quality</h3>
+      <table class="kv" id="summaryPhot"></table>
+    </div>
+    <div class="configCard">
+      <h3>Timing, camera &amp; site</h3>
+      <table class="kv" id="summaryMeta"></table>
+    </div>
+  </div>
+</section>
+</main>
 
 <script id="data" type="application/json">@@DATA@@</script>
 <script id="solve_images" type="application/json">@@SOLVE_IMAGES@@</script>
@@ -82,7 +159,8 @@ let plateSolve=null;
 const text=(id,value)=>{byId(id).textContent=value;};
 const fmt=(v,digits=2)=>v==null||!Number.isFinite(v)?"unavailable":v.toFixed(digits);
 
-text("identity",data.candidate_id+(data.test_data?" · TEST DATA":"")+" · "+data.trigger_utc+" · "+(data.site||"Site unrecorded"));
+text("headline",(data.trigger_utc?data.trigger_utc.replace("T"," ").replace(/Z$/," UTC"):"Lunar flash candidate")+(data.test_data?" · TEST DATA":""));
+text("identity","Candidate "+data.candidate_id+" · Clip "+data.clip+" · "+(data.site||"Site unrecorded"));
 text("caption","Trigger frame "+data.trigger_frame+" at native pixel ("+data.x+", "+data.y+"), origin top left. Yellow marks the "+
     data.aperture_radius_px+" px aperture; dashed cyan marks the "+data.annulus_inner_px+"–"+data.annulus_outer_px+" px background annulus. Detector onset frame "+data.onset_frame+".");
 if(!byId("image").getAttribute("src").split(",")[1]) byId("image").hidden=true;
@@ -181,8 +259,9 @@ function candidate(rows){
 
 function draw(rows){
     const canvas=byId("plot"),ctx=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
-    const left=78,right=884,top=20,bottom=220,plotW=right-left,plotH=bottom-top;
-    ctx.fillStyle="#162333";ctx.fillRect(0,0,w,h);
+    const left=82,right=942,top=22,bottom=228,plotW=right-left,plotH=bottom-top;
+    ctx.fillStyle="#091018";ctx.fillRect(0,0,w,h);
+    ctx.strokeStyle="#263844";ctx.lineWidth=1;ctx.strokeRect(left,top,plotW,plotH);
     plottedPoints=[];
     if(!rows.length)return;
     const hasBaseline=rows[0].baseline_adu!==null;
@@ -205,7 +284,7 @@ function draw(rows){
 
     if(low<=0 && high>=0){
         const y0=yOf(0);
-        ctx.save();ctx.strokeStyle="rgba(255,255,255,0.28)";ctx.setLineDash([4,4]);
+        ctx.save();ctx.strokeStyle="#344954";ctx.setLineDash([4,4]);
         ctx.beginPath();ctx.moveTo(left,y0);ctx.lineTo(right,y0);ctx.stroke();ctx.restore();
     }
     if(hasBaseline && sigmas.length){
@@ -213,19 +292,19 @@ function draw(rows){
         const threeSigma=3*sigmas[Math.floor(sigmas.length/2)];
         if(threeSigma>=low && threeSigma<=high){
             const y3=yOf(threeSigma);
-            ctx.save();ctx.strokeStyle="rgba(163,230,53,0.45)";ctx.setLineDash([6,4]);
+            ctx.save();ctx.strokeStyle="rgba(134,224,196,0.5)";ctx.setLineDash([6,4]);
             ctx.beginPath();ctx.moveTo(left,y3);ctx.lineTo(right,y3);ctx.stroke();ctx.restore();
-            ctx.fillStyle="rgba(163,230,53,0.85)";ctx.font="12px sans-serif";ctx.fillText("3σ",right-20,y3-4);
+            ctx.fillStyle="#86e0c4";ctx.font="12px 'Segoe UI',system-ui,sans-serif";ctx.fillText("3σ",right-22,y3-5);
         }
     }
     const trigRow=rows.find(r=>r.frame===data.trigger_frame);
     if(trigRow){
         const xt=xOf(trigRow.frame);
-        ctx.save();ctx.strokeStyle="rgba(255,215,64,0.45)";ctx.setLineDash([3,3]);
+        ctx.save();ctx.strokeStyle="rgba(255,209,102,0.55)";ctx.setLineDash([3,3]);
         ctx.beginPath();ctx.moveTo(xt,top);ctx.lineTo(xt,bottom);ctx.stroke();ctx.restore();
     }
 
-    ctx.strokeStyle="rgba(104,220,219,0.45)";ctx.lineWidth=1.2;ctx.beginPath();
+    ctx.strokeStyle="rgba(134,224,196,0.55)";ctx.lineWidth=1.4;ctx.beginPath();
     let penDown=false;
     for(const r of rows){
         if(r[key]==null || r.gap_before) penDown=false;
@@ -240,50 +319,69 @@ function draw(rows){
         const x=xOf(r.frame),y=yOf(r[key]),s=r[sigKey]||0;
         plottedPoints.push({x,y,idx,row:r});
         if(s>0){
-            ctx.strokeStyle="rgba(255,255,255,0.28)";ctx.lineWidth=1;
+            ctx.strokeStyle="rgba(175,195,202,0.3)";ctx.lineWidth=1;
             ctx.beginPath();ctx.moveTo(x,yOf(r[key]-s));ctx.lineTo(x,yOf(r[key]+s));ctx.stroke();
         }
-        ctx.fillStyle=r.aperture_at_ceiling?"#ffad55":"#68dcdb";
-        const sz=idx===hoverIndex?4:2.4;
+        ctx.fillStyle=r.aperture_at_ceiling?"#f78c6b":"#86e0c4";
+        const sz=idx===hoverIndex?4:2.5;
         ctx.fillRect(x-sz,y-sz,sz*2,sz*2);
         if(idx===hoverIndex){
-            ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.strokeRect(x-sz-2,y-sz-2,(sz+2)*2,(sz+2)*2);
+            ctx.strokeStyle="#eff4f5";ctx.lineWidth=1.5;ctx.strokeRect(x-sz-2,y-sz-2,(sz+2)*2,(sz+2)*2);
         }
     });
 
-    ctx.fillStyle="#fff";ctx.font="13px sans-serif";
-    ctx.fillText(high.toPrecision(3)+" ADU",4,top+10);
-    ctx.fillText(low.toPrecision(3)+" ADU",4,bottom);
-    ctx.fillText("Source frames "+rows[0].frame+" – "+rows.at(-1).frame+" (yellow line: trigger "+data.trigger_frame+")",left,h-12);
+    ctx.fillStyle="#afc3ca";ctx.font="12px 'Segoe UI',system-ui,sans-serif";
+    ctx.fillText(high.toPrecision(3)+" ADU",6,top+10);
+    ctx.fillText(low.toPrecision(3)+" ADU",6,bottom);
+    ctx.fillText("Source frames "+rows[0].frame+" – "+rows.at(-1).frame+" (yellow line: trigger "+data.trigger_frame+")",left,h-14);
     text("measurement","Aperture radius "+data.aperture_radius_px+" px, annulus "+data.annulus_inner_px+"–"+data.annulus_outer_px+" px. "+
         (hasBaseline?"Flash excess above "+rows[0].baseline_frames+" pre-onset frames.":"Local-background-subtracted counts (no usable pre-onset baseline).")+
         (data.edge?" Aperture or annulus meets the image edge.":"")+" Orange points hit the aperture code ceiling ("+data.code_ceiling+").");
 }
 
-function renderSummary(rec){
-    const dl=byId("summary");
-    dl.replaceChildren();
-    const add=(label,value)=>{
-        const wrap=document.createElement("div");wrap.className="item";
-        const dt=document.createElement("dt");dt.textContent=label;
-        const dd=document.createElement("dd");dd.textContent=value||"unrecorded";
-        wrap.append(dt,dd);dl.append(wrap);
+function addKvRow(table,label,value,warn=false){
+    const tr=document.createElement("tr");
+    const th=document.createElement("th");th.textContent=label;
+    const td=document.createElement("td");td.textContent=value||"unrecorded";
+    if(warn) td.className="warn";
+    tr.append(th,td);table.append(tr);
+}
+
+function renderStats(rec){
+    const box=byId("stats");
+    box.replaceChildren();
+    const metric=(val,name)=>{
+        const div=document.createElement("div");
+        const st=document.createElement("strong");st.textContent=val;
+        div.append(st,document.createTextNode(name));
+        box.append(div);
     };
-    add("3σ photometric range",rec.measured_first_frame!=null
+    metric(rec.peak_snr!=null?fmt(rec.peak_snr,1)+" σ":"—","Peak SNR (annulus)");
+    metric(rec.peak_excess_adu!=null?fmt(rec.peak_excess_adu,0)+" ADU":"—","Peak excess");
+    metric(rec.measured_frame_count?rec.measured_frame_count+(rec.measured_frame_count===1?" frame":" frames"):"—","3σ photometric range");
+    metric("("+data.x+", "+data.y+")","Trigger pixel");
+    metric(data.pixel_format+" · "+data.significant_bits+"-bit","Native format");
+}
+
+function renderSummary(rec){
+    renderStats(rec);
+    const phot=byId("summaryPhot"),meta=byId("summaryMeta");
+    phot.replaceChildren();meta.replaceChildren();
+    addKvRow(phot,"3σ photometric range",rec.measured_first_frame!=null
         ?"Frames "+rec.measured_first_frame+" – "+rec.measured_last_frame+" ("+rec.measured_frame_count+" frames) · "+
             rec.measured_first_source_utc+" to "+rec.measured_last_source_utc
         :"Unavailable");
-    add("Peak frame",rec.peak_frame!=null
+    addKvRow(phot,"Peak frame",rec.peak_frame!=null
         ?"Frame "+rec.peak_frame+" · "+rec.peak_source_utc+" ("+rec.peak_basis+")":"Unavailable");
-    add("Peak excess & SNR",rec.peak_excess_adu!=null
+    addKvRow(phot,"Peak excess & SNR",rec.peak_excess_adu!=null
         ?fmt(rec.peak_excess_adu,1)+" ± "+fmt(rec.peak_excess_sigma_adu,1)+" ADU · "+fmt(rec.peak_snr,1)+"σ (annulus)"+
             (rec.peak_temporal_snr!=null?" · "+fmt(rec.peak_temporal_snr,1)+"σ (pre-onset RMS)":"")
         :"Unavailable");
-    add("Pre-onset baseline",rec.baseline_frames
+    addKvRow(phot,"Pre-onset baseline",rec.baseline_frames
         ?fmt(rec.baseline_adu,1)+" ADU over "+rec.baseline_frames+" frames"+
             (rec.baseline_temporal_rms_adu!=null?" (temporal RMS "+fmt(rec.baseline_temporal_rms_adu,2)+" ADU)":"")
         :"None");
-    add("Integrated 3σ excess",rec.integrated_excess_adu!=null
+    addKvRow(phot,"Integrated 3σ excess",rec.integrated_excess_adu!=null
         ?fmt(rec.integrated_excess_adu,1)+" ADU"+(rec.range_aperture_at_ceiling?" (lower limit: aperture hit code ceiling)":"")
         :"Unavailable");
     const flags=[];
@@ -294,20 +392,21 @@ function renderSummary(rec){
     if(rec.clip_contains_gap) flags.push("frame gap in clip");
     if(data.test_data) flags.push("TEST DATA");
     if(data.stabilization && data.stabilization!=="off") flags.push("detector stabilization: "+data.stabilization);
-    add("Quality flags",flags.length?flags.join(" · "):"None");
-    add("Timing provenance",(data.frame_time||"unrecorded")+" · Index: "+(data.frame_index_basis||"unrecorded"));
-    add("Clock check",data.clock_check||"unrecorded");
-    add("Exposure & camera settings","Exposure: "+(data.exposure||"unrecorded")+" · Gain: "+(data.camera_gain_setting||"unrecorded")+
+    addKvRow(phot,"Quality flags",flags.length?flags.join(" · "):"None",rec.range_aperture_at_ceiling||data.edge||rec.clip_contains_gap);
+
+    addKvRow(meta,"Timing provenance",(data.frame_time||"unrecorded")+" · Index: "+(data.frame_index_basis||"unrecorded"));
+    addKvRow(meta,"Clock check",data.clock_check||"unrecorded");
+    addKvRow(meta,"Exposure & camera","Exposure: "+(data.exposure||"unrecorded")+" · Gain: "+(data.camera_gain_setting||"unrecorded")+
         " · Offset: "+(data.camera_offset||"unrecorded")+" · Binning: "+(data.binning||"unrecorded")+" · ROI: "+(data.roi||"unrecorded"));
-    add("Sample format",data.pixel_format+" ("+data.significant_bits+"-bit "+data.bit_alignment+"-aligned, ceiling "+data.code_ceiling+
+    addKvRow(meta,"Sample format",data.pixel_format+" ("+data.significant_bits+"-bit "+data.bit_alignment+"-aligned, ceiling "+data.code_ceiling+
         ", Bayer: "+data.bayer+") · Sensor ADC: "+(data.sensor_adc_bits||"unrecorded")+
         (data.sample_layout_policy?" · "+data.sample_layout_policy:""));
-    add("Camera & optics",(data.camera||"unrecorded")+(data.camera_serial?" (S/N "+data.camera_serial+")":"")+
+    addKvRow(meta,"Camera & optics",(data.camera||"unrecorded")+(data.camera_serial?" (S/N "+data.camera_serial+")":"")+
         " · Telescope: "+(data.telescope||"unrecorded")+
         (data.arcsec_per_pixel!=null?" · "+data.arcsec_per_pixel.toFixed(3)+"″/px":""));
     const pos=data.site_latitude_deg!=null && data.site_longitude_deg!=null
         ?" ("+data.site_latitude_deg+"°, "+data.site_longitude_deg+"°"+(data.site_height_m!=null?", "+data.site_height_m+" m":"")+")":"";
-    add("Site & observer",(data.site||"unrecorded")+pos+" · Observer: "+(data.observer||"unrecorded"));
+    addKvRow(meta,"Site & observer",(data.site||"unrecorded")+pos+" · Observer: "+(data.observer||"unrecorded"));
 }
 
 // Major named lunar landmarks [name, lon_deg_east, lat_deg_north] for visual verification.
@@ -370,7 +469,7 @@ function nearestLandmark(lonDeg,latDeg){
     return best;
 }
 
-const solveSection=byId("solveSection");
+const solveSection=byId("location");
 const solveCanvas=byId("solveCanvas");
 const solveMode=byId("solveMode");
 const solveBtn=byId("solveBtn");
@@ -397,29 +496,27 @@ function drawSolveCanvas(){
     const ctx=solveCanvas.getContext("2d");
     ctx.drawImage(img,0,0,solveCanvas.width,solveCanvas.height);
 
-    // Draw fitted limb & landmarks when a plate solve exists
     if(plateSolve && plateSolve.view){
         const v=plateSolve.view;
         ctx.save();
-        ctx.strokeStyle="#ffd54f";ctx.lineWidth=Math.max(1.5,solveCanvas.width/500);
+        ctx.strokeStyle="#ffd166";ctx.lineWidth=Math.max(1.5,solveCanvas.width/500);
         ctx.beginPath();ctx.arc(v.cx,v.cy,v.R,0,Math.PI*2);ctx.stroke();
         const fontPx=Math.max(12,Math.round(solveCanvas.width/68));
-        ctx.font="600 "+fontPx+"px system-ui,sans-serif";
-        ctx.fillStyle="#4ade80";ctx.strokeStyle="#4ade80";ctx.lineWidth=Math.max(1.5,solveCanvas.width/600);
+        ctx.font="600 "+fontPx+"px 'Segoe UI',system-ui,sans-serif";
+        ctx.strokeStyle="#86e0c4";ctx.lineWidth=Math.max(1.5,solveCanvas.width/600);
         for(const [name,lo,la] of LANDMARKS){
             const p=projectToImage(v,lo,la);
             if(!p || p.x<0 || p.y<0 || p.x>=solveCanvas.width || p.y>=solveCanvas.height) continue;
             ctx.beginPath();ctx.arc(p.x,p.y,Math.max(4,solveCanvas.width/200),0,Math.PI*2);ctx.stroke();
             ctx.fillStyle="rgba(0,0,0,0.75)";ctx.fillText(name,p.x+8,p.y+5);
-            ctx.fillStyle="#4ade80";ctx.fillText(name,p.x+7,p.y+4);
+            ctx.fillStyle="#86e0c4";ctx.fillText(name,p.x+7,p.y+4);
         }
         ctx.restore();
     }
 
-    // Always draw trigger crosshair on the stacked earthshine view
     const trig=triggerInStackCoords();
     ctx.save();
-    ctx.strokeStyle="#ff4d94";ctx.lineWidth=Math.max(2,solveCanvas.width/450);
+    ctx.strokeStyle="#f78c6b";ctx.lineWidth=Math.max(2,solveCanvas.width/450);
     const arm=Math.max(12,solveCanvas.width/60);
     ctx.beginPath();
     ctx.arc(trig.x,trig.y,Math.max(6,solveCanvas.width/130),0,Math.PI*2);
@@ -430,45 +527,36 @@ function drawSolveCanvas(){
     ctx.stroke();
     ctx.restore();
 
-    // Draw optional user crop box
     if(cropBox && cropBox.w>8 && cropBox.h>8){
         ctx.save();
-        ctx.strokeStyle="#fbbf24";ctx.lineWidth=Math.max(2,solveCanvas.width/450);ctx.setLineDash([8,6]);
+        ctx.strokeStyle="#ffd166";ctx.lineWidth=Math.max(2,solveCanvas.width/450);ctx.setLineDash([8,6]);
         ctx.strokeRect(cropBox.x,cropBox.y,cropBox.w,cropBox.h);
         ctx.restore();
     }
 }
 
 function renderSolveSummary(){
-    const dl=byId("solveSummary");
-    dl.replaceChildren();
-    if(!plateSolve){dl.hidden=true;return;}
-    dl.hidden=false;
-    const add=(label,value,warn=false)=>{
-        const wrap=document.createElement("div");wrap.className="item";
-        const dt=document.createElement("dt");dt.textContent=label;
-        const dd=document.createElement("dd");dd.textContent=value;
-        if(warn) dd.className="warn";
-        wrap.append(dt,dd);dl.append(wrap);
-    };
+    const card=byId("solveSummaryCard"),tbl=byId("solveSummary");
+    tbl.replaceChildren();
+    if(!plateSolve){card.hidden=true;return;}
+    card.hidden=false;
     const posText=plateSolve.trigger_lat_deg!=null
         ?fmtLat(plateSolve.trigger_lat_deg)+", "+fmtLon(plateSolve.trigger_lon_deg)+
             " ("+plateSolve.trigger_lat_deg.toFixed(2)+"°, "+plateSolve.trigger_lon_deg.toFixed(2)+"°)"
         :"Off lunar disk (sky)";
-    add("Trigger lunar coordinates",posText);
-    add("Nearest named feature",plateSolve.nearest_feature||"Unavailable");
+    addKvRow(tbl,"Trigger lunar coordinates",posText);
+    addKvRow(tbl,"Nearest named feature",plateSolve.nearest_feature||"Unavailable");
     const scaleText=plateSolve.native_scale_km_px!=null
         ?plateSolve.native_scale_km_px.toFixed(3)+" km/px (native)"+(plateSolve.scale_check?" · "+plateSolve.scale_check:"")
         :"Unavailable";
-    add("Fitted scale",scaleText,plateSolve.scale_mismatch);
-    add("Solver report",plateSolve.verdict+" ("+plateSolve.path+") · confidence "+fmt(plateSolve.confidence,3)+
+    addKvRow(tbl,"Fitted scale",scaleText,plateSolve.scale_mismatch);
+    addKvRow(tbl,"Solver report",plateSolve.verdict+" ("+plateSolve.path+") · confidence "+fmt(plateSolve.confidence,3)+
         " vs runner-up "+fmt(plateSolve.runner_up,3)+" · stack: "+plateSolve.variant+(plateSolve.cropped?" (cropped)":""));
 }
 
 function evaluateScaleCheck(nativeKmPerPx){
     if(nativeKmPerPx==null || data.arcsec_per_pixel==null || !(data.arcsec_per_pixel>0))
         return {ok:true,mismatch:false,label:"optics pixel scale unrecorded"};
-    // 1 arcsec on Moon is ~1.73–1.99 km (mean ~1.864 km); allow generous margin for perigee/apogee & binning.
     const expected=data.arcsec_per_pixel*1.864;
     const ratio=nativeKmPerPx/expected;
     if(ratio>=0.65 && ratio<=1.45)
@@ -562,6 +650,7 @@ async function runPlateSolve(){
 function initSolveSection(){
     if(!solveImages || (!solveImages.clahe && !solveImages.flat)){
         solveSection.hidden=true;
+        byId("navSolve").hidden=true;
         return;
     }
     if(!solveImages.flat) solveMode.querySelector("option[value='flat']").disabled=true;
@@ -640,6 +729,11 @@ function csv(rows,suffix){
     setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
+// Same selenewatch: handler as the nightly report so Open SER / Show in folder launch directly.
+document.querySelectorAll("a[data-open]").forEach(a=>{
+    a.href="selenewatch:"+a.dataset.open+"?file="+encodeURIComponent(new URL(a.getAttribute("href"),location.href).href);
+});
+
 byId("plot").onmousemove=event=>{
     if(!plottedPoints.length)return;
     const rect=event.currentTarget.getBoundingClientRect();
@@ -654,4 +748,4 @@ byId("candidate").onclick=()=>{if(currentRows.length) csv([candidate(currentRows
 byId("curve").onclick=()=>{if(currentRows.length) csv(currentRows,activeChannel+"-light-curve.csv");};
 initSolveSection();
 update();
-</script></html>
+</script></body></html>
