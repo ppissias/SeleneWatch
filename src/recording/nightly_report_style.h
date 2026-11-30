@@ -15,7 +15,7 @@ section{padding:30px 0;border-bottom:1px solid var(--line);scroll-margin:15px}.r
 .ruler a{position:absolute;top:-3px;bottom:-3px;width:4px;background:var(--accent);transform:translateX(-50%)}.ends,.row{justify-content:space-between}.ends,.hint{font-size:.83rem}
 .tools{margin:0 0 18px}button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:3px 9px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px;align-items:start}article{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;scroll-margin:12px}
-.picture{display:block;background:#080d11}.picture img{width:100%;aspect-ratio:1.9;object-fit:contain;display:block}.body{padding:14px 16px}.row h3{margin:0}.actions{display:flex;gap:8px;align-items:center}.mark,.gifToggle{cursor:pointer}.mark[aria-pressed=true],.gifToggle[aria-pressed=true],#toggleAllGifs[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}.gifToggle{font-size:.82rem;padding:2px 8px}.cardGif{background:#080d11;border-top:1px solid var(--line)}.cardGif img{width:100%;max-height:360px;object-fit:contain;display:block}
+.picture{display:block;background:#080d11}.picture img{width:100%;aspect-ratio:1.9;object-fit:contain;display:block}.body{padding:14px 16px}.row h3{margin:0}.actions{display:flex;gap:8px;align-items:center}.gifToggle{cursor:pointer}.gifToggle[aria-pressed=true],#toggleAllGifs[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}.gifToggle{font-size:.82rem;padding:2px 8px}.cardGif{background:#080d11;border-top:1px solid var(--line)}.cardGif img{width:100%;max-height:360px;object-fit:contain;display:block}
 .tag{border:1px solid var(--line);padding:2px 6px;border-radius:4px;font-size:.8rem}summary{cursor:pointer}details{margin:10px 0}li{overflow-wrap:anywhere}article ul{max-height:18rem;overflow:auto;padding-left:18px;font-size:.86rem}
 .animation img{max-width:100%}footer{border-top:1px solid var(--line);padding-top:10px;font-size:.86rem}[hidden]{display:none!important}
 .coverage{position:relative;height:14px;background:var(--line);border-radius:3px;overflow:hidden}.coverage span{position:absolute;top:0;bottom:0;background:var(--accent)}
@@ -45,46 +45,6 @@ const filter=document.querySelector('#filter');
 if(filter){
   const tags=new Set(cards.flatMap(c=>c.dataset.tags.split('|').filter(Boolean)));
   for(const tag of [...tags].sort()) filter.add(new Option(tag,tag));
-  const storage='SeleneWatch review '+location.pathname;
-  let marked=new Set();
-  try { marked=new Set(JSON.parse(localStorage.getItem(storage)||'[]')); } catch {}
-  function update(){
-    let shown=0;
-    for(const c of cards){
-      const star=c.querySelector('.mark'), saved=marked.has(c.dataset.key);
-      star.textContent=saved?'★':'☆';star.setAttribute('aria-pressed',String(saved));
-      c.hidden=filter.value==='*'?!saved:!!filter.value&&!c.dataset.tags.split('|').includes(filter.value);
-      if(!c.hidden)shown++;
-    }
-    for(const g of document.querySelectorAll('.groupBlock'))g.hidden=![...g.querySelectorAll('article')].some(c=>!c.hidden);
-    document.querySelector('#count').textContent=shown+' of '+cards.length+' events';
-  }
-  for(const c of cards)c.querySelector('.mark').onclick=()=>{
-    const key=c.dataset.key;
-    if(marked.has(key))marked.delete(key);else marked.add(key);
-    try{localStorage.setItem(storage,JSON.stringify([...marked]));}catch{document.querySelector('.hint').textContent='Marks are available only until this page closes.';}
-    update();
-  };
-  document.querySelectorAll('.ruler a').forEach(a=>a.onclick=()=>{filter.value='';update()});
-  for(const b of document.querySelectorAll('.kindFilter')) b.onclick=()=>{filter.value=b.value;update();};
-  const session=document.querySelector('header p').textContent;
-  const notice=document.querySelector('#markStatus');
-  document.querySelector('#saveMarks').onclick=()=>{
-    const data=JSON.stringify({session,clips:[...marked]},null,2);
-    const uri=URL.createObjectURL(new Blob([data],{type:'application/json'}));
-    const a=document.createElement('a');a.href=uri;a.download='follow-up.json';a.click();
-    setTimeout(()=>URL.revokeObjectURL(uri),1000);
-  };
-  document.querySelector('#loadMarks').onchange=async e=>{
-    try{
-      const file=e.target.files[0];if(!file)return;
-      const saved=JSON.parse(await file.text());
-      if(saved.session!==session||!Array.isArray(saved.clips))throw Error('Choose marks saved for this watch.');
-      marked=new Set(cards.map(c=>c.dataset.key).filter(key=>saved.clips.includes(key)));
-      update();notice.textContent='Loaded '+marked.size+' follow-up marks.';
-      try{localStorage.setItem(storage,JSON.stringify([...marked]));}catch{}
-    }catch(err){notice.textContent=err.message;}
-  };
   const toggleAll=document.querySelector('#toggleAllGifs');
   function setCardGif(c,show){
     const box=c.querySelector('.cardGif'),btn=c.querySelector('.gifToggle');
@@ -102,6 +62,18 @@ if(filter){
     toggleAll.setAttribute('aria-pressed',String(allOpen));
     toggleAll.textContent=allOpen?'Hide all GIFs':'Play all GIFs';
   }
+  function update(){
+    let shown=0;
+    for(const c of cards){
+      c.hidden=!!filter.value&&!c.dataset.tags.split('|').includes(filter.value);
+      if(!c.hidden)shown++;
+    }
+    for(const g of document.querySelectorAll('.groupBlock'))g.hidden=![...g.querySelectorAll('article')].some(c=>!c.hidden);
+    document.querySelector('#count').textContent=shown+' of '+cards.length+' events';
+    syncToggleAll();
+  }
+  document.querySelectorAll('.ruler a').forEach(a=>a.onclick=()=>{filter.value='';update()});
+  for(const b of document.querySelectorAll('.kindFilter')) b.onclick=()=>{filter.value=b.value;update();};
   for(const c of cards){
     const btn=c.querySelector('.gifToggle');
     if(btn)btn.onclick=()=>{setCardGif(c,c.querySelector('.cardGif').hidden);syncToggleAll();};
@@ -112,8 +84,6 @@ if(filter){
     vis.forEach(c=>setCardGif(c,openNext));
     syncToggleAll();
   };
-  const origUpdate=update;
-  update=()=>{origUpdate();syncToggleAll();};
   filter.onchange=update;update();
   const briefGifs=cards.filter(c=>c.dataset.tags.split('|').includes('brief')&&c.querySelector('.cardGif'));
   if(briefGifs.length>0&&briefGifs.length<=20){briefGifs.forEach(c=>setCardGif(c,true));syncToggleAll();}

@@ -720,15 +720,15 @@ void card(QTextStream& out, const QDir& root, const QList<Clip>& clips, const st
     QStringList tags{groupName(event.description.group)};
     for (size_t c : event.clips) tags << tagsOf(clips[static_cast<qsizetype>(c)]);
     tags.removeDuplicates();
-    out << "<article id='event-" << index << "' data-tags=\"" << h(tags.join('|')) << "\" data-key=\"" << h(first.name) << "\">"
+    out << "<article id='event-" << index << "' data-tags=\"" << h(tags.join('|')) << "\">"
         << picture(root, shown);
     if (hasGif)
         out << "<div class='cardGif' hidden><img alt='Animated event preview' data-src='" << url(gifPath) << "'></div>";
     out << "<div class='body'><div class='row'><h3>" << h(timeOf(first).isEmpty() ? first.name : readableTime(timeOf(first)))
-        << "</h3><div class='actions'>";
+        << "</h3>";
     if (hasGif)
-        out << "<button class='gifToggle' type='button' aria-pressed='false' title='Play or hide animated event preview'>▶ Play GIF</button>";
-    out << "<button class='mark' aria-pressed='false' title='Mark for follow-up'>☆</button></div></div>"
+        out << "<div class='actions'><button class='gifToggle' type='button' aria-pressed='false' title='Play or hide animated event preview'>▶ Play GIF</button></div>";
+    out << "</div>"
         << "<p class='facts'>" << badge(event.description.group) << h(event.description.facts) << "</p>";
     for (const auto& tag : tags.mid(1)) out << "<span class='tag'>" << h(tag) << "</span> ";
     if (event.clips.size() == 1)
@@ -1121,8 +1121,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
         const bool anyGif = std::any_of(events.begin(), events.end(), [&](const Event& ev) {
             return QFileInfo::exists(root.filePath(clips[static_cast<qsizetype>(ev.shown)].path + "/04_event_preview.gif"));
         });
-        out << "</p><div class='tools'><label>Show <select id='filter'><option value=''>All events</option>"
-            << "<option value='*'>Marked for follow-up</option></select></label>";
+        out << "</p><div class='tools'><label>Show <select id='filter'><option value=''>All events</option></select></label>";
         if (anyGif) out << "<button id='toggleAllGifs' type='button' aria-pressed='false'>Play all GIFs</button>";
         out << "<span id='count' aria-live='polite'></span></div>";
         for (ClipGroup group : kGroupOrder)
@@ -1135,11 +1134,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
                 if (events[e].description.group == group) card(out, root, clips, described, events[e], static_cast<int>(e));
             out << "</div></div>";
         }
-        out << "<details><summary>Keep follow-up marks</summary>"
-            << "<p class='hint'>Stars are remembered in this browser. Save a copy beside the report to carry your marks with the watch.</p>"
-            << "<button id='saveMarks'>Save marks</button> <label>Load marks <input id='loadMarks' type='file' accept='.json'></label>"
-            << "<p id='markStatus' aria-live='polite'></p></details>"
-            << "<p class='hint'><b>Open SER</b> and <b>Show in folder</b> go through SeleneWatch, so the file opens in its own "
+        out << "<p class='hint'><b>Open SER</b> and <b>Show in folder</b> go through SeleneWatch, so the file opens in its own "
                "program instead of being downloaded. The browser asks first. They work on the computer where SeleneWatch last ran.</p>";
     }
     if (!j.exceptions.isEmpty())

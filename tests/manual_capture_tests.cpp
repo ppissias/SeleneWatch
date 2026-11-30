@@ -612,10 +612,14 @@ private slots:
         QVERIFY(html.contains("1 trigger, 40 px in a 7 × 9 box at (540, 230), active on 2 frames over 0.033 s, strongest 55.5 σ"));
         const OverviewLayout layout = overviewLayout(1280, 960);
         QVERIFY(html.contains(QString("style='aspect-ratio:%1/%2'").arg(layout.crops.width()).arg(layout.crops.height())));
-        // Its files open through SeleneWatch.
+        // Its files open through SeleneWatch, and the report stays read-only without star/follow-up state.
         QVERIFY(html.contains("<a data-open='open'") && html.contains("clips/20261120-231500-000/event.ser\">Open SER</a>"));
         QVERIFY(html.contains("<a data-open='show'"));
         QVERIFY(html.contains("a.href='selenewatch:'+a.dataset.open+'?file='"));
+        QVERIFY(!html.contains("Keep follow-up marks"));
+        QVERIFY(!html.contains("saveMarks"));
+        QVERIFY(!html.contains("localStorage"));
+        QVERIFY(!html.contains("class='mark'"));
     }
 
     // Feature-46: a selenewatch: link opens only a known kind of file inside
