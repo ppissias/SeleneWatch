@@ -10,6 +10,8 @@
 #include "ui/widgets/timelapse_stack_strip.h"
 #include "ui/histogram_panel.h"
 #include "ui/guiding_panel.h"
+#include "ui/lunar_atlas_client.h"
+#include "ui/lunar_atlas_panel.h"
 #include "ui/timelapse_panel.h"
 #include "ui/resharpen_dialog.h"
 #include "ui/manual_dialog.h"
@@ -245,6 +247,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     setupHistogramPanel();
     setupGuidingPanel();
     setupTimelapsePanel();
+    setupLunarAtlasPanel();
     if (detectionDock_) detectionDock_->raise();
     setupSessionMenu();
     setupRemoteStatus();
@@ -282,6 +285,8 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     connect(ui_->injectFlashButton, &QPushButton::clicked, this, &MainWindow::onInjectFlashClicked);
     connect(ui_->injectBlipButton, &QPushButton::clicked, this, &MainWindow::onInjectBlipClicked);
     connect(ui_->previewWidget, &PreviewWidget::positionSelected, this, [this](QPoint position) {
+        if (onLunarAtlasPositionClicked(position))
+            return;
         // Feature-15: with Draw mask on, a click places a corner of a shape.
         if (detectionPanel_->drawingMask() && static_cast<int>(pendingShape_.size()) < DetectionMask::kMaxCorners
             && (pendingShape_.empty() || pendingShape_.back() != MaskPoint{position.x(), position.y()}))
@@ -465,6 +470,9 @@ void MainWindow::arrangeTopControls()
     workspaceTimelapseButton_ = makeWorkspaceBtn("Time-lapse", "workspaceTimelapseButton",
         "Lunar & planetary time-lapses: capture periodic bursts, stack the sharpest frames, and build a video.",
         Workspace::TimeLapse);
+    workspaceAtlasButton_ = makeWorkspaceBtn("Lunar Atlas", "workspaceAtlasButton",
+        "Lunar Atlas: stack live lunar frames, identify craters, maria, and landing sites online via SkySolver, and track live drift.",
+        Workspace::LunarAtlas);
 
     wsRow->addSpacing(20);
     auto* wsSep = new QFrame(wsBar);
@@ -542,10 +550,18 @@ void MainWindow::arrangeTopControls()
         if (session_->mode() == Session::Mode::TimeLapse) onStopTimeLapse();
         else onStartTimeLapse();
     });
+    toolbarAtlasIdentifyButton_ = new QPushButton("Identify Moon", bar);
+    toolbarAtlasIdentifyButton_->setObjectName("toolbarAtlasIdentifyButton");
+    toolbarAtlasIdentifyButton_->setToolTip("Stack recent frames and identify lunar craters & coordinates online via SkySolver.");
+    toolbarAtlasIdentifyButton_->hide();
+    connect(toolbarAtlasIdentifyButton_, &QPushButton::clicked, this, [this] {
+        onLunarAtlasIdentifyRequested(false);
+    });
     barRow->addWidget(ui_->startButton);
     barRow->addWidget(ui_->stopButton);
     barRow->addWidget(ui_->monitoringButton);
     barRow->addWidget(toolbarTimelapseButton_);
+    barRow->addWidget(toolbarAtlasIdentifyButton_);
     barRow->addWidget(ui_->saveNowButton);
     barRow->addWidget(recordButton_);
     barRow->addWidget(recordFramesSpinBox_);
@@ -656,7 +672,7 @@ void MainWindow::applyDefaultDockLayout()
         family.dock->setFloating(false);
         removeDockWidget(family.dock);
     }
-    for (QDockWidget* dock : {detectionDock_, displayDock_, guidingDock_, timelapseDock_, histogramDock_})
+    for (QDockWidget* dock : {detectionDock_, displayDock_, guidingDock_, timelapseDock_, lunarAtlasDock_, histogramDock_})
     {
         if (!dock) continue;
         dock->setFloating(false);
@@ -684,17 +700,22 @@ void MainWindow::applyDefaultDockLayout()
 
     if (detectionDock_) addDockWidget(Qt::RightDockWidgetArea, detectionDock_);
     if (timelapseDock_) addDockWidget(Qt::RightDockWidgetArea, timelapseDock_);
+    if (lunarAtlasDock_) addDockWidget(Qt::RightDockWidgetArea, lunarAtlasDock_);
     if (detectionDock_ && timelapseDock_) tabifyDockWidget(detectionDock_, timelapseDock_);
+    if (detectionDock_ && lunarAtlasDock_) tabifyDockWidget(detectionDock_, lunarAtlasDock_);
     if (histogramDock_) addDockWidget(Qt::RightDockWidgetArea, histogramDock_);
 
     const bool tlActive = workspace_ == Workspace::TimeLapse && target() != Target::Sky;
-    if (detectionDock_) detectionDock_->setVisible(!tlActive);
+    const bool atlasActive = workspace_ == Workspace::LunarAtlas && target() != Target::Sky;
+    if (detectionDock_) detectionDock_->setVisible(!tlActive && !atlasActive);
     if (timelapseDock_) timelapseDock_->setVisible(tlActive);
-    if (tlActive && timelapseDock_) timelapseDock_->raise();
+    if (lunarAtlasDock_) lunarAtlasDock_->setVisible(atlasActive);
+    if (atlasActive && lunarAtlasDock_) lunarAtlasDock_->raise();
+    else if (tlActive && timelapseDock_) timelapseDock_->raise();
     else if (detectionDock_) detectionDock_->raise();
     if (histogramDock_) histogramDock_->setVisible(histWasVisible);
 
-    QDockWidget* activeModeDock = tlActive ? timelapseDock_ : detectionDock_;
+    QDockWidget* activeModeDock = atlasActive ? lunarAtlasDock_ : (tlActive ? timelapseDock_ : detectionDock_);
     if (activeModeDock) resizeDocks({activeModeDock}, {360}, Qt::Horizontal);
     if (activeModeDock && histogramDock_)
         resizeDocks({activeModeDock, histogramDock_}, {520, 140}, Qt::Vertical);
@@ -811,7 +832,7 @@ void MainWindow::setFocusView(bool on)
             }
         };
         for (const auto& family : cameraFamilies_) hideIfOpen(family.dock);
-        for (QDockWidget* dock : {detectionDock_, displayDock_, guidingDock_, timelapseDock_, histogramDock_})
+        for (QDockWidget* dock : {detectionDock_, displayDock_, guidingDock_, timelapseDock_, lunarAtlasDock_, histogramDock_})
             hideIfOpen(dock);
     }
     else
@@ -830,7 +851,7 @@ void MainWindow::setFocusView(bool on)
                     break;
                 }
             }
-            if (target() == Target::Sky && (dock == guidingDock_ || dock == timelapseDock_)) continue;
+            if (target() == Target::Sky && (dock == guidingDock_ || dock == timelapseDock_ || dock == lunarAtlasDock_)) continue;
             if (!isCameraDock || isSelectedCameraDock) dock->show();
         }
         focusSavedDocks_.clear();
@@ -1368,18 +1389,28 @@ void MainWindow::selectWorkspace(Workspace workspace)
     case Workspace::TimeLapse:
         if (target() == Target::Sky) onWatchRequested(lastLunarWatch_);
         break;
+    case Workspace::LunarAtlas:
+        if (target() == Target::Sky) onWatchRequested(lastLunarWatch_);
+        break;
     }
     switchingWorkspace_ = false;
     const bool tlActive = workspace_ == Workspace::TimeLapse && target() != Target::Sky;
+    const bool atlasActive = workspace_ == Workspace::LunarAtlas && target() != Target::Sky;
     if (!focusView_)
     {
-        if (detectionDock_) detectionDock_->setVisible(!tlActive);
+        if (detectionDock_) detectionDock_->setVisible(!tlActive && !atlasActive);
         if (timelapseDock_) timelapseDock_->setVisible(tlActive);
-        if (tlActive && timelapseDock_) timelapseDock_->raise();
+        if (lunarAtlasDock_) lunarAtlasDock_->setVisible(atlasActive);
+        if (atlasActive && lunarAtlasDock_) lunarAtlasDock_->raise();
+        else if (tlActive && timelapseDock_) timelapseDock_->raise();
         else if (detectionDock_) detectionDock_->raise();
     }
     if (!tlActive && tlViewMode_ != TimelapseViewMode::Live)
         setTimelapseViewMode(TimelapseViewMode::Live);
+    if (!atlasActive)
+        ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
+    else
+        updateLunarAtlasOverlay(true);
     updateTimelapseWorkspaceUi();
     syncWorkspaceButtons();
     syncToolButtons();
@@ -1462,6 +1493,11 @@ void MainWindow::applyTarget()
         timelapseDock_->toggleViewAction()->setVisible(!sky);
         if (sky) timelapseDock_->hide();
     }
+    if (lunarAtlasDock_)
+    {
+        lunarAtlasDock_->toggleViewAction()->setVisible(!sky);
+        if (sky) lunarAtlasDock_->hide();
+    }
     if (timelapsePanel_)
     {
         if (sky)
@@ -1474,7 +1510,7 @@ void MainWindow::applyTarget()
             ui_->previewWidget->setAnchorBox(timelapsePanel_->settings().lunarAnchor);
         }
     }
-    if (sky && workspace_ == Workspace::TimeLapse)
+    if (sky && (workspace_ == Workspace::TimeLapse || workspace_ == Workspace::LunarAtlas))
     {
         workspace_ = Workspace::Sky;
         syncWorkspaceButtons();
@@ -1482,9 +1518,13 @@ void MainWindow::applyTarget()
     if (!focusView_)
     {
         const bool tlActive = workspace_ == Workspace::TimeLapse && !sky;
-        if (detectionDock_) detectionDock_->setVisible(!tlActive);
+        const bool atlasActive = workspace_ == Workspace::LunarAtlas && !sky;
+        if (detectionDock_) detectionDock_->setVisible(!tlActive && !atlasActive);
         if (timelapseDock_) timelapseDock_->setVisible(tlActive);
+        if (lunarAtlasDock_) lunarAtlasDock_->setVisible(atlasActive);
     }
+    if (workspace_ != Workspace::LunarAtlas)
+        ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
     updateTimelapseWorkspaceUi();
     syncToolButtons();
     // Feature-26: each target has its own aim; the earthshine outline is the Moon's.
@@ -3192,9 +3232,21 @@ void MainWindow::updateControls()
     ui_->stopButton->setEnabled(running);
     ui_->stopButton->setVisible(running);
     const bool showTlPrimary = (workspace_ == Workspace::TimeLapse) || timeLapsing || timeLapseFinalizing;
-    ui_->monitoringButton->setEnabled(running && !showTlPrimary && !session_->sourceFinished() && !pending);
-    ui_->monitoringButton->setVisible(running && !showTlPrimary);
+    const bool showAtlasPrimary = (workspace_ == Workspace::LunarAtlas) && !timeLapsing && !timeLapseFinalizing;
+    ui_->monitoringButton->setEnabled(running && !showTlPrimary && !showAtlasPrimary && !session_->sourceFinished() && !pending);
+    ui_->monitoringButton->setVisible(running && !showTlPrimary && !showAtlasPrimary);
     ui_->monitoringButton->setText(monitoring?"Stop monitoring":"Start monitoring");
+    if (toolbarAtlasIdentifyButton_)
+    {
+        const bool atlasBusy = lunarAtlasStacking_ || (lunarAtlasClient_ && lunarAtlasClient_->isBusy());
+        const bool canIdentify = (running || latestFrame_ != nullptr) && showAtlasPrimary;
+        toolbarAtlasIdentifyButton_->setVisible(canIdentify);
+        toolbarAtlasIdentifyButton_->setEnabled(canIdentify && !atlasBusy);
+        toolbarAtlasIdentifyButton_->setText(atlasBusy ? "Solving…" : "Identify Moon");
+        toolbarAtlasIdentifyButton_->setStyleSheet(atlasBusy ? QString{} : primaryActionStyle(currentUiTheme()));
+    }
+    if (lunarAtlasPanel_)
+        lunarAtlasPanel_->setStreamRunning(running || latestFrame_ != nullptr);
     if (toolbarTimelapseButton_)
     {
         toolbarTimelapseButton_->setVisible((running && showTlPrimary) || timeLapseFinalizing);
@@ -3779,6 +3831,9 @@ void MainWindow::onMonitoringClicked()
 void MainWindow::finishStream(const std::string& reason)
 {
     bufferReadoutTimer_->stop();
+    const bool keepAtlas = (reason == "recording ended") && workspace_ == Workspace::LunarAtlas;
+    if (!keepAtlas)
+        clearLunarAtlas(false);
     session_->stop(reason);
     chooseDrawing(Drawing::None);
     saveDetectionPanel();
@@ -4088,6 +4143,7 @@ void MainWindow::showLatestFrame()
         }
         renderPreview();
         updateHistogram();
+        onLunarAtlasFrame(frame);
         // Feature-26: the earthshine area, once a frame arrives after the box was drawn.
         if (autoTunePanel_ && earthshineBox_ && earthshineArea_.columns == 0) updateEarthshineArea();
         if (packet.detection)

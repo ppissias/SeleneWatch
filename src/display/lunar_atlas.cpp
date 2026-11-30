@@ -1,0 +1,1023 @@
+#include "display/lunar_atlas.h"
+
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <limits>
+
+namespace
+{
+constexpr double kMoonRadiusKm = 1737.4;
+constexpr double kMeanKmPerArcsec = 1.864; // 384,400 km * pi / (180 * 3600)
+constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+
+cv::Mat frameToFloatGray(const Frame& f)
+{
+    cv::Mat out(f.height, f.width, CV_32FC1);
+    const int shift = (f.format == PixelFormat::Mono16 && f.alignment == BitAlignment::High)
+                          ? (16 - f.significantBits)
+                          : 0;
+    for (int y = 0; y < f.height; ++y)
+    {
+        float* dst = out.ptr<float>(y);
+        const uint8_t* row = f.data.data() + size_t(y) * f.width * bytesPerPixel(f.format);
+        if (f.format == PixelFormat::Mono8)
+        {
+            for (int x = 0; x < f.width; ++x)
+                dst[x] = static_cast<float>(row[x]);
+        }
+        else if (f.format == PixelFormat::Mono16)
+        {
+            for (int x = 0; x < f.width; ++x)
+            {
+                const int raw = int(row[2 * x]) | (int(row[2 * x + 1]) << 8);
+                dst[x] = static_cast<float>(raw >> shift);
+            }
+        }
+        else // RGB888
+        {
+            for (int x = 0; x < f.width; ++x)
+                dst[x] = 0.299f * row[3 * x] + 0.587f * row[3 * x + 1] + 0.114f * row[3 * x + 2];
+        }
+    }
+    return out;
+}
+
+float matPercentile(const cv::Mat& gray32, const cv::Mat& mask8, double p)
+{
+    std::vector<float> vals;
+    const int step = std::max(1, static_cast<int>(std::sqrt(double(gray32.rows) * gray32.cols / 65536.0)));
+    vals.reserve(size_t((gray32.rows / step + 1) * (gray32.cols / step + 1)));
+    for (int y = 0; y < gray32.rows; y += step)
+    {
+        const float* row = gray32.ptr<float>(y);
+        const uint8_t* mrow = mask8.empty() ? nullptr : mask8.ptr<uint8_t>(y);
+        for (int x = 0; x < gray32.cols; x += step)
+            if (!mrow || mrow[x] != 0)
+                vals.push_back(row[x]);
+    }
+    if (vals.empty())
+        return 0.0f;
+    const size_t idx = std::clamp(size_t(std::llround((p / 100.0) * (vals.size() - 1))), size_t(0), vals.size() - 1);
+    std::nth_element(vals.begin(), vals.begin() + static_cast<ptrdiff_t>(idx), vals.end());
+    return vals[idx];
+}
+
+QByteArray encodeJpegB64(const cv::Mat& img8)
+{
+    std::vector<uchar> buf;
+    if (!cv::imencode(".jpg", img8, buf, {cv::IMWRITE_JPEG_QUALITY, 88}))
+        return {};
+    return QByteArray(reinterpret_cast<const char*>(buf.data()), static_cast<qsizetype>(buf.size())).toBase64();
+}
+
+// Downsamples a frame to a small float greyscale matrix for fast phase correlation.
+cv::Mat toTrackMat(const Frame& f, double& scaleOut)
+{
+    cv::Mat gray = frameToFloatGray(f);
+    if (f.bayer != BayerPattern::None && f.format != PixelFormat::RGB888)
+        cv::blur(gray, gray, cv::Size(2, 2));
+    const int maxDim = std::max(f.width, f.height);
+    scaleOut = maxDim > 384 ? (384.0 / maxDim) : 1.0;
+    if (scaleOut < 1.0)
+    {
+        cv::Mat small;
+        cv::resize(gray, small, cv::Size(), scaleOut, scaleOut, cv::INTER_AREA);
+        return small;
+    }
+    return gray;
+}
+} // namespace
+
+std::optional<SelenographicCoord> LunarView::unproject(double px, double py, double shiftDx, double shiftDy) const
+{
+    if (!valid || radiusPx <= 0.0)
+        return std::nullopt;
+    const double rho = rhoDeg * kDegToRad;
+    const double lon0 = lon0Deg * kDegToRad;
+    const double lat0 = lat0Deg * kDegToRad;
+
+    const double dx = (px - (cx + shiftDx)) / radiusPx;
+    const double dy = -(py - (cy + shiftDy)) / radiusPx;
+    const double xs = parity * (dx * std::cos(rho) + dy * std::sin(rho));
+    const double ys = -dx * std::sin(rho) + dy * std::cos(rho);
+    const double r2 = xs * xs + ys * ys;
+    if (r2 > 1.0)
+        return std::nullopt;
+
+    const double zs = std::sqrt(std::max(0.0, 1.0 - r2));
+    const double lat = std::asin(std::clamp(zs * std::sin(lat0) + ys * std::cos(lat0), -1.0, 1.0));
+    double lon = lon0 + std::atan2(xs, zs * std::cos(lat0) - ys * std::sin(lat0));
+    lon = std::fmod(lon * kRadToDeg + 540.0, 360.0) - 180.0;
+    return SelenographicCoord{lat * kRadToDeg, lon};
+}
+
+std::optional<double> LunarView::solarElevationDeg(double lonDeg, double latDeg) const
+{
+    if (!valid || !hasSun)
+        return std::nullopt;
+    const double lat = latDeg * kDegToRad;
+    const double lon = lonDeg * kDegToRad;
+    const double slat = sunLatDeg * kDegToRad;
+    const double slon = sunLonDeg * kDegToRad;
+    const double sinAlt = std::sin(lat) * std::sin(slat) + std::cos(lat) * std::cos(slat) * std::cos(lon - slon);
+    return std::asin(std::clamp(sinAlt, -1.0, 1.0)) * kRadToDeg;
+}
+
+double LunarView::foreshortening(double lonDeg, double latDeg) const
+{
+    if (!valid)
+        return 1.0;
+    const double lat = latDeg * kDegToRad;
+    const double lon = lonDeg * kDegToRad;
+    const double lat0 = lat0Deg * kDegToRad;
+    const double lon0 = lon0Deg * kDegToRad;
+    const double zs = std::sin(lat0) * std::sin(lat) + std::cos(lat0) * std::cos(lat) * std::cos(lon - lon0);
+    return std::clamp(zs, 0.08, 1.0);
+}
+
+bool LunarView::scaleConsistentWith(std::optional<double> arcsecPerPixel, QString* noteOut) const
+{
+    if (!valid || scaleKmPerPx <= 0.0 || !arcsecPerPixel || *arcsecPerPixel <= 0.0)
+    {
+        if (noteOut)
+            *noteOut = "optics pixel scale unrecorded";
+        return true;
+    }
+    const double expected = *arcsecPerPixel * kMeanKmPerArcsec;
+    const double ratio = scaleKmPerPx / expected;
+    if (ratio >= 0.65 && ratio <= 1.45)
+    {
+        if (noteOut)
+            *noteOut = QString("consistent with %1″/px (~%2 km/px)")
+                           .arg(*arcsecPerPixel, 0, 'f', 3)
+                           .arg(expected, 0, 'f', 2);
+        return true;
+    }
+    if (noteOut)
+        *noteOut = QString("MISMATCH vs %1″/px (expected ~%2 km/px)")
+                       .arg(*arcsecPerPixel, 0, 'f', 3)
+                       .arg(expected, 0, 'f', 2);
+    return false;
+}
+
+LunarView parseSkySolverMoonResponse(const QByteArray& jsonBytes,
+    int solveWidth, int solveHeight, int nativeWidth, int nativeHeight, const QString& variant)
+{
+    LunarView v;
+    v.variant = variant;
+    QJsonParseError parseErr;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &parseErr);
+    if (parseErr.error != QJsonParseError::NoError || !doc.isObject())
+    {
+        v.error = "Invalid JSON response from SkySolver";
+        return v;
+    }
+    const QJsonObject root = doc.object();
+    v.solved = root.value("solved").toBool(false);
+    v.verdict = root.value("verdict").toString("unsure");
+    v.path = root.value("path").toString("none");
+    v.error = root.value("error").toString();
+    v.confidence = root.value("confidence").toDouble(0.0);
+    v.runnerUp = root.value("runner_up").toDouble(0.0);
+
+    const QJsonValue viewVal = root.value("view");
+    if (!viewVal.isObject())
+        return v;
+    const QJsonObject viewObj = viewVal.toObject();
+    const double sx = (solveWidth > 0 && nativeWidth > 0) ? (double(nativeWidth) / solveWidth) : 1.0;
+    const double sy = (solveHeight > 0 && nativeHeight > 0) ? (double(nativeHeight) / solveHeight) : 1.0;
+    const double sAvg = 0.5 * (sx + sy);
+
+    v.cx = viewObj.value("cx").toDouble() * sx;
+    v.cy = viewObj.value("cy").toDouble() * sy;
+    v.radiusPx = viewObj.value("R").toDouble() * sAvg;
+    v.rhoDeg = viewObj.value("rho").toDouble();
+    v.parity = viewObj.value("par").toInt(1) < 0 ? -1 : 1;
+    v.lon0Deg = viewObj.value("lon0").toDouble();
+    v.lat0Deg = viewObj.value("lat0").toDouble();
+    const double solveScale = root.value("scale_km_px").toDouble(0.0);
+    v.scaleKmPerPx = solveScale > 0.0 ? (solveScale / sAvg) : (v.radiusPx > 0.0 ? kMoonRadiusKm / v.radiusPx : 0.0);
+    v.valid = v.radiusPx > 1.0 && std::isfinite(v.cx) && std::isfinite(v.cy);
+
+    if (root.value("sun").isObject())
+    {
+        const QJsonObject sun = root.value("sun").toObject();
+        v.hasSun = sun.contains("lon") && sun.contains("lat");
+        v.sunLonDeg = sun.value("lon").toDouble();
+        v.sunLatDeg = sun.value("lat").toDouble();
+    }
+    if (root.value("phase").isObject())
+    {
+        const QJsonObject ph = root.value("phase").toObject();
+        v.phaseName = ph.value("name").toString();
+        v.phaseFraction = ph.value("fraction").toDouble();
+        v.waxing = ph.value("waxing").toBool();
+    }
+    if (root.value("frame").isObject())
+    {
+        const QJsonObject fr = root.value("frame").toObject();
+        if (fr.value("center").isObject())
+        {
+            const QJsonObject c = fr.value("center").toObject();
+            v.frameCenter = SelenographicCoord{c.value("lat").toDouble(), c.value("lon").toDouble()};
+        }
+    }
+    return v;
+}
+
+MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
+    const Frame& refFrame, bool includeGlareFlat, int maxSampledFrames)
+{
+    MoonSolveStack result;
+    if (frames.empty() || refFrame.width < 8 || refFrame.height < 8)
+        return result;
+
+    const size_t total = frames.size();
+    const size_t step = std::max<size_t>(1, total / static_cast<size_t>(std::max(1, maxSampledFrames)));
+    cv::Mat refGray = frameToFloatGray(refFrame);
+    cv::Mat acc = cv::Mat::zeros(refFrame.height, refFrame.width, CV_32FC1);
+
+    const bool doAlign = refFrame.width >= 32 && refFrame.height >= 32 && total > 1;
+    const double alignScale = doAlign ? std::min(1.0, 512.0 / std::max(refFrame.width, refFrame.height)) : 1.0;
+    cv::Mat refSmall, hann;
+    if (doAlign)
+    {
+        if (alignScale < 1.0)
+            cv::resize(refGray, refSmall, cv::Size(), alignScale, alignScale, cv::INTER_AREA);
+        else
+            refSmall = refGray;
+        cv::createHanningWindow(hann, refSmall.size(), CV_32F);
+    }
+
+    int count = 0;
+    for (size_t idx = 0; idx < total; idx += step)
+    {
+        const Frame& f = *frames[idx];
+        if (f.width != refFrame.width || f.height != refFrame.height)
+            continue;
+        cv::Mat gray = (&f == &refFrame) ? refGray : frameToFloatGray(f);
+        if (doAlign && &f != &refFrame)
+        {
+            cv::Mat small;
+            if (alignScale < 1.0)
+                cv::resize(gray, small, refSmall.size(), 0, 0, cv::INTER_AREA);
+            else
+                small = gray;
+            double response = 0.0;
+            const cv::Point2d shift = cv::phaseCorrelate(refSmall, small, hann, &response);
+            const double dx = shift.x / alignScale;
+            const double dy = shift.y / alignScale;
+            if (std::isfinite(dx) && std::isfinite(dy) && std::abs(dx) < 64.0 && std::abs(dy) < 64.0)
+            {
+                cv::Mat warped;
+                const cv::Matx23f M(1.0f, 0.0f, float(-dx), 0.0f, 1.0f, float(-dy));
+                cv::warpAffine(gray, warped, M, gray.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+                acc += warped;
+            }
+            else
+            {
+                acc += gray;
+            }
+        }
+        else
+        {
+            acc += gray;
+        }
+        ++count;
+    }
+    if (count == 0)
+        return result;
+
+    cv::Mat stack = acc / static_cast<float>(count);
+    if (refFrame.bayer != BayerPattern::None && refFrame.format != PixelFormat::RGB888)
+        cv::blur(stack, stack, cv::Size(2, 2));
+
+    const int maxDim = std::max(stack.cols, stack.rows);
+    if (maxDim > 1280)
+    {
+        const double s = 1280.0 / maxDim;
+        cv::resize(stack, stack, cv::Size(), s, s, cv::INTER_AREA);
+    }
+
+    result.width = stack.cols;
+    result.height = stack.rows;
+    result.nativeWidth = refFrame.width;
+    result.nativeHeight = refFrame.height;
+    result.stackedFrames = count;
+
+    // Natural linear stretch (0.5-99.8%): solves sunlit close-ups, full disk, and bright earthshine cleanly.
+    const float natLo = matPercentile(stack, {}, 0.5);
+    const float natHi = std::max(natLo + 1.0f, matPercentile(stack, {}, 99.8));
+    cv::Mat natImg(stack.rows, stack.cols, CV_8UC1);
+    for (int y = 0; y < stack.rows; ++y)
+    {
+        const float* src = stack.ptr<float>(y);
+        uint8_t* dst = natImg.ptr<uint8_t>(y);
+        for (int x = 0; x < stack.cols; ++x)
+        {
+            const double norm = std::clamp(double(src[x] - natLo) / double(natHi - natLo), 0.0, 1.0);
+            dst[x] = static_cast<uint8_t>(std::clamp(std::llround(norm * 255.0), 0LL, 255LL));
+        }
+    }
+    result.naturalJpegB64 = encodeJpegB64(natImg);
+
+    // Asinh + CLAHE stretch: preserves natural dark limb and pulls out faint earthshine features.
+    const float lo = natLo;
+    const float hi = std::max(lo + 1.0f, matPercentile(stack, {}, 99.9));
+    cv::Mat claheImg(stack.rows, stack.cols, CV_8UC1);
+    const double beta = 15.0;
+    const double invDenom = 1.0 / std::asinh(beta);
+    for (int y = 0; y < stack.rows; ++y)
+    {
+        const float* src = stack.ptr<float>(y);
+        uint8_t* dst = claheImg.ptr<uint8_t>(y);
+        for (int x = 0; x < stack.cols; ++x)
+        {
+            const double norm = std::clamp(double(src[x] - lo) / double(hi - lo), 0.0, 1.0);
+            dst[x] = static_cast<uint8_t>(std::clamp(std::llround(std::asinh(beta * norm) * invDenom * 255.0), 0LL, 255LL));
+        }
+    }
+    if (stack.cols >= 16 && stack.rows >= 16)
+    {
+        auto clahe = cv::createCLAHE(3.0, cv::Size(8, 8));
+        clahe->apply(claheImg, claheImg);
+    }
+    result.claheJpegB64 = encodeJpegB64(claheImg);
+
+    // Optional smooth scattered-light glow division + CLAHE for glare-heavy earthshine.
+    if (includeGlareFlat)
+    {
+        const float sky = matPercentile(stack, {}, 2.0);
+        const float hi995 = std::max(sky + 1.0f, matPercentile(stack, {}, 99.5));
+        const float thr = sky + std::max(1.5f, 0.012f * (hi995 - sky));
+        cv::Mat diskMask(stack.rows, stack.cols, CV_8UC1);
+        int diskPixels = 0;
+        for (int y = 0; y < stack.rows; ++y)
+        {
+            const float* src = stack.ptr<float>(y);
+            uint8_t* dst = diskMask.ptr<uint8_t>(y);
+            for (int x = 0; x < stack.cols; ++x)
+            {
+                const bool inDisk = src[x] > thr;
+                dst[x] = inDisk ? 255 : 0;
+                if (inDisk) ++diskPixels;
+            }
+        }
+        if (diskPixels >= 64)
+        {
+            cv::Mat df;
+            diskMask.convertTo(df, CV_32FC1, 1.0 / 255.0);
+            const double sigma = std::max(3.0, 0.10 * std::max(stack.rows, stack.cols));
+            cv::Mat num, den;
+            cv::GaussianBlur(stack.mul(df), num, cv::Size(0, 0), sigma);
+            cv::GaussianBlur(df, den, cv::Size(0, 0), sigma);
+            cv::Mat ratio(stack.rows, stack.cols, CV_32FC1, cv::Scalar(0.0f));
+            for (int y = 0; y < stack.rows; ++y)
+            {
+                const float* srow = stack.ptr<float>(y);
+                const float* nrow = num.ptr<float>(y);
+                const float* drow = den.ptr<float>(y);
+                const uint8_t* mrow = diskMask.ptr<uint8_t>(y);
+                float* rrow = ratio.ptr<float>(y);
+                for (int x = 0; x < stack.cols; ++x)
+                {
+                    if (mrow[x])
+                    {
+                        const float glow = nrow[x] / (drow[x] + 1e-4f);
+                        rrow[x] = srow[x] / std::max(glow, 1.0f);
+                    }
+                }
+            }
+            const float rlo = matPercentile(ratio, diskMask, 1.0);
+            const float rhi = std::max(rlo + 1e-4f, matPercentile(ratio, diskMask, 99.5));
+            const float edgeLo = sky + 0.8f;
+            const float edgeSpan = std::max(2.5f, thr - sky);
+            cv::Mat flatImg(stack.rows, stack.cols, CV_8UC1);
+            for (int y = 0; y < stack.rows; ++y)
+            {
+                const float* srow = stack.ptr<float>(y);
+                const float* rrow = ratio.ptr<float>(y);
+                uint8_t* dst = flatImg.ptr<uint8_t>(y);
+                for (int x = 0; x < stack.cols; ++x)
+                {
+                    if (srow[x] <= edgeLo)
+                    {
+                        dst[x] = 0;
+                        continue;
+                    }
+                    const double rnorm = std::clamp(double(rrow[x] - rlo) / double(rhi - rlo), 0.0, 1.0);
+                    const double edge = std::clamp(double(srow[x] - edgeLo) / double(edgeSpan), 0.0, 1.0);
+                    dst[x] = static_cast<uint8_t>(std::clamp(std::llround((0.18 + 0.82 * rnorm) * edge * 255.0), 0LL, 255LL));
+                }
+            }
+            if (stack.cols >= 16 && stack.rows >= 16)
+            {
+                auto clahe = cv::createCLAHE(2.5, cv::Size(8, 8));
+                clahe->apply(flatImg, flatImg);
+                for (int y = 0; y < stack.rows; ++y)
+                {
+                    const float* srow = stack.ptr<float>(y);
+                    uint8_t* dst = flatImg.ptr<uint8_t>(y);
+                    for (int x = 0; x < stack.cols; ++x)
+                        if (srow[x] <= edgeLo) dst[x] = 0;
+                }
+            }
+            result.flatJpegB64 = encodeJpegB64(flatImg);
+        }
+    }
+    return result;
+}
+
+const std::vector<LunarFeature>& lunarCatalog()
+{
+    using K = LunarFeatureKind;
+    // Public-domain IAU/USGS Gazetteer of Planetary Nomenclature coordinates & diameters,
+    // plus historic lunar landing sites.
+    static const std::vector<LunarFeature> kCatalog = {
+        // --- Historic Landing Sites ---
+        {"Apollo 11", K::LandingSite, 23.47, 0.67, 0, 0, "First crewed lunar landing (20 Jul 1969, Mare Tranquillitatis)"},
+        {"Apollo 12", K::LandingSite, -23.42, -3.01, 0, 0, "Pinpoint landing near Surveyor 3 (19 Nov 1969, Oceanus Procellarum)"},
+        {"Apollo 14", K::LandingSite, -17.47, -3.65, 0, 0, "Fra Mauro highlands landing (5 Feb 1971)"},
+        {"Apollo 15", K::LandingSite, 3.63, 26.13, 0, 0, "Hadley-Apennine site; first Lunar Rover (30 Jul 1971)"},
+        {"Apollo 16", K::LandingSite, 15.50, -8.97, 0, 0, "Descartes highlands landing (21 Apr 1972)"},
+        {"Apollo 17", K::LandingSite, 30.77, 20.19, 0, 0, "Taurus-Littrow valley; last Apollo mission (11 Dec 1972)"},
+        {"Luna 2", K::LandingSite, 0.0, 29.1, 0, 0, "First spacecraft to reach the lunar surface (13 Sep 1959)"},
+        {"Luna 9", K::LandingSite, -64.37, 7.08, 0, 0, "First soft landing & lunar surface panorama (3 Feb 1966)"},
+        {"Luna 16", K::LandingSite, 56.30, -0.68, 0, 0, "First robotic lunar sample return (20 Sep 1970, Mare Fecunditatis)"},
+        {"Luna 17 / Lunokhod 1", K::LandingSite, -35.00, 38.28, 0, 0, "First planetary rover (17 Nov 1970, Mare Imbrium)"},
+        {"Luna 21 / Lunokhod 2", K::LandingSite, 30.45, 25.85, 0, 0, "Le Monnier crater rover (15 Jan 1973)"},
+        {"Luna 24", K::LandingSite, 62.20, 12.75, 0, 0, "Mare Crisium sample return (18 Aug 1976)"},
+        {"Surveyor 1", K::LandingSite, -43.22, -2.47, 0, 0, "First US soft landing (2 Jun 1966, Flamsteed)"},
+        {"Surveyor 7", K::LandingSite, -11.47, -40.86, 0, 0, "North rim of Tycho ejecta blanket (10 Jan 1968)"},
+        {"Chang'e 3", K::LandingSite, -19.51, 44.12, 0, 0, "Yutu rover in Mare Imbrium (14 Dec 2013)"},
+        {"Chang'e 5", K::LandingSite, -51.92, 43.06, 0, 0, "Young basalt sample return near Mons Rumker (1 Dec 2020)"},
+        {"Chandrayaan-3", K::LandingSite, 32.32, -69.37, 0, 0, "South polar region soft landing (23 Aug 2023)"},
+
+        // --- Major Maria, Bays & Basins ---
+        {"Oceanus Procellarum", K::Mare, -57.4, 18.4, 2568, 0, "Largest dark basalt plain on the Moon"},
+        {"Mare Imbrium", K::Mare, -15.6, 32.8, 1145, 0, "Vast impact basin ringed by the Apennines, Alps and Jura mountains"},
+        {"Mare Tranquillitatis", K::Mare, 31.4, 8.5, 876, 0, "Sea of Tranquility; site of Apollo 11"},
+        {"Mare Serenitatis", K::Mare, 17.5, 28.0, 674, 0, "Sea of Serenity; crossed by the serpentine ridge Dorsum Smirnov"},
+        {"Mare Fecunditatis", K::Mare, 51.3, -7.8, 840, 0, "Sea of Fertility"},
+        {"Mare Nubium", K::Mare, -16.6, -21.3, 715, 0, "Sea of Clouds; home to Rupes Recta"},
+        {"Mare Frigoris", K::Mare, 1.4, 56.0, 1446, 0, "Sea of Cold across the far northern nearside"},
+        {"Mare Crisium", K::Mare, 59.1, 17.0, 556, 0, "Isolated oval basin near the northeast limb"},
+        {"Mare Humorum", K::Mare, -38.6, -24.4, 420, 0, "Sea of Moisture; bordered by Gassendi on the north"},
+        {"Mare Nectaris", K::Mare, 35.5, -15.2, 339, 0, "Sea of Nectar; bordered by Theophilus and Fracastorius"},
+        {"Mare Vaporum", K::Mare, 3.6, 13.3, 242, 0, "Sea of Vapors south of the Apennines"},
+        {"Mare Insularum", K::Mare, -30.9, 7.5, 512, 0, "Sea of Islands around Copernicus and Kepler"},
+        {"Mare Cognitum", K::Mare, -23.1, -10.5, 350, 0, "Sea That Has Become Known (Ranger 7 target)"},
+        {"Mare Australe", K::Mare, 93.0, -38.9, 603, 0, "Patchy southeastern limb basin"},
+        {"Mare Humboldtianum", K::Mare, 81.5, 56.9, 230, 0, "Northeastern limb basin visible under favorable libration"},
+        {"Mare Smythii", K::Mare, 87.0, -1.7, 374, 0, "Eastern equatorial limb basin"},
+        {"Sinus Iridum", K::Mare, -31.7, 44.1, 249, 0, "Bay of Rainbows; dramatic sunlit arc at ~10 days lunar age"},
+        {"Sinus Medii", K::Mare, 1.7, 2.4, 287, 0, "Central bay near the lunar prime meridian and equator"},
+        {"Sinus Roris", K::Mare, -56.6, 54.0, 195, 0, "Bay of Dew in the northwest"},
+        {"Sinus Aestuum", K::Mare, -8.8, 10.9, 317, 0, "Seething Bay southeast of Eratosthenes"},
+        {"Lacus Somniorum", K::Mare, 29.2, 38.0, 425, 0, "Lake of Dreams northeast of Mare Serenitatis"},
+        {"Lacus Mortis", K::Mare, 27.2, 45.0, 159, 0, "Lake of Death; crossed by Rimae Burg"},
+        {"Palus Putredinis", K::Mare, 0.4, 27.4, 180, 0, "Marsh of Decay between Archimedes and the Apennines"},
+        {"Palus Epidemiarum", K::Mare, -28.2, -32.0, 300, 0, "Marsh of Epidemics; laced with rilles"},
+
+        // --- Mountains, Valleys, Rilles & Scarps ---
+        {"Vallis Alpes", K::MountainOrValley, 3.2, 48.5, 166, 0, "Alpine Valley; 166 km tectonic trough slicing through Montes Alpes with a fine central rille"},
+        {"Montes Apenninus", K::MountainOrValley, -3.7, 18.9, 600, 0, "Towering 5 km-high rim of the Imbrium basin"},
+        {"Montes Caucasus", K::MountainOrValley, 10.0, 38.4, 445, 0, "Rugged mountain chain between Mare Imbrium and Mare Serenitatis"},
+        {"Montes Alpes", K::MountainOrValley, -0.8, 46.4, 281, 0, "Northern rim mountains of Mare Imbrium"},
+        {"Montes Jura", K::MountainOrValley, -34.0, 47.1, 422, 0, "Curved mountain arc framing Sinus Iridum"},
+        {"Montes Carpatus", K::MountainOrValley, -23.6, 14.6, 361, 0, "Southern border of Mare Imbrium north of Copernicus"},
+        {"Montes Pyrenaeus", K::MountainOrValley, 41.2, -15.6, 164, 0, "Mountain range east of Mare Nectaris"},
+        {"Montes Haemus", K::MountainOrValley, 12.0, 17.1, 400, 0, "Southwestern border of Mare Serenitatis"},
+        {"Montes Taurus", K::MountainOrValley, 40.3, 27.3, 172, 0, "Highlands east of Mare Serenitatis"},
+        {"Montes Riphaeus", K::MountainOrValley, -27.6, -7.5, 189, 0, "Isolated mountain arc in Mare Cognitum"},
+        {"Mons Pico", K::MountainOrValley, -8.9, 45.7, 25, 0, "Isolated 2.4 km-tall bright peak south of Plato"},
+        {"Mons Piton", K::MountainOrValley, -0.9, 40.9, 25, 0, "Isolated 2.3 km peak in eastern Mare Imbrium"},
+        {"Mons Hadley", K::MountainOrValley, 4.7, 26.7, 25, 0, "4.5 km peak overlooking the Apollo 15 landing site"},
+        {"Mons Rumker", K::MountainOrValley, -58.1, 40.8, 70, 0, "Broad volcanic dome complex in northern Oceanus Procellarum"},
+        {"Promontorium Heraclides", K::MountainOrValley, -34.0, 40.4, 50, 0, "Western cape of Sinus Iridum"},
+        {"Promontorium Laplace", K::MountainOrValley, -25.8, 46.8, 50, 0, "Eastern cape of Sinus Iridum casting a dramatic spire shadow"},
+        {"Rupes Recta", K::MountainOrValley, -7.7, -21.8, 116, 0, "Straight Wall; 116 km normal fault scarp in Mare Nubium"},
+        {"Rupes Altai", K::MountainOrValley, 22.6, -24.3, 545, 0, "545 km outer scarp of the Nectaris basin"},
+        {"Vallis Schroteri", K::MountainOrValley, -50.8, 26.2, 168, 0, "Schroter's Valley; largest sinuous volcanic rille on the Moon"},
+        {"Vallis Rheita", K::MountainOrValley, 51.6, -42.5, 509, 0, "509 km chain of coalesced secondary craters from Nectaris"},
+        {"Vallis Snellius", K::MountainOrValley, 57.9, -31.0, 592, 0, "Long radial valley near Petavius and Stevinus"},
+        {"Rima Ariadaeus", K::MountainOrValley, 13.4, 6.4, 250, 0, "250 km linear graben trough between Mare Tranquillitatis and Mare Vaporum"},
+        {"Rima Hyginus", K::MountainOrValley, 7.8, 7.4, 220, 0, "Bent tectonic rille dotted with volcanic collapse pits"},
+        {"Rimae Triesnecker", K::MountainOrValley, 4.6, 4.3, 215, 0, "Branching network of rilles east of Triesnecker"},
+        {"Rimae Sirsalis", K::MountainOrValley, -61.7, -15.7, 426, 0, "One of the longest linear rille systems on the Moon"},
+        {"Dorsum Smirnov", K::MountainOrValley, 25.3, 27.3, 156, 0, "Serpentine wrinkle ridge running along eastern Mare Serenitatis"},
+        {"Catena Davy", K::MountainOrValley, -6.2, -11.1, 50, 0, "50 km chain of 23 tiny craters aligned across Davy Y"},
+
+        // --- Major Craters (well-distributed across all quadrants & sizes) ---
+        {"Tycho", K::Crater, -11.22, -43.30, 85, 4.8, "Young bright ray crater with prominent central peak and 1,500 km ray system"},
+        {"Copernicus", K::Crater, -20.08, 9.62, 96, 3.8, "Monarch of the Moon; terraced walls, central peaks and sweeping bright rays"},
+        {"Kepler", K::Crater, -38.01, 8.12, 29, 2.6, "Bright ray crater in Oceanus Procellarum"},
+        {"Aristarchus", K::Crater, -47.49, 23.73, 40, 3.7, "Brightest large formation on the Moon, visible even in earthshine"},
+        {"Herodotus", K::Crater, -49.84, 23.25, 35, 1.2, "Dark-floored neighbor of Aristarchus beside Vallis Schroteri"},
+        {"Plato", K::Crater, -9.38, 51.62, 101, 2.0, "Smooth dark lava-flooded floor with tiny craterlets for testing seeing"},
+        {"Archimedes", K::Crater, -3.99, 29.72, 81, 2.1, "Large lava-flooded crater on eastern Mare Imbrium"},
+        {"Aristillus", K::Crater, 1.21, 33.88, 54, 3.6, "Sharp ray crater with terraced walls and three central peaks"},
+        {"Autolycus", K::Crater, 1.49, 30.68, 39, 3.4, "Deep bowl crater immediately south of Aristillus"},
+        {"Cassini", K::Crater, 4.64, 40.25, 57, 1.2, "Lava-flooded crater containing two crisp interior craters (Cassini A & B)"},
+        {"Theaetetus", K::Crater, 6.06, 37.01, 25, 2.8, "Sharp polygonal crater at the edge of Montes Caucasus"},
+        {"Eratosthenes", K::Crater, -11.32, 14.47, 59, 3.6, "Deep, finely terraced crater at the western end of Montes Apenninus"},
+        {"Timocharis", K::Crater, -13.10, 26.72, 34, 3.1, "Prominent isolated crater in eastern Mare Imbrium"},
+        {"Lambert", K::Crater, -20.99, 25.77, 30, 2.6, "Crisp crater in southern Mare Imbrium"},
+        {"Euler", K::Crater, -29.18, 23.26, 26, 2.5, "Bright ray crater in southwestern Mare Imbrium"},
+        {"Pytheas", K::Crater, -20.59, 20.57, 19, 2.5, "Bright isolated crater between Copernicus and Mare Imbrium"},
+        {"Carlini", K::Crater, -24.12, 33.75, 11, 2.0, "Small sharp crater on central Mare Imbrium"},
+        {"Helicon", K::Crater, -23.11, 40.43, 24, 1.9, "Paired with Le Verrier on northern Mare Imbrium"},
+        {"Le Verrier", K::Crater, -20.61, 40.33, 21, 2.1, "Sharp twin crater east of Helicon"},
+        {"Bianchini", K::Crater, -34.37, 48.78, 38, 3.1, "Crisp crater perched atop the Montes Jura rim"},
+        {"Sharp", K::Crater, -40.22, 45.75, 38, 3.2, "Deep crater west of Sinus Iridum"},
+        {"Mairan", K::Crater, -43.50, 41.60, 39, 3.2, "Crater near the volcanic Gruithuisen domes"},
+        {"Harpalus", K::Crater, -43.49, 52.73, 40, 2.9, "Bright young ray crater in Mare Frigoris"},
+        {"Pythagoras", K::Crater, -62.98, 63.68, 145, 5.0, "Magnificent terraced crater with towering double central peaks near the NW limb"},
+        {"Anaxagoras", K::Crater, -10.17, 73.48, 52, 3.0, "Fresh bright ray crater near the north pole"},
+        {"Philolaus", K::Crater, -32.88, 72.22, 71, 3.7, "Deep northern crater with double central peaks"},
+        {"Goldschmidt", K::Crater, -3.37, 73.04, 115, 2.5, "Ancient worn northern walled plain beside Anaxagoras"},
+        {"W. Bond", K::Crater, 3.52, 65.41, 171, 2.0, "Large ruined walled plain north of Mare Frigoris"},
+        {"Archytas", K::Crater, 4.99, 58.87, 32, 2.4, "Sharp crater on the northern shore of Mare Frigoris"},
+        {"Timaeus", K::Crater, -0.55, 62.91, 33, 3.0, "Polygonal crater north of Mare Frigoris"},
+        {"Eudoxus", K::Crater, 16.23, 44.27, 70, 3.4, "Prominent terraced crater east of Montes Caucasus"},
+        {"Aristoteles", K::Crater, 17.32, 50.24, 88, 3.3, "Large terraced northern crater with crisp companion Mitchell"},
+        {"Egede", K::Crater, 10.64, 48.72, 34, 0.4, "Flooded diamond-shaped crater near Vallis Alpes"},
+        {"Burg", K::Crater, 28.21, 45.07, 41, 1.8, "Sharp crater in Lacus Mortis with central peak"},
+        {"Hercules", K::Crater, 39.13, 46.82, 68, 3.2, "Terraced companion of Atlas with bright floor crater Hercules G"},
+        {"Atlas", K::Crater, 44.38, 46.74, 88, 3.0, "Fractured-floor crater with dark volcanic pyroclastic halos"},
+        {"Endymion", K::Crater, 56.48, 53.61, 122, 4.5, "Dark-floored oval walled plain near the northeastern limb"},
+        {"Posidonius", K::Crater, 29.99, 31.88, 95, 2.3, "Floor-fractured crater with inner concentric rim and fine rilles"},
+        {"Chacornac", K::Crater, 31.67, 29.88, 51, 1.5, "Pentagonal floor-fractured crater adjoining Posidonius"},
+        {"Le Monnier", K::Crater, 30.50, 26.66, 68, 2.4, "Bay-like breached crater on eastern Mare Serenitatis (Lunokhod 2)"},
+        {"Romer", K::Crater, 36.41, 25.43, 44, 3.3, "Deep rayed crater in Montes Taurus"},
+        {"Macrobius", K::Crater, 45.97, 21.26, 63, 3.7, "Deep terraced crater west of Mare Crisium"},
+        {"Cleomedes", K::Crater, 55.50, 27.60, 131, 2.7, "Large walled plain immediately north of Mare Crisium"},
+        {"Geminus", K::Crater, 56.66, 34.42, 82, 5.4, "Deep, heavily terraced northeastern crater"},
+        {"Messala", K::Crater, 60.06, 39.31, 122, 2.5, "Large ancient walled plain north of Geminus"},
+        {"Proclus", K::Crater, 46.89, 16.09, 27, 2.4, "Extremely bright asymmetric ray crater on the western edge of Mare Crisium"},
+        {"Picard", K::Crater, 54.72, 14.57, 22, 2.4, "Largest crater inside Mare Crisium"},
+        {"Peirce", K::Crater, 53.35, 18.26, 19, 2.1, "Crisp crater in northwestern Mare Crisium"},
+        {"Taruntius", K::Crater, 46.54, 5.51, 57, 1.1, "Shallow concentric floor-fractured crater north of Mare Fecunditatis"},
+        {"Cauchy", K::Crater, 38.63, 9.56, 12, 2.7, "Crisp crater flanked by Rupes Cauchy and Rima Cauchy"},
+        {"Jansen", K::Crater, 28.64, 13.55, 24, 0.4, "Lava-flooded ghost crater in northern Mare Tranquillitatis"},
+        {"Plinius", K::Crater, 23.61, 15.36, 41, 3.1, "Bright crater guarding the strait between Serenitatis and Tranquillitatis"},
+        {"Dawes", K::Crater, 26.34, 17.21, 18, 2.3, "Crisp bowl crater between Plinius and Mons Argaeus"},
+        {"Bessel", K::Crater, 17.97, 21.73, 16, 1.8, "Largest crater on Mare Serenitatis, bisected by a bright ray"},
+        {"Linne", K::Crater, 11.80, 27.75, 2.2, 0.6, "Tiny fresh crater surrounded by a bright ejecta halo"},
+        {"Menelaus", K::Crater, 15.93, 16.26, 27, 2.6, "Bright ray crater on the southern rim of Mare Serenitatis"},
+        {"Manilius", K::Crater, 9.07, 14.45, 39, 3.1, "Bright high-albedo crater on Mare Vaporum"},
+        {"Julius Caesar", K::Crater, 15.21, 9.17, 85, 1.2, "Half-dark-floored ruined crater west of Mare Tranquillitatis"},
+        {"Agrippa", K::Crater, 10.47, 4.10, 44, 3.1, "Deep crater paired with Godin near Rima Ariadaeus"},
+        {"Godin", K::Crater, 10.16, 1.82, 34, 3.2, "Bright pear-shaped crater south of Agrippa"},
+        {"Triesnecker", K::Crater, 3.60, 4.18, 25, 2.7, "Crisp central crater adjacent to Rimae Triesnecker"},
+        {"Ukert", K::Crater, 1.37, 7.71, 22, 2.6, "Polygonal crater north of Sinus Medii"},
+        {"Ritter", K::Crater, 19.17, 1.96, 30, 1.3, "Twin crater paired with Sabine near Apollo 11"},
+        {"Sabine", K::Crater, 20.07, 1.38, 30, 1.3, "Twin crater paired with Ritter near Tranquillity Base"},
+        {"Maskelyne", K::Crater, 30.04, 2.16, 22, 2.4, "Isolated bright crater east of the Apollo 11 site"},
+        {"Messier", K::Crater, 47.65, -1.90, 11, 1.2, "Oblique-impact twin with Messier A and twin comet-like bright rays"},
+        {"Langrenus", K::Crater, 61.04, -8.86, 132, 2.7, "Grand terraced crater on eastern Mare Fecunditatis with twin central peaks"},
+        {"Vendelinus", K::Crater, 61.55, -16.46, 141, 2.0, "Ancient dark-floored walled plain south of Langrenus"},
+        {"Petavius", K::Crater, 60.78, -25.39, 184, 3.3, "Spectacular floor-fractured crater with a bold central rille (Rimae Petavius)"},
+        {"Furnerius", K::Crater, 60.54, -36.00, 135, 3.5, "Large southern member of the eastern limb crater chain"},
+        {"Stevinus", K::Crater, 54.14, -32.49, 72, 3.7, "Bright young ray crater west of Furnerius"},
+        {"Snellius", K::Crater, 55.70, -29.33, 86, 3.5, "Crater bisected by the long Vallis Snellius"},
+        {"Goclenius", K::Crater, 45.03, -10.05, 73, 2.6, "Floor-fractured crater on western Mare Fecunditatis"},
+        {"Gutenberg", K::Crater, 41.25, -8.61, 71, 2.3, "Breached crater bordering Montes Pyrenaeus"},
+        {"Colombo", K::Crater, 46.02, -15.26, 79, 2.4, "Terraced crater between Mare Fecunditatis and Mare Nectaris"},
+        {"Theophilus", K::Crater, 26.28, -11.45, 99, 4.4, "Sharp, deeply terraced crater with massive central peak cluster"},
+        {"Cyrillus", K::Crater, 24.07, -13.29, 98, 3.6, "Older hexagonal crater overlapped by Theophilus"},
+        {"Catharina", K::Crater, 23.55, -17.98, 99, 3.1, "Oldest, shallowest member of the Theophilus-Cyrillus-Catharina trio"},
+        {"Fracastorius", K::Crater, 33.07, -21.36, 121, 1.5, "Half-submerged bay crater on the southern shore of Mare Nectaris"},
+        {"Piccolomini", K::Crater, 32.20, -29.70, 88, 4.5, "Deep terraced crater at the southern end of Rupes Altai"},
+        {"Janssen", K::Crater, 40.82, -44.96, 201, 2.5, "Huge ancient ruined walled plain with its own rille system"},
+        {"Fabricius", K::Crater, 41.84, -42.75, 79, 2.5, "Sharp crater nested inside the northeastern floor of Janssen"},
+        {"Vlacq", K::Crater, 38.69, -53.39, 89, 3.0, "Prominent southern highlands crater"},
+        {"Maurolycus", K::Crater, 13.92, -41.77, 115, 4.7, "Deep terraced southern highlands crater"},
+        {"Stofler", K::Crater, 5.93, -41.24, 130, 2.8, "Smooth-floored ancient plain overlapped by Faraday"},
+        {"Walter", K::Crater, 0.62, -33.25, 135, 4.1, "Polygon-rimmed walled plain with an off-center mountain peak"},
+        {"Regiomontanus", K::Crater, -1.09, -28.28, 127, 2.5, "Oblong crater with a prominent crater-topped central peak"},
+        {"Purbach", K::Crater, -2.03, -25.51, 118, 3.0, "Large member of the central meridian crater chain"},
+        {"Arzachel", K::Crater, -1.93, -18.26, 97, 3.6, "Crisp terraced crater with central peak and curved interior rille"},
+        {"Alphonsus", K::Crater, -2.85, -13.39, 111, 2.7, "Floor-fractured crater with dark-halo volcanic vents (Ranger 9 target)"},
+        {"Ptolemaeus", K::Crater, -1.84, -9.16, 154, 2.4, "Vast flat lava-flooded walled plain near the center of the lunar disk"},
+        {"Albategnius", K::Crater, 4.01, -11.24, 131, 4.0, "Ancient walled plain with central peak and crisp crater Klein on its rim"},
+        {"Hipparchus", K::Crater, 4.91, -5.36, 144, 1.2, "Heavily eroded ancient walled plain east of Ptolemaeus"},
+        {"Abulfeda", K::Crater, 13.91, -13.87, 62, 3.1, "Crisp crater starting the 210 km Catena Abulfeda crater chain"},
+        {"Descartes", K::Crater, 15.67, -11.74, 48, 1.2, "Ruined highlands crater south of the Apollo 16 site"},
+        {"Delambre", K::Crater, 17.39, -1.94, 51, 3.5, "Deep terraced highlands crater southwest of Mare Tranquillitatis"},
+        {"Thebit", K::Crater, -4.02, -22.01, 55, 3.3, "Double-notched crater just east of Rupes Recta"},
+        {"Birt", K::Crater, -8.59, -22.36, 16, 3.5, "Bright bowl crater just west of Rupes Recta"},
+        {"Pitatus", K::Crater, -13.53, -29.88, 101, 1.3, "Floor-fractured concentric-rille crater on southern Mare Nubium"},
+        {"Bullialdus", K::Crater, -22.26, -20.75, 61, 3.5, "Superb terraced crater with central peaks on Mare Nubium"},
+        {"Gassendi", K::Crater, -39.96, -17.55, 111, 1.9, "Famous diamond-ring floor-fractured crater on northern Mare Humorum"},
+        {"Mersenius", K::Crater, -49.34, -21.49, 85, 2.3, "Unusual dome-floored crater west of Mare Humorum"},
+        {"Billy", K::Crater, -50.10, -13.83, 46, 1.2, "Dark lava-flooded crater paired with bright Hansteen"},
+        {"Hansteen", K::Crater, -52.06, -11.53, 45, 1.3, "Bright crater beside the triangular volcanic plateau Mons Hansteen"},
+        {"Grimaldi", K::Crater, -68.36, -5.38, 174, 2.7, "Darkest large mare-filled basin near the western limb"},
+        {"Riccioli", K::Crater, -74.42, -3.18, 156, 2.5, "Large dark-patched basin west of Grimaldi"},
+        {"Hevelius", K::Crater, -67.46, 2.20, 114, 2.0, "Floor-fractured western limb crater with delicate rilles"},
+        {"Reiner", K::Crater, -54.98, 6.92, 30, 2.6, "Crater immediately east of the bright magnetic swirl Reiner Gamma"},
+        {"Marius", K::Crater, -50.84, 11.90, 40, 1.7, "Crater bordering the Marius Hills volcanic dome field"},
+        {"Flamsteed", K::Crater, -44.34, -4.49, 21, 2.3, "Crisp crater sitting on the rim of a 100 km buried ghost ring"},
+        {"Letronne", K::Crater, -42.49, -10.50, 118, 1.0, "Half-submerged bay crater on southern Oceanus Procellarum"},
+        {"Lansberg", K::Crater, -26.63, -0.31, 39, 3.1, "Prominent terraced crater near the equator"},
+        {"Reinhold", K::Crater, -22.86, 3.28, 43, 2.7, "Crisp terraced crater southwest of Copernicus"},
+        {"Encke", K::Crater, -36.68, 4.57, 28, 0.8, "Shallow crater south of Kepler"},
+        {"Milichius", K::Crater, -30.23, 10.01, 12, 2.5, "Bright bowl crater flanked by prominent volcanic domes"},
+        {"Hortensius", K::Crater, -28.00, 6.47, 14, 2.8, "Small bright crater famous for the 6 nearby Hortensius volcanic domes"},
+        {"Fra Mauro", K::Crater, -16.97, -6.06, 97, 0.8, "Ruined walled plain just south of the Apollo 14 landing site"},
+        {"Bonpland", K::Crater, -17.33, -8.38, 59, 1.0, "Ruined crater adjoining Fra Mauro and Parry"},
+        {"Guericke", K::Crater, -14.19, -11.57, 61, 0.9, "Lava-flooded ghost crater in northern Mare Nubium"},
+        {"Davy", K::Crater, -8.15, -11.85, 34, 2.5, "Crater beside the Catena Davy crater chain"},
+        {"Campanus", K::Crater, -27.90, -28.04, 46, 2.0, "Dark-floored twin crater paired with Mercator"},
+        {"Mercator", K::Crater, -26.11, -29.32, 46, 1.2, "Twin crater paired with Campanus at Palus Epidemiarum"},
+        {"Capuanus", K::Crater, -26.73, -34.09, 60, 1.6, "Lava-flooded crater with lunar domes on its floor"},
+        {"Ramsden", K::Crater, -31.87, -32.96, 25, 1.9, "Crater centered in the intricate Rimae Ramsden web"},
+        {"Schickard", K::Crater, -55.11, -44.38, 212, 1.5, "Enormous two-tone walled plain near the southwestern limb"},
+        {"Schiller", K::Crater, -39.78, -51.72, 179, 3.9, "Elongated footprint-shaped basin from a low-angle impact"},
+        {"Phocylides", K::Crater, -57.31, -52.79, 115, 2.9, "Large smooth-floored crater south of Schickard"},
+        {"Wargentin", K::Crater, -60.44, -49.53, 85, 0.3, "Unique lava-filled plateau crater raised above the surrounding terrain"},
+        {"Bailly", K::Crater, -68.90, -66.82, 301, 4.3, "Largest crater on the lunar nearside (301 km), near the SW limb"},
+        {"Longomontanus", K::Crater, -21.88, -49.55, 145, 4.5, "Huge ancient walled plain southwest of Tycho"},
+        {"Maginus", K::Crater, -5.98, -50.03, 156, 4.3, "Ancient crater southeast of Tycho that vanishes near Full Moon"},
+        {"Clavius", K::Crater, -14.73, -58.62, 231, 3.5, "Iconic 231 km southern walled plain with a graceful arc of shrinking interior craters"},
+        {"Moretus", K::Crater, -5.95, -70.63, 114, 5.0, "Spectacular deep southern crater with a 2.1 km central peak"},
+        {"Newton", K::Crater, -16.94, -76.52, 84, 6.0, "One of the deepest craters on the lunar nearside"},
+        {"Curtius", K::Crater, 4.40, -67.08, 99, 6.5, "Very deep southern polar highlands crater"},
+        {"Manzinus", K::Crater, 26.37, -67.51, 96, 4.0, "Large southern polar crater near Chandrayaan-3"},
+        {"Boussingault", K::Crater, 53.73, -70.21, 128, 3.5, "Concentric triple-walled crater near the south pole"},
+        {"Metius", K::Crater, 43.37, -40.42, 84, 3.8, "Crater adjoining Fabricius and Janssen"},
+        {"Rheita", K::Crater, 47.17, -37.10, 71, 3.8, "Crater bordering the great Vallis Rheita"},
+        {"Fracastorius", K::Crater, 33.07, -21.36, 121, 1.5, "Half-submerged bay crater on southern Mare Nectaris"},
+        {"Beaumont", K::Crater, 28.82, -18.08, 51, 1.5, "Lava-flooded crater on western Mare Nectaris"},
+        {"Isidorus", K::Crater, 33.50, -7.96, 41, 2.3, "Twin crater paired with Capella north of Mare Nectaris"},
+        {"Capella", K::Crater, 34.92, -7.65, 48, 2.4, "Crater bisected by Vallis Capella"},
+        {"Censorinus", K::Crater, 32.69, -0.42, 4.1, 0.8, "Tiny ultra-bright fresh impact crater southeast of Mare Tranquillitatis"},
+        {"Vitruvius", K::Crater, 31.29, 17.66, 30, 1.9, "Crater just south of the Apollo 17 Taurus-Littrow valley"},
+        {"Littrow", K::Crater, 31.39, 21.50, 29, 1.7, "Dark-floored crater near the Apollo 17 site"},
+        {"Sulpicius Gallus", K::Crater, 11.68, 19.63, 12, 2.2, "Bright crater beside dark volcanic mantling deposits"},
+        {"Conon", K::Crater, 1.95, 21.66, 21, 2.0, "Sharp crater nestled inside Montes Apenninus"},
+        {"Wallace", K::Crater, -8.75, 20.26, 26, 0.4, "Submerged circular ghost ring in southeastern Mare Imbrium"},
+        {"Tobias Mayer", K::Crater, -29.14, 15.54, 33, 2.1, "Crisp crater at the western end of Montes Carpatus"},
+        {"Seleucus", K::Crater, -66.66, 21.09, 45, 3.0, "Terraced crater on western Oceanus Procellarum"},
+        {"Schiaparelli", K::Crater, -58.82, 23.38, 24, 2.5, "Isolated crater west of Aristarchus"},
+        {"Briggs", K::Crater, -69.19, 26.45, 37, 1.3, "Floor-fractured crater near the western limb"},
+        {"Harding", K::Crater, -71.66, 43.53, 23, 2.0, "Bright crisp crater near the northwestern limb"},
+        {"J. Herschel", K::Crater, -41.86, 62.31, 154, 2.0, "Huge shallow walled plain on northern Mare Frigoris"},
+        {"Fontenelle", K::Crater, -18.96, 63.42, 38, 2.4, "Sharp crater on the northern shore of Mare Frigoris"},
+        {"Barrow", K::Crater, 7.59, 71.28, 94, 2.2, "Northern walled plain east of Goldschmidt"},
+        {"Scoresby", K::Crater, 14.13, 77.73, 55, 3.8, "Crisp crater near the north lunar pole"},
+        {"Thales", K::Crater, 50.27, 61.74, 31, 3.0, "Bright ray crater in the far northeast"},
+        {"Strabo", K::Crater, 54.42, 61.94, 55, 3.0, "Crater adjoining Thales north of Endymion"},
+        {"Franklin", K::Crater, 47.64, 38.73, 56, 2.9, "Deep crater east of Lacus Somniorum"},
+        {"Cepheus", K::Crater, 45.78, 40.68, 39, 3.1, "Crisp crater northwest of Franklin"},
+        {"Hahn", K::Crater, 73.55, 31.22, 87, 3.5, "Prominent crater near the northeastern limb"},
+        {"Gauss", K::Crater, 79.08, 36.01, 171, 3.5, "Large walled plain near the northeastern limb"},
+        {"Neper", K::Crater, 84.58, 8.76, 144, 4.0, "Large terraced eastern limb crater north of Mare Smythii"},
+        {"Humboldt", K::Crater, 80.96, -27.02, 199, 5.0, "Magnificent floor-fractured crater near the southeastern limb"},
+    };
+    return kCatalog;
+}
+
+double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg)
+{
+    const double lat1 = lat1Deg * kDegToRad, lon1 = lon1Deg * kDegToRad;
+    const double lat2 = lat2Deg * kDegToRad, lon2 = lon2Deg * kDegToRad;
+    const double dlat = lat2 - lat1;
+    const double dlon = lon2 - lon1;
+    const double a = std::sin(dlat * 0.5) * std::sin(dlat * 0.5)
+                     + std::cos(lat1) * std::cos(lat2) * std::sin(dlon * 0.5) * std::sin(dlon * 0.5);
+    const double ang = 2.0 * std::asin(std::min(1.0, std::sqrt(a)));
+    return ang * kMoonRadiusKm;
+}
+
+QString formatSelenographicCoord(const SelenographicCoord& coord)
+{
+    const QString lat = QString("%1° %2").arg(std::abs(coord.latDeg), 0, 'f', 2).arg(coord.latDeg >= 0.0 ? "N" : "S");
+    const QString lon = QString("%1° %2").arg(std::abs(coord.lonDeg), 0, 'f', 2).arg(coord.lonDeg >= 0.0 ? "E" : "W");
+    return lat + ", " + lon;
+}
+
+QString lunarFeatureKindName(LunarFeatureKind kind)
+{
+    switch (kind)
+    {
+    case LunarFeatureKind::Crater: return "Crater";
+    case LunarFeatureKind::Mare: return "Mare / Basin";
+    case LunarFeatureKind::MountainOrValley: return "Mountain / Valley / Rille";
+    case LunarFeatureKind::LandingSite: return "Landing site";
+    }
+    return "Feature";
+}
+
+std::vector<ProjectedLunarFeature> projectVisibleLunarFeatures(
+    const LunarView& view, int frameWidth, int frameHeight,
+    const LunarAtlasFilter& filter, double shiftDx, double shiftDy, int maxLabels)
+{
+    std::vector<ProjectedLunarFeature> out;
+    if (!view.valid || frameWidth <= 0 || frameHeight <= 0)
+        return out;
+
+    const double kmPerPx = view.scaleKmPerPx > 0.0 ? view.scaleKmPerPx : (kMoonRadiusKm / std::max(1.0, view.radiusPx));
+    const double minCraterRadiusPx = 4.5; // Hide tiny craters when zoomed far out
+
+    for (const LunarFeature& f : lunarCatalog())
+    {
+        if (f.kind == LunarFeatureKind::Crater && !filter.showCraters) continue;
+        if (f.kind == LunarFeatureKind::Mare && !filter.showMaria) continue;
+        if (f.kind == LunarFeatureKind::MountainOrValley && !filter.showMountainsAndValleys) continue;
+        if (f.kind == LunarFeatureKind::LandingSite && !filter.showLandingSites) continue;
+
+        const auto pos = view.project(f.lonDeg, f.latDeg, shiftDx, shiftDy);
+        if (!pos) continue;
+        if (pos->x() < -20.0 || pos->y() < -20.0 || pos->x() > frameWidth + 20.0 || pos->y() > frameHeight + 20.0)
+            continue;
+
+        const double radiusPx = (f.diameterKm > 0.0 && kmPerPx > 0.0) ? (0.5 * f.diameterKm / kmPerPx) : 0.0;
+        if (f.kind == LunarFeatureKind::Crater && radiusPx < minCraterRadiusPx && f.diameterKm < 55.0)
+            continue;
+
+        ProjectedLunarFeature p;
+        p.feature = &f;
+        p.position = *pos;
+        p.radiusPx = radiusPx;
+        p.minorRatio = view.foreshortening(f.lonDeg, f.latDeg);
+        // Tangent to limb (major axis) is perpendicular to the radial vector from disk center.
+        const double rx = pos->x() - (view.cx + shiftDx);
+        const double ry = pos->y() - (view.cy + shiftDy);
+        p.ellipseAngleDeg = std::atan2(ry, rx) * kRadToDeg + 90.0;
+        p.angularDiameterArcsec = f.diameterKm > 0.0 ? (f.diameterKm / kMeanKmPerArcsec) : 0.0;
+        p.solarElevationDeg = view.solarElevationDeg(f.lonDeg, f.latDeg);
+        p.labelVisible = false;
+        out.push_back(p);
+    }
+
+    // Sort by visual importance: landing sites & prominent maria/large craters first.
+    const auto priority = [](const ProjectedLunarFeature& p) {
+        const LunarFeature& f = *p.feature;
+        switch (f.kind)
+        {
+        case LunarFeatureKind::LandingSite: return 10000.0 + (f.name[0] == 'A' ? 500.0 : 0.0);
+        case LunarFeatureKind::Mare: return 5000.0 + f.diameterKm;
+        case LunarFeatureKind::MountainOrValley: return 2500.0 + f.diameterKm;
+        case LunarFeatureKind::Crater: return f.diameterKm * 10.0 + (f.note[0] != '\0' ? 350.0 : 0.0);
+        }
+        return 0.0;
+    };
+    std::sort(out.begin(), out.end(), [&](const ProjectedLunarFeature& a, const ProjectedLunarFeature& b) {
+        return priority(a) > priority(b);
+    });
+
+    // Screen-space label decluttering so names never pile on top of each other.
+    std::vector<QRectF> occupied;
+    occupied.reserve(static_cast<size_t>(std::max(0, maxLabels)));
+    const double padScale = std::max(0.75, double(frameWidth) / 1000.0);
+    int visibleCount = 0;
+    for (auto& p : out)
+    {
+        if (visibleCount >= maxLabels)
+            break;
+        if (p.position.x() < 8.0 || p.position.y() < 12.0
+            || p.position.x() > frameWidth - 20.0 || p.position.y() > frameHeight - 8.0)
+            continue;
+        const int chars = static_cast<int>(std::char_traits<char>::length(p.feature->name));
+        const double boxW = std::max(54.0, chars * 7.6) * padScale;
+        const double boxH = 20.0 * padScale;
+        const QRectF labelBox(p.position.x() + 6.0 * padScale, p.position.y() - 0.5 * boxH, boxW, boxH);
+        bool collides = false;
+        for (const QRectF& r : occupied)
+        {
+            if (r.intersects(labelBox))
+            {
+                collides = true;
+                break;
+            }
+        }
+        if (!collides)
+        {
+            p.labelVisible = true;
+            occupied.push_back(labelBox);
+            ++visibleCount;
+        }
+    }
+    return out;
+}
+
+int hitTestLunarFeature(const std::vector<ProjectedLunarFeature>& features, QPointF framePos, double maxDistancePx)
+{
+    int best = -1;
+    double bestScore = maxDistancePx;
+    for (int i = 0; i < static_cast<int>(features.size()); ++i)
+    {
+        const auto& p = features[static_cast<size_t>(i)];
+        const double dist = std::hypot(framePos.x() - p.position.x(), framePos.y() - p.position.y());
+        // Allow clicking anywhere inside a labeled crater's visible rim or near its center.
+        const double hitRadius = p.feature->kind == LunarFeatureKind::Crater
+            ? std::clamp(p.radiusPx, 12.0, 48.0)
+            : maxDistancePx;
+        if (dist <= std::max(maxDistancePx, hitRadius))
+        {
+            const double effective = dist - (p.labelVisible ? 6.0 : 0.0);
+            if (effective < bestScore)
+            {
+                bestScore = effective;
+                best = i;
+            }
+        }
+    }
+    return best;
+}
+
+// Private state for LunarAtlasTracker so OpenCV matrices stay out of the public header.
+struct LunarAtlasTracker::Impl
+{
+    std::deque<FramePtr> buffer;
+    cv::Mat prevSmall;
+    cv::Mat hann;
+    double prevScale{1.0};
+    int frameW{0}, frameH{0};
+    std::chrono::steady_clock::time_point prevTime{};
+    std::chrono::steady_clock::time_point steadySince{};
+    bool hasPrev{false};
+    bool hasSteadyStart{false};
+
+    // Anchored solved reference frame for direct zero-drift tracking.
+    cv::Mat anchorSmall;
+    double anchorScale{1.0};
+    bool hasAnchor{false};
+    double lastDriftDx{0.0};
+    double lastDriftDy{0.0};
+};
+
+LunarAtlasTracker::LunarAtlasTracker()
+    : impl_(std::make_unique<Impl>())
+{
+}
+
+LunarAtlasTracker::~LunarAtlasTracker() = default;
+
+void LunarAtlasTracker::reset()
+{
+    impl_->buffer.clear();
+    impl_->prevSmall.release();
+    impl_->hann.release();
+    impl_->anchorSmall.release();
+    impl_->frameW = impl_->frameH = 0;
+    impl_->hasPrev = false;
+    impl_->hasSteadyStart = false;
+    impl_->hasAnchor = false;
+    impl_->lastDriftDx = impl_->lastDriftDy = 0.0;
+    state_ = AtlasTrackState::Idle;
+}
+
+void LunarAtlasTracker::clearLock()
+{
+    impl_->anchorSmall.release();
+    impl_->hasAnchor = false;
+    impl_->lastDriftDx = impl_->lastDriftDy = 0.0;
+    if (state_ == AtlasTrackState::Locked)
+        state_ = AtlasTrackState::Settling;
+    impl_->hasSteadyStart = false;
+}
+
+void LunarAtlasTracker::anchorToSolvedFrame(const FramePtr& solvedRefFrame)
+{
+    if (!solvedRefFrame || solvedRefFrame->width < 32 || solvedRefFrame->height < 32)
+        return;
+    impl_->anchorSmall = toTrackMat(*solvedRefFrame, impl_->anchorScale);
+    if (impl_->hann.empty() || impl_->hann.size() != impl_->anchorSmall.size())
+        cv::createHanningWindow(impl_->hann, impl_->anchorSmall.size(), CV_32F);
+    impl_->hasAnchor = true;
+    impl_->lastDriftDx = 0.0;
+    impl_->lastDriftDy = 0.0;
+    state_ = AtlasTrackState::Locked;
+}
+
+std::vector<FramePtr> LunarAtlasTracker::bufferedFrames() const
+{
+    return {impl_->buffer.begin(), impl_->buffer.end()};
+}
+
+FramePtr LunarAtlasTracker::latestFrame() const
+{
+    return impl_->buffer.empty() ? FramePtr{} : impl_->buffer.back();
+}
+
+AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::steady_clock::time_point now)
+{
+    AtlasTrackUpdate upd;
+    if (!frame || frame->width < 16 || frame->height < 16)
+        return upd;
+
+    // Reset if frame dimensions changed (ROI/binning/recording switch).
+    if (impl_->frameW != frame->width || impl_->frameH != frame->height)
+    {
+        reset();
+        impl_->frameW = frame->width;
+        impl_->frameH = frame->height;
+    }
+
+    double scale = 1.0;
+    cv::Mat curSmall = toTrackMat(*frame, scale);
+    if (impl_->hann.empty() || impl_->hann.size() != curSmall.size())
+        cv::createHanningWindow(impl_->hann, curSmall.size(), CV_32F);
+
+    double speed = 0.0;
+    double stepCorr = 1.0;
+    if (impl_->hasPrev && impl_->prevSmall.size() == curSmall.size())
+    {
+        const double dt = std::max(0.02, std::chrono::duration<double>(now - impl_->prevTime).count());
+        const cv::Point2d shift = cv::phaseCorrelate(impl_->prevSmall, curSmall, impl_->hann, &stepCorr);
+        const double dx = shift.x / scale;
+        const double dy = shift.y / scale;
+        speed = std::hypot(dx, dy) / dt;
+    }
+
+    impl_->prevSmall = curSmall;
+    impl_->prevScale = scale;
+    impl_->prevTime = now;
+    impl_->hasPrev = true;
+
+    const bool movingFast = (speed > kMoveSpeedPxPerSec) || (stepCorr < 0.06);
+
+    if (movingFast)
+    {
+        impl_->buffer.clear();
+        impl_->hasSteadyStart = false;
+        state_ = AtlasTrackState::Moving;
+    }
+    else
+    {
+        impl_->buffer.push_back(frame);
+        while (impl_->buffer.size() > kMaxBufferedFrames)
+            impl_->buffer.pop_front();
+
+        if (state_ == AtlasTrackState::Locked && impl_->hasAnchor && impl_->anchorSmall.size() == curSmall.size())
+        {
+            double anchorCorr = 0.0;
+            const cv::Point2d d = cv::phaseCorrelate(impl_->anchorSmall, curSmall, impl_->hann, &anchorCorr);
+            const double driftDx = d.x / impl_->anchorScale;
+            const double driftDy = d.y / impl_->anchorScale;
+            const double maxAllowedDrift = 0.22 * std::min(frame->width, frame->height);
+            if (anchorCorr >= 0.08 && std::isfinite(driftDx) && std::isfinite(driftDy)
+                && std::hypot(driftDx, driftDy) <= maxAllowedDrift)
+            {
+                impl_->lastDriftDx = driftDx;
+                impl_->lastDriftDy = driftDy;
+                upd.correlation = anchorCorr;
+            }
+            else
+            {
+                // Slewed or drifted far from the solved anchor: transition to Settling so we re-solve.
+                impl_->hasAnchor = false;
+                impl_->hasSteadyStart = true;
+                impl_->steadySince = now;
+                state_ = AtlasTrackState::Settling;
+            }
+        }
+        else
+        {
+            if (speed <= kSteadySpeedPxPerSec)
+            {
+                if (!impl_->hasSteadyStart)
+                {
+                    impl_->hasSteadyStart = true;
+                    impl_->steadySince = now;
+                }
+                const double steadySec = std::chrono::duration<double>(now - impl_->steadySince).count();
+                if (steadySec >= kSettleDurationSec && impl_->buffer.size() >= 4)
+                {
+                    state_ = AtlasTrackState::ReadyToSolve;
+                    upd.shouldAutoSolve = true;
+                }
+                else
+                {
+                    state_ = AtlasTrackState::Settling;
+                }
+            }
+            else
+            {
+                impl_->hasSteadyStart = false;
+                state_ = AtlasTrackState::Settling;
+            }
+        }
+    }
+
+    upd.state = state_;
+    upd.driftDx = impl_->lastDriftDx;
+    upd.driftDy = impl_->lastDriftDy;
+    upd.speedPxPerSec = speed;
+    if (upd.correlation == 0.0)
+        upd.correlation = stepCorr;
+    upd.bufferedFrames = static_cast<int>(impl_->buffer.size());
+    return upd;
+}

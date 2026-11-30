@@ -1,5 +1,6 @@
 #pragma once
 
+#include "display/lunar_atlas.h"
 #include "recording/event_writer.h"
 #include "core/frame.h"
 #include "session/session_end.h"
@@ -46,6 +47,8 @@ class DetectionPanel;
 class DisplayPanel;
 class HistogramPanel;
 class GuidingPanel;
+class LunarAtlasClient;
+class LunarAtlasPanel;
 class TimelapsePanel;
 class TimelapseStackStrip;
 class ResharpenDialog;
@@ -293,6 +296,14 @@ private:
     void setupHistogramPanel();
     void setupGuidingPanel();
     void setupTimelapsePanel();
+    void setupLunarAtlasPanel();
+    void onLunarAtlasIdentifyRequested(bool automatic = false);
+    void onLunarAtlasFrame(const FramePtr& frame);
+    void onLunarAtlasSolveFinished(const LunarView& view);
+    void updateLunarAtlasOverlay(bool rebuildFeatureList = false);
+    void onLunarAtlasCursorMoved(std::optional<QPoint> framePos);
+    bool onLunarAtlasPositionClicked(QPoint framePos);
+    void clearLunarAtlas(bool keepOverlay = false);
     enum class TimelapseViewMode { Live, LatestStack, SequenceLoop, InspectStack };
     void setTimelapseViewMode(TimelapseViewMode mode);
     void inspectTimelapseStack(int stackNumber);
@@ -327,7 +338,7 @@ private:
     // end by itself (Feature-32); the reason goes into the session's record.
     void finishStream(const std::string& reason = "stopped");
 
-    enum class Workspace { Flashes, Shadows, Sky, TimeLapse };
+    enum class Workspace { Flashes, Shadows, Sky, TimeLapse, LunarAtlas };
     void selectWorkspace(Workspace workspace);
     void syncWorkspaceButtons();
     void updateViewportDrawButtons();
@@ -580,6 +591,24 @@ private:
     int timelapseLoopIndex_{0};
     QTimer* timelapseLoopTimer_{nullptr};
     QPushButton* toolbarTimelapseButton_{nullptr};
+    QToolButton* workspaceAtlasButton_{nullptr};
+    QPushButton* toolbarAtlasIdentifyButton_{nullptr};
+    LunarAtlasPanel* lunarAtlasPanel_{nullptr};
+    QDockWidget* lunarAtlasDock_{nullptr};
+    LunarAtlasClient* lunarAtlasClient_{nullptr};
+    LunarAtlasTracker lunarAtlasTracker_;
+    std::optional<LunarView> lunarAtlasView_;
+    std::vector<ProjectedLunarFeature> lunarAtlasFeatures_;
+    double lunarAtlasDriftDx_{0.0};
+    double lunarAtlasDriftDy_{0.0};
+    bool lunarAtlasDimmed_{false};
+    int lunarAtlasHoveredIndex_{-1};
+    int lunarAtlasSelectedIndex_{-1};
+    bool lunarAtlasStacking_{false};
+    uint64_t lunarAtlasSolveGen_{0};
+    FramePtr lunarAtlasPendingRef_;
+    std::chrono::steady_clock::time_point lunarAtlasLastSample_{};
+    std::chrono::steady_clock::time_point lunarAtlasLastAutoSolve_{};
     Workspace workspace_{Workspace::Flashes};
     Watch lastLunarWatch_{Watch::MoonShadows};
     Watch lastSkyWatch_{Watch::Sky};

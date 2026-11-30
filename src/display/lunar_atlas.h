@@ -1,0 +1,263 @@
+#pragma once
+
+// Core Lunar Atlas geometry, public-domain IAU/USGS lunar feature catalog,
+// aligned clip/burst frame stacker for SkySolver Moon plate solving, and
+// frame-to-frame motion/settle/drift tracking. Plain core code with no Qt
+// Widgets or Qt Network dependencies.
+
+#include "core/frame.h"
+
+#include <QtCore/QByteArray>
+#include <QtCore/QPointF>
+#include <QtCore/QRectF>
+#include <QtCore/QString>
+
+#include <chrono>
+#include <cmath>
+#include <optional>
+#include <vector>
+
+// Category of a catalogued lunar surface feature for filtering and styling.
+enum class LunarFeatureKind
+{
+    Crater,
+    Mare,
+    MountainOrValley,
+    LandingSite
+};
+
+// One public-domain IAU/USGS lunar feature or historic landing site.
+struct LunarFeature
+{
+    const char* name;
+    LunarFeatureKind kind;
+    double lonDeg;      // Selenographic longitude, degrees East (-180..+180)
+    double latDeg;      // Selenographic latitude, degrees North (-90..+90)
+    double diameterKm;  // Characteristic diameter or span in km (0 for point landing sites)
+    double depthKm;     // Approximate depth in km when notable, else 0
+    const char* note;   // Brief observer note (empty when none)
+};
+
+// Selenographic latitude and longitude in degrees (North/East positive).
+struct SelenographicCoord
+{
+    double latDeg{0.0};
+    double lonDeg{0.0};
+};
+
+// Orthographic lunar plate-solve geometry returned by SkySolver /api/v1/solve/moon,
+// converted into the native camera frame's pixel coordinates.
+struct LunarView
+{
+    bool valid{false};
+    bool solved{false};
+    QString verdict;
+    QString path;
+    QString error;
+    double confidence{0.0};
+    double runnerUp{0.0};
+
+    // Fitted lunar disk center and radius in native frame pixels (top-left origin).
+    double cx{0.0};
+    double cy{0.0};
+    double radiusPx{0.0};
+    double rhoDeg{0.0};
+    int parity{1};
+    double lon0Deg{0.0};
+    double lat0Deg{0.0};
+    double scaleKmPerPx{0.0};
+
+    // Sub-solar coordinates and lunar phase metadata when returned by the solver.
+    bool hasSun{false};
+    double sunLonDeg{0.0};
+    double sunLatDeg{0.0};
+    QString phaseName;
+    double phaseFraction{0.0};
+    bool waxing{false};
+
+    // Frame center selenographic position and which stretch variant succeeded.
+    std::optional<SelenographicCoord> frameCenter;
+    QString variant;
+
+    // Projects a selenographic point into native frame pixels with optional live drift shift.
+    [[nodiscard]] inline std::optional<QPointF> project(double lonDeg, double latDeg,
+        double shiftDx = 0.0, double shiftDy = 0.0) const
+    {
+        if (!valid || radiusPx <= 0.0)
+            return std::nullopt;
+        constexpr double kDeg = 3.14159265358979323846 / 180.0;
+        const double lon = lonDeg * kDeg;
+        const double lat = latDeg * kDeg;
+        const double lon0 = lon0Deg * kDeg;
+        const double lat0 = lat0Deg * kDeg;
+        const double rho = rhoDeg * kDeg;
+        const double xs = parity * std::cos(lat) * std::sin(lon - lon0);
+        const double ys = std::cos(lat0) * std::sin(lat) - std::sin(lat0) * std::cos(lat) * std::cos(lon - lon0);
+        const double zs = std::sin(lat0) * std::sin(lat) + std::cos(lat0) * std::cos(lat) * std::cos(lon - lon0);
+        if (zs < 0.0)
+            return std::nullopt;
+        return QPointF((cx + shiftDx) + radiusPx * (xs * std::cos(rho) - ys * std::sin(rho)),
+            (cy + shiftDy) - radiusPx * (xs * std::sin(rho) + ys * std::cos(rho)));
+    }
+
+    // Unprojects a native frame pixel into selenographic coordinates; empty if off the disk.
+    [[nodiscard]] std::optional<SelenographicCoord> unproject(double px, double py,
+        double shiftDx = 0.0, double shiftDy = 0.0) const;
+
+    // Local solar elevation angle (degrees above local lunar horizon) at (lon, lat).
+    [[nodiscard]] std::optional<double> solarElevationDeg(double lonDeg, double latDeg) const;
+
+    // Foreshortening cosine (0 at limb, 1 at sub-Earth point) for crater ellipses.
+    [[nodiscard]] double foreshortening(double lonDeg, double latDeg) const;
+
+    // Checks fitted scaleKmPerPx against optional configured optics arcsec/pixel.
+    [[nodiscard]] bool scaleConsistentWith(std::optional<double> arcsecPerPixel, QString* noteOut = nullptr) const;
+};
+
+// One catalog feature projected into live native frame coordinates for overlay drawing.
+struct ProjectedLunarFeature
+{
+    const LunarFeature* feature{nullptr};
+    QPointF position;           // Center in native frame pixels (drift-adjusted)
+    double radiusPx{0.0};       // Semi-major radius in frame pixels (0 for landing sites)
+    double minorRatio{1.0};     // Semi-minor / semi-major ratio from limb foreshortening
+    double ellipseAngleDeg{0.0};// Orientation of the foreshortened ellipse major axis
+    double angularDiameterArcsec{0.0};
+    std::optional<double> solarElevationDeg;
+    bool labelVisible{true};    // True when it passed screen-space collision decluttering
+};
+
+// Layer visibility toggles for the live Lunar Atlas overlay.
+struct LunarAtlasFilter
+{
+    bool showCraters{true};
+    bool showMaria{true};
+    bool showMountainsAndValleys{true};
+    bool showLandingSites{true};
+    bool showGrid{true};
+    bool showCraterRings{true};
+    bool showLimb{true};
+};
+
+// Complete live overlay payload handed from MainWindow to PreviewWidget.
+struct LunarAtlasOverlay
+{
+    LunarView view;
+    double shiftDx{0.0};
+    double shiftDy{0.0};
+    bool dimmed{false};  // True while slewing / moving so stale labels fade cleanly
+    LunarAtlasFilter filter;
+    std::vector<ProjectedLunarFeature> features;
+    int hoveredIndex{-1};
+    int selectedIndex{-1};
+};
+
+// Aligned, stretched JPEGs prepared from a burst or clip of lunar frames for plate solving.
+struct MoonSolveStack
+{
+    QByteArray naturalJpegB64; // Linear 0.5-99.8% stretch (ideal for sunlit Moon & bright earthshine)
+    QByteArray claheJpegB64;   // Asinh + CLAHE stretch (ideal for dim earthshine)
+    QByteArray flatJpegB64;    // Optional Gaussian-glow-flattened fallback for glare-heavy earthshine
+    int width{0};
+    int height{0};
+    int nativeWidth{0};
+    int nativeHeight{0};
+    int stackedFrames{0};
+};
+
+// Live motion/settle/drift tracking state for automatic Lunar Atlas solving.
+enum class AtlasTrackState
+{
+    Idle,
+    Moving,
+    Settling,
+    ReadyToSolve,
+    Locked
+};
+
+// Result returned by LunarAtlasTracker::onFrame on each sampled preview frame.
+struct AtlasTrackUpdate
+{
+    AtlasTrackState state{AtlasTrackState::Idle};
+    double driftDx{0.0};       // Cumulative shift since the solved reference frame (frame px)
+    double driftDy{0.0};
+    double speedPxPerSec{0.0};
+    double correlation{0.0};
+    int bufferedFrames{0};
+    bool shouldAutoSolve{false};
+};
+
+// Public-domain IAU/USGS catalog of prominent nearside lunar features and landing sites.
+[[nodiscard]] const std::vector<LunarFeature>& lunarCatalog();
+
+// Parses a SkySolver /api/v1/solve/moon JSON response, rescaling view coordinates from
+// the submitted solve image size back to the native camera frame size.
+[[nodiscard]] LunarView parseSkySolverMoonResponse(const QByteArray& jsonBytes,
+    int solveWidth, int solveHeight, int nativeWidth, int nativeHeight, const QString& variant = {});
+
+// Builds an aligned mean stack from frames (referenced to refFrame) and encodes
+// natural, CLAHE, and optional glare-flattened JPEGs for SkySolver.
+[[nodiscard]] MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
+    const Frame& refFrame, bool includeGlareFlat = false, int maxSampledFrames = 120);
+
+// Projects catalog features visible inside the frame, applies scale-aware filtering
+// and label decluttering, and returns them ordered by visual priority.
+[[nodiscard]] std::vector<ProjectedLunarFeature> projectVisibleLunarFeatures(
+    const LunarView& view, int frameWidth, int frameHeight,
+    const LunarAtlasFilter& filter, double shiftDx = 0.0, double shiftDy = 0.0,
+    int maxLabels = 45);
+
+// Finds the closest projected feature near framePos (in native frame pixels), or -1.
+[[nodiscard]] int hitTestLunarFeature(const std::vector<ProjectedLunarFeature>& features,
+    QPointF framePos, double maxDistancePx = 28.0);
+
+// Spherical surface distance in km between two selenographic positions.
+[[nodiscard]] double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg);
+
+// Formats selenographic coordinates as e.g. "14.55° S, 39.16° E".
+[[nodiscard]] QString formatSelenographicCoord(const SelenographicCoord& coord);
+
+// Human-readable label for a LunarFeatureKind.
+[[nodiscard]] QString lunarFeatureKindName(LunarFeatureKind kind);
+
+// Tracks frame-to-frame motion, detects when a telescope slew has settled,
+// buffers a recent aligned burst for SkySolver, and measures live drift relative
+// to the solved reference frame so overlays stay locked to the Moon.
+class LunarAtlasTracker
+{
+public:
+    static constexpr size_t kMaxBufferedFrames = 24;
+    static constexpr double kMoveSpeedPxPerSec = 25.0;
+    static constexpr double kSteadySpeedPxPerSec = 8.0;
+    static constexpr double kSettleDurationSec = 1.2;
+
+    LunarAtlasTracker();
+    ~LunarAtlasTracker();
+
+    // Resets buffer, anchor, and tracking state (e.g. on Stop or source change).
+    void reset();
+
+    // Processes an incoming frame sampled from the live stream; returns updated
+    // motion/settle state and live drift relative to the anchored solve frame.
+    [[nodiscard]] AtlasTrackUpdate onFrame(const FramePtr& frame,
+        std::chrono::steady_clock::time_point now);
+
+    // Returns a snapshot of the recent buffered frames (and anchor reference)
+    // for off-thread stacking and plate solving.
+    [[nodiscard]] std::vector<FramePtr> bufferedFrames() const;
+    [[nodiscard]] FramePtr latestFrame() const;
+
+    // Anchors drift tracking to the reference frame used for a successful solve,
+    // transitioning state to Locked.
+    void anchorToSolvedFrame(const FramePtr& solvedRefFrame);
+
+    // Clears the solved lock (e.g. when a solve fails or user clears overlay).
+    void clearLock();
+
+    [[nodiscard]] AtlasTrackState state() const { return state_; }
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    AtlasTrackState state_{AtlasTrackState::Idle};
+};

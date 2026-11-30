@@ -18,7 +18,7 @@ This document tracks all external libraries, frameworks, SDKs, and third-party c
   - `Qt6Core`
   - `Qt6Gui`
   - `Qt6Widgets`
-  - `Qt6Network` — the asynchronous public GitHub release check in the UI library (HTTPS uses Qt's Windows Schannel TLS plugin and Windows certificate verification), and the status page for a phone on the local network (`QTcpServer`, Feature-47). Qt's HTTP Server module is not used: its open-source license is GPLv3 only.
+  - `Qt6Network` — the asynchronous public GitHub release check and opt-in SkySolver lunar plate-solve client (`ui/lunar_atlas_client`) in the UI library (HTTPS uses Qt's Windows Schannel TLS plugin and Windows certificate verification), and the status page for a phone on the local network (`QTcpServer`, Feature-47). Qt's HTTP Server module is not used: its open-source license is GPLv3 only.
   - `Qt6Test` — linked only by the test executables. The application does not link it, and a release of the app does not need `Qt6Test.dll`.
 - **Linkage / Integration:** **Dynamic linking** via shared libraries (`Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Network.dll`). The test target also links `Qt6Test.dll`. SeleneWatch does not statically link Qt.
 - **Compliance Obligations:**
@@ -170,3 +170,12 @@ When proposing or introducing any new third-party dependency into SeleneWatch:
 3. **No Strongly Copyleft Dependencies (GPL):** Do not introduce GPL-licensed libraries, GPL-only Qt modules, or AGPL code into SeleneWatch without prior architectural and licensing review and explicit approval.
 4. **Proprietary Camera SDKs:** If a camera vendor SDK is proprietary/closed-source with redistribution restrictions, isolate it behind the modular Frame Source abstraction so SeleneWatch's core remains buildable and distributable without proprietary locks.
 5. **Update This Document:** Add any accepted dependency to the inventory above before merging into the main branch.
+
+
+---
+
+### 10. IAU / USGS Lunar Nomenclature & Historic Mission Coordinates (Lunar Atlas)
+
+- **Source:** [USGS Astrogeology Science Center — Gazetteer of Planetary Nomenclature](https://planetarynames.wr.usgs.gov/) (IAU Working Group for Planetary System Nomenclature) and NASA mission coordinates.
+- **License / Status:** Public domain (US Government work / factual geographic coordinates and diameters).
+- **Usage:** Compact curated table of nearside lunar craters, maria, mountains/valleys/rilles, and historic landing sites compiled into `src/display/lunar_atlas.cpp` for offline projection onto live Lunar Atlas overlays. Original SeleneWatch code remains BSD-2-Clause.

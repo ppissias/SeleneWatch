@@ -191,6 +191,21 @@ void PreviewWidget::setTuneArea(QImage cells, int cellSize, std::optional<QRect>
     update();
 }
 
+void PreviewWidget::setLunarAtlasOverlay(std::optional<LunarAtlasOverlay> overlay)
+{
+    const bool active = overlay.has_value() && overlay->view.valid;
+    lunarAtlasOverlay_ = std::move(overlay);
+    setMouseTracking(active);
+    update();
+}
+
+void PreviewWidget::leaveEvent(QEvent* event)
+{
+    if (lunarAtlasOverlay_)
+        emit cursorFrameMoved(std::nullopt);
+    QWidget::leaveEvent(event);
+}
+
 void PreviewWidget::mouseDoubleClickEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton && framePosition(event->position())) emit shapeClosed();
@@ -439,6 +454,166 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         }
         painter.restore();
     }
+    if (lunarAtlasOverlay_ && lunarAtlasOverlay_->view.valid && !image_.isNull())
+    {
+        const LunarAtlasOverlay& atlas = *lunarAtlasOverlay_;
+        const double sx = display.width() / static_cast<double>(image_.width());
+        const double sy = display.height() / static_cast<double>(image_.height());
+        const auto atlasToScreen = [&](QPointF fp) {
+            return QPointF(display.x() + fp.x() * sx, display.y() + fp.y() * sy);
+        };
+
+        painter.save();
+        painter.setClipRect(visibleImage);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        if (atlas.dimmed)
+            painter.setOpacity(0.28);
+
+        // 1. Optional 15-degree selenographic lat/lon grid.
+        if (atlas.filter.showGrid)
+        {
+            QPen gridPen(QColor(134, 224, 196, 65), 1.0, Qt::DotLine);
+            painter.setPen(gridPen);
+            for (int lat = -75; lat <= 75; lat += 15)
+            {
+                QPolygonF poly;
+                for (int lon = -90; lon <= 90; lon += 4)
+                {
+                    if (auto p = atlas.view.project(lon, lat, atlas.shiftDx, atlas.shiftDy))
+                        poly << atlasToScreen(*p);
+                    else if (poly.size() > 1)
+                    {
+                        painter.drawPolyline(poly);
+                        poly.clear();
+                    }
+                    else
+                        poly.clear();
+                }
+                if (poly.size() > 1) painter.drawPolyline(poly);
+            }
+            for (int lon = -75; lon <= 75; lon += 15)
+            {
+                QPolygonF poly;
+                for (int lat = -84; lat <= 84; lat += 4)
+                {
+                    if (auto p = atlas.view.project(lon, lat, atlas.shiftDx, atlas.shiftDy))
+                        poly << atlasToScreen(*p);
+                    else if (poly.size() > 1)
+                    {
+                        painter.drawPolyline(poly);
+                        poly.clear();
+                    }
+                    else
+                        poly.clear();
+                }
+                if (poly.size() > 1) painter.drawPolyline(poly);
+            }
+        }
+
+        // 2. Subtle dashed fitted lunar limb circle.
+        if (atlas.filter.showLimb)
+        {
+            const QPointF diskC = atlasToScreen(QPointF(atlas.view.cx + atlas.shiftDx, atlas.view.cy + atlas.shiftDy));
+            painter.setPen(QPen(QColor(255, 209, 102, 165), 1.5, Qt::DashLine));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawEllipse(diskC, atlas.view.radiusPx * sx, atlas.view.radiusPx * sy);
+        }
+
+        // 3. Projected craters, maria, mountains/valleys, and landing sites.
+        QFont labelFont = painter.font();
+        labelFont.setPointSizeF(std::max(8.5, labelFont.pointSizeF()));
+        labelFont.setBold(true);
+        painter.setFont(labelFont);
+        const QFontMetricsF fm(labelFont);
+
+        const auto colourFor = [](LunarFeatureKind kind) {
+            switch (kind)
+            {
+            case LunarFeatureKind::Crater: return QColor("#86e0c4");
+            case LunarFeatureKind::Mare: return QColor("#8fb3c4");
+            case LunarFeatureKind::MountainOrValley: return QColor("#c5b3e6");
+            case LunarFeatureKind::LandingSite: return QColor("#ffd166");
+            }
+            return QColor("#86e0c4");
+        };
+
+        for (int i = 0; i < static_cast<int>(atlas.features.size()); ++i)
+        {
+            const ProjectedLunarFeature& pf = atlas.features[static_cast<size_t>(i)];
+            if (!pf.feature) continue;
+            const bool active = (i == atlas.selectedIndex || i == atlas.hoveredIndex);
+            if (!pf.labelVisible && !active && !(atlas.filter.showCraterRings && pf.feature->kind == LunarFeatureKind::Crater && pf.radiusPx * sx >= 8.0))
+                continue;
+
+            const QPointF sc = atlasToScreen(pf.position);
+            const QColor col = active ? QColor("#ffffff") : colourFor(pf.feature->kind);
+
+            if (pf.feature->kind == LunarFeatureKind::LandingSite)
+            {
+                painter.setPen(QPen(active ? QColor("#ffd166") : col, active ? 2.2 : 1.6));
+                painter.setBrush(QColor(255, 209, 102, active ? 110 : 45));
+                const double r = active ? 7.0 : 5.5;
+                QPolygonF diamond;
+                diamond << QPointF(sc.x(), sc.y() - r) << QPointF(sc.x() + r, sc.y())
+                        << QPointF(sc.x(), sc.y() + r) << QPointF(sc.x() - r, sc.y());
+                painter.drawPolygon(diamond);
+            }
+            else if (pf.feature->kind == LunarFeatureKind::Crater && (atlas.filter.showCraterRings || active) && pf.radiusPx * sx >= 4.0)
+            {
+                const double rx = pf.radiusPx * sx;
+                const double ry = std::max(2.0, rx * pf.minorRatio);
+                painter.save();
+                painter.translate(sc);
+                painter.rotate(pf.ellipseAngleDeg);
+                painter.setPen(QPen(active ? QColor("#ffd166") : QColor(col.red(), col.green(), col.blue(), 175), active ? 2.2 : 1.2));
+                painter.setBrush(Qt::NoBrush);
+                painter.drawEllipse(QPointF(0, 0), rx, ry);
+                painter.restore();
+            }
+            else if (pf.labelVisible || active)
+            {
+                painter.setPen(QPen(active ? QColor("#ffd166") : col, active ? 2.0 : 1.4));
+                painter.setBrush(Qt::NoBrush);
+                painter.drawEllipse(sc, active ? 5.0 : 3.2, active ? 5.0 : 3.2);
+            }
+
+            if (pf.labelVisible || active)
+            {
+                QString text = QString::fromUtf8(pf.feature->name);
+                if (active && pf.feature->diameterKm > 0.0)
+                    text += QString(" (%1 km)").arg(pf.feature->diameterKm, 0, 'f', pf.feature->diameterKm < 10.0 ? 1 : 0);
+                const QRectF pill(sc.x() + 7.0, sc.y() - fm.height() * 0.5 - 1.0,
+                    fm.horizontalAdvance(text) + 8.0, fm.height() + 2.0);
+                painter.fillRect(pill, QColor(8, 13, 18, active ? 215 : 155));
+                if (active)
+                {
+                    painter.setPen(QPen(QColor("#ffd166"), 1.0));
+                    painter.drawRect(pill);
+                }
+                painter.setPen(active ? QColor("#ffd166") : col);
+                painter.drawText(pill, Qt::AlignCenter, text);
+            }
+        }
+
+        // 4. Lunar North arrow in top-left corner of the visible frame.
+        if (atlas.filter.showGrid)
+        {
+            const double rhoRad = atlas.view.rhoDeg * 3.14159265358979323846 / 180.0;
+            // Unit vector toward Lunar North (lat+): (xs=0, ys=1) -> screen dx = -sin(rho), dy = -cos(rho).
+            const double nx = -std::sin(rhoRad);
+            const double ny = -std::cos(rhoRad);
+            const QPointF origin(visibleImage.left() + 34.0, visibleImage.top() + 36.0);
+            const QPointF tip(origin.x() + nx * 20.0, origin.y() + ny * 20.0);
+            painter.fillRect(QRectF(origin.x() - 24, origin.y() - 24, 48, 48), QColor(8, 13, 18, 150));
+            painter.setPen(QPen(QColor("#86e0c4"), 1.8));
+            painter.drawLine(origin, tip);
+            const QPointF perp(-ny, nx);
+            painter.drawLine(tip, tip - QPointF(nx, ny) * 6.0 + perp * 4.0);
+            painter.drawLine(tip, tip - QPointF(nx, ny) * 6.0 - perp * 4.0);
+            painter.drawText(QRectF(tip.x() - 10, tip.y() - 10, 20, 20), Qt::AlignCenter, "N");
+        }
+        painter.restore();
+    }
     if (selected_)
     {
         const QPointF centre(display.x() + (selected_->x() + 0.5) * display.width() / image_.width(),
@@ -615,6 +790,8 @@ void PreviewWidget::mouseMoveEvent(QMouseEvent* event)
         }
         return;
     }
+    if (lunarAtlasOverlay_ && lunarAtlasOverlay_->view.valid)
+        emit cursorFrameMoved(framePosition(event->position()));
     QWidget::mouseMoveEvent(event);
 }
 

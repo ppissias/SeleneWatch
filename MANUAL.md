@@ -496,6 +496,14 @@ Open **Flash candidate and light curve** on the event in the nightly report. Eac
 | **Pre-event history / Quiet tail / Maximum after trigger** (Session → Capture & storage…) | How much of the clip is kept before and after | 5 s, 3 s, 10 s |
 | **RAM ceiling / Disk reserve** (Session → Capture & storage…) | Memory for frames, and free disk space always left | 2048 MiB, 10 GiB |
 
+### Lunar Atlas
+
+Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon (live camera or a SER/AVI recording) to overlay crater rings, names, maria, mountains/valleys, historic landing sites, a 15° selenographic lat/lon grid, and a lunar North arrow directly on the live view.
+
+1. **Identify on demand or after a slew.** Press **Identify Moon** (in the command bar or the **Lunar Atlas** panel) to align and stack a short burst of recent frames and submit it to `skysolver.app/api/v1/solve/moon` (natural stretch first, falling back to enhanced earthshine CLAHE when dim). Turning on **Auto-identify when telescope settles** watches frame motion, dims stale labels while you slew, and runs one solve once the view settles (respecting a 7-second cooldown). Nothing is sent online until you click **Identify Moon** or enable auto-identify.
+2. **Live drift tracking.** Once solved, SeleneWatch anchors to the solved reference frame via phase correlation and shifts the overlay smoothly as the Moon drifts, so crater ellipses and labels stay locked to the video without extra network requests. If your optics pixel scale is set (**Session → Site & optics…**), SeleneWatch checks SkySolver's fitted km/px scale and warns if it disagrees.
+3. **Inspect features live.** Move the mouse over the Moon to read live selenographic latitude/longitude and local Sun altitude. Hover or click any labeled crater, mare, mountain/valley, or landing site (or choose it in **Visible features in frame**) to inspect its diameter (km and arcseconds), approximate depth, coordinates, illumination near the terminator, and observer notes.
+
 ---
 
 ## 6. Feature lock and guiding

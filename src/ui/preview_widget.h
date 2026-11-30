@@ -1,5 +1,7 @@
 #pragma once
 
+#include "display/lunar_atlas.h"
+
 #include <QtCore/QPoint>
 #include <QtCore/QRect>
 #include <QtGui/QImage>
@@ -78,6 +80,8 @@ public:
     // square cell of cellSize frame pixels (transparent outside it), and the
     // observer's box it grew from. A null image and no box clear it.
     void setTuneArea(QImage cells, int cellSize, std::optional<QRect> box);
+    // Live Lunar Atlas overlay (crater rings, labels, grid, limb) in native frame coordinates.
+    void setLunarAtlasOverlay(std::optional<LunarAtlasOverlay> overlay);
     [[nodiscard]] std::optional<QPoint> selectedPosition() const;
     [[nodiscard]] std::optional<QPoint> framePosition(QPointF widgetPosition) const;
     [[nodiscard]] QRect imageRect() const;
@@ -89,6 +93,7 @@ signals:
     void shapeClosed();
     void zoomChanged(double effectiveZoom, bool fitToWindow);
     void viewChanged(bool fitToWindow, double zoom, QPointF panOffset);
+    void cursorFrameMoved(std::optional<QPoint> framePosition);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -98,6 +103,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
 private:
     [[nodiscard]] QRectF displayImageRect() const;
@@ -139,4 +145,5 @@ private:
     QPointF displayShift_{0.0, 0.0};
     bool panning_{false};
     QPointF panLastPos_;
+    std::optional<LunarAtlasOverlay> lunarAtlasOverlay_;
 };

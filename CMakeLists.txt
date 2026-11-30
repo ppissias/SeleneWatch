@@ -53,7 +53,7 @@ find_package(cfitsio CONFIG REQUIRED)
 # includes name the folder, as in "cameras/zwo_api.h".
 add_library(selenewatch_core STATIC
     src/core/frame_pool.cpp src/core/memory_budget.cpp
-    src/display/preview_image.cpp
+    src/display/preview_image.cpp src/display/lunar_atlas.cpp
     src/detection/flash_detector.cpp src/detection/detection_mask.cpp
     src/sources/fine_sleep.cpp src/sources/synthetic_scene.cpp
     src/sources/synthetic_frame_source.cpp src/sources/recording_source.cpp
@@ -216,11 +216,12 @@ target_link_libraries(selenewatch_remote PUBLIC Qt6::Core Qt6::Gui Qt6::Network 
 selenewatch_compile_options(selenewatch_remote)
 
 add_library(selenewatch_ui STATIC
-    src/ui/mainwindow.ui src/ui/mainwindow.h src/ui/mainwindow.cpp src/ui/mainwindow_autotune.cpp src/ui/mainwindow_session_end.cpp
+    src/ui/mainwindow.ui src/ui/mainwindow.h src/ui/mainwindow.cpp src/ui/mainwindow_autotune.cpp src/ui/mainwindow_session_end.cpp src/ui/mainwindow_atlas.cpp
     src/ui/auto_tune_panel.h src/ui/auto_tune_panel.cpp src/ui/detection_panel.h src/ui/detection_panel.cpp
     src/ui/capture_storage_dialog.h src/ui/capture_storage_dialog.cpp
     src/ui/display_panel.h src/ui/display_panel.cpp src/ui/guiding_panel.h src/ui/guiding_panel.cpp
     src/ui/histogram_panel.h src/ui/histogram_panel.cpp src/ui/timelapse_panel.h src/ui/timelapse_panel.cpp
+    src/ui/lunar_atlas_client.h src/ui/lunar_atlas_client.cpp src/ui/lunar_atlas_panel.h src/ui/lunar_atlas_panel.cpp
     src/ui/preview_widget.h src/ui/preview_widget.cpp
     src/ui/session_end_dialog.h src/ui/session_end_dialog.cpp src/ui/site_dialog.h src/ui/site_dialog.cpp
     src/ui/resharpen_dialog.h src/ui/resharpen_dialog.cpp src/ui/manual_dialog.h src/ui/manual_dialog.cpp
@@ -415,6 +416,13 @@ add_executable(SeleneWatchToupTekTests tests/touptek_tests.cpp)
 target_link_libraries(SeleneWatchToupTekTests PRIVATE selenewatch_core Qt6::Test)
 selenewatch_compile_options(SeleneWatchToupTekTests)
 add_test(NAME touptek COMMAND SeleneWatchToupTekTests -o -,tap)
+
+add_executable(SeleneWatchLunarAtlasTests tests/lunar_atlas_tests.cpp)
+target_compile_definitions(SeleneWatchLunarAtlasTests PRIVATE SELENEWATCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(SeleneWatchLunarAtlasTests PRIVATE selenewatch_ui Qt6::Test)
+selenewatch_compile_options(SeleneWatchLunarAtlasTests)
+add_test(NAME lunar_atlas COMMAND SeleneWatchLunarAtlasTests -o -,tap)
+set_tests_properties(lunar_atlas PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Run by hand, with an explicit input and output path; never part of CTest.
 add_executable(SeleneWatchProbe tools/recording_probe.cpp tools/detection_probe.cpp tools/rearming_probe.cpp tools/translation_estimator.cpp
