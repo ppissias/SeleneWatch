@@ -1,54 +1,30 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Lunar flash candidate · SeleneWatch</title>
-<style>
-:root{color-scheme:dark;--bg:#101822;--panel:#192632;--ink:#eff4f5;--muted:#afc3ca;--line:#344954;--accent:#86e0c4}
-*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
-main{max-width:1320px;margin:auto;padding:40px clamp(16px,4vw,56px)}
-header{border-top:3px solid var(--accent);padding:24px 0 8px}
-.brand{letter-spacing:.16em;font-size:.75rem;font-weight:700;color:var(--accent)}
-h1{font:normal clamp(2.2rem,5vw,3.4rem)/1.08 Georgia,serif;margin:12px 0 0}
-header p,.hint,.note,figcaption{color:var(--muted)}
-h2{font:normal 1.9rem Georgia,serif;margin:0 0 18px}
-h3{margin:0 0 10px;font-size:.98rem;color:var(--accent)}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:18px}
-.stats div{background:var(--panel);padding:14px;color:var(--muted);font-size:.86rem}
-.stats strong{display:block;font-size:1.3rem;color:var(--ink);font-variant-numeric:tabular-nums}
-a{color:var(--accent)}
-a:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid white;outline-offset:2px}
-nav,.tools,.fileLinks{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
-nav{padding:18px 0;border-bottom:1px solid var(--line);justify-content:space-between}
-.navGroup{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
-section{padding:30px 0;border-bottom:1px solid var(--line);scroll-margin:15px}
-.tools{margin:0 0 16px}
-button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:4px 11px;cursor:pointer}
+<style>@@BASE_STYLE@@
+h1{font-size:clamp(2.2rem,5vw,3.4rem);line-height:1.08}
+figcaption,.note{color:var(--muted)}
+.stats{margin-top:18px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.stats strong{font-size:1.3rem}
+nav{justify-content:space-between}.navGroup,.fileLinks{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+button,select{padding:4px 11px;cursor:pointer}
 button:hover:not(:disabled),select:hover{border-color:var(--accent)}
 button:disabled{opacity:.55;cursor:wait}
 .primaryBtn{border-color:var(--accent);color:var(--accent);font-weight:600}
 .mediaCard{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .frameBox{background:#080d11;display:flex;justify-content:center;padding:8px}
 .frameBox img{max-width:100%;max-height:28rem;display:block}
-.mediaBody{padding:14px 18px}
-.mediaBody figcaption{margin:0 0 10px;font-size:.92rem}
-.plotCard{background:#0c141d;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 12px}
+.mediaBody{padding:14px 18px}.mediaBody figcaption{margin:0 0 10px;font-size:.92rem}
+.plotCard{margin:0 0 12px}
 canvas{width:100%;height:auto;background:#091018;border-radius:6px;display:block}
 #solveCanvas{width:auto;max-width:100%;max-height:34rem;margin:auto;cursor:crosshair;background:#080d11;touch-action:none}
 output{display:block;min-height:1.5em;margin:10px 0 4px;font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.88rem;color:var(--ink)}
-.hint,.note{font-size:.86rem}
-.configGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
-.configCard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
-.kv{width:100%;border-collapse:collapse;font-size:.88rem}
-.kv th{text-align:left;color:var(--muted);font-weight:500;padding:6px 14px 6px 0;vertical-align:top;white-space:nowrap}
-.kv td{color:var(--ink);padding:6px 0;overflow-wrap:anywhere}
-.kv tr+tr th,.kv tr+tr td{border-top:1px solid rgba(52,73,84,.55)}
-.warn{color:#f78c6b;font-weight:600}
+.note{font-size:.86rem}
 code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
-footer{border-top:1px solid var(--line);padding-top:12px;margin-top:10px;font-size:.88rem}
-[hidden]{display:none!important}
 </style>
 <body><main>
 <header>
-  <div class="brand">SELENEWATCH · LUNAR FLASH CANDIDATE</div>
+  <div class="brand">SELENEWATCH &nbsp; / &nbsp; LUNAR FLASH CANDIDATE</div>
   <h1 id="headline">Lunar flash candidate</h1>
   <p id="identity"></p>
   <div class="stats" id="stats"></div>
@@ -60,12 +36,7 @@ footer{border-top:1px solid var(--line);padding-top:12px;margin-top:10px;font-si
     <a id="navSolve" href="#location">Lunar position</a>
     <a href="#summarySection">Measured summary</a>
   </div>
-  <div class="navGroup">
-    <a data-open="open" href="event.ser">Open SER</a>
-    <a data-open="show" href="event.ser">Show in folder</a>
-    <a href="event.txt" target="_blank" rel="noopener">Clip metadata</a>
-    <a href="../../report.html">← Nightly report</a>
-  </div>
+  <div class="navGroup">@@NAV_LINKS@@</div>
 </nav>
 
 <section id="trigger">
@@ -74,15 +45,10 @@ footer{border-top:1px solid var(--line);padding-top:12px;margin-top:10px;font-si
     <div class="frameBox"><img id="image" src="data:image/png;base64,@@IMAGE@@" alt="Trigger frame with aperture and background annulus marked"></div>
     <div class="mediaBody">
       <figcaption id="caption"></figcaption>
-      <footer class="fileLinks">
-        <a data-open="open" href="event.ser">Open SER</a>
-        <a data-open="show" href="event.ser">Show in folder</a>
-        <a href="event.txt" target="_blank" rel="noopener">Clip metadata and gaps</a>
-        <a href="00_overview.png" target="_blank" rel="noopener">Clip overview</a>
-      </footer>
+      <footer class="fileLinks">@@FILE_LINKS@@</footer>
     </div>
   </figure>
-  <p class="hint"><b>Open SER</b> and <b>Show in folder</b> go through SeleneWatch, so the file opens in its own program instead of being downloaded. The browser asks first. They work on the computer where SeleneWatch last ran.</p>
+  @@OPEN_LINKS_HINT@@
 </section>
 
 <section id="lightcurve">
@@ -729,10 +695,7 @@ function csv(rows,suffix){
     setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
-// Same selenewatch: handler as the nightly report so Open SER / Show in folder launch directly.
-document.querySelectorAll("a[data-open]").forEach(a=>{
-    a.href="selenewatch:"+a.dataset.open+"?file="+encodeURIComponent(new URL(a.getAttribute("href"),location.href).href);
-});
+@@OPEN_LINKS_JS@@
 
 byId("plot").onmousemove=event=>{
     if(!plottedPoints.length)return;

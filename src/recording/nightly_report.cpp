@@ -33,23 +33,18 @@ QString field(const QString& line, const QString& key)
 }
 
 QString h(const QString& text) { return text.toHtmlEscaped(); }
-QString url(const QString& path) { return QString::fromLatin1(QUrl::toPercentEncoding(path, "/")); }
+QString url(const QString& path) { return reportUrlEncode(path); }
 
 QString link(const QDir& root, const QString& file, const QString& title)
 {
     if (!QFileInfo(root.filePath(file)).isFile()) return {};
-    return "<a href=\"" + url(file) + "\" target=\"_blank\" rel=\"noopener\">" + h(title) + "</a> ";
+    return reportFileLinkHtml(file, title);
 }
 
-// Feature-46: a link the report's script turns into selenewatch:open or
-// selenewatch:show, so the file opens in its own program instead of being
-// downloaded. Without the script it stays a plain link.
 QString openLink(const QDir& root, const QString& file, const QString& action, const QString& title)
 {
     if (!QFileInfo(root.filePath(file)).isFile()) return {};
-    const QString tip = action == "show" ? "Shows the file in Explorer, through SeleneWatch. The browser asks first."
-                                         : "Opens the file with its program, through SeleneWatch. The browser asks first.";
-    return "<a data-open='" + action + "' title='" + tip + "' href=\"" + url(file) + "\">" + h(title) + "</a> ";
+    return reportOpenLinkHtml(file, action, title);
 }
 
 std::optional<Clock::time_point> timePoint(const QString& iso)
@@ -905,7 +900,8 @@ QString writeNightlyReport(const QString& folder, QString& error)
     if (!report.open(QIODevice::WriteOnly)) { error = report.errorString(); return {}; }
     QTextStream out(&report);
     out << "<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-        << "<title>" << label << " watch · " << h(first) << "</title>" << QString::fromUtf8(reportStyle)
+        << "<title>" << label << " watch · " << h(first) << "</title><style>"
+        << QString::fromUtf8(reportBaseCss) << QString::fromUtf8(reportNightlyCss) << "</style>"
         << "<main><header><div class='brand'>SELENEWATCH &nbsp; / &nbsp; OBSERVING REPORT</div><h1>" << label << " watch</h1>"
         << "<p>" << h(readableTime(first)) << " &nbsp;·&nbsp; UTC</p>";
     if (!clips.isEmpty())
@@ -1134,8 +1130,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
                 if (events[e].description.group == group) card(out, root, clips, described, events[e], static_cast<int>(e));
             out << "</div></div>";
         }
-        out << "<p class='hint'><b>Open SER</b> and <b>Show in folder</b> go through SeleneWatch, so the file opens in its own "
-               "program instead of being downloaded. The browser asks first. They work on the computer where SeleneWatch last ran.</p>";
+        out << QString::fromUtf8(reportOpenLinksHint);
     }
     if (!j.exceptions.isEmpty())
     {
@@ -1241,7 +1236,8 @@ QString writeNightlyReport(const QString& folder, QString& error)
         for (const auto& s : j.starts) out << "<p>" << h(s.section(' ', 0, 0)) << " · " << conditions(s) << "</p>";
         out << "</details>";
     }
-    out << "</section></main>" << QString::fromUtf8(reportScript) << "</html>";
+    out << "</section></main><script>" << QString::fromUtf8(reportNightlyScriptBody) << "\n"
+        << QString::fromUtf8(reportOpenLinksJs) << "\n</script></html>";
     out.flush();
     if (out.status() != QTextStream::Ok || !report.commit()) { error = "Could not save report: " + report.errorString(); return {}; }
     return report.fileName();

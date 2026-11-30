@@ -2,6 +2,7 @@
 
 #include "display/preview_image.h"
 #include "recording/metadata_text.h"
+#include "recording/nightly_report_style.h"
 #include "recording/ser_writer.h"
 #include "selenewatch_version.h"
 
@@ -535,7 +536,27 @@ try
         data["test_data"] = std::any_of(clip.frames.begin(), clip.frames.end(), [](const FramePtr& f) {
             return f->testSource || f->syntheticFlash || f->blip.has_value();
         });
+        const bool hasSer = QFileInfo(folder.filePath("event.ser")).isFile();
+        const QString showTarget = hasSer ? QStringLiteral("event.ser")
+                                          : (QFileInfo(folder.filePath("event.txt")).isFile() ? QStringLiteral("event.txt")
+                                                                                              : QStringLiteral("event.ser"));
+        const QString openSerLink = reportOpenLinkHtml("event.ser", "open", "Open SER");
+        const QString showFolderLink = reportOpenLinkHtml(showTarget, "show", "Show in folder");
+        const QString metadataLink = reportFileLinkHtml("event.txt", "Clip metadata");
+        QString fileLinks = openSerLink + showFolderLink + metadataLink;
+        if (QFileInfo(folder.filePath("00_overview.png")).isFile())
+            fileLinks += reportFileLinkHtml("00_overview.png", "Overview");
+        if (QFileInfo(folder.filePath("03_diff_annotated.png")).isFile())
+            fileLinks += reportFileLinkHtml("03_diff_annotated.png", "Difference image");
+        QString navLinks = openSerLink + showFolderLink + metadataLink;
+        navLinks += "<a href=\"../../report.html\">← Nightly report</a>";
+
         auto html = page.readAll();
+        html.replace("@@BASE_STYLE@@", QByteArray(reportBaseCss));
+        html.replace("@@NAV_LINKS@@", navLinks.toUtf8());
+        html.replace("@@FILE_LINKS@@", fileLinks.toUtf8());
+        html.replace("@@OPEN_LINKS_HINT@@", QByteArray(reportOpenLinksHint));
+        html.replace("@@OPEN_LINKS_JS@@", QByteArray(reportOpenLinksJs));
         html.replace("@@IMAGE@@", triggerFrame == clip.frames.end()
                                       ? QByteArray{}
                                       : markedFrame(**triggerFrame, t.peakX, t.peakY, radius, inner, outer));
