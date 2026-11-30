@@ -13,6 +13,8 @@
 #include <QtCore/QSaveFile>
 #include <QtCore/QUuid>
 #include <QtGui/QPainter>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -185,6 +187,261 @@ QByteArray markedFrame(const Frame& frame, int x, int y, int radius, int inner, 
     image.save(&buffer, "PNG");
     return bytes.toBase64();
 }
+
+// Aligned, stretched clip-stack JPEGs prepared once per lunar flash clip for
+// optional client-side lunar plate solving (e.g. SkySolver).
+struct SolveStack
+{
+    QByteArray claheJpegB64;
+    QByteArray flatJpegB64;
+    int width{};
+    int height{};
+    int stackedFrames{};
+};
+
+cv::Mat frameToFloatGray(const Frame& f)
+{
+    cv::Mat out(f.height, f.width, CV_32FC1);
+    const int shift = (f.format == PixelFormat::Mono16 && f.alignment == BitAlignment::High)
+                          ? (16 - f.significantBits)
+                          : 0;
+    for (int y = 0; y < f.height; ++y)
+    {
+        float* dst = out.ptr<float>(y);
+        const uint8_t* row = f.data.data() + size_t(y) * f.width * bytesPerPixel(f.format);
+        if (f.format == PixelFormat::Mono8)
+        {
+            for (int x = 0; x < f.width; ++x)
+                dst[x] = static_cast<float>(row[x]);
+        }
+        else if (f.format == PixelFormat::Mono16)
+        {
+            for (int x = 0; x < f.width; ++x)
+            {
+                const int raw = int(row[2 * x]) | (int(row[2 * x + 1]) << 8);
+                dst[x] = static_cast<float>(raw >> shift);
+            }
+        }
+        else // RGB888
+        {
+            for (int x = 0; x < f.width; ++x)
+                dst[x] = 0.299f * row[3 * x] + 0.587f * row[3 * x + 1] + 0.114f * row[3 * x + 2];
+        }
+    }
+    return out;
+}
+
+float matPercentile(const cv::Mat& gray32, const cv::Mat& mask8, double p)
+{
+    std::vector<float> vals;
+    const int step = std::max(1, static_cast<int>(std::sqrt(double(gray32.rows) * gray32.cols / 65536.0)));
+    vals.reserve(size_t((gray32.rows / step + 1) * (gray32.cols / step + 1)));
+    for (int y = 0; y < gray32.rows; y += step)
+    {
+        const float* row = gray32.ptr<float>(y);
+        const uint8_t* mrow = mask8.empty() ? nullptr : mask8.ptr<uint8_t>(y);
+        for (int x = 0; x < gray32.cols; x += step)
+            if (!mrow || mrow[x] != 0)
+                vals.push_back(row[x]);
+    }
+    if (vals.empty())
+        return 0.0f;
+    const size_t idx = std::clamp(size_t(std::llround((p / 100.0) * (vals.size() - 1))), size_t(0), vals.size() - 1);
+    std::nth_element(vals.begin(), vals.begin() + static_cast<ptrdiff_t>(idx), vals.end());
+    return vals[idx];
+}
+
+QByteArray encodeJpegB64(const cv::Mat& img8)
+{
+    std::vector<uchar> buf;
+    if (!cv::imencode(".jpg", img8, buf, {cv::IMWRITE_JPEG_QUALITY, 88}))
+        return {};
+    return QByteArray(reinterpret_cast<const char*>(buf.data()), static_cast<qsizetype>(buf.size())).toBase64();
+}
+
+SolveStack buildSolveStack(const EventClip& clip, const Frame& refFrame)
+{
+    SolveStack result;
+    if (clip.frames.empty() || refFrame.width < 8 || refFrame.height < 8)
+        return result;
+
+    // Sample up to 120 evenly-spaced frames so long clips stay fast on the writer thread.
+    const size_t total = clip.frames.size();
+    const size_t step = std::max<size_t>(1, total / 120);
+    cv::Mat refGray = frameToFloatGray(refFrame);
+    cv::Mat acc = cv::Mat::zeros(refFrame.height, refFrame.width, CV_32FC1);
+
+    const bool doAlign = refFrame.width >= 32 && refFrame.height >= 32 && total > 1;
+    const double alignScale = doAlign ? std::min(1.0, 512.0 / std::max(refFrame.width, refFrame.height)) : 1.0;
+    cv::Mat refSmall, hann;
+    if (doAlign)
+    {
+        if (alignScale < 1.0)
+            cv::resize(refGray, refSmall, cv::Size(), alignScale, alignScale, cv::INTER_AREA);
+        else
+            refSmall = refGray;
+        cv::createHanningWindow(hann, refSmall.size(), CV_32F);
+    }
+
+    int count = 0;
+    for (size_t idx = 0; idx < total; idx += step)
+    {
+        const Frame& f = *clip.frames[idx];
+        if (f.width != refFrame.width || f.height != refFrame.height)
+            continue;
+        cv::Mat gray = (&f == &refFrame) ? refGray : frameToFloatGray(f);
+        if (doAlign && &f != &refFrame)
+        {
+            cv::Mat small;
+            if (alignScale < 1.0)
+                cv::resize(gray, small, refSmall.size(), 0, 0, cv::INTER_AREA);
+            else
+                small = gray;
+            double response = 0.0;
+            const cv::Point2d shift = cv::phaseCorrelate(refSmall, small, hann, &response);
+            const double dx = shift.x / alignScale;
+            const double dy = shift.y / alignScale;
+            if (std::isfinite(dx) && std::isfinite(dy) && std::abs(dx) < 64.0 && std::abs(dy) < 64.0)
+            {
+                cv::Mat warped;
+                const cv::Matx23f M(1.0f, 0.0f, float(-dx), 0.0f, 1.0f, float(-dy));
+                cv::warpAffine(gray, warped, M, gray.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+                acc += warped;
+            }
+            else
+            {
+                acc += gray;
+            }
+        }
+        else
+        {
+            acc += gray;
+        }
+        ++count;
+    }
+    if (count == 0)
+        return result;
+
+    cv::Mat stack = acc / static_cast<float>(count);
+    // Smooth 2x2 Bayer checkerboard on raw mosaic cameras before local contrast enhancement.
+    if (refFrame.bayer != BayerPattern::None && refFrame.format != PixelFormat::RGB888)
+        cv::blur(stack, stack, cv::Size(2, 2));
+
+    // Cap solve image at 1280 px on the longest side to keep the embedded report compact.
+    const int maxDim = std::max(stack.cols, stack.rows);
+    if (maxDim > 1280)
+    {
+        const double s = 1280.0 / maxDim;
+        cv::resize(stack, stack, cv::Size(), s, s, cv::INTER_AREA);
+    }
+
+    result.width = stack.cols;
+    result.height = stack.rows;
+    result.stackedFrames = count;
+
+    // Variant A: asinh stretch + CLAHE (preserves natural dark limb and boosts earthshine contrast).
+    const float lo = matPercentile(stack, {}, 0.5);
+    const float hi = std::max(lo + 1.0f, matPercentile(stack, {}, 99.9));
+    cv::Mat claheImg(stack.rows, stack.cols, CV_8UC1);
+    const double beta = 15.0;
+    const double invDenom = 1.0 / std::asinh(beta);
+    for (int y = 0; y < stack.rows; ++y)
+    {
+        const float* src = stack.ptr<float>(y);
+        uint8_t* dst = claheImg.ptr<uint8_t>(y);
+        for (int x = 0; x < stack.cols; ++x)
+        {
+            const double norm = std::clamp(double(src[x] - lo) / double(hi - lo), 0.0, 1.0);
+            dst[x] = static_cast<uint8_t>(std::clamp(std::llround(std::asinh(beta * norm) * invDenom * 255.0), 0LL, 255LL));
+        }
+    }
+    if (stack.cols >= 16 && stack.rows >= 16)
+    {
+        auto clahe = cv::createCLAHE(3.0, cv::Size(8, 8));
+        clahe->apply(claheImg, claheImg);
+    }
+    result.claheJpegB64 = encodeJpegB64(claheImg);
+
+    // Variant B: smooth scattered-light glow division + CLAHE (fallback for glare-heavy earthshine).
+    const float sky = matPercentile(stack, {}, 2.0);
+    const float hi995 = std::max(sky + 1.0f, matPercentile(stack, {}, 99.5));
+    const float thr = sky + std::max(1.5f, 0.012f * (hi995 - sky));
+    cv::Mat diskMask(stack.rows, stack.cols, CV_8UC1);
+    int diskPixels = 0;
+    for (int y = 0; y < stack.rows; ++y)
+    {
+        const float* src = stack.ptr<float>(y);
+        uint8_t* dst = diskMask.ptr<uint8_t>(y);
+        for (int x = 0; x < stack.cols; ++x)
+        {
+            const bool inDisk = src[x] > thr;
+            dst[x] = inDisk ? 255 : 0;
+            if (inDisk) ++diskPixels;
+        }
+    }
+    if (diskPixels >= 64)
+    {
+        cv::Mat df;
+        diskMask.convertTo(df, CV_32FC1, 1.0 / 255.0);
+        const double sigma = std::max(3.0, 0.10 * std::max(stack.rows, stack.cols));
+        cv::Mat num, den;
+        cv::GaussianBlur(stack.mul(df), num, cv::Size(0, 0), sigma);
+        cv::GaussianBlur(df, den, cv::Size(0, 0), sigma);
+        cv::Mat ratio(stack.rows, stack.cols, CV_32FC1, cv::Scalar(0.0f));
+        for (int y = 0; y < stack.rows; ++y)
+        {
+            const float* srow = stack.ptr<float>(y);
+            const float* nrow = num.ptr<float>(y);
+            const float* drow = den.ptr<float>(y);
+            const uint8_t* mrow = diskMask.ptr<uint8_t>(y);
+            float* rrow = ratio.ptr<float>(y);
+            for (int x = 0; x < stack.cols; ++x)
+            {
+                if (mrow[x])
+                {
+                    const float glow = nrow[x] / (drow[x] + 1e-4f);
+                    rrow[x] = srow[x] / std::max(glow, 1.0f);
+                }
+            }
+        }
+        const float rlo = matPercentile(ratio, diskMask, 1.0);
+        const float rhi = std::max(rlo + 1e-4f, matPercentile(ratio, diskMask, 99.5));
+        const float edgeLo = sky + 0.8f;
+        const float edgeSpan = std::max(2.5f, thr - sky);
+        cv::Mat flatImg(stack.rows, stack.cols, CV_8UC1);
+        for (int y = 0; y < stack.rows; ++y)
+        {
+            const float* srow = stack.ptr<float>(y);
+            const float* rrow = ratio.ptr<float>(y);
+            uint8_t* dst = flatImg.ptr<uint8_t>(y);
+            for (int x = 0; x < stack.cols; ++x)
+            {
+                if (srow[x] <= edgeLo)
+                {
+                    dst[x] = 0;
+                    continue;
+                }
+                const double rnorm = std::clamp(double(rrow[x] - rlo) / double(rhi - rlo), 0.0, 1.0);
+                const double edge = std::clamp(double(srow[x] - edgeLo) / double(edgeSpan), 0.0, 1.0);
+                dst[x] = static_cast<uint8_t>(std::clamp(std::llround((0.18 + 0.82 * rnorm) * edge * 255.0), 0LL, 255LL));
+            }
+        }
+        if (stack.cols >= 16 && stack.rows >= 16)
+        {
+            auto clahe = cv::createCLAHE(2.5, cv::Size(8, 8));
+            clahe->apply(flatImg, flatImg);
+            for (int y = 0; y < stack.rows; ++y)
+            {
+                const float* srow = stack.ptr<float>(y);
+                uint8_t* dst = flatImg.ptr<uint8_t>(y);
+                for (int x = 0; x < stack.cols; ++x)
+                    if (srow[x] <= edgeLo) dst[x] = 0;
+            }
+        }
+        result.flatJpegB64 = encodeJpegB64(flatImg);
+    }
+    return result;
+}
 } // namespace
 
 QString writeFlashPhotometry(const QDir& folder, const EventClip& clip)
@@ -193,12 +450,30 @@ try
     if (clip.captureSettings.target != Target::Moon || clip.frames.empty())
         return {};
     const auto& first = *clip.frames.front();
+    bool stackBuilt = false;
+    SolveStack solveStack;
+    QByteArray solveImagesJson;
     int written = 0;
     for (size_t i = 0; i < clip.triggers.size(); ++i)
     {
         const auto& t = clip.triggers[i];
         if (t.kind != TriggerKind::Automatic || t.change != ChangeKind::Rise || t.settings.darkening)
             continue;
+        const auto triggerFrame = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) {
+            return f->frameIndex == t.triggerFrameIndex;
+        });
+        if (!stackBuilt)
+        {
+            const Frame& ref = triggerFrame != clip.frames.end() ? **triggerFrame : first;
+            solveStack = buildSolveStack(clip, ref);
+            QJsonObject imgs{{"width", solveStack.width},
+                             {"height", solveStack.height},
+                             {"stacked_frames", solveStack.stackedFrames},
+                             {"clahe", QString::fromLatin1(solveStack.claheJpegB64)},
+                             {"flat", QString::fromLatin1(solveStack.flatJpegB64)}};
+            solveImagesJson = QJsonDocument(imgs).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
+            stackBuilt = true;
+        }
         QFile page(":/src/recording/flash_review.html");
         if (!page.open(QIODevice::ReadOnly))
             return "flash review template unavailable";
@@ -260,13 +535,11 @@ try
         data["test_data"] = std::any_of(clip.frames.begin(), clip.frames.end(), [](const FramePtr& f) {
             return f->testSource || f->syntheticFlash || f->blip.has_value();
         });
-        const auto triggerFrame = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) {
-            return f->frameIndex == t.triggerFrameIndex;
-        });
         auto html = page.readAll();
         html.replace("@@IMAGE@@", triggerFrame == clip.frames.end()
                                       ? QByteArray{}
                                       : markedFrame(**triggerFrame, t.peakX, t.peakY, radius, inner, outer));
+        html.replace("@@SOLVE_IMAGES@@", solveImagesJson);
         const auto slot = html.indexOf("@@DATA@@");
         if (slot < 0)
             return "invalid flash review template";

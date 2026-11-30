@@ -181,6 +181,14 @@ private slots:
         QVERIFY(!htmlText.contains("<form"));
         QVERIFY(htmlText.contains("Download candidate CSV"));
         QVERIFY(htmlText.contains("Download light curve CSV"));
+        QVERIFY(htmlText.contains("Solve lunar position (SkySolver)"));
+        QVERIFY(htmlText.contains("skysolver.app/api/v1/solve/moon"));
+        const QString solveJson = htmlText.section("<script id=\"solve_images\" type=\"application/json\">",1).section("</script>",0,0);
+        const auto solveImgs = QJsonDocument::fromJson(solveJson.toUtf8()).object();
+        QCOMPARE(solveImgs["width"].toInt(), 64);
+        QCOMPARE(solveImgs["height"].toInt(), 48);
+        QCOMPARE(solveImgs["stacked_frames"].toInt(), 3);
+        QVERIFY(!QByteArray::fromBase64(solveImgs["clahe"].toString().toLatin1()).isEmpty());
         QCOMPARE(data["site"].toString(),QString::fromStdString(clip.site.site));
         QCOMPARE(data["significant_bits"].toInt(),8);
         QCOMPARE(data["bit_alignment"].toString(),QString("low"));

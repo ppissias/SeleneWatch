@@ -9,6 +9,7 @@ figure{margin:1rem 0}
 img{max-width:100%;max-height:24rem;display:block}
 figcaption{margin-top:.4rem;font-size:.95rem;opacity:.85}
 canvas{width:100%;height:auto;background:#162333;border-radius:4px;display:block}
+#solveCanvas{width:auto;max-width:100%;max-height:30rem;cursor:crosshair;background:#0a1018;touch-action:none}
 .controls{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:.8rem 0}
 select,button{font:inherit;padding:.35rem .7rem}
 output{display:block;min-height:1.5em;margin:.35rem 0;font-family:ui-monospace,Consolas,monospace;font-size:.9rem}
@@ -17,6 +18,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr));gap:.7r
 dt{font-weight:600;font-size:.88rem;opacity:.8}
 dd{margin:.1rem 0 0;overflow-wrap:anywhere}
 .note{font-size:.93rem;opacity:.85}
+.warn{color:#f59e0b;font-weight:600}
 a{color:inherit}
 </style>
 <h1>Lunar flash candidate</h1>
@@ -38,14 +40,34 @@ a{color:inherit}
 <p id="measurement"></p>
 <p class="note">Each point sums native samples inside the fixed circular aperture, subtracts the sigma-clipped mean of the surrounding annulus, and removes the mean pre-onset baseline. Error bars show ±1σ background noise from the annulus. Inspect the native SER for drift, uneven lunar terrain, or saturation. Both CSV files share the candidate ID.</p>
 
+<section id="solveSection">
+  <h2>Lunar position (optional online plate solve)</h2>
+  <div class="controls">
+    <button id="solveBtn" type="button">Solve lunar position (SkySolver)</button>
+    <label>Stacked view
+      <select id="solveMode">
+        <option value="clahe">Enhanced earthshine (CLAHE)</option>
+        <option value="flat">Glare-flattened</option>
+      </select>
+    </label>
+    <button id="clearCrop" type="button" hidden>Clear crop</button>
+  </div>
+  <canvas id="solveCanvas" aria-label="Aligned and stretched clip stack with optional lunar plate-solve overlay"></canvas>
+  <output id="solveStatus"></output>
+  <dl id="solveSummary" hidden></dl>
+  <p class="note">Offline until clicked. Sends only the stretched clip stack below to <code>skysolver.app/api/v1/solve/moon</code> and projects the trigger pixel through the returned orthographic view. Always verify the green crater labels and yellow limb circle visually. Drag on the image to crop out a dark baffle or bright glare edge if needed.</p>
+</section>
+
 <h2>Measured summary</h2>
 <dl id="summary"></dl>
 
 <script id="data" type="application/json">@@DATA@@</script>
+<script id="solve_images" type="application/json">@@SOLVE_IMAGES@@</script>
 <script>
 "use strict";
 const byId=id=>document.getElementById(id);
 const data=JSON.parse(byId("data").textContent);
+const solveImages=(()=>{try{return JSON.parse(byId("solve_images").textContent);}catch{return {};}})();
 const frames=data.frames;
 const channel=byId("channel");
 const channels=frames.length && frames[0].bands.length===1?["mono"]:["R","G","B"];
@@ -55,6 +77,7 @@ let activeChannel=channels[0];
 let currentRows=[];
 let plottedPoints=[];
 let hoverIndex=-1;
+let plateSolve=null;
 
 const text=(id,value)=>{byId(id).textContent=value;};
 const fmt=(v,digits=2)=>v==null||!Number.isFinite(v)?"unavailable":v.toFixed(digits);
@@ -141,7 +164,18 @@ function candidate(rows){
         range_aperture_at_ceiling:rangeCeiling,
         any_aperture_at_ceiling:rows.some(r=>r.aperture_at_ceiling),
         any_annulus_at_ceiling:rows.some(r=>r.annulus_at_ceiling),
-        clip_contains_gap:rows.some(r=>r.gap_before)
+        clip_contains_gap:rows.some(r=>r.gap_before),
+        plate_solve_service:plateSolve?"skysolver.app/api/v1/solve/moon":null,
+        plate_solve_variant:plateSolve?.variant??null,
+        plate_solve_verdict:plateSolve?.verdict??null,
+        plate_solve_path:plateSolve?.path??null,
+        plate_solve_confidence:plateSolve?.confidence??null,
+        plate_solve_runner_up:plateSolve?.runner_up??null,
+        plate_solve_scale_km_px:plateSolve?.native_scale_km_px??null,
+        plate_solve_scale_check:plateSolve?.scale_check??null,
+        selenographic_lat_deg:plateSolve?.trigger_lat_deg??null,
+        selenographic_lon_deg:plateSolve?.trigger_lon_deg??null,
+        nearest_lunar_feature:plateSolve?.nearest_feature??null
     };
 }
 
@@ -169,13 +203,11 @@ function draw(rows){
     const xOf=frame=>left+plotW*Number(BigInt(frame)-first)/span;
     const yOf=v=>bottom-plotH*(v-low)/(high-low);
 
-    // Zero baseline line
     if(low<=0 && high>=0){
         const y0=yOf(0);
         ctx.save();ctx.strokeStyle="rgba(255,255,255,0.28)";ctx.setLineDash([4,4]);
         ctx.beginPath();ctx.moveTo(left,y0);ctx.lineTo(right,y0);ctx.stroke();ctx.restore();
     }
-    // 3-sigma reference guide
     if(hasBaseline && sigmas.length){
         sigmas.sort((a,b)=>a-b);
         const threeSigma=3*sigmas[Math.floor(sigmas.length/2)];
@@ -186,7 +218,6 @@ function draw(rows){
             ctx.fillStyle="rgba(163,230,53,0.85)";ctx.font="12px sans-serif";ctx.fillText("3σ",right-20,y3-4);
         }
     }
-    // Trigger frame marker
     const trigRow=rows.find(r=>r.frame===data.trigger_frame);
     if(trigRow){
         const xt=xOf(trigRow.frame);
@@ -194,7 +225,6 @@ function draw(rows){
         ctx.beginPath();ctx.moveTo(xt,top);ctx.lineTo(xt,bottom);ctx.stroke();ctx.restore();
     }
 
-    // Subtle polyline (broken across frame gaps)
     ctx.strokeStyle="rgba(104,220,219,0.45)";ctx.lineWidth=1.2;ctx.beginPath();
     let penDown=false;
     for(const r of rows){
@@ -205,7 +235,6 @@ function draw(rows){
     }
     ctx.stroke();
 
-    // Error bars and sample points
     rows.forEach((r,idx)=>{
         if(r[key]==null)return;
         const x=xOf(r.frame),y=yOf(r[key]),s=r[sigKey]||0;
@@ -281,6 +310,301 @@ function renderSummary(rec){
     add("Site & observer",(data.site||"unrecorded")+pos+" · Observer: "+(data.observer||"unrecorded"));
 }
 
+// Major named lunar landmarks [name, lon_deg_east, lat_deg_north] for visual verification.
+const LANDMARKS=[
+    ["Tycho",-11.2,-43.3],["Copernicus",-20.1,9.6],["Kepler",-38.0,8.1],["Aristarchus",-47.4,23.7],
+    ["Plato",-9.3,51.6],["Archimedes",-4.0,29.7],["Aristillus",1.2,33.9],["Autolycus",1.5,30.7],
+    ["Eratosthenes",-11.3,14.5],["Timocharis",-13.1,26.7],["Clavius",-14.4,-58.4],["Grimaldi",-68.6,-5.2],
+    ["Gassendi",-39.9,-17.6],["Schickard",-55.1,-44.4],["Schiller",-39.8,-51.7],["Bullialdus",-22.3,-20.7],
+    ["Pitatus",-13.5,-29.9],["Walter",1.0,-33.2],["Ptolemaeus",-1.8,-9.2],["Alphonsus",-2.8,-13.4],
+    ["Arzachel",-1.9,-18.2],["Albategnius",4.0,-11.2],["Hipparchus",4.9,-5.5],["Manilius",9.1,14.5],
+    ["Menelaus",15.9,16.3],["Plinius",23.6,15.4],["Posidonius",29.9,31.9],["Eudoxus",16.3,44.3],
+    ["Aristoteles",17.3,50.2],["Endymion",56.5,53.6],["Atlas",44.4,46.7],["Hercules",39.1,46.8],
+    ["Cleomedes",55.5,27.6],["Proclus",46.9,16.1],["Taruntius",46.5,5.5],["Messier",47.6,-1.9],
+    ["Goclenius",45.0,-10.0],["Langrenus",61.0,-8.9],["Vendelinus",61.6,-16.5],["Petavius",60.8,-25.4],
+    ["Stevinus",54.1,-32.5],["Furnerius",60.5,-36.0],["Janssen",40.8,-45.0],["Theophilus",26.3,-11.5],
+    ["Cyrillus",24.0,-13.3],["Catharina",23.6,-18.0],["Fracastorius",33.1,-21.4],["Piccolomini",32.2,-29.7],
+    ["Macrobius",46.0,21.3],["Reiner",-54.9,6.9],["Marius",-50.8,11.9],["Euler",-29.2,23.3],
+    ["Pytheas",-20.6,20.6],["Reinhold",-22.9,3.3],["Lansberg",-26.6,-0.3],["Encke",-36.7,4.6],
+    ["Milichius",-30.2,10.0],["Sinus Iridum",-31.7,44.1],["Harpalus",-43.5,52.7],["Mare Crisium",59.1,17.0]
+];
+
+const MOON_RADIUS_KM=1737.4;
+const DEG=Math.PI/180;
+const fmtLat=v=>(Math.abs(v).toFixed(2)+"° "+(v>=0?"N":"S"));
+const fmtLon=v=>(Math.abs(v).toFixed(2)+"° "+(v>=0?"E":"W"));
+
+function projectToImage(view,lonDeg,latDeg){
+    const lon=lonDeg*DEG,lat=latDeg*DEG,lon0=view.lon0*DEG,lat0=view.lat0*DEG,rho=view.rho*DEG;
+    const xs=view.par*Math.cos(lat)*Math.sin(lon-lon0);
+    const ys=Math.cos(lat0)*Math.sin(lat)-Math.sin(lat0)*Math.cos(lat)*Math.cos(lon-lon0);
+    const zs=Math.sin(lat0)*Math.sin(lat)+Math.cos(lat0)*Math.cos(lat)*Math.cos(lon-lon0);
+    if(zs<0) return null;
+    return {x:view.cx+view.R*(xs*Math.cos(rho)-ys*Math.sin(rho)),y:view.cy-view.R*(xs*Math.sin(rho)+ys*Math.cos(rho))};
+}
+
+function unprojectFromImage(view,px,py){
+    const rho=view.rho*DEG,lon0=view.lon0*DEG,lat0=view.lat0*DEG;
+    const dx=(px-view.cx)/view.R,dy=-(py-view.cy)/view.R;
+    const xs=view.par*(dx*Math.cos(rho)+dy*Math.sin(rho));
+    const ys=-dx*Math.sin(rho)+dy*Math.cos(rho);
+    const r2=xs*xs+ys*ys;
+    if(r2>1) return null;
+    const zs=Math.sqrt(Math.max(0,1-r2));
+    const lat=Math.asin(Math.max(-1,Math.min(1,zs*Math.sin(lat0)+ys*Math.cos(lat0))));
+    let lon=lon0+Math.atan2(xs,zs*Math.cos(lat0)-ys*Math.sin(lat0));
+    lon=((lon/DEG+540)%360)-180;
+    return {lat:lat/DEG,lon};
+}
+
+function nearestLandmark(lonDeg,latDeg){
+    let best=null;
+    const lat1=latDeg*DEG,lon1=lonDeg*DEG;
+    for(const [name,lo,la] of LANDMARKS){
+        const lat2=la*DEG,lon2=lo*DEG;
+        const dlat=lat2-lat1,dlon=lon2-lon1;
+        const a=Math.sin(dlat/2)**2+Math.cos(lat1)*Math.cos(lat2)*Math.sin(dlon/2)**2;
+        const ang=2*Math.asin(Math.min(1,Math.sqrt(a)));
+        if(!best || ang<best.ang) best={name,ang,deg:ang/DEG,km:ang*MOON_RADIUS_KM};
+    }
+    return best;
+}
+
+const solveSection=byId("solveSection");
+const solveCanvas=byId("solveCanvas");
+const solveMode=byId("solveMode");
+const solveBtn=byId("solveBtn");
+const clearCropBtn=byId("clearCrop");
+const loadedImgs={};
+let cropBox=null,dragStart=null;
+
+function triggerInStackCoords(){
+    const sx=(solveImages.width||data.width_px)/data.width_px;
+    const sy=(solveImages.height||data.height_px)/data.height_px;
+    return {x:(data.x+0.5)*sx,y:(data.y+0.5)*sy,sx,sy};
+}
+
+function activeSolveKey(){
+    if(solveMode.value==="flat" && solveImages.flat) return "flat";
+    return solveImages.clahe?"clahe":"flat";
+}
+
+function drawSolveCanvas(){
+    const key=activeSolveKey(),img=loadedImgs[key];
+    if(!img || !solveImages.width || !solveImages.height) return;
+    solveCanvas.width=solveImages.width;
+    solveCanvas.height=solveImages.height;
+    const ctx=solveCanvas.getContext("2d");
+    ctx.drawImage(img,0,0,solveCanvas.width,solveCanvas.height);
+
+    // Draw fitted limb & landmarks when a plate solve exists
+    if(plateSolve && plateSolve.view){
+        const v=plateSolve.view;
+        ctx.save();
+        ctx.strokeStyle="#ffd54f";ctx.lineWidth=Math.max(1.5,solveCanvas.width/500);
+        ctx.beginPath();ctx.arc(v.cx,v.cy,v.R,0,Math.PI*2);ctx.stroke();
+        const fontPx=Math.max(12,Math.round(solveCanvas.width/68));
+        ctx.font="600 "+fontPx+"px system-ui,sans-serif";
+        ctx.fillStyle="#4ade80";ctx.strokeStyle="#4ade80";ctx.lineWidth=Math.max(1.5,solveCanvas.width/600);
+        for(const [name,lo,la] of LANDMARKS){
+            const p=projectToImage(v,lo,la);
+            if(!p || p.x<0 || p.y<0 || p.x>=solveCanvas.width || p.y>=solveCanvas.height) continue;
+            ctx.beginPath();ctx.arc(p.x,p.y,Math.max(4,solveCanvas.width/200),0,Math.PI*2);ctx.stroke();
+            ctx.fillStyle="rgba(0,0,0,0.75)";ctx.fillText(name,p.x+8,p.y+5);
+            ctx.fillStyle="#4ade80";ctx.fillText(name,p.x+7,p.y+4);
+        }
+        ctx.restore();
+    }
+
+    // Always draw trigger crosshair on the stacked earthshine view
+    const trig=triggerInStackCoords();
+    ctx.save();
+    ctx.strokeStyle="#ff4d94";ctx.lineWidth=Math.max(2,solveCanvas.width/450);
+    const arm=Math.max(12,solveCanvas.width/60);
+    ctx.beginPath();
+    ctx.arc(trig.x,trig.y,Math.max(6,solveCanvas.width/130),0,Math.PI*2);
+    ctx.moveTo(trig.x-arm,trig.y);ctx.lineTo(trig.x-5,trig.y);
+    ctx.moveTo(trig.x+5,trig.y);ctx.lineTo(trig.x+arm,trig.y);
+    ctx.moveTo(trig.x,trig.y-arm);ctx.lineTo(trig.x,trig.y-5);
+    ctx.moveTo(trig.x,trig.y+5);ctx.lineTo(trig.x,trig.y+arm);
+    ctx.stroke();
+    ctx.restore();
+
+    // Draw optional user crop box
+    if(cropBox && cropBox.w>8 && cropBox.h>8){
+        ctx.save();
+        ctx.strokeStyle="#fbbf24";ctx.lineWidth=Math.max(2,solveCanvas.width/450);ctx.setLineDash([8,6]);
+        ctx.strokeRect(cropBox.x,cropBox.y,cropBox.w,cropBox.h);
+        ctx.restore();
+    }
+}
+
+function renderSolveSummary(){
+    const dl=byId("solveSummary");
+    dl.replaceChildren();
+    if(!plateSolve){dl.hidden=true;return;}
+    dl.hidden=false;
+    const add=(label,value,warn=false)=>{
+        const wrap=document.createElement("div");wrap.className="item";
+        const dt=document.createElement("dt");dt.textContent=label;
+        const dd=document.createElement("dd");dd.textContent=value;
+        if(warn) dd.className="warn";
+        wrap.append(dt,dd);dl.append(wrap);
+    };
+    const posText=plateSolve.trigger_lat_deg!=null
+        ?fmtLat(plateSolve.trigger_lat_deg)+", "+fmtLon(plateSolve.trigger_lon_deg)+
+            " ("+plateSolve.trigger_lat_deg.toFixed(2)+"°, "+plateSolve.trigger_lon_deg.toFixed(2)+"°)"
+        :"Off lunar disk (sky)";
+    add("Trigger lunar coordinates",posText);
+    add("Nearest named feature",plateSolve.nearest_feature||"Unavailable");
+    const scaleText=plateSolve.native_scale_km_px!=null
+        ?plateSolve.native_scale_km_px.toFixed(3)+" km/px (native)"+(plateSolve.scale_check?" · "+plateSolve.scale_check:"")
+        :"Unavailable";
+    add("Fitted scale",scaleText,plateSolve.scale_mismatch);
+    add("Solver report",plateSolve.verdict+" ("+plateSolve.path+") · confidence "+fmt(plateSolve.confidence,3)+
+        " vs runner-up "+fmt(plateSolve.runner_up,3)+" · stack: "+plateSolve.variant+(plateSolve.cropped?" (cropped)":""));
+}
+
+function evaluateScaleCheck(nativeKmPerPx){
+    if(nativeKmPerPx==null || data.arcsec_per_pixel==null || !(data.arcsec_per_pixel>0))
+        return {ok:true,mismatch:false,label:"optics pixel scale unrecorded"};
+    // 1 arcsec on Moon is ~1.73–1.99 km (mean ~1.864 km); allow generous margin for perigee/apogee & binning.
+    const expected=data.arcsec_per_pixel*1.864;
+    const ratio=nativeKmPerPx/expected;
+    if(ratio>=0.65 && ratio<=1.45)
+        return {ok:true,mismatch:false,label:"consistent with "+data.arcsec_per_pixel.toFixed(3)+"″/px (~"+expected.toFixed(2)+" km/px)"};
+    return {ok:false,mismatch:true,label:"MISMATCH vs "+data.arcsec_per_pixel.toFixed(3)+"″/px (expected ~"+expected.toFixed(2)+" km/px) — likely false match"};
+}
+
+function imageBase64ForSolve(key){
+    if(!cropBox || cropBox.w<16 || cropBox.h<16) return {b64:solveImages[key],ox:0,oy:0,cropped:false};
+    const img=loadedImgs[key];
+    const tmp=document.createElement("canvas");
+    tmp.width=Math.round(cropBox.w);tmp.height=Math.round(cropBox.h);
+    tmp.getContext("2d").drawImage(img,Math.round(cropBox.x),Math.round(cropBox.y),tmp.width,tmp.height,0,0,tmp.width,tmp.height);
+    const dataUrl=tmp.toDataURL("image/jpeg",0.92);
+    return {b64:dataUrl.split(",")[1],ox:Math.round(cropBox.x),oy:Math.round(cropBox.y),cropped:true};
+}
+
+async function querySkySolver(key){
+    const payload=imageBase64ForSolve(key);
+    const resp=await fetch("https://skysolver.app/api/v1/solve/moon",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({image:payload.b64})
+    });
+    if(!resp.ok) throw new Error("SkySolver returned HTTP "+resp.status);
+    const res=await resp.json();
+    if(!res.view) return {variant:key,solved:false,verdict:res.verdict||"unsure",path:res.path||"none",
+        confidence:res.confidence??0,runner_up:res.runner_up??0,error:res.error||"no Moon found",cropped:payload.cropped};
+    const view={...res.view,cx:res.view.cx+payload.ox,cy:res.view.cy+payload.oy};
+    const trig=triggerInStackCoords();
+    const nativeScale=res.scale_km_px!=null?res.scale_km_px*trig.sx:null;
+    const scaleCheck=evaluateScaleCheck(nativeScale);
+    const coord=unprojectFromImage(view,trig.x,trig.y);
+    const near=coord?nearestLandmark(coord.lon,coord.lat):null;
+    return {
+        variant:key,solved:!!res.solved,verdict:res.verdict||"unsure",path:res.path||"none",
+        confidence:res.confidence??0,runner_up:res.runner_up??0,view,
+        native_scale_km_px:nativeScale,scale_check:scaleCheck.label,scale_mismatch:scaleCheck.mismatch,
+        trigger_lat_deg:coord?coord.lat:null,trigger_lon_deg:coord?coord.lon:null,
+        nearest_feature:near?near.name+" ("+near.deg.toFixed(1)+"° / ~"+Math.round(near.km)+" km)":null,
+        cropped:payload.cropped,error:res.error||null
+    };
+}
+
+function candidateScore(c){
+    if(!c || !c.view) return -1;
+    const ratio=c.confidence/Math.max(c.runner_up,0.002);
+    const scaleBonus=c.scale_mismatch?-1000:100;
+    const solvedBonus=c.solved?50:0;
+    return scaleBonus+solvedBonus+Math.min(ratio,40)+c.confidence*10;
+}
+
+async function runPlateSolve(){
+    solveBtn.disabled=true;
+    const firstKey=activeSolveKey();
+    const otherKey=firstKey==="clahe"?"flat":"clahe";
+    const order=[firstKey];
+    if(solveImages[otherKey]) order.push(otherKey);
+    try{
+        let best=null;
+        for(let i=0;i<order.length;++i){
+            const key=order[i];
+            text("solveStatus","Querying SkySolver ("+(key==="clahe"?"enhanced earthshine":"glare-flattened")+(cropBox?", cropped":"")+")…");
+            const res=await querySkySolver(key);
+            if(!best || candidateScore(res)>candidateScore(best)) best=res;
+            if(res.solved && !res.scale_mismatch) break;
+        }
+        if(best && best.view && (best.solved || (best.confidence>=0.15 && best.confidence>=2.2*Math.max(best.runner_up,0.001)))){
+            plateSolve=best;
+            solveMode.value=best.variant;
+            drawSolveCanvas();
+            renderSolveSummary();
+            const warn=best.scale_mismatch?" — WARNING: scale mismatch, check overlay!":(!best.solved?" — low solver verdict (unsure); verify green crater labels visually!":"");
+            text("solveStatus",(best.trigger_lat_deg!=null
+                ?"Solved: "+fmtLat(best.trigger_lat_deg)+", "+fmtLon(best.trigger_lon_deg)+(best.nearest_feature?" near "+best.nearest_feature:"")
+                :"Solved lunar disk, but trigger pixel falls outside the fitted limb")+warn);
+        }else{
+            plateSolve=null;
+            drawSolveCanvas();
+            renderSolveSummary();
+            text("solveStatus","Could not solve lunar position ("+(best?.error||best?.verdict||"no confident match")+
+                "). Try dragging a crop box around the Moon to exclude dark baffles or glare edges.");
+        }
+    }catch(err){
+        text("solveStatus","Online plate solve failed: "+err.message);
+    }finally{
+        solveBtn.disabled=false;
+    }
+}
+
+function initSolveSection(){
+    if(!solveImages || (!solveImages.clahe && !solveImages.flat)){
+        solveSection.hidden=true;
+        return;
+    }
+    if(!solveImages.flat) solveMode.querySelector("option[value='flat']").disabled=true;
+    if(!solveImages.clahe){
+        solveMode.querySelector("option[value='clahe']").disabled=true;
+        solveMode.value="flat";
+    }
+    for(const key of ["clahe","flat"]){
+        if(!solveImages[key]) continue;
+        const img=new Image();
+        img.onload=()=>{loadedImgs[key]=img;if(activeSolveKey()===key) drawSolveCanvas();};
+        img.src="data:image/jpeg;base64,"+solveImages[key];
+    }
+    text("solveStatus","Offline until clicked · aligned stack of "+(solveImages.stacked_frames||frames.length)+" frames ("+
+        solveImages.width+"×"+solveImages.height+"). Drag on the image to crop out baffles/glare if needed.");
+    const canvasPos=ev=>{
+        const r=solveCanvas.getBoundingClientRect();
+        return {x:Math.max(0,Math.min(solveCanvas.width,(ev.clientX-r.left)*solveCanvas.width/r.width)),
+                y:Math.max(0,Math.min(solveCanvas.height,(ev.clientY-r.top)*solveCanvas.height/r.height))};
+    };
+    solveCanvas.onpointerdown=ev=>{
+        dragStart=canvasPos(ev);
+        cropBox={x:dragStart.x,y:dragStart.y,w:0,h:0};
+        solveCanvas.setPointerCapture(ev.pointerId);
+    };
+    solveCanvas.onpointermove=ev=>{
+        if(!dragStart) return;
+        const p=canvasPos(ev);
+        cropBox={x:Math.min(dragStart.x,p.x),y:Math.min(dragStart.y,p.y),w:Math.abs(p.x-dragStart.x),h:Math.abs(p.y-dragStart.y)};
+        drawSolveCanvas();
+    };
+    solveCanvas.onpointerup=()=>{
+        if(!dragStart) return;
+        dragStart=null;
+        if(!cropBox || cropBox.w<20 || cropBox.h<20) cropBox=null;
+        clearCropBtn.hidden=!cropBox;
+        drawSolveCanvas();
+    };
+    clearCropBtn.onclick=()=>{cropBox=null;clearCropBtn.hidden=true;drawSolveCanvas();};
+    solveMode.onchange=drawSolveCanvas;
+    solveBtn.onclick=runPlateSolve;
+}
+
 function updateHover(){
     if(hoverIndex<0 || hoverIndex>=currentRows.length){
         text("hover","Move over the plot to inspect individual frames.");
@@ -328,5 +652,6 @@ byId("plot").onmouseleave=()=>{if(hoverIndex!==-1){hoverIndex=-1;draw(currentRow
 channel.onchange=()=>{activeChannel=channel.value;update();};
 byId("candidate").onclick=()=>{if(currentRows.length) csv([candidate(currentRows)],"candidate.csv");};
 byId("curve").onclick=()=>{if(currentRows.length) csv(currentRows,activeChannel+"-light-curve.csv");};
+initSolveSection();
 update();
 </script></html>
