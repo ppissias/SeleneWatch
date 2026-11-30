@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lunar flash candidate · SeleneWatch</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.5 system-ui}body{max-width:62rem;margin:auto;padding:1.5rem}h1,h2{line-height:1.2}fieldset{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.7rem;margin:1rem 0;padding:1rem}label{display:grid;align-content:start}input,select,button{font:inherit;padding:.3rem;min-width:0}img{max-width:100%;max-height:22rem}canvas{width:100%;height:auto;background:#162333}output,small{display:block}#notice{color:#a54d00}button{margin:.2rem}dt{font-weight:bold}dd{margin:0 0 .6rem}details{margin:.8rem 0}a{color:inherit}
+</style>
+<h1>Lunar flash candidate</h1><p id="identity"></p>
+<figure><img id="image" src="data:image/png;base64,@@IMAGE@@" alt="Trigger frame with the measured position circled"><figcaption id="caption"></figcaption></figure>
+<p><a href="event.txt">Clip metadata and gaps</a> · <a href="event.ser">Native SER</a></p>
+<h2>Light curve</h2>
+<label>Sensor channel<select id="channel"></select></label>
+<canvas id="plot" width="900" height="230" aria-label="Aperture flux by source frame"></canvas>
+<p id="measurement"></p>
+<p>Each point sums native samples inside the circular aperture and subtracts the mean of the surrounding annulus. The aperture stays fixed on the sensor. Inspect the image and SER for drift, terrain or a clipped aperture. The scatter in the annulus estimates background noise. A measured conversion gain adds source shot noise.</p>
+<form id="review">
+<fieldset><legend>Candidate review</legend>
+<button id="use_interval" type="button">Use measured frame range</button>
+<label>First detected source frame<input name="first" pattern="[0-9]+"></label>
+<label>Last detected source frame<input name="last" pattern="[0-9]+"></label>
+<label>Decision<select name="decision"><option>Unreviewed</option><option>Candidate</option><option>Independently corroborated</option><option>Rejected</option><option>Inconclusive</option></select></label>
+<label>Independent observation ID or URL<input name="independent"></label>
+<label>Reviewer and notes<input name="notes"></label>
+</fieldset>
+<fieldset><legend>Timing and lunar position</legend>
+<label>Exposure per frame (ms)<input name="exposure_ms" type="number" step="any" min="0"></label>
+<label>Exposure start minus frame timestamp (ms)<input name="offset_ms" type="number" step="any"></label>
+<label>Absolute timing uncertainty (± ms)<input name="timing_error_ms" type="number" step="any" min="0"></label>
+<label>Timing calibration / reference<input name="timing_source"></label>
+<label>Lunar latitude (° north)<input name="latitude_deg" type="number" min="-90" max="90" step="any"></label>
+<label>Lunar longitude (° east, −180 to 180)<input name="longitude_deg" type="number" min="-180" max="180" step="any"></label>
+<label>Latitude uncertainty (± degrees)<input name="latitude_error_deg" type="number" min="0" step="any"></label>
+<label>Longitude uncertainty (± degrees)<input name="longitude_error_deg" type="number" min="0" step="any"></label>
+<label>Lunar registration solution / reference frame<input name="position_source"></label>
+</fieldset>
+<details><summary>Estimate position from nearby lunar landmarks</summary>
+<p>Use this local approximation on a small patch away from the limb and poles. Choose three identified landmarks enclosing the flash and a fourth nearby as an independent check. Enter one landmark per line as native x, y, latitude north, longitude east. Click the marked frame to read a pixel position.</p>
+<output id="cursor"></output>
+<label>Four landmarks in one lunar coordinate system<textarea name="landmarks" rows="4"></textarea></label>
+<label>Atlas and coordinate convention<input name="atlas"></label>
+<button id="solve" type="button">Estimate lunar coordinates</button>
+<output id="residual"></output>
+</details>
+<fieldset><legend>Reference-star calibration for the selected channel</legend>
+<label>Filter / passband<input name="filter"></label>
+<label>Reference star and observation ID<input name="reference_star"></label>
+<label>Reference magnitude<input name="reference_mag" type="number" step="any"></label>
+<label>Magnitude uncertainty (± mag)<input name="reference_mag_error" type="number" min="0" step="any"></label>
+<label>Reference net count rate (ADU/s)<input name="reference_rate" type="number" min="0" step="any"></label>
+<label>Rate uncertainty (± ADU/s)<input name="reference_rate_error" type="number" min="0" step="any"></label>
+<label>Measured conversion gain (electrons/ADU)<input name="electrons_per_adu" type="number" min="0" step="any"></label>
+</fieldset></form>
+<p>Use a reference observed with the same channel, filter, gain and aperture convention under comparable transparency. Magnitudes use flash excess above the pre-onset baseline. A sample at the stored code ceiling flags possible saturation. A camera can saturate earlier.</p>
+<output id="summary"></output>
+<button id="candidate">Download candidate CSV</button> <button id="curve">Download light curve CSV</button> <button id="save">Save reviewed worksheet</button>
+<p>Save a reviewed worksheet to keep your entries. Both CSV files carry the same candidate ID. Empty fields mean unavailable.</p><output id="notice" role="alert"></output>
+<script id="data" type="application/json">@@DATA@@</script><script id="saved" type="application/json">{}</script>
+<script>
+"use strict";
+const byId=id=>document.getElementById(id);
+const data=JSON.parse(byId("data").textContent), saved=JSON.parse(byId("saved").textContent);
+const form=byId("review"), frames=data.frames, channel=byId("channel");
+const channels=frames[0].bands.length===1?["mono"]:["R","G","B"];
+channels.forEach(c=>channel.add(new Option(c,c)));
+const fields=Object.keys(Object.fromEntries(new FormData(form)));
+const calibrationFields=["filter","reference_star","reference_mag","reference_mag_error","reference_rate","reference_rate_error","electrons_per_adu"];
+const calibrations=saved.calibrations||{};
+let activeChannel=saved.channel||channels[0];
+channel.value=activeChannel;
+function restore(values,keys){for(const k of keys) if(values[k]!==undefined) form.elements[k].value=values[k];}
+const exposure=/^\s*(\d+(?:\.\d+)?)\s*(us|µs|μs|ms|s)\s*$/i.exec(data.exposure);
+if(exposure) form.elements.exposure_ms.value=Number(exposure[1])*(exposure[2]==="s"?1000:exposure[2]==="ms"?1:0.001);
+restore(saved.form||{},fields);
+function values(){return Object.fromEntries(new FormData(form));}
+function num(v){return v!=="" && v!=null && Number.isFinite(Number(v))?Number(v):null;}
+function text(id,value){byId(id).textContent=value;}
+byId("image").onclick=event=>{
+    const rect=event.currentTarget.getBoundingClientRect();
+    text("cursor","Native pixel ("+Math.floor((event.clientX-rect.left)*data.width_px/rect.width)+", "+
+        Math.floor((event.clientY-rect.top)*data.height_px/rect.height)+")");
+};
+text("identity",data.candidate_id+(data.test_data?" · TEST DATA":"")+" · "+data.trigger_utc+" · "+(data.site||"Site unrecorded"));
+text("caption","Trigger frame "+data.trigger_frame+" at native pixel ("+data.x+", "+data.y+"), origin top left. Yellow marks the aperture. Dashed cyan circles mark the background annulus. Detector onset "+data.onset_frame+".");
+if(!byId("image").getAttribute("src").split(",")[1]) byId("image").hidden=true;
+function utcFromTicks(ticks,deltaMs){
+    const offsetTicks=Math.round(deltaMs*10000);
+    if(!Number.isSafeInteger(offsetTicks))return "";
+    const epoch=ticks-621355968000000000n+BigInt(offsetTicks);
+    const remainder=(epoch%10000n+10000n)%10000n;
+    const ms=(epoch-remainder)/10000n;
+    const date=new Date(Number(ms));
+    if(!Number.isFinite(date.getTime()))return "";
+    return date.toISOString().slice(0,-1)+String(remainder).padStart(4,"0")+"Z";
+}
+function calculate(){
+    const v=values(), c=channels.indexOf(activeChannel);
+    const before=f=>!data.continuation && BigInt(f.frame)<BigInt(data.baseline_before_frame);
+    const pre=frames.filter(f=>before(f) && !f.bands[c].at_ceiling && f.bands[c].net_adu!=null);
+    const baseline=pre.length?pre.reduce((s,f)=>s+f.bands[c].net_adu,0)/pre.length:null;
+    const baseVar=pre.length?pre.reduce((s,f)=>s+f.bands[c].background_sigma_adu**2,0)/pre.length**2:0;
+    const gain=num(v.electrons_per_adu), duration=num(v.exposure_ms), rate=num(v.reference_rate), mag=num(v.reference_mag);
+    const offset=num(v.offset_ms), calibratedTime=offset!==null && !!v.timing_source.trim();
+    const rows=frames.map((f,i)=>{
+        const b=f.bands[c];
+        const flux=b.net_adu!=null && baseline!==null?b.net_adu-baseline:null;
+        const valid=flux!==null && !b.at_ceiling && !data.edge;
+        const preMember=before(f) && !b.at_ceiling && b.net_adu!=null;
+        const variance=b.net_adu==null?null:Math.max(0,b.background_sigma_adu**2*(1-(preMember?2/pre.length:0))+baseVar);
+        const sigma=variance===null?null:Math.sqrt(variance+(gain>0 && flux>0?flux/gain:0));
+        const magnitude=valid && flux>0 && duration>0 && rate>0 && mag!==null && v.filter.trim() && v.reference_star.trim()
+            ?mag-2.5*Math.log10(flux*1000/(duration*rate)):null;
+        const refErr=num(v.reference_mag_error), rateErr=num(v.reference_rate_error);
+        const magErr=magnitude!==null && refErr!==null && rateErr!==null && gain>0
+            ?Math.hypot(refErr,2.5/Math.LN10*Math.hypot(sigma/flux,rateErr/rate)):null;
+        return {candidate_id:data.candidate_id,channel:activeChannel,frame:f.frame,source_utc:f.utc,ser_utc_ticks:f.ser_utc_ticks,
+            exposure_start_utc:calibratedTime?utcFromTicks(BigInt(f.ser_utc_ticks),offset):"",
+            exposure_end_utc:calibratedTime && duration>0?utcFromTicks(BigInt(f.ser_utc_ticks),offset+duration):"",
+            timing_uncertainty_ms:v.timing_error_ms,exposure_ms:v.exposure_ms,filter:v.filter,aperture_radius_px:data.aperture_radius_px,
+            annulus_inner_px:data.annulus_inner_px,annulus_outer_px:data.annulus_outer_px,x:data.x,y:data.y,...b,baseline_adu:baseline,baseline_frames:pre.length,
+            flash_excess_adu:flux,excess_sigma_adu:flux===null?null:sigma,noise_model:gain>0?"background and excess shot noise":"background only",
+            magnitude, magnitude_error:magErr, aperture_at_edge:data.edge, test_frame:f.test,
+            source_drops:f.source_drops, gap_before:i>0 && (BigInt(f.frame)!==BigInt(frames[i-1].frame)+1n ||
+                (f.source_drops!=null && frames[i-1].source_drops!=null && f.source_drops!==frames[i-1].source_drops))};
+    });
+    return rows;
+}
+function draw(rows){
+    const ctx=byId("plot").getContext("2d"), w=900,h=230;
+    ctx.fillStyle="#162333";ctx.fillRect(0,0,w,h);
+    const baseline=rows[0].baseline_adu!==null;
+    const key=baseline?"flash_excess_adu":"net_adu";
+    let low=0,high=1;
+    for(const r of rows) if(r[key]!=null){low=Math.min(low,r[key]);high=Math.max(high,r[key]);}
+    const first=BigInt(rows[0].frame),span=Number(BigInt(rows.at(-1).frame)-first)||1;
+    ctx.fillStyle="#fff";ctx.font="15px sans-serif";
+    ctx.fillText(high.toPrecision(3)+" ADU",4,18);ctx.fillText(low.toPrecision(3)+" ADU",4,198);
+    ctx.fillText("Source frames "+rows[0].frame+" – "+rows.at(-1).frame,75,223);
+    for(const r of rows) if(r[key]!=null){
+        const x=75+810*Number(BigInt(r.frame)-first)/span,y=195-175*(r[key]-low)/(high-low);
+        ctx.fillStyle=r.at_ceiling?"#ffad55":"#68dcdb";ctx.fillRect(x-2,y-2,4,4);
+    }
+    text("measurement","Aperture radius "+data.aperture_radius_px+" px, background annulus "+data.annulus_inner_px+"–"+data.annulus_outer_px+" px. "+(baseline?"Flash excess above "+rows[0].baseline_frames+" pre-onset frames.":"Local-background-subtracted counts. No usable pre-onset baseline.")+
+         (data.edge?" Aperture or annulus meets the image edge.":"")+" Orange points reached the digital ceiling.");
+}
+// Local affine interpolation in a longitude window unwrapped about the first landmark.
+function registerLandmarks(){
+    const v=values();
+    const points=v.landmarks.trim().split(/\r?\n/).map(line=>line.trim().split(/[,\s]+/).map(Number));
+    if(!v.atlas.trim() || points.length!==4 || points.some(p=>p.length!==4 || !p.every(Number.isFinite) ||
+        p[0]<0 || p[0]>=data.width_px || p[1]<0 || p[1]>=data.height_px || Math.abs(p[2])>90 || Math.abs(p[3])>180))
+        throw Error("Enter an atlas and four complete landmark rows within the frame.");
+    const [a,b,c,check]=points;
+    const dx1=b[0]-a[0],dy1=b[1]-a[1],dx2=c[0]-a[0],dy2=c[1]-a[1];
+    const det=dx1*dy2-dx2*dy1;
+    if(Math.abs(det)<1)throw Error("Choose three distinct landmarks forming a triangle.");
+    const wrap=angle=>((angle+540)%360)-180;
+    function project(x,y){
+        const u=((x-a[0])*dy2-(y-a[1])*dx2)/det;
+        const w=(dx1*(y-a[1])-dy1*(x-a[0]))/det;
+        return {inside:u>=0 && w>=0 && u+w<=1,lat:a[2]+u*(b[2]-a[2])+w*(c[2]-a[2]),
+            lon:wrap(a[3]+u*wrap(b[3]-a[3])+w*wrap(c[3]-a[3]))};
+    }
+    const target=project(data.x,data.y),control=project(check[0],check[1]);
+    if(!target.inside)throw Error("The three fitted landmarks must enclose the trigger.");
+    if(points.slice(0,3).some(p=>Math.hypot(p[0]-check[0],p[1]-check[1])<1))
+        throw Error("Choose a separate check landmark.");
+    return {target,latResidual:control.lat-check[2],lonResidual:wrap(control.lon-check[3])};
+}
+byId("solve").onclick=()=>{
+    try{
+        const fit=registerLandmarks();
+        form.elements.latitude_deg.value=fit.target.lat.toFixed(6);
+        form.elements.longitude_deg.value=fit.target.lon.toFixed(6);
+        const residual="Check residual (latitude, longitude): "+fit.latResidual.toFixed(4)+"°, "+fit.lonResidual.toFixed(4)+"°.";
+        form.elements.position_source.value="Local three-landmark interpolation, "+form.elements.atlas.value+". "+residual;
+        form.elements.latitude_error_deg.value="";form.elements.longitude_error_deg.value="";
+        update();text("residual",residual+" Enter positional uncertainties from your registration assessment.");
+    }catch(error){text("residual",error.message);}
+};
+// A reproducible photometric range, anchored on the trigger. Never bridge a missing frame.
+function measuredRange(rows){
+    const trigger=rows.findIndex(r=>r.frame===data.trigger_frame);
+    const passes=r=>r && !r.at_ceiling && !r.aperture_at_edge && r.excess_sigma_adu>0 &&
+        r.flash_excess_adu>=3*r.excess_sigma_adu;
+    if(!passes(rows[trigger])) return null;
+    let first=trigger,last=trigger;
+    while(first>0 && !rows[first].gap_before && passes(rows[first-1])) --first;
+    while(last+1<rows.length && !rows[last+1].gap_before && passes(rows[last+1])) ++last;
+    return {first:rows[first],last:rows[last]};
+}
+function candidate(rows){
+    const v=values(), first=rows.find(r=>r.frame===v.first),last=rows.find(r=>r.frame===v.last);
+    const {frames:ignored,...metadata}=data;
+    const range=measuredRange(rows);
+    const start=first||range?.first,end=last||range?.last;
+    let peak=null,ceiling=false;
+    if(start && end) for(const r of rows){
+        if(BigInt(r.frame)<BigInt(start.frame) || BigInt(r.frame)>BigInt(end.frame))continue;
+        ceiling ||= r.at_ceiling;
+        if(r.flash_excess_adu!=null && (!peak || r.flash_excess_adu>peak.flash_excess_adu))peak=r;
+    }
+    return {...metadata,...v,channel:activeChannel,photometric_rule:"contiguous >=3 sigma around trigger",
+        measured_first_frame:range?.first.frame,measured_last_frame:range?.last.frame,
+        measured_first_source_utc:range?.first.source_utc,measured_last_source_utc:range?.last.source_utc,
+        measured_exposure_start_utc:range?.first.exposure_start_utc,measured_exposure_end_utc:range?.last.exposure_end_utc,
+        first_detected_source_utc:first?.source_utc,last_detected_source_utc:last?.source_utc,
+        first_exposure_start_utc:first?.exposure_start_utc,last_exposure_end_utc:last?.exposure_end_utc,
+        peak_basis:first && last?"reviewed interval":range?"photometric interval":"",
+        peak_frame:peak?.frame,peak_excess_adu:peak?.flash_excess_adu,peak_excess_sigma_adu:peak?.excess_sigma_adu,
+        interval_at_code_ceiling:ceiling,peak_magnitude:ceiling?null:peak?.magnitude,
+        peak_magnitude_error:ceiling?null:peak?.magnitude_error,
+        reviewed_interval_contains_gap:first && last?rows.some(r=>r.gap_before && BigInt(r.frame)>BigInt(first.frame) && BigInt(r.frame)<=BigInt(last.frame)):null};
+}
+function update(){
+    const rows=calculate(); draw(rows);
+    const record=candidate(rows);
+    byId("use_interval").disabled=!record.measured_first_frame;
+    byId("use_interval").textContent=record.measured_first_frame
+        ?"Use 3σ range ("+record.measured_first_frame+" – "+record.measured_last_frame+")":"3σ range unavailable";
+    text("summary","Source timing: "+(data.frame_time||"unrecorded")+". Clock check: "+(data.clock_check||"unrecorded")+
+        ". Source exposure: "+(data.exposure||"unrecorded")+". Reviewed exposure interval: "+
+        (record.first_exposure_start_utc||"unknown")+" to "+(record.last_exposure_end_utc||"unknown")+
+        ". Peak magnitude: "+(record.peak_magnitude!=null?record.peak_magnitude.toFixed(3):"unavailable")+
+        (record.peak_magnitude_error!=null?" ± "+record.peak_magnitude_error.toFixed(3):"")+".");
+    text("notice","");
+}
+function valid(){
+    if(!form.reportValidity())return false;
+    const v=values();
+    const problem=(v.first || v.last) && (!frames.some(f=>f.frame===v.first)||!frames.some(f=>f.frame===v.last)||BigInt(v.first)>BigInt(v.last))
+        ?"Choose first and last frames from the saved clip, in order.":
+        v.decision==="Independently corroborated" && !v.independent.trim()?"Enter the independent observation ID or URL.":
+        (v.latitude_deg || v.longitude_deg) && (!v.latitude_deg || !v.longitude_deg || !v.position_source.trim())?"Enter both lunar coordinates and their registration source.":"";
+    text("notice",problem);return !problem;
+}
+function download(content,suffix,type){
+    const url=URL.createObjectURL(new Blob([content],{type}));
+    const a=document.createElement("a");a.href=url;a.download=data.candidate_id+"-"+suffix;a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function csv(rows,suffix){
+    const quote=value=>{let s=String(value??"");if(typeof value==="string" && /^[=+@\-\t\r]/.test(s) && !Number.isFinite(Number(s)))s="'"+s;
+        return '"'+s.replaceAll('"','""')+'"';};
+    const keys=Object.keys(rows[0]);
+    download([keys,...rows.map(r=>keys.map(k=>r[k]))].map(row=>row.map(quote).join(",")).join("\r\n")+"\r\n",suffix,"text/csv;charset=utf-8");
+}
+form.addEventListener("input",update);
+byId("use_interval").onclick=()=>{
+    const range=measuredRange(calculate());
+    if(range){form.elements.first.value=range.first.frame;form.elements.last.value=range.last.frame;update();}
+};
+channel.onchange=()=>{
+    const old=values();calibrations[activeChannel]=Object.fromEntries(calibrationFields.map(k=>[k,old[k]]));
+    activeChannel=channel.value;
+    for(const k of calibrationFields)form.elements[k].value=calibrations[activeChannel]?.[k]||"";
+    update();
+};
+byId("candidate").onclick=()=>{if(valid())csv([candidate(calculate())],"candidate.csv");};
+byId("curve").onclick=()=>{if(valid())csv(calculate(),activeChannel+"-light-curve.csv");};
+byId("save").onclick=()=>{
+    if(!valid())return;
+    byId("saved").textContent=JSON.stringify({form:values(),channel:activeChannel,calibrations}).replaceAll("<","\\u003c");
+    const copy=document.documentElement.cloneNode(true);
+    copy.querySelector("#channel").replaceChildren();
+    download("<!doctype html>\n"+copy.outerHTML,"review.html","text/html");
+};
+update();
+</script></html>

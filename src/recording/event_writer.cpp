@@ -1,5 +1,6 @@
 #include "recording/event_writer.h"
 #include "recording/nightly_report.h"
+#include "recording/flash_photometry.h"
 #include "display/preview_image.h"
 #include "recording/clip_overview.h"
 #include "recording/frame_timing.h"
@@ -1018,6 +1019,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     ClipOverview overviewData;
     bool hasOverviewData = false;
     const QString overviewNote = writeOverview(clip, folder, description, &overviewData);
+    const QString photometryNote = writeFlashPhotometry(dir, clip);
     group = groupName(description.group);
     groupFacts = description.facts;
     hasOverviewData = overviewData.mainPosition < clip.frames.size();
@@ -1150,6 +1152,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                     : "positive native-ADU difference scaled to its maximum; annotations are display only") << "\n";
         }
         out << "overview: " << overviewNote << "\n";
+        if (!photometryNote.isEmpty()) out << "flash_photometry: " << photometryNote << "\n";
         out << "preview_gif: " << previewGifNote << "\n";
         // Feature-46: measured, from the triggers and the run around the peak.
         out << "group: " << groupName(description.group) << " (" << description.facts << "); measured, not an identification\n";

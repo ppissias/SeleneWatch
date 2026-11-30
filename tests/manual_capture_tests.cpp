@@ -5,11 +5,15 @@
 #include "recording/nightly_report.h"
 #include "recording/output_paths.h"
 #include "recording/clip_overview.h"
+#include "recording/flash_photometry.h"
 #include "recording/report_links.h"
 #include "session/session.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QUrl>
 #include <QtGui/QGuiApplication>
@@ -145,6 +149,55 @@ class ManualCaptureTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void flashWorksheetMeasuresTheNativeFrames()
+    {
+        QTemporaryDir dir;
+        EventClip clip;
+        clip.frames = {sample(0),flash(1),sample(3)};
+        ClipTrigger trigger;
+        trigger.peakX = 11;
+        trigger.peakY = 11;
+        trigger.onsetFrameIndex = trigger.triggerFrameIndex = 1;
+        clip.triggers = {trigger};
+        clip.site.site = "station </script>";
+        const auto worksheet = [&] {
+            const QString note = writeFlashPhotometry(QDir(dir.path()),clip);
+            if (!note.contains("1 candidate")) return QJsonObject{};
+            const QString html = read(dir.filePath("flash-1.html"));
+            const QString json = html.section("<script id=\"data\" type=\"application/json\">",1).section("</script>",0,0);
+            return QJsonDocument::fromJson(json.toUtf8()).object();
+        };
+        const auto data = worksheet();
+        QCOMPARE(data["site"].toString(),QString::fromStdString(clip.site.site));
+        QVERIFY(data["test_data"].toBool());
+        auto frames = data["frames"].toArray();
+        QCOMPARE(frames.size(),3);
+        const auto band = [&](int frame,int channel) { return frames[frame].toObject()["bands"].toArray()[channel].toObject(); };
+        QCOMPARE(band(1,0)["pixels"].toInt(),29);
+        QCOMPARE(band(1,0)["net_adu"].toDouble()-band(0,0)["net_adu"].toDouble(),360.);
+        QVERIFY(band(1,0)["background_sigma_adu"].toDouble()>0);
+        QCOMPARE(frames[2].toObject()["frame"].toString(),"3");
+        clip.frames = {sample(0,PixelFormat::Mono16,BitAlignment::High),sample(1,PixelFormat::Mono16)};
+        frames = worksheet()["frames"].toArray();
+        QCOMPARE(frames.size(),2);
+        for (int c=0;c<3;++c) QCOMPARE(band(0,c),band(1,c));
+        clip.frames = {sample(1,PixelFormat::RGB888)};
+        frames = worksheet()["frames"].toArray();
+        QCOMPARE(band(0,2)["background_adu_per_pixel"].toDouble()-band(0,0)["background_adu_per_pixel"].toDouble(),2.);
+        auto& broad = clip.triggers.front();
+        broad.boxX = broad.peakX-4;
+        broad.boxY = broad.peakY-3;
+        broad.boxWidth = 9;
+        broad.boxHeight = 7;
+        const auto scaled = worksheet();
+        QCOMPARE(scaled["aperture_radius_px"].toInt(),7);
+        QCOMPARE(scaled["annulus_inner_px"].toInt(),10);
+        QCOMPARE(scaled["annulus_outer_px"].toInt(),13);
+        QVERIFY(scaled["edge"].toBool());
+        clip.captureSettings.target=Target::Sky;
+        QVERIFY(writeFlashPhotometry(QDir(dir.path()),clip).isEmpty());
+    }
+
     void lunarTimeLapseWatchesTheGapsAndFinishesAnOpenClip()
     {
         QTemporaryDir dir;

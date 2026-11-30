@@ -694,6 +694,9 @@ void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool incl
         out << "</li>";
     }
     out << "</ul></details>";
+    const QDir clipDir(root.filePath(clip.path));
+    for (const QString& sheet : clipDir.entryList({"flash-*.html"}, QDir::Files, QDir::Name))
+        out << "<p>" << link(root, base + sheet, "Flash candidate and light curve · trigger " + sheet.section('-',1).section('.',0,0)) << "</p>";
     if (includeInlineGif && QFileInfo::exists(root.filePath(base + "04_event_preview.gif")))
         out << "<details class='animation'><summary>Play preview</summary><img alt='Animated event preview' data-src='"
             << url(base + "04_event_preview.gif") << "'></details>";

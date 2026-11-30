@@ -59,6 +59,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-52 — Detector Learning Period & Preview-First Session Consistency](#feature-52--detector-learning-period--preview-first-session-consistency)
 - [Feature-53 — Continuous Recording Loop Modes (Ping-Pong & Forward Wrap)](#feature-53--continuous-recording-loop-modes-ping-pong--forward-wrap)
 - [Feature-54 — Star drift compensation for Sky](#feature-54--star-drift-compensation-for-sky)
+- [Feature-55 — Lunar flash candidate records and light curves](#feature-55--lunar-flash-candidate-records-and-light-curves)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -3849,3 +3850,11 @@ The raw RGGB rows give the same counts except 117 → 0 at 85 mm rough. In both,
 | QHY5L-II-C | 15.5 px/s | 132, trails 2/2 | 0, trails 2/2 | 142 of 145 | 15.77 / 15.78 px/s | 0.053 px |
 
 A sustained replay or live run under real stars remains the field check in [features.md](features.md).
+
+## Feature-55 — Lunar flash candidate records and light curves
+
+Each localized automatic rise in the lunar flashes watch receives a candidate ID and an offline worksheet beside its clip. The nightly report links the worksheets. Each one carries the marked trigger frame, source timing, detector onset and trigger indices, station and instrument, and per-frame native-channel aperture measurements. Candidate and light curve CSV downloads can be joined by ID and channel. A saved worksheet retains the review, reference-star measurements and independent observation reference.
+
+The aperture reaches two pixels beyond the farthest corner of the trigger box, with a minimum radius of three pixels. The background annulus scales with that radius. Detector coordinates refer to the native trigger frame. Bayer samples are measured separately by colour, and RGB recordings retain all three channels. Subtracting the pre-onset baseline gives flash excess. The worksheet reports background noise, optionally including excess shot noise from a supplied conversion gain. Marked tests, ceiling samples, apertures near an edge and gaps remain visible in the exports. Optional reference-star photometry yields magnitudes and propagated statistical errors when the inputs support them.
+
+The worksheet distinguishes source timestamps, calibrated exposure bounds, a contiguous three-sigma photometric range around the trigger, and observer-reviewed endpoints. Lunar coordinates can be supplied from an independent solution or estimated on a small patch with three enclosing landmarks and a separate check point. A check residual and an observer-supplied uncertainty have distinct fields. Hardware timing, on-sky magnitude accuracy and lunar registration accuracy require independent field calibration. [Observer instructions](MANUAL.md#measuring-a-flash-for-another-station)
