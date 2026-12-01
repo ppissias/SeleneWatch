@@ -1,8 +1,10 @@
 #include "display/lunar_atlas.h"
+#include "display/lunar_atlas_painter.h"
 
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QTextStream>
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -11,6 +13,7 @@
 #include <cmath>
 #include <deque>
 #include <limits>
+#include <set>
 
 namespace
 {
@@ -1020,4 +1023,307 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
         upd.correlation = stepCorr;
     upd.bufferedFrames = static_cast<int>(impl_->buffer.size());
     return upd;
+}
+
+namespace
+{
+
+QString lightingCategory(std::optional<double> solarElevationDeg)
+{
+    if (!solarElevationDeg)
+        return QStringLiteral("unknown");
+    const double el = *solarElevationDeg;
+    if (el < -1.0)
+        return QStringLiteral("shadow/earthshine");
+    if (el < 12.0)
+        return QStringLiteral("near terminator");
+    return QStringLiteral("sunlit");
+}
+
+struct AtlasExportFeatures
+{
+    std::vector<ProjectedLunarFeature> allFeatures;
+    std::set<const LunarFeature*> labeledOnPng;
+    std::optional<SelenographicCoord> center;
+    int frameWidth{0};
+    int frameHeight{0};
+};
+
+AtlasExportFeatures collectExportFeatures(const LunarAtlasRecordingSnapshot& snapshot)
+{
+    AtlasExportFeatures out;
+    out.frameWidth = snapshot.baseImage.width();
+    out.frameHeight = snapshot.baseImage.height();
+    for (const auto& pf : snapshot.overlay.features)
+    {
+        if (pf.feature && pf.labelVisible)
+            out.labeledOnPng.insert(pf.feature);
+    }
+    if (snapshot.overlay.view.valid && out.frameWidth > 0 && out.frameHeight > 0)
+    {
+        LunarAtlasFilter allCategories = snapshot.overlay.filter;
+        allCategories.showCraters = true;
+        allCategories.showMaria = true;
+        allCategories.showMountainsAndValleys = true;
+        allCategories.showLandingSites = true;
+        out.allFeatures = projectVisibleLunarFeatures(
+            snapshot.overlay.view, out.frameWidth, out.frameHeight,
+            allCategories, snapshot.overlay.shiftDx, snapshot.overlay.shiftDy, 0);
+        out.center = snapshot.overlay.view.unproject(
+            out.frameWidth * 0.5, out.frameHeight * 0.5,
+            snapshot.overlay.shiftDx, snapshot.overlay.shiftDy);
+    }
+    if (!out.center)
+        out.center = snapshot.overlay.view.frameCenter;
+    return out;
+}
+
+} // namespace
+
+QImage renderLunarAtlasOverlayImage(const QImage& baseImage,
+    const LunarAtlasOverlay& overlay, const QString& caption)
+{
+    if (baseImage.isNull() || !overlay.view.valid)
+        return {};
+
+    const int w = baseImage.width();
+    const int h = baseImage.height();
+    const int fontPx = std::clamp(static_cast<int>(std::lround(std::min(w, h) / 58.0)), 11, 22);
+    const int footerH = caption.isEmpty() ? 0 : std::max(28, fontPx + 16);
+
+    QImage canvas(w, h + footerH, QImage::Format_RGB32);
+    canvas.fill(QColor("#0a0f14"));
+
+    QPainter painter(&canvas);
+    painter.drawImage(0, 0, baseImage);
+
+    // Draw a crisp, non-dimmed copy of the live overlay without transient hover/selection highlights.
+    LunarAtlasOverlay clean = overlay;
+    clean.dimmed = false;
+    clean.hoveredIndex = -1;
+    clean.selectedIndex = -1;
+    paintLunarAtlasOverlay(painter, QRectF(0.0, 0.0, static_cast<double>(w), static_cast<double>(h)),
+        QRect(0, 0, w, h), QSize(w, h), clean, fontPx);
+
+    if (footerH > 0)
+    {
+        const QRect footerRect(0, h, w, footerH);
+        painter.fillRect(footerRect, QColor("#0d151d"));
+        painter.setPen(QColor("#263847"));
+        painter.drawLine(0, h, w, h);
+        QFont capFont = painter.font();
+        capFont.setPixelSize(std::clamp(fontPx - 1, 10, 18));
+        capFont.setBold(false);
+        painter.setFont(capFont);
+        painter.setPen(QColor("#cfe0eb"));
+        const QFontMetrics fm(capFont);
+        const QString elided = fm.elidedText(caption, Qt::ElideRight, std::max(40, w - 20));
+        painter.drawText(footerRect.adjusted(10, 0, -10, 0), Qt::AlignVCenter | Qt::AlignLeft, elided);
+    }
+
+    return canvas;
+}
+
+QString formatLunarAtlasText(const LunarAtlasRecordingSnapshot& snapshot,
+    const QString& softwareVersion, const QString& recordingFolderName, const QString& capturedUtc)
+{
+    const LunarView& view = snapshot.overlay.view;
+    const AtlasExportFeatures exp = collectExportFeatures(snapshot);
+    QString scaleNote;
+    const bool scaleOk = view.scaleConsistentWith(snapshot.arcsecPerPixel, &scaleNote);
+
+    QString text;
+    QTextStream out(&text);
+    out << "software: SeleneWatch " << softwareVersion << "\n";
+    out << "kind: lunar atlas recording annotation\n";
+    if (!capturedUtc.isEmpty())
+        out << "captured_utc: " << capturedUtc << "\n";
+    if (!recordingFolderName.isEmpty())
+        out << "recording_folder: " << recordingFolderName << "\n";
+    out << "frame_size: " << exp.frameWidth << "x" << exp.frameHeight << "\n";
+    out << "solver: SkySolver (https://skysolver.app)\n";
+    out << "catalog: IAU / USGS Gazetteer of Planetary Nomenclature (public domain)\n";
+    out << "verdict: " << view.verdict << "\n";
+    out << "solve_path: " << view.path << "\n";
+    if (!view.variant.isEmpty())
+        out << "stretch_variant: " << view.variant << "\n";
+    out << "confidence: " << QString::number(view.confidence, 'f', 4) << "\n";
+    out << "runner_up: " << QString::number(view.runnerUp, 'f', 4) << "\n";
+    if (exp.center)
+    {
+        out << "center_formatted: " << formatSelenographicCoord(*exp.center) << "\n";
+        out << "center_lat_deg: " << QString::number(exp.center->latDeg, 'f', 4) << "\n";
+        out << "center_lon_deg: " << QString::number(exp.center->lonDeg, 'f', 4) << "\n";
+    }
+    out << "disk_center_px: " << QString::number(view.cx + snapshot.overlay.shiftDx, 'f', 2)
+        << ", " << QString::number(view.cy + snapshot.overlay.shiftDy, 'f', 2) << "\n";
+    out << "disk_radius_px: " << QString::number(view.radiusPx, 'f', 2) << "\n";
+    out << "rotation_rho_deg: " << QString::number(view.rhoDeg, 'f', 3) << "\n";
+    out << "parity: " << view.parity << "\n";
+    out << "sub_earth_lat_deg: " << QString::number(view.lat0Deg, 'f', 4) << "\n";
+    out << "sub_earth_lon_deg: " << QString::number(view.lon0Deg, 'f', 4) << "\n";
+    out << "scale_km_per_px: " << QString::number(view.scaleKmPerPx, 'f', 4) << "\n";
+    out << "live_drift_dx_px: " << QString::number(snapshot.overlay.shiftDx, 'f', 2) << "\n";
+    out << "live_drift_dy_px: " << QString::number(snapshot.overlay.shiftDy, 'f', 2) << "\n";
+    if (snapshot.arcsecPerPixel)
+    {
+        out << "configured_arcsec_per_px: " << QString::number(*snapshot.arcsecPerPixel, 'f', 4) << "\n";
+        out << "scale_consistent: " << (scaleOk ? "yes" : "no") << " (" << scaleNote << ")\n";
+    }
+    if (!view.phaseName.isEmpty())
+    {
+        out << "phase_name: " << view.phaseName << "\n";
+        out << "phase_fraction: " << QString::number(view.phaseFraction, 'f', 3) << "\n";
+    }
+    if (view.hasSun)
+    {
+        out << "sub_solar_lat_deg: " << QString::number(view.sunLatDeg, 'f', 4) << "\n";
+        out << "sub_solar_lon_deg: " << QString::number(view.sunLonDeg, 'f', 4) << "\n";
+    }
+    out << "visible_feature_count: " << exp.allFeatures.size() << "\n";
+    out << "labeled_on_png_count: " << exp.labeledOnPng.size() << "\n";
+    out << "\nfeatures_in_frame:\n";
+    out << "# Name                       | Type                      | Lat (deg) | Lon (deg) | Diam (km) | Ang (\") | Depth (km) | Sun Alt (deg) | Lighting          | Frame X | Frame Y | Labeled | Note\n";
+
+    for (const auto& pf : exp.allFeatures)
+    {
+        if (!pf.feature) continue;
+        const LunarFeature& f = *pf.feature;
+        const QString name = QString::fromUtf8(f.name).leftJustified(28, ' ');
+        const QString type = lunarFeatureKindName(f.kind).leftJustified(25, ' ');
+        const QString lat = QString::number(f.latDeg, 'f', 2).rightJustified(9, ' ');
+        const QString lon = QString::number(f.lonDeg, 'f', 2).rightJustified(9, ' ');
+        const QString diam = (f.diameterKm > 0.0
+            ? QString::number(f.diameterKm, 'f', f.diameterKm < 10.0 ? 1 : 0)
+            : QStringLiteral("-")).rightJustified(9, ' ');
+        const QString ang = (pf.angularDiameterArcsec > 0.0
+            ? QString::number(pf.angularDiameterArcsec, 'f', 1)
+            : QStringLiteral("-")).rightJustified(7, ' ');
+        const QString depth = (f.depthKm > 0.0
+            ? QString::number(f.depthKm, 'f', 1)
+            : QStringLiteral("-")).rightJustified(10, ' ');
+        const QString sunAlt = (pf.solarElevationDeg
+            ? QString::number(*pf.solarElevationDeg, 'f', 1)
+            : QStringLiteral("-")).rightJustified(13, ' ');
+        const QString light = lightingCategory(pf.solarElevationDeg).leftJustified(17, ' ');
+        const QString fx = QString::number(pf.position.x(), 'f', 1).rightJustified(7, ' ');
+        const QString fy = QString::number(pf.position.y(), 'f', 1).rightJustified(7, ' ');
+        const QString labeled = (exp.labeledOnPng.count(&f) ? QStringLiteral("yes") : QStringLiteral("no")).leftJustified(7, ' ');
+        const QString note = (f.note && f.note[0] != '\0') ? QString::fromUtf8(f.note) : QString();
+        out << name << " | " << type << " | " << lat << " | " << lon << " | " << diam
+            << " | " << ang << " | " << depth << " | " << sunAlt << " | " << light
+            << " | " << fx << " | " << fy << " | " << labeled << " | " << note << "\n";
+    }
+    return text;
+}
+
+QByteArray formatLunarAtlasJson(const LunarAtlasRecordingSnapshot& snapshot,
+    const QString& softwareVersion, const QString& recordingFolderName, const QString& capturedUtc)
+{
+    const LunarView& view = snapshot.overlay.view;
+    const AtlasExportFeatures exp = collectExportFeatures(snapshot);
+    QString scaleNote;
+    const bool scaleOk = view.scaleConsistentWith(snapshot.arcsecPerPixel, &scaleNote);
+
+    QJsonObject root;
+    root.insert(QStringLiteral("software"), QStringLiteral("SeleneWatch ") + softwareVersion);
+    root.insert(QStringLiteral("kind"), QStringLiteral("lunar atlas recording annotation"));
+    if (!capturedUtc.isEmpty())
+        root.insert(QStringLiteral("captured_utc"), capturedUtc);
+    if (!recordingFolderName.isEmpty())
+        root.insert(QStringLiteral("recording_folder"), recordingFolderName);
+    root.insert(QStringLiteral("frame_size"), QJsonObject{
+        {QStringLiteral("width"), exp.frameWidth},
+        {QStringLiteral("height"), exp.frameHeight}
+    });
+    root.insert(QStringLiteral("attribution"), QJsonObject{
+        {QStringLiteral("solver"), QStringLiteral("SkySolver (https://skysolver.app)")},
+        {QStringLiteral("catalog"), QStringLiteral("IAU / USGS Gazetteer of Planetary Nomenclature (public domain)")}
+    });
+
+    QJsonObject sol;
+    sol.insert(QStringLiteral("verdict"), view.verdict);
+    sol.insert(QStringLiteral("solve_path"), view.path);
+    sol.insert(QStringLiteral("stretch_variant"), view.variant);
+    sol.insert(QStringLiteral("confidence"), view.confidence);
+    sol.insert(QStringLiteral("runner_up"), view.runnerUp);
+    if (exp.center)
+    {
+        sol.insert(QStringLiteral("center_lat_deg"), exp.center->latDeg);
+        sol.insert(QStringLiteral("center_lon_deg"), exp.center->lonDeg);
+        sol.insert(QStringLiteral("center_formatted"), formatSelenographicCoord(*exp.center));
+    }
+    sol.insert(QStringLiteral("disk_center_px"), QJsonObject{
+        {QStringLiteral("x"), view.cx + snapshot.overlay.shiftDx},
+        {QStringLiteral("y"), view.cy + snapshot.overlay.shiftDy}
+    });
+    sol.insert(QStringLiteral("disk_radius_px"), view.radiusPx);
+    sol.insert(QStringLiteral("rotation_rho_deg"), view.rhoDeg);
+    sol.insert(QStringLiteral("parity"), view.parity);
+    sol.insert(QStringLiteral("sub_earth_lat_deg"), view.lat0Deg);
+    sol.insert(QStringLiteral("sub_earth_lon_deg"), view.lon0Deg);
+    sol.insert(QStringLiteral("scale_km_per_px"), view.scaleKmPerPx);
+    sol.insert(QStringLiteral("live_drift_dx_px"), snapshot.overlay.shiftDx);
+    sol.insert(QStringLiteral("live_drift_dy_px"), snapshot.overlay.shiftDy);
+    if (snapshot.arcsecPerPixel)
+    {
+        sol.insert(QStringLiteral("configured_arcsec_per_px"), *snapshot.arcsecPerPixel);
+        sol.insert(QStringLiteral("scale_consistent"), scaleOk);
+        sol.insert(QStringLiteral("scale_note"), scaleNote);
+    }
+    if (!view.phaseName.isEmpty())
+    {
+        sol.insert(QStringLiteral("phase_name"), view.phaseName);
+        sol.insert(QStringLiteral("phase_fraction"), view.phaseFraction);
+        sol.insert(QStringLiteral("waxing"), view.waxing);
+    }
+    if (view.hasSun)
+    {
+        sol.insert(QStringLiteral("sub_solar_lat_deg"), view.sunLatDeg);
+        sol.insert(QStringLiteral("sub_solar_lon_deg"), view.sunLonDeg);
+    }
+    root.insert(QStringLiteral("solution"), sol);
+
+    const LunarAtlasFilter& flt = snapshot.overlay.filter;
+    root.insert(QStringLiteral("overlay_filter"), QJsonObject{
+        {QStringLiteral("show_craters"), flt.showCraters},
+        {QStringLiteral("show_maria"), flt.showMaria},
+        {QStringLiteral("show_mountains_and_valleys"), flt.showMountainsAndValleys},
+        {QStringLiteral("show_landing_sites"), flt.showLandingSites},
+        {QStringLiteral("show_grid"), flt.showGrid},
+        {QStringLiteral("show_crater_rings"), flt.showCraterRings},
+        {QStringLiteral("show_limb"), flt.showLimb}
+    });
+
+    QJsonArray featuresArr;
+    for (const auto& pf : exp.allFeatures)
+    {
+        if (!pf.feature) continue;
+        const LunarFeature& f = *pf.feature;
+        QJsonObject obj;
+        obj.insert(QStringLiteral("name"), QString::fromUtf8(f.name));
+        obj.insert(QStringLiteral("kind"), lunarFeatureKindName(f.kind));
+        obj.insert(QStringLiteral("lat_deg"), f.latDeg);
+        obj.insert(QStringLiteral("lon_deg"), f.lonDeg);
+        obj.insert(QStringLiteral("coord_formatted"), formatSelenographicCoord({f.latDeg, f.lonDeg}));
+        obj.insert(QStringLiteral("diameter_km"), f.diameterKm);
+        obj.insert(QStringLiteral("angular_diameter_arcsec"), pf.angularDiameterArcsec);
+        if (f.depthKm > 0.0)
+            obj.insert(QStringLiteral("depth_km"), f.depthKm);
+        if (pf.solarElevationDeg)
+            obj.insert(QStringLiteral("solar_elevation_deg"), *pf.solarElevationDeg);
+        obj.insert(QStringLiteral("lighting"), lightingCategory(pf.solarElevationDeg));
+        obj.insert(QStringLiteral("frame_x"), pf.position.x());
+        obj.insert(QStringLiteral("frame_y"), pf.position.y());
+        obj.insert(QStringLiteral("radius_px"), pf.radiusPx);
+        obj.insert(QStringLiteral("minor_ratio"), pf.minorRatio);
+        obj.insert(QStringLiteral("ellipse_angle_deg"), pf.ellipseAngleDeg);
+        obj.insert(QStringLiteral("labeled_on_png"), exp.labeledOnPng.count(&f) > 0);
+        if (f.note && f.note[0] != '\0')
+            obj.insert(QStringLiteral("note"), QString::fromUtf8(f.note));
+        featuresArr.append(obj);
+    }
+    root.insert(QStringLiteral("features"), featuresArr);
+
+    return QJsonDocument(root).toJson(QJsonDocument::Indented);
 }

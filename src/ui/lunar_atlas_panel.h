@@ -28,6 +28,8 @@ public:
 
     [[nodiscard]] LunarAtlasFilter filter() const;
     [[nodiscard]] bool autoIdentifyOnSettle() const;
+    [[nodiscard]] bool saveWithRecording() const;
+    void setSaveWithRecording(bool enabled);
 
     void setStreamRunning(bool running);
     void setSolving(bool solving);
@@ -51,6 +53,7 @@ private:
     QPushButton* identifyButton_{nullptr};
     QPushButton* clearButton_{nullptr};
     QCheckBox* autoIdentifyCheck_{nullptr};
+    QCheckBox* saveWithRecordingCheck_{nullptr};
     QLabel* statusLabel_{nullptr};
     QLabel* detailLabel_{nullptr};
     QLabel* solutionLabel_{nullptr};

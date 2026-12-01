@@ -1,4 +1,5 @@
 #include "display/lunar_atlas.h"
+#include "recording/recording_writer.h"
 #include "ui/lunar_atlas_client.h"
 #include "ui/lunar_atlas_panel.h"
 #include "ui/mainwindow.h"
@@ -6,7 +7,11 @@
 
 #include <QtCore/QByteArray>
 #include <QtCore/QDir>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
@@ -14,8 +19,10 @@
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
 #include <QtTest/QtTest>
+#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QSpinBox>
 #include <QtWidgets/QToolButton>
 
 #include <cmath>
@@ -23,7 +30,8 @@
 
 namespace
 {
-FramePtr makeTexturedFrame(int w, int h, int shiftX, int shiftY, uint64_t index)
+FramePtr makeTexturedFrame(int w, int h, int shiftX, int shiftY, uint64_t index,
+    std::chrono::system_clock::time_point ts = std::chrono::system_clock::now())
 {
     auto f = std::make_shared<Frame>();
     f->width = w;
@@ -31,6 +39,7 @@ FramePtr makeTexturedFrame(int w, int h, int shiftX, int shiftY, uint64_t index)
     f->format = PixelFormat::Mono8;
     f->significantBits = 8;
     f->frameIndex = index;
+    f->timestamp = ts;
     f->data.resize(static_cast<size_t>(w) * h);
     for (int y = 0; y < h; ++y)
     {
@@ -312,6 +321,160 @@ private slots:
         QVERIFY(!shot.isNull());
     }
 
+    void recordingWriterExportsOverlayPngTextAndJson()
+    {
+        const LunarView view = parseSkySolverMoonResponse(kSolvedMoonJson, 1080, 1280, 1080, 1280, "clahe");
+        QVERIFY(view.valid);
+
+        QImage base(1080, 1280, QImage::Format_RGB32);
+        base.fill(QColor(22, 24, 28));
+
+        LunarAtlasFilter filter;
+        filter.showMaria = false; // PNG honors UI filter while txt/json still catalog every feature in frame.
+        LunarAtlasRecordingSnapshot snap;
+        snap.baseImage = base;
+        snap.overlay.view = view;
+        snap.overlay.shiftDx = 2.5;
+        snap.overlay.shiftDy = -1.5;
+        snap.overlay.filter = filter;
+        snap.overlay.features = projectVisibleLunarFeatures(view, base.width(), base.height(), filter, 2.5, -1.5, 30);
+        snap.arcsecPerPixel = 0.80;
+        snap.capturedAt = std::chrono::system_clock::now();
+
+        // Direct render helper check.
+        const QImage rendered = renderLunarAtlasOverlayImage(base, snap.overlay, "SeleneWatch test caption");
+        QVERIFY(!rendered.isNull());
+        QCOMPARE(rendered.width(), base.width());
+        QVERIFY(rendered.height() > base.height()); // Caption footer added below frame without obscuring image pixels.
+        QVERIFY(rendered.copy(0, 0, base.width(), base.height()) != base);
+
+        // RecordingWriter exports lunar_atlas_overlay.png, lunar_atlas.txt, and lunar_atlas.json beside recording.ser.
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        RecordingWriter::Status endedStatus;
+        RecordingWriter writer([&](const RecordingWriter::Status& st) { endedStatus = st; });
+
+        RecordingWriter::Start start;
+        start.folder = temp.path();
+        start.stream.camera = "TestCamera";
+        start.sessionMode = "preview";
+        start.startedBy = "the observer";
+        start.queueBytes = 32 * 1024 * 1024;
+        start.lunarAtlas = snap;
+
+        const auto t0 = std::chrono::system_clock::now();
+        auto f0 = makeTexturedFrame(192, 160, 0, 0, 1, t0);
+        auto f1 = makeTexturedFrame(192, 160, 0, 0, 2, t0 + std::chrono::milliseconds(33));
+
+        QVERIFY(writer.start(start, f0));
+        QVERIFY(writer.push(f1));
+        QVERIFY(writer.stop("stopped by the observer"));
+        writer.waitIdle();
+
+        QVERIFY(endedStatus.lunarAtlasSaved);
+        QVERIFY(!endedStatus.name.isEmpty());
+        const QDir recDir(QDir(temp.path()).filePath(endedStatus.name));
+        QVERIFY(QFileInfo::exists(recDir.filePath("recording.ser")));
+        QVERIFY(QFileInfo::exists(recDir.filePath("recording.txt")));
+        QVERIFY(QFileInfo::exists(recDir.filePath("lunar_atlas_overlay.png")));
+        QVERIFY(QFileInfo::exists(recDir.filePath("lunar_atlas.txt")));
+        QVERIFY(QFileInfo::exists(recDir.filePath("lunar_atlas.json")));
+
+        // Verify PNG loads cleanly.
+        const QImage savedPng(recDir.filePath("lunar_atlas_overlay.png"));
+        QVERIFY(!savedPng.isNull());
+        QCOMPARE(savedPng.width(), base.width());
+        QVERIFY(savedPng.height() > base.height());
+
+        // Verify recording.txt references the atlas files and completed cleanly.
+        QFile recNote(recDir.filePath("recording.txt"));
+        QVERIFY(recNote.open(QIODevice::ReadOnly));
+        const QString recNoteText = QString::fromUtf8(recNote.readAll());
+        QVERIFY(recNoteText.contains("lunar_atlas_files: lunar_atlas_overlay.png, lunar_atlas.txt, lunar_atlas.json"));
+        QVERIFY(recNoteText.contains("complete: yes"));
+
+        // Verify lunar_atlas.txt header and catalog rows (including features hidden on PNG filter like maria).
+        QFile txtFile(recDir.filePath("lunar_atlas.txt"));
+        QVERIFY(txtFile.open(QIODevice::ReadOnly));
+        const QString txt = QString::fromUtf8(txtFile.readAll());
+        QVERIFY(txt.contains("software: SeleneWatch "));
+        QVERIFY(txt.contains("solver: SkySolver"));
+        QVERIFY(txt.contains("Langrenus"));
+        QVERIFY(txt.contains("Theophilus"));
+        QVERIFY(txt.contains("Mare Fecunditatis"));
+        QVERIFY(txt.contains("features_in_frame:"));
+
+        // Verify lunar_atlas.json parses cleanly with solution geometry and feature entries.
+        QFile jsonFile(recDir.filePath("lunar_atlas.json"));
+        QVERIFY(jsonFile.open(QIODevice::ReadOnly));
+        QJsonParseError parseErr{};
+        const QJsonDocument doc = QJsonDocument::fromJson(jsonFile.readAll(), &parseErr);
+        QCOMPARE(parseErr.error, QJsonParseError::NoError);
+        QVERIFY(doc.isObject());
+        const QJsonObject root = doc.object();
+        QVERIFY(root.value("software").toString().startsWith("SeleneWatch "));
+        QCOMPARE(root.value("frame_size").toObject().value("width").toInt(), 1080);
+        QVERIFY(root.value("solution").toObject().value("scale_km_per_px").toDouble() > 1.0);
+        const QJsonArray arr = root.value("features").toArray();
+        QVERIFY(arr.size() >= 10);
+        bool sawLangrenus = false;
+        bool sawMareUnlabeled = false;
+        for (const QJsonValue& v : arr)
+        {
+            const QJsonObject o = v.toObject();
+            if (o.value("name").toString() == "Langrenus")
+            {
+                sawLangrenus = true;
+                QVERIFY(o.value("diameter_km").toDouble() > 100.0);
+                QVERIFY(o.value("frame_x").toDouble() > 0.0);
+            }
+            if (o.value("kind").toString() == lunarFeatureKindName(LunarFeatureKind::Mare))
+                sawMareUnlabeled = sawMareUnlabeled || !o.value("labeled_on_png").toBool();
+        }
+        QVERIFY(sawLangrenus);
+        QVERIFY(sawMareUnlabeled);
+
+        // Recording without a Lunar Atlas snapshot must not create any lunar_atlas* files.
+        RecordingWriter::Status plainStatus;
+        RecordingWriter plainWriter([&](const RecordingWriter::Status& st) { plainStatus = st; });
+        start.lunarAtlas.reset();
+        auto fPlain = makeTexturedFrame(192, 160, 0, 0, 3, t0 + std::chrono::seconds(2));
+        QVERIFY(plainWriter.start(start, fPlain));
+        QVERIFY(plainWriter.stop("stopped by the observer"));
+        plainWriter.waitIdle();
+        QVERIFY(!plainStatus.lunarAtlasSaved);
+        const QDir plainDir(QDir(temp.path()).filePath(plainStatus.name));
+        QVERIFY(!QFileInfo::exists(plainDir.filePath("lunar_atlas_overlay.png")));
+        QVERIFY(!QFileInfo::exists(plainDir.filePath("lunar_atlas.txt")));
+        QVERIFY(!QFileInfo::exists(plainDir.filePath("lunar_atlas.json")));
+
+        // Mid-recording solve attachment via setLunarAtlas() also exports cleanly on finish.
+        RecordingWriter::Status lateStatus;
+        RecordingWriter lateWriter([&](const RecordingWriter::Status& st) { lateStatus = st; });
+        start.lunarAtlas.reset();
+        auto fLate0 = makeTexturedFrame(192, 160, 0, 0, 4, t0 + std::chrono::seconds(4));
+        auto fLate1 = makeTexturedFrame(192, 160, 0, 0, 5, t0 + std::chrono::seconds(4) + std::chrono::milliseconds(33));
+        QVERIFY(lateWriter.start(start, fLate0));
+        lateWriter.setLunarAtlas(snap);
+        QVERIFY(lateWriter.push(fLate1));
+        QVERIFY(lateWriter.stop("stopped by the observer"));
+        lateWriter.waitIdle();
+        QVERIFY(lateStatus.lunarAtlasSaved);
+        const QDir lateDir(QDir(temp.path()).filePath(lateStatus.name));
+        QVERIFY(QFileInfo::exists(lateDir.filePath("lunar_atlas_overlay.png")));
+        QVERIFY(QFileInfo::exists(lateDir.filePath("lunar_atlas.txt")));
+        QVERIFY(QFileInfo::exists(lateDir.filePath("lunar_atlas.json")));
+
+        // Verify the LunarAtlasPanel option defaults on and toggles cleanly.
+        QCoreApplication::setOrganizationName("SeleneWatchTests");
+        QCoreApplication::setApplicationName("SeleneWatchLunarAtlasPanelOptTest");
+        QSettings().clear();
+        LunarAtlasPanel panel;
+        QVERIFY(panel.saveWithRecording());
+        panel.setSaveWithRecording(false);
+        QVERIFY(!panel.saveWithRecording());
+    }
+
     // Opt-in end-to-end check driving the real MainWindow in Lunar Atlas mode against
     // local lunar recordings and live SkySolver HTTPS. Skipped in normal offline CTest.
     void liveRealLunarVideosWhenEnabled()
@@ -365,6 +528,33 @@ private slots:
             {
                 QDir().mkpath(outDir);
                 win.grab().save(outDir + "/" + tag + "_lunar_atlas.png");
+            }
+            if (tag == "Moon_171311_ser")
+            {
+                auto* recBtn = win.findChild<QPushButton*>("recordButton");
+                auto* recFrames = win.findChild<QSpinBox*>("recordFramesSpinBox");
+                auto* saveOpt = win.findChild<QCheckBox*>("atlasSaveWithRecordingCheck");
+                QVERIFY(recBtn && recFrames && saveOpt);
+                QVERIFY(saveOpt->isChecked());
+                recFrames->setValue(10);
+                QTRY_VERIFY_WITH_TIMEOUT(recBtn->isEnabled(), 5000);
+                recBtn->click();
+                const QDir recRoot(QDir(tempOut.path()).filePath("recordings"));
+                QTRY_VERIFY_WITH_TIMEOUT(recRoot.exists() && !recRoot.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(), 10000);
+                const QString recName = recRoot.entryList(QDir::Dirs | QDir::NoDotAndDotDot).first();
+                const QDir recDir(recRoot.filePath(recName));
+                QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(recDir.filePath("lunar_atlas_overlay.png"))
+                    && QFileInfo::exists(recDir.filePath("lunar_atlas.txt"))
+                    && QFileInfo::exists(recDir.filePath("lunar_atlas.json")), 10000);
+                if (!outDir.isEmpty())
+                {
+                    QFile::remove(outDir + "/recorded_lunar_atlas_overlay.png");
+                    QFile::remove(outDir + "/recorded_lunar_atlas.txt");
+                    QFile::remove(outDir + "/recorded_lunar_atlas.json");
+                    QFile::copy(recDir.filePath("lunar_atlas_overlay.png"), outDir + "/recorded_lunar_atlas_overlay.png");
+                    QFile::copy(recDir.filePath("lunar_atlas.txt"), outDir + "/recorded_lunar_atlas.txt");
+                    QFile::copy(recDir.filePath("lunar_atlas.json"), outDir + "/recorded_lunar_atlas.json");
+                }
             }
             qInfo().noquote() << "[LIVE ATLAS]" << tag << "=>" << statusLbl->text() << "|" << solutionLbl->text().replace('\n', " ; ");
             if (stopBtn->isEnabled())

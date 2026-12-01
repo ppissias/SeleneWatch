@@ -503,6 +503,7 @@ Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon (liv
 1. **Identify on demand or after a slew.** Press **Identify Moon** (in the command bar or the **Lunar Atlas** panel) to align and stack a short burst of recent frames and submit it to `skysolver.app/api/v1/solve/moon` (natural stretch first, falling back to enhanced earthshine CLAHE when dim). Turning on **Auto-identify when telescope settles** watches frame motion, dims stale labels while you slew, and runs one solve once the view settles (respecting a 7-second cooldown). Nothing is sent online until you click **Identify Moon** or enable auto-identify.
 2. **Live drift tracking.** Once solved, SeleneWatch anchors to the solved reference frame via phase correlation and shifts the overlay smoothly as the Moon drifts, so crater ellipses and labels stay locked to the video without extra network requests. If your optics pixel scale is set (**Session → Site & optics…**), SeleneWatch checks SkySolver's fitted km/px scale and warns if it disagrees.
 3. **Inspect features live.** Move the mouse over the Moon to read live selenographic latitude/longitude and local Sun altitude. Hover or click any labeled crater, mare, mountain/valley, or landing site (or choose it in **Visible features in frame**) to inspect its diameter (km and arcseconds), approximate depth, coordinates, illumination near the terminator, and observer notes.
+4. **Save with recordings.** Keep **Save overlay & feature list with recordings** ticked (on by default) to save an annotated PNG (`lunar_atlas_overlay.png`) and full feature catalogs (`lunar_atlas.txt` and `lunar_atlas.json`) right beside `recording.ser` whenever you press **Record** in **Lunar Atlas** with an active solve. The `.ser` video itself remains untouched raw frames for stacking.
 
 ---
 
@@ -618,7 +619,7 @@ At the top, the report says how many events of each group the session has. Each 
             clips/<UTC>/             one clip: see below
             recordings/<UTC>/        recordings made while monitoring
             timelapse/               the slow sky watch's time-lapse
-    recordings/<UTC>/                recordings made in Preview
+    recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve)
     timelapses/<UTC start>/
         stacks/                      each stack, as 32-bit FITS
         sharpened/                   each stack sharpened

@@ -4,6 +4,7 @@
 #include "core/frame.h"
 #include "core/observing_site.h"
 #include "core/stream_info.h"
+#include "display/lunar_atlas.h"
 
 #include <QtCore/QString>
 
@@ -53,6 +54,8 @@ public:
         std::string startedBy;
         // The queue's allowance.
         size_t queueBytes{0};
+        // Optional Lunar Atlas snapshot to export alongside recording.ser when complete.
+        std::optional<LunarAtlasRecordingSnapshot> lunarAtlas;
     };
 
     // Value snapshot of the writer thread's active recording progress and stats.
@@ -69,6 +72,8 @@ public:
         uint64_t bytes{0};
         double streamSeconds{0};
         double megabytesPerSecond{0};
+        // True when lunar_atlas_overlay.png, lunar_atlas.txt, and lunar_atlas.json were written.
+        bool lunarAtlasSaved{false};
         // Why the last recording ended; empty while one runs.
         std::string endReason;
     };
@@ -90,6 +95,9 @@ public:
     // Any thread. Stops taking frames; those queued are still written.
     // Returns false if the writer had already stopped taking frames.
     bool stop(const std::string& reason);
+    // Any thread. Attaches or refreshes the Lunar Atlas snapshot for the active
+    // recording so it is exported alongside recording.ser when the recording finishes.
+    void setLunarAtlas(LunarAtlasRecordingSnapshot snapshot);
     [[nodiscard]] Status status() const;
     [[nodiscard]] bool active() const;
 
@@ -109,6 +117,7 @@ private:
         std::optional<Start> start;
         FramePtr frame;
         std::optional<std::string> end;
+        std::optional<LunarAtlasRecordingSnapshot> lunarAtlas;
     };
     // Writer-thread state of the recording being written.
     struct Open;

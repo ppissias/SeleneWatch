@@ -304,6 +304,7 @@ private:
     void onLunarAtlasCursorMoved(std::optional<QPoint> framePos);
     bool onLunarAtlasPositionClicked(QPoint framePos);
     void clearLunarAtlas(bool keepOverlay = false);
+    [[nodiscard]] std::optional<LunarAtlasRecordingSnapshot> currentLunarAtlasRecordingSnapshot() const;
     enum class TimelapseViewMode { Live, LatestStack, SequenceLoop, InspectStack };
     void setTimelapseViewMode(TimelapseViewMode mode);
     void inspectTimelapseStack(int stackNumber);

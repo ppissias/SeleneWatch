@@ -1,6 +1,8 @@
 #include "ui/mainwindow.h"
 #include "ui_mainwindow.h"
 
+#include "display/preview_image.h"
+#include "ui/display_panel.h"
 #include "ui/lunar_atlas_client.h"
 #include "ui/lunar_atlas_panel.h"
 #include "ui/preview_widget.h"
@@ -45,6 +47,11 @@ void MainWindow::setupLunarAtlasPanel()
     });
     connect(lunarAtlasPanel_, &LunarAtlasPanel::filterChanged, this, [this](const LunarAtlasFilter&) {
         updateLunarAtlasOverlay(true);
+        if (session_->recordingStatus().active)
+        {
+            if (auto snap = currentLunarAtlasRecordingSnapshot())
+                session_->setRecordingLunarAtlas(std::move(*snap));
+        }
     });
     connect(lunarAtlasPanel_, &LunarAtlasPanel::featureListSelected, this, [this](int index) {
         if (index < 0 || index >= static_cast<int>(lunarAtlasFeatures_.size()))
@@ -276,6 +283,11 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
             lunarAtlasPanel_->setSelectedFeature(lunarAtlasFeatures_.front());
         updateLunarAtlasOverlay(false);
     }
+    if (session_->recordingStatus().active)
+    {
+        if (auto snap = currentLunarAtlasRecordingSnapshot())
+            session_->setRecordingLunarAtlas(std::move(*snap));
+    }
     showMessage(view.frameCenter
         ? QString("Lunar Atlas locked: center %1 (%2 km/px)").arg(formatSelenographicCoord(*view.frameCenter)).arg(view.scaleKmPerPx, 0, 'f', 2)
         : QString("Lunar Atlas locked (%1 km/px)").arg(view.scaleKmPerPx, 0, 'f', 2), 5000);
@@ -362,4 +374,37 @@ bool MainWindow::onLunarAtlasPositionClicked(QPoint framePos)
         return true;
     }
     return false;
+}
+
+std::optional<LunarAtlasRecordingSnapshot> MainWindow::currentLunarAtlasRecordingSnapshot() const
+{
+    if (workspace_ != Workspace::LunarAtlas || !lunarAtlasPanel_ || !lunarAtlasPanel_->saveWithRecording()
+        || !lunarAtlasView_ || !lunarAtlasView_->valid)
+    {
+        return std::nullopt;
+    }
+
+    QImage base = ui_->previewWidget ? ui_->previewWidget->image() : QImage{};
+    if (base.isNull() && latestFrame_)
+    {
+        const DisplaySettings ds = displayPanel_ ? displayPanel_->displaySettings() : DisplaySettings{};
+        base = frameToPreviewImage(*latestFrame_, ds);
+    }
+    if (base.isNull())
+        return std::nullopt;
+
+    const LunarAtlasFilter filter = lunarAtlasPanel_->filter();
+    LunarAtlasRecordingSnapshot snap;
+    snap.baseImage = base.copy();
+    snap.overlay.view = *lunarAtlasView_;
+    snap.overlay.shiftDx = lunarAtlasDriftDx_;
+    snap.overlay.shiftDy = lunarAtlasDriftDy_;
+    snap.overlay.dimmed = false;
+    snap.overlay.filter = filter;
+    snap.overlay.features = projectVisibleLunarFeatures(
+        *lunarAtlasView_, base.width(), base.height(), filter,
+        lunarAtlasDriftDx_, lunarAtlasDriftDy_, 42);
+    snap.arcsecPerPixel = savedSite().arcsecPerPixel();
+    snap.capturedAt = std::chrono::system_clock::now();
+    return snap;
 }

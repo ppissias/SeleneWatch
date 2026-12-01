@@ -7,6 +7,8 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QSaveFile>
+#include <QtCore/QStringList>
 #include <QtCore/QTextStream>
 
 #include <memory>
@@ -43,6 +45,73 @@ QString createFolder(const QString& root, const QString& stamp, QString& error)
     }
     error = QString("could not create a folder for %1 in %2").arg(stamp, root);
     return {};
+}
+
+// Writes lunar_atlas_overlay.png, lunar_atlas.txt, and lunar_atlas.json into dir
+// atomically via QSaveFile. Returns true only when all three files succeed.
+bool writeLunarAtlasFiles(const QDir& dir, const LunarAtlasRecordingSnapshot& snap,
+    const QString& capturedUtc, QString& error)
+{
+    if (!snap.overlay.view.valid || snap.baseImage.isNull())
+    {
+        error = QStringLiteral("invalid lunar atlas snapshot");
+        return false;
+    }
+
+    const LunarView& view = snap.overlay.view;
+    QStringList captionParts;
+    captionParts << QStringLiteral("SeleneWatch %1 Lunar Atlas").arg(QStringLiteral(SELENEWATCH_VERSION));
+    if (const auto center = view.unproject(snap.baseImage.width() * 0.5, snap.baseImage.height() * 0.5,
+            snap.overlay.shiftDx, snap.overlay.shiftDy))
+        captionParts << QStringLiteral("Center ") + formatSelenographicCoord(*center);
+    else if (view.frameCenter)
+        captionParts << QStringLiteral("Center ") + formatSelenographicCoord(*view.frameCenter);
+    if (view.scaleKmPerPx > 0.0)
+        captionParts << QStringLiteral("%1 km/px").arg(view.scaleKmPerPx, 0, 'f', 3);
+    if (!view.phaseName.isEmpty())
+        captionParts << QStringLiteral("%1 (%2% lit)").arg(view.phaseName).arg(view.phaseFraction * 100.0, 0, 'f', 0);
+    if (!capturedUtc.isEmpty())
+        captionParts << capturedUtc;
+    captionParts << QStringLiteral("Solve: SkySolver · Catalog: IAU/USGS");
+
+    const QImage rendered = renderLunarAtlasOverlayImage(snap.baseImage, snap.overlay,
+        captionParts.join(QStringLiteral(" · ")));
+    if (rendered.isNull())
+    {
+        error = QStringLiteral("failed to render overlay image");
+        return false;
+    }
+
+    {
+        QSaveFile pngFile(dir.filePath(QStringLiteral("lunar_atlas_overlay.png")));
+        if (!pngFile.open(QIODevice::WriteOnly) || !rendered.save(&pngFile, "PNG") || !pngFile.commit())
+        {
+            error = QStringLiteral("could not write lunar_atlas_overlay.png");
+            return false;
+        }
+    }
+
+    const QString folderName = dir.dirName();
+    const QString version = QStringLiteral(SELENEWATCH_VERSION);
+    {
+        QSaveFile txtFile(dir.filePath(QStringLiteral("lunar_atlas.txt")));
+        const QByteArray bytes = formatLunarAtlasText(snap, version, folderName, capturedUtc).toUtf8();
+        if (!txtFile.open(QIODevice::WriteOnly) || txtFile.write(bytes) != bytes.size() || !txtFile.commit())
+        {
+            error = QStringLiteral("could not write lunar_atlas.txt");
+            return false;
+        }
+    }
+    {
+        QSaveFile jsonFile(dir.filePath(QStringLiteral("lunar_atlas.json")));
+        const QByteArray bytes = formatLunarAtlasJson(snap, version, folderName, capturedUtc);
+        if (!jsonFile.open(QIODevice::WriteOnly) || jsonFile.write(bytes) != bytes.size() || !jsonFile.commit())
+        {
+            error = QStringLiteral("could not write lunar_atlas.json");
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -139,6 +208,17 @@ bool RecordingWriter::stop(const std::string& reason)
     return true;
 }
 
+void RecordingWriter::setLunarAtlas(LunarAtlasRecordingSnapshot snapshot)
+{
+    std::lock_guard lock(mutex_);
+    if (!accepting_) return;
+    Job job;
+    job.generation = generation_;
+    job.lunarAtlas = std::move(snapshot);
+    queue_.push_back(std::move(job));
+    ready_.notify_one();
+}
+
 void RecordingWriter::endItself(uint64_t generation, const std::string& reason)
 {
     std::lock_guard lock(mutex_);
@@ -202,6 +282,15 @@ void RecordingWriter::run(std::stop_token stopToken)
                 && open->serFile.flush();
             open->serFile.close();
             open->framesFile.close();
+            bool atlasSaved = false;
+            QString atlasError;
+            if (!open->failed && !open->folder.isEmpty() && open->start.lunarAtlas)
+            {
+                const auto& snap = *open->start.lunarAtlas;
+                const auto stamp = snap.capturedAt.time_since_epoch().count() != 0
+                    ? snap.capturedAt : open->firstTime;
+                atlasSaved = writeLunarAtlasFiles(QDir(open->folder), snap, utcText(stamp), atlasError);
+            }
             if (open->noteFile.isOpen())
             {
                 QTextStream out(&open->noteFile);
@@ -215,12 +304,17 @@ void RecordingWriter::run(std::stop_token stopToken)
                 out << "write_MB_per_second: "
                     << QString::number(open->writeSeconds > 0 ? static_cast<double>(open->bytes) / open->writeSeconds / 1e6 : 0, 'f', 1) << "\n";
                 out << "ended: " << QString::fromStdString(reason) << "\n";
+                if (atlasSaved)
+                    out << "lunar_atlas_files: lunar_atlas_overlay.png, lunar_atlas.txt, lunar_atlas.json\n";
+                else if (open->start.lunarAtlas && !atlasError.isEmpty())
+                    out << "lunar_atlas_export: failed: " << atlasError << "\n";
                 if (!serDone) out << "ser_finish: failed" << (error.isEmpty() ? QString() : QString(": %1").arg(error)) << "\n";
                 // The completion marker: a recording without it is partial.
                 if (serDone) out << "complete: yes\n";
                 out.flush();
                 open->noteFile.close();
             }
+            ended.lunarAtlasSaved = atlasSaved;
         }
         {
             std::lock_guard lock(mutex_);
@@ -267,6 +361,12 @@ void RecordingWriter::run(std::stop_token stopToken)
         }
 
         if (job.callback) { job.callback(); continue; }
+        if (job.lunarAtlas)
+        {
+            if (open && open->generation == job.generation)
+                open->start.lunarAtlas = std::move(*job.lunarAtlas);
+            continue;
+        }
         if (job.end)
         {
             finish(*job.end);

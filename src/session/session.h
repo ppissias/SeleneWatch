@@ -178,7 +178,12 @@ public:
     // Feature-14 / Feature-17 manual continuous recording. Context thread.
     // Starts or stops one while Preview or Monitoring; maxFrames > 0 stops
     // automatically after that many frames. False when stopped.
-    bool requestRecording(bool record, uint64_t maxFrames = 0);
+    // When lunarAtlas is supplied on start, the writer also exports the
+    // annotated overlay PNG and feature catalogs alongside recording.ser.
+    bool requestRecording(bool record, uint64_t maxFrames = 0,
+        std::optional<LunarAtlasRecordingSnapshot> lunarAtlas = std::nullopt);
+    // Attaches or updates a Lunar Atlas snapshot for an already-running recording.
+    void setRecordingLunarAtlas(LunarAtlasRecordingSnapshot snapshot);
     // A scheduled recording: from start, for seconds, by frame time. It runs
     // while Monitoring. Stopping it explicitly or by writer failure clears
     // the schedule that started it. A new schedule replaces the last.
@@ -275,7 +280,8 @@ private:
     QStringList pendingAutoTune_;
     // Source thread: starts, feeds and ends the continuous recording.
     void updateRecording(const FramePtr& frame);
-    void beginRecording(const FramePtr& first, const std::string& startedBy, uint64_t maxFrames = 0);
+    void beginRecording(const FramePtr& first, const std::string& startedBy, uint64_t maxFrames = 0,
+        std::optional<LunarAtlasRecordingSnapshot> lunarAtlas = std::nullopt);
     void endRecording(const std::string& reason, bool discardSchedule = false);
     void clearScheduleIfCurrent(uint64_t revision);
     void startClockCheck();
@@ -349,6 +355,7 @@ private:
     std::optional<bool> recordRequest_;
     bool recordStarting_{false}; // Under requestMutex_, between request and writer admission.
     uint64_t recordMaxFrames_{0};
+    std::optional<LunarAtlasRecordingSnapshot> recordLunarAtlas_;
     std::optional<Schedule> schedule_;
     uint64_t scheduleRevision_{0}; // Under requestMutex_, changes on replacement.
     RecordingWriter recorder_;

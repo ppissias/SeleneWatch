@@ -2639,7 +2639,10 @@ void MainWindow::onRecordClicked()
     const uint64_t maxFrames = (!recording && recordFramesSpinBox_)
         ? static_cast<uint64_t>(recordFramesSpinBox_->value())
         : 0;
-    if (!session_->requestRecording(!recording, maxFrames))
+    std::optional<LunarAtlasRecordingSnapshot> atlasSnapshot = !recording
+        ? currentLunarAtlasRecordingSnapshot()
+        : std::nullopt;
+    if (!session_->requestRecording(!recording, maxFrames, std::move(atlasSnapshot)))
         showMessage("Start Preview or Monitoring before recording.", 4000);
     updateControls();
 }
@@ -2648,8 +2651,9 @@ void MainWindow::onRecordingChanged()
 {
     const auto status = session_->recordingStatus();
     if (!status.active && !status.endReason.empty())
-        showMessage(QString("Recording %1 ended: %2. %3 frames.")
-            .arg(status.name, QString::fromStdString(status.endReason)).arg(status.frames));
+        showMessage(QString("Recording %1 ended: %2. %3 frames%4.")
+            .arg(status.name, QString::fromStdString(status.endReason)).arg(status.frames)
+            .arg(status.lunarAtlasSaved ? QStringLiteral(" (+ Lunar Atlas overlay & feature list)") : QString()));
     else if (status.active)
         showMessage(QString("Recording %1to %2.")
             .arg(status.frameLimit > 0 ? QString("up to %1 frames ").arg(status.frameLimit) : QString("every frame "))

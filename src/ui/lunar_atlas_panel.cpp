@@ -1,5 +1,6 @@
 #include "ui/lunar_atlas_panel.h"
 
+#include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QFrame>
@@ -53,6 +54,14 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
         "Automatically stacks recent frames and queries SkySolver once motion settles after a slew, "
         "then tracks slow drift locally without extra queries.");
     solveLayout->addWidget(autoIdentifyCheck_);
+
+    saveWithRecordingCheck_ = new QCheckBox("Save overlay && feature list with recordings", solveBox);
+    saveWithRecordingCheck_->setObjectName("atlasSaveWithRecordingCheck");
+    saveWithRecordingCheck_->setToolTip(
+        "When recording a video in Lunar Atlas with an active plate solve, also save an annotated PNG image "
+        "(lunar_atlas_overlay.png) and feature catalogs (lunar_atlas.txt and lunar_atlas.json) in the recording folder.");
+    saveWithRecordingCheck_->setChecked(QSettings().value("lunarAtlas/saveWithRecording", true).toBool());
+    solveLayout->addWidget(saveWithRecordingCheck_);
 
     statusLabel_ = new QLabel("Idle — start a Moon preview or recording.", solveBox);
     statusLabel_->setObjectName("atlasStatusLabel");
@@ -155,6 +164,9 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     connect(identifyButton_, &QPushButton::clicked, this, &LunarAtlasPanel::identifyRequested);
     connect(clearButton_, &QPushButton::clicked, this, &LunarAtlasPanel::clearOverlayRequested);
     connect(autoIdentifyCheck_, &QCheckBox::toggled, this, &LunarAtlasPanel::autoIdentifyToggled);
+    connect(saveWithRecordingCheck_, &QCheckBox::toggled, this, [](bool on) {
+        QSettings().setValue("lunarAtlas/saveWithRecording", on);
+    });
     for (QCheckBox* cb : {showCratersCheck_, showMariaCheck_, showMountainsCheck_, showLandersCheck_, showGridCheck_, showRingsCheck_})
         connect(cb, &QCheckBox::toggled, this, &LunarAtlasPanel::emitFilterChanged);
     connect(featureList_, &QListWidget::currentRowChanged, this, [this](int row) {
@@ -180,6 +192,16 @@ LunarAtlasFilter LunarAtlasPanel::filter() const
 bool LunarAtlasPanel::autoIdentifyOnSettle() const
 {
     return autoIdentifyCheck_->isChecked();
+}
+
+bool LunarAtlasPanel::saveWithRecording() const
+{
+    return saveWithRecordingCheck_->isChecked();
+}
+
+void LunarAtlasPanel::setSaveWithRecording(bool enabled)
+{
+    saveWithRecordingCheck_->setChecked(enabled);
 }
 
 void LunarAtlasPanel::emitFilterChanged()

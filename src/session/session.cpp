@@ -340,13 +340,28 @@ void Session::startClockCheck()
     });
 }
 
-bool Session::requestRecording(bool record, uint64_t maxFrames)
+bool Session::requestRecording(bool record, uint64_t maxFrames,
+    std::optional<LunarAtlasRecordingSnapshot> lunarAtlas)
 {
     std::lock_guard lock(requestMutex_);
     if (!running_ || sourceFinished_.load() || mode_.load() == Mode::TimeLapse || previewWatchRequest_) return false;
     recordRequest_ = record;
     recordMaxFrames_ = record ? maxFrames : 0;
+    recordLunarAtlas_ = record ? std::move(lunarAtlas) : std::nullopt;
     return true;
+}
+
+void Session::setRecordingLunarAtlas(LunarAtlasRecordingSnapshot snapshot)
+{
+    {
+        std::lock_guard lock(requestMutex_);
+        if (recordStarting_ || recordRequest_.value_or(false))
+        {
+            recordLunarAtlas_ = std::move(snapshot);
+            return;
+        }
+    }
+    recorder_.setLunarAtlas(std::move(snapshot));
 }
 
 void Session::scheduleRecording(Schedule schedule)
@@ -385,6 +400,7 @@ void Session::updateRecording(const FramePtr& frame)
 {
     std::optional<bool> request;
     uint64_t requestMaxFrames = 0;
+    std::optional<LunarAtlasRecordingSnapshot> requestLunarAtlas;
     std::optional<Schedule> schedule;
     uint64_t scheduleRevision;
     {
@@ -392,8 +408,10 @@ void Session::updateRecording(const FramePtr& frame)
         request = recordRequest_;
         recordStarting_ = request.value_or(false);
         requestMaxFrames = recordMaxFrames_;
+        requestLunarAtlas = std::move(recordLunarAtlas_);
         recordRequest_.reset();
         recordMaxFrames_ = 0;
+        recordLunarAtlas_.reset();
         schedule = schedule_;
         scheduleRevision = scheduleRevision_;
     }
@@ -432,7 +450,7 @@ void Session::updateRecording(const FramePtr& frame)
     }
     if (request && *request)
     {
-        beginRecording(frame, "the observer", requestMaxFrames);
+        beginRecording(frame, "the observer", requestMaxFrames, std::move(requestLunarAtlas));
         { std::lock_guard lock(requestMutex_); recordStarting_ = false; }
         return;
     }
@@ -454,7 +472,8 @@ void Session::updateRecording(const FramePtr& frame)
     }
 }
 
-void Session::beginRecording(const FramePtr& first, const std::string& startedBy, uint64_t maxFrames)
+void Session::beginRecording(const FramePtr& first, const std::string& startedBy, uint64_t maxFrames,
+    std::optional<LunarAtlasRecordingSnapshot> lunarAtlas)
 {
     RecordingWriter::Start start;
     start.folder = mode_.load() == Mode::Monitoring ? QDir(watchFolder_).filePath("recordings") : recordingFolder();
@@ -470,6 +489,7 @@ void Session::beginRecording(const FramePtr& first, const std::string& startedBy
     start.diskReserveBytes = captureSettings_.diskReserveBytes;
     start.startedBy = startedBy;
     start.queueBytes = recordingQueueBytes_ ? recordingQueueBytes_ : captureSettings_.memoryBytes / 8;
+    start.lunarAtlas = std::move(lunarAtlas);
     if (!recorder_.start(start, first)) return;
     recording_ = true;
     recordingFrames_ = 1;

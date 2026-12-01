@@ -11,6 +11,7 @@
 #include <QtCore/QPointF>
 #include <QtCore/QRectF>
 #include <QtCore/QString>
+#include <QtGui/QImage>
 
 #include <chrono>
 #include <cmath>
@@ -152,6 +153,17 @@ struct LunarAtlasOverlay
     int selectedIndex{-1};
 };
 
+// Snapshot of a solved Lunar Atlas view and native-resolution preview frame,
+// passed to RecordingWriter so it can export lunar_atlas_overlay.png,
+// lunar_atlas.txt, and lunar_atlas.json beside recording.ser on its writer thread.
+struct LunarAtlasRecordingSnapshot
+{
+    QImage baseImage;
+    LunarAtlasOverlay overlay;
+    std::optional<double> arcsecPerPixel;
+    std::chrono::system_clock::time_point capturedAt{};
+};
+
 // Aligned, stretched JPEGs prepared from a burst or clip of lunar frames for plate solving.
 struct MoonSolveStack
 {
@@ -219,6 +231,20 @@ struct AtlasTrackUpdate
 
 // Human-readable label for a LunarFeatureKind.
 [[nodiscard]] QString lunarFeatureKindName(LunarFeatureKind kind);
+
+// Renders a native-resolution annotated PNG canvas from baseImage and overlay
+// using the shared Lunar Atlas painter, plus an optional caption bar below the frame.
+[[nodiscard]] QImage renderLunarAtlasOverlayImage(const QImage& baseImage,
+    const LunarAtlasOverlay& overlay, const QString& caption = {});
+
+// Formats a plain-text Lunar Atlas report (key: value header + aligned feature table)
+// listing every catalogued lunar feature visible inside the recorded frame.
+[[nodiscard]] QString formatLunarAtlasText(const LunarAtlasRecordingSnapshot& snapshot,
+    const QString& softwareVersion, const QString& recordingFolderName, const QString& capturedUtc);
+
+// Formats a machine-readable JSON Lunar Atlas report matching formatLunarAtlasText.
+[[nodiscard]] QByteArray formatLunarAtlasJson(const LunarAtlasRecordingSnapshot& snapshot,
+    const QString& softwareVersion, const QString& recordingFolderName, const QString& capturedUtc);
 
 // Tracks frame-to-frame motion, detects when a telescope slew has settled,
 // buffers a recent aligned burst for SkySolver, and measures live drift relative
