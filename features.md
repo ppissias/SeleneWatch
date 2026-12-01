@@ -9,6 +9,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | Feature | Focus | Status |
 | --- | --- | --- |
 | [Feature-27 — Detector tuning, capture status and nightly review](#feature-27--detector-tuning-capture-status-and-nightly-review) | Explain detector feedback, show what is being saved, review a night's coverage and candidates, and validate tuning on earthshine | Item 3 (nightly review) implemented; items 1 and 2 proposed |
+| [Feature-57 and Feature-58 — Final Lunar Atlas review](#feature-57-and-feature-58--final-lunar-atlas-review) | Verify the tracking and worksheet fixes and check cancellation at shutdown | Prior reproductions pass. One shutdown race remains. |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -42,6 +43,21 @@ Let the observer step through candidates using the existing overviews and animat
 - Exercise Preview and Monitoring with continuous recording both on and off. In each combination the banner correctly names both activities, including after recording stops or fails.
 - Review a watch with zero candidates and a watch containing a known interruption, a saved clip and an unsaved candidate. The observer can account for each outcome, open a saved preview and find their follow-up mark after reopening the night.
 - Make a representative earthshine recording the next lunar validation milestone. Replay the same span with candidate settings under consideration for Feature-26. Count candidates and clips requiring review on the original data. In separate marked trials, report flashes recovered out of those injected, with their positions, amplitudes and durations. Use both measurements when choosing an observing profile. [Open lunar calibration work](docs/feature-9-validation.md)
+
+---
+
+## Feature-57 and Feature-58 — Final Lunar Atlas review
+
+*Reviewed on 1 December 2026 at `446ee2d`.* [Feature-57 history](implemented%20features.md#feature-57--lunar-atlas-tracking-and-settling) · [Feature-58 history](implemented%20features.md#feature-58--local-offline-lunar-plate-solver-lunar-atlas--flash-reports)
+
+- **Source boundary.** In the same window, the earlier steady recording retained its solution at natural EOF. Starting the 0.75 s mirrored recording cleared the old result, and **Identify Moon** stayed disabled through that recording's EOF. [Stream start](src/ui/mainwindow.cpp#L3796)
+- **Flash coordinates and provenance.** The third worksheet in the original fixture now records the missing trigger frame and returns no coordinates. The two present triggers still agree within 1.6 km in that controlled 32 px translation test. The actual worksheet JavaScript, run with a mocked online response, exports **online service (timing provenance not reported)** and leaves the undated estimate field empty. [Trigger registration](src/recording/flash_photometry.cpp#L263) · [Worksheet mapping](src/recording/flash_review.html#L450) · [CSV export](src/recording/flash_review.html#L212)
+- **Normal cancellation.** After the evidence queue finished, closing the test writer left the raw clip and marked all three unfinished worksheets **cancelled**. An equivalent run left open marked all three **solved**. Preview solve requests now go to the persistent worker without a GUI-thread join. In a separate warm-solver check, a solve waiting for the shared lock returned **Solve cancelled** while another render was still in progress. [Writer shutdown](src/recording/event_writer.cpp#L748) · [Atlas worker](src/ui/mainwindow_atlas.cpp#L307) · [Cancellable solver lock](src/display/local_lunar_solver.cpp#L716)
+- **Release verification.** The Windows Release build, all 27 CTest suites, all four Windows GUI end-to-end scenarios, and the trial ZIP's packaged offline solver check passed. The review used local solves and a mocked online response.
+
+### Remaining finding
+
+- **P3 — A flash job can miss cancellation if shutdown lands just after dequeue.** The worker removes a job under `flashSolveMutex_` and reads its expected generation after releasing that lock. If shutdown advances the generation between those two operations, the job adopts the new generation and runs even though shutdown requested cancellation and is waiting to join the worker. The normal shutdown test passed. This narrower interleaving follows from the lock ordering and was identified by inspection. Capture the expected generation while dequeuing under the same lock, or pass the worker's stop token through the solve checks. Test shutdown with a worker paused at the dequeue boundary before matching begins. [Worker dequeue and generation read](src/recording/event_writer.cpp#L549) · [Shutdown generation change](src/recording/event_writer.cpp#L759)
 
 ---
 
