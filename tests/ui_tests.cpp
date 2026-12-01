@@ -2115,7 +2115,8 @@ void UiTest::theReleaseIsShown()
     const QString softwareText = software->toPlainText();
     const QString refsText = refs->toPlainText();
     const QString formatsText = formats->toPlainText();
-    QVERIFY(softwareText.contains("OpenCV") && softwareText.contains("CFITSIO") && softwareText.contains("FFmpeg"));
+    QVERIFY(softwareText.contains("OpenCV") && softwareText.contains("CFITSIO") && softwareText.contains("FFmpeg")
+        && softwareText.contains("SkySolver"));
     QVERIFY(softwareText.contains("Claude by Anthropic") && softwareText.contains("Codex by OpenAI")
         && softwareText.contains("Gemini by Google") && softwareText.contains("Grok by xAI"));
     QVERIFY(QFile::exists(":/docs/images/logos/claude.png") && QFile::exists(":/docs/images/logos/openai.png")
@@ -2126,7 +2127,8 @@ void UiTest::theReleaseIsShown()
     QVERIFY(formatsText.contains("SER Format (v3)") && formatsText.contains("RFC 5905")
         && formatsText.contains("ASCOM") && !formatsText.contains("Pence"));
     QVERIFY(formatsText.contains("Joel Kowsky") && formatsText.contains("NHQ201903160004")
-        && formatsText.contains("Marshall Space Flight Center") && formatsText.contains("SVS 11806"));
+        && formatsText.contains("Marshall Space Flight Center") && formatsText.contains("SVS 11806")
+        && formatsText.contains("USGS Gazetteer of Planetary Nomenclature"));
     QVERIFY(AboutDialog::licenseText().contains("BSD 2-Clause"));
 }
 

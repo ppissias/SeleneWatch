@@ -226,6 +226,10 @@ SeleneWatch is built with the following open-source libraries and components (li
 
 - Camera SDKs for **ZWO**, **QHYCCD**, **Player One** and **ToupTek** cameras, and the **[ASCOM Platform](https://ascom-standards.org/)** for mount guiding. SeleneWatch ships ZWO's library; the others are installed separately by the observer.
 
+#### External Online Services
+
+- **SkySolver** ([skysolver.app](https://skysolver.app)) — free, anonymous lunar plate-solving REST API (`/api/v1/solve/moon`) used only on explicit observer request in the **Lunar Atlas** workspace and in lunar flash candidate reports (`flash-<n>.html`) to determine selenographic coordinates, orientation and pixel scale.
+
 #### Development & Packaging
 
 [CMake](https://cmake.org/) and [Ninja](https://ninja-build.org/) build the application; **Qt Test** and **CTest** run the automated suites; CPack and [WiX Toolset 3](https://wixtoolset.org/) create the Windows `.msi` installer and `.zip` archive.
@@ -276,6 +280,7 @@ References for established methods, standards and interfaces implemented directl
 
 - **NASA / Joel Kowsky** (NASA Headquarters) — public-domain International Space Station lunar transit sequence (16 March 2019, `NHQ201903160004`, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:ISS_Lunar_Transit_(NHQ201903160004).webm)) and solar transit sequence (24 June 2020, `NHQ202006240004`, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:ISS_Solar_Transit_(NHQ202006240004).webm)), replayed as sample data to verify and illustrate SeleneWatch's shadows watch.
 - **NASA's Marshall Space Flight Center (Meteoroid Environment Office) & NASA's Goddard Space Flight Center (Scientific Visualization Studio)** — public-domain 17 March 2013 Mare Imbrium lunar impact flash telescope recording (`SVS 11806`, [svs.gsfc.nasa.gov/11806](https://svs.gsfc.nasa.gov/11806)), replayed as sample data to verify and illustrate SeleneWatch's lunar impact flashes watch.
+- **IAU / USGS Gazetteer of Planetary Nomenclature** ([planetarynames.wr.usgs.gov](https://planetarynames.wr.usgs.gov/)) & **NASA** mission landing-site coordinates — public-domain selenographic coordinates and diameters for the curated nearside feature catalog in **Lunar Atlas**.
 
 Use of NASA imagery does not imply endorsement by NASA.
 
