@@ -13,6 +13,7 @@
 #include <QtCore/QString>
 #include <QtGui/QImage>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <optional>
@@ -231,9 +232,12 @@ struct AtlasAnchorMatch
     double& dxOut, double& dyOut, double& corrOut);
 
 // Builds an aligned mean stack from frames (referenced to refFrame) and encodes
-// natural, CLAHE, and optional glare-flattened JPEGs for SkySolver.
+// natural, CLAHE, and optional glare-flattened JPEGs for solving.
+// When activeGeneration is supplied, aborts early and returns an empty stack if
+// *activeGeneration != expectedGeneration.
 [[nodiscard]] MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
-    const Frame& refFrame, bool includeGlareFlat = false, int maxSampledFrames = 120);
+    const Frame& refFrame, bool includeGlareFlat = false, int maxSampledFrames = 120,
+    const std::atomic<uint64_t>* activeGeneration = nullptr, uint64_t expectedGeneration = 0);
 
 // Projects catalog features visible inside the frame, applies scale-aware filtering
 // and label decluttering, and returns them ordered by visual priority.

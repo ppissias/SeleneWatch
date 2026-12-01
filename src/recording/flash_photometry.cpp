@@ -228,6 +228,22 @@ try
     if (clip.captureSettings.target != Target::Moon || clip.frames.empty())
         return {};
     const auto& first = *clip.frames.front();
+    // Prefer the first qualifying trigger whose exact frame exists in the clip as
+    // the stack reference; fall back to clip.frames.front() only if none exist.
+    const Frame* preferredStackRef = &first;
+    for (const auto& t : clip.triggers)
+    {
+        if (t.kind != TriggerKind::Automatic || t.change != ChangeKind::Rise || t.settings.darkening)
+            continue;
+        const auto found = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) {
+            return f->frameIndex == t.triggerFrameIndex;
+        });
+        if (found != clip.frames.end())
+        {
+            preferredStackRef = found->get();
+            break;
+        }
+    }
     bool stackBuilt = false;
     const Frame* stackRef = nullptr;
     MoonSolveStack solveStack;
@@ -244,19 +260,31 @@ try
         const auto triggerFrame = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) {
             return f->frameIndex == t.triggerFrameIndex;
         });
-        const Frame& trigRef = triggerFrame != clip.frames.end() ? **triggerFrame : first;
+        const bool hasExactTriggerFrame = (triggerFrame != clip.frames.end());
+        const Frame& trigRef = hasExactTriggerFrame ? **triggerFrame : first;
         if (!stackBuilt)
         {
-            stackRef = &trigRef;
+            stackRef = preferredStackRef;
             solveStack = buildMoonSolveStack(clip.frames, *stackRef, /*includeGlareFlat=*/true, 120);
             QJsonObject imgs{{"width", solveStack.width},
                              {"height", solveStack.height},
                              {"stacked_frames", solveStack.stackedFrames},
                              {"clahe", QString::fromLatin1(solveStack.claheJpegB64)},
                              {"flat", QString::fromLatin1(solveStack.flatJpegB64)}};
-            eligibleForOfflineSolve = solveStack.width >= 300 && solveStack.height >= 240
-                && !stackRef->testSource && !defaultLunarMapDirectory().isEmpty();
-            if (eligibleForOfflineSolve)
+            QString ineligibleReason;
+            if (stackRef->testSource)
+                ineligibleReason = QStringLiteral("Synthetic test source.");
+            else if (solveStack.width < 300 || solveStack.height < 240)
+                ineligibleReason = QStringLiteral("Frame smaller than 300x240.");
+            else if (defaultLunarMapDirectory().isEmpty())
+                ineligibleReason = QStringLiteral("Bundled NASA lunar maps unavailable.");
+            eligibleForOfflineSolve = ineligibleReason.isEmpty();
+            if (!eligibleForOfflineSolve)
+            {
+                imgs.insert("local_solve_status", QStringLiteral("not_applicable"));
+                imgs.insert("local_solve_note", ineligibleReason);
+            }
+            else
             {
                 solveOpts.utc = stackRef->timestamp;
                 solveOpts.timestampReliable = (stackRef->timestamp.time_since_epoch().count() != 0);
@@ -268,7 +296,12 @@ try
                 solveOpts.allowHighResShaded = false;
                 solveOpts.allowBlindPhaseFallback = false;
 
-                if (!pendingSolveOut)
+                if (pendingSolveOut)
+                {
+                    imgs.insert("local_solve_status", QStringLiteral("pending"));
+                    imgs.insert("local_solve_note", QStringLiteral("Offline lunar plate solve queued in background."));
+                }
+                else
                 {
                     std::unique_ptr<LocalLunarSolver> ownedSolver;
                     LocalLunarSolver* solver = localSolver;
@@ -280,18 +313,28 @@ try
                     const LunarView lv = solver->solve(solveStack, solveOpts);
                     const QJsonObject lsObj = localSolveToJson(lv, solveStack);
                     if (!lsObj.isEmpty())
+                    {
                         imgs.insert("local_solve", lsObj);
+                        imgs.insert("local_solve_status", QStringLiteral("solved"));
+                    }
+                    else
+                    {
+                        imgs.insert("local_solve_status", QStringLiteral("no_match"));
+                        imgs.insert("local_solve_note",
+                            lv.error.isEmpty() ? QStringLiteral("No confident offline lunar match found.") : lv.error);
+                    }
                 }
             }
             solveImagesJson = QJsonDocument(imgs).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
             stackBuilt = true;
         }
-        // Register this trigger's frame onto the common stack reference frame so later triggers
-        // after drift project to their true lunar position rather than the first trigger's frame.
+        // Register this trigger's exact frame onto the common stack reference frame so later triggers
+        // after drift project to their true lunar position. Never register a substitute frame when
+        // the trigger frame itself is missing from the clip.
         double trigStackDx = 0.0;
         double trigStackDy = 0.0;
         double trigStackCorr = 1.0;
-        const bool trigRegistered = (stackRef != nullptr)
+        const bool trigRegistered = hasExactTriggerFrame && (stackRef != nullptr)
             && measureFrameShiftToReference(*stackRef, trigRef, trigStackDx, trigStackDy, trigStackCorr);
         QFile page(":/src/recording/flash_review.html");
         if (!page.open(QIODevice::ReadOnly))
@@ -316,6 +359,7 @@ try
                          {"trigger_stack_dx", trigStackDx},
                          {"trigger_stack_dy", trigStackDy},
                          {"trigger_stack_registered", trigRegistered},
+                         {"trigger_frame_present", hasExactTriggerFrame},
                          {"roi", string(clip.stream.roi)},
                          {"site", string(clip.site.site)},
                          {"observer", string(clip.site.observer)},
@@ -431,25 +475,23 @@ catch (const std::exception& error)
     return "could not produce flash photometry: " + QString::fromUtf8(error.what());
 }
 
-bool applyOfflineFlashSolve(const PendingFlashSolve& job, LocalLunarSolver& solver)
+namespace
+{
+bool patchFlashSolveImagesJson(const QStringList& htmlPaths, const QJsonObject* localSolveObj,
+    const QString& status, const QString& note)
 try
 {
-    if (job.htmlPaths.isEmpty())
+    if (htmlPaths.isEmpty())
         return false;
-    const LunarView lv = solver.solve(job.stack, job.options);
-    const QJsonObject lsObj = localSolveToJson(lv, job.stack);
-    if (lsObj.isEmpty())
-        return false;
-
     const QByteArray startTag = "<script id=\"solve_images\" type=\"application/json\">";
     const QByteArray endTag = "</script>";
     bool anyUpdated = false;
-    for (const QString& path : job.htmlPaths)
+    for (const QString& path : htmlPaths)
     {
         QFile in(path);
         if (!in.open(QIODevice::ReadOnly))
             continue;
-        QByteArray html = in.readAll();
+        const QByteArray html = in.readAll();
         in.close();
         const qsizetype sIdx = html.indexOf(startTag);
         if (sIdx < 0)
@@ -463,7 +505,17 @@ try
         if (err.error != QJsonParseError::NoError || !doc.isObject())
             continue;
         QJsonObject imgs = doc.object();
-        imgs.insert("local_solve", lsObj);
+        // Never downgrade an already-solved worksheet to a non-solved status.
+        if (!localSolveObj && imgs.value("local_solve_status").toString() == QStringLiteral("solved"))
+            continue;
+        if (localSolveObj)
+            imgs.insert("local_solve", *localSolveObj);
+        if (!status.isEmpty())
+            imgs.insert("local_solve_status", status);
+        if (!note.isEmpty())
+            imgs.insert("local_solve_note", note);
+        else if (localSolveObj)
+            imgs.remove("local_solve_note");
         const QByteArray updatedJson = QJsonDocument(imgs).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
         QSaveFile out(path);
         if (!out.open(QIODevice::WriteOnly))
@@ -475,6 +527,46 @@ try
             anyUpdated = true;
     }
     return anyUpdated;
+}
+catch (...)
+{
+    return false;
+}
+} // namespace
+
+bool updateFlashSolveStatus(const QStringList& htmlPaths, const QString& status, const QString& note)
+{
+    return patchFlashSolveImagesJson(htmlPaths, nullptr, status, note);
+}
+
+bool applyOfflineFlashSolve(const PendingFlashSolve& job, LocalLunarSolver& solver)
+try
+{
+    if (job.htmlPaths.isEmpty())
+        return false;
+    const auto isCancelled = [&]() {
+        return job.options.activeGeneration
+            && job.options.activeGeneration->load(std::memory_order_acquire) != job.options.expectedGeneration;
+    };
+    if (isCancelled())
+    {
+        (void)patchFlashSolveImagesJson(job.htmlPaths, nullptr, QStringLiteral("cancelled"),
+            QStringLiteral("Offline lunar solve was cancelled when SeleneWatch closed."));
+        return false;
+    }
+    const LunarView lv = solver.solve(job.stack, job.options);
+    if (isCancelled())
+    {
+        (void)patchFlashSolveImagesJson(job.htmlPaths, nullptr, QStringLiteral("cancelled"),
+            QStringLiteral("Offline lunar solve was cancelled when SeleneWatch closed."));
+        return false;
+    }
+    const QJsonObject lsObj = localSolveToJson(lv, job.stack);
+    if (!lsObj.isEmpty())
+        return patchFlashSolveImagesJson(job.htmlPaths, &lsObj, QStringLiteral("solved"), {});
+    (void)patchFlashSolveImagesJson(job.htmlPaths, nullptr, QStringLiteral("no_match"),
+        lv.error.isEmpty() ? QStringLiteral("No confident offline lunar match found.") : lv.error);
+    return false;
 }
 catch (...)
 {

@@ -210,8 +210,9 @@ function candidate(rows){
         any_annulus_at_ceiling:rows.some(r=>r.annulus_at_ceiling),
         clip_contains_gap:rows.some(r=>r.gap_before),
         plate_solve_service:plateSolve?(plateSolve.service||"skysolver.app/api/v1/solve/moon"):null,
-        plate_solve_accuracy:plateSolve?(plateSolve.undated_estimate?"estimated (no UTC; libration assumed 0,0)":"dated (ephemeris libration)"):null,
-        plate_solve_undated_estimate:plateSolve?!!plateSolve.undated_estimate:null,
+        plate_solve_status:plateSolve?"solved":(solveImages?.local_solve_status??null),
+        plate_solve_accuracy:plateSolve?(plateSolve.accuracy??null):null,
+        plate_solve_undated_estimate:plateSolve?(plateSolve.undated_estimate??null):null,
         plate_solve_trigger_registered:data.trigger_stack_registered!==false,
         plate_solve_variant:plateSolve?.variant??null,
         plate_solve_verdict:plateSolve?.verdict??null,
@@ -516,15 +517,19 @@ function renderSolveSummary(){
     const h3=byId("solveSummaryHeading");
     if(h3) h3.textContent="Plate-solve result ("+(plateSolve.service||"SkySolver")+")";
     const posText=!plateSolve.trigger_registered
-        ?"Unavailable (trigger frame could not be registered to clip stack)"
+        ?(data.trigger_frame_present===false
+            ?"Unavailable (trigger frame missing from clip)"
+            :"Unavailable (trigger frame could not be registered to clip stack)")
         :(plateSolve.trigger_lat_deg!=null
             ?fmtLat(plateSolve.trigger_lat_deg)+", "+fmtLon(plateSolve.trigger_lon_deg)+
                 " ("+plateSolve.trigger_lat_deg.toFixed(2)+"°, "+plateSolve.trigger_lon_deg.toFixed(2)+"°)"+
-                (plateSolve.undated_estimate?" [estimated — no capture UTC]":"")
+                (plateSolve.undated_estimate===true?" [estimated — no capture UTC]":"")
             :"Off lunar disk (sky)");
-    addKvRow(tbl,"Trigger lunar coordinates",posText,!plateSolve.trigger_registered || plateSolve.undated_estimate);
-    if(plateSolve.undated_estimate)
+    addKvRow(tbl,"Trigger lunar coordinates",posText,!plateSolve.trigger_registered || plateSolve.undated_estimate===true);
+    if(plateSolve.undated_estimate===true)
         addKvRow(tbl,"Coordinate accuracy","Estimated — capture UTC unknown; sub-Earth libration assumed (0°, 0°)",true);
+    else if(plateSolve.is_local===false)
+        addKvRow(tbl,"Coordinate accuracy","Online service (timing provenance not reported by service)");
     addKvRow(tbl,"Nearest named feature",plateSolve.nearest_feature||"Unavailable");
     const scaleText=plateSolve.native_scale_km_px!=null
         ?plateSolve.native_scale_km_px.toFixed(3)+" km/px (native)"+(plateSolve.scale_check?" · "+plateSolve.scale_check:"")
@@ -572,9 +577,10 @@ async function querySkySolver(key){
     const coord=trig.registered?unprojectFromImage(view,trig.x,trig.y):null;
     const near=coord?nearestLandmark(coord.lon,coord.lat):null;
     return {
-        service:"skysolver.app/api/v1/solve/moon",
+        service:"skysolver.app/api/v1/solve/moon",is_local:false,
         variant:key,solved:!!res.solved,verdict:res.verdict||"unsure",path:res.path||"none",
-        undated_estimate:false,trigger_registered:trig.registered,
+        undated_estimate:null,accuracy:"online service (timing provenance not reported)",
+        trigger_registered:trig.registered,
         confidence:res.confidence??0,runner_up:res.runner_up??0,view,
         native_scale_km_px:nativeScale,scale_check:scaleCheck.label,scale_mismatch:scaleCheck.mismatch,
         trigger_lat_deg:coord?coord.lat:null,trigger_lon_deg:coord?coord.lon:null,
@@ -656,9 +662,11 @@ function initSolveSection(){
         const coord=trig.registered?unprojectFromImage(ls.view,trig.x,trig.y):null;
         const near=coord?nearestLandmark(coord.lon,coord.lat):null;
         plateSolve={
-            service:ls.service||"local-offline (NASA LRO/LOLA)",
+            service:ls.service||"local-offline (NASA LRO/LOLA)",is_local:true,
             variant:ls.variant||"clahe",solved:!!ls.solved,verdict:ls.verdict||"verified",path:ls.path||"local",
-            undated_estimate:!!ls.undated_estimate,trigger_registered:trig.registered,
+            undated_estimate:!!ls.undated_estimate,
+            accuracy:ls.undated_estimate?"estimated (no UTC; libration assumed 0,0)":"dated (ephemeris libration)",
+            trigger_registered:trig.registered,
             confidence:ls.confidence??0,runner_up:ls.runner_up??0,view:ls.view,
             native_scale_km_px:nativeScale,scale_check:scaleCheck.label,scale_mismatch:scaleCheck.mismatch,
             trigger_lat_deg:coord?coord.lat:null,trigger_lon_deg:coord?coord.lon:null,
@@ -669,14 +677,30 @@ function initSolveSection(){
         renderSolveSummary();
         const warn=(plateSolve.scale_mismatch?" — WARNING: scale mismatch, check overlay!":"")
             +(plateSolve.undated_estimate?" — ESTIMATED (capture UTC unknown; libration assumed 0°, 0°)":"");
+        const unregMsg=data.trigger_frame_present===false
+            ?"lunar disk matched, but trigger frame is missing from clip (coordinates unavailable)"
+            :"lunar disk matched, but trigger frame could not be registered to clip stack (coordinates unavailable)";
         text("solveStatus","Solved offline (NASA LRO/LOLA): "+(!plateSolve.trigger_registered
-            ?"lunar disk matched, but trigger frame could not be registered to clip stack (coordinates unavailable)"
+            ?unregMsg
             :(plateSolve.trigger_lat_deg!=null
                 ?fmtLat(plateSolve.trigger_lat_deg)+", "+fmtLon(plateSolve.trigger_lon_deg)+(plateSolve.nearest_feature?" near "+plateSolve.nearest_feature:"")
                 :"lunar disk matched, trigger pixel outside fitted limb"))+warn);
     }else{
-        text("solveStatus","Offline until clicked · aligned stack of "+(solveImages.stacked_frames||frames.length)+" frames ("+
-            solveImages.width+"×"+solveImages.height+"). Drag on the image to crop out baffles/glare if needed.");
+        const st=solveImages.local_solve_status||"";
+        const note=solveImages.local_solve_note||"";
+        const stackSummary="aligned stack of "+(solveImages.stacked_frames||frames.length)+" frames ("+
+            solveImages.width+"×"+solveImages.height+")";
+        if(st==="pending"){
+            text("solveStatus","Offline lunar solve pending in background (reload this page once solving finishes), or click Solve lunar position (SkySolver) to solve online · "+stackSummary+".");
+        }else if(st==="skipped_queue_full"){
+            text("solveStatus","Offline lunar solve skipped during clip burst"+(note?" ("+note+")":"")+" · click Solve lunar position (SkySolver) to solve online.");
+        }else if(st==="cancelled"){
+            text("solveStatus","Offline lunar solve cancelled on close"+(note?" ("+note+")":"")+" · click Solve lunar position (SkySolver) to solve online.");
+        }else if(st==="no_match"){
+            text("solveStatus","Offline lunar solve found no confident match"+(note?" ("+note+")":"")+". Drag a crop box around the Moon and click Solve lunar position (SkySolver) to retry online.");
+        }else{
+            text("solveStatus","Offline until clicked · "+stackSummary+(note?" · "+note:"")+". Drag on the image to crop out baffles/glare if needed.");
+        }
     }
     const canvasPos=ev=>{
         const r=solveCanvas.getBoundingClientRect();

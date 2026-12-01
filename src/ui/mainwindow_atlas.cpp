@@ -139,6 +139,10 @@ bool MainWindow::lunarAtlasCanIdentify() const
 void MainWindow::clearLunarAtlas(bool keepOverlay)
 {
     ++lunarAtlasSolveGen_;
+    {
+        std::lock_guard<std::mutex> lock(lunarAtlasWorkerMutex_);
+        lunarAtlasPendingJob_ = nullptr;
+    }
     lunarAtlasStacking_ = false;
     lunarAtlasPendingRef_.reset();
     if (lunarAtlasClient_)
@@ -300,6 +304,26 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
     }
 }
 
+void MainWindow::runLunarAtlasWorker()
+{
+    while (true)
+    {
+        std::function<void()> job;
+        {
+            std::unique_lock<std::mutex> lock(lunarAtlasWorkerMutex_);
+            lunarAtlasWorkerCv_.wait(lock, [this] {
+                return lunarAtlasWorkerStop_ || static_cast<bool>(lunarAtlasPendingJob_);
+            });
+            if (lunarAtlasWorkerStop_)
+                return;
+            job = std::move(lunarAtlasPendingJob_);
+            lunarAtlasPendingJob_ = nullptr;
+        }
+        if (job)
+            job();
+    }
+}
+
 void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
 {
     if (!lunarAtlasCanIdentify())
@@ -335,19 +359,20 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
     }
     updateControls();
 
-    // Build aligned stack (and run offline solver when selected) on an owned worker
-    // thread joined in ~MainWindow(), with an exception boundary and cancel token.
-    if (lunarAtlasWorker_.joinable())
-        lunarAtlasWorker_.join();
+    // Queue the aligned stack (and offline solve when selected) on a single persistent
+    // owned worker thread joined only in ~MainWindow(). Never join on the GUI thread
+    // during Preview: incrementing lunarAtlasSolveGen_ cancels any active work and
+    // overwriting lunarAtlasPendingJob_ supersedes any queued work immediately.
     std::shared_ptr<LocalLunarSolver> localSolver = lunarAtlasLocalSolver_;
-    lunarAtlasWorker_ = std::jthread([this, gen, mode, tryLocal, site, localSolver,
-                                      burst = std::move(burst), ref = std::move(ref)]() mutable {
+    auto burstPtr = std::make_shared<std::vector<FramePtr>>(std::move(burst));
+    std::function<void()> job = [this, gen, mode, tryLocal, site, localSolver, burstPtr, ref = std::move(ref)]() {
         MoonSolveStack stack;
         std::optional<LunarView> localResult;
         QString workerError;
         try
         {
-            stack = buildMoonSolveStack(burst, *ref, /*includeGlareFlat=*/false, 30);
+            stack = buildMoonSolveStack(*burstPtr, *ref, /*includeGlareFlat=*/false, 30,
+                &lunarAtlasSolveGen_, gen);
             if (tryLocal && localSolver
                 && lunarAtlasSolveGen_.load(std::memory_order_acquire) == gen)
             {
@@ -408,7 +433,16 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
             }
             lunarAtlasClient_->solve(stack, site.arcsecPerPixel());
         }, Qt::QueuedConnection);
-    });
+    };
+    {
+        std::lock_guard<std::mutex> lock(lunarAtlasWorkerMutex_);
+        if (lunarAtlasWorkerStop_)
+            return;
+        lunarAtlasPendingJob_ = std::move(job);
+        if (!lunarAtlasWorker_.joinable())
+            lunarAtlasWorker_ = std::jthread([this] { runLunarAtlasWorker(); });
+    }
+    lunarAtlasWorkerCv_.notify_one();
 }
 
 void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)

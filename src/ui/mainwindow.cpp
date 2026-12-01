@@ -1001,6 +1001,12 @@ MainWindow::~MainWindow()
         lunarAtlasClient_->cancel();
     }
     ++lunarAtlasSolveGen_;
+    {
+        std::lock_guard<std::mutex> lock(lunarAtlasWorkerMutex_);
+        lunarAtlasWorkerStop_ = true;
+        lunarAtlasPendingJob_ = nullptr;
+    }
+    lunarAtlasWorkerCv_.notify_all();
     if (lunarAtlasWorker_.joinable())
         lunarAtlasWorker_.join();
     if (guidingTimer_) guidingTimer_->stop();
@@ -3790,6 +3796,10 @@ void MainWindow::startStream(Session::Mode mode)
     session_->setSource(std::move(source));
     ui_->previewWidget->clear();
     latestFrame_.reset();
+    // Clear any Lunar Atlas overlay, lock, buffered frames, and pending solve from
+    // the previous stream (including an EOF overlay kept for inspection) before
+    // frames from the new source arrive.
+    clearLunarAtlas(false);
     histogramPanel_->clear();
     lastHistogramTime_ = {};
     detectionPanel_->setView({});

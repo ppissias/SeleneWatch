@@ -1,5 +1,6 @@
 #include "display/local_lunar_solver.h"
 #include "display/lunar_atlas.h"
+#include "recording/event_writer.h"
 #include "recording/flash_photometry.h"
 #include "recording/recording_reader.h"
 #include "recording/ser_writer.h"
@@ -1194,26 +1195,33 @@ private slots:
             makeTrig(10, 180, 140),
             makeTrig(11, 180 + 32, 140 - 16),
             makeTrig(12, 180, 140),
+            makeTrig(9999, 180, 140), // Missing trigger frame must NEVER register via substitute frame
         };
         const QString multiNote = writeFlashPhotometry(QDir(multiDir.path()), multiClip, &solver);
-        QVERIFY2(multiNote.contains("3 candidate"), qPrintable(multiNote));
+        QVERIFY2(multiNote.contains("4 candidate"), qPrintable(multiNote));
 
-        auto extractDataJson = [](const QString& path) -> QJsonObject {
+        auto extractScriptJson = [](const QString& path, const QByteArray& id) -> QJsonObject {
             QFile f(path);
             if (!f.open(QIODevice::ReadOnly)) return {};
             const QByteArray raw = f.readAll();
-            const QByteArray tag = "<script id=\"data\" type=\"application/json\">";
+            const QByteArray tag = "<script id=\"" + id + "\" type=\"application/json\">";
             const qsizetype s = raw.indexOf(tag);
             const qsizetype e = raw.indexOf("</script>", s + tag.size());
             if (s < 0 || e < 0) return {};
             return QJsonDocument::fromJson(raw.mid(s + tag.size(), e - s - tag.size())).object();
         };
-        const QJsonObject d1 = extractDataJson(QDir(multiDir.path()).filePath("flash-1.html"));
-        const QJsonObject d2 = extractDataJson(QDir(multiDir.path()).filePath("flash-2.html"));
-        const QJsonObject d3 = extractDataJson(QDir(multiDir.path()).filePath("flash-3.html"));
+        const QJsonObject d1 = extractScriptJson(QDir(multiDir.path()).filePath("flash-1.html"), "data");
+        const QJsonObject d2 = extractScriptJson(QDir(multiDir.path()).filePath("flash-2.html"), "data");
+        const QJsonObject d3 = extractScriptJson(QDir(multiDir.path()).filePath("flash-3.html"), "data");
+        const QJsonObject d4 = extractScriptJson(QDir(multiDir.path()).filePath("flash-4.html"), "data");
         QVERIFY(d1.value("trigger_stack_registered").toBool());
+        QVERIFY(d1.value("trigger_frame_present").toBool());
         QVERIFY(d2.value("trigger_stack_registered").toBool());
+        QVERIFY(d2.value("trigger_frame_present").toBool());
         QVERIFY(!d3.value("trigger_stack_registered").toBool());
+        QVERIFY(d3.value("trigger_frame_present").toBool());
+        QVERIFY(!d4.value("trigger_stack_registered").toBool());
+        QVERIFY(!d4.value("trigger_frame_present").toBool());
         const double mappedX1 = d1.value("x").toDouble() - d1.value("trigger_stack_dx").toDouble();
         const double mappedY1 = d1.value("y").toDouble() - d1.value("trigger_stack_dy").toDouble();
         const double mappedX2 = d2.value("x").toDouble() - d2.value("trigger_stack_dx").toDouble();
@@ -1299,6 +1307,218 @@ private slots:
         // Wait for the short (~0.5 s) clip to finish naturally.
         QTRY_VERIFY_WITH_TIMEOUT(!stopBtn->isEnabled() && startBtn->isEnabled(), 6000);
         QVERIFY2(!identifyBtn->isEnabled(), "Clips shorter than 5 s must keep Identify Moon disabled");
+    }
+
+    void followUpFixesSourceBoundaryStatusOnlineProvenanceAndCancellation()
+    {
+        auto makeUtc = [](int y, int mo, int d, int h, int mi, int s) {
+            std::tm tm{};
+            tm.tm_year = y - 1900;
+            tm.tm_mon = mo - 1;
+            tm.tm_mday = d;
+            tm.tm_hour = h;
+            tm.tm_min = mi;
+            tm.tm_sec = s;
+#if defined(_WIN32)
+            return std::chrono::system_clock::from_time_t(_mkgmtime(&tm));
+#else
+            return std::chrono::system_clock::from_time_t(timegm(&tm));
+#endif
+        };
+
+        const QString mapDir = defaultLunarMapDirectory();
+        QVERIFY(!mapDir.isEmpty());
+        auto sharedSolver = std::make_shared<LocalLunarSolver>();
+        QVERIFY(sharedSolver->loadMaps(mapDir));
+
+        const auto fullUtc = makeUtc(2018, 7, 27, 20, 14, 49);
+        const LunarEphemeris fullEph = computeLunarEphemeris(fullUtc);
+        const QByteArray moonB64 = sharedSolver->renderSyntheticMoonJpeg(fullEph, 220.0, 640, 640, false, 15.0, 1);
+        QVERIFY(!moonB64.isEmpty());
+        QImage moonImg;
+        QVERIFY(moonImg.loadFromData(QByteArray::fromBase64(moonB64), "JPEG"));
+        moonImg = moonImg.convertToFormat(QImage::Format_Grayscale8);
+        QCOMPARE(moonImg.width(), 640);
+        QCOMPARE(moonImg.height(), 640);
+        QImage mirroredImg = moonImg.flipped(Qt::Horizontal);
+
+        auto imageToFrame = [](const QImage& img, uint64_t idx, std::chrono::system_clock::time_point ts) {
+            auto fr = std::make_shared<Frame>();
+            fr->width = img.width();
+            fr->height = img.height();
+            fr->format = PixelFormat::Mono8;
+            fr->significantBits = 8;
+            fr->frameIndex = idx;
+            fr->timestamp = ts;
+            fr->testSource = false;
+            fr->data.resize(static_cast<size_t>(fr->width) * fr->height);
+            for (int y = 0; y < fr->height; ++y)
+                std::memcpy(fr->data.data() + static_cast<size_t>(y) * fr->width, img.constScanLine(y), static_cast<size_t>(fr->width));
+            return fr;
+        };
+
+        // 1. Same-window two-recording source boundary (Feature-57 P2):
+        //    Recording 1 (~6.4 s) solves and keeps its overlay at natural EOF.
+        //    Opening and starting a second same-size 0.75 s mirrored recording in the SAME window
+        //    must clear the old solve/lock immediately and keep Identify Moon disabled through EOF.
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString ser1 = QDir(tmp.path()).filePath("moon_long.ser");
+        const QString ser2 = QDir(tmp.path()).filePath("moon_short_mirrored.ser");
+        auto writeSer = [&](const QString& path, const QImage& img, int framesCount) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            SerWriter w(f);
+            QString err;
+            auto first = imageToFrame(img, 0, fullUtc);
+            QVERIFY2(w.start(*first, "TestCam", err, false), qPrintable(err));
+            for (int i = 0; i < framesCount; ++i)
+            {
+                auto fr = imageToFrame(img, static_cast<uint64_t>(i), fullUtc + std::chrono::milliseconds(i * 66));
+                QVERIFY2(w.append(*fr, err), qPrintable(err));
+            }
+            QVERIFY2(w.finish(err), qPrintable(err));
+        };
+        writeSer(ser1, moonImg, 96);     // ~6.4 s @ 15 fps
+        writeSer(ser2, mirroredImg, 11); // ~0.73 s @ 15 fps
+
+        QCoreApplication::setOrganizationName("SeleneWatchTests");
+        QCoreApplication::setApplicationName("SeleneWatchSourceBoundaryTest");
+        QSettings().clear();
+        {
+            MainWindow win(nullptr, tmp.path());
+            auto* atlasBtn = win.findChild<QToolButton*>("workspaceAtlasButton");
+            auto* startBtn = win.findChild<QPushButton*>("startButton");
+            auto* stopBtn = win.findChild<QPushButton*>("stopButton");
+            auto* identifyBtn = win.findChild<QPushButton*>("atlasIdentifyButton");
+            auto* solutionLbl = win.findChild<QLabel*>("atlasSolutionLabel");
+            auto* statusLbl = win.findChild<QLabel*>("atlasStatusLabel");
+            QVERIFY(atlasBtn && startBtn && stopBtn && identifyBtn && solutionLbl && statusLbl);
+
+            atlasBtn->click();
+            win.selectRecording(ser1);
+            QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 5000);
+            startBtn->click();
+            // Wait for 5 s settling and trigger Identify Moon during playback.
+            QTRY_VERIFY_WITH_TIMEOUT(identifyBtn->isEnabled(), 9000);
+            identifyBtn->click();
+            QTRY_VERIFY2_WITH_TIMEOUT(solutionLbl->text().contains("Center:"),
+                qPrintable("status=" + statusLbl->text() + " sol=" + solutionLbl->text()), 15000);
+            // Let Recording 1 reach natural EOF and confirm overlay is retained for inspection.
+            QTRY_VERIFY_WITH_TIMEOUT(!stopBtn->isEnabled() && startBtn->isEnabled(), 10000);
+            QVERIFY2(solutionLbl->text().contains("Center:"), "Natural EOF must preserve solved overlay");
+
+            // Now open and start Recording 2 (0.73 s mirrored, same 640x640 dimensions) in the SAME window.
+            win.selectRecording(ser2);
+            QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 5000);
+            startBtn->click();
+            QVERIFY2(!solutionLbl->text().contains("Center:"), "Starting a new recording must clear prior solve");
+            QVERIFY2(!identifyBtn->isEnabled(), "Starting a new recording must disable Identify Moon immediately");
+            QTest::qWait(250);
+            QVERIFY2(!identifyBtn->isEnabled(), "Mirrored short recording must not inherit prior lock at 250 ms");
+            QTRY_VERIFY_WITH_TIMEOUT(!stopBtn->isEnabled() && startBtn->isEnabled(), 6000);
+            QVERIFY2(!identifyBtn->isEnabled(), "Short recording must keep Identify Moon disabled at EOF");
+            QVERIFY2(!statusLbl->text().contains("Locked"), qPrintable("Unexpected status: " + statusLbl->text()));
+        }
+
+        // 2. Back-to-back flash clips under constrained EventWriter memory budget (16 MiB) +
+        //    explicit worksheet local_solve_status + fast immediate exit on shutdown +
+        //    online SkySolver provenance check.
+        QTemporaryDir evDir;
+        QVERIFY(evDir.isValid());
+        std::vector<QString> finishedFolders;
+        EventWriter writer(this, evDir.path(), 16u * 1024u * 1024u, [&](const ClipWriteResult& res) {
+            if (!res.folder.isEmpty())
+                finishedFolders.push_back(res.folder);
+        });
+        writer.setLocalLunarSolver(sharedSolver);
+
+        std::vector<FramePtr> clipFrames;
+        for (int i = 0; i < 6; ++i)
+            clipFrames.push_back(imageToFrame(moonImg, static_cast<uint64_t>(100 + i), fullUtc + std::chrono::milliseconds(i * 40)));
+
+        for (int c = 0; c < 6; ++c)
+        {
+            EventClip clip;
+            clip.captureSettings.target = Target::Moon;
+            clip.frames = clipFrames;
+            ClipTrigger tp;
+            tp.kind = TriggerKind::Automatic;
+            tp.change = ChangeKind::Rise;
+            tp.onsetFrameIndex = clipFrames[2]->frameIndex;
+            tp.triggerFrameIndex = clipFrames[3]->frameIndex;
+            tp.triggerTime = clipFrames[3]->timestamp;
+            tp.peakX = 320;
+            tp.peakY = 320;
+            tp.boxX = 316;
+            tp.boxY = 316;
+            tp.boxWidth = 9;
+            tp.boxHeight = 9;
+            clip.triggers.push_back(tp);
+            writer.submit(std::move(clip));
+        }
+
+        // All 6 clips must finish evidence writing promptly without waiting for offline solves.
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(finishedFolders.size()), 6, 15000);
+
+        // Immediate fast shutdown: cancels pending/in-flight solves and stamps worksheets explicitly.
+        const auto shutStart = std::chrono::steady_clock::now();
+        writer.shutdown();
+        const double shutSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - shutStart).count();
+        QVERIFY2(shutSec < 5.0, qPrintable(QString("Shutdown took %1 s").arg(shutSec)));
+
+        auto extractSolveImages = [](const QString& path) -> QJsonObject {
+            QFile f(path);
+            if (!f.open(QIODevice::ReadOnly)) return {};
+            const QByteArray raw = f.readAll();
+            const QByteArray tag = "<script id=\"solve_images\" type=\"application/json\">";
+            const qsizetype s = raw.indexOf(tag);
+            const qsizetype e = raw.indexOf("</script>", s + tag.size());
+            if (s < 0 || e < 0) return {};
+            return QJsonDocument::fromJson(raw.mid(s + tag.size(), e - s - tag.size())).object();
+        };
+
+        int sawNonSolvedExplicitStatus = 0;
+        for (const QString& folder : finishedFolders)
+        {
+            const QString htmlPath = QDir(folder).filePath("flash-1.html");
+            QVERIFY(QFileInfo::exists(htmlPath));
+            const QJsonObject si = extractSolveImages(htmlPath);
+            const QString st = si.value("local_solve_status").toString();
+            QVERIFY2(st == "solved" || st == "cancelled" || st == "skipped_queue_full" || st == "no_match",
+                qPrintable("Unexpected local_solve_status: '" + st + "' in " + htmlPath));
+            if (st == "cancelled" || st == "skipped_queue_full")
+                ++sawNonSolvedExplicitStatus;
+        }
+        QVERIFY2(sawNonSolvedExplicitStatus >= 1,
+            "Expected at least one burst/shutdown clip to record skipped_queue_full or cancelled");
+
+        // Verify online SkySolver provenance in flash_review.html does NOT label online solves as dated ephemeris.
+        QFile htmlSample(QDir(finishedFolders.front()).filePath("flash-1.html"));
+        QVERIFY(htmlSample.open(QIODevice::ReadOnly));
+        const QString htmlText = QString::fromUtf8(htmlSample.readAll());
+        QVERIFY(htmlText.contains("online service (timing provenance not reported)"));
+        QVERIFY(htmlText.contains("undated_estimate:null"));
+        QVERIFY(htmlText.contains("plate_solve_status:"));
+
+        // 3. Cancellation responsiveness at stack and solver boundaries (Feature-58 P3).
+        std::atomic<uint64_t> cancelGen{2};
+        const MoonSolveStack abortedStack = buildMoonSolveStack(clipFrames, *clipFrames.back(), false, 30, &cancelGen, 1);
+        QVERIFY(abortedStack.naturalJpegB64.isEmpty());
+        QCOMPARE(abortedStack.stackedFrames, 0);
+
+        MoonSolveStack realStack;
+        realStack.width = realStack.nativeWidth = 640;
+        realStack.height = realStack.nativeHeight = 640;
+        realStack.naturalJpegB64 = moonB64;
+        LocalLunarSolveOptions cancelOpts;
+        cancelOpts.utc = fullUtc;
+        cancelOpts.timestampReliable = true;
+        cancelOpts.activeGeneration = &cancelGen;
+        cancelOpts.expectedGeneration = 1; // Already superseded
+        const LunarView cancelledView = sharedSolver->solve(realStack, cancelOpts);
+        QVERIFY(!cancelledView.valid && !cancelledView.solved);
+        QVERIFY(cancelledView.error.contains("cancelled", Qt::CaseInsensitive));
     }
 
     // Opt-in end-to-end check driving the real MainWindow in Lunar Atlas mode against

@@ -24,5 +24,11 @@ QString writeFlashPhotometry(const QDir& folder, const EventClip& clip,
     LocalLunarSolver* localSolver = nullptr, PendingFlashSolve* pendingSolveOut = nullptr);
 
 // Runs the offline solver on a PendingFlashSolve job and atomically updates each
-// worksheet HTML file via QSaveFile when an acceptable lunar match is found.
+// worksheet HTML file via QSaveFile with the solved result or outcome status
+// ("solved", "no_match", or "cancelled").
 bool applyOfflineFlashSolve(const PendingFlashSolve& job, LocalLunarSolver& solver);
+
+// Atomically stamps an offline lunar solve outcome status (e.g. "skipped_queue_full"
+// or "cancelled") into each worksheet's solve_images JSON block without overwriting
+// an already-completed solve.
+bool updateFlashSolveStatus(const QStringList& htmlPaths, const QString& status, const QString& note = {});

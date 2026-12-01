@@ -9,8 +9,6 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | Feature | Focus | Status |
 | --- | --- | --- |
 | [Feature-27 — Detector tuning, capture status and nightly review](#feature-27--detector-tuning-capture-status-and-nightly-review) | Explain detector feedback, show what is being saved, review a night's coverage and candidates, and validate tuning on earthshine | Item 3 (nightly review) implemented; items 1 and 2 proposed |
-| [Feature-57 — Follow-up on Lunar Atlas tracking fixes](#feature-57--follow-up-on-lunar-atlas-tracking-fixes) | Verify settling, slow drift and playback completion across source changes | Review complete. Source-boundary finding open. |
-| [Feature-58 — Follow-up on local solver fixes](#feature-58--follow-up-on-local-solver-fixes) | Verify flash registration, coordinate provenance, the background worker and packaged maps | Review complete. Follow-up findings open. |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -44,39 +42,6 @@ Let the observer step through candidates using the existing overviews and animat
 - Exercise Preview and Monitoring with continuous recording both on and off. In each combination the banner correctly names both activities, including after recording stops or fails.
 - Review a watch with zero candidates and a watch containing a known interruption, a saved clip and an unsaved candidate. The observer can account for each outcome, open a saved preview and find their follow-up mark after reopening the night.
 - Make a representative earthshine recording the next lunar validation milestone. Replay the same span with candidate settings under consideration for Feature-26. Count candidates and clips requiring review on the original data. In separate marked trials, report flashes recovered out of those injected, with their positions, amplitudes and durations. Use both measurements when choosing an observing profile. [Open lunar calibration work](docs/feature-9-validation.md)
-
----
-
-## Feature-57 — Follow-up on Lunar Atlas tracking fixes
-
-*Reviewed on 1 December 2026 at `01dd753`.* [Original findings and fixes](implemented%20features.md#feature-57--lunar-atlas-tracking-and-settling)
-
-- The original 28 px jump at 5.000 s now leaves the tracker **Settling** with no automatic solve request. The next 28 px step enters **Moving**. A 192 × 160 solve reference paired with a 256 × 160 live frame now returns no match and leaves the tracker **Settling**. The window now compares live drift with the last shift sent to the overlay, so subpixel steps accumulate toward a redraw. [Steady-sample gate](src/display/lunar_atlas.cpp#L1267) · [Solve-reference geometry](src/display/lunar_atlas.cpp#L1004) · [Overlay update](src/ui/mainwindow_atlas.cpp#L221)
-- On the original 30-second lunar ping-pong replay, the tracker stayed locked for all 353 samples after the middle simulated solve point. This included both playback reversals. [Locked tracking](src/display/lunar_atlas.cpp#L1152)
-- A Windows Qt window replay verified the EOF fix with a steady 6.25 s recording. **Identify Moon** was pressed during playback and the successful local solve was retained when playback ended. [Natural end handler](src/ui/mainwindow.cpp#L4266) · [Solve completion](src/ui/mainwindow_atlas.cpp#L376)
-
-### Open finding
-
-- **P2 — A new same-size recording can inherit the previous recording's lock and five-second wait.** The window preserves Atlas state at natural EOF and resets the preview on the next Start, but leaves the tracker, buffered frames and pending solve generation in place. In the same window, opening a second 0.75 s recording with mirrored terrain left **Identify Moon** enabled after 250 ms and at its EOF. The panel still reported **Locked** with the previous solve. Keep the EOF result for inspection, and clear the Atlas state and invalidate outstanding results when a new stream starts. Add an end-to-end regression that opens two recordings in the same window. The existing short-clip test starts with a fresh window and only covers that case. [Source start](src/ui/mainwindow.cpp#L3764) · [Choosing a recording](src/ui/mainwindow.cpp#L3905) · [Identify gate](src/ui/mainwindow_atlas.cpp#L129) · [Short-clip test](tests/lunar_atlas_tests.cpp#L1263)
-
-## Feature-58 — Follow-up on local solver fixes
-
-*Reviewed on 1 December 2026 at `01dd753`.* [Original findings and fixes](implemented%20features.md#feature-58--local-offline-lunar-plate-solver-lunar-atlas--flash-reports)
-
-### Verified fixes
-
-- Repeated the original 32 px translation test and evaluated the JavaScript from both generated flash worksheets. The two measurements of the same terrain now differ by **1.6 km** (about **0.22 px** in this fixture), down from **237 km**. The 290 px near-full disk that previously failed also solved, with a radius of 144.98 px for the 145 px reference and a correlation of 0.855. [Trigger registration](src/recording/flash_photometry.cpp#L289) · [Projection mapping](src/recording/flash_review.html#L449) · [Albedo search](src/display/local_lunar_solver.cpp#L934)
-- Undated local results carry an estimate flag and omit Sun altitude. Cached matches now use the orientation of the image that was actually matched. The Atlas fallback, Atlas display and worksheet embedding call the same acceptance function. The solve worker is owned by the window, and local solve and map-load errors are caught. [Local result metadata](src/display/local_lunar_solver.cpp#L998) · [Cached geometry](src/display/local_lunar_solver.cpp#L890) · [Acceptance](src/display/lunar_atlas.cpp#L252) · [Solve worker](src/ui/mainwindow_atlas.cpp#L338)
-- The Release build and all 27 CTest suites passed. The trial ZIP passed the new packaged map check, which loads the maps beside the executable and solves a test image. An EventWriter probe also verified that the background worker can add the solution after the raw clip and worksheets are available. [Package check](packaging/check_package.ps1#L77) · [Background solve](src/recording/event_writer.cpp#L526)
-
-### Open findings
-
-- **P2 — A missing trigger frame can still receive definite lunar coordinates.** When a trigger frame is absent from the clip, the worksheet code substitutes the first frame and tries to register it. The original trigger's pixel coordinates are then projected as though they came from that substitute frame. A controlled clip with a third trigger whose index was absent produced `trigger_stack_registered: true` and a numeric lunar position. A fallback frame can supply an illustrative image. Only the actual trigger frame can establish the trigger transform, so omit its crosshair and coordinates when that frame is missing. [Trigger lookup](src/recording/flash_photometry.cpp#L244) · [Registration flag](src/recording/flash_photometry.cpp#L289)
-- **P2 — Closing after evidence is saved can silently cancel its offline solve.** The background queue evicts the oldest job when four are pending, and shutdown clears the queue and cancels work in progress. Neither path records why a worksheet has no local result. In an EventWriter probe where the evidence queue had finished before shutdown, the raw clip and all three worksheets survived but none received a solve. A second copy left running eventually received all three. Keep evidence completion independent of solving, and make the worksheet distinguish pending, skipped, cancelled and no-match outcomes. Let queued solves finish on normal close or provide a way to resume them. [Queue admission](src/recording/event_writer.cpp#L505) · [Shutdown](src/recording/event_writer.cpp#L725) · [Worksheet without a local result](src/recording/flash_review.html#L670)
-- **P2 — The online re-solve labels the exported coordinates as dated ephemeris.** The worksheet sends only the image in the SkySolver request and sets `undated_estimate: false` unconditionally in the browser. The candidate CSV then reports `dated (ephemeris libration)`. A mocked response reproduced those exact CSV fields. Preserve the online service name and leave timing provenance unknown unless the service supplies it. Use the dated and estimated labels for local results that establish those states. [Online request](src/recording/flash_review.html#L558) · [CSV fields](src/recording/flash_review.html#L212)
-- **P3 — Replacing a cancelled solve can still block the preview.** The next Identify request joins the previous worker on the GUI thread. The worker can be inside stack generation or waiting for the same solver mutex held by a flash job, where the generation check cannot interrupt the wait. The same wait can affect shutdown. Make worker completion asynchronous during Preview and check cancellation at the stack and lock boundaries. Verify responsiveness when restarting during a cold solve or a background flash solve. [UI join](src/ui/mainwindow_atlas.cpp#L338) · [Shared solver lock](src/display/local_lunar_solver.cpp#L715) · [Window destruction](src/ui/mainwindow.cpp#L996)
-
-The shared solver and quantized slopes reduce resident map memory to about 55.6 MiB, plus render buffers, caches and queued JPEGs. Those allocations remain outside the shared image budget. The earlier recommendation to exercise back-to-back flash clips under a constrained memory budget remains open. [Map storage](src/display/local_lunar_solver.cpp#L343) · [Flash job payload](src/recording/flash_photometry.h#L12)
 
 ---
 

@@ -321,10 +321,15 @@ bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
 }
 
 MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
-    const Frame& refFrame, bool includeGlareFlat, int maxSampledFrames)
+    const Frame& refFrame, bool includeGlareFlat, int maxSampledFrames,
+    const std::atomic<uint64_t>* activeGeneration, uint64_t expectedGeneration)
 {
     MoonSolveStack result;
-    if (frames.empty() || refFrame.width < 8 || refFrame.height < 8)
+    const auto isCancelled = [&]() {
+        return activeGeneration
+            && activeGeneration->load(std::memory_order_acquire) != expectedGeneration;
+    };
+    if (frames.empty() || refFrame.width < 8 || refFrame.height < 8 || isCancelled())
         return result;
 
     const size_t total = frames.size();
@@ -347,6 +352,8 @@ MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
     int count = 0;
     for (size_t idx = 0; idx < total; idx += step)
     {
+        if (isCancelled())
+            return {};
         const Frame& f = *frames[idx];
         if (f.width != refFrame.width || f.height != refFrame.height)
             continue;
@@ -378,6 +385,8 @@ MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
             ++count;
         }
     }
+    if (isCancelled())
+        return {};
     if (count == 0)
     {
         acc = refGray.clone();

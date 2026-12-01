@@ -343,7 +343,8 @@ QString defaultLunarMapDirectory(bool allowSourceFallback)
 // Private OpenCV state for LocalLunarSolver so OpenCV stays out of the public header.
 struct LocalLunarSolver::Impl
 {
-    mutable std::mutex mutex;
+    mutable std::timed_mutex mutex;
+    std::atomic<bool> mapsReady{false};
     QString loadedDir;
     cv::Mat albedo; // 8-bit grayscale nearside [-105..+105] (~19.6 MB)
     cv::Mat gradE;  // 16-bit signed fixed-point East slope (m/m * kSlopeQuantScale, ~19.4 MB)
@@ -571,7 +572,7 @@ LocalLunarSolver::~LocalLunarSolver() = default;
 bool LocalLunarSolver::loadMaps(const QString& mapDir, QString* errorOut)
 try
 {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
+    std::lock_guard<std::timed_mutex> lock(impl_->mutex);
     const QString dir = mapDir.isEmpty() ? defaultLunarMapDirectory() : mapDir;
     if (dir.isEmpty())
     {
@@ -626,6 +627,7 @@ try
     impl_->gradN = std::move(gN);
     impl_->loadedDir = dir;
     impl_->cache.clear();
+    impl_->mapsReady.store(true, std::memory_order_release);
     return true;
 }
 catch (const std::exception& e)
@@ -643,8 +645,7 @@ catch (...)
 
 bool LocalLunarSolver::isReady() const
 {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return !impl_->albedo.empty() && !impl_->gradE.empty();
+    return impl_->mapsReady.load(std::memory_order_acquire);
 }
 
 LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarSolveOptions& options)
@@ -712,7 +713,20 @@ try
         baseEph.phaseName = QStringLiteral("unknown phase");
     }
 
-    std::lock_guard<std::mutex> lock(impl_->mutex);
+    std::unique_lock<std::timed_mutex> lock(impl_->mutex, std::defer_lock);
+    while (!lock.try_lock_for(std::chrono::milliseconds(20)))
+    {
+        if (isCancelled())
+        {
+            out.error = QStringLiteral("Solve cancelled.");
+            return out;
+        }
+    }
+    if (isCancelled())
+    {
+        out.error = QStringLiteral("Solve cancelled.");
+        return out;
+    }
 
     auto siftCam = cv::SIFT::create(3000, 3, 0.02);
     cv::FlannBasedMatcher flann(cv::makePtr<cv::flann::KDTreeIndexParams>(5),
@@ -1055,7 +1069,7 @@ try
         return {};
     if (!isReady() && !loadMaps())
         return {};
-    std::lock_guard<std::mutex> lock(impl_->mutex);
+    std::lock_guard<std::timed_mutex> lock(impl_->mutex);
     const CachedSynthetic& syn = impl_->getOrRender(eph, std::clamp(radiusPx, 120.0, 600.0), shaded);
     if (syn.image.empty())
         return {};

@@ -506,21 +506,44 @@ void EventWriter::enqueueFlashSolve(PendingFlashSolve job)
 {
     if (job.htmlPaths.isEmpty())
         return;
-    std::lock_guard lock(flashSolveMutex_);
-    if (flashSolveEnded_)
-        return;
-    if (!localLunarSolver_)
-        localLunarSolver_ = std::make_shared<LocalLunarSolver>();
-    // Keep at most 4 pending optional solve jobs so memory stays strictly bounded during bursts.
-    constexpr size_t kMaxPendingFlashSolves = 4;
-    while (flashSolveQueue_.size() >= kMaxPendingFlashSolves)
-        flashSolveQueue_.pop_front();
-    flashSolveQueue_.push_back(std::move(job));
-    if (!flashSolveThread_.joinable())
+    std::vector<QStringList> evictedHtml;
+    bool ended = false;
     {
-        flashSolveThread_ = std::jthread([this](std::stop_token st) { runFlashSolver(st); });
+        std::lock_guard lock(flashSolveMutex_);
+        ended = flashSolveEnded_;
+        if (ended)
+        {
+            evictedHtml.push_back(job.htmlPaths);
+        }
+        else
+        {
+            if (!localLunarSolver_)
+                localLunarSolver_ = std::make_shared<LocalLunarSolver>();
+            // Keep at most 4 pending optional solve jobs so memory stays strictly bounded during bursts.
+            constexpr size_t kMaxPendingFlashSolves = 4;
+            while (flashSolveQueue_.size() >= kMaxPendingFlashSolves)
+            {
+                evictedHtml.push_back(std::move(flashSolveQueue_.front().htmlPaths));
+                flashSolveQueue_.pop_front();
+            }
+            flashSolveQueue_.push_back(std::move(job));
+            if (!flashSolveThread_.joinable())
+            {
+                flashSolveThread_ = std::jthread([this](std::stop_token st) { runFlashSolver(st); });
+            }
+        }
     }
-    flashSolveCv_.notify_one();
+    if (!evictedHtml.empty())
+    {
+        const QString status = ended ? QStringLiteral("cancelled") : QStringLiteral("skipped_queue_full");
+        const QString note = ended
+            ? QStringLiteral("Offline lunar solve was cancelled when SeleneWatch closed.")
+            : QStringLiteral("Skipped during a clip burst to keep evidence writing responsive.");
+        for (const QStringList& paths : evictedHtml)
+            (void)updateFlashSolveStatus(paths, status, note);
+    }
+    if (!ended)
+        flashSolveCv_.notify_one();
 }
 
 void EventWriter::runFlashSolver(std::stop_token stopToken)
@@ -733,9 +756,11 @@ void EventWriter::shutdown()
         ready_.notify_all();
         thread_.join();
     }
+    std::deque<PendingFlashSolve> cancelledJobs;
     {
         std::lock_guard<std::mutex> lock(flashSolveMutex_);
         flashSolveEnded_ = true;
+        cancelledJobs = std::move(flashSolveQueue_);
         flashSolveQueue_.clear();
         ++flashSolveGen_;
         if (flashSolveThread_.joinable())
@@ -744,6 +769,11 @@ void EventWriter::shutdown()
     flashSolveCv_.notify_all();
     if (flashSolveThread_.joinable())
         flashSolveThread_.join();
+    for (const PendingFlashSolve& job : cancelledJobs)
+    {
+        (void)updateFlashSolveStatus(job.htmlPaths, QStringLiteral("cancelled"),
+            QStringLiteral("Offline lunar solve was cancelled when SeleneWatch closed."));
+    }
 }
 
 void EventWriter::deliver(const ClipWriteResult& result)

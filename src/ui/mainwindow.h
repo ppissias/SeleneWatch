@@ -20,9 +20,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <thread>
 
@@ -619,7 +622,12 @@ private:
     int lunarAtlasSelectedIndex_{-1};
     bool lunarAtlasStacking_{false};
     std::atomic<uint64_t> lunarAtlasSolveGen_{0};
+    std::mutex lunarAtlasWorkerMutex_;
+    std::condition_variable lunarAtlasWorkerCv_;
+    std::function<void()> lunarAtlasPendingJob_;
+    bool lunarAtlasWorkerStop_{false};
     std::jthread lunarAtlasWorker_;
+    void runLunarAtlasWorker();
     FramePtr lunarAtlasPendingRef_;
     std::chrono::steady_clock::time_point lunarAtlasLastSample_{};
     std::chrono::steady_clock::time_point lunarAtlasLastAutoSolve_{};
