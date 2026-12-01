@@ -76,9 +76,11 @@ struct LunarView
     double phaseFraction{0.0};
     bool waxing{false};
 
-    // Frame center selenographic position and which stretch variant succeeded.
+    // Frame center selenographic position, stretch variant, and date provenance.
     std::optional<SelenographicCoord> frameCenter;
     QString variant;
+    // True when solved without a reliable capture UTC (sub-Earth libration assumed 0, 0).
+    bool undatedEstimate{false};
 
     // Projects a selenographic point into native frame pixels with optional live drift shift.
     [[nodiscard]] inline std::optional<QPointF> project(double lonDeg, double latDeg,
@@ -218,6 +220,15 @@ struct AtlasAnchorMatch
 // the submitted solve image size back to the native camera frame size.
 [[nodiscard]] LunarView parseSkySolverMoonResponse(const QByteArray& jsonBytes,
     int solveWidth, int solveHeight, int nativeWidth, int nativeHeight, const QString& variant = {});
+
+// Single acceptance decision shared by local solving, SkySolver fallback, and display:
+// checks validity, confidence, and runner-up ambiguity before publishing coordinates.
+[[nodiscard]] bool isAcceptableLunarSolution(const LunarView& view);
+
+// Measures native-pixel translation (dx, dy) of frame relative to refFrame via immutable
+// windowed phase correlation; returns false if dimensions differ or match is unreliable.
+[[nodiscard]] bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
+    double& dxOut, double& dyOut, double& corrOut);
 
 // Builds an aligned mean stack from frames (referenced to refFrame) and encodes
 // natural, CLAHE, and optional glare-flattened JPEGs for SkySolver.

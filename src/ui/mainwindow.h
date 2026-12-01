@@ -18,11 +18,13 @@
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QMainWindow>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <future>
 #include <memory>
 #include <optional>
+#include <thread>
 
 class QAction;
 class QActionGroup;
@@ -139,9 +141,13 @@ private:
     void onRecordingChanged();
     // The recording's line under the capture mode, or none.
     [[nodiscard]] QString recordingReadout() const;
+
     [[nodiscard]] static ObservingSite savedSite();
     static void saveSite(const ObservingSite& site, bool ntp, const QString& server);
 public:
+    // Loads and exercises the packaged offline NASA lunar maps beside the executable
+    // (no repository fallback); used by packaging/check_package.ps1 via --check-lunar-maps.
+    [[nodiscard]] static bool verifyBundledLunarSolver(QString* errorOut = nullptr);
     // Saves the site and the clock check and hands them to the session; the
     // dialog's OK, and the window test.
     void applySite(const ObservingSite& site, bool ntp, const QString& server);
@@ -605,12 +611,15 @@ private:
     std::vector<ProjectedLunarFeature> lunarAtlasFeatures_;
     double lunarAtlasDriftDx_{0.0};
     double lunarAtlasDriftDy_{0.0};
+    double lunarAtlasRenderedDriftDx_{0.0};
+    double lunarAtlasRenderedDriftDy_{0.0};
     bool lunarAtlasDimmed_{false};
     bool lunarAtlasOverlayHidden_{false};
     int lunarAtlasHoveredIndex_{-1};
     int lunarAtlasSelectedIndex_{-1};
     bool lunarAtlasStacking_{false};
-    uint64_t lunarAtlasSolveGen_{0};
+    std::atomic<uint64_t> lunarAtlasSolveGen_{0};
+    std::jthread lunarAtlasWorker_;
     FramePtr lunarAtlasPendingRef_;
     std::chrono::steady_clock::time_point lunarAtlasLastSample_{};
     std::chrono::steady_clock::time_point lunarAtlasLastAutoSolve_{};

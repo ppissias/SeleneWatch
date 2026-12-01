@@ -2,7 +2,7 @@
 #include "display/lunar_atlas.h"
 #include "recording/flash_photometry.h"
 #include "recording/recording_reader.h"
-#include "recording/recording_writer.h"
+#include "recording/ser_writer.h"
 #include "ui/lunar_atlas_client.h"
 #include "ui/lunar_atlas_panel.h"
 #include "ui/mainwindow.h"
@@ -33,7 +33,7 @@
 
 namespace
 {
-FramePtr makeTexturedFrame(int w, int h, int shiftX, int shiftY, uint64_t index,
+FramePtr makeTexturedFrame(int w, int h, double shiftX, double shiftY, uint64_t index,
     std::chrono::system_clock::time_point ts = std::chrono::system_clock::now())
 {
     auto f = std::make_shared<Frame>();
@@ -673,6 +673,36 @@ private slots:
         const AtlasAnchorMatch staleMatch = tracker.anchorToSolvedFrame(slewed, cloud);
         QVERIFY(!staleMatch.matched);
         QVERIFY(tracker.state() != AtlasTrackState::Locked);
+
+        // 8. Feature-57 review P2: mismatched frame dimensions in anchorToSolvedFrame must be rejected.
+        auto differentSize = makeTexturedFrame(256, 160, 0, 0, 50);
+        const AtlasAnchorMatch dimMismatch = tracker.anchorToSolvedFrame(makeTexturedFrame(192, 160, 0, 0, 51), differentSize);
+        QVERIFY(!dimMismatch.matched);
+        QVERIFY(tracker.state() != AtlasTrackState::Locked);
+
+        // 9. Feature-57 review P2: a pan starting right on the 5.0 s settling boundary must NOT
+        //    enter ReadyToSolve or request auto-solve; a second pan sample enters Moving.
+        tracker.reset();
+        FramePtr base = makeTexturedFrame(384, 288, 0, 0, 60);
+        for (int i = 0; i < 35; ++i)
+        {
+            t += std::chrono::milliseconds(140);
+            upd = tracker.onFrame(base, t);
+        }
+        QCOMPARE(upd.state, AtlasTrackState::Settling);
+        QVERIFY(upd.steadySeconds >= 4.7 && upd.steadySeconds < 5.0);
+        // First pan jump right at >= 5.0 s: preserves elapsed timer, must NOT trigger ReadyToSolve!
+        t += std::chrono::milliseconds(200);
+        upd = tracker.onFrame(makeTexturedFrame(384, 288, 28, 0, 61), t);
+        QCOMPARE(upd.state, AtlasTrackState::Settling);
+        QVERIFY(!upd.canIdentify);
+        QVERIFY(!upd.shouldAutoSolve);
+        // Second pan jump immediately transitions to Moving.
+        t += std::chrono::milliseconds(140);
+        upd = tracker.onFrame(makeTexturedFrame(384, 288, 56, 0, 62), t);
+        QCOMPARE(upd.state, AtlasTrackState::Moving);
+        QVERIFY(!upd.canIdentify);
+        QVERIFY(!upd.shouldAutoSolve);
     }
 
     void realLunarPingPongReplayStaysLockedWithoutFlicker()
@@ -902,13 +932,25 @@ private slots:
             QVERIFY2(std::abs(view.scaleKmPerPx - 0.341) < 0.02, qPrintable(QString("scale=%1").arg(view.scaleKmPerPx)));
             QCOMPARE(view.parity, 1);
 
-            // Confirm Aristoteles & Eudoxus project cleanly inside the frame.
+            // Confirm Aristoteles & Eudoxus project cleanly inside the frame with accurate separation.
             const auto features = projectVisibleLunarFeatures(view, w, h, LunarAtlasFilter{}, 0.0, 0.0, 30);
-            bool sawAristoteles = false;
+            std::optional<QPointF> pAristoteles, pEudoxus;
             for (const auto& pf : features)
-                if (pf.feature && QString::fromUtf8(pf.feature->name) == "Aristoteles")
-                    sawAristoteles = true;
-            QVERIFY2(sawAristoteles, "Expected Aristoteles inside Moon_171311.ser field");
+            {
+                if (!pf.feature)
+                    continue;
+                const QString name = QString::fromUtf8(pf.feature->name);
+                if (name == "Aristoteles")
+                    pAristoteles = pf.position;
+                else if (name == "Eudoxus")
+                    pEudoxus = pf.position;
+            }
+            QVERIFY2(pAristoteles.has_value(), "Expected Aristoteles inside Moon_171311.ser field");
+            QVERIFY2(pEudoxus.has_value(), "Expected Eudoxus inside Moon_171311.ser field");
+            // True selenographic chord between Aristoteles (50.24N, 17.32E) and Eudoxus (44.27N, 16.23E)
+            // is ~182 km, foreshortened slightly at 50N; projected pixel spacing must match solved scale.
+            const double sepPx = std::hypot(pAristoteles->x() - pEudoxus->x(), pAristoteles->y() - pEudoxus->y());
+            QVERIFY2(sepPx > 250.0 && sepPx < 600.0, qPrintable(QString("Aristoteles-Eudoxus sep=%1 px").arg(sepPx)));
 
             // Confirm local solver attribution appears in text & JSON exports.
             LunarAtlasRecordingSnapshot snap;
@@ -947,7 +989,8 @@ private slots:
             QVERIFY2(std::abs(view.scaleKmPerPx - 1.50) < 0.08, qPrintable(QString("scale=%1").arg(view.scaleKmPerPx)));
             QVERIFY2(std::abs(std::abs(view.rhoDeg) - 161.0) < 3.0, qPrintable(QString("rho=%1").arg(view.rhoDeg)));
 
-            // 5. Verify lunar impact flash report (flash-1.html) automatically embeds offline local_solve!
+            // 5. Verify lunar impact flash report (flash-1.html) automatically embeds offline local_solve
+            //    with undated_estimate flagged (AVI has no capture UTC), and test async PendingFlashSolve too.
             QTemporaryDir flashDir;
             QVERIFY(flashDir.isValid());
             EventClip clip;
@@ -966,14 +1009,296 @@ private slots:
             tp.boxWidth = 9;
             tp.boxHeight = 9;
             clip.triggers.push_back(tp);
-            const QString photNote = writeFlashPhotometry(QDir(flashDir.path()), clip);
+            PendingFlashSolve pending;
+            const QString photNote = writeFlashPhotometry(QDir(flashDir.path()), clip, nullptr, &pending);
             QVERIFY2(photNote.contains("1 candidate"), qPrintable(photNote));
+            QVERIFY(!pending.htmlPaths.isEmpty());
+            QVERIFY(applyOfflineFlashSolve(pending, solver));
             QFile htmlFile(QDir(flashDir.path()).filePath("flash-1.html"));
             QVERIFY(htmlFile.open(QIODevice::ReadOnly));
             const QString html = QString::fromUtf8(htmlFile.readAll());
             QVERIFY2(html.contains("\"local_solve\""), "Expected offline local_solve embedded in flash-1.html");
             QVERIFY(html.contains("local-offline (NASA LRO/LOLA)"));
+            QVERIFY2(html.contains("\"undated_estimate\":true"), "Undated AVI flash solve must be flagged as estimated");
+            QVERIFY2(html.contains("\"trigger_stack_registered\":true"), "Registered trigger must be marked true");
         }
+    }
+
+    void reviewRegressionTestsSmallDiskCacheUndatedAndMultiTrigger()
+    {
+        auto makeUtc = [](int y, int mo, int d, int h, int mi, int s) {
+            std::tm tm{};
+            tm.tm_year = y - 1900;
+            tm.tm_mon = mo - 1;
+            tm.tm_mday = d;
+            tm.tm_hour = h;
+            tm.tm_min = mi;
+            tm.tm_sec = s;
+#if defined(_WIN32)
+            return std::chrono::system_clock::from_time_t(_mkgmtime(&tm));
+#else
+            return std::chrono::system_clock::from_time_t(timegm(&tm));
+#endif
+        };
+
+        // 1. Unified acceptance check rejects ambiguous runner-up ties even if solved == true.
+        LunarView ambig;
+        ambig.valid = true;
+        ambig.solved = true;
+        ambig.path = "local-shaded";
+        ambig.radiusPx = 500.0;
+        ambig.confidence = 0.52;
+        ambig.runnerUp = 0.49;
+        QVERIFY(!isAcceptableLunarSolution(ambig));
+        ambig.runnerUp = 0.30;
+        QVERIFY(isAcceptableLunarSolution(ambig));
+
+        const QString mapDir = defaultLunarMapDirectory();
+        QVERIFY(!mapDir.isEmpty());
+        LocalLunarSolver solver;
+        QVERIFY(solver.loadMaps(mapDir));
+
+        // 2. Small near-full disk (290 px diameter, R = 145 px, >99% lit) solves both with
+        //    optics scale and blind, and measures landmark placement accuracy across the disk.
+        const auto fullUtc = makeUtc(2018, 7, 27, 20, 14, 49);
+        const LunarEphemeris fullEph = computeLunarEphemeris(fullUtc);
+        QVERIFY(fullEph.phaseFraction > 0.99);
+        MoonSolveStack smallDisk;
+        smallDisk.width = smallDisk.nativeWidth = 640;
+        smallDisk.height = smallDisk.nativeHeight = 640;
+        smallDisk.stackedFrames = 1;
+        smallDisk.naturalJpegB64 = solver.renderSyntheticMoonJpeg(fullEph, 145.0, 640, 640, false, 24.0, 1);
+        QVERIFY(!smallDisk.naturalJpegB64.isEmpty());
+
+        LocalLunarSolveOptions smallOpts;
+        smallOpts.utc = fullUtc;
+        smallOpts.timestampReliable = true;
+        smallOpts.arcsecPerPixel = (1737.4 / 145.0) / fullEph.kmPerArcsec;
+        const LunarView smallWithOpt = solver.solve(smallDisk, smallOpts);
+        QVERIFY2(isAcceptableLunarSolution(smallWithOpt), qPrintable("Small 290px disk with optics failed: " + smallWithOpt.error));
+        QVERIFY2(std::abs(smallWithOpt.radiusPx - 145.0) < 3.0, qPrintable(QString("R=%1").arg(smallWithOpt.radiusPx)));
+
+        smallOpts.arcsecPerPixel.reset();
+        const LunarView smallBlind = solver.solve(smallDisk, smallOpts);
+        QVERIFY2(isAcceptableLunarSolution(smallBlind), qPrintable("Small 290px disk blind failed: " + smallBlind.error));
+
+        // Measure landmark placement residuals against ground-truth geometry at center, mid-disk, and near-limb.
+        LunarView truth;
+        truth.valid = true;
+        truth.cx = 320.0;
+        truth.cy = 320.0;
+        truth.radiusPx = 145.0;
+        truth.rhoDeg = 24.0;
+        truth.parity = 1;
+        truth.lon0Deg = fullEph.lon0Deg;
+        truth.lat0Deg = fullEph.lat0Deg;
+        for (const auto& [lon, lat] : std::vector<std::pair<double, double>>{
+                 {-1.84, -9.16},   // Ptolemaeus (center)
+                 {-20.08, 9.62},   // Copernicus (mid-disk)
+                 {-11.22, -43.30}, // Tycho (mid-south)
+                 {61.04, -8.86}})  // Langrenus (near eastern limb)
+        {
+            const auto pTrue = truth.project(lon, lat);
+            const auto pFit = smallWithOpt.project(lon, lat);
+            QVERIFY(pTrue && pFit);
+            const double errPx = std::hypot(pTrue->x() - pFit->x(), pTrue->y() - pFit->y());
+            QVERIFY2(errPx < 2.5, qPrintable(QString("Landmark (%1,%2) err=%3 px").arg(lon).arg(lat).arg(errPx)));
+        }
+
+        // 3. Undated solve provenance: must set undatedEstimate, cap verdict, and omit fabricated Sun angle.
+        LocalLunarSolveOptions undatedOpts;
+        undatedOpts.timestampReliable = false;
+        const LunarView undatedView = solver.solve(smallDisk, undatedOpts);
+        QVERIFY(isAcceptableLunarSolution(undatedView));
+        QVERIFY(undatedView.undatedEstimate);
+        QCOMPARE(undatedView.verdict, QString("estimated (no UTC)"));
+        QVERIFY(!undatedView.hasSun);
+        LunarAtlasRecordingSnapshot undatedSnap;
+        undatedSnap.baseImage = QImage(640, 640, QImage::Format_RGB32);
+        undatedSnap.overlay.view = undatedView;
+        QVERIFY(formatLunarAtlasText(undatedSnap, "test", "rec", "").contains("libration_assumed: yes"));
+        QVERIFY(formatLunarAtlasJson(undatedSnap, "test", "rec", "").contains("\"undated_estimate\": true"));
+
+        // 4. Cold vs warm template cache consistency: warm cache at nearby epoch must report the
+        //    actual matched template orientation and match cold-cache landmark positions within < 2 px.
+        const auto gibbUtc = makeUtc(2015, 12, 21, 16, 13, 25);
+        const LunarEphemeris gibbEph = computeLunarEphemeris(gibbUtc);
+        MoonSolveStack gibbDisk;
+        gibbDisk.width = gibbDisk.nativeWidth = 640;
+        gibbDisk.height = gibbDisk.nativeHeight = 640;
+        gibbDisk.stackedFrames = 1;
+        gibbDisk.naturalJpegB64 = solver.renderSyntheticMoonJpeg(gibbEph, 240.0, 640, 640, true, 12.0, 1);
+
+        LocalLunarSolver coldSolver;
+        QVERIFY(coldSolver.loadMaps(mapDir));
+        LocalLunarSolveOptions gibbOpts;
+        gibbOpts.utc = gibbUtc;
+        gibbOpts.timestampReliable = true;
+        const LunarView coldView = coldSolver.solve(gibbDisk, gibbOpts);
+        QVERIFY(isAcceptableLunarSolution(coldView));
+
+        // Warm another solver with an epoch 20 minutes earlier (within 0.10 deg cache tolerance), then solve gibbUtc.
+        LocalLunarSolver warmSolver;
+        QVERIFY(warmSolver.loadMaps(mapDir));
+        LocalLunarSolveOptions earlierOpts = gibbOpts;
+        earlierOpts.utc = gibbUtc - std::chrono::minutes(20);
+        (void)warmSolver.solve(gibbDisk, earlierOpts);
+        const LunarView warmView = warmSolver.solve(gibbDisk, gibbOpts);
+        QVERIFY(isAcceptableLunarSolution(warmView));
+        const auto pCold = coldView.project(17.32, 50.24); // Aristoteles
+        const auto pWarm = warmView.project(17.32, 50.24);
+        QVERIFY(pCold && pWarm);
+        QVERIFY2(std::hypot(pCold->x() - pWarm->x(), pCold->y() - pWarm->y()) < 2.0,
+            qPrintable(QString("Cold/warm mismatch: %1 px").arg(std::hypot(pCold->x() - pWarm->x(), pCold->y() - pWarm->y()))));
+
+        // 5. Multi-trigger flash registration (P1 fix): two triggers on the exact same feature with
+        //    a (+32, -16) px frame shift between them must register to the same stack coordinate,
+        //    and an unregistrable trigger frame must mark trigger_stack_registered = false.
+        auto fTrig1 = makeTexturedFrame(384, 288, 0, 0, 10);
+        auto fTrig2 = makeTexturedFrame(384, 288, 32, -16, 11);
+        auto fBlank = std::make_shared<Frame>();
+        fBlank->width = 384;
+        fBlank->height = 288;
+        fBlank->format = PixelFormat::Mono8;
+        fBlank->significantBits = 8;
+        fBlank->frameIndex = 12;
+        fBlank->data.assign(384 * 288, 10);
+
+        double dx2 = 0.0, dy2 = 0.0, corr2 = 0.0;
+        QVERIFY(measureFrameShiftToReference(*fTrig1, *fTrig2, dx2, dy2, corr2));
+        QVERIFY2(std::abs(dx2 - 32.0) < 1.0 && std::abs(dy2 - (-16.0)) < 1.0,
+            qPrintable(QString("dx=%1 dy=%2").arg(dx2).arg(dy2)));
+        double dxB = 0.0, dyB = 0.0, corrB = 0.0;
+        QVERIFY(!measureFrameShiftToReference(*fTrig1, *fBlank, dxB, dyB, corrB));
+
+        QTemporaryDir multiDir;
+        QVERIFY(multiDir.isValid());
+        EventClip multiClip;
+        multiClip.captureSettings.target = Target::Moon;
+        multiClip.frames = {fTrig1, fTrig2, fBlank};
+        auto makeTrig = [](uint64_t idx, int x, int y) {
+            ClipTrigger t;
+            t.kind = TriggerKind::Automatic;
+            t.change = ChangeKind::Rise;
+            t.onsetFrameIndex = idx;
+            t.triggerFrameIndex = idx;
+            t.peakX = x;
+            t.peakY = y;
+            t.boxX = x - 3;
+            t.boxY = y - 3;
+            t.boxWidth = 7;
+            t.boxHeight = 7;
+            return t;
+        };
+        multiClip.triggers = {
+            makeTrig(10, 180, 140),
+            makeTrig(11, 180 + 32, 140 - 16),
+            makeTrig(12, 180, 140),
+        };
+        const QString multiNote = writeFlashPhotometry(QDir(multiDir.path()), multiClip, &solver);
+        QVERIFY2(multiNote.contains("3 candidate"), qPrintable(multiNote));
+
+        auto extractDataJson = [](const QString& path) -> QJsonObject {
+            QFile f(path);
+            if (!f.open(QIODevice::ReadOnly)) return {};
+            const QByteArray raw = f.readAll();
+            const QByteArray tag = "<script id=\"data\" type=\"application/json\">";
+            const qsizetype s = raw.indexOf(tag);
+            const qsizetype e = raw.indexOf("</script>", s + tag.size());
+            if (s < 0 || e < 0) return {};
+            return QJsonDocument::fromJson(raw.mid(s + tag.size(), e - s - tag.size())).object();
+        };
+        const QJsonObject d1 = extractDataJson(QDir(multiDir.path()).filePath("flash-1.html"));
+        const QJsonObject d2 = extractDataJson(QDir(multiDir.path()).filePath("flash-2.html"));
+        const QJsonObject d3 = extractDataJson(QDir(multiDir.path()).filePath("flash-3.html"));
+        QVERIFY(d1.value("trigger_stack_registered").toBool());
+        QVERIFY(d2.value("trigger_stack_registered").toBool());
+        QVERIFY(!d3.value("trigger_stack_registered").toBool());
+        const double mappedX1 = d1.value("x").toDouble() - d1.value("trigger_stack_dx").toDouble();
+        const double mappedY1 = d1.value("y").toDouble() - d1.value("trigger_stack_dy").toDouble();
+        const double mappedX2 = d2.value("x").toDouble() - d2.value("trigger_stack_dx").toDouble();
+        const double mappedY2 = d2.value("y").toDouble() - d2.value("trigger_stack_dy").toDouble();
+        QVERIFY2(std::hypot(mappedX1 - mappedX2, mappedY1 - mappedY2) < 1.0,
+            qPrintable(QString("Multi-trigger mapped delta = (%1, %2) px").arg(mappedX2 - mappedX1).arg(mappedY2 - mappedY1)));
+
+        // 6. Bundled map verification helper used by packaging/check_package.ps1 succeeds.
+        QString bundleErr;
+        QVERIFY2(MainWindow::verifyBundledLunarSolver(&bundleErr), qPrintable(bundleErr));
+    }
+
+    void shortClipRemainsDisabledAndSubpixelDriftAccumulates()
+    {
+        // 1. Subpixel drift accumulation: 0.2 px per sample over 25 samples reaches ~5 px total drift.
+        //    Tracker stays Locked and cumulative rendered-drift gating updates regularly so rendered
+        //    overlay stays within 0.35 px of live drift.
+        LunarAtlasTracker tracker;
+        const auto t0 = std::chrono::steady_clock::now();
+        auto f0 = makeTexturedFrame(384, 288, 0.0, 0.0, 1);
+        (void)tracker.onFrame(f0, t0);
+        const auto anchor = tracker.anchorToSolvedFrame(f0, f0);
+        QVERIFY(anchor.matched);
+        QCOMPARE(tracker.state(), AtlasTrackState::Locked);
+
+        double renderedDx = 0.0;
+        double renderedDy = 0.0;
+        int redraws = 0;
+        AtlasTrackUpdate lastUpd;
+        for (int i = 1; i <= 25; ++i)
+        {
+            auto fi = makeTexturedFrame(384, 288, 0.2 * i, 0.0, static_cast<uint64_t>(i + 1));
+            lastUpd = tracker.onFrame(fi, t0 + std::chrono::milliseconds(100 + i * 200));
+            QCOMPARE(lastUpd.state, AtlasTrackState::Locked);
+            if (std::hypot(lastUpd.driftDx - renderedDx, lastUpd.driftDy - renderedDy) >= 0.35)
+            {
+                renderedDx = lastUpd.driftDx;
+                renderedDy = lastUpd.driftDy;
+                ++redraws;
+            }
+        }
+        QVERIFY2(std::abs(lastUpd.driftDx - 5.0) < 0.8, qPrintable(QString("driftDx=%1").arg(lastUpd.driftDx)));
+        QVERIFY2(redraws >= 8, qPrintable(QString("Expected regular subpixel redraws, got %1").arg(redraws)));
+        QVERIFY2(std::hypot(lastUpd.driftDx - renderedDx, lastUpd.driftDy - renderedDy) < 0.35,
+            "Rendered drift must stay within 0.35 px of live drift");
+
+        // 2. Short clip (< 5 s): natural playback end leaves Identify Moon disabled.
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString serPath = QDir(tmp.path()).filePath("short_moon.ser");
+        {
+            QFile serFile(serPath);
+            QVERIFY(serFile.open(QIODevice::WriteOnly));
+            SerWriter writer(serFile);
+            QString err;
+            const auto baseUtc = std::chrono::system_clock::now();
+            auto first = makeTexturedFrame(384, 288, 0.0, 0.0, 0, baseUtc);
+            QVERIFY2(writer.start(*first, "TestCam", err, true), qPrintable(err));
+            for (int i = 0; i < 12; ++i)
+            {
+                auto fr = makeTexturedFrame(384, 288, 0.0, 0.0, static_cast<uint64_t>(i),
+                    baseUtc + std::chrono::milliseconds(i * 40));
+                QVERIFY2(writer.append(*fr, err), qPrintable(err));
+            }
+            QVERIFY2(writer.finish(err), qPrintable(err));
+        }
+
+        QCoreApplication::setOrganizationName("SeleneWatchTests");
+        QCoreApplication::setApplicationName("SeleneWatchShortClipAtlasTest");
+        QSettings().clear();
+
+        MainWindow win(nullptr, tmp.path());
+        auto* atlasBtn = win.findChild<QToolButton*>("workspaceAtlasButton");
+        auto* startBtn = win.findChild<QPushButton*>("startButton");
+        auto* stopBtn = win.findChild<QPushButton*>("stopButton");
+        auto* identifyBtn = win.findChild<QPushButton*>("atlasIdentifyButton");
+        QVERIFY(atlasBtn && startBtn && stopBtn && identifyBtn);
+
+        atlasBtn->click();
+        win.selectRecording(serPath);
+        QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 5000);
+        startBtn->click();
+        // Wait for the short (~0.5 s) clip to finish naturally.
+        QTRY_VERIFY_WITH_TIMEOUT(!stopBtn->isEnabled() && startBtn->isEnabled(), 6000);
+        QVERIFY2(!identifyBtn->isEnabled(), "Clips shorter than 5 s must keep Identify Moon disabled");
     }
 
     // Opt-in end-to-end check driving the real MainWindow in Lunar Atlas mode against

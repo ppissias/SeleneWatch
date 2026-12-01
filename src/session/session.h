@@ -183,6 +183,8 @@ public:
     bool requestRecording(bool record, uint64_t maxFrames = 0,
         std::optional<LunarAtlasRecordingSnapshot> lunarAtlas = std::nullopt,
         std::string lunarAtlasSkipReason = {});
+    // Shares a single LocalLunarSolver instance with EventWriter so NASA maps load at most once.
+    void setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver);
     // Attaches or updates a Lunar Atlas snapshot for an already-running recording.
     void setRecordingLunarAtlas(LunarAtlasRecordingSnapshot snapshot);
     // Cancels Lunar Atlas sidecar export for an active recording (e.g. when the

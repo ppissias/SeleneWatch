@@ -353,6 +353,11 @@ bool Session::requestRecording(bool record, uint64_t maxFrames,
     return true;
 }
 
+void Session::setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver)
+{
+    writer_.setLocalLunarSolver(std::move(solver));
+}
+
 void Session::setRecordingLunarAtlas(LunarAtlasRecordingSnapshot snapshot)
 {
     {

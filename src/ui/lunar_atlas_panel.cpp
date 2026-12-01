@@ -305,6 +305,8 @@ void LunarAtlasPanel::setSolution(const std::optional<LunarView>& view, std::opt
                  .arg(view->confidence, 0, 'f', 3)
                  .arg(view->runnerUp, 0, 'f', 3)
                  .arg(view->variant);
+    if (view->undatedEstimate)
+        lines << "Note: capture UTC unknown — libration assumed (0°, 0°); coordinates are approximate.";
     if (!scaleOk)
         lines << "Warning: fitted scale disagrees with configured optics; verify crater overlay.";
     solutionLabel_->setText(lines.join('\n'));

@@ -496,6 +496,59 @@ void EventWriter::setFreeSpace(FreeSpace freeSpace)
     freeSpace_ = std::move(freeSpace);
 }
 
+void EventWriter::setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver)
+{
+    std::lock_guard lock(flashSolveMutex_);
+    localLunarSolver_ = std::move(solver);
+}
+
+void EventWriter::enqueueFlashSolve(PendingFlashSolve job)
+{
+    if (job.htmlPaths.isEmpty())
+        return;
+    std::lock_guard lock(flashSolveMutex_);
+    if (flashSolveEnded_)
+        return;
+    if (!localLunarSolver_)
+        localLunarSolver_ = std::make_shared<LocalLunarSolver>();
+    // Keep at most 4 pending optional solve jobs so memory stays strictly bounded during bursts.
+    constexpr size_t kMaxPendingFlashSolves = 4;
+    while (flashSolveQueue_.size() >= kMaxPendingFlashSolves)
+        flashSolveQueue_.pop_front();
+    flashSolveQueue_.push_back(std::move(job));
+    if (!flashSolveThread_.joinable())
+    {
+        flashSolveThread_ = std::jthread([this](std::stop_token st) { runFlashSolver(st); });
+    }
+    flashSolveCv_.notify_one();
+}
+
+void EventWriter::runFlashSolver(std::stop_token stopToken)
+{
+    while (true)
+    {
+        PendingFlashSolve job;
+        std::shared_ptr<LocalLunarSolver> solver;
+        {
+            std::unique_lock lock(flashSolveMutex_);
+            flashSolveCv_.wait(lock, [&] {
+                return flashSolveEnded_ || stopToken.stop_requested() || !flashSolveQueue_.empty();
+            });
+            if (flashSolveEnded_ || stopToken.stop_requested())
+                return;
+            job = std::move(flashSolveQueue_.front());
+            flashSolveQueue_.pop_front();
+            solver = localLunarSolver_;
+        }
+        if (solver)
+        {
+            job.options.activeGeneration = &flashSolveGen_;
+            job.options.expectedGeneration = flashSolveGen_.load(std::memory_order_acquire);
+            (void)applyOfflineFlashSolve(job, *solver);
+        }
+    }
+}
+
 bool EventWriter::belowDiskReserve(const Job& job, ClipWriteResult& result) const
 {
     const uint64_t reserve = job.clip.captureSettings.diskReserveBytes;
@@ -671,17 +724,26 @@ bool EventWriter::duringMountCorrection(std::chrono::system_clock::time_point ti
 
 void EventWriter::shutdown()
 {
-    if (!thread_.joinable())
+    if (thread_.joinable())
     {
-        return;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            thread_.request_stop();
+        }
+        ready_.notify_all();
+        thread_.join();
     }
-
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        thread_.request_stop();
+        std::lock_guard<std::mutex> lock(flashSolveMutex_);
+        flashSolveEnded_ = true;
+        flashSolveQueue_.clear();
+        ++flashSolveGen_;
+        if (flashSolveThread_.joinable())
+            flashSolveThread_.request_stop();
     }
-    ready_.notify_all();
-    thread_.join();
+    flashSolveCv_.notify_all();
+    if (flashSolveThread_.joinable())
+        flashSolveThread_.join();
 }
 
 void EventWriter::deliver(const ClipWriteResult& result)
@@ -1020,9 +1082,10 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     ClipOverview overviewData;
     bool hasOverviewData = false;
     const QString overviewNote = writeOverview(clip, folder, description, &overviewData);
-    if (!localLunarSolver_)
-        localLunarSolver_ = std::make_unique<LocalLunarSolver>();
-    const QString photometryNote = writeFlashPhotometry(dir, clip, localLunarSolver_.get());
+    PendingFlashSolve pendingFlashSolve;
+    const QString photometryNote = writeFlashPhotometry(dir, clip, nullptr, &pendingFlashSolve);
+    if (!pendingFlashSolve.htmlPaths.isEmpty())
+        enqueueFlashSolve(std::move(pendingFlashSolve));
     group = groupName(description.group);
     groupFacts = description.facts;
     hasOverviewData = overviewData.mainPosition < clip.frames.size();

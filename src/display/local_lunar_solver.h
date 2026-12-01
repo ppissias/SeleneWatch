@@ -10,7 +10,9 @@
 
 #include <QtCore/QString>
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -40,6 +42,9 @@ struct LocalLunarSolveOptions
     bool allowHighResShaded{true};      // Enables 2220 px close-up shaded render (disable for fast earthshine-only solve)
     bool allowAlbedoFallback{true};     // Enables earthshine / full-disk / blind-date albedo solve
     bool allowBlindPhaseFallback{true}; // Sweeps solar phase angles when timestampReliable is false
+    // Optional generation token checked between passes so superseded/cancelled solves stop early.
+    const std::atomic<uint64_t>* activeGeneration{nullptr};
+    uint64_t expectedGeneration{0};
 };
 
 // Computes sub-Earth libration (with optional topocentric parallax when site
@@ -48,9 +53,9 @@ struct LocalLunarSolveOptions
     std::optional<double> observerLatDeg = std::nullopt,
     std::optional<double> observerLonDeg = std::nullopt);
 
-// Locates the bundled data/lunar_atlas directory beside the executable or in
-// the source tree; returns an empty string if the NASA reference maps are absent.
-[[nodiscard]] QString defaultLunarMapDirectory();
+// Locates the bundled data/lunar_atlas directory beside the executable (and, when
+// allowSourceFallback is true, in the build/source tree); returns empty if absent.
+[[nodiscard]] QString defaultLunarMapDirectory(bool allowSourceFallback = true);
 
 // Thread-safe offline lunar plate solver that loads the bundled NASA LROC/LOLA
 // nearside maps once, caches the synthetic rendered Moon and its features across
@@ -72,6 +77,12 @@ public:
     // Solves a stacked lunar image offline and returns a LunarView in native
     // camera frame pixel coordinates. Lazily loads maps on first call.
     [[nodiscard]] LunarView solve(const MoonSolveStack& stack, const LocalLunarSolveOptions& options = {});
+
+    // Renders an orthographic synthetic Moon (shaded or albedo-only) into a base64 JPEG
+    // at disk radius radiusPx inside a (width x height) frame, for package self-check and tests.
+    [[nodiscard]] QByteArray renderSyntheticMoonJpeg(const LunarEphemeris& eph,
+        double radiusPx, int width, int height, bool shaded = true,
+        double rotationDeg = 0.0, int parity = 1);
 
 private:
     struct Impl;

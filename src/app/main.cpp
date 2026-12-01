@@ -57,6 +57,16 @@ int main(int argc, char *argv[])
         return 0;
     }
     if (args.size() == 3 && args[1] == "--open-link") return openReportLink(args[2]);
+    if (args.size() == 2 && args[1] == "--check-lunar-maps")
+    {
+        QString error;
+        if (!MainWindow::verifyBundledLunarSolver(&error))
+        {
+            qCritical().noquote() << error;
+            return 1;
+        }
+        return 0;
+    }
     // These names identify the persistent Qt settings for camera, detection and display preferences.
     // SELENEWATCH_SETTINGS_NAME gives a run settings of its own: the package
     // check starts the packaged program without the observer's settings, so

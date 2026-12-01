@@ -249,6 +249,77 @@ LunarView parseSkySolverMoonResponse(const QByteArray& jsonBytes,
     return v;
 }
 
+bool isAcceptableLunarSolution(const LunarView& view)
+{
+    if (!view.valid || view.radiusPx <= 1.0 || !std::isfinite(view.cx) || !std::isfinite(view.cy))
+        return false;
+    const bool isLocal = view.path.startsWith(QStringLiteral("local"));
+    if (isLocal)
+    {
+        if (view.confidence < 0.35)
+            return false;
+        const bool unambiguous = (view.runnerUp <= 0.0)
+            || (view.confidence >= 1.25 * view.runnerUp && (view.confidence - view.runnerUp) >= 0.08);
+        if (!unambiguous)
+            return false;
+        if (view.solved)
+            return true;
+        return view.confidence >= 0.45 && view.confidence >= 1.5 * std::max(view.runnerUp, 0.001);
+    }
+    if (view.solved)
+        return view.runnerUp <= 0.0 || view.confidence >= 1.35 * view.runnerUp;
+    return view.confidence >= 0.15 && view.confidence >= 2.2 * std::max(view.runnerUp, 0.001);
+}
+
+bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
+    double& dxOut, double& dyOut, double& corrOut)
+{
+    dxOut = 0.0;
+    dyOut = 0.0;
+    corrOut = 0.0;
+    if (refFrame.width < 32 || refFrame.height < 32
+        || frame.width != refFrame.width || frame.height != refFrame.height)
+    {
+        return false;
+    }
+    if (&frame == &refFrame)
+    {
+        corrOut = 1.0;
+        return true;
+    }
+    const double alignScale = std::min(1.0, 512.0 / std::max(refFrame.width, refFrame.height));
+    cv::Mat refGray = frameToFloatGray(refFrame);
+    cv::Mat movGray = frameToFloatGray(frame);
+    cv::Mat refSmall, movSmall;
+    if (alignScale < 1.0)
+    {
+        cv::resize(refGray, refSmall, cv::Size(), alignScale, alignScale, cv::INTER_AREA);
+        cv::resize(movGray, movSmall, refSmall.size(), 0, 0, cv::INTER_AREA);
+    }
+    else
+    {
+        refSmall = refGray;
+        movSmall = movGray;
+    }
+    cv::Mat hann;
+    cv::createHanningWindow(hann, refSmall.size(), CV_32F);
+    double response = 0.0;
+    const cv::Point2d shift = safePhaseCorrelate(refSmall, movSmall, hann, &response);
+    const double dx = shift.x / alignScale;
+    const double dy = shift.y / alignScale;
+    const double maxShift = 0.30 * std::min(refFrame.width, refFrame.height);
+    if (response < 0.06 || !std::isfinite(dx) || !std::isfinite(dy)
+        || std::abs(dx) > maxShift || std::abs(dy) > maxShift)
+    {
+        corrOut = response;
+        return false;
+    }
+    dxOut = dx;
+    dyOut = dy;
+    corrOut = response;
+    return true;
+}
+
 MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
     const Frame& refFrame, bool includeGlareFlat, int maxSampledFrames)
 {
@@ -947,45 +1018,47 @@ AtlasAnchorMatch LunarAtlasTracker::anchorToSolvedFrame(const FramePtr& solvedRe
     impl_->goodAnchorSamples = 0;
     impl_->consecutiveMovingSamples = 0;
 
-    if (currentLiveFrame && currentLiveFrame.get() != solvedRefFrame.get()
-        && currentLiveFrame->width == solvedRefFrame->width
-        && currentLiveFrame->height == solvedRefFrame->height)
+    if (currentLiveFrame && currentLiveFrame.get() != solvedRefFrame.get())
     {
-        double liveScale = 1.0;
-        const cv::Mat liveSmall = toTrackMat(*currentLiveFrame, liveScale);
-        if (liveSmall.size() == impl_->anchorSmall.size())
+        if (currentLiveFrame->width == solvedRefFrame->width
+            && currentLiveFrame->height == solvedRefFrame->height)
         {
-            double corr = 0.0;
-            const cv::Point2d d = safePhaseCorrelate(impl_->anchorSmall, liveSmall, impl_->hann, &corr);
-            const double dx = d.x / impl_->anchorScale;
-            const double dy = d.y / impl_->anchorScale;
-            const bool withinLimits = std::isfinite(dx) && std::isfinite(dy)
-                && std::abs(dx) <= kMaxAxisDriftFraction * solvedRefFrame->width
-                && std::abs(dy) <= kMaxAxisDriftFraction * solvedRefFrame->height;
-            if (corr >= 0.08 && withinLimits)
+            double liveScale = 1.0;
+            const cv::Mat liveSmall = toTrackMat(*currentLiveFrame, liveScale);
+            if (liveSmall.size() == impl_->anchorSmall.size())
             {
-                impl_->lastDriftDx = dx;
-                impl_->lastDriftDy = dy;
-                state_ = AtlasTrackState::Locked;
-                result.matched = true;
-                result.driftDx = dx;
-                result.driftDy = dy;
+                double corr = 0.0;
+                const cv::Point2d d = safePhaseCorrelate(impl_->anchorSmall, liveSmall, impl_->hann, &corr);
+                const double dx = d.x / impl_->anchorScale;
+                const double dy = d.y / impl_->anchorScale;
+                const bool withinLimits = std::isfinite(dx) && std::isfinite(dy)
+                    && std::abs(dx) <= kMaxAxisDriftFraction * solvedRefFrame->width
+                    && std::abs(dy) <= kMaxAxisDriftFraction * solvedRefFrame->height;
+                if (corr >= 0.08 && withinLimits)
+                {
+                    impl_->lastDriftDx = dx;
+                    impl_->lastDriftDy = dy;
+                    state_ = AtlasTrackState::Locked;
+                    result.matched = true;
+                    result.driftDx = dx;
+                    result.driftDy = dy;
+                    result.correlation = corr;
+                    return result;
+                }
                 result.correlation = corr;
-                return result;
             }
-            // The telescope moved off the solved terrain while the solve was in flight.
-            // Refuse to draw stale labels and require a full steady settle on the new view.
-            impl_->hasAnchor = false;
-            impl_->anchorSmall.release();
-            impl_->lastDriftDx = 0.0;
-            impl_->lastDriftDy = 0.0;
-            impl_->hasSteadyStart = false;
-            impl_->buffer.clear();
-            state_ = AtlasTrackState::Settling;
-            result.matched = false;
-            result.correlation = corr;
-            return result;
         }
+        // The telescope moved off the solved terrain or frame geometry changed while solving.
+        // Refuse to draw stale labels and require a full steady settle on the new view.
+        impl_->hasAnchor = false;
+        impl_->anchorSmall.release();
+        impl_->lastDriftDx = 0.0;
+        impl_->lastDriftDy = 0.0;
+        impl_->hasSteadyStart = false;
+        impl_->buffer.clear();
+        state_ = AtlasTrackState::Settling;
+        result.matched = false;
+        return result;
     }
 
     impl_->lastDriftDx = 0.0;
@@ -1189,7 +1262,10 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
             else
             {
                 // Steady (or only an isolated single-sample seeing wobble that must not reset the timer).
-                if (!sampleMoving && stepSpeed <= kMaxSeeingJumpPxPerSec && stepCorr >= 0.06)
+                // Require an actual steady sample before entering ReadyToSolve so a solve never
+                // starts on the first frame of a pan.
+                const bool sampleSteady = !sampleMoving && stepSpeed <= kMaxSeeingJumpPxPerSec && stepCorr >= 0.06;
+                if (sampleSteady)
                 {
                     pushSteadyFrame(frame);
                     if (!impl_->hasSteadyStart)
@@ -1203,7 +1279,7 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
                 {
                     const double steadySec = std::max(0.0, std::chrono::duration<double>(now - impl_->steadySince).count());
                     upd.steadySeconds = std::min(steadySec, kSettleDurationSec);
-                    if (steadySec >= kSettleDurationSec && impl_->buffer.size() >= 4)
+                    if (sampleSteady && steadySec >= kSettleDurationSec && impl_->buffer.size() >= 4)
                     {
                         state_ = AtlasTrackState::ReadyToSolve;
                         upd.shouldAutoSolve = !impl_->autoSolveAttempted;
@@ -1355,6 +1431,8 @@ QString formatLunarAtlasText(const LunarAtlasRecordingSnapshot& snapshot,
     out << "catalog: IAU / USGS Gazetteer of Planetary Nomenclature (public domain)\n";
     out << "verdict: " << view.verdict << "\n";
     out << "solve_path: " << view.path << "\n";
+    if (view.undatedEstimate)
+        out << "libration_assumed: yes (capture UTC unknown; assumed 0 deg, 0 deg; coordinates estimated)\n";
     if (!view.variant.isEmpty())
         out << "stretch_variant: " << view.variant << "\n";
     out << "confidence: " << QString::number(view.confidence, 'f', 4) << "\n";
@@ -1456,6 +1534,7 @@ QByteArray formatLunarAtlasJson(const LunarAtlasRecordingSnapshot& snapshot,
     QJsonObject sol;
     sol.insert(QStringLiteral("verdict"), view.verdict);
     sol.insert(QStringLiteral("solve_path"), view.path);
+    sol.insert(QStringLiteral("undated_estimate"), view.undatedEstimate);
     sol.insert(QStringLiteral("stretch_variant"), view.variant);
     sol.insert(QStringLiteral("confidence"), view.confidence);
     sol.insert(QStringLiteral("runner_up"), view.runnerUp);

@@ -2,10 +2,12 @@
 
 #include "capture/event_clip.h"
 #include "recording/clip_overview.h"
+#include "recording/flash_photometry.h"
 
 #include <QtCore/QObject>
 #include <QtCore/QString>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -148,6 +150,9 @@ public:
     void afterQueued(std::function<void()> finished);
     // Before the first submit. Replaces the drive query, for tests.
     void setFreeSpace(FreeSpace freeSpace);
+    // Shares an offline LocalLunarSolver instance with the main window so NASA
+    // reference maps are loaded at most once across the process.
+    void setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver);
     [[nodiscard]] WriterUsage usage() const;
 
 private:
@@ -217,10 +222,20 @@ private:
     WriterUsage usage_;
     bool ended_{false};
 
-    // Writer thread only: the guiding records of the last minutes, and reusable offline lunar solver.
+    // Writer thread only: the guiding records of the last minutes.
     std::deque<GuidePulseRecord> pulses_;
     std::deque<GuideStateRecord> guideStates_;
-    std::unique_ptr<LocalLunarSolver> localLunarSolver_;
+
+    // Optional post-clip offline lunar solver thread so plate solving never delays evidence writing.
+    void enqueueFlashSolve(PendingFlashSolve job);
+    void runFlashSolver(std::stop_token stopToken);
+    std::mutex flashSolveMutex_;
+    std::condition_variable flashSolveCv_;
+    std::deque<PendingFlashSolve> flashSolveQueue_;
+    std::shared_ptr<LocalLunarSolver> localLunarSolver_;
+    std::atomic<uint64_t> flashSolveGen_{0};
+    bool flashSolveEnded_{false};
+    std::jthread flashSolveThread_;
 
     std::jthread thread_;
 };

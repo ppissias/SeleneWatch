@@ -25,6 +25,7 @@ constexpr double kMoonRadiusM = 1737400.0;
 constexpr double kEarthRadiusKm = 6378.137;
 constexpr double kNearsideLonMin = -105.0;
 constexpr double kNearsideLonMax = 105.0;
+constexpr float kSlopeQuantScale = 4096.0f; // CV_16SC1 fixed-point slope scale (range +/-8.0, 0.00024 precision)
 
 double norm360(double deg)
 {
@@ -36,6 +37,11 @@ double norm180(double deg)
 {
     double r = std::fmod(deg + 540.0, 360.0) - 180.0;
     return r;
+}
+
+double angularDiffDeg(double a, double b)
+{
+    return std::abs(norm180(a - b));
 }
 
 QString lunarPhaseName(double frac, bool waxing)
@@ -309,17 +315,20 @@ LunarEphemeris computeLunarEphemeris(std::chrono::system_clock::time_point utc,
     return out;
 }
 
-QString defaultLunarMapDirectory()
+QString defaultLunarMapDirectory(bool allowSourceFallback)
 {
     const QString appDir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {
+    QStringList candidates = {
         QDir(appDir).filePath(QStringLiteral("data/lunar_atlas")),
-        QDir(appDir).filePath(QStringLiteral("../data/lunar_atlas")),
-        QDir::current().filePath(QStringLiteral("data/lunar_atlas")),
-#ifdef SELENEWATCH_SOURCE_DIR
-        QDir(QStringLiteral(SELENEWATCH_SOURCE_DIR)).filePath(QStringLiteral("data/lunar_atlas")),
-#endif
     };
+    if (allowSourceFallback)
+    {
+        candidates << QDir(appDir).filePath(QStringLiteral("../data/lunar_atlas"))
+                   << QDir::current().filePath(QStringLiteral("data/lunar_atlas"));
+#ifdef SELENEWATCH_SOURCE_DIR
+        candidates << QDir(QStringLiteral(SELENEWATCH_SOURCE_DIR)).filePath(QStringLiteral("data/lunar_atlas"));
+#endif
+    }
     for (const QString& dir : candidates)
     {
         if (QFileInfo::exists(QDir(dir).filePath(QStringLiteral("lunar_albedo.jpg")))
@@ -336,9 +345,9 @@ struct LocalLunarSolver::Impl
 {
     mutable std::mutex mutex;
     QString loadedDir;
-    cv::Mat albedo; // 8-bit grayscale nearside [-105..+105]
-    cv::Mat gradE;  // 32-bit float East slope (m/m)
-    cv::Mat gradN;  // 32-bit float North slope (m/m)
+    cv::Mat albedo; // 8-bit grayscale nearside [-105..+105] (~19.6 MB)
+    cv::Mat gradE;  // 16-bit signed fixed-point East slope (m/m * kSlopeQuantScale, ~19.4 MB)
+    cv::Mat gradN;  // 16-bit signed fixed-point North slope (m/m * kSlopeQuantScale, ~19.4 MB)
     std::vector<CachedSynthetic> cache;
 
     const CachedSynthetic& getOrRender(const LunarEphemeris& eph, double synR, bool shaded)
@@ -346,10 +355,10 @@ struct LocalLunarSolver::Impl
         for (const auto& c : cache)
         {
             if (c.valid && c.shaded == shaded && std::abs(c.synR - synR) < 1.0
-                && std::abs(c.lon0Deg - eph.lon0Deg) < 0.25
-                && std::abs(c.lat0Deg - eph.lat0Deg) < 0.25
-                && (!shaded || (std::abs(c.sunLonDeg - eph.sunLonDeg) < 0.35
-                                && std::abs(c.sunLatDeg - eph.sunLatDeg) < 0.25)))
+                && std::abs(c.lon0Deg - eph.lon0Deg) < 0.10
+                && std::abs(c.lat0Deg - eph.lat0Deg) < 0.10
+                && (!shaded || (std::abs(c.sunLonDeg - eph.sunLonDeg) < 0.25
+                                && std::abs(c.sunLatDeg - eph.sunLatDeg) < 0.20)))
             {
                 return c;
             }
@@ -474,12 +483,12 @@ struct LocalLunarSolver::Impl
             cv::remap(gradE, seSampled, mapDx, mapDy, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
             cv::remap(gradN, snSampled, mapDx, mapDy, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
 
-            constexpr float kReliefExag = 1.8f;
+            constexpr float kReliefExag = 1.8f / kSlopeQuantScale;
             for (int y = 0; y < size; ++y)
             {
                 const uint8_t* aRow = albSampled.ptr<uint8_t>(y);
-                const float* seRow = seSampled.ptr<float>(y);
-                const float* snRow = snSampled.ptr<float>(y);
+                const int16_t* seRow = seSampled.ptr<int16_t>(y);
+                const int16_t* snRow = snSampled.ptr<int16_t>(y);
                 const float* latRow = latMat.ptr<float>(y);
                 const float* lonRow = lonMat.ptr<float>(y);
                 const float* zsRow = zsMat.ptr<float>(y);
@@ -497,8 +506,8 @@ struct LocalLunarSolver::Impl
                     const float lit = std::clamp((mu0Sph + 0.015f) / 0.03f, 0.0f, 1.0f);
                     if (lit <= 0.0f) continue;
 
-                    const float se = seRow[x] * kReliefExag;
-                    const float sn = snRow[x] * kReliefExag;
+                    const float se = static_cast<float>(seRow[x]) * kReliefExag;
+                    const float sn = static_cast<float>(snRow[x]) * kReliefExag;
                     float nx = clat * slonP - se * clon + sn * (slatP * slonP);
                     float ny = slatP        - sn * clat;
                     float nz = clat * clon  + se * slonP + sn * (slatP * clon);
@@ -560,6 +569,7 @@ LocalLunarSolver::LocalLunarSolver()
 LocalLunarSolver::~LocalLunarSolver() = default;
 
 bool LocalLunarSolver::loadMaps(const QString& mapDir, QString* errorOut)
+try
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     const QString dir = mapDir.isEmpty() ? defaultLunarMapDirectory() : mapDir;
@@ -583,7 +593,7 @@ bool LocalLunarSolver::loadMaps(const QString& mapDir, QString* errorOut)
         return false;
     }
 
-    // Precompute DEM surface slopes (m/m) once when loading the map.
+    // Precompute DEM surface slopes once in compact CV_16SC1 fixed-point (~38.7 MB total vs ~77.4 MB float).
     cv::Mat elevM;
     demU16.convertTo(elevM, CV_32FC1, 0.5); // 0.5 meters per DN in NASA LOLA ldem_16_uint
     cv::Mat sobelX, sobelY;
@@ -592,22 +602,22 @@ bool LocalLunarSolver::loadMaps(const QString& mapDir, QString* errorOut)
 
     const double dyM = kPi * kMoonRadiusM / static_cast<double>(demU16.rows);
     const double dxEqM = ((kNearsideLonMax - kNearsideLonMin) * kDegToRad) * kMoonRadiusM / static_cast<double>(demU16.cols);
-    cv::Mat gE(demU16.rows, demU16.cols, CV_32FC1);
-    cv::Mat gN(demU16.rows, demU16.cols, CV_32FC1);
-    const float inv8Dy = static_cast<float>(1.0 / (8.0 * dyM));
+    cv::Mat gE(demU16.rows, demU16.cols, CV_16SC1);
+    cv::Mat gN(demU16.rows, demU16.cols, CV_16SC1);
+    const float inv8Dy = static_cast<float>(kSlopeQuantScale / (8.0 * dyM));
     for (int y = 0; y < demU16.rows; ++y)
     {
         const double latDeg = 90.0 - (180.0 * y) / std::max(1, demU16.rows - 1);
         const double cosLat = std::max(0.15, std::cos(latDeg * kDegToRad));
-        const float inv8Dx = static_cast<float>(1.0 / (8.0 * dxEqM * cosLat));
+        const float inv8Dx = static_cast<float>(kSlopeQuantScale / (8.0 * dxEqM * cosLat));
         const float* sxRow = sobelX.ptr<float>(y);
         const float* syRow = sobelY.ptr<float>(y);
-        float* geRow = gE.ptr<float>(y);
-        float* gnRow = gN.ptr<float>(y);
+        int16_t* geRow = gE.ptr<int16_t>(y);
+        int16_t* gnRow = gN.ptr<int16_t>(y);
         for (int x = 0; x < demU16.cols; ++x)
         {
-            geRow[x] = sxRow[x] * inv8Dx;
-            gnRow[x] = -syRow[x] * inv8Dy;
+            geRow[x] = static_cast<int16_t>(std::clamp(std::lround(sxRow[x] * inv8Dx), -32767L, 32767L));
+            gnRow[x] = static_cast<int16_t>(std::clamp(std::lround(-syRow[x] * inv8Dy), -32767L, 32767L));
         }
     }
 
@@ -618,6 +628,18 @@ bool LocalLunarSolver::loadMaps(const QString& mapDir, QString* errorOut)
     impl_->cache.clear();
     return true;
 }
+catch (const std::exception& e)
+{
+    if (errorOut)
+        *errorOut = QStringLiteral("Offline lunar map load error: %1").arg(QString::fromUtf8(e.what()));
+    return false;
+}
+catch (...)
+{
+    if (errorOut)
+        *errorOut = QStringLiteral("Offline lunar map load failed with an unexpected error.");
+    return false;
+}
 
 bool LocalLunarSolver::isReady() const
 {
@@ -626,12 +648,28 @@ bool LocalLunarSolver::isReady() const
 }
 
 LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarSolveOptions& options)
+try
 {
     LunarView out;
+    const auto isCancelled = [&]() {
+        return options.activeGeneration
+            && options.activeGeneration->load(std::memory_order_acquire) != options.expectedGeneration;
+    };
+    if (isCancelled())
+    {
+        out.error = QStringLiteral("Solve cancelled.");
+        return out;
+    }
+
     QString loadErr;
     if (!isReady() && !loadMaps({}, &loadErr))
     {
         out.error = loadErr;
+        return out;
+    }
+    if (isCancelled())
+    {
+        out.error = QStringLiteral("Solve cancelled.");
         return out;
     }
 
@@ -683,40 +721,48 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
     CandidateMatch best;
     double runnerUpNcc = 0.0;
 
+    const auto isDistinct = [](const CandidateMatch& a, const CandidateMatch& b) {
+        return (a.parity != b.parity)
+            || (std::hypot(a.cx - b.cx, a.cy - b.cy) > 0.12 * std::max(a.radiusPx, b.radiusPx))
+            || (std::abs(a.radiusPx - b.radiusPx) > 0.15 * std::max(a.radiusPx, b.radiusPx))
+            || (angularDiffDeg(a.rhoDeg, b.rhoDeg) > 8.0);
+    };
+
+    const auto isStrong = [](const CandidateMatch& c) {
+        return c.valid && ((c.ncc >= 0.45 && c.inliers >= 10) || (c.ncc >= 0.40 && c.inliers >= 16));
+    };
+
     const auto recordCandidate = [&](const CandidateMatch& cand) {
         if (!cand.valid)
             return;
-        if (!best.valid || cand.score > best.score)
+        const bool candBetter = !best.valid
+            || (isStrong(cand) && !isStrong(best))
+            || (isStrong(cand) == isStrong(best) && cand.score > best.score);
+        if (candBetter)
         {
-            if (best.valid)
-            {
-                const bool distinct = (best.parity != cand.parity)
-                    || (std::hypot(best.cx - cand.cx, best.cy - cand.cy) > 0.12 * std::max(best.radiusPx, cand.radiusPx))
-                    || (std::abs(best.radiusPx - cand.radiusPx) > 0.15 * std::max(best.radiusPx, cand.radiusPx));
-                if (distinct)
-                    runnerUpNcc = std::max(runnerUpNcc, best.ncc);
-            }
+            if (best.valid && isDistinct(best, cand))
+                runnerUpNcc = std::max(runnerUpNcc, best.ncc);
             best = cand;
         }
-        else
+        else if (isDistinct(best, cand))
         {
-            const bool distinct = (best.parity != cand.parity)
-                || (std::hypot(best.cx - cand.cx, best.cy - cand.cy) > 0.12 * std::max(best.radiusPx, cand.radiusPx))
-                || (std::abs(best.radiusPx - cand.radiusPx) > 0.15 * std::max(best.radiusPx, cand.radiusPx));
-            if (distinct)
-                runnerUpNcc = std::max(runnerUpNcc, cand.ncc);
+            runnerUpNcc = std::max(runnerUpNcc, cand.ncc);
         }
     };
 
     const auto tryPass = [&](const LunarEphemeris& eph, double synR, bool shaded,
                              const cv::Mat& camImg, const std::vector<double>& camScales,
                              const QString& pathTag, const QString& variantTag) {
+        if (isCancelled())
+            return;
         const CachedSynthetic& syn = impl_->getOrRender(eph, synR, shaded);
         if (syn.descriptors.empty() || syn.keypoints.size() < 20)
             return;
 
         for (double cs : camScales)
         {
+            if (isCancelled())
+                return;
             const int cw = std::max(64, static_cast<int>(std::lround(stackW * cs)));
             const int ch = std::max(64, static_cast<int>(std::lround(stackH * cs)));
             if (std::max(cw, ch) > 2200)
@@ -728,6 +774,8 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
 
             for (int parity : {1, -1})
             {
+                if (isCancelled())
+                    return;
                 cv::Mat cImg;
                 if (parity == 1)
                     cImg = camScaled;
@@ -792,7 +840,8 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
                         }
                     }
                 }
-                if (overlap < static_cast<int>(0.05 * cw * ch))
+                const int minOverlap = std::min(static_cast<int>(0.03 * cw * ch), 6000);
+                if (overlap < minOverlap || overlap < 1200)
                     continue;
 
                 const double mean1 = sum1 / overlap;
@@ -838,17 +887,22 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
                 const double cyStack = cyC / cs;
                 const double rStack = rC / cs;
 
+                // Report the exact orientation of the rendered template that was actually matched.
+                LunarEphemeris matchedEph = eph;
+                matchedEph.lon0Deg = syn.lon0Deg;
+                matchedEph.lat0Deg = syn.lat0Deg;
+
                 CandidateMatch cand;
                 cand.valid = true;
                 cand.ncc = ncc;
                 cand.inliers = ninl;
-                cand.score = ncc * std::min(1.0, ninl / 20.0);
+                cand.score = ncc * std::min(1.0, ninl / 14.0);
                 cand.cx = cxStack * nativeSx;
                 cand.cy = cyStack * nativeSy;
                 cand.radiusPx = rStack * nativeScaleAvg;
                 cand.rhoDeg = norm180(rhoRad * kRadToDeg);
                 cand.parity = parity;
-                cand.eph = eph;
+                cand.eph = matchedEph;
                 cand.shaded = shaded;
                 cand.path = pathTag;
                 cand.variant = variantTag;
@@ -865,7 +919,7 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
         {
             const double expKmPerPx = (*options.arcsecPerPixel) * baseEph.kmPerArcsec * nativeScaleAvg;
             const double expRStack = kMoonRadiusKm / std::max(0.02, expKmPerPx);
-            const double synR = std::clamp(expRStack, 480.0, options.allowHighResShaded ? 1100.0 : 480.0);
+            const double synR = std::clamp(expRStack, 240.0, options.allowHighResShaded ? 1100.0 : 480.0);
             const double cs = std::clamp(synR / expRStack, 0.08, 1.8);
             tryPass(baseEph, synR, true, nat8, {cs}, QStringLiteral("local-shaded"), QStringLiteral("natural"));
         }
@@ -877,10 +931,22 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
             tryPass(baseEph, 480.0, true, nat8, {1.0, 0.55}, QStringLiteral("local-shaded"), QStringLiteral("natural"));
     }
 
-    // Pass 2: Albedo + CLAHE fallback (Full Moon, earthshine, and blind-date clips).
+    // Pass 2: Albedo + CLAHE fallback (Full Moon, near-full small disks, earthshine, and blind-date clips).
     if (options.allowAlbedoFallback && (!best.valid || best.ncc < 0.50))
     {
-        tryPass(baseEph, 480.0, false, clahe8, {1.0, 0.55, 0.30}, QStringLiteral("local-albedo"), QStringLiteral("clahe"));
+        if (options.arcsecPerPixel && *options.arcsecPerPixel > 0.0)
+        {
+            const double expKmPerPx = (*options.arcsecPerPixel) * baseEph.kmPerArcsec * nativeScaleAvg;
+            const double expRStack = kMoonRadiusKm / std::max(0.02, expKmPerPx);
+            const double synR = std::clamp(expRStack, 240.0, 480.0);
+            const double cs = std::clamp(synR / expRStack, 0.12, 1.8);
+            tryPass(baseEph, synR, false, clahe8, {cs}, QStringLiteral("local-albedo"), QStringLiteral("clahe"));
+        }
+        if (!best.valid || best.ncc < 0.65)
+            tryPass(baseEph, 480.0, false, clahe8, {1.0, 0.55, 0.30}, QStringLiteral("local-albedo"), QStringLiteral("clahe"));
+        // Compact template pass covers smaller full disks down to ~210 px diameter cleanly.
+        if (!best.valid || best.ncc < 0.48 || best.inliers < 10)
+            tryPass(baseEph, 240.0, false, clahe8, {1.0}, QStringLiteral("local-albedo"), QStringLiteral("clahe"));
     }
 
     // Pass 3: When source has no real UTC timestamp (e.g. legacy AVI) and albedo didn't lock,
@@ -889,6 +955,8 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
     {
         for (double testSunLon : {-65.0, -25.0, 25.0, 65.0})
         {
+            if (isCancelled())
+                break;
             LunarEphemeris testEph = baseEph;
             testEph.sunLonDeg = testSunLon;
             testEph.sunLatDeg = 0.0;
@@ -898,6 +966,12 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
         }
     }
 
+    if (isCancelled())
+    {
+        out.error = QStringLiteral("Solve cancelled.");
+        return out;
+    }
+
     if (!best.valid || best.ncc < 0.35 || best.inliers < 8)
     {
         out.error = QStringLiteral("No confident offline lunar match found.");
@@ -905,8 +979,33 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
     }
 
     out.valid = best.radiusPx > 1.0 && std::isfinite(best.cx) && std::isfinite(best.cy);
-    out.solved = (best.ncc >= 0.45 && best.inliers >= 10);
-    out.verdict = (best.ncc >= 0.55 && best.inliers >= 12) ? QStringLiteral("verified") : QStringLiteral("likely");
+    const bool unambiguous = (runnerUpNcc <= 0.0)
+        || (best.ncc >= 1.25 * runnerUpNcc && (best.ncc - runnerUpNcc) >= 0.08);
+    out.solved = out.valid && unambiguous && isStrong(best);
+    if (!out.solved && out.error.isEmpty())
+    {
+        if (!unambiguous)
+        {
+            out.error = QStringLiteral("Ambiguous offline lunar match (NCC %1 vs runner-up %2, %3 inliers, path %4).")
+                .arg(best.ncc, 0, 'f', 3).arg(runnerUpNcc, 0, 'f', 3).arg(best.inliers).arg(best.path);
+        }
+        else
+        {
+            out.error = QStringLiteral("Low-confidence offline lunar match (NCC %1, %2 inliers, path %3).")
+                .arg(best.ncc, 0, 'f', 3).arg(best.inliers).arg(best.path);
+        }
+    }
+    out.undatedEstimate = !hasGoodTime;
+    if (out.undatedEstimate)
+    {
+        out.verdict = QStringLiteral("estimated (no UTC)");
+    }
+    else
+    {
+        out.verdict = (out.solved && best.ncc >= 0.55 && best.inliers >= 12)
+            ? QStringLiteral("verified")
+            : QStringLiteral("likely");
+    }
     out.path = best.path;
     out.variant = best.variant;
     out.confidence = best.ncc;
@@ -919,11 +1018,13 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
     out.lon0Deg = best.eph.lon0Deg;
     out.lat0Deg = best.eph.lat0Deg;
     out.scaleKmPerPx = kMoonRadiusKm / std::max(1.0, best.radiusPx);
-    out.hasSun = hasGoodTime || best.shaded;
-    out.sunLonDeg = best.eph.sunLonDeg;
-    out.sunLatDeg = best.eph.sunLatDeg;
+    // Only publish Sun position and phase when derived from a real capture UTC,
+    // never from a blind-phase trial sweep.
+    out.hasSun = hasGoodTime;
     if (hasGoodTime)
     {
+        out.sunLonDeg = best.eph.sunLonDeg;
+        out.sunLatDeg = best.eph.sunLatDeg;
         out.phaseName = best.eph.phaseName;
         out.phaseFraction = best.eph.phaseFraction;
         out.waxing = best.eph.waxing;
@@ -932,4 +1033,47 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
     const int natH = stack.nativeHeight > 0 ? stack.nativeHeight : stackH;
     out.frameCenter = out.unproject(natW * 0.5, natH * 0.5);
     return out;
+}
+catch (const std::exception& e)
+{
+    LunarView out;
+    out.error = QStringLiteral("Offline lunar solve error: %1").arg(QString::fromUtf8(e.what()));
+    return out;
+}
+catch (...)
+{
+    LunarView out;
+    out.error = QStringLiteral("Offline lunar solve failed with an unexpected error.");
+    return out;
+}
+
+QByteArray LocalLunarSolver::renderSyntheticMoonJpeg(const LunarEphemeris& eph,
+    double radiusPx, int width, int height, bool shaded, double rotationDeg, int parity)
+try
+{
+    if (radiusPx < 20.0 || width < 64 || height < 64)
+        return {};
+    if (!isReady() && !loadMaps())
+        return {};
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const CachedSynthetic& syn = impl_->getOrRender(eph, std::clamp(radiusPx, 120.0, 600.0), shaded);
+    if (syn.image.empty())
+        return {};
+    const double scale = radiusPx / syn.synR;
+    cv::Mat rot = cv::getRotationMatrix2D(cv::Point2f(static_cast<float>(syn.scx), static_cast<float>(syn.scy)),
+        rotationDeg, scale);
+    rot.at<double>(0, 2) += width * 0.5 - syn.scx;
+    rot.at<double>(1, 2) += height * 0.5 - syn.scy;
+    cv::Mat outImg;
+    cv::warpAffine(syn.image, outImg, rot, cv::Size(width, height), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+    if (parity < 0)
+        cv::flip(outImg, outImg, 1);
+    std::vector<uchar> buf;
+    if (!cv::imencode(".jpg", outImg, buf, {cv::IMWRITE_JPEG_QUALITY, 92}))
+        return {};
+    return QByteArray(reinterpret_cast<const char*>(buf.data()), static_cast<qsizetype>(buf.size())).toBase64();
+}
+catch (...)
+{
+    return {};
 }

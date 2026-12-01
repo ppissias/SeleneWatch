@@ -188,16 +188,53 @@ QByteArray markedFrame(const Frame& frame, int x, int y, int radius, int inner, 
     image.save(&buffer, "PNG");
     return bytes.toBase64();
 }
+QJsonObject localSolveToJson(const LunarView& lv, const MoonSolveStack& solveStack)
+{
+    if (!isAcceptableLunarSolution(lv) || solveStack.nativeWidth <= 0 || solveStack.nativeHeight <= 0)
+        return {};
+    const double sx = double(solveStack.width) / solveStack.nativeWidth;
+    const double sy = double(solveStack.height) / solveStack.nativeHeight;
+    const double sAvg = 0.5 * (sx + sy);
+    QJsonObject viewObj{
+        {"cx", lv.cx * sx},
+        {"cy", lv.cy * sy},
+        {"R", lv.radiusPx * sAvg},
+        {"rho", lv.rhoDeg},
+        {"par", lv.parity},
+        {"lon0", lv.lon0Deg},
+        {"lat0", lv.lat0Deg},
+    };
+    return QJsonObject{
+        {"service", QStringLiteral("local-offline (NASA LRO/LOLA)")},
+        {"solved", lv.solved},
+        {"verdict", lv.verdict},
+        {"path", lv.path},
+        {"variant", lv.variant},
+        {"undated_estimate", lv.undatedEstimate},
+        {"confidence", lv.confidence},
+        {"runner_up", lv.runnerUp},
+        {"scale_km_px", lv.scaleKmPerPx / std::max(1e-6, sAvg)},
+        {"view", viewObj},
+    };
+}
 } // namespace
 
-QString writeFlashPhotometry(const QDir& folder, const EventClip& clip, LocalLunarSolver* localSolver)
+QString writeFlashPhotometry(const QDir& folder, const EventClip& clip,
+    LocalLunarSolver* localSolver, PendingFlashSolve* pendingSolveOut)
 try
 {
+    if (pendingSolveOut)
+        *pendingSolveOut = {};
     if (clip.captureSettings.target != Target::Moon || clip.frames.empty())
         return {};
     const auto& first = *clip.frames.front();
     bool stackBuilt = false;
+    const Frame* stackRef = nullptr;
+    MoonSolveStack solveStack;
     QByteArray solveImagesJson;
+    LocalLunarSolveOptions solveOpts;
+    bool eligibleForOfflineSolve = false;
+    QStringList writtenHtmlPaths;
     int written = 0;
     for (size_t i = 0; i < clip.triggers.size(); ++i)
     {
@@ -207,68 +244,55 @@ try
         const auto triggerFrame = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) {
             return f->frameIndex == t.triggerFrameIndex;
         });
+        const Frame& trigRef = triggerFrame != clip.frames.end() ? **triggerFrame : first;
         if (!stackBuilt)
         {
-            const Frame& ref = triggerFrame != clip.frames.end() ? **triggerFrame : first;
-            const MoonSolveStack solveStack = buildMoonSolveStack(clip.frames, ref, /*includeGlareFlat=*/true, 120);
+            stackRef = &trigRef;
+            solveStack = buildMoonSolveStack(clip.frames, *stackRef, /*includeGlareFlat=*/true, 120);
             QJsonObject imgs{{"width", solveStack.width},
                              {"height", solveStack.height},
                              {"stacked_frames", solveStack.stackedFrames},
                              {"clahe", QString::fromLatin1(solveStack.claheJpegB64)},
                              {"flat", QString::fromLatin1(solveStack.flatJpegB64)}};
-            // Offline local lunar plate solve on real lunar clips when bundled NASA maps are present.
-            if (solveStack.width >= 300 && solveStack.height >= 240 && !ref.testSource
-                && !defaultLunarMapDirectory().isEmpty())
+            eligibleForOfflineSolve = solveStack.width >= 300 && solveStack.height >= 240
+                && !stackRef->testSource && !defaultLunarMapDirectory().isEmpty();
+            if (eligibleForOfflineSolve)
             {
-                std::unique_ptr<LocalLunarSolver> ownedSolver;
-                LocalLunarSolver* solver = localSolver;
-                if (!solver)
+                solveOpts.utc = stackRef->timestamp;
+                solveOpts.timestampReliable = (stackRef->timestamp.time_since_epoch().count() != 0);
+                solveOpts.arcsecPerPixel = clip.site.arcsecPerPixel();
+                solveOpts.observerLatDeg = clip.site.latitudeDeg;
+                solveOpts.observerLonDeg = clip.site.longitudeDeg;
+                // Keep flash-report solving fast: impact flashes occur on earthshine/full-disk
+                // views, so skip the heavy 2220 px sunlit close-up and blind multi-phase sweeps.
+                solveOpts.allowHighResShaded = false;
+                solveOpts.allowBlindPhaseFallback = false;
+
+                if (!pendingSolveOut)
                 {
-                    ownedSolver = std::make_unique<LocalLunarSolver>();
-                    solver = ownedSolver.get();
-                }
-                LocalLunarSolveOptions opts;
-                opts.utc = ref.timestamp;
-                opts.timestampReliable = (ref.timestamp.time_since_epoch().count() != 0);
-                opts.arcsecPerPixel = clip.site.arcsecPerPixel();
-                opts.observerLatDeg = clip.site.latitudeDeg;
-                opts.observerLonDeg = clip.site.longitudeDeg;
-                // Keep clip finalization fast on EventWriter: lunar impact flashes occur on the
-                // earthshine/full-disk side, so skip the heavy 2220 px sunlit close-up and blind
-                // multi-phase sweeps (online SkySolver remains available in HTML).
-                opts.allowHighResShaded = false;
-                opts.allowBlindPhaseFallback = false;
-                const LunarView lv = solver->solve(solveStack, opts);
-                if (lv.valid && lv.solved && solveStack.nativeWidth > 0 && solveStack.nativeHeight > 0)
-                {
-                    const double sx = double(solveStack.width) / solveStack.nativeWidth;
-                    const double sy = double(solveStack.height) / solveStack.nativeHeight;
-                    const double sAvg = 0.5 * (sx + sy);
-                    QJsonObject viewObj{
-                        {"cx", lv.cx * sx},
-                        {"cy", lv.cy * sy},
-                        {"R", lv.radiusPx * sAvg},
-                        {"rho", lv.rhoDeg},
-                        {"par", lv.parity},
-                        {"lon0", lv.lon0Deg},
-                        {"lat0", lv.lat0Deg},
-                    };
-                    imgs.insert("local_solve", QJsonObject{
-                        {"service", QStringLiteral("local-offline (NASA LRO/LOLA)")},
-                        {"solved", lv.solved},
-                        {"verdict", lv.verdict},
-                        {"path", lv.path},
-                        {"variant", lv.variant},
-                        {"confidence", lv.confidence},
-                        {"runner_up", lv.runnerUp},
-                        {"scale_km_px", lv.scaleKmPerPx / std::max(1e-6, sAvg)},
-                        {"view", viewObj},
-                    });
+                    std::unique_ptr<LocalLunarSolver> ownedSolver;
+                    LocalLunarSolver* solver = localSolver;
+                    if (!solver)
+                    {
+                        ownedSolver = std::make_unique<LocalLunarSolver>();
+                        solver = ownedSolver.get();
+                    }
+                    const LunarView lv = solver->solve(solveStack, solveOpts);
+                    const QJsonObject lsObj = localSolveToJson(lv, solveStack);
+                    if (!lsObj.isEmpty())
+                        imgs.insert("local_solve", lsObj);
                 }
             }
             solveImagesJson = QJsonDocument(imgs).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
             stackBuilt = true;
         }
+        // Register this trigger's frame onto the common stack reference frame so later triggers
+        // after drift project to their true lunar position rather than the first trigger's frame.
+        double trigStackDx = 0.0;
+        double trigStackDy = 0.0;
+        double trigStackCorr = 1.0;
+        const bool trigRegistered = (stackRef != nullptr)
+            && measureFrameShiftToReference(*stackRef, trigRef, trigStackDx, trigStackDy, trigStackCorr);
         QFile page(":/src/recording/flash_review.html");
         if (!page.open(QIODevice::ReadOnly))
             return "flash review template unavailable";
@@ -289,6 +313,9 @@ try
                          {"trigger_utc", utcText(t.triggerTime)},
                          {"x", t.peakX},
                          {"y", t.peakY},
+                         {"trigger_stack_dx", trigStackDx},
+                         {"trigger_stack_dy", trigStackDy},
+                         {"trigger_stack_registered", trigRegistered},
                          {"roi", string(clip.stream.roi)},
                          {"site", string(clip.site.site)},
                          {"observer", string(clip.site.observer)},
@@ -361,7 +388,8 @@ try
         auto header = QJsonDocument(data).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
         header.chop(1);
         header += ",\"frames\":[";
-        QSaveFile output(folder.filePath(QString("flash-%1.html").arg(i + 1)));
+        const QString outPath = folder.filePath(QString("flash-%1.html").arg(i + 1));
+        QSaveFile output(outPath);
         if (!output.open(QIODevice::WriteOnly))
             return "could not write flash review: " + output.errorString();
         output.write(html.constData(), slot);
@@ -387,11 +415,68 @@ try
         output.write(html.mid(slot + 8));
         if (!output.commit())
             return "could not write flash review: " + output.errorString();
+        writtenHtmlPaths.push_back(outPath);
         ++written;
+    }
+    if (pendingSolveOut && eligibleForOfflineSolve && !writtenHtmlPaths.isEmpty())
+    {
+        pendingSolveOut->htmlPaths = std::move(writtenHtmlPaths);
+        pendingSolveOut->stack = std::move(solveStack);
+        pendingSolveOut->options = solveOpts;
     }
     return written ? QString("%1 candidate worksheets").arg(written) : QString{};
 }
 catch (const std::exception& error)
 {
     return "could not produce flash photometry: " + QString::fromUtf8(error.what());
+}
+
+bool applyOfflineFlashSolve(const PendingFlashSolve& job, LocalLunarSolver& solver)
+try
+{
+    if (job.htmlPaths.isEmpty())
+        return false;
+    const LunarView lv = solver.solve(job.stack, job.options);
+    const QJsonObject lsObj = localSolveToJson(lv, job.stack);
+    if (lsObj.isEmpty())
+        return false;
+
+    const QByteArray startTag = "<script id=\"solve_images\" type=\"application/json\">";
+    const QByteArray endTag = "</script>";
+    bool anyUpdated = false;
+    for (const QString& path : job.htmlPaths)
+    {
+        QFile in(path);
+        if (!in.open(QIODevice::ReadOnly))
+            continue;
+        QByteArray html = in.readAll();
+        in.close();
+        const qsizetype sIdx = html.indexOf(startTag);
+        if (sIdx < 0)
+            continue;
+        const qsizetype jsonStart = sIdx + startTag.size();
+        const qsizetype jsonEnd = html.indexOf(endTag, jsonStart);
+        if (jsonEnd < 0)
+            continue;
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(html.mid(jsonStart, jsonEnd - jsonStart), &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject())
+            continue;
+        QJsonObject imgs = doc.object();
+        imgs.insert("local_solve", lsObj);
+        const QByteArray updatedJson = QJsonDocument(imgs).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
+        QSaveFile out(path);
+        if (!out.open(QIODevice::WriteOnly))
+            continue;
+        out.write(html.constData(), jsonStart);
+        out.write(updatedJson);
+        out.write(html.constData() + jsonEnd, html.size() - jsonEnd);
+        if (out.commit())
+            anyUpdated = true;
+    }
+    return anyUpdated;
+}
+catch (...)
+{
+    return false;
 }

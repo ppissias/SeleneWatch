@@ -41,7 +41,8 @@ try {
         'docs\images\manual-site-instrument.png', 'docs\images\manual-darkening-transit.png',
         'docs\images\manual-transit-overview.png', 'docs\images\manual-sky-streak.jpg', 'docs\images\manual-sky-flash.jpg',
         'licenses\Qt-LICENSE.txt', 'licenses\Qt-third-party-notices.txt', 'licenses\QR-Code-generator-LICENSE.txt',
-        'licenses\OpenCV-LICENSE.txt', 'licenses\CFITSIO-LICENSE.txt', 'licenses\FFmpeg-LICENSE.txt'
+        'licenses\OpenCV-LICENSE.txt', 'licenses\CFITSIO-LICENSE.txt', 'licenses\FFmpeg-LICENSE.txt',
+        'data\lunar_atlas\lunar_albedo.jpg', 'data\lunar_atlas\lunar_dem.png', 'data\lunar_atlas\ATTRIBUTION.txt'
     foreach ($file in $expected) {
         if (-not (Test-Path (Join-Path $app $file))) { throw "The package lacks $file" }
     }
@@ -78,18 +79,20 @@ try {
         $env:QT_PLUGIN_PATH = $null
         $env:SELENEWATCH_SETTINGS_NAME = $settingsName
         $started = Start-Process (Join-Path $app 'SeleneWatch.exe') -PassThru -WorkingDirectory $app -WindowStyle Hidden
+        Start-Sleep -Seconds 5
+        if ($started.HasExited) { throw "The packaged SeleneWatch.exe exited at start (exit code $($started.ExitCode))" }
+        Stop-Process -Id $started.Id
+        $started.WaitForExit()
+        $lunarCheck = Start-Process (Join-Path $app 'SeleneWatch.exe') -ArgumentList '--check-lunar-maps' -PassThru -Wait -WorkingDirectory $app -WindowStyle Hidden
+        if ($lunarCheck.ExitCode -ne 0) { throw "Packaged --check-lunar-maps failed (exit code $($lunarCheck.ExitCode))" }
     } finally {
         $env:PATH = $saved.PATH
         $env:QT_QPA_PLATFORM = $saved.QT_QPA_PLATFORM
         $env:QT_PLUGIN_PATH = $saved.QT_PLUGIN_PATH
         $env:SELENEWATCH_SETTINGS_NAME = $saved.SELENEWATCH_SETTINGS_NAME
     }
-    Start-Sleep -Seconds 5
-    if ($started.HasExited) { throw "The packaged SeleneWatch.exe exited at start (exit code $($started.ExitCode))" }
-    Stop-Process -Id $started.Id
-    $started.WaitForExit()
     Remove-Item "HKCU:\Software\SeleneWatch\$settingsName" -Recurse -ErrorAction SilentlyContinue
-    "Package checked: files, DLL dependencies, and a start with its own files: $(Split-Path $Zip -Leaf)"
+    "Package checked: files, DLL dependencies, startup, and offline lunar maps: $(Split-Path $Zip -Leaf)"
 } finally {
     Remove-Item -LiteralPath $check -Recurse -Force -ErrorAction SilentlyContinue
 }

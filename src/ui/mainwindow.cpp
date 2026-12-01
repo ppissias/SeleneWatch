@@ -993,6 +993,16 @@ MainWindow::~MainWindow()
     if (guidingPanel_) disconnect(guidingPanel_, nullptr, this, nullptr);
     if (timelapseDock_) disconnect(timelapseDock_, nullptr, this, nullptr);
     if (timelapsePanel_) disconnect(timelapsePanel_, nullptr, this, nullptr);
+    if (lunarAtlasDock_) disconnect(lunarAtlasDock_, nullptr, this, nullptr);
+    if (lunarAtlasPanel_) disconnect(lunarAtlasPanel_, nullptr, this, nullptr);
+    if (lunarAtlasClient_)
+    {
+        disconnect(lunarAtlasClient_, nullptr, this, nullptr);
+        lunarAtlasClient_->cancel();
+    }
+    ++lunarAtlasSolveGen_;
+    if (lunarAtlasWorker_.joinable())
+        lunarAtlasWorker_.join();
     if (guidingTimer_) guidingTimer_->stop();
     if (timelapseLoopTimer_) timelapseLoopTimer_->stop();
     if (prepareTimer_) prepareTimer_->stop();
@@ -4261,7 +4271,7 @@ void MainWindow::onPlaybackEnded()
         return;
     }
     playbackEnded_ = true;
-    finishStream();
+    finishStream("recording ended");
     showMessage("Playback finished");
     endSession("the recording ended");
 }
