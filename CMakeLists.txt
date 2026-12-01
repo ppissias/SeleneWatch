@@ -53,7 +53,7 @@ find_package(cfitsio CONFIG REQUIRED)
 # includes name the folder, as in "cameras/zwo_api.h".
 add_library(selenewatch_core STATIC
     src/core/frame_pool.cpp src/core/memory_budget.cpp
-    src/display/preview_image.cpp src/display/lunar_atlas.cpp
+    src/display/preview_image.cpp src/display/lunar_atlas.cpp src/display/local_lunar_solver.cpp
     src/detection/flash_detector.cpp src/detection/detection_mask.cpp
     src/sources/fine_sleep.cpp src/sources/synthetic_scene.cpp
     src/sources/synthetic_frame_source.cpp src/sources/recording_source.cpp
@@ -79,6 +79,7 @@ add_library(selenewatch_core STATIC
 qt_add_resources(selenewatch_core "flash_review" PREFIX "/" FILES src/recording/flash_review.html)
 target_include_directories(selenewatch_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(selenewatch_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_definitions(selenewatch_core PRIVATE SELENEWATCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(selenewatch_core SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS})
 if(SELENEWATCH_CFITSIO_DIR)
     file(TO_CMAKE_PATH "${SELENEWATCH_CFITSIO_DIR}" _cfitsio_root)
@@ -124,6 +125,23 @@ if(WIN32)
         COMMENT "Copy OpenCV, CFITSIO, and FFmpeg runtime binaries to build directory"
     )
     add_dependencies(selenewatch_core selenewatch_timelapse_runtime)
+endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/data/lunar_atlas/lunar_albedo.jpg")
+    add_custom_target(selenewatch_lunar_maps ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/data/lunar_atlas"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/lunar_atlas/lunar_albedo.jpg"
+            "${CMAKE_CURRENT_BINARY_DIR}/data/lunar_atlas/lunar_albedo.jpg"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/lunar_atlas/lunar_dem.png"
+            "${CMAKE_CURRENT_BINARY_DIR}/data/lunar_atlas/lunar_dem.png"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/lunar_atlas/ATTRIBUTION.txt"
+            "${CMAKE_CURRENT_BINARY_DIR}/data/lunar_atlas/ATTRIBUTION.txt"
+        COMMENT "Copy offline NASA lunar reference maps to build directory"
+        VERBATIM
+    )
+    add_dependencies(selenewatch_core selenewatch_lunar_maps)
 endif()
 selenewatch_compile_options(selenewatch_core)
 

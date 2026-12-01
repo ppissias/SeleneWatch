@@ -1,6 +1,7 @@
 #include "ui/mainwindow.h"
 #include "ui_mainwindow.h"
 
+#include "display/local_lunar_solver.h"
 #include "display/preview_image.h"
 #include "ui/display_panel.h"
 #include "ui/lunar_atlas_client.h"
@@ -30,6 +31,7 @@ void MainWindow::setupLunarAtlasPanel()
         viewMenu_->addAction(lunarAtlasDock_->toggleViewAction());
 
     lunarAtlasClient_ = new LunarAtlasClient(this);
+    lunarAtlasLocalSolver_ = std::make_shared<LocalLunarSolver>();
 
     connect(lunarAtlasPanel_, &LunarAtlasPanel::identifyRequested, this, [this] {
         onLunarAtlasIdentifyRequested(false);
@@ -39,9 +41,11 @@ void MainWindow::setupLunarAtlasPanel()
         lunarAtlasPanel_->setStatus("Overlay cleared", "Click Identify Moon when ready.");
     });
     connect(lunarAtlasPanel_, &LunarAtlasPanel::autoIdentifyToggled, this, [this](bool on) {
+        const bool usesOnlineOnly = lunarAtlasPanel_
+            && lunarAtlasPanel_->solverMode() == LunarAtlasSolverMode::SkySolverOnline;
         if (on && workspace_ == Workspace::LunarAtlas && session_->isRunning()
             && lunarAtlasTracker_.state() == AtlasTrackState::ReadyToSolve
-            && (!lunarAtlasClient_ || lunarAtlasClient_->rateLimitWaitSeconds() == 0))
+            && (!usesOnlineOnly || !lunarAtlasClient_ || lunarAtlasClient_->rateLimitWaitSeconds() == 0))
         {
             lunarAtlasLastAutoSolve_ = std::chrono::steady_clock::now();
             lunarAtlasTracker_.markAutoSolveAttempted();
@@ -217,11 +221,14 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
         }
     }
 
-    // Automatic settle-triggered solve when enabled, respecting SkySolver's rate limits
-    // and attempting at most once per settled view until the telescope moves again.
+    // Automatic settle-triggered solve when enabled, attempting at most once per
+    // settled view until the telescope moves again (and respecting SkySolver rate limits).
     if (upd.shouldAutoSolve && !busy && lunarAtlasPanel_ && lunarAtlasPanel_->autoIdentifyOnSettle())
     {
-        const int limitWait = lunarAtlasClient_ ? lunarAtlasClient_->rateLimitWaitSeconds() : 0;
+        const LunarAtlasSolverMode mode = lunarAtlasPanel_->solverMode();
+        const bool onlineOnly = (mode == LunarAtlasSolverMode::SkySolverOnline);
+        const int limitWait = (onlineOnly && lunarAtlasClient_) ? lunarAtlasClient_->rateLimitWaitSeconds() : 0;
+        const double minCooldown = (mode == LunarAtlasSolverMode::LocalOffline) ? 2.0 : 7.0;
         const double sinceLast = lunarAtlasLastAutoSolve_.time_since_epoch().count() == 0
             ? 999.0
             : std::chrono::duration<double>(now - lunarAtlasLastAutoSolve_).count();
@@ -230,7 +237,7 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
             lunarAtlasPanel_->setStatus("Rate limit protection",
                 QString("Waiting %1 s before next SkySolver request").arg(limitWait));
         }
-        else if (sinceLast >= 7.0)
+        else if (sinceLast >= minCooldown)
         {
             lunarAtlasLastAutoSolve_ = now;
             lunarAtlasTracker_.markAutoSolveAttempted();
@@ -253,6 +260,12 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
         return;
     }
 
+    const LunarAtlasSolverMode mode = lunarAtlasPanel_
+        ? lunarAtlasPanel_->solverMode()
+        : LunarAtlasSolverMode::LocalOffline;
+    const bool tryLocal = (mode != LunarAtlasSolverMode::SkySolverOnline);
+    const ObservingSite site = savedSite();
+
     FramePtr ref = burst.back();
     lunarAtlasPendingRef_ = ref;
     lunarAtlasStacking_ = true;
@@ -261,19 +274,35 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
     {
         lunarAtlasPanel_->setSolving(true);
         lunarAtlasPanel_->setStatus(
-            automatic ? "Auto-identifying…" : "Stacking recent frames…",
-            QString("Aligning %1 frames before contacting SkySolver").arg(burst.size()));
+            automatic ? "Auto-identifying…" : (tryLocal ? "Solving locally (offline)…" : "Stacking recent frames…"),
+            tryLocal
+                ? QString("Aligning %1 frames & matching NASA LRO/LOLA maps").arg(burst.size())
+                : QString("Aligning %1 frames before contacting SkySolver").arg(burst.size()));
     }
     updateControls();
 
-    // Build aligned stack & stretched JPEGs off the GUI thread so live preview never stutters.
+    // Build aligned stack (and run offline solver when selected) off the GUI thread
+    // so live preview never stutters.
     QPointer<MainWindow> self(this);
     QCoreApplication* app = QCoreApplication::instance();
-    std::thread([self, app, gen, burst = std::move(burst), ref = std::move(ref)]() mutable {
+    std::shared_ptr<LocalLunarSolver> localSolver = lunarAtlasLocalSolver_;
+    std::thread([self, app, gen, mode, tryLocal, site, localSolver,
+                 burst = std::move(burst), ref = std::move(ref)]() mutable {
         MoonSolveStack stack = buildMoonSolveStack(burst, *ref, /*includeGlareFlat=*/false, 30);
+        std::optional<LunarView> localResult;
+        if (tryLocal && localSolver)
+        {
+            LocalLunarSolveOptions opts;
+            opts.utc = ref->timestamp;
+            opts.timestampReliable = (ref->timestamp.time_since_epoch().count() != 0);
+            opts.arcsecPerPixel = site.arcsecPerPixel();
+            opts.observerLatDeg = site.latitudeDeg;
+            opts.observerLonDeg = site.longitudeDeg;
+            localResult = localSolver->solve(stack, opts);
+        }
         if (!app)
             return;
-        QMetaObject::invokeMethod(app, [self, gen, stack = std::move(stack)]() {
+        QMetaObject::invokeMethod(app, [self, gen, mode, site, stack = std::move(stack), localResult = std::move(localResult)]() {
             if (!self || gen != self->lunarAtlasSolveGen_)
                 return;
             self->lunarAtlasStacking_ = false;
@@ -283,7 +312,24 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
                 self->updateControls();
                 return;
             }
-            self->lunarAtlasClient_->solve(stack, savedSite().arcsecPerPixel());
+            if (localResult)
+            {
+                const bool localOk = localResult->valid
+                    && (localResult->solved
+                        || (localResult->confidence >= 0.35
+                            && localResult->confidence >= 2.0 * std::max(localResult->runnerUp, 0.001)));
+                if (localOk || mode == LunarAtlasSolverMode::LocalOffline)
+                {
+                    self->onLunarAtlasSolveFinished(*localResult);
+                    return;
+                }
+                if (self->lunarAtlasPanel_)
+                {
+                    self->lunarAtlasPanel_->setStatus("Falling back to SkySolver…",
+                        "Local offline match unclear — querying skysolver.app");
+                }
+            }
+            self->lunarAtlasClient_->solve(stack, site.arcsecPerPixel());
         }, Qt::QueuedConnection);
     }).detach();
 }

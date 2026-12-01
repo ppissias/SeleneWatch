@@ -22,6 +22,9 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt"
     DESTINATION .)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/icons/selenewatch-256.png" DESTINATION icons)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/docs/images" DESTINATION docs)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/data/lunar_atlas/lunar_albedo.jpg")
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data/lunar_atlas" DESTINATION data)
+endif()
 
 # Qt is used under the LGPLv3: its license texts, and the notices of the
 # third-party code inside the Qt DLLs we ship (packaging/make_qt_notices.ps1).

@@ -1,5 +1,6 @@
 #include "recording/flash_photometry.h"
 
+#include "display/local_lunar_solver.h"
 #include "display/lunar_atlas.h"
 #include "display/preview_image.h"
 #include "recording/metadata_text.h"
@@ -215,6 +216,45 @@ try
                              {"stacked_frames", solveStack.stackedFrames},
                              {"clahe", QString::fromLatin1(solveStack.claheJpegB64)},
                              {"flat", QString::fromLatin1(solveStack.flatJpegB64)}};
+            // Offline local lunar plate solve on real lunar clips when bundled NASA maps are present.
+            if (solveStack.width >= 300 && solveStack.height >= 240 && !ref.testSource
+                && !defaultLunarMapDirectory().isEmpty())
+            {
+                LocalLunarSolver localSolver;
+                LocalLunarSolveOptions opts;
+                opts.utc = ref.timestamp;
+                opts.timestampReliable = (ref.timestamp.time_since_epoch().count() != 0);
+                opts.arcsecPerPixel = clip.site.arcsecPerPixel();
+                opts.observerLatDeg = clip.site.latitudeDeg;
+                opts.observerLonDeg = clip.site.longitudeDeg;
+                const LunarView lv = localSolver.solve(solveStack, opts);
+                if (lv.valid && lv.solved && solveStack.nativeWidth > 0 && solveStack.nativeHeight > 0)
+                {
+                    const double sx = double(solveStack.width) / solveStack.nativeWidth;
+                    const double sy = double(solveStack.height) / solveStack.nativeHeight;
+                    const double sAvg = 0.5 * (sx + sy);
+                    QJsonObject viewObj{
+                        {"cx", lv.cx * sx},
+                        {"cy", lv.cy * sy},
+                        {"R", lv.radiusPx * sAvg},
+                        {"rho", lv.rhoDeg},
+                        {"par", lv.parity},
+                        {"lon0", lv.lon0Deg},
+                        {"lat0", lv.lat0Deg},
+                    };
+                    imgs.insert("local_solve", QJsonObject{
+                        {"service", QStringLiteral("local-offline (NASA LRO/LOLA)")},
+                        {"solved", lv.solved},
+                        {"verdict", lv.verdict},
+                        {"path", lv.path},
+                        {"variant", lv.variant},
+                        {"confidence", lv.confidence},
+                        {"runner_up", lv.runnerUp},
+                        {"scale_km_px", lv.scaleKmPerPx / std::max(1e-6, sAvg)},
+                        {"view", viewObj},
+                    });
+                }
+            }
             solveImagesJson = QJsonDocument(imgs).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
             stackBuilt = true;
         }

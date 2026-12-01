@@ -1,0 +1,934 @@
+#include "display/local_lunar_solver.h"
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
+#include <QtCore/QFileInfo>
+
+#include <opencv2/calib3d.hpp>
+#include <opencv2/features2d.hpp>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <ctime>
+#include <mutex>
+#include <vector>
+
+namespace
+{
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDegToRad = kPi / 180.0;
+constexpr double kRadToDeg = 180.0 / kPi;
+constexpr double kMoonRadiusKm = 1737.4;
+constexpr double kMoonRadiusM = 1737400.0;
+constexpr double kEarthRadiusKm = 6378.137;
+constexpr double kNearsideLonMin = -105.0;
+constexpr double kNearsideLonMax = 105.0;
+
+double norm360(double deg)
+{
+    double r = std::fmod(deg, 360.0);
+    return r < 0.0 ? r + 360.0 : r;
+}
+
+double norm180(double deg)
+{
+    double r = std::fmod(deg + 540.0, 360.0) - 180.0;
+    return r;
+}
+
+QString lunarPhaseName(double frac, bool waxing)
+{
+    if (frac < 0.03) return QStringLiteral("new moon");
+    if (frac > 0.97) return QStringLiteral("full moon");
+    if (frac >= 0.45 && frac <= 0.55)
+        return waxing ? QStringLiteral("first quarter") : QStringLiteral("last quarter");
+    if (frac < 0.45)
+        return waxing ? QStringLiteral("waxing crescent") : QStringLiteral("waning crescent");
+    return waxing ? QStringLiteral("waxing gibbous") : QStringLiteral("waning gibbous");
+}
+
+bool timePointToUtcFields(std::chrono::system_clock::time_point tp,
+    int& year, int& month, int& day, int& hour, int& minute, double& second)
+{
+    const auto secs = std::chrono::floor<std::chrono::seconds>(tp);
+    const std::time_t tt = std::chrono::system_clock::to_time_t(secs);
+    std::tm utc{};
+#if defined(_WIN32)
+    if (gmtime_s(&utc, &tt) != 0)
+        return false;
+#else
+    if (!gmtime_r(&tt, &utc))
+        return false;
+#endif
+    const double fracSec = std::chrono::duration<double>(tp - secs).count();
+    year = utc.tm_year + 1900;
+    month = utc.tm_mon + 1;
+    day = utc.tm_mday;
+    hour = utc.tm_hour;
+    minute = utc.tm_min;
+    second = utc.tm_sec + fracSec;
+    return true;
+}
+
+bool isPlausibleCaptureUtc(std::chrono::system_clock::time_point tp)
+{
+    int y = 0, m = 0, d = 0, hh = 0, mm = 0;
+    double ss = 0.0;
+    if (!timePointToUtcFields(tp, y, m, d, hh, mm, ss))
+        return false;
+    return y >= 1990 && y <= 2100;
+}
+
+cv::Mat decodeBase64Gray(const QByteArray& b64)
+{
+    if (b64.isEmpty())
+        return {};
+    const QByteArray raw = QByteArray::fromBase64(b64);
+    if (raw.isEmpty())
+        return {};
+    std::vector<uchar> buf(raw.begin(), raw.end());
+    return cv::imdecode(buf, cv::IMREAD_GRAYSCALE);
+}
+
+struct CachedSynthetic
+{
+    bool valid{false};
+    bool shaded{true};
+    double synR{0.0};
+    double lon0Deg{0.0};
+    double lat0Deg{0.0};
+    double sunLonDeg{0.0};
+    double sunLatDeg{0.0};
+    double scx{0.0};
+    double scy{0.0};
+    cv::Mat image;
+    std::vector<cv::KeyPoint> keypoints;
+    cv::Mat descriptors;
+};
+
+struct CandidateMatch
+{
+    bool valid{false};
+    double score{0.0};
+    double ncc{0.0};
+    int inliers{0};
+    double cx{0.0};
+    double cy{0.0};
+    double radiusPx{0.0};
+    double rhoDeg{0.0};
+    int parity{1};
+    LunarEphemeris eph;
+    bool shaded{true};
+    QString path;
+    QString variant;
+};
+} // namespace
+
+LunarEphemeris computeLunarEphemeris(std::chrono::system_clock::time_point utc,
+    std::optional<double> observerLatDeg,
+    std::optional<double> observerLonDeg)
+{
+    int year = 2000, month = 1, day = 1, hour = 12, minute = 0;
+    double second = 0.0;
+    if (!timePointToUtcFields(utc, year, month, day, hour, minute, second))
+        timePointToUtcFields(std::chrono::system_clock::now(), year, month, day, hour, minute, second);
+
+    int y = year;
+    int m = month;
+    if (m <= 2)
+    {
+        y -= 1;
+        m += 12;
+    }
+    const int A = y / 100;
+    const int B = 2 - A + A / 4;
+    const double dayFrac = day + (hour + minute / 60.0 + second / 3600.0) / 24.0;
+    const double JD = std::floor(365.25 * (y + 4716)) + std::floor(30.6001 * (m + 1)) + dayFrac + B - 1524.5;
+    const double JDE = JD + 69.0 / 86400.0; // Approximate Delta-T for modern epochs
+    const double T = (JDE - 2451545.0) / 36525.0;
+    const double T2 = T * T;
+    const double T3 = T2 * T;
+    const double T4 = T2 * T2;
+
+    // Meeus Chapter 47 fundamental arguments (degrees).
+    const double Lp = norm360(218.3164477 + 481267.88123421 * T - 0.0015786 * T2 + T3 / 538841.0 - T4 / 65194000.0);
+    const double D  = norm360(297.8501921 + 445267.1114034 * T - 0.0018819 * T2 + T3 / 545868.0 - T4 / 113065000.0);
+    const double M  = norm360(357.5291092 + 35999.0502909 * T - 0.0001536 * T2 + T3 / 24490000.0);
+    const double Mp = norm360(134.9633964 + 477198.8675055 * T + 0.0087414 * T2 + T3 / 69699.0 - T4 / 14712000.0);
+    const double F  = norm360(93.2720950  + 483202.0175233 * T - 0.0036539 * T2 - T3 / 3526000.0 + T4 / 863310000.0);
+    const double A1 = norm360(119.75 + 131.849 * T);
+    const double A2 = norm360(53.09 + 479264.290 * T);
+    const double A3 = norm360(313.45 + 481266.484 * T);
+    const double E  = 1.0 - 0.002516 * T - 0.0000074 * T2;
+    const double E2 = E * E;
+
+    struct LrTerm { int d, m, mp, f; double cl, cr; };
+    static constexpr LrTerm kLrTerms[] = {
+        {0,0,1,0, 6288774, -20905355}, {2,0,-1,0, 1274027, -3699111}, {2,0,0,0, 658314, -2955968},
+        {0,0,2,0, 213618, -569925},    {0,1,0,0, -185116, 48888},     {0,0,0,2, -114332, -3149},
+        {2,0,-2,0, 58793, 246158},     {2,-1,-1,0, 57066, -152138},   {2,0,1,0, 53322, -170733},
+        {2,-1,0,0, 45758, -204586},    {0,1,-1,0, -40923, -129620},   {1,0,0,0, -34720, 108743},
+        {0,1,1,0, -30383, 104755},     {2,0,0,-2, 15327, 10321},      {0,0,1,2, -12528, 0},
+        {0,0,1,-2, 10980, 79661},      {4,0,-1,0, 10675, -34782},     {0,0,3,0, 10034, -23210},
+        {4,0,-2,0, 8548, -21636},      {2,1,-1,0, -7888, 24208},      {2,1,0,0, -6766, 30824},
+        {1,0,-1,0, -5163, -8379},      {1,1,0,0, 4987, -16675},       {2,-1,1,0, 4036, -12831},
+        {2,0,2,0, 3994, -10445},       {4,0,0,0, 3861, -11650},       {2,0,-3,0, 3665, 14403},
+        {0,1,-2,0, -2689, -7003},      {2,0,-1,2, -2602, 0},          {2,-1,-2,0, 2390, 10056},
+    };
+    double sumL = 0.0;
+    double sumR = 0.0;
+    for (const auto& t : kLrTerms)
+    {
+        const double arg = (t.d * D + t.m * M + t.mp * Mp + t.f * F) * kDegToRad;
+        const double ef = (std::abs(t.m) == 1) ? E : (std::abs(t.m) == 2 ? E2 : 1.0);
+        sumL += t.cl * ef * std::sin(arg);
+        sumR += t.cr * ef * std::cos(arg);
+    }
+    sumL += 3958.0 * std::sin(A1 * kDegToRad) + 1962.0 * std::sin((Lp - F) * kDegToRad) + 318.0 * std::sin(A2 * kDegToRad);
+
+    struct BTerm { int d, m, mp, f; double cb; };
+    static constexpr BTerm kBTerms[] = {
+        {0,0,0,1, 5128122}, {0,0,1,1, 280602},  {0,0,1,-1, 277693}, {2,0,0,-1, 173237},
+        {2,0,-1,1, 55413},  {2,0,-1,-1, 46271}, {2,0,0,1, 32573},   {0,0,2,1, 17198},
+        {2,0,1,-1, 9266},   {0,0,2,-1, 8822},   {2,-1,0,-1, 8216},  {2,0,-2,-1, 4324},
+        {2,0,1,1, 4200},    {2,1,0,-1, -3359},  {2,-1,-1,1, 2463},  {2,-1,0,1, 2211},
+        {2,-1,-1,-1, 2065}, {0,1,-1,-1, -1870}, {4,0,-1,-1, 1828},  {0,1,0,1, -1794},
+    };
+    double sumB = 0.0;
+    for (const auto& t : kBTerms)
+    {
+        const double arg = (t.d * D + t.m * M + t.mp * Mp + t.f * F) * kDegToRad;
+        const double ef = (std::abs(t.m) == 1) ? E : (std::abs(t.m) == 2 ? E2 : 1.0);
+        sumB += t.cb * ef * std::sin(arg);
+    }
+    sumB += -2235.0 * std::sin(Lp * kDegToRad) + 382.0 * std::sin(A3 * kDegToRad)
+            + 175.0 * std::sin((A1 - F) * kDegToRad) + 175.0 * std::sin((A1 + F) * kDegToRad)
+            + 127.0 * std::sin((Lp - Mp) * kDegToRad) - 115.0 * std::sin((Lp + Mp) * kDegToRad);
+
+    const double lamGeo = norm360(Lp + sumL / 1.0e6);
+    const double betaGeo = sumB / 1.0e6;
+    double distKm = 385000.56 + sumR / 1000.0;
+
+    // Optional topocentric parallax shift when observer site coordinates are known.
+    double lamView = lamGeo;
+    double betaView = betaGeo;
+    if (observerLatDeg && observerLonDeg
+        && std::isfinite(*observerLatDeg) && std::isfinite(*observerLonDeg))
+    {
+        const double eps = (23.4392911 - 0.0130042 * T) * kDegToRad;
+        const double lRad = lamGeo * kDegToRad;
+        const double bRad = betaGeo * kDegToRad;
+        // Moon geocentric ecliptic -> equatorial vector (km).
+        const double xe = distKm * std::cos(bRad) * std::cos(lRad);
+        const double ye = distKm * std::cos(bRad) * std::sin(lRad);
+        const double ze = distKm * std::sin(bRad);
+        const double xEq = xe;
+        const double yEq = ye * std::cos(eps) - ze * std::sin(eps);
+        const double zEq = ye * std::sin(eps) + ze * std::cos(eps);
+
+        // Greenwich Mean Sidereal Time (Meeus Ch. 12) + observer East longitude.
+        const double TUt = (JD - 2451545.0) / 36525.0;
+        const double gmstDeg = norm360(280.46061837 + 360.98564736629 * (JD - 2451545.0)
+                                       + 0.000387933 * TUt * TUt - (TUt * TUt * TUt) / 38710000.0);
+        const double lst = (gmstDeg + *observerLonDeg) * kDegToRad;
+        const double phi = *observerLatDeg * kDegToRad;
+        const double ox = kEarthRadiusKm * std::cos(phi) * std::cos(lst);
+        const double oy = kEarthRadiusKm * std::cos(phi) * std::sin(lst);
+        const double oz = kEarthRadiusKm * std::sin(phi);
+
+        // Topocentric equatorial -> topocentric ecliptic vector.
+        const double txEq = xEq - ox;
+        const double tyEq = yEq - oy;
+        const double tzEq = zEq - oz;
+        const double txEc = txEq;
+        const double tyEc = tyEq * std::cos(eps) + tzEq * std::sin(eps);
+        const double tzEc = -tyEq * std::sin(eps) + tzEq * std::cos(eps);
+        const double tDist = std::sqrt(txEc * txEc + tyEc * tyEc + tzEc * tzEc);
+        if (tDist > 100000.0)
+        {
+            distKm = tDist;
+            lamView = norm360(std::atan2(tyEc, txEc) * kRadToDeg);
+            betaView = std::asin(std::clamp(tzEc / tDist, -1.0, 1.0)) * kRadToDeg;
+        }
+    }
+
+    // Meeus Chapter 53 optical libration (geocentric or topocentric).
+    const double Om = norm360(125.0445479 - 1934.1362891 * T + 0.0020754 * T2 + T3 / 467441.0 - T4 / 60616000.0);
+    const double I = 1.54242 * kDegToRad;
+    const double W = (lamView - Om) * kDegToRad;
+    const double bR = betaView * kDegToRad;
+    const double ARad = std::atan2(
+        std::sin(W) * std::cos(bR) * std::cos(I) - std::sin(bR) * std::sin(I),
+        std::cos(W) * std::cos(bR));
+    const double l0 = norm180(ARad * kRadToDeg - F);
+    const double b0 = std::asin(std::clamp(-std::sin(W) * std::cos(bR) * std::sin(I) - std::sin(bR) * std::cos(I), -1.0, 1.0)) * kRadToDeg;
+
+    // Sun's apparent ecliptic longitude & Earth-Sun distance (Meeus Ch. 25).
+    const double L0 = norm360(280.46646 + 36000.76983 * T + 0.0003032 * T2);
+    const double Ms = M * kDegToRad;
+    const double C = (1.914602 - 0.004817 * T - 0.000014 * T2) * std::sin(Ms)
+                     + (0.019993 - 0.000101 * T) * std::sin(2.0 * Ms)
+                     + 0.000289 * std::sin(3.0 * Ms);
+    const double lamSun = norm360(L0 + C);
+    const double eSun = 0.016708634;
+    const double rSunKm = 149597870.7 * (1.000001018 * (1.0 - eSun * eSun) / (1.0 + eSun * std::cos((M + C) * kDegToRad)));
+
+    // Heliocentric selenographic coordinates of the Sun (Meeus Ch. 53).
+    const double bGeoR = betaGeo * kDegToRad;
+    const double ratio = distKm / rSunKm;
+    const double lamH = lamSun + 180.0 + (ratio * kRadToDeg) * std::cos(bGeoR) * std::sin((lamSun - lamGeo) * kDegToRad);
+    const double betaH = -ratio * betaGeo;
+    const double Wh = (lamH - Om) * kDegToRad;
+    const double bhR = betaH * kDegToRad;
+    const double AhRad = std::atan2(
+        std::sin(Wh) * std::cos(bhR) * std::cos(I) - std::sin(bhR) * std::sin(I),
+        std::cos(Wh) * std::cos(bhR));
+    const double sunLon = norm180(AhRad * kRadToDeg - F);
+    const double sunLat = std::asin(std::clamp(-std::sin(Wh) * std::cos(bhR) * std::sin(I) - std::sin(bhR) * std::cos(I), -1.0, 1.0)) * kRadToDeg;
+
+    // Phase angle & illuminated fraction.
+    const double cosPsi = std::clamp(std::cos(bGeoR) * std::cos((lamGeo - lamSun) * kDegToRad), -1.0, 1.0);
+    const double psi = std::acos(cosPsi);
+    const double phaseAng = std::atan2(rSunKm * std::sin(psi), distKm - rSunKm * std::cos(psi));
+    const double frac = 0.5 * (1.0 + std::cos(phaseAng));
+    const bool waxing = norm360(lamGeo - lamSun) < 180.0;
+
+    LunarEphemeris out;
+    out.lon0Deg = l0;
+    out.lat0Deg = b0;
+    out.sunLonDeg = sunLon;
+    out.sunLatDeg = sunLat;
+    out.distanceKm = distKm;
+    out.kmPerArcsec = distKm * kPi / (180.0 * 3600.0);
+    out.phaseAngleDeg = phaseAng * kRadToDeg;
+    out.phaseFraction = frac;
+    out.waxing = waxing;
+    out.phaseName = lunarPhaseName(frac, waxing);
+    return out;
+}
+
+QString defaultLunarMapDirectory()
+{
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        QDir(appDir).filePath(QStringLiteral("data/lunar_atlas")),
+        QDir(appDir).filePath(QStringLiteral("../data/lunar_atlas")),
+        QDir::current().filePath(QStringLiteral("data/lunar_atlas")),
+#ifdef SELENEWATCH_SOURCE_DIR
+        QDir(QStringLiteral(SELENEWATCH_SOURCE_DIR)).filePath(QStringLiteral("data/lunar_atlas")),
+#endif
+    };
+    for (const QString& dir : candidates)
+    {
+        if (QFileInfo::exists(QDir(dir).filePath(QStringLiteral("lunar_albedo.jpg")))
+            && QFileInfo::exists(QDir(dir).filePath(QStringLiteral("lunar_dem.png"))))
+        {
+            return QDir::cleanPath(dir);
+        }
+    }
+    return {};
+}
+
+// Private OpenCV state for LocalLunarSolver so OpenCV stays out of the public header.
+struct LocalLunarSolver::Impl
+{
+    mutable std::mutex mutex;
+    QString loadedDir;
+    cv::Mat albedo; // 8-bit grayscale nearside [-105..+105]
+    cv::Mat gradE;  // 32-bit float East slope (m/m)
+    cv::Mat gradN;  // 32-bit float North slope (m/m)
+    std::vector<CachedSynthetic> cache;
+
+    const CachedSynthetic& getOrRender(const LunarEphemeris& eph, double synR, bool shaded)
+    {
+        for (const auto& c : cache)
+        {
+            if (c.valid && c.shaded == shaded && std::abs(c.synR - synR) < 1.0
+                && std::abs(c.lon0Deg - eph.lon0Deg) < 0.25
+                && std::abs(c.lat0Deg - eph.lat0Deg) < 0.25
+                && (!shaded || (std::abs(c.sunLonDeg - eph.sunLonDeg) < 0.35
+                                && std::abs(c.sunLatDeg - eph.sunLatDeg) < 0.25)))
+            {
+                return c;
+            }
+        }
+
+        CachedSynthetic entry;
+        entry.valid = true;
+        entry.shaded = shaded;
+        entry.synR = synR;
+        entry.lon0Deg = eph.lon0Deg;
+        entry.lat0Deg = eph.lat0Deg;
+        entry.sunLonDeg = eph.sunLonDeg;
+        entry.sunLatDeg = eph.sunLatDeg;
+
+        const int size = static_cast<int>(std::lround(2.0 * synR + 20.0));
+        const double scx = size * 0.5;
+        const double scy = size * 0.5;
+        entry.scx = scx;
+        entry.scy = scy;
+
+        const double lon0 = eph.lon0Deg * kDegToRad;
+        const double lat0 = eph.lat0Deg * kDegToRad;
+        const double cl0 = std::cos(lat0);
+        const double sl0 = std::sin(lat0);
+
+        const double slon = eph.sunLonDeg * kDegToRad;
+        const double slat = eph.sunLatDeg * kDegToRad;
+        const float sxG = static_cast<float>(std::cos(slat) * std::sin(slon));
+        const float syG = static_cast<float>(std::sin(slat));
+        const float szG = static_cast<float>(std::cos(slat) * std::cos(slon));
+
+        const float awScale = static_cast<float>((albedo.cols - 1) / (kNearsideLonMax - kNearsideLonMin));
+        const float ahScale = static_cast<float>((albedo.rows - 1) / 180.0);
+        const float dwScale = static_cast<float>((gradE.cols - 1) / (kNearsideLonMax - kNearsideLonMin));
+        const float dhScale = static_cast<float>((gradE.rows - 1) / 180.0);
+        const float invR = static_cast<float>(1.0 / synR);
+
+        cv::Mat mapAx(size, size, CV_32FC1, cv::Scalar(-1.0f));
+        cv::Mat mapAy(size, size, CV_32FC1, cv::Scalar(-1.0f));
+        cv::Mat mapDx, mapDy;
+        if (shaded)
+        {
+            mapDx.create(size, size, CV_32FC1);
+            mapDy.create(size, size, CV_32FC1);
+            mapDx.setTo(-1.0f);
+            mapDy.setTo(-1.0f);
+        }
+
+        // Precompute orthographic remap grids and spherical coordinates inside the disk.
+        cv::Mat latMat(size, size, CV_32FC1, cv::Scalar(0.0f));
+        cv::Mat lonMat(size, size, CV_32FC1, cv::Scalar(0.0f));
+        cv::Mat zsMat(size, size, CV_32FC1, cv::Scalar(0.0f));
+        cv::Mat diskMask(size, size, CV_8UC1, cv::Scalar(0));
+
+        for (int y = 0; y < size; ++y)
+        {
+            const float ys = -static_cast<float>(y - scy) * invR;
+            const float ys2 = ys * ys;
+            float* axRow = mapAx.ptr<float>(y);
+            float* ayRow = mapAy.ptr<float>(y);
+            float* dxRow = shaded ? mapDx.ptr<float>(y) : nullptr;
+            float* dyRow = shaded ? mapDy.ptr<float>(y) : nullptr;
+            float* latRow = latMat.ptr<float>(y);
+            float* lonRow = lonMat.ptr<float>(y);
+            float* zsRow = zsMat.ptr<float>(y);
+            uint8_t* mRow = diskMask.ptr<uint8_t>(y);
+
+            for (int x = 0; x < size; ++x)
+            {
+                const float xs = static_cast<float>(x - scx) * invR;
+                const float r2 = xs * xs + ys2;
+                if (r2 > 0.999f)
+                    continue;
+                const float zs = std::sqrt(1.0f - r2);
+                const float lat = std::asin(std::clamp(zs * static_cast<float>(sl0) + ys * static_cast<float>(cl0), -1.0f, 1.0f));
+                const float lon = static_cast<float>(lon0) + std::atan2(xs, zs * static_cast<float>(cl0) - ys * static_cast<float>(sl0));
+                const float lonDeg = static_cast<float>(norm180(lon * kRadToDeg));
+                const float latDeg = static_cast<float>(lat * kRadToDeg);
+
+                axRow[x] = (lonDeg - static_cast<float>(kNearsideLonMin)) * awScale;
+                ayRow[x] = (90.0f - latDeg) * ahScale;
+                if (shaded)
+                {
+                    dxRow[x] = (lonDeg - static_cast<float>(kNearsideLonMin)) * dwScale;
+                    dyRow[x] = (90.0f - latDeg) * dhScale;
+                }
+                latRow[x] = lat;
+                lonRow[x] = lon;
+                zsRow[x] = zs;
+                mRow[x] = 255;
+            }
+        }
+
+        cv::Mat albSampled;
+        cv::remap(albedo, albSampled, mapAx, mapAy, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+
+        cv::Mat refl(size, size, CV_32FC1, cv::Scalar(0.0f));
+        std::vector<float> litSamples;
+        litSamples.reserve(static_cast<size_t>(size) * size / 64);
+
+        if (!shaded)
+        {
+            for (int y = 0; y < size; ++y)
+            {
+                const uint8_t* aRow = albSampled.ptr<uint8_t>(y);
+                const float* zsRow = zsMat.ptr<float>(y);
+                const uint8_t* mRow = diskMask.ptr<uint8_t>(y);
+                float* rRow = refl.ptr<float>(y);
+                for (int x = 0; x < size; ++x)
+                {
+                    if (!mRow[x]) continue;
+                    const float val = (aRow[x] / 255.0f) * (0.4f + 0.6f * zsRow[x]);
+                    rRow[x] = val;
+                    if (((x | y) & 3) == 0 && val > 0.005f)
+                        litSamples.push_back(val);
+                }
+            }
+        }
+        else
+        {
+            cv::Mat seSampled, snSampled;
+            cv::remap(gradE, seSampled, mapDx, mapDy, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+            cv::remap(gradN, snSampled, mapDx, mapDy, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+
+            constexpr float kReliefExag = 1.8f;
+            for (int y = 0; y < size; ++y)
+            {
+                const uint8_t* aRow = albSampled.ptr<uint8_t>(y);
+                const float* seRow = seSampled.ptr<float>(y);
+                const float* snRow = snSampled.ptr<float>(y);
+                const float* latRow = latMat.ptr<float>(y);
+                const float* lonRow = lonMat.ptr<float>(y);
+                const float* zsRow = zsMat.ptr<float>(y);
+                const uint8_t* mRow = diskMask.ptr<uint8_t>(y);
+                float* rRow = refl.ptr<float>(y);
+                for (int x = 0; x < size; ++x)
+                {
+                    if (!mRow[x]) continue;
+                    const float clat = std::cos(latRow[x]);
+                    const float slatP = std::sin(latRow[x]);
+                    const float clon = std::cos(lonRow[x]);
+                    const float slonP = std::sin(lonRow[x]);
+
+                    const float mu0Sph = clat * slonP * sxG + slatP * syG + clat * clon * szG;
+                    const float lit = std::clamp((mu0Sph + 0.015f) / 0.03f, 0.0f, 1.0f);
+                    if (lit <= 0.0f) continue;
+
+                    const float se = seRow[x] * kReliefExag;
+                    const float sn = snRow[x] * kReliefExag;
+                    float nx = clat * slonP - se * clon + sn * (slatP * slonP);
+                    float ny = slatP        - sn * clat;
+                    float nz = clat * clon  + se * slonP + sn * (slatP * clon);
+                    const float invLen = 1.0f / std::max(1e-6f, std::sqrt(nx * nx + ny * ny + nz * nz));
+                    nx *= invLen; ny *= invLen; nz *= invLen;
+
+                    const float mu0 = std::max(0.0f, nx * sxG + ny * syG + nz * szG);
+                    const float mu = std::max(0.05f, zsRow[x]);
+                    const float val = (aRow[x] / 255.0f) * lit * (0.65f * (mu0 / (mu0 + mu + 1e-4f)) + 0.35f * mu0);
+                    rRow[x] = val;
+                    if (((x | y) & 3) == 0 && val > 0.005f)
+                        litSamples.push_back(val);
+                }
+            }
+        }
+
+        float p995 = 1.0f;
+        if (litSamples.size() > 64)
+        {
+            const size_t idx = std::min(litSamples.size() - 1,
+                static_cast<size_t>(std::llround(0.995 * static_cast<double>(litSamples.size() - 1))));
+            std::nth_element(litSamples.begin(), litSamples.begin() + static_cast<ptrdiff_t>(idx), litSamples.end());
+            p995 = std::max(1e-4f, litSamples[idx]);
+        }
+
+        entry.image.create(size, size, CV_8UC1);
+        const float gain = 245.0f / p995;
+        for (int y = 0; y < size; ++y)
+        {
+            const float* src = refl.ptr<float>(y);
+            uint8_t* dst = entry.image.ptr<uint8_t>(y);
+            for (int x = 0; x < size; ++x)
+                dst[x] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(src[x] * gain)), 0, 255));
+        }
+
+        cv::Mat kpImg = entry.image;
+        if (!shaded)
+        {
+            auto clahe = cv::createCLAHE(3.0, cv::Size(8, 8));
+            clahe->apply(entry.image, kpImg);
+        }
+        cv::Mat kpMask = (entry.image > 10);
+        auto sift = cv::SIFT::create(8000, 3, 0.02);
+        sift->detectAndCompute(kpImg, kpMask, entry.keypoints, entry.descriptors);
+
+        // Keep at most 4 cached synthetic renders to bound RAM (~30 MB max).
+        if (cache.size() >= 4)
+            cache.erase(cache.begin());
+        cache.push_back(std::move(entry));
+        return cache.back();
+    }
+};
+
+LocalLunarSolver::LocalLunarSolver()
+    : impl_(std::make_unique<Impl>())
+{
+}
+
+LocalLunarSolver::~LocalLunarSolver() = default;
+
+bool LocalLunarSolver::loadMaps(const QString& mapDir, QString* errorOut)
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const QString dir = mapDir.isEmpty() ? defaultLunarMapDirectory() : mapDir;
+    if (dir.isEmpty())
+    {
+        if (errorOut)
+            *errorOut = QStringLiteral("Offline lunar reference maps not found (data/lunar_atlas).");
+        return false;
+    }
+    if (!impl_->albedo.empty() && !impl_->gradE.empty() && impl_->loadedDir == dir)
+        return true;
+
+    const QString albPath = QDir(dir).filePath(QStringLiteral("lunar_albedo.jpg"));
+    const QString demPath = QDir(dir).filePath(QStringLiteral("lunar_dem.png"));
+    cv::Mat alb = cv::imread(albPath.toStdString(), cv::IMREAD_GRAYSCALE);
+    cv::Mat demU16 = cv::imread(demPath.toStdString(), cv::IMREAD_UNCHANGED);
+    if (alb.empty() || demU16.empty() || demU16.type() != CV_16UC1)
+    {
+        if (errorOut)
+            *errorOut = QStringLiteral("Failed to load offline NASA lunar maps from %1.").arg(dir);
+        return false;
+    }
+
+    // Precompute DEM surface slopes (m/m) once when loading the map.
+    cv::Mat elevM;
+    demU16.convertTo(elevM, CV_32FC1, 0.5); // 0.5 meters per DN in NASA LOLA ldem_16_uint
+    cv::Mat sobelX, sobelY;
+    cv::Sobel(elevM, sobelX, CV_32F, 1, 0, 3);
+    cv::Sobel(elevM, sobelY, CV_32F, 0, 1, 3);
+
+    const double dyM = kPi * kMoonRadiusM / static_cast<double>(demU16.rows);
+    const double dxEqM = ((kNearsideLonMax - kNearsideLonMin) * kDegToRad) * kMoonRadiusM / static_cast<double>(demU16.cols);
+    cv::Mat gE(demU16.rows, demU16.cols, CV_32FC1);
+    cv::Mat gN(demU16.rows, demU16.cols, CV_32FC1);
+    const float inv8Dy = static_cast<float>(1.0 / (8.0 * dyM));
+    for (int y = 0; y < demU16.rows; ++y)
+    {
+        const double latDeg = 90.0 - (180.0 * y) / std::max(1, demU16.rows - 1);
+        const double cosLat = std::max(0.15, std::cos(latDeg * kDegToRad));
+        const float inv8Dx = static_cast<float>(1.0 / (8.0 * dxEqM * cosLat));
+        const float* sxRow = sobelX.ptr<float>(y);
+        const float* syRow = sobelY.ptr<float>(y);
+        float* geRow = gE.ptr<float>(y);
+        float* gnRow = gN.ptr<float>(y);
+        for (int x = 0; x < demU16.cols; ++x)
+        {
+            geRow[x] = sxRow[x] * inv8Dx;
+            gnRow[x] = -syRow[x] * inv8Dy;
+        }
+    }
+
+    impl_->albedo = std::move(alb);
+    impl_->gradE = std::move(gE);
+    impl_->gradN = std::move(gN);
+    impl_->loadedDir = dir;
+    impl_->cache.clear();
+    return true;
+}
+
+bool LocalLunarSolver::isReady() const
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return !impl_->albedo.empty() && !impl_->gradE.empty();
+}
+
+LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarSolveOptions& options)
+{
+    LunarView out;
+    QString loadErr;
+    if (!isReady() && !loadMaps({}, &loadErr))
+    {
+        out.error = loadErr;
+        return out;
+    }
+
+    cv::Mat nat8 = decodeBase64Gray(stack.naturalJpegB64);
+    cv::Mat clahe8 = decodeBase64Gray(stack.claheJpegB64);
+    if (nat8.empty())
+        nat8 = clahe8;
+    if (nat8.empty() || nat8.cols < 32 || nat8.rows < 32)
+    {
+        out.error = QStringLiteral("Empty lunar stack image.");
+        return out;
+    }
+    if (clahe8.empty())
+    {
+        auto clahe = cv::createCLAHE(3.0, cv::Size(8, 8));
+        clahe->apply(nat8, clahe8);
+    }
+
+    const int stackW = nat8.cols;
+    const int stackH = nat8.rows;
+    const double nativeSx = (stack.nativeWidth > 0) ? (double(stack.nativeWidth) / stackW) : 1.0;
+    const double nativeSy = (stack.nativeHeight > 0) ? (double(stack.nativeHeight) / stackH) : 1.0;
+    const double nativeScaleAvg = 0.5 * (nativeSx + nativeSy);
+
+    const bool hasGoodTime = options.timestampReliable && isPlausibleCaptureUtc(options.utc);
+    LunarEphemeris baseEph;
+    if (hasGoodTime)
+    {
+        baseEph = computeLunarEphemeris(options.utc, options.observerLatDeg, options.observerLonDeg);
+    }
+    else
+    {
+        baseEph.lon0Deg = 0.0;
+        baseEph.lat0Deg = 0.0;
+        baseEph.sunLonDeg = 0.0;
+        baseEph.sunLatDeg = 0.0;
+        baseEph.distanceKm = 384400.0;
+        baseEph.kmPerArcsec = 1.864;
+        baseEph.phaseFraction = 1.0;
+        baseEph.phaseName = QStringLiteral("unknown phase");
+    }
+
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+
+    auto siftCam = cv::SIFT::create(3000, 3, 0.02);
+    cv::FlannBasedMatcher flann(cv::makePtr<cv::flann::KDTreeIndexParams>(5),
+        cv::makePtr<cv::flann::SearchParams>(64));
+
+    CandidateMatch best;
+    double runnerUpNcc = 0.0;
+
+    const auto recordCandidate = [&](const CandidateMatch& cand) {
+        if (!cand.valid)
+            return;
+        if (!best.valid || cand.score > best.score)
+        {
+            if (best.valid)
+            {
+                const bool distinct = (best.parity != cand.parity)
+                    || (std::hypot(best.cx - cand.cx, best.cy - cand.cy) > 0.12 * std::max(best.radiusPx, cand.radiusPx))
+                    || (std::abs(best.radiusPx - cand.radiusPx) > 0.15 * std::max(best.radiusPx, cand.radiusPx));
+                if (distinct)
+                    runnerUpNcc = std::max(runnerUpNcc, best.ncc);
+            }
+            best = cand;
+        }
+        else
+        {
+            const bool distinct = (best.parity != cand.parity)
+                || (std::hypot(best.cx - cand.cx, best.cy - cand.cy) > 0.12 * std::max(best.radiusPx, cand.radiusPx))
+                || (std::abs(best.radiusPx - cand.radiusPx) > 0.15 * std::max(best.radiusPx, cand.radiusPx));
+            if (distinct)
+                runnerUpNcc = std::max(runnerUpNcc, cand.ncc);
+        }
+    };
+
+    const auto tryPass = [&](const LunarEphemeris& eph, double synR, bool shaded,
+                             const cv::Mat& camImg, const std::vector<double>& camScales,
+                             const QString& pathTag, const QString& variantTag) {
+        const CachedSynthetic& syn = impl_->getOrRender(eph, synR, shaded);
+        if (syn.descriptors.empty() || syn.keypoints.size() < 20)
+            return;
+
+        for (double cs : camScales)
+        {
+            const int cw = std::max(64, static_cast<int>(std::lround(stackW * cs)));
+            const int ch = std::max(64, static_cast<int>(std::lround(stackH * cs)));
+            if (std::max(cw, ch) > 2200)
+                continue;
+
+            cv::Mat camScaled;
+            cv::resize(camImg, camScaled, cv::Size(cw, ch), 0.0, 0.0,
+                cs < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR);
+
+            for (int parity : {1, -1})
+            {
+                cv::Mat cImg;
+                if (parity == 1)
+                    cImg = camScaled;
+                else
+                    cv::flip(camScaled, cImg, 1);
+
+                std::vector<cv::KeyPoint> kpC;
+                cv::Mat desC;
+                siftCam->detectAndCompute(cImg, cv::noArray(), kpC, desC);
+                if (desC.empty() || kpC.size() < 10)
+                    continue;
+
+                std::vector<std::vector<cv::DMatch>> knn;
+                flann.knnMatch(desC, syn.descriptors, knn, 2);
+                std::vector<cv::Point2f> ptsC, ptsS;
+                ptsC.reserve(knn.size());
+                ptsS.reserve(knn.size());
+                for (const auto& pair : knn)
+                {
+                    if (pair.size() == 2 && pair[0].distance < 0.78f * pair[1].distance)
+                    {
+                        ptsC.push_back(kpC[pair[0].queryIdx].pt);
+                        ptsS.push_back(syn.keypoints[pair[0].trainIdx].pt);
+                    }
+                }
+                if (ptsC.size() < 8)
+                    continue;
+
+                cv::Mat inlierMask;
+                cv::Mat M = cv::estimateAffinePartial2D(ptsC, ptsS, inlierMask, cv::RANSAC, 4.5, 4000, 0.99, 10);
+                if (M.empty() || inlierMask.empty())
+                    continue;
+                const int ninl = cv::countNonZero(inlierMask);
+                if (ninl < 8)
+                    continue;
+
+                const double a = M.at<double>(0, 0);
+                const double c = M.at<double>(1, 0);
+                const double sFit = std::hypot(a, c);
+                if (!std::isfinite(sFit) || sFit < 0.45 || sFit > 2.30)
+                    continue;
+
+                cv::Mat Minv;
+                cv::invertAffineTransform(M, Minv);
+                cv::Mat warpedSyn;
+                cv::warpAffine(syn.image, warpedSyn, Minv, cv::Size(cw, ch), cv::INTER_LINEAR);
+
+                // Dense normalized cross-correlation over overlapping lit disk pixels.
+                double sum1 = 0.0, sum2 = 0.0;
+                int overlap = 0;
+                for (int y = 0; y < ch; ++y)
+                {
+                    const uint8_t* r1 = cImg.ptr<uint8_t>(y);
+                    const uint8_t* r2 = warpedSyn.ptr<uint8_t>(y);
+                    for (int x = 0; x < cw; ++x)
+                    {
+                        if (r2[x] > 8 && r1[x] > 5)
+                        {
+                            sum1 += r1[x];
+                            sum2 += r2[x];
+                            ++overlap;
+                        }
+                    }
+                }
+                if (overlap < static_cast<int>(0.05 * cw * ch))
+                    continue;
+
+                const double mean1 = sum1 / overlap;
+                const double mean2 = sum2 / overlap;
+                double num = 0.0, den1 = 0.0, den2 = 0.0;
+                for (int y = 0; y < ch; ++y)
+                {
+                    const uint8_t* r1 = cImg.ptr<uint8_t>(y);
+                    const uint8_t* r2 = warpedSyn.ptr<uint8_t>(y);
+                    for (int x = 0; x < cw; ++x)
+                    {
+                        if (r2[x] > 8 && r1[x] > 5)
+                        {
+                            const double d1 = r1[x] - mean1;
+                            const double d2 = r2[x] - mean2;
+                            num += d1 * d2;
+                            den1 += d1 * d1;
+                            den2 += d2 * d2;
+                        }
+                    }
+                }
+                const double denom = std::sqrt(den1 * den2);
+                const double ncc = denom > 1e-6 ? (num / denom) : 0.0;
+                if (ncc < 0.30)
+                    continue;
+
+                // Convert M_inv (syn -> cImg) into native camera frame LunarView parameters.
+                const double cxC = Minv.at<double>(0, 0) * syn.scx + Minv.at<double>(0, 1) * syn.scy + Minv.at<double>(0, 2);
+                const double cyC = Minv.at<double>(1, 0) * syn.scx + Minv.at<double>(1, 1) * syn.scy + Minv.at<double>(1, 2);
+                const double rC = syn.synR / sFit;
+                double rhoRad = std::atan2(-Minv.at<double>(1, 0), Minv.at<double>(0, 0));
+
+                double cxStack = 0.0;
+                if (parity == -1)
+                {
+                    cxStack = (static_cast<double>(cw) - 1.0 - cxC) / cs;
+                    rhoRad = -rhoRad;
+                }
+                else
+                {
+                    cxStack = cxC / cs;
+                }
+                const double cyStack = cyC / cs;
+                const double rStack = rC / cs;
+
+                CandidateMatch cand;
+                cand.valid = true;
+                cand.ncc = ncc;
+                cand.inliers = ninl;
+                cand.score = ncc * std::min(1.0, ninl / 20.0);
+                cand.cx = cxStack * nativeSx;
+                cand.cy = cyStack * nativeSy;
+                cand.radiusPx = rStack * nativeScaleAvg;
+                cand.rhoDeg = norm180(rhoRad * kRadToDeg);
+                cand.parity = parity;
+                cand.eph = eph;
+                cand.shaded = shaded;
+                cand.path = pathTag;
+                cand.variant = variantTag;
+                recordCandidate(cand);
+            }
+        }
+    };
+
+    // Pass 1: Exact UTC shaded solve (fast optics-guided scale first when configured).
+    if (hasGoodTime)
+    {
+        if (options.arcsecPerPixel && *options.arcsecPerPixel > 0.0)
+        {
+            const double expKmPerPx = (*options.arcsecPerPixel) * baseEph.kmPerArcsec * nativeScaleAvg;
+            const double expRStack = kMoonRadiusKm / std::max(0.02, expKmPerPx);
+            const double synR = std::clamp(expRStack, 480.0, 1100.0);
+            const double cs = std::clamp(synR / expRStack, 0.08, 1.8);
+            tryPass(baseEph, synR, true, nat8, {cs}, QStringLiteral("local-shaded"), QStringLiteral("natural"));
+        }
+
+        // Blind multi-scale shaded pass (close-ups down to ~0.18 km/px, then full/half disks).
+        if (!best.valid || best.ncc < 0.60)
+            tryPass(baseEph, 1100.0, true, nat8, {0.55, 0.30, 0.17}, QStringLiteral("local-shaded"), QStringLiteral("natural"));
+        if (!best.valid || best.ncc < 0.65)
+            tryPass(baseEph, 480.0, true, nat8, {1.0, 0.55}, QStringLiteral("local-shaded"), QStringLiteral("natural"));
+    }
+
+    // Pass 2: Albedo + CLAHE fallback (Full Moon, earthshine, and blind-date clips).
+    if (options.allowAlbedoFallback && (!best.valid || best.ncc < 0.50))
+    {
+        tryPass(baseEph, 480.0, false, clahe8, {1.0, 0.55, 0.30}, QStringLiteral("local-albedo"), QStringLiteral("clahe"));
+    }
+
+    // Pass 3: When source has no real UTC timestamp (e.g. legacy AVI) and albedo didn't lock,
+    // sweep representative solar longitudes to recover shadowed sunlit close-ups offline.
+    if (!hasGoodTime && options.allowBlindPhaseFallback && (!best.valid || best.ncc < 0.50))
+    {
+        for (double testSunLon : {-65.0, -25.0, 25.0, 65.0})
+        {
+            LunarEphemeris testEph = baseEph;
+            testEph.sunLonDeg = testSunLon;
+            testEph.sunLatDeg = 0.0;
+            tryPass(testEph, 1100.0, true, nat8, {0.55, 0.30}, QStringLiteral("local-blind-shaded"), QStringLiteral("natural"));
+            if (best.valid && best.ncc >= 0.72)
+                break;
+        }
+    }
+
+    if (!best.valid || best.ncc < 0.35 || best.inliers < 8)
+    {
+        out.error = QStringLiteral("No confident offline lunar match found.");
+        return out;
+    }
+
+    out.valid = best.radiusPx > 1.0 && std::isfinite(best.cx) && std::isfinite(best.cy);
+    out.solved = (best.ncc >= 0.45 && best.inliers >= 10);
+    out.verdict = (best.ncc >= 0.55 && best.inliers >= 12) ? QStringLiteral("verified") : QStringLiteral("likely");
+    out.path = best.path;
+    out.variant = best.variant;
+    out.confidence = best.ncc;
+    out.runnerUp = runnerUpNcc;
+    out.cx = best.cx;
+    out.cy = best.cy;
+    out.radiusPx = best.radiusPx;
+    out.rhoDeg = best.rhoDeg;
+    out.parity = best.parity;
+    out.lon0Deg = best.eph.lon0Deg;
+    out.lat0Deg = best.eph.lat0Deg;
+    out.scaleKmPerPx = kMoonRadiusKm / std::max(1.0, best.radiusPx);
+    out.hasSun = hasGoodTime || best.shaded;
+    out.sunLonDeg = best.eph.sunLonDeg;
+    out.sunLatDeg = best.eph.sunLatDeg;
+    if (hasGoodTime)
+    {
+        out.phaseName = best.eph.phaseName;
+        out.phaseFraction = best.eph.phaseFraction;
+        out.waxing = best.eph.waxing;
+    }
+    const int natW = stack.nativeWidth > 0 ? stack.nativeWidth : stackW;
+    const int natH = stack.nativeHeight > 0 ? stack.nativeHeight : stackH;
+    out.frameCenter = out.unproject(natW * 0.5, natH * 0.5);
+    return out;
+}

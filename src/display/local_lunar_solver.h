@@ -1,0 +1,78 @@
+#pragma once
+
+// Offline local lunar plate solver using public-domain NASA LRO (LROC WAC 8K
+// albedo + LOLA 16 px/deg DEM) nearside reference maps, Meeus Ch. 47/53 lunar
+// ephemeris (libration, sub-solar point, distance, and phase), orthographic
+// shaded/albedo rendering, and OpenCV SIFT + 2D similarity RANSAC + NCC
+// verification. Plain core code with no Qt Widgets or Qt Network dependencies.
+
+#include "display/lunar_atlas.h"
+
+#include <QtCore/QString>
+
+#include <chrono>
+#include <memory>
+#include <optional>
+
+// Selenographic ephemeris computed from UTC time and optional observing site.
+struct LunarEphemeris
+{
+    double lon0Deg{0.0};         // Sub-Earth selenographic longitude, deg East
+    double lat0Deg{0.0};         // Sub-Earth selenographic latitude, deg North
+    double sunLonDeg{0.0};       // Sub-solar selenographic longitude, deg East
+    double sunLatDeg{0.0};       // Sub-solar selenographic latitude, deg North
+    double distanceKm{384400.0}; // Earth-Moon center distance in km
+    double kmPerArcsec{1.864};   // Surface scale at distanceKm (km/arcsec)
+    double phaseAngleDeg{0.0};   // Sun-Moon-Earth phase angle (0=Full, 180=New)
+    double phaseFraction{1.0};   // Illuminated fraction (0..1)
+    bool waxing{true};
+    QString phaseName;
+};
+
+// Options guiding an offline local lunar plate solve.
+struct LocalLunarSolveOptions
+{
+    std::chrono::system_clock::time_point utc{};
+    bool timestampReliable{true}; // False when source carries no real UTC (e.g. legacy AVI)
+    std::optional<double> arcsecPerPixel;
+    std::optional<double> observerLatDeg;
+    std::optional<double> observerLonDeg;
+    bool allowAlbedoFallback{true};     // Enables earthshine / full-disk / blind-date albedo solve
+    bool allowBlindPhaseFallback{true}; // Sweeps solar phase angles when timestampReliable is false
+};
+
+// Computes sub-Earth libration (with optional topocentric parallax when site
+// coordinates are provided), sub-solar point, distance, and lunar phase for UTC.
+[[nodiscard]] LunarEphemeris computeLunarEphemeris(std::chrono::system_clock::time_point utc,
+    std::optional<double> observerLatDeg = std::nullopt,
+    std::optional<double> observerLonDeg = std::nullopt);
+
+// Locates the bundled data/lunar_atlas directory beside the executable or in
+// the source tree; returns an empty string if the NASA reference maps are absent.
+[[nodiscard]] QString defaultLunarMapDirectory();
+
+// Thread-safe offline lunar plate solver that loads the bundled NASA LROC/LOLA
+// nearside maps once, caches the synthetic rendered Moon and its features across
+// consecutive solves in the same session, and returns a standard LunarView.
+class LocalLunarSolver
+{
+public:
+    LocalLunarSolver();
+    ~LocalLunarSolver();
+
+    // Loads lunar_albedo.jpg and lunar_dem.png from mapDir (defaults to
+    // defaultLunarMapDirectory() when empty). Safe to call repeatedly; no-op
+    // once already loaded from the same directory.
+    bool loadMaps(const QString& mapDir = {}, QString* errorOut = nullptr);
+
+    // True when the NASA reference maps are loaded and ready.
+    [[nodiscard]] bool isReady() const;
+
+    // Solves a stacked lunar image offline and returns a LunarView in native
+    // camera frame pixel coordinates. Lazily loads maps on first call.
+    [[nodiscard]] LunarView solve(const MoonSolveStack& stack, const LocalLunarSolveOptions& options = {});
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};

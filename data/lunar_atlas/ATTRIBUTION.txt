@@ -1,0 +1,26 @@
+NASA Lunar Reconnaissance Orbiter (LRO) Reference Maps for SeleneWatch
+======================================================================
+
+Source: NASA's Scientific Visualization Studio — CGI Moon Kit (SVS ID 4720)
+        https://svs.gsfc.nasa.gov/4720
+        Ernie Wright, NASA Goddard Space Flight Center
+
+Datasets used:
+  1. lunar_albedo.jpg (4778 x 4096, 8-bit grayscale JPEG, quality 92)
+     Derived from lroc_color_poles_8k.tif (LRO Camera Wide Angle Camera global
+     mosaic, NASA / GSFC / Arizona State University).
+  2. lunar_dem.png (3360 x 2880, 16-bit unsigned grayscale PNG)
+     Derived from ldem_16_uint.tif (Lunar Orbiter Laser Altimeter 16 px/deg
+     digital elevation model, NASA / GSFC LOLA Science Team).
+     Vertical scale: 0.5 meters per DN above 1727.4 km reference sphere.
+
+Projection & bounds (both files):
+  Equirectangular (simple cylindrical), nearside crop covering:
+    Longitude: -105.0 deg E (left edge) to +105.0 deg E (right edge)
+               (0.0 deg prime meridian at horizontal center)
+    Latitude:  +90.0 deg N (top edge)   to  -90.0 deg S (bottom edge)
+
+License / Rights:
+  Public domain (U.S. Government work created by NASA). Free to redistribute
+  and use without restriction; attribution to NASA / GSFC / ASU / LROC / LOLA
+  is provided as a courtesy.

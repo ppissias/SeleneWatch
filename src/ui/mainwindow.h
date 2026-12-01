@@ -47,6 +47,7 @@ class DetectionPanel;
 class DisplayPanel;
 class HistogramPanel;
 class GuidingPanel;
+class LocalLunarSolver;
 class LunarAtlasClient;
 class LunarAtlasPanel;
 class TimelapsePanel;
@@ -598,6 +599,7 @@ private:
     LunarAtlasPanel* lunarAtlasPanel_{nullptr};
     QDockWidget* lunarAtlasDock_{nullptr};
     LunarAtlasClient* lunarAtlasClient_{nullptr};
+    std::shared_ptr<LocalLunarSolver> lunarAtlasLocalSolver_;
     LunarAtlasTracker lunarAtlasTracker_;
     std::optional<LunarView> lunarAtlasView_;
     std::vector<ProjectedLunarFeature> lunarAtlasFeatures_;

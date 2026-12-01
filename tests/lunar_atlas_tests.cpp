@@ -1,4 +1,7 @@
+#include "display/local_lunar_solver.h"
 #include "display/lunar_atlas.h"
+#include "recording/flash_photometry.h"
+#include "recording/recording_reader.h"
 #include "recording/recording_writer.h"
 #include "ui/lunar_atlas_client.h"
 #include "ui/lunar_atlas_panel.h"
@@ -515,7 +518,7 @@ private slots:
         QVERIFY(QFileInfo::exists(lateDir.filePath("lunar_atlas.txt")));
         QVERIFY(QFileInfo::exists(lateDir.filePath("lunar_atlas.json")));
 
-        // Verify the LunarAtlasPanel option defaults on and toggles cleanly.
+        // Verify the LunarAtlasPanel options default cleanly and toggle/persist.
         QCoreApplication::setOrganizationName("SeleneWatchTests");
         QCoreApplication::setApplicationName("SeleneWatchLunarAtlasPanelOptTest");
         QSettings().clear();
@@ -523,6 +526,11 @@ private slots:
         QVERIFY(panel.saveWithRecording());
         panel.setSaveWithRecording(false);
         QVERIFY(!panel.saveWithRecording());
+        QCOMPARE(panel.solverMode(), LunarAtlasSolverMode::LocalOffline);
+        panel.setSolverMode(LunarAtlasSolverMode::LocalWithSkySolverFallback);
+        QCOMPARE(panel.solverMode(), LunarAtlasSolverMode::LocalWithSkySolverFallback);
+        LunarAtlasPanel reloadedPanel;
+        QCOMPARE(reloadedPanel.solverMode(), LunarAtlasSolverMode::LocalWithSkySolverFallback);
 
         // Moving during a recording cancels the Lunar Atlas export (and blocks later re-attach).
         RecordingWriter::Status movedStatus;
@@ -805,6 +813,167 @@ private slots:
         client.solve(stack, 0.80);
         QCOMPARE(doneCount, 5);
         QCOMPARE(net.requests, 3);
+    }
+
+    void localEphemerisAndOfflineSolverSolveRealFootage()
+    {
+        // 1. Verify Meeus Ch. 47/53 ephemeris on known historical epochs:
+        //    2018-07-27 20:14:49 UTC (Total Lunar Eclipse = Full Moon near apogee ~406,100 km)
+        auto makeUtc = [](int y, int mo, int d, int h, int mi, int s) {
+            std::tm tm{};
+            tm.tm_year = y - 1900;
+            tm.tm_mon = mo - 1;
+            tm.tm_mday = d;
+            tm.tm_hour = h;
+            tm.tm_min = mi;
+            tm.tm_sec = s;
+#if defined(_WIN32)
+            return std::chrono::system_clock::from_time_t(_mkgmtime(&tm));
+#else
+            return std::chrono::system_clock::from_time_t(timegm(&tm));
+#endif
+        };
+
+        const LunarEphemeris eclipse = computeLunarEphemeris(makeUtc(2018, 7, 27, 20, 14, 49));
+        QVERIFY2(eclipse.phaseFraction > 0.995, qPrintable(QString("frac=%1").arg(eclipse.phaseFraction)));
+        QVERIFY2(eclipse.distanceKm > 404000.0 && eclipse.distanceKm < 408000.0,
+            qPrintable(QString("dist=%1").arg(eclipse.distanceKm)));
+        QCOMPARE(eclipse.phaseName, QString("full moon"));
+
+        // 2015-12-21 16:13:25 UTC (waxing gibbous ~82% lit, near perigee ~368,500 km)
+        const auto t2015 = makeUtc(2015, 12, 21, 16, 13, 25);
+        const LunarEphemeris gibbous = computeLunarEphemeris(t2015);
+        QVERIFY(gibbous.waxing);
+        QVERIFY(gibbous.phaseFraction > 0.78 && gibbous.phaseFraction < 0.86);
+        QVERIFY(gibbous.distanceKm > 365000.0 && gibbous.distanceKm < 372000.0);
+        // Topocentric parallax shifts libration slightly (~0.1-1.0 deg) without corrupting it.
+        const LunarEphemeris topo = computeLunarEphemeris(t2015, 38.0, 23.7);
+        QVERIFY(std::abs(topo.lon0Deg - gibbous.lon0Deg) < 1.2);
+        QVERIFY(std::abs(topo.lat0Deg - gibbous.lat0Deg) < 1.2);
+        QVERIFY(std::hypot(topo.lon0Deg - gibbous.lon0Deg, topo.lat0Deg - gibbous.lat0Deg) > 0.05);
+
+        // 2. Load bundled public-domain NASA LROC/LOLA nearside maps.
+        const QString mapDir = defaultLunarMapDirectory();
+        QVERIFY2(!mapDir.isEmpty(), "Bundled data/lunar_atlas maps not found");
+        LocalLunarSolver solver;
+        QString err;
+        QVERIFY2(solver.loadMaps(mapDir, &err), qPrintable(err));
+        QVERIFY(solver.isReady());
+
+        // 3. Offline high-res close-up solve on test_data/Moon_171311.ser (0.34 km/px, blind optics scale).
+        const QString serPath = QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/Moon_171311.ser");
+        if (QFileInfo::exists(serPath))
+        {
+            QFile f(serPath);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QByteArray hdr = f.read(178);
+            QCOMPARE(hdr.size(), 178);
+            auto readI32 = [&](int off) {
+                int32_t v = 0;
+                std::memcpy(&v, hdr.constData() + off, 4);
+                return v;
+            };
+            const int w = readI32(26);
+            const int h = readI32(30);
+            std::vector<FramePtr> burst;
+            for (int i = 0; i < 12; ++i)
+            {
+                auto fr = std::make_shared<Frame>();
+                fr->width = w;
+                fr->height = h;
+                fr->format = PixelFormat::Mono8;
+                fr->significantBits = 8;
+                fr->frameIndex = static_cast<uint64_t>(i);
+                fr->timestamp = t2015;
+                const QByteArray raw = f.read(static_cast<qint64>(w) * h);
+                QCOMPARE(raw.size(), static_cast<qint64>(w) * h);
+                fr->data.assign(reinterpret_cast<const uint8_t*>(raw.constData()),
+                    reinterpret_cast<const uint8_t*>(raw.constData()) + raw.size());
+                burst.push_back(std::move(fr));
+            }
+            const MoonSolveStack stack = buildMoonSolveStack(burst, *burst.back(), false, 12);
+            LocalLunarSolveOptions opts;
+            opts.utc = t2015;
+            opts.timestampReliable = true;
+            const LunarView view = solver.solve(stack, opts);
+            QVERIFY2(view.valid && view.solved, qPrintable("Local solve failed: " + view.error));
+            QCOMPARE(view.path, QString("local-shaded"));
+            QVERIFY2(view.confidence >= 0.70, qPrintable(QString("ncc=%1").arg(view.confidence)));
+            QVERIFY2(std::abs(view.scaleKmPerPx - 0.341) < 0.02, qPrintable(QString("scale=%1").arg(view.scaleKmPerPx)));
+            QCOMPARE(view.parity, 1);
+
+            // Confirm Aristoteles & Eudoxus project cleanly inside the frame.
+            const auto features = projectVisibleLunarFeatures(view, w, h, LunarAtlasFilter{}, 0.0, 0.0, 30);
+            bool sawAristoteles = false;
+            for (const auto& pf : features)
+                if (pf.feature && QString::fromUtf8(pf.feature->name) == "Aristoteles")
+                    sawAristoteles = true;
+            QVERIFY2(sawAristoteles, "Expected Aristoteles inside Moon_171311.ser field");
+
+            // Confirm local solver attribution appears in text & JSON exports.
+            LunarAtlasRecordingSnapshot snap;
+            snap.baseImage = QImage(w, h, QImage::Format_RGB32);
+            snap.overlay.view = view;
+            snap.overlay.features = features;
+            const QString txt = formatLunarAtlasText(snap, "test", "rec", "2015-12-21T16:13:25Z");
+            QVERIFY(txt.contains("SeleneWatch Local Offline Solver"));
+            const QByteArray json = formatLunarAtlasJson(snap, "test", "rec", "2015-12-21T16:13:25Z");
+            QVERIFY(json.contains("SeleneWatch Local Offline Solver"));
+        }
+
+        // 4. Offline blind-date earthshine albedo solve on test_data/neliota/FDS_moon_1.avi.
+        const QString aviPath = QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/neliota/FDS_moon_1.avi");
+        if (QFileInfo::exists(aviPath))
+        {
+            std::string aviErr;
+            auto reader = openRecordingReader(std::filesystem::path(aviPath.toStdWString()), 30.0, aviErr);
+            QVERIFY2(reader != nullptr, aviErr.c_str());
+            std::vector<FramePtr> burst;
+            const int n = std::min(reader->frameCount(), 12);
+            for (int i = 0; i < n; ++i)
+            {
+                auto fr = std::make_shared<Frame>();
+                fr->data.resize(reader->frameBytes());
+                QVERIFY2(reader->readFrame(i, *fr, aviErr), aviErr.c_str());
+                burst.push_back(std::move(fr));
+            }
+            const MoonSolveStack stack = buildMoonSolveStack(burst, *burst.back(), false, 12);
+            LocalLunarSolveOptions opts;
+            opts.timestampReliable = false;
+            const LunarView view = solver.solve(stack, opts);
+            QVERIFY2(view.valid && view.solved, qPrintable("Earthshine local solve failed: " + view.error));
+            QCOMPARE(view.path, QString("local-albedo"));
+            QCOMPARE(view.parity, -1);
+            QVERIFY2(std::abs(view.scaleKmPerPx - 1.50) < 0.08, qPrintable(QString("scale=%1").arg(view.scaleKmPerPx)));
+            QVERIFY2(std::abs(std::abs(view.rhoDeg) - 161.0) < 3.0, qPrintable(QString("rho=%1").arg(view.rhoDeg)));
+
+            // 5. Verify lunar impact flash report (flash-1.html) automatically embeds offline local_solve!
+            QTemporaryDir flashDir;
+            QVERIFY(flashDir.isValid());
+            EventClip clip;
+            clip.captureSettings.target = Target::Moon;
+            clip.frames = burst;
+            ClipTrigger tp;
+            tp.kind = TriggerKind::Automatic;
+            tp.change = ChangeKind::Rise;
+            tp.onsetFrameIndex = burst[4]->frameIndex;
+            tp.triggerFrameIndex = burst[5]->frameIndex;
+            tp.triggerTime = burst[5]->timestamp;
+            tp.peakX = burst[5]->width / 2;
+            tp.peakY = burst[5]->height / 2;
+            tp.boxX = tp.peakX - 4;
+            tp.boxY = tp.peakY - 4;
+            tp.boxWidth = 9;
+            tp.boxHeight = 9;
+            clip.triggers.push_back(tp);
+            const QString photNote = writeFlashPhotometry(QDir(flashDir.path()), clip);
+            QVERIFY2(photNote.contains("1 candidate"), qPrintable(photNote));
+            QFile htmlFile(QDir(flashDir.path()).filePath("flash-1.html"));
+            QVERIFY(htmlFile.open(QIODevice::ReadOnly));
+            const QString html = QString::fromUtf8(htmlFile.readAll());
+            QVERIFY2(html.contains("\"local_solve\""), "Expected offline local_solve embedded in flash-1.html");
+            QVERIFY(html.contains("local-offline (NASA LRO/LOLA)"));
+        }
     }
 
     // Opt-in end-to-end check driving the real MainWindow in Lunar Atlas mode against

@@ -67,7 +67,7 @@ code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
 </section>
 
 <section id="location">
-  <h2>Lunar position (optional online plate solve)</h2>
+  <h2>Lunar position (plate solve)</h2>
   <div class="tools">
     <button id="solveBtn" class="primaryBtn" type="button">Solve lunar position (SkySolver)</button>
     <label>Stacked view
@@ -83,10 +83,10 @@ code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
     <output id="solveStatus"></output>
   </div>
   <div id="solveSummaryCard" class="configCard" hidden>
-    <h3>Plate-solve result (SkySolver)</h3>
+    <h3 id="solveSummaryHeading">Plate-solve result</h3>
     <table class="kv" id="solveSummary"></table>
   </div>
-  <p class="note">Offline until clicked. Sends only the stretched clip stack above to <code>skysolver.app/api/v1/solve/moon</code> and projects the trigger pixel through the returned orthographic view. Always verify the green crater labels and yellow limb circle visually. Drag on the image to crop out a dark baffle or bright glare edge if needed.</p>
+  <p class="note">When an offline match is found against the bundled NASA LRO/LOLA maps, it appears automatically above without internet access. Clicking the SkySolver button sends only the stretched clip stack above to <code>skysolver.app/api/v1/solve/moon</code> as an optional online solve/re-check. Always verify the green crater labels and yellow limb circle visually. Drag on the image to crop out a dark baffle or bright glare edge if needed.</p>
 </section>
 
 <section id="summarySection">
@@ -209,7 +209,7 @@ function candidate(rows){
         any_aperture_at_ceiling:rows.some(r=>r.aperture_at_ceiling),
         any_annulus_at_ceiling:rows.some(r=>r.annulus_at_ceiling),
         clip_contains_gap:rows.some(r=>r.gap_before),
-        plate_solve_service:plateSolve?"skysolver.app/api/v1/solve/moon":null,
+        plate_solve_service:plateSolve?(plateSolve.service||"skysolver.app/api/v1/solve/moon"):null,
         plate_solve_variant:plateSolve?.variant??null,
         plate_solve_verdict:plateSolve?.verdict??null,
         plate_solve_path:plateSolve?.path??null,
@@ -506,6 +506,8 @@ function renderSolveSummary(){
     tbl.replaceChildren();
     if(!plateSolve){card.hidden=true;return;}
     card.hidden=false;
+    const h3=byId("solveSummaryHeading");
+    if(h3) h3.textContent="Plate-solve result ("+(plateSolve.service||"SkySolver")+")";
     const posText=plateSolve.trigger_lat_deg!=null
         ?fmtLat(plateSolve.trigger_lat_deg)+", "+fmtLon(plateSolve.trigger_lon_deg)+
             " ("+plateSolve.trigger_lat_deg.toFixed(2)+"°, "+plateSolve.trigger_lon_deg.toFixed(2)+"°)"
@@ -558,6 +560,7 @@ async function querySkySolver(key){
     const coord=unprojectFromImage(view,trig.x,trig.y);
     const near=coord?nearestLandmark(coord.lon,coord.lat):null;
     return {
+        service:"skysolver.app/api/v1/solve/moon",
         variant:key,solved:!!res.solved,verdict:res.verdict||"unsure",path:res.path||"none",
         confidence:res.confidence??0,runner_up:res.runner_up??0,view,
         native_scale_km_px:nativeScale,scale_check:scaleCheck.label,scale_mismatch:scaleCheck.mismatch,
@@ -630,8 +633,32 @@ function initSolveSection(){
         img.onload=()=>{loadedImgs[key]=img;if(activeSolveKey()===key) drawSolveCanvas();};
         img.src="data:image/jpeg;base64,"+solveImages[key];
     }
-    text("solveStatus","Offline until clicked · aligned stack of "+(solveImages.stacked_frames||frames.length)+" frames ("+
-        solveImages.width+"×"+solveImages.height+"). Drag on the image to crop out baffles/glare if needed.");
+    if(solveImages.local_solve && solveImages.local_solve.view){
+        const ls=solveImages.local_solve;
+        const trig=triggerInStackCoords();
+        const nativeScale=ls.scale_km_px!=null?ls.scale_km_px*trig.sx:null;
+        const scaleCheck=evaluateScaleCheck(nativeScale);
+        const coord=unprojectFromImage(ls.view,trig.x,trig.y);
+        const near=coord?nearestLandmark(coord.lon,coord.lat):null;
+        plateSolve={
+            service:ls.service||"local-offline (NASA LRO/LOLA)",
+            variant:ls.variant||"clahe",solved:!!ls.solved,verdict:ls.verdict||"verified",path:ls.path||"local",
+            confidence:ls.confidence??0,runner_up:ls.runner_up??0,view:ls.view,
+            native_scale_km_px:nativeScale,scale_check:scaleCheck.label,scale_mismatch:scaleCheck.mismatch,
+            trigger_lat_deg:coord?coord.lat:null,trigger_lon_deg:coord?coord.lon:null,
+            nearest_feature:near?near.name+" ("+near.deg.toFixed(1)+"° / ~"+Math.round(near.km)+" km)":null,
+            cropped:false,error:null
+        };
+        solveBtn.textContent="Re-solve online (SkySolver)";
+        renderSolveSummary();
+        const warn=plateSolve.scale_mismatch?" — WARNING: scale mismatch, check overlay!":"";
+        text("solveStatus","Solved offline (NASA LRO/LOLA): "+(plateSolve.trigger_lat_deg!=null
+            ?fmtLat(plateSolve.trigger_lat_deg)+", "+fmtLon(plateSolve.trigger_lon_deg)+(plateSolve.nearest_feature?" near "+plateSolve.nearest_feature:"")
+            :"lunar disk matched, trigger pixel outside fitted limb")+warn);
+    }else{
+        text("solveStatus","Offline until clicked · aligned stack of "+(solveImages.stacked_frames||frames.length)+" frames ("+
+            solveImages.width+"×"+solveImages.height+"). Drag on the image to crop out baffles/glare if needed.");
+    }
     const canvasPos=ev=>{
         const r=solveCanvas.getBoundingClientRect();
         return {x:Math.max(0,Math.min(solveCanvas.width,(ev.clientX-r.left)*solveCanvas.width/r.width)),

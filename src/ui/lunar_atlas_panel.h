@@ -13,9 +13,18 @@
 #include <vector>
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
+
+// Solver backend choice for the Lunar Atlas workspace.
+enum class LunarAtlasSolverMode
+{
+    LocalOffline,
+    LocalWithSkySolverFallback,
+    SkySolverOnline
+};
 
 // Dock panel for the Lunar Atlas workspace showing solve controls, live coordinates,
 // feature details, overlay layer toggles, and visible lunar features.
@@ -27,6 +36,8 @@ public:
     explicit LunarAtlasPanel(QWidget* parent = nullptr);
 
     [[nodiscard]] LunarAtlasFilter filter() const;
+    [[nodiscard]] LunarAtlasSolverMode solverMode() const;
+    void setSolverMode(LunarAtlasSolverMode mode);
     [[nodiscard]] bool autoIdentifyOnSettle() const;
     [[nodiscard]] bool saveWithRecording() const;
     void setSaveWithRecording(bool enabled);
@@ -53,6 +64,7 @@ private:
 
     QPushButton* identifyButton_{nullptr};
     QPushButton* clearButton_{nullptr};
+    QComboBox* solverCombo_{nullptr};
     QCheckBox* autoIdentifyCheck_{nullptr};
     QCheckBox* saveWithRecordingCheck_{nullptr};
     QLabel* statusLabel_{nullptr};

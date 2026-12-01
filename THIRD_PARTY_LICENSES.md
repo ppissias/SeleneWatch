@@ -121,6 +121,7 @@ Made by the Release build's `package` target, from the command line or Visual St
 - **CFITSIO 4.7.0, NASA/GSFC permissive:** `cfitsio.dll`, dynamically linked, with `licenses/CFITSIO-LICENSE.txt` (section below).
 - **FFmpeg 9.0, LGPLv3 (shared, no GPL):** `ffmpeg.exe` and `avcodec-63.dll`, `avdevice-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll`, invoked out-of-process with replaceable DLLs and `licenses/FFmpeg-LICENSE.txt` (section below).
 - **QR Code generator (Project Nayuki), MIT:** compiled into `SeleneWatch.exe`, with `licenses/QR-Code-generator-LICENSE.txt` (section 9 above).
+- **NASA LRO/LOLA Reference Maps (SVS 4720), Public Domain:** `data/lunar_atlas/lunar_albedo.jpg`, `data/lunar_atlas/lunar_dem.png`, and `data/lunar_atlas/ATTRIBUTION.txt` (section 11 below).
 - **Microsoft Visual C++ runtime:** as above.
 - **Not shipped:** QHY, Player One and ToupTek files, ASCOM, camera drivers, test and probe programs.
 
@@ -179,3 +180,9 @@ When proposing or introducing any new third-party dependency into SeleneWatch:
 - **Source:** [USGS Astrogeology Science Center — Gazetteer of Planetary Nomenclature](https://planetarynames.wr.usgs.gov/) (IAU Working Group for Planetary System Nomenclature) and NASA mission coordinates.
 - **License / Status:** Public domain (US Government work / factual geographic coordinates and diameters).
 - **Usage:** Compact curated table of nearside lunar craters, maria, mountains/valleys/rilles, and historic landing sites compiled into `src/display/lunar_atlas.cpp` for offline projection onto live Lunar Atlas overlays. Original SeleneWatch code remains BSD-2-Clause.
+
+### 11. NASA Scientific Visualization Studio — CGI Moon Kit (LROC WAC & LOLA, Offline Lunar Solver)
+
+- **Source:** [NASA SVS ID 4720 — CGI Moon Kit](https://svs.gsfc.nasa.gov/4720) (Ernie Wright, NASA Goddard Space Flight Center; LROC WAC mosaic by NASA/GSFC/ASU; LOLA 16 px/deg DEM by NASA/GSFC LOLA Science Team).
+- **Files shipped:** `data/lunar_atlas/lunar_albedo.jpg` (4778×4096 grayscale nearside crop `[-105°..+105°]` from `lroc_color_poles_8k.tif`), `data/lunar_atlas/lunar_dem.png` (3360×2880 16-bit nearside crop from `ldem_16_uint.tif`), and `data/lunar_atlas/ATTRIBUTION.txt`.
+- **License / Status:** Public domain (U.S. Government work created by NASA). Free to redistribute without restriction; attribution provided in `data/lunar_atlas/ATTRIBUTION.txt` and **Help → Credits & Acknowledgements**. Original SeleneWatch ephemeris, renderer, and matching code (`src/display/local_lunar_solver.h/.cpp`) remains BSD-2-Clause.

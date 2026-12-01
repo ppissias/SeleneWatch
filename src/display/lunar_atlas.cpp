@@ -1349,7 +1349,9 @@ QString formatLunarAtlasText(const LunarAtlasRecordingSnapshot& snapshot,
     if (!recordingFolderName.isEmpty())
         out << "recording_folder: " << recordingFolderName << "\n";
     out << "frame_size: " << exp.frameWidth << "x" << exp.frameHeight << "\n";
-    out << "solver: SkySolver (https://skysolver.app)\n";
+    out << "solver: " << (view.path.startsWith(QStringLiteral("local"))
+        ? QStringLiteral("SeleneWatch Local Offline Solver (NASA LROC WAC / LOLA, public domain)")
+        : QStringLiteral("SkySolver (https://skysolver.app)")) << "\n";
     out << "catalog: IAU / USGS Gazetteer of Planetary Nomenclature (public domain)\n";
     out << "verdict: " << view.verdict << "\n";
     out << "solve_path: " << view.path << "\n";
@@ -1445,7 +1447,9 @@ QByteArray formatLunarAtlasJson(const LunarAtlasRecordingSnapshot& snapshot,
         {QStringLiteral("height"), exp.frameHeight}
     });
     root.insert(QStringLiteral("attribution"), QJsonObject{
-        {QStringLiteral("solver"), QStringLiteral("SkySolver (https://skysolver.app)")},
+        {QStringLiteral("solver"), view.path.startsWith(QStringLiteral("local"))
+            ? QStringLiteral("SeleneWatch Local Offline Solver (NASA LROC WAC / LOLA, public domain)")
+            : QStringLiteral("SkySolver (https://skysolver.app)")},
         {QStringLiteral("catalog"), QStringLiteral("IAU / USGS Gazetteer of Planetary Nomenclature (public domain)")}
     });
 

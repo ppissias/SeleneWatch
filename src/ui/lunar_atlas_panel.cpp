@@ -3,6 +3,7 @@
 #include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
 #include <QtWidgets/QCheckBox>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QGroupBox>
@@ -50,11 +51,30 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     btnRow->addWidget(clearButton_);
     solveLayout->addLayout(btnRow);
 
+    auto* solverRow = new QHBoxLayout();
+    auto* solverLbl = new QLabel("Solver:", solveBox);
+    solverCombo_ = new QComboBox(solveBox);
+    solverCombo_->setObjectName("atlasSolverCombo");
+    solverCombo_->addItem("Local (offline)", static_cast<int>(LunarAtlasSolverMode::LocalOffline));
+    solverCombo_->addItem("Local -> SkySolver fallback", static_cast<int>(LunarAtlasSolverMode::LocalWithSkySolverFallback));
+    solverCombo_->addItem("SkySolver (online)", static_cast<int>(LunarAtlasSolverMode::SkySolverOnline));
+    solverCombo_->setToolTip(
+        "Choose how Lunar Atlas identifies the Moon:\n"
+        "- Local (offline): matches directly against bundled NASA LRO/LOLA maps using capture UTC (zero internet, no rate limits).\n"
+        "- Local -> SkySolver fallback: tries the local offline solver first, then queries skysolver.app if needed.\n"
+        "- SkySolver (online): queries skysolver.app/api/v1/solve/moon directly.");
+    const int savedSolver = QSettings().value("lunarAtlas/solverMode", static_cast<int>(LunarAtlasSolverMode::LocalOffline)).toInt();
+    const int savedIdx = solverCombo_->findData(savedSolver);
+    solverCombo_->setCurrentIndex(savedIdx >= 0 ? savedIdx : 0);
+    solverRow->addWidget(solverLbl);
+    solverRow->addWidget(solverCombo_, 1);
+    solveLayout->addLayout(solverRow);
+
     autoIdentifyCheck_ = new QCheckBox("Auto-identify when telescope settles", solveBox);
     autoIdentifyCheck_->setObjectName("atlasAutoIdentifyCheck");
     autoIdentifyCheck_->setToolTip(
-        "Automatically stacks recent frames and queries SkySolver once motion settles after a slew, "
-        "then tracks slow drift locally without extra queries.");
+        "Automatically stacks recent steady frames and identifies the Moon once the view has been steady for 5 seconds, "
+        "then tracks live drift locally without extra solve requests.");
     solveLayout->addWidget(autoIdentifyCheck_);
 
     saveWithRecordingCheck_ = new QCheckBox("Save overlay && feature list with recordings", solveBox);
@@ -77,7 +97,7 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     detailLabel_->hide();
     solveLayout->addWidget(detailLabel_);
 
-    solutionLabel_ = new QLabel("Offline until you click Identify Moon or enable Auto-identify.", solveBox);
+    solutionLabel_ = new QLabel("Ready to identify locally offline once steady for 5 seconds.", solveBox);
     solutionLabel_->setObjectName("atlasSolutionLabel");
     solutionLabel_->setWordWrap(true);
     solveLayout->addWidget(solutionLabel_);
@@ -166,6 +186,9 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
 
     connect(identifyButton_, &QPushButton::clicked, this, &LunarAtlasPanel::identifyRequested);
     connect(clearButton_, &QPushButton::clicked, this, &LunarAtlasPanel::clearOverlayRequested);
+    connect(solverCombo_, &QComboBox::currentIndexChanged, this, [this](int) {
+        QSettings().setValue("lunarAtlas/solverMode", static_cast<int>(solverMode()));
+    });
     connect(autoIdentifyCheck_, &QCheckBox::toggled, this, &LunarAtlasPanel::autoIdentifyToggled);
     connect(saveWithRecordingCheck_, &QCheckBox::toggled, this, [](bool on) {
         QSettings().setValue("lunarAtlas/saveWithRecording", on);
@@ -190,6 +213,22 @@ LunarAtlasFilter LunarAtlasPanel::filter() const
     f.showCraterRings = showRingsCheck_->isChecked();
     f.showLimb = true;
     return f;
+}
+
+LunarAtlasSolverMode LunarAtlasPanel::solverMode() const
+{
+    if (!solverCombo_)
+        return LunarAtlasSolverMode::LocalOffline;
+    return static_cast<LunarAtlasSolverMode>(solverCombo_->currentData().toInt());
+}
+
+void LunarAtlasPanel::setSolverMode(LunarAtlasSolverMode mode)
+{
+    if (!solverCombo_)
+        return;
+    const int idx = solverCombo_->findData(static_cast<int>(mode));
+    if (idx >= 0)
+        solverCombo_->setCurrentIndex(idx);
 }
 
 bool LunarAtlasPanel::autoIdentifyOnSettle() const
@@ -246,7 +285,7 @@ void LunarAtlasPanel::setSolution(const std::optional<LunarView>& view, std::opt
         if (view && !view->error.isEmpty())
             solutionLabel_->setText("Not solved: " + view->error);
         else
-            solutionLabel_->setText("Offline until you click Identify Moon or enable Auto-identify.");
+            solutionLabel_->setText("Ready to identify locally offline once steady for 5 seconds.");
         return;
     }
 
@@ -258,8 +297,11 @@ void LunarAtlasPanel::setSolution(const std::optional<LunarView>& view, std::opt
     QString scaleNote;
     const bool scaleOk = view->scaleConsistentWith(arcsecPerPixel, &scaleNote);
     lines << QString("Scale: %1 km/px (%2)").arg(view->scaleKmPerPx, 0, 'f', 3).arg(scaleNote);
-    lines << QString("Solver: %1 (%2) · conf %3 vs %4 · %5")
-                 .arg(view->verdict, view->path)
+    const QString solverLabel = view->path.startsWith(QStringLiteral("local"))
+        ? QStringLiteral("Local offline")
+        : QStringLiteral("SkySolver");
+    lines << QString("Solver: %1 · %2 (%3) · conf %4 vs %5 · %6")
+                 .arg(solverLabel, view->verdict, view->path)
                  .arg(view->confidence, 0, 'f', 3)
                  .arg(view->runnerUp, 0, 'f', 3)
                  .arg(view->variant);
