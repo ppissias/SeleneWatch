@@ -56,6 +56,8 @@ public:
         size_t queueBytes{0};
         // Optional Lunar Atlas snapshot to export alongside recording.ser when complete.
         std::optional<LunarAtlasRecordingSnapshot> lunarAtlas;
+        // Optional reason why Lunar Atlas export was already skipped at start (e.g. moving).
+        std::string lunarAtlasSkipReason;
     };
 
     // Value snapshot of the writer thread's active recording progress and stats.
@@ -74,6 +76,8 @@ public:
         double megabytesPerSecond{0};
         // True when lunar_atlas_overlay.png, lunar_atlas.txt, and lunar_atlas.json were written.
         bool lunarAtlasSaved{false};
+        // Non-empty when Lunar Atlas export was intentionally skipped (e.g. telescope moved).
+        std::string lunarAtlasSkipReason;
         // Why the last recording ended; empty while one runs.
         std::string endReason;
     };
@@ -98,6 +102,9 @@ public:
     // Any thread. Attaches or refreshes the Lunar Atlas snapshot for the active
     // recording so it is exported alongside recording.ser when the recording finishes.
     void setLunarAtlas(LunarAtlasRecordingSnapshot snapshot);
+    // Any thread. Cancels Lunar Atlas sidecar export for the active recording
+    // (e.g. when the telescope slewed or moved during capture) and records reason.
+    void clearLunarAtlas(std::string reason);
     [[nodiscard]] Status status() const;
     [[nodiscard]] bool active() const;
 
@@ -118,6 +125,7 @@ private:
         FramePtr frame;
         std::optional<std::string> end;
         std::optional<LunarAtlasRecordingSnapshot> lunarAtlas;
+        std::optional<std::string> lunarAtlasSkipReason;
     };
     // Writer-thread state of the recording being written.
     struct Open;

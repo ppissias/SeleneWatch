@@ -58,8 +58,9 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     saveWithRecordingCheck_ = new QCheckBox("Save overlay && feature list with recordings", solveBox);
     saveWithRecordingCheck_->setObjectName("atlasSaveWithRecordingCheck");
     saveWithRecordingCheck_->setToolTip(
-        "When recording a video in Lunar Atlas with an active plate solve, also save an annotated PNG image "
-        "(lunar_atlas_overlay.png) and feature catalogs (lunar_atlas.txt and lunar_atlas.json) in the recording folder.");
+        "When recording a video in Lunar Atlas while settled and locked on a solved field, also save an annotated "
+        "PNG image (lunar_atlas_overlay.png) and feature catalogs (lunar_atlas.txt and lunar_atlas.json) in the "
+        "recording folder. Skipped automatically if the telescope slews or pans during the recording.");
     saveWithRecordingCheck_->setChecked(QSettings().value("lunarAtlas/saveWithRecording", true).toBool());
     solveLayout->addWidget(saveWithRecordingCheck_);
 

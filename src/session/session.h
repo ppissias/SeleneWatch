@@ -181,9 +181,13 @@ public:
     // When lunarAtlas is supplied on start, the writer also exports the
     // annotated overlay PNG and feature catalogs alongside recording.ser.
     bool requestRecording(bool record, uint64_t maxFrames = 0,
-        std::optional<LunarAtlasRecordingSnapshot> lunarAtlas = std::nullopt);
+        std::optional<LunarAtlasRecordingSnapshot> lunarAtlas = std::nullopt,
+        std::string lunarAtlasSkipReason = {});
     // Attaches or updates a Lunar Atlas snapshot for an already-running recording.
     void setRecordingLunarAtlas(LunarAtlasRecordingSnapshot snapshot);
+    // Cancels Lunar Atlas sidecar export for an active recording (e.g. when the
+    // telescope slews or drifts off the solved field during capture).
+    void clearRecordingLunarAtlas(std::string reason);
     // A scheduled recording: from start, for seconds, by frame time. It runs
     // while Monitoring. Stopping it explicitly or by writer failure clears
     // the schedule that started it. A new schedule replaces the last.
@@ -281,7 +285,8 @@ private:
     // Source thread: starts, feeds and ends the continuous recording.
     void updateRecording(const FramePtr& frame);
     void beginRecording(const FramePtr& first, const std::string& startedBy, uint64_t maxFrames = 0,
-        std::optional<LunarAtlasRecordingSnapshot> lunarAtlas = std::nullopt);
+        std::optional<LunarAtlasRecordingSnapshot> lunarAtlas = std::nullopt,
+        std::string lunarAtlasSkipReason = {});
     void endRecording(const std::string& reason, bool discardSchedule = false);
     void clearScheduleIfCurrent(uint64_t revision);
     void startClockCheck();
@@ -356,6 +361,7 @@ private:
     bool recordStarting_{false}; // Under requestMutex_, between request and writer admission.
     uint64_t recordMaxFrames_{0};
     std::optional<LunarAtlasRecordingSnapshot> recordLunarAtlas_;
+    std::string recordLunarAtlasSkipReason_;
     std::optional<Schedule> schedule_;
     uint64_t scheduleRevision_{0}; // Under requestMutex_, changes on replacement.
     RecordingWriter recorder_;

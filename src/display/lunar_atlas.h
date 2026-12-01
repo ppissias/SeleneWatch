@@ -280,6 +280,11 @@ public:
     // Clears the solved lock (e.g. when a solve fails or user clears overlay).
     void clearLock();
 
+    // Marks the current settled view as already attempted by auto-identify so
+    // a failing static scene (e.g. clouds or glare) is not retried until the
+    // telescope actually moves and settles again.
+    void markAutoSolveAttempted();
+
     [[nodiscard]] AtlasTrackState state() const { return state_; }
 
 private:

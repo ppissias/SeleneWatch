@@ -8,6 +8,9 @@
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
 
+#include <algorithm>
+#include <cmath>
+
 LunarAtlasClient::LunarAtlasClient(QObject* parent, QNetworkAccessManager* network)
     : QObject(parent)
     , network_(network ? network : new QNetworkAccessManager(this))
@@ -63,8 +66,56 @@ void LunarAtlasClient::solve(const MoonSolveStack& stack, std::optional<double> 
     }
 }
 
+void LunarAtlasClient::setRateLimit(int maxRequests, std::chrono::milliseconds window)
+{
+    maxRequestsPerWindow_ = std::max(1, maxRequests);
+    rateWindow_ = std::max(std::chrono::milliseconds(1), window);
+    requestTimes_.clear();
+    blockedUntil_ = {};
+    consecutiveRateLimits_ = 0;
+}
+
+void LunarAtlasClient::pruneRequestTimes(std::chrono::steady_clock::time_point now) const
+{
+    while (!requestTimes_.empty() && (now - requestTimes_.front()) >= rateWindow_)
+        requestTimes_.pop_front();
+}
+
+int LunarAtlasClient::rateLimitWaitSeconds() const
+{
+    const auto now = std::chrono::steady_clock::now();
+    pruneRequestTimes(now);
+    double waitSec = 0.0;
+    if (blockedUntil_.time_since_epoch().count() != 0 && now < blockedUntil_)
+        waitSec = std::max(waitSec, std::chrono::duration<double>(blockedUntil_ - now).count());
+    if (static_cast<int>(requestTimes_.size()) >= maxRequestsPerWindow_)
+    {
+        const auto expires = requestTimes_.front() + rateWindow_;
+        if (now < expires)
+            waitSec = std::max(waitSec, std::chrono::duration<double>(expires - now).count());
+    }
+    return waitSec > 0.0 ? std::max(1, static_cast<int>(std::ceil(waitSec))) : 0;
+}
+
 void LunarAtlasClient::submitAttempt(const QByteArray& jpegB64, const QString& variant)
 {
+    const int waitSec = rateLimitWaitSeconds();
+    if (waitSec > 0)
+    {
+        if (tryingFallback_ && firstAttempt_.valid)
+        {
+            emit solveFinished(firstAttempt_);
+            return;
+        }
+        LunarView blocked;
+        blocked.variant = variant;
+        blocked.error = QStringLiteral("Rate limit protection active — wait %1 s before next SkySolver query.").arg(waitSec);
+        emit solveFinished(blocked);
+        return;
+    }
+
+    requestTimes_.push_back(std::chrono::steady_clock::now());
+
     emit solveStatusChanged(variant == QStringLiteral("natural")
         ? QStringLiteral("Querying SkySolver (stacked Moon)…")
         : QStringLiteral("Retrying SkySolver (enhanced earthshine)…"));
@@ -96,10 +147,31 @@ void LunarAtlasClient::onReplyFinished(QNetworkReply* reply, const QString& vari
     const QNetworkReply::NetworkError netErr = reply->error();
     const QString netErrText = reply->errorString();
     const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray retryAfterRaw = reply->rawHeader("Retry-After");
     const QByteArray body = reply->readAll();
     reply->deleteLater();
     if (!current)
         return;
+
+    if (httpStatus == 429)
+    {
+        ++consecutiveRateLimits_;
+        bool okInt = false;
+        const int headerSec = QString::fromLatin1(retryAfterRaw).trimmed().toInt(&okInt);
+        const int backoffSec = okInt && headerSec > 0
+            ? std::clamp(headerSec, 5, 300)
+            : std::min(120, 30 * (1 << std::min(consecutiveRateLimits_ - 1, 2)));
+        blockedUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(backoffSec);
+
+        LunarView limited;
+        limited.variant = variant;
+        limited.error = QStringLiteral("SkySolver rate limit (HTTP 429) — pausing requests for %1 s.").arg(backoffSec);
+        emit solveFinished(limited);
+        return;
+    }
+
+    if (httpStatus >= 200 && httpStatus < 300)
+        consecutiveRateLimits_ = 0;
 
     LunarView result;
     if (netErr != QNetworkReply::NoError && body.isEmpty())

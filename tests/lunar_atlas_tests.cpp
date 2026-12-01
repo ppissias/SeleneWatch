@@ -64,12 +64,16 @@ FramePtr makeTexturedFrame(int w, int h, int shiftX, int shiftY, uint64_t index,
 class FakeReply : public QNetworkReply
 {
 public:
-    FakeReply(QByteArray body, int httpStatus, QObject* parent)
+    FakeReply(QByteArray body, int httpStatus, QObject* parent, QByteArray retryAfter = {})
         : QNetworkReply(parent)
         , body_(std::move(body))
     {
         setOpenMode(QIODevice::ReadOnly);
         setAttribute(QNetworkRequest::HttpStatusCodeAttribute, httpStatus);
+        if (!retryAfter.isEmpty())
+            setRawHeader("Retry-After", retryAfter);
+        if (httpStatus >= 400)
+            setError(QNetworkReply::ProtocolFailure, QString("HTTP %1").arg(httpStatus));
         QTimer::singleShot(0, this, [this] {
             setFinished(true);
             emit readyRead();
@@ -100,30 +104,45 @@ private:
 class FakeSkySolverNetwork : public QNetworkAccessManager
 {
 public:
+    struct Response
+    {
+        QByteArray body;
+        int status{200};
+        QByteArray retryAfter;
+    };
+
     explicit FakeSkySolverNetwork(std::vector<QByteArray> responses, QObject* parent = nullptr)
+        : QNetworkAccessManager(parent)
+    {
+        for (auto& b : responses)
+            responses_.push_back({std::move(b), 200, {}});
+    }
+
+    explicit FakeSkySolverNetwork(std::vector<Response> responses, QObject* parent = nullptr)
         : QNetworkAccessManager(parent)
         , responses_(std::move(responses))
     {
     }
 
     int requests{0};
+    QString lastUserAgent;
 
 protected:
     QNetworkReply* createRequest(Operation op, const QNetworkRequest& req, QIODevice* outgoingData) override
     {
         Q_UNUSED(op);
-        Q_UNUSED(req);
+        lastUserAgent = req.header(QNetworkRequest::UserAgentHeader).toString();
         if (outgoingData)
             (void)outgoingData->readAll();
-        const QByteArray resp = requests < static_cast<int>(responses_.size())
+        const Response resp = requests < static_cast<int>(responses_.size())
             ? responses_[static_cast<size_t>(requests)]
-            : QByteArray("{\"solved\":false,\"error\":\"none\"}");
+            : Response{QByteArray("{\"solved\":false,\"error\":\"none\"}"), 200, {}};
         ++requests;
-        return new FakeReply(resp, 200, this);
+        return new FakeReply(resp.body, resp.status, this, resp.retryAfter);
     }
 
 private:
-    std::vector<QByteArray> responses_;
+    std::vector<Response> responses_;
 };
 
 const QByteArray kSolvedMoonJson = R"JSON({
@@ -296,6 +315,7 @@ private slots:
 
         QTRY_COMPARE_WITH_TIMEOUT(doneCount, 1, 3000);
         QCOMPARE(net.requests, 2);
+        QVERIFY(net.lastUserAgent.startsWith("SeleneWatch/"));
         QVERIFY(finishedView.valid && finishedView.solved);
         QCOMPARE(finishedView.variant, QString("clahe"));
 
@@ -473,6 +493,142 @@ private slots:
         QVERIFY(panel.saveWithRecording());
         panel.setSaveWithRecording(false);
         QVERIFY(!panel.saveWithRecording());
+
+        // Moving during a recording cancels the Lunar Atlas export (and blocks later re-attach).
+        RecordingWriter::Status movedStatus;
+        RecordingWriter movedWriter([&](const RecordingWriter::Status& st) { movedStatus = st; });
+        start.lunarAtlas = snap;
+        auto fMove0 = makeTexturedFrame(192, 160, 0, 0, 6, t0 + std::chrono::seconds(6));
+        auto fMove1 = makeTexturedFrame(192, 160, 0, 0, 7, t0 + std::chrono::seconds(6) + std::chrono::milliseconds(33));
+        QVERIFY(movedWriter.start(start, fMove0));
+        movedWriter.clearLunarAtlas("telescope moved during recording");
+        movedWriter.setLunarAtlas(snap); // Must stay ignored once invalidated.
+        QVERIFY(movedWriter.push(fMove1));
+        QVERIFY(movedWriter.stop("stopped by the observer"));
+        movedWriter.waitIdle();
+        QVERIFY(!movedStatus.lunarAtlasSaved);
+        QCOMPARE(QString::fromStdString(movedStatus.lunarAtlasSkipReason),
+            QString("telescope moved during recording"));
+        const QDir movedDir(QDir(temp.path()).filePath(movedStatus.name));
+        QVERIFY(!QFileInfo::exists(movedDir.filePath("lunar_atlas_overlay.png")));
+        QVERIFY(!QFileInfo::exists(movedDir.filePath("lunar_atlas.txt")));
+        QVERIFY(!QFileInfo::exists(movedDir.filePath("lunar_atlas.json")));
+        QFile movedNote(movedDir.filePath("recording.txt"));
+        QVERIFY(movedNote.open(QIODevice::ReadOnly));
+        const QString movedNoteText = QString::fromUtf8(movedNote.readAll());
+        QVERIFY(movedNoteText.contains("lunar_atlas_export: skipped (telescope moved during recording)"));
+        QVERIFY(movedNoteText.contains("complete: yes"));
+    }
+
+    void trackerReacquiresAnchorAndLimitsAutoSolveRetries()
+    {
+        LunarAtlasTracker tracker;
+        auto t = std::chrono::steady_clock::now();
+
+        // 1. Settle on a static scene -> ReadyToSolve with shouldAutoSolve == true.
+        FramePtr steady = makeTexturedFrame(192, 160, 0, 0, 1);
+        AtlasTrackUpdate upd;
+        for (int i = 0; i < 10; ++i)
+        {
+            t += std::chrono::milliseconds(180);
+            upd = tracker.onFrame(steady, t);
+        }
+        QCOMPARE(upd.state, AtlasTrackState::ReadyToSolve);
+        QVERIFY(upd.shouldAutoSolve);
+
+        // 2. After one auto-solve attempt (e.g. failed on clouds), do NOT retry the same static view.
+        tracker.markAutoSolveAttempted();
+        t += std::chrono::milliseconds(200);
+        upd = tracker.onFrame(steady, t);
+        QCOMPARE(upd.state, AtlasTrackState::ReadyToSolve);
+        QVERIFY(!upd.shouldAutoSolve);
+
+        // 3. A real slew resets the single-attempt guard once settled again.
+        t += std::chrono::milliseconds(150);
+        auto slewed = makeTexturedFrame(192, 160, 18, 0, 2);
+        upd = tracker.onFrame(slewed, t);
+        QCOMPARE(upd.state, AtlasTrackState::Moving);
+        for (int i = 0; i < 10; ++i)
+        {
+            t += std::chrono::milliseconds(180);
+            upd = tracker.onFrame(slewed, t);
+        }
+        QCOMPARE(upd.state, AtlasTrackState::ReadyToSolve);
+        QVERIFY(upd.shouldAutoSolve);
+
+        // 4. Anchor to solved frame, simulate a momentary 1-frame wind gust (>25 px/s),
+        //    then return near anchor -> snaps straight back to Locked with zero re-solve.
+        tracker.anchorToSolvedFrame(slewed);
+        QCOMPARE(tracker.state(), AtlasTrackState::Locked);
+        t += std::chrono::milliseconds(150);
+        auto gust = makeTexturedFrame(192, 160, 18 + 14, 0, 3);
+        upd = tracker.onFrame(gust, t);
+        QCOMPARE(upd.state, AtlasTrackState::Moving);
+
+        t += std::chrono::milliseconds(400);
+        auto backNearAnchor = makeTexturedFrame(192, 160, 18 + 3, -2, 4);
+        (void)tracker.onFrame(backNearAnchor, t); // speed during return may be > 8 px/s
+        t += std::chrono::milliseconds(200);
+        upd = tracker.onFrame(backNearAnchor, t); // now steady near original anchor
+        QCOMPARE(upd.state, AtlasTrackState::Locked);
+        QVERIFY(!upd.shouldAutoSolve);
+        QVERIFY(std::abs(upd.driftDx - 3.0) < 0.8);
+        QVERIFY(std::abs(upd.driftDy - (-2.0)) < 0.8);
+    }
+
+    void clientEnforcesRateLimitAnd429Backoff()
+    {
+        FakeSkySolverNetwork net(std::vector<FakeSkySolverNetwork::Response>{
+            {kSolvedMoonJson, 200, {}},
+            {kSolvedMoonJson, 200, {}},
+            {QByteArray("{\"error\":\"too many requests\"}"), 429, QByteArray("5")},
+            {kSolvedMoonJson, 200, {}}
+        });
+        LunarAtlasClient client(nullptr, &net);
+        client.setRateLimit(2, std::chrono::milliseconds(400));
+
+        MoonSolveStack stack;
+        stack.width = stack.nativeWidth = 1080;
+        stack.height = stack.nativeHeight = 1280;
+        stack.naturalJpegB64 = "ZmFrZQ==";
+        stack.claheJpegB64 = "ZmFrZTI=";
+
+        LunarView lastView;
+        int doneCount = 0;
+        connect(&client, &LunarAtlasClient::solveFinished, this, [&](const LunarView& v) {
+            lastView = v;
+            ++doneCount;
+        });
+
+        // Two requests within the window succeed.
+        client.solve(stack, 0.80);
+        QTRY_COMPARE_WITH_TIMEOUT(doneCount, 1, 2000);
+        client.solve(stack, 0.80);
+        QTRY_COMPARE_WITH_TIMEOUT(doneCount, 2, 2000);
+        QCOMPARE(net.requests, 2);
+
+        // Third request inside the window is blocked locally without hitting SkySolver.
+        QVERIFY(client.rateLimitWaitSeconds() > 0);
+        client.solve(stack, 0.80);
+        QCOMPARE(doneCount, 3);
+        QCOMPARE(net.requests, 2);
+        QVERIFY(!lastView.valid);
+        QVERIFY(lastView.error.contains("Rate limit protection"));
+
+        // After the window expires, HTTP 429 triggers backoff and suppresses CLAHE fallback.
+        QTest::qWait(450);
+        QCOMPARE(client.rateLimitWaitSeconds(), 0);
+        client.solve(stack, 0.80);
+        QTRY_COMPARE_WITH_TIMEOUT(doneCount, 4, 2000);
+        QCOMPARE(net.requests, 3); // No CLAHE retry after 429!
+        QVERIFY(!lastView.valid);
+        QVERIFY(lastView.error.contains("429"));
+        QVERIFY(client.rateLimitWaitSeconds() >= 4);
+
+        // Another immediate solve while in 429 backoff is blocked locally.
+        client.solve(stack, 0.80);
+        QCOMPARE(doneCount, 5);
+        QCOMPARE(net.requests, 3);
     }
 
     // Opt-in end-to-end check driving the real MainWindow in Lunar Atlas mode against

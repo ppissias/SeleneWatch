@@ -857,6 +857,7 @@ struct LunarAtlasTracker::Impl
     cv::Mat anchorSmall;
     double anchorScale{1.0};
     bool hasAnchor{false};
+    bool autoSolveAttempted{false};
     double lastDriftDx{0.0};
     double lastDriftDy{0.0};
 };
@@ -878,6 +879,7 @@ void LunarAtlasTracker::reset()
     impl_->hasPrev = false;
     impl_->hasSteadyStart = false;
     impl_->hasAnchor = false;
+    impl_->autoSolveAttempted = false;
     impl_->lastDriftDx = impl_->lastDriftDy = 0.0;
     state_ = AtlasTrackState::Idle;
 }
@@ -886,10 +888,16 @@ void LunarAtlasTracker::clearLock()
 {
     impl_->anchorSmall.release();
     impl_->hasAnchor = false;
+    impl_->autoSolveAttempted = false;
     impl_->lastDriftDx = impl_->lastDriftDy = 0.0;
     if (state_ == AtlasTrackState::Locked)
         state_ = AtlasTrackState::Settling;
     impl_->hasSteadyStart = false;
+}
+
+void LunarAtlasTracker::markAutoSolveAttempted()
+{
+    impl_->autoSolveAttempted = true;
 }
 
 void LunarAtlasTracker::anchorToSolvedFrame(const FramePtr& solvedRefFrame)
@@ -900,6 +908,7 @@ void LunarAtlasTracker::anchorToSolvedFrame(const FramePtr& solvedRefFrame)
     if (impl_->hann.empty() || impl_->hann.size() != impl_->anchorSmall.size())
         cv::createHanningWindow(impl_->hann, impl_->anchorSmall.size(), CV_32F);
     impl_->hasAnchor = true;
+    impl_->autoSolveAttempted = false;
     impl_->lastDriftDx = 0.0;
     impl_->lastDriftDy = 0.0;
     state_ = AtlasTrackState::Locked;
@@ -956,6 +965,7 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
     {
         impl_->buffer.clear();
         impl_->hasSteadyStart = false;
+        impl_->autoSolveAttempted = false;
         state_ = AtlasTrackState::Moving;
     }
     else
@@ -982,6 +992,7 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
             {
                 // Slewed or drifted far from the solved anchor: transition to Settling so we re-solve.
                 impl_->hasAnchor = false;
+                impl_->autoSolveAttempted = false;
                 impl_->hasSteadyStart = true;
                 impl_->steadySince = now;
                 state_ = AtlasTrackState::Settling;
@@ -989,28 +1000,53 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
         }
         else
         {
-            if (speed <= kSteadySpeedPxPerSec)
+            // After a brief wind gust or seeing jiggle, check whether the telescope
+            // is still looking at the previously solved anchor before requesting a new solve.
+            bool reacquired = false;
+            if (speed <= kSteadySpeedPxPerSec && impl_->hasAnchor && impl_->anchorSmall.size() == curSmall.size())
             {
-                if (!impl_->hasSteadyStart)
+                double anchorCorr = 0.0;
+                const cv::Point2d d = cv::phaseCorrelate(impl_->anchorSmall, curSmall, impl_->hann, &anchorCorr);
+                const double driftDx = d.x / impl_->anchorScale;
+                const double driftDy = d.y / impl_->anchorScale;
+                const double maxReacquireDrift = 0.16 * std::min(frame->width, frame->height);
+                if (anchorCorr >= 0.14 && std::isfinite(driftDx) && std::isfinite(driftDy)
+                    && std::hypot(driftDx, driftDy) <= maxReacquireDrift)
                 {
-                    impl_->hasSteadyStart = true;
-                    impl_->steadySince = now;
+                    impl_->lastDriftDx = driftDx;
+                    impl_->lastDriftDy = driftDy;
+                    upd.correlation = anchorCorr;
+                    state_ = AtlasTrackState::Locked;
+                    reacquired = true;
                 }
-                const double steadySec = std::chrono::duration<double>(now - impl_->steadySince).count();
-                if (steadySec >= kSettleDurationSec && impl_->buffer.size() >= 4)
+            }
+
+            if (!reacquired)
+            {
+                if (speed <= kSteadySpeedPxPerSec)
                 {
-                    state_ = AtlasTrackState::ReadyToSolve;
-                    upd.shouldAutoSolve = true;
+                    if (!impl_->hasSteadyStart)
+                    {
+                        impl_->hasSteadyStart = true;
+                        impl_->steadySince = now;
+                    }
+                    const double steadySec = std::chrono::duration<double>(now - impl_->steadySince).count();
+                    if (steadySec >= kSettleDurationSec && impl_->buffer.size() >= 4)
+                    {
+                        impl_->hasAnchor = false;
+                        state_ = AtlasTrackState::ReadyToSolve;
+                        upd.shouldAutoSolve = !impl_->autoSolveAttempted;
+                    }
+                    else
+                    {
+                        state_ = AtlasTrackState::Settling;
+                    }
                 }
                 else
                 {
+                    impl_->hasSteadyStart = false;
                     state_ = AtlasTrackState::Settling;
                 }
-            }
-            else
-            {
-                impl_->hasSteadyStart = false;
-                state_ = AtlasTrackState::Settling;
             }
         }
     }

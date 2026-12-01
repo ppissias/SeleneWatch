@@ -610,6 +610,8 @@ private:
     FramePtr lunarAtlasPendingRef_;
     std::chrono::steady_clock::time_point lunarAtlasLastSample_{};
     std::chrono::steady_clock::time_point lunarAtlasLastAutoSolve_{};
+    int lunarAtlasRecordingMovingSamples_{0};
+    bool lunarAtlasRecordingInvalidated_{false};
     Workspace workspace_{Workspace::Flashes};
     Watch lastLunarWatch_{Watch::MoonShadows};
     Watch lastSkyWatch_{Watch::Sky};

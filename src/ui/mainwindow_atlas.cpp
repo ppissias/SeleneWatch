@@ -40,14 +40,17 @@ void MainWindow::setupLunarAtlasPanel()
     });
     connect(lunarAtlasPanel_, &LunarAtlasPanel::autoIdentifyToggled, this, [this](bool on) {
         if (on && workspace_ == Workspace::LunarAtlas && session_->isRunning()
-            && lunarAtlasTracker_.state() == AtlasTrackState::ReadyToSolve)
+            && lunarAtlasTracker_.state() == AtlasTrackState::ReadyToSolve
+            && (!lunarAtlasClient_ || lunarAtlasClient_->rateLimitWaitSeconds() == 0))
         {
+            lunarAtlasLastAutoSolve_ = std::chrono::steady_clock::now();
+            lunarAtlasTracker_.markAutoSolveAttempted();
             onLunarAtlasIdentifyRequested(true);
         }
     });
     connect(lunarAtlasPanel_, &LunarAtlasPanel::filterChanged, this, [this](const LunarAtlasFilter&) {
         updateLunarAtlasOverlay(true);
-        if (session_->recordingStatus().active)
+        if (session_->recordingStatus().active && !lunarAtlasRecordingInvalidated_)
         {
             if (auto snap = currentLunarAtlasRecordingSnapshot())
                 session_->setRecordingLunarAtlas(std::move(*snap));
@@ -112,9 +115,33 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
     }
     lunarAtlasLastSample_ = now;
 
+    const AtlasTrackState prevState = lunarAtlasTracker_.state();
     const AtlasTrackUpdate upd = lunarAtlasTracker_.onFrame(frame, now);
     const bool wasDimmed = lunarAtlasDimmed_;
     lunarAtlasDimmed_ = (upd.state == AtlasTrackState::Moving);
+
+    // Only keep Lunar Atlas recording annotations when the telescope stays settled/locked
+    // throughout capture; panning or drifting off the locked field cancels the overlay export.
+    if (session_->recordingStatus().active && !lunarAtlasRecordingInvalidated_)
+    {
+        if (upd.state == AtlasTrackState::Moving)
+        {
+            if (++lunarAtlasRecordingMovingSamples_ >= 2)
+            {
+                lunarAtlasRecordingInvalidated_ = true;
+                session_->clearRecordingLunarAtlas("telescope moved during recording");
+            }
+        }
+        else
+        {
+            lunarAtlasRecordingMovingSamples_ = 0;
+            if (prevState == AtlasTrackState::Locked && upd.state != AtlasTrackState::Locked)
+            {
+                lunarAtlasRecordingInvalidated_ = true;
+                session_->clearRecordingLunarAtlas("telescope drifted off locked field during recording");
+            }
+        }
+    }
 
     if (upd.state == AtlasTrackState::Locked && lunarAtlasView_ && lunarAtlasView_->valid)
     {
@@ -159,15 +186,23 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
         }
     }
 
-    // Automatic settle-triggered solve when enabled, respecting SkySolver's 10/min rate limit.
+    // Automatic settle-triggered solve when enabled, respecting SkySolver's rate limits
+    // and attempting at most once per settled view until the telescope moves again.
     if (upd.shouldAutoSolve && !busy && lunarAtlasPanel_ && lunarAtlasPanel_->autoIdentifyOnSettle())
     {
+        const int limitWait = lunarAtlasClient_ ? lunarAtlasClient_->rateLimitWaitSeconds() : 0;
         const double sinceLast = lunarAtlasLastAutoSolve_.time_since_epoch().count() == 0
             ? 999.0
             : std::chrono::duration<double>(now - lunarAtlasLastAutoSolve_).count();
-        if (sinceLast >= 7.0)
+        if (limitWait > 0)
+        {
+            lunarAtlasPanel_->setStatus("Rate limit protection",
+                QString("Waiting %1 s before next SkySolver request").arg(limitWait));
+        }
+        else if (sinceLast >= 7.0)
         {
             lunarAtlasLastAutoSolve_ = now;
+            lunarAtlasTracker_.markAutoSolveAttempted();
             onLunarAtlasIdentifyRequested(true);
         }
     }
@@ -283,7 +318,7 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
             lunarAtlasPanel_->setSelectedFeature(lunarAtlasFeatures_.front());
         updateLunarAtlasOverlay(false);
     }
-    if (session_->recordingStatus().active)
+    if (session_->recordingStatus().active && !lunarAtlasRecordingInvalidated_)
     {
         if (auto snap = currentLunarAtlasRecordingSnapshot())
             session_->setRecordingLunarAtlas(std::move(*snap));
@@ -379,7 +414,8 @@ bool MainWindow::onLunarAtlasPositionClicked(QPoint framePos)
 std::optional<LunarAtlasRecordingSnapshot> MainWindow::currentLunarAtlasRecordingSnapshot() const
 {
     if (workspace_ != Workspace::LunarAtlas || !lunarAtlasPanel_ || !lunarAtlasPanel_->saveWithRecording()
-        || !lunarAtlasView_ || !lunarAtlasView_->valid)
+        || !lunarAtlasView_ || !lunarAtlasView_->valid || lunarAtlasRecordingInvalidated_
+        || lunarAtlasTracker_.state() != AtlasTrackState::Locked)
     {
         return std::nullopt;
     }

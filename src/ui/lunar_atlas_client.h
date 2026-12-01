@@ -13,6 +13,8 @@
 #include <QtCore/QString>
 #include <QtCore/QUrl>
 
+#include <chrono>
+#include <deque>
 #include <optional>
 
 class QNetworkAccessManager;
@@ -24,6 +26,9 @@ class LunarAtlasClient : public QObject
     Q_OBJECT
 
 public:
+    static constexpr int kDefaultMaxRequestsPerWindow = 8;
+    static constexpr int kDefaultWindowSeconds = 60;
+
     explicit LunarAtlasClient(QObject* parent = nullptr, QNetworkAccessManager* network = nullptr);
     ~LunarAtlasClient() override;
 
@@ -36,6 +41,10 @@ public:
     void cancel();
 
     [[nodiscard]] bool isBusy() const { return activeReply_ != nullptr; }
+    // Seconds to wait before the next SkySolver request is permitted (0 when ready).
+    [[nodiscard]] int rateLimitWaitSeconds() const;
+    // Overrides the rolling-window request budget (primarily for unit tests).
+    void setRateLimit(int maxRequests, std::chrono::milliseconds window);
     [[nodiscard]] static QUrl solveMoonUrl();
 
 signals:
@@ -43,6 +52,7 @@ signals:
     void solveFinished(const LunarView& view);
 
 private:
+    void pruneRequestTimes(std::chrono::steady_clock::time_point now) const;
     void submitAttempt(const QByteArray& jpegB64, const QString& variant);
     void onReplyFinished(QNetworkReply* reply, const QString& variant);
 
@@ -52,4 +62,9 @@ private:
     std::optional<double> pendingArcsecPerPx_;
     LunarView firstAttempt_;
     bool tryingFallback_{false};
+    int maxRequestsPerWindow_{kDefaultMaxRequestsPerWindow};
+    std::chrono::milliseconds rateWindow_{std::chrono::seconds(kDefaultWindowSeconds)};
+    mutable std::deque<std::chrono::steady_clock::time_point> requestTimes_;
+    std::chrono::steady_clock::time_point blockedUntil_{};
+    int consecutiveRateLimits_{0};
 };

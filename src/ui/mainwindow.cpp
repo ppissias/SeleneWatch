@@ -2639,10 +2639,26 @@ void MainWindow::onRecordClicked()
     const uint64_t maxFrames = (!recording && recordFramesSpinBox_)
         ? static_cast<uint64_t>(recordFramesSpinBox_->value())
         : 0;
-    std::optional<LunarAtlasRecordingSnapshot> atlasSnapshot = !recording
-        ? currentLunarAtlasRecordingSnapshot()
-        : std::nullopt;
-    if (!session_->requestRecording(!recording, maxFrames, std::move(atlasSnapshot)))
+    std::optional<LunarAtlasRecordingSnapshot> atlasSnapshot;
+    std::string atlasSkipReason;
+    if (!recording)
+    {
+        lunarAtlasRecordingMovingSamples_ = 0;
+        lunarAtlasRecordingInvalidated_ = false;
+        if (workspace_ == Workspace::LunarAtlas && lunarAtlasPanel_ && lunarAtlasPanel_->saveWithRecording())
+        {
+            if (lunarAtlasTracker_.state() == AtlasTrackState::Moving)
+            {
+                lunarAtlasRecordingInvalidated_ = true;
+                atlasSkipReason = "telescope was moving when recording started";
+            }
+            else
+            {
+                atlasSnapshot = currentLunarAtlasRecordingSnapshot();
+            }
+        }
+    }
+    if (!session_->requestRecording(!recording, maxFrames, std::move(atlasSnapshot), std::move(atlasSkipReason)))
         showMessage("Start Preview or Monitoring before recording.", 4000);
     updateControls();
 }
@@ -2651,9 +2667,17 @@ void MainWindow::onRecordingChanged()
 {
     const auto status = session_->recordingStatus();
     if (!status.active && !status.endReason.empty())
+    {
+        lunarAtlasRecordingMovingSamples_ = 0;
+        lunarAtlasRecordingInvalidated_ = false;
+        QString atlasNote;
+        if (status.lunarAtlasSaved)
+            atlasNote = QStringLiteral(" (+ Lunar Atlas overlay & feature list)");
+        else if (!status.lunarAtlasSkipReason.empty())
+            atlasNote = QStringLiteral(" (Lunar Atlas overlay skipped: %1)").arg(QString::fromStdString(status.lunarAtlasSkipReason));
         showMessage(QString("Recording %1 ended: %2. %3 frames%4.")
-            .arg(status.name, QString::fromStdString(status.endReason)).arg(status.frames)
-            .arg(status.lunarAtlasSaved ? QStringLiteral(" (+ Lunar Atlas overlay & feature list)") : QString()));
+            .arg(status.name, QString::fromStdString(status.endReason)).arg(status.frames).arg(atlasNote));
+    }
     else if (status.active)
         showMessage(QString("Recording %1to %2.")
             .arg(status.frameLimit > 0 ? QString("up to %1 frames ").arg(status.frameLimit) : QString("every frame "))

@@ -219,6 +219,17 @@ void RecordingWriter::setLunarAtlas(LunarAtlasRecordingSnapshot snapshot)
     ready_.notify_one();
 }
 
+void RecordingWriter::clearLunarAtlas(std::string reason)
+{
+    std::lock_guard lock(mutex_);
+    if (!accepting_) return;
+    Job job;
+    job.generation = generation_;
+    job.lunarAtlasSkipReason = std::move(reason);
+    queue_.push_back(std::move(job));
+    ready_.notify_one();
+}
+
 void RecordingWriter::endItself(uint64_t generation, const std::string& reason)
 {
     std::lock_guard lock(mutex_);
@@ -284,7 +295,8 @@ void RecordingWriter::run(std::stop_token stopToken)
             open->framesFile.close();
             bool atlasSaved = false;
             QString atlasError;
-            if (!open->failed && !open->folder.isEmpty() && open->start.lunarAtlas)
+            const std::string& skipReason = open->start.lunarAtlasSkipReason;
+            if (!open->failed && !open->folder.isEmpty() && open->start.lunarAtlas && skipReason.empty())
             {
                 const auto& snap = *open->start.lunarAtlas;
                 const auto stamp = snap.capturedAt.time_since_epoch().count() != 0
@@ -306,6 +318,8 @@ void RecordingWriter::run(std::stop_token stopToken)
                 out << "ended: " << QString::fromStdString(reason) << "\n";
                 if (atlasSaved)
                     out << "lunar_atlas_files: lunar_atlas_overlay.png, lunar_atlas.txt, lunar_atlas.json\n";
+                else if (!skipReason.empty())
+                    out << "lunar_atlas_export: skipped (" << QString::fromStdString(skipReason) << ")\n";
                 else if (open->start.lunarAtlas && !atlasError.isEmpty())
                     out << "lunar_atlas_export: failed: " << atlasError << "\n";
                 if (!serDone) out << "ser_finish: failed" << (error.isEmpty() ? QString() : QString(": %1").arg(error)) << "\n";
@@ -315,6 +329,8 @@ void RecordingWriter::run(std::stop_token stopToken)
                 open->noteFile.close();
             }
             ended.lunarAtlasSaved = atlasSaved;
+            if (!atlasSaved && !skipReason.empty())
+                ended.lunarAtlasSkipReason = skipReason;
         }
         {
             std::lock_guard lock(mutex_);
@@ -361,9 +377,19 @@ void RecordingWriter::run(std::stop_token stopToken)
         }
 
         if (job.callback) { job.callback(); continue; }
-        if (job.lunarAtlas)
+        if (job.lunarAtlasSkipReason)
         {
             if (open && open->generation == job.generation)
+            {
+                open->start.lunarAtlas.reset();
+                if (open->start.lunarAtlasSkipReason.empty())
+                    open->start.lunarAtlasSkipReason = std::move(*job.lunarAtlasSkipReason);
+            }
+            continue;
+        }
+        if (job.lunarAtlas)
+        {
+            if (open && open->generation == job.generation && open->start.lunarAtlasSkipReason.empty())
                 open->start.lunarAtlas = std::move(*job.lunarAtlas);
             continue;
         }
