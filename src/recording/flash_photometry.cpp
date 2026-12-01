@@ -190,7 +190,7 @@ QByteArray markedFrame(const Frame& frame, int x, int y, int radius, int inner, 
 }
 } // namespace
 
-QString writeFlashPhotometry(const QDir& folder, const EventClip& clip)
+QString writeFlashPhotometry(const QDir& folder, const EventClip& clip, LocalLunarSolver* localSolver)
 try
 {
     if (clip.captureSettings.target != Target::Moon || clip.frames.empty())
@@ -220,14 +220,25 @@ try
             if (solveStack.width >= 300 && solveStack.height >= 240 && !ref.testSource
                 && !defaultLunarMapDirectory().isEmpty())
             {
-                LocalLunarSolver localSolver;
+                std::unique_ptr<LocalLunarSolver> ownedSolver;
+                LocalLunarSolver* solver = localSolver;
+                if (!solver)
+                {
+                    ownedSolver = std::make_unique<LocalLunarSolver>();
+                    solver = ownedSolver.get();
+                }
                 LocalLunarSolveOptions opts;
                 opts.utc = ref.timestamp;
                 opts.timestampReliable = (ref.timestamp.time_since_epoch().count() != 0);
                 opts.arcsecPerPixel = clip.site.arcsecPerPixel();
                 opts.observerLatDeg = clip.site.latitudeDeg;
                 opts.observerLonDeg = clip.site.longitudeDeg;
-                const LunarView lv = localSolver.solve(solveStack, opts);
+                // Keep clip finalization fast on EventWriter: lunar impact flashes occur on the
+                // earthshine/full-disk side, so skip the heavy 2220 px sunlit close-up and blind
+                // multi-phase sweeps (online SkySolver remains available in HTML).
+                opts.allowHighResShaded = false;
+                opts.allowBlindPhaseFallback = false;
+                const LunarView lv = solver->solve(solveStack, opts);
                 if (lv.valid && lv.solved && solveStack.nativeWidth > 0 && solveStack.nativeHeight > 0)
                 {
                     const double sx = double(solveStack.width) / solveStack.nativeWidth;

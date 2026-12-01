@@ -1,6 +1,7 @@
 #include "recording/event_writer.h"
 #include "recording/nightly_report.h"
 #include "recording/flash_photometry.h"
+#include "display/local_lunar_solver.h"
 #include "display/preview_image.h"
 #include "recording/clip_overview.h"
 #include "recording/frame_timing.h"
@@ -1019,7 +1020,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     ClipOverview overviewData;
     bool hasOverviewData = false;
     const QString overviewNote = writeOverview(clip, folder, description, &overviewData);
-    const QString photometryNote = writeFlashPhotometry(dir, clip);
+    if (!localLunarSolver_)
+        localLunarSolver_ = std::make_unique<LocalLunarSolver>();
+    const QString photometryNote = writeFlashPhotometry(dir, clip, localLunarSolver_.get());
     group = groupName(description.group);
     groupFacts = description.facts;
     hasOverviewData = overviewData.mainPosition < clip.frames.size();

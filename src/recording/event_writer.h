@@ -11,11 +11,14 @@
 #include <cstddef>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
 #include <thread>
+
+class LocalLunarSolver;
 
 // A trigger as the clip's group sees it (Feature-46): the fields event.txt
 // records, from which the nightly report groups the clip again.
@@ -214,9 +217,10 @@ private:
     WriterUsage usage_;
     bool ended_{false};
 
-    // Writer thread only: the guiding records of the last minutes.
+    // Writer thread only: the guiding records of the last minutes, and reusable offline lunar solver.
     std::deque<GuidePulseRecord> pulses_;
     std::deque<GuideStateRecord> guideStates_;
+    std::unique_ptr<LocalLunarSolver> localLunarSolver_;
 
     std::jthread thread_;
 };

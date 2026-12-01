@@ -858,19 +858,20 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
     };
 
     // Pass 1: Exact UTC shaded solve (fast optics-guided scale first when configured).
-    if (hasGoodTime)
+    // Skip shaded passes near Full Moon (>97% lit) where albedo mode is identical and faster.
+    if (hasGoodTime && baseEph.phaseFraction <= 0.97)
     {
         if (options.arcsecPerPixel && *options.arcsecPerPixel > 0.0)
         {
             const double expKmPerPx = (*options.arcsecPerPixel) * baseEph.kmPerArcsec * nativeScaleAvg;
             const double expRStack = kMoonRadiusKm / std::max(0.02, expKmPerPx);
-            const double synR = std::clamp(expRStack, 480.0, 1100.0);
+            const double synR = std::clamp(expRStack, 480.0, options.allowHighResShaded ? 1100.0 : 480.0);
             const double cs = std::clamp(synR / expRStack, 0.08, 1.8);
             tryPass(baseEph, synR, true, nat8, {cs}, QStringLiteral("local-shaded"), QStringLiteral("natural"));
         }
 
         // Blind multi-scale shaded pass (close-ups down to ~0.18 km/px, then full/half disks).
-        if (!best.valid || best.ncc < 0.60)
+        if (options.allowHighResShaded && (!best.valid || best.ncc < 0.60))
             tryPass(baseEph, 1100.0, true, nat8, {0.55, 0.30, 0.17}, QStringLiteral("local-shaded"), QStringLiteral("natural"));
         if (!best.valid || best.ncc < 0.65)
             tryPass(baseEph, 480.0, true, nat8, {1.0, 0.55}, QStringLiteral("local-shaded"), QStringLiteral("natural"));
@@ -891,7 +892,7 @@ LunarView LocalLunarSolver::solve(const MoonSolveStack& stack, const LocalLunarS
             LunarEphemeris testEph = baseEph;
             testEph.sunLonDeg = testSunLon;
             testEph.sunLatDeg = 0.0;
-            tryPass(testEph, 1100.0, true, nat8, {0.55, 0.30}, QStringLiteral("local-blind-shaded"), QStringLiteral("natural"));
+            tryPass(testEph, 700.0, true, nat8, {0.55, 0.30}, QStringLiteral("local-blind-shaded"), QStringLiteral("natural"));
             if (best.valid && best.ncc >= 0.72)
                 break;
         }

@@ -37,6 +37,7 @@ struct LocalLunarSolveOptions
     std::optional<double> arcsecPerPixel;
     std::optional<double> observerLatDeg;
     std::optional<double> observerLonDeg;
+    bool allowHighResShaded{true};      // Enables 2220 px close-up shaded render (disable for fast earthshine-only solve)
     bool allowAlbedoFallback{true};     // Enables earthshine / full-disk / blind-date albedo solve
     bool allowBlindPhaseFallback{true}; // Sweeps solar phase angles when timestampReliable is false
 };
