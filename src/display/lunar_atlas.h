@@ -193,10 +193,22 @@ struct AtlasTrackUpdate
     AtlasTrackState state{AtlasTrackState::Idle};
     double driftDx{0.0};       // Cumulative shift since the solved reference frame (frame px)
     double driftDy{0.0};
-    double speedPxPerSec{0.0};
+    double speedPxPerSec{0.0}; // Effective motion speed (windowed when available, native px/s)
     double correlation{0.0};
     int bufferedFrames{0};
+    double steadySeconds{0.0}; // Continuous steady time toward kSettleDurationSec
+    bool overlayVisible{false};// True only while locked on terrain matching the active solve
+    bool canIdentify{false};   // True once steady for kSettleDurationSec (or while Locked)
     bool shouldAutoSolve{false};
+};
+
+// Result of matching a newly finished solve reference against the current live frame.
+struct AtlasAnchorMatch
+{
+    bool matched{false};
+    double driftDx{0.0};
+    double driftDy{0.0};
+    double correlation{0.0};
 };
 
 // Public-domain IAU/USGS catalog of prominent nearside lunar features and landing sites.
@@ -253,9 +265,15 @@ class LunarAtlasTracker
 {
 public:
     static constexpr size_t kMaxBufferedFrames = 24;
-    static constexpr double kMoveSpeedPxPerSec = 25.0;
-    static constexpr double kSteadySpeedPxPerSec = 8.0;
-    static constexpr double kSettleDurationSec = 1.2;
+    static constexpr double kMoveSpeedPxPerSec = 25.0;       // Sustained slew speed threshold (native px/s)
+    static constexpr double kSteadySpeedPxPerSec = 14.0;     // Windowed net speed threshold (~0.5-0.8 s, absorbs seeing)
+    static constexpr double kMaxSeeingJumpPxPerSec = 45.0;   // Instantaneous step spike excluded from steady stack buffer
+    static constexpr double kSettleDurationSec = 5.0;        // Required steady seconds before enabling/triggering solve
+    static constexpr double kMaxAxisDriftFraction = 0.30;    // Sustained displacement limit per axis (30% of W or H)
+    static constexpr double kReacquireAxisDriftFraction = 0.25; // Hysteresis inside 30% when recovering original lock
+    static constexpr int kConfirmSlewSamples = 3;            // Consecutive bad/out-of-bounds samples to confirm a slew
+    static constexpr int kConfirmMotionSamples = 2;          // Consecutive moving samples required to reset settle timer
+    static constexpr int kReacquireSamples = 2;              // Consecutive credible anchor matches to restore lock
 
     LunarAtlasTracker();
     ~LunarAtlasTracker();
@@ -273,9 +291,12 @@ public:
     [[nodiscard]] std::vector<FramePtr> bufferedFrames() const;
     [[nodiscard]] FramePtr latestFrame() const;
 
-    // Anchors drift tracking to the reference frame used for a successful solve,
-    // transitioning state to Locked.
-    void anchorToSolvedFrame(const FramePtr& solvedRefFrame);
+    // Anchors drift tracking to the reference frame used for a successful solve.
+    // When currentLiveFrame is provided, correlates the solve reference against it
+    // immediately so the first drawn overlay reflects any drift during the solve
+    // (or refuses to lock if the telescope slewed away while solving).
+    AtlasAnchorMatch anchorToSolvedFrame(const FramePtr& solvedRefFrame,
+        const FramePtr& currentLiveFrame = {});
 
     // Clears the solved lock (e.g. when a solve fails or user clears overlay).
     void clearLock();

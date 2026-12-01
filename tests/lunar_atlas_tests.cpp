@@ -256,43 +256,73 @@ private slots:
         LunarAtlasTracker tracker;
         auto t = std::chrono::steady_clock::now();
 
-        // 1. Rapid slew (> 14 px/s) -> Moving.
+        // 1. Sustained rapid slew (3 moving samples) -> Moving, canIdentify false.
         auto f0 = makeTexturedFrame(192, 160, 0, 0, 0);
-        auto f1 = makeTexturedFrame(192, 160, 12, 0, 1);
+        auto f1 = makeTexturedFrame(192, 160, 14, 0, 1);
+        auto f2 = makeTexturedFrame(192, 160, 28, 0, 2);
+        auto f3 = makeTexturedFrame(192, 160, 42, 0, 3);
         (void)tracker.onFrame(f0, t);
         t += std::chrono::milliseconds(150);
-        const auto moving = tracker.onFrame(f1, t);
+        (void)tracker.onFrame(f1, t);
+        t += std::chrono::milliseconds(150);
+        (void)tracker.onFrame(f2, t);
+        t += std::chrono::milliseconds(150);
+        const auto moving = tracker.onFrame(f3, t);
         QCOMPARE(moving.state, AtlasTrackState::Moving);
+        QVERIFY(!moving.canIdentify);
         QVERIFY(!moving.shouldAutoSolve);
 
-        // 2. Steady frames over > 1.2 s -> Settling -> ReadyToSolve.
+        // 2. Steady frames over 5.0 s -> Settling (with steadySeconds progress) -> ReadyToSolve.
+        //    An isolated single-sample seeing wobble midway must NOT reset the 5 s countdown.
         AtlasTrackUpdate settled;
-        FramePtr steadyRef = makeTexturedFrame(192, 160, 12, 0, 2);
-        for (int i = 0; i < 10; ++i)
+        FramePtr steadyRef = makeTexturedFrame(192, 160, 42, 0, 4);
+        FramePtr wobble = makeTexturedFrame(192, 160, 42 + 6, -4, 5);
+        for (int i = 0; i < 42; ++i)
         {
-            t += std::chrono::milliseconds(180);
-            settled = tracker.onFrame(steadyRef, t);
+            t += std::chrono::milliseconds(140);
+            const FramePtr& cur = (i == 18) ? wobble : steadyRef;
+            settled = tracker.onFrame(cur, t);
+            if (i == 15)
+            {
+                QCOMPARE(settled.state, AtlasTrackState::Settling);
+                QVERIFY(!settled.canIdentify);
+                QVERIFY(settled.steadySeconds >= 1.5 && settled.steadySeconds < 5.0);
+            }
         }
         QCOMPARE(settled.state, AtlasTrackState::ReadyToSolve);
+        QVERIFY(settled.canIdentify);
         QVERIFY(settled.shouldAutoSolve);
         QVERIFY(tracker.bufferedFrames().size() >= 4);
 
-        // 3. Build aligned stack from buffered frames -> both natural and CLAHE JPEGs populated.
+        // 3. Build aligned stack from buffered frames -> both natural and CLAHE JPEGs populated,
+        //    even at 192x160 (an exact optimal DFT size where in-place phaseCorrelate would corrupt).
         const MoonSolveStack stack = buildMoonSolveStack(tracker.bufferedFrames(), *steadyRef, false, 20);
         QCOMPARE(stack.width, 192);
         QCOMPARE(stack.height, 160);
         QVERIFY(!QByteArray::fromBase64(stack.naturalJpegB64).isEmpty());
         QVERIFY(!QByteArray::fromBase64(stack.claheJpegB64).isEmpty());
 
-        // 4. Anchor to solved frame -> Locked, then track a (+6, -4) px live drift directly.
-        tracker.anchorToSolvedFrame(steadyRef);
+        // 4. Anchor to solved frame (matched against drifted live frame) -> Locked with immediate live drift.
+        auto drifted = makeTexturedFrame(192, 160, 42 + 6, -4, 20);
+        const AtlasAnchorMatch liveMatch = tracker.anchorToSolvedFrame(steadyRef, drifted);
+        QVERIFY(liveMatch.matched);
         QCOMPARE(tracker.state(), AtlasTrackState::Locked);
-        t += std::chrono::milliseconds(500);
-        auto drifted = makeTexturedFrame(192, 160, 12 + 6, -4, 20);
-        const auto tracked = tracker.onFrame(drifted, t);
-        QCOMPARE(tracked.state, AtlasTrackState::Locked);
-        QVERIFY2(std::abs(tracked.driftDx - 6.0) < 0.8, qPrintable(QString("dx=%1").arg(tracked.driftDx)));
-        QVERIFY2(std::abs(tracked.driftDy - (-4.0)) < 0.8, qPrintable(QString("dy=%1").arg(tracked.driftDy)));
+        QVERIFY2(std::abs(liveMatch.driftDx - 6.0) < 0.8, qPrintable(QString("dx=%1").arg(liveMatch.driftDx)));
+        QVERIFY2(std::abs(liveMatch.driftDy - (-4.0)) < 0.8, qPrintable(QString("dy=%1").arg(liveMatch.driftDy)));
+
+        // 5. Repeatedly compare at optimal DFT size (384x288 via 1280x960, or 192x160 directly):
+        //    reference must stay immutable and correlation must remain high over 100 comparisons.
+        AtlasTrackUpdate tracked;
+        for (int i = 0; i < 100; ++i)
+        {
+            t += std::chrono::milliseconds(140);
+            tracked = tracker.onFrame(drifted, t);
+            QCOMPARE(tracked.state, AtlasTrackState::Locked);
+            QVERIFY(tracked.overlayVisible);
+            QVERIFY2(tracked.correlation > 0.70, qPrintable(QString("iter %1 corr=%2").arg(i).arg(tracked.correlation)));
+            QVERIFY2(std::abs(tracked.driftDx - 6.0) < 0.8, qPrintable(QString("dx=%1").arg(tracked.driftDx)));
+            QVERIFY2(std::abs(tracked.driftDy - (-4.0)) < 0.8, qPrintable(QString("dy=%1").arg(tracked.driftDy)));
+        }
     }
 
     void clientFallsBackFromNaturalToClaheAndPaintsOverlay()
@@ -525,55 +555,201 @@ private slots:
         LunarAtlasTracker tracker;
         auto t = std::chrono::steady_clock::now();
 
-        // 1. Settle on a static scene -> ReadyToSolve with shouldAutoSolve == true.
-        FramePtr steady = makeTexturedFrame(192, 160, 0, 0, 1);
+        // 1. Settle on a static scene for 5 s -> ReadyToSolve with shouldAutoSolve == true.
+        FramePtr steady = makeTexturedFrame(384, 288, 0, 0, 1);
         AtlasTrackUpdate upd;
-        for (int i = 0; i < 10; ++i)
+        for (int i = 0; i < 40; ++i)
         {
-            t += std::chrono::milliseconds(180);
+            t += std::chrono::milliseconds(140);
             upd = tracker.onFrame(steady, t);
         }
         QCOMPARE(upd.state, AtlasTrackState::ReadyToSolve);
+        QVERIFY(upd.canIdentify);
         QVERIFY(upd.shouldAutoSolve);
 
         // 2. After one auto-solve attempt (e.g. failed on clouds), do NOT retry the same static view.
         tracker.markAutoSolveAttempted();
-        t += std::chrono::milliseconds(200);
+        t += std::chrono::milliseconds(150);
         upd = tracker.onFrame(steady, t);
         QCOMPARE(upd.state, AtlasTrackState::ReadyToSolve);
         QVERIFY(!upd.shouldAutoSolve);
 
-        // 3. A real slew resets the single-attempt guard once settled again.
-        t += std::chrono::milliseconds(150);
-        auto slewed = makeTexturedFrame(192, 160, 18, 0, 2);
-        upd = tracker.onFrame(slewed, t);
-        QCOMPARE(upd.state, AtlasTrackState::Moving);
-        for (int i = 0; i < 10; ++i)
+        // 3. A real slew (3 moving samples) resets the single-attempt guard and requires a full 5 s settle.
+        for (int s = 1; s <= 4; ++s)
         {
-            t += std::chrono::milliseconds(180);
+            t += std::chrono::milliseconds(140);
+            upd = tracker.onFrame(makeTexturedFrame(384, 288, s * 22, 0, 10 + s), t);
+        }
+        QCOMPARE(upd.state, AtlasTrackState::Moving);
+        QVERIFY(!upd.canIdentify);
+
+        FramePtr slewed = makeTexturedFrame(384, 288, 88, 0, 20);
+        for (int i = 0; i < 40; ++i)
+        {
+            t += std::chrono::milliseconds(140);
             upd = tracker.onFrame(slewed, t);
         }
         QCOMPARE(upd.state, AtlasTrackState::ReadyToSolve);
+        QVERIFY(upd.canIdentify);
         QVERIFY(upd.shouldAutoSolve);
 
-        // 4. Anchor to solved frame, simulate a momentary 1-frame wind gust (>25 px/s),
-        //    then return near anchor -> snaps straight back to Locked with zero re-solve.
-        tracker.anchorToSolvedFrame(slewed);
+        // 4. Anchor to solved frame: small seeing jump stays Locked without flicker!
+        QVERIFY(tracker.anchorToSolvedFrame(slewed).matched);
         QCOMPARE(tracker.state(), AtlasTrackState::Locked);
-        t += std::chrono::milliseconds(150);
-        auto gust = makeTexturedFrame(192, 160, 18 + 14, 0, 3);
-        upd = tracker.onFrame(gust, t);
-        QCOMPARE(upd.state, AtlasTrackState::Moving);
-
-        t += std::chrono::milliseconds(400);
-        auto backNearAnchor = makeTexturedFrame(192, 160, 18 + 3, -2, 4);
-        (void)tracker.onFrame(backNearAnchor, t); // speed during return may be > 8 px/s
-        t += std::chrono::milliseconds(200);
-        upd = tracker.onFrame(backNearAnchor, t); // now steady near original anchor
+        t += std::chrono::milliseconds(140);
+        auto seeingJump = makeTexturedFrame(384, 288, 88 + 12, -8, 21);
+        upd = tracker.onFrame(seeingJump, t);
         QCOMPARE(upd.state, AtlasTrackState::Locked);
+        QVERIFY(upd.overlayVisible);
+        QVERIFY(std::abs(upd.driftDx - 12.0) < 1.0);
+
+        // 5. Sustained loss of match (e.g. passing cloud: uniform dark frames) hides stale overlay,
+        //    then returning to the original field restores Locked automatically with zero re-solve.
+        auto cloud = std::make_shared<Frame>();
+        cloud->width = 384;
+        cloud->height = 288;
+        cloud->format = PixelFormat::Mono8;
+        cloud->significantBits = 8;
+        cloud->data.assign(384 * 288, 12);
+        for (int i = 0; i < 4; ++i)
+        {
+            t += std::chrono::milliseconds(140);
+            upd = tracker.onFrame(cloud, t);
+        }
+        QVERIFY(upd.state != AtlasTrackState::Locked);
+        QVERIFY(!upd.overlayVisible);
+        QVERIFY(!upd.canIdentify);
+
+        // Cloud clears on the same field -> 2 credible samples restore Locked immediately.
+        auto backNearAnchor = makeTexturedFrame(384, 288, 88 + 6, -4, 30);
+        t += std::chrono::milliseconds(140);
+        (void)tracker.onFrame(backNearAnchor, t);
+        t += std::chrono::milliseconds(140);
+        upd = tracker.onFrame(backNearAnchor, t);
+        QCOMPARE(upd.state, AtlasTrackState::Locked);
+        QVERIFY(upd.overlayVisible);
         QVERIFY(!upd.shouldAutoSolve);
-        QVERIFY(std::abs(upd.driftDx - 3.0) < 0.8);
-        QVERIFY(std::abs(upd.driftDy - (-2.0)) < 0.8);
+        QVERIFY(std::abs(upd.driftDx - 6.0) < 1.0);
+        QVERIFY(std::abs(upd.driftDy - (-4.0)) < 1.0);
+
+        // 6. Sustained pan > 30% of width (384 * 0.30 = 115.2 px) hides overlay and gates solve for 5 s.
+        //    Build a fresh frame shifted by 135 px (~35% W) on X.
+        auto panned = makeTexturedFrame(384, 288, 88 + 135, 0, 40);
+        for (int i = 0; i < 4; ++i)
+        {
+            t += std::chrono::milliseconds(140);
+            upd = tracker.onFrame(panned, t);
+        }
+        QVERIFY(upd.state != AtlasTrackState::Locked);
+        QVERIFY(!upd.overlayVisible);
+        QVERIFY(!upd.canIdentify);
+
+        // Still gated before 5 s, ready after 5 s.
+        for (int i = 0; i < 20; ++i)
+        {
+            t += std::chrono::milliseconds(140);
+            upd = tracker.onFrame(panned, t);
+        }
+        QCOMPARE(upd.state, AtlasTrackState::Settling);
+        QVERIFY(!upd.canIdentify);
+        for (int i = 0; i < 22; ++i)
+        {
+            t += std::chrono::milliseconds(140);
+            upd = tracker.onFrame(panned, t);
+        }
+        QCOMPARE(upd.state, AtlasTrackState::ReadyToSolve);
+        QVERIFY(upd.canIdentify);
+        QVERIFY(upd.shouldAutoSolve);
+
+        // 7. If the telescope moved away while a solve was in flight, anchorToSolvedFrame refuses to lock.
+        const AtlasAnchorMatch staleMatch = tracker.anchorToSolvedFrame(slewed, cloud);
+        QVERIFY(!staleMatch.matched);
+        QVERIFY(tracker.state() != AtlasTrackState::Locked);
+    }
+
+    void realLunarPingPongReplayStaysLockedWithoutFlicker()
+    {
+        const QString serPath = QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/Moon_171311.ser");
+        if (!QFileInfo::exists(serPath))
+            QSKIP("test_data/Moon_171311.ser not present.");
+
+        QFile f(serPath);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray hdr = f.read(178);
+        QCOMPARE(hdr.size(), 178);
+        auto readI32 = [&](int off) {
+            int32_t v = 0;
+            std::memcpy(&v, hdr.constData() + off, 4);
+            return v;
+        };
+        const int w = readI32(26);
+        const int h = readI32(30);
+        const int nFrames = std::min(readI32(38), 450);
+        QVERIFY(w >= 640 && h >= 480 && nFrames >= 100);
+
+        std::vector<FramePtr> frames;
+        frames.reserve(static_cast<size_t>(nFrames));
+        for (int i = 0; i < nFrames; ++i)
+        {
+            auto fr = std::make_shared<Frame>();
+            fr->width = w;
+            fr->height = h;
+            fr->format = PixelFormat::Mono8;
+            fr->significantBits = 8;
+            fr->frameIndex = static_cast<uint64_t>(i);
+            const QByteArray raw = f.read(static_cast<qint64>(w) * h);
+            QCOMPARE(raw.size(), static_cast<qint64>(w) * h);
+            fr->data.assign(reinterpret_cast<const uint8_t*>(raw.constData()),
+                reinterpret_cast<const uint8_t*>(raw.constData()) + raw.size());
+            frames.push_back(std::move(fr));
+        }
+
+        // Continuous forward + backward ping-pong sampled at ~7.5 Hz (every 2nd frame at 15-18 fps).
+        std::vector<int> seq;
+        for (int i = 0; i < nFrames; ++i) seq.push_back(i);
+        for (int i = nFrames - 2; i > 0; --i) seq.push_back(i);
+
+        // 1. Initial settle through real lunar seeing must reach ReadyToSolve within ~6 s.
+        LunarAtlasTracker tracker;
+        auto t = std::chrono::steady_clock::now();
+        bool reachedReady = false;
+        for (size_t k = 0; k < seq.size(); k += 2)
+        {
+            t += std::chrono::milliseconds(133);
+            const auto upd = tracker.onFrame(frames[static_cast<size_t>(seq[k])], t);
+            if (upd.state == AtlasTrackState::ReadyToSolve)
+            {
+                reachedReady = true;
+                break;
+            }
+        }
+        QVERIFY2(reachedReady, "Real lunar seeing stream failed to settle to ReadyToSolve");
+
+        // 2. Simulate accepted solves at 3 different anchor points and verify zero lock losses
+        //    across full forward+backward ping-pong loops (including both playback reversals).
+        for (int anchorIdx : {0, nFrames / 3, (2 * nFrames) / 3})
+        {
+            tracker.reset();
+            QVERIFY(tracker.anchorToSolvedFrame(frames[static_cast<size_t>(anchorIdx)]).matched);
+            int lockLosses = 0;
+            double minCorr = 1.0;
+            double maxDrift = 0.0;
+            for (int loop = 0; loop < 2; ++loop)
+            {
+                for (size_t k = 0; k < seq.size(); k += 2)
+                {
+                    t += std::chrono::milliseconds(133);
+                    const auto upd = tracker.onFrame(frames[static_cast<size_t>(seq[k])], t);
+                    if (upd.state != AtlasTrackState::Locked || !upd.overlayVisible)
+                        ++lockLosses;
+                    minCorr = std::min(minCorr, upd.correlation);
+                    maxDrift = std::max(maxDrift, std::hypot(upd.driftDx, upd.driftDy));
+                }
+            }
+            QCOMPARE(lockLosses, 0);
+            QVERIFY2(minCorr >= 0.70, qPrintable(QString("anchor=%1 minCorr=%2").arg(anchorIdx).arg(minCorr)));
+            QVERIFY(maxDrift < 60.0);
+        }
     }
 
     void clientEnforcesRateLimitAnd429Backoff()
@@ -673,9 +849,8 @@ private slots:
             win.selectRecording(path);
             QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 15000);
             startBtn->click();
-            // Let a short burst of frames stream into LunarAtlasTracker.
-            QTest::qWait(900);
-            QTRY_VERIFY_WITH_TIMEOUT(identifyBtn->isEnabled(), 5000);
+            // Wait for the 5-second steady settle before Identify Moon enables.
+            QTRY_VERIFY_WITH_TIMEOUT(identifyBtn->isEnabled(), 12000);
             identifyBtn->click();
             QTRY_VERIFY2_WITH_TIMEOUT(solutionLbl->text().contains("Center:"),
                 qPrintable(tag + " -> status=" + statusLbl->text() + " solution=" + solutionLbl->text()), 25000);

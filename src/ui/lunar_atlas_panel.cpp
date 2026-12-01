@@ -38,7 +38,9 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     auto* btnRow = new QHBoxLayout();
     identifyButton_ = new QPushButton("Identify Moon", solveBox);
     identifyButton_->setObjectName("atlasIdentifyButton");
-    identifyButton_->setToolTip("Stack recent frames and identify lunar craters & coordinates via SkySolver (skysolver.app).");
+    identifyButton_->setToolTip(
+        "Stack recent steady frames and identify lunar craters & coordinates. "
+        "Enabled once the view has been steady for 5 seconds (or while locked).");
     identifyButton_->setEnabled(false);
     clearButton_ = new QPushButton("Clear", solveBox);
     clearButton_->setObjectName("atlasClearButton");
@@ -213,13 +215,19 @@ void LunarAtlasPanel::emitFilterChanged()
 void LunarAtlasPanel::setStreamRunning(bool running)
 {
     streamRunning_ = running;
-    identifyButton_->setEnabled(streamRunning_ && !solving_);
+    identifyButton_->setEnabled(streamRunning_ && identifyAllowed_ && !solving_);
+}
+
+void LunarAtlasPanel::setIdentifyAllowed(bool allowed)
+{
+    identifyAllowed_ = allowed;
+    identifyButton_->setEnabled(streamRunning_ && identifyAllowed_ && !solving_);
 }
 
 void LunarAtlasPanel::setSolving(bool solving)
 {
     solving_ = solving;
-    identifyButton_->setEnabled(streamRunning_ && !solving_);
+    identifyButton_->setEnabled(streamRunning_ && identifyAllowed_ && !solving_);
     identifyButton_->setText(solving_ ? "Solving…" : "Identify Moon");
 }
 

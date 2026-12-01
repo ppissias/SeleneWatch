@@ -3267,14 +3267,18 @@ void MainWindow::updateControls()
     if (toolbarAtlasIdentifyButton_)
     {
         const bool atlasBusy = lunarAtlasStacking_ || (lunarAtlasClient_ && lunarAtlasClient_->isBusy());
-        const bool canIdentify = (running || latestFrame_ != nullptr) && showAtlasPrimary;
-        toolbarAtlasIdentifyButton_->setVisible(canIdentify);
-        toolbarAtlasIdentifyButton_->setEnabled(canIdentify && !atlasBusy);
+        const bool hasStream = (running || latestFrame_ != nullptr) && showAtlasPrimary;
+        const bool ready = lunarAtlasCanIdentify();
+        toolbarAtlasIdentifyButton_->setVisible(hasStream);
+        toolbarAtlasIdentifyButton_->setEnabled(hasStream && ready && !atlasBusy);
         toolbarAtlasIdentifyButton_->setText(atlasBusy ? "Solving…" : "Identify Moon");
-        toolbarAtlasIdentifyButton_->setStyleSheet(atlasBusy ? QString{} : primaryActionStyle(currentUiTheme()));
+        toolbarAtlasIdentifyButton_->setStyleSheet((atlasBusy || !ready) ? QString{} : primaryActionStyle(currentUiTheme()));
     }
     if (lunarAtlasPanel_)
+    {
         lunarAtlasPanel_->setStreamRunning(running || latestFrame_ != nullptr);
+        lunarAtlasPanel_->setIdentifyAllowed(lunarAtlasCanIdentify());
+    }
     if (toolbarTimelapseButton_)
     {
         toolbarTimelapseButton_->setVisible((running && showTlPrimary) || timeLapseFinalizing);

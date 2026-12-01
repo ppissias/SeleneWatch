@@ -32,6 +32,7 @@ public:
     void setSaveWithRecording(bool enabled);
 
     void setStreamRunning(bool running);
+    void setIdentifyAllowed(bool allowed);
     void setSolving(bool solving);
     void setStatus(const QString& stateText, const QString& detailText = {});
     void setSolution(const std::optional<LunarView>& view, std::optional<double> arcsecPerPixel);
@@ -72,5 +73,6 @@ private:
 
     QListWidget* featureList_{nullptr};
     bool streamRunning_{false};
+    bool identifyAllowed_{false};
     bool solving_{false};
 };

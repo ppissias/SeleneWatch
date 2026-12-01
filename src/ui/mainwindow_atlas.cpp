@@ -71,6 +71,16 @@ void MainWindow::setupLunarAtlasPanel()
     connect(ui_->previewWidget, &PreviewWidget::cursorFrameMoved, this, &MainWindow::onLunarAtlasCursorMoved);
 }
 
+bool MainWindow::lunarAtlasCanIdentify() const
+{
+    if (lunarAtlasStacking_ || (lunarAtlasClient_ && lunarAtlasClient_->isBusy()))
+        return false;
+    if (!session_->isRunning() && !latestFrame_)
+        return false;
+    const AtlasTrackState st = lunarAtlasTracker_.state();
+    return st == AtlasTrackState::ReadyToSolve || st == AtlasTrackState::Locked;
+}
+
 void MainWindow::clearLunarAtlas(bool keepOverlay)
 {
     ++lunarAtlasSolveGen_;
@@ -82,6 +92,7 @@ void MainWindow::clearLunarAtlas(bool keepOverlay)
     lunarAtlasDriftDx_ = 0.0;
     lunarAtlasDriftDy_ = 0.0;
     lunarAtlasDimmed_ = false;
+    lunarAtlasOverlayHidden_ = false;
     if (!keepOverlay)
     {
         lunarAtlasView_.reset();
@@ -98,7 +109,11 @@ void MainWindow::clearLunarAtlas(bool keepOverlay)
         }
     }
     if (lunarAtlasPanel_)
+    {
         lunarAtlasPanel_->setSolving(false);
+        lunarAtlasPanel_->setIdentifyAllowed(false);
+    }
+    updateControls();
 }
 
 void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
@@ -116,9 +131,12 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
     lunarAtlasLastSample_ = now;
 
     const AtlasTrackState prevState = lunarAtlasTracker_.state();
+    const bool prevCanIdentify = (prevState == AtlasTrackState::ReadyToSolve || prevState == AtlasTrackState::Locked);
     const AtlasTrackUpdate upd = lunarAtlasTracker_.onFrame(frame, now);
-    const bool wasDimmed = lunarAtlasDimmed_;
-    lunarAtlasDimmed_ = (upd.state == AtlasTrackState::Moving);
+    const bool wasHidden = lunarAtlasOverlayHidden_;
+    const bool hasValidView = lunarAtlasView_ && lunarAtlasView_->valid;
+    lunarAtlasDimmed_ = false;
+    lunarAtlasOverlayHidden_ = hasValidView && !upd.overlayVisible;
 
     // Only keep Lunar Atlas recording annotations when the telescope stays settled/locked
     // throughout capture; panning or drifting off the locked field cancels the overlay export.
@@ -143,18 +161,24 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
         }
     }
 
-    if (upd.state == AtlasTrackState::Locked && lunarAtlasView_ && lunarAtlasView_->valid)
+    if (upd.overlayVisible && hasValidView)
     {
         const double d = std::hypot(upd.driftDx - lunarAtlasDriftDx_, upd.driftDy - lunarAtlasDriftDy_);
         lunarAtlasDriftDx_ = upd.driftDx;
         lunarAtlasDriftDy_ = upd.driftDy;
-        if (d >= 0.35 || wasDimmed != lunarAtlasDimmed_)
+        if (d >= 0.35 || wasHidden)
             updateLunarAtlasOverlay(false);
     }
-    else if (wasDimmed != lunarAtlasDimmed_ && lunarAtlasView_ && lunarAtlasView_->valid)
+    else if (wasHidden != lunarAtlasOverlayHidden_)
     {
-        updateLunarAtlasOverlay(false);
+        lunarAtlasHoveredIndex_ = -1;
+        ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
+        if (lunarAtlasPanel_)
+            lunarAtlasPanel_->setCursorReadout(std::nullopt, std::nullopt);
     }
+
+    if (prevCanIdentify != upd.canIdentify)
+        updateControls();
 
     const bool busy = lunarAtlasStacking_ || (lunarAtlasClient_ && lunarAtlasClient_->isBusy());
     if (!busy && lunarAtlasPanel_)
@@ -169,12 +193,19 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
                 QString("%1 px/s · waiting to settle").arg(upd.speedPxPerSec, 0, 'f', 1));
             break;
         case AtlasTrackState::Settling:
-            lunarAtlasPanel_->setStatus("Settling…",
-                QString("Buffering steady frames (%1/%2)").arg(upd.bufferedFrames).arg(LunarAtlasTracker::kMaxBufferedFrames));
+            lunarAtlasPanel_->setStatus(
+                QString("Settling… (%1 / %2 s)")
+                    .arg(upd.steadySeconds, 0, 'f', 1)
+                    .arg(LunarAtlasTracker::kSettleDurationSec, 0, 'f', 1),
+                QString("%1/%2 steady frames buffered")
+                    .arg(upd.bufferedFrames)
+                    .arg(LunarAtlasTracker::kMaxBufferedFrames));
             break;
         case AtlasTrackState::ReadyToSolve:
             lunarAtlasPanel_->setStatus("Settled · ready",
-                QString("%1 steady frames buffered").arg(upd.bufferedFrames));
+                QString("Steady %1 s · %2 steady frames buffered")
+                    .arg(LunarAtlasTracker::kSettleDurationSec, 0, 'f', 1)
+                    .arg(upd.bufferedFrames));
             break;
         case AtlasTrackState::Locked:
             lunarAtlasPanel_->setStatus("Locked (tracking live drift)",
@@ -210,7 +241,7 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
 
 void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
 {
-    if ((!session_->isRunning() && !latestFrame_) || lunarAtlasStacking_ || (lunarAtlasClient_ && lunarAtlasClient_->isBusy()))
+    if (!lunarAtlasCanIdentify())
         return;
 
     std::vector<FramePtr> burst = lunarAtlasTracker_.bufferedFrames();
@@ -293,15 +324,34 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
         return;
     }
 
+    const AtlasAnchorMatch match = lunarAtlasPendingRef_
+        ? lunarAtlasTracker_.anchorToSolvedFrame(lunarAtlasPendingRef_, latestFrame_)
+        : AtlasAnchorMatch{true, 0.0, 0.0, 1.0};
+    lunarAtlasPendingRef_.reset();
+
+    if (!match.matched)
+    {
+        lunarAtlasOverlayHidden_ = true;
+        lunarAtlasHoveredIndex_ = -1;
+        ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
+        if (lunarAtlasPanel_)
+        {
+            lunarAtlasPanel_->setStatus("View changed while solving",
+                QString("Waiting %1 s for a steady view before identifying again.")
+                    .arg(LunarAtlasTracker::kSettleDurationSec, 0, 'f', 1));
+            lunarAtlasPanel_->setCursorReadout(std::nullopt, std::nullopt);
+        }
+        updateControls();
+        return;
+    }
+
     lunarAtlasView_ = view;
-    lunarAtlasDriftDx_ = 0.0;
-    lunarAtlasDriftDy_ = 0.0;
+    lunarAtlasDriftDx_ = match.driftDx;
+    lunarAtlasDriftDy_ = match.driftDy;
     lunarAtlasDimmed_ = false;
+    lunarAtlasOverlayHidden_ = false;
     lunarAtlasHoveredIndex_ = -1;
     lunarAtlasSelectedIndex_ = -1;
-    if (lunarAtlasPendingRef_)
-        lunarAtlasTracker_.anchorToSolvedFrame(lunarAtlasPendingRef_);
-    lunarAtlasPendingRef_.reset();
 
     if (lunarAtlasPanel_)
     {
@@ -310,6 +360,7 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
             scaleOk ? "Locked (tracking live drift)" : "Solved · scale mismatch warning",
             QString("%1 (%2) · %3 km/px").arg(view.verdict, view.path).arg(view.scaleKmPerPx, 0, 'f', 3));
     }
+    updateControls();
     updateLunarAtlasOverlay(true);
     if (!lunarAtlasFeatures_.empty())
     {
@@ -330,7 +381,8 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
 
 void MainWindow::updateLunarAtlasOverlay(bool rebuildFeatureList)
 {
-    if (workspace_ != Workspace::LunarAtlas || !lunarAtlasView_ || !lunarAtlasView_->valid || lastFrameWidth_ <= 0 || lastFrameHeight_ <= 0)
+    if (workspace_ != Workspace::LunarAtlas || lunarAtlasOverlayHidden_
+        || !lunarAtlasView_ || !lunarAtlasView_->valid || lastFrameWidth_ <= 0 || lastFrameHeight_ <= 0)
     {
         ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
         return;
@@ -361,7 +413,8 @@ void MainWindow::updateLunarAtlasOverlay(bool rebuildFeatureList)
 
 void MainWindow::onLunarAtlasCursorMoved(std::optional<QPoint> framePos)
 {
-    if (workspace_ != Workspace::LunarAtlas || !lunarAtlasView_ || !lunarAtlasView_->valid || !lunarAtlasPanel_)
+    if (workspace_ != Workspace::LunarAtlas || lunarAtlasOverlayHidden_
+        || !lunarAtlasView_ || !lunarAtlasView_->valid || !lunarAtlasPanel_)
         return;
     if (!framePos)
     {
@@ -394,7 +447,8 @@ void MainWindow::onLunarAtlasCursorMoved(std::optional<QPoint> framePos)
 
 bool MainWindow::onLunarAtlasPositionClicked(QPoint framePos)
 {
-    if (workspace_ != Workspace::LunarAtlas || !lunarAtlasView_ || !lunarAtlasView_->valid)
+    if (workspace_ != Workspace::LunarAtlas || lunarAtlasOverlayHidden_
+        || !lunarAtlasView_ || !lunarAtlasView_->valid)
         return false;
     const int hit = hitTestLunarFeature(lunarAtlasFeatures_, QPointF(framePos.x(), framePos.y()), 30.0);
     if (hit >= 0)

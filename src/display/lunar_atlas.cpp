@@ -98,6 +98,18 @@ cv::Mat toTrackMat(const Frame& f, double& scaleOut)
     }
     return gray;
 }
+
+// Wraps cv::phaseCorrelate on cloned inputs because OpenCV multiplies src1 and
+// src2 by the Hann window in place whenever their dimensions already match
+// getOptimalDFTSize (e.g. 384x288, 512x384, 192x160), which would otherwise
+// progressively attenuate and corrupt reused reference images.
+cv::Point2d safePhaseCorrelate(const cv::Mat& src1, const cv::Mat& src2,
+    const cv::Mat& window, double* response)
+{
+    cv::Mat a = src1.clone();
+    cv::Mat b = src2.clone();
+    return cv::phaseCorrelate(a, b, window, response);
+}
 } // namespace
 
 std::optional<SelenographicCoord> LunarView::unproject(double px, double py, double shiftDx, double shiftDy) const
@@ -257,7 +269,7 @@ MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
         if (alignScale < 1.0)
             cv::resize(refGray, refSmall, cv::Size(), alignScale, alignScale, cv::INTER_AREA);
         else
-            refSmall = refGray;
+            refSmall = refGray.clone();
         cv::createHanningWindow(hann, refSmall.size(), CV_32F);
     }
 
@@ -276,29 +288,30 @@ MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
             else
                 small = gray;
             double response = 0.0;
-            const cv::Point2d shift = cv::phaseCorrelate(refSmall, small, hann, &response);
+            const cv::Point2d shift = safePhaseCorrelate(refSmall, small, hann, &response);
             const double dx = shift.x / alignScale;
             const double dy = shift.y / alignScale;
-            if (std::isfinite(dx) && std::isfinite(dy) && std::abs(dx) < 64.0 && std::abs(dy) < 64.0)
+            if (response >= 0.05 && std::isfinite(dx) && std::isfinite(dy)
+                && std::abs(dx) < 64.0 && std::abs(dy) < 64.0)
             {
                 cv::Mat warped;
                 const cv::Matx23f M(1.0f, 0.0f, float(-dx), 0.0f, 1.0f, float(-dy));
                 cv::warpAffine(gray, warped, M, gray.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
                 acc += warped;
-            }
-            else
-            {
-                acc += gray;
+                ++count;
             }
         }
         else
         {
             acc += gray;
+            ++count;
         }
-        ++count;
     }
     if (count == 0)
-        return result;
+    {
+        acc = refGray.clone();
+        count = 1;
+    }
 
     cv::Mat stack = acc / static_cast<float>(count);
     if (refFrame.bayer != BayerPattern::None && refFrame.format != PixelFormat::RGB888)
@@ -843,7 +856,14 @@ int hitTestLunarFeature(const std::vector<ProjectedLunarFeature>& features, QPoi
 // Private state for LunarAtlasTracker so OpenCV matrices stay out of the public header.
 struct LunarAtlasTracker::Impl
 {
+    struct TrackSample
+    {
+        cv::Mat small;
+        std::chrono::steady_clock::time_point time{};
+    };
+
     std::deque<FramePtr> buffer;
+    std::deque<TrackSample> history; // Recent ~0.8 s samples for seeing-tolerant windowed speed
     cv::Mat prevSmall;
     cv::Mat hann;
     double prevScale{1.0};
@@ -852,12 +872,15 @@ struct LunarAtlasTracker::Impl
     std::chrono::steady_clock::time_point steadySince{};
     bool hasPrev{false};
     bool hasSteadyStart{false};
+    int consecutiveMovingSamples{0};
 
-    // Anchored solved reference frame for direct zero-drift tracking.
+    // Anchored solved reference frame for direct zero-drift tracking (kept immutable).
     cv::Mat anchorSmall;
     double anchorScale{1.0};
     bool hasAnchor{false};
     bool autoSolveAttempted{false};
+    int badAnchorSamples{0};
+    int goodAnchorSamples{0};
     double lastDriftDx{0.0};
     double lastDriftDy{0.0};
 };
@@ -872,14 +895,18 @@ LunarAtlasTracker::~LunarAtlasTracker() = default;
 void LunarAtlasTracker::reset()
 {
     impl_->buffer.clear();
+    impl_->history.clear();
     impl_->prevSmall.release();
     impl_->hann.release();
     impl_->anchorSmall.release();
     impl_->frameW = impl_->frameH = 0;
     impl_->hasPrev = false;
     impl_->hasSteadyStart = false;
+    impl_->consecutiveMovingSamples = 0;
     impl_->hasAnchor = false;
     impl_->autoSolveAttempted = false;
+    impl_->badAnchorSamples = 0;
+    impl_->goodAnchorSamples = 0;
     impl_->lastDriftDx = impl_->lastDriftDy = 0.0;
     state_ = AtlasTrackState::Idle;
 }
@@ -889,6 +916,8 @@ void LunarAtlasTracker::clearLock()
     impl_->anchorSmall.release();
     impl_->hasAnchor = false;
     impl_->autoSolveAttempted = false;
+    impl_->badAnchorSamples = 0;
+    impl_->goodAnchorSamples = 0;
     impl_->lastDriftDx = impl_->lastDriftDy = 0.0;
     if (state_ == AtlasTrackState::Locked)
         state_ = AtlasTrackState::Settling;
@@ -900,18 +929,71 @@ void LunarAtlasTracker::markAutoSolveAttempted()
     impl_->autoSolveAttempted = true;
 }
 
-void LunarAtlasTracker::anchorToSolvedFrame(const FramePtr& solvedRefFrame)
+AtlasAnchorMatch LunarAtlasTracker::anchorToSolvedFrame(const FramePtr& solvedRefFrame,
+    const FramePtr& currentLiveFrame)
 {
+    AtlasAnchorMatch result;
     if (!solvedRefFrame || solvedRefFrame->width < 32 || solvedRefFrame->height < 32)
-        return;
+        return result;
+
     impl_->anchorSmall = toTrackMat(*solvedRefFrame, impl_->anchorScale);
     if (impl_->hann.empty() || impl_->hann.size() != impl_->anchorSmall.size())
         cv::createHanningWindow(impl_->hann, impl_->anchorSmall.size(), CV_32F);
+    impl_->frameW = solvedRefFrame->width;
+    impl_->frameH = solvedRefFrame->height;
     impl_->hasAnchor = true;
     impl_->autoSolveAttempted = false;
+    impl_->badAnchorSamples = 0;
+    impl_->goodAnchorSamples = 0;
+    impl_->consecutiveMovingSamples = 0;
+
+    if (currentLiveFrame && currentLiveFrame.get() != solvedRefFrame.get()
+        && currentLiveFrame->width == solvedRefFrame->width
+        && currentLiveFrame->height == solvedRefFrame->height)
+    {
+        double liveScale = 1.0;
+        const cv::Mat liveSmall = toTrackMat(*currentLiveFrame, liveScale);
+        if (liveSmall.size() == impl_->anchorSmall.size())
+        {
+            double corr = 0.0;
+            const cv::Point2d d = safePhaseCorrelate(impl_->anchorSmall, liveSmall, impl_->hann, &corr);
+            const double dx = d.x / impl_->anchorScale;
+            const double dy = d.y / impl_->anchorScale;
+            const bool withinLimits = std::isfinite(dx) && std::isfinite(dy)
+                && std::abs(dx) <= kMaxAxisDriftFraction * solvedRefFrame->width
+                && std::abs(dy) <= kMaxAxisDriftFraction * solvedRefFrame->height;
+            if (corr >= 0.08 && withinLimits)
+            {
+                impl_->lastDriftDx = dx;
+                impl_->lastDriftDy = dy;
+                state_ = AtlasTrackState::Locked;
+                result.matched = true;
+                result.driftDx = dx;
+                result.driftDy = dy;
+                result.correlation = corr;
+                return result;
+            }
+            // The telescope moved off the solved terrain while the solve was in flight.
+            // Refuse to draw stale labels and require a full steady settle on the new view.
+            impl_->hasAnchor = false;
+            impl_->anchorSmall.release();
+            impl_->lastDriftDx = 0.0;
+            impl_->lastDriftDy = 0.0;
+            impl_->hasSteadyStart = false;
+            impl_->buffer.clear();
+            state_ = AtlasTrackState::Settling;
+            result.matched = false;
+            result.correlation = corr;
+            return result;
+        }
+    }
+
     impl_->lastDriftDx = 0.0;
     impl_->lastDriftDy = 0.0;
     state_ = AtlasTrackState::Locked;
+    result.matched = true;
+    result.correlation = 1.0;
+    return result;
 }
 
 std::vector<FramePtr> LunarAtlasTracker::bufferedFrames() const
@@ -939,101 +1021,190 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
     }
 
     double scale = 1.0;
-    cv::Mat curSmall = toTrackMat(*frame, scale);
+    const cv::Mat curSmall = toTrackMat(*frame, scale);
     if (impl_->hann.empty() || impl_->hann.size() != curSmall.size())
         cv::createHanningWindow(impl_->hann, curSmall.size(), CV_32F);
 
-    double speed = 0.0;
+    double stepSpeed = 0.0;
     double stepCorr = 1.0;
     if (impl_->hasPrev && impl_->prevSmall.size() == curSmall.size())
     {
         const double dt = std::max(0.02, std::chrono::duration<double>(now - impl_->prevTime).count());
-        const cv::Point2d shift = cv::phaseCorrelate(impl_->prevSmall, curSmall, impl_->hann, &stepCorr);
+        const cv::Point2d shift = safePhaseCorrelate(impl_->prevSmall, curSmall, impl_->hann, &stepCorr);
         const double dx = shift.x / scale;
         const double dy = shift.y / scale;
-        speed = std::hypot(dx, dy) / dt;
+        stepSpeed = std::hypot(dx, dy) / dt;
+    }
+
+    // Windowed net speed over ~0.4-0.8 s distinguishes sustained slewing from zero-mean seeing jitter.
+    while (impl_->history.size() > 1
+        && std::chrono::duration<double>(now - impl_->history.front().time).count() > 0.85)
+    {
+        impl_->history.pop_front();
+    }
+    double effectiveSpeed = stepSpeed;
+    double windowCorr = stepCorr;
+    if (!impl_->history.empty() && impl_->history.front().small.size() == curSmall.size())
+    {
+        const double winDt = std::chrono::duration<double>(now - impl_->history.front().time).count();
+        if (winDt >= 0.35)
+        {
+            const cv::Point2d winShift = safePhaseCorrelate(impl_->history.front().small, curSmall, impl_->hann, &windowCorr);
+            const double wdx = winShift.x / scale;
+            const double wdy = winShift.y / scale;
+            if (windowCorr >= 0.06 && std::isfinite(wdx) && std::isfinite(wdy))
+                effectiveSpeed = std::hypot(wdx, wdy) / winDt;
+        }
     }
 
     impl_->prevSmall = curSmall;
     impl_->prevScale = scale;
     impl_->prevTime = now;
     impl_->hasPrev = true;
+    impl_->history.push_back({curSmall, now});
+    while (impl_->history.size() > 8)
+        impl_->history.pop_front();
 
-    const bool movingFast = (speed > kMoveSpeedPxPerSec) || (stepCorr < 0.06);
+    const double maxDxLimit = kMaxAxisDriftFraction * frame->width;
+    const double maxDyLimit = kMaxAxisDriftFraction * frame->height;
+    const double reacquireDxLimit = kReacquireAxisDriftFraction * frame->width;
+    const double reacquireDyLimit = kReacquireAxisDriftFraction * frame->height;
 
-    if (movingFast)
-    {
-        impl_->buffer.clear();
-        impl_->hasSteadyStart = false;
-        impl_->autoSolveAttempted = false;
-        state_ = AtlasTrackState::Moving;
-    }
-    else
-    {
-        impl_->buffer.push_back(frame);
+    const auto pushSteadyFrame = [&](const FramePtr& f) {
+        impl_->buffer.push_back(f);
         while (impl_->buffer.size() > kMaxBufferedFrames)
             impl_->buffer.pop_front();
+    };
 
-        if (state_ == AtlasTrackState::Locked && impl_->hasAnchor && impl_->anchorSmall.size() == curSmall.size())
+    if (state_ == AtlasTrackState::Locked && impl_->hasAnchor && impl_->anchorSmall.size() == curSmall.size())
+    {
+        // Anchor-first tracking: stay locked through seeing jumps as long as the
+        // terrain still matches the immutable solve reference within 30% per axis.
+        double anchorCorr = 0.0;
+        const cv::Point2d d = safePhaseCorrelate(impl_->anchorSmall, curSmall, impl_->hann, &anchorCorr);
+        const double driftDx = d.x / impl_->anchorScale;
+        const double driftDy = d.y / impl_->anchorScale;
+        const bool anchorOk = (anchorCorr >= 0.08)
+            && std::isfinite(driftDx) && std::isfinite(driftDy)
+            && std::abs(driftDx) <= maxDxLimit
+            && std::abs(driftDy) <= maxDyLimit;
+
+        if (anchorOk)
         {
-            double anchorCorr = 0.0;
-            const cv::Point2d d = cv::phaseCorrelate(impl_->anchorSmall, curSmall, impl_->hann, &anchorCorr);
-            const double driftDx = d.x / impl_->anchorScale;
-            const double driftDy = d.y / impl_->anchorScale;
-            const double maxAllowedDrift = 0.22 * std::min(frame->width, frame->height);
-            if (anchorCorr >= 0.08 && std::isfinite(driftDx) && std::isfinite(driftDy)
-                && std::hypot(driftDx, driftDy) <= maxAllowedDrift)
-            {
-                impl_->lastDriftDx = driftDx;
-                impl_->lastDriftDy = driftDy;
-                upd.correlation = anchorCorr;
-            }
-            else
-            {
-                // Slewed or drifted far from the solved anchor: transition to Settling so we re-solve.
-                impl_->hasAnchor = false;
-                impl_->autoSolveAttempted = false;
-                impl_->hasSteadyStart = true;
-                impl_->steadySince = now;
-                state_ = AtlasTrackState::Settling;
-            }
+            impl_->badAnchorSamples = 0;
+            impl_->goodAnchorSamples = 0;
+            impl_->lastDriftDx = driftDx;
+            impl_->lastDriftDy = driftDy;
+            upd.correlation = anchorCorr;
+            if (stepSpeed <= kMaxSeeingJumpPxPerSec && stepCorr >= 0.06)
+                pushSteadyFrame(frame);
+        }
+        else if (++impl_->badAnchorSamples < kConfirmSlewSamples)
+        {
+            // Brief 1-2 sample disturbance: hold the last valid lock without flickering.
+            upd.correlation = anchorCorr;
         }
         else
         {
-            // After a brief wind gust or seeing jiggle, check whether the telescope
-            // is still looking at the previously solved anchor before requesting a new solve.
-            bool reacquired = false;
-            if (speed <= kSteadySpeedPxPerSec && impl_->hasAnchor && impl_->anchorSmall.size() == curSmall.size())
+            // Confirmed slew or sustained loss of match: hide the stale overlay and
+            // require a full 5 s steady settle for the new view. Keep anchorSmall in
+            // the background so a passing cloud returning to the same terrain can
+            // restore lock cleanly once it matches strongly again.
+            impl_->badAnchorSamples = 0;
+            impl_->goodAnchorSamples = 0;
+            impl_->consecutiveMovingSamples = 0;
+            impl_->autoSolveAttempted = false;
+            impl_->hasSteadyStart = false;
+            impl_->buffer.clear();
+            impl_->history.clear();
+            impl_->history.push_back({curSmall, now});
+            state_ = (effectiveSpeed > kSteadySpeedPxPerSec || stepCorr < 0.06)
+                ? AtlasTrackState::Moving
+                : AtlasTrackState::Settling;
+            if (state_ == AtlasTrackState::Settling)
             {
-                double anchorCorr = 0.0;
-                const cv::Point2d d = cv::phaseCorrelate(impl_->anchorSmall, curSmall, impl_->hann, &anchorCorr);
-                const double driftDx = d.x / impl_->anchorScale;
-                const double driftDy = d.y / impl_->anchorScale;
-                const double maxReacquireDrift = 0.16 * std::min(frame->width, frame->height);
-                if (anchorCorr >= 0.14 && std::isfinite(driftDx) && std::isfinite(driftDy)
-                    && std::hypot(driftDx, driftDy) <= maxReacquireDrift)
+                impl_->hasSteadyStart = true;
+                impl_->steadySince = now;
+                if (stepSpeed <= kMaxSeeingJumpPxPerSec && stepCorr >= 0.06)
+                    pushSteadyFrame(frame);
+            }
+            upd.correlation = anchorCorr;
+        }
+    }
+    else
+    {
+        // Not currently locked: first check if the original solved terrain has
+        // reliably returned (e.g. after a passing cloud or brief disturbance).
+        bool reacquired = false;
+        if (impl_->hasAnchor && impl_->anchorSmall.size() == curSmall.size())
+        {
+            double anchorCorr = 0.0;
+            const cv::Point2d d = safePhaseCorrelate(impl_->anchorSmall, curSmall, impl_->hann, &anchorCorr);
+            const double driftDx = d.x / impl_->anchorScale;
+            const double driftDy = d.y / impl_->anchorScale;
+            const bool strongMatch = (anchorCorr >= 0.14)
+                && std::isfinite(driftDx) && std::isfinite(driftDy)
+                && std::abs(driftDx) <= reacquireDxLimit
+                && std::abs(driftDy) <= reacquireDyLimit;
+            if (strongMatch)
+            {
+                if (++impl_->goodAnchorSamples >= kReacquireSamples)
                 {
                     impl_->lastDriftDx = driftDx;
                     impl_->lastDriftDy = driftDy;
+                    impl_->badAnchorSamples = 0;
+                    impl_->goodAnchorSamples = 0;
+                    impl_->consecutiveMovingSamples = 0;
                     upd.correlation = anchorCorr;
                     state_ = AtlasTrackState::Locked;
+                    if (stepSpeed <= kMaxSeeingJumpPxPerSec && stepCorr >= 0.06)
+                        pushSteadyFrame(frame);
                     reacquired = true;
                 }
             }
-
-            if (!reacquired)
+            else
             {
-                if (speed <= kSteadySpeedPxPerSec)
+                impl_->goodAnchorSamples = 0;
+            }
+        }
+
+        if (!reacquired)
+        {
+            const bool sampleMoving = (effectiveSpeed > kSteadySpeedPxPerSec) || (stepCorr < 0.06);
+            if (sampleMoving)
+                ++impl_->consecutiveMovingSamples;
+            else
+                impl_->consecutiveMovingSamples = 0;
+
+            if (impl_->consecutiveMovingSamples >= kConfirmMotionSamples)
+            {
+                // Confirmed ongoing motion: reset the 5 s countdown and clear non-steady frames.
+                impl_->buffer.clear();
+                impl_->hasSteadyStart = false;
+                impl_->autoSolveAttempted = false;
+                impl_->history.clear();
+                impl_->history.push_back({curSmall, now});
+                state_ = AtlasTrackState::Moving;
+            }
+            else
+            {
+                // Steady (or only an isolated single-sample seeing wobble that must not reset the timer).
+                if (!sampleMoving && stepSpeed <= kMaxSeeingJumpPxPerSec && stepCorr >= 0.06)
                 {
+                    pushSteadyFrame(frame);
                     if (!impl_->hasSteadyStart)
                     {
                         impl_->hasSteadyStart = true;
                         impl_->steadySince = now;
                     }
-                    const double steadySec = std::chrono::duration<double>(now - impl_->steadySince).count();
+                }
+
+                if (impl_->hasSteadyStart)
+                {
+                    const double steadySec = std::max(0.0, std::chrono::duration<double>(now - impl_->steadySince).count());
+                    upd.steadySeconds = std::min(steadySec, kSettleDurationSec);
                     if (steadySec >= kSettleDurationSec && impl_->buffer.size() >= 4)
                     {
-                        impl_->hasAnchor = false;
                         state_ = AtlasTrackState::ReadyToSolve;
                         upd.shouldAutoSolve = !impl_->autoSolveAttempted;
                     }
@@ -1044,8 +1215,7 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
                 }
                 else
                 {
-                    impl_->hasSteadyStart = false;
-                    state_ = AtlasTrackState::Settling;
+                    state_ = AtlasTrackState::Moving;
                 }
             }
         }
@@ -1054,10 +1224,12 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
     upd.state = state_;
     upd.driftDx = impl_->lastDriftDx;
     upd.driftDy = impl_->lastDriftDy;
-    upd.speedPxPerSec = speed;
+    upd.speedPxPerSec = effectiveSpeed;
     if (upd.correlation == 0.0)
         upd.correlation = stepCorr;
     upd.bufferedFrames = static_cast<int>(impl_->buffer.size());
+    upd.overlayVisible = (state_ == AtlasTrackState::Locked);
+    upd.canIdentify = (state_ == AtlasTrackState::ReadyToSolve || state_ == AtlasTrackState::Locked);
     return upd;
 }
 
