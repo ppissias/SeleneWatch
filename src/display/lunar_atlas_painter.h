@@ -21,14 +21,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 // Paints the Lunar Atlas overlay mapped from native frameSize onto displayRect,
 // clipped to clipRect. When fontPixelSize > 0, uses that explicit pixel height
 // for crisp offscreen image exports; otherwise scales from the painter's font.
+// When labelRectsOut is non-null, records each painted label pill rectangle
+// paired with its feature index so the preview can hit-test clicks on labels.
 inline void paintLunarAtlasOverlay(QPainter& painter, const QRectF& displayRect,
     const QRect& clipRect, QSize frameSize, const LunarAtlasOverlay& atlas,
-    int fontPixelSize = 0)
+    int fontPixelSize = 0, std::vector<std::pair<int, QRectF>>* labelRectsOut = nullptr)
 {
+    if (labelRectsOut)
+        labelRectsOut->clear();
     if (!atlas.view.valid || frameSize.width() <= 0 || frameSize.height() <= 0
         || displayRect.width() <= 0.0 || displayRect.height() <= 0.0)
     {
@@ -186,6 +192,8 @@ inline void paintLunarAtlasOverlay(QPainter& painter, const QRectF& displayRect,
             }
             painter.setPen(active ? QColor("#ffd166") : col);
             painter.drawText(pill, Qt::AlignCenter, text);
+            if (labelRectsOut)
+                labelRectsOut->emplace_back(i, pill);
         }
     }
 

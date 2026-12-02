@@ -3,6 +3,10 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtGui/QColor>
+#include <QtGui/QFont>
+#include <QtGui/QPainter>
+#include <QtGui/QPen>
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/features2d.hpp>
@@ -343,12 +347,22 @@ QString defaultLunarMapDirectory(bool allowSourceFallback)
 // Private OpenCV state for LocalLunarSolver so OpenCV stays out of the public header.
 struct LocalLunarSolver::Impl
 {
+    struct MapData
+    {
+        cv::Mat albedo; // 8-bit grayscale nearside [-105..+105] (~19.6 MB)
+        cv::Mat demU16; // 16-bit LOLA DEM (0.5 m/DN above 1727.4 km sphere, ~18.5 MB)
+        cv::Mat gradE;  // 16-bit signed fixed-point East slope (m/m * kSlopeQuantScale, ~19.4 MB)
+        cv::Mat gradN;  // 16-bit signed fixed-point North slope (m/m * kSlopeQuantScale, ~19.4 MB)
+    };
+
     mutable std::timed_mutex mutex;
+    mutable std::mutex dataMutex;
+    std::shared_ptr<const MapData> maps;
     std::atomic<bool> mapsReady{false};
     QString loadedDir;
-    cv::Mat albedo; // 8-bit grayscale nearside [-105..+105] (~19.6 MB)
-    cv::Mat gradE;  // 16-bit signed fixed-point East slope (m/m * kSlopeQuantScale, ~19.4 MB)
-    cv::Mat gradN;  // 16-bit signed fixed-point North slope (m/m * kSlopeQuantScale, ~19.4 MB)
+    cv::Mat albedo; // Shared headers into *maps for solver use under mutex
+    cv::Mat gradE;
+    cv::Mat gradN;
     std::vector<CachedSynthetic> cache;
 
     const CachedSynthetic& getOrRender(const LunarEphemeris& eph, double synR, bool shaded)
@@ -622,11 +636,21 @@ try
         }
     }
 
-    impl_->albedo = std::move(alb);
-    impl_->gradE = std::move(gE);
-    impl_->gradN = std::move(gN);
+    auto mapData = std::make_shared<Impl::MapData>();
+    mapData->albedo = std::move(alb);
+    mapData->demU16 = std::move(demU16);
+    mapData->gradE = std::move(gE);
+    mapData->gradN = std::move(gN);
+
+    impl_->albedo = mapData->albedo;
+    impl_->gradE = mapData->gradE;
+    impl_->gradN = mapData->gradN;
     impl_->loadedDir = dir;
     impl_->cache.clear();
+    {
+        std::lock_guard<std::mutex> dataLock(impl_->dataMutex);
+        impl_->maps = std::move(mapData);
+    }
     impl_->mapsReady.store(true, std::memory_order_release);
     return true;
 }
@@ -1086,6 +1110,344 @@ try
     if (!cv::imencode(".jpg", outImg, buf, {cv::IMWRITE_JPEG_QUALITY, 92}))
         return {};
     return QByteArray(reinterpret_cast<const char*>(buf.data()), static_cast<qsizetype>(buf.size())).toBase64();
+}
+catch (...)
+{
+    return {};
+}
+
+namespace
+{
+// Bilinearly samples a 16-bit unsigned matrix at continuous (x, y); returns false if out of bounds.
+bool sampleBilinearU16(const cv::Mat& img, double x, double y, double& out)
+{
+    if (img.empty() || x < 0.0 || y < 0.0 || x > img.cols - 1 || y > img.rows - 1)
+        return false;
+    const int x0 = static_cast<int>(std::floor(x));
+    const int y0 = static_cast<int>(std::floor(y));
+    const int x1 = std::min(x0 + 1, img.cols - 1);
+    const int y1 = std::min(y0 + 1, img.rows - 1);
+    const double fx = x - x0;
+    const double fy = y - y0;
+    const uint16_t* r0 = img.ptr<uint16_t>(y0);
+    const uint16_t* r1 = img.ptr<uint16_t>(y1);
+    const double top = r0[x0] * (1.0 - fx) + r0[x1] * fx;
+    const double bot = r1[x0] * (1.0 - fx) + r1[x1] * fx;
+    out = top * (1.0 - fy) + bot * fy;
+    return true;
+}
+
+bool sampleBilinearS16(const cv::Mat& img, double x, double y, double& out)
+{
+    if (img.empty() || x < 0.0 || y < 0.0 || x > img.cols - 1 || y > img.rows - 1)
+        return false;
+    const int x0 = static_cast<int>(std::floor(x));
+    const int y0 = static_cast<int>(std::floor(y));
+    const int x1 = std::min(x0 + 1, img.cols - 1);
+    const int y1 = std::min(y0 + 1, img.rows - 1);
+    const double fx = x - x0;
+    const double fy = y - y0;
+    const int16_t* r0 = img.ptr<int16_t>(y0);
+    const int16_t* r1 = img.ptr<int16_t>(y1);
+    const double top = r0[x0] * (1.0 - fx) + r0[x1] * fx;
+    const double bot = r1[x0] * (1.0 - fx) + r1[x1] * fx;
+    out = top * (1.0 - fy) + bot * fy;
+    return true;
+}
+
+double niceScaleBarKm(double maxKm)
+{
+    static constexpr double kSteps[] = {5, 10, 20, 25, 50, 100, 150, 200};
+    double best = 10.0;
+    for (double s : kSteps)
+    {
+        if (s <= maxKm)
+            best = s;
+    }
+    return best;
+}
+} // namespace
+
+std::optional<double> LocalLunarSolver::sampleElevationKm(double lonDeg, double latDeg) const
+{
+    std::shared_ptr<const Impl::MapData> data;
+    {
+        std::lock_guard<std::mutex> lock(impl_->dataMutex);
+        data = impl_->maps;
+    }
+    if (!data || data->demU16.empty())
+        return std::nullopt;
+    const double lon = norm180(lonDeg);
+    if (lon < kNearsideLonMin || lon > kNearsideLonMax || latDeg < -90.0 || latDeg > 90.0)
+        return std::nullopt;
+    const double x = (lon - kNearsideLonMin) * (data->demU16.cols - 1) / (kNearsideLonMax - kNearsideLonMin);
+    const double y = (90.0 - latDeg) * (data->demU16.rows - 1) / 180.0;
+    double dn = 0.0;
+    if (!sampleBilinearU16(data->demU16, x, y, dn))
+        return std::nullopt;
+    // NASA LOLA ldem_16_uint: 0.5 m per DN above 1727.4 km reference sphere
+    // (= 10.0 km below the 1737.4 km mean lunar radius).
+    return dn * 0.0005 - 10.0;
+}
+
+LunarFeatureSurfaceData LocalLunarSolver::inspectRegion(double lonDeg, double latDeg,
+    double diameterKm, const LunarView* view, int patchSizePx) const
+try
+{
+    LunarFeatureSurfaceData out;
+    std::shared_ptr<const Impl::MapData> data;
+    {
+        std::lock_guard<std::mutex> lock(impl_->dataMutex);
+        data = impl_->maps;
+    }
+    if (!data || data->albedo.empty() || data->demU16.empty() || data->gradE.empty() || data->gradN.empty())
+        return out;
+
+    const double lon0Deg = norm180(lonDeg);
+    if (lon0Deg < kNearsideLonMin || lon0Deg > kNearsideLonMax || latDeg < -89.5 || latDeg > 89.5)
+        return out;
+
+    const int sz = std::clamp(patchSizePx, 80, 256);
+    const double lon0 = lon0Deg * kDegToRad;
+    const double lat0 = latDeg * kDegToRad;
+    const double cl0 = std::cos(lat0);
+    const double sl0 = std::sin(lat0);
+    const double cln = std::cos(lon0);
+    const double sln = std::sin(lon0);
+
+    // Local tangent basis (Up, East, North) on the unit lunar sphere at (lon0, lat0).
+    const double ux = cl0 * sln, uy = sl0, uz = cl0 * cln;
+    const double ex = cln, ey = 0.0, ez = -sln;
+    const double nx = -sl0 * sln, ny = cl0, nz = -sl0 * cln;
+
+    const auto tangentToLatLon = [&](double eastKm, double northKm, double& latOutDeg, double& lonOutDeg) {
+        const double de = eastKm / kMoonRadiusKm;
+        const double dn = northKm / kMoonRadiusKm;
+        double px = ux + de * ex + dn * nx;
+        double py = uy + de * ey + dn * ny;
+        double pz = uz + de * ez + dn * nz;
+        const double inv = 1.0 / std::max(1e-9, std::sqrt(px * px + py * py + pz * pz));
+        px *= inv; py *= inv; pz *= inv;
+        latOutDeg = std::asin(std::clamp(py, -1.0, 1.0)) * kRadToDeg;
+        lonOutDeg = norm180(std::atan2(px, pz) * kRadToDeg);
+    };
+
+    const double dwScale = (data->demU16.cols - 1) / (kNearsideLonMax - kNearsideLonMin);
+    const double dhScale = (data->demU16.rows - 1) / 180.0;
+    const auto elevAt = [&](double lonD, double latD, double& elevKm) -> bool {
+        if (lonD < kNearsideLonMin || lonD > kNearsideLonMax || latD < -90.0 || latD > 90.0)
+            return false;
+        double dn = 0.0;
+        if (!sampleBilinearU16(data->demU16, (lonD - kNearsideLonMin) * dwScale, (90.0 - latD) * dhScale, dn))
+            return false;
+        elevKm = dn * 0.0005 - 10.0;
+        return true;
+    };
+
+    if (!elevAt(lon0Deg, latDeg, out.centerElevationKm))
+        return out;
+
+    double gEc = 0.0, gNc = 0.0;
+    const double cxDem = (lon0Deg - kNearsideLonMin) * dwScale;
+    const double cyDem = (90.0 - latDeg) * dhScale;
+    if (sampleBilinearS16(data->gradE, cxDem, cyDem, gEc)
+        && sampleBilinearS16(data->gradN, cxDem, cyDem, gNc))
+    {
+        const double slope = std::hypot(gEc / kSlopeQuantScale, gNc / kSlopeQuantScale);
+        out.centerSlopeDeg = std::atan(slope) * kRadToDeg;
+    }
+
+    // Measure min/max elevation inside the feature footprint (rim-to-floor relief).
+    const double measureRadiusKm = std::clamp(diameterKm > 0.0 ? diameterKm * 0.65 : 22.0, 10.0, 150.0);
+    double minE = out.centerElevationKm;
+    double maxE = out.centerElevationKm;
+    constexpr int kGridN = 21;
+    for (int gy = 0; gy < kGridN; ++gy)
+    {
+        const double northKm = ((gy / double(kGridN - 1)) * 2.0 - 1.0) * measureRadiusKm;
+        for (int gx = 0; gx < kGridN; ++gx)
+        {
+            const double eastKm = ((gx / double(kGridN - 1)) * 2.0 - 1.0) * measureRadiusKm;
+            if (eastKm * eastKm + northKm * northKm > measureRadiusKm * measureRadiusKm)
+                continue;
+            double la = 0.0, lo = 0.0, eKm = 0.0;
+            tangentToLatLon(eastKm, northKm, la, lo);
+            if (elevAt(lo, la, eKm))
+            {
+                minE = std::min(minE, eKm);
+                maxE = std::max(maxE, eKm);
+            }
+        }
+    }
+    out.minElevationKm = minE;
+    out.maxElevationKm = maxE;
+    out.reliefKm = std::max(0.0, maxE - minE);
+
+    // Sample West-to-East elevation cross-section through the feature center.
+    out.profileSpanKm = std::clamp(diameterKm > 0.0 ? diameterKm * 1.6 : 50.0, 32.0, 280.0);
+    constexpr int kProfileSamples = 65;
+    out.profileKm.reserve(kProfileSamples);
+    for (int i = 0; i < kProfileSamples; ++i)
+    {
+        const double eastKm = ((i / double(kProfileSamples - 1)) - 0.5) * out.profileSpanKm;
+        double la = 0.0, lo = 0.0, eKm = out.centerElevationKm;
+        tangentToLatLon(eastKm, 0.0, la, lo);
+        elevAt(lo, la, eKm);
+        out.profileKm.push_back(eKm);
+    }
+
+    // Choose local Sun vector: use live Sun when sunlit >= 3 deg, else raking morning relief light.
+    double sE = std::cos(20.0 * kDegToRad) * std::sin(105.0 * kDegToRad);
+    double sN = std::cos(20.0 * kDegToRad) * std::cos(105.0 * kDegToRad);
+    double sU = std::sin(20.0 * kDegToRad);
+    out.usedLiveSun = false;
+    if (view && view->valid && view->hasSun)
+    {
+        const double slon = view->sunLonDeg * kDegToRad;
+        const double slat = view->sunLatDeg * kDegToRad;
+        const double sxG = std::cos(slat) * std::sin(slon);
+        const double syG = std::sin(slat);
+        const double szG = std::cos(slat) * std::cos(slon);
+        const double liveSU = sxG * ux + syG * uy + szG * uz;
+        if (liveSU >= std::sin(3.0 * kDegToRad))
+        {
+            sE = sxG * ex + syG * ey + szG * ez;
+            sN = sxG * nx + syG * ny + szG * nz;
+            sU = liveSU;
+            out.usedLiveSun = true;
+        }
+    }
+
+    // Render tangent-plane North-up shaded NASA LRO/LOLA close-up thumbnail.
+    const double spanKm = std::clamp(diameterKm > 0.0 ? diameterKm * 2.2 : 80.0, 60.0, 420.0);
+    out.imageSpanKm = spanKm;
+
+    const float awScale = static_cast<float>((data->albedo.cols - 1) / (kNearsideLonMax - kNearsideLonMin));
+    const float ahScale = static_cast<float>((data->albedo.rows - 1) / 180.0);
+    const float fdwScale = static_cast<float>(dwScale);
+    const float fdhScale = static_cast<float>(dhScale);
+
+    cv::Mat mapAx(sz, sz, CV_32FC1, cv::Scalar(-1.0f));
+    cv::Mat mapAy(sz, sz, CV_32FC1, cv::Scalar(-1.0f));
+    cv::Mat mapDx(sz, sz, CV_32FC1, cv::Scalar(-1.0f));
+    cv::Mat mapDy(sz, sz, CV_32FC1, cv::Scalar(-1.0f));
+    cv::Mat validMask(sz, sz, CV_8UC1, cv::Scalar(0));
+
+    for (int y = 0; y < sz; ++y)
+    {
+        const double northKm = (0.5 - (y + 0.5) / sz) * spanKm;
+        float* axRow = mapAx.ptr<float>(y);
+        float* ayRow = mapAy.ptr<float>(y);
+        float* dxRow = mapDx.ptr<float>(y);
+        float* dyRow = mapDy.ptr<float>(y);
+        uint8_t* mRow = validMask.ptr<uint8_t>(y);
+        for (int x = 0; x < sz; ++x)
+        {
+            const double eastKm = ((x + 0.5) / sz - 0.5) * spanKm;
+            double la = 0.0, lo = 0.0;
+            tangentToLatLon(eastKm, northKm, la, lo);
+            if (lo < kNearsideLonMin || lo > kNearsideLonMax || la < -90.0 || la > 90.0)
+                continue;
+            axRow[x] = static_cast<float>(lo - kNearsideLonMin) * awScale;
+            ayRow[x] = static_cast<float>(90.0 - la) * ahScale;
+            dxRow[x] = static_cast<float>(lo - kNearsideLonMin) * fdwScale;
+            dyRow[x] = static_cast<float>(90.0 - la) * fdhScale;
+            mRow[x] = 255;
+        }
+    }
+
+    cv::Mat albPatch, sePatch, snPatch;
+    cv::remap(data->albedo, albPatch, mapAx, mapAy, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+    cv::remap(data->gradE, sePatch, mapDx, mapDy, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+    cv::remap(data->gradN, snPatch, mapDx, mapDy, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+
+    cv::Mat refl(sz, sz, CV_32FC1, cv::Scalar(0.0f));
+    std::vector<float> samples;
+    samples.reserve(static_cast<size_t>(sz) * sz);
+    constexpr float kReliefExag = 2.0f / kSlopeQuantScale;
+    const float fsE = static_cast<float>(sE);
+    const float fsN = static_cast<float>(sN);
+    const float fsU = static_cast<float>(sU);
+
+    for (int y = 0; y < sz; ++y)
+    {
+        const uint8_t* aRow = albPatch.ptr<uint8_t>(y);
+        const int16_t* seRow = sePatch.ptr<int16_t>(y);
+        const int16_t* snRow = snPatch.ptr<int16_t>(y);
+        const uint8_t* mRow = validMask.ptr<uint8_t>(y);
+        float* rRow = refl.ptr<float>(y);
+        for (int x = 0; x < sz; ++x)
+        {
+            if (!mRow[x]) continue;
+            const float se = static_cast<float>(seRow[x]) * kReliefExag;
+            const float sn = static_cast<float>(snRow[x]) * kReliefExag;
+            const float inv = 1.0f / std::sqrt(se * se + sn * sn + 1.0f);
+            const float mu0 = std::max(0.0f, (-se * fsE - sn * fsN + fsU) * inv);
+            const float shade = 0.20f + 0.80f * (0.65f * (mu0 / (mu0 + 0.75f)) + 0.35f * mu0);
+            const float val = (aRow[x] / 255.0f) * shade;
+            rRow[x] = val;
+            samples.push_back(val);
+        }
+    }
+
+    float loVal = 0.0f, hiVal = 1.0f;
+    if (samples.size() > 32)
+    {
+        const size_t iLo = static_cast<size_t>(std::llround(0.01 * (samples.size() - 1)));
+        const size_t iHi = static_cast<size_t>(std::llround(0.995 * (samples.size() - 1)));
+        std::nth_element(samples.begin(), samples.begin() + static_cast<ptrdiff_t>(iLo), samples.end());
+        loVal = samples[iLo];
+        std::nth_element(samples.begin(), samples.begin() + static_cast<ptrdiff_t>(iHi), samples.end());
+        hiVal = std::max(loVal + 1e-4f, samples[iHi]);
+    }
+
+    QImage img(sz, sz, QImage::Format_RGB32);
+    img.fill(QColor(10, 14, 18));
+    const float invSpan = 228.0f / std::max(1e-4f, hiVal - loVal);
+    for (int y = 0; y < sz; ++y)
+    {
+        const float* rRow = refl.ptr<float>(y);
+        const uint8_t* mRow = validMask.ptr<uint8_t>(y);
+        QRgb* dst = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < sz; ++x)
+        {
+            if (!mRow[x]) continue;
+            const int g = std::clamp(static_cast<int>(std::lround(18.0f + (rRow[x] - loVal) * invSpan)), 10, 246);
+            dst[x] = qRgb(g, g, g);
+        }
+    }
+
+    // Subtle North indicator, center crosshair tick, and km scale bar on the LRO thumbnail.
+    QPainter painter(&img);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const double mid = sz * 0.5;
+    painter.setPen(QPen(QColor(255, 209, 102, 170), 1.0));
+    painter.drawLine(QPointF(mid - 6, mid), QPointF(mid - 2, mid));
+    painter.drawLine(QPointF(mid + 2, mid), QPointF(mid + 6, mid));
+    painter.drawLine(QPointF(mid, mid - 6), QPointF(mid, mid - 2));
+    painter.drawLine(QPointF(mid, mid + 2), QPointF(mid, mid + 6));
+
+    QFont f = painter.font();
+    f.setPixelSize(10);
+    f.setBold(true);
+    painter.setFont(f);
+    painter.fillRect(QRect(4, 4, 16, 15), QColor(8, 12, 16, 175));
+    painter.setPen(QColor(134, 224, 196));
+    painter.drawText(QRect(4, 4, 16, 15), Qt::AlignCenter, QStringLiteral("N"));
+
+    const double barKm = niceScaleBarKm(spanKm * 0.42);
+    const int barPx = std::max(16, static_cast<int>(std::lround((barKm / spanKm) * sz)));
+    const QString barTxt = QString("%1 km").arg(barKm, 0, 'f', 0);
+    const QRect barBg(5, sz - 25, std::max(barPx + 10, 48), 20);
+    painter.fillRect(barBg, QColor(8, 12, 16, 185));
+    painter.setPen(QColor(230, 240, 248));
+    painter.drawText(QRect(9, sz - 25, barBg.width() - 6, 13), Qt::AlignLeft | Qt::AlignVCenter, barTxt);
+    painter.setPen(QPen(QColor(230, 240, 248), 1.6));
+    painter.drawLine(9, sz - 9, 9 + barPx, sz - 9);
+
+    out.referenceImage = std::move(img);
+    out.valid = true;
+    return out;
 }
 catch (...)
 {

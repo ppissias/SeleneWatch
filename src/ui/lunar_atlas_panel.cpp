@@ -2,6 +2,11 @@
 
 #include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
+#include <QtGui/QKeyEvent>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
+#include <QtGui/QPixmap>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QFrame>
@@ -12,7 +17,450 @@
 #include <QtWidgets/QListWidget>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
+#include <QtWidgets/QToolButton>
 #include <QtWidgets/QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+
+QString formatSignedKm(double km, int decimals = 2)
+{
+    return QString("%1%2 km").arg(km >= 0.0 ? "+" : "").arg(km, 0, 'f', decimals);
+}
+
+QString formatFeatureMetaText(const LunarFeatureDetails& details)
+{
+    const ProjectedLunarFeature& pf = details.projected;
+    if (!pf.feature)
+        return {};
+    const LunarFeature& f = *pf.feature;
+    QStringList lines;
+
+    const double obliquityDeg = std::acos(std::clamp(pf.minorRatio, 0.0, 1.0)) * (180.0 / 3.14159265358979323846);
+    lines << QString("Position: %1 · %2% foreshortened (%3° from center)")
+                 .arg(formatSelenographicCoord({f.latDeg, f.lonDeg}))
+                 .arg(std::lround(pf.minorRatio * 100.0))
+                 .arg(obliquityDeg, 0, 'f', 0);
+
+    if (f.diameterKm > 0.0)
+    {
+        QString sizeLine = QString("Size: %1 km (~%2″)")
+            .arg(f.diameterKm, 0, 'f', f.diameterKm < 10.0 ? 1 : 0)
+            .arg(pf.angularDiameterArcsec, 0, 'f', 1);
+        if (f.depthKm > 0.0)
+            sizeLine += QString(" · catalog depth ~%1 km").arg(f.depthKm, 0, 'f', 1);
+        lines << sizeLine;
+    }
+    else if (f.depthKm > 0.0)
+    {
+        lines << QString("Catalog depth: ~%1 km").arg(f.depthKm, 0, 'f', 1);
+    }
+
+    if (details.surface.valid)
+    {
+        lines << QString("LOLA elevation: %1 (range %2 to %3 · relief %4 km · slope %5°)")
+                     .arg(formatSignedKm(details.surface.centerElevationKm, 2))
+                     .arg(formatSignedKm(details.surface.minElevationKm, 2))
+                     .arg(formatSignedKm(details.surface.maxElevationKm, 2))
+                     .arg(details.surface.reliefKm, 0, 'f', 2)
+                     .arg(details.surface.centerSlopeDeg, 0, 'f', 1);
+    }
+
+    if (details.solar.hasSun)
+    {
+        const double el = details.solar.sunAltitudeDeg;
+        const QString light = el < -1.0 ? "in shadow / earthshine"
+            : (el < 12.0 ? "near terminator" : "sunlit");
+        QString sunLine = QString("Sun: %1° from %2 (%3)")
+            .arg(el, 0, 'f', 1)
+            .arg(details.solar.sunCompass, light);
+        if (details.solar.shadowLengthKm)
+        {
+            sunLine += QString(" · shadow ~%1 km %2")
+                .arg(*details.solar.shadowLengthKm, 0, 'f', *details.solar.shadowLengthKm < 10.0 ? 1 : 0)
+                .arg(details.solar.shadowCompass);
+        }
+        lines << sunLine;
+    }
+    else if (pf.solarElevationDeg)
+    {
+        const double el = *pf.solarElevationDeg;
+        const QString light = el < -1.0 ? "in shadow / earthshine"
+            : (el < 12.0 ? "near terminator" : "sunlit");
+        lines << QString("Local Sun altitude: %1° (%2)").arg(el, 0, 'f', 1).arg(light);
+    }
+
+    lines << QString("Terminator: sunrise ~day %1 · sunset ~day %2")
+                 .arg(details.solar.sunriseAgeDays, 0, 'f', 1)
+                 .arg(details.solar.sunsetAgeDays, 0, 'f', 1);
+
+    return lines.join('\n');
+}
+
+QString formatNearbyText(const std::vector<NearbyLunarFeature>& nearby)
+{
+    if (nearby.empty())
+        return {};
+    QStringList parts;
+    for (const auto& n : nearby)
+    {
+        if (!n.feature) continue;
+        parts << QString("%1 (%2 km %3)")
+                     .arg(QString::fromUtf8(n.feature->name))
+                     .arg(n.distanceKm, 0, 'f', 0)
+                     .arg(n.compass);
+    }
+    if (parts.isEmpty())
+        return {};
+    return QString("Nearby: ") + parts.join(", ");
+}
+
+} // namespace
+
+// ============================================================================
+// LunarElevationProfileWidget
+// ============================================================================
+
+LunarElevationProfileWidget::LunarElevationProfileWidget(QWidget* parent)
+    : QWidget(parent)
+{
+    setFixedHeight(58);
+    setMinimumWidth(160);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+void LunarElevationProfileWidget::setProfile(const std::vector<double>& profileKm, double spanKm)
+{
+    profileKm_ = profileKm;
+    spanKm_ = spanKm;
+    update();
+}
+
+void LunarElevationProfileWidget::clear()
+{
+    profileKm_.clear();
+    spanKm_ = 0.0;
+    update();
+}
+
+void LunarElevationProfileWidget::paintEvent(QPaintEvent* /*event*/)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const QColor bg = palette().color(QPalette::Base);
+    const QColor border = palette().color(QPalette::Mid);
+    const QColor textCol = palette().color(QPalette::WindowText);
+    const QColor accent = palette().color(QPalette::Link);
+
+    p.fillRect(r, bg);
+    p.setPen(border);
+    p.drawRect(r);
+
+    if (profileKm_.size() < 2)
+        return;
+
+    const auto [minIt, maxIt] = std::minmax_element(profileKm_.begin(), profileKm_.end());
+    const double minKm = *minIt;
+    const double maxKm = *maxIt;
+    const double span = std::max(0.25, maxKm - minKm);
+    const double lo = minKm - 0.08 * span;
+    const double hi = maxKm + 0.12 * span;
+
+    const QRectF plot = r.adjusted(6.0, 14.0, -6.0, -13.0);
+    if (plot.width() <= 4.0 || plot.height() <= 4.0)
+        return;
+
+    const auto mapY = [&](double km) {
+        return plot.bottom() - ((km - lo) / (hi - lo)) * plot.height();
+    };
+
+    // Mean lunar radius (0 km) reference line if inside the plotted elevation range.
+    if (lo < 0.0 && hi > 0.0)
+    {
+        const double y0 = mapY(0.0);
+        QColor refCol = textCol;
+        refCol.setAlpha(60);
+        p.setPen(QPen(refCol, 1.0, Qt::DotLine));
+        p.drawLine(QPointF(plot.left(), y0), QPointF(plot.right(), y0));
+    }
+
+    // Center marker vertical dashed line.
+    {
+        QColor midCol = textCol;
+        midCol.setAlpha(55);
+        p.setPen(QPen(midCol, 1.0, Qt::DashLine));
+        const double xm = plot.center().x();
+        p.drawLine(QPointF(xm, plot.top()), QPointF(xm, plot.bottom()));
+    }
+
+    QPainterPath linePath;
+    QPainterPath fillPath;
+    const int n = static_cast<int>(profileKm_.size());
+    for (int i = 0; i < n; ++i)
+    {
+        const double x = plot.left() + (i / double(n - 1)) * plot.width();
+        const double y = mapY(profileKm_[static_cast<size_t>(i)]);
+        if (i == 0)
+        {
+            linePath.moveTo(x, y);
+            fillPath.moveTo(x, plot.bottom());
+            fillPath.lineTo(x, y);
+        }
+        else
+        {
+            linePath.lineTo(x, y);
+            fillPath.lineTo(x, y);
+        }
+    }
+    fillPath.lineTo(plot.right(), plot.bottom());
+    fillPath.closeSubpath();
+
+    QColor fillCol = accent;
+    fillCol.setAlpha(55);
+    p.fillPath(fillPath, fillCol);
+    p.setPen(QPen(accent, 1.6));
+    p.drawPath(linePath);
+
+    QFont f = p.font();
+    f.setPointSizeF(std::max(7.0, f.pointSizeF() - 1.5));
+    p.setFont(f);
+    QColor labelCol = textCol;
+    labelCol.setAlpha(200);
+    p.setPen(labelCol);
+
+    const QString topText = QString("LOLA W→E profile (%1 km) · max %2")
+        .arg(spanKm_, 0, 'f', 0)
+        .arg(formatSignedKm(maxKm, 1));
+    p.drawText(QRectF(r.left() + 5, r.top() + 1, r.width() - 10, 12), Qt::AlignLeft | Qt::AlignVCenter, topText);
+    p.drawText(QRectF(r.left() + 5, r.bottom() - 12, r.width() - 10, 11), Qt::AlignLeft | Qt::AlignVCenter,
+        QString("W · min %1").arg(formatSignedKm(minKm, 1)));
+    p.drawText(QRectF(r.left() + 5, r.bottom() - 12, r.width() - 10, 11), Qt::AlignRight | Qt::AlignVCenter,
+        QStringLiteral("E"));
+}
+
+// ============================================================================
+// LunarFeaturePopup
+// ============================================================================
+
+LunarFeaturePopup::LunarFeaturePopup(QWidget* parent)
+    : QFrame(parent)
+{
+    setObjectName("atlasFeaturePopup");
+    setFrameShape(QFrame::StyledPanel);
+    setFrameShadow(QFrame::Raised);
+    setAutoFillBackground(true);
+    setFocusPolicy(Qt::ClickFocus);
+    setMinimumWidth(330);
+    setMaximumWidth(420);
+
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(10, 8, 10, 10);
+    root->setSpacing(6);
+
+    auto* headerRow = new QHBoxLayout();
+    headerRow->setSpacing(6);
+    titleLabel_ = new QLabel(this);
+    titleLabel_->setObjectName("atlasPopupTitleLabel");
+    titleLabel_->setWordWrap(true);
+    QFont tf = titleLabel_->font();
+    tf.setBold(true);
+    tf.setPointSize(tf.pointSize() + 1);
+    titleLabel_->setFont(tf);
+    headerRow->addWidget(titleLabel_, 1);
+
+    closeButton_ = new QToolButton(this);
+    closeButton_->setObjectName("atlasFeaturePopupClose");
+    closeButton_->setText(QString::fromUtf8("×"));
+    closeButton_->setToolTip("Close feature card (Esc)");
+    closeButton_->setAutoRaise(true);
+    closeButton_->setFixedSize(22, 22);
+    headerRow->addWidget(closeButton_, 0, Qt::AlignTop);
+    root->addLayout(headerRow);
+
+    auto* bodyRow = new QHBoxLayout();
+    bodyRow->setSpacing(10);
+
+    auto* thumbCol = new QVBoxLayout();
+    thumbCol->setSpacing(2);
+    thumbnailLabel_ = new QLabel(this);
+    thumbnailLabel_->setObjectName("atlasPopupThumbLabel");
+    thumbnailLabel_->setFixedSize(128, 128);
+    thumbnailLabel_->setAlignment(Qt::AlignCenter);
+    thumbnailLabel_->setFrameShape(QFrame::Box);
+    thumbnailLabel_->hide();
+    thumbCol->addWidget(thumbnailLabel_, 0, Qt::AlignTop);
+
+    thumbnailCaptionLabel_ = new QLabel(this);
+    thumbnailCaptionLabel_->setAlignment(Qt::AlignCenter);
+    thumbnailCaptionLabel_->setWordWrap(true);
+    thumbnailCaptionLabel_->setMaximumWidth(128);
+    QFont cf = thumbnailCaptionLabel_->font();
+    cf.setPointSizeF(std::max(7.0, cf.pointSizeF() - 1.5));
+    thumbnailCaptionLabel_->setFont(cf);
+    thumbnailCaptionLabel_->setProperty("secondaryLabel", true);
+    thumbnailCaptionLabel_->hide();
+    thumbCol->addWidget(thumbnailCaptionLabel_, 0, Qt::AlignTop);
+    thumbCol->addStretch(1);
+    bodyRow->addLayout(thumbCol);
+
+    auto* textCol = new QVBoxLayout();
+    textCol->setSpacing(4);
+    metaLabel_ = new QLabel(this);
+    metaLabel_->setObjectName("atlasPopupMetaLabel");
+    metaLabel_->setWordWrap(true);
+    metaLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    textCol->addWidget(metaLabel_);
+
+    noteLabel_ = new QLabel(this);
+    noteLabel_->setObjectName("atlasPopupNoteLabel");
+    noteLabel_->setWordWrap(true);
+    noteLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    QFont nf = noteLabel_->font();
+    nf.setItalic(true);
+    noteLabel_->setFont(nf);
+    noteLabel_->hide();
+    textCol->addWidget(noteLabel_);
+    textCol->addStretch(1);
+    bodyRow->addLayout(textCol, 1);
+    root->addLayout(bodyRow);
+
+    profileWidget_ = new LunarElevationProfileWidget(this);
+    profileWidget_->setObjectName("atlasPopupProfileWidget");
+    profileWidget_->hide();
+    root->addWidget(profileWidget_);
+
+    nearbyLabel_ = new QLabel(this);
+    nearbyLabel_->setObjectName("atlasPopupNearbyLabel");
+    nearbyLabel_->setWordWrap(true);
+    nearbyLabel_->setProperty("secondaryLabel", true);
+    nearbyLabel_->hide();
+    root->addWidget(nearbyLabel_);
+
+    connect(closeButton_, &QToolButton::clicked, this, [this] {
+        hide();
+        emit closed();
+    });
+}
+
+void LunarFeaturePopup::setFeatureDetails(const LunarFeatureDetails& details)
+{
+    if (!details.projected.feature)
+    {
+        hide();
+        return;
+    }
+    const LunarFeature& f = *details.projected.feature;
+    titleLabel_->setText(QString("%1  ·  %2")
+        .arg(QString::fromUtf8(f.name), lunarFeatureKindName(f.kind)));
+    metaLabel_->setText(formatFeatureMetaText(details));
+
+    if (f.note && f.note[0] != '\0')
+    {
+        noteLabel_->setText(QString::fromUtf8(f.note));
+        noteLabel_->show();
+    }
+    else
+    {
+        noteLabel_->hide();
+    }
+
+    if (details.surface.valid && !details.surface.referenceImage.isNull())
+    {
+        thumbnailLabel_->setPixmap(QPixmap::fromImage(details.surface.referenceImage)
+            .scaled(thumbnailLabel_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        thumbnailLabel_->show();
+        thumbnailCaptionLabel_->setText(details.surface.usedLiveSun
+            ? QStringLiteral("NASA LRO · live Sun")
+            : QStringLiteral("NASA LRO · relief view"));
+        thumbnailCaptionLabel_->show();
+    }
+    else
+    {
+        thumbnailLabel_->clear();
+        thumbnailLabel_->hide();
+        thumbnailCaptionLabel_->hide();
+    }
+
+    if (details.surface.valid && details.surface.profileKm.size() >= 2)
+    {
+        profileWidget_->setProfile(details.surface.profileKm, details.surface.profileSpanKm);
+        profileWidget_->show();
+    }
+    else
+    {
+        profileWidget_->clear();
+        profileWidget_->hide();
+    }
+
+    const QString nearbyText = formatNearbyText(details.nearby);
+    if (!nearbyText.isEmpty())
+    {
+        nearbyLabel_->setText(nearbyText);
+        nearbyLabel_->show();
+    }
+    else
+    {
+        nearbyLabel_->hide();
+    }
+
+    adjustSize();
+}
+
+void LunarFeaturePopup::positionNear(QPointF anchorWidgetPos, const QRect& bounds)
+{
+    const int margin = 10;
+    const int maxW = std::max(240, bounds.width() - 2 * margin);
+    const int w = std::clamp(std::max(sizeHint().width(), 340), 240, std::min(420, maxW));
+    setFixedWidth(w);
+    if (layout())
+        layout()->activate();
+    const int h = (layout() && layout()->hasHeightForWidth())
+        ? layout()->heightForWidth(w)
+        : sizeHint().height();
+    resize(w, std::min(h, std::max(140, bounds.height() - 2 * margin)));
+
+    int x = static_cast<int>(std::lround(anchorWidgetPos.x())) + 18;
+    if (x + width() > bounds.right() - margin)
+        x = static_cast<int>(std::lround(anchorWidgetPos.x())) - 18 - width();
+    x = std::clamp(x, bounds.left() + margin, std::max(bounds.left() + margin, bounds.right() - width() - margin));
+
+    int y = static_cast<int>(std::lround(anchorWidgetPos.y())) - height() / 2;
+    y = std::clamp(y, bounds.top() + margin, std::max(bounds.top() + margin, bounds.bottom() - height() - margin));
+
+    move(x, y);
+}
+
+void LunarFeaturePopup::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape)
+    {
+        hide();
+        emit closed();
+        event->accept();
+        return;
+    }
+    QFrame::keyPressEvent(event);
+}
+
+void LunarFeaturePopup::mousePressEvent(QMouseEvent* event)
+{
+    // Absorb clicks inside the card so they do not dismiss it or pan the preview behind it.
+    event->accept();
+}
+
+void LunarFeaturePopup::mouseReleaseEvent(QMouseEvent* event)
+{
+    event->accept();
+}
+
+// ============================================================================
+// LunarAtlasPanel
+// ============================================================================
 
 LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     : QWidget(parent)
@@ -106,7 +554,7 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     // --- Live Feature Info Card ---
     auto* infoBox = new QGroupBox("Feature info", content);
     auto* infoLayout = new QVBoxLayout(infoBox);
-    infoLayout->setSpacing(4);
+    infoLayout->setSpacing(5);
 
     cursorLabel_ = new QLabel("Move over the solved Moon to read coordinates.", infoBox);
     cursorLabel_->setObjectName("atlasCursorLabel");
@@ -127,10 +575,46 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     featureTitleLabel_->setFont(titleFont);
     infoLayout->addWidget(featureTitleLabel_);
 
-    featureMetaLabel_ = new QLabel("Click a labeled crater, mare, or landing site on the preview or list below.", infoBox);
+    auto* visualRow = new QHBoxLayout();
+    visualRow->setSpacing(8);
+    auto* thumbBox = new QVBoxLayout();
+    thumbBox->setSpacing(2);
+    featureThumbLabel_ = new QLabel(infoBox);
+    featureThumbLabel_->setObjectName("atlasFeatureThumbLabel");
+    featureThumbLabel_->setFixedSize(112, 112);
+    featureThumbLabel_->setAlignment(Qt::AlignCenter);
+    featureThumbLabel_->setFrameShape(QFrame::Box);
+    featureThumbLabel_->hide();
+    thumbBox->addWidget(featureThumbLabel_, 0, Qt::AlignTop);
+
+    featureThumbCaption_ = new QLabel(infoBox);
+    featureThumbCaption_->setAlignment(Qt::AlignCenter);
+    featureThumbCaption_->setMaximumWidth(112);
+    QFont capF = featureThumbCaption_->font();
+    capF.setPointSizeF(std::max(7.0, capF.pointSizeF() - 1.5));
+    featureThumbCaption_->setFont(capF);
+    featureThumbCaption_->setProperty("secondaryLabel", true);
+    featureThumbCaption_->hide();
+    thumbBox->addWidget(featureThumbCaption_, 0, Qt::AlignTop);
+    visualRow->addLayout(thumbBox);
+
+    featureMetaLabel_ = new QLabel("Click any labeled crater, mare, mountain, or landing site on the preview or list below.", infoBox);
     featureMetaLabel_->setObjectName("atlasFeatureMetaLabel");
     featureMetaLabel_->setWordWrap(true);
-    infoLayout->addWidget(featureMetaLabel_);
+    visualRow->addWidget(featureMetaLabel_, 1, Qt::AlignTop);
+    infoLayout->addLayout(visualRow);
+
+    featureProfileWidget_ = new LunarElevationProfileWidget(infoBox);
+    featureProfileWidget_->setObjectName("atlasFeatureProfileWidget");
+    featureProfileWidget_->hide();
+    infoLayout->addWidget(featureProfileWidget_);
+
+    featureNearbyLabel_ = new QLabel(infoBox);
+    featureNearbyLabel_->setObjectName("atlasFeatureNearbyLabel");
+    featureNearbyLabel_->setWordWrap(true);
+    featureNearbyLabel_->setProperty("secondaryLabel", true);
+    featureNearbyLabel_->hide();
+    infoLayout->addWidget(featureNearbyLabel_);
 
     featureNoteLabel_ = new QLabel(infoBox);
     featureNoteLabel_->setWordWrap(true);
@@ -150,6 +634,8 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     showLandersCheck_ = new QCheckBox("Landing sites", layerBox);
     showGridCheck_ = new QCheckBox("Lat/Lon grid && N", layerBox);
     showRingsCheck_ = new QCheckBox("Crater rings", layerBox);
+    hideStabilizationLockCheck_ = new QCheckBox("Hide stabilization lock", layerBox);
+    hideStabilizationLockCheck_->setObjectName("atlasHideStabilizationLockCheck");
 
     showCratersCheck_->setToolTip("Show named lunar craters on the live preview overlay.");
     showMariaCheck_->setToolTip("Show lunar maria, bays, lakes, and basins on the live preview overlay.");
@@ -157,6 +643,9 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     showLandersCheck_->setToolTip("Show historic Apollo, Luna, Surveyor, Chang'e, and Chandrayaan landing sites.");
     showGridCheck_->setToolTip("Show a 15-degree selenographic latitude/longitude grid and Lunar North arrow.");
     showRingsCheck_->setToolTip("Draw foreshortened ellipses sized to each visible crater's real diameter.");
+    hideStabilizationLockCheck_->setToolTip(
+        "Hide the Auto stabilize and Guiding lock boxes on the preview while in Lunar Atlas mode so you have "
+        "an unobstructed view of the Moon. Stabilization and guiding continue running underneath.");
 
     showCratersCheck_->setChecked(true);
     showMariaCheck_->setChecked(true);
@@ -164,6 +653,8 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     showLandersCheck_->setChecked(true);
     showGridCheck_->setChecked(true);
     showRingsCheck_->setChecked(true);
+    hideStabilizationLockCheck_->setChecked(
+        QSettings().value("lunarAtlas/hideStabilizationLock", false).toBool());
 
     layerGrid->addWidget(showCratersCheck_, 0, 0);
     layerGrid->addWidget(showMariaCheck_, 0, 1);
@@ -171,6 +662,7 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     layerGrid->addWidget(showLandersCheck_, 1, 1);
     layerGrid->addWidget(showGridCheck_, 2, 0);
     layerGrid->addWidget(showRingsCheck_, 2, 1);
+    layerGrid->addWidget(hideStabilizationLockCheck_, 3, 0, 1, 2);
     root->addWidget(layerBox);
 
     // --- Visible features list ---
@@ -195,6 +687,10 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     });
     for (QCheckBox* cb : {showCratersCheck_, showMariaCheck_, showMountainsCheck_, showLandersCheck_, showGridCheck_, showRingsCheck_})
         connect(cb, &QCheckBox::toggled, this, &LunarAtlasPanel::emitFilterChanged);
+    connect(hideStabilizationLockCheck_, &QCheckBox::toggled, this, [this](bool hide) {
+        QSettings().setValue("lunarAtlas/hideStabilizationLock", hide);
+        emit hideStabilizationLockToggled(hide);
+    });
     connect(featureList_, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0) return;
         const QListWidgetItem* item = featureList_->item(row);
@@ -244,6 +740,17 @@ bool LunarAtlasPanel::saveWithRecording() const
 void LunarAtlasPanel::setSaveWithRecording(bool enabled)
 {
     saveWithRecordingCheck_->setChecked(enabled);
+}
+
+bool LunarAtlasPanel::hideStabilizationLock() const
+{
+    return hideStabilizationLockCheck_ && hideStabilizationLockCheck_->isChecked();
+}
+
+void LunarAtlasPanel::setHideStabilizationLock(bool hide)
+{
+    if (hideStabilizationLockCheck_)
+        hideStabilizationLockCheck_->setChecked(hide);
 }
 
 void LunarAtlasPanel::emitFilterChanged()
@@ -339,33 +846,74 @@ void LunarAtlasPanel::setSelectedFeature(const std::optional<ProjectedLunarFeatu
 {
     if (!feature || !feature->feature)
     {
+        setSelectedFeatureDetails(std::nullopt);
+        return;
+    }
+    LunarFeatureDetails d;
+    d.projected = *feature;
+    d.solar = computeLunarFeatureSolarInfo(LunarView{}, feature->feature->lonDeg, feature->feature->latDeg, feature->feature->depthKm);
+    d.nearby = nearestLunarFeatures(feature->feature->lonDeg, feature->feature->latDeg, feature->feature, 3);
+    setSelectedFeatureDetails(d);
+}
+
+void LunarAtlasPanel::setSelectedFeatureDetails(const std::optional<LunarFeatureDetails>& details)
+{
+    if (!details || !details->projected.feature)
+    {
         featureTitleLabel_->setText("No feature selected");
-        featureMetaLabel_->setText("Click or hover a labeled crater, mare, or landing site on the preview.");
+        featureMetaLabel_->setText("Click any labeled crater, mare, mountain, or landing site on the preview or list below.");
+        featureThumbLabel_->clear();
+        featureThumbLabel_->hide();
+        featureThumbCaption_->hide();
+        featureProfileWidget_->clear();
+        featureProfileWidget_->hide();
+        featureNearbyLabel_->hide();
         featureNoteLabel_->hide();
         return;
     }
 
-    const LunarFeature& f = *feature->feature;
+    const LunarFeature& f = *details->projected.feature;
     featureTitleLabel_->setText(QString("%1  ·  %2").arg(QString::fromUtf8(f.name), lunarFeatureKindName(f.kind)));
+    featureMetaLabel_->setText(formatFeatureMetaText(*details));
 
-    QStringList meta;
-    meta << "Position: " + formatSelenographicCoord({f.latDeg, f.lonDeg});
-    if (f.diameterKm > 0.0)
+    if (details->surface.valid && !details->surface.referenceImage.isNull())
     {
-        meta << QString("Diameter: %1 km (~%2″)")
-                    .arg(f.diameterKm, 0, 'f', f.diameterKm < 10.0 ? 1 : 0)
-                    .arg(feature->angularDiameterArcsec, 0, 'f', 1);
+        featureThumbLabel_->setPixmap(QPixmap::fromImage(details->surface.referenceImage)
+            .scaled(featureThumbLabel_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        featureThumbLabel_->show();
+        featureThumbCaption_->setText(details->surface.usedLiveSun
+            ? QStringLiteral("LRO · live Sun")
+            : QStringLiteral("LRO · relief view"));
+        featureThumbCaption_->show();
     }
-    if (f.depthKm > 0.0)
-        meta << QString("Depth: ~%1 km").arg(f.depthKm, 0, 'f', 1);
-    if (feature->solarElevationDeg)
+    else
     {
-        const double el = *feature->solarElevationDeg;
-        const QString light = el < -1.0 ? "in shadow / earthshine"
-            : (el < 12.0 ? "near terminator (long shadows)" : "sunlit");
-        meta << QString("Local Sun altitude: %1° (%2)").arg(el, 0, 'f', 1).arg(light);
+        featureThumbLabel_->clear();
+        featureThumbLabel_->hide();
+        featureThumbCaption_->hide();
     }
-    featureMetaLabel_->setText(meta.join('\n'));
+
+    if (details->surface.valid && details->surface.profileKm.size() >= 2)
+    {
+        featureProfileWidget_->setProfile(details->surface.profileKm, details->surface.profileSpanKm);
+        featureProfileWidget_->show();
+    }
+    else
+    {
+        featureProfileWidget_->clear();
+        featureProfileWidget_->hide();
+    }
+
+    const QString nearbyText = formatNearbyText(details->nearby);
+    if (!nearbyText.isEmpty())
+    {
+        featureNearbyLabel_->setText(nearbyText);
+        featureNearbyLabel_->show();
+    }
+    else
+    {
+        featureNearbyLabel_->hide();
+    }
 
     if (f.note && f.note[0] != '\0')
     {
@@ -379,7 +927,8 @@ void LunarAtlasPanel::setSelectedFeature(const std::optional<ProjectedLunarFeatu
 }
 
 void LunarAtlasPanel::setCursorReadout(const std::optional<SelenographicCoord>& coord,
-    std::optional<double> solarElevationDeg, const QString& nearestName)
+    std::optional<double> solarElevationDeg, const QString& nearestName,
+    std::optional<double> elevationKm)
 {
     if (!coord)
     {
@@ -387,6 +936,8 @@ void LunarAtlasPanel::setCursorReadout(const std::optional<SelenographicCoord>& 
         return;
     }
     QString text = "Cursor: " + formatSelenographicCoord(*coord);
+    if (elevationKm)
+        text += " · Elev " + formatSignedKm(*elevationKm, 2);
     if (solarElevationDeg)
         text += QString(" · Sun %1°").arg(*solarElevationDeg, 0, 'f', 1);
     if (!nearestName.isEmpty())

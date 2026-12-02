@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <limits>
 #include <set>
@@ -753,7 +754,6 @@ const std::vector<LunarFeature>& lunarCatalog()
         {"Boussingault", K::Crater, 53.73, -70.21, 128, 3.5, "Concentric triple-walled crater near the south pole"},
         {"Metius", K::Crater, 43.37, -40.42, 84, 3.8, "Crater adjoining Fabricius and Janssen"},
         {"Rheita", K::Crater, 47.17, -37.10, 71, 3.8, "Crater bordering the great Vallis Rheita"},
-        {"Fracastorius", K::Crater, 33.07, -21.36, 121, 1.5, "Half-submerged bay crater on southern Mare Nectaris"},
         {"Beaumont", K::Crater, 28.82, -18.08, 51, 1.5, "Lava-flooded crater on western Mare Nectaris"},
         {"Isidorus", K::Crater, 33.50, -7.96, 41, 2.3, "Twin crater paired with Capella north of Mare Nectaris"},
         {"Capella", K::Crater, 34.92, -7.65, 48, 2.4, "Crater bisected by Vallis Capella"},
@@ -794,6 +794,93 @@ double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, do
                      + std::cos(lat1) * std::cos(lat2) * std::sin(dlon * 0.5) * std::sin(dlon * 0.5);
     const double ang = 2.0 * std::asin(std::min(1.0, std::sqrt(a)));
     return ang * kMoonRadiusKm;
+}
+
+namespace
+{
+double sphericalBearingDeg(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg)
+{
+    const double lat1 = lat1Deg * kDegToRad;
+    const double lat2 = lat2Deg * kDegToRad;
+    const double dlon = (lon2Deg - lon1Deg) * kDegToRad;
+    const double y = std::sin(dlon) * std::cos(lat2);
+    const double x = std::cos(lat1) * std::sin(lat2) - std::sin(lat1) * std::cos(lat2) * std::cos(dlon);
+    double deg = std::atan2(y, x) * kRadToDeg;
+    if (deg < 0.0)
+        deg += 360.0;
+    return deg;
+}
+
+QString compass8(double bearingDeg)
+{
+    static const char* kDirs[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+    double b = std::fmod(bearingDeg, 360.0);
+    if (b < 0.0)
+        b += 360.0;
+    const int idx = static_cast<int>(std::floor((b + 22.5) / 45.0)) & 7;
+    return QString::fromLatin1(kDirs[idx]);
+}
+} // namespace
+
+std::vector<NearbyLunarFeature> nearestLunarFeatures(
+    double lonDeg, double latDeg, const LunarFeature* exclude, int maxCount)
+{
+    std::vector<NearbyLunarFeature> all;
+    if (maxCount <= 0)
+        return all;
+    const auto& cat = lunarCatalog();
+    all.reserve(cat.size());
+    for (const LunarFeature& f : cat)
+    {
+        if (&f == exclude)
+            continue;
+        if (exclude && exclude->name && f.name && std::strcmp(exclude->name, f.name) == 0)
+            continue;
+        const double dist = lunarSurfaceDistanceKm(lonDeg, latDeg, f.lonDeg, f.latDeg);
+        const double bearing = sphericalBearingDeg(lonDeg, latDeg, f.lonDeg, f.latDeg);
+        all.push_back(NearbyLunarFeature{&f, dist, bearing, compass8(bearing)});
+    }
+    const size_t keep = std::min(all.size(), static_cast<size_t>(maxCount));
+    std::partial_sort(all.begin(), all.begin() + static_cast<ptrdiff_t>(keep), all.end(),
+        [](const NearbyLunarFeature& a, const NearbyLunarFeature& b) {
+            return a.distanceKm < b.distanceKm;
+        });
+    all.resize(keep);
+    return all;
+}
+
+LunarFeatureSolarInfo computeLunarFeatureSolarInfo(
+    const LunarView& view, double lonDeg, double latDeg, double reliefOrDepthKm)
+{
+    constexpr double kSynodicMonthDays = 29.530588853;
+    LunarFeatureSolarInfo info;
+    // Morning terminator crosses lonDeg when sub-solar longitude is lonDeg + 90 deg.
+    // Sub-solar longitude decreases from +180 (New Moon, day 0) through +90 (First Quarter),
+    // 0 (Full Moon), -90 (Last Quarter) to -180 over one synodic month.
+    const double sunriseSunLon = lonDeg + 90.0;
+    info.sunriseAgeDays = std::fmod(
+        ((180.0 - sunriseSunLon) / 360.0) * kSynodicMonthDays + 2.0 * kSynodicMonthDays,
+        kSynodicMonthDays);
+    info.sunsetAgeDays = std::fmod(info.sunriseAgeDays + 0.5 * kSynodicMonthDays, kSynodicMonthDays);
+
+    if (view.valid && view.hasSun)
+    {
+        if (const auto alt = view.solarElevationDeg(lonDeg, latDeg))
+        {
+            info.hasSun = true;
+            info.sunAltitudeDeg = *alt;
+            info.sunAzimuthDeg = sphericalBearingDeg(lonDeg, latDeg, view.sunLonDeg, view.sunLatDeg);
+            info.sunCompass = compass8(info.sunAzimuthDeg);
+            info.shadowCompass = compass8(info.sunAzimuthDeg + 180.0);
+            if (reliefOrDepthKm > 0.05 && info.sunAltitudeDeg > 0.5 && info.sunAltitudeDeg < 75.0)
+            {
+                const double len = reliefOrDepthKm / std::tan(info.sunAltitudeDeg * kDegToRad);
+                if (std::isfinite(len) && len > 0.0 && len <= 250.0)
+                    info.shadowLengthKm = len;
+            }
+        }
+    }
+    return info;
 }
 
 QString formatSelenographicCoord(const SelenographicCoord& coord)
@@ -906,31 +993,6 @@ std::vector<ProjectedLunarFeature> projectVisibleLunarFeatures(
         }
     }
     return out;
-}
-
-int hitTestLunarFeature(const std::vector<ProjectedLunarFeature>& features, QPointF framePos, double maxDistancePx)
-{
-    int best = -1;
-    double bestScore = maxDistancePx;
-    for (int i = 0; i < static_cast<int>(features.size()); ++i)
-    {
-        const auto& p = features[static_cast<size_t>(i)];
-        const double dist = std::hypot(framePos.x() - p.position.x(), framePos.y() - p.position.y());
-        // Allow clicking anywhere inside a labeled crater's visible rim or near its center.
-        const double hitRadius = p.feature->kind == LunarFeatureKind::Crater
-            ? std::clamp(p.radiusPx, 12.0, 48.0)
-            : maxDistancePx;
-        if (dist <= std::max(maxDistancePx, hitRadius))
-        {
-            const double effective = dist - (p.labelVisible ? 6.0 : 0.0);
-            if (effective < bestScore)
-            {
-                bestScore = effective;
-                best = i;
-            }
-        }
-    }
-    return best;
 }
 
 // Private state for LunarAtlasTracker so OpenCV matrices stay out of the public header.

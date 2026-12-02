@@ -13,6 +13,7 @@
 #include <QtCore/QString>
 #include <QtGui/QImage>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -247,11 +248,82 @@ struct AtlasAnchorMatch
     int maxLabels = 45);
 
 // Finds the closest projected feature near framePos (in native frame pixels), or -1.
-[[nodiscard]] int hitTestLunarFeature(const std::vector<ProjectedLunarFeature>& features,
-    QPointF framePos, double maxDistancePx = 28.0);
+[[nodiscard]] inline int hitTestLunarFeature(const std::vector<ProjectedLunarFeature>& features,
+    QPointF framePos, double maxDistancePx = 28.0)
+{
+    int best = -1;
+    double bestScore = maxDistancePx;
+    for (int i = 0; i < static_cast<int>(features.size()); ++i)
+    {
+        const auto& p = features[static_cast<size_t>(i)];
+        if (!p.feature) continue;
+        const double dist = std::hypot(framePos.x() - p.position.x(), framePos.y() - p.position.y());
+        // Allow clicking anywhere inside a labeled crater's visible rim or near its center.
+        const double hitRadius = p.feature->kind == LunarFeatureKind::Crater
+            ? std::clamp(p.radiusPx, 12.0, 48.0)
+            : maxDistancePx;
+        if (dist <= std::max(maxDistancePx, hitRadius))
+        {
+            const double effective = dist - (p.labelVisible ? 6.0 : 0.0);
+            if (effective < bestScore)
+            {
+                bestScore = effective;
+                best = i;
+            }
+        }
+    }
+    return best;
+}
 
 // Spherical surface distance in km between two selenographic positions.
 [[nodiscard]] double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg);
+
+// One neighboring catalog feature relative to a queried lunar position.
+struct NearbyLunarFeature
+{
+    const LunarFeature* feature{nullptr};
+    double distanceKm{0.0};
+    double bearingDeg{0.0}; // 0=North, 90=East, 180=South, 270=West
+    QString compass;        // 8-wind direction label (e.g. "NE", "SW")
+};
+
+// Finds up to maxCount nearest catalog features to (lonDeg, latDeg), excluding exclude.
+[[nodiscard]] std::vector<NearbyLunarFeature> nearestLunarFeatures(
+    double lonDeg, double latDeg, const LunarFeature* exclude = nullptr, int maxCount = 3);
+
+// Solar lighting, estimated shadow cast, and terminator timing for a lunar location.
+struct LunarFeatureSolarInfo
+{
+    bool hasSun{false};
+    double sunAltitudeDeg{0.0};
+    double sunAzimuthDeg{0.0};             // Direction toward the Sun (0=N, 90=E)
+    QString sunCompass;                    // Direction toward the Sun (e.g. "E")
+    QString shadowCompass;                 // Direction shadows fall (opposite sunCompass)
+    std::optional<double> shadowLengthKm;  // Estimated shadow length from depth/relief
+    double sunriseAgeDays{0.0};            // Mean lunar age (0..29.53 d) when morning terminator crosses lon
+    double sunsetAgeDays{0.0};             // Mean lunar age (0..29.53 d) when evening terminator crosses lon
+};
+
+// Computes lighting, shadow length/direction, and sunrise/sunset terminator ages.
+[[nodiscard]] LunarFeatureSolarInfo computeLunarFeatureSolarInfo(
+    const LunarView& view, double lonDeg, double latDeg, double reliefOrDepthKm = 0.0);
+
+// Local NASA LRO/LOLA topography and close-up reference image sampled around a
+// selenographic position for the Lunar Atlas feature inspector.
+struct LunarFeatureSurfaceData
+{
+    bool valid{false};
+    double centerElevationKm{0.0}; // Elevation at center relative to 1737.4 km mean lunar sphere
+    double minElevationKm{0.0};    // Minimum elevation within the feature footprint
+    double maxElevationKm{0.0};    // Maximum elevation within the feature footprint
+    double reliefKm{0.0};          // maxElevationKm - minElevationKm
+    double centerSlopeDeg{0.0};    // Local surface slope in degrees at center
+    double profileSpanKm{0.0};     // West-to-East cross-section span in km
+    std::vector<double> profileKm; // Sampled W->E elevation profile (km relative to mean sphere)
+    double imageSpanKm{0.0};       // Ground width/height covered by referenceImage in km
+    bool usedLiveSun{false};       // True when shaded using the solved view's live Sun vector
+    QImage referenceImage;         // North-up shaded NASA LRO/LOLA close-up image
+};
 
 // Formats selenographic coordinates as e.g. "14.55° S, 39.16° E".
 [[nodiscard]] QString formatSelenographicCoord(const SelenographicCoord& coord);

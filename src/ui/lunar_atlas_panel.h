@@ -1,12 +1,15 @@
 #pragma once
 
-// Dedicated dock panel for the Lunar Atlas workspace: trigger on-demand or
-// settle-triggered online Moon plate solving (SkySolver), toggle live overlay
-// layers, inspect selenographic coordinates and crater/feature details under
-// the cursor, and jump to visible features in the current camera view.
+// Dedicated dock panel and floating feature inspector card for the Lunar Atlas
+// workspace: trigger on-demand or settle-triggered Moon plate solving, toggle
+// live overlay layers (including hiding stabilization/guide lock boxes in Lunar
+// Atlas mode), inspect selenographic coordinates, NASA LRO/LOLA topography,
+// elevation profiles, lighting/shadow details, and nearby features.
 
 #include "display/lunar_atlas.h"
 
+#include <QtCore/QPointF>
+#include <QtWidgets/QFrame>
 #include <QtWidgets/QWidget>
 
 #include <optional>
@@ -17,6 +20,7 @@ class QComboBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
+class QToolButton;
 
 // Solver backend choice for the Lunar Atlas workspace.
 enum class LunarAtlasSolverMode
@@ -26,8 +30,71 @@ enum class LunarAtlasSolverMode
     SkySolverOnline
 };
 
+// Complete inspection payload for a selected lunar feature, combining catalog
+// attributes, live plate-solve geometry/solar angles, neighboring catalog
+// features, and local NASA LRO/LOLA topography and shaded imagery.
+struct LunarFeatureDetails
+{
+    ProjectedLunarFeature projected;
+    LunarFeatureSolarInfo solar;
+    std::vector<NearbyLunarFeature> nearby;
+    LunarFeatureSurfaceData surface;
+};
+
+// Compact custom-painted West-to-East LOLA elevation cross-section sparkline
+// shared by the Lunar Atlas dock panel and the floating preview feature card.
+class LunarElevationProfileWidget : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit LunarElevationProfileWidget(QWidget* parent = nullptr);
+
+    void setProfile(const std::vector<double>& profileKm, double spanKm);
+    void clear();
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    std::vector<double> profileKm_;
+    double spanKm_{0.0};
+};
+
+// Floating on-preview feature inspector card shown when the observer clicks a
+// lunar feature in Lunar Atlas mode. Styled from the active application palette
+// so Dark, Red night vision, and System themes all remain legible.
+class LunarFeaturePopup : public QFrame
+{
+    Q_OBJECT
+
+public:
+    explicit LunarFeaturePopup(QWidget* parent = nullptr);
+
+    void setFeatureDetails(const LunarFeatureDetails& details);
+    void positionNear(QPointF anchorWidgetPos, const QRect& bounds);
+
+signals:
+    void closed();
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+
+private:
+    QLabel* titleLabel_{nullptr};
+    QToolButton* closeButton_{nullptr};
+    QLabel* thumbnailLabel_{nullptr};
+    QLabel* thumbnailCaptionLabel_{nullptr};
+    QLabel* metaLabel_{nullptr};
+    LunarElevationProfileWidget* profileWidget_{nullptr};
+    QLabel* nearbyLabel_{nullptr};
+    QLabel* noteLabel_{nullptr};
+};
+
 // Dock panel for the Lunar Atlas workspace showing solve controls, live coordinates,
-// feature details, overlay layer toggles, and visible lunar features.
+// enriched feature details, overlay layer toggles, and visible lunar features.
 class LunarAtlasPanel : public QWidget
 {
     Q_OBJECT
@@ -41,6 +108,8 @@ public:
     [[nodiscard]] bool autoIdentifyOnSettle() const;
     [[nodiscard]] bool saveWithRecording() const;
     void setSaveWithRecording(bool enabled);
+    [[nodiscard]] bool hideStabilizationLock() const;
+    void setHideStabilizationLock(bool hide);
 
     void setStreamRunning(bool running);
     void setIdentifyAllowed(bool allowed);
@@ -49,14 +118,17 @@ public:
     void setSolution(const std::optional<LunarView>& view, std::optional<double> arcsecPerPixel);
     void setVisibleFeatures(const std::vector<ProjectedLunarFeature>& features, int selectedIndex);
     void setSelectedFeature(const std::optional<ProjectedLunarFeature>& feature);
+    void setSelectedFeatureDetails(const std::optional<LunarFeatureDetails>& details);
     void setCursorReadout(const std::optional<SelenographicCoord>& coord,
-        std::optional<double> solarElevationDeg, const QString& nearestName = {});
+        std::optional<double> solarElevationDeg, const QString& nearestName = {},
+        std::optional<double> elevationKm = std::nullopt);
 
 signals:
     void identifyRequested();
     void clearOverlayRequested();
     void autoIdentifyToggled(bool enabled);
     void filterChanged(const LunarAtlasFilter& filter);
+    void hideStabilizationLockToggled(bool hide);
     void featureListSelected(int featureIndex);
 
 private:
@@ -73,7 +145,11 @@ private:
     QLabel* cursorLabel_{nullptr};
 
     QLabel* featureTitleLabel_{nullptr};
+    QLabel* featureThumbLabel_{nullptr};
+    QLabel* featureThumbCaption_{nullptr};
+    LunarElevationProfileWidget* featureProfileWidget_{nullptr};
     QLabel* featureMetaLabel_{nullptr};
+    QLabel* featureNearbyLabel_{nullptr};
     QLabel* featureNoteLabel_{nullptr};
 
     QCheckBox* showCratersCheck_{nullptr};
@@ -82,6 +158,7 @@ private:
     QCheckBox* showLandersCheck_{nullptr};
     QCheckBox* showGridCheck_{nullptr};
     QCheckBox* showRingsCheck_{nullptr};
+    QCheckBox* hideStabilizationLockCheck_{nullptr};
 
     QListWidget* featureList_{nullptr};
     bool streamRunning_{false};

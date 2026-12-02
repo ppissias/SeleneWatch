@@ -56,6 +56,8 @@ void PreviewWidget::clear()
     pan_ = {0.0, 0.0};
     displayShift_ = {0.0, 0.0};
     panning_ = false;
+    hoveringAtlasFeature_ = false;
+    atlasLabelRects_.clear();
     updateIdleCursor();
     update();
 }
@@ -82,6 +84,34 @@ void PreviewWidget::setPixelSelectionEnabled(bool enabled)
     pixelSelectionEnabled_ = enabled;
     if (!enabled) selected_.reset();
     updateIdleCursor();
+    update();
+}
+
+void PreviewWidget::setAtlasInspectMode(bool enabled)
+{
+    if (atlasInspectMode_ == enabled) return;
+    atlasInspectMode_ = enabled;
+    if (enabled)
+    {
+        selected_.reset();
+        setToolTip("Click a labeled lunar feature (marker, crater ring, or name) to inspect topography and details; "
+            "click elsewhere to dismiss. Use the mouse wheel to zoom and drag to pan.");
+    }
+    else
+    {
+        hoveringAtlasFeature_ = false;
+        setToolTip("Click the image to select a pixel for a test flash. Use the mouse wheel to zoom and drag to pan while "
+            "zoomed. Choose a draw tool (Draw lock box, Draw earthshine box, Select lunar anchor, or Draw mask) to drag a "
+            "box on the frame; right- or middle-drag still pans. Coordinates refer to the original frame.");
+    }
+    updateIdleCursor();
+    update();
+}
+
+void PreviewWidget::setHideLockOverlays(bool hide)
+{
+    if (hideLockOverlays_ == hide) return;
+    hideLockOverlays_ = hide;
     update();
 }
 
@@ -197,14 +227,65 @@ void PreviewWidget::setLunarAtlasOverlay(std::optional<LunarAtlasOverlay> overla
 {
     const bool active = overlay.has_value() && overlay->view.valid;
     lunarAtlasOverlay_ = std::move(overlay);
+    if (!active)
+    {
+        atlasLabelRects_.clear();
+        if (hoveringAtlasFeature_)
+        {
+            hoveringAtlasFeature_ = false;
+            updateIdleCursor();
+        }
+    }
     setMouseTracking(active);
     update();
 }
 
+int PreviewWidget::hitTestAtlasFeatureAtWidgetPos(QPointF widgetPos) const
+{
+    if (!lunarAtlasOverlay_ || !lunarAtlasOverlay_->view.valid || image_.isNull())
+        return -1;
+    // 1. Check rendered label pills first (topmost drawn pill wins).
+    for (auto it = atlasLabelRects_.rbegin(); it != atlasLabelRects_.rend(); ++it)
+    {
+        if (it->second.adjusted(-2.0, -2.0, 2.0, 2.0).contains(widgetPos))
+            return it->first;
+    }
+    // 2. Fall back to feature center / crater rim hit-testing in frame pixels.
+    const auto fp = framePosition(widgetPos);
+    if (!fp)
+        return -1;
+    const QRectF display = displayImageRect();
+    const double scale = (display.width() > 0.0 && image_.width() > 0)
+        ? (display.width() / static_cast<double>(image_.width()))
+        : 1.0;
+    const double maxDistFramePx = std::clamp(26.0 / std::max(0.25, scale), 14.0, 48.0);
+    return hitTestLunarFeature(lunarAtlasOverlay_->features, QPointF(fp->x(), fp->y()), maxDistFramePx);
+}
+
+std::optional<QPointF> PreviewWidget::frameToWidget(QPointF framePos) const
+{
+    if (image_.isNull() || image_.width() <= 0 || image_.height() <= 0)
+        return std::nullopt;
+    const QRectF display = displayImageRect();
+    if (display.isEmpty())
+        return std::nullopt;
+    const double sx = display.width() / static_cast<double>(image_.width());
+    const double sy = display.height() / static_cast<double>(image_.height());
+    return QPointF(display.x() + framePos.x() * sx, display.y() + framePos.y() * sy);
+}
+
 void PreviewWidget::leaveEvent(QEvent* event)
 {
+    if (hoveringAtlasFeature_)
+    {
+        hoveringAtlasFeature_ = false;
+        updateIdleCursor();
+    }
     if (lunarAtlasOverlay_)
+    {
+        emit atlasFeatureHovered(-1);
         emit cursorFrameMoved(std::nullopt);
+    }
     QWidget::leaveEvent(event);
 }
 
@@ -269,7 +350,9 @@ void PreviewWidget::updateIdleCursor()
 {
     if (panning_ || leftPanning_) setCursor(Qt::ClosedHandCursor);
     else if (dragMode_ == DragMode::Region) setCursor(Qt::CrossCursor);
+    else if (atlasInspectMode_ && hoveringAtlasFeature_) setCursor(Qt::PointingHandCursor);
     else if (canPan()) setCursor(Qt::OpenHandCursor);
+    else if (atlasInspectMode_) setCursor(Qt::ArrowCursor);
     else setCursor(pixelSelectionEnabled_ ? Qt::CrossCursor : Qt::ArrowCursor);
 }
 
@@ -430,24 +513,27 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
             painter.setPen(QPen(QColor("#ff99dd"), 1.5, Qt::DashDotLine));
             painter.drawRect(toWidget(*anchorBox_));
         }
-        if (autoStabilizeBox_ && autoStabilizeBox_->isValid() && !lockBox_)
+        if (!hideLockOverlays_)
         {
-            const QColor col("#f0c04a");
-            const QRectF r = toWidget(*autoStabilizeBox_);
-            painter.setPen(QPen(col, 1.5, Qt::DashLine));
-            painter.drawRect(r);
-            drawBoxLabel(painter, r, autoStabilizeLabel_.isEmpty() ? QString("Auto stabilize") : autoStabilizeLabel_, col);
-        }
-        if (lockBox_)
-        {
-            painter.setPen(QPen(QColor(kLockColour), 1, Qt::DashLine));
-            painter.drawRect(toWidget(*lockBox_));
-            drawBoxLabel(painter, toWidget(*lockBox_), "Guiding lock", QColor(kLockColour));
-        }
-        if (foundBox_)
-        {
-            painter.setPen(QPen(foundValid_ ? QColor("#66ff88") : QColor("#ffaa33"), 2));
-            painter.drawRect(toWidget(*foundBox_));
+            if (autoStabilizeBox_ && autoStabilizeBox_->isValid() && !lockBox_)
+            {
+                const QColor col("#f0c04a");
+                const QRectF r = toWidget(*autoStabilizeBox_);
+                painter.setPen(QPen(col, 1.5, Qt::DashLine));
+                painter.drawRect(r);
+                drawBoxLabel(painter, r, autoStabilizeLabel_.isEmpty() ? QString("Auto stabilize") : autoStabilizeLabel_, col);
+            }
+            if (lockBox_)
+            {
+                painter.setPen(QPen(QColor(kLockColour), 1, Qt::DashLine));
+                painter.drawRect(toWidget(*lockBox_));
+                drawBoxLabel(painter, toWidget(*lockBox_), "Guiding lock", QColor(kLockColour));
+            }
+            if (foundBox_)
+            {
+                painter.setPen(QPen(foundValid_ ? QColor("#66ff88") : QColor("#ffaa33"), 2));
+                painter.drawRect(toWidget(*foundBox_));
+            }
         }
         if (dragging_ && pressPosition_)
         {
@@ -457,8 +543,10 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         painter.restore();
     }
     if (lunarAtlasOverlay_ && lunarAtlasOverlay_->view.valid && !image_.isNull())
-        paintLunarAtlasOverlay(painter, display, visibleImage, image_.size(), *lunarAtlasOverlay_);
-    if (selected_)
+        paintLunarAtlasOverlay(painter, display, visibleImage, image_.size(), *lunarAtlasOverlay_, 0, &atlasLabelRects_);
+    else
+        atlasLabelRects_.clear();
+    if (selected_ && !atlasInspectMode_)
     {
         const QPointF centre(display.x() + (selected_->x() + 0.5) * display.width() / image_.width(),
             display.y() + (selected_->y() + 0.5) * display.height() / image_.height());
@@ -559,9 +647,9 @@ void PreviewWidget::mousePressEvent(QMouseEvent* event)
         event->accept();
         return;
     }
-    if (event->button() == Qt::LeftButton && framePosition(event->position()))
+    if (event->button() == Qt::LeftButton && (framePosition(event->position()) || (atlasInspectMode_ && dragMode_ == DragMode::Pan)))
     {
-        if (dragMode_ == DragMode::Pan && !pixelSelectionEnabled_ && canPan())
+        if (dragMode_ == DragMode::Pan && !pixelSelectionEnabled_ && !atlasInspectMode_ && canPan())
         {
             leftPanning_ = true;
             panLastPos_ = event->position();
@@ -635,7 +723,17 @@ void PreviewWidget::mouseMoveEvent(QMouseEvent* event)
         return;
     }
     if (lunarAtlasOverlay_ && lunarAtlasOverlay_->view.valid)
+    {
+        const int hit = hitTestAtlasFeatureAtWidgetPos(event->position());
+        const bool overFeature = (hit >= 0);
+        if (overFeature != hoveringAtlasFeature_)
+        {
+            hoveringAtlasFeature_ = overFeature;
+            updateIdleCursor();
+        }
+        emit atlasFeatureHovered(hit);
         emit cursorFrameMoved(framePosition(event->position()));
+    }
     QWidget::mouseMoveEvent(event);
 }
 
@@ -674,6 +772,12 @@ void PreviewWidget::mouseReleaseEvent(QMouseEvent* event)
             const QRect region = dragRegion(press, event->position());
             if (!region.isEmpty()) emit regionSelected(region);
         }
+        return;
+    }
+    if (atlasInspectMode_)
+    {
+        const int hit = hitTestAtlasFeatureAtWidgetPos(event->position());
+        emit atlasInspectClicked(framePosition(event->position()), event->position(), hit);
         return;
     }
     if (!pixelSelectionEnabled_) return;

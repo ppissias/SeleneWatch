@@ -20,6 +20,7 @@ private slots:
     void zoomPanAndCoordinateAccuracy();
     void leftDragPansByDefaultAndDrawsOnlyInRegionMode();
     void stabilizedDisplayShiftMovesRenderedPixelsAndMapsClicks();
+    void atlasInspectModeClicksNeverPlaceCrosshairAndHideLockOverlaysWorks();
 };
 
 void PreviewWidgetTest::mapsTheWholeImageIncludingItsLastPixel()
@@ -258,6 +259,100 @@ void PreviewWidgetTest::stabilizedDisplayShiftMovesRenderedPixelsAndMapsClicks()
     const auto rawPos = preview.framePosition(QPointF(305.0, 245.0));
     QVERIFY(rawPos.has_value());
     QCOMPARE(*rawPos, QPoint(314, 239));
+}
+
+void PreviewWidgetTest::atlasInspectModeClicksNeverPlaceCrosshairAndHideLockOverlaysWorks()
+{
+    QImage image(640, 480, QImage::Format_RGB888);
+    image.fill(Qt::black);
+
+    PreviewWidget preview;
+    preview.resize(642, 482); // 1:1 inside 1 px border: imageRect = (1, 1, 640, 480)
+    preview.setImage(image);
+
+    // Pre-select a pixel as if coming from Flashes mode; entering Lunar Atlas inspect mode clears it.
+    QTest::mouseClick(&preview, Qt::LeftButton, Qt::NoModifier, {120, 120});
+    QVERIFY(preview.selectedPosition().has_value());
+
+    preview.setAtlasInspectMode(true);
+    QVERIFY(preview.atlasInspectMode());
+    QVERIFY(!preview.selectedPosition().has_value());
+
+    static const LunarFeature kTestCrater{
+        "Copernicus", LunarFeatureKind::Crater, -20.08, 9.62, 96.0, 3.8, "Test crater"
+    };
+    LunarAtlasOverlay overlay;
+    overlay.view.valid = true;
+    overlay.view.cx = 320.0;
+    overlay.view.cy = 240.0;
+    overlay.view.radiusPx = 220.0;
+    overlay.filter.showGrid = false;
+    overlay.filter.showLimb = false;
+    ProjectedLunarFeature pf;
+    pf.feature = &kTestCrater;
+    pf.position = QPointF(260.0, 220.0);
+    pf.radiusPx = 14.0;
+    pf.minorRatio = 0.9;
+    pf.labelVisible = true;
+    overlay.features.push_back(pf);
+    preview.setLunarAtlasOverlay(overlay);
+
+    // Render once so painted label pill rects are populated.
+    QImage rendered(preview.size(), QImage::Format_RGB32);
+    preview.render(&rendered);
+
+    QSignalSpy pixelSpy(&preview, &PreviewWidget::positionSelected);
+    QSignalSpy inspectSpy(&preview, &PreviewWidget::atlasInspectClicked);
+
+    // Click on the label pill to the right of the crater center (outside center hit radius).
+    QTest::mouseClick(&preview, Qt::LeftButton, Qt::NoModifier, {305, 221});
+    QCOMPARE(pixelSpy.count(), 0);
+    QVERIFY(!preview.selectedPosition().has_value());
+    QCOMPARE(inspectSpy.count(), 1);
+    QCOMPARE(inspectSpy.takeFirst().at(2).toInt(), 0);
+
+    // Click empty space away from the crater: still no crosshair, feature index is -1.
+    QTest::mouseClick(&preview, Qt::LeftButton, Qt::NoModifier, {80, 80});
+    QCOMPARE(pixelSpy.count(), 0);
+    QVERIFY(!preview.selectedPosition().has_value());
+    QCOMPARE(inspectSpy.count(), 1);
+    QCOMPARE(inspectSpy.takeFirst().at(2).toInt(), -1);
+
+    // Hide lock overlays hides both Guiding lock (lockBox/foundBox) and standalone Auto stabilize box.
+    const auto hasNonBlackIn = [](const QImage& img, const QRect& r) {
+        for (int y = r.top(); y <= r.bottom(); ++y)
+            for (int x = r.left(); x <= r.right(); ++x)
+                if (img.pixelColor(x, y) != QColor(Qt::black))
+                    return true;
+        return false;
+    };
+
+    preview.setLunarAtlasOverlay(std::nullopt);
+    preview.setLockBoxes(QRect(100, 100, 60, 60), QRectF(104, 104, 60, 60), true);
+    preview.setAutoStabilizeBox(QRectF(200, 200, 60, 60), "Auto stabilize");
+
+    QImage withLocks(preview.size(), QImage::Format_RGB32);
+    preview.render(&withLocks);
+    QVERIFY(hasNonBlackIn(withLocks, QRect(98, 98, 70, 70)));
+
+    preview.setHideLockOverlays(true);
+    QVERIFY(preview.hideLockOverlays());
+    QImage withoutLocks(preview.size(), QImage::Format_RGB32);
+    preview.render(&withoutLocks);
+    QVERIFY(!hasNonBlackIn(withoutLocks, QRect(98, 98, 70, 70)));
+    QVERIFY(!hasNonBlackIn(withoutLocks, QRect(198, 198, 70, 70)));
+
+    // Also verify standalone Auto stabilize box alone is hidden when hideLockOverlays is true.
+    preview.setLockBoxes({}, {}, false);
+    preview.setHideLockOverlays(false);
+    QImage withAutoOnly(preview.size(), QImage::Format_RGB32);
+    preview.render(&withAutoOnly);
+    QVERIFY(hasNonBlackIn(withAutoOnly, QRect(198, 198, 70, 70)));
+
+    preview.setHideLockOverlays(true);
+    QImage withoutAutoOnly(preview.size(), QImage::Format_RGB32);
+    preview.render(&withoutAutoOnly);
+    QVERIFY(!hasNonBlackIn(withoutAutoOnly, QRect(198, 198, 70, 70)));
 }
 
 QTEST_MAIN(PreviewWidgetTest)

@@ -84,6 +84,15 @@ public:
         double radiusPx, int width, int height, bool shaded = true,
         double rotationDeg = 0.0, int parity = 1);
 
+    // Thread-safe, non-blocking LOLA elevation query (km relative to 1737.4 km mean sphere).
+    // Returns empty if the NASA maps are not loaded yet or the point is outside nearside bounds.
+    [[nodiscard]] std::optional<double> sampleElevationKm(double lonDeg, double latDeg) const;
+
+    // Thread-safe, non-blocking NASA LRO/LOLA close-up topography and shaded reference patch
+    // centered on (lonDeg, latDeg) for the Lunar Atlas feature inspector.
+    [[nodiscard]] LunarFeatureSurfaceData inspectRegion(double lonDeg, double latDeg,
+        double diameterKm, const LunarView* view = nullptr, int patchSizePx = 156) const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

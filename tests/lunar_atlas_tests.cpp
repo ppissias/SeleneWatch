@@ -1521,6 +1521,126 @@ private slots:
         QVERIFY(cancelledView.error.contains("cancelled", Qt::CaseInsensitive));
     }
 
+    // Verifies local NASA LRO/LOLA topography sampling, elevation profiles, solar/terminator
+    // metadata, neighbor search, inspect click mode, and Lunar-Atlas-only lock hiding.
+    void featureInspectorTopographyAndHideStabilizationLock()
+    {
+        // 1. Catalog integrity: no duplicate feature names.
+        QSet<QString> seenNames;
+        for (const LunarFeature& f : lunarCatalog())
+        {
+            const QString n = QString::fromUtf8(f.name);
+            QVERIFY2(!seenNames.contains(n), qPrintable("Duplicate catalog feature: " + n));
+            seenNames.insert(n);
+        }
+
+        // 2. Nearest neighbors & solar/terminator calculations for Copernicus.
+        const LunarFeature* copernicus = nullptr;
+        for (const LunarFeature& f : lunarCatalog())
+        {
+            if (QString::fromUtf8(f.name) == "Copernicus")
+            {
+                copernicus = &f;
+                break;
+            }
+        }
+        QVERIFY(copernicus != nullptr);
+        const auto nearby = nearestLunarFeatures(copernicus->lonDeg, copernicus->latDeg, copernicus, 3);
+        QCOMPARE(static_cast<int>(nearby.size()), 3);
+        QVERIFY(nearby[0].distanceKm > 50.0 && nearby[0].distanceKm <= nearby[1].distanceKm);
+        QVERIFY(nearby[1].distanceKm <= nearby[2].distanceKm);
+        for (const auto& nb : nearby)
+        {
+            QVERIFY(nb.feature != copernicus);
+            QVERIFY(!nb.compass.isEmpty());
+        }
+
+        LunarView sunlitView;
+        sunlitView.valid = true;
+        sunlitView.hasSun = true;
+        sunlitView.sunLonDeg = 40.0; // Morning Sun east of Copernicus (-20 deg)
+        sunlitView.sunLatDeg = 0.0;
+        const LunarFeatureSolarInfo solar = computeLunarFeatureSolarInfo(
+            sunlitView, copernicus->lonDeg, copernicus->latDeg, copernicus->depthKm);
+        QVERIFY(solar.hasSun);
+        QVERIFY(solar.sunAltitudeDeg > 20.0 && solar.sunAltitudeDeg < 40.0);
+        QCOMPARE(solar.sunCompass, QStringLiteral("E"));
+        QCOMPARE(solar.shadowCompass, QStringLiteral("W"));
+        QVERIFY(solar.shadowLengthKm.has_value() && *solar.shadowLengthKm > 3.0 && *solar.shadowLengthKm < 20.0);
+        // Copernicus (-20 deg lon) hits local sunrise near lunar day ~9.0.
+        QVERIFY(std::abs(solar.sunriseAgeDays - 9.0) < 0.3);
+
+        // 3. NASA LRO/LOLA elevation & close-up inspection on Tycho.
+        LocalLunarSolver solver;
+        QString mapErr;
+        QVERIFY2(solver.loadMaps({}, &mapErr), qPrintable(mapErr));
+        const auto tychoElev = solver.sampleElevationKm(-11.22, -43.30);
+        QVERIFY(tychoElev.has_value());
+        QVERIFY(*tychoElev > -8.0 && *tychoElev < 8.0);
+
+        const LunarFeatureSurfaceData surf = solver.inspectRegion(-11.22, -43.30, 85.0, &sunlitView, 140);
+        QVERIFY(surf.valid);
+        QVERIFY2(surf.reliefKm > 2.0, qPrintable(QString("Expected Tycho relief > 2 km, got %1").arg(surf.reliefKm)));
+        QVERIFY(surf.maxElevationKm > surf.minElevationKm);
+        QCOMPARE(static_cast<int>(surf.profileKm.size()), 65);
+        QCOMPARE(surf.referenceImage.size(), QSize(140, 140));
+
+        // 4. MainWindow Lunar Atlas inspect mode, floating card, and Lunar-Atlas-only lock hiding.
+        QCoreApplication::setOrganizationName("SeleneWatchTests");
+        QCoreApplication::setApplicationName("SeleneWatchAtlasInspectTest");
+        QSettings().clear();
+        QTemporaryDir tempOut;
+        MainWindow win(nullptr, tempOut.path());
+        win.resize(1280, 800);
+
+        auto* atlasBtn = win.findChild<QToolButton*>("workspaceAtlasButton");
+        auto* flashesBtn = win.findChild<QToolButton*>("workspaceFlashesButton");
+        auto* preview = win.findChild<PreviewWidget*>("previewWidget");
+        auto* hideLockCheck = win.findChild<QCheckBox*>("atlasHideStabilizationLockCheck");
+        auto* popup = win.findChild<LunarFeaturePopup*>("atlasFeaturePopup");
+        QVERIFY(atlasBtn && flashesBtn && preview && hideLockCheck && popup);
+
+        // Default workspace (Flashes): inspect mode off, lock overlays visible.
+        QVERIFY(!preview->atlasInspectMode());
+        QVERIFY(!preview->hideLockOverlays());
+        QVERIFY(!hideLockCheck->isChecked());
+
+        // Switching to Lunar Atlas enables inspect click mode (no crosshair).
+        atlasBtn->click();
+        QVERIFY(preview->atlasInspectMode());
+        QVERIFY(!preview->hideLockOverlays());
+
+        // Ticking "Hide stabilization lock" hides lock overlays in Lunar Atlas mode...
+        hideLockCheck->setChecked(true);
+        QVERIFY(preview->hideLockOverlays());
+
+        // ...switching back to Flashes immediately restores lock overlays & normal click mode...
+        flashesBtn->click();
+        QVERIFY(!preview->atlasInspectMode());
+        QVERIFY(!preview->hideLockOverlays());
+
+        // ...and returning to Lunar Atlas restores both inspect mode and hidden lock preference.
+        atlasBtn->click();
+        QVERIFY(preview->atlasInspectMode());
+        QVERIFY(preview->hideLockOverlays());
+
+        // Verify LunarFeaturePopup displays rich details and clamps inside preview bounds.
+        LunarFeatureDetails details;
+        details.projected.feature = copernicus;
+        details.projected.position = QPointF(300.0, 200.0);
+        details.projected.radiusPx = 22.0;
+        details.projected.minorRatio = 0.88;
+        details.projected.angularDiameterArcsec = 51.5;
+        details.solar = solar;
+        details.nearby = nearby;
+        details.surface = surf;
+        popup->setFeatureDetails(details);
+        popup->positionNear(QPointF(10.0, 10.0), QRect(0, 0, 800, 600));
+        QVERIFY(popup->x() >= 10 && popup->y() >= 10);
+        QVERIFY(popup->geometry().right() <= 790);
+        QSettings().clear();
+    }
+
     // Opt-in end-to-end check driving the real MainWindow in Lunar Atlas mode against
     // local lunar recordings and live SkySolver HTTPS. Skipped in normal offline CTest.
     void liveRealLunarVideosWhenEnabled()

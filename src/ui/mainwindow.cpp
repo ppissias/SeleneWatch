@@ -1427,6 +1427,7 @@ void MainWindow::selectWorkspace(Workspace workspace)
         ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
     else
         updateLunarAtlasOverlay(true);
+    syncLunarAtlasPreviewMode();
     updateTimelapseWorkspaceUi();
     syncWorkspaceButtons();
     syncToolButtons();
@@ -1541,6 +1542,7 @@ void MainWindow::applyTarget()
     }
     if (workspace_ != Workspace::LunarAtlas)
         ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
+    syncLunarAtlasPreviewMode();
     updateTimelapseWorkspaceUi();
     syncToolButtons();
     // Feature-26: each target has its own aim; the earthshine outline is the Moon's.

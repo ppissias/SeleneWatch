@@ -46,6 +46,14 @@ public:
     [[nodiscard]] DragMode dragMode() const { return dragMode_; }
     void setPixelSelectionEnabled(bool enabled);
     [[nodiscard]] bool pixelSelectionEnabled() const { return pixelSelectionEnabled_; }
+    // Lunar Atlas inspect mode: left-clicks inspect features (markers, rings, or
+    // label pills) via atlasInspectClicked without leaving a test-flash crosshair.
+    void setAtlasInspectMode(bool enabled);
+    [[nodiscard]] bool atlasInspectMode() const { return atlasInspectMode_; }
+    // Hides the standalone Auto stabilize and Guiding lock boxes visually on the
+    // preview (used in Lunar Atlas mode) while tracking/guiding keep running.
+    void setHideLockOverlays(bool hide);
+    [[nodiscard]] bool hideLockOverlays() const { return hideLockOverlays_; }
     void setFitToWindow();
     void setZoom(double factor);
     void setZoomAndPan(double factor, QPointF panOffset);
@@ -82,6 +90,8 @@ public:
     void setTuneArea(QImage cells, int cellSize, std::optional<QRect> box);
     // Live Lunar Atlas overlay (crater rings, labels, grid, limb) in native frame coordinates.
     void setLunarAtlasOverlay(std::optional<LunarAtlasOverlay> overlay);
+    [[nodiscard]] int hitTestAtlasFeatureAtWidgetPos(QPointF widgetPos) const;
+    [[nodiscard]] std::optional<QPointF> frameToWidget(QPointF framePos) const;
     [[nodiscard]] std::optional<QPoint> selectedPosition() const;
     [[nodiscard]] std::optional<QPoint> framePosition(QPointF widgetPosition) const;
     [[nodiscard]] QRect imageRect() const;
@@ -94,6 +104,10 @@ signals:
     void zoomChanged(double effectiveZoom, bool fitToWindow);
     void viewChanged(bool fitToWindow, double zoom, QPointF panOffset);
     void cursorFrameMoved(std::optional<QPoint> framePosition);
+    // Emitted on short left-clicks in Lunar Atlas inspect mode (never places selected_).
+    void atlasInspectClicked(std::optional<QPoint> framePosition, QPointF widgetPosition, int featureIndex);
+    // Emitted on hover changes over Lunar Atlas features (marker, crater ring, or label pill).
+    void atlasFeatureHovered(int featureIndex);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -133,6 +147,9 @@ private:
     QColor dragColour_{kLockColour};
     DragMode dragMode_{DragMode::Pan};
     bool pixelSelectionEnabled_{true};
+    bool atlasInspectMode_{false};
+    bool hideLockOverlays_{false};
+    bool hoveringAtlasFeature_{false};
     // A left press on the image, and whether it has become a region drag or pan.
     std::optional<QPointF> pressPosition_;
     QPointF dragPosition_;
@@ -146,4 +163,5 @@ private:
     bool panning_{false};
     QPointF panLastPos_;
     std::optional<LunarAtlasOverlay> lunarAtlasOverlay_;
+    mutable std::vector<std::pair<int, QRectF>> atlasLabelRects_;
 };
