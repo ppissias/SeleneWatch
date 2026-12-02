@@ -632,6 +632,13 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     featureNoteLabel_->setWordWrap(true);
     featureNoteLabel_->hide();
     infoLayout->addWidget(featureNoteLabel_);
+
+    topographyNoteLabel_ = new QLabel(infoBox);
+    topographyNoteLabel_->setObjectName("atlasTopographyNoteLabel");
+    topographyNoteLabel_->setWordWrap(true);
+    topographyNoteLabel_->setProperty("secondaryLabel", true);
+    topographyNoteLabel_->hide();
+    infoLayout->addWidget(topographyNoteLabel_);
     root->addWidget(infoBox);
 
     // --- Overlay Layers ---
@@ -706,7 +713,9 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     connect(featureList_, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0) return;
         const QListWidgetItem* item = featureList_->item(row);
-        if (item) emit featureListSelected(item->data(Qt::UserRole).toInt());
+        if (!item) return;
+        const auto* feature = reinterpret_cast<const LunarFeature*>(item->data(Qt::UserRole).value<quintptr>());
+        emit featureListSelected(feature);
     });
 }
 
@@ -831,7 +840,8 @@ void LunarAtlasPanel::setSolution(const std::optional<LunarView>& view, std::opt
     solutionLabel_->setText(lines.join('\n'));
 }
 
-void LunarAtlasPanel::setVisibleFeatures(const std::vector<ProjectedLunarFeature>& features, int selectedIndex)
+void LunarAtlasPanel::setVisibleFeatures(const std::vector<ProjectedLunarFeature>& features,
+    const LunarFeature* selectedFeature)
 {
     const QSignalBlocker blocked(featureList_);
     featureList_->clear();
@@ -846,12 +856,20 @@ void LunarAtlasPanel::setVisibleFeatures(const std::vector<ProjectedLunarFeature
         else
             label += QString("  [%1]").arg(lunarFeatureKindName(p.feature->kind));
         auto* item = new QListWidgetItem(label, featureList_);
-        item->setData(Qt::UserRole, i);
-        if (i == selectedIndex)
+        item->setData(Qt::UserRole, QVariant::fromValue<quintptr>(reinterpret_cast<quintptr>(p.feature)));
+        if (selectedFeature && p.feature == selectedFeature)
             selectRow = featureList_->count() - 1;
     }
     if (selectRow >= 0)
         featureList_->setCurrentRow(selectRow);
+}
+
+void LunarAtlasPanel::setTopographyNote(const QString& note)
+{
+    if (!topographyNoteLabel_)
+        return;
+    topographyNoteLabel_->setText(note);
+    topographyNoteLabel_->setVisible(!note.isEmpty());
 }
 
 void LunarAtlasPanel::setSelectedFeature(const std::optional<ProjectedLunarFeature>& feature)

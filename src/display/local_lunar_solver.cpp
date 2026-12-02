@@ -359,6 +359,7 @@ struct LocalLunarSolver::Impl
     mutable std::mutex dataMutex;
     std::shared_ptr<const MapData> maps;
     std::atomic<bool> mapsReady{false};
+    QString defaultMapDir;
     QString loadedDir;
     cv::Mat albedo; // Shared headers into *maps for solver use under mutex
     cv::Mat gradE;
@@ -583,11 +584,19 @@ LocalLunarSolver::LocalLunarSolver()
 
 LocalLunarSolver::~LocalLunarSolver() = default;
 
+void LocalLunarSolver::setDefaultMapDirectory(QString mapDir)
+{
+    std::lock_guard<std::timed_mutex> lock(impl_->mutex);
+    impl_->defaultMapDir = std::move(mapDir);
+}
+
 bool LocalLunarSolver::loadMaps(const QString& mapDir, QString* errorOut)
 try
 {
     std::lock_guard<std::timed_mutex> lock(impl_->mutex);
-    const QString dir = mapDir.isEmpty() ? defaultLunarMapDirectory() : mapDir;
+    const QString dir = !mapDir.isEmpty()
+        ? mapDir
+        : (!impl_->defaultMapDir.isEmpty() ? impl_->defaultMapDir : defaultLunarMapDirectory());
     if (dir.isEmpty())
     {
         if (errorOut)

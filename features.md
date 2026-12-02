@@ -9,7 +9,6 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | Feature | Focus | Status |
 | --- | --- | --- |
 | [Feature-27 — Detector tuning, capture status and nightly review](#feature-27--detector-tuning-capture-status-and-nightly-review) | Explain detector feedback, show what is being saved, review a night's coverage and candidates, and validate tuning on earthshine | Item 3 (nightly review) implemented; items 1 and 2 proposed |
-| [Feature-61 — Lunar Atlas dock selection and topography retry](#feature-61--lunar-atlas-dock-selection-and-topography-retry) | Keep dock clicks tied to the displayed feature and recover from map-load failures | Proposed after review |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -43,29 +42,6 @@ Let the observer step through candidates using the existing overviews and animat
 - Exercise Preview and Monitoring with continuous recording both on and off. In each combination the banner correctly names both activities, including after recording stops or fails.
 - Review a watch with zero candidates and a watch containing a known interruption, a saved clip and an unsaved candidate. The observer can account for each outcome, open a saved preview and find their follow-up mark after reopening the night.
 - Make a representative earthshine recording the next lunar validation milestone. Replay the same span with candidate settings under consideration for Feature-26. Count candidates and clips requiring review on the original data. In separate marked trials, report flashes recovered out of those injected, with their positions, amplitudes and durations. Use both measurements when choosing an observing profile. [Open lunar calibration work](docs/feature-9-validation.md)
-
----
-
-## Feature-61 — Lunar Atlas dock selection and topography retry
-
-*Proposed on 2 December 2026 after reviewing `81c33c2`.* The follow-up review verified the original preview hit-testing, cold-start online topography and `Esc` fixes, and reproduced two remaining cases offscreen. [Feature-59 history](implemented%20features.md#feature-59--reliable-lunar-atlas-feature-inspection)
-
-### P2 — The dock can open the wrong feature after drift
-
-With a simulated 3-pixel horizontal drift, selecting **Langrenus** in **Visible features in frame** opened **Cleomedes** in **Feature info**. Tracking replaces the projected feature vector without rebuilding the list. The row still carries its old numeric index, which the selection handler applies to the new vector. Hover state can also retain an index after the projection changes. [Dock row data](src/ui/lunar_atlas_panel.cpp#L834) · [Dock selection](src/ui/mainwindow_atlas.cpp#L70) · [Overlay refresh](src/ui/mainwindow_atlas.cpp#L650)
-
-**Proposed fix.** Reuse the stable catalog identity already carried by painted preview hit targets. Give dock rows that identity and resolve it against the current projection when selected. Share that resolution between the dock and preview inspection, and retain selection and hover by identity when the projection changes. Update dock rows when feature membership or ordering changes, preserving the selected row when its feature is still present. If the selected feature leaves the frame, clear the selection and its details. [Preview identity lookup](src/ui/preview_widget.cpp#L244)
-
-### P3 — A failed map preload is silent and prevents retry
-
-With an unreadable DEM in a scratch copy, a simulated online solution succeeded but the topography was blank. After the valid DEM was restored, another successful online solve still left the thumbnail blank. The worker reports only success, and the window's attempted flag blocks later requests even after failure. [Map preload worker and request](src/ui/mainwindow_atlas.cpp#L377)
-
-**Proposed fix.** Track whether a preload is queued or running and clear that state on either outcome. Use the existing worker and `LocalLunarSolver::loadMaps` error output to report the result to the window. Show the failure under **Feature info** so the solved overlay remains useful. Let the next accepted solve retry while the maps are unavailable, with one outstanding load and no per-frame retries. When loading succeeds, refresh the current feature card, popup and cursor elevation if their view is still active. [Map loader](src/display/local_lunar_solver.cpp#L586) · [Inspector refresh](src/ui/mainwindow_atlas.cpp#L405)
-
-### Acceptance
-
-- Change the projected feature order or remove a feature at the frame edge between list creation and selection. Check that the selected row and preview open the same catalog feature, and that a row for a vanished feature cannot open its replacement. Check that a stationary cursor cannot highlight a different feature solely because the projection was reordered.
-- Simulate a successful online solve with an unreadable DEM, then restore the file and simulate another solve in the same window. Verify an actionable topography message on failure, a single retry, and a populated close-up, profile and cursor elevation after success. Use a disposable map copy and a simulated response.
 
 ---
 

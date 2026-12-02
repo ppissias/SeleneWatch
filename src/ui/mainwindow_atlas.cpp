@@ -67,9 +67,21 @@ void MainWindow::setupLunarAtlasPanel()
     connect(lunarAtlasPanel_, &LunarAtlasPanel::hideStabilizationLockToggled, this, [this](bool) {
         syncLunarAtlasPreviewMode();
     });
-    connect(lunarAtlasPanel_, &LunarAtlasPanel::featureListSelected, this, [this](int index) {
-        if (index < 0 || index >= static_cast<int>(lunarAtlasFeatures_.size()))
+    connect(lunarAtlasPanel_, &LunarAtlasPanel::featureListSelected, this, [this](const LunarFeature* feature) {
+        const int index = findProjectedLunarFeatureIndex(lunarAtlasFeatures_, feature);
+        if (index < 0)
+        {
+            lunarAtlasSelectedIndex_ = -1;
+            if (lunarAtlasPopup_)
+                lunarAtlasPopup_->hide();
+            if (lunarAtlasPanel_)
+            {
+                lunarAtlasPanel_->setSelectedFeatureDetails(std::nullopt);
+                lunarAtlasPanel_->setVisibleFeatures(lunarAtlasFeatures_, nullptr);
+            }
+            updateLunarAtlasOverlay(false);
             return;
+        }
         lunarAtlasSelectedIndex_ = index;
         const LunarFeatureDetails details = buildLunarFeatureDetails(lunarAtlasFeatures_[static_cast<size_t>(index)]);
         lunarAtlasPanel_->setSelectedFeatureDetails(details);
@@ -95,6 +107,12 @@ void MainWindow::setupLunarAtlasPanel()
         repositionLunarAtlasPopup();
     });
     syncLunarAtlasPreviewMode();
+}
+
+void MainWindow::setLunarMapDirectory(QString mapDir)
+{
+    if (lunarAtlasLocalSolver_)
+        lunarAtlasLocalSolver_->setDefaultMapDirectory(std::move(mapDir));
 }
 
 void MainWindow::syncLunarAtlasPreviewMode()
@@ -200,8 +218,9 @@ void MainWindow::clearLunarAtlas(bool keepOverlay)
         if (lunarAtlasPanel_)
         {
             lunarAtlasPanel_->setSolution(std::nullopt, savedSite().arcsecPerPixel());
-            lunarAtlasPanel_->setVisibleFeatures({}, -1);
+            lunarAtlasPanel_->setVisibleFeatures({}, nullptr);
             lunarAtlasPanel_->setSelectedFeatureDetails(std::nullopt);
+            lunarAtlasPanel_->setTopographyNote({});
             lunarAtlasPanel_->setCursorReadout(std::nullopt, std::nullopt);
         }
     }
@@ -374,27 +393,36 @@ void MainWindow::runLunarAtlasWorker()
         {
             job();
         }
-        else if (loadMapsOnly && solver)
+        else if (loadMapsOnly)
         {
-            if (solver->loadMaps())
+            QString loadErr;
+            const bool ok = solver ? solver->loadMaps({}, &loadErr) : false;
             {
-                QMetaObject::invokeMethod(this, [this] {
-                    onLunarMapsLoaded();
-                }, Qt::QueuedConnection);
+                std::lock_guard<std::mutex> lock(lunarAtlasWorkerMutex_);
+                lunarAtlasMapLoadInFlight_ = false;
             }
+            QMetaObject::invokeMethod(this, [this, ok, loadErr] {
+                onLunarMapsLoaded(ok, loadErr);
+            }, Qt::QueuedConnection);
         }
     }
 }
 
 void MainWindow::ensureLunarMapsLoadedAsync()
 {
-    if (!lunarAtlasLocalSolver_ || lunarAtlasLocalSolver_->isReady())
+    if (!lunarAtlasLocalSolver_)
         return;
+    if (lunarAtlasLocalSolver_->isReady())
+    {
+        if (lunarAtlasPanel_)
+            lunarAtlasPanel_->setTopographyNote({});
+        return;
+    }
     {
         std::lock_guard<std::mutex> lock(lunarAtlasWorkerMutex_);
-        if (lunarAtlasWorkerStop_ || lunarAtlasMapLoadAttempted_)
+        if (lunarAtlasWorkerStop_ || lunarAtlasMapLoadInFlight_)
             return;
-        lunarAtlasMapLoadAttempted_ = true;
+        lunarAtlasMapLoadInFlight_ = true;
         lunarAtlasMapLoadRequested_ = true;
         if (!lunarAtlasWorker_.joinable())
             lunarAtlasWorker_ = std::jthread([this] { runLunarAtlasWorker(); });
@@ -402,13 +430,27 @@ void MainWindow::ensureLunarMapsLoadedAsync()
     lunarAtlasWorkerCv_.notify_one();
 }
 
-void MainWindow::onLunarMapsLoaded()
+void MainWindow::onLunarMapsLoaded(bool ok, const QString& error)
 {
     if (workspace_ != Workspace::LunarAtlas || lunarAtlasOverlayHidden_
         || !lunarAtlasView_ || !lunarAtlasView_->valid)
     {
         return;
     }
+    if (!ok)
+    {
+        if (lunarAtlasPanel_)
+        {
+            const QString reason = error.isEmpty()
+                ? QStringLiteral("Bundled NASA LRO/LOLA maps could not be loaded.")
+                : error;
+            lunarAtlasPanel_->setTopographyNote(
+                QStringLiteral("Topography unavailable: %1 Next solve will retry.").arg(reason));
+        }
+        return;
+    }
+    if (lunarAtlasPanel_)
+        lunarAtlasPanel_->setTopographyNote({});
     if (lunarAtlasSelectedIndex_ >= 0
         && lunarAtlasSelectedIndex_ < static_cast<int>(lunarAtlasFeatures_.size()))
     {
@@ -623,14 +665,18 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
             QString("%1 (%2) · %3 km/px").arg(view.verdict, view.path).arg(view.scaleKmPerPx, 0, 'f', 3));
     }
     updateControls();
-    updateLunarAtlasOverlay(true);
+    updateLunarAtlasOverlay(false);
     if (!lunarAtlasFeatures_.empty())
     {
         lunarAtlasSelectedIndex_ = 0;
         if (lunarAtlasPanel_)
             lunarAtlasPanel_->setSelectedFeatureDetails(buildLunarFeatureDetails(lunarAtlasFeatures_.front()));
-        updateLunarAtlasOverlay(false);
     }
+    else if (lunarAtlasPanel_)
+    {
+        lunarAtlasPanel_->setSelectedFeatureDetails(std::nullopt);
+    }
+    updateLunarAtlasOverlay(true);
     // Online-only solves leave LocalLunarSolver's map snapshot unloaded on a fresh launch;
     // preload the bundled NASA LRO/LOLA maps off the GUI thread so topography populates too.
     ensureLunarMapsLoadedAsync();
@@ -658,31 +704,46 @@ void MainWindow::updateLunarAtlasOverlay(bool rebuildFeatureList)
         (lunarAtlasSelectedIndex_ >= 0 && lunarAtlasSelectedIndex_ < static_cast<int>(lunarAtlasFeatures_.size()))
             ? lunarAtlasFeatures_[static_cast<size_t>(lunarAtlasSelectedIndex_)].feature
             : nullptr;
+    const LunarFeature* prevHoveredFeature =
+        (lunarAtlasHoveredIndex_ >= 0 && lunarAtlasHoveredIndex_ < static_cast<int>(lunarAtlasFeatures_.size()))
+            ? lunarAtlasFeatures_[static_cast<size_t>(lunarAtlasHoveredIndex_)].feature
+            : nullptr;
+    std::vector<const LunarFeature*> prevOrder;
+    prevOrder.reserve(lunarAtlasFeatures_.size());
+    for (const auto& pf : lunarAtlasFeatures_)
+        prevOrder.push_back(pf.feature);
 
     const LunarAtlasFilter filter = lunarAtlasPanel_ ? lunarAtlasPanel_->filter() : LunarAtlasFilter{};
     lunarAtlasFeatures_ = projectVisibleLunarFeatures(
         *lunarAtlasView_, lastFrameWidth_, lastFrameHeight_, filter,
         lunarAtlasDriftDx_, lunarAtlasDriftDy_, 42);
-    if (lunarAtlasHoveredIndex_ >= static_cast<int>(lunarAtlasFeatures_.size()))
-        lunarAtlasHoveredIndex_ = -1;
 
-    if (prevSelectedFeature)
+    lunarAtlasHoveredIndex_ = findProjectedLunarFeatureIndex(lunarAtlasFeatures_, prevHoveredFeature);
+    lunarAtlasSelectedIndex_ = findProjectedLunarFeatureIndex(lunarAtlasFeatures_, prevSelectedFeature);
+    const LunarFeature* activeSelectedFeature =
+        (lunarAtlasSelectedIndex_ >= 0 && lunarAtlasSelectedIndex_ < static_cast<int>(lunarAtlasFeatures_.size()))
+            ? lunarAtlasFeatures_[static_cast<size_t>(lunarAtlasSelectedIndex_)].feature
+            : nullptr;
+
+    if (prevSelectedFeature && !activeSelectedFeature)
     {
-        lunarAtlasSelectedIndex_ = -1;
-        for (int i = 0; i < static_cast<int>(lunarAtlasFeatures_.size()); ++i)
+        if (lunarAtlasPopup_)
+            lunarAtlasPopup_->hide();
+        if (lunarAtlasPanel_)
+            lunarAtlasPanel_->setSelectedFeatureDetails(std::nullopt);
+    }
+
+    bool listChanged = (prevOrder.size() != lunarAtlasFeatures_.size());
+    if (!listChanged)
+    {
+        for (size_t i = 0; i < prevOrder.size(); ++i)
         {
-            if (lunarAtlasFeatures_[static_cast<size_t>(i)].feature == prevSelectedFeature)
+            if (prevOrder[i] != lunarAtlasFeatures_[i].feature)
             {
-                lunarAtlasSelectedIndex_ = i;
+                listChanged = true;
                 break;
             }
         }
-        if (lunarAtlasSelectedIndex_ < 0 && lunarAtlasPopup_)
-            lunarAtlasPopup_->hide();
-    }
-    else if (lunarAtlasSelectedIndex_ >= static_cast<int>(lunarAtlasFeatures_.size()))
-    {
-        lunarAtlasSelectedIndex_ = -1;
     }
 
     LunarAtlasOverlay overlay;
@@ -698,8 +759,8 @@ void MainWindow::updateLunarAtlasOverlay(bool rebuildFeatureList)
     lunarAtlasRenderedDriftDy_ = lunarAtlasDriftDy_;
     ui_->previewWidget->setLunarAtlasOverlay(std::move(overlay));
 
-    if (rebuildFeatureList && lunarAtlasPanel_)
-        lunarAtlasPanel_->setVisibleFeatures(lunarAtlasFeatures_, lunarAtlasSelectedIndex_);
+    if ((rebuildFeatureList || listChanged) && lunarAtlasPanel_)
+        lunarAtlasPanel_->setVisibleFeatures(lunarAtlasFeatures_, activeSelectedFeature);
     repositionLunarAtlasPopup();
 }
 
@@ -802,7 +863,8 @@ void MainWindow::onLunarAtlasInspectClicked(std::optional<QPoint> framePos, QPoi
         if (lunarAtlasPanel_)
         {
             lunarAtlasPanel_->setSelectedFeatureDetails(details);
-            lunarAtlasPanel_->setVisibleFeatures(lunarAtlasFeatures_, lunarAtlasSelectedIndex_);
+            lunarAtlasPanel_->setVisibleFeatures(lunarAtlasFeatures_,
+                lunarAtlasFeatures_[static_cast<size_t>(featureIndex)].feature);
         }
         updateLunarAtlasOverlay(false);
         if (lunarAtlasPopup_)

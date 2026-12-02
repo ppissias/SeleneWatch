@@ -253,14 +253,7 @@ int PreviewWidget::hitTestAtlasFeatureAtWidgetPos(QPointF widgetPos) const
     }
 
     const auto resolveIndex = [&](const LunarFeature* feat) -> int {
-        if (!feat) return -1;
-        const auto& feats = lunarAtlasOverlay_->features;
-        for (int i = 0; i < static_cast<int>(feats.size()); ++i)
-        {
-            if (feats[static_cast<size_t>(i)].feature == feat)
-                return i;
-        }
-        return -1;
+        return findProjectedLunarFeatureIndex(lunarAtlasOverlay_->features, feat);
     };
 
     // 1. Check actually painted label pills first (topmost drawn pill wins).

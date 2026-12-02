@@ -247,6 +247,21 @@ struct AtlasAnchorMatch
     const LunarAtlasFilter& filter, double shiftDx = 0.0, double shiftDy = 0.0,
     int maxLabels = 45);
 
+// Finds the index of catalog feature in a projected feature list by stable
+// catalog pointer identity, or -1 if that feature is not currently projected.
+[[nodiscard]] inline int findProjectedLunarFeatureIndex(
+    const std::vector<ProjectedLunarFeature>& features, const LunarFeature* feature)
+{
+    if (!feature)
+        return -1;
+    for (int i = 0; i < static_cast<int>(features.size()); ++i)
+    {
+        if (features[static_cast<size_t>(i)].feature == feature)
+            return i;
+    }
+    return -1;
+}
+
 // Finds the closest projected feature near framePos (in native frame pixels), or -1.
 [[nodiscard]] inline int hitTestLunarFeature(const std::vector<ProjectedLunarFeature>& features,
     QPointF framePos, double maxDistancePx = 28.0)

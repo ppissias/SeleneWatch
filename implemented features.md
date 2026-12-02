@@ -4081,6 +4081,35 @@ The review reproduced the four cases with offscreen probes against the existing 
 - **Window-level `Esc` dismissal (`src/ui/lunar_atlas_panel.cpp`):** Added a `QShortcut(QKeySequence(Qt::Key_Escape), this)` with `Qt::WindowShortcut` context on `LunarFeaturePopup` so pressing `Esc` closes the floating card from anywhere in `MainWindow` while visible without stealing keyboard focus.
 - **Verification:** Added `PreviewWidgetTest::atlasHitTestingUsesStableIdentityAndDrawnGeometry` (covering feature reorder/removal between paint and click, 120 px native-radius foreshortened rotated crater rims at Fit and 200% zoom with pan and display shift, and hidden/unlabeled features staying unselectable) and `LunarAtlasTest::onlineSolvePreloadsTopographyAndEscDismissesPopupFromOtherControl` (covering cold-start simulated online solve preloading NASA LRO/LOLA thumbnail, elevation profile, and cursor elevation, plus `Esc` dismissal while focus rests on another control). Full Release x64 build, all 27/27 CTest suites, and all 4/4 Windows GUI E2E scenarios passed.
 
+---
+
+## Feature-61 — Lunar Atlas dock selection and topography retry
+
+*Proposed on 2 December 2026 after reviewing `81c33c2`, and implemented the same day.* The follow-up review verified the original preview hit-testing, cold-start online topography and `Esc` fixes, and reproduced two remaining cases offscreen. [Feature-59 history](implemented%20features.md#feature-59--reliable-lunar-atlas-feature-inspection)
+
+### P2 — The dock can open the wrong feature after drift
+
+With a simulated 3-pixel horizontal drift, selecting **Langrenus** in **Visible features in frame** opened **Cleomedes** in **Feature info**. Tracking replaces the projected feature vector without rebuilding the list. The row still carries its old numeric index, which the selection handler applies to the new vector. Hover state can also retain an index after the projection changes. [Dock row data](src/ui/lunar_atlas_panel.cpp#L834) · [Dock selection](src/ui/mainwindow_atlas.cpp#L70) · [Overlay refresh](src/ui/mainwindow_atlas.cpp#L650)
+
+**Proposed fix.** Reuse the stable catalog identity already carried by painted preview hit targets. Give dock rows that identity and resolve it against the current projection when selected. Share that resolution between the dock and preview inspection, and retain selection and hover by identity when the projection changes. Update dock rows when feature membership or ordering changes, preserving the selected row when its feature is still present. If the selected feature leaves the frame, clear the selection and its details. [Preview identity lookup](src/ui/preview_widget.cpp#L244)
+
+### P3 — A failed map preload is silent and prevents retry
+
+With an unreadable DEM in a scratch copy, a simulated online solution succeeded but the topography was blank. After the valid DEM was restored, another successful online solve still left the thumbnail blank. The worker reports only success, and the window's attempted flag blocks later requests even after failure. [Map preload worker and request](src/ui/mainwindow_atlas.cpp#L377)
+
+**Proposed fix.** Track whether a preload is queued or running and clear that state on either outcome. Use the existing worker and `LocalLunarSolver::loadMaps` error output to report the result to the window. Show the failure under **Feature info** so the solved overlay remains useful. Let the next accepted solve retry while the maps are unavailable, with one outstanding load and no per-frame retries. When loading succeeds, refresh the current feature card, popup and cursor elevation if their view is still active. [Map loader](src/display/local_lunar_solver.cpp#L586) · [Inspector refresh](src/ui/mainwindow_atlas.cpp#L405)
+
+### Acceptance
+
+- Change the projected feature order or remove a feature at the frame edge between list creation and selection. Check that the selected row and preview open the same catalog feature, and that a row for a vanished feature cannot open its replacement. Check that a stationary cursor cannot highlight a different feature solely because the projection was reordered.
+- Simulate a successful online solve with an unreadable DEM, then restore the file and simulate another solve in the same window. Verify an actionable topography message on failure, a single retry, and a populated close-up, profile and cursor elevation after success. Use a disposable map copy and a simulated response.
+
+### Resolution (2 December 2026)
+
+- **Shared catalog identity across dock, preview, and hover (`src/display/lunar_atlas.h`, `src/ui/preview_widget.cpp`, `src/ui/lunar_atlas_panel.h/.cpp`, `src/ui/mainwindow_atlas.cpp`):** Added `findProjectedLunarFeatureIndex()` shared by `PreviewWidget` and `MainWindow`. Dock rows in **Visible features in frame** now store each feature's stable `const LunarFeature*` pointer and emit `featureListSelected(const LunarFeature*)`. `MainWindow::updateLunarAtlasOverlay()` retains both selection and hover by stable pointer identity across projection updates, clears selection, popup, and **Feature info** details when the selected feature leaves the frame, and automatically refreshes dock rows (preserving selection) whenever feature membership or ordering changes.
+- **Actionable topography failure reporting & retry (`src/display/local_lunar_solver.h/.cpp`, `src/ui/lunar_atlas_panel.h/.cpp`, `src/ui/mainwindow.h/.cpp`, `src/ui/mainwindow_atlas.cpp`):** Replaced the permanent `lunarAtlasMapLoadAttempted_` gate with `lunarAtlasMapLoadInFlight_` cleared on either success or failure, forwarded `LocalLunarSolver::loadMaps()` errors to a dedicated `atlasTopographyNoteLabel` under **Feature info** (`LunarAtlasPanel::setTopographyNote`) while keeping the solved overlay usable, and allowed the next accepted solve to retry once (no per-frame retries). Added `LocalLunarSolver::setDefaultMapDirectory()` / `MainWindow::setLunarMapDirectory()` as a clean test seam for disposable scratch map copies.
+- **Verification:** Added `LunarAtlasTest::dockSelectionAndHoverStayTiedToCatalogIdentityAfterDrift` and `LunarAtlasTest::failedOnlineMapPreloadReportsErrorAndRetriesOnNextSolve` covering all Feature-61 acceptance criteria. Full Release x64 build and all 27/27 CTest suites passed.
+
 ### Follow-up review (2 December 2026 at `81c33c2`)
 
-The original Feature-59 regression cases passed in offscreen checks. Two additional cases remain open: dock selection after the projected list changes, and recovery after a failed topography preload. The reproductions, proposed fixes and acceptance checks are in [Feature-61](features.md#feature-61--lunar-atlas-dock-selection-and-topography-retry).
+The original Feature-59 regression cases passed in offscreen checks. The review also found two issues: dock selection after the projected list changes, and recovery after a failed topography preload. [Feature-61](#feature-61--lunar-atlas-dock-selection-and-topography-retry) records both fixes and their regression checks.

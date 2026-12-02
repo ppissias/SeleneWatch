@@ -116,9 +116,11 @@ public:
     void setSolving(bool solving);
     void setStatus(const QString& stateText, const QString& detailText = {});
     void setSolution(const std::optional<LunarView>& view, std::optional<double> arcsecPerPixel);
-    void setVisibleFeatures(const std::vector<ProjectedLunarFeature>& features, int selectedIndex);
+    void setVisibleFeatures(const std::vector<ProjectedLunarFeature>& features,
+        const LunarFeature* selectedFeature = nullptr);
     void setSelectedFeature(const std::optional<ProjectedLunarFeature>& feature);
     void setSelectedFeatureDetails(const std::optional<LunarFeatureDetails>& details);
+    void setTopographyNote(const QString& note);
     void setCursorReadout(const std::optional<SelenographicCoord>& coord,
         std::optional<double> solarElevationDeg, const QString& nearestName = {},
         std::optional<double> elevationKm = std::nullopt);
@@ -129,7 +131,7 @@ signals:
     void autoIdentifyToggled(bool enabled);
     void filterChanged(const LunarAtlasFilter& filter);
     void hideStabilizationLockToggled(bool hide);
-    void featureListSelected(int featureIndex);
+    void featureListSelected(const LunarFeature* feature);
 
 private:
     void emitFilterChanged();
@@ -151,6 +153,7 @@ private:
     QLabel* featureMetaLabel_{nullptr};
     QLabel* featureNearbyLabel_{nullptr};
     QLabel* featureNoteLabel_{nullptr};
+    QLabel* topographyNoteLabel_{nullptr};
 
     QCheckBox* showCratersCheck_{nullptr};
     QCheckBox* showMariaCheck_{nullptr};

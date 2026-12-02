@@ -66,9 +66,13 @@ public:
     LocalLunarSolver();
     ~LocalLunarSolver();
 
+    // Optional explicit map directory override used when loadMaps() is called
+    // with an empty path (e.g. isolated scratch map copies in automated tests).
+    void setDefaultMapDirectory(QString mapDir);
+
     // Loads lunar_albedo.jpg and lunar_dem.png from mapDir (defaults to
-    // defaultLunarMapDirectory() when empty). Safe to call repeatedly; no-op
-    // once already loaded from the same directory.
+    // configured override or defaultLunarMapDirectory() when empty). Safe to call
+    // repeatedly; no-op once already loaded from the same directory.
     bool loadMaps(const QString& mapDir = {}, QString* errorOut = nullptr);
 
     // True when the NASA reference maps are loaded and ready.

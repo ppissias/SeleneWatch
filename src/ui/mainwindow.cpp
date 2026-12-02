@@ -1006,6 +1006,7 @@ MainWindow::~MainWindow()
         lunarAtlasWorkerStop_ = true;
         lunarAtlasPendingJob_ = nullptr;
         lunarAtlasMapLoadRequested_ = false;
+        lunarAtlasMapLoadInFlight_ = false;
     }
     lunarAtlasWorkerCv_.notify_all();
     if (lunarAtlasWorker_.joinable())

@@ -97,6 +97,9 @@ public:
     // Selects a file while stopped; Start opens it. Shared by the file dialog
     // and the window test, which supplies an isolated recording.
     void selectRecording(QString path);
+    // Optional explicit NASA LRO/LOLA map folder override (shared by tests
+    // exercising disposable map copies without modifying bundled assets).
+    void setLunarMapDirectory(QString mapDir);
 
 signals:
     // Emitted once MainWindow accepts a close event (after closing owned
@@ -319,7 +322,7 @@ private:
     void onLunarAtlasInspectClicked(std::optional<QPoint> framePos, QPointF widgetPos, int featureIndex);
     void repositionLunarAtlasPopup();
     void ensureLunarMapsLoadedAsync();
-    void onLunarMapsLoaded();
+    void onLunarMapsLoaded(bool ok, const QString& error);
     [[nodiscard]] LunarFeatureDetails buildLunarFeatureDetails(const ProjectedLunarFeature& pf) const;
     bool onLunarAtlasPositionClicked(QPoint framePos);
     void clearLunarAtlas(bool keepOverlay = false);
@@ -636,7 +639,7 @@ private:
     std::condition_variable lunarAtlasWorkerCv_;
     std::function<void()> lunarAtlasPendingJob_;
     bool lunarAtlasMapLoadRequested_{false};
-    bool lunarAtlasMapLoadAttempted_{false};
+    bool lunarAtlasMapLoadInFlight_{false};
     bool lunarAtlasWorkerStop_{false};
     std::jthread lunarAtlasWorker_;
     void runLunarAtlasWorker();

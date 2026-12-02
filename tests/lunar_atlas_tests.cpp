@@ -26,6 +26,7 @@
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QListWidget>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QToolButton>
@@ -1728,6 +1729,273 @@ private slots:
         QTest::qWait(20);
         QTest::keyClick(hideLockCheck, Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 2000);
+
+        if (stopBtn->isEnabled())
+            stopBtn->click();
+        QSettings().clear();
+    }
+
+    // Feature-61 acceptance (1): dock rows, selection, and hover stay tied to stable
+    // catalog identity when the projected list shifts/reorders or edge features leave.
+    void dockSelectionAndHoverStayTiedToCatalogIdentityAfterDrift()
+    {
+        QCoreApplication::setOrganizationName("SeleneWatchTests");
+        QCoreApplication::setApplicationName("SeleneWatchAtlasFeature61DockTest");
+        QSettings().clear();
+        QSettings().setValue("testing/tools", true);
+        QTemporaryDir tempOut;
+        MainWindow win(nullptr, tempOut.path());
+        win.resize(1280, 800);
+        win.show();
+        QTest::qWait(50);
+
+        auto* atlasBtn = win.findChild<QToolButton*>("workspaceAtlasButton");
+        auto* preview = win.findChild<PreviewWidget*>("previewWidget");
+        auto* client = win.findChild<LunarAtlasClient*>();
+        auto* panel = win.findChild<LunarAtlasPanel*>();
+        auto* sourceCombo = win.findChild<QComboBox*>("sourceComboBox");
+        auto* startBtn = win.findChild<QPushButton*>("startButton");
+        auto* stopBtn = win.findChild<QPushButton*>("stopButton");
+        auto* featureList = win.findChild<QListWidget*>("atlasFeatureList");
+        auto* titleLbl = win.findChild<QLabel*>("atlasFeatureTitleLabel");
+        auto* cursorLbl = win.findChild<QLabel*>("atlasCursorLabel");
+        auto* cratersCheck = panel ? panel->findChild<QCheckBox*>() : nullptr;
+        QVERIFY(atlasBtn && preview && client && panel && sourceCombo && startBtn
+            && stopBtn && featureList && titleLbl && cursorLbl && cratersCheck);
+
+        const int synthIdx = sourceCombo->findData(QStringLiteral("synthetic"));
+        QVERIFY(synthIdx > 0);
+        sourceCombo->setCurrentIndex(synthIdx);
+        atlasBtn->click();
+        QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 2000);
+        startBtn->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!preview->image().isNull(), 5000);
+        const QSize sz = preview->image().size();
+
+        LunarView view;
+        view.valid = true;
+        view.solved = true;
+        view.verdict = QStringLiteral("verified");
+        view.path = QStringLiteral("online-skysolver");
+        view.variant = QStringLiteral("natural");
+        view.confidence = 0.90;
+        view.runnerUp = 0.10;
+        view.cx = sz.width() * 0.5;
+        view.cy = sz.height() * 0.5;
+        view.radiusPx = std::min(sz.width(), sz.height()) * 0.45;
+        view.rhoDeg = 0.0;
+        view.parity = 1;
+        view.lon0Deg = 0.0;
+        view.lat0Deg = 0.0;
+        view.scaleKmPerPx = 1737.4 / view.radiusPx;
+        view.hasSun = true;
+        view.sunLonDeg = 35.0;
+        view.sunLatDeg = 0.0;
+        view.frameCenter = SelenographicCoord{0.0, 0.0};
+
+        emit client->solveFinished(view);
+        QTRY_VERIFY_WITH_TIMEOUT(featureList->count() >= 10, 3000);
+
+        // Find a landing site (will stay when Craters are toggled off) and a crater
+        // (will vanish when Craters are toggled off) from the dock list rows.
+        const LunarFeature* keptFeature = nullptr;
+        const LunarFeature* vanishedFeature = nullptr;
+        int hoverCraterIdx = -1;
+        int keptInitialRow = -1;
+        for (int r = 0; r < featureList->count(); ++r)
+        {
+            const auto* f = reinterpret_cast<const LunarFeature*>(
+                featureList->item(r)->data(Qt::UserRole).value<quintptr>());
+            if (!f) continue;
+            if (!keptFeature && f->kind == LunarFeatureKind::Mare)
+            {
+                keptFeature = f;
+                keptInitialRow = r;
+            }
+            if (!vanishedFeature && f->kind == LunarFeatureKind::Crater)
+            {
+                vanishedFeature = f;
+                hoverCraterIdx = r;
+            }
+        }
+        QVERIFY(keptFeature && vanishedFeature && hoverCraterIdx >= 0 && keptInitialRow >= 0);
+
+        // Hover the crater and verify cursor readout names it.
+        emit preview->atlasFeatureHovered(hoverCraterIdx);
+        emit preview->cursorFrameMoved(QPoint(sz.width() / 2, sz.height() / 2));
+        QVERIFY2(cursorLbl->text().contains(QString::fromUtf8(vanishedFeature->name)),
+            qPrintable(cursorLbl->text()));
+
+        // Select the crater in the dock list so it is the active Feature info item.
+        featureList->setCurrentRow(hoverCraterIdx);
+        QVERIFY2(titleLbl->text().startsWith(QString::fromUtf8(vanishedFeature->name)),
+            qPrintable(titleLbl->text()));
+
+        // Hide Craters: the vanished crater leaves the projection, shifting later indices.
+        // Stationary cursor must NOT highlight a different replacement feature at the old index,
+        // and the vanished selection must clear Feature info cleanly.
+        for (QCheckBox* cb : panel->findChildren<QCheckBox*>())
+        {
+            if (cb->text() == "Craters")
+            {
+                cb->setChecked(false);
+                break;
+            }
+        }
+        QCOMPARE(titleLbl->text(), QStringLiteral("No feature selected"));
+        emit preview->cursorFrameMoved(QPoint(sz.width() / 2, sz.height() / 2));
+        QVERIFY2(!cursorLbl->text().contains("near "),
+            qPrintable("Stationary cursor should not highlight a replacement feature: " + cursorLbl->text()));
+
+        // Emitting a stale dock selection for the vanished crater cannot open its replacement.
+        emit panel->featureListSelected(vanishedFeature);
+        QCOMPARE(titleLbl->text(), QStringLiteral("No feature selected"));
+
+        // Selecting the kept mare row opens that exact catalog feature after list reordering/shrink.
+        int keptNewRow = -1;
+        for (int r = 0; r < featureList->count(); ++r)
+        {
+            const auto* f = reinterpret_cast<const LunarFeature*>(
+                featureList->item(r)->data(Qt::UserRole).value<quintptr>());
+            if (f == keptFeature)
+            {
+                keptNewRow = r;
+                break;
+            }
+        }
+        QVERIFY(keptNewRow >= 0);
+        featureList->setCurrentRow(keptNewRow);
+        QVERIFY2(titleLbl->text().startsWith(QString::fromUtf8(keptFeature->name)),
+            qPrintable(titleLbl->text()));
+
+        // Hover the kept mare, then toggle Landing sites (priority 10000+, shifting every
+        // mare's index in lunarAtlasFeatures_): stationary hover must still resolve to
+        // keptFeature, never jumping to another feature.
+        emit preview->atlasFeatureHovered(keptNewRow);
+        for (QCheckBox* cb : panel->findChildren<QCheckBox*>())
+        {
+            if (cb->text() == "Landing sites")
+            {
+                cb->setChecked(false);
+                break;
+            }
+        }
+        int shiftedRow = -1;
+        for (int r = 0; r < featureList->count(); ++r)
+        {
+            const auto* f = reinterpret_cast<const LunarFeature*>(
+                featureList->item(r)->data(Qt::UserRole).value<quintptr>());
+            if (f == keptFeature)
+            {
+                shiftedRow = r;
+                break;
+            }
+        }
+        QVERIFY(shiftedRow >= 0 && shiftedRow != keptNewRow);
+        emit preview->cursorFrameMoved(QPoint(sz.width() / 2, sz.height() / 2));
+        QVERIFY2(cursorLbl->text().contains(QString::fromUtf8(keptFeature->name)),
+            qPrintable("Hover should stay on keptFeature across index shift: " + cursorLbl->text()));
+
+        if (stopBtn->isEnabled())
+            stopBtn->click();
+        QSettings().clear();
+    }
+
+    // Feature-61 acceptance (2): a failed bundled map preload surfaces an actionable message
+    // under Feature info, does not spin per frame, and retries cleanly on the next solve
+    // once the DEM is restored in a disposable scratch map copy.
+    void failedOnlineMapPreloadReportsErrorAndRetriesOnNextSolve()
+    {
+        const QString realMapDir = defaultLunarMapDirectory();
+        QVERIFY2(!realMapDir.isEmpty(), "Bundled NASA lunar maps required for scratch copy test.");
+
+        QTemporaryDir scratchMaps;
+        QVERIFY(scratchMaps.isValid());
+        const QString realAlb = QDir(realMapDir).filePath("lunar_albedo.jpg");
+        const QString realDem = QDir(realMapDir).filePath("lunar_dem.png");
+        const QString scratchAlb = QDir(scratchMaps.path()).filePath("lunar_albedo.jpg");
+        const QString scratchDem = QDir(scratchMaps.path()).filePath("lunar_dem.png");
+        QVERIFY(QFile::copy(realAlb, scratchAlb));
+        {
+            QFile corruptDem(scratchDem);
+            QVERIFY(corruptDem.open(QIODevice::WriteOnly));
+            corruptDem.write("not-a-valid-png");
+        }
+
+        QCoreApplication::setOrganizationName("SeleneWatchTests");
+        QCoreApplication::setApplicationName("SeleneWatchAtlasFeature61RetryTest");
+        QSettings().clear();
+        QSettings().setValue("testing/tools", true);
+        QTemporaryDir tempOut;
+        MainWindow win(nullptr, tempOut.path());
+        win.setLunarMapDirectory(scratchMaps.path());
+        win.resize(1280, 800);
+        win.show();
+        QTest::qWait(50);
+
+        auto* atlasBtn = win.findChild<QToolButton*>("workspaceAtlasButton");
+        auto* preview = win.findChild<PreviewWidget*>("previewWidget");
+        auto* client = win.findChild<LunarAtlasClient*>();
+        auto* sourceCombo = win.findChild<QComboBox*>("sourceComboBox");
+        auto* startBtn = win.findChild<QPushButton*>("startButton");
+        auto* stopBtn = win.findChild<QPushButton*>("stopButton");
+        auto* thumbLbl = win.findChild<QLabel*>("atlasFeatureThumbLabel");
+        auto* profileWidget = win.findChild<LunarElevationProfileWidget*>("atlasFeatureProfileWidget");
+        auto* topoNoteLbl = win.findChild<QLabel*>("atlasTopographyNoteLabel");
+        auto* cursorLbl = win.findChild<QLabel*>("atlasCursorLabel");
+        QVERIFY(atlasBtn && preview && client && sourceCombo && startBtn && stopBtn
+            && thumbLbl && profileWidget && topoNoteLbl && cursorLbl);
+
+        const int synthIdx = sourceCombo->findData(QStringLiteral("synthetic"));
+        QVERIFY(synthIdx > 0);
+        sourceCombo->setCurrentIndex(synthIdx);
+        atlasBtn->click();
+        QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 2000);
+        startBtn->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!preview->image().isNull(), 5000);
+        const QSize sz = preview->image().size();
+
+        LunarView onlineView;
+        onlineView.valid = true;
+        onlineView.solved = true;
+        onlineView.verdict = QStringLiteral("verified");
+        onlineView.path = QStringLiteral("online-skysolver");
+        onlineView.variant = QStringLiteral("natural");
+        onlineView.confidence = 0.89;
+        onlineView.runnerUp = 0.11;
+        onlineView.cx = sz.width() * 0.5;
+        onlineView.cy = sz.height() * 0.5;
+        onlineView.radiusPx = std::min(sz.width(), sz.height()) * 0.42;
+        onlineView.rhoDeg = 0.0;
+        onlineView.parity = 1;
+        onlineView.lon0Deg = 0.0;
+        onlineView.lat0Deg = 0.0;
+        onlineView.scaleKmPerPx = 1737.4 / onlineView.radiusPx;
+        onlineView.hasSun = true;
+        onlineView.sunLonDeg = 35.0;
+        onlineView.sunLatDeg = 1.0;
+        onlineView.frameCenter = SelenographicCoord{0.0, 0.0};
+
+        // 1. First online solve with corrupt DEM surfaces an actionable topography error.
+        emit client->solveFinished(onlineView);
+        QTRY_VERIFY_WITH_TIMEOUT(topoNoteLbl->isVisible(), 8000);
+        QVERIFY2(topoNoteLbl->text().contains("Topography unavailable", Qt::CaseInsensitive)
+            && topoNoteLbl->text().contains("retry", Qt::CaseInsensitive),
+            qPrintable(topoNoteLbl->text()));
+        QVERIFY(thumbLbl->pixmap().isNull());
+
+        // 2. Restore the valid DEM in the scratch folder; topography stays idle until next solve.
+        QVERIFY(QFile::remove(scratchDem));
+        QVERIFY(QFile::copy(realDem, scratchDem));
+        QTest::qWait(250);
+        QVERIFY(thumbLbl->pixmap().isNull());
+
+        // 3. Second accepted online solve retries once and populates close-up, profile, and cursor elevation.
+        emit client->solveFinished(onlineView);
+        QTRY_VERIFY_WITH_TIMEOUT(!thumbLbl->pixmap().isNull() && profileWidget->isVisible(), 15000);
+        QVERIFY(!topoNoteLbl->isVisible());
+        emit preview->cursorFrameMoved(QPoint(sz.width() / 2, sz.height() / 2));
+        QVERIFY2(cursorLbl->text().contains("Elev "), qPrintable(cursorLbl->text()));
 
         if (stopBtn->isEnabled())
             stopBtn->click();
