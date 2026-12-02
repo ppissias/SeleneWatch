@@ -318,6 +318,8 @@ private:
     void onLunarAtlasFeatureHovered(int featureIndex);
     void onLunarAtlasInspectClicked(std::optional<QPoint> framePos, QPointF widgetPos, int featureIndex);
     void repositionLunarAtlasPopup();
+    void ensureLunarMapsLoadedAsync();
+    void onLunarMapsLoaded();
     [[nodiscard]] LunarFeatureDetails buildLunarFeatureDetails(const ProjectedLunarFeature& pf) const;
     bool onLunarAtlasPositionClicked(QPoint framePos);
     void clearLunarAtlas(bool keepOverlay = false);
@@ -633,9 +635,12 @@ private:
     std::mutex lunarAtlasWorkerMutex_;
     std::condition_variable lunarAtlasWorkerCv_;
     std::function<void()> lunarAtlasPendingJob_;
+    bool lunarAtlasMapLoadRequested_{false};
+    bool lunarAtlasMapLoadAttempted_{false};
     bool lunarAtlasWorkerStop_{false};
     std::jthread lunarAtlasWorker_;
     void runLunarAtlasWorker();
+    std::optional<QPoint> lunarAtlasLastCursorFramePos_;
     FramePtr lunarAtlasPendingRef_;
     std::chrono::steady_clock::time_point lunarAtlasLastSample_{};
     std::chrono::steady_clock::time_point lunarAtlasLastAutoSolve_{};

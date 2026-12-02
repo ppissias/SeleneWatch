@@ -1005,6 +1005,7 @@ MainWindow::~MainWindow()
         std::lock_guard<std::mutex> lock(lunarAtlasWorkerMutex_);
         lunarAtlasWorkerStop_ = true;
         lunarAtlasPendingJob_ = nullptr;
+        lunarAtlasMapLoadRequested_ = false;
     }
     lunarAtlasWorkerCv_.notify_all();
     if (lunarAtlasWorker_.joinable())

@@ -57,7 +57,7 @@ void PreviewWidget::clear()
     displayShift_ = {0.0, 0.0};
     panning_ = false;
     hoveringAtlasFeature_ = false;
-    atlasLabelRects_.clear();
+    atlasHitTargets_.clear();
     updateIdleCursor();
     update();
 }
@@ -229,7 +229,7 @@ void PreviewWidget::setLunarAtlasOverlay(std::optional<LunarAtlasOverlay> overla
     lunarAtlasOverlay_ = std::move(overlay);
     if (!active)
     {
-        atlasLabelRects_.clear();
+        atlasHitTargets_.clear();
         if (hoveringAtlasFeature_)
         {
             hoveringAtlasFeature_ = false;
@@ -242,24 +242,108 @@ void PreviewWidget::setLunarAtlasOverlay(std::optional<LunarAtlasOverlay> overla
 
 int PreviewWidget::hitTestAtlasFeatureAtWidgetPos(QPointF widgetPos) const
 {
-    if (!lunarAtlasOverlay_ || !lunarAtlasOverlay_->view.valid || image_.isNull())
+    if (!lunarAtlasOverlay_ || !lunarAtlasOverlay_->view.valid || image_.isNull() || atlasHitTargets_.empty())
         return -1;
-    // 1. Check rendered label pills first (topmost drawn pill wins).
-    for (auto it = atlasLabelRects_.rbegin(); it != atlasLabelRects_.rend(); ++it)
+    const QRect viewport = contentsRect().adjusted(1, 1, -1, -1);
+    const QRect visibleImage = viewport.intersected(imageRect());
+    if (!visibleImage.contains(QPoint(static_cast<int>(std::floor(widgetPos.x())),
+            static_cast<int>(std::floor(widgetPos.y())))))
     {
-        if (it->second.adjusted(-2.0, -2.0, 2.0, 2.0).contains(widgetPos))
-            return it->first;
-    }
-    // 2. Fall back to feature center / crater rim hit-testing in frame pixels.
-    const auto fp = framePosition(widgetPos);
-    if (!fp)
         return -1;
-    const QRectF display = displayImageRect();
-    const double scale = (display.width() > 0.0 && image_.width() > 0)
-        ? (display.width() / static_cast<double>(image_.width()))
-        : 1.0;
-    const double maxDistFramePx = std::clamp(26.0 / std::max(0.25, scale), 14.0, 48.0);
-    return hitTestLunarFeature(lunarAtlasOverlay_->features, QPointF(fp->x(), fp->y()), maxDistFramePx);
+    }
+
+    const auto resolveIndex = [&](const LunarFeature* feat) -> int {
+        if (!feat) return -1;
+        const auto& feats = lunarAtlasOverlay_->features;
+        for (int i = 0; i < static_cast<int>(feats.size()); ++i)
+        {
+            if (feats[static_cast<size_t>(i)].feature == feat)
+                return i;
+        }
+        return -1;
+    };
+
+    // 1. Check actually painted label pills first (topmost drawn pill wins).
+    // If a label's original feature was removed between paint and click, return -1
+    // rather than opening an unrelated feature underneath the stale pill.
+    for (auto it = atlasHitTargets_.rbegin(); it != atlasHitTargets_.rend(); ++it)
+    {
+        if (it->hasLabel && it->labelPill.adjusted(-2.0, -2.0, 2.0, 2.0).contains(widgetPos))
+            return resolveIndex(it->feature);
+    }
+
+    // 2. Check actually painted point markers and landing-site diamonds in screen space.
+    int bestMarkerIdx = -1;
+    double bestMarkerDist = 1e9;
+    for (const LunarAtlasHitTarget& t : atlasHitTargets_)
+    {
+        if (!t.hasMarker)
+            continue;
+        const double dist = std::hypot(widgetPos.x() - t.center.x(), widgetPos.y() - t.center.y());
+        const double tol = std::max(12.0, t.markerRadius + 6.0);
+        if (dist <= tol && dist < bestMarkerDist)
+        {
+            const int idx = resolveIndex(t.feature);
+            if (idx >= 0)
+            {
+                bestMarkerDist = dist;
+                bestMarkerIdx = idx;
+            }
+        }
+    }
+    if (bestMarkerIdx >= 0)
+        return bestMarkerIdx;
+
+    // 3. Check actually painted rotated foreshortened crater ellipses in screen space.
+    // Prefer clicks directly on a drawn rim; otherwise accept clicks inside the smallest
+    // enclosing drawn crater ring. Hidden/decluttered craters are never in atlasHitTargets_.
+    constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+    constexpr double kRimTolerancePx = 11.0;
+    int bestRimIdx = -1;
+    double bestRimDist = kRimTolerancePx;
+    int bestInteriorIdx = -1;
+    double bestInteriorRx = 1e9;
+
+    for (const LunarAtlasHitTarget& t : atlasHitTargets_)
+    {
+        if (!t.isCraterRing || t.rx <= 0.0 || t.ry <= 0.0)
+            continue;
+        const double dx = widgetPos.x() - t.center.x();
+        const double dy = widgetPos.y() - t.center.y();
+        const double rad = -t.angleDeg * kDegToRad;
+        const double c = std::cos(rad);
+        const double s = std::sin(rad);
+        const double lx = dx * c - dy * s;
+        const double ly = dx * s + dy * c;
+
+        const double u = std::hypot(lx / t.rx, ly / t.ry);
+        const double grad = (u > 1e-6)
+            ? (std::hypot(lx / (t.rx * t.rx), ly / (t.ry * t.ry)) / u)
+            : (1.0 / std::max(1.0, std::min(t.rx, t.ry)));
+        const double rimDistPx = std::abs(u - 1.0) / std::max(1e-6, grad);
+
+        if (rimDistPx <= bestRimDist)
+        {
+            const int idx = resolveIndex(t.feature);
+            if (idx >= 0)
+            {
+                bestRimDist = rimDistPx;
+                bestRimIdx = idx;
+            }
+        }
+        else if (u <= 1.0 && t.rx < bestInteriorRx)
+        {
+            const int idx = resolveIndex(t.feature);
+            if (idx >= 0)
+            {
+                bestInteriorRx = t.rx;
+                bestInteriorIdx = idx;
+            }
+        }
+    }
+    if (bestRimIdx >= 0)
+        return bestRimIdx;
+    return bestInteriorIdx;
 }
 
 std::optional<QPointF> PreviewWidget::frameToWidget(QPointF framePos) const
@@ -543,9 +627,9 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         painter.restore();
     }
     if (lunarAtlasOverlay_ && lunarAtlasOverlay_->view.valid && !image_.isNull())
-        paintLunarAtlasOverlay(painter, display, visibleImage, image_.size(), *lunarAtlasOverlay_, 0, &atlasLabelRects_);
+        paintLunarAtlasOverlay(painter, display, visibleImage, image_.size(), *lunarAtlasOverlay_, 0, &atlasHitTargets_);
     else
-        atlasLabelRects_.clear();
+        atlasHitTargets_.clear();
     if (selected_ && !atlasInspectMode_)
     {
         const QPointF centre(display.x() + (selected_->x() + 0.5) * display.width() / image_.width(),

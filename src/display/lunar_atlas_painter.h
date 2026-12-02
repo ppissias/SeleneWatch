@@ -24,17 +24,35 @@
 #include <utility>
 #include <vector>
 
+// Screen-space geometry of one actually painted Lunar Atlas feature, recorded
+// by paintLunarAtlasOverlay() so PreviewWidget hit-testing matches the exact
+// drawn labels, markers, and rotated crater rims while preserving stable
+// catalog identity across live overlay updates.
+struct LunarAtlasHitTarget
+{
+    const LunarFeature* feature{nullptr};
+    QPointF center;
+    bool hasLabel{false};
+    QRectF labelPill;
+    bool isCraterRing{false};
+    double rx{0.0};
+    double ry{0.0};
+    double angleDeg{0.0};
+    bool hasMarker{false};
+    double markerRadius{0.0};
+};
+
 // Paints the Lunar Atlas overlay mapped from native frameSize onto displayRect,
 // clipped to clipRect. When fontPixelSize > 0, uses that explicit pixel height
 // for crisp offscreen image exports; otherwise scales from the painter's font.
-// When labelRectsOut is non-null, records each painted label pill rectangle
-// paired with its feature index so the preview can hit-test clicks on labels.
+// When hitTargetsOut is non-null, records every actually painted feature's
+// screen-space geometry and stable catalog pointer for exact hit-testing.
 inline void paintLunarAtlasOverlay(QPainter& painter, const QRectF& displayRect,
     const QRect& clipRect, QSize frameSize, const LunarAtlasOverlay& atlas,
-    int fontPixelSize = 0, std::vector<std::pair<int, QRectF>>* labelRectsOut = nullptr)
+    int fontPixelSize = 0, std::vector<LunarAtlasHitTarget>* hitTargetsOut = nullptr)
 {
-    if (labelRectsOut)
-        labelRectsOut->clear();
+    if (hitTargetsOut)
+        hitTargetsOut->clear();
     if (!atlas.view.valid || frameSize.width() <= 0 || frameSize.height() <= 0
         || displayRect.width() <= 0.0 || displayRect.height() <= 0.0)
     {
@@ -136,6 +154,9 @@ inline void paintLunarAtlasOverlay(QPainter& painter, const QRectF& displayRect,
 
         const QPointF sc = atlasToScreen(pf.position);
         const QColor col = active ? QColor("#ffffff") : colourFor(pf.feature->kind);
+        LunarAtlasHitTarget target;
+        target.feature = pf.feature;
+        target.center = sc;
 
         if (pf.feature->kind == LunarFeatureKind::LandingSite)
         {
@@ -146,6 +167,8 @@ inline void paintLunarAtlasOverlay(QPainter& painter, const QRectF& displayRect,
             diamond << QPointF(sc.x(), sc.y() - r) << QPointF(sc.x() + r, sc.y())
                     << QPointF(sc.x(), sc.y() + r) << QPointF(sc.x() - r, sc.y());
             painter.drawPolygon(diamond);
+            target.hasMarker = true;
+            target.markerRadius = r;
         }
         else if (pf.feature->kind == LunarFeatureKind::Crater && (atlas.filter.showCraterRings || active) && pf.radiusPx * sx >= 4.0)
         {
@@ -159,6 +182,10 @@ inline void paintLunarAtlasOverlay(QPainter& painter, const QRectF& displayRect,
             painter.setBrush(Qt::NoBrush);
             painter.drawEllipse(QPointF(0, 0), rx, ry);
             painter.restore();
+            target.isCraterRing = true;
+            target.rx = rx;
+            target.ry = ry;
+            target.angleDeg = pf.ellipseAngleDeg;
         }
         else if (pf.labelVisible || active)
         {
@@ -166,6 +193,8 @@ inline void paintLunarAtlasOverlay(QPainter& painter, const QRectF& displayRect,
             painter.setBrush(Qt::NoBrush);
             const double mr = (active ? 5.0 : 3.2) * strokeScale;
             painter.drawEllipse(sc, mr, mr);
+            target.hasMarker = true;
+            target.markerRadius = mr;
         }
 
         if (pf.labelVisible || active)
@@ -192,9 +221,11 @@ inline void paintLunarAtlasOverlay(QPainter& painter, const QRectF& displayRect,
             }
             painter.setPen(active ? QColor("#ffd166") : col);
             painter.drawText(pill, Qt::AlignCenter, text);
-            if (labelRectsOut)
-                labelRectsOut->emplace_back(i, pill);
+            target.hasLabel = true;
+            target.labelPill = pill;
         }
+        if (hitTargetsOut && (target.hasLabel || target.isCraterRing || target.hasMarker))
+            hitTargetsOut->push_back(target);
     }
 
     // 4. Lunar North arrow in top-left corner of the visible frame.

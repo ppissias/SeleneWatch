@@ -3,10 +3,12 @@
 #include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
 #include <QtGui/QKeyEvent>
+#include <QtGui/QKeySequence>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
 #include <QtGui/QPixmap>
+#include <QtGui/QShortcut>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QFrame>
@@ -344,6 +346,16 @@ LunarFeaturePopup::LunarFeaturePopup(QWidget* parent)
     connect(closeButton_, &QToolButton::clicked, this, [this] {
         hide();
         emit closed();
+    });
+
+    auto* escShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    escShortcut->setContext(Qt::WindowShortcut);
+    connect(escShortcut, &QShortcut::activated, this, [this] {
+        if (isVisible())
+        {
+            hide();
+            emit closed();
+        }
     });
 }
 

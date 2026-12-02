@@ -9,8 +9,6 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | Feature | Focus | Status |
 | --- | --- | --- |
 | [Feature-27 — Detector tuning, capture status and nightly review](#feature-27--detector-tuning-capture-status-and-nightly-review) | Explain detector feedback, show what is being saved, review a night's coverage and candidates, and validate tuning on earthshine | Item 3 (nightly review) implemented; items 1 and 2 proposed |
-| [Feature-59 — Reliable Lunar Atlas feature inspection](#feature-59--reliable-lunar-atlas-feature-inspection) | Correct feature clicks, online topography and Esc dismissal | Proposed after review |
-| [Feature-60 — Cancel lunar flash solves at shutdown](#feature-60--cancel-lunar-flash-solves-at-shutdown) | Close the cancellation window after a solve job is dequeued | Open from the Feature-57 and Feature-58 review |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -44,36 +42,6 @@ Let the observer step through candidates using the existing overviews and animat
 - Exercise Preview and Monitoring with continuous recording both on and off. In each combination the banner correctly names both activities, including after recording stops or fails.
 - Review a watch with zero candidates and a watch containing a known interruption, a saved clip and an unsaved candidate. The observer can account for each outcome, open a saved preview and find their follow-up mark after reopening the night.
 - Make a representative earthshine recording the next lunar validation milestone. Replay the same span with candidate settings under consideration for Feature-26. Count candidates and clips requiring review on the original data. In separate marked trials, report flashes recovered out of those injected, with their positions, amplitudes and durations. Use both measurements when choosing an observing profile. [Open lunar calibration work](docs/feature-9-validation.md)
-
----
-
-## Feature-59 — Reliable Lunar Atlas feature inspection
-
-*Proposed on 2 December 2026 after reviewing `7335463`.* The feature card and **Feature info** panel should describe the feature the observer actually clicked, with the bundled topography available after either solver succeeds. [Lunar Atlas manual](MANUAL.md#lunar-atlas)
-
-- **P2 — A painted label can open the wrong feature.** The preview caches label rectangles with indices from the last paint. Live tracking can replace the feature list before the next paint, so the index can point to a different crater. An offscreen probe reproduced an old label resolving to a replacement feature. Carry the stable catalog identity through painting and click handling, and resolve it against the current overlay. [Label hit test](src/ui/preview_widget.cpp#L244) · [Overlay update](src/ui/mainwindow_atlas.cpp#L578)
-- **P2 — Visible crater rims can miss clicks and hidden features can catch them.** A rendered rim with a 120-pixel native radius missed at 1×. The hit test capped the crater radius at 48 native pixels. The same probe found that a feature with its label and ring hidden still caught a click. Use the same visible marker, rotated ellipse and label geometry for painting and hit testing, with a screen-space tolerance that works when zoomed and panned. [Hit test](src/display/lunar_atlas.h#L251) · [Overlay painter](src/display/lunar_atlas_painter.h#L128)
-- **P2 — A first online solve can leave the bundled topography unavailable.** A fresh instance accepted a simulated SkySolver response and showed a solved view, but the thumbnail was empty even though the maps were installed. The inspector and cursor readout depend on the local solver's map snapshot, which the online-only solve path leaves unloaded. Load that snapshot off the GUI thread for either backend, and update the inspector when it is ready. [Solver dispatch](src/ui/mainwindow_atlas.cpp#L405) · [Topography lookup](src/ui/mainwindow_atlas.cpp#L637)
-- **P3 — Esc can leave the card open.** Opening the popup leaves keyboard focus on the prior control. In the offscreen probe, `Esc` closed the card only after it received focus. Handle `Esc` at window level while the card is visible. [Popup opening](src/ui/mainwindow_atlas.cpp#L718) · [Escape handler](src/ui/lunar_atlas_panel.cpp#L438)
-
-### Acceptance
-
-- Change or reorder the projected features between paint and click. A label opens its original feature when still visible, or dismisses the card when that feature has gone.
-- Click a large, foreshortened rim at fit and zoomed scales with a shifted preview. The drawn rim and label open the correct feature, and empty space remains unselectable when layers or labels are hidden.
-- Start with a fresh map cache and inject a successful online result without a network request. With the bundled maps present, verify the close-up, elevation profile and cursor elevation.
-- Open the card while focus stays on another control, then dismiss it with `Esc`. Check that zoom, pan, drawing tools and the workspace-scoped lock-box setting still work.
-
-The review reproduced the four cases with offscreen probes against the existing Windows Release build. The `preview`, `dependency_rules`, `ui` and `lunar_atlas` CTest suites passed. SkySolver was simulated for the cold-start check.
-
----
-
-## Feature-60 — Cancel lunar flash solves at shutdown
-
-*Open follow-up from the 1 December 2026 review.* [Full Feature-57 and Feature-58 verification](implemented%20features.md#feature-57-and-feature-58--final-lunar-atlas-review)
-
-**P3 — Shutdown can miss a flash solve just after dequeue.** The writer removes a solve job under `flashSolveMutex_` and reads the job's expected generation after releasing the lock. If shutdown advances the generation in between, the job adopts the new generation and can run while shutdown waits to join the worker. The normal shutdown test passed. The narrower timing window remains in the current code. Capture the generation while dequeuing under the same lock, or pass the worker's stop token through the solve checks. [Worker dequeue](src/recording/event_writer.cpp#L549) · [Shutdown](src/recording/event_writer.cpp#L748)
-
-**Acceptance.** Pause the worker just after dequeue, start shutdown, then release the worker. Check that the job cancels before matching, the worksheet records **cancelled**, and the saved raw clip remains readable.
 
 ---
 

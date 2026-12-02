@@ -24,6 +24,7 @@
 #include <QtNetwork/QNetworkReply>
 #include <QtTest/QtTest>
 #include <QtWidgets/QCheckBox>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QSpinBox>
@@ -1638,6 +1639,98 @@ private slots:
         popup->positionNear(QPointF(10.0, 10.0), QRect(0, 0, 800, 600));
         QVERIFY(popup->x() >= 10 && popup->y() >= 10);
         QVERIFY(popup->geometry().right() <= 790);
+        QSettings().clear();
+    }
+
+    // Feature-59 acceptance: a cold-start online solve preloads bundled NASA maps off the GUI
+    // thread and populates the LRO thumbnail, LOLA profile and cursor elevation; Esc closes
+    // the floating feature card even while keyboard focus stays on another control.
+    void onlineSolvePreloadsTopographyAndEscDismissesPopupFromOtherControl()
+    {
+        QCoreApplication::setOrganizationName("SeleneWatchTests");
+        QCoreApplication::setApplicationName("SeleneWatchAtlasFeature59Test");
+        QSettings().clear();
+        QSettings().setValue("testing/tools", true);
+        QTemporaryDir tempOut;
+        MainWindow win(nullptr, tempOut.path());
+        win.resize(1280, 800);
+        win.show();
+        QTest::qWait(50);
+
+        auto* atlasBtn = win.findChild<QToolButton*>("workspaceAtlasButton");
+        auto* preview = win.findChild<PreviewWidget*>("previewWidget");
+        auto* client = win.findChild<LunarAtlasClient*>();
+        auto* sourceCombo = win.findChild<QComboBox*>("sourceComboBox");
+        auto* startBtn = win.findChild<QPushButton*>("startButton");
+        auto* stopBtn = win.findChild<QPushButton*>("stopButton");
+        auto* hideLockCheck = win.findChild<QCheckBox*>("atlasHideStabilizationLockCheck");
+        auto* thumbLbl = win.findChild<QLabel*>("atlasFeatureThumbLabel");
+        auto* profileWidget = win.findChild<LunarElevationProfileWidget*>("atlasFeatureProfileWidget");
+        auto* cursorLbl = win.findChild<QLabel*>("atlasCursorLabel");
+        auto* popup = win.findChild<LunarFeaturePopup*>("atlasFeaturePopup");
+        QVERIFY(atlasBtn && preview && client && sourceCombo && startBtn && stopBtn
+            && hideLockCheck && thumbLbl && profileWidget && cursorLbl && popup);
+
+        // Select Synthetic source, switch to Lunar Atlas, and start Preview.
+        const int synthIdx = sourceCombo->findData(QStringLiteral("synthetic"));
+        QVERIFY(synthIdx > 0);
+        sourceCombo->setCurrentIndex(synthIdx);
+        atlasBtn->click();
+        QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 2000);
+        startBtn->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!preview->image().isNull(), 5000);
+        const QSize sz = preview->image().size();
+
+        // Inject a simulated SkySolver online response without making any network request.
+        LunarView onlineView;
+        onlineView.valid = true;
+        onlineView.solved = true;
+        onlineView.verdict = QStringLiteral("verified");
+        onlineView.path = QStringLiteral("online-skysolver");
+        onlineView.variant = QStringLiteral("natural");
+        onlineView.confidence = 0.88;
+        onlineView.runnerUp = 0.12;
+        onlineView.cx = sz.width() * 0.5;
+        onlineView.cy = sz.height() * 0.5;
+        onlineView.radiusPx = std::min(sz.width(), sz.height()) * 0.42;
+        onlineView.rhoDeg = 0.0;
+        onlineView.parity = 1;
+        onlineView.lon0Deg = 0.0;
+        onlineView.lat0Deg = 0.0;
+        onlineView.scaleKmPerPx = 1737.4 / onlineView.radiusPx;
+        onlineView.hasSun = true;
+        onlineView.sunLonDeg = 35.0;
+        onlineView.sunLatDeg = 1.0;
+        onlineView.phaseName = QStringLiteral("waxing gibbous");
+        onlineView.phaseFraction = 0.80;
+        onlineView.waxing = true;
+        onlineView.frameCenter = SelenographicCoord{0.0, 0.0};
+
+        emit client->solveFinished(onlineView);
+
+        // Bundled maps load off the GUI thread and automatically populate thumbnail + LOLA profile.
+        QTRY_VERIFY_WITH_TIMEOUT(!thumbLbl->pixmap().isNull() && profileWidget->isVisible(), 15000);
+
+        // Cursor readout over the solved lunar disk now includes LOLA elevation.
+        emit preview->cursorFrameMoved(QPoint(sz.width() / 2, sz.height() / 2));
+        QVERIFY2(cursorLbl->text().contains("Elev "), qPrintable(cursorLbl->text()));
+
+        // Open the floating feature card via inspect click on feature 0, then move focus
+        // to another control and verify window-level Esc dismisses the card cleanly.
+        const auto anchor = preview->frameToWidget(QPointF(sz.width() * 0.5, sz.height() * 0.5));
+        QVERIFY(anchor.has_value());
+        emit preview->atlasInspectClicked(QPoint(sz.width() / 2, sz.height() / 2), *anchor, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 2000);
+        auto* popupThumb = popup->findChild<QLabel*>("atlasPopupThumbLabel");
+        QVERIFY(popupThumb && !popupThumb->pixmap().isNull());
+
+        hideLockCheck->setFocus(Qt::OtherFocusReason);
+        QTest::qWait(20);
+        QTest::keyClick(hideLockCheck, Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 2000);
+
+        if (stopBtn->isEnabled())
+            stopBtn->click();
         QSettings().clear();
     }
 

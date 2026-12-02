@@ -21,6 +21,7 @@ private slots:
     void leftDragPansByDefaultAndDrawsOnlyInRegionMode();
     void stabilizedDisplayShiftMovesRenderedPixelsAndMapsClicks();
     void atlasInspectModeClicksNeverPlaceCrosshairAndHideLockOverlaysWorks();
+    void atlasHitTestingUsesStableIdentityAndDrawnGeometry();
 };
 
 void PreviewWidgetTest::mapsTheWholeImageIncludingItsLastPixel()
@@ -353,6 +354,135 @@ void PreviewWidgetTest::atlasInspectModeClicksNeverPlaceCrosshairAndHideLockOver
     QImage withoutAutoOnly(preview.size(), QImage::Format_RGB32);
     preview.render(&withoutAutoOnly);
     QVERIFY(!hasNonBlackIn(withoutAutoOnly, QRect(198, 198, 70, 70)));
+}
+
+void PreviewWidgetTest::atlasHitTestingUsesStableIdentityAndDrawnGeometry()
+{
+    QImage image(640, 480, QImage::Format_RGB888);
+    image.fill(Qt::black);
+
+    PreviewWidget preview;
+    preview.resize(642, 482); // 1:1 inside 1 px border: imageRect = (1, 1, 640, 480)
+    preview.setImage(image);
+    preview.setAtlasInspectMode(true);
+
+    static const LunarFeature kCopernicus{
+        "Copernicus", LunarFeatureKind::Crater, -20.08, 9.62, 96.0, 3.8, "Copernicus"
+    };
+    static const LunarFeature kTycho{
+        "Tycho", LunarFeatureKind::Crater, -11.22, -43.30, 85.0, 4.8, "Tycho"
+    };
+    static const LunarFeature kHiddenCrater{
+        "HiddenCrater", LunarFeatureKind::Crater, 5.0, 5.0, 18.0, 1.0, "Hidden"
+    };
+
+    // 1. Reorder and remove features between paint and click: stable catalog identity wins.
+    LunarAtlasOverlay overlay;
+    overlay.view.valid = true;
+    overlay.view.cx = 320.0;
+    overlay.view.cy = 240.0;
+    overlay.view.radiusPx = 220.0;
+    overlay.filter.showGrid = false;
+    overlay.filter.showLimb = false;
+
+    ProjectedLunarFeature pfCop;
+    pfCop.feature = &kCopernicus;
+    pfCop.position = QPointF(220.0, 200.0);
+    pfCop.radiusPx = 12.0;
+    pfCop.minorRatio = 0.9;
+    pfCop.labelVisible = true;
+
+    ProjectedLunarFeature pfTycho;
+    pfTycho.feature = &kTycho;
+    pfTycho.position = QPointF(420.0, 320.0);
+    pfTycho.radiusPx = 12.0;
+    pfTycho.minorRatio = 0.9;
+    pfTycho.labelVisible = true;
+
+    overlay.features = {pfCop, pfTycho};
+    preview.setLunarAtlasOverlay(overlay);
+    QImage rendered(preview.size(), QImage::Format_RGB32);
+    preview.render(&rendered);
+
+    // Reorder before the next paint: Tycho is now index 0, Copernicus is now index 1.
+    LunarAtlasOverlay reordered = overlay;
+    reordered.features = {pfTycho, pfCop};
+    preview.setLunarAtlasOverlay(reordered);
+
+    // Clicking the previously painted Copernicus label pill resolves to index 1 (Copernicus), not 0 (Tycho).
+    const QPoint copLabelPos(255, 201);
+    QCOMPARE(preview.hitTestAtlasFeatureAtWidgetPos(copLabelPos), 1);
+
+    // Remove Copernicus completely before the next paint: clicking its stale pill returns -1 (dismisses).
+    LunarAtlasOverlay removed = overlay;
+    removed.features = {pfTycho};
+    preview.setLunarAtlasOverlay(removed);
+    QCOMPARE(preview.hitTestAtlasFeatureAtWidgetPos(copLabelPos), -1);
+
+    // 2. Large foreshortened rotated crater rim (120 px native radius) + hidden feature unselectable.
+    LunarAtlasOverlay rimOverlay;
+    rimOverlay.view.valid = true;
+    rimOverlay.view.cx = 320.0;
+    rimOverlay.view.cy = 240.0;
+    rimOverlay.view.radiusPx = 220.0;
+    rimOverlay.filter.showGrid = false;
+    rimOverlay.filter.showLimb = false;
+    rimOverlay.filter.showCraterRings = true;
+
+    ProjectedLunarFeature pfLarge;
+    pfLarge.feature = &kCopernicus;
+    pfLarge.position = QPointF(300.0, 240.0);
+    pfLarge.radiusPx = 120.0;
+    pfLarge.minorRatio = 0.5;
+    pfLarge.ellipseAngleDeg = 35.0;
+    pfLarge.labelVisible = true;
+
+    // Hidden crater outside the large crater: no label and ring radius < 8 px (never drawn).
+    ProjectedLunarFeature pfHidden;
+    pfHidden.feature = &kHiddenCrater;
+    pfHidden.position = QPointF(90.0, 90.0);
+    pfHidden.radiusPx = 5.0;
+    pfHidden.minorRatio = 0.9;
+    pfHidden.labelVisible = false;
+
+    rimOverlay.features = {pfLarge, pfHidden};
+    preview.setDisplayShift(QPointF(14.0, -9.0));
+    preview.setLunarAtlasOverlay(rimOverlay);
+    preview.render(&rendered);
+
+    // Verify large foreshortened rim hit at Fit scale (with display shift).
+    constexpr double kDeg = 3.14159265358979323846 / 180.0;
+    const auto centerFit = preview.frameToWidget(pfLarge.position);
+    QVERIFY(centerFit.has_value());
+    const double rad = pfLarge.ellipseAngleDeg * kDeg;
+    const QPointF majorRimFit = *centerFit + QPointF(120.0 * std::cos(rad), 120.0 * std::sin(rad));
+    const QPointF minorRimFit = *centerFit + QPointF(-60.0 * std::sin(rad), 60.0 * std::cos(rad));
+    QCOMPARE(preview.hitTestAtlasFeatureAtWidgetPos(majorRimFit), 0);
+    QCOMPARE(preview.hitTestAtlasFeatureAtWidgetPos(minorRimFit), 0);
+
+    // Hidden feature's center must remain unselectable.
+    const auto hiddenFit = preview.frameToWidget(pfHidden.position);
+    QVERIFY(hiddenFit.has_value());
+    QCOMPARE(preview.hitTestAtlasFeatureAtWidgetPos(*hiddenFit), -1);
+
+    // Also verify when crater rings are turned off and the crater's label is hidden: empty space is unselectable.
+    rimOverlay.filter.showCraterRings = false;
+    rimOverlay.features[0].labelVisible = false;
+    preview.setLunarAtlasOverlay(rimOverlay);
+    preview.render(&rendered);
+    QCOMPARE(preview.hitTestAtlasFeatureAtWidgetPos(majorRimFit), -1);
+    QCOMPARE(preview.hitTestAtlasFeatureAtWidgetPos(*centerFit), -1);
+
+    // Re-enable rings and test at 200% zoom with non-zero pan and display shift.
+    rimOverlay.filter.showCraterRings = true;
+    rimOverlay.features[0].labelVisible = true;
+    preview.setZoomAndPan(2.0, QPointF(20.0, -15.0));
+    preview.setLunarAtlasOverlay(rimOverlay);
+    preview.render(&rendered);
+    const auto centerZoom = preview.frameToWidget(pfLarge.position);
+    QVERIFY(centerZoom.has_value());
+    const QPointF minorRimZoom = *centerZoom + QPointF(-120.0 * std::sin(rad), 120.0 * std::cos(rad));
+    QCOMPARE(preview.hitTestAtlasFeatureAtWidgetPos(minorRimZoom), 0);
 }
 
 QTEST_MAIN(PreviewWidgetTest)

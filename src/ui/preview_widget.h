@@ -1,6 +1,7 @@
 #pragma once
 
 #include "display/lunar_atlas.h"
+#include "display/lunar_atlas_painter.h"
 
 #include <QtCore/QPoint>
 #include <QtCore/QRect>
@@ -163,5 +164,5 @@ private:
     bool panning_{false};
     QPointF panLastPos_;
     std::optional<LunarAtlasOverlay> lunarAtlasOverlay_;
-    mutable std::vector<std::pair<int, QRectF>> atlasLabelRects_;
+    mutable std::vector<LunarAtlasHitTarget> atlasHitTargets_;
 };
