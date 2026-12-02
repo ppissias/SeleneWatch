@@ -27,8 +27,8 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 try {
     $app = (Get-ChildItem $check -Directory | Select-Object -First 1).FullName
 
-    $expected = 'SeleneWatch.exe', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll',
-        'platforms\qwindows.dll', 'tls\qschannelbackend.dll',
+    $expected = 'SeleneWatch.exe', 'SeleneWatchCli.exe', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll',
+        'platforms\qwindows.dll', 'platforms\qoffscreen.dll', 'tls\qschannelbackend.dll',
         'msvcp140.dll', 'vcruntime140.dll', 'opencv_world4140.dll', 'cfitsio.dll', 'ffmpeg.exe',
         'avcodec-63.dll', 'avdevice-63.dll', 'avfilter-12.dll', 'avformat-63.dll', 'avutil-61.dll',
         'swresample-7.dll', 'swscale-10.dll', 'LICENSE.txt', 'README.md', 'MANUAL.md',
@@ -67,7 +67,9 @@ try {
     }
     if ($missing) { throw "Missing DLLs:`n$($missing -join "`n")" }
 
-    Copy-Item (Join-Path $QtPrefix 'plugins\platforms\qoffscreen.dll') (Join-Path $app 'platforms')
+    if (-not (Test-Path (Join-Path $app 'platforms\qoffscreen.dll'))) {
+        Copy-Item (Join-Path $QtPrefix 'plugins\platforms\qoffscreen.dll') (Join-Path $app 'platforms')
+    }
     # Settings of its own, so the observer's (a camera to connect at startup,
     # say) do not apply; removed afterwards.
     $settingsName = 'SeleneWatch package check'
@@ -85,6 +87,10 @@ try {
         $started.WaitForExit()
         $lunarCheck = Start-Process (Join-Path $app 'SeleneWatch.exe') -ArgumentList '--check-lunar-maps' -PassThru -Wait -WorkingDirectory $app -WindowStyle Hidden
         if ($lunarCheck.ExitCode -ne 0) { throw "Packaged --check-lunar-maps failed (exit code $($lunarCheck.ExitCode))" }
+        $cliVersion = Start-Process (Join-Path $app 'SeleneWatchCli.exe') -ArgumentList '--version' -PassThru -Wait -WorkingDirectory $app -WindowStyle Hidden
+        if ($cliVersion.ExitCode -ne 0) { throw "Packaged SeleneWatchCli.exe --version failed (exit code $($cliVersion.ExitCode))" }
+        $cliHelp = Start-Process (Join-Path $app 'SeleneWatchCli.exe') -ArgumentList '--help' -PassThru -Wait -WorkingDirectory $app -WindowStyle Hidden
+        if ($cliHelp.ExitCode -ne 0) { throw "Packaged SeleneWatchCli.exe --help failed (exit code $($cliHelp.ExitCode))" }
     } finally {
         $env:PATH = $saved.PATH
         $env:QT_QPA_PLATFORM = $saved.QT_QPA_PLATFORM

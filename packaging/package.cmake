@@ -5,14 +5,18 @@
 # from the command line or from Visual Studio (DEVELOPER.md, "Building a release").
 #
 # The installed tree, flat beside SeleneWatch.exe:
-#   SeleneWatch.exe, the Qt DLLs and plugins (windeployqt), the Visual C++
-#   runtime DLLs, ASICamera2.dll when built with the ZWO SDK, LICENSE.txt,
+#   SeleneWatch.exe, SeleneWatchCli.exe, the Qt DLLs and plugins (windeployqt
+#   plus platforms/qoffscreen.dll for headless CLI overview rendering), the Visual
+#   C++ runtime DLLs, ASICamera2.dll when built with the ZWO SDK, LICENSE.txt,
 #   README.md, MANUAL.md, CAMERA_SETTINGS_GUIDE.md, THIRD_PARTY_LICENSES.md,
 #   icons/selenewatch-256.png, docs/images/, and licenses/.
 # Tests, probes and QHY files are not installed: the observer installs QHY's
 # own runtime (THIRD_PARTY_LICENSES.md).
 
-install(TARGETS SeleneWatch RUNTIME DESTINATION .)
+install(TARGETS SeleneWatch SeleneWatchCli RUNTIME DESTINATION .)
+if(EXISTS "${QT6_INSTALL_PREFIX}/plugins/platforms/qoffscreen.dll")
+    install(FILES "${QT6_INSTALL_PREFIX}/plugins/platforms/qoffscreen.dll" DESTINATION platforms)
+endif()
 
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt" COPYONLY)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt"

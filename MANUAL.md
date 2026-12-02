@@ -39,6 +39,7 @@ For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
 10. [Troubleshooting](#10-troubleshooting)
 11. [What has been tested](#11-what-has-been-tested)
 - [Annex A. How colour cameras are handled](#annex-a-how-colour-cameras-are-handled)
+- [Annex B. Command-line scanner (`SeleneWatchCli`)](#annex-b-command-line-scanner-selenewatchcli)
 
 ---
 
@@ -701,6 +702,7 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour camera tested on hardware. Player One and ToupTek with automated tests and their libraries found on Windows; **waiting for real cameras** |
 | **Auto-tune** | Automated tests on a model camera and the synthetic scenes; **waiting for real nights** |
 | **Reading recordings** | 352 AVI and SER files from 2010 to 2019 read, with FireCapture's times |
+| **Command-line scanner (`SeleneWatchCli`)** | Automated tests for single files, recursive folders, watch-folder exclusion, `--scan-only` vs full clip parity, crossings on AVI, `K` auto-tuning (`ok` and `needs_manual_k`), profiles/config overrides, and `--resume`; verified on public-domain NASA ISS transit and lunar impact flash sequences and packaged Release smoke checks |
 | **The window** | Automated tests of the window offscreen, and tests on the real Windows desktop |
 
 The design, the measurements and the history of each feature are recorded in [implemented features.md](implemented%20features.md) and [docs/](docs/).
@@ -741,3 +743,96 @@ SeleneWatch keeps raw evidence files untouched and debayers only for viewing and
 | **Lunar / planetary time-lapse stacks and videos** (`stacks/*.fits`, `sharpened/*.fits`, `timelapse.mp4`, `timelapse.gif`, `timelapse.ser`) | **Debayered colour** | Sharpness scoring reads raw green pixels directly; kept burst frames are debayered with edge-aware demosaicing into 3-channel 32-bit float FITS stacks, colour MP4/GIF videos and 8-bit RGB `timelapse.ser`. |
 | **Lunar / planetary time-lapse raw bursts** (`raw/*.ser`, optional) | **Raw Bayer** | Original unmodified camera frames stored as raw Bayer SER. |
 | **Sky time-lapse** (`frame_NNNNN.png` and `timelapse.mp4`) | **PNG: Raw Bayer**; **MP4: Debayered colour** | Each PNG keeps the camera's raw samples (with the Bayer pattern logged in `frames.txt`); `timelapse.mp4` is auto-stretched and debayered for playback. |
+
+---
+
+## Annex B. Command-line scanner (`SeleneWatchCli`)
+
+`SeleneWatchCli.exe` ships beside `SeleneWatch.exe` in both the installer and the zip package. It lets you check a single `.ser` or uncompressed `.avi` recording—or scan an entire folder tree recursively—from PowerShell or Command Prompt without opening the window.
+
+It runs the exact same detector, `K` auto-tune measurement, lossless clip writer, light-curve worksheet generator and nightly report code as the desktop window. It never modifies your saved GUI settings.
+
+### Common commands
+
+```powershell
+# 1. Fast scan-only sweep over a folder tree (no clips written yet)
+SeleneWatchCli.exe scan D:\Captures\Moon --recursive --watch crossings --scan-only --output .\out\sweep
+
+# 2. Scan with K auto-tuning; recordings with no quiet K are flagged needs_manual_k
+SeleneWatchCli.exe scan D:\Captures\Moon --recursive --watch flashes --auto-tune-k --scan-only --output .\out\flashes
+
+# 3. Re-run a promising recording in full mode to save lossless SER clips, overviews and report.html
+SeleneWatchCli.exe scan D:\Captures\Moon\night1.ser --watch flashes --k 7 --min-pixels 6 --output .\out\night1
+
+# 4. Run K auto-tune alone on a recording and print the tested K counts
+SeleneWatchCli.exe tune D:\Captures\Moon\night1.ser --watch flashes
+
+# 5. List named detection profiles saved in the GUI
+SeleneWatchCli.exe profiles
+```
+
+### Watches and settings order
+
+Choose a watch with `--watch` (`-w`):
+
+| Value | Aliases | What it checks |
+| --- | --- | --- |
+| `flashes` (default) | `moon-flashes`, `moon_flashes` | Brief brightenings on the Moon's dark side (earthshine) |
+| `crossings` | `shadows`, `transits`, `moon-shadows`, `moon_shadows` | Dark silhouettes crossing the sunlit Moon |
+| `sky` | `sky-fast`, `sky_fast` | Fast sky events (meteors, lightning, fireballs) |
+| `sky-slow` | `sky_slow` | Slow and faint sky changes (aurora, airglow) |
+
+Settings are layered in read-only order:
+
+1. Starting defaults for `--watch`.
+2. At most one optional base: `--use-saved` (your saved GUI settings), `--profile "<name>"` (a named GUI profile), or `--config <file.json>` (a JSON file using SeleneWatch's detection field names).
+3. Explicit command-line overrides.
+
+### Main options
+
+| Option | Meaning |
+| --- | --- |
+| `-r`, `--recursive` | Scan subfolders for `.ser` and `.avi` files. Automatically skips `--output` and any existing SeleneWatch watch or clip folder (containing `session.txt` or `event.txt`). |
+| `-o`, `--output <dir>` | Folder for the batch summary files and (in full mode) per-recording watch folders. Defaults to a timestamped `selenewatch-cli-...` folder in the current directory. |
+| `--scan-only` | Run detection and record every candidate in the batch report without writing `.ser` clips, overviews, GIFs, or per-recording watch folders. |
+| `--keep-empty` | In full mode, keep empty per-recording watch folders even when zero candidates were found. |
+| `--resume`, `--skip-existing` | Skip recordings already recorded as `ok` in `<output>\batch_summary.json` and merge new results into the reports. |
+| `--k <value>` (or `--sigma`) | Threshold `K` in noise units (also sets the centre `K` when `--auto-tune-k` is used). |
+| `--min-pixels <n>`, `--max-pixels <n>`, `--max-box-ratio <r>` | Object size and shape limits (`--max-pixels` and `--max-box-ratio` apply to dark patches when `--watch crossings` is selected). |
+| `--one-frame` / `--two-frame` | Require one passing frame or two consecutive passing frames to trigger. |
+| `--ref-time <sec>`, `--min-noise-adu <adu>` | Background learning time constant and minimum pixel noise floor. |
+| `--no-warmup` | Turn off the initial learning period (`min(ref-time, 15 s)`) for very short test clips. |
+| `--ignore-above <0..1>` | `flashes` only: ignore pixels whose background is brighter than this share of full scale (`0` turns the ceiling off). |
+| `--darkening-share <0..1>` | `crossings` only: share of pixels falling at once to trigger a large darkening (`0` is off). |
+| `--stabilize` / `--no-stabilize` | Moon watches only: turn shift stabilization on or off. |
+| `--brightening-share`, `--release-seconds`, `--star-drift`, `--mask <text-or-file>` | Sky watches only. |
+| `--auto-tune-k` | Run SeleneWatch's `K` auto-tune on each recording before scanning. |
+| `--auto-tune-seconds <sec>` | Quiet span to measure after background learning (default: `20` s). |
+| `--auto-tune-max-k <value>` | Optional upper `K` cap: step upward if the initial four `K` values all have events. Without this flag, auto-tune checks the same four-value round as the window. |
+| `--tune-once`, `--tune-from <file>` | Tune `K` once (on the first recording or on a known-quiet reference recording) and apply that `K` to the batch. |
+| `--history-seconds`, `--post-seconds`, `--max-post-seconds`, `--memory-mib`, `--disk-reserve-gib` | Clip duration and safety limits for full mode. |
+| `--fallback-fps <fps>` | Nominal frame rate when a file stores neither timestamps nor a frame rate (default: `30`). |
+| `--no-lunar-solve` | Skip offline NASA lunar plate solving on flash worksheets in full mode. |
+| `-q`, `--quiet`, `--json` | Reduce console progress or print `batch_summary.json` directly to `stdout`. |
+
+### Auto-tune `K` and `needs_manual_k`
+
+When `--auto-tune-k` cannot find a quiet `K` (for example, every tested `K` triggered, too many pixels exceeded `K`, or the recording was shorter than the requested `--auto-tune-seconds` span), `SeleneWatchCli` does **not** guess a value. It marks that recording `needs_manual_k`, lists the tested `K` counts and reason in the batch report, skips detection for that file, and moves on to the rest of the batch. You can then inspect the tested counts and re-run that file with `--k <value>` or open it in the main window.
+
+### Batch outputs and exit codes
+
+In `--output`, `SeleneWatchCli` atomically writes four summary files (updated after each recording so `--resume` can continue an interrupted run):
+
+- `batch_report.html` — offline HTML overview with summary counts, effective settings, a dedicated **Recordings Needing Manual K** table, links to each full-mode recording's `report.html`, and all detected candidates.
+- `batch_summary.csv` — one row per recording (status, frames, span, `K`, candidate count, clips saved, report link, notes/errors).
+- `batch_candidates.csv` — one row per detected candidate (recording, onset/trigger frame index, UTC time, rise/fall kind, pixels, peak sigma, coordinates and bounding box).
+- `batch_summary.json` — machine-readable record with software version, effective settings, auto-tune rows, and all candidates.
+
+Exit codes for scripts:
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Completed cleanly (every recording `ok` or resumed). |
+| `1` | One or more recordings failed to read/process, or output files could not be written. |
+| `2` | Invalid command-line arguments or incompatible watch options. |
+| `3` | Completed without file errors, but one or more recordings were marked `needs_manual_k`. |

@@ -55,6 +55,9 @@ public:
         // Take them together with takePreview().
         std::function<void()> previewReady;
         std::function<void()> candidateStarted;
+        // Feature-62: every candidate fired on a frame (both Preview and
+        // Monitoring), delivered in frame order before ended().
+        std::function<void(std::vector<DetectionSummary>)> candidatesDetected;
         std::function<void()> modeChanged;
         std::function<void()> cameraSettingsChanged;
         std::function<void(bool)> manualSaveHandled;
@@ -93,9 +96,11 @@ public:
     void setCaptureSettings(CaptureSettings settings);
 
     // Opens the source and starts Preview by default. Diagnostic tools may
-    // explicitly start Monitoring. False, with the reason, when the source
-    // cannot be opened; nothing runs then.
-    bool start(QString& error, Mode mode = Mode::Preview);
+    // explicitly start Monitoring. An optional initialAutoTune is armed before
+    // the source thread starts, avoiding any startup race under fast replay.
+    // False, with the reason, when the source cannot be opened; nothing runs then.
+    bool start(QString& error, Mode mode = Mode::Preview,
+        std::optional<TuneWatchRequest> initialAutoTune = std::nullopt);
 
     // Context thread. Applied before the next delivered frame, or at a camera
     // wait checkpoint when no frame is ready. Disarming ends the available
@@ -185,6 +190,11 @@ public:
         std::string lunarAtlasSkipReason = {});
     // Shares a single LocalLunarSolver instance with EventWriter so NASA maps load at most once.
     void setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver);
+    // Feature-62: offline replay helpers (never enabled for live cameras).
+    void setOfflineBackpressure(bool enabled);
+    void setFlashSolveEnabled(bool enabled);
+    void waitForFlashSolves();
+    void waitForWriterIdle();
     // Attaches or updates a Lunar Atlas snapshot for an already-running recording.
     void setRecordingLunarAtlas(LunarAtlasRecordingSnapshot snapshot);
     // Cancels Lunar Atlas sidecar export for an active recording (e.g. when the

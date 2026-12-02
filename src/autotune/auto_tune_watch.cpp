@@ -233,10 +233,10 @@ void AutoTuneWatch::begin(const Frame& frame, const FlashDetector& live, const C
     const size_t pixels = static_cast<size_t>(frame.width) * frame.height;
     const size_t perRow = std::max<size_t>(1, FlashDetector::workingBytes(pixels, request_->settings));
     // The live detector already takes its time; the copies share what is left
-    // of seven tenths of a frame.
+    // of seven tenths of a frame. Offline replay skips the frame-time cap.
     size_t byTime = wanted;
     const double processing = live.summary().processingMs;
-    if (processing > 0 && interval_ > 0)
+    if (!request_->offline && processing > 0 && interval_ > 0)
         byTime = static_cast<size_t>(std::max(0.0, std::floor(0.7 * interval_ * 1000 / processing) - 1));
     const size_t byMemory = context.spareBytes / perRow;
     const size_t count = std::min({wanted, byTime, byMemory});

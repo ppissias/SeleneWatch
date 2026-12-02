@@ -38,6 +38,10 @@ struct TuneWatchRequest
     // noise the detector uses at the flash's pixel: this many times K.
     BlipSettings flash;
     double footprintPeakInK{1.5};
+    // Feature-62: offline replay has no live camera frame deadline, so compare
+    // every requested row that fits in the RAM ceiling instead of throttling
+    // by the recording's real-time frame interval.
+    bool offline{false};
 };
 
 // What a measurement found so far, or at its end.

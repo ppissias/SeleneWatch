@@ -358,6 +358,37 @@ void Session::setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver)
     writer_.setLocalLunarSolver(std::move(solver));
 }
 
+void Session::setOfflineBackpressure(bool enabled)
+{
+    writer_.setBlockOnQueueFull(enabled);
+}
+
+void Session::setFlashSolveEnabled(bool enabled)
+{
+    writer_.setFlashSolveEnabled(enabled);
+}
+
+void Session::waitForFlashSolves()
+{
+    writer_.waitForFlashSolves();
+}
+
+void Session::waitForWriterIdle()
+{
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    writer_.afterQueued([&] {
+        {
+            std::lock_guard lock(mutex);
+            done = true;
+        }
+        cv.notify_one();
+    });
+    std::unique_lock lock(mutex);
+    cv.wait(lock, [&] { return done; });
+}
+
 void Session::setRecordingLunarAtlas(LunarAtlasRecordingSnapshot snapshot)
 {
     {
@@ -587,7 +618,7 @@ void Session::setCaptureSettings(CaptureSettings settings)
     writer_.setOutputRoot(::eventsFolder(outputRoot_, captureSettings_.target));
 }
 
-bool Session::start(QString& error, Mode mode)
+bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> initialAutoTune)
 {
     if (mode == Mode::Stopped) throw std::invalid_argument("start in Preview or Monitoring");
     if (running_)
@@ -647,6 +678,11 @@ bool Session::start(QString& error, Mode mode)
     // Guiding is off at every start (safety rule 1).
     guider_.discontinuity();
     guider_.endGuiding("The stream started. Guiding is off at every start; turn it on again.");
+    if (mode == Mode::Preview && initialAutoTune)
+    {
+        tuneWatch_.start(std::move(*initialAutoTune));
+        post(notifications_.autoTuneChanged);
+    }
     source_->start(*this);
     running_ = true;
     return true;
@@ -1379,6 +1415,13 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
             ++watchStabFallbackFrames_;
     }
     capture_.onFrame(published, display, shift);
+    if (notifications_.candidatesDetected && !capture_.detectionCandidates().empty())
+    {
+        auto detected = capture_.detectionCandidates();
+        post([cb = notifications_.candidatesDetected, detected = std::move(detected)]() mutable {
+            cb(std::move(detected));
+        });
+    }
     // Feature-26: auto-tune measures after the live detector learned from the frame.
     if (tuneWatch_.busy())
     {

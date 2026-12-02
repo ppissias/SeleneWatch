@@ -1,0 +1,883 @@
+#include "cli/cli_options.h"
+
+#include "detection/target_defaults.h"
+#include "settings/detection_profiles.h"
+#include "settings/watch_settings.h"
+
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace {
+
+constexpr uint64_t kMiB = uint64_t{1024} * 1024;
+constexpr uint64_t kGiB = uint64_t{1024} * 1024 * 1024;
+
+QString normalizePathKey(const QString& path)
+{
+    const QFileInfo info(path);
+    const QString canonical = info.canonicalFilePath();
+    QString resolved = canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : QDir::cleanPath(canonical);
+#ifdef Q_OS_WIN
+    resolved = resolved.toLower();
+#endif
+    return resolved;
+}
+
+bool isSameOrSubpath(const QString& candidateKey, const QString& rootKey)
+{
+    if (rootKey.isEmpty()) return false;
+    if (candidateKey == rootKey) return true;
+    const QString prefix = rootKey.endsWith('/') ? rootKey : rootKey + '/';
+    return candidateKey.startsWith(prefix);
+}
+
+bool hasSupportedExtension(const QFileInfo& info)
+{
+    const QString suffix = info.suffix().toLower();
+    return suffix == QStringLiteral("ser") || suffix == QStringLiteral("avi");
+}
+
+bool isSeleneWatchOutputDir(const QDir& dir)
+{
+    return QFileInfo::exists(dir.filePath(QStringLiteral("event.txt")))
+        || QFileInfo::exists(dir.filePath(QStringLiteral("session.txt")));
+}
+
+bool parseDoubleArg(const QString& flag, const QString& text, double& out, QString& error)
+{
+    bool ok = false;
+    const double value = text.toDouble(&ok);
+    if (!ok || !std::isfinite(value))
+    {
+        error = QString("Invalid numeric value for %1: %2").arg(flag, text);
+        return false;
+    }
+    out = value;
+    return true;
+}
+
+bool parseIntArg(const QString& flag, const QString& text, int& out, QString& error)
+{
+    bool ok = false;
+    const int value = text.toInt(&ok);
+    if (!ok)
+    {
+        error = QString("Invalid integer value for %1: %2").arg(flag, text);
+        return false;
+    }
+    out = value;
+    return true;
+}
+
+bool loadJsonConfig(const QString& configPath, Watch watch, DetectionSettings& detection, CaptureSettings& capture,
+    QString& error)
+{
+    QFile file(configPath);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        error = QString("Could not open config file %1: %2").arg(configPath, file.errorString());
+        return false;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+    {
+        error = QString("Config file %1 is not valid JSON: %2").arg(configPath, parseError.errorString());
+        return false;
+    }
+    const QJsonObject root = doc.object();
+    const QJsonObject detObj = root.value(QStringLiteral("detection")).isObject()
+        ? root.value(QStringLiteral("detection")).toObject()
+        : root;
+
+    QVariantMap fields = detObj.toVariantMap();
+    // Accept friendly snake_case aliases alongside watch_settings camelCase keys.
+    const auto alias = [&](const char* from, const char* to) {
+        const QString f = QString::fromLatin1(from);
+        const QString t = QString::fromLatin1(to);
+        if (fields.contains(f) && !fields.contains(t)) fields.insert(t, fields.value(f));
+    };
+    alias("k", "sigma");
+    alias("min_pixels", "minPixels");
+    alias("max_pixels", "maxPixels");
+    alias("max_dark_pixels", "maxDarkPixels");
+    alias("max_box_ratio", "maxPatchBoxRatio");
+    alias("max_dark_box_ratio", "maxDarkBoxRatio");
+    alias("one_frame", "oneFrame");
+    alias("ref_time", "referenceTimeConstantSeconds");
+    alias("min_noise_adu", "minNoiseAdu");
+    alias("ignore_above", "ignoreAboveShare");
+    alias("darkening_share", "darkeningShare");
+    alias("brightening_share", "brighteningShare");
+    alias("release_seconds", "releaseSeconds");
+    alias("stabilize", "stabilizeDetection");
+    alias("star_drift", "compensateStarDrift");
+
+    // In JSON configs for crossings, honor oneFrame explicitly when given.
+    if (watch == Watch::MoonShadows && fields.contains(QStringLiteral("oneFrame")))
+        fields.insert(QStringLiteral("oneFrameSinceFeature49"), true);
+
+    detection = detectionFromFields(fields, watch);
+
+    const QString maskText = detObj.contains(QStringLiteral("mask"))
+        ? detObj.value(QStringLiteral("mask")).toString()
+        : root.value(QStringLiteral("mask")).toString();
+    if (!maskText.trimmed().isEmpty() && watchTarget(watch) == Target::Sky)
+    {
+        const DetectionMask parsed = DetectionMask::fromText(maskText.toStdString());
+        if (!parsed.valid())
+        {
+            error = QString("Invalid mask specification in config file %1").arg(configPath);
+            return false;
+        }
+        detection.mask = parsed;
+    }
+
+    if (root.value(QStringLiteral("capture")).isObject())
+    {
+        const QJsonObject capObj = root.value(QStringLiteral("capture")).toObject();
+        if (capObj.contains(QStringLiteral("historySeconds")))
+            capture.historySeconds = capObj.value(QStringLiteral("historySeconds")).toDouble(capture.historySeconds);
+        if (capObj.contains(QStringLiteral("postSeconds")))
+            capture.postSeconds = capObj.value(QStringLiteral("postSeconds")).toDouble(capture.postSeconds);
+        if (capObj.contains(QStringLiteral("maxPostSeconds")))
+            capture.maxPostSeconds = capObj.value(QStringLiteral("maxPostSeconds")).toDouble(capture.maxPostSeconds);
+        if (capObj.contains(QStringLiteral("memoryMiB")))
+        {
+            const int mib = capObj.value(QStringLiteral("memoryMiB")).toInt(-1);
+            if (mib >= 16 && mib <= 65536) capture.memoryBytes = static_cast<size_t>(mib) * kMiB;
+        }
+        if (capObj.contains(QStringLiteral("diskReserveGiB")))
+        {
+            const int gib = capObj.value(QStringLiteral("diskReserveGiB")).toInt(-1);
+            if (gib >= 0 && gib <= 100000) capture.diskReserveBytes = static_cast<uint64_t>(gib) * kGiB;
+        }
+    }
+    return true;
+}
+
+void scanDirectory(const QDir& rootDir, const QDir& currentDir, bool recursive, const QString& excludeOutputKey,
+    std::set<QString>& seenKeys, std::vector<DiscoveredRecording>& recordingsOut, QStringList& warningsOut)
+{
+    const QString currentKey = normalizePathKey(currentDir.absolutePath());
+    if (isSameOrSubpath(currentKey, excludeOutputKey))
+        return;
+
+    if (currentDir.absolutePath() != rootDir.absolutePath() && isSeleneWatchOutputDir(currentDir))
+    {
+        warningsOut << QString("Skipped SeleneWatch watch/clip folder: %1")
+                           .arg(QDir::toNativeSeparators(currentDir.absolutePath()));
+        return;
+    }
+
+    QFileInfoList entries = currentDir.entryInfoList(
+        QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+        QDir::Name | QDir::IgnoreCase | QDir::DirsLast);
+
+    for (const QFileInfo& info : entries)
+    {
+        if (info.isDir())
+        {
+            if (recursive)
+            {
+                scanDirectory(rootDir, QDir(info.absoluteFilePath()), true, excludeOutputKey,
+                    seenKeys, recordingsOut, warningsOut);
+            }
+            continue;
+        }
+        if (!info.isFile() || !hasSupportedExtension(info))
+            continue;
+
+        const QString key = normalizePathKey(info.absoluteFilePath());
+        if (isSameOrSubpath(key, excludeOutputKey))
+            continue;
+        if (!seenKeys.insert(key).second)
+            continue;
+
+        recordingsOut.push_back(DiscoveredRecording{
+            QDir::cleanPath(info.absoluteFilePath()),
+            rootDir.relativeFilePath(info.absoluteFilePath()),
+            key
+        });
+    }
+}
+
+} // namespace
+
+QString cliUsageText()
+{
+    return QStringLiteral(
+        "SeleneWatchCli — Offline recording scanner for SeleneWatch\n"
+        "\n"
+        "Usage:\n"
+        "  SeleneWatchCli scan <file-or-folder>... [options]\n"
+        "  SeleneWatchCli tune <file-or-folder>... [options]\n"
+        "  SeleneWatchCli profiles [--watch <watch>]\n"
+        "  SeleneWatchCli --help | --version\n"
+        "\n"
+        "Commands:\n"
+        "  scan      Run detection on one or more .ser/.avi recordings or folders.\n"
+        "  tune      Run K auto-tune only and print the tested K rows and recommendation.\n"
+        "  profiles  List named detection profiles saved in the SeleneWatch GUI.\n"
+        "\n"
+        "Watch & Input Options:\n"
+        "  -w, --watch <name>         Watch: flashes (moon-flashes), crossings (shadows/transits),\n"
+        "                             sky, or sky-slow. Default: flashes.\n"
+        "  -r, --recursive            Scan folders recursively (skips --output and existing\n"
+        "                             SeleneWatch watch/clip folders containing event.txt/session.txt).\n"
+        "  -o, --output <dir>         Output directory for batch reports and full-mode watch folders.\n"
+        "  --scan-only                Report candidates without writing .ser clips, overviews, or\n"
+        "                             per-recording watch folders.\n"
+        "  --keep-empty               In full mode, keep watch folders for 0-candidate recordings.\n"
+        "  --resume, --skip-existing  Skip recordings already completed (status=ok) in\n"
+        "                             <output>/batch_summary.json.\n"
+        "  --fallback-fps <fps>       Nominal FPS when a recording lacks timestamps/rate (default: 30).\n"
+        "  --no-lunar-solve           Skip offline NASA lunar plate solving on flash worksheets.\n"
+        "  --no-warmup                Disable the initial detector learning period (Feature-52).\n"
+        "\n"
+        "Settings Base (read-only; at most one):\n"
+        "  --use-saved                Start from the saved GUI settings for --watch.\n"
+        "  --profile <name>           Start from a named GUI detection profile for --watch.\n"
+        "  --config <file.json>       Start from a JSON config file.\n"
+        "\n"
+        "Detection & Object Overrides:\n"
+        "  --k, --sigma <value>       Threshold K in noise units (also centre K for --auto-tune-k).\n"
+        "  --min-pixels <n>           Minimum connected patch area in pixels.\n"
+        "  --max-pixels <n>           Maximum patch area (dark patch max for crossings).\n"
+        "  --max-box-ratio <r>        Maximum bounding-box / pixel-count ratio.\n"
+        "  --one-frame / --two-frame  Trigger on one passing frame or two consecutive frames.\n"
+        "  --ref-time <sec>           Background reference learning time constant (seconds).\n"
+        "  --min-noise-adu <adu>      Minimum per-pixel noise floor in ADU.\n"
+        "  --ignore-above <0..1>      Flashes only: ignore background brighter than this share.\n"
+        "  --darkening-share <0..1>   Crossings only: large-darkening frame share (0 = off).\n"
+        "  --stabilize / --no-stabilize     Moon only: enable/disable shift stabilization.\n"
+        "  --brightening-share <0..1>       Sky only: large-brightening frame share.\n"
+        "  --release-seconds <sec>          Sky only: release persistent patches after N seconds.\n"
+        "  --star-drift / --no-star-drift   Sky only: enable/disable star-drift compensation.\n"
+        "  --mask <text-or-file>            Sky only: horizon mask text or path to mask file.\n"
+        "\n"
+        "Auto-Tune K Options:\n"
+        "  --auto-tune-k              Estimate quiet K per recording using AutoTuneWatch + chooseK.\n"
+        "                             Recordings with no quiet K are marked needs_manual_k.\n"
+        "  --auto-tune-seconds <sec>  Measurement span after background learning (default: 20).\n"
+        "  --auto-tune-max-k <value>  Step upward up to this K if the initial 4 K values trigger.\n"
+        "  --tune-once                Auto-tune on the first recording and reuse K for the batch.\n"
+        "  --tune-from <file>         Auto-tune on a reference recording and reuse K for the batch.\n"
+        "\n"
+        "Clip & Output Controls:\n"
+        "  --history-seconds <sec>    Pre-trigger ring history (seconds).\n"
+        "  --post-seconds <sec>       Quiet tail after last trigger (seconds).\n"
+        "  --max-post-seconds <sec>   Maximum clip tail length (seconds).\n"
+        "  --memory-mib <mib>         Shared RAM ceiling in MiB (16..65536).\n"
+        "  --disk-reserve-gib <gib>   Minimum free disk space reserve in GiB (0..100000).\n"
+        "  -q, --quiet                Suppress per-recording progress lines.\n"
+        "  --json                     Print final batch_summary.json to stdout.\n"
+        "\n"
+        "Exit Codes:\n"
+        "  0  Completed cleanly (all recordings ok or skipped).\n"
+        "  1  One or more recordings failed to open/process, or output write failed.\n"
+        "  2  Invalid command-line arguments.\n"
+        "  3  Completed without errors, but one or more recordings need a manual K setting.\n");
+}
+
+std::optional<Watch> parseWatchName(const QString& text)
+{
+    const QString key = text.trimmed().toLower();
+    if (key == QStringLiteral("flashes") || key == QStringLiteral("moon-flashes") || key == QStringLiteral("moon_flashes"))
+        return Watch::MoonFlashes;
+    if (key == QStringLiteral("crossings") || key == QStringLiteral("shadows") || key == QStringLiteral("transits")
+        || key == QStringLiteral("moon-shadows") || key == QStringLiteral("moon_shadows"))
+        return Watch::MoonShadows;
+    if (key == QStringLiteral("sky") || key == QStringLiteral("sky-fast") || key == QStringLiteral("sky_fast"))
+        return Watch::Sky;
+    if (key == QStringLiteral("sky-slow") || key == QStringLiteral("sky_slow"))
+        return Watch::SkySlow;
+    return std::nullopt;
+}
+
+bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
+{
+    out = CliOptions{};
+    error.clear();
+
+    if (args.size() <= 1)
+    {
+        out.command = CliCommand::Help;
+        return true;
+    }
+
+    int idx = 1;
+    const QString first = args[idx];
+    if (first == QStringLiteral("--help") || first == QStringLiteral("-h") || first == QStringLiteral("help"))
+    {
+        out.command = CliCommand::Help;
+        return true;
+    }
+    if (first == QStringLiteral("--version") || first == QStringLiteral("-v") || first == QStringLiteral("version"))
+    {
+        out.command = CliCommand::Version;
+        return true;
+    }
+
+    if (first == QStringLiteral("scan") || first == QStringLiteral("detect") || first == QStringLiteral("analyze"))
+    {
+        out.command = CliCommand::Scan;
+        ++idx;
+    }
+    else if (first == QStringLiteral("tune"))
+    {
+        out.command = CliCommand::Tune;
+        out.autoTuneK = true;
+        ++idx;
+    }
+    else if (first == QStringLiteral("profiles"))
+    {
+        out.command = CliCommand::Profiles;
+        ++idx;
+    }
+    else
+    {
+        error = QString("Unknown command: %1. Use 'scan', 'tune', 'profiles', or --help.").arg(first);
+        return false;
+    }
+
+    bool positionalOnly = false;
+    auto needValue = [&](const QString& flag, QString& valueOut) -> bool {
+        if (idx + 1 >= args.size())
+        {
+            error = QString("Missing value for %1").arg(flag);
+            return false;
+        }
+        valueOut = args[++idx];
+        return true;
+    };
+
+    for (; idx < args.size(); ++idx)
+    {
+        const QString arg = args[idx];
+        if (!positionalOnly && arg == QStringLiteral("--"))
+        {
+            positionalOnly = true;
+            continue;
+        }
+        if (positionalOnly || !arg.startsWith('-'))
+        {
+            out.inputs << arg;
+            continue;
+        }
+
+        // Split --flag=value form cleanly when present.
+        QString flag = arg;
+        std::optional<QString> inlineVal;
+        if (arg.startsWith(QStringLiteral("--")))
+        {
+            const qsizetype eq = arg.indexOf('=');
+            if (eq > 2)
+            {
+                flag = arg.left(eq);
+                inlineVal = arg.mid(eq + 1);
+            }
+        }
+        auto takeValue = [&](QString& valueOut) -> bool {
+            if (inlineVal)
+            {
+                valueOut = *inlineVal;
+                return true;
+            }
+            return needValue(flag, valueOut);
+        };
+        auto rejectInline = [&]() -> bool {
+            if (inlineVal)
+            {
+                error = QString("Option %1 does not take a value").arg(flag);
+                return false;
+            }
+            return true;
+        };
+
+        QString val;
+        if (flag == QStringLiteral("-h") || flag == QStringLiteral("--help"))
+        {
+            out.command = CliCommand::Help;
+            return true;
+        }
+        else if (flag == QStringLiteral("-v") || flag == QStringLiteral("--version"))
+        {
+            out.command = CliCommand::Version;
+            return true;
+        }
+        else if (flag == QStringLiteral("-r") || flag == QStringLiteral("--recursive"))
+        {
+            if (!rejectInline()) return false;
+            out.recursive = true;
+        }
+        else if (flag == QStringLiteral("-w") || flag == QStringLiteral("--watch"))
+        {
+            if (!takeValue(val)) return false;
+            const auto parsed = parseWatchName(val);
+            if (!parsed)
+            {
+                error = QString("Unknown watch '%1'. Expected: flashes, crossings, sky, or sky-slow.").arg(val);
+                return false;
+            }
+            out.watch = *parsed;
+            out.watchExplicit = true;
+        }
+        else if (flag == QStringLiteral("-o") || flag == QStringLiteral("--output"))
+        {
+            if (!takeValue(val)) return false;
+            out.outputDir = val;
+        }
+        else if (flag == QStringLiteral("--scan-only"))
+        {
+            if (!rejectInline()) return false;
+            out.scanOnly = true;
+        }
+        else if (flag == QStringLiteral("--keep-empty"))
+        {
+            if (!rejectInline()) return false;
+            out.keepEmpty = true;
+        }
+        else if (flag == QStringLiteral("--resume") || flag == QStringLiteral("--skip-existing"))
+        {
+            if (!rejectInline()) return false;
+            out.resume = true;
+        }
+        else if (flag == QStringLiteral("--no-lunar-solve"))
+        {
+            if (!rejectInline()) return false;
+            out.noLunarSolve = true;
+        }
+        else if (flag == QStringLiteral("--no-warmup"))
+        {
+            if (!rejectInline()) return false;
+            out.noWarmup = true;
+        }
+        else if (flag == QStringLiteral("--fallback-fps"))
+        {
+            if (!takeValue(val) || !parseDoubleArg(flag, val, out.fallbackFps, error)) return false;
+            if (out.fallbackFps < 1.0)
+            {
+                error = QStringLiteral("--fallback-fps must be at least 1.0");
+                return false;
+            }
+        }
+        else if (flag == QStringLiteral("-q") || flag == QStringLiteral("--quiet"))
+        {
+            if (!rejectInline()) return false;
+            out.quiet = true;
+        }
+        else if (flag == QStringLiteral("--json"))
+        {
+            if (!rejectInline()) return false;
+            out.jsonStdout = true;
+        }
+        else if (flag == QStringLiteral("--use-saved"))
+        {
+            if (!rejectInline()) return false;
+            out.useSaved = true;
+        }
+        else if (flag == QStringLiteral("--profile"))
+        {
+            if (!takeValue(val)) return false;
+            out.profileName = val;
+        }
+        else if (flag == QStringLiteral("--config"))
+        {
+            if (!takeValue(val)) return false;
+            out.configPath = val;
+        }
+        else if (flag == QStringLiteral("--k") || flag == QStringLiteral("--sigma"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.sigma = v;
+        }
+        else if (flag == QStringLiteral("--min-pixels"))
+        {
+            int v = 0;
+            if (!takeValue(val) || !parseIntArg(flag, val, v, error)) return false;
+            out.minPixels = v;
+        }
+        else if (flag == QStringLiteral("--max-pixels"))
+        {
+            int v = 0;
+            if (!takeValue(val) || !parseIntArg(flag, val, v, error)) return false;
+            out.maxPixels = v;
+        }
+        else if (flag == QStringLiteral("--max-box-ratio"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.maxBoxRatio = v;
+        }
+        else if (flag == QStringLiteral("--one-frame"))
+        {
+            if (!rejectInline()) return false;
+            out.oneFrame = true;
+        }
+        else if (flag == QStringLiteral("--two-frame"))
+        {
+            if (!rejectInline()) return false;
+            out.oneFrame = false;
+        }
+        else if (flag == QStringLiteral("--ref-time"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.refTimeSeconds = v;
+        }
+        else if (flag == QStringLiteral("--min-noise-adu"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.minNoiseAdu = v;
+        }
+        else if (flag == QStringLiteral("--ignore-above"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.ignoreAboveShare = v;
+        }
+        else if (flag == QStringLiteral("--darkening-share"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.darkeningShare = v;
+        }
+        else if (flag == QStringLiteral("--stabilize"))
+        {
+            if (!rejectInline()) return false;
+            out.stabilizeDetection = true;
+        }
+        else if (flag == QStringLiteral("--no-stabilize"))
+        {
+            if (!rejectInline()) return false;
+            out.stabilizeDetection = false;
+        }
+        else if (flag == QStringLiteral("--brightening-share"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.brighteningShare = v;
+        }
+        else if (flag == QStringLiteral("--release-seconds"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.releaseSeconds = v;
+        }
+        else if (flag == QStringLiteral("--star-drift"))
+        {
+            if (!rejectInline()) return false;
+            out.compensateStarDrift = true;
+        }
+        else if (flag == QStringLiteral("--no-star-drift"))
+        {
+            if (!rejectInline()) return false;
+            out.compensateStarDrift = false;
+        }
+        else if (flag == QStringLiteral("--mask"))
+        {
+            if (!takeValue(val)) return false;
+            out.maskSpec = val;
+        }
+        else if (flag == QStringLiteral("--auto-tune-k"))
+        {
+            if (!rejectInline()) return false;
+            out.autoTuneK = true;
+        }
+        else if (flag == QStringLiteral("--auto-tune-seconds"))
+        {
+            if (!takeValue(val) || !parseDoubleArg(flag, val, out.autoTuneSeconds, error)) return false;
+            if (out.autoTuneSeconds <= 0.0)
+            {
+                error = QStringLiteral("--auto-tune-seconds must be positive");
+                return false;
+            }
+        }
+        else if (flag == QStringLiteral("--auto-tune-max-k"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            if (v <= 0.0)
+            {
+                error = QStringLiteral("--auto-tune-max-k must be positive");
+                return false;
+            }
+            out.autoTuneMaxK = v;
+        }
+        else if (flag == QStringLiteral("--tune-once"))
+        {
+            if (!rejectInline()) return false;
+            out.tuneOnce = true;
+            out.autoTuneK = true;
+        }
+        else if (flag == QStringLiteral("--tune-from"))
+        {
+            if (!takeValue(val)) return false;
+            out.tuneFromPath = val;
+            out.autoTuneK = true;
+        }
+        else if (flag == QStringLiteral("--history-seconds"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.historySeconds = v;
+        }
+        else if (flag == QStringLiteral("--post-seconds"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.postSeconds = v;
+        }
+        else if (flag == QStringLiteral("--max-post-seconds"))
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.maxPostSeconds = v;
+        }
+        else if (flag == QStringLiteral("--memory-mib"))
+        {
+            int v = 0;
+            if (!takeValue(val) || !parseIntArg(flag, val, v, error)) return false;
+            if (v < 16 || v > 65536)
+            {
+                error = QStringLiteral("--memory-mib must be between 16 and 65536");
+                return false;
+            }
+            out.memoryMiB = v;
+        }
+        else if (flag == QStringLiteral("--disk-reserve-gib"))
+        {
+            int v = 0;
+            if (!takeValue(val) || !parseIntArg(flag, val, v, error)) return false;
+            if (v < 0 || v > 100000)
+            {
+                error = QStringLiteral("--disk-reserve-gib must be between 0 and 100000");
+                return false;
+            }
+            out.diskReserveGiB = v;
+        }
+        else
+        {
+            error = QString("Unknown option: %1").arg(flag);
+            return false;
+        }
+    }
+
+    const int baseSources = (out.useSaved ? 1 : 0) + (!out.profileName.isEmpty() ? 1 : 0) + (!out.configPath.isEmpty() ? 1 : 0);
+    if (baseSources > 1)
+    {
+        error = QStringLiteral("Specify at most one of --use-saved, --profile, or --config.");
+        return false;
+    }
+
+    if ((out.command == CliCommand::Scan || out.command == CliCommand::Tune) && out.inputs.isEmpty())
+    {
+        error = QString("No input recording or folder given for '%1'.").arg(out.command == CliCommand::Scan ? "scan" : "tune");
+        return false;
+    }
+    if (out.command == CliCommand::Profiles && !out.inputs.isEmpty())
+    {
+        error = QStringLiteral("'profiles' does not accept input paths.");
+        return false;
+    }
+    if (out.command == CliCommand::Tune && !out.tuneFromPath.isEmpty())
+    {
+        error = QStringLiteral("--tune-from applies only to 'scan'.");
+        return false;
+    }
+    if (out.tuneOnce && !out.tuneFromPath.isEmpty())
+    {
+        error = QStringLiteral("Use either --tune-once or --tune-from, not both.");
+        return false;
+    }
+    return true;
+}
+
+bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, CaptureSettings& capture,
+    QString& settingsSource, QString& error)
+{
+    error.clear();
+    detection = defaultDetectionSettings(opts.watch);
+    capture = defaultCaptureSettings(opts.watch);
+    settingsSource = QString("defaults (%1)").arg(QString::fromLatin1(watchName(opts.watch)));
+
+    if (opts.useSaved)
+    {
+        detection = savedDetectionSettings(opts.watch);
+        capture = savedCaptureSettings(opts.watch);
+        settingsSource = QString("saved GUI settings (%1)").arg(QString::fromLatin1(watchName(opts.watch)));
+    }
+    else if (!opts.profileName.isEmpty())
+    {
+        const auto profiles = loadSavedDetectionProfiles(opts.watch);
+        const auto found = std::find_if(profiles.begin(), profiles.end(), [&](const SavedDetectionProfile& p) {
+            return p.name.compare(opts.profileName, Qt::CaseInsensitive) == 0;
+        });
+        if (found == profiles.end())
+        {
+            error = QString("Saved profile '%1' was not found for watch '%2'.")
+                        .arg(opts.profileName, QString::fromLatin1(watchName(opts.watch)));
+            return false;
+        }
+        detection = found->settings;
+        if (found->hasMask && watchTarget(opts.watch) == Target::Sky) detection.mask = found->mask;
+        settingsSource = QString("saved profile '%1' (%2)").arg(found->name, QString::fromLatin1(watchName(opts.watch)));
+    }
+    else if (!opts.configPath.isEmpty())
+    {
+        if (!loadJsonConfig(opts.configPath, opts.watch, detection, capture, error)) return false;
+        settingsSource = QString("config '%1' (%2)")
+                             .arg(QFileInfo(opts.configPath).fileName(), QString::fromLatin1(watchName(opts.watch)));
+    }
+
+    // Reject watch-incompatible flags explicitly rather than silently ignoring them.
+    if (opts.ignoreAboveShare && opts.watch != Watch::MoonFlashes)
+    {
+        error = QStringLiteral("--ignore-above is only valid for --watch flashes.");
+        return false;
+    }
+    if (opts.darkeningShare && opts.watch != Watch::MoonShadows)
+    {
+        error = QStringLiteral("--darkening-share is only valid for --watch crossings.");
+        return false;
+    }
+    if (opts.stabilizeDetection && watchTarget(opts.watch) != Target::Moon)
+    {
+        error = QStringLiteral("--stabilize / --no-stabilize is only valid for Moon watches (flashes or crossings).");
+        return false;
+    }
+    if ((opts.brighteningShare || opts.releaseSeconds || opts.compensateStarDrift || opts.maskSpec)
+        && watchTarget(opts.watch) != Target::Sky)
+    {
+        error = QStringLiteral("--brightening-share, --release-seconds, --star-drift, and --mask are only valid for Sky watches.");
+        return false;
+    }
+
+    // Apply explicit CLI overrides.
+    if (opts.sigma) detection.sigma = *opts.sigma;
+    if (opts.minPixels) detection.minPixels = *opts.minPixels;
+    if (opts.maxPixels)
+    {
+        if (looksForFalls(opts.watch)) detection.maxDarkPixels = *opts.maxPixels;
+        else detection.maxPixels = *opts.maxPixels;
+    }
+    if (opts.maxBoxRatio)
+    {
+        if (looksForFalls(opts.watch)) detection.maxDarkBoxRatio = *opts.maxBoxRatio;
+        else detection.maxPatchBoxRatio = *opts.maxBoxRatio;
+    }
+    if (opts.oneFrame) detection.oneFrame = *opts.oneFrame;
+    if (opts.refTimeSeconds) detection.referenceTimeConstantSeconds = *opts.refTimeSeconds;
+    if (opts.minNoiseAdu) detection.minNoiseAdu = *opts.minNoiseAdu;
+    if (opts.ignoreAboveShare) detection.ignoreAboveShare = *opts.ignoreAboveShare;
+    if (opts.darkeningShare) detection.darkeningShare = *opts.darkeningShare;
+    if (opts.stabilizeDetection) detection.stabilizeDetection = *opts.stabilizeDetection;
+    if (opts.brighteningShare) detection.brighteningShare = *opts.brighteningShare;
+    if (opts.releaseSeconds) detection.releaseSeconds = *opts.releaseSeconds;
+    if (opts.compensateStarDrift) detection.compensateStarDrift = *opts.compensateStarDrift;
+    if (opts.maskSpec)
+    {
+        QString text = *opts.maskSpec;
+        if (QFileInfo::exists(text) && QFileInfo(text).isFile())
+        {
+            QFile maskFile(text);
+            if (!maskFile.open(QIODevice::ReadOnly | QIODevice::Text))
+            {
+                error = QString("Could not open mask file %1: %2").arg(text, maskFile.errorString());
+                return false;
+            }
+            text = QString::fromUtf8(maskFile.readAll()).trimmed();
+        }
+        const DetectionMask mask = DetectionMask::fromText(text.toStdString());
+        if (!mask.valid() || (!text.trimmed().isEmpty() && mask.empty()))
+        {
+            error = QString("Invalid --mask specification: %1").arg(*opts.maskSpec);
+            return false;
+        }
+        detection.mask = mask;
+    }
+
+    detection = settingsForWatch(detection, opts.watch);
+    if (!detection.valid())
+    {
+        error = QStringLiteral("Resolved detection settings are invalid (check --k, --min-pixels <= --max-pixels, --max-box-ratio >= 1, --ref-time > 0, shares in 0..1).");
+        return false;
+    }
+
+    capture.target = watchTarget(opts.watch);
+    if (opts.historySeconds) capture.historySeconds = *opts.historySeconds;
+    if (opts.postSeconds) capture.postSeconds = *opts.postSeconds;
+    if (opts.maxPostSeconds) capture.maxPostSeconds = *opts.maxPostSeconds;
+    else if (opts.postSeconds && capture.maxPostSeconds < capture.postSeconds) capture.maxPostSeconds = capture.postSeconds;
+    if (opts.memoryMiB) capture.memoryBytes = static_cast<size_t>(*opts.memoryMiB) * kMiB;
+    if (opts.diskReserveGiB) capture.diskReserveBytes = static_cast<uint64_t>(*opts.diskReserveGiB) * kGiB;
+    if (!capture.valid())
+    {
+        error = QStringLiteral("Resolved capture settings are invalid (check history/post/max-post durations and memory ceiling).");
+        return false;
+    }
+    return true;
+}
+
+bool discoverRecordings(const QStringList& inputs, bool recursive, const QString& excludeOutputDir,
+    std::vector<DiscoveredRecording>& recordingsOut, QStringList& warningsOut, QString& error)
+{
+    recordingsOut.clear();
+    warningsOut.clear();
+    error.clear();
+
+    const QString excludeKey = excludeOutputDir.trimmed().isEmpty() ? QString() : normalizePathKey(excludeOutputDir);
+    std::set<QString> seenKeys;
+
+    for (const QString& rawInput : inputs)
+    {
+        const QFileInfo info(rawInput);
+        if (!info.exists())
+        {
+            error = QString("Input path does not exist: %1").arg(rawInput);
+            return false;
+        }
+        if (info.isFile())
+        {
+            if (!hasSupportedExtension(info))
+            {
+                error = QString("Unsupported input file '%1': SeleneWatch supports .ser and uncompressed .avi recordings.").arg(rawInput);
+                return false;
+            }
+            const QString key = normalizePathKey(info.absoluteFilePath());
+            if (seenKeys.insert(key).second)
+            {
+                recordingsOut.push_back(DiscoveredRecording{
+                    QDir::cleanPath(info.absoluteFilePath()),
+                    info.fileName(),
+                    key
+                });
+            }
+        }
+        else if (info.isDir())
+        {
+            const QDir rootDir(info.absoluteFilePath());
+            scanDirectory(rootDir, rootDir, recursive, excludeKey, seenKeys, recordingsOut, warningsOut);
+        }
+        else
+        {
+            error = QString("Input path is neither a file nor a directory: %1").arg(rawInput);
+            return false;
+        }
+    }
+
+    std::sort(recordingsOut.begin(), recordingsOut.end(), [](const DiscoveredRecording& a, const DiscoveredRecording& b) {
+        return QString::compare(a.absolutePath, b.absolutePath, Qt::CaseInsensitive) < 0;
+    });
+    return true;
+}

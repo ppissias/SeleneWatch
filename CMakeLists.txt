@@ -287,6 +287,26 @@ endif()
 set_target_properties(SeleneWatch PROPERTIES WIN32_EXECUTABLE TRUE)
 target_link_libraries(SeleneWatch PRIVATE selenewatch_ui)
 selenewatch_compile_options(SeleneWatch)
+
+# Feature-62: offline console CLI built on selenewatch_core (no Qt Widgets).
+add_library(selenewatch_cli STATIC
+    src/cli/cli_options.h src/cli/cli_options.cpp
+    src/cli/cli_report.h src/cli/cli_report.cpp
+    src/cli/cli_runner.h src/cli/cli_runner.cpp)
+target_include_directories(selenewatch_cli PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(selenewatch_cli PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(selenewatch_cli PUBLIC selenewatch_core)
+add_dependencies(selenewatch_cli selenewatch_version)
+selenewatch_compile_options(selenewatch_cli)
+
+add_executable(SeleneWatchCli src/cli/cli_main.cpp)
+if(WIN32)
+    target_sources(SeleneWatchCli PRIVATE src/cli/selenewatch_cli.rc)
+    target_include_directories(SeleneWatchCli PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
+    add_dependencies(SeleneWatchCli selenewatch_version)
+endif()
+target_link_libraries(SeleneWatchCli PRIVATE selenewatch_cli)
+selenewatch_compile_options(SeleneWatchCli)
 # The .zip and the installer, from the Release build only (a Debug build
 # would need Qt's debug DLLs and the debug C++ runtime, which may not ship).
 if(WIN32 AND CMAKE_BUILD_TYPE STREQUAL "Release")
@@ -489,3 +509,10 @@ target_link_libraries(SeleneWatchRemoteTests PRIVATE selenewatch_remote Qt6::Tes
 selenewatch_compile_options(SeleneWatchRemoteTests)
 add_test(NAME remote COMMAND SeleneWatchRemoteTests -o -,tap)
 set_tests_properties(remote PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Feature-62: offline CLI parsing, discovery, scan-only vs full parity, auto-tune K, and resume.
+add_executable(SeleneWatchCliTests tests/cli_tests.cpp)
+target_link_libraries(SeleneWatchCliTests PRIVATE selenewatch_cli Qt6::Test)
+selenewatch_compile_options(SeleneWatchCliTests)
+add_test(NAME cli COMMAND SeleneWatchCliTests -o -,tap)
+set_tests_properties(cli PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

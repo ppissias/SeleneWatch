@@ -1,0 +1,109 @@
+#pragma once
+
+#include "core/capture_settings.h"
+#include "detection/detection_settings.h"
+
+#include <QtCore/QString>
+#include <QtCore/QStringList>
+
+#include <optional>
+#include <vector>
+
+// Feature-62: command-line option parsing, read-only settings resolution, and
+// recording discovery for SeleneWatchCli. Everything here is pure logic with no
+// Qt Widgets and no writes to QSettings.
+
+// Top-level action requested on the SeleneWatchCli command line.
+enum class CliCommand
+{
+    Help,
+    Version,
+    Scan,
+    Tune,
+    Profiles
+};
+
+// Parsed command-line options for one SeleneWatchCli invocation.
+struct CliOptions
+{
+    CliCommand command{CliCommand::Help};
+    QStringList inputs;
+    bool recursive{false};
+    Watch watch{Watch::MoonFlashes};
+    bool watchExplicit{false};
+    QString outputDir;
+    bool scanOnly{false};
+    bool keepEmpty{false};
+    bool resume{false};
+    bool noLunarSolve{false};
+    bool noWarmup{false};
+    double fallbackFps{30.0};
+    bool quiet{false};
+    bool jsonStdout{false};
+
+    // Optional read-only settings base (at most one may be set).
+    bool useSaved{false};
+    QString profileName;
+    QString configPath;
+
+    // Explicit detection overrides applied on top of the base settings.
+    std::optional<double> sigma;
+    std::optional<int> minPixels;
+    std::optional<int> maxPixels;
+    std::optional<double> maxBoxRatio;
+    std::optional<bool> oneFrame;
+    std::optional<double> refTimeSeconds;
+    std::optional<double> minNoiseAdu;
+    std::optional<double> ignoreAboveShare;
+    std::optional<double> darkeningShare;
+    std::optional<bool> stabilizeDetection;
+    std::optional<double> brighteningShare;
+    std::optional<double> releaseSeconds;
+    std::optional<bool> compensateStarDrift;
+    std::optional<QString> maskSpec;
+
+    // Explicit capture / clip overrides.
+    std::optional<double> historySeconds;
+    std::optional<double> postSeconds;
+    std::optional<double> maxPostSeconds;
+    std::optional<int> memoryMiB;
+    std::optional<int> diskReserveGiB;
+
+    // Opt-in K auto-tuning controls (AutoTuneWatch + chooseK).
+    bool autoTuneK{false};
+    double autoTuneSeconds{20.0};
+    std::optional<double> autoTuneMaxK;
+    bool tuneOnce{false};
+    QString tuneFromPath;
+};
+
+// One discovered .ser or .avi recording ready for CLI processing.
+struct DiscoveredRecording
+{
+    QString absolutePath;
+    QString relativePath;
+    QString canonicalKey;
+};
+
+// Returns full usage and option help text for SeleneWatchCli.
+[[nodiscard]] QString cliUsageText();
+
+// Parses a watch name or alias ("flashes", "crossings", "shadows", "transits",
+// "moon-flashes", "moon-shadows", "sky", "sky-slow").
+[[nodiscard]] std::optional<Watch> parseWatchName(const QString& text);
+
+// Parses argv (including argv[0]) into CliOptions. Returns false with a concise
+// message in error on invalid usage.
+[[nodiscard]] bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error);
+
+// Resolves DetectionSettings and CaptureSettings strictly read-only in the order:
+//   defaults -> (--use-saved | --profile | --config) -> explicit CLI flags -> settingsForWatch().
+// Never writes to QSettings.
+[[nodiscard]] bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, CaptureSettings& capture,
+    QString& settingsSource, QString& error);
+
+// Finds .ser and .avi files from inputs (single files or folders, optionally
+// recursive), sorted deterministically and deduplicated. Automatically skips
+// excludeOutputDir and any directory containing event.txt or session.txt.
+[[nodiscard]] bool discoverRecordings(const QStringList& inputs, bool recursive, const QString& excludeOutputDir,
+    std::vector<DiscoveredRecording>& recordingsOut, QStringList& warningsOut, QString& error);

@@ -174,6 +174,7 @@ From your phone's browser you can check what SeleneWatch is doing (Monitoring, P
 - **Unattended nights:** the session ends by itself at a time, after a duration, at dawn or when the Moon sets, and also when the camera, the guiding or the disk fails. You choose whether the mount then keeps tracking.
 - **Continuous and scheduled recording:** record every frame on demand, or over a time set in advance for a predicted event. [Recording controls](MANUAL.md#7-recording-every-frame)
 - **Lossless evidence:** every saved frame is kept exactly as the camera delivered it, with its time and index, and test signals are marked on every frame they touch.
+- **Command-line scanner (`SeleneWatchCli.exe`):** check a single SER or uncompressed AVI recording—or an entire folder tree recursively—without opening the window, for flashes, crossings or sky events, with optional `K` auto-tuning, object-size tweaks, a fast `--scan-only` sweep mode, and offline HTML/CSV/JSON batch reports. [Command-line scanner](MANUAL.md#annex-b-command-line-scanner-selenewatchcli)
 
 ---
 

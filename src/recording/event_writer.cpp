@@ -473,8 +473,33 @@ EventWriter::~EventWriter()
 
 void EventWriter::setByteLimit(size_t bytes)
 {
-    std::lock_guard lock(mutex_);
-    maxQueuedBytes_ = bytes;
+    {
+        std::lock_guard lock(mutex_);
+        maxQueuedBytes_ = bytes;
+    }
+    spaceAvailable_.notify_all();
+}
+
+void EventWriter::setBlockOnQueueFull(bool block)
+{
+    {
+        std::lock_guard lock(mutex_);
+        blockOnQueueFull_ = block;
+    }
+    spaceAvailable_.notify_all();
+}
+
+void EventWriter::setFlashSolveEnabled(bool enabled)
+{
+    flashSolveEnabled_.store(enabled, std::memory_order_release);
+}
+
+void EventWriter::waitForFlashSolves()
+{
+    std::unique_lock lock(flashSolveMutex_);
+    flashSolveIdleCv_.wait(lock, [&] {
+        return flashSolveEnded_ || (flashSolveQueue_.empty() && !flashSolveActive_);
+    });
 }
 
 void EventWriter::setOutputRoot(QString outputRoot, bool sessionLayout)
@@ -562,7 +587,22 @@ void EventWriter::runFlashSolver(std::stop_token stopToken)
             job = std::move(flashSolveQueue_.front());
             flashSolveQueue_.pop_front();
             solver = localLunarSolver_;
+            flashSolveActive_ = true;
         }
+        struct ActiveGuard
+        {
+            std::mutex& mutex;
+            bool& active;
+            std::condition_variable& idleCv;
+            ~ActiveGuard()
+            {
+                {
+                    std::lock_guard lock(mutex);
+                    active = false;
+                }
+                idleCv.notify_all();
+            }
+        } activeGuard{flashSolveMutex_, flashSolveActive_, flashSolveIdleCv_};
         if (solver)
         {
             job.options.activeGeneration = &flashSolveGen_;
@@ -602,8 +642,21 @@ void EventWriter::submit(EventClip clip)
     std::vector<FramePtr> dropped;
     BudgetVector<float> droppedDifference;
     bool ended = false;
+    size_t clipPayloadBytes = 0;
+    for (const auto& frame : clip.frames) clipPayloadBytes += frame->data.capacity();
+    clipPayloadBytes += clip.peakDifference.capacity() * sizeof(float);
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (blockOnQueueFull_ && !ended_ && clipPayloadBytes > 0)
+        {
+            // Wait while earlier clips occupy the writer queue. Once the queue
+            // is empty (retainedBytes == 0), proceed so a single oversized clip
+            // can never deadlock.
+            spaceAvailable_.wait(lock, [&] {
+                return ended_ || !blockOnQueueFull_ || usage_.retainedBytes == 0
+                    || clipPayloadBytes <= maxQueuedBytes_ - std::min(maxQueuedBytes_, usage_.retainedBytes);
+            });
+        }
         if (ended_)
         {
             ended = true;
@@ -615,8 +668,7 @@ void EventWriter::submit(EventClip clip)
             job.containsTestSignal = testSignal;
             clip.writerByteLimit = maxQueuedBytes_;
             job.recordId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            for (const auto& frame : clip.frames) job.payloadBytes += frame->data.capacity();
-            job.payloadBytes += clip.peakDifference.capacity() * sizeof(float);
+            job.payloadBytes = clipPayloadBytes;
             if (job.payloadBytes > maxQueuedBytes_ - std::min(maxQueuedBytes_, usage_.retainedBytes))
             {
                 job.notSavedReason = "writer busy";
@@ -767,6 +819,7 @@ void EventWriter::shutdown()
             flashSolveThread_.request_stop();
     }
     flashSolveCv_.notify_all();
+    flashSolveIdleCv_.notify_all();
     if (flashSolveThread_.joinable())
         flashSolveThread_.join();
     for (const PendingFlashSolve& job : cancelledJobs)
@@ -821,6 +874,7 @@ void EventWriter::run(std::stop_token stopToken)
         usage_.retainedBytes = 0;
         usage_.outstandingClips = 0;
     }
+    spaceAvailable_.notify_all();
     for (auto& job : abandoned)
         if (job.drained) job.drained();
 }
@@ -904,6 +958,7 @@ void EventWriter::writeQueuedJobs(std::stop_token stopToken)
             usage_.retainedBytes -= job.payloadBytes;
             if (job.payloadBytes) --usage_.outstandingClips;
         }
+        if (job.payloadBytes) spaceAvailable_.notify_all();
         if (!job.sessionStart || result.recordFailed)
         {
             deliver(result);
@@ -1115,7 +1170,13 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     PendingFlashSolve pendingFlashSolve;
     const QString photometryNote = writeFlashPhotometry(dir, clip, nullptr, &pendingFlashSolve);
     if (!pendingFlashSolve.htmlPaths.isEmpty())
-        enqueueFlashSolve(std::move(pendingFlashSolve));
+    {
+        if (flashSolveEnabled_.load(std::memory_order_acquire))
+            enqueueFlashSolve(std::move(pendingFlashSolve));
+        else
+            (void)updateFlashSolveStatus(pendingFlashSolve.htmlPaths, QStringLiteral("disabled"),
+                QStringLiteral("Offline lunar plate solve disabled (--no-lunar-solve)."));
+    }
     group = groupName(description.group);
     groupFacts = description.facts;
     hasOverviewData = overviewData.mainPosition < clip.frames.size();

@@ -1,0 +1,760 @@
+#include "cli/cli_options.h"
+#include "cli/cli_report.h"
+#include "cli/cli_runner.h"
+
+#include "detection/target_defaults.h"
+#include "recording/ser_writer.h"
+#include "settings/detection_profiles.h"
+#include "settings/watch_settings.h"
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtCore/QSettings>
+#include <QtCore/QTemporaryDir>
+#include <QtCore/QTextStream>
+#include <QtTest/QtTest>
+
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+// Deterministic small noise pattern (+/- 1..2 ADU) so per-pixel noise stays
+// realistic without depending on random state.
+uint8_t backgroundSample(int x, int y, int frameIndex, int baseLevel)
+{
+    const uint32_t h = static_cast<uint32_t>(x * 73856093u ^ y * 19349663u ^ frameIndex * 83492791u);
+    const int jitter = static_cast<int>(h % 5u) - 2;
+    return static_cast<uint8_t>(std::clamp(baseLevel + jitter, 0, 255));
+}
+
+struct SyntheticPatch
+{
+    int startFrame{0};
+    int endFrame{0}; // inclusive
+    int x{0};
+    int y{0};
+    int size{5};
+    int delta{150}; // positive = flash, negative = dark crossing
+};
+
+bool writeSyntheticSer(const QString& path, int width, int height, int frameCount, double fps,
+    int baseLevel, const std::vector<SyntheticPatch>& patches, QString& error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+    {
+        error = file.errorString();
+        return false;
+    }
+
+    Frame frame;
+    frame.width = width;
+    frame.height = height;
+    frame.format = PixelFormat::Mono8;
+    frame.significantBits = 8;
+    frame.data.resize(static_cast<size_t>(width) * height);
+
+    SerWriter writer(file);
+    if (!writer.start(frame, "TestCam", error, true))
+        return false;
+
+    const auto t0 = std::chrono::system_clock::time_point(std::chrono::seconds{1796200000});
+    const auto dt = std::chrono::duration_cast<std::chrono::system_clock::duration>(
+        std::chrono::duration<double>(1.0 / fps));
+
+    for (int f = 0; f < frameCount; ++f)
+    {
+        frame.frameIndex = static_cast<uint64_t>(f);
+        frame.timestamp = t0 + dt * f;
+        for (int y = 0; y < height; ++y)
+        {
+            for (int x = 0; x < width; ++x)
+            {
+                int v = backgroundSample(x, y, f, baseLevel);
+                for (const SyntheticPatch& p : patches)
+                {
+                    if (f >= p.startFrame && f <= p.endFrame
+                        && x >= p.x && x < p.x + p.size && y >= p.y && y < p.y + p.size)
+                    {
+                        v = std::clamp(v + p.delta, 0, 255);
+                    }
+                }
+                frame.data[static_cast<size_t>(y) * width + x] = static_cast<uint8_t>(v);
+            }
+        }
+        if (!writer.append(frame, error))
+            return false;
+    }
+    return writer.finish(error);
+}
+
+void appendLe32(QByteArray& out, uint32_t v)
+{
+    out.append(static_cast<char>(v & 0xFF));
+    out.append(static_cast<char>((v >> 8) & 0xFF));
+    out.append(static_cast<char>((v >> 16) & 0xFF));
+    out.append(static_cast<char>((v >> 24) & 0xFF));
+}
+
+void appendLe16(QByteArray& out, uint16_t v)
+{
+    out.append(static_cast<char>(v & 0xFF));
+    out.append(static_cast<char>((v >> 8) & 0xFF));
+}
+
+void patchLe32(QByteArray& out, qsizetype offset, uint32_t v)
+{
+    out[offset + 0] = static_cast<char>(v & 0xFF);
+    out[offset + 1] = static_cast<char>((v >> 8) & 0xFF);
+    out[offset + 2] = static_cast<char>((v >> 16) & 0xFF);
+    out[offset + 3] = static_cast<char>((v >> 24) & 0xFF);
+}
+
+// Writes a minimal standards-compliant uncompressed Y800 AVI 1.0 with idx1.
+bool writeSyntheticY800Avi(const QString& path, int width, int height, int frameCount, int fps,
+    int baseLevel, const std::vector<SyntheticPatch>& patches)
+{
+    const uint32_t frameBytes = static_cast<uint32_t>(width * height);
+    QByteArray avi;
+    avi.append("RIFF", 4);
+    const qsizetype riffSizePos = avi.size();
+    appendLe32(avi, 0);
+    avi.append("AVI ", 4);
+
+    // LIST hdrl
+    avi.append("LIST", 4);
+    const qsizetype hdrlSizePos = avi.size();
+    appendLe32(avi, 0);
+    avi.append("hdrl", 4);
+
+    // avih (56 bytes)
+    avi.append("avih", 4);
+    appendLe32(avi, 56);
+    appendLe32(avi, static_cast<uint32_t>(1'000'000 / fps)); // dwMicroSecPerFrame
+    appendLe32(avi, frameBytes * static_cast<uint32_t>(fps)); // dwMaxBytesPerSec
+    appendLe32(avi, 0);
+    appendLe32(avi, 0x10); // AVIF_HASINDEX
+    appendLe32(avi, static_cast<uint32_t>(frameCount));
+    appendLe32(avi, 0);
+    appendLe32(avi, 1); // dwStreams
+    appendLe32(avi, frameBytes);
+    appendLe32(avi, static_cast<uint32_t>(width));
+    appendLe32(avi, static_cast<uint32_t>(height));
+    appendLe32(avi, 0);
+    appendLe32(avi, 0);
+    appendLe32(avi, 0);
+    appendLe32(avi, 0);
+
+    // LIST strl
+    avi.append("LIST", 4);
+    const qsizetype strlSizePos = avi.size();
+    appendLe32(avi, 0);
+    avi.append("strl", 4);
+
+    // strh (56 bytes)
+    avi.append("strh", 4);
+    appendLe32(avi, 56);
+    avi.append("vids", 4);
+    avi.append("Y800", 4);
+    appendLe32(avi, 0);
+    appendLe16(avi, 0);
+    appendLe16(avi, 0);
+    appendLe32(avi, 0);
+    appendLe32(avi, 1);                          // dwScale
+    appendLe32(avi, static_cast<uint32_t>(fps)); // dwRate
+    appendLe32(avi, 0);
+    appendLe32(avi, static_cast<uint32_t>(frameCount));
+    appendLe32(avi, frameBytes);
+    appendLe32(avi, 0);
+    appendLe32(avi, 0);
+    appendLe16(avi, 0);
+    appendLe16(avi, 0);
+    appendLe16(avi, static_cast<uint16_t>(width));
+    appendLe16(avi, static_cast<uint16_t>(height));
+
+    // strf (BITMAPINFOHEADER, 40 bytes)
+    avi.append("strf", 4);
+    appendLe32(avi, 40);
+    appendLe32(avi, 40);
+    appendLe32(avi, static_cast<uint32_t>(width));
+    appendLe32(avi, static_cast<uint32_t>(height));
+    appendLe16(avi, 1);
+    appendLe16(avi, 8);
+    avi.append("Y800", 4);
+    appendLe32(avi, frameBytes);
+    appendLe32(avi, 0);
+    appendLe32(avi, 0);
+    appendLe32(avi, 0);
+    appendLe32(avi, 0);
+
+    patchLe32(avi, strlSizePos, static_cast<uint32_t>(avi.size() - strlSizePos - 4));
+    patchLe32(avi, hdrlSizePos, static_cast<uint32_t>(avi.size() - hdrlSizePos - 4));
+
+    // LIST movi
+    avi.append("LIST", 4);
+    const qsizetype moviSizePos = avi.size();
+    appendLe32(avi, 0);
+    const qsizetype moviTypePos = avi.size();
+    avi.append("movi", 4);
+
+    std::vector<uint32_t> chunkOffsets;
+    chunkOffsets.reserve(static_cast<size_t>(frameCount));
+    QByteArray pixels(static_cast<qsizetype>(frameBytes), '\0');
+    for (int f = 0; f < frameCount; ++f)
+    {
+        for (int y = 0; y < height; ++y)
+        {
+            for (int x = 0; x < width; ++x)
+            {
+                int v = backgroundSample(x, y, f, baseLevel);
+                for (const SyntheticPatch& p : patches)
+                {
+                    if (f >= p.startFrame && f <= p.endFrame
+                        && x >= p.x && x < p.x + p.size && y >= p.y && y < p.y + p.size)
+                    {
+                        v = std::clamp(v + p.delta, 0, 255);
+                    }
+                }
+                pixels[static_cast<qsizetype>(y) * width + x] = static_cast<char>(v);
+            }
+        }
+        chunkOffsets.push_back(static_cast<uint32_t>(avi.size() - moviTypePos));
+        avi.append("00db", 4);
+        appendLe32(avi, frameBytes);
+        avi.append(pixels);
+        if (frameBytes & 1u) avi.append('\0');
+    }
+    patchLe32(avi, moviSizePos, static_cast<uint32_t>(avi.size() - moviSizePos - 4));
+
+    // idx1
+    avi.append("idx1", 4);
+    appendLe32(avi, static_cast<uint32_t>(frameCount * 16));
+    for (int f = 0; f < frameCount; ++f)
+    {
+        avi.append("00db", 4);
+        appendLe32(avi, 0x10);
+        appendLe32(avi, chunkOffsets[static_cast<size_t>(f)]);
+        appendLe32(avi, frameBytes);
+    }
+    patchLe32(avi, riffSizePos, static_cast<uint32_t>(avi.size() - riffSizePos - 4));
+
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(avi) == avi.size();
+}
+
+QJsonObject readJsonFile(const QString& path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    return QJsonDocument::fromJson(f.readAll()).object();
+}
+
+} // namespace
+
+// Automated tests for Feature-62 (SeleneWatchCli): argument parsing, read-only
+// settings resolution, recursive discovery safety, scan-only vs full parity,
+// crossings AVI detection, K auto-tuning (quiet and needs_manual_k), and resume.
+class CliTests : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void cleanupTestCase();
+
+    void parseArgumentsAndWatchValidation();
+    void settingsPrecedenceAndReadOnlyQSettings();
+    void recursiveDiscoverySkipsOutputAndWatchFolders();
+    void scanOnlyAndFullModeFlashParity();
+    void crossingsDetectionAndObjectLimitsOnAvi();
+    void autoTuneKQuietAndNeedsManualK();
+    void recursiveBatchResumeAndCorruptFileResilience();
+
+private:
+    QString settingsAppName_;
+};
+
+void CliTests::initTestCase()
+{
+    QCoreApplication::setOrganizationName(QStringLiteral("SeleneWatch"));
+    settingsAppName_ = QString("SeleneWatchCliTests_%1").arg(QCoreApplication::applicationPid());
+    QCoreApplication::setApplicationName(settingsAppName_);
+    QSettings().clear();
+    QSettings().sync();
+}
+
+void CliTests::cleanupTestCase()
+{
+    QSettings().clear();
+    QSettings().sync();
+}
+
+void CliTests::parseArgumentsAndWatchValidation()
+{
+    CliOptions opts;
+    QString error;
+
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "--help"}, opts, error));
+    QCOMPARE(opts.command, CliCommand::Help);
+
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "--version"}, opts, error));
+    QCOMPARE(opts.command, CliCommand::Version);
+
+    QVERIFY(parseCliArguments({
+        "SeleneWatchCli", "scan", "a.ser", "b.avi", "-r", "--watch=crossings",
+        "--k", "14.5", "--min-pixels=25", "--max-pixels", "15000", "--max-box-ratio", "8.5",
+        "--two-frame", "--scan-only", "--auto-tune-k", "--auto-tune-seconds", "15",
+        "--auto-tune-max-k", "22", "--no-warmup", "--no-lunar-solve", "--output", "out"
+    }, opts, error));
+    QCOMPARE(opts.command, CliCommand::Scan);
+    QCOMPARE(opts.inputs.size(), 2);
+    QVERIFY(opts.recursive);
+    QCOMPARE(opts.watch, Watch::MoonShadows);
+    QVERIFY(opts.scanOnly);
+    QVERIFY(opts.autoTuneK);
+    QCOMPARE(opts.autoTuneSeconds, 15.0);
+    QCOMPARE(opts.autoTuneMaxK.value_or(0.0), 22.0);
+    QVERIFY(opts.noWarmup);
+    QVERIFY(opts.noLunarSolve);
+
+    DetectionSettings det;
+    CaptureSettings cap;
+    QString src;
+    QVERIFY2(resolveCliSettings(opts, det, cap, src, error), qPrintable(error));
+    QCOMPARE(det.sigma, 14.5);
+    QCOMPARE(det.minPixels, 25);
+    QCOMPARE(det.maxDarkPixels, 15000);
+    QCOMPARE(det.maxDarkBoxRatio, 8.5);
+    QCOMPARE(det.oneFrame, false);
+    QVERIFY(det.darkening);
+
+    // Reject watch-incompatible flags cleanly.
+    CliOptions badOpts;
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "crossings", "--ignore-above", "0.25"}, badOpts, error));
+    QVERIFY(!resolveCliSettings(badOpts, det, cap, src, error));
+    QVERIFY(error.contains("--ignore-above"));
+
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "flashes", "--star-drift"}, badOpts, error));
+    QVERIFY(!resolveCliSettings(badOpts, det, cap, src, error));
+    QVERIFY(error.contains("--star-drift"));
+
+    // Reject multiple base sources.
+    QVERIFY(!parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--use-saved", "--profile", "Night"}, badOpts, error));
+}
+
+void CliTests::settingsPrecedenceAndReadOnlyQSettings()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+
+    // Populate isolated QSettings with known saved values and a named profile.
+    DetectionSettings savedFlashes = defaultDetectionSettings(Watch::MoonFlashes);
+    savedFlashes.sigma = 9.5;
+    savedFlashes.minPixels = 11;
+    saveDetectionSettings(Watch::MoonFlashes, savedFlashes);
+
+    SavedDetectionProfile profile;
+    profile.name = QStringLiteral("EarthshineTest");
+    profile.watch = Watch::MoonFlashes;
+    profile.settings = defaultDetectionSettings(Watch::MoonFlashes);
+    profile.settings.sigma = 7.25;
+    profile.settings.minPixels = 6;
+    profile.settings.maxPixels = 250;
+    saveNamedDetectionProfile(profile);
+
+    // `profiles` command lists the saved profile.
+    QString outText, errText;
+    QTextStream out(&outText), err(&errText);
+    const int profRc = runCli({"SeleneWatchCli", "profiles", "--watch", "flashes"}, out, err);
+    QCOMPARE(profRc, CliExitCode::Ok);
+    QVERIFY2(outText.contains("EarthshineTest"), qPrintable(outText));
+
+    // --use-saved + CLI override.
+    CliOptions opts;
+    QString error;
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "dummy.ser", "--watch", "flashes",
+        "--use-saved", "--min-pixels", "14"}, opts, error));
+    DetectionSettings det;
+    CaptureSettings cap;
+    QString src;
+    QVERIFY2(resolveCliSettings(opts, det, cap, src, error), qPrintable(error));
+    QCOMPARE(det.sigma, 9.5);
+    QCOMPARE(det.minPixels, 14);
+
+    // --profile + CLI override.
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "dummy.ser", "--watch", "flashes",
+        "--profile", "EarthshineTest", "--k", "8.0"}, opts, error));
+    QVERIFY2(resolveCliSettings(opts, det, cap, src, error), qPrintable(error));
+    QCOMPARE(det.sigma, 8.0);
+    QCOMPARE(det.minPixels, 6);
+    QCOMPARE(det.maxPixels, 250);
+
+    // --config JSON + CLI override.
+    const QString cfgPath = temp.filePath(QStringLiteral("cfg.json"));
+    {
+        QFile f(cfgPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"detection":{"sigma":10.5,"minPixels":9,"maxPixels":180,"oneFrame":false},"capture":{"postSeconds":4.5}})");
+    }
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "dummy.ser", "--watch", "flashes",
+        "--config", cfgPath, "--one-frame"}, opts, error));
+    QVERIFY2(resolveCliSettings(opts, det, cap, src, error), qPrintable(error));
+    QCOMPARE(det.sigma, 10.5);
+    QCOMPARE(det.minPixels, 9);
+    QCOMPARE(det.maxPixels, 180);
+    QCOMPARE(det.oneFrame, true);
+    QCOMPARE(cap.postSeconds, 4.5);
+
+    // Verify QSettings were never modified by CLI resolution.
+    const DetectionSettings after = savedDetectionSettings(Watch::MoonFlashes);
+    QCOMPARE(after.sigma, 9.5);
+    QCOMPARE(after.minPixels, 11);
+}
+
+void CliTests::recursiveDiscoverySkipsOutputAndWatchFolders()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir root(temp.path());
+    QVERIFY(root.mkpath("night1"));
+    QVERIFY(root.mkpath("night1/session-20261202/clips/clip1"));
+    QVERIFY(root.mkpath("output/nested"));
+
+    auto touch = [&](const QString& rel) {
+        QFile f(root.filePath(rel));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    };
+    touch("top.ser");
+    touch("notes.txt");
+    touch("night1/inner.avi");
+    touch("night1/session-20261202/session.txt");
+    touch("night1/session-20261202/clips/clip1/event.txt");
+    touch("night1/session-20261202/clips/clip1/exported.ser");
+    touch("output/nested/already_out.ser");
+
+    std::vector<DiscoveredRecording> found;
+    QStringList warnings;
+    QString error;
+
+    // Non-recursive finds only top.ser.
+    QVERIFY2(discoverRecordings({temp.path()}, false, root.filePath("output"), found, warnings, error), qPrintable(error));
+    QCOMPARE(found.size(), size_t{1});
+    QCOMPARE(found[0].relativePath, QStringLiteral("top.ser"));
+
+    // Recursive finds top.ser and night1/inner.avi, skipping output/ and session-20261202/.
+    QVERIFY2(discoverRecordings({temp.path()}, true, root.filePath("output"), found, warnings, error), qPrintable(error));
+    QCOMPARE(found.size(), size_t{2});
+    QStringList rels;
+    for (const auto& r : found) rels << r.relativePath;
+    QVERIFY(rels.contains(QStringLiteral("top.ser")));
+    QVERIFY(rels.contains(QStringLiteral("night1/inner.avi")));
+    QVERIFY(!warnings.isEmpty());
+}
+
+void CliTests::scanOnlyAndFullModeFlashParity()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString flashSer = temp.filePath(QStringLiteral("flash_event.ser"));
+    const QString quietSer = temp.filePath(QStringLiteral("quiet_moon.ser"));
+    QString serErr;
+    QVERIFY2(writeSyntheticSer(flashSer, 128, 96, 120, 30.0, 22, {SyntheticPatch{90, 91, 52, 40, 5, 160}}, serErr),
+        qPrintable(serErr));
+    QVERIFY2(writeSyntheticSer(quietSer, 128, 96, 100, 30.0, 22, {}, serErr), qPrintable(serErr));
+
+    const QString outScan = temp.filePath(QStringLiteral("out_scan"));
+    const QString outFull = temp.filePath(QStringLiteral("out_full"));
+    const QString outQuietDefault = temp.filePath(QStringLiteral("out_quiet_default"));
+    const QString outQuietKeep = temp.filePath(QStringLiteral("out_quiet_keep"));
+
+    // 1. --scan-only run.
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "scan", flashSer, "--watch", "flashes",
+            "--scan-only", "--k", "8", "--min-pixels", "8", "--output", outScan
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::Ok);
+        QVERIFY(QFileInfo::exists(QDir(outScan).filePath("batch_summary.json")));
+        QVERIFY(QFileInfo::exists(QDir(outScan).filePath("batch_summary.csv")));
+        QVERIFY(QFileInfo::exists(QDir(outScan).filePath("batch_candidates.csv")));
+        QVERIFY(QFileInfo::exists(QDir(outScan).filePath("batch_report.html")));
+        QVERIFY(!QDir(outScan).exists("events"));
+    }
+
+    // 2. Full evidence export run (same parameters, --no-lunar-solve for fast test).
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "scan", flashSer, "--watch", "flashes",
+            "--k", "8", "--min-pixels", "8", "--no-lunar-solve",
+            "--history-seconds", "1", "--post-seconds", "0.5", "--max-post-seconds", "1",
+            "--output", outFull
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::Ok);
+    }
+
+    const QJsonObject scanJson = readJsonFile(QDir(outScan).filePath("batch_summary.json"));
+    const QJsonObject fullJson = readJsonFile(QDir(outFull).filePath("batch_summary.json"));
+    QVERIFY(!scanJson.value("software").toString().isEmpty());
+    QCOMPARE(scanJson.value("summary").toObject().value("candidates").toInt(),
+             fullJson.value("summary").toObject().value("candidates").toInt());
+    QVERIFY(scanJson.value("summary").toObject().value("candidates").toInt() >= 1);
+
+    const QJsonObject scanRec = scanJson.value("recordings").toArray().first().toObject();
+    const QJsonObject fullRec = fullJson.value("recordings").toArray().first().toObject();
+    QCOMPARE(scanRec.value("candidates").toArray().first().toObject().value("trigger_frame_index").toInteger(),
+             fullRec.value("candidates").toArray().first().toObject().value("trigger_frame_index").toInteger());
+    QCOMPARE(fullRec.value("candidates").toArray().first().toObject().value("trigger_frame_index").toInteger(), qint64{90});
+    QCOMPARE(fullRec.value("clips_saved").toInt(), 1);
+    QVERIFY(!fullRec.value("watch_folder").toString().isEmpty());
+    QVERIFY(!fullRec.value("report_path").toString().isEmpty());
+    QVERIFY(QFileInfo::exists(QDir(outFull).filePath(fullRec.value("report_path").toString())));
+
+    // 3. Quiet recording omits empty watch folder by default, keeps it with --keep-empty.
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(runCli({"SeleneWatchCli", "scan", quietSer, "--watch", "flashes", "--k", "8",
+            "--no-lunar-solve", "--output", outQuietDefault}, out, err), CliExitCode::Ok);
+        const QJsonObject rec = readJsonFile(QDir(outQuietDefault).filePath("batch_summary.json"))
+            .value("recordings").toArray().first().toObject();
+        QCOMPARE(rec.value("candidate_count").toInt(), 0);
+        QVERIFY(rec.value("watch_folder").toString().isEmpty());
+        QVERIFY(!QDir(outQuietDefault).exists("events"));
+    }
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(runCli({"SeleneWatchCli", "scan", quietSer, "--watch", "flashes", "--k", "8",
+            "--no-lunar-solve", "--keep-empty", "--output", outQuietKeep}, out, err), CliExitCode::Ok);
+        const QJsonObject rec = readJsonFile(QDir(outQuietKeep).filePath("batch_summary.json"))
+            .value("recordings").toArray().first().toObject();
+        QCOMPARE(rec.value("candidate_count").toInt(), 0);
+        QVERIFY(!rec.value("watch_folder").toString().isEmpty());
+        QVERIFY(QFileInfo::exists(QDir(outQuietKeep).filePath(rec.value("report_path").toString())));
+    }
+}
+
+void CliTests::crossingsDetectionAndObjectLimitsOnAvi()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString aviPath = temp.filePath(QStringLiteral("sunlit_crossing.avi"));
+    // Bright sunlit background (~180 ADU) with a 6x6 (36 px) dark crossing at frames 90..92.
+    QVERIFY(writeSyntheticY800Avi(aviPath, 128, 96, 120, 30, 180, {SyntheticPatch{90, 92, 60, 44, 6, -120}}));
+
+    const QString outHit = temp.filePath(QStringLiteral("out_cross_hit"));
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "scan", aviPath, "--watch", "crossings", "--scan-only",
+            "--k", "12", "--min-pixels", "20", "--output", outHit
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::Ok);
+        const QJsonObject json = readJsonFile(QDir(outHit).filePath("batch_summary.json"));
+        const QJsonObject rec = json.value("recordings").toArray().first().toObject();
+        QVERIFY(rec.value("candidate_count").toInt() >= 1);
+        const QJsonObject cand = rec.value("candidates").toArray().first().toObject();
+        QCOMPARE(cand.value("change_kind").toString(), QStringLiteral("fall"));
+        QCOMPARE(cand.value("trigger_frame_index").toInteger(), qint64{90});
+    }
+
+    // Tweaking --min-pixels above the 36-px object size filters out the shadow.
+    const QString outFiltered = temp.filePath(QStringLiteral("out_cross_filtered"));
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "scan", aviPath, "--watch", "crossings", "--scan-only",
+            "--k", "12", "--min-pixels", "80", "--output", outFiltered
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::Ok);
+        const QJsonObject json = readJsonFile(QDir(outFiltered).filePath("batch_summary.json"));
+        QCOMPARE(json.value("summary").toObject().value("candidates").toInt(), 0);
+    }
+}
+
+void CliTests::autoTuneKQuietAndNeedsManualK()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+
+    // 1. Quiet recording (240 frames = 8 s at 30 fps; with --ref-time 1.0 learning
+    // takes 3 s, leaving 5 s to cover a 3 s auto-tune watch cleanly).
+    const QString quietSer = temp.filePath(QStringLiteral("quiet_tune.ser"));
+    QString serErr;
+    QVERIFY2(writeSyntheticSer(quietSer, 96, 72, 240, 30.0, 22, {}, serErr), qPrintable(serErr));
+
+    const QString outQuiet = temp.filePath(QStringLiteral("out_autotune_ok"));
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "scan", quietSer, "--watch", "flashes", "--scan-only",
+            "--ref-time", "1.0", "--auto-tune-k", "--auto-tune-seconds", "3.0",
+            "--output", outQuiet
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::Ok);
+        const QJsonObject rec = readJsonFile(QDir(outQuiet).filePath("batch_summary.json"))
+            .value("recordings").toArray().first().toObject();
+        QCOMPARE(rec.value("status").toString(), QStringLiteral("ok"));
+        QCOMPARE(rec.value("auto_tuned").toBool(), true);
+        QVERIFY(rec.value("used_k").toDouble() >= 5.0);
+        QVERIFY(!rec.value("tune_rows").toArray().isEmpty());
+    }
+
+    // 2. Recording with strong recurring spikes throughout the tune window so
+    // every K in the single 4-value round triggers -> must be marked needs_manual_k (exit code 3).
+    std::vector<SyntheticPatch> noisySpikes;
+    for (int f = 100; f < 230; f += 15)
+        noisySpikes.push_back(SyntheticPatch{f, f, 30 + (f % 20), 25, 4, 200});
+    const QString noisySer = temp.filePath(QStringLiteral("noisy_tune.ser"));
+    QVERIFY2(writeSyntheticSer(noisySer, 96, 72, 240, 30.0, 22, noisySpikes, serErr), qPrintable(serErr));
+
+    const QString outManual = temp.filePath(QStringLiteral("out_autotune_manual"));
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "scan", noisySer, "--watch", "flashes", "--scan-only",
+            "--ref-time", "1.0", "--auto-tune-k", "--auto-tune-seconds", "3.0",
+            "--output", outManual
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::NeedsManualK);
+        const QJsonObject json = readJsonFile(QDir(outManual).filePath("batch_summary.json"));
+        QCOMPARE(json.value("summary").toObject().value("needs_manual_k").toInt(), 1);
+        const QJsonObject rec = json.value("recordings").toArray().first().toObject();
+        QCOMPARE(rec.value("status").toString(), QStringLiteral("needs_manual_k"));
+        QVERIFY(!rec.value("auto_tune_note").toString().isEmpty());
+        QVERIFY(!rec.value("tune_rows").toArray().isEmpty());
+
+        QFile html(QDir(outManual).filePath("batch_report.html"));
+        QVERIFY(html.open(QIODevice::ReadOnly));
+        QVERIFY(QString::fromUtf8(html.readAll()).contains("Recordings Needing Manual K"));
+    }
+
+    // 3. `tune` subcommand directly on the quiet recording.
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "tune", quietSer, "--watch", "flashes",
+            "--ref-time", "1.0", "--auto-tune-seconds", "3.0"
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::Ok);
+        QVERIFY2(outText.contains("recommended K="), qPrintable(outText));
+    }
+
+    // 4. --tune-from calibrates K on quiet_tune.ser and applies it to a flash clip with --json output.
+    const QString flashSer = temp.filePath(QStringLiteral("flash_after_tune.ser"));
+    QVERIFY2(writeSyntheticSer(flashSer, 96, 72, 120, 30.0, 22, {SyntheticPatch{90, 91, 40, 30, 5, 160}}, serErr),
+        qPrintable(serErr));
+    const QString outTuneFrom = temp.filePath(QStringLiteral("out_tune_from"));
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "scan", flashSer, "--watch", "flashes", "--scan-only",
+            "--ref-time", "1.0", "--tune-from", quietSer, "--auto-tune-seconds", "3.0",
+            "--json", "--output", outTuneFrom
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::Ok);
+        const QJsonDocument parsed = QJsonDocument::fromJson(outText.toUtf8());
+        QVERIFY2(parsed.isObject(), qPrintable(outText));
+        QVERIFY(parsed.object().value("summary").toObject().value("candidates").toInt() >= 1);
+    }
+
+    // 5. --auto-tune-max-k steps upward past moderate spikes that trigger at K=5..8.
+    std::vector<SyntheticPatch> moderateSpikes;
+    for (int f = 110; f < 220; f += 25)
+        moderateSpikes.push_back(SyntheticPatch{f, f, 30, 25, 4, 15});
+    const QString modSer = temp.filePath(QStringLiteral("moderate_tune.ser"));
+    QVERIFY2(writeSyntheticSer(modSer, 96, 72, 240, 30.0, 22, moderateSpikes, serErr), qPrintable(serErr));
+    const QString outStepUp = temp.filePath(QStringLiteral("out_autotune_stepup"));
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "scan", modSer, "--watch", "flashes", "--scan-only",
+            "--ref-time", "1.0", "--k", "6", "--auto-tune-k", "--auto-tune-seconds", "3.0",
+            "--auto-tune-max-k", "16", "--output", outStepUp
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::Ok);
+        const QJsonObject rec = readJsonFile(QDir(outStepUp).filePath("batch_summary.json"))
+            .value("recordings").toArray().first().toObject();
+        QCOMPARE(rec.value("status").toString(), QStringLiteral("ok"));
+        QVERIFY(rec.value("used_k").toDouble() >= 9.0);
+        QVERIFY(rec.value("used_k").toDouble() <= 16.0);
+    }
+}
+
+void CliTests::recursiveBatchResumeAndCorruptFileResilience()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QDir inputRoot(temp.filePath(QStringLiteral("archive")));
+    QVERIFY(inputRoot.mkpath("sub"));
+    const QString outputDir = temp.filePath(QStringLiteral("batch_out"));
+
+    QString serErr;
+    QVERIFY2(writeSyntheticSer(inputRoot.filePath("quiet1.ser"), 96, 72, 100, 30.0, 22, {}, serErr), qPrintable(serErr));
+    QVERIFY2(writeSyntheticSer(inputRoot.filePath("sub/flash1.ser"), 96, 72, 120, 30.0, 22,
+        {SyntheticPatch{90, 91, 40, 30, 5, 160}}, serErr), qPrintable(serErr));
+    {
+        QFile bad(inputRoot.filePath("corrupt.avi"));
+        QVERIFY(bad.open(QIODevice::WriteOnly));
+        bad.write("not a valid riff avi");
+    }
+
+    // First pass: corrupt.avi errors (exit code 1), while valid files still finish cleanly.
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "scan", inputRoot.path(), "-r", "--watch", "flashes",
+            "--scan-only", "--k", "8", "--output", outputDir
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::Error);
+        const QJsonObject json = readJsonFile(QDir(outputDir).filePath("batch_summary.json"));
+        QCOMPARE(json.value("summary").toObject().value("ok").toInt(), 2);
+        QCOMPARE(json.value("summary").toObject().value("errors").toInt(), 1);
+        QVERIFY(json.value("summary").toObject().value("candidates").toInt() >= 1);
+    }
+
+    // Remove the corrupt file, add a new recording, and run with --resume.
+    QVERIFY(QFile::remove(inputRoot.filePath("corrupt.avi")));
+    QVERIFY2(writeSyntheticSer(inputRoot.filePath("sub/quiet2.ser"), 96, 72, 100, 30.0, 22, {}, serErr), qPrintable(serErr));
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = runCli({
+            "SeleneWatchCli", "scan", inputRoot.path(), "-r", "--watch", "flashes",
+            "--scan-only", "--k", "8", "--resume", "--output", outputDir
+        }, out, err);
+        QCOMPARE(rc, CliExitCode::Ok);
+        QVERIFY2(outText.contains("SKIP (resumed ok)"), qPrintable(outText));
+
+        const QJsonObject json = readJsonFile(QDir(outputDir).filePath("batch_summary.json"));
+        QCOMPARE(json.value("summary").toObject().value("recordings").toInt(), 3);
+        QCOMPARE(json.value("summary").toObject().value("ok").toInt(), 3);
+        QCOMPARE(json.value("summary").toObject().value("errors").toInt(), 0);
+        // Candidates from the resumed sub/flash1.ser must still be preserved in the merged report!
+        QVERIFY(json.value("summary").toObject().value("candidates").toInt() >= 1);
+    }
+}
+
+QTEST_MAIN(CliTests)
+#include "cli_tests.moc"

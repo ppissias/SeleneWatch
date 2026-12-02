@@ -52,6 +52,7 @@ const std::map<QString, std::set<QString>>& allowedFolders()
         {"settings", {"core", "detection"}},
         {"session", {"core", "display", "detection", "capture", "recording", "sources", "cameras", "sky", "autotune",
             "mounts", "guiding", "timelapse", "settings"}},
+        {"cli", {"core", "display", "detection", "autotune", "recording", "sources", "settings", "session"}},
         {"remote", {}},
         {"ui/widgets", {"core"}},
         {"ui/cameras", {"core", "sources", "cameras", "ui/widgets"}},

@@ -4113,3 +4113,56 @@ With an unreadable DEM in a scratch copy, a simulated online solution succeeded 
 ### Follow-up review (2 December 2026 at `81c33c2`)
 
 The original Feature-59 regression cases passed in offscreen checks. The review also found two issues: dock selection after the projected list changes, and recovery after a failed topography preload. [Feature-61](#feature-61--lunar-atlas-dock-selection-and-topography-retry) records both fixes and their regression checks.
+
+
+---
+
+## Feature-62 — Offline CLI (`SeleneWatchCli.exe`) for single recordings and recursive folders
+
+*Proposed and approved on 2 December 2026, and implemented the same day.*
+
+Observers accumulate archives of `.ser` and uncompressed `.avi` recordings across many nights and folders. Checking those recordings for lunar impact flashes, lunar crossings/shadows, or sky events through the GUI one file at a time is repetitive and requires keeping a window open.
+
+This feature adds a shipped Windows console executable, **`SeleneWatchCli.exe`**, built directly on `selenewatch_core` (no Qt Widgets) so observers can scan a single recording or an entire folder tree headlessly while reusing the exact detection, auto-tune, clip-writing, light-curve, and nightly-report code of the GUI (Principle 5).
+
+### Goals and decisions
+
+1. **Separate console executable shipped in releases:** `SeleneWatchCli.exe` uses the Windows console subsystem (`stdout`/`stderr`, proper exit codes, scriptable) and ships beside `SeleneWatch.exe` in both the `.zip` and `.msi` packages, along with `platforms/qoffscreen.dll` so `clip_overview` text rendering works headlessly without an interactive desktop.
+2. **Same input formats as the GUI:** `.ser` and uncompressed `.avi` opened through `openRecordingReader()`.
+3. **Single file or recursive folder discovery:** `SeleneWatchCli.exe scan <path> [...]` accepts either one recording or a folder (with `-r`/`--recursive`). Recursive discovery automatically excludes the `--output` directory and any SeleneWatch watch/clip directory (containing `event.txt` or `session.txt`) so exported `.ser` clips are never re-scanned.
+4. **Watch and object-parameter tuning (read-only settings):**
+   - `--watch flashes|crossings|sky|sky-slow` (accepting canonical names `moon-flashes`, `moon-shadows`, `sky`, `sky-slow` and aliases `shadows`, `transits`).
+   - Precedence: `defaultDetectionSettings(watch)` → optional `--use-saved` | `--profile <name>` | `--config <file.json>` (parsed through `detectionFromFields()`) → explicit CLI flags → `settingsForWatch()`. The CLI never modifies the observer's saved `QSettings`.
+   - Exposes threshold (`--k`), object geometry (`--min-pixels`, `--max-pixels`, `--max-box-ratio`), timing/noise (`--one-frame`, `--two-frame`, `--ref-time`, `--min-noise-adu`, `--no-warmup`), watch-specific options (`--ignore-above`, `--darkening-share`, `--stabilize`, `--brightening-share`, `--release-seconds`, `--star-drift`, `--mask`), and clip/playback options (`--history-seconds`, `--post-seconds`, `--max-post-seconds`, `--memory-mib`, `--disk-reserve-gib`, `--fallback-fps`, `--no-lunar-solve`).
+5. **Opt-in `K` auto-tuning with explicit `needs_manual_k` outcome:**
+   - `--auto-tune-k` (with `--auto-tune-seconds`, default `20`; optional `--auto-tune-max-k`; optional `--tune-once` or `--tune-from <file>`) reuses `AutoTuneWatch` and `chooseK()`.
+   - When auto-tune cannot find a quiet `K` (every tested `K` had events, skipped patch search, or recording shorter than the tune span), the CLI does **not** guess or silently clamp: it marks that recording `needs_manual_k`, logs the tested `K` rows and reason in the batch report, skips detection for that file, and continues the batch.
+6. **Two modes — `--scan-only` and full evidence export:**
+   - **Full mode (default):** Runs `Session` (`Mode::Monitoring`) at `RecordingSource::Speed::Fast` with offline-only `EventWriter` backpressure (so fast replay never loses clips to `writer busy`) and one shared `LocalLunarSolver` across the batch, draining pending offline solves before exit. Recordings with candidates receive the standard watch folder (`session.txt`, `candidates.txt`, `autotune.txt`, raw `.ser` clips, `overview.png`, preview GIF, `flash-<n>.html`, and `report.html`). Zero-candidate recordings are recorded in the batch summary without leaving empty watch folders unless `--keep-empty` is passed.
+   - **Scan-only mode (`--scan-only`):** Runs `Session` (`Mode::Preview`) through the exact same detector, warmup, stabilization, and star-drift path without writing clips or watch folders, recording every detected candidate into the batch summary and HTML report so observers can spot promising files quickly and re-run them in full mode or inspect them manually.
+7. **Batch reports, resumability, and helper subcommands:**
+   - Writes `batch_summary.csv`, `batch_candidates.csv`, `batch_summary.json`, and `batch_report.html` (atomically via `QSaveFile`, carrying `software:` version and effective settings) in `--output`.
+   - `--resume` / `--skip-existing` skips files already completed in `batch_summary.json`. Unreadable or corrupt recordings are logged as `error` without stopping the rest of the batch.
+   - Helper commands: `SeleneWatchCli.exe tune <path>` (prints/records `K` auto-tune results only) and `SeleneWatchCli.exe profiles [--watch <watch>]` (lists saved GUI detection profiles).
+   - Exit codes: `0` clean, `1` file/runtime error, `2` invalid arguments, `3` completed with one or more `needs_manual_k` files (and no errors).
+
+### Acceptance criteria
+
+- `src/cli/` obeys Design-2 (`dependency_rules` test passes; no Qt Widgets).
+- Single `.ser` and `.avi` files and recursive folders scan cleanly; `--output` and existing watch/clip folders (`event.txt` / `session.txt`) are skipped automatically.
+- `--scan-only` and full mode report identical candidates on the same recording and settings; full mode writes lossless `.ser` clips, overviews, and `report.html` without dropping clips under `Speed::Fast`.
+- `--auto-tune-k` recommends a quiet `K` on clean recordings and marks noisy/unresolvable recordings `needs_manual_k` with the tested `K` rows recorded in `batch_summary.json` / `batch_summary.csv` / `batch_report.html`.
+- `--use-saved`, `--profile`, `--config`, and CLI flag overrides apply with the documented precedence and never write to `QSettings`.
+- `--resume` skips previously completed recordings and merges new recordings cleanly into the batch reports.
+- `SeleneWatchCli.exe` and `platforms/qoffscreen.dll` ship in Release `.zip` and `.msi` packages and pass `packaging/check_package.ps1` (including a packaged CLI smoke run).
+- `README.md`, `MANUAL.md`, and `DEVELOPER.md` document the CLI in sync.
+
+### Implementation & verification (2 December 2026)
+
+- **Core hooks (`src/autotune/auto_tune_watch.h/.cpp`, `src/recording/event_writer.h/.cpp`, `src/session/session.h/.cpp`):** Added `TuneWatchRequest::offline` (skipping real-time frame-interval row throttling during offline replay), opt-in offline-only `EventWriter::setBlockOnQueueFull()` / `setFlashSolveEnabled()` / `waitForFlashSolves()` (live capture behavior unchanged), `Session::Notifications::candidatesDetected`, and pre-start `initialAutoTune` arming in `Session::start()` to avoid startup races under `RecordingSource::Speed::Fast`.
+- **CLI module and shipped executable (`src/cli/cli_options.*`, `src/cli/cli_report.*`, `src/cli/cli_runner.*`, `src/cli/cli_main.cpp`, `src/cli/selenewatch_cli.rc`):** Added `selenewatch_cli` static library and `SeleneWatchCli.exe` console executable with `QT_QPA_PLATFORM=offscreen` + Windows `QT_QPA_FONTDIR` auto-configuration, read-only `QSettings` / portable `.ini` lookup, recursive `.ser`/`.avi` discovery with `--output` and `event.txt`/`session.txt` watch-folder exclusion, `--scan-only` vs full evidence export parity, opt-in `K` auto-tuning (`needs_manual_k` exit code `3`, `--auto-tune-max-k`, `--tune-once`, `--tune-from`), incremental atomic `batch_summary.json` / `batch_summary.csv` / `batch_candidates.csv` / `batch_report.html` output, and `--resume`.
+- **Packaging & docs (`CMakeLists.txt`, `tests/dependency_rules_tests.cpp`, `packaging/package.cmake`, `packaging/check_package.ps1`, `README.md`, `MANUAL.md`, `DEVELOPER.md`):** Registered `src/cli/` in Design-2 dependency rules, installed `SeleneWatchCli.exe` and `platforms/qoffscreen.dll` in Release `.zip`/`.msi` packages, verified packaged CLI startup (`--version`, `--help`) and DLL imports in `check_package.ps1`, and documented the CLI in `MANUAL.md` (Annex B), `README.md`, and `DEVELOPER.md`.
+- **Verification:** Added `SeleneWatchCliTests` (`tests/cli_tests.cpp`, CTest `cli`) covering argument parsing, watch validation, read-only settings precedence (`--use-saved`, `--profile`, `--config`, CLI overrides), `profiles` listing, recursive discovery exclusion, `--scan-only` vs full flash parity, empty-folder cleanup vs `--keep-empty`, AVI crossings detection + `--min-pixels` filtering, `--auto-tune-k` quiet / `needs_manual_k` / `--auto-tune-max-k` / `--tune-from` / `tune`, `--json`, corrupt-file resilience, and `--resume`.
+  - Full Release x64 build + all **28/28** CTest suites passed (including `dependency_rules`, `cli`, and offscreen `ui` checking `MANUAL.md` anchors).
+  - Verified `SeleneWatchCli.exe` on real public-domain lunar recordings: NASA 2019 lunar ISS crossing (`9` darkening candidates across all 5 crossing frames, `220.0 σ` peak in `1.94 s`), NASA 2013 lunar impact flash (`7` candidates in `--scan-only` and `7` candidates / `1` full clip + `flash-1..7.html` + `report.html` in full mode, `2.82 s`), and short NELIOTA AVI clips cleanly flagged `needs_manual_k` (exit code `3`).
+  - Built and verified Release `.zip` and `.msi` packages (`cmake --build --preset Release-packages` / `packaging/check_package.ps1`).

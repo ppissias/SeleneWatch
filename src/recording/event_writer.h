@@ -140,6 +140,14 @@ public:
     // Writes what is queued, then stops the thread.
     void shutdown();
     void setByteLimit(size_t bytes);
+    // Feature-62: offline replay only. When true, submit() waits for queued
+    // clips to drain instead of refusing a clip with "writer busy" under fast
+    // file playback. Never enabled for live camera capture.
+    void setBlockOnQueueFull(bool block);
+    // Feature-62: toggles background offline lunar plate solving on flash clips.
+    void setFlashSolveEnabled(bool enabled);
+    // Feature-62: waits until queued and active offline lunar solves finish.
+    void waitForFlashSolves();
     // Any thread. Queues a folder switch so previously queued clips finish
     // writing to the old folder first.
     void setOutputRoot(QString outputRoot, bool sessionLayout = false);
@@ -218,9 +226,12 @@ private:
 
     mutable std::mutex mutex_;
     std::condition_variable ready_;
+    std::condition_variable spaceAvailable_;
     std::deque<Job> queue_;
     WriterUsage usage_;
     bool ended_{false};
+    bool blockOnQueueFull_{false};
+    std::atomic<bool> flashSolveEnabled_{true};
 
     // Writer thread only: the guiding records of the last minutes.
     std::deque<GuidePulseRecord> pulses_;
@@ -231,9 +242,11 @@ private:
     void runFlashSolver(std::stop_token stopToken);
     std::mutex flashSolveMutex_;
     std::condition_variable flashSolveCv_;
+    std::condition_variable flashSolveIdleCv_;
     std::deque<PendingFlashSolve> flashSolveQueue_;
     std::shared_ptr<LocalLunarSolver> localLunarSolver_;
     std::atomic<uint64_t> flashSolveGen_{0};
+    bool flashSolveActive_{false};
     bool flashSolveEnded_{false};
     std::jthread flashSolveThread_;
 

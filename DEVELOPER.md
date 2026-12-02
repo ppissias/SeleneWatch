@@ -246,7 +246,7 @@ With Qt's `bin` directory on `PATH` and `QT_PLUGIN_PATH` set:
 ctest --test-dir out/build/debug --output-on-failure
 ```
 
-- [CMakeLists.txt](CMakeLists.txt) registers Qt Test suites for the source folders' dependency directions (`dependency_rules`), each watch's saved settings (`watch_settings`), core/session/ring/memory (`core`, `display_capture`, `manual_capture`, `session_record`), file formats (`ser`), detection (`detection`, `overview`, `sky`, `darkening`, `sky_extras`, `registration`, `auto_tune`), time-lapse (`timelapse`), guiding (`guiding`), Lunar Atlas (`lunar_atlas`), camera boundaries and runtime discovery (`zwo`, `qhy`, `playerone`, `touptek`, `vendor_runtime`, `camera_probe`), GUI widgets (`preview`, `ui`), and the status page for a phone (`remote`; its server listens on the loopback only, so no firewall asks).
+- [CMakeLists.txt](CMakeLists.txt) registers Qt Test suites for the source folders' dependency directions (`dependency_rules`), each watch's saved settings (`watch_settings`), core/session/ring/memory (`core`, `display_capture`, `manual_capture`, `session_record`), file formats (`ser`), detection (`detection`, `overview`, `sky`, `darkening`, `sky_extras`, `registration`, `auto_tune`), time-lapse (`timelapse`), guiding (`guiding`), Lunar Atlas (`lunar_atlas`), camera boundaries and runtime discovery (`zwo`, `qhy`, `playerone`, `touptek`, `vendor_runtime`, `camera_probe`), GUI widgets (`preview`, `ui`), the status page for a phone (`remote`; its server listens on the loopback only, so no firewall asks), and the offline command-line scanner (`cli`).
 - Feature-55 writes an offline read-only light curve and CSV export page (`flash-<n>.html`) per localized lunar flash trigger after the SER closes. The event writer measures native channel samples with a sigma-clipped annulus background, separates aperture and annulus ceiling flags, embeds an aligned stretched clip stack (CLAHE + glare-flattened JPEGs) and runs the bundled offline local lunar solver (`display/local_lunar_solver`, NASA LRO/LOLA nearside maps) when applicable, while retaining optional client-side SkySolver fallback (`skysolver.app/api/v1/solve/moon`) with scale-mismatch checking and crater overlay verification, streams the measurements into the embedded HTML template, and records errors in the clip metadata. The nightly report links available pages in numeric trigger order. The manual capture suite checks injected counts, embedded solve stacks, hot-pixel clipping and separate ceiling flags, multi-trigger baselines, provenance fields, Mono16 alignment, Bayer and RGB channels, frame gaps and test marks.
 - `manual_capture` checks that a Moon time-lapse saves a transit in an idle gap, delays the next burst for its clip, and finishes an open clip at Stop, and includes it in the Feature-37 nightly transit report. The report counts the intervals watched between bursts. The suite also checks that ending before the first burst produces an empty report. `timelapse` covers grace expiry and cadence. `ui` covers live Preview watch changes, settings, and the Moon-only transit controls.
 - Camera tests run against deterministic boundary implementations (`FakeZwoApi`, `FakeQhyApi`, `FakePlayerOneApi`, `FakeToupTekApi`) and never open physical hardware.
@@ -290,10 +290,12 @@ These targets are built alongside the application and are never executed by CTes
 
 ### Build targets and directories
 
-- `selenewatch_core` (static library): everything under `src/` except `remote/`, `ui/` and `app/`. Depends on `Qt6::Core` and `Qt6::Gui` only.
+- `selenewatch_core` (static library): everything under `src/` except `cli/`, `remote/`, `ui/` and `app/`. Depends on `Qt6::Core` and `Qt6::Gui` only.
+- `selenewatch_cli` (static library): `src/cli/`: option parsing, read-only settings resolution, recursive `.ser`/`.avi` discovery, offline `Session` + `AutoTuneWatch` runner, and atomic batch report writers (Feature-62). Links `selenewatch_core` only (no Qt Widgets or Network).
 - `selenewatch_remote` (static library): `src/remote/`, the status page for a phone (Feature-47). Depends on `Qt6::Core`, `Qt6::Gui` and `Qt6::Network`, and on `selenewatch_qrcodegen`, Project Nayuki's MIT QR code generator, compiled unmodified from `third_party/qrcodegen/`.
 - `selenewatch_ui` (static library): `src/ui/`: `MainWindow`, preview widget, docks, dialogs (including `AcknowledgementsDialog` and `AboutDialog` with embedded `LICENSE` and logos), and camera family panels.
-- `SeleneWatch` (executable): `src/app/`: the entry point (`main.cpp`) and the Windows resource script (`selenewatch.rc`).
+- `SeleneWatch` (executable): `src/app/`: the GUI entry point (`main.cpp`) and the Windows resource script (`selenewatch.rc`).
+- `SeleneWatchCli` (executable): `src/cli/cli_main.cpp` and `src/cli/selenewatch_cli.rc`: the shipped Windows console executable for headless scanning of single recordings and recursive folders.
 
 All application code is under `src/`, one folder per job (Design-2). `src/` is the include root, so an include names the folder: `#include "cameras/zwo_api.h"`. Paths in this guide such as `cameras/vendor_runtime` are under `src/`. The folders, from the bottom up; each uses only the folders listed for it:
 
@@ -313,6 +315,7 @@ All application code is under `src/`, one folder per job (Design-2). `src/` is t
 | `timelapse/` | `TimelapseSession`, CFITSIO 32-bit float FITS I/O (`fits_io`), OpenCV burst stacking/alignment/sharpening (`stack_processor`), the time-lapse video and re-sharpen (`video_exporter`), `timelapse_settings`, the slow sky's `SkyTimelapse` | core, display, guiding, recording |
 | `settings/` | What is saved between launches: each watch's settings and the watch chosen last (`watch_settings`, the only code that knows their QSettings keys), named detection profiles | core, detection |
 | `session/` | `Session` (the frame path from source to capture, preview and guider), test-signal injection, the clock check, the end of a session | all of the above |
+| `cli/` | Offline CLI argument parser, recording discovery, batch runner, batch JSON/CSV/HTML reports, and `SeleneWatchCli.exe` entry point (Feature-62) | core, display, detection, autotune, recording, sources, settings, session |
 | `remote/` | The read-only status page for a phone (Feature-47): the snapshot, its JSON and page, and the answer to a request (`status_page`), the server on Qt Network (`status_server`), this computer's addresses and the QR code (`phone_link`). The window fills the snapshot from what it shows | — |
 | `ui/widgets/` | Small reusable widgets (`ElidedLabel`, `FlowLayout`, `ReadoutLabel`, `WheelGuard`, control help) | core |
 | `ui/cameras/` | `CameraFamilyPanel` and one panel per family, the shared settings editor, the runtime chooser | core, sources, cameras, ui/widgets |
@@ -363,8 +366,8 @@ The Release build's `package` target invokes CPack using [packaging/package.cmak
 
 Both packages contain:
 
-- `SeleneWatch.exe`
-- Required Qt DLLs and plugins collected by `windeployqt`, including `Qt6Network.dll` and `tls/qschannelbackend.dll` for HTTPS release checks (excluding Qt Svg, OpenSSL/certificate-only TLS backends, translations, and software OpenGL)
+- `SeleneWatch.exe` and `SeleneWatchCli.exe`
+- Required Qt DLLs and plugins collected by `windeployqt`, including `platforms/qwindows.dll`, `platforms/qoffscreen.dll` (for headless CLI overview rendering), `Qt6Network.dll` and `tls/qschannelbackend.dll` for HTTPS release checks (excluding Qt Svg, OpenSSL/certificate-only TLS backends, translations, and software OpenGL)
 - Visual C++ runtime DLLs (`InstallRequiredSystemLibraries`; Universal CRT comes from Windows 10/11)
 - `ASICamera2.dll` (when configured with `SELENEWATCH_ZWO_SDK_DIR`)
 - `opencv_world4140.dll`, `cfitsio.dll`, and external LGPLv3 `ffmpeg.exe` + FFmpeg shared DLLs (`avcodec-63.dll`, `avdevice-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll`)
