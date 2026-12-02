@@ -52,15 +52,20 @@ bool writeTextAtomic(const QString& path, const QByteArray& bytes, QString& erro
     return true;
 }
 
-QString normalizeKey(const QString& path)
+constexpr int kCheckpointVersion = 1;
+
+void addFileIdentity(QJsonObject& json, const CliFileIdentity& identity)
 {
-    const QFileInfo info(path);
-    const QString canonical = info.canonicalFilePath();
-    QString resolved = canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : QDir::cleanPath(canonical);
-#ifdef Q_OS_WIN
-    resolved = resolved.toLower();
-#endif
-    return resolved;
+    json.insert(QStringLiteral("canonical_key"), identity.canonicalKey);
+    json.insert(QStringLiteral("file_size_bytes"), identity.sizeBytes);
+    json.insert(QStringLiteral("file_modified_utc_ms"), identity.modifiedUtcMs);
+}
+
+CliFileIdentity fileIdentityFromJson(const QJsonObject& json)
+{
+    return {json.value(QStringLiteral("canonical_key")).toString(),
+        json.value(QStringLiteral("file_size_bytes")).toInteger(-1),
+        json.value(QStringLiteral("file_modified_utc_ms")).toInteger()};
 }
 
 QJsonObject candidateToJson(const CliCandidateRecord& c)
@@ -131,17 +136,54 @@ CliTuneRowRecord tuneRowFromJson(const QJsonObject& obj)
     return row;
 }
 
-QJsonObject recordingToJson(const CliRecordingResult& r)
+QJsonArray tuneRowsToJson(const std::vector<CliTuneRowRecord>& rows)
 {
     QJsonArray tuneRows;
-    for (const auto& row : r.tuneRows) tuneRows.append(tuneRowToJson(row));
+    for (const auto& row : rows) tuneRows.append(tuneRowToJson(row));
+    return tuneRows;
+}
+
+std::vector<CliTuneRowRecord> tuneRowsFromJson(const QJsonArray& rows)
+{
+    std::vector<CliTuneRowRecord> result;
+    for (const QJsonValue& row : rows)
+        if (row.isObject()) result.push_back(tuneRowFromJson(row.toObject()));
+    return result;
+}
+
+QJsonObject calibrationToJson(const CliSharedCalibration& calibration)
+{
+    QJsonObject json{
+        {QStringLiteral("reference_path"), calibration.referencePath},
+        {QStringLiteral("note"), calibration.measurement.note},
+        {QStringLiteral("tune_rows"), tuneRowsToJson(calibration.measurement.rows)},
+    };
+    if (calibration.measurement.recommendedK)
+        json.insert(QStringLiteral("chosen_k"), *calibration.measurement.recommendedK);
+    addFileIdentity(json, calibration.identity);
+    return json;
+}
+
+CliSharedCalibration calibrationFromJson(const QJsonObject& json)
+{
+    CliSharedCalibration calibration;
+    calibration.referencePath = json.value(QStringLiteral("reference_path")).toString();
+    calibration.identity = fileIdentityFromJson(json);
+    const QJsonValue chosenK = json.value(QStringLiteral("chosen_k"));
+    if (!chosenK.isUndefined()) calibration.measurement.recommendedK = chosenK.toDouble();
+    calibration.measurement.note = json.value(QStringLiteral("note")).toString();
+    calibration.measurement.rows = tuneRowsFromJson(json.value(QStringLiteral("tune_rows")).toArray());
+    return calibration;
+}
+
+QJsonObject recordingToJson(const CliRecordingResult& r)
+{
     QJsonArray candidates;
     for (const auto& c : r.candidates) candidates.append(candidateToJson(c));
 
-    return QJsonObject{
+    QJsonObject json{
         {QStringLiteral("input_path"), r.inputPath},
         {QStringLiteral("relative_path"), r.relativePath},
-        {QStringLiteral("canonical_key"), r.canonicalKey},
         {QStringLiteral("status"), r.status},
         {QStringLiteral("watch"), r.watch},
         {QStringLiteral("scan_only"), r.scanOnly},
@@ -155,7 +197,7 @@ QJsonObject recordingToJson(const CliRecordingResult& r)
         {QStringLiteral("used_k"), r.usedK},
         {QStringLiteral("auto_tuned"), r.autoTuned},
         {QStringLiteral("auto_tune_note"), r.autoTuneNote},
-        {QStringLiteral("tune_rows"), tuneRows},
+        {QStringLiteral("tune_rows"), tuneRowsToJson(r.tuneRows)},
         {QStringLiteral("candidate_count"), r.candidateCount},
         {QStringLiteral("clips_saved"), r.clipsSaved},
         {QStringLiteral("clips_not_saved"), r.clipsNotSaved},
@@ -165,6 +207,8 @@ QJsonObject recordingToJson(const CliRecordingResult& r)
         {QStringLiteral("elapsed_seconds"), r.elapsedSeconds},
         {QStringLiteral("candidates"), candidates},
     };
+    addFileIdentity(json, r.identity);
+    return json;
 }
 
 CliRecordingResult recordingFromJson(const QJsonObject& obj)
@@ -172,8 +216,7 @@ CliRecordingResult recordingFromJson(const QJsonObject& obj)
     CliRecordingResult r;
     r.inputPath = obj.value(QStringLiteral("input_path")).toString();
     r.relativePath = obj.value(QStringLiteral("relative_path")).toString();
-    r.canonicalKey = obj.value(QStringLiteral("canonical_key")).toString();
-    if (r.canonicalKey.isEmpty() && !r.inputPath.isEmpty()) r.canonicalKey = normalizeKey(r.inputPath);
+    r.identity = fileIdentityFromJson(obj);
     r.status = obj.value(QStringLiteral("status")).toString();
     r.watch = obj.value(QStringLiteral("watch")).toString();
     r.scanOnly = obj.value(QStringLiteral("scan_only")).toBool(false);
@@ -187,8 +230,7 @@ CliRecordingResult recordingFromJson(const QJsonObject& obj)
     r.usedK = obj.value(QStringLiteral("used_k")).toDouble(0.0);
     r.autoTuned = obj.value(QStringLiteral("auto_tuned")).toBool(false);
     r.autoTuneNote = obj.value(QStringLiteral("auto_tune_note")).toString();
-    for (const QJsonValue& v : obj.value(QStringLiteral("tune_rows")).toArray())
-        if (v.isObject()) r.tuneRows.push_back(tuneRowFromJson(v.toObject()));
+    r.tuneRows = tuneRowsFromJson(obj.value(QStringLiteral("tune_rows")).toArray());
     r.candidateCount = obj.value(QStringLiteral("candidate_count")).toInt(0);
     r.clipsSaved = obj.value(QStringLiteral("clips_saved")).toInt(0);
     r.clipsNotSaved = obj.value(QStringLiteral("clips_not_saved")).toInt(0);
@@ -473,6 +515,45 @@ QString buildBatchReportHtml(const CliBatchReport& report)
     return html;
 }
 
+QJsonObject batchSettingsToJson(const CliBatchReport& report)
+{
+    QJsonObject detJson = QJsonObject::fromVariantMap(detectionFields(report.detection, report.watch));
+    if (!report.detection.mask.empty())
+        detJson.insert(QStringLiteral("mask"), QString::fromStdString(report.detection.mask.text()));
+
+    QJsonObject capJson{
+        {QStringLiteral("historySeconds"), report.capture.historySeconds},
+        {QStringLiteral("postSeconds"), report.capture.postSeconds},
+        {QStringLiteral("maxPostSeconds"), report.capture.maxPostSeconds},
+        {QStringLiteral("memoryMiB"), static_cast<qint64>(report.capture.memoryBytes / (1024 * 1024))},
+        {QStringLiteral("diskReserveGiB"), static_cast<qint64>(report.capture.diskReserveBytes / (uint64_t{1024} * 1024 * 1024))},
+    };
+
+    QJsonObject autoTuneJson{
+        {QStringLiteral("enabled"), report.autoTuneK},
+        {QStringLiteral("seconds"), report.autoTuneSeconds},
+        {QStringLiteral("once"), report.tuneOnce},
+        {QStringLiteral("reference_key"), report.tuneFromKey},
+    };
+    if (report.autoTuneMaxK)
+        autoTuneJson.insert(QStringLiteral("max_k"), *report.autoTuneMaxK);
+
+    return QJsonObject{
+        {QStringLiteral("checkpoint_version"), kCheckpointVersion},
+        {QStringLiteral("software"), report.software},
+        {QStringLiteral("command"), report.command},
+        {QStringLiteral("watch"), QString::fromLatin1(watchName(report.watch))},
+        {QStringLiteral("scan_only"), report.scanOnly},
+        {QStringLiteral("warmup_enabled"), report.warmupEnabled},
+        {QStringLiteral("fallback_fps"), report.fallbackFps},
+        {QStringLiteral("keep_empty"), report.keepEmpty},
+        {QStringLiteral("lunar_solve_enabled"), report.lunarSolveEnabled},
+        {QStringLiteral("detection"), detJson},
+        {QStringLiteral("capture"), capJson},
+        {QStringLiteral("auto_tune"), autoTuneJson},
+    };
+}
+
 } // namespace
 
 QJsonObject batchReportToJson(const CliBatchReport& report)
@@ -495,54 +576,26 @@ QJsonObject batchReportToJson(const CliBatchReport& report)
         recordings.append(recordingToJson(r));
     }
 
-    QJsonObject detJson = QJsonObject::fromVariantMap(detectionFields(report.detection, report.watch));
-    if (!report.detection.mask.empty())
-        detJson.insert(QStringLiteral("mask"), QString::fromStdString(report.detection.mask.text()));
-
-    QJsonObject capJson{
-        {QStringLiteral("historySeconds"), report.capture.historySeconds},
-        {QStringLiteral("postSeconds"), report.capture.postSeconds},
-        {QStringLiteral("maxPostSeconds"), report.capture.maxPostSeconds},
-        {QStringLiteral("memoryMiB"), static_cast<qint64>(report.capture.memoryBytes / (1024 * 1024))},
-        {QStringLiteral("diskReserveGiB"), static_cast<qint64>(report.capture.diskReserveBytes / (uint64_t{1024} * 1024 * 1024))},
-    };
-
-    QJsonObject autoTuneJson{
-        {QStringLiteral("enabled"), report.autoTuneK},
-        {QStringLiteral("seconds"), report.autoTuneSeconds},
-    };
-    if (report.autoTuneMaxK)
-        autoTuneJson.insert(QStringLiteral("max_k"), *report.autoTuneMaxK);
-
-    return QJsonObject{
-        {QStringLiteral("software"), report.software},
-        {QStringLiteral("created_utc"), report.createdUtc},
-        {QStringLiteral("command"), report.command},
-        {QStringLiteral("watch"), QString::fromLatin1(watchName(report.watch))},
-        {QStringLiteral("scan_only"), report.scanOnly},
-        {QStringLiteral("settings_source"), report.settingsSource},
-        {QStringLiteral("warmup_enabled"), report.warmupEnabled},
-        {QStringLiteral("detection"), detJson},
-        {QStringLiteral("capture"), capJson},
-        {QStringLiteral("auto_tune"), autoTuneJson},
-        {QStringLiteral("summary"), QJsonObject{
-            {QStringLiteral("recordings"), static_cast<int>(report.results.size())},
-            {QStringLiteral("ok"), okCount},
-            {QStringLiteral("needs_manual_k"), manualKCount},
-            {QStringLiteral("errors"), errorCount},
-            {QStringLiteral("skipped"), skippedCount},
-            {QStringLiteral("candidates"), totalCandidates},
-            {QStringLiteral("clips_saved"), totalClipsSaved},
-        }},
-        {QStringLiteral("recordings"), recordings},
-    };
+    QJsonObject json = batchSettingsToJson(report);
+    json.insert(QStringLiteral("created_utc"), report.createdUtc);
+    json.insert(QStringLiteral("settings_source"), report.settingsSource);
+    if (report.sharedCalibration)
+        json.insert(QStringLiteral("shared_calibration"), calibrationToJson(*report.sharedCalibration));
+    json.insert(QStringLiteral("summary"), QJsonObject{
+        {QStringLiteral("recordings"), static_cast<int>(report.results.size())},
+        {QStringLiteral("ok"), okCount},
+        {QStringLiteral("needs_manual_k"), manualKCount},
+        {QStringLiteral("errors"), errorCount},
+        {QStringLiteral("skipped"), skippedCount},
+        {QStringLiteral("candidates"), totalCandidates},
+        {QStringLiteral("clips_saved"), totalClipsSaved},
+    });
+    json.insert(QStringLiteral("recordings"), recordings);
+    return json;
 }
 
-bool loadExistingBatchResults(const QString& outputDir,
-    std::map<QString, CliRecordingResult>& completedByKeyOut, QString& warning)
+bool loadCliBatchCheckpoint(const QString& outputDir, CliBatchReport& report, QString& error)
 {
-    completedByKeyOut.clear();
-    warning.clear();
     const QString path = QDir(outputDir).filePath(QStringLiteral("batch_summary.json"));
     if (!QFileInfo::exists(path))
         return true;
@@ -550,28 +603,68 @@ bool loadExistingBatchResults(const QString& outputDir,
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
     {
-        warning = QString("Could not read existing %1 for --resume: %2").arg(path, file.errorString());
+        error = QString("Could not read existing %1 for --resume: %2").arg(path, file.errorString());
         return false;
     }
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject())
     {
-        warning = QString("Existing %1 is not valid JSON (%2); starting fresh.").arg(path, parseError.errorString());
+        error = QString("Existing %1 is not a readable batch checkpoint. Use a new --output directory.").arg(path);
         return false;
     }
-    const QJsonArray arr = doc.object().value(QStringLiteral("recordings")).toArray();
-    for (const QJsonValue& val : arr)
+    const QJsonObject saved = doc.object();
+    const QJsonObject expected = batchSettingsToJson(report);
+    for (auto field = expected.constBegin(); field != expected.constEnd(); ++field)
     {
-        if (!val.isObject()) continue;
+        if (saved.value(field.key()) == field.value()) continue;
+        error = QString("Cannot resume %1 because %2 differs. Use a new --output directory.").arg(path, field.key());
+        return false;
+    }
+
+    if (saved.contains(QStringLiteral("shared_calibration")))
+    {
+        CliSharedCalibration calibration = calibrationFromJson(saved.value(QStringLiteral("shared_calibration")).toObject());
+        const auto k = calibration.measurement.recommendedK;
+        if ((!report.tuneOnce && report.tuneFromKey.isEmpty())
+            || (!report.tuneFromKey.isEmpty() && report.tuneFromKey != calibration.identity.canonicalKey)
+            || (k && (*k <= 0 || (report.autoTuneMaxK && *k > *report.autoTuneMaxK))))
+        {
+            error = QString("Existing %1 has an invalid shared calibration. Use a new --output directory.").arg(path);
+            return false;
+        }
+        if (calibration.identity.sizeBytes < 0 || cliFileIdentity(calibration.referencePath) != calibration.identity)
+        {
+            error = QString("Cannot resume because the calibration recording changed or is missing: %1. Use a new --output directory.")
+                        .arg(calibration.referencePath);
+            return false;
+        }
+        report.sharedCalibration = std::move(calibration);
+    }
+
+    if (!saved.value(QStringLiteral("recordings")).isArray())
+    {
+        error = QString("Existing %1 has no recording list. Use a new --output directory.").arg(path);
+        return false;
+    }
+    report.createdUtc = saved.value(QStringLiteral("created_utc")).toString();
+    report.settingsSource = saved.value(QStringLiteral("settings_source")).toString();
+    for (const QJsonValue& val : saved.value(QStringLiteral("recordings")).toArray())
+    {
         CliRecordingResult rec = recordingFromJson(val.toObject());
-        if (rec.status == QStringLiteral("ok") && !rec.canonicalKey.isEmpty())
-            completedByKeyOut[rec.canonicalKey] = std::move(rec);
+        if (rec.status == QStringLiteral("ok") && rec.identity.sizeBytes >= 0 && !rec.identity.canonicalKey.isEmpty())
+            report.results.push_back(std::move(rec));
+    }
+
+    if ((report.tuneOnce || !report.tuneFromKey.isEmpty()) && !report.results.empty() && !report.sharedCalibration)
+    {
+        error = QString("Existing %1 has no shared calibration. Use a new --output directory.").arg(path);
+        return false;
     }
     return true;
 }
 
-bool writeCliBatchOutputs(const QString& outputDir, const CliBatchReport& report, QString& error)
+bool writeCliBatchCheckpoint(const QString& outputDir, const CliBatchReport& report, QString& error)
 {
     error.clear();
     if (!QDir().mkpath(outputDir))
@@ -579,11 +672,14 @@ bool writeCliBatchOutputs(const QString& outputDir, const CliBatchReport& report
         error = QString("Could not create output directory: %1").arg(outputDir);
         return false;
     }
-    const QDir dir(outputDir);
-
     const QByteArray jsonBytes = QJsonDocument(batchReportToJson(report)).toJson(QJsonDocument::Indented);
-    if (!writeTextAtomic(dir.filePath(QStringLiteral("batch_summary.json")), jsonBytes, error)) return false;
+    return writeTextAtomic(QDir(outputDir).filePath(QStringLiteral("batch_summary.json")), jsonBytes, error);
+}
 
+bool writeCliBatchOutputs(const QString& outputDir, const CliBatchReport& report, QString& error)
+{
+    if (!writeCliBatchCheckpoint(outputDir, report, error)) return false;
+    const QDir dir(outputDir);
     const QByteArray summaryCsv = buildSummaryCsv(report).toUtf8();
     if (!writeTextAtomic(dir.filePath(QStringLiteral("batch_summary.csv")), summaryCsv, error)) return false;
 

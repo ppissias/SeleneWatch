@@ -57,17 +57,32 @@ struct DetectionSettings
     [[nodiscard]] int patchMaxPixels() const { return darkening ? maxDarkPixels : maxPixels; }
     [[nodiscard]] double patchMaxBoxRatio() const { return darkening ? maxDarkBoxRatio : maxPatchBoxRatio; }
 
-    [[nodiscard]] bool valid() const
+    // Field ranges can be checked before applying overrides. Patch size limits
+    // are compared after all settings layers have been applied.
+    [[nodiscard]] const char* invalidSetting(bool checkPatchLimits = true) const
     {
-        return std::isfinite(sigma) && sigma > 0 && minPixels >= 1 && maxPixels >= 1 && patchMaxPixels() >= minPixels
-            && std::isfinite(maxPatchBoxRatio) && maxPatchBoxRatio >= 1.0
-            && std::isfinite(referenceTimeConstantSeconds) && referenceTimeConstantSeconds > 0
-            && std::isfinite(minNoiseAdu) && minNoiseAdu > 0 && minNoiseAdu <= 65535.0
-            && std::isfinite(brighteningShare) && brighteningShare >= 0 && brighteningShare <= 1
-            && std::isfinite(releaseSeconds) && releaseSeconds >= 0 && mask.valid()
-            && maxDarkPixels >= 1 && std::isfinite(maxDarkBoxRatio) && maxDarkBoxRatio >= 1.0
-            && std::isfinite(darkeningShare) && darkeningShare >= 0 && darkeningShare <= 1
-            && std::isfinite(ignoreAboveShare) && ignoreAboveShare >= 0 && ignoreAboveShare <= 1;
+        if (!std::isfinite(sigma) || sigma <= 0) return "sigma must be positive";
+        if (minPixels < 1) return "minPixels must be at least 1";
+        if (maxPixels < 1) return "maxPixels must be at least 1";
+        if (maxDarkPixels < 1) return "maxDarkPixels must be at least 1";
+        if (checkPatchLimits && patchMaxPixels() < minPixels)
+            return darkening ? "minPixels must not exceed maxDarkPixels" : "minPixels must not exceed maxPixels";
+        if (!std::isfinite(maxPatchBoxRatio) || maxPatchBoxRatio < 1) return "maxPatchBoxRatio must be at least 1";
+        if (!std::isfinite(maxDarkBoxRatio) || maxDarkBoxRatio < 1) return "maxDarkBoxRatio must be at least 1";
+        if (!std::isfinite(referenceTimeConstantSeconds) || referenceTimeConstantSeconds <= 0)
+            return "referenceTimeConstantSeconds must be positive";
+        if (!std::isfinite(minNoiseAdu) || minNoiseAdu <= 0 || minNoiseAdu > 65535)
+            return "minNoiseAdu must be greater than 0 and at most 65535";
+        if (!std::isfinite(brighteningShare) || brighteningShare < 0 || brighteningShare > 1)
+            return "brighteningShare must be between 0 and 1";
+        if (!std::isfinite(darkeningShare) || darkeningShare < 0 || darkeningShare > 1)
+            return "darkeningShare must be between 0 and 1";
+        if (!std::isfinite(ignoreAboveShare) || ignoreAboveShare < 0 || ignoreAboveShare > 1)
+            return "ignoreAboveShare must be between 0 and 1";
+        if (!std::isfinite(releaseSeconds) || releaseSeconds < 0) return "releaseSeconds must be nonnegative";
+        if (!mask.valid()) return "mask is invalid";
+        return nullptr;
     }
+    [[nodiscard]] bool valid() const { return invalidSetting() == nullptr; }
     bool operator==(const DetectionSettings&) const = default;
 };

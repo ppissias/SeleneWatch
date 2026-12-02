@@ -77,12 +77,22 @@ struct CliOptions
     QString tuneFromPath;
 };
 
+// File facts recorded with a result so a replacement at the same path is scanned again.
+struct CliFileIdentity
+{
+    QString canonicalKey;
+    qint64 sizeBytes{-1};
+    qint64 modifiedUtcMs{0};
+    bool operator==(const CliFileIdentity&) const = default;
+};
+
+[[nodiscard]] CliFileIdentity cliFileIdentity(const QString& path);
+
 // One discovered .ser or .avi recording ready for CLI processing.
 struct DiscoveredRecording
 {
     QString absolutePath;
     QString relativePath;
-    QString canonicalKey;
 };
 
 // Returns full usage and option help text for SeleneWatchCli.

@@ -788,6 +788,8 @@ Settings are layered in read-only order:
 2. At most one optional base: `--use-saved` (your saved GUI settings), `--profile "<name>"` (a named GUI profile), or `--config <file.json>` (a JSON file using SeleneWatch's detection field names).
 3. Explicit command-line overrides.
 
+For a JSON config, use numbers for numeric fields and `true` or `false` for switches. The scanner names invalid fields before opening a recording. It checks relationships such as the minimum and maximum patch size after applying command-line overrides.
+
 ### Main options
 
 | Option | Meaning |
@@ -796,7 +798,7 @@ Settings are layered in read-only order:
 | `-o`, `--output <dir>` | Folder for the batch summary files and (in full mode) per-recording watch folders. Defaults to a timestamped `selenewatch-cli-...` folder in the current directory. |
 | `--scan-only` | Run detection and record every candidate in the batch report without writing `.ser` clips, overviews, GIFs, or per-recording watch folders. |
 | `--keep-empty` | In full mode, keep empty per-recording watch folders even when zero candidates were found. |
-| `--resume`, `--skip-existing` | Skip recordings already recorded as `ok` in `<output>\batch_summary.json` and merge new results into the reports. |
+| `--resume`, `--skip-existing` | Keep completed results from `<output>\batch_summary.json` and retry failed or changed recordings. Use the same scanner version, watch, mode and effective settings. |
 | `--k <value>` (or `--sigma`) | Threshold `K` in noise units (also sets the centre `K` when `--auto-tune-k` is used). |
 | `--min-pixels <n>`, `--max-pixels <n>`, `--max-box-ratio <r>` | Object size and shape limits (`--max-pixels` and `--max-box-ratio` apply to dark patches when `--watch crossings` is selected). |
 | `--one-frame` / `--two-frame` | Require one passing frame or two consecutive passing frames to trigger. |
@@ -808,7 +810,7 @@ Settings are layered in read-only order:
 | `--brightening-share`, `--release-seconds`, `--star-drift`, `--mask <text-or-file>` | Sky watches only. |
 | `--auto-tune-k` | Run SeleneWatch's `K` auto-tune on each recording before scanning. |
 | `--auto-tune-seconds <sec>` | Quiet span to measure after background learning (default: `20` s). |
-| `--auto-tune-max-k <value>` | Optional upper `K` cap: step upward if the initial four `K` values all have events. Without this flag, auto-tune checks the same four-value round as the window. |
+| `--auto-tune-max-k <value>` | Cap every tested `K`, including those in the first round. This also lets auto-tune test higher values up to the cap if the first round finds no quiet value. Without this flag, auto-tune runs one round as in the window. |
 | `--tune-once`, `--tune-from <file>` | Tune `K` once (on the first recording or on a known-quiet reference recording) and apply that `K` to the batch. |
 | `--history-seconds`, `--post-seconds`, `--max-post-seconds`, `--memory-mib`, `--disk-reserve-gib` | Clip duration and safety limits for full mode. |
 | `--fallback-fps <fps>` | Nominal frame rate when a file stores neither timestamps nor a frame rate (default: `30`). |
@@ -821,7 +823,7 @@ When `--auto-tune-k` cannot find a quiet `K` (for example, every tested `K` trig
 
 ### Batch outputs and exit codes
 
-In `--output`, `SeleneWatchCli` atomically writes four summary files (updated after each recording so `--resume` can continue an interrupted run):
+In `--output`, the scanner replaces `batch_summary.json` after each recording. It writes the three other reports when the batch finishes. Run with `--resume` to continue an interrupted batch or rebuild missing batch reports, even when all recordings are complete. Resume checks each input's path, size and modification time. It keeps the original `--tune-once` or `--tune-from` calibration. If the calibration recording changes or the checkpoint comes from an older CLI without this resume information, use a new output directory.
 
 - `batch_report.html` — offline HTML overview with summary counts, effective settings, a dedicated **Recordings Needing Manual K** table, links to each full-mode recording's `report.html`, and all detected candidates.
 - `batch_summary.csv` — one row per recording (status, frames, span, `K`, candidate count, clips saved, report link, notes/errors).
@@ -833,6 +835,6 @@ Exit codes for scripts:
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Completed cleanly (every recording `ok` or resumed). |
-| `1` | One or more recordings failed to read/process, or output files could not be written. |
+| `1` | A recording could not be read or processed, a clip was refused by the disk reserve or failed to save, a report could not be written, or the batch could not resume. A failed export keeps the candidates and any clips already saved. |
 | `2` | Invalid command-line arguments or incompatible watch options. |
 | `3` | Completed without file errors, but one or more recordings were marked `needs_manual_k`. |

@@ -201,6 +201,7 @@ private:
     void writeQueuedJobs(std::stop_token stopToken);
     ClipWriteResult process(Job& job);
     void deliver(const ClipWriteResult& result);
+    void deliverReport(std::function<void(QString, QString)> done, const QString& path, const QString& error);
 
     QString writeClip(EventClip& clip, QString& error, QString& group, QString& groupFacts);
     // Writer thread. Saves the clip's overview (Feature-12) in its folder and

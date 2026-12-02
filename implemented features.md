@@ -4166,3 +4166,10 @@ This feature adds a shipped Windows console executable, **`SeleneWatchCli.exe`**
   - Full Release x64 build + all **28/28** CTest suites passed (including `dependency_rules`, `cli`, and offscreen `ui` checking `MANUAL.md` anchors).
   - Verified `SeleneWatchCli.exe` on real public-domain lunar recordings: NASA 2019 lunar ISS crossing (`9` darkening candidates across all 5 crossing frames, `220.0 σ` peak in `1.94 s`), NASA 2013 lunar impact flash (`7` candidates in `--scan-only` and `7` candidates / `1` full clip + `flash-1..7.html` + `report.html` in full mode, `2.82 s`), and short NELIOTA AVI clips cleanly flagged `needs_manual_k` (exit code `3`).
   - Built and verified Release `.zip` and `.msi` packages (`cmake --build --preset Release-packages` / `packaging/check_package.ps1`).
+
+### Follow-up on export failures and resume
+
+- Full scans keep candidate counts and any saved evidence when the writer fails or the disk reserve prevents a clip from being saved. The recording stays eligible for retry and the command returns an error.
+- The JSON checkpoint records effective settings, the software version, and each input's canonical path, size and modification time. Resume keeps completed rows across retries and regenerates the batch CSV and HTML files when it finishes. Incompatible or older checkpoints are preserved so a new batch can use a separate output directory.
+- A batch calibrated with `--tune-once` or `--tune-from` keeps its reference and measured rows in the checkpoint. Resume requires the same reference file and restores the original result. Every auto-tune round respects the configured upper `K` limit.
+- CLI JSON configs name invalid fields and validate the combined settings after command-line overrides. The saved GUI settings and profile readers continue to apply their existing fallback.

@@ -1,13 +1,11 @@
 #pragma once
 
-#include "core/capture_settings.h"
-#include "detection/detection_settings.h"
+#include "cli/cli_options.h"
 
 #include <QtCore/QJsonObject>
 #include <QtCore/QString>
 
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <vector>
 
@@ -47,12 +45,29 @@ struct CliTuneRowRecord
     QString stopped;
 };
 
+// Measured rows and outcome of one offline sensitivity test.
+struct CliTuneMeasurement
+{
+    std::optional<double> recommendedK;
+    QString note;
+    QString error;
+    std::vector<CliTuneRowRecord> rows;
+};
+
+// Batch-wide calibration saved with the input facts used to measure it.
+struct CliSharedCalibration
+{
+    QString referencePath;
+    CliFileIdentity identity;
+    CliTuneMeasurement measurement;
+};
+
 // Summary outcome for one recording processed by SeleneWatchCli.
 struct CliRecordingResult
 {
     QString inputPath;
     QString relativePath;
-    QString canonicalKey;
+    CliFileIdentity identity;
     QString status; // "ok", "needs_manual_k", "error", "skipped"
     QString watch;
     bool scanOnly{false};
@@ -89,20 +104,25 @@ struct CliBatchReport
     DetectionSettings detection;
     CaptureSettings capture;
     bool warmupEnabled{true};
+    double fallbackFps{30.0};
+    bool keepEmpty{false};
+    bool lunarSolveEnabled{true};
     bool autoTuneK{false};
     double autoTuneSeconds{20.0};
     std::optional<double> autoTuneMaxK;
+    bool tuneOnce{false};
+    QString tuneFromKey;
+    std::optional<CliSharedCalibration> sharedCalibration;
     std::vector<CliRecordingResult> results;
 };
 
 // Serializes a CliBatchReport to the canonical JSON object written to batch_summary.json.
 [[nodiscard]] QJsonObject batchReportToJson(const CliBatchReport& report);
 
-// Loads prior completed ("ok") recording results from <outputDir>/batch_summary.json
-// so --resume can skip finished recordings and preserve them in merged reports.
-[[nodiscard]] bool loadExistingBatchResults(const QString& outputDir,
-    std::map<QString, CliRecordingResult>& completedByKeyOut, QString& warning);
+// Loads completed rows and the shared calibration after checking the current batch settings.
+[[nodiscard]] bool loadCliBatchCheckpoint(const QString& outputDir, CliBatchReport& report, QString& error);
 
-// Atomically writes batch_summary.json, batch_summary.csv, batch_candidates.csv,
-// and batch_report.html into outputDir using QSaveFile.
+// The JSON checkpoint is saved after every recording. Each file is atomically replaced.
+[[nodiscard]] bool writeCliBatchCheckpoint(const QString& outputDir, const CliBatchReport& report, QString& error);
+// Saves the JSON checkpoint and regenerates the human-readable reports from it.
 [[nodiscard]] bool writeCliBatchOutputs(const QString& outputDir, const CliBatchReport& report, QString& error);

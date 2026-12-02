@@ -720,12 +720,19 @@ void EventWriter::logSessionStart(const StreamInfo& stream, const ObservingSite&
 
 void EventWriter::finishReport(QString folder, std::function<void(QString, QString)> finished)
 {
-    std::lock_guard lock(mutex_);
-    Job job;
-    job.folder = std::move(folder);
-    job.reportFinished = std::move(finished);
-    queue_.push_back(std::move(job));
-    ready_.notify_one();
+    {
+        std::lock_guard lock(mutex_);
+        if (!ended_)
+        {
+            Job job;
+            job.folder = std::move(folder);
+            job.reportFinished = std::move(finished);
+            queue_.push_back(std::move(job));
+            ready_.notify_one();
+            return;
+        }
+    }
+    deliverReport(std::move(finished), {}, QStringLiteral("The event writer has stopped."));
 }
 
 void EventWriter::afterQueued(std::function<void()> finished)
@@ -836,6 +843,14 @@ void EventWriter::deliver(const ClipWriteResult& result)
     }, Qt::QueuedConnection);
 }
 
+void EventWriter::deliverReport(std::function<void(QString, QString)> done, const QString& path, const QString& error)
+{
+    if (done)
+        QMetaObject::invokeMethod(context_, [done = std::move(done), path, error] {
+            done(path, error);
+        }, Qt::QueuedConnection);
+}
+
 void EventWriter::run(std::stop_token stopToken)
 {
     // An exception here is outside the writing of any one clip. It ends the
@@ -876,7 +891,11 @@ void EventWriter::run(std::stop_token stopToken)
     }
     spaceAvailable_.notify_all();
     for (auto& job : abandoned)
+    {
         if (job.drained) job.drained();
+        if (job.reportFinished)
+            deliverReport(std::move(job.reportFinished), {}, QStringLiteral("The event writer has stopped."));
+    }
 }
 
 void EventWriter::writeQueuedJobs(std::stop_token stopToken)
@@ -905,11 +924,21 @@ void EventWriter::writeQueuedJobs(std::stop_token stopToken)
 
         if (job.reportFinished)
         {
+            QString path;
             QString error;
-            const QString path = writeNightlyReport(job.folder, error);
-            QMetaObject::invokeMethod(context_, [done = std::move(job.reportFinished), path, error] {
-                done(path, error);
-            }, Qt::QueuedConnection);
+            try
+            {
+                path = writeNightlyReport(job.folder, error);
+            }
+            catch (const std::exception& ex)
+            {
+                error = QString::fromUtf8(ex.what());
+            }
+            catch (...)
+            {
+                error = QStringLiteral("The nightly report could not be written.");
+            }
+            deliverReport(std::move(job.reportFinished), path, error);
             continue;
         }
 

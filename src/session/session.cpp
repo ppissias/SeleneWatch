@@ -379,10 +379,8 @@ void Session::waitForWriterIdle()
     std::condition_variable cv;
     bool done = false;
     writer_.afterQueued([&] {
-        {
-            std::lock_guard lock(mutex);
-            done = true;
-        }
+        std::lock_guard lock(mutex);
+        done = true;
         cv.notify_one();
     });
     std::unique_lock lock(mutex);

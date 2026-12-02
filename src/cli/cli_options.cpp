@@ -4,6 +4,7 @@
 #include "settings/detection_profiles.h"
 #include "settings/watch_settings.h"
 
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 
 namespace {
@@ -93,16 +95,21 @@ bool loadJsonConfig(const QString& configPath, Watch watch, DetectionSettings& d
         return false;
     }
     const QJsonObject root = doc.object();
-    const QJsonObject detObj = root.value(QStringLiteral("detection")).isObject()
-        ? root.value(QStringLiteral("detection")).toObject()
-        : root;
-
-    QVariantMap fields = detObj.toVariantMap();
+    const auto invalid = [&](const QString& field, const QString& reason) {
+        error = QString("Invalid config file %1. %2 %3.").arg(configPath, field, reason);
+        return false;
+    };
+    const QJsonValue detectionSection = root.value(QStringLiteral("detection"));
+    if (!detectionSection.isUndefined() && !detectionSection.isObject())
+        return invalid(QStringLiteral("detection"), QStringLiteral("must be an object"));
+    QJsonObject fields = detectionSection.isObject() ? detectionSection.toObject() : root;
+    if (detectionSection.isUndefined()) fields.remove(QStringLiteral("capture"));
     // Accept friendly snake_case aliases alongside watch_settings camelCase keys.
     const auto alias = [&](const char* from, const char* to) {
         const QString f = QString::fromLatin1(from);
         const QString t = QString::fromLatin1(to);
         if (fields.contains(f) && !fields.contains(t)) fields.insert(t, fields.value(f));
+        fields.remove(f);
     };
     alias("k", "sigma");
     alias("min_pixels", "minPixels");
@@ -120,45 +127,88 @@ bool loadJsonConfig(const QString& configPath, Watch watch, DetectionSettings& d
     alias("stabilize", "stabilizeDetection");
     alias("star_drift", "compensateStarDrift");
 
-    // In JSON configs for crossings, honor oneFrame explicitly when given.
-    if (watch == Watch::MoonShadows && fields.contains(QStringLiteral("oneFrame")))
-        fields.insert(QStringLiteral("oneFrameSinceFeature49"), true);
+    const QString maskField = QStringLiteral("mask");
+    const QJsonValue maskValue = fields.contains(maskField) ? fields.take(maskField) : root.value(maskField);
+    if (!maskValue.isUndefined() && !maskValue.isString())
+        return invalid(maskField, QStringLiteral("must be text"));
 
-    detection = detectionFromFields(fields, watch);
-
-    const QString maskText = detObj.contains(QStringLiteral("mask"))
-        ? detObj.value(QStringLiteral("mask")).toString()
-        : root.value(QStringLiteral("mask")).toString();
-    if (!maskText.trimmed().isEmpty() && watchTarget(watch) == Target::Sky)
+    // Reuse the saved-field list to validate JSON types without QVariant's
+    // permissive conversions (for instance text to numbers or fractional pixels).
+    const QVariantMap knownFields = detectionFields(detection, watch);
+    for (auto field = fields.constBegin(); field != fields.constEnd(); ++field)
     {
-        const DetectionMask parsed = DetectionMask::fromText(maskText.toStdString());
-        if (!parsed.valid())
+        const QJsonValue value = field.value();
+        const QString key = field.key();
+        switch (knownFields.value(key).typeId())
         {
-            error = QString("Invalid mask specification in config file %1").arg(configPath);
-            return false;
+        case QMetaType::Bool:
+            if (!value.isBool()) return invalid(key, QStringLiteral("must be true or false"));
+            break;
+        case QMetaType::Int:
+        {
+            const double number = value.toDouble();
+            if (!value.isDouble() || std::trunc(number) != number
+                || number < std::numeric_limits<int>::min() || number > std::numeric_limits<int>::max())
+                return invalid(key, QStringLiteral("must be a whole number in range"));
+            break;
         }
-        detection.mask = parsed;
+        case QMetaType::Double:
+            if (!value.isDouble()) return invalid(key, QStringLiteral("must be a number"));
+            break;
+        default:
+            return invalid(key, QStringLiteral("is not a detection field for this watch"));
+        }
     }
 
-    if (root.value(QStringLiteral("capture")).isObject())
+    // A JSON config's oneFrame value is explicit for crossings.
+    if (watch == Watch::MoonShadows && fields.contains(QStringLiteral("oneFrame")))
+        fields.insert(QStringLiteral("oneFrameSinceFeature49"), true);
+    detection = readDetectionFields(fields.toVariantMap(), watch);
+    const QString maskText = maskValue.toString().trimmed();
+    if (!maskText.isEmpty())
     {
-        const QJsonObject capObj = root.value(QStringLiteral("capture")).toObject();
-        if (capObj.contains(QStringLiteral("historySeconds")))
-            capture.historySeconds = capObj.value(QStringLiteral("historySeconds")).toDouble(capture.historySeconds);
-        if (capObj.contains(QStringLiteral("postSeconds")))
-            capture.postSeconds = capObj.value(QStringLiteral("postSeconds")).toDouble(capture.postSeconds);
-        if (capObj.contains(QStringLiteral("maxPostSeconds")))
-            capture.maxPostSeconds = capObj.value(QStringLiteral("maxPostSeconds")).toDouble(capture.maxPostSeconds);
-        if (capObj.contains(QStringLiteral("memoryMiB")))
+        if (watchTarget(watch) != Target::Sky)
+            return invalid(maskField, QStringLiteral("is only valid for Sky watches"));
+        detection.mask = DetectionMask::fromText(maskText.toStdString());
+        if (detection.mask.empty() || !detection.mask.valid())
+            return invalid(maskField, QStringLiteral("must contain a valid mask"));
+    }
+    if (const char* problem = detection.invalidSetting(false))
+    {
+        error = QString("Invalid config file %1. %2.").arg(configPath, QString::fromLatin1(problem));
+        return false;
+    }
+
+    const QJsonValue captureSection = root.value(QStringLiteral("capture"));
+    if (!captureSection.isUndefined() && !captureSection.isObject())
+        return invalid(QStringLiteral("capture"), QStringLiteral("must be an object"));
+    const QJsonObject capObj = captureSection.toObject();
+    for (auto field = capObj.constBegin(); field != capObj.constEnd(); ++field)
+    {
+        const QString key = field.key();
+        const QJsonValue value = field.value();
+        if (!value.isDouble()) return invalid(key, QStringLiteral("must be a number"));
+        if (key == QStringLiteral("historySeconds")) capture.historySeconds = value.toDouble();
+        else if (key == QStringLiteral("postSeconds")) capture.postSeconds = value.toDouble();
+        else if (key == QStringLiteral("maxPostSeconds")) capture.maxPostSeconds = value.toDouble();
+        else if (key == QStringLiteral("memoryMiB"))
         {
-            const int mib = capObj.value(QStringLiteral("memoryMiB")).toInt(-1);
-            if (mib >= 16 && mib <= 65536) capture.memoryBytes = static_cast<size_t>(mib) * kMiB;
+            const int mib = value.toInt(-1);
+            if (mib < 16 || mib > 65536) return invalid(key, QStringLiteral("must be a whole number between 16 and 65536"));
+            capture.memoryBytes = static_cast<size_t>(mib) * kMiB;
         }
-        if (capObj.contains(QStringLiteral("diskReserveGiB")))
+        else if (key == QStringLiteral("diskReserveGiB"))
         {
-            const int gib = capObj.value(QStringLiteral("diskReserveGiB")).toInt(-1);
-            if (gib >= 0 && gib <= 100000) capture.diskReserveBytes = static_cast<uint64_t>(gib) * kGiB;
+            const int gib = value.toInt(-1);
+            if (gib < 0 || gib > 100000) return invalid(key, QStringLiteral("must be a whole number between 0 and 100000"));
+            capture.diskReserveBytes = static_cast<uint64_t>(gib) * kGiB;
         }
+        else return invalid(key, QStringLiteral("is not a capture field"));
+    }
+    if (const char* problem = capture.invalidSetting(false))
+    {
+        error = QString("Invalid config file %1. %2.").arg(configPath, QString::fromLatin1(problem));
+        return false;
     }
     return true;
 }
@@ -203,8 +253,7 @@ void scanDirectory(const QDir& rootDir, const QDir& currentDir, bool recursive, 
 
         recordingsOut.push_back(DiscoveredRecording{
             QDir::cleanPath(info.absoluteFilePath()),
-            rootDir.relativeFilePath(info.absoluteFilePath()),
-            key
+            rootDir.relativeFilePath(info.absoluteFilePath())
         });
     }
 }
@@ -236,8 +285,8 @@ QString cliUsageText()
         "  --scan-only                Report candidates without writing .ser clips, overviews, or\n"
         "                             per-recording watch folders.\n"
         "  --keep-empty               In full mode, keep watch folders for 0-candidate recordings.\n"
-        "  --resume, --skip-existing  Skip recordings already completed (status=ok) in\n"
-        "                             <output>/batch_summary.json.\n"
+        "  --resume, --skip-existing  Reuse completed, unchanged recordings when settings\n"
+        "                             match the batch checkpoint. Retry failed recordings.\n"
         "  --fallback-fps <fps>       Nominal FPS when a recording lacks timestamps/rate (default: 30).\n"
         "  --no-lunar-solve           Skip offline NASA lunar plate solving on flash worksheets.\n"
         "  --no-warmup                Disable the initial detector learning period (Feature-52).\n"
@@ -267,7 +316,7 @@ QString cliUsageText()
         "  --auto-tune-k              Estimate quiet K per recording using AutoTuneWatch + chooseK.\n"
         "                             Recordings with no quiet K are marked needs_manual_k.\n"
         "  --auto-tune-seconds <sec>  Measurement span after background learning (default: 20).\n"
-        "  --auto-tune-max-k <value>  Step upward up to this K if the initial 4 K values trigger.\n"
+        "  --auto-tune-max-k <value>  Cap all K tests and allow further rounds up to this K.\n"
         "  --tune-once                Auto-tune on the first recording and reuse K for the batch.\n"
         "  --tune-from <file>         Auto-tune on a reference recording and reuse K for the batch.\n"
         "\n"
@@ -808,9 +857,9 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
     }
 
     detection = settingsForWatch(detection, opts.watch);
-    if (!detection.valid())
+    if (const char* problem = detection.invalidSetting())
     {
-        error = QStringLiteral("Resolved detection settings are invalid (check --k, --min-pixels <= --max-pixels, --max-box-ratio >= 1, --ref-time > 0, shares in 0..1).");
+        error = QString("Invalid detection settings. %1.").arg(QString::fromLatin1(problem));
         return false;
     }
 
@@ -821,12 +870,20 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
     else if (opts.postSeconds && capture.maxPostSeconds < capture.postSeconds) capture.maxPostSeconds = capture.postSeconds;
     if (opts.memoryMiB) capture.memoryBytes = static_cast<size_t>(*opts.memoryMiB) * kMiB;
     if (opts.diskReserveGiB) capture.diskReserveBytes = static_cast<uint64_t>(*opts.diskReserveGiB) * kGiB;
-    if (!capture.valid())
+    if (const char* problem = capture.invalidSetting())
     {
-        error = QStringLiteral("Resolved capture settings are invalid (check history/post/max-post durations and memory ceiling).");
+        error = QString("Invalid capture settings. %1.").arg(QString::fromLatin1(problem));
         return false;
     }
     return true;
+}
+
+CliFileIdentity cliFileIdentity(const QString& path)
+{
+    const QFileInfo info(path);
+    const QDateTime modified = info.lastModified();
+    if (!info.isFile() || !modified.isValid()) return {normalizePathKey(path)};
+    return {normalizePathKey(path), info.size(), modified.toMSecsSinceEpoch()};
 }
 
 bool discoverRecordings(const QStringList& inputs, bool recursive, const QString& excludeOutputDir,
@@ -859,8 +916,7 @@ bool discoverRecordings(const QStringList& inputs, bool recursive, const QString
             {
                 recordingsOut.push_back(DiscoveredRecording{
                     QDir::cleanPath(info.absoluteFilePath()),
-                    info.fileName(),
-                    key
+                    info.fileName()
                 });
             }
         }

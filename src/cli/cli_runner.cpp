@@ -18,6 +18,7 @@
 #include <QtCore/QEventLoop>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QLockFile>
 #include <QtCore/QObject>
 
 #include <algorithm>
@@ -31,15 +32,6 @@
 
 namespace {
 
-// Outcome of running AutoTuneWatch + chooseK on a single recording.
-struct AutoTuneOutcome
-{
-    std::optional<double> recommendedK;
-    QString note;
-    QString error;
-    std::vector<CliTuneRowRecord> rows;
-};
-
 QString changeKindName(ChangeKind kind)
 {
     switch (kind)
@@ -52,7 +44,7 @@ QString changeKindName(ChangeKind kind)
     return QStringLiteral("rise");
 }
 
-QString formatAutoTuneLog(const QString& inputPath, const AutoTuneOutcome& outcome)
+QString formatAutoTuneLog(const QString& inputPath, const CliTuneMeasurement& outcome)
 {
     QString text;
     QTextStream s(&text);
@@ -130,11 +122,11 @@ bool inspectRecordingHeader(const QString& path, double fallbackFps,
     return true;
 }
 
-AutoTuneOutcome runAutoTuneK(const QString& path, const std::shared_ptr<RecordingReader>& reader,
+CliTuneMeasurement runAutoTuneK(const QString& path, const std::shared_ptr<RecordingReader>& reader,
     int width, int height, Watch watch, const DetectionSettings& baseDetection,
     const CaptureSettings& capture, const CliOptions& opts)
 {
-    AutoTuneOutcome outcome;
+    CliTuneMeasurement outcome;
 
     auto runRound = [&](const std::vector<double>& kValues, TuneWatchStatus& statusOut, QString& roundError) -> bool {
         DetectionSettings roundDetection = baseDetection;
@@ -206,7 +198,10 @@ AutoTuneOutcome runAutoTuneK(const QString& path, const std::shared_ptr<Recordin
         return true;
     };
 
-    std::vector<double> currentKs = kValuesToTest(baseDetection.sigma, 4);
+    const double centre = opts.autoTuneMaxK ? std::min(baseDetection.sigma, *opts.autoTuneMaxK) : baseDetection.sigma;
+    std::vector<double> currentKs = kValuesToTest(centre, 4);
+    if (opts.autoTuneMaxK)
+        std::erase_if(currentKs, [&](double k) { return k > *opts.autoTuneMaxK; });
     for (int round = 0; round < 32; ++round)
     {
         TuneWatchStatus status;
@@ -248,7 +243,7 @@ AutoTuneOutcome runAutoTuneK(const QString& path, const std::shared_ptr<Recordin
         double highestTested = currentKs.front();
         for (const KRowResult& r : status.rows) highestTested = std::max(highestTested, r.k);
         const double maxCap = *opts.autoTuneMaxK;
-        if (highestTested >= maxCap - 1e-9)
+        if (highestTested >= maxCap)
         {
             outcome.note = QString("No quiet K found up to --auto-tune-max-k %1. %2")
                                .arg(maxCap, 0, 'g', 6)
@@ -257,16 +252,12 @@ AutoTuneOutcome runAutoTuneK(const QString& path, const std::shared_ptr<Recordin
         }
 
         std::vector<double> nextKs;
-        double nextK = std::floor(highestTested) + 1.0;
-        while (nextKs.size() < 4 && nextK <= maxCap + 1e-9)
+        double last = highestTested;
+        while (nextKs.size() < 4 && last < maxCap)
         {
-            nextKs.push_back(std::min(nextK, maxCap));
-            nextK += 1.0;
-        }
-        if (nextKs.empty())
-        {
-            outcome.note = QString::fromStdString(choice.reason);
-            return outcome;
+            const double nextInteger = std::floor(last) + 1.0;
+            last = nextInteger > last ? std::min(nextInteger, maxCap) : maxCap;
+            nextKs.push_back(last);
         }
         currentKs = std::move(nextKs);
     }
@@ -303,6 +294,7 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
     QString sourceError;
     QString reportPath;
     QString reportError;
+    QStringList writerErrors;
 
     Session::Notifications notify;
     notify.candidatesDetected = [&](std::vector<DetectionSummary> detected) {
@@ -332,6 +324,18 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
     notify.clipWritten = [&](const ClipWriteResult& clipRes) {
         if (!clipRes.folder.isEmpty()) ++result.clipsSaved;
         else if (!clipRes.notSaved.isEmpty()) ++result.clipsNotSaved;
+        if (!clipRes.notSaved.isEmpty())
+        {
+            const QString reason = clipRes.diskReserve
+                ? QString("Clip not saved because of the disk reserve (%1 bytes free).").arg(clipRes.freeBytes)
+                : QString("Clip not saved: %1").arg(clipRes.notSaved);
+            if (!writerErrors.contains(reason)) writerErrors.push_back(reason);
+        }
+        if (clipRes.recordFailed)
+        {
+            const QString reason = QStringLiteral("The monitoring journal could not be written.");
+            if (!writerErrors.contains(reason)) writerErrors.push_back(reason);
+        }
     };
     notify.reportReady = [&](QString path, QString errText) {
         reportPath = std::move(path);
@@ -391,7 +395,7 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
     if (!opts.scanOnly && !watchFolder.isEmpty())
     {
         const bool emptyRun = result.candidateCount == 0 && result.clipsSaved == 0 && result.clipsNotSaved == 0;
-        if (emptyRun && !opts.keepEmpty && sourceError.isEmpty())
+        if (emptyRun && !opts.keepEmpty && sourceError.isEmpty() && writerErrors.isEmpty() && reportError.isEmpty())
         {
             QDir(watchFolder).removeRecursively();
             removeEmptyParents(watchFolder, outputDir);
@@ -405,20 +409,10 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
         }
     }
 
-    if (!sourceError.isEmpty())
-    {
-        result.status = QStringLiteral("error");
-        result.error = sourceError;
-    }
-    else if (!reportError.isEmpty() && !result.watchFolder.isEmpty())
-    {
-        result.status = QStringLiteral("error");
-        result.error = QString("Nightly report failed: %1").arg(reportError);
-    }
-    else
-    {
-        result.status = QStringLiteral("ok");
-    }
+    if (!sourceError.isEmpty()) writerErrors.prepend(sourceError);
+    if (!reportError.isEmpty()) writerErrors.push_back(QString("Nightly report failed: %1").arg(reportError));
+    result.error = writerErrors.join(QStringLiteral("; "));
+    result.status = result.error.isEmpty() ? QStringLiteral("ok") : QStringLiteral("error");
 }
 
 int runProfilesCommand(const CliOptions& opts, QTextStream& out)
@@ -448,6 +442,89 @@ int runProfilesCommand(const CliOptions& opts, QTextStream& out)
     if (total == 0)
         out << "No saved detection profiles found.\n";
     return CliExitCode::Ok;
+}
+
+CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFileIdentity& identity,
+    const CliOptions& opts, const QString& outputDir, const std::shared_ptr<LocalLunarSolver>& solver,
+    CliBatchReport& batch)
+{
+    CliRecordingResult result;
+    result.inputPath = rec.absolutePath;
+    result.relativePath = rec.relativePath;
+    result.identity = identity;
+    result.watch = QString::fromLatin1(watchName(opts.watch));
+    result.scanOnly = opts.scanOnly;
+
+    std::shared_ptr<RecordingReader> reader;
+    if (!inspectRecordingHeader(rec.absolutePath, opts.fallbackFps, reader, result, result.error))
+    {
+        result.status = QStringLiteral("error");
+        return result;
+    }
+
+    DetectionSettings effectiveDetection = batch.detection;
+    QString autoTuneLogText;
+    if (opts.autoTuneK)
+    {
+        CliTuneMeasurement localMeasurement;
+        if (!batch.sharedCalibration)
+        {
+            localMeasurement = runAutoTuneK(rec.absolutePath, reader, result.width, result.height,
+                opts.watch, batch.detection, batch.capture, opts);
+            if (cliFileIdentity(rec.absolutePath) != identity)
+                localMeasurement.error = QStringLiteral("The recording changed during calibration. Retry when it is complete.");
+            if (opts.tuneOnce && localMeasurement.error.isEmpty())
+                batch.sharedCalibration = CliSharedCalibration{rec.absolutePath, identity, std::move(localMeasurement)};
+        }
+        const auto& measurement = batch.sharedCalibration ? batch.sharedCalibration->measurement : localMeasurement;
+        const QString tunePath = batch.sharedCalibration ? batch.sharedCalibration->referencePath : rec.absolutePath;
+        result.autoTuned = true;
+        result.tuneRows = measurement.rows;
+        result.autoTuneNote = measurement.note;
+        if (!measurement.error.isEmpty())
+        {
+            result.status = QStringLiteral("error");
+            result.error = measurement.error;
+            return result;
+        }
+        if (!measurement.recommendedK)
+        {
+            result.status = QStringLiteral("needs_manual_k");
+            if (tunePath != rec.absolutePath)
+                result.autoTuneNote = QString("Reference recording (%1) needed manual K: %2")
+                                          .arg(QFileInfo(tunePath).fileName(), measurement.note);
+            return result;
+        }
+        effectiveDetection.sigma = *measurement.recommendedK;
+        autoTuneLogText = formatAutoTuneLog(tunePath, measurement);
+    }
+
+    result.usedK = effectiveDetection.sigma;
+    if (opts.command == CliCommand::Tune)
+        result.status = QStringLiteral("ok");
+    else
+        runDetectionPass(rec, reader, opts, opts.watch, effectiveDetection, batch.capture,
+            outputDir, solver, autoTuneLogText, result);
+    if (cliFileIdentity(rec.absolutePath) != identity)
+    {
+        if (!result.error.isEmpty()) result.error += ' ';
+        result.error += QStringLiteral("The recording changed during processing. Retry when it is complete.");
+        result.status = QStringLiteral("error");
+    }
+    return result;
+}
+
+void printTuneRows(QTextStream& progress, const std::vector<CliTuneRowRecord>& rows)
+{
+    for (const CliTuneRowRecord& row : rows)
+    {
+        progress << "    K=" << QString::number(row.k, 'g', 6)
+                 << "  events=" << row.events
+                 << "  frames=" << row.frames
+                 << "  span=" << QString::number(row.seconds, 'f', 1) << "s";
+        if (row.limitedFrames > 0) progress << "  limited=" << row.limitedFrames;
+        progress << "\n";
+    }
 }
 
 } // namespace
@@ -518,6 +595,23 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
         return CliExitCode::Error;
     }
 
+    std::optional<QLockFile> outputLock;
+    if (!outputDir.isEmpty())
+    {
+        if (!QDir().mkpath(outputDir))
+        {
+            err << "Error: Could not create output directory: " << outputDir << "\n";
+            return CliExitCode::Error;
+        }
+        outputLock.emplace(QDir(outputDir).filePath(QStringLiteral(".selenewatch-cli.lock")));
+        outputLock->setStaleLockTime(0);
+        if (!outputLock->tryLock())
+        {
+            err << "Error: Could not lock the batch output directory: " << outputDir << "\n";
+            return CliExitCode::Error;
+        }
+    }
+
     CliBatchReport batch;
     batch.software = QStringLiteral(SELENEWATCH_VERSION);
     batch.createdUtc = utcText(std::chrono::system_clock::now());
@@ -528,70 +622,84 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     batch.detection = baseDetection;
     batch.capture = capture;
     batch.warmupEnabled = !opts.noWarmup;
+    batch.fallbackFps = opts.fallbackFps;
+    batch.keepEmpty = !opts.scanOnly && !isTuneCommand && opts.keepEmpty;
+    batch.lunarSolveEnabled = !opts.scanOnly && !isTuneCommand && !opts.noLunarSolve
+        && watchTarget(opts.watch) == Target::Moon;
     batch.autoTuneK = opts.autoTuneK;
     batch.autoTuneSeconds = opts.autoTuneSeconds;
     batch.autoTuneMaxK = opts.autoTuneMaxK;
+    batch.tuneOnce = opts.tuneOnce;
 
-    std::map<QString, CliRecordingResult> resumedByKey;
-    if (opts.resume && !outputDir.isEmpty())
+    const QString referencePath = opts.tuneFromPath.isEmpty() ? QString()
+        : QDir::cleanPath(QFileInfo(opts.tuneFromPath).absoluteFilePath());
+    CliFileIdentity referenceIdentity;
+    if (!referencePath.isEmpty())
     {
-        QString resumeWarn;
-        if (!loadExistingBatchResults(outputDir, resumedByKey, resumeWarn) && !resumeWarn.isEmpty())
-            err << "Warning: " << resumeWarn << "\n";
+        referenceIdentity = cliFileIdentity(referencePath);
+        batch.tuneFromKey = referenceIdentity.canonicalKey;
     }
 
-    // Optional --tune-from reference recording calibrated once before the batch.
-    std::optional<AutoTuneOutcome> sharedTune;
-    QString sharedTunePath;
-    if (!opts.tuneFromPath.isEmpty())
+    QString outputError;
+    if (opts.resume && !outputDir.isEmpty() && !loadCliBatchCheckpoint(outputDir, batch, outputError))
     {
-        const QFileInfo refInfo(opts.tuneFromPath);
-        if (!refInfo.exists() || !refInfo.isFile())
-        {
-            err << "Error: --tune-from recording does not exist: " << opts.tuneFromPath << "\n";
-            return CliExitCode::Error;
-        }
-        sharedTunePath = QDir::cleanPath(refInfo.absoluteFilePath());
-        std::shared_ptr<RecordingReader> refReader;
+        err << "Error: " << outputError << "\n";
+        return CliExitCode::Error;
+    }
+
+    if (!referencePath.isEmpty() && (!batch.sharedCalibration || !batch.sharedCalibration->measurement.recommendedK))
+    {
         CliRecordingResult refMeta;
-        QString refErr;
-        if (!inspectRecordingHeader(sharedTunePath, opts.fallbackFps, refReader, refMeta, refErr))
+        std::shared_ptr<RecordingReader> reader;
+        if (referenceIdentity.sizeBytes < 0
+            || !inspectRecordingHeader(referencePath, opts.fallbackFps, reader, refMeta, refMeta.error))
         {
-            err << "Error: Could not open --tune-from recording " << opts.tuneFromPath << ": " << refErr << "\n";
+            err << "Error: Could not open --tune-from recording " << referencePath << ": "
+                << (refMeta.error.isEmpty() ? QStringLiteral("file is missing or unreadable") : refMeta.error) << "\n";
             return CliExitCode::Error;
         }
-        if (!opts.quiet)
-            progress << "Auto-tuning K from reference recording: " << refInfo.fileName() << "...\n";
-        AutoTuneOutcome outcome = runAutoTuneK(sharedTunePath, refReader, refMeta.width, refMeta.height,
-            opts.watch, baseDetection, capture, opts);
-        if (!outcome.error.isEmpty())
+
+        const QString fileName = QFileInfo(referencePath).fileName();
+        if (!batch.sharedCalibration)
         {
-            err << "Error: Auto-tune failed on --tune-from recording: " << outcome.error << "\n";
-            return CliExitCode::Error;
-        }
-        if (!outcome.recommendedK)
-        {
-            err << "Needs manual K: --tune-from recording '" << refInfo.fileName() << "': " << outcome.note << "\n";
-            if (!outputDir.isEmpty())
+            if (!opts.quiet) progress << "Auto-tuning K from reference recording: " << fileName << "...\n";
+            auto measurement = runAutoTuneK(referencePath, reader, refMeta.width, refMeta.height,
+                opts.watch, batch.detection, batch.capture, opts);
+            if (cliFileIdentity(referencePath) != referenceIdentity)
+                measurement.error = QStringLiteral("The reference recording changed during calibration.");
+            if (!measurement.error.isEmpty())
             {
-                CliRecordingResult refRec = refMeta;
-                refRec.inputPath = sharedTunePath;
-                refRec.relativePath = refInfo.fileName();
-                refRec.status = QStringLiteral("needs_manual_k");
-                refRec.watch = QString::fromLatin1(watchName(opts.watch));
-                refRec.scanOnly = opts.scanOnly;
-                refRec.autoTuned = true;
-                refRec.autoTuneNote = outcome.note;
-                refRec.tuneRows = outcome.rows;
-                batch.results.push_back(std::move(refRec));
-                QString writeErr;
-                (void)writeCliBatchOutputs(outputDir, batch, writeErr);
+                err << "Error: Auto-tune failed on --tune-from recording: " << measurement.error << "\n";
+                return CliExitCode::Error;
             }
+            batch.sharedCalibration = CliSharedCalibration{referencePath, referenceIdentity, std::move(measurement)};
+        }
+
+        const auto& measurement = batch.sharedCalibration->measurement;
+        if (!measurement.recommendedK)
+        {
+            err << "Needs manual K: --tune-from recording '" << fileName << "': " << measurement.note << "\n";
+            refMeta.inputPath = referencePath;
+            refMeta.relativePath = fileName;
+            refMeta.identity = referenceIdentity;
+            refMeta.status = QStringLiteral("needs_manual_k");
+            refMeta.watch = QString::fromLatin1(watchName(opts.watch));
+            refMeta.scanOnly = opts.scanOnly;
+            refMeta.autoTuned = true;
+            refMeta.autoTuneNote = measurement.note;
+            refMeta.tuneRows = measurement.rows;
+            batch.results.push_back(std::move(refMeta));
+            if (!outputDir.isEmpty() && !writeCliBatchOutputs(outputDir, batch, outputError))
+            {
+                err << "Error: " << outputError << "\n";
+                return CliExitCode::Error;
+            }
+            if (opts.jsonStdout)
+                out << QString::fromUtf8(QJsonDocument(batchReportToJson(batch)).toJson(QJsonDocument::Indented));
             return CliExitCode::NeedsManualK;
         }
         if (!opts.quiet)
-            progress << "Reference K=" << QString::number(*outcome.recommendedK, 'g', 6) << " (" << outcome.note << ")\n";
-        sharedTune = std::move(outcome);
+            progress << "Reference K=" << QString::number(*measurement.recommendedK, 'g', 6) << " (" << measurement.note << ")\n";
     }
 
     // Share one LocalLunarSolver across the batch so NASA reference maps load at most once.
@@ -610,203 +718,74 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
         progress << "\n";
     }
 
-    bool tuneOnceDone = false;
-    bool tuneOnceFailedManualK = false;
-    AutoTuneOutcome tuneOnceOutcome;
-    QString tuneOncePath;
+    // Seed with completed rows before replacing any of them. Every incremental
+    // checkpoint includes the completed recordings that come later in the input order.
+    std::map<QString, size_t> rowByKey;
+    for (size_t i = 0; i < batch.results.size(); ++i)
+        rowByKey.emplace(batch.results[i].identity.canonicalKey, i);
 
     const size_t total = recordings.size();
     for (size_t i = 0; i < total; ++i)
     {
         const DiscoveredRecording& rec = recordings[i];
-        if (const auto prior = resumedByKey.find(rec.canonicalKey); prior != resumedByKey.end())
+        const CliFileIdentity identity = cliFileIdentity(rec.absolutePath);
+        const auto prior = rowByKey.find(identity.canonicalKey);
+        if (prior != rowByKey.end() && batch.results[prior->second].identity == identity)
         {
             if (!opts.quiet)
                 progress << "[" << (i + 1) << "/" << total << "] SKIP (resumed ok): " << rec.relativePath << "\n";
-            batch.results.push_back(prior->second);
             continue;
         }
 
         QElapsedTimer timer;
         timer.start();
+        CliRecordingResult result = processRecording(rec, identity, opts, outputDir, sharedSolver, batch);
+        result.elapsedSeconds = timer.elapsed() / 1000.0;
 
-        CliRecordingResult result;
-        result.inputPath = rec.absolutePath;
-        result.relativePath = rec.relativePath;
-        result.canonicalKey = rec.canonicalKey;
-        result.watch = QString::fromLatin1(watchName(opts.watch));
-        result.scanOnly = opts.scanOnly;
-
-        std::shared_ptr<RecordingReader> reader;
-        QString openErr;
-        if (!inspectRecordingHeader(rec.absolutePath, opts.fallbackFps, reader, result, openErr))
+        if (!opts.quiet)
         {
-            result.status = QStringLiteral("error");
-            result.error = openErr;
-            result.elapsedSeconds = timer.elapsed() / 1000.0;
-            if (!opts.quiet)
-                progress << "[" << (i + 1) << "/" << total << "] ERROR: " << rec.relativePath << " — " << openErr << "\n";
-            batch.results.push_back(std::move(result));
-            if (!outputDir.isEmpty())
+            progress << "[" << (i + 1) << "/" << total << "] ";
+            if (result.status == QStringLiteral("error"))
+                progress << "ERROR: " << rec.relativePath << " — " << result.error << "\n";
+            else if (result.status == QStringLiteral("needs_manual_k"))
             {
-                QString writeErr;
-                if (!writeCliBatchOutputs(outputDir, batch, writeErr))
-                {
-                    err << "Error: " << writeErr << "\n";
-                    return CliExitCode::Error;
-                }
+                progress << "NEEDS MANUAL K: " << rec.relativePath << " — " << result.autoTuneNote << "\n";
+                printTuneRows(progress, result.tuneRows);
             }
-            continue;
-        }
-
-        DetectionSettings effectiveDetection = baseDetection;
-        QString autoTuneLogText;
-
-        if (opts.autoTuneK)
-        {
-            AutoTuneOutcome outcome;
-            QString tuneSourcePath = rec.absolutePath;
-            if (sharedTune)
+            else if (isTuneCommand)
             {
-                outcome = *sharedTune;
-                tuneSourcePath = sharedTunePath;
-            }
-            else if (opts.tuneOnce && tuneOnceDone)
-            {
-                outcome = tuneOnceOutcome;
-                tuneSourcePath = tuneOncePath;
+                progress << "OK: " << rec.relativePath
+                         << " — recommended K=" << QString::number(result.usedK, 'g', 6) << "\n";
+                printTuneRows(progress, result.tuneRows);
             }
             else
             {
-                outcome = runAutoTuneK(rec.absolutePath, reader, result.width, result.height,
-                    opts.watch, baseDetection, capture, opts);
-                if (opts.tuneOnce)
-                {
-                    tuneOnceDone = true;
-                    tuneOnceOutcome = outcome;
-                    tuneOncePath = rec.absolutePath;
-                    tuneOnceFailedManualK = !outcome.recommendedK && outcome.error.isEmpty();
-                }
-            }
-
-            result.autoTuned = true;
-            result.tuneRows = outcome.rows;
-            result.autoTuneNote = outcome.note;
-
-            if (!outcome.error.isEmpty())
-            {
-                result.status = QStringLiteral("error");
-                result.error = outcome.error;
-                result.elapsedSeconds = timer.elapsed() / 1000.0;
-                if (!opts.quiet)
-                    progress << "[" << (i + 1) << "/" << total << "] ERROR (auto-tune): " << rec.relativePath
-                             << " — " << outcome.error << "\n";
-                batch.results.push_back(std::move(result));
-                if (!outputDir.isEmpty())
-                {
-                    QString writeErr;
-                    if (!writeCliBatchOutputs(outputDir, batch, writeErr))
-                    {
-                        err << "Error: " << writeErr << "\n";
-                        return CliExitCode::Error;
-                    }
-                }
-                continue;
-            }
-
-            if (!outcome.recommendedK)
-            {
-                result.status = QStringLiteral("needs_manual_k");
-                if (opts.tuneOnce && tuneOnceFailedManualK && tuneSourcePath != rec.absolutePath)
-                    result.autoTuneNote = QString("Reference recording (%1) needed manual K: %2")
-                                              .arg(QFileInfo(tuneSourcePath).fileName(), outcome.note);
-                result.elapsedSeconds = timer.elapsed() / 1000.0;
-                if (!opts.quiet)
-                {
-                    progress << "[" << (i + 1) << "/" << total << "] NEEDS MANUAL K: " << rec.relativePath
-                             << " — " << result.autoTuneNote << "\n";
-                    for (const CliTuneRowRecord& row : result.tuneRows)
-                    {
-                        progress << "    K=" << QString::number(row.k, 'g', 6)
-                                 << "  events=" << row.events
-                                 << "  frames=" << row.frames
-                                 << "  span=" << QString::number(row.seconds, 'f', 1) << "s";
-                        if (row.limitedFrames > 0) progress << "  limited=" << row.limitedFrames;
-                        progress << "\n";
-                    }
-                }
-                batch.results.push_back(std::move(result));
-                if (!outputDir.isEmpty())
-                {
-                    QString writeErr;
-                    if (!writeCliBatchOutputs(outputDir, batch, writeErr))
-                    {
-                        err << "Error: " << writeErr << "\n";
-                        return CliExitCode::Error;
-                    }
-                }
-                continue;
-            }
-
-            effectiveDetection.sigma = *outcome.recommendedK;
-            autoTuneLogText = formatAutoTuneLog(tuneSourcePath, outcome);
-        }
-
-        result.usedK = effectiveDetection.sigma;
-
-        if (isTuneCommand)
-        {
-            result.status = QStringLiteral("ok");
-            result.elapsedSeconds = timer.elapsed() / 1000.0;
-            if (!opts.quiet)
-            {
-                progress << "[" << (i + 1) << "/" << total << "] OK: " << rec.relativePath
-                         << " — recommended K=" << QString::number(result.usedK, 'g', 6) << "\n";
-                for (const CliTuneRowRecord& row : result.tuneRows)
-                {
-                    progress << "    K=" << QString::number(row.k, 'g', 6)
-                             << "  events=" << row.events
-                             << "  frames=" << row.frames
-                             << "  span=" << QString::number(row.seconds, 'f', 1) << "s";
-                    if (row.limitedFrames > 0) progress << "  limited=" << row.limitedFrames;
-                    progress << "\n";
-                }
+                progress << "OK: " << rec.relativePath << "  frames=" << result.framesProcessed
+                         << "  K=" << QString::number(result.usedK, 'g', 6)
+                         << "  candidates=" << result.candidateCount;
+                if (!opts.scanOnly) progress << "  clips=" << result.clipsSaved;
+                progress << "  (" << QString::number(result.elapsedSeconds, 'f', 2) << " s)\n";
             }
         }
+
+        if (prior != rowByKey.end())
+            batch.results[prior->second] = std::move(result);
         else
+            batch.results.push_back(std::move(result));
+        if (!outputDir.isEmpty() && !writeCliBatchCheckpoint(outputDir, batch, outputError))
         {
-            runDetectionPass(rec, reader, opts, opts.watch, effectiveDetection, capture,
-                outputDir, sharedSolver, autoTuneLogText, result);
-            result.elapsedSeconds = timer.elapsed() / 1000.0;
-            if (!opts.quiet)
-            {
-                if (result.status == QStringLiteral("ok"))
-                {
-                    progress << "[" << (i + 1) << "/" << total << "] OK: " << rec.relativePath
-                             << "  frames=" << result.framesProcessed
-                             << "  K=" << QString::number(result.usedK, 'g', 6)
-                             << "  candidates=" << result.candidateCount;
-                    if (!opts.scanOnly) progress << "  clips=" << result.clipsSaved;
-                    progress << "  (" << QString::number(result.elapsedSeconds, 'f', 2) << " s)\n";
-                }
-                else
-                {
-                    progress << "[" << (i + 1) << "/" << total << "] ERROR: " << rec.relativePath
-                             << " — " << result.error << "\n";
-                }
-            }
+            err << "Error: " << outputError << "\n";
+            return CliExitCode::Error;
         }
+    }
 
-        batch.results.push_back(std::move(result));
-        if (!outputDir.isEmpty())
-        {
-            QString writeErr;
-            if (!writeCliBatchOutputs(outputDir, batch, writeErr))
-            {
-                err << "Error: " << writeErr << "\n";
-                return CliExitCode::Error;
-            }
-        }
+    std::sort(batch.results.begin(), batch.results.end(), [](const CliRecordingResult& a, const CliRecordingResult& b) {
+        return QString::compare(a.inputPath, b.inputPath, Qt::CaseInsensitive) < 0;
+    });
+    if (!outputDir.isEmpty() && !writeCliBatchOutputs(outputDir, batch, outputError))
+    {
+        err << "Error: " << outputError << "\n";
+        return CliExitCode::Error;
     }
 
     int okCount = 0;

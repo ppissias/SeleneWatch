@@ -8,6 +8,7 @@
 #include "settings/watch_settings.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -17,6 +18,7 @@
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTextStream>
+#include <QtCore/QTimer>
 #include <QtTest/QtTest>
 
 #include <chrono>
@@ -272,11 +274,15 @@ private slots:
 
     void parseArgumentsAndWatchValidation();
     void settingsPrecedenceAndReadOnlyQSettings();
+    void invalidConfigReportsField();
     void recursiveDiscoverySkipsOutputAndWatchFolders();
     void scanOnlyAndFullModeFlashParity();
+    void failedClipExportCanBeResumed();
     void crossingsDetectionAndObjectLimitsOnAvi();
     void autoTuneKQuietAndNeedsManualK();
     void recursiveBatchResumeAndCorruptFileResilience();
+    void resumeRejectsDifferentSettingsAndRescansReplacedInput();
+    void resumeReusesTuneOnceCalibration();
 
 private:
     QString settingsAppName_;
@@ -419,6 +425,58 @@ void CliTests::settingsPrecedenceAndReadOnlyQSettings()
     QCOMPARE(after.minPixels, 11);
 }
 
+void CliTests::invalidConfigReportsField()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString configPath = temp.filePath("config.json");
+    const QString outputDir = temp.filePath("out");
+    QFile config(configPath);
+
+    struct InvalidConfig
+    {
+        QByteArray json;
+        QString message;
+    };
+    const std::vector<InvalidConfig> invalid{
+        {R"({"detection":{"sigma":20,"minPixels":0}})", "minPixels must be at least 1"},
+        {R"({"detection":{"sigma":"20"}})", "sigma must be a number"},
+        {R"({"min_pixels":8.5})", "minPixels must be a whole number"},
+        {R"({"detection":{"oneFrame":1}})", "oneFrame must be true or false"},
+        {R"({"detection":{"minPixels":20,"maxPixels":10}})", "minPixels must not exceed maxPixels"},
+        {R"({"detection":{"maxPixles":180}})", "maxPixles"},
+        {R"({"capture":{"memoryMiB":15}})", "memoryMiB must be a whole number between 16 and 65536"},
+        {R"({"capture":{"postSeconds":5,"maxPostSeconds":4}})", "maxPostSeconds must be at least postSeconds"},
+    };
+    for (const auto& entry : invalid)
+    {
+        QVERIFY(config.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(config.write(entry.json), entry.json.size());
+        config.close();
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(runCli({"SeleneWatchCli", "scan", "missing.ser", "--config", configPath,
+            "--output", outputDir}, out, err), CliExitCode::Usage);
+        QVERIFY2(errText.contains(entry.message), qPrintable(errText));
+        QVERIFY(!QFileInfo::exists(outputDir));
+    }
+
+    // Explicit overrides may fix a relationship between individually valid values.
+    QVERIFY(config.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    config.write(R"({"k":20,"min_pixels":20,"max_pixels":10})");
+    config.close();
+    CliOptions opts;
+    QString source, error;
+    DetectionSettings detection;
+    CaptureSettings capture;
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--config", configPath,
+        "--max-pixels", "40"}, opts, error));
+    QVERIFY2(resolveCliSettings(opts, detection, capture, source, error), qPrintable(error));
+    QCOMPARE(detection.sigma, 20.0);
+    QCOMPARE(detection.minPixels, 20);
+    QCOMPARE(detection.maxPixels, 40);
+}
+
 void CliTests::recursiveDiscoverySkipsOutputAndWatchFolders()
 {
     QTemporaryDir temp;
@@ -545,6 +603,49 @@ void CliTests::scanOnlyAndFullModeFlashParity()
         QVERIFY(!rec.value("watch_folder").toString().isEmpty());
         QVERIFY(QFileInfo::exists(QDir(outQuietKeep).filePath(rec.value("report_path").toString())));
     }
+}
+
+void CliTests::failedClipExportCanBeResumed()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString recording = temp.filePath("flash.ser");
+    const QString outputDir = temp.filePath("output");
+    QString error;
+    QVERIFY2(writeSyntheticSer(recording, 320, 240, 240, 30.0, 22,
+        {SyntheticPatch{210, 211, 100, 100, 5, 160}}, error), qPrintable(error));
+
+    const QStringList args{"SeleneWatchCli", "scan", recording, "--k", "8", "--no-lunar-solve",
+        "--disk-reserve-gib", "0", "--output", outputDir};
+    bool blocked = false;
+    QObject blockContext;
+    // The timer runs in the CLI event loop after the session folder is created.
+    // A file named clips makes the writer fail to create its clip directory.
+    QTimer::singleShot(0, &blockContext, [&] {
+        const QDir events(QDir(outputDir).filePath("events/moon"));
+        const auto sessions = events.entryList({"session-*"}, QDir::Dirs);
+        if (sessions.isEmpty()) return;
+        QFile block(events.filePath(sessions.front() + "/clips"));
+        blocked = block.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+    });
+
+    QString outText, errText;
+    QTextStream out(&outText), err(&errText);
+    QCOMPARE(runCli(args, out, err), CliExitCode::Error);
+    QVERIFY(blocked);
+    const QString checkpoint = QDir(outputDir).filePath("batch_summary.json");
+    const auto first = readJsonFile(checkpoint).value("recordings").toArray().first().toObject();
+    QCOMPARE(first.value("status").toString(), QStringLiteral("error"));
+    QCOMPARE(first.value("candidate_count").toInt(), 1);
+    QCOMPARE(first.value("clips_saved").toInt(), 0);
+    QCOMPARE(first.value("clips_not_saved").toInt(), 1);
+    QVERIFY(first.value("error").toString().contains("could not create", Qt::CaseInsensitive));
+    QVERIFY(QFileInfo::exists(QDir(outputDir).filePath(first.value("watch_folder").toString())));
+
+    QCOMPARE(runCli(args + QStringList{"--resume"}, out, err), CliExitCode::Ok);
+    const auto retried = readJsonFile(checkpoint).value("recordings").toArray();
+    QCOMPARE(retried.size(), 1);
+    QCOMPARE(retried.first().toObject().value("clips_saved").toInt(), 1);
 }
 
 void CliTests::crossingsDetectionAndObjectLimitsOnAvi()
@@ -699,6 +800,22 @@ void CliTests::autoTuneKQuietAndNeedsManualK()
         QVERIFY(rec.value("used_k").toDouble() >= 9.0);
         QVERIFY(rec.value("used_k").toDouble() <= 16.0);
     }
+
+    // When the cap is below the request, even the first round stays under it.
+    const QString capped = temp.filePath("out_capped");
+    {
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(runCli({"SeleneWatchCli", "tune", quietSer, "--ref-time", "1.0", "--k", "8",
+            "--auto-tune-seconds", "3.0", "--auto-tune-max-k", "6", "--output", capped},
+            out, err), CliExitCode::Ok);
+        const auto rec = readJsonFile(QDir(capped).filePath("batch_summary.json"))
+            .value("recordings").toArray().first().toObject();
+        auto rows = rec.value("tune_rows").toArray();
+        QVERIFY(!rows.isEmpty());
+        QVERIFY(rec.value("used_k").toDouble() <= 6.0);
+        for (const auto& row : rows) QVERIFY(row.toObject().value("k").toDouble() <= 6.0);
+    }
 }
 
 void CliTests::recursiveBatchResumeAndCorruptFileResilience()
@@ -714,12 +831,12 @@ void CliTests::recursiveBatchResumeAndCorruptFileResilience()
     QVERIFY2(writeSyntheticSer(inputRoot.filePath("sub/flash1.ser"), 96, 72, 120, 30.0, 22,
         {SyntheticPatch{90, 91, 40, 30, 5, 160}}, serErr), qPrintable(serErr));
     {
-        QFile bad(inputRoot.filePath("corrupt.avi"));
+        QFile bad(inputRoot.filePath("corrupt.ser"));
         QVERIFY(bad.open(QIODevice::WriteOnly));
-        bad.write("not a valid riff avi");
+        bad.write("not a valid SER file");
     }
 
-    // First pass: corrupt.avi errors (exit code 1), while valid files still finish cleanly.
+    // The bad recording sorts first, and the valid files still finish cleanly.
     {
         QString outText, errText;
         QTextStream out(&outText), err(&errText);
@@ -734,9 +851,9 @@ void CliTests::recursiveBatchResumeAndCorruptFileResilience()
         QVERIFY(json.value("summary").toObject().value("candidates").toInt() >= 1);
     }
 
-    // Remove the corrupt file, add a new recording, and run with --resume.
-    QVERIFY(QFile::remove(inputRoot.filePath("corrupt.avi")));
-    QVERIFY2(writeSyntheticSer(inputRoot.filePath("sub/quiet2.ser"), 96, 72, 100, 30.0, 22, {}, serErr), qPrintable(serErr));
+    // Repair the first file. The completed rows that sort after it must be
+    // present in the on-disk checkpoint as soon as the repaired row is written.
+    QVERIFY2(writeSyntheticSer(inputRoot.filePath("corrupt.ser"), 96, 72, 100, 30.0, 22, {}, serErr), qPrintable(serErr));
     {
         QString outText, errText;
         QTextStream out(&outText), err(&errText);
@@ -754,6 +871,108 @@ void CliTests::recursiveBatchResumeAndCorruptFileResilience()
         // Candidates from the resumed sub/flash1.ser must still be preserved in the merged report!
         QVERIFY(json.value("summary").toObject().value("candidates").toInt() >= 1);
     }
+
+    // An interruption after committing JSON can leave the other reports missing.
+    const QDir output(outputDir);
+    for (const QString& name : {QStringLiteral("batch_report.html"), QStringLiteral("batch_summary.csv"),
+             QStringLiteral("batch_candidates.csv")})
+        QVERIFY(QFile::remove(output.filePath(name)));
+    QString outText, errText;
+    QTextStream out(&outText), err(&errText);
+    QCOMPARE(runCli({"SeleneWatchCli", "scan", inputRoot.path(), "--recursive", "--scan-only", "--k", "8",
+        "--resume", "--output", outputDir}, out, err), CliExitCode::Ok);
+    QCOMPARE(outText.count("SKIP (resumed ok)"), 3);
+    QVERIFY(output.exists("batch_report.html"));
+    QVERIFY(output.exists("batch_summary.csv"));
+    QVERIFY(output.exists("batch_candidates.csv"));
+}
+
+void CliTests::resumeRejectsDifferentSettingsAndRescansReplacedInput()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString recording = temp.filePath("flash.ser");
+    const QString outputDir = temp.filePath("output");
+    const QString summary = QDir(outputDir).filePath("batch_summary.json");
+    QString error;
+    QVERIFY2(writeSyntheticSer(recording, 96, 72, 120, 30.0, 22,
+        {SyntheticPatch{90, 91, 40, 30, 5, 160}}, error), qPrintable(error));
+
+    QString outText, errText;
+    QTextStream out(&outText), err(&errText);
+    const QStringList args{"SeleneWatchCli", "scan", recording, "--output", outputDir};
+    QCOMPARE(runCli(args + QStringList{"--scan-only", "--k", "8"}, out, err), CliExitCode::Ok);
+    const QJsonObject original = readJsonFile(summary);
+    QCOMPARE(original.value("summary").toObject().value("candidates").toInt(), 1);
+
+    const std::vector<QStringList> incompatible{
+        {"--k", "8", "--no-lunar-solve"},
+        {"--scan-only", "--k", "8", "--watch", "crossings"},
+        {"--scan-only", "--k", "9"},
+        {"--scan-only", "--k", "8", "--fallback-fps", "12"}
+    };
+    for (const auto& flags : incompatible)
+    {
+        QCOMPARE(runCli(args + flags + QStringList{"--resume"}, out, err), CliExitCode::Error);
+        QVERIFY(errText.contains("Use a new --output directory"));
+        QCOMPARE(readJsonFile(summary), original);
+    }
+
+    // The replacement has the same size, so only its modification time differs.
+    const QFileInfo originalInput(recording);
+    const auto oldTime = originalInput.lastModified();
+    const auto oldSize = originalInput.size();
+    QVERIFY2(writeSyntheticSer(recording, 96, 72, 120, 30.0, 22, {}, error), qPrintable(error));
+    QFile replaced(recording);
+    QVERIFY(replaced.open(QIODevice::ReadWrite));
+    QVERIFY(replaced.setFileTime(oldTime.addSecs(-60), QFileDevice::FileModificationTime));
+    replaced.close();
+    QCOMPARE(QFileInfo(recording).size(), oldSize);
+    QCOMPARE(runCli(args + QStringList{"--scan-only", "--k", "8", "--resume"}, out, err), CliExitCode::Ok);
+    const auto rescanned = readJsonFile(summary).value("summary").toObject();
+    QCOMPARE(rescanned.value("recordings").toInt(), 1);
+    QCOMPARE(rescanned.value("candidates").toInt(), 0);
+    QVERIFY(!outText.contains("SKIP (resumed ok)"));
+}
+
+void CliTests::resumeReusesTuneOnceCalibration()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString quiet = temp.filePath("a_quiet.ser");
+    const QString noisy = temp.filePath("b_noisy.ser");
+    const QString outputDir = temp.filePath("output");
+    const QString summary = QDir(outputDir).filePath("batch_summary.json");
+    QString error;
+    QVERIFY2(writeSyntheticSer(quiet, 96, 72, 240, 30.0, 22, {}, error), qPrintable(error));
+    std::vector<SyntheticPatch> spikes;
+    for (int frame = 100; frame < 230; frame += 15)
+        spikes.push_back({frame, frame, 40, 30, 5, 160});
+    QVERIFY2(writeSyntheticSer(noisy, 96, 72, 240, 30.0, 22, spikes, error), qPrintable(error));
+
+    QString outText, errText;
+    QTextStream out(&outText), err(&errText);
+    const QStringList args{"SeleneWatchCli", "scan", quiet, "--scan-only", "--tune-once", "--ref-time", "1.0",
+        "--auto-tune-seconds", "3.0", "--output", outputDir};
+    QCOMPARE(runCli(args, out, err), CliExitCode::Ok);
+    const auto calibration = readJsonFile(summary).value("shared_calibration").toObject();
+    QVERIFY(calibration.value("chosen_k").toDouble() > 0);
+    QVERIFY(!calibration.value("tune_rows").toArray().isEmpty());
+
+    QCOMPARE(runCli(args + QStringList{noisy, "--resume"}, out, err), CliExitCode::Ok);
+    const auto resumed = readJsonFile(summary);
+    QCOMPARE(resumed.value("shared_calibration").toObject(), calibration);
+    const auto results = resumed.value("recordings").toArray();
+    QCOMPARE(results.size(), 2);
+    const auto noisyResult = results.last().toObject();
+    QCOMPARE(noisyResult.value("used_k"), calibration.value("chosen_k"));
+    QCOMPARE(noisyResult.value("tune_rows"), calibration.value("tune_rows"));
+    QVERIFY(noisyResult.value("candidate_count").toInt() > 0);
+
+    QVERIFY2(writeSyntheticSer(quiet, 96, 72, 241, 30.0, 22, {}, error), qPrintable(error));
+    QCOMPARE(runCli(args + QStringList{noisy, "--resume"}, out, err), CliExitCode::Error);
+    QVERIFY(errText.contains("calibration recording changed"));
+    QCOMPARE(readJsonFile(summary), resumed);
 }
 
 QTEST_MAIN(CliTests)

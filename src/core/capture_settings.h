@@ -56,11 +56,17 @@ struct CaptureSettings
     // A clip is not written when it would leave less than this free on the
     // output drive. Zero has no reserve; the window's default is 10 GiB.
     uint64_t diskReserveBytes{0};
-    [[nodiscard]] bool valid() const
+    [[nodiscard]] const char* invalidSetting(bool checkPostLimits = true) const
     {
-        return std::isfinite(historySeconds) && historySeconds >= 0 && historySeconds <= 600
-            && std::isfinite(postSeconds) && postSeconds > 0
-            && std::isfinite(maxPostSeconds) && maxPostSeconds >= postSeconds && maxPostSeconds <= 3600
-            && memoryBytes > 0;
+        if (!std::isfinite(historySeconds) || historySeconds < 0 || historySeconds > 600)
+            return "historySeconds must be between 0 and 600";
+        if (!std::isfinite(postSeconds) || postSeconds <= 0 || postSeconds > 3600)
+            return "postSeconds must be greater than 0 and at most 3600";
+        if (!std::isfinite(maxPostSeconds) || maxPostSeconds <= 0 || maxPostSeconds > 3600)
+            return "maxPostSeconds must be greater than 0 and at most 3600";
+        if (checkPostLimits && maxPostSeconds < postSeconds) return "maxPostSeconds must be at least postSeconds";
+        if (memoryBytes == 0) return "the memory ceiling must be positive";
+        return nullptr;
     }
+    [[nodiscard]] bool valid() const { return invalidSetting() == nullptr; }
 };

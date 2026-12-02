@@ -73,3 +73,5 @@ void saveLongestExposureMs(Watch watch, double milliseconds);
 // defaults when the result is not valid.
 [[nodiscard]] QVariantMap detectionFields(const DetectionSettings& settings, Watch watch);
 [[nodiscard]] DetectionSettings detectionFromFields(const QVariantMap& fields, Watch watch);
+// Reads the same fields before normalization and validation for CLI config overlays.
+[[nodiscard]] DetectionSettings readDetectionFields(const QVariantMap& fields, Watch watch);

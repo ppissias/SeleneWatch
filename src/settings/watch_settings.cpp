@@ -88,7 +88,7 @@ QVariantMap detectionFields(const DetectionSettings& settings, Watch watch)
     return fields;
 }
 
-DetectionSettings detectionFromFields(const QVariantMap& fields, Watch watch)
+DetectionSettings readDetectionFields(const QVariantMap& fields, Watch watch)
 {
     DetectionSettings settings = defaultDetectionSettings(watch);
     const auto real = [&fields](const char* name, double& value) { value = fields.value(name, value).toDouble(); };
@@ -118,8 +118,13 @@ DetectionSettings detectionFromFields(const QVariantMap& fields, Watch watch)
     // hold that old default, not a choice: they start with one frame too.
     if (watch == Watch::MoonShadows && !fields.contains("oneFrameSinceFeature49"))
         settings.oneFrame = defaultDetectionSettings(watch).oneFrame;
+    return settings;
+}
+
+DetectionSettings detectionFromFields(const QVariantMap& fields, Watch watch)
+{
     // Feature-31: whatever an older version saved, darkening is the shadows'.
-    settings = settingsForWatch(settings, watch);
+    const DetectionSettings settings = settingsForWatch(readDetectionFields(fields, watch), watch);
     return settings.valid() ? settings : defaultDetectionSettings(watch);
 }
 
