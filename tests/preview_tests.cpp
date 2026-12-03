@@ -20,7 +20,7 @@ private slots:
     void zoomPanAndCoordinateAccuracy();
     void leftDragPansByDefaultAndDrawsOnlyInRegionMode();
     void stabilizedDisplayShiftMovesRenderedPixelsAndMapsClicks();
-    void atlasInspectModeClicksNeverPlaceCrosshairAndHideLockOverlaysWorks();
+    void atlasInspectModeClicksNeverPlaceCrosshairAndCanHideGuidingLock();
     void atlasHitTestingUsesStableIdentityAndDrawnGeometry();
 };
 
@@ -262,7 +262,7 @@ void PreviewWidgetTest::stabilizedDisplayShiftMovesRenderedPixelsAndMapsClicks()
     QCOMPARE(*rawPos, QPoint(314, 239));
 }
 
-void PreviewWidgetTest::atlasInspectModeClicksNeverPlaceCrosshairAndHideLockOverlaysWorks()
+void PreviewWidgetTest::atlasInspectModeClicksNeverPlaceCrosshairAndCanHideGuidingLock()
 {
     QImage image(640, 480, QImage::Format_RGB888);
     image.fill(Qt::black);
@@ -319,7 +319,7 @@ void PreviewWidgetTest::atlasInspectModeClicksNeverPlaceCrosshairAndHideLockOver
     QCOMPARE(inspectSpy.count(), 1);
     QCOMPARE(inspectSpy.takeFirst().at(2).toInt(), -1);
 
-    // Hide lock overlays hides both Guiding lock (lockBox/foundBox) and standalone Auto stabilize box.
+    // The guiding lock preference controls both the selected lock and its tracked position.
     const auto hasNonBlackIn = [](const QImage& img, const QRect& r) {
         for (int y = r.top(); y <= r.bottom(); ++y)
             for (int x = r.left(); x <= r.right(); ++x)
@@ -336,24 +336,27 @@ void PreviewWidgetTest::atlasInspectModeClicksNeverPlaceCrosshairAndHideLockOver
     preview.render(&withLocks);
     QVERIFY(hasNonBlackIn(withLocks, QRect(98, 98, 70, 70)));
 
-    preview.setHideLockOverlays(true);
-    QVERIFY(preview.hideLockOverlays());
+    preview.setShowGuidingLock(false);
     QImage withoutLocks(preview.size(), QImage::Format_RGB32);
     preview.render(&withoutLocks);
     QVERIFY(!hasNonBlackIn(withoutLocks, QRect(98, 98, 70, 70)));
     QVERIFY(!hasNonBlackIn(withoutLocks, QRect(198, 198, 70, 70)));
 
-    // Also verify standalone Auto stabilize box alone is hidden when hideLockOverlays is true.
+    // The in-progress outline still appears with the guiding lock hidden.
+    preview.setDragMode(PreviewWidget::DragMode::Region);
+    const QPoint from(420, 300);
+    const QPoint to(485, 365);
+    QTest::mousePress(&preview, Qt::LeftButton, Qt::NoModifier, from);
+    QTest::mouseMove(&preview, to);
+    preview.render(&withoutLocks);
+    QVERIFY(hasNonBlackIn(withoutLocks, QRect(418, 298, 70, 70)));
+    QTest::mouseRelease(&preview, Qt::LeftButton, Qt::NoModifier, to);
+
+    // Automatic stabilization has separate visibility controlled by the window.
     preview.setLockBoxes({}, {}, false);
-    preview.setHideLockOverlays(false);
     QImage withAutoOnly(preview.size(), QImage::Format_RGB32);
     preview.render(&withAutoOnly);
     QVERIFY(hasNonBlackIn(withAutoOnly, QRect(198, 198, 70, 70)));
-
-    preview.setHideLockOverlays(true);
-    QImage withoutAutoOnly(preview.size(), QImage::Format_RGB32);
-    preview.render(&withoutAutoOnly);
-    QVERIFY(!hasNonBlackIn(withoutAutoOnly, QRect(198, 198, 70, 70)));
 }
 
 void PreviewWidgetTest::atlasHitTestingUsesStableIdentityAndDrawnGeometry()

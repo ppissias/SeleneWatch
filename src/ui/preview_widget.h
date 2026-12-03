@@ -51,10 +51,10 @@ public:
     // label pills) via atlasInspectClicked without leaving a test-flash crosshair.
     void setAtlasInspectMode(bool enabled);
     [[nodiscard]] bool atlasInspectMode() const { return atlasInspectMode_; }
-    // Hides the standalone Auto stabilize and Guiding lock boxes visually on the
-    // preview (used in Lunar Atlas mode) while tracking/guiding keep running.
-    void setHideLockOverlays(bool hide);
-    [[nodiscard]] bool hideLockOverlays() const { return hideLockOverlays_; }
+    // Controls the guiding lock box and its tracked position on the preview.
+    // The box being drawn is shown independently.
+    void setShowGuidingLock(bool show);
+    [[nodiscard]] bool showGuidingLock() const { return showGuidingLock_; }
     void setFitToWindow();
     void setZoom(double factor);
     void setZoomAndPan(double factor, QPointF panOffset);
@@ -149,7 +149,7 @@ private:
     DragMode dragMode_{DragMode::Pan};
     bool pixelSelectionEnabled_{true};
     bool atlasInspectMode_{false};
-    bool hideLockOverlays_{false};
+    bool showGuidingLock_{true};
     bool hoveringAtlasFeature_{false};
     // A left press on the image, and whether it has become a region drag or pan.
     std::optional<QPointF> pressPosition_;

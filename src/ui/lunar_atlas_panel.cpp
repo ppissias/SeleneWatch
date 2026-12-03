@@ -653,8 +653,8 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     showLandersCheck_ = new QCheckBox("Landing sites", layerBox);
     showGridCheck_ = new QCheckBox("Lat/Lon grid && N", layerBox);
     showRingsCheck_ = new QCheckBox("Crater rings", layerBox);
-    hideStabilizationLockCheck_ = new QCheckBox("Hide stabilization lock", layerBox);
-    hideStabilizationLockCheck_->setObjectName("atlasHideStabilizationLockCheck");
+    showGuidingLockCheck_ = new QCheckBox("Show guiding lock", layerBox);
+    showGuidingLockCheck_->setObjectName("atlasShowGuidingLockCheck");
 
     showCratersCheck_->setToolTip("Show named lunar craters on the live preview overlay.");
     showMariaCheck_->setToolTip("Show lunar maria, bays, lakes, and basins on the live preview overlay.");
@@ -662,9 +662,7 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     showLandersCheck_->setToolTip("Show historic Apollo, Luna, Surveyor, Chang'e, and Chandrayaan landing sites.");
     showGridCheck_->setToolTip("Show a 15-degree selenographic latitude/longitude grid and Lunar North arrow.");
     showRingsCheck_->setToolTip("Draw foreshortened ellipses sized to each visible crater's real diameter.");
-    hideStabilizationLockCheck_->setToolTip(
-        "Hide the Auto stabilize and Guiding lock boxes on the preview while in Lunar Atlas mode so you have "
-        "an unobstructed view of the Moon. Stabilization and guiding continue running underneath.");
+    showGuidingLockCheck_->setToolTip("Show the guiding lock box and its tracked position on the Lunar Atlas preview.");
 
     showCratersCheck_->setChecked(true);
     showMariaCheck_->setChecked(true);
@@ -672,8 +670,7 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     showLandersCheck_->setChecked(true);
     showGridCheck_->setChecked(true);
     showRingsCheck_->setChecked(true);
-    hideStabilizationLockCheck_->setChecked(
-        QSettings().value("lunarAtlas/hideStabilizationLock", false).toBool());
+    showGuidingLockCheck_->setChecked(QSettings().value("lunarAtlas/showGuidingLock", false).toBool());
 
     layerGrid->addWidget(showCratersCheck_, 0, 0);
     layerGrid->addWidget(showMariaCheck_, 0, 1);
@@ -681,7 +678,7 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     layerGrid->addWidget(showLandersCheck_, 1, 1);
     layerGrid->addWidget(showGridCheck_, 2, 0);
     layerGrid->addWidget(showRingsCheck_, 2, 1);
-    layerGrid->addWidget(hideStabilizationLockCheck_, 3, 0, 1, 2);
+    layerGrid->addWidget(showGuidingLockCheck_, 3, 0, 1, 2);
     root->addWidget(layerBox);
 
     // --- Visible features list ---
@@ -706,9 +703,9 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     });
     for (QCheckBox* cb : {showCratersCheck_, showMariaCheck_, showMountainsCheck_, showLandersCheck_, showGridCheck_, showRingsCheck_})
         connect(cb, &QCheckBox::toggled, this, &LunarAtlasPanel::emitFilterChanged);
-    connect(hideStabilizationLockCheck_, &QCheckBox::toggled, this, [this](bool hide) {
-        QSettings().setValue("lunarAtlas/hideStabilizationLock", hide);
-        emit hideStabilizationLockToggled(hide);
+    connect(showGuidingLockCheck_, &QCheckBox::toggled, this, [this](bool show) {
+        QSettings().setValue("lunarAtlas/showGuidingLock", show);
+        emit showGuidingLockToggled(show);
     });
     connect(featureList_, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0) return;
@@ -763,15 +760,9 @@ void LunarAtlasPanel::setSaveWithRecording(bool enabled)
     saveWithRecordingCheck_->setChecked(enabled);
 }
 
-bool LunarAtlasPanel::hideStabilizationLock() const
+bool LunarAtlasPanel::showGuidingLock() const
 {
-    return hideStabilizationLockCheck_ && hideStabilizationLockCheck_->isChecked();
-}
-
-void LunarAtlasPanel::setHideStabilizationLock(bool hide)
-{
-    if (hideStabilizationLockCheck_)
-        hideStabilizationLockCheck_->setChecked(hide);
+    return showGuidingLockCheck_->isChecked();
 }
 
 void LunarAtlasPanel::emitFilterChanged()

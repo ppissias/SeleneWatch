@@ -108,8 +108,7 @@ public:
     [[nodiscard]] bool autoIdentifyOnSettle() const;
     [[nodiscard]] bool saveWithRecording() const;
     void setSaveWithRecording(bool enabled);
-    [[nodiscard]] bool hideStabilizationLock() const;
-    void setHideStabilizationLock(bool hide);
+    [[nodiscard]] bool showGuidingLock() const;
 
     void setStreamRunning(bool running);
     void setIdentifyAllowed(bool allowed);
@@ -130,7 +129,7 @@ signals:
     void clearOverlayRequested();
     void autoIdentifyToggled(bool enabled);
     void filterChanged(const LunarAtlasFilter& filter);
-    void hideStabilizationLockToggled(bool hide);
+    void showGuidingLockToggled(bool show);
     void featureListSelected(const LunarFeature* feature);
 
 private:
@@ -161,7 +160,7 @@ private:
     QCheckBox* showLandersCheck_{nullptr};
     QCheckBox* showGridCheck_{nullptr};
     QCheckBox* showRingsCheck_{nullptr};
-    QCheckBox* hideStabilizationLockCheck_{nullptr};
+    QCheckBox* showGuidingLockCheck_{nullptr};
 
     QListWidget* featureList_{nullptr};
     bool streamRunning_{false};

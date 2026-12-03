@@ -298,6 +298,8 @@ These targets are built alongside the application and are never executed by CTes
 - `SeleneWatch` (executable): `src/app/`: the GUI entry point (`main.cpp`) and the Windows resource script (`selenewatch.rc`).
 - `SeleneWatchCli` (executable): `src/cli/cli_main.cpp` and `src/cli/selenewatch_cli.rc`: the shipped Windows console executable for headless scanning of single recordings and recursive folders.
 
+Lunar Atlas keeps the current lunar watch in Preview. `MainWindow` suppresses the detector's display shift and automatic lock box while Atlas is active. `PreviewWidget` draws the guiding lock according to the Atlas preference and shows an active drawing outline independently. The Atlas tracker continues to use published frames in camera coordinates (Feature-63).
+
 All application code is under `src/`, one folder per job (Design-2). `src/` is the include root, so an include names the folder: `#include "cameras/zwo_api.h"`. Paths in this guide such as `cameras/vendor_runtime` are under `src/`. The folders, from the bottom up; each uses only the folders listed for it:
 
 | Folder | Job | May use |

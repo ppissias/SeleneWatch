@@ -1525,7 +1525,7 @@ private slots:
 
     // Verifies local NASA LRO/LOLA topography sampling, elevation profiles, solar/terminator
     // metadata, neighbor search, inspect click mode, and Lunar-Atlas-only lock hiding.
-    void featureInspectorTopographyAndHideStabilizationLock()
+    void featureInspectorTopographyAndGuidingLockPreference()
     {
         // 1. Catalog integrity: no duplicate feature names.
         QSet<QString> seenNames;
@@ -1587,7 +1587,7 @@ private slots:
         QCOMPARE(static_cast<int>(surf.profileKm.size()), 65);
         QCOMPARE(surf.referenceImage.size(), QSize(140, 140));
 
-        // 4. MainWindow Lunar Atlas inspect mode, floating card, and Lunar-Atlas-only lock hiding.
+        // 4. MainWindow Lunar Atlas inspect mode, floating card, and guiding lock visibility.
         QCoreApplication::setOrganizationName("SeleneWatchTests");
         QCoreApplication::setApplicationName("SeleneWatchAtlasInspectTest");
         QSettings().clear();
@@ -1598,33 +1598,34 @@ private slots:
         auto* atlasBtn = win.findChild<QToolButton*>("workspaceAtlasButton");
         auto* flashesBtn = win.findChild<QToolButton*>("workspaceFlashesButton");
         auto* preview = win.findChild<PreviewWidget*>("previewWidget");
-        auto* hideLockCheck = win.findChild<QCheckBox*>("atlasHideStabilizationLockCheck");
+        auto* showLockCheck = win.findChild<QCheckBox*>("atlasShowGuidingLockCheck");
         auto* popup = win.findChild<LunarFeaturePopup*>("atlasFeaturePopup");
-        QVERIFY(atlasBtn && flashesBtn && preview && hideLockCheck && popup);
+        QVERIFY(atlasBtn && flashesBtn && preview && showLockCheck && popup);
 
         // Default workspace (Flashes): inspect mode off, lock overlays visible.
         QVERIFY(!preview->atlasInspectMode());
-        QVERIFY(!preview->hideLockOverlays());
-        QVERIFY(!hideLockCheck->isChecked());
+        QVERIFY(preview->showGuidingLock());
+        QVERIFY(!showLockCheck->isChecked());
 
-        // Switching to Lunar Atlas enables inspect click mode (no crosshair).
+        // Entering Lunar Atlas enables inspect mode and defaults to a clear view.
         atlasBtn->click();
         QVERIFY(preview->atlasInspectMode());
-        QVERIFY(!preview->hideLockOverlays());
+        QVERIFY(!preview->showGuidingLock());
 
-        // Ticking "Hide stabilization lock" hides lock overlays in Lunar Atlas mode...
-        hideLockCheck->setChecked(true);
-        QVERIFY(preview->hideLockOverlays());
-
-        // ...switching back to Flashes immediately restores lock overlays & normal click mode...
+        // Outside Atlas the guiding box is visible even with the Atlas preference off.
         flashesBtn->click();
         QVERIFY(!preview->atlasInspectMode());
-        QVERIFY(!preview->hideLockOverlays());
+        QVERIFY(preview->showGuidingLock());
 
-        // ...and returning to Lunar Atlas restores both inspect mode and hidden lock preference.
         atlasBtn->click();
         QVERIFY(preview->atlasInspectMode());
-        QVERIFY(preview->hideLockOverlays());
+        QVERIFY(!preview->showGuidingLock());
+        showLockCheck->setChecked(true);
+        QVERIFY(preview->showGuidingLock());
+        QVERIFY(QSettings().value("lunarAtlas/showGuidingLock").toBool());
+        flashesBtn->click();
+        atlasBtn->click();
+        QVERIFY(preview->showGuidingLock());
 
         // Verify LunarFeaturePopup displays rich details and clamps inside preview bounds.
         LunarFeatureDetails details;
@@ -1664,13 +1665,13 @@ private slots:
         auto* sourceCombo = win.findChild<QComboBox*>("sourceComboBox");
         auto* startBtn = win.findChild<QPushButton*>("startButton");
         auto* stopBtn = win.findChild<QPushButton*>("stopButton");
-        auto* hideLockCheck = win.findChild<QCheckBox*>("atlasHideStabilizationLockCheck");
+        auto* showLockCheck = win.findChild<QCheckBox*>("atlasShowGuidingLockCheck");
         auto* thumbLbl = win.findChild<QLabel*>("atlasFeatureThumbLabel");
         auto* profileWidget = win.findChild<LunarElevationProfileWidget*>("atlasFeatureProfileWidget");
         auto* cursorLbl = win.findChild<QLabel*>("atlasCursorLabel");
         auto* popup = win.findChild<LunarFeaturePopup*>("atlasFeaturePopup");
         QVERIFY(atlasBtn && preview && client && sourceCombo && startBtn && stopBtn
-            && hideLockCheck && thumbLbl && profileWidget && cursorLbl && popup);
+            && showLockCheck && thumbLbl && profileWidget && cursorLbl && popup);
 
         // Select Synthetic source, switch to Lunar Atlas, and start Preview.
         const int synthIdx = sourceCombo->findData(QStringLiteral("synthetic"));
@@ -1725,9 +1726,9 @@ private slots:
         auto* popupThumb = popup->findChild<QLabel*>("atlasPopupThumbLabel");
         QVERIFY(popupThumb && !popupThumb->pixmap().isNull());
 
-        hideLockCheck->setFocus(Qt::OtherFocusReason);
+        showLockCheck->setFocus(Qt::OtherFocusReason);
         QTest::qWait(20);
-        QTest::keyClick(hideLockCheck, Qt::Key_Escape);
+        QTest::keyClick(showLockCheck, Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 2000);
 
         if (stopBtn->isEnabled())

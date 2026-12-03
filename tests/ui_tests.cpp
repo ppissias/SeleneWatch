@@ -211,6 +211,7 @@ private slots:
     void menuSeparatorsRemainVisibleAcrossThemes();
     void moonAndSkyEndToEndInjectionsRecordOnDisk();
     void stabilizeDetectionCheckboxIsForMoonOnlyAndShowsStatus();
+    void lunarAtlasUsesCameraFramingAndGuidingDock();
     void observationWorkspacesSyncWatchDocksAndPrimaryAction();
     void detectorLearningPeriodSuppressesFeedbackAndKeepsControlsEditable();
     void guidingInstrumentHeaderBullseyePlotAndAdvancedSection();
@@ -3850,8 +3851,20 @@ void UiTest::lostGuidingEndsTheSession()
     auto* calibration = window.findChild<QLabel*>("calibrationLabel");
     QTRY_VERIFY2_WITH_TIMEOUT(calibration->text().startsWith("West "), qPrintable(calibration->text()), 120000);
     QTRY_VERIFY_WITH_TIMEOUT(guide->isEnabled(), 3000);
+    auto* atlas = window.findChild<QToolButton*>("workspaceAtlasButton");
+    auto* flashes = window.findChild<QToolButton*>("workspaceFlashesButton");
+    QVERIFY(atlas && flashes);
+    atlas->click();
+    QVERIFY(atlas->isChecked() && guide->isEnabled());
     guide->click();
     QTRY_VERIFY_WITH_TIMEOUT(guide->text() == "Stop guiding", 3000);
+    flashes->click();
+    QVERIFY(flashes->isChecked());
+    QCOMPARE(guide->text(), QString("Stop guiding"));
+    atlas->click();
+    QVERIFY(atlas->isChecked());
+    QCOMPARE(guide->text(), QString("Stop guiding"));
+    flashes->click();
     window.findChild<QPushButton*>("monitoringButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(mode->text().contains("MONITORING"), 5000);
 
@@ -4436,6 +4449,82 @@ void UiTest::stabilizeDetectionCheckboxIsForMoonOnlyAndShowsStatus()
     QVERIFY(!preview->autoStabilizeBox().has_value());
     window.findChild<QPushButton*>("stopButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
+}
+
+void UiTest::lunarAtlasUsesCameraFramingAndGuidingDock()
+{
+    QTemporaryDir directory;
+    MainWindow window(nullptr, directory.path());
+    useSynthetic(window);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* preview = window.findChild<PreviewWidget*>("previewWidget");
+    auto* atlas = window.findChild<QToolButton*>("workspaceAtlasButton");
+    auto* flashes = window.findChild<QToolButton*>("workspaceFlashesButton");
+    auto* stabilize = window.findChild<QCheckBox*>("stabilizeDetection");
+    auto* steadyView = window.findChild<QToolButton*>("previewStabilizedView");
+    auto* quickLock = window.findChild<QToolButton*>("previewDrawLock");
+    auto* guidingTool = window.findChild<QToolButton*>("toolGuidingButton");
+    auto* guidingDock = window.findChild<QDockWidget*>("guidingDock");
+    auto* drawLock = window.findChild<QPushButton*>("drawLockBox");
+    auto* lockState = window.findChild<QLabel*>("lockStateLabel");
+    auto* showLock = window.findChild<QCheckBox*>("atlasShowGuidingLockCheck");
+    QVERIFY(preview && atlas && flashes && stabilize && steadyView && quickLock
+        && guidingTool && guidingDock && drawLock && lockState && showLock);
+
+    stabilize->setChecked(true);
+    steadyView->click();
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(preview->autoStabilizeBox().has_value(), 5000);
+    window.simulatedPointing()->setActive(true, SimulatedPointing::Clock::now());
+    window.simulatedPointing()->pulse(GuideDirection::East, 700, SimulatedPointing::Clock::now());
+    QTRY_VERIFY_WITH_TIMEOUT(preview->displayShift().manhattanLength() > 0.5, 5000);
+    quickLock->click();
+    QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Region);
+
+    atlas->click();
+    QVERIFY(atlas->isChecked());
+    QVERIFY(steadyView->isHidden() && quickLock->isHidden());
+    QVERIFY(stabilize->isChecked() && steadyView->isChecked());
+    QCOMPARE(preview->displayShift(), QPointF());
+    QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Pan);
+    QVERIFY(!drawLock->isChecked());
+    QVERIFY(!preview->autoStabilizeBox().has_value());
+    QVERIFY(!preview->showGuidingLock());
+
+    showLock->setChecked(true);
+    const auto atlasFrame = preview->image().cacheKey();
+    QTRY_VERIFY_WITH_TIMEOUT(preview->image().cacheKey() != atlasFrame, 3000);
+    QVERIFY(preview->showGuidingLock());
+    QVERIFY(!preview->autoStabilizeBox().has_value());
+    QCOMPARE(preview->displayShift(), QPointF());
+    showLock->setChecked(false);
+
+    flashes->click();
+    QVERIFY(!steadyView->isHidden() && steadyView->isEnabled() && steadyView->isChecked());
+    QVERIFY(!quickLock->isHidden() && quickLock->isEnabled());
+    QVERIFY(preview->showGuidingLock());
+    QVERIFY(preview->autoStabilizeBox().has_value());
+    QVERIFY(preview->displayShift().manhattanLength() > 0.5);
+
+    atlas->click();
+    QVERIFY(!guidingTool->isHidden() && guidingTool->isEnabled());
+    guidingTool->click();
+    QVERIFY(!guidingDock->isHidden() && drawLock->isEnabled());
+    drawLock->click();
+    QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Region);
+    const QPoint from = preview->imageRect().center() - QPoint(30, 25);
+    const QPoint to = preview->imageRect().center() + QPoint(30, 25);
+    QTest::mousePress(preview, Qt::LeftButton, Qt::NoModifier, from);
+    QTest::mouseMove(preview, to);
+    QTest::mouseRelease(preview, Qt::LeftButton, Qt::NoModifier, to);
+    QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Pan);
+    QTRY_VERIFY_WITH_TIMEOUT(lockState->text().contains("Locked"), 5000);
+    QVERIFY(!preview->showGuidingLock());
+    showLock->setChecked(true);
+    QVERIFY(preview->showGuidingLock());
+    QVERIFY(lockState->text().contains("Locked"));
+    window.findChild<QPushButton*>("stopButton")->click();
 }
 
 void UiTest::observationWorkspacesSyncWatchDocksAndPrimaryAction()

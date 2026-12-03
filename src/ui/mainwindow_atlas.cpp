@@ -64,7 +64,7 @@ void MainWindow::setupLunarAtlasPanel()
                 session_->setRecordingLunarAtlas(std::move(*snap));
         }
     });
-    connect(lunarAtlasPanel_, &LunarAtlasPanel::hideStabilizationLockToggled, this, [this](bool) {
+    connect(lunarAtlasPanel_, &LunarAtlasPanel::showGuidingLockToggled, this, [this](bool) {
         syncLunarAtlasPreviewMode();
     });
     connect(lunarAtlasPanel_, &LunarAtlasPanel::featureListSelected, this, [this](const LunarFeature* feature) {
@@ -121,8 +121,7 @@ void MainWindow::syncLunarAtlasPreviewMode()
     if (ui_ && ui_->previewWidget)
     {
         ui_->previewWidget->setAtlasInspectMode(atlasActive);
-        const bool hideLocks = atlasActive && lunarAtlasPanel_ && lunarAtlasPanel_->hideStabilizationLock();
-        ui_->previewWidget->setHideLockOverlays(hideLocks);
+        ui_->previewWidget->setShowGuidingLock(!atlasActive || (lunarAtlasPanel_ && lunarAtlasPanel_->showGuidingLock()));
     }
     if (!atlasActive && lunarAtlasPopup_)
         lunarAtlasPopup_->hide();

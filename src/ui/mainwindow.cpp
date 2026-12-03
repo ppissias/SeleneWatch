@@ -1323,8 +1323,9 @@ void MainWindow::updateViewportDrawButtons()
 
     if (previewDrawLockButton_)
     {
-        previewDrawLockButton_->setVisible(!sky);
-        previewDrawLockButton_->setEnabled(!sky && running);
+        const bool showLock = !sky && workspace_ != Workspace::LunarAtlas;
+        previewDrawLockButton_->setVisible(showLock);
+        previewDrawLockButton_->setEnabled(showLock && running);
     }
     if (previewDrawAnchorButton_)
     {
@@ -1388,6 +1389,10 @@ void MainWindow::selectWorkspace(Workspace workspace)
         syncWorkspaceButtons();
         return;
     }
+
+    if (workspace == Workspace::LunarAtlas && workspace_ != workspace
+        && guidingPanel_ && guidingPanel_->drawingLock())
+        chooseDrawing(Drawing::None);
 
     switchingWorkspace_ = true;
     workspace_ = workspace;
@@ -3401,12 +3406,13 @@ void MainWindow::updateControls()
 void MainWindow::updateStabilizeReadout(const DetectionSummary& summary)
 {
     const bool sky = target() == Target::Sky;
+    const bool atlas = workspace_ == Workspace::LunarAtlas;
     const bool enabled = !sky && detectionPanel_ && detectionPanel_->settings().stabilizeDetection;
     if (stabilizedViewButton_)
     {
-        stabilizedViewButton_->setVisible(!sky);
-        stabilizedViewButton_->setEnabled(enabled);
-        if (!enabled && stabilizedViewButton_->isChecked())
+        stabilizedViewButton_->setVisible(!sky && !atlas);
+        stabilizedViewButton_->setEnabled(enabled && !atlas);
+        if (!atlas && !enabled && stabilizedViewButton_->isChecked())
         {
             const QSignalBlocker blocked(stabilizedViewButton_);
             stabilizedViewButton_->setChecked(false);
@@ -3421,12 +3427,14 @@ void MainWindow::updateStabilizeReadout(const DetectionSummary& summary)
     {
         const bool lockedOrHolding = summary.stabilizationState == StabilizationState::Locked
             || summary.stabilizationState == StabilizationState::GraceHold;
-        const bool shiftActive = tlViewMode_ == TimelapseViewMode::Live && enabled
-            && stabilizedViewButton_ && stabilizedViewButton_->isChecked() && lockedOrHolding;
+        const bool showDetectionStabilization = !atlas && tlViewMode_ == TimelapseViewMode::Live
+            && enabled && lockedOrHolding;
+        const bool shiftActive = showDetectionStabilization
+            && stabilizedViewButton_ && stabilizedViewButton_->isChecked();
         ui_->previewWidget->setDisplayShift(shiftActive
             ? QPointF(summary.stabilizationDx, summary.stabilizationDy) : QPointF(0.0, 0.0));
 
-        const bool showAutoBox = tlViewMode_ == TimelapseViewMode::Live && enabled && lockedOrHolding
+        const bool showAutoBox = showDetectionStabilization
             && (summary.stabilizationSource == StabilizationSource::AutoPatch
                 || summary.stabilizationSource == StabilizationSource::IsolatedDisk)
             && summary.stabilizationLockWidth > 0 && summary.stabilizationLockHeight > 0;

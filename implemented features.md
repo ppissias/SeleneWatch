@@ -4173,3 +4173,11 @@ This feature adds a shipped Windows console executable, **`SeleneWatchCli.exe`**
 - The JSON checkpoint records effective settings, the software version, and each input's canonical path, size and modification time. Resume keeps completed rows across retries and regenerates the batch CSV and HTML files when it finishes. Incompatible or older checkpoints are preserved so a new batch can use a separate output directory.
 - A batch calibrated with `--tune-once` or `--tune-from` keeps its reference and measured rows in the checkpoint. Resume requires the same reference file and restores the original result. Every auto-tune round respects the configured upper `K` limit.
 - CLI JSON configs name invalid fields and validate the combined settings after command-line overrides. The saved GUI settings and profile readers continue to apply their existing fallback.
+
+## Feature-63 — Lunar Atlas uses the camera view
+
+The Atlas shows camera framing while its labels track the terrain. At high zoom a steadied image can help inspection, but the display shift belongs to the detector and can hide movement an observer wants to see in the Atlas.
+
+- Entering Atlas clears the preview's display shift and hides **Stabilized view**, the **Auto stabilize** box, and the preview bar's **Lock box** shortcut. The watch retains its detector settings and the view toggle returns to its previous state when the observer returns to that watch.
+- **Tools → Guiding** remains available. A lock box can be drawn from the Guiding dock, with its outline visible during the drag. Existing locks and active guiding carry across workspaces. The observer can start and stop guiding from Atlas using the usual mount, calibration and lock checks.
+- **Show guiding lock** in **Overlay layers** draws the lock box and its tracked position. It is an Atlas preference and starts off.

@@ -108,10 +108,10 @@ void PreviewWidget::setAtlasInspectMode(bool enabled)
     update();
 }
 
-void PreviewWidget::setHideLockOverlays(bool hide)
+void PreviewWidget::setShowGuidingLock(bool show)
 {
-    if (hideLockOverlays_ == hide) return;
-    hideLockOverlays_ = hide;
+    if (showGuidingLock_ == show) return;
+    showGuidingLock_ = show;
     update();
 }
 
@@ -590,16 +590,16 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
             painter.setPen(QPen(QColor("#ff99dd"), 1.5, Qt::DashDotLine));
             painter.drawRect(toWidget(*anchorBox_));
         }
-        if (!hideLockOverlays_)
+        if (autoStabilizeBox_ && autoStabilizeBox_->isValid() && !lockBox_)
         {
-            if (autoStabilizeBox_ && autoStabilizeBox_->isValid() && !lockBox_)
-            {
-                const QColor col("#f0c04a");
-                const QRectF r = toWidget(*autoStabilizeBox_);
-                painter.setPen(QPen(col, 1.5, Qt::DashLine));
-                painter.drawRect(r);
-                drawBoxLabel(painter, r, autoStabilizeLabel_.isEmpty() ? QString("Auto stabilize") : autoStabilizeLabel_, col);
-            }
+            const QColor col("#f0c04a");
+            const QRectF r = toWidget(*autoStabilizeBox_);
+            painter.setPen(QPen(col, 1.5, Qt::DashLine));
+            painter.drawRect(r);
+            drawBoxLabel(painter, r, autoStabilizeLabel_.isEmpty() ? QString("Auto stabilize") : autoStabilizeLabel_, col);
+        }
+        if (showGuidingLock_)
+        {
             if (lockBox_)
             {
                 painter.setPen(QPen(QColor(kLockColour), 1, Qt::DashLine));
