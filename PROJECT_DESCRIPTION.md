@@ -68,6 +68,8 @@ These rules protect the scientific value of what SeleneWatch records. Every feat
    - observer site (latitude, longitude, height) and instrument, once they are configured.
 9. **Mount corrections are recorded.** SeleneWatch moves the telescope only by guide pulses, which end by themselves. Each pulse is logged with its time, direction, and duration. A clip lists the pulses inside its span, and a candidate that fires during a pulse or its settle time says so. Such a candidate is still saved; the mark tells the reviewer that the image was moving. Guiding never changes pixel data.
 
+**Feature-64 decision.** The observer can opt in to rejecting compact crossing patches in newly exposed stabilized strips or patches explained by lunar-limb motion. Rejected patches never become Monitoring candidates and therefore do not create a journal entry or initiate a clip. Frames saved for other candidates or continuous recording remain original evidence.
+
 ## 5. Time Model
 
 A candidate impact flash is only useful if its time can be compared with someone else's. Timing therefore needs a written meaning, not just a number.

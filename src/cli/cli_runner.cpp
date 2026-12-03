@@ -317,6 +317,8 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
             c.boxWidth = s.boxWidth;
             c.boxHeight = s.boxHeight;
             c.share = s.share;
+            c.freshReference = s.freshReference;
+            c.limbMotion = s.limbMotion;
             result.candidates.push_back(std::move(c));
         }
         result.candidateCount = static_cast<int>(result.candidates.size());

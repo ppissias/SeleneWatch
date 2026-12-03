@@ -4181,3 +4181,23 @@ The Atlas shows camera framing while its labels track the terrain. At high zoom 
 - Entering Atlas clears the preview's display shift and hides **Stabilized view**, the **Auto stabilize** box, and the preview bar's **Lock box** shortcut. The watch retains its detector settings and the view toggle returns to its previous state when the observer returns to that watch.
 - **Tools → Guiding** remains available. A lock box can be drawn from the Guiding dock, with its outline visible during the drag. Existing locks and active guiding carry across workspaces. The observer can start and stop guiding from Atlas using the usual mount, calibration and lock checks.
 - **Show guiding lock** in **Overlay layers** draws the lock box and its tracked position. It is an Atlas preference and starts off.
+
+## Feature-64 — Lunar edge artifacts and trigger frame comparisons
+
+High-magnification lunar recordings can produce dark patches at the sensor edge when stabilization exposes pixels whose reference is still settling. Local motion of the lunar limb under variable seeing can also produce a dark patch. The crossing watch keeps both kinds of candidate by default so an observer can review the evidence. For long sessions, the observer can choose to suppress them during detection.
+
+### Decisions and implementation
+
+- Lunar auto-tune runs each trial detector with the same stabilization shifts and recenter updates as the live detector. A stabilization reference reset interrupts the measurement and invalidates its trial results. The CLI continues to tune first and then scan the whole recording with the selected K, starting at frame zero.
+- The crossing watch flags patches on newly exposed reference pixels after recentering. It separately estimates local lunar limb motion between consecutive raw frames and flags a patch when that motion accounts for the darkening. The limb check leaves unexplained compact darkening eligible for detection. An unflagged candidate can still be an artifact.
+- With the default settings, flagged candidates appear in reports with their evidence. **Filter out lunar edge artifacts** in the Detection panel and `--filter-lunar-artifacts` on the CLI reject the same candidates before counting, logging or clip triggering. A rejected candidate has no saved entry or evidence of its own. If an independent candidate triggers on the same frame, its clip retains the original raw frames. `--keep-lunar-artifacts` explicitly selects the default handling for a CLI scan.
+- The clip writer produces one comparison per distinct automatic trigger frame from the saved evidence. The report expands to show the whole frame, matching crops from the preceding, trigger and following frames, and the signed brightness change from the preceding frame. It labels an unavailable neighboring frame. Image rendering takes place on the writer thread.
+
+### Acceptance and verification
+
+- The Copernicus replay at K 12 kept and flagged one newly exposed sensor-edge candidate by default. Filtering gave zero candidates and zero clips.
+- The full Moon replay at K 12 found four candidates on the same frame. Filtering removed the two flagged for limb motion. The other two remained in one saved clip, with a comparison for their shared trigger frame.
+- The NASA ISS crossing remained detectable with filtering enabled, and the NASA lunar flash was recovered in the flashes watch. Artificial controls exercised a moving limb, an independent compact shadow, and flash and shadow recovery on Mono8, Mono16 and Bayer recordings. The synthetic drift run recovered a shadow after a reference recenter.
+- In the 500-frame lunar replay with injected events, subpixel stabilization recovered 8 of 11 injected shadows at K 12 and 4 of 11 injected flashes at K 6, matching the earlier runs at those thresholds. On `Moon_200059.avi`, the aligned 15-second tuning pass selected K 11. The second pass scanned all 1,883 frames with filtering enabled and reported four unflagged candidates.
+- Across three warmed scan-only passes per build with the same settings, the median elapsed time on Copernicus was 7.60 s before and 7.96 s after the change. On the full Moon recording it was 2.08 s before and 2.15 s after. These measurements include input and detection time.
+- All 28 Release test suites passed, covering the GUI and CLI setting, rejection before clip capture, an accepted candidate on the same frame, saved comparison images, and invalidation of an interrupted tuning measurement. The GUI end-to-end run also captured synthetic lunar events and an injected event in a real lunar recording.

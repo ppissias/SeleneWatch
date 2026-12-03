@@ -137,10 +137,12 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
         sourceInterrupted("the recording started again from its beginning");
         return std::nullopt;
     }
-    if (context.starShift.referenceReset && working_.state == TuneWatchStatus::State::Measuring
+    if (context.detectorShift.referenceReset && working_.state == TuneWatchStatus::State::Measuring
         && request_->kind != TuneWatchRequest::Kind::Brightness)
     {
-        finish(TuneWatchStatus::State::Cancelled, "Star tracking changed during the measurement: watch again.");
+        const std::string reason = "Stabilization reset the detector reference during the measurement. Watch again.";
+        for (Row& row : rows_) row.result.stopped = reason;
+        finish(TuneWatchStatus::State::Cancelled, reason);
         return std::nullopt;
     }
 
@@ -176,7 +178,7 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
         // Brightness is measured from this frame; the K rows from the next.
         if (request_->kind == TuneWatchRequest::Kind::Sensitivity) return std::nullopt;
     }
-    measure(frame, live, liveCandidates, context.starShift);
+    measure(frame, live, liveCandidates, context);
     return std::nullopt;
 }
 
@@ -293,8 +295,9 @@ void AutoTuneWatch::record(KRowResult& result, const FlashDetector& detector,
 }
 
 void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const std::vector<DetectionSummary>& liveCandidates,
-    FrameShift starShift)
+    const Context& context)
 {
+    const FrameShift shift = context.detectorShift;
     const TuneWatchRequest& request = *request_;
     if (started_ == std::chrono::system_clock::time_point{}) started_ = frame.timestamp;
     ++working_.frames;
@@ -323,9 +326,10 @@ void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const
             {
                 try
                 {
-                    if (starShift.recenterX || starShift.recenterY)
-                        row.detector->recenterReference(starShift.recenterX, starShift.recenterY, frame, starShift);
-                    row.detector->analyze(frame, {}, starShift);
+                    if (shift.recenterX || shift.recenterY)
+                        row.detector->recenterReference(shift.recenterX, shift.recenterY, frame, shift);
+                    if (context.publishedFrame) row.detector->analyze(context.publishedFrame, {}, shift);
+                    else row.detector->analyze(frame, {}, shift);
                     record(row.result, *row.detector, row.detector->candidates());
                     row.detector->updateReference(frame);
                 }
@@ -391,7 +395,10 @@ void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const
         const BlipSettings& flash = request.flash;
         try
         {
-            footprint_->analyze(frame);
+            if (shift.recenterX || shift.recenterY)
+                footprint_->recenterReference(shift.recenterX, shift.recenterY, frame, shift);
+            if (context.publishedFrame) footprint_->analyze(context.publishedFrame, {}, shift);
+            else footprint_->analyze(frame, {}, shift);
             if (frame.blip)
             {
                 if (!flashFirst_) flashFirst_ = frame.frameIndex;

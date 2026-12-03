@@ -32,6 +32,8 @@ struct CliCandidateRecord
     int boxWidth{0};
     int boxHeight{0};
     double share{0.0};
+    bool freshReference{false};
+    bool limbMotion{false};
 };
 
 // One K row measured during CLI auto-tuning (from AutoTuneWatch / KRowResult).

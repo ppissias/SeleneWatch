@@ -564,6 +564,11 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
         "Red hatch: excluded (100.0%). Clear: watched (100.0%). Display only."}, essentialGrid);
     mapScale_->setText("Overlays affect the display only.");
     layout->addWidget(mapScale_, 10, 0, 1, 2);
+    filterLunarArtifacts_ = new QCheckBox("Filter out lunar edge artifacts", essentialGrid);
+    filterLunarArtifacts_->setObjectName("filterLunarArtifacts");
+    filterLunarArtifacts_->setToolTip("Drop dark patches in newly exposed stabilized strips or explained by moving lunar limbs "
+        "before they can trigger a clip. Leave this off to save and label them for review.");
+    layout->addWidget(filterLunarArtifacts_, 11, 0, 1, 2);
 
     // Collapsible Advanced detection section (persists open/closed state).
     advancedSection_ = new CollapsibleSection("Advanced detection", "ui/sections/detectionAdvanced", false, content);
@@ -694,6 +699,7 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
         connect(spin, &QDoubleSpinBox::valueChanged, this, [this] { controlsChanged(); });
     connect(oneFrame_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(stabilize_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
+    connect(filterLunarArtifacts_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(compensateStarDrift_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(sigmaSlider_, &QSlider::valueChanged, this, [this](int p) { if (!updating_) sigma_->setValue(sigmaSlider_->number(p)); });
     connect(minSlider_, &QSlider::valueChanged, this, [this](int p) { if (!updating_) minimum_->setValue(static_cast<int>(std::round(minSlider_->number(p)))); });
@@ -801,6 +807,7 @@ DetectionSettings DetectionPanel::settings() const
     }
     // Feature-31: darkening is the shadows' watch, the ceiling the flashes'.
     values.darkeningShare = darkShare_->value() / 100;
+    values.filterLunarArtifacts = filterLunarArtifacts_->isChecked();
     values.ignoreAboveShare = ignoreAbove_->value() / 100;
     values.brighteningShare = brightening_->value() / 100;
     values.releaseSeconds = release_->value();
@@ -838,6 +845,7 @@ void DetectionPanel::setWatch(Watch watch)
     timelapseRow_->setVisible(watch == Watch::SkySlow);
     flashControls_->setVisible(watch == Watch::MoonFlashes);
     darkControls_->setVisible(watch == Watch::MoonShadows);
+    filterLunarArtifacts_->setVisible(watch == Watch::MoonShadows);
     stabilize_->setVisible(!isSky);
     compensateStarDrift_->setVisible(isSky);
     if (isSky)
@@ -949,6 +957,7 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     showMask();
     ignoreAbove_->setValue(100 * settings.ignoreAboveShare);
     darkShare_->setValue(100 * settings.darkeningShare);
+    filterLunarArtifacts_->setChecked(settings.filterLunarArtifacts);
     // Feature-45: the maximum patch and box are those of the change looked for.
     sigma_->setValue(settings.sigma); minimum_->setValue(settings.minPixels); maximum_->setValue(settings.patchMaxPixels());
     oneFrame_->setChecked(settings.oneFrame);

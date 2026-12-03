@@ -81,6 +81,8 @@ public:
     // An optional shift (Feature-50) samples frame coordinates (x + dx, y + dy)
     // while mapping reported peak/box coordinates back to native frame space.
     bool analyze(const Frame& frame, DetectionDisplayRequest display = {}, FrameShift shift = {});
+    // Shared inputs let the next frame check limb motion without copying pixels.
+    bool analyze(const FramePtr& frame, DetectionDisplayRequest display = {}, FrameShift shift = {});
     void updateReference(const Frame& frame);
     // Feature-50: in-place integer shift of the learned mean/variance by
     // (stepX, stepY) when accumulated drift exceeds margin, initializing only
@@ -104,6 +106,8 @@ public:
     [[nodiscard]] static size_t workingBytes(size_t pixels, const DetectionSettings& settings);
 
 private:
+    bool analyzeFrame(const Frame& frame, DetectionDisplayRequest display, FrameShift shift, const Frame* previous);
+    FramePtr previousFrame_;
     DetectionSettings settings_;
     DetectionSummary summary_;
     DetectionSummary strongest_;
@@ -124,11 +128,11 @@ private:
     static constexpr uint8_t kNotLearning = 2;
     // Feature-11: the mask as pixels, built for one mask and frame size.
     BudgetVector<uint8_t> masked_;
-    // Aligned sky (Feature-54): the frames each shifted reference pixel has
-    // learned since it came into view, 0 when out of view. A pixel learns
-    // its own mean and noise for starWarmupFrames() before it may trigger.
-    BudgetVector<uint8_t> starReferenceAge_;
-    [[nodiscard]] uint8_t starWarmupFrames() const;
+    // Features 54 and 64: valid samples since a shifted reference pixel came
+    // into view. Sky uses this for learning. Moon uses it for the freshly
+    // exposed strips after recentering; 255 denotes the existing reference.
+    BudgetVector<uint8_t> referenceAge_;
+    [[nodiscard]] uint8_t referenceWarmupFrames() const;
     DetectionMask maskBuiltFor_;
     int maskWidth_{0}, maskHeight_{0};
     size_t unmaskedPixels_{0};

@@ -77,8 +77,9 @@ struct Replay
             auto made = frame(at, random, draw ? std::function<double(int, int)>([&](int x, int y) { return draw(at, x, y); })
                 : std::function<double(int, int)>{});
             blip.apply(*made);
-            live.analyze(*made);
+            live.analyze(made, {}, context.detectorShift);
             live.updateReference(*made);
+            context.publishedFrame = made;
             if (const auto flash = watch.onFrame(*made, live, live.candidates(), context)) QVERIFY(blip.request(*flash));
             watch.takeChanged(steady_clock::now()); // As the session does: publishes state changes.
             if (watch.status().state == TuneWatchStatus::State::Finished || watch.status().state == TuneWatchStatus::State::Cancelled)
@@ -309,6 +310,7 @@ private slots:
     void aSkippedSearchIsNeverAQuietK();
     void excludingAnEventLeavesOthersCounted();
     void theWatchWaitsForTheDetectorAndStopsOnAChange();
+    void lunarRowsUseTheLiveShiftAndRejectAnInterruptedWatch();
     void aLoopEndsTheWatchWithItsCoverage();
     void aTestFlashIsCaughtOrMissed();
     void theFlashWidthComesFromSeeingOrTheTestFlash();
@@ -1013,6 +1015,37 @@ void AutoTuneTest::theWatchWaitsForTheDetectorAndStopsOnAChange()
     replay.run(1);
     QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Cancelled);
     QVERIFY(replay.watch.status().note.find("Monitoring") != std::string::npos);
+}
+
+void AutoTuneTest::lunarRowsUseTheLiveShiftAndRejectAnInterruptedWatch()
+{
+    DetectionSettings settings = quickSettings();
+    settings.darkening = true;
+    settings.stabilizeDetection = true;
+    Replay replay(settings);
+    auto scene = [](int offset) {
+        return [offset](uint64_t, int x, int y) {
+            return x >= 50 + offset && x < 55 + offset && y >= 35 && y < 40 ? 70.0 : 0.0;
+        };
+    };
+    replay.context.detectorShift = {ShiftMode::Integer, 0, 0, StabilizationState::Locked, StabilizationMethod::FeatureLock};
+    replay.run(90, scene(0));
+    replay.watch.start(sensitivity(settings, {6}, 1.0));
+    replay.run(3, scene(0));
+    replay.context.detectorShift.dx = 4;
+    replay.run(24, scene(4));
+    replay.watch.takeChanged(steady_clock::now() + seconds{1});
+    const TuneWatchStatus beforeReset = replay.watch.status();
+    QCOMPARE(beforeReset.state, TuneWatchStatus::State::Measuring);
+    QCOMPARE(beforeReset.rows.size(), size_t{1});
+    QCOMPARE(beforeReset.rows.front().events, uint64_t{0});
+    QVERIFY(beforeReset.rows.front().seconds >= 0.8);
+    replay.context.detectorShift.referenceReset = true;
+    replay.run(1, scene(4));
+    const TuneWatchStatus interrupted = replay.watch.status();
+    QCOMPARE(interrupted.state, TuneWatchStatus::State::Cancelled);
+    QVERIFY(!interrupted.rows.front().stopped.empty());
+    QVERIFY(!chooseK(interrupted.rows, {}, {}, 1.0).k);
 }
 
 void AutoTuneTest::aLoopEndsTheWatchWithItsCoverage()

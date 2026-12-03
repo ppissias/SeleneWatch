@@ -1,6 +1,7 @@
 #include "recording/event_writer.h"
 #include "recording/nightly_report.h"
 #include "recording/flash_photometry.h"
+#include "recording/frame_comparison.h"
 #include "display/local_lunar_solver.h"
 #include "display/preview_image.h"
 #include "recording/clip_overview.h"
@@ -121,6 +122,7 @@ QString detectorModelFields(const DetectionSettings& settings)
     if (settings.ignoreAboveShare > 0) text += QString(" ignore_above_share=%1").arg(settings.ignoreAboveShare, 0, 'g', 17);
     // Feature-50: optional runtime sub-pixel shift stabilization.
     if (settings.stabilizeDetection) text += " stabilize_detection=yes";
+    if (settings.darkening) text += settings.filterLunarArtifacts ? " lunar_artifacts=filter" : " lunar_artifacts=keep";
     if (settings.compensateStarDrift) text += " compensate_star_drift=yes";
     return text;
 }
@@ -167,6 +169,8 @@ QString triggerFields(const ClipTrigger& trigger)
         if (trigger.settings.compensateStarDrift
             && (trigger.stabilizationState == StabilizationState::Locked || trigger.stabilizationState == StabilizationState::GraceHold))
             text += QString(" star_drift_px_s=%1").arg(trigger.starDriftSpeed, 0, 'f', 3);
+        if (trigger.freshReference) text += " fresh_reference=yes";
+        if (trigger.limbMotion) text += " limb_motion=yes";
     }
     text += detectorModelFields(trigger.settings);
     if (trigger.continuesPreviousClip)
@@ -1196,6 +1200,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     ClipOverview overviewData;
     bool hasOverviewData = false;
     const QString overviewNote = writeOverview(clip, folder, description, &overviewData);
+    QString comparisonNote;
+    try { comparisonNote = writeFrameComparisons(dir, clip); }
+    catch (const std::exception&) { comparisonNote = "could not render all frame comparisons"; }
     PendingFlashSolve pendingFlashSolve;
     const QString photometryNote = writeFlashPhotometry(dir, clip, nullptr, &pendingFlashSolve);
     if (!pendingFlashSolve.htmlPaths.isEmpty())
@@ -1339,6 +1346,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         }
         out << "overview: " << overviewNote << "\n";
         if (!photometryNote.isEmpty()) out << "flash_photometry: " << photometryNote << "\n";
+        if (!comparisonNote.isEmpty()) out << "frame_comparisons: " << comparisonNote << "\n";
         out << "preview_gif: " << previewGifNote << "\n";
         // Feature-46: measured, from the triggers and the run around the peak.
         out << "group: " << groupName(description.group) << " (" << description.facts << "); measured, not an identification\n";

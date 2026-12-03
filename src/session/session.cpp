@@ -38,6 +38,7 @@ QString detectorConfigLine(const char* kind, const DetectionSettings& d, const C
     if (d.ignoreAboveShare > 0) line += QString(" ignore_above_share=%1").arg(d.ignoreAboveShare, 0, 'g', 6);
     if (!d.mask.empty()) line += QString(" mask_shapes=%1").arg(d.mask.count());
     if (d.stabilizeDetection) line += " stabilize=yes";
+    if (d.darkening) line += d.filterLunarArtifacts ? " lunar_artifacts=filter" : " lunar_artifacts=keep";
     if (d.compensateStarDrift) line += " star_drift=yes";
     if (c)
         line += QString(" history_s=%1 post_s=%2 max_post_s=%3")
@@ -1236,13 +1237,14 @@ void Session::resetStabilizer()
 
 FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QString& logFolder, const DetectionMask* skyMask)
 {
-    if (enabled != prevStabilizeEnabled_)
+    const bool referenceChanged = enabled != prevStabilizeEnabled_;
+    if (referenceChanged)
     {
         resetStabilizer();
         capture_.resetDetector(false);
         prevStabilizeEnabled_ = enabled;
     }
-    if (!enabled) return {};
+    if (!enabled) return {.referenceReset = referenceChanged};
 
     double dt = lastStabilizerTime_.time_since_epoch().count() != 0
         ? std::chrono::duration<double>(frame.timestamp - lastStabilizerTime_).count()
@@ -1268,7 +1270,7 @@ FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QStri
 
     res.shift.recenterX = res.recenterStepX;
     res.shift.recenterY = res.recenterStepY;
-    res.shift.referenceReset = res.resetDetector;
+    res.shift.referenceReset = referenceChanged || res.resetDetector;
     return res.shift;
 }
 
@@ -1281,7 +1283,9 @@ void Session::prepareCaptureBudget(const Frame& frame)
         // rest between the open clip and all writer-held clips.
         const size_t pixels = static_cast<size_t>(frame.width) * frame.height;
         // Sky can opt in to a second mask and a map of visible reference pixels.
-        const size_t bytesPerPixel = captureSettings_.target == Target::Sky ? 34 : 32;
+        // Moon crossings also track the age of newly exposed reference pixels.
+        const size_t bytesPerPixel = captureSettings_.target == Target::Sky ? 34
+            : captureSettings_.target == Target::Moon ? 33 : 32;
         const size_t sized = pixels * bytesPerPixel + frame.data.capacity() * 5 + size_t{4} * 1024 * 1024;
         const size_t working = std::max(captureSettings_.memoryBytes / 5, sized);
         if (working >= captureSettings_.memoryBytes) throw std::runtime_error("RAM ceiling too small for this frame layout and processing reserve; increase it");
@@ -1425,7 +1429,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     {
         const bool adapting = settling || capture_.detectionSummary().warmingUp;
         const AutoTuneWatch::Context context{settings, mode_.load() == Mode::Preview, adapting, tuneSpareBytes_.load(),
-            sky ? shift : FrameShift{}};
+            shift, published};
         if (const auto flash = tuneWatch_.onFrame(*published, capture_.detector(), capture_.detectionCandidates(), context))
         {
             if (recording_) tuneWatch_.cancel("A recording is running: the test flash would be written into it.");

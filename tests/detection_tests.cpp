@@ -2,6 +2,7 @@
 #include "session/blip_injector.h"
 #include "capture/event_capture.h"
 #include "detection/flash_detector.h"
+#include "detection/lunar_limb.h"
 #include "detection/target_defaults.h"
 #include "recording/event_writer.h"
 #include "recording/ser_reader.h"
@@ -14,6 +15,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImage>
 #include <QtTest/QTest>
 
 #include <random>
@@ -94,7 +96,107 @@ private slots:
     void detectorLearningPeriodSlowRateFloorAndSessionFlow();
     void stabilizedDetectionWithActiveFeatureLockAndGuidePulse();
     void nonDiskStationarySceneUsesFeatureLockWithoutJumping();
+    void lunarArtifactFilterKeepsOtherTriggersOnTheFrame();
+    void largeDarkeningExcludesRejectedLunarPixels();
+    void lunarLimbMotionLeavesAnUnexplainedShadow();
 };
+
+void DetectionTest::lunarArtifactFilterKeepsOtherTriggersOnTheFrame()
+{
+    const FrameShift shift{ShiftMode::Integer, 0, 0, StabilizationState::Locked, StabilizationMethod::FeatureLock};
+    for (const bool filter : {false, true})
+    {
+        for (const bool interior : {false, true})
+        {
+            DetectionSettings settings = defaultDetectionSettings(Watch::MoonShadows);
+            settings.stabilizeDetection = true;
+            settings.filterLunarArtifacts = filter;
+            settings.minPixels = 4;
+            const auto captureSettings = defaultCaptureSettings(Watch::MoonShadows);
+            std::vector<EventClip> clips;
+            int candidates = 0;
+            EventCapture capture(captureSettings, [&] { ++candidates; },
+                [&](EventClip clip) { clips.push_back(std::move(clip)); }, settings);
+            capture.setMonitoring(true);
+            for (uint64_t i = 0; i < 9; ++i)
+            {
+                auto frame = std::make_shared<Frame>(flat(i, 160));
+                if (i == 6) capture.recenterDetector(8, 0, *frame, shift);
+                if (i == 7)
+                {
+                    patch(*frame, 2, 20, 3, -95);
+                    if (interior) patch(*frame, 32, 20, 3, -70);
+                }
+                capture.onFrame(frame, {}, shift);
+            }
+            capture.finishPartial();
+            QCOMPARE(candidates, int(!filter) + int(interior));
+            QCOMPARE(clips.size(), size_t(!filter || interior));
+            if (clips.empty()) continue;
+            const auto& triggers = clips.front().triggers;
+            QCOMPARE(triggers.size(), static_cast<size_t>(candidates));
+            if (!filter) QVERIFY(triggers.front().freshReference);
+            if (interior)
+            {
+                QCOMPARE(triggers.back().boxX, 32);
+                QVERIFY(!triggers.back().freshReference);
+                QVERIFY(!triggers.back().limbMotion);
+            }
+        }
+    }
+}
+
+void DetectionTest::largeDarkeningExcludesRejectedLunarPixels()
+{
+    auto settings = defaultDetectionSettings(Watch::MoonShadows);
+    settings.stabilizeDetection = settings.filterLunarArtifacts = true;
+    settings.minPixels = 4;
+    settings.darkeningShare = 0.002;
+    FlashDetector detector(settings);
+    const FrameShift shift{ShiftMode::Integer, 0, 0, StabilizationState::Locked, StabilizationMethod::FeatureLock};
+    for (uint64_t i = 0; i < 7; ++i)
+    {
+        const Frame frame = flat(i, 160);
+        if (i == 6) detector.recenterReference(8, 0, frame, shift);
+        detector.analyze(frame, {}, shift);
+        detector.updateReference(frame);
+    }
+    Frame frame = flat(7, 160);
+    patch(frame, 2, 20, 3, -95);
+    patch(frame, 32, 20, 3, -70);
+    QVERIFY(detector.analyze(frame, {}, shift));
+    QCOMPARE(detector.candidates().size(), size_t{2});
+    const auto& large = detector.candidates().back();
+    QCOMPARE(large.change, ChangeKind::LargeFall);
+    QCOMPARE(large.brightPixels, 9);
+    QCOMPARE(large.boxX, 32);
+    QCOMPARE(large.boxWidth, 3);
+    QVERIFY(large.peakX >= 32 && large.peakX <= 34);
+}
+
+void DetectionTest::lunarLimbMotionLeavesAnUnexplainedShadow()
+{
+    const auto limb = [](uint64_t index, int boundary) {
+        Frame frame = flat(index);
+        frame.width = 180; frame.height = 160;
+        frame.data.resize(static_cast<size_t>(frame.width) * frame.height);
+        for (int y = 0; y < frame.height; ++y)
+            for (int x = 0; x < frame.width; ++x)
+                frame.data[static_cast<size_t>(y) * frame.width + x] =
+                    static_cast<uint8_t>(12 + std::clamp(48 * (y - boundary), 0, 180));
+        return frame;
+    };
+    const Frame previous = limb(50, 70);
+    Frame current = limb(51, 74);
+    DetectionSummary measured;
+    measured.boxX = 84; measured.boxY = 72; measured.boxWidth = 12; measured.boxHeight = 8;
+    measured.peakX = 90; measured.peakY = 76;
+    QVERIFY(followsLunarLimb(previous, current, measured));
+    for (int y = 76; y < 80; ++y)
+        for (int x = 86; x < 94; ++x)
+            current.data[static_cast<size_t>(y) * current.width + x] = 15;
+    QVERIFY(!followsLunarLimb(previous, current, measured));
+}
 
 // Feature-31: for flashes on the earthlit side, pixels whose learned
 // brightness is above the ceiling are not tested, and the left-out area
@@ -934,6 +1036,7 @@ void DetectionTest::stabilizedSessionPreservesRawSerAndLogsMetadata()
     QVERIFY2(eventTxt.contains("stabilization_state=locked"), qPrintable(eventTxt));
     QVERIFY2(eventTxt.contains("stabilization_method=disk_centroid"), qPrintable(eventTxt));
     QVERIFY2(eventTxt.contains("shift=("), qPrintable(eventTxt));
+    QVERIFY(!QImage(QDir(clip.folder).filePath("comparison-30.png")).isNull());
 
     // Verify raw event.ser frames are byte-for-byte untouched evidence.
     std::string serErr;

@@ -54,14 +54,14 @@ find_package(cfitsio CONFIG REQUIRED)
 add_library(selenewatch_core STATIC
     src/core/frame_pool.cpp src/core/memory_budget.cpp
     src/display/preview_image.cpp src/display/lunar_atlas.cpp src/display/local_lunar_solver.cpp
-    src/detection/flash_detector.cpp src/detection/detection_mask.cpp
+    src/detection/flash_detector.cpp src/detection/detection_mask.cpp src/detection/lunar_limb.cpp
     src/sources/fine_sleep.cpp src/sources/synthetic_scene.cpp
     src/sources/synthetic_frame_source.cpp src/sources/recording_source.cpp
     src/cameras/zwo_source.cpp src/cameras/zwo_sdk.cpp src/cameras/qhy_source.cpp src/cameras/qhy_sdk.cpp src/cameras/vendor_runtime.cpp
     src/cameras/playerone_source.cpp src/cameras/playerone_sdk.cpp src/cameras/touptek_source.cpp src/cameras/touptek_sdk.cpp
     src/capture/frame_ring_buffer.cpp src/capture/event_capture.cpp
     src/recording/firecapture_log.cpp src/recording/recording_reader.cpp src/recording/ser_reader.cpp src/recording/ser_writer.cpp
-    src/recording/avi_reader.cpp src/recording/event_writer.cpp src/recording/clip_overview.cpp
+    src/recording/avi_reader.cpp src/recording/event_writer.cpp src/recording/clip_overview.cpp src/recording/frame_comparison.cpp
     src/recording/metadata_text.cpp src/recording/output_paths.cpp src/recording/nightly_report.cpp src/recording/ffmpeg_video.cpp
     src/recording/flash_photometry.cpp src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp
     src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/site_presets.cpp

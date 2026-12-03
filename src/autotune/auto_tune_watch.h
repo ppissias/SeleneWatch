@@ -113,7 +113,8 @@ public:
         bool settling{false};
         // Bytes of the processing reserve that the copies may use.
         size_t spareBytes{0};
-        FrameShift starShift; // Match the live sky detector's coordinates in the comparison copies.
+        FrameShift detectorShift; // Match the live detector's reference coordinates and recentering.
+        FramePtr publishedFrame; // Shared immutable input for candidate checks in the comparison copies.
     };
     // Source thread, after the live detector learned from frame. Returns a
     // flash for the session to inject (FlashCheck), once.
@@ -138,7 +139,7 @@ private:
     };
     void begin(const Frame& frame, const FlashDetector& live, const Context& context);
     void measure(const Frame& frame, const FlashDetector& live, const std::vector<DetectionSummary>& liveCandidates,
-        FrameShift starShift);
+        const Context& context);
     void finish(TuneWatchStatus::State state, const std::string& note);
     void publish();
     static void record(KRowResult& result, const FlashDetector& detector, const std::vector<DetectionSummary>& candidates);

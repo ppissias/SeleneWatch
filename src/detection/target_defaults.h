@@ -73,7 +73,11 @@
 {
     const bool shadows = looksForFalls(watch);
     settings.darkening = shadows;
-    if (!shadows) settings.darkeningShare = 0;
+    if (!shadows)
+    {
+        settings.darkeningShare = 0;
+        settings.filterLunarArtifacts = false;
+    }
     if (watch != Watch::MoonFlashes) settings.ignoreAboveShare = 0;
     if (watchTarget(watch) == Target::Sky)
     {

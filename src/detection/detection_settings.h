@@ -39,6 +39,9 @@ struct DetectionSettings
     // With darkening, a frame where at least this share of the unmasked
     // pixels falls by K at once fires as a large darkening. Zero is off.
     double darkeningShare{0};
+    // Feature-64: reject newly exposed reference strips and matched limb motion
+    // before patch admission. The default retains and labels those candidates.
+    bool filterLunarArtifacts{false};
 
     // Feature-31, for flashes on the earthlit side: pixels whose learned
     // brightness is above this share of full scale (the sunlit side, the

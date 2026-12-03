@@ -90,6 +90,8 @@ struct DetectionSummary
     bool passed{false};
     bool triggered{false};
     bool firing{false};
+    bool freshReference{false}; // The peak lies in a recently exposed stabilized strip.
+    bool limbMotion{false};     // The neighbouring limb explains the measured dimming.
     bool patchSearchLimited{false}; // The count and box then describe the whole frame.
     bool overlaySkipped{false};
     uint64_t onsetFrameIndex{0};

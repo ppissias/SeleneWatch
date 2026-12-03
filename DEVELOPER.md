@@ -106,6 +106,8 @@ Short recipes for the common additions. Each follows a pattern above.
 2. Use the plain-text record: `key: value` lines, the `software:` line, UTC from `metadata_text`.
 3. List it in MANUAL.md, and check it in a session-record or capture test.
 
+**Lunar edge artifacts.** The crossings detector labels fresh reference strips and matched limb motion before accepting a patch. The opt-in filter rejects that patch before capture and CLI counts. Lunar K comparison detectors receive the same frame shift as the live detector and discard a measurement on a reference reset. The writer groups automatic triggers by their exact frame number when making the comparison images.
+
 ## 4. Working rules
 
 These apply to everyone, including coding agents.

@@ -87,6 +87,8 @@ QJsonObject candidateToJson(const CliCandidateRecord& c)
         {QStringLiteral("box_width"), c.boxWidth},
         {QStringLiteral("box_height"), c.boxHeight},
         {QStringLiteral("share"), c.share},
+        {QStringLiteral("fresh_reference"), c.freshReference},
+        {QStringLiteral("limb_motion"), c.limbMotion},
     };
 }
 
@@ -109,6 +111,8 @@ CliCandidateRecord candidateFromJson(const QJsonObject& obj)
     c.boxWidth = obj.value(QStringLiteral("box_width")).toInt(0);
     c.boxHeight = obj.value(QStringLiteral("box_height")).toInt(0);
     c.share = obj.value(QStringLiteral("share")).toDouble(0.0);
+    c.freshReference = obj.value(QStringLiteral("fresh_reference")).toBool();
+    c.limbMotion = obj.value(QStringLiteral("limb_motion")).toBool();
     return c;
 }
 
@@ -291,7 +295,7 @@ QString buildCandidatesCsv(const CliBatchReport& report)
     QString text;
     QTextStream out(&text);
     out << "relative_path,recording_path,onset_frame_index,trigger_frame_index,time_utc,change_kind,"
-           "pixels,peak_sigma,noise_floor_adu,peak_x,peak_y,box_x,box_y,box_width,box_height,share\n";
+           "pixels,peak_sigma,noise_floor_adu,peak_x,peak_y,box_x,box_y,box_width,box_height,share,fresh_reference,limb_motion\n";
     for (const CliRecordingResult& r : report.results)
     {
         for (const CliCandidateRecord& c : r.candidates)
@@ -313,6 +317,8 @@ QString buildCandidatesCsv(const CliBatchReport& report)
                 QString::number(c.boxWidth),
                 QString::number(c.boxHeight),
                 QString::number(c.share, 'f', 6),
+                c.freshReference ? "yes" : "no",
+                c.limbMotion ? "yes" : "no",
             };
             for (qsizetype i = 0; i < cols.size(); ++i)
             {
@@ -489,12 +495,15 @@ QString buildBatchReportHtml(const CliBatchReport& report)
         out << "<p class='hint'>A detection is a candidate, not a confirmed event. Re-run promising scan-only recordings without <span class='mono'>--scan-only</span> or open them in SeleneWatch to inspect lossless clips.</p>"
             << "<table class='data'><thead><tr>"
             << "<th>Recording</th><th class='num'>Frame</th><th>Time (UTC)</th><th>Kind</th>"
-            << "<th class='num'>Pixels</th><th class='num'>Peak &sigma;</th><th>Peak (x, y)</th><th>Box (x, y, w&times;h)</th>"
+            << "<th class='num'>Pixels</th><th class='num'>Peak &sigma;</th><th>Peak (x, y)</th><th>Box (x, y, w&times;h)</th><th>Flags</th>"
             << "</tr></thead><tbody>\n";
         for (const CliRecordingResult& r : report.results)
         {
             for (const CliCandidateRecord& c : r.candidates)
             {
+                QStringList flags;
+                if (c.freshReference) flags << "Newly exposed strip";
+                if (c.limbMotion) flags << "Limb motion";
                 out << "<tr><td class='mono'>" << h(c.relativePath) << "</td>"
                     << "<td class='num'>" << c.triggerFrameIndex << "</td>"
                     << "<td class='mono'>" << h(c.timeUtc) << "</td>"
@@ -503,6 +512,7 @@ QString buildBatchReportHtml(const CliBatchReport& report)
                     << "<td class='num'>" << QString::number(c.peakSigma, 'f', 1) << "</td>"
                     << "<td class='mono'>(" << c.peakX << ", " << c.peakY << ")</td>"
                     << "<td class='mono'>(" << c.boxX << ", " << c.boxY << ", " << c.boxWidth << "&times;" << c.boxHeight << ")</td>"
+                    << "<td>" << h(flags.join(" · ")) << "</td>"
                     << "</tr>\n";
             }
         }

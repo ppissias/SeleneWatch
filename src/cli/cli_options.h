@@ -57,6 +57,7 @@ struct CliOptions
     std::optional<double> ignoreAboveShare;
     std::optional<double> darkeningShare;
     std::optional<bool> stabilizeDetection;
+    std::optional<bool> filterLunarArtifacts;
     std::optional<double> brighteningShare;
     std::optional<double> releaseSeconds;
     std::optional<bool> compensateStarDrift;

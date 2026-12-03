@@ -119,6 +119,7 @@ private:
     QDoubleSpinBox* minimumNoise_;
     QCheckBox* oneFrame_;
     QCheckBox* stabilize_;
+    QCheckBox* filterLunarArtifacts_;
     QCheckBox* compensateStarDrift_;
     QLabel* stabilizeStatus_;
     QComboBox* overlay_;

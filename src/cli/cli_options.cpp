@@ -125,6 +125,7 @@ bool loadJsonConfig(const QString& configPath, Watch watch, DetectionSettings& d
     alias("brightening_share", "brighteningShare");
     alias("release_seconds", "releaseSeconds");
     alias("stabilize", "stabilizeDetection");
+    alias("filter_lunar_artifacts", "filterLunarArtifacts");
     alias("star_drift", "compensateStarDrift");
 
     const QString maskField = QStringLiteral("mask");
@@ -307,6 +308,8 @@ QString cliUsageText()
         "  --ignore-above <0..1>      Flashes only: ignore background brighter than this share.\n"
         "  --darkening-share <0..1>   Crossings only: large-darkening frame share (0 = off).\n"
         "  --stabilize / --no-stabilize     Moon only: enable/disable shift stabilization.\n"
+        "  --filter-lunar-artifacts / --keep-lunar-artifacts\n"
+        "                             Crossings only: discard or save and label edge and limb artifacts.\n"
         "  --brightening-share <0..1>       Sky only: large-brightening frame share.\n"
         "  --release-seconds <sec>          Sky only: release persistent patches after N seconds.\n"
         "  --star-drift / --no-star-drift   Sky only: enable/disable star-drift compensation.\n"
@@ -606,6 +609,11 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
             if (!rejectInline()) return false;
             out.stabilizeDetection = true;
         }
+        else if (flag == QStringLiteral("--filter-lunar-artifacts") || flag == QStringLiteral("--keep-lunar-artifacts"))
+        {
+            if (!rejectInline()) return false;
+            out.filterLunarArtifacts = flag == QStringLiteral("--filter-lunar-artifacts");
+        }
         else if (flag == QStringLiteral("--no-stabilize"))
         {
             if (!rejectInline()) return false;
@@ -800,6 +808,11 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
         error = QStringLiteral("--darkening-share is only valid for --watch crossings.");
         return false;
     }
+    if (opts.filterLunarArtifacts && opts.watch != Watch::MoonShadows)
+    {
+        error = QStringLiteral("Lunar artifact filtering is only available for the crossings watch.");
+        return false;
+    }
     if (opts.stabilizeDetection && watchTarget(opts.watch) != Target::Moon)
     {
         error = QStringLiteral("--stabilize / --no-stabilize is only valid for Moon watches (flashes or crossings).");
@@ -831,6 +844,7 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
     if (opts.ignoreAboveShare) detection.ignoreAboveShare = *opts.ignoreAboveShare;
     if (opts.darkeningShare) detection.darkeningShare = *opts.darkeningShare;
     if (opts.stabilizeDetection) detection.stabilizeDetection = *opts.stabilizeDetection;
+    if (opts.filterLunarArtifacts) detection.filterLunarArtifacts = *opts.filterLunarArtifacts;
     if (opts.brighteningShare) detection.brighteningShare = *opts.brighteningShare;
     if (opts.releaseSeconds) detection.releaseSeconds = *opts.releaseSeconds;
     if (opts.compensateStarDrift) detection.compensateStarDrift = *opts.compensateStarDrift;

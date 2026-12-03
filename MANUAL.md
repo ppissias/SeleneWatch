@@ -432,6 +432,7 @@ For an ISS transit or an occultation you know the time of, record every frame ar
 | **Allow a one-frame trigger** | On: one frame is enough, as the ISS and satellites need. Off: the same shadow must be seen on two frames in a row, which only aircraft and slower objects do | On |
 | **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for shadows (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the disk centroid or an automatic crater patch. Holds briefly through passing shadows and falls back cleanly to unstabilized detection if lock is lost. Adds ~1.5–2 ms/frame at 1280×960 (~7 ms/frame at 2128×2128) | Off |
 | **Large darkening** | The share of the frame that, darkening at once, triggers | Off |
+| **Filter out lunar edge artifacts** | Drops compact patches whose peak is in a newly exposed stabilized strip or whose dimming follows the lunar limb. A dropped patch creates no candidate entry or clip. With this off, the report labels those findings and keeps their clips. A real crossing in one of these areas can be dropped too. | Off |
 
 ---
 
@@ -645,6 +646,7 @@ At the top, the report says how many events of each group the session has. Each 
 | `00_overview.png` | The overview picture: what changed and where, the frames around it, and what was measured. For viewing only. |
 | `01_baseline.png`, `02_event_peak.png`, `03_diff_annotated.png` | The frame before, the strongest frame, and the difference. For viewing only. |
 | `04_event_preview.gif` | A short animation from just before to just after, at most 10 frames. For viewing only. |
+| `comparison-<frame>.png` | Full-frame context and matching crops before, during and after an automatic trigger. The signed difference compares the trigger with the preceding source frame. Red marks darkening and blue marks brightening. The report opens these images under **Frame comparisons**. |
 | `flash-<n>.html` | Offline light curve, measured summary and CSV export page for each localized automatic lunar flash trigger (linked from the nightly report). |
 
 **If SeleneWatch closes unexpectedly**, finished clips, the journal's lines, finished stacks and recordings up to their last second are kept. A clip that was still being written is listed as pending.
@@ -811,6 +813,7 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--stabilize` / `--no-stabilize` | Moon watches only: turn shift stabilization on or off. |
 | `--brightening-share`, `--release-seconds`, `--star-drift`, `--mask <text-or-file>` | Sky watches only. |
 | `--auto-tune-k` | Run SeleneWatch's `K` auto-tune on each recording before scanning. |
+| `--filter-lunar-artifacts`, `--keep-lunar-artifacts` | Crossings only. Drop newly exposed strip and limb-motion candidates before counting or clip capture, or save and label them. Keeping them is the default. |
 | `--auto-tune-seconds <sec>` | Quiet span to measure after background learning (default: `20` s). |
 | `--auto-tune-max-k <value>` | Cap every tested `K`, including those in the first round. This also lets auto-tune test higher values up to the cap if the first round finds no quiet value. Without this flag, auto-tune runs one round as in the window. |
 | `--tune-once`, `--tune-from <file>` | Tune `K` once (on the first recording or on a known-quiet reference recording) and apply that `K` to the batch. |
@@ -820,6 +823,8 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `-q`, `--quiet`, `--json` | Reduce console progress or print `batch_summary.json` directly to `stdout`. |
 
 ### Auto-tune `K` and `needs_manual_k`
+
+With stabilization enabled, the K comparisons use the same shifts as detection. If the detector reference resets during the measurement, run the tune again. After choosing K, the CLI starts its detection pass from the beginning of the recording.
 
 When `--auto-tune-k` cannot find a quiet `K` (for example, every tested `K` triggered, too many pixels exceeded `K`, or the recording was shorter than the requested `--auto-tune-seconds` span), `SeleneWatchCli` does **not** guess a value. It marks that recording `needs_manual_k`, lists the tested `K` counts and reason in the batch report, skips detection for that file, and moves on to the rest of the batch. You can then inspect the tested counts and re-run that file with `--k <value>` or open it in the main window.
 

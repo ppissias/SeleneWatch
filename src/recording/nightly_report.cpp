@@ -32,6 +32,14 @@ QString field(const QString& line, const QString& key)
     return line.mid(start).section(' ', 0, 0);
 }
 
+QStringList artifactLabels(const QString& trigger)
+{
+    QStringList tags;
+    if (field(trigger, "fresh_reference") == "yes") tags << "Newly exposed strip";
+    if (field(trigger, "limb_motion") == "yes") tags << "Limb motion";
+    return tags;
+}
+
 QString h(const QString& text) { return text.toHtmlEscaped(); }
 QString url(const QString& path) { return reportUrlEncode(path); }
 
@@ -203,6 +211,11 @@ QString triggerKey(const QString& line)
 Journal journal(QFile& file)
 {
     Journal j;
+    const auto addException = [&](const QString& line, const QString& reason) {
+        QStringList details{line.section(' ', 0, 0), reason};
+        details.append(artifactLabels(line));
+        j.exceptions << details.join(" · ");
+    };
     QTextStream in(&file);
     while (!in.atEnd())
     {
@@ -216,7 +229,7 @@ Journal journal(QFile& file)
             ++j.outcomes[triggerKey(line)];
             if (field(line, "kind") == "manual") ++j.manual; else ++j.automatic;
             if (line.contains(" not_saved="))
-                j.exceptions << line.section(' ', 0, 0) + " · " + line.section(" not_saved=", 1);
+                addException(line, line.section(" not_saved=", 1));
         }
     }
     for (const QString& line : j.pending)
@@ -224,7 +237,7 @@ Journal journal(QFile& file)
         auto& matches = j.outcomes[triggerKey(line)];
         if (matches > 0) { --matches; continue; }
         if (field(line, "kind") == "manual") ++j.manual; else ++j.automatic;
-        j.exceptions << line.section(' ', 0, 0) + " · outcome unknown";
+        addException(line, "outcome unknown");
     }
     return j;
 }
@@ -668,6 +681,7 @@ QStringList tagsOf(const Clip& clip)
     if (clip.info.contains("gap")) tags << "frame gap";
     for (const auto& t : clip.triggers)
     {
+        tags.append(artifactLabels(" " + t));
         if (field(" " + t, "kind") == "manual") tags << "manual save";
         if (t.contains(" during_mount_correction=yes")) tags << "guide pulse";
     }
@@ -686,10 +700,24 @@ void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool incl
         out << "<li>" << h(field(line,"trigger_time")) << " · " << h(field(line,"kind"));
         if (!field(line,"peak_sigma").isEmpty()) out << " · " << field(line,"peak_sigma").toDouble() << " σ · "
             << h(field(line,"bright_pixel_count")) << " px at " << h(field(line,"peak"));
+        for (const QString& tag : artifactLabels(line)) out << " · " << h(tag);
         out << "</li>";
     }
     out << "</ul></details>";
     const QDir clipDir(root.filePath(clip.path));
+    const auto comparisons = clipDir.entryList({"comparison-*.png"}, QDir::Files, QDir::Name);
+    if (!comparisons.isEmpty())
+    {
+        out << "<details><summary>Frame comparisons (" << comparisons.size() << ")</summary>";
+        for (const QString& file : comparisons)
+        {
+            const QString frame = file.mid(11, file.size() - 15);
+            out << "<figure><a href='" << url(base + file) << "'><img loading='lazy' style='max-width:100%' "
+                << "alt='Full frame, adjacent crops and signed difference for frame " << h(frame) << "' src='"
+                << url(base + file) << "'></a><figcaption>Frame " << h(frame) << "</figcaption></figure>";
+        }
+        out << "</details>";
+    }
     QStringList sheets = clipDir.entryList({"flash-*.html"}, QDir::Files, QDir::Name);
     std::sort(sheets.begin(), sheets.end(), [](const QString& a, const QString& b) {
         return a.section('-', 1).section('.', 0, 0).toInt() < b.section('-', 1).section('.', 0, 0).toInt();

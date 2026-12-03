@@ -51,6 +51,8 @@ struct ClipTrigger
     double stabilizationDx{0};
     double stabilizationDy{0};
     double starDriftSpeed{0}; // Measured sky drift in pixels per second.
+    bool freshReference{false};
+    bool limbMotion{false};
 };
 
 // A patch or large change in the clip that reached the release limit and

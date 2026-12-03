@@ -318,7 +318,7 @@ void CliTests::parseArgumentsAndWatchValidation()
         "SeleneWatchCli", "scan", "a.ser", "b.avi", "-r", "--watch=crossings",
         "--k", "14.5", "--min-pixels=25", "--max-pixels", "15000", "--max-box-ratio", "8.5",
         "--two-frame", "--scan-only", "--auto-tune-k", "--auto-tune-seconds", "15",
-        "--auto-tune-max-k", "22", "--no-warmup", "--no-lunar-solve", "--output", "out"
+        "--auto-tune-max-k", "22", "--no-warmup", "--no-lunar-solve", "--filter-lunar-artifacts", "--output", "out"
     }, opts, error));
     QCOMPARE(opts.command, CliCommand::Scan);
     QCOMPARE(opts.inputs.size(), 2);
@@ -341,6 +341,12 @@ void CliTests::parseArgumentsAndWatchValidation()
     QCOMPARE(det.maxDarkBoxRatio, 8.5);
     QCOMPARE(det.oneFrame, false);
     QVERIFY(det.darkening);
+    QVERIFY(det.filterLunarArtifacts);
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "crossings",
+        "--filter-lunar-artifacts", "--keep-lunar-artifacts"}, opts, error));
+    QVERIFY(resolveCliSettings(opts, det, cap, src, error));
+    QVERIFY(!det.filterLunarArtifacts);
+    QVERIFY(!parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--filter-lunar-artifacts=false"}, opts, error));
 
     // Reject watch-incompatible flags cleanly.
     CliOptions badOpts;

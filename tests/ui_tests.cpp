@@ -1289,7 +1289,8 @@ void UiTest::darkeningIsForTheMoonOnly()
     auto* advToggle = panel.findChild<QToolButton*>("advancedDetectionToggle");
     auto* share = panel.findChild<QDoubleSpinBox*>("darkeningShare");
     auto* ceiling = panel.findChild<QDoubleSpinBox*>("detectionIgnoreAbove");
-    QVERIFY(advToggle && share && ceiling);
+    auto* lunarArtifacts = panel.findChild<QCheckBox*>("filterLunarArtifacts");
+    QVERIFY(advToggle && share && ceiling && lunarArtifacts);
     QVERIFY(!panel.findChild<QCheckBox*>("darkeningTrigger")); // No longer a choice of its own.
     if (!advToggle->isChecked()) advToggle->click();
 
@@ -1299,15 +1300,22 @@ void UiTest::darkeningIsForTheMoonOnly()
     QVERIFY(panel.settings().darkening);
     QCOMPARE(panel.settings().sigma, 12.0);
     QCOMPARE(panel.settings().ignoreAboveShare, 0.0);
+    QVERIFY(lunarArtifacts->isVisibleTo(&panel));
+    QVERIFY(!lunarArtifacts->isChecked());
+    lunarArtifacts->click();
+    QVERIFY(panel.settings().filterLunarArtifacts);
 
     // Flashes: an older Moon setting with darkening on is the flashes' now, without it.
     panel.setWatch(Watch::MoonFlashes);
     DetectionSettings old = defaultDetectionSettings(Target::Moon);
     old.darkening = true;
     old.darkeningShare = 0.05;
+    old.filterLunarArtifacts = true;
     panel.setSettings(old);
     QVERIFY(!share->isVisibleTo(&panel) && ceiling->isVisibleTo(&panel));
     QVERIFY(!panel.settings().darkening);
+    QVERIFY(!lunarArtifacts->isVisibleTo(&panel));
+    QVERIFY(!panel.settings().filterLunarArtifacts);
     QCOMPARE(panel.settings().darkeningShare, 0.0);
     ceiling->setValue(40);
     QCOMPARE(panel.settings().ignoreAboveShare, 0.4);

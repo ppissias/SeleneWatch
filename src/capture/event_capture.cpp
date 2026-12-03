@@ -61,7 +61,7 @@ void EventCapture::rememberPeak(const Frame& frame)
 void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest display, FrameShift shift)
 {
     ring_.push(frame);
-    detector_.analyze(*frame, display, shift);
+    detector_.analyze(frame, display, shift);
     if (!monitoring_)
     {
         detector_.updateReference(*frame);
@@ -195,6 +195,8 @@ ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, bool 
     trigger.stabilizationDx=measured.stabilizationDx;
     trigger.stabilizationDy=measured.stabilizationDy;
     trigger.starDriftSpeed=measured.starDriftSpeed;
+    trigger.freshReference = measured.freshReference;
+    trigger.limbMotion = measured.limbMotion;
     return trigger;
 }
 
