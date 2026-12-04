@@ -79,9 +79,9 @@ In the morning, a report lists the night's events. It groups them by what was me
 
 Frame your target in Preview and press **Record**. Set a frame count or record until you press **Stop**. SeleneWatch saves the original camera frames and their timestamps in a lossless SER video. [Recording controls](MANUAL.md#7-recording-every-frame)
 
-![Close-up of lunar craters and their shadows near the Moon's terminator](docs/images/readme-capture-preview.png)
+![SeleneWatch Preview showing a lunar close-up, the Record controls, and the histogram](docs/images/readme-capture-preview.jpg)
 
-*Crater rims and long shadows near the Moon’s terminator, in a single frame from a Celestron C9.25 recording.*
+*A Celestron C9.25 lunar recording playing in SeleneWatch’s Preview mode. The **Record** controls are above the image, and the histogram is at right.*
 
 <a name="live-lunar-atlas"></a>
 
