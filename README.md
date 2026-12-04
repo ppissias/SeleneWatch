@@ -6,7 +6,7 @@
 
 SeleneWatch is a free, open-source astronomy application for Windows that uses a camera—on a telescope or a fixed lens—to capture both fleeting events and gradual changes in the sky.
 
-From meteors, satellite transits and lunar impact flashes to evolving lunar shadows, planetary rotation and the motion of moons, SeleneWatch detects transient candidates and builds automated time-lapses as the night unfolds.
+Record the Moon or planets on demand, explore lunar terrain with Live Lunar Atlas, watch for events such as meteors, satellite transits and lunar impact flashes, or build time-lapses of changes like lunar shadows and planetary rotation.
 
 It combines real-time event detection, UTC-timestamped lossless recordings (with frames from before and after each event), stacked time-lapses, and lunar and planetary guiding directly through the main camera—making extended, unattended observing sessions practical.
 
@@ -19,8 +19,7 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
 ## Start here
 
 - [Video tutorial](#video-tutorial)
-- [What you can do with it](#what-you-can-do-with-it) ([Sky](#1-watch-the-sky-through-the-night) · [Time-lapses](#2-time-lapses-of-the-moon-and-the-planets) · [Lunar shadows](#3-shadows-crossing-the-moon) · [Impact flashes](#4-impact-flashes-on-the-moons-dark-side))
-- [Live Lunar Atlas](#live-lunar-atlas)
+- [What you can do with it](#what-you-can-do-with-it) ([Sky](#1-watch-the-sky-through-the-night) · [Capture](#2-capture-lunar-and-planetary-video) · [Lunar Atlas](#3-explore-the-moon-with-live-lunar-atlas) · [Time-lapses](#4-time-lapses-of-the-moon-and-the-planets) · [Lunar shadows](#5-shadows-crossing-the-moon) · [Impact flashes](#6-impact-flashes-on-the-moons-dark-side))
 - [Surface-feature and planetary guiding](#surface-feature-and-planetary-guiding)
 - [Batch scanning and command-line scanner](#also-in-selenewatch)
 - [Status on your phone](#status-on-your-phone)
@@ -76,7 +75,29 @@ In the morning, a report lists the night's events. It groups them by what was me
 
 *The report of the same night: 55 clips became 25 events, 12 of them brief (the meteor is one). The pictures are crops around each event, so its shape shows: several of the brief events are streaks.*
 
-### 2. Time-lapses of the Moon and the planets
+### 2. Capture lunar and planetary video
+
+Frame your target in Preview and press **Record**. Set a frame count or record until you press **Stop**. SeleneWatch saves the original camera frames and their timestamps in a lossless SER video. [Recording controls](MANUAL.md#7-recording-every-frame)
+
+![SeleneWatch in Preview with the Record button and frame-count control above a synthetic Moon](docs/images/readme-capture-preview.png)
+
+*SeleneWatch previewing its synthetic Moon. The Record button and frame-count control are above the image.*
+
+<a name="live-lunar-atlas"></a>
+
+### 3. Explore the Moon with Live Lunar Atlas
+
+Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon—from a live camera or a SER/AVI recording—to identify lunar craters, maria, mountain ranges, valleys, rilles, and historic mission landing sites directly on the live image.
+
+By default, SeleneWatch solves the Moon **locally and offline** against bundled public-domain NASA LRO/LOLA maps using your capture UTC timestamp (with optional online fallback to [SkySolver](https://skysolver.app) if needed). Once identified, foreshortened crater rings, feature labels, a 15° selenographic grid, and a Lunar North arrow follow live telescope drift in the camera view. Move the pointer across the Moon to read live latitude, longitude, LOLA elevation, and Sun altitude, or click any feature to open its north-up NASA LRO close-up, west-to-east LOLA elevation profile, local shadow geometry, and nearby landmarks. You can also save an annotated PNG overlay and feature catalogs (`lunar_atlas.txt` and `lunar_atlas.json`) automatically alongside untouched raw `.ser` recordings. [Lunar Atlas in the manual](MANUAL.md#lunar-atlas)
+
+![Live Lunar Atlas identifying lunar craters and LOLA topography offline in SeleneWatch](docs/images/manual-lunar-atlas.png)
+
+*Live Lunar Atlas solving a recorded lunar video offline against bundled NASA LRO/LOLA maps: foreshortened crater rings, named features, lat/lon grid, Lunar North arrow, live cursor coordinates/elevation, and the floating **Aristoteles** feature card with a north-up NASA LRO close-up and west-to-east LOLA elevation profile.*
+
+<a name="2-time-lapses-of-the-moon-and-the-planets"></a>
+
+### 4. Time-lapses of the Moon and the planets
 
 Shadows lengthen across lunar craters, Jupiter turns, its moons move. A time-lapse shows changes too slow to see at the eyepiece.
 
@@ -94,7 +115,9 @@ Every stack is kept as a 32-bit FITS file. Afterwards you can re-align (by featu
 
 *Re-sharpening a lunar time-lapse (recorded-video test run on the Alpine Valley region): the full-height **Frames / stacks** list on the left, synchronized **Before (unsharpened)** and **After (sharpened + tone preview)** views at 146% zoom in the centre, and linear unsharp-mask, colour background neutralization, brightness levelling, and export controls on the right.*
 
-### 3. Shadows crossing the Moon
+<a name="3-shadows-crossing-the-moon"></a>
+
+### 5. Shadows crossing the Moon
 
 Aircraft, the International Space Station and satellites pass in front of the sunlit Moon as dark silhouettes. A watch for shadows looks only for parts of the Moon that suddenly get darker, so the shimmer of the bright surface does not set it off. Unpredicted crossings are saved as they happen; for a predicted one, SeleneWatch can record every frame over a time you set in advance.
 
@@ -122,7 +145,9 @@ The report labels dark patches in newly exposed frame strips and those that foll
 
 ![SeleneWatch detection overview of a bug crossing a bright window during daytime bench testing](docs/images/transit-bug-window.png)
 
-### 4. Impact flashes on the Moon's dark side
+<a name="4-impact-flashes-on-the-moons-dark-side"></a>
+
+### 6. Impact flashes on the Moon's dark side
 
 Small meteoroids hit the Moon all the time. On the part of the Moon lit only faintly by the Earth (earthshine), a large enough impact shows as a flash lasting a few hundredths of a second. Watching for these **lunar impact flashes** is one of the ways amateurs contribute to the study of lunar transient phenomena.
 
@@ -139,18 +164,6 @@ Open a flash in the nightly report to see the marked trigger frame, its native-s
 ![The 17 March 2013 Mare Imbrium lunar impact flash, detected by SeleneWatch on NASA MSFC's public-domain telescope recording](docs/images/flash-nasa-2013.png)
 
 *Sample data: the overview SeleneWatch saved for the same 17 March 2013 Mare Imbrium lunar impact flash (credit: NASA MSFC / NASA GSFC, `SVS 11806`, public domain). SeleneWatch detected the onset, tracked the flash across 12 frames (0.37 s, strongest rise 81.3 σ) in place, and built the crop strip showing the rise and cooling decay. The [user manual](MANUAL.md#5-impact-flashes-on-the-moons-dark-side) also shows a marked test-flash run.*
-
----
-
-## Live Lunar Atlas
-
-Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon—from a live camera or a SER/AVI recording—to identify lunar craters, maria, mountain ranges, valleys, rilles, and historic mission landing sites directly on the live image.
-
-By default, SeleneWatch solves the Moon **locally and offline** against bundled public-domain NASA LRO/LOLA maps using your capture UTC timestamp (with optional online fallback to [SkySolver](https://skysolver.app) if needed). Once identified, foreshortened crater rings, feature labels, a 15° selenographic grid, and a Lunar North arrow follow live telescope drift in the camera view. Move the pointer across the Moon to read live latitude, longitude, LOLA elevation, and Sun altitude, or click any feature to open its north-up NASA LRO close-up, west-to-east LOLA elevation profile, local shadow geometry, and nearby landmarks. You can also save an annotated PNG overlay and feature catalogs (`lunar_atlas.txt` and `lunar_atlas.json`) automatically alongside untouched raw `.ser` recordings. [Lunar Atlas in the manual](MANUAL.md#lunar-atlas)
-
-![Live Lunar Atlas identifying lunar craters and LOLA topography offline in SeleneWatch](docs/images/manual-lunar-atlas.png)
-
-*Live Lunar Atlas solving a recorded lunar video (`Moon_171311.ser`) offline against bundled NASA LRO/LOLA maps: foreshortened crater rings, named features, lat/lon grid, Lunar North arrow, live cursor coordinates/elevation, and the floating **Aristoteles** feature card with a north-up NASA LRO close-up and west-to-east LOLA elevation profile.*
 
 ---
 
@@ -184,11 +197,10 @@ From your phone's browser you can check what SeleneWatch is doing (Monitoring, P
 
 - **Cameras:** ZWO ASI, QHYCCD, Player One, and ToupTek (with the brands whose cameras it makes, such as Altair). Recordings in SER and uncompressed AVI, with FireCapture's log files. A synthetic Moon and sky for practice without hardware.
 - **Focused workspace:** switch between **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse**, and **Lunar Atlas** in the top **Mode** bar; open **Camera**, **Guiding**, and **Display** as floating tool windows from the **Tools** bar; adjust clip timing and safety limits under **Session → Capture & storage…**; switch between Dark, Red night vision, and System themes, or press `F11` for Focus view.
-- **Live Lunar Atlas:** switch to **Lunar Atlas** in the top **Mode** bar while previewing a live camera or lunar recording. Identify craters, maria, mountains, valleys, and historic landing sites using the bundled NASA LRO/LOLA maps or SkySolver. Labels follow the terrain in the camera view. Click a feature to inspect its LRO close-up, elevation profile, shadows, and nearby landmarks. [Lunar Atlas](MANUAL.md#lunar-atlas)
 - **Preview first, then capture:** Preview always comes first across live cameras and recordings. See the camera's real pixels at any zoom, optionally stabilize the preview or detection against mount shake, stretch the display, read the histogram, let the detector adapt cleanly to the scene, and see what would trigger, without saving anything.
 - **Auto-tune:** measures the scene and suggests the exposure, gain and sensitivity for what you are watching.
 - **Unattended nights:** the session ends by itself at a time, after a duration, at dawn or when the Moon sets, and also when the camera, the guiding or the disk fails. You choose whether the mount then keeps tracking.
-- **Continuous and scheduled recording:** record every frame on demand, or over a time set in advance for a predicted event. [Recording controls](MANUAL.md#7-recording-every-frame)
+- **Scheduled recording:** record over a time set in advance for a predicted event. [Recording controls](MANUAL.md#7-recording-every-frame)
 - **Lossless evidence:** every saved frame is kept exactly as the camera delivered it, with its time and index, and test signals are marked on every frame they touch.
 - **Batch scan recordings** (**Session → Batch scan recordings…**): select folders and SER/AVI recordings in the desktop app, inspect formats and durations, choose **Flashes** or **Shadows / crossings** (with optional per-file `K` auto-tuning, short-recording fallback, stabilization, and lunar edge-artifact filtering), run scan-only sweeps or full clip exports, and review one batch HTML report with per-recording pages. [Batch scanning in the desktop app](MANUAL.md#batch-scanning-in-the-desktop-app)
 - **Command-line scanner (`SeleneWatchCli.exe`):** run the same single-file or recursive folder batch scans unattended from PowerShell or scripts, with `--scan-only`, `--auto-tune-k` (flagging unclear files as `needs_manual_k`), `--resume`, JSON/CSV/HTML summaries, and optional full evidence export. [Command-line scanner](MANUAL.md#annex-b-command-line-scanner-selenewatchcli)
@@ -218,7 +230,7 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 | Document | For | What it covers |
 | --- | --- | --- |
 | [Video tutorial](https://youtu.be/CpH4f08rm_M) | Observers | YouTube walkthrough of sky monitoring, transits, lunar impact flashes, and time-lapses |
-| [User manual](MANUAL.md) | Observers | Setting up, the four ways of observing, the report and the files, troubleshooting |
+| [User manual](MANUAL.md) | Observers | Setting up, observing workflows, the report and the files, troubleshooting |
 | [Camera settings guide](CAMERA_SETTINGS_GUIDE.md) | Observers | Exposure, gain and histogram for each kind of observing |
 | [Developer guide](DEVELOPER.md) | Contributors | Building from source, tests, packaging |
 | [Project description](PROJECT_DESCRIPTION.md) | Reviewers | The design and the rules that keep saved data trustworthy |

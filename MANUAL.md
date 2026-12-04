@@ -1,13 +1,13 @@
 # SeleneWatch User Manual
 
-SeleneWatch watches the stream of a camera, on a telescope or on a fixed lens pointed at the sky, and keeps the moments when something changes. This manual starts with setting up, then follows the four ways of observing with it:
+SeleneWatch uses a camera on a telescope or a fixed lens pointed at the sky. After setup, choose what you want to do.
 
-1. **Watching the sky** through the night, for meteors, lightning, aircraft, satellites and anything else that appears.
-2. **Time-lapses of the Moon and the planets**: shadows moving across craters, Jupiter turning, moons moving.
-3. **Shadows crossing the Moon**: aircraft, the International Space Station and satellites in front of the sunlit Moon.
-4. **Impact flashes on the Moon's dark side**: meteoroids hitting the part of the Moon lit only by the Earth.
-
-Each of these is a chapter of its own, and the later chapters cover what they share: guiding, recording, the report and the saved files.
+1. [Watch the sky through the night](#2-watching-the-sky) for meteors, lightning, aircraft and satellites.
+2. [Capture lunar and planetary video](#7-recording-every-frame) with **Record** in Preview.
+3. [Explore the Moon with Live Lunar Atlas](#lunar-atlas) to identify craters and inspect the terrain.
+4. [Make time-lapses of the Moon and the planets](#3-time-lapses-of-the-moon-and-the-planets) to see shadows, rotation, and the motion of moons.
+5. [Watch for shadows crossing the Moon](#4-shadows-crossing-the-moon) to catch aircraft and satellites in silhouette.
+6. [Watch for impact flashes on the Moon’s dark side](#5-impact-flashes-on-the-moons-dark-side).
 
 > **What SeleneWatch saves are candidates, not discoveries.** A clip shows that something changed in the frame. What it was is for you to judge. A lunar impact flash is normally confirmed only when another observer, at another telescope, recorded it too; SeleneWatch keeps the frames, times and settings needed to compare.
 
@@ -31,7 +31,6 @@ For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
 3. [Time-lapses of the Moon and the planets](#3-time-lapses-of-the-moon-and-the-planets)
 4. [Shadows crossing the Moon](#4-shadows-crossing-the-moon)
 5. [Impact flashes on the Moon's dark side](#5-impact-flashes-on-the-moons-dark-side)
-   - [Lunar Atlas](#lunar-atlas)
 6. [Feature lock and guiding](#6-feature-lock-and-guiding)
    - [6.1 How SeleneWatch tracks the Moon, Sun and planets](#61-how-selenewatch-tracks-the-moon-sun-and-planets)
 7. [Recording every frame](#7-recording-every-frame)
@@ -39,6 +38,7 @@ For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
 9. [Test signals](#9-test-signals)
 10. [Troubleshooting](#10-troubleshooting)
 11. [What has been tested](#11-what-has-been-tested)
+- [Lunar Atlas](#lunar-atlas)
 - [Annex A. How colour cameras are handled](#annex-a-how-colour-cameras-are-handled)
 - [Annex B. Command-line scanner (`SeleneWatchCli`)](#annex-b-command-line-scanner-selenewatchcli)
   - [Batch scanning in the desktop app](#batch-scanning-in-the-desktop-app)
@@ -504,7 +504,9 @@ Open **Flash candidate and light curve** on the event in the nightly report. Eac
 | **Pre-event history / Quiet tail / Maximum after trigger** (Session → Capture & storage…) | How much of the clip is kept before and after | 5 s, 3 s, 10 s |
 | **RAM ceiling / Disk reserve** (Session → Capture & storage…) | Memory for frames, and free disk space always left | 2048 MiB, 10 GiB |
 
-### Lunar Atlas
+---
+
+## Lunar Atlas
 
 Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon (live camera or a SER/AVI recording) to overlay crater rings, names, maria, mountains/valleys, historic landing sites, a 15° selenographic lat/lon grid, and a lunar North arrow directly on the live view.
 
@@ -523,7 +525,7 @@ Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon (liv
    The Atlas preview keeps the camera framing and the labels follow the terrain. Use **Tools → Guiding** to draw a lock box or start or stop guiding. The outline appears while you draw. Tick **Show guiding lock** under **Overlay layers** to show the completed box and tracked position. This option starts off. Guiding continues when you switch between Atlas and a lunar detection workspace during Preview. Returning to the same detection watch restores your **Stabilized view** choice.
 4. **Save with recordings.** Keep **Save overlay & feature list with recordings** ticked (on by default) to save an annotated PNG (`lunar_atlas_overlay.png`) and full feature catalogs (`lunar_atlas.txt` and `lunar_atlas.json`) right beside `recording.ser` whenever you press **Record** in **Lunar Atlas** while settled and locked on a solved field. If you slew or pan the mount during the recording, the overlay export is skipped automatically (logged in `recording.txt`) so only `recording.ser` is kept. The `.ser` video itself always remains untouched raw frames for stacking.
 
-#### Lunar Atlas controls
+### Lunar Atlas controls
 
 | Control | What it does | Starting value |
 | --- | --- | --- |
