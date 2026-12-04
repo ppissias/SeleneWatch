@@ -40,6 +40,7 @@ For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
 11. [What has been tested](#11-what-has-been-tested)
 - [Annex A. How colour cameras are handled](#annex-a-how-colour-cameras-are-handled)
 - [Annex B. Command-line scanner (`SeleneWatchCli`)](#annex-b-command-line-scanner-selenewatchcli)
+  - [Batch scanning in the desktop app](#batch-scanning-in-the-desktop-app)
 
 ---
 
@@ -756,6 +757,14 @@ SeleneWatch keeps raw evidence files untouched and debayers only for viewing and
 
 It runs the exact same detector, `K` auto-tune measurement, lossless clip writer, light-curve worksheet generator and nightly report code as the desktop window. It never modifies your saved GUI settings.
 
+### Batch scanning in the desktop app
+
+1. Open **Session → Batch scan recordings…**. In **Recordings**, choose a root directory and select **List recordings**. SeleneWatch searches subfolders and groups the files by folder. The list shows the container, pixel format, bit depth, duration, resolution and frame count. Unreadable files show the reader's error.
+2. Clear the check box beside any folder or file you want to skip. The selection starts with every readable file checked. You can scan recordings from several folders in one batch.
+3. In **Detection**, choose **Flashes** or **Shadows / crossings**. Start with that watch's standard settings or adjust sensitivity K, patch size and shape, one- or two-frame confirmation, stabilization, background learning and minimum noise. Flashes has a brightness ceiling. Shadows / crossings has the large-darkening share and the lunar edge-artifact filter. **Auto-tune K for each recording** measures K before scanning from the start. The tuning window starts at 15 seconds. Enable a K ceiling to let the tuner try more values. **Use configured K for recordings too short to auto-tune** lets a short recording use the sensitivity you entered. The background learning setting applies to those recordings too.
+4. In **Output**, choose where the reports go. The default is a new batch folder under your SeleneWatch output folder. **Save clips and evidence** also writes lossless clips and individual evidence reports. With it off, the batch writes results and candidate counts only. You can set the fallback frame rate for files without time information, the RAM ceiling, and the clip timing and disk reserve for evidence. Flashes can also run the offline lunar solver on saved worksheets. If you change the fallback rate, list the recordings again to refresh their durations.
+5. Select **Start batch scan**. The window shows progress as each recording finishes. **Open batch report** shows the overall counts, settings and a link for every recording with a result. **Stop after this recording** finishes the current file and writes a partial report. To continue, list the same files, choose the original selections and settings, select the same output folder and check **Resume an interrupted batch in this folder**.
+
 ### Common commands
 
 ```powershell
@@ -799,10 +808,12 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | Option | Meaning |
 | --- | --- |
 | `-r`, `--recursive` | Scan subfolders for `.ser` and `.avi` files. Automatically skips `--output` and any existing SeleneWatch watch or clip folder (containing `session.txt` or `event.txt`). |
+| `--input-list <file.json>` | Add files or folders from a UTF-8 JSON array of paths. Relative paths start at the JSON file's directory. |
 | `-o`, `--output <dir>` | Folder for the batch summary files and (in full mode) per-recording watch folders. Defaults to a timestamped `selenewatch-cli-...` folder in the current directory. |
 | `--scan-only` | Run detection and record every candidate in the batch report without writing `.ser` clips, overviews, GIFs, or per-recording watch folders. |
 | `--keep-empty` | In full mode, keep empty per-recording watch folders even when zero candidates were found. |
 | `--resume`, `--skip-existing` | Keep completed results from `<output>\batch_summary.json` and retry failed or changed recordings. Use the same scanner version, watch, mode and effective settings. |
+| `--stop-file <path>` | Finish the current recording and write the batch so far when this file appears. Remove the stop file before resuming. |
 | `--k <value>` (or `--sigma`) | Threshold `K` in noise units (also sets the centre `K` when `--auto-tune-k` is used). |
 | `--min-pixels <n>`, `--max-pixels <n>`, `--max-box-ratio <r>` | Object size and shape limits (`--max-pixels` and `--max-box-ratio` apply to dark patches when `--watch crossings` is selected). |
 | `--one-frame` / `--two-frame` | Require one passing frame or two consecutive passing frames to trigger. |
@@ -815,6 +826,7 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--auto-tune-k` | Run SeleneWatch's `K` auto-tune on each recording before scanning. |
 | `--filter-lunar-artifacts`, `--keep-lunar-artifacts` | Crossings only. Drop newly exposed strip and limb-motion candidates before counting or clip capture, or save and label them. Keeping them is the default. |
 | `--auto-tune-seconds <sec>` | Quiet span to measure after background learning (default: `20` s). |
+| `--short-recording-fallback` | With per-file `--auto-tune-k`, use the configured `--k` if the entire recording is shorter than 80% of the requested tuning window. The report labels the fallback. Background learning follows the scan settings. |
 | `--auto-tune-max-k <value>` | Cap every tested `K`, including those in the first round. This also lets auto-tune test higher values up to the cap if the first round finds no quiet value. Without this flag, auto-tune runs one round as in the window. |
 | `--tune-once`, `--tune-from <file>` | Tune `K` once (on the first recording or on a known-quiet reference recording) and apply that `K` to the batch. |
 | `--history-seconds`, `--post-seconds`, `--max-post-seconds`, `--memory-mib`, `--disk-reserve-gib` | Clip duration and safety limits for full mode. |
@@ -828,11 +840,17 @@ With stabilization enabled, the K comparisons use the same shifts as detection. 
 
 When `--auto-tune-k` cannot find a quiet `K` (for example, every tested `K` triggered, too many pixels exceeded `K`, or the recording was shorter than the requested `--auto-tune-seconds` span), `SeleneWatchCli` does **not** guess a value. It marks that recording `needs_manual_k`, lists the tested `K` counts and reason in the batch report, skips detection for that file, and moves on to the rest of the batch. You can then inspect the tested counts and re-run that file with `--k <value>` or open it in the main window.
 
+The optional `--short-recording-fallback` uses the K you selected when the file is too short to supply the minimum measurement even before background learning. A recording long enough in principle can still need manual K if background learning takes too much of its length or all tested values fire. On clips shorter than the learning period, a fixed-K scan can spend the entire clip learning. Use `--no-warmup` deliberately for short test clips when you want to inspect their early frames.
+
 ### Batch outputs and exit codes
 
-In `--output`, the scanner replaces `batch_summary.json` after each recording. It writes the three other reports when the batch finishes. Run with `--resume` to continue an interrupted batch or rebuild missing batch reports, even when all recordings are complete. Resume checks each input's path, size and modification time. It keeps the original `--tune-once` or `--tune-from` calibration. If the calibration recording changes or the checkpoint comes from an older CLI without this resume information, use a new output directory.
+`SeleneWatchCli inspect <file-or-folder> --recursive` lists recording metadata as JSON. It uses the same reader and folder exclusions as `scan`.
 
-- `batch_report.html` — offline HTML overview with summary counts, effective settings, a dedicated **Recordings Needing Manual K** table, links to each full-mode recording's `report.html`, and all detected candidates.
+In `--output`, the scanner replaces `batch_summary.json` after each recording. It writes the HTML and CSV reports at the end of the batch. Run with `--resume` to continue an interrupted batch or rebuild missing batch reports, even when all recordings are complete. Resume checks each input's path, size and modification time. It keeps the original `--tune-once` or `--tune-from` calibration. If the calibration recording changes or the checkpoint comes from an older CLI without this resume information, use a new output directory.
+
+- `batch_report.html` gives overall counts, footage scanned, effective settings, a **Recordings Needing Manual K** table and links to the individual results and evidence reports.
+- `recording-reports/*.html` gives each recording's result, file details, tuning rows and candidate patches. In full mode the page also links to the evidence report when one was saved.
+- `batch-inputs.json` records the selected files when you start a batch in the desktop app. Keep it with the JSON checkpoint to resume from the window.
 - `batch_summary.csv` — one row per recording (status, frames, span, `K`, candidate count, clips saved, report link, notes/errors).
 - `batch_candidates.csv` — one row per detected candidate (recording, onset/trigger frame index, UTC time, rise/fall kind, pixels, peak sigma, coordinates and bounding box).
 - `batch_summary.json` — machine-readable record with software version, effective settings, auto-tune rows, and all candidates.
@@ -845,3 +863,4 @@ Exit codes for scripts:
 | `1` | A recording could not be read or processed, a clip was refused by the disk reserve or failed to save, a report could not be written, or the batch could not resume. A failed export keeps the candidates and any clips already saved. |
 | `2` | Invalid command-line arguments or incompatible watch options. |
 | `3` | Completed without file errors, but one or more recordings were marked `needs_manual_k`. |
+| `4` | Stopped between recordings and saved the batch so far. |

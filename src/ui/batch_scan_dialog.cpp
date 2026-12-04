@@ -1,0 +1,605 @@
+#include "ui/batch_scan_dialog.h"
+
+#include "detection/target_defaults.h"
+#include "recording/metadata_text.h"
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QHash>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QSaveFile>
+#include <QtCore/QSignalBlocker>
+#include <QtCore/QUrl>
+#include <QtGui/QDesktopServices>
+#include <QtWidgets/QCheckBox>
+#include <QtWidgets/QComboBox>
+#include <QtWidgets/QDoubleSpinBox>
+#include <QtWidgets/QFileDialog>
+#include <QtWidgets/QFormLayout>
+#include <QtWidgets/QHeaderView>
+#include <QtWidgets/QHBoxLayout>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
+#include <QtWidgets/QPlainTextEdit>
+#include <QtWidgets/QProgressBar>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QScrollArea>
+#include <QtWidgets/QSpinBox>
+#include <QtWidgets/QTabWidget>
+#include <QtWidgets/QTreeWidget>
+#include <QtWidgets/QVBoxLayout>
+
+#include <limits>
+
+namespace {
+
+QDoubleSpinBox* number(QFormLayout* form, const QString& label, double lower, double upper, int decimals = 2)
+{
+    auto* box = new QDoubleSpinBox;
+    box->setDecimals(decimals);
+    box->setRange(lower, upper);
+    form->addRow(label, box);
+    return box;
+}
+
+QSpinBox* integer(QFormLayout* form, const QString& label, int lower, int upper)
+{
+    auto* box = new QSpinBox;
+    box->setRange(lower, upper);
+    form->addRow(label, box);
+    return box;
+}
+
+QCheckBox* option(QFormLayout* form, const QString& label, bool checked = false)
+{
+    auto* box = new QCheckBox(label);
+    box->setChecked(checked);
+    form->addRow(box);
+    return box;
+}
+
+QString pathText(const QLineEdit* edit)
+{
+    return QDir::fromNativeSeparators(edit->text().trimmed());
+}
+
+QString mainReport(const QString& folder)
+{
+    return QDir(folder).filePath(QStringLiteral("batch_report.html"));
+}
+
+} // namespace
+
+BatchScanDialog::BatchScanDialog(const QString& outputRoot, QWidget* parent) : QDialog(parent)
+{
+    setObjectName("batchScanDialog");
+    setWindowTitle("Batch scan recordings");
+    resize(920, 660);
+    auto* layout = new QVBoxLayout(this);
+    tabs_ = new QTabWidget;
+    tabs_->addTab(recordingPage(), "Recordings");
+    tabs_->addTab(detectionPage(), "Detection");
+    tabs_->addTab(outputPage(outputRoot), "Output");
+    layout->addWidget(tabs_, 1);
+
+    log_ = new QPlainTextEdit;
+    log_->setReadOnly(true);
+    log_->setMaximumBlockCount(500);
+    log_->setMaximumHeight(132);
+    log_->hide();
+    layout->addWidget(log_);
+    progress_ = new QProgressBar;
+    progress_->hide();
+    layout->addWidget(progress_);
+    status_ = new QLabel;
+    status_->setObjectName("batchStatus");
+    status_->setWordWrap(true);
+    layout->addWidget(status_);
+
+    auto* buttons = new QHBoxLayout;
+    report_ = new QPushButton("Open batch report");
+    report_->setObjectName("batchOpenReport");
+    report_->setEnabled(false);
+    start_ = new QPushButton("Start batch scan");
+    start_->setObjectName("batchStartScan");
+    stop_ = new QPushButton("Stop after this recording");
+    stop_->setObjectName("batchStopScan");
+    auto* close = new QPushButton("Close");
+    buttons->addWidget(report_);
+    buttons->addStretch();
+    buttons->addWidget(stop_);
+    buttons->addWidget(start_);
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+    for (auto* button : {report_, start_, stop_, close}) button->setAutoDefault(false);
+    connect(close, &QPushButton::clicked, this, &BatchScanDialog::reject);
+    connect(start_, &QPushButton::clicked, this, &BatchScanDialog::startScan);
+    connect(stop_, &QPushButton::clicked, this, &BatchScanDialog::requestStop);
+    connect(report_, &QPushButton::clicked, this, [this] {
+        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(mainReport(runningOutput_))))
+            status_->setText("Could not open the batch report.");
+    });
+    connect(&process_, &QProcess::readyReadStandardOutput, this, &BatchScanDialog::readOutput);
+    connect(&process_, &QProcess::readyReadStandardError, this, &BatchScanDialog::readOutput);
+    connect(&process_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exit) {
+        readOutput();
+        finish(job_, code, exit == QProcess::CrashExit ? QStringLiteral("The batch scanner stopped unexpectedly.") : QString());
+    });
+    connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            finish(job_, -1, QString("Could not start SeleneWatchCli. %1").arg(process_.errorString()));
+    });
+    applyWatchDefaults();
+    updateControls();
+}
+
+BatchScanDialog::~BatchScanDialog()
+{
+    // QProcess may report completion while shutting down its child. A window
+    // being destroyed has no UI left to update.
+    QObject::disconnect(&process_, nullptr, this, nullptr);
+}
+
+QWidget* BatchScanDialog::recordingPage()
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    auto* directory = new QHBoxLayout;
+    root_ = new QLineEdit;
+    root_->setObjectName("batchInputRoot");
+    root_->setPlaceholderText("Root directory containing recordings");
+    root_->setAccessibleName("Recording root directory");
+    auto* browse = new QPushButton("Browse…");
+    auto* list = new QPushButton("List recordings");
+    list->setObjectName("batchListRecordings");
+    browse->setAutoDefault(false);
+    list->setAutoDefault(false);
+    directory->addWidget(root_, 1);
+    directory->addWidget(browse);
+    directory->addWidget(list);
+    layout->addLayout(directory);
+    recordings_ = new QTreeWidget;
+    recordings_->setObjectName("batchRecordingTree");
+    recordings_->setHeaderLabels({"Folder / recording", "Format", "Duration", "Resolution", "Frames", "Status"});
+    recordings_->setAlternatingRowColors(true);
+    recordings_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    for (int col = 1; col <= 4; ++col) recordings_->header()->setSectionResizeMode(col, QHeaderView::ResizeToContents);
+    layout->addWidget(recordings_, 1);
+    selection_ = new QLabel;
+    layout->addWidget(selection_);
+
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getExistingDirectory(this, "Choose recording root directory", pathText(root_));
+        if (path.isEmpty()) return;
+        root_->setText(QDir::toNativeSeparators(path));
+        inspect();
+    });
+    connect(list, &QPushButton::clicked, this, &BatchScanDialog::inspect);
+    connect(root_, &QLineEdit::returnPressed, this, &BatchScanDialog::inspect);
+    connect(root_, &QLineEdit::textChanged, this, &BatchScanDialog::updateControls);
+    selectionTimer_.setSingleShot(true);
+    connect(&selectionTimer_, &QTimer::timeout, this, &BatchScanDialog::updateControls);
+    connect(recordings_, &QTreeWidget::itemChanged, this, [this] { selectionTimer_.start(); });
+    return page;
+}
+
+QWidget* BatchScanDialog::detectionPage()
+{
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    auto* page = new QWidget;
+    scroll->setWidget(page);
+    settingsForm_ = new QFormLayout(page);
+    auto* form = settingsForm_;
+    watch_ = new QComboBox;
+    watch_->setObjectName("batchWatch");
+    watch_->addItems({"Flashes", "Shadows / crossings"});
+    form->addRow("Watch", watch_);
+    k_ = number(form, "Sensitivity K", 0.01, 1000000);
+    tune_ = option(form, "Auto-tune K for each recording");
+    tune_->setToolTip("Use the sensitivity as the centre of the tuning search. After tuning, the scan starts from the first frame.");
+    tuneSeconds_ = number(form, "Tuning window (s)", 0.1, 3600, 1);
+    tuneSeconds_->setValue(15);
+    capK_ = option(form, "Allow further rounds up to a K ceiling");
+    maxK_ = number(form, "K ceiling", 0.01, 1000000);
+    maxK_->setValue(20);
+    fallbackK_ = option(form, "Use configured K for recordings too short to auto-tune");
+    fallbackK_->setToolTip("Applies when the whole file is shorter than 80% of the tuning window. Background learning stays as set below.");
+    minPixels_ = integer(form, "Minimum patch pixels", 1, std::numeric_limits<int>::max());
+    maxPixels_ = integer(form, "Maximum patch pixels", 1, std::numeric_limits<int>::max());
+    box_ = number(form, "Maximum box / patch ratio", 1, 1000000);
+    oneFrame_ = option(form, "Trigger on one frame");
+    stabilize_ = option(form, "Stabilize detection");
+    warmup_ = option(form, "Learn the initial background", true);
+    reference_ = number(form, "Background reference time (s)", 0.001, 3600, 3);
+    minNoise_ = number(form, "Minimum noise (ADU)", 0.001, 65535, 3);
+    brightnessCeiling_ = number(form, "Ignore background brighter than (%)", 0, 100);
+    brightnessCeiling_->setToolTip("Set to 0 to watch at every brightness.");
+    darkening_ = number(form, "Large-darkening frame share (%)", 0, 100);
+    darkening_->setToolTip("Set to 0 to use compact shadow patches only.");
+    filter_ = option(form, "Filter out lunar edge artifacts");
+    connect(watch_, &QComboBox::currentIndexChanged, this, &BatchScanDialog::applyWatchDefaults);
+    connect(tune_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
+    connect(capK_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
+    return scroll;
+}
+
+QWidget* BatchScanDialog::outputPage(const QString& outputRoot)
+{
+    auto* page = new QWidget;
+    auto* form = new QFormLayout(page);
+    auto* directory = new QHBoxLayout;
+    const QString name = "batch-" + utcStamp(std::chrono::system_clock::now());
+    output_ = new QLineEdit(QDir::toNativeSeparators(QDir(outputRoot).filePath("batches/" + name)));
+    output_->setObjectName("batchOutputFolder");
+    auto* browse = new QPushButton("Browse…");
+    browse->setAutoDefault(false);
+    directory->addWidget(output_, 1);
+    directory->addWidget(browse);
+    form->addRow("Output folder", directory);
+    resume_ = option(form, "Resume an interrupted batch in this folder");
+    resume_->setToolTip("Use the original recording selection and detection settings.");
+    saveClips_ = option(form, "Save clips and evidence");
+    saveClips_->setToolTip("Leave off for a scan-only batch with reports and candidate counts.");
+    openReport_ = option(form, "Open report when finished", true);
+    openReport_->setObjectName("batchOpenWhenFinished");
+    const auto capture = defaultCaptureSettings(Watch::MoonFlashes);
+    history_ = number(form, "Clip history (s)", 0, 600);
+    history_->setValue(capture.historySeconds);
+    post_ = number(form, "Quiet time after trigger (s)", 0.01, 3600);
+    post_->setValue(capture.postSeconds);
+    maxPost_ = number(form, "Maximum time after trigger (s)", 0.01, 3600);
+    maxPost_->setValue(capture.maxPostSeconds);
+    lunarSolve_ = option(form, "Try offline lunar plate solving on flash worksheets", true);
+    memory_ = integer(form, "RAM ceiling (MiB)", 16, 65536);
+    memory_->setValue(static_cast<int>(capture.memoryBytes / (1024 * 1024)));
+    reserve_ = integer(form, "Disk reserve for clips (GiB)", 0, 100000);
+    reserve_->setValue(static_cast<int>(capture.diskReserveBytes / (uint64_t{1024} * 1024 * 1024)));
+    fps_ = number(form, "Fallback frame rate (fps)", 0.001, 1000000, 3);
+    fps_->setValue(30);
+    fps_->setToolTip("If a file has no timing information, use this rate for its duration and scan.");
+    connect(fps_, &QDoubleSpinBox::valueChanged, this, [this] {
+        inspectedRoot_.clear();
+        if (job_ == Job::Idle && recordings_->topLevelItemCount())
+            status_->setText("List recordings again to apply the new fallback frame rate.");
+        updateControls();
+    });
+    connect(saveClips_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getExistingDirectory(this, "Choose batch output folder", pathText(output_));
+        if (!path.isEmpty()) output_->setText(QDir::toNativeSeparators(path));
+    });
+    return page;
+}
+
+void BatchScanDialog::applyWatchDefaults()
+{
+    const bool flashes = watch_->currentIndex() == 0;
+    const auto settings = defaultDetectionSettings(flashes ? Watch::MoonFlashes : Watch::MoonShadows);
+    k_->setValue(settings.sigma);
+    minPixels_->setValue(settings.minPixels);
+    maxPixels_->setValue(settings.patchMaxPixels());
+    box_->setValue(settings.patchMaxBoxRatio());
+    oneFrame_->setChecked(settings.oneFrame);
+    stabilize_->setChecked(settings.stabilizeDetection);
+    warmup_->setChecked(true);
+    reference_->setValue(settings.referenceTimeConstantSeconds);
+    minNoise_->setValue(settings.minNoiseAdu);
+    brightnessCeiling_->setValue(100 * settings.ignoreAboveShare);
+    darkening_->setValue(100 * settings.darkeningShare);
+    filter_->setChecked(settings.filterLunarArtifacts);
+    settingsForm_->setRowVisible(brightnessCeiling_, flashes);
+    settingsForm_->setRowVisible(darkening_, !flashes);
+    settingsForm_->setRowVisible(filter_, !flashes);
+    updateControls();
+}
+
+void BatchScanDialog::updateControls()
+{
+    const bool idle = job_ == Job::Idle;
+    const auto count = selectedRecordings().size();
+    selection_->setText(QString("%1 recording(s) selected").arg(count));
+    tabs_->setEnabled(idle);
+    start_->setEnabled(idle && !inspectedRoot_.isEmpty() && pathText(root_) == inspectedRoot_ && count > 0);
+    stop_->setEnabled(job_ == Job::Scan && !stopRequested_);
+    tuneSeconds_->setEnabled(tune_->isChecked());
+    capK_->setEnabled(tune_->isChecked());
+    fallbackK_->setEnabled(tune_->isChecked());
+    maxK_->setEnabled(tune_->isChecked() && capK_->isChecked());
+    for (auto* field : {history_, post_, maxPost_}) field->setEnabled(saveClips_->isChecked());
+    reserve_->setEnabled(saveClips_->isChecked());
+    lunarSolve_->setEnabled(saveClips_->isChecked() && watch_->currentIndex() == 0);
+}
+
+void BatchScanDialog::inspect()
+{
+    if (job_ != Job::Idle) return;
+    const auto root = pathText(root_);
+    if (!QFileInfo(root).isDir())
+    {
+        status_->setText("Choose an existing recording root directory.");
+        return;
+    }
+    inspectedRoot_ = root;
+    recordings_->clear();
+    status_->setText("Reading recording formats and durations…");
+    progress_->setRange(0, 0);
+    progress_->show();
+    QStringList args{"inspect", QDir(root).absolutePath(), "--recursive", "--fallback-fps", QString::number(fps_->value())};
+    if (pathText(output_) != root && !pathText(output_).isEmpty()) args << "--output" << pathText(output_);
+    launch(Job::Inspect, args);
+}
+
+void BatchScanDialog::showRecordings()
+{
+    const auto doc = QJsonDocument::fromJson(inspection_);
+    if (!doc.object().value("recordings").isArray())
+    {
+        status_->setText("SeleneWatchCli did not return a recording list.");
+        return;
+    }
+    const QSignalBlocker blocker(recordings_);
+    QHash<QString, QTreeWidgetItem*> folders;
+    int readableCount = 0;
+    for (const auto& entry : doc.object().value("recordings").toArray())
+    {
+        const auto row = entry.toObject();
+        const auto path = row.value("path").toString();
+        const auto folder = QFileInfo(row.value("relative_path").toString()).path();
+        auto*& group = folders[folder];
+        if (!group)
+        {
+            group = new QTreeWidgetItem(recordings_, {folder == "." ? QStringLiteral("Root folder") : QDir::toNativeSeparators(folder)});
+            group->setFlags(group->flags() | Qt::ItemIsAutoTristate | Qt::ItemIsUserCheckable);
+            group->setCheckState(0, Qt::Unchecked);
+            group->setExpanded(true);
+        }
+        const bool readable = row.value("readable").toBool();
+        QString format = row.value("container").toString();
+        if (readable) format += QString(" · %1 · %2-bit").arg(row.value("pixel_format").toString()).arg(row.value("significant_bits").toInt());
+        const auto why = row.value("error").toString();
+        auto* item = new QTreeWidgetItem(group, {QFileInfo(path).fileName(), format,
+            readable ? QString::number(row.value("duration_seconds").toDouble(), 'f', 1) + " s" : QString(),
+            readable ? QString("%1 × %2").arg(row.value("width").toInt()).arg(row.value("height").toInt()) : QString(),
+            readable ? QString::number(row.value("frames").toInt()) : QString(), why});
+        item->setToolTip(0, QDir::toNativeSeparators(path));
+        item->setToolTip(5, why);
+        if (readable)
+        {
+            item->setData(0, Qt::UserRole, path);
+            item->setCheckState(0, Qt::Checked);
+            ++readableCount;
+        }
+        else item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
+    }
+    for (auto* group : folders)
+    {
+        if (group->checkState(0) == Qt::Unchecked)
+            group->setFlags(group->flags() & ~Qt::ItemIsUserCheckable);
+    }
+    status_->setText(readableCount ? "Select the recordings to scan, then check Detection and Output."
+                                   : "No readable SER or uncompressed AVI recordings were found.");
+}
+
+QStringList BatchScanDialog::selectedRecordings() const
+{
+    QStringList paths;
+    for (int i = 0; i < recordings_->topLevelItemCount(); ++i)
+    {
+        const auto* folder = recordings_->topLevelItem(i);
+        for (int j = 0; j < folder->childCount(); ++j)
+        {
+            const auto* item = folder->child(j);
+            if (item->checkState(0) == Qt::Checked && item->data(0, Qt::UserRole).isValid())
+                paths << item->data(0, Qt::UserRole).toString();
+        }
+    }
+    paths.sort(Qt::CaseSensitive);
+    return paths;
+}
+
+QStringList BatchScanDialog::detectionArguments() const
+{
+    const bool flashes = watch_->currentIndex() == 0;
+    QStringList args{"--watch", flashes ? "flashes" : "crossings",
+        "--k", QString::number(k_->value()), "--min-pixels", QString::number(minPixels_->value()),
+        "--max-pixels", QString::number(maxPixels_->value()), "--max-box-ratio", QString::number(box_->value()),
+        "--ref-time", QString::number(reference_->value()), "--min-noise-adu", QString::number(minNoise_->value()),
+        "--fallback-fps", QString::number(fps_->value()), "--memory-mib", QString::number(memory_->value()),
+        oneFrame_->isChecked() ? "--one-frame" : "--two-frame", stabilize_->isChecked() ? "--stabilize" : "--no-stabilize"};
+    if (!warmup_->isChecked()) args << "--no-warmup";
+    if (flashes) args << "--ignore-above" << QString::number(brightnessCeiling_->value() / 100);
+    else
+    {
+        args << "--darkening-share" << QString::number(darkening_->value() / 100);
+        if (filter_->isChecked()) args << "--filter-lunar-artifacts";
+    }
+    if (tune_->isChecked())
+    {
+        args << "--auto-tune-k" << "--auto-tune-seconds" << QString::number(tuneSeconds_->value());
+        if (capK_->isChecked()) args << "--auto-tune-max-k" << QString::number(maxK_->value());
+        if (fallbackK_->isChecked()) args << "--short-recording-fallback";
+    }
+    if (saveClips_->isChecked())
+    {
+        args << "--history-seconds" << QString::number(history_->value()) << "--post-seconds" << QString::number(post_->value())
+             << "--max-post-seconds" << QString::number(maxPost_->value()) << "--disk-reserve-gib" << QString::number(reserve_->value());
+        if (!flashes || !lunarSolve_->isChecked()) args << "--no-lunar-solve";
+    }
+    else args << "--scan-only";
+    return args;
+}
+
+void BatchScanDialog::startScan()
+{
+    if (job_ != Job::Idle || inspectedRoot_ != pathText(root_)) return;
+    const auto paths = selectedRecordings();
+    if (paths.isEmpty()) return;
+    if (minPixels_->value() > maxPixels_->value() || (saveClips_->isChecked() && post_->value() > maxPost_->value()))
+    {
+        status_->setText("Check that the maximum patch size and maximum clip tail are at least their corresponding minimums.");
+        return;
+    }
+    const auto destination = pathText(output_);
+    if (destination.isEmpty() || !scratch_.isValid() || !QDir().mkpath(destination))
+    {
+        status_->setText("Choose a writable output folder.");
+        return;
+    }
+    const QDir output(destination);
+    const auto manifest = output.filePath("batch-inputs.json");
+    const auto checkpoint = output.filePath("batch_summary.json");
+    const auto selection = QJsonArray::fromStringList(paths);
+    const bool hasManifest = QFileInfo::exists(manifest);
+    bool sameSelection = false;
+    if (hasManifest)
+    {
+        QFile saved(manifest);
+        sameSelection = saved.open(QIODevice::ReadOnly)
+            && QJsonDocument::fromJson(saved.readAll()).array() == selection;
+    }
+    if (resume_->isChecked())
+    {
+        if (!QFileInfo::exists(checkpoint) || !sameSelection)
+        {
+            status_->setText("Resume requires the original batch output folder and recording selection.");
+            return;
+        }
+    }
+    else
+    {
+        if (QFileInfo::exists(checkpoint) || QFileInfo::exists(mainReport(destination)) || (hasManifest && !sameSelection))
+        {
+            status_->setText("This folder already contains a batch. Choose a new folder or select Resume.");
+            return;
+        }
+        if (!hasManifest)
+        {
+            QSaveFile file(manifest);
+            const auto bytes = QJsonDocument(selection).toJson(QJsonDocument::Indented);
+            if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+            {
+                status_->setText("Could not save the selected recording list in the output folder.");
+                return;
+            }
+        }
+    }
+    runningOutput_ = output.absolutePath();
+    stopPath_ = scratch_.filePath("stop");
+    if (QFileInfo::exists(stopPath_) && !QFile::remove(stopPath_))
+    {
+        status_->setText("Could not clear the previous stop request.");
+        return;
+    }
+    stopRequested_ = false;
+    report_->setEnabled(false);
+    log_->clear();
+    log_->show();
+    progress_->setRange(0, static_cast<int>(paths.size()));
+    progress_->setValue(0);
+    progress_->show();
+    status_->setText("Scanning selected recordings…");
+    QStringList args{"scan", "--input-list", manifest, "--output", runningOutput_, "--stop-file", stopPath_};
+    args << detectionArguments();
+    if (resume_->isChecked()) args << "--resume";
+    launch(Job::Scan, args);
+}
+
+void BatchScanDialog::requestStop()
+{
+    if (job_ != Job::Scan || stopRequested_) return;
+    QFile marker(stopPath_);
+    if (!marker.open(QIODevice::WriteOnly))
+    {
+        status_->setText("Could not request a stop. The batch is still running.");
+        return;
+    }
+    marker.close();
+    stopRequested_ = true;
+    status_->setText("Stopping after the current recording finishes.");
+    updateControls();
+}
+
+void BatchScanDialog::launch(Job job, const QStringList& arguments)
+{
+    job_ = job;
+    inspection_.clear();
+    diagnostics_.clear();
+    pendingLine_.clear();
+    updateControls();
+    const auto directory = QDir(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_WIN
+    const auto executable = directory.filePath("SeleneWatchCli.exe");
+#else
+    const auto executable = directory.filePath("SeleneWatchCli");
+#endif
+    process_.start(executable, arguments);
+}
+
+void BatchScanDialog::readOutput()
+{
+    const auto output = process_.readAllStandardOutput();
+    const auto errors = process_.readAllStandardError();
+    if (job_ == Job::Inspect)
+    {
+        inspection_ += output;
+        diagnostics_ += errors;
+        return;
+    }
+    if (job_ != Job::Scan) return;
+    if (!errors.isEmpty()) log_->appendPlainText(QString::fromUtf8(errors).trimmed());
+    pendingLine_ += output;
+    static const QRegularExpression completed(R"(^\[(\d+)/(\d+)\] )");
+    for (auto newline = pendingLine_.indexOf('\n'); newline >= 0; newline = pendingLine_.indexOf('\n'))
+    {
+        const auto line = QString::fromUtf8(pendingLine_.left(newline)).trimmed();
+        pendingLine_.remove(0, newline + 1);
+        const auto match = completed.match(line);
+        if (match.hasMatch()) progress_->setValue(match.captured(1).toInt());
+        log_->appendPlainText(line);
+    }
+}
+
+void BatchScanDialog::finish(Job job, int code, const QString& error)
+{
+    job_ = Job::Idle;
+    progress_->hide();
+    if (job == Job::Inspect)
+    {
+        if (code == 0 && error.isEmpty()) showRecordings();
+        else status_->setText(error.isEmpty() ? QString::fromUtf8(diagnostics_).trimmed() : error);
+    }
+    else if (job == Job::Scan)
+    {
+        if (!pendingLine_.isEmpty()) log_->appendPlainText(QString::fromUtf8(pendingLine_));
+        const bool hasReport = QFileInfo::exists(mainReport(runningOutput_));
+        report_->setEnabled(hasReport);
+        if (!error.isEmpty()) status_->setText(error);
+        else if (code == 4) status_->setText("Batch stopped. Completed recordings are available in the report.");
+        else if (code == 3) status_->setText("Batch finished. Some recordings need a manual K.");
+        else if (code == 0) status_->setText("Batch finished.");
+        else status_->setText("Batch finished with errors. See the scanner log for details.");
+        if (hasReport && error.isEmpty() && (code == 0 || code == 3) && openReport_->isChecked()) report_->click();
+    }
+    updateControls();
+}
+
+void BatchScanDialog::reject()
+{
+    if (job_ == Job::Scan)
+    {
+        requestStop();
+        return;
+    }
+    if (job_ == Job::Inspect)
+    {
+        process_.kill();
+        return;
+    }
+    QDialog::reject();
+}

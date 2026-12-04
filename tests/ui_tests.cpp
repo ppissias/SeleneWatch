@@ -1,5 +1,6 @@
 #include "watch_folders.h"
 #include "ui/detection_panel.h"
+#include "ui/batch_scan_dialog.h"
 #include "ui/capture_storage_dialog.h"
 #include "ui/display_panel.h"
 #include "ui/widgets/timelapse_stack_strip.h"
@@ -36,6 +37,9 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
@@ -71,6 +75,7 @@
 #include <QtWidgets/QTableWidget>
 #include <QtWidgets/QTextBrowser>
 #include <QtWidgets/QToolButton>
+#include <QtWidgets/QTreeWidget>
 #include <QtWidgets/QToolTip>
 #include <QtWidgets/QWhatsThis>
 #include <QtWidgets/QStyleFactory>
@@ -157,6 +162,7 @@ private slots:
     void theSlowSkyKeepsATimelapseWhileMonitoring();
     void everyControlFitsOnASmallLaptopScreen();
     void darkeningIsForTheMoonOnly();
+    void batchScansOnlyTheSelectedRecordings();
     void shadowsUseTheLimitsAtTheTop();
     void everyControlHasHelp();
     void thePhoneStatusPageIsOffUntilAsked();
@@ -1283,6 +1289,63 @@ void UiTest::everyControlFitsOnASmallLaptopScreen()
 
 // Feature-31 (after Feature-22): darkening is the shadows' watch and only
 // theirs, the brightness ceiling the flashes' only, whatever was saved.
+void UiTest::batchScansOnlyTheSelectedRecordings()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QDir root(directory.path());
+    QVERIFY(root.mkpath("first night"));
+    QVERIFY(root.mkpath("second night"));
+    const auto selected = root.filePath("first night/moon.ser");
+    {
+        QFile file(selected);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        Frame frame;
+        frame.width = 64;
+        frame.height = 48;
+        frame.data.assign(64 * 48, 10);
+        frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::seconds{1700000000};
+        QString error;
+        SerWriter writer(file);
+        QVERIFY2(writer.start(frame, "TEST: batch recording", error), qPrintable(error));
+        for (int i = 0; i < 10; ++i)
+        {
+            QVERIFY2(writer.append(frame, error), qPrintable(error));
+            frame.timestamp += std::chrono::milliseconds{100};
+            ++frame.frameIndex;
+        }
+        QVERIFY2(writer.finish(error), qPrintable(error));
+    }
+    QVERIFY(QFile::copy(selected, root.filePath("second night/moon.ser")));
+    const auto destination = root.filePath("batch output");
+    MainWindow window(nullptr, destination);
+    window.show();
+    auto* entry = window.findChild<QAction*>("batchScanAction");
+    QVERIFY(entry);
+    entry->trigger();
+    auto* dialog = window.findChild<BatchScanDialog*>("batchScanDialog");
+    QVERIFY(dialog);
+    dialog->findChild<QLineEdit*>("batchInputRoot")->setText(root.path());
+    dialog->findChild<QLineEdit*>("batchOutputFolder")->setText(destination);
+    dialog->findChild<QCheckBox*>("batchOpenWhenFinished")->setChecked(false);
+    auto* tree = dialog->findChild<QTreeWidget*>("batchRecordingTree");
+    dialog->findChild<QPushButton*>("batchListRecordings")->click();
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 2, 10000);
+    QCOMPARE(tree->topLevelItem(0)->child(0)->text(0), QString("moon.ser"));
+    QVERIFY(tree->topLevelItem(0)->child(0)->text(1).contains("Mono8"));
+    QCOMPARE(tree->topLevelItem(1)->checkState(0), Qt::Checked);
+    tree->topLevelItem(1)->setCheckState(0, Qt::Unchecked);
+    auto* start = dialog->findChild<QPushButton*>("batchStartScan");
+    QVERIFY(start->isEnabled());
+    start->click();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog->findChild<QPushButton*>("batchOpenReport")->isEnabled(), 10000);
+    const auto report = QJsonDocument::fromJson(text(destination + "/batch_summary.json").toUtf8()).object();
+    const auto rows = report.value("recordings").toArray();
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.at(0).toObject().value("input_path").toString(), selected);
+    QVERIFY(text(destination + "/batch_report.html").contains("recording-reports/"));
+}
+
 void UiTest::darkeningIsForTheMoonOnly()
 {
     DetectionPanel panel;

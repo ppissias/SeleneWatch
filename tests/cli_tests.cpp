@@ -276,6 +276,7 @@ private slots:
     void settingsPrecedenceAndReadOnlyQSettings();
     void invalidConfigReportsField();
     void recursiveDiscoverySkipsOutputAndWatchFolders();
+    void inspectSelectedRecordingsStopAndResumeWithReports();
     void scanOnlyAndFullModeFlashParity();
     void failedClipExportCanBeResumed();
     void crossingsDetectionAndObjectLimitsOnAvi();
@@ -295,6 +296,82 @@ void CliTests::initTestCase()
     QCoreApplication::setApplicationName(settingsAppName_);
     QSettings().clear();
     QSettings().sync();
+}
+
+void CliTests::inspectSelectedRecordingsStopAndResumeWithReports()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QDir root(directory.path());
+    QVERIFY(root.mkpath("first night"));
+    QVERIFY(root.mkpath("second night"));
+    QString writeError;
+    QVERIFY2(writeSyntheticSer(root.filePath("first night/moon.ser"), 64, 48, 20, 10, 30, {}, writeError), qPrintable(writeError));
+    QVERIFY2(writeSyntheticSer(root.filePath("second night/moon.ser"), 64, 48, 20, 10, 30, {}, writeError), qPrintable(writeError));
+    {
+        QFile bad(root.filePath("second night/unreadable.avi"));
+        QVERIFY(bad.open(QIODevice::WriteOnly));
+        QCOMPARE(bad.write("unreadable"), 10);
+    }
+    QString output, errors;
+    QTextStream out(&output), err(&errors);
+    QCOMPARE(runCli({"SeleneWatchCli", "inspect", directory.path(), "--recursive"}, out, err), CliExitCode::Ok);
+    const auto files = QJsonDocument::fromJson(output.toUtf8()).object().value("recordings").toArray();
+    QCOMPARE(files.size(), 3);
+    QCOMPARE(files.at(0).toObject().value("width").toInt(), 64);
+    QCOMPARE(files.at(0).toObject().value("container").toString(), QString("SER"));
+    QVERIFY(files.at(0).toObject().value("duration_seconds").toDouble() > 0);
+    QVERIFY(!files.at(2).toObject().value("readable").toBool());
+    QVERIFY(!files.at(2).toObject().value("error").toString().isEmpty());
+
+    const auto list = root.filePath("selected.json");
+    {
+        QFile file(list);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("[\"first night/moon.ser\", \"second night/moon.ser\"]") > 0);
+    }
+    const auto stop = root.filePath("stop");
+    { QFile marker(stop); QVERIFY(marker.open(QIODevice::WriteOnly)); }
+    const auto destination = root.filePath("batch");
+    const QStringList command{"SeleneWatchCli", "scan", "--input-list", list, "--scan-only", "--output", destination, "--stop-file", stop};
+    QCOMPARE(runCli(command, out, err), CliExitCode::Stopped);
+    QDir batch(destination);
+    auto checkpoint = readJsonFile(batch.filePath("batch_summary.json"));
+    QVERIFY(checkpoint.value("interrupted").toBool());
+    QCOMPARE(checkpoint.value("selected_recordings").toInt(), 2);
+    QVERIFY(checkpoint.value("recordings").toArray().isEmpty());
+    QVERIFY(QFile::remove(stop));
+    QCOMPARE(runCli(command + QStringList{"--resume"}, out, err), CliExitCode::Ok);
+    checkpoint = readJsonFile(batch.filePath("batch_summary.json"));
+    QVERIFY(!checkpoint.value("interrupted").toBool());
+    QCOMPARE(checkpoint.value("recordings").toArray().size(), 2);
+    QFile index(batch.filePath("batch_report.html"));
+    QVERIFY(index.open(QIODevice::ReadOnly));
+    const auto html = index.readAll();
+    const auto pages = QDir(batch.filePath("recording-reports")).entryList({"*.html"}, QDir::Files);
+    QCOMPARE(pages.size(), 2);
+    for (const auto& page : pages)
+    {
+        const auto relative = "recording-reports/" + page;
+        QVERIFY(html.contains(relative.toUtf8()));
+        QFile report(batch.filePath(relative));
+        QVERIFY(report.open(QIODevice::ReadOnly));
+        const auto contents = report.readAll();
+        QVERIFY(contents.contains("../batch_report.html"));
+        QVERIFY(contents.contains("--accent:#86e0c4"));
+    }
+
+    const auto fallbackOutput = root.filePath("short recording batch");
+    const QStringList shortCommand{"SeleneWatchCli", "scan", root.filePath("first night/moon.ser"), "--scan-only",
+        "--auto-tune-k", "--auto-tune-seconds", "15", "--k", "7", "--short-recording-fallback", "--output", fallbackOutput};
+    QCOMPARE(runCli(shortCommand, out, err), CliExitCode::Ok);
+    const auto fallback = readJsonFile(QDir(fallbackOutput).filePath("batch_summary.json"));
+    const auto shortResult = fallback.value("recordings").toArray().at(0).toObject();
+    QVERIFY(shortResult.value("used_fallback_k").toBool());
+    QVERIFY(!shortResult.value("auto_tuned").toBool());
+    QCOMPARE(shortResult.value("used_k").toDouble(), 7.0);
+    QCOMPARE(shortResult.value("frames_processed").toInt(), 20);
+    QVERIFY(fallback.value("auto_tune").toObject().value("short_recording_fallback").toBool());
 }
 
 void CliTests::cleanupTestCase()
@@ -738,13 +815,14 @@ void CliTests::autoTuneKQuietAndNeedsManualK()
         const int rc = runCli({
             "SeleneWatchCli", "scan", noisySer, "--watch", "flashes", "--scan-only",
             "--ref-time", "1.0", "--auto-tune-k", "--auto-tune-seconds", "3.0",
-            "--output", outManual
+            "--short-recording-fallback", "--output", outManual
         }, out, err);
         QCOMPARE(rc, CliExitCode::NeedsManualK);
         const QJsonObject json = readJsonFile(QDir(outManual).filePath("batch_summary.json"));
         QCOMPARE(json.value("summary").toObject().value("needs_manual_k").toInt(), 1);
         const QJsonObject rec = json.value("recordings").toArray().first().toObject();
         QCOMPARE(rec.value("status").toString(), QStringLiteral("needs_manual_k"));
+        QVERIFY(!rec.value("used_fallback_k").toBool());
         QVERIFY(!rec.value("auto_tune_note").toString().isEmpty());
         QVERIFY(!rec.value("tune_rows").toArray().isEmpty());
 

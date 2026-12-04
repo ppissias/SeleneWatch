@@ -4201,3 +4201,22 @@ High-magnification lunar recordings can produce dark patches at the sensor edge 
 - In the 500-frame lunar replay with injected events, subpixel stabilization recovered 8 of 11 injected shadows at K 12 and 4 of 11 injected flashes at K 6, matching the earlier runs at those thresholds. On `Moon_200059.avi`, the aligned 15-second tuning pass selected K 11. The second pass scanned all 1,883 frames with filtering enabled and reported four unflagged candidates.
 - Across three warmed scan-only passes per build with the same settings, the median elapsed time on Copernicus was 7.60 s before and 7.96 s after the change. On the full Moon recording it was 2.08 s before and 2.15 s after. These measurements include input and detection time.
 - All 28 Release test suites passed, covering the GUI and CLI setting, rejection before clip capture, an accepted candidate on the same frame, saved comparison images, and invalidation of an interrupted tuning measurement. The GUI end-to-end run also captured synthetic lunar events and an injected event in a real lunar recording.
+
+## Feature-65 — Batch scanning from the desktop and linked recording reports
+
+The observer can scan an archive for flashes or shadows without opening the recordings one by one. The desktop uses the same bundled scanner as someone working at the command line.
+
+### Workflow and report
+
+- **Session → Batch scan recordings…** opens a window that can stay open alongside the main window. Its **Recordings** tab lists readable and unreadable SER and AVI files in the chosen root and its subfolders. Folder and file check boxes select the inputs. Each row shows the format, duration, resolution, and frame count, or the reader's error.
+- **Detection** starts from the selected watch's defaults. The observer can set K or tune per recording, change the patch and confirmation limits, stabilization, the background settings and that watch's brightness or edge options. **Output** selects scan-only or saved evidence, the destination, and capture limits. The scanner runs separately from acquisition.
+- The CLI accepts the selected paths in a JSON list and supplies `inspect` for the file table. The GUI streams progress, can stop after the current recording, and can resume the same selection and settings from the checkpoint. Resume still retries recordings without a successful outcome.
+- The batch index shows the scan settings, totals, manual-K results and candidate patches. It links to a same-theme page for each recording with a result, including scan-only, quiet and unreadable recordings. If saved, the evidence report is linked from both the index and the recording page. The pages all open offline.
+- With **Use configured K for recordings too short to auto-tune** or `--short-recording-fallback` enabled, a file with less total footage than the minimum tuning span uses the observer's configured K. The report identifies the fallback. Longer, noisy recordings still need a quiet measured K or a manual choice. The background learning setting applies in both cases.
+
+### Verification
+
+- The flash sweep used the same 30 recordings across 12 nights as the crossing sweep. It used stabilization, one-frame triggering, a K centre of 6, patches from 8 to 400 pixels and a 30% background brightness ceiling. Ten files completed on the original 15-second tuning window, producing 26 candidate patches. Retrying short or noisy files with an 8-second window where needed and a ceiling of K=20 gave 25 completed scans in total, 62 patches on 38 frames, and 13 recordings with zero candidates. Five recordings still needed manual K. A separate NASA lunar impact positive control was recovered.
+- The two NELIOTA test files span 0.25 s and 3.07 s. At K=6, the short-recording fallback scanned both and preserved the chosen learning setting. With learning disabled for the test, it recovered the visible flash in each file and saved two clips containing three triggered patches.
+- Automated coverage checks metadata discovery, a bad file, selected paths with spaces, a cooperative stop and resume, links for duplicate filenames, short-file fallback, and folder deselection through the real desktop window.
+- The Release x64 build and all 28 CTest suites passed. The Windows end-to-end run opened the batch dialog and recovered three candidate patches from the two NELIOTA fixtures. A separate CLI run stopped after one completed recording and reused its checkpoint on resume.

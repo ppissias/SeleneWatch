@@ -8,6 +8,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 
@@ -269,12 +270,14 @@ QString cliUsageText()
         "Usage:\n"
         "  SeleneWatchCli scan <file-or-folder>... [options]\n"
         "  SeleneWatchCli tune <file-or-folder>... [options]\n"
+        "  SeleneWatchCli inspect <file-or-folder>... [--recursive]\n"
         "  SeleneWatchCli profiles [--watch <watch>]\n"
         "  SeleneWatchCli --help | --version\n"
         "\n"
         "Commands:\n"
         "  scan      Run detection on one or more .ser/.avi recordings or folders.\n"
         "  tune      Run K auto-tune only and print the tested K rows and recommendation.\n"
+        "  inspect   List recording metadata as JSON without running detection.\n"
         "  profiles  List named detection profiles saved in the SeleneWatch GUI.\n"
         "\n"
         "Watch & Input Options:\n"
@@ -282,10 +285,12 @@ QString cliUsageText()
         "                             sky, or sky-slow. Default: flashes.\n"
         "  -r, --recursive            Scan folders recursively (skips --output and existing\n"
         "                             SeleneWatch watch/clip folders containing event.txt/session.txt).\n"
+        "  --input-list <file.json>    Add paths from a UTF-8 JSON array of strings.\n"
         "  -o, --output <dir>         Output directory for batch reports and full-mode watch folders.\n"
         "  --scan-only                Report candidates without writing .ser clips, overviews, or\n"
         "                             per-recording watch folders.\n"
         "  --keep-empty               In full mode, keep watch folders for 0-candidate recordings.\n"
+        "  --stop-file <path>          Stop a scan between recordings when this file appears.\n"
         "  --resume, --skip-existing  Reuse completed, unchanged recordings when settings\n"
         "                             match the batch checkpoint. Retry failed recordings.\n"
         "  --fallback-fps <fps>       Nominal FPS when a recording lacks timestamps/rate (default: 30).\n"
@@ -319,6 +324,7 @@ QString cliUsageText()
         "  --auto-tune-k              Estimate quiet K per recording using AutoTuneWatch + chooseK.\n"
         "                             Recordings with no quiet K are marked needs_manual_k.\n"
         "  --auto-tune-seconds <sec>  Measurement span after background learning (default: 20).\n"
+        "  --short-recording-fallback  Use configured K if the whole clip is too short to auto-tune.\n"
         "  --auto-tune-max-k <value>  Cap all K tests and allow further rounds up to this K.\n"
         "  --tune-once                Auto-tune on the first recording and reuse K for the batch.\n"
         "  --tune-from <file>         Auto-tune on a reference recording and reuse K for the batch.\n"
@@ -336,7 +342,8 @@ QString cliUsageText()
         "  0  Completed cleanly (all recordings ok or skipped).\n"
         "  1  One or more recordings failed to open/process, or output write failed.\n"
         "  2  Invalid command-line arguments.\n"
-        "  3  Completed without errors, but one or more recordings need a manual K setting.\n");
+        "  3  Completed without errors, but one or more recordings need a manual K setting.\n"
+        "  4  Stopped between recordings. Completed results were saved.\n");
 }
 
 std::optional<Watch> parseWatchName(const QString& text)
@@ -389,6 +396,11 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
         out.autoTuneK = true;
         ++idx;
     }
+    else if (first == QStringLiteral("inspect"))
+    {
+        out.command = CliCommand::Inspect;
+        ++idx;
+    }
     else if (first == QStringLiteral("profiles"))
     {
         out.command = CliCommand::Profiles;
@@ -396,7 +408,7 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
     }
     else
     {
-        error = QString("Unknown command: %1. Use 'scan', 'tune', 'profiles', or --help.").arg(first);
+        error = QString("Unknown command: %1. Use 'scan', 'tune', 'inspect', 'profiles', or --help.").arg(first);
         return false;
     }
 
@@ -486,6 +498,43 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
         {
             if (!takeValue(val)) return false;
             out.outputDir = val;
+        }
+        else if (flag == QStringLiteral("--input-list"))
+        {
+            if (!takeValue(val)) return false;
+            QFile list(val);
+            if (!list.open(QIODevice::ReadOnly))
+            {
+                error = QString("Could not read input list %1: %2").arg(val, list.errorString());
+                return false;
+            }
+            const auto paths = QJsonDocument::fromJson(list.readAll());
+            if (!paths.isArray())
+            {
+                error = QString("Input list %1 must be a JSON array of path strings.").arg(val);
+                return false;
+            }
+            const QDir base(QFileInfo(list).absolutePath());
+            for (const auto& entry : paths.array())
+            {
+                const QString path = entry.toString();
+                if (path.trimmed().isEmpty() || path.contains(QChar::Null))
+                {
+                    error = QString("Input list %1 contains an invalid path.").arg(val);
+                    return false;
+                }
+                out.inputs << base.absoluteFilePath(path);
+            }
+        }
+        else if (flag == QStringLiteral("--stop-file"))
+        {
+            if (!takeValue(val)) return false;
+            if (val.trimmed().isEmpty())
+            {
+                error = QStringLiteral("--stop-file needs a path.");
+                return false;
+            }
+            out.stopFile = val;
         }
         else if (flag == QStringLiteral("--scan-only"))
         {
@@ -651,6 +700,11 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
             if (!rejectInline()) return false;
             out.autoTuneK = true;
         }
+        else if (flag == QStringLiteral("--short-recording-fallback"))
+        {
+            if (!rejectInline()) return false;
+            out.shortRecordingFallback = true;
+        }
         else if (flag == QStringLiteral("--auto-tune-seconds"))
         {
             if (!takeValue(val) || !parseDoubleArg(flag, val, out.autoTuneSeconds, error)) return false;
@@ -737,9 +791,14 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
         return false;
     }
 
-    if ((out.command == CliCommand::Scan || out.command == CliCommand::Tune) && out.inputs.isEmpty())
+    if (out.command != CliCommand::Profiles && out.inputs.isEmpty())
     {
-        error = QString("No input recording or folder given for '%1'.").arg(out.command == CliCommand::Scan ? "scan" : "tune");
+        error = QStringLiteral("No input recording or folder given.");
+        return false;
+    }
+    if (out.command != CliCommand::Scan && !out.stopFile.isEmpty())
+    {
+        error = QStringLiteral("--stop-file applies only to 'scan'.");
         return false;
     }
     if (out.command == CliCommand::Profiles && !out.inputs.isEmpty())
@@ -755,6 +814,11 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
     if (out.tuneOnce && !out.tuneFromPath.isEmpty())
     {
         error = QStringLiteral("Use either --tune-once or --tune-from, not both.");
+        return false;
+    }
+    if (out.shortRecordingFallback && (out.command != CliCommand::Scan || !out.autoTuneK || out.tuneOnce || !out.tuneFromPath.isEmpty()))
+    {
+        error = QStringLiteral("--short-recording-fallback requires per-recording --auto-tune-k with 'scan'.");
         return false;
     }
     return true;

@@ -17,6 +17,7 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QEventLoop>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QLockFile>
 #include <QtCore/QObject>
@@ -229,7 +230,7 @@ CliTuneMeasurement runAutoTuneK(const QString& path, const std::shared_ptr<Recor
         // row actually covered the required watch span cleanly (so stepping higher
         // has a chance of finding a quiet threshold).
         const bool anyEligible = std::any_of(status.rows.begin(), status.rows.end(), [&](const KRowResult& r) {
-            return r.frames > 0 && r.seconds >= 0.8 * opts.autoTuneSeconds && r.limitedFrames == 0 && r.stopped.empty();
+            return r.frames > 0 && r.seconds >= minimumTuneCoverage(opts.autoTuneSeconds) && r.limitedFrames == 0 && r.stopped.empty();
         });
         if (!opts.autoTuneMaxK || !anyEligible)
         {
@@ -466,7 +467,16 @@ CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFil
 
     DetectionSettings effectiveDetection = batch.detection;
     QString autoTuneLogText;
-    if (opts.autoTuneK)
+    const double minimumSpan = minimumTuneCoverage(opts.autoTuneSeconds);
+    if (opts.shortRecordingFallback && result.durationSeconds < minimumSpan)
+    {
+        result.usedFallbackK = true;
+        result.autoTuneNote = QString("Used configured K=%1. The %2 s recording is shorter than the %3 s minimum tuning span.")
+            .arg(QString::number(effectiveDetection.sigma, 'g', 6))
+            .arg(QString::number(result.durationSeconds, 'f', 2), QString::number(minimumSpan, 'f', 2));
+        autoTuneLogText = utcText(std::chrono::system_clock::now()) + " cli_short_recording_fallback note=\"" + result.autoTuneNote + "\"\n";
+    }
+    else if (opts.autoTuneK)
     {
         CliTuneMeasurement localMeasurement;
         if (!batch.sharedCalibration)
@@ -557,6 +567,33 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
         return runProfilesCommand(opts, out);
     }
 
+    if (opts.command == CliCommand::Inspect)
+    {
+        std::vector<DiscoveredRecording> recordings;
+        QStringList warnings;
+        QString error;
+        if (!discoverRecordings(opts.inputs, opts.recursive, opts.outputDir, recordings, warnings, error))
+        {
+            err << "Error: " << error << '\n';
+            return CliExitCode::Error;
+        }
+        QJsonArray rows;
+        for (const auto& recording : recordings)
+        {
+            CliRecordingResult facts;
+            std::shared_ptr<RecordingReader> reader;
+            const bool readable = inspectRecordingHeader(recording.absolutePath, opts.fallbackFps, reader, facts, facts.error);
+            rows.append(QJsonObject{
+                {"path", recording.absolutePath}, {"relative_path", recording.relativePath}, {"readable", readable},
+                {"container", QFileInfo(recording.absolutePath).suffix().toUpper()}, {"error", facts.error},
+                {"frames", facts.framesTotal}, {"duration_seconds", facts.durationSeconds}, {"width", facts.width},
+                {"height", facts.height}, {"pixel_format", facts.pixelFormat}, {"significant_bits", facts.significantBits},
+            });
+        }
+        out << QString::fromUtf8(QJsonDocument(QJsonObject{{"recordings", rows}, {"notes", QJsonArray::fromStringList(warnings)}}).toJson());
+        return CliExitCode::Ok;
+    }
+
     DetectionSettings baseDetection;
     CaptureSettings capture;
     QString settingsSource;
@@ -629,9 +666,11 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     batch.lunarSolveEnabled = !opts.scanOnly && !isTuneCommand && !opts.noLunarSolve
         && watchTarget(opts.watch) == Target::Moon;
     batch.autoTuneK = opts.autoTuneK;
+    batch.shortRecordingFallback = opts.shortRecordingFallback;
     batch.autoTuneSeconds = opts.autoTuneSeconds;
     batch.autoTuneMaxK = opts.autoTuneMaxK;
     batch.tuneOnce = opts.tuneOnce;
+    batch.selectedRecordings = recordings.size();
 
     const QString referencePath = opts.tuneFromPath.isEmpty() ? QString()
         : QDir::cleanPath(QFileInfo(opts.tuneFromPath).absoluteFilePath());
@@ -718,6 +757,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
                  << " | recordings=" << recordings.size();
         if (!outputDir.isEmpty()) progress << " | output=" << QDir::toNativeSeparators(outputDir);
         progress << "\n";
+        progress.flush();
     }
 
     // Seed with completed rows before replacing any of them. Every incremental
@@ -729,13 +769,21 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     const size_t total = recordings.size();
     for (size_t i = 0; i < total; ++i)
     {
+        if (!opts.stopFile.isEmpty() && QFileInfo::exists(opts.stopFile))
+        {
+            batch.interrupted = true;
+            break;
+        }
         const DiscoveredRecording& rec = recordings[i];
         const CliFileIdentity identity = cliFileIdentity(rec.absolutePath);
         const auto prior = rowByKey.find(identity.canonicalKey);
         if (prior != rowByKey.end() && batch.results[prior->second].identity == identity)
         {
             if (!opts.quiet)
+            {
                 progress << "[" << (i + 1) << "/" << total << "] SKIP (resumed ok): " << rec.relativePath << "\n";
+                progress.flush();
+            }
             continue;
         }
 
@@ -765,6 +813,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
                 progress << "OK: " << rec.relativePath << "  frames=" << result.framesProcessed
                          << "  K=" << QString::number(result.usedK, 'g', 6)
                          << "  candidates=" << result.candidateCount;
+                if (result.usedFallbackK) progress << "  (short recording, configured K)";
                 if (!opts.scanOnly) progress << "  clips=" << result.clipsSaved;
                 progress << "  (" << QString::number(result.elapsedSeconds, 'f', 2) << " s)\n";
             }
@@ -779,6 +828,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
             err << "Error: " << outputError << "\n";
             return CliExitCode::Error;
         }
+        progress.flush();
     }
 
     std::sort(batch.results.begin(), batch.results.end(), [](const CliRecordingResult& a, const CliRecordingResult& b) {
@@ -810,7 +860,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     }
     else
     {
-        out << "Done: " << batch.results.size() << " recording(s), "
+        out << (batch.interrupted ? "Stopped: " : "Done: ") << batch.results.size() << " recording(s), "
             << okCount << " ok, "
             << totalCandidates << " candidate(s)";
         if (!isTuneCommand && !opts.scanOnly) out << ", " << totalClips << " clip(s) saved";
@@ -821,6 +871,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
             out << "Report: " << QDir::toNativeSeparators(QDir(outputDir).filePath(QStringLiteral("batch_report.html"))) << "\n";
     }
 
+    if (batch.interrupted) return CliExitCode::Stopped;
     if (errorCount > 0) return CliExitCode::Error;
     if (manualKCount > 0) return CliExitCode::NeedsManualK;
     return CliExitCode::Ok;

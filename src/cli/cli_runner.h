@@ -14,6 +14,7 @@ inline constexpr int Ok = 0;
 inline constexpr int Error = 1;
 inline constexpr int Usage = 2;
 inline constexpr int NeedsManualK = 3;
+inline constexpr int Stopped = 4;
 } // namespace CliExitCode
 
 // Runs a full CLI command from argv (including argv[0]), writing normal output

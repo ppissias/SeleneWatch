@@ -866,7 +866,7 @@ KChoice chooseK(const std::vector<KRowResult>& rows, const std::vector<TuneEvent
     for (size_t i : order)
     {
         const KRowResult& row = rows[i];
-        if (row.frames == 0 || row.seconds < 0.8 * watchSeconds || row.limitedFrames > 0 || !row.stopped.empty()) continue;
+        if (row.frames == 0 || row.seconds < minimumTuneCoverage(watchSeconds) || row.limitedFrames > 0 || !row.stopped.empty()) continue;
         anyEligible = true;
         if (remainingEvents(rows, i, groups, excluded) == 0) return {row.k, {}};
     }
@@ -904,7 +904,7 @@ MinPatchChoice chooseMinPatch(const std::vector<KRowResult>& rows, const std::ve
     for (size_t i : order)
     {
         const KRowResult& row = rows[i];
-        if (row.frames == 0 || row.seconds < 0.8 * watchSeconds || row.limitedFrames > 0 || !row.stopped.empty()) continue;
+        if (row.frames == 0 || row.seconds < minimumTuneCoverage(watchSeconds) || row.limitedFrames > 0 || !row.stopped.empty()) continue;
         anyEligible = true;
         if (remainingEvents(rows, i, groups, excluded) == 0) { quiet = row.minPixels; break; }
     }

@@ -2,6 +2,7 @@
 #include "ui_mainwindow.h"
 #include "ui/auto_tune_panel.h"
 #include "ui/capture_storage_dialog.h"
+#include "ui/batch_scan_dialog.h"
 #include "ui/detection_panel.h"
 #include "ui/display_panel.h"
 #include "ui/widgets/elided_label.h"
@@ -2100,6 +2101,19 @@ void MainWindow::setupSessionMenu()
 
     // Review & post-processing
     menu->addSeparator();
+    auto* batchScan = menu->addAction("Batch scan recordings…");
+    batchScan->setObjectName("batchScanAction");
+    connect(batchScan, &QAction::triggered, this, [this] {
+        auto* dialog = findChild<BatchScanDialog*>("batchScanDialog");
+        if (!dialog)
+        {
+            dialog = new BatchScanDialog(session_->outputRoot(), this);
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+        }
+        dialog->show();
+        dialog->raise();
+        dialog->activateWindow();
+    });
     auto* lastReport = menu->addAction("Open last nightly report");
     lastReport->setObjectName("lastReportAction");
     lastReport->setToolTip("Open the most recently finished monitoring report in your browser.");

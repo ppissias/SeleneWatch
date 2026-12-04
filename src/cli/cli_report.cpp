@@ -4,6 +4,7 @@
 #include "recording/nightly_report_style.h"
 #include "settings/watch_settings.h"
 
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -200,6 +201,7 @@ QJsonObject recordingToJson(const CliRecordingResult& r)
         {QStringLiteral("significant_bits"), r.significantBits},
         {QStringLiteral("used_k"), r.usedK},
         {QStringLiteral("auto_tuned"), r.autoTuned},
+        {QStringLiteral("used_fallback_k"), r.usedFallbackK},
         {QStringLiteral("auto_tune_note"), r.autoTuneNote},
         {QStringLiteral("tune_rows"), tuneRowsToJson(r.tuneRows)},
         {QStringLiteral("candidate_count"), r.candidateCount},
@@ -233,6 +235,7 @@ CliRecordingResult recordingFromJson(const QJsonObject& obj)
     r.significantBits = obj.value(QStringLiteral("significant_bits")).toInt(0);
     r.usedK = obj.value(QStringLiteral("used_k")).toDouble(0.0);
     r.autoTuned = obj.value(QStringLiteral("auto_tuned")).toBool(false);
+    r.usedFallbackK = obj.value(QStringLiteral("used_fallback_k")).toBool(false);
     r.autoTuneNote = obj.value(QStringLiteral("auto_tune_note")).toString();
     r.tuneRows = tuneRowsFromJson(obj.value(QStringLiteral("tune_rows")).toArray());
     r.candidateCount = obj.value(QStringLiteral("candidate_count")).toInt(0);
@@ -342,6 +345,100 @@ QString statusBadgeHtml(const QString& status)
     return QStringLiteral("<span class='pill err'>error</span>");
 }
 
+constexpr auto batchCss = R"CSS(
+.tableScroll{overflow:auto}table.data{width:100%;border-collapse:collapse;font-size:.86rem;background:var(--panel);border:1px solid var(--line)}
+table.data th,table.data td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+table.data th{background:#14202b;color:var(--muted);font-weight:600;white-space:nowrap}
+table.data td.num,table.data th.num{text-align:right;font-variant-numeric:tabular-nums}
+.pill{display:inline-block;padding:2px 8px;border-radius:4px;font-size:.78rem;font-weight:700;color:#0b1218;white-space:nowrap}
+.pill.ok{background:#86e0c4}.pill.manual{background:#ffd166}.pill.err{background:#f78c6b}.pill.skipped{background:#8fb3c4}
+.mono{font-family:Consolas,ui-monospace,monospace;font-size:.82rem}details.tuneDetails{margin-top:4px;font-size:.82rem;color:var(--muted)}
+)CSS";
+
+void startReport(QTextStream& out, const QString& title)
+{
+    out << "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        << "<meta name='viewport' content='width=device-width,initial-scale=1'><title>" << h(title)
+        << "</title><style>" << reportBaseCss << batchCss << "</style></head><body><main>\n";
+}
+
+QString recordingPage(const CliRecordingResult& result)
+{
+    const auto key = result.identity.canonicalKey.isEmpty() ? result.inputPath : result.identity.canonicalKey;
+    const auto id = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return "recording-reports/" + QString::fromLatin1(id) + ".html";
+}
+
+constexpr auto candidateTable = "<div class='tableScroll'><table class='data'><thead><tr>"
+    "<th>Recording</th><th class='num'>Frame</th><th>Time (UTC)</th><th>Kind</th>"
+    "<th class='num'>Pixels</th><th class='num'>Peak &sigma;</th><th>Peak (x, y)</th><th>Box (x, y, w&times;h)</th><th>Flags</th>"
+    "</tr></thead><tbody>\n";
+
+void writeCandidateRows(QTextStream& out, const CliRecordingResult& result)
+{
+    for (const CliCandidateRecord& c : result.candidates)
+    {
+        QStringList flags;
+        if (c.freshReference) flags << "Newly exposed strip";
+        if (c.limbMotion) flags << "Limb motion";
+        out << "<tr><td class='mono'>" << h(c.relativePath) << "</td>"
+            << "<td class='num'>" << c.triggerFrameIndex << "</td>"
+            << "<td class='mono'>" << h(c.timeUtc) << "</td>"
+            << "<td>" << h(c.changeKind) << "</td>"
+            << "<td class='num'>" << c.pixels << "</td>"
+            << "<td class='num'>" << QString::number(c.peakSigma, 'f', 1) << "</td>"
+            << "<td class='mono'>(" << c.peakX << ", " << c.peakY << ")</td>"
+            << "<td class='mono'>(" << c.boxX << ", " << c.boxY << ", " << c.boxWidth << "&times;" << c.boxHeight << ")</td>"
+            << "<td>" << h(flags.join(" · ")) << "</td></tr>\n";
+    }
+}
+
+QString buildRecordingReportHtml(const CliBatchReport& report, const CliRecordingResult& result)
+{
+    QString html;
+    QTextStream out(&html);
+    startReport(out, result.relativePath + " — SeleneWatch");
+    out << "<header><div class='brand'>SELENEWATCH</div><h1>Recording results</h1><p>"
+        << h(result.relativePath) << " &middot; " << h(QString::fromLatin1(watchName(report.watch))) << "</p></header>"
+        << "<nav><a href='../batch_report.html'>Back to batch report</a>";
+    if (!result.reportPath.isEmpty()) out << reportFileLinkHtml("../" + result.reportPath, "Open evidence report");
+    out << "</nav><section><h2>Recording</h2><table class='kv'>"
+        << "<tr><th>Source</th><td>" << h(QDir::toNativeSeparators(result.inputPath)) << "</td></tr>"
+        << "<tr><th>Result</th><td>" << statusBadgeHtml(result.status) << "</td></tr>"
+        << "<tr><th>Format</th><td>" << h(result.pixelFormat.isEmpty() ? QStringLiteral("Unavailable") : result.pixelFormat)
+        << (result.significantBits ? QString(" · %1 bits · %2 × %3").arg(result.significantBits).arg(result.width).arg(result.height) : QString()) << "</td></tr>"
+        << "<tr><th>Span</th><td>" << QString::number(result.durationSeconds, 'f', 2) << " s</td></tr>"
+        << "<tr><th>Frames processed</th><td>" << result.framesProcessed << " / " << result.framesTotal << "</td></tr>"
+        << "<tr><th>K</th><td>" << (result.usedK > 0 ? QString::number(result.usedK, 'g', 6) : QStringLiteral("&mdash;")) << "</td></tr>"
+        << "<tr><th>Clips saved</th><td>" << result.clipsSaved << "</td></tr></table>";
+    if (!result.autoTuneNote.isEmpty()) out << "<p>" << h(result.autoTuneNote) << "</p>";
+    if (!result.error.isEmpty()) out << "<p class='warn'>" << h(result.error) << "</p>";
+    out << "</section>";
+    if (!result.tuneRows.empty())
+    {
+        out << "<section><h2>Auto-tune</h2><div class='tableScroll'><table class='data'><thead><tr>"
+            << "<th>K</th><th>Events</th><th>Frames</th><th>Span (s)</th><th>Skipped searches</th><th>Note</th></tr></thead><tbody>";
+        for (const auto& row : result.tuneRows)
+            out << "<tr><td>" << row.k << "</td><td>" << row.events << "</td><td>" << row.frames << "</td><td>"
+                << QString::number(row.seconds, 'f', 1) << "</td><td>" << row.limitedFrames << "</td><td>" << h(row.stopped) << "</td></tr>";
+        out << "</tbody></table></div></section>";
+    }
+    if (report.command == "scan" && (result.framesProcessed || !result.candidates.empty()))
+    {
+        out << "<section><h2>Candidates (" << result.candidateCount << ")</h2>";
+        if (result.candidates.empty()) out << "<p class='hint'>No candidates were detected.</p>";
+        else
+        {
+            out << candidateTable;
+            writeCandidateRows(out, result);
+            out << "</tbody></table></div>";
+        }
+        out << "</section>";
+    }
+    out << "<footer>" << h(report.software) << "</footer></main></body></html>\n";
+    return html;
+}
+
 QString buildBatchReportHtml(const CliBatchReport& report)
 {
     int okCount = 0;
@@ -350,9 +447,14 @@ QString buildBatchReportHtml(const CliBatchReport& report)
     int errorCount = 0;
     int totalCandidates = 0;
     int totalClips = 0;
+    double scannedSeconds = 0;
     for (const CliRecordingResult& r : report.results)
     {
-        if (r.status == QStringLiteral("ok")) ++okCount;
+        if (r.status == QStringLiteral("ok"))
+        {
+            ++okCount;
+            if (r.framesProcessed) scannedSeconds += r.durationSeconds;
+        }
         else if (r.status == QStringLiteral("needs_manual_k")) ++manualKCount;
         else if (r.status == QStringLiteral("error")) ++errorCount;
         if (r.candidateCount > 0) ++withCandidates;
@@ -362,19 +464,7 @@ QString buildBatchReportHtml(const CliBatchReport& report)
 
     QString html;
     QTextStream out(&html);
-    out << "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
-        << "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        << "<title>SeleneWatch CLI Batch Report</title><style>"
-        << reportBaseCss
-        << "\ntable.data{width:100%;border-collapse:collapse;font-size:.86rem;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}"
-        << "table.data th,table.data td{padding:8px 10px;text-align:left;border-bottom:1px solid rgba(52,73,84,.65);vertical-align:top}"
-        << "table.data th{background:#14202b;color:var(--muted);font-weight:600;white-space:nowrap}"
-        << "table.data td.num,table.data th.num{text-align:right;font-variant-numeric:tabular-nums}"
-        << ".pill{display:inline-block;padding:2px 8px;border-radius:4px;font-size:.78rem;font-weight:700;color:#0b1218;white-space:nowrap}"
-        << ".pill.ok{background:#86e0c4}.pill.manual{background:#ffd166}.pill.err{background:#f78c6b}.pill.skipped{background:#8fb3c4}"
-        << ".mono{font-family:Consolas,ui-monospace,monospace;font-size:.82rem}"
-        << "details.tuneDetails{margin-top:4px;font-size:.82rem;color:var(--muted)}"
-        << "</style></head><body><main>\n";
+    startReport(out, QStringLiteral("SeleneWatch Batch Report"));
 
     out << "<header><div class='brand'>SELENEWATCH CLI</div>"
         << "<h1>Offline Batch Report</h1>"
@@ -383,9 +473,14 @@ QString buildBatchReportHtml(const CliBatchReport& report)
             : (report.scanOnly ? "Scan only (no clips written)" : "Full evidence export"))
         << "</b></p></header>\n";
 
+    if (report.interrupted)
+        out << "<p class='warn'>Stopped between recordings. " << report.selectedRecordings << " recording(s) were selected. "
+            << "Resume the batch with the same settings to continue.</p>\n";
+
     out << "<div class='stats'>"
         << "<div>Recordings<strong>" << report.results.size() << "</strong></div>"
         << "<div>Completed<strong>" << okCount << "</strong></div>"
+        << "<div>Footage scanned<strong>" << QString::number(scannedSeconds / 60.0, 'f', 2) << " min</strong></div>"
         << "<div>With candidates<strong>" << withCandidates << "</strong></div>"
         << "<div>Total candidates<strong>" << totalCandidates << "</strong></div>"
         << "<div>Clips saved<strong>" << totalClips << "</strong></div>"
@@ -400,9 +495,13 @@ QString buildBatchReportHtml(const CliBatchReport& report)
         << "<tr><th>Max box / patch</th><td>" << QString::number(report.detection.patchMaxBoxRatio(), 'g', 6) << "</td></tr>"
         << "<tr><th>Confirmation</th><td>" << (report.detection.oneFrame ? "1 frame" : "2 consecutive frames") << "</td></tr>"
         << "<tr><th>Reference time</th><td>" << QString::number(report.detection.referenceTimeConstantSeconds, 'g', 6) << " s</td></tr>"
+        << "<tr><th>Minimum noise</th><td>" << QString::number(report.detection.minNoiseAdu, 'g', 6) << " ADU</td></tr>"
         << "<tr><th>Warmup (Feature-52)</th><td>" << (report.warmupEnabled ? "Enabled" : "Disabled (--no-warmup)") << "</td></tr>";
     if (report.watch == Watch::MoonFlashes)
         out << "<tr><th>Ignore above</th><td>" << QString::number(report.detection.ignoreAboveShare * 100.0, 'f', 1) << "%</td></tr>";
+    if (report.watch == Watch::MoonShadows)
+        out << "<tr><th>Lunar edge artifacts</th><td>" << (report.detection.filterLunarArtifacts ? "Discard" : "Keep and label")
+            << "</td></tr><tr><th>Large darkening</th><td>" << report.detection.darkeningShare * 100 << "%</td></tr>";
     if (watchTarget(report.watch) == Target::Moon)
         out << "<tr><th>Stabilization</th><td>" << (report.detection.stabilizeDetection ? "On" : "Off") << "</td></tr>";
     if (watchTarget(report.watch) == Target::Sky)
@@ -415,6 +514,7 @@ QString buildBatchReportHtml(const CliBatchReport& report)
             << "<tr><th>Max K cap</th><td>"
             << (report.autoTuneMaxK ? QString::number(*report.autoTuneMaxK, 'g', 6) : QStringLiteral("single 4-value round"))
             << "</td></tr>";
+        if (report.shortRecordingFallback) out << "<tr><th>Short recordings</th><td>Use configured K</td></tr>";
     }
     out << "<tr><th>Files</th><td>"
         << reportFileLinkHtml(QStringLiteral("batch_summary.csv"), QStringLiteral("batch_summary.csv")) << "&middot; "
@@ -449,22 +549,23 @@ QString buildBatchReportHtml(const CliBatchReport& report)
         out << "</tbody></table></section>\n";
     }
 
-    out << "<section><h2>Recordings</h2><table class='data'><thead><tr>"
+    out << "<section><h2>Recordings</h2><div class='tableScroll'><table class='data'><thead><tr>"
         << "<th>Recording</th><th>Status</th><th class='num'>Frames</th><th class='num'>Span (s)</th>"
         << "<th class='num'>K</th><th class='num'>Candidates</th><th class='num'>Clips</th><th>Report / Notes</th>"
         << "</tr></thead><tbody>\n";
     for (const CliRecordingResult& r : report.results)
     {
-        out << "<tr><td class='mono'>" << h(r.relativePath) << "</td>"
+        out << "<tr><td class='mono'>" << reportFileLinkHtml(recordingPage(r), r.relativePath)
+            << "<div class='hint'>" << h(QDir::toNativeSeparators(QFileInfo(r.inputPath).absolutePath())) << "</div></td>"
             << "<td>" << statusBadgeHtml(r.status) << "</td>"
             << "<td class='num'>" << r.framesProcessed << " / " << r.framesTotal << "</td>"
             << "<td class='num'>" << QString::number(r.durationSeconds, 'f', 1) << "</td>"
             << "<td class='num'>" << (r.usedK > 0.0 ? QString::number(r.usedK, 'g', 6) : QStringLiteral("&mdash;"))
-            << (r.autoTuned ? QStringLiteral(" (auto)") : QString()) << "</td>"
+            << (r.usedFallbackK ? QStringLiteral(" (short file fallback)") : r.autoTuned ? QStringLiteral(" (auto)") : QString()) << "</td>"
             << "<td class='num'>" << r.candidateCount << "</td>"
             << "<td class='num'>" << r.clipsSaved << "</td><td>";
         if (!r.reportPath.isEmpty())
-            out << reportFileLinkHtml(r.reportPath, QStringLiteral("Open report.html"));
+            out << reportFileLinkHtml(r.reportPath, QStringLiteral("Open evidence report"));
         if (!r.error.isEmpty())
             out << "<span class='warn'>" << h(r.error) << "</span> ";
         if (!r.autoTuneNote.isEmpty())
@@ -483,7 +584,7 @@ QString buildBatchReportHtml(const CliBatchReport& report)
         }
         out << "</td></tr>\n";
     }
-    out << "</tbody></table></section>\n";
+    out << "</tbody></table></div></section>\n";
 
     out << "<section><h2>Detected Candidates</h2>";
     if (totalCandidates == 0)
@@ -492,31 +593,9 @@ QString buildBatchReportHtml(const CliBatchReport& report)
     }
     else
     {
-        out << "<p class='hint'>A detection is a candidate, not a confirmed event. Re-run promising scan-only recordings without <span class='mono'>--scan-only</span> or open them in SeleneWatch to inspect lossless clips.</p>"
-            << "<table class='data'><thead><tr>"
-            << "<th>Recording</th><th class='num'>Frame</th><th>Time (UTC)</th><th>Kind</th>"
-            << "<th class='num'>Pixels</th><th class='num'>Peak &sigma;</th><th>Peak (x, y)</th><th>Box (x, y, w&times;h)</th><th>Flags</th>"
-            << "</tr></thead><tbody>\n";
-        for (const CliRecordingResult& r : report.results)
-        {
-            for (const CliCandidateRecord& c : r.candidates)
-            {
-                QStringList flags;
-                if (c.freshReference) flags << "Newly exposed strip";
-                if (c.limbMotion) flags << "Limb motion";
-                out << "<tr><td class='mono'>" << h(c.relativePath) << "</td>"
-                    << "<td class='num'>" << c.triggerFrameIndex << "</td>"
-                    << "<td class='mono'>" << h(c.timeUtc) << "</td>"
-                    << "<td>" << h(c.changeKind) << "</td>"
-                    << "<td class='num'>" << c.pixels << "</td>"
-                    << "<td class='num'>" << QString::number(c.peakSigma, 'f', 1) << "</td>"
-                    << "<td class='mono'>(" << c.peakX << ", " << c.peakY << ")</td>"
-                    << "<td class='mono'>(" << c.boxX << ", " << c.boxY << ", " << c.boxWidth << "&times;" << c.boxHeight << ")</td>"
-                    << "<td>" << h(flags.join(" · ")) << "</td>"
-                    << "</tr>\n";
-            }
-        }
-        out << "</tbody></table>";
+        out << "<p class='hint'>Review each candidate to determine what caused it.</p>" << candidateTable;
+        for (const CliRecordingResult& r : report.results) writeCandidateRows(out, r);
+        out << "</tbody></table></div>";
     }
     out << "</section>\n";
 
@@ -547,6 +626,8 @@ QJsonObject batchSettingsToJson(const CliBatchReport& report)
     };
     if (report.autoTuneMaxK)
         autoTuneJson.insert(QStringLiteral("max_k"), *report.autoTuneMaxK);
+    if (report.shortRecordingFallback)
+        autoTuneJson.insert(QStringLiteral("short_recording_fallback"), true);
 
     return QJsonObject{
         {QStringLiteral("checkpoint_version"), kCheckpointVersion},
@@ -589,6 +670,8 @@ QJsonObject batchReportToJson(const CliBatchReport& report)
     QJsonObject json = batchSettingsToJson(report);
     json.insert(QStringLiteral("created_utc"), report.createdUtc);
     json.insert(QStringLiteral("settings_source"), report.settingsSource);
+    json.insert(QStringLiteral("interrupted"), report.interrupted);
+    json.insert(QStringLiteral("selected_recordings"), static_cast<qint64>(report.selectedRecordings));
     if (report.sharedCalibration)
         json.insert(QStringLiteral("shared_calibration"), calibrationToJson(*report.sharedCalibration));
     json.insert(QStringLiteral("summary"), QJsonObject{
@@ -696,6 +779,16 @@ bool writeCliBatchOutputs(const QString& outputDir, const CliBatchReport& report
     const QByteArray candidatesCsv = buildCandidatesCsv(report).toUtf8();
     if (!writeTextAtomic(dir.filePath(QStringLiteral("batch_candidates.csv")), candidatesCsv, error)) return false;
 
+    if (!report.results.empty() && !dir.mkpath(QStringLiteral("recording-reports")))
+    {
+        error = QString("Could not create recording reports in %1").arg(outputDir);
+        return false;
+    }
+    for (const auto& result : report.results)
+    {
+        if (!writeTextAtomic(dir.filePath(recordingPage(result)), buildRecordingReportHtml(report, result).toUtf8(), error))
+            return false;
+    }
     const QByteArray htmlBytes = buildBatchReportHtml(report).toUtf8();
     if (!writeTextAtomic(dir.filePath(QStringLiteral("batch_report.html")), htmlBytes, error)) return false;
 

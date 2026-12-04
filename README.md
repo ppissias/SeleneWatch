@@ -177,6 +177,7 @@ From your phone's browser you can check what SeleneWatch is doing (Monitoring, P
 - **Continuous and scheduled recording:** record every frame on demand, or over a time set in advance for a predicted event. [Recording controls](MANUAL.md#7-recording-every-frame)
 - **Lossless evidence:** every saved frame is kept exactly as the camera delivered it, with its time and index, and test signals are marked on every frame they touch.
 - **Command-line scanner (`SeleneWatchCli.exe`):** check SER and uncompressed AVI recordings for flashes, crossings or sky events, one file or a folder tree at a time. Use `--scan-only` for a quick sweep, adjust object size or tune `K`, and resume interrupted batches from their JSON checkpoint. The scanner also writes offline HTML and CSV reports. [Command-line scanner](MANUAL.md#annex-b-command-line-scanner-selenewatchcli)
+- **Batch scan recordings** lets you select folders and files in the desktop app, choose flashes or crossings, and review one batch report with a page for each recording. [Batch scanning in the desktop app](MANUAL.md#batch-scanning-in-the-desktop-app)
 
 ---
 

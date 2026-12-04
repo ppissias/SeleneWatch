@@ -82,6 +82,7 @@ struct CliRecordingResult
     int significantBits{0};
     double usedK{0.0};
     bool autoTuned{false};
+    bool usedFallbackK{false};
     QString autoTuneNote;
     std::vector<CliTuneRowRecord> tuneRows;
     int candidateCount{0};
@@ -110,9 +111,12 @@ struct CliBatchReport
     bool keepEmpty{false};
     bool lunarSolveEnabled{true};
     bool autoTuneK{false};
+    bool shortRecordingFallback{false};
     double autoTuneSeconds{20.0};
     std::optional<double> autoTuneMaxK;
     bool tuneOnce{false};
+    bool interrupted{false};
+    size_t selectedRecordings{0};
     QString tuneFromKey;
     std::optional<CliSharedCalibration> sharedCalibration;
     std::vector<CliRecordingResult> results;

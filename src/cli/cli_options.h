@@ -20,6 +20,7 @@ enum class CliCommand
     Version,
     Scan,
     Tune,
+    Inspect,
     Profiles
 };
 
@@ -32,6 +33,7 @@ struct CliOptions
     Watch watch{Watch::MoonFlashes};
     bool watchExplicit{false};
     QString outputDir;
+    QString stopFile; // A caller can create this file to stop between recordings.
     bool scanOnly{false};
     bool keepEmpty{false};
     bool resume{false};
@@ -72,6 +74,7 @@ struct CliOptions
 
     // Opt-in K auto-tuning controls (AutoTuneWatch + chooseK).
     bool autoTuneK{false};
+    bool shortRecordingFallback{false};
     double autoTuneSeconds{20.0};
     std::optional<double> autoTuneMaxK;
     bool tuneOnce{false};

@@ -307,6 +307,9 @@ struct MinPatchChoice
 [[nodiscard]] MinPatchChoice chooseMinPatch(const std::vector<KRowResult>& rows, const std::vector<TuneEventGroup>& groups,
     const std::vector<bool>& excluded, double watchSeconds, std::optional<int> footprint);
 
+// Shortest measured span that can qualify a tune row.
+[[nodiscard]] constexpr double minimumTuneCoverage(double watchSeconds) { return 0.8 * watchSeconds; }
+
 // The lowest K whose row covered the watch, had no limited frames, and has
 // no remaining events. None, with the reason, otherwise.
 struct KChoice

@@ -237,6 +237,7 @@ add_library(selenewatch_ui STATIC
     src/ui/mainwindow.ui src/ui/mainwindow.h src/ui/mainwindow.cpp src/ui/mainwindow_autotune.cpp src/ui/mainwindow_session_end.cpp src/ui/mainwindow_atlas.cpp
     src/ui/auto_tune_panel.h src/ui/auto_tune_panel.cpp src/ui/detection_panel.h src/ui/detection_panel.cpp
     src/ui/capture_storage_dialog.h src/ui/capture_storage_dialog.cpp
+    src/ui/batch_scan_dialog.h src/ui/batch_scan_dialog.cpp
     src/ui/display_panel.h src/ui/display_panel.cpp src/ui/guiding_panel.h src/ui/guiding_panel.cpp
     src/ui/histogram_panel.h src/ui/histogram_panel.cpp src/ui/timelapse_panel.h src/ui/timelapse_panel.cpp
     src/ui/lunar_atlas_client.h src/ui/lunar_atlas_client.cpp src/ui/lunar_atlas_panel.h src/ui/lunar_atlas_panel.cpp
@@ -307,6 +308,7 @@ if(WIN32)
 endif()
 target_link_libraries(SeleneWatchCli PRIVATE selenewatch_cli)
 selenewatch_compile_options(SeleneWatchCli)
+add_dependencies(SeleneWatch SeleneWatchCli)
 # The .zip and the installer, from the Release build only (a Debug build
 # would need Qt's debug DLLs and the debug C++ runtime, which may not ship).
 if(WIN32 AND CMAKE_BUILD_TYPE STREQUAL "Release")
@@ -351,6 +353,7 @@ selenewatch_compile_options(SeleneWatchDetectionTests)
 add_test(NAME detection COMMAND SeleneWatchDetectionTests -o -,tap)
 
 add_executable(SeleneWatchUiTests tests/ui_tests.cpp)
+add_dependencies(SeleneWatchUiTests SeleneWatchCli)
 target_link_libraries(SeleneWatchUiTests PRIVATE selenewatch_ui Qt6::Test)
 target_compile_definitions(SeleneWatchUiTests PRIVATE SELENEWATCH_UI_QA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/out/qa-feature9")
 target_compile_definitions(SeleneWatchUiTests PRIVATE SELENEWATCH_DISPLAY_QA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/out/qa-feature5")
