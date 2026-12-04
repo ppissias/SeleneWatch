@@ -258,6 +258,14 @@ ctest --test-dir out/build/debug --output-on-failure
 - **Optional real archive data (`test_data/`, gitignored):** Placing real `.avi` / `.ser` recordings and matching FireCapture `.txt` logs (`Moon_221449.avi`, `Mars_222831.avi`, `Moon_171311.ser`) into `test_data/` at the repository root enables `TimelapseTest::realArchiveRecordingsIfPresent()`; when `test_data/` is absent, the test skips cleanly via `QSKIP`.
 - **Real Windows GUI end-to-end test (`tests/gui_e2e_test.ps1`):** Launches the real built `out\build\release\SeleneWatch.exe` visibly on Windows using Windows UI Automation with isolated settings (`SELENEWATCH_SETTINGS_NAME=SeleneWatchGuiE2ETest`) and a temporary output folder, exercising Moon Preview zoom + profile save + bright/darkening clips on disk, Sky Watch meteor/lightning clips on disk, Time-lapse + Re-sharpen + non-destructive video rebuild, and real lunar AVI playback, saving verification screenshots to `out\gui-e2e\`.
 
+#### Flash170201 replay regression
+
+Download **Additional file 4** from the paper by Masahisa Yanagisawa and Fumihiro Kakinuma and extract `Flash170201.ser` into the repository's ignored `test_data/` directory. Leave the dark frames and comparison stars in the archive. The recording contains a lunar flash candidate documented at zero-based frame 50. [Paper and supplementary files](https://link.springer.com/article/10.1186/s40623-022-01575-9)
+
+Run `python tools/prepare_flash170201_replay.py` to prepare `test_data/Flash170201_replay_20s.ser`. The helper verifies the original, preserves its pixels and frame order and adds 24 copies of its first 40 frames in a separate file marked as test data. Including the first pass through those frames, the replay has 20.30 seconds of prelude at the nominal 49.26 fps recorded in the source header. The source has no frame timestamp trailer.
+
+The `cli` suite checks each file when present. The original uses the short-recording fallback and disables warm-up to reach frames 50 and 51. The padded replay uses 12-second auto-tune and normal warm-up. It must choose K=5 and trigger on frames 1010 and 1011. Both scans set the 49.26 fps fallback rate and turn off the brightness ceiling for this crop. Each scan must save one clip and an evidence report in a temporary directory. The padded clip must carry the test-source mark. Missing fixtures are reported as skipped. The regression uses local files only.
+
 ### Which tests to run, and when
 
 There are two levels of GUI testing:

@@ -516,6 +516,7 @@ set_tests_properties(remote PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # Feature-62: offline CLI parsing, discovery, scan-only vs full parity, auto-tune K, and resume.
 add_executable(SeleneWatchCliTests tests/cli_tests.cpp)
 target_link_libraries(SeleneWatchCliTests PRIVATE selenewatch_cli Qt6::Test)
+target_compile_definitions(SeleneWatchCliTests PRIVATE SELENEWATCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 selenewatch_compile_options(SeleneWatchCliTests)
 add_test(NAME cli COMMAND SeleneWatchCliTests -o -,tap)
 set_tests_properties(cli PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

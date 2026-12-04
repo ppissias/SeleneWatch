@@ -4220,3 +4220,9 @@ The observer can scan an archive for flashes or shadows without opening the reco
 - The two NELIOTA test files span 0.25 s and 3.07 s. At K=6, the short-recording fallback scanned both and preserved the chosen learning setting. With learning disabled for the test, it recovered the visible flash in each file and saved two clips containing three triggered patches.
 - Automated coverage checks metadata discovery, a bad file, selected paths with spaces, a cooperative stop and resume, links for duplicate filenames, short-file fallback, and folder deselection through the real desktop window.
 - The Release x64 build and all 28 CTest suites passed. The Windows end-to-end run opened the batch dialog and recovered three candidate patches from the two NELIOTA fixtures. A separate CLI run stopped after one completed recording and reused its checkpoint on resume.
+
+### Follow-up — Flash170201 CLI replay regression
+
+The Flash170201 sample contains a published flash candidate in a 100-frame telescope recording. The padded local replay repeats the first 40 pre-flash frames and retains the original pixels and order. The 12-second tuning window finishes before the candidate. A 15-second tuning window at the same default background learning settings overlaps it. The crop's background also falls above the standard brightness ceiling at the candidate's position, so the regression disables that ceiling.
+
+The CLI suite checks the original with its configured K fallback and the padded replay with automatic K selection. It expects K=5, the two measured trigger frames in each replay timeline, and one saved clip per recording. The recordings remain optional under `test_data/`. The preparation helper and source attribution are documented in the developer guide.

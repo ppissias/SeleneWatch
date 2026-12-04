@@ -281,6 +281,8 @@ private slots:
     void failedClipExportCanBeResumed();
     void crossingsDetectionAndObjectLimitsOnAvi();
     void autoTuneKQuietAndNeedsManualK();
+    void flash170201Replay_data();
+    void flash170201Replay();
     void recursiveBatchResumeAndCorruptFileResilience();
     void resumeRejectsDifferentSettingsAndRescansReplacedInput();
     void resumeReusesTuneOnceCalibration();
@@ -296,6 +298,64 @@ void CliTests::initTestCase()
     QCoreApplication::setApplicationName(settingsAppName_);
     QSettings().clear();
     QSettings().sync();
+}
+
+void CliTests::flash170201Replay_data()
+{
+    QTest::addColumn<QString>("fileName");
+    QTest::addColumn<int>("frameCount");
+    QTest::addColumn<qint64>("flashIndex");
+    QTest::addColumn<bool>("useFallbackK");
+    QTest::newRow("padded-auto-tune") << QStringLiteral("Flash170201_replay_20s.ser") << 1060 << qint64{1010} << false;
+    QTest::newRow("original-short-fallback") << QStringLiteral("Flash170201.ser") << 100 << qint64{50} << true;
+}
+
+void CliTests::flash170201Replay()
+{
+    QFETCH(QString, fileName);
+    QFETCH(int, frameCount);
+    QFETCH(qint64, flashIndex);
+    QFETCH(bool, useFallbackK);
+    const QDir fixtures(QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data"));
+    const auto recording = fixtures.filePath(fileName);
+    if (!QFileInfo::exists(recording))
+        QSKIP(qPrintable(QString("Optional fixture %1 is missing. See DEVELOPER.md.").arg(fileName)));
+
+    QTemporaryDir output;
+    QVERIFY(output.isValid());
+    QStringList args{"SeleneWatchCli", "scan", recording, "--watch", "flashes", "--stabilize", "--one-frame",
+        "--k", useFallbackK ? "5" : "6", "--min-pixels", "8", "--max-pixels", "400", "--ignore-above", "0",
+        "--fallback-fps", "49.26", "--auto-tune-k", "--auto-tune-seconds", "12", "--no-lunar-solve",
+        "--disk-reserve-gib", "0", "--output", output.path()};
+    if (useFallbackK) args << "--short-recording-fallback" << "--no-warmup";
+    QString progress, errors;
+    QTextStream out(&progress), err(&errors);
+    const int status = runCli(args, out, err);
+    out.flush();
+    err.flush();
+    QVERIFY2(status == CliExitCode::Ok, qPrintable(progress + errors));
+
+    const QDir resultDir(output.path());
+    const auto results = readJsonFile(resultDir.filePath("batch_summary.json")).value("recordings").toArray();
+    QCOMPARE(results.size(), 1);
+    const auto result = results.at(0).toObject();
+    QCOMPARE(result.value("frames_processed").toInt(), frameCount);
+    QCOMPARE(result.value("auto_tuned").toBool(), !useFallbackK);
+    QCOMPARE(result.value("used_fallback_k").toBool(), useFallbackK);
+    QCOMPARE(result.value("used_k").toDouble(), 5.0);
+    const auto candidates = result.value("candidates").toArray();
+    QCOMPARE(candidates.size(), 2);
+    QCOMPARE(candidates.at(0).toObject().value("trigger_frame_index").toInteger(), flashIndex);
+    QCOMPARE(candidates.at(1).toObject().value("trigger_frame_index").toInteger(), flashIndex + 1);
+    QCOMPARE(result.value("clips_saved").toInt(), 1);
+    const QFileInfo evidenceReport(resultDir.filePath(result.value("report_path").toString()));
+    QVERIFY(evidenceReport.isFile());
+    const QDir clips(evidenceReport.dir().filePath("clips"));
+    const auto clipFolders = clips.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    QCOMPARE(clipFolders.size(), 1);
+    QFile metadata(clips.filePath(clipFolders.at(0) + "/event.txt"));
+    QVERIFY(metadata.open(QIODevice::ReadOnly));
+    QCOMPARE(metadata.readAll().contains(" test_source"), !useFallbackK);
 }
 
 void CliTests::inspectSelectedRecordingsStopAndResumeWithReports()
