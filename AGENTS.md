@@ -2,7 +2,10 @@
 
 Read [PROJECT_DESCRIPTION.md](PROJECT_DESCRIPTION.md) before changing the application. It is the project vision and the working architecture. It is a starting point, not a frozen specification.
 
-Portable build, test, SDK, and release instructions are in [DEVELOPER.md](DEVELOPER.md). Machine-specific paths, tool versions, and local test data on the maintainer's workstation are in [local environment.txt](local%20environment.txt). When changing user-visible controls, build options, or packaging, keep [README.md](README.md), [MANUAL.md](MANUAL.md), and [DEVELOPER.md](DEVELOPER.md) in sync.
+Portable build, test, SDK, and release instructions are in [DEVELOPER.md](DEVELOPER.md). If present, `local environment.txt` holds workstation paths, installed tool versions, and test-data locations. Keep that file local. When changing user-visible controls, build options, or packaging, keep [README.md](README.md), [MANUAL.md](MANUAL.md), and [DEVELOPER.md](DEVELOPER.md) in sync.
+
+- **Protect the observing evidence.** Preserve raw frame data, source timestamps, and records of dropped frames. Follow the [Evidence Rules](PROJECT_DESCRIPTION.md#4-evidence-rules) and the [Time Model](PROJECT_DESCRIPTION.md#5-time-model).
+- **Check for an active observing run** before building or running from `out/build/release` or starting desktop tests. Follow the settings and output isolation rules in [Working rules](DEVELOPER.md#4-working-rules).
 
 ## Principles
 
@@ -35,4 +38,6 @@ These guidelines apply to all development agents and should be revisited when in
 - **Always commit verified work:** After completing and verifying a change, stage only your own changes, commit them with a descriptive message and validation summary, and push—unless pausing at a design or decision point that needs the maintainer's input first.
 - **Credit AI assistance:** Always credit the AI coding assistant used (for example, `Co-Authored-By:` trailer and a brief note in the commit body).
 
+## Code Review Rules
 
+Report evidence-backed, actionable findings. For each finding, cite the affected code and explain the practical consequence. If you find none, say “No actionable findings” and mention any material limits on what you verified. Apply fixes only when the maintainer asks.

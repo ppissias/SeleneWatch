@@ -30,3 +30,6 @@ Thumbs.db
 
 # Local real-recording test fixtures (copied from archive; never committed)
 test_data/
+
+# Workstation-specific setup notes
+/local environment.txt

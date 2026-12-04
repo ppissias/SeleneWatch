@@ -8,7 +8,7 @@ The user-facing feature name is **Time-lapse** or **lunar and planetary time-lap
 - For operating instructions at the telescope, see [MANUAL.md](MANUAL.md).
 - For the architecture, the evidence rules, the time model and thread ownership, read [PROJECT_DESCRIPTION.md](PROJECT_DESCRIPTION.md) before changing the codebase. The rules below link to its sections rather than repeat them.
 - For licensing and feature tracking, see [AGENTS.md](AGENTS.md).
-- For concrete paths, tool versions, connected hardware, and local archive data on the maintainer's workstation, see [local environment.txt](local%20environment.txt).
+- Keep workstation paths, installed tool versions, available hardware, and local archive locations in the ignored `local environment.txt` at the repository root, if you need a local reference.
 
 ## Contents
 
@@ -175,7 +175,7 @@ The processing core (`selenewatch_core`) links only `Qt6::Core` and `Qt6::Gui`, 
 - **Build presets:** `Debug-x64`, `Release-x64`, and `Release-packages`.
 - **Hidden helper presets:** `Qt-Default` (sets `QTDIR`), `Camera-SDKs` (sets all four `SELENEWATCH_*_SDK_DIR` paths), and `Release-Tools` (sets `SELENEWATCH_WIX_ROOT`).
 
-On another machine, update those paths in `CMakeUserPresets.json` (or remove `Camera-SDKs` / `Release-Tools` from the presets' `inherits` list to build without external SDKs or WiX). Machine-specific paths and the maintainer's environment script are documented in [local environment.txt](local%20environment.txt).
+On another machine, update those paths in `CMakeUserPresets.json` or remove `Camera-SDKs` and `Release-Tools` from the presets' `inherits` lists to build without external SDKs or WiX. Use the ignored `local environment.txt`, if present, for local paths and environment setup.
 
 **In Visual Studio:**
 
@@ -195,14 +195,14 @@ When launching the non-packaged `SeleneWatch.exe` outside the IDE, ensure `%QTDI
 
 ### Standalone CLI configuration (without presets)
 
-You can configure any subset of options in a separate build directory. For example, a ZWO-only Release build on Windows x64:
+You can configure any subset of options in a separate build directory. For a ZWO-only Release build on Windows x64, replace the directory placeholders with your local paths.
 
 ```powershell
 cmake -S . -B out/build/zwo-release -G Ninja -DCMAKE_BUILD_TYPE=Release `
-  -DCMAKE_PREFIX_PATH="$env:QTDIR" -DSELENEWATCH_ZWO_SDK_DIR="C:/dev/tools/SDKs/ASI SDK" `
-  -DSELENEWATCH_OPENCV_DIR="C:/dev/tools/opencv/build" `
-  -DSELENEWATCH_CFITSIO_DIR="C:/dev/tools/cfitsio" `
-  -DSELENEWATCH_FFMPEG_DIR="C:/dev/tools/ffmpeg"
+  -DCMAKE_PREFIX_PATH="$env:QTDIR" -DSELENEWATCH_ZWO_SDK_DIR="<ZWO SDK directory>" `
+  -DSELENEWATCH_OPENCV_DIR="<OpenCV build directory>" `
+  -DSELENEWATCH_CFITSIO_DIR="<CFITSIO directory>" `
+  -DSELENEWATCH_FFMPEG_DIR="<FFmpeg directory>"
 cmake --build out/build/zwo-release
 ctest --test-dir out/build/zwo-release --output-on-failure
 .\out\build\zwo-release\SeleneWatch.exe
@@ -277,11 +277,13 @@ The E2E script prints `GUI E2E TEST PASSED` and leaves screenshots in `out\gui-e
 
 ### Manual CLI probes
 
+Treat original archive recordings as read-only inputs. Write probe output to a scratch directory. The ignored `local environment.txt` can hold paths to recordings on your machine.
+
 These targets are built alongside the application and are never executed by CTest:
 
 | Target | Purpose | Docs / notes |
 | --- | --- | --- |
-| `SeleneWatchProbe` | Runs detection, rearming, overview, darkening, lock, registration, and ASCOM/simulated guiding against explicit recordings or synthetic loops (`guide-sim`, `ascom`, etc.). `iss INPUT OUTPUT.json LENGTH[,LENGTH...]` counts ISS crossings at their real speed with the shadows watch's two-frame default and with a one-frame trigger (Feature-48). `inject-clip INPUT OUTPUT_ROOT CONFIG.json` plays a recording through the application's own Monitoring path with one marked test signal, for documentation pictures of test data. `star-drift INPUT OUTPUT.json [STARS_DRIFT [FRAME_LIMIT]]` replays a recording through the Fast sky detector with star drift compensation off and on (Feature-54); with a drift speed it first adds a synthetic drifting star field and three trails, as test data on capped-camera dark frames. | Path must point to an explicit file/output directory; see [local environment.txt](local%20environment.txt) and `tools/`. |
+| `SeleneWatchProbe` | Runs detection, rearming, overview, darkening, lock, registration, and ASCOM/simulated guiding against explicit recordings or synthetic loops (`guide-sim`, `ascom`, etc.). `iss INPUT OUTPUT.json LENGTH[,LENGTH...]` counts ISS crossings at their real speed with the shadows watch's two-frame default and with a one-frame trigger (Feature-48). `inject-clip INPUT OUTPUT_ROOT CONFIG.json` plays a recording through the application's own Monitoring path with one marked test signal, for documentation pictures of test data. `star-drift INPUT OUTPUT.json [STARS_DRIFT [FRAME_LIMIT]]` replays a recording through the Fast sky detector with star drift compensation off and on (Feature-54); with a drift speed it first adds a synthetic drifting star field and three trails, as test data on capped-camera dark frames. | Pass explicit input and output paths. See `tools/`. |
 | `SeleneWatchCameraProbe` | ZWO hardware inspection, bench capture, and unattended soak testing (`inspect`, `bench`, `soak`). | [docs/camera-soak.md](docs/camera-soak.md), [docs/zwo-validation.md](docs/zwo-validation.md) |
 | `SeleneWatchQhyProbe` | QHY runtime version check, inspection, and bench/soak tool (`version`, `inspect`, `bench`, `soak`). | [docs/qhy-development.md](docs/qhy-development.md) |
 | `SeleneWatchRuntimeProbe` | Checks dynamic runtime discovery/version without opening a camera: `SeleneWatchRuntimeProbe qhy\|playerone\|touptek [DLL]`. | Used to verify QHY, Player One, and ToupTek runtime DLL loading. |
