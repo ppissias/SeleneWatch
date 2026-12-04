@@ -20,7 +20,9 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
 
 - [Video tutorial](#video-tutorial)
 - [What you can do with it](#what-you-can-do-with-it) ([Sky](#1-watch-the-sky-through-the-night) · [Time-lapses](#2-time-lapses-of-the-moon-and-the-planets) · [Lunar shadows](#3-shadows-crossing-the-moon) · [Impact flashes](#4-impact-flashes-on-the-moons-dark-side))
+- [Live Lunar Atlas](#live-lunar-atlas)
 - [Surface-feature and planetary guiding](#surface-feature-and-planetary-guiding)
+- [Batch scanning and command-line scanner](#also-in-selenewatch)
 - [Status on your phone](#status-on-your-phone)
 - [Also in SeleneWatch](#also-in-selenewatch)
 - [Getting SeleneWatch](#getting-selenewatch)
@@ -126,7 +128,7 @@ Small meteoroids hit the Moon all the time. On the part of the Moon lit only fai
 
 SeleneWatch tests each pixel against its own noise, so a faint flash on the dark side is noticed, while the bright sunlit side and the glare beside it are left out. Auto-tune sets the camera for the faint earthshine and measures the faintest flash that would be caught, by adding a marked test flash to the real frames. Guiding and the automatic end of the session work as for shadows.
 
-Open a flash in the nightly report to see the marked trigger frame, its native-sample light curve, an optional on-click lunar plate solve on the stacked earthshine frame (via SkySolver), measured provenance and CSV exports for another station or external calibration. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
+Open a flash in the nightly report to see the marked trigger frame, its native-sample light curve, an automatic offline lunar plate solve on the stacked earthshine frame against bundled NASA LRO/LOLA maps (with optional on-click SkySolver online fallback), measured provenance and CSV exports for another station or external calibration. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
 
 <p align="center">
   <img src="docs/images/flash-nasa-2013.gif" alt="Animated preview of the 17 March 2013 Mare Imbrium lunar impact flash on NASA MSFC telescope footage" width="420">
@@ -137,6 +139,18 @@ Open a flash in the nightly report to see the marked trigger frame, its native-s
 ![The 17 March 2013 Mare Imbrium lunar impact flash, detected by SeleneWatch on NASA MSFC's public-domain telescope recording](docs/images/flash-nasa-2013.png)
 
 *Sample data: the overview SeleneWatch saved for the same 17 March 2013 Mare Imbrium lunar impact flash (credit: NASA MSFC / NASA GSFC, `SVS 11806`, public domain). SeleneWatch detected the onset, tracked the flash across 12 frames (0.37 s, strongest rise 81.3 σ) in place, and built the crop strip showing the rise and cooling decay. The [user manual](MANUAL.md#5-impact-flashes-on-the-moons-dark-side) also shows a marked test-flash run.*
+
+---
+
+## Live Lunar Atlas
+
+Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon—from a live camera or a SER/AVI recording—to identify lunar craters, maria, mountain ranges, valleys, rilles, and historic mission landing sites directly on the live image.
+
+By default, SeleneWatch solves the Moon **locally and offline** against bundled public-domain NASA LRO/LOLA maps using your capture UTC timestamp (with optional online fallback to [SkySolver](https://skysolver.app) if needed). Once identified, foreshortened crater rings, feature labels, a 15° selenographic grid, and a Lunar North arrow follow live telescope drift in the camera view. Move the pointer across the Moon to read live latitude, longitude, LOLA elevation, and Sun altitude, or click any feature to open its north-up NASA LRO close-up, west-to-east LOLA elevation profile, local shadow geometry, and nearby landmarks. You can also save an annotated PNG overlay and feature catalogs (`lunar_atlas.txt` and `lunar_atlas.json`) automatically alongside untouched raw `.ser` recordings. [Lunar Atlas in the manual](MANUAL.md#lunar-atlas)
+
+![Live Lunar Atlas identifying lunar craters and LOLA topography offline in SeleneWatch](docs/images/manual-lunar-atlas.png)
+
+*Live Lunar Atlas solving a recorded lunar video (`Moon_171311.ser`) offline against bundled NASA LRO/LOLA maps: foreshortened crater rings, named features, lat/lon grid, Lunar North arrow, live cursor coordinates/elevation, and the floating **Aristoteles** feature card with a north-up NASA LRO close-up and west-to-east LOLA elevation profile.*
 
 ---
 
@@ -176,8 +190,8 @@ From your phone's browser you can check what SeleneWatch is doing (Monitoring, P
 - **Unattended nights:** the session ends by itself at a time, after a duration, at dawn or when the Moon sets, and also when the camera, the guiding or the disk fails. You choose whether the mount then keeps tracking.
 - **Continuous and scheduled recording:** record every frame on demand, or over a time set in advance for a predicted event. [Recording controls](MANUAL.md#7-recording-every-frame)
 - **Lossless evidence:** every saved frame is kept exactly as the camera delivered it, with its time and index, and test signals are marked on every frame they touch.
-- **Command-line scanner (`SeleneWatchCli.exe`):** check SER and uncompressed AVI recordings for flashes, crossings or sky events, one file or a folder tree at a time. Use `--scan-only` for a quick sweep, adjust object size or tune `K`, and resume interrupted batches from their JSON checkpoint. The scanner also writes offline HTML and CSV reports. [Command-line scanner](MANUAL.md#annex-b-command-line-scanner-selenewatchcli)
-- **Batch scan recordings** lets you select folders and files in the desktop app, choose flashes or crossings, and review one batch report with a page for each recording. [Batch scanning in the desktop app](MANUAL.md#batch-scanning-in-the-desktop-app)
+- **Batch scan recordings** (**Session → Batch scan recordings…**): select folders and SER/AVI recordings in the desktop app, inspect formats and durations, choose **Flashes** or **Shadows / crossings** (with optional per-file `K` auto-tuning, short-recording fallback, stabilization, and lunar edge-artifact filtering), run scan-only sweeps or full clip exports, and review one batch HTML report with per-recording pages. [Batch scanning in the desktop app](MANUAL.md#batch-scanning-in-the-desktop-app)
+- **Command-line scanner (`SeleneWatchCli.exe`):** run the same single-file or recursive folder batch scans unattended from PowerShell or scripts, with `--scan-only`, `--auto-tune-k` (flagging unclear files as `needs_manual_k`), `--resume`, JSON/CSV/HTML summaries, and optional full evidence export. [Command-line scanner](MANUAL.md#annex-b-command-line-scanner-selenewatchcli)
 
 ---
 
@@ -221,7 +235,7 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 SeleneWatch is built with the following open-source libraries and components (license details in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)):
 
 - **Qt 6** by The Qt Company and contributors ([qt.io](https://www.qt.io)) — desktop interface, images, networking and threads, dynamically linked under the GNU LGPL v3.
-- **OpenCV** by the OpenCV team ([opencv.org](https://opencv.org)) — edge-aware debayering, phase-correlation burst alignment, rigid Euclidean/ECC lunar alignment, Lanczos resampling, bilateral pre-denoise and linear unsharp masking, under the Apache License 2.0.
+- **OpenCV** by the OpenCV team ([opencv.org](https://opencv.org)) — edge-aware debayering, phase-correlation burst alignment and live Lunar Atlas drift tracking, rigid Euclidean/ECC lunar alignment, SIFT/FLANN/RANSAC/CLAHE orthographic feature matching in the offline local lunar plate solver, Lanczos resampling, bilateral pre-denoise and linear unsharp masking, under the Apache License 2.0.
 - **CFITSIO** by NASA/GSFC HEASARC ([heasarc.gsfc.nasa.gov/fitsio](https://heasarc.gsfc.nasa.gov/fitsio/)) — reading and writing linear 32-bit floating-point FITS stacks with astronomy metadata headers.
 - **FFmpeg** by the FFmpeg developers ([ffmpeg.org](https://ffmpeg.org)) — external LGPLv3 shared build (`win64-lgpl-shared`, with `libopenh264`) for encoding MP4, palette-optimized GIF time-lapses and compact event clip previews.
 - **QR Code generator library** by Project Nayuki ([nayuki.io](https://www.nayuki.io/page/qr-code-generator-library)) — generates the QR code for **Session → Status on your phone**, under the MIT License.
@@ -232,7 +246,7 @@ SeleneWatch is built with the following open-source libraries and components (li
 
 #### External Online Services
 
-- **SkySolver** ([skysolver.app](https://skysolver.app)) — free, anonymous lunar plate-solving REST API (`/api/v1/solve/moon`) used only on explicit observer request in the **Lunar Atlas** workspace and in lunar flash candidate reports (`flash-<n>.html`) to determine selenographic coordinates, orientation and pixel scale.
+- **SkySolver** ([skysolver.app](https://skysolver.app)) — optional free, anonymous lunar plate-solving REST API (`/api/v1/solve/moon`) used only when the observer explicitly selects **Local → SkySolver fallback** or **SkySolver (online)** in **Lunar Atlas**, or clicks **Solve lunar position (SkySolver)** in a flash worksheet (`flash-<n>.html`). The default **Local (offline)** solver runs locally on bundled NASA LRO/LOLA maps with zero internet traffic.
 
 #### Development & Packaging
 
@@ -268,9 +282,10 @@ References for established methods, standards and interfaces implemented directl
 
 - **Huber (1964)** — *Robust Estimation of a Location Parameter*, [Ann. Math. Statist. 35(1), 73–101](https://doi.org/10.1214/aoms/1177703732). Huber-reweighted iteratively reweighted least squares (IRLS) implemented in `stack_processor` to fit affine brightness levelling between aligned time-lapse stacks without cloud-edge bias.
 
-#### Sun and Moon positions
+#### Sun, Moon positions & offline lunar shading
 
-- **Meeus (1998)** — [*Astronomical Algorithms*, 2nd ed.](https://shopatsky.com/products/astronomical-algorithms-2nd-edition), Willmann-Bell. Through NOAA's Solar Calculator ([calculation details](https://gml.noaa.gov/grad/solcalc/calcdetails.html)) for `sunAltitudeDegrees`, and the Greenwich Mean Sidereal Time expression in `moonAltitudeDegrees`.
+- **Meeus (1998)** — [*Astronomical Algorithms*, 2nd ed.](https://shopatsky.com/products/astronomical-algorithms-2nd-edition), Willmann-Bell. Through NOAA's Solar Calculator ([calculation details](https://gml.noaa.gov/grad/solcalc/calcdetails.html)) for `sunAltitudeDegrees`; Greenwich Mean Sidereal Time (Ch. 12), solar longitude (Ch. 25), truncated ELP-2000/82 lunar coordinates (Ch. 47), and lunar optical libration & selenographic solar coordinates (Ch. 53) in `moonAltitudeDegrees` and `computeLunarEphemeris` (`local_lunar_solver.cpp`).
+- **Lommel (1887) & Seeliger (1887)** — Lommel–Seeliger lunar reflectance law (μ₀ / (μ₀ + μ)) blended with Lambertian shading over LOLA DEM slopes and LROC WAC albedo in `LocalLunarSolver` to synthesize phase- and libration-matched lunar reference templates and shaded feature close-ups.
 - **The Astronomical Almanac** (USNO / HMNAO), *Low-Precision Formulae for Geocentric Coordinates of the Moon* — adapted from **Van Flandern & Pulkkinen (1979)**, [ApJS 41, 391–411](https://doi.org/10.1086/190623). Geocentric lunar series with topocentric parallax correction in `moonAltitudeDegrees`.
 - **Reda & Andreas (2004)** — [Solar Energy 76(5), 577–589](https://doi.org/10.1016/j.solener.2003.12.003), and **NASA JPL Horizons** ([ssd.jpl.nasa.gov/horizons](https://ssd.jpl.nasa.gov/horizons/)). Published reference values used only in the automated altitude tests (neither algorithm/service is invoked at run time).
 
@@ -282,9 +297,10 @@ References for established methods, standards and interfaces implemented directl
 
 #### Sample Astronomical Imagery & Data
 
+- **NASA Scientific Visualization Studio — CGI Moon Kit (`SVS 4720`)** ([svs.gsfc.nasa.gov/4720](https://svs.gsfc.nasa.gov/4720), Ernie Wright, NASA/GSFC) — public-domain global lunar reference maps bundled in `data/lunar_atlas/` for offline **Lunar Atlas** solving, flash-worksheet plate solving, north-up shaded feature close-ups, and west-to-east elevation profiles: **LROC WAC** global albedo mosaic (NASA/GSFC/Arizona State University; Robinson et al. 2010) and **LOLA** 16 px/deg digital elevation model (NASA/GSFC LOLA Science Team; Smith et al. 2010).
+- **IAU / USGS Gazetteer of Planetary Nomenclature** ([planetarynames.wr.usgs.gov](https://planetarynames.wr.usgs.gov/)) & **NASA / Roscosmos / CNSA / ISRO** historic mission landing-site coordinates (Apollo, Surveyor, Luna / Lunokhod, Chang'e, Chandrayaan-3) — public-domain selenographic coordinates and diameters for the curated nearside feature catalog in **Lunar Atlas**.
 - **NASA / Joel Kowsky** (NASA Headquarters) — public-domain International Space Station lunar transit sequence (16 March 2019, `NHQ201903160004`, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:ISS_Lunar_Transit_(NHQ201903160004).webm)) and solar transit sequence (24 June 2020, `NHQ202006240004`, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:ISS_Solar_Transit_(NHQ202006240004).webm)), replayed as sample data to verify and illustrate SeleneWatch's shadows watch.
 - **NASA's Marshall Space Flight Center (Meteoroid Environment Office) & NASA's Goddard Space Flight Center (Scientific Visualization Studio)** — public-domain 17 March 2013 Mare Imbrium lunar impact flash telescope recording (`SVS 11806`, [svs.gsfc.nasa.gov/11806](https://svs.gsfc.nasa.gov/11806)), replayed as sample data to verify and illustrate SeleneWatch's lunar impact flashes watch.
-- **IAU / USGS Gazetteer of Planetary Nomenclature** ([planetarynames.wr.usgs.gov](https://planetarynames.wr.usgs.gov/)) & **NASA** mission landing-site coordinates — public-domain selenographic coordinates and diameters for the curated nearside feature catalog in **Lunar Atlas**.
 
 Use of NASA imagery does not imply endorsement by NASA.
 

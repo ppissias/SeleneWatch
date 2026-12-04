@@ -472,7 +472,7 @@ void MainWindow::arrangeTopControls()
         "Lunar & planetary time-lapses: capture periodic bursts, stack the sharpest frames, and build a video.",
         Workspace::TimeLapse);
     workspaceAtlasButton_ = makeWorkspaceBtn("Lunar Atlas", "workspaceAtlasButton",
-        "Lunar Atlas: stack live lunar frames, identify craters, maria, and landing sites online via SkySolver, and track live drift.",
+        "Lunar Atlas: identify lunar craters, maria, and landing sites offline from bundled NASA LRO/LOLA maps (or online via SkySolver), track live drift, and inspect topography.",
         Workspace::LunarAtlas);
 
     wsRow->addSpacing(20);

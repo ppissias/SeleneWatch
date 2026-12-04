@@ -31,6 +31,7 @@ For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
 3. [Time-lapses of the Moon and the planets](#3-time-lapses-of-the-moon-and-the-planets)
 4. [Shadows crossing the Moon](#4-shadows-crossing-the-moon)
 5. [Impact flashes on the Moon's dark side](#5-impact-flashes-on-the-moons-dark-side)
+   - [Lunar Atlas](#lunar-atlas)
 6. [Feature lock and guiding](#6-feature-lock-and-guiding)
    - [6.1 How SeleneWatch tracks the Moon, Sun and planets](#61-how-selenewatch-tracks-the-moon-sun-and-planets)
 7. [Recording every frame](#7-recording-every-frame)
@@ -71,11 +72,11 @@ To guide a mount (for the Moon and the planets), install the [ASCOM Platform](ht
 
 *The main window while monitoring the Moon: the Mode and Tools bar at the top, the command bar and preview toolbar below it, the live image filling the window, and the Detection panel with the live peak-sigma graph and histogram on the right.*
 
-**The mode bar** at the very top switches between the four observing modes — **Flashes**, **Shadows / crossings**, **Sky**, and **Time-lapse** — selecting the matching watch, swapping the right sidebar to the active mode's controls (**Detection** or **Time-lapse**), and updating the primary start action without resetting settings. Right beside them on the same bar, highlighted **Tools** toggle buttons (**Camera settings**, **Guiding**, **Display**) open or hide floating instrument windows (which can also be docked by dragging) without crowding the sidebar.
+**The mode bar** at the very top switches between the five workspaces — **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse**, and **Lunar Atlas** — selecting the matching watch, swapping the right sidebar to the active workspace's controls (**Detection**, **Time-lapse**, or **Lunar Atlas**), and updating the primary start action without resetting settings. Right beside them on the same bar, highlighted **Tools** toggle buttons (**Camera settings**, **Guiding**, **Display**) open or hide floating instrument windows (which can also be docked by dragging) without crowding the sidebar.
 
 **The command bar** below it holds what you use most:
 - **Source**: a camera, a recording, or the synthetic test scenes (with testing tools on). **Connect at startup** opens the same camera next time.
-- **Start preview** and then **Stop**; once Preview is running, **Start monitoring** / **Stop monitoring** (or **Start time-lapse** / **Stop time-lapse** in **Time-lapse** mode); **Save now**, which saves a clip by hand while monitoring; and **Record** with an optional number of frames ([chapter 7](#7-recording-every-frame)). Preview always comes first—even for recordings—so you can check framing, exposure, and anchor/lock boxes before starting a session.
+- **Start preview** and then **Stop**; once Preview is running, **Start monitoring** / **Stop monitoring** (or **Start time-lapse** / **Stop time-lapse** in **Time-lapse**, or **Identify Moon** in **Lunar Atlas**); **Save now**, which saves a clip by hand while monitoring; and **Record** with an optional number of frames ([chapter 7](#7-recording-every-frame)). Preview always comes first—even for recordings—so you can check framing, exposure, and anchor/lock boxes before starting a session.
 - **Detector learning period:** Whenever a stream starts (or after a watch change or detector reset), the detector adapts to the scene's background and noise for one **Reference time** (`2 s` by default for Moon and Fast sky, `10 s` for Slow sky, capped at `15 s`). During this countdown, **Peak σ** feedback, triggers, and **Tune camera & detection…** pause with a clear *Adapting detector to the scene…* progress bar so startup spikes never distort the graph or fire false clips, while your sliders and profiles stay editable. Once Preview has adapted, pressing **Start monitoring** arms immediately.
 - **Ends** and **Change…**: when the session ends by itself ([1.8](#18-ending-a-session-by-itself)).
 - **The mode badge** on the right: **STOPPED**, **PREVIEW**, **MONITORING** or **TIME-LAPSE**.
@@ -90,7 +91,7 @@ SeleneWatch is always in one of these modes:
 
 **The image.** The bar above it switches between **Fit**, **100%** and **200%**; the mouse wheel zooms around the pixel under the pointer (25% to 800%), and dragging moves the zoomed image. Context-sensitive quick drawing buttons (**Lock box**, **Anchor**, **Mask**, **ROI**) sit right on the same bar alongside **Stabilized view**, **Histogram**, and **Focus view** (`F11`). A short click chooses a pixel, for its noise reading, a test signal, or a lock. Dragging draws a box only while a drawing tool is active.
 
-**The panels.** The right sidebar holds the active mode's panel (**Detection** or **Time-lapse**) plus the optional **Histogram** below it. **Camera**, **Guiding**, and **Display** open as floating tool windows from the top **Tools** buttons (or the **View** menu) and can be dragged to dock if you prefer. Clip timing (**Pre-event history**, **Quiet tail**, **Maximum after trigger**), **RAM ceiling**, and **Disk reserve** live under **Session → Capture & storage…**. The **View** menu also chooses the theme (**Dark**, **Red night vision** or **System**) and resets the layout. SeleneWatch remembers the window's layout, size and theme.
+**The panels.** The right sidebar holds the active mode's panel (**Detection**, **Time-lapse**, or **Lunar Atlas**) plus the optional **Histogram** below it. **Camera**, **Guiding**, and **Display** open as floating tool windows from the top **Tools** buttons (or the **View** menu) and can be dragged to dock if you prefer. Clip timing (**Pre-event history**, **Quiet tail**, **Maximum after trigger**), **RAM ceiling**, and **Disk reserve** live under **Session → Capture & storage…**. The **View** menu also chooses the theme (**Dark**, **Red night vision** or **System**) and resets the layout. SeleneWatch remembers the window's layout, size and theme.
 
 **Help on every control.** Point at a control for its explanation, or click the small **ⓘ** beside it. **Help → User Manual** (`F1`) opens this manual.
 
@@ -354,7 +355,7 @@ Shadows lengthen across craters near the terminator, Jupiter turns in ten hours,
 
 ![Time-lapse mode on a recorded lunar video](docs/images/manual-timelapse.png)
 
-*Test run on a recorded lunar video (not a live time-lapse): Time-lapse mode with the **Time-lapse view** bar (**Live camera**, **Latest stack**, **Sequence loop**) above the preview, the **Guiding lock** box tracking the Moon, the **Latest stacks** thumbnail strip below, and the Time-lapse controls and session progress on the right.*
+*Test run on a recorded lunar video (`Moon_171311.ser`, not a live time-lapse): Time-lapse mode with the **Time-lapse view** bar (**Live camera**, **Latest stack**, **Sequence loop**) above the preview, the dashed **Lunar anchor** box on the sunlit surface, the **Latest stacks** thumbnail strip below, and the Time-lapse controls and session progress on the right.*
 
 ![Re-sharpening a time-lapse](docs/images/manual-resharpen.png)
 
@@ -409,6 +410,10 @@ Aircraft, the International Space Station and satellites pass in front of the su
 For an ISS transit or an occultation you know the time of, record every frame around it ([chapter 7](#7-recording-every-frame)): press **Record** shortly before, or set **Session → Schedule a recording…** with the predicted time and start Monitoring. Tick **Compare the PC clock with an NTP server** under **Session → Site and instrument** when the timing matters.
 
 ### What it looks like
+
+![Monitoring the Moon for shadows and crossings in SeleneWatch](docs/images/manual-darkening-transit.png)
+
+*Sample data: **Shadows / crossings** monitoring NASA's public-domain lunar ISS transit sequence (`NHQ201903160004`) at default K 12 with **Filter out lunar edge artifacts** and **Advanced detection** shown on the right, and the live **Deepest fall** graph crossing K 12 as the ISS silhouette passes across the Moon.*
 
 ![An ISS silhouette crossing the Moon, detected by SeleneWatch on a public-domain NASA sequence](docs/images/transit-iss-nasa-moon.png)
 
@@ -465,7 +470,7 @@ Open **Flash candidate and light curve** on the event in the nightly report. Eac
 
 1. **Inspect the native SER** for drift, seeing, uneven lunar terrain and saturation. The circular aperture encloses the detected patch with a two-pixel margin and stays fixed at the trigger position. The surrounding annulus estimates local background using a sigma-clipped mean so an isolated hot pixel or bright crater rim does not distort it. Mono cameras have one series; raw Bayer and RGB recordings have separate red, green and blue sensor channels.
 2. **Check the measured summary.** SeleneWatch subtracts the mean pre-onset aperture flux to isolate the flash excess and reports the contiguous range of frames at least three standard deviations above that baseline around the trigger (without bridging dropped-frame gaps), the peak frame, peak and integrated excess ADU, both annulus-estimated noise and pre-onset temporal RMS, and any saturation, edge, gap, stabilization or test-data flags.
-3. **Optional lunar position plate solve.** Each flash page embeds an aligned, stretched stack of the clip's frames (both an enhanced earthshine CLAHE view and a glare-flattened fallback). Nothing leaves your computer unless you press **Solve lunar position (SkySolver)**, which sends that stretched stack from your browser directly to `skysolver.app/api/v1/solve/moon`, projects the trigger pixel into selenographic latitude and longitude, checks the fitted scale against your configured optics pixel scale, and draws the fitted lunar limb and major named craters over the stacked image for visual confirmation. Drag a box on the stacked image first if you need to crop out a dark optical baffle or bright glare edge.
+3. **Lunar position plate solve (offline + optional SkySolver fallback).** Each flash page embeds an aligned, stretched stack of the clip's frames (both an enhanced earthshine CLAHE view and a glare-flattened fallback). When SeleneWatch finds a match offline against the bundled NASA LRO/LOLA maps while writing the worksheet, the fitted lunar limb, named craters, and selenographic coordinates appear automatically with zero internet access. Nothing leaves your computer unless you press **Solve lunar position (SkySolver)**, which sends only that stretched stack from your browser directly to `skysolver.app/api/v1/solve/moon` as an optional online solve or re-check, projects the trigger pixel into selenographic latitude and longitude, checks the fitted scale against your configured optics pixel scale, and draws the fitted lunar limb and major named craters over the stacked image for visual confirmation. Drag a box on the stacked image first if you need to crop out a dark optical baffle or bright glare edge.
 4. **Export for follow-up.** **Download candidate CSV** and **Download light curve CSV** export the measured summary (including the optional lunar plate-solve result when run) and per-frame native counts for the selected channel, sharing the same candidate ID, along with camera settings, bit depth/alignment, timing provenance and clock check. Use those exports alongside `event.ser` for reference-star magnitude calibration, timing-offset correction and cross-station comparison.
 
 ### What it looks like
@@ -503,6 +508,10 @@ Open **Flash candidate and light curve** on the event in the nightly report. Eac
 
 Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon (live camera or a SER/AVI recording) to overlay crater rings, names, maria, mountains/valleys, historic landing sites, a 15° selenographic lat/lon grid, and a lunar North arrow directly on the live view.
 
+![Lunar Atlas identifying lunar craters and LOLA topography offline](docs/images/manual-lunar-atlas.png)
+
+*Recorded lunar video (`Moon_171311.ser`) solved offline in **Lunar Atlas**: foreshortened crater rings, named features, 15° lat/lon grid, Lunar North arrow, live cursor coordinates and elevation, and the floating **Aristoteles** inspector card showing its north-up NASA LRO shaded close-up, west-to-east LOLA elevation profile, local Sun/shadow geometry, and nearby features.*
+
 1. **Identify locally offline (or online via SkySolver).** Once the lunar view has been steady for **5 seconds** (measured across a short seeing-tolerant window, with progress shown in the panel), **Identify Moon** enables in the command bar and the **Lunar Atlas** panel (clips shorter than 5 seconds keep **Identify Moon** disabled). Choose **Solver** in the panel:
    - **Local (offline)** *(default)*: uses the capture UTC timestamp (and your site coordinates when entered in **Session → Site & optics…**) to render a shaded orthographic Moon from bundled public-domain NASA LRO/LOLA maps (`data/lunar_atlas/`) and matches your stacked frame locally with zero internet access and zero rate limits, falling back to albedo matching for Full Moon, small near-full disks, and clear earthshine. When a recording has no capture UTC (such as a legacy AVI without a timestamp sidecar), coordinates are explicitly labelled **estimated (no UTC)** with libration assumed `0°, 0°` and no Sun altitude reported (both in Lunar Atlas and in `flash-<n>.html` / CSV exports).
    - **Local → SkySolver fallback**: tries the local offline solver first and falls back to `skysolver.app/api/v1/solve/moon` only if local matching is unclear (e.g. heavily blurred eclipses or dim earthshine).
@@ -513,6 +522,17 @@ Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon (liv
 
    The Atlas preview keeps the camera framing and the labels follow the terrain. Use **Tools → Guiding** to draw a lock box or start or stop guiding. The outline appears while you draw. Tick **Show guiding lock** under **Overlay layers** to show the completed box and tracked position. This option starts off. Guiding continues when you switch between Atlas and a lunar detection workspace during Preview. Returning to the same detection watch restores your **Stabilized view** choice.
 4. **Save with recordings.** Keep **Save overlay & feature list with recordings** ticked (on by default) to save an annotated PNG (`lunar_atlas_overlay.png`) and full feature catalogs (`lunar_atlas.txt` and `lunar_atlas.json`) right beside `recording.ser` whenever you press **Record** in **Lunar Atlas** while settled and locked on a solved field. If you slew or pan the mount during the recording, the overlay export is skipped automatically (logged in `recording.txt`) so only `recording.ser` is kept. The `.ser` video itself always remains untouched raw frames for stacking.
+
+#### Lunar Atlas controls
+
+| Control | What it does | Starting value |
+| --- | --- | --- |
+| **Identify Moon** / **Clear** | Stacks recent steady frames (once steady for 5 seconds) to identify the lunar field, or clears the active overlay | Enabled once settled |
+| **Solver** | Chooses **Local (offline)** against bundled NASA LRO/LOLA maps, **Local → SkySolver fallback**, or **SkySolver (online)** | Local (offline) |
+| **Auto-identify when telescope settles** | Runs one solve automatically each time the telescope settles for 5 seconds on a new field | Off |
+| **Save overlay & feature list with recordings** | Writes `lunar_atlas_overlay.png`, `lunar_atlas.txt`, and `lunar_atlas.json` beside `recording.ser` when recording while locked and steady | On |
+| **Overlay layers** | Toggles **Craters**, **Maria & basins**, **Mountains & valleys**, **Landing sites**, **Lat/Lon grid & N**, **Crater rings**, and **Show guiding lock** | All on except Show guiding lock (Off) |
+| **Visible features in frame** | Lists visible catalog features in the solved field; click any row to inspect its LRO/LOLA details | — |
 
 ---
 
@@ -703,11 +723,12 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | **Time-lapses** | Automated tests of stacking, alignment, rotation, planets, FITS files, the video and re-sharpening, recordings of the Moon and planets from 2010 to 2019, and **Moon time-lapses at the telescope** |
 | **Shadows crossing the Moon** | Automated tests; test shadows added to five recordings of the sunlit Moon (no false trigger at K 12); test ISS silhouettes at their real size and speed on two of them (caught 23 times out of 24 with one frame, the default since then; never with two); public-domain NASA lunar and solar ISS transit sequences replayed at K 12 (both saved as Moving crossings). **Waiting for a real crossing at the telescope** and a predicted transit recorded on schedule |
 | **Impact flashes** | Automated tests, test flashes added to real lunar recordings to measure the faintest caught, and NASA MSFC's public-domain 17 March 2013 Mare Imbrium lunar impact flash recording replayed through the flashes watch (detected across 12 frames, 81.3 σ). **Waiting for a calibrated night on the earthshine** |
+| **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (`Moon_171311.ser`, full-disk lunar captures) |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour camera tested on hardware. Player One and ToupTek with automated tests and their libraries found on Windows; **waiting for real cameras** |
 | **Auto-tune** | Automated tests on a model camera and the synthetic scenes; **waiting for real nights** |
 | **Reading recordings** | 352 AVI and SER files from 2010 to 2019 read, with FireCapture's times |
-| **Command-line scanner (`SeleneWatchCli`)** | Automated tests for single files, recursive folders, watch-folder exclusion, `--scan-only` vs full clip parity, crossings on AVI, `K` auto-tuning (`ok` and `needs_manual_k`), profiles/config overrides, and `--resume`; verified on public-domain NASA ISS transit and lunar impact flash sequences and packaged Release smoke checks |
+| **Batch scanning & CLI (`SeleneWatchCli`)** | Automated tests for desktop **Session → Batch scan recordings…** (selective folder/file inspection, batch execution, and per-recording reports) and CLI single files, recursive folders, watch-folder exclusion, `--scan-only` vs full clip parity, crossings on AVI, `K` auto-tuning (`ok`, `needs_manual_k`, `--short-recording-fallback`, `--auto-tune-max-k`), lunar edge-artifact filtering, profiles/config overrides, and `--resume`; verified on public-domain NASA ISS transit and lunar impact flash sequences, real planetary folders, and packaged Release smoke checks |
 | **The window** | Automated tests of the window offscreen, and tests on the real Windows desktop |
 
 The design, the measurements and the history of each feature are recorded in [implemented features.md](implemented%20features.md) and [docs/](docs/).
@@ -758,6 +779,24 @@ SeleneWatch keeps raw evidence files untouched and debayers only for viewing and
 It runs the exact same detector, `K` auto-tune measurement, lossless clip writer, light-curve worksheet generator and nightly report code as the desktop window. It never modifies your saved GUI settings.
 
 ### Batch scanning in the desktop app
+
+If you prefer a graphical workflow over typing command-line flags, open **Session → Batch scan recordings…**. The dialog drives the bundled `SeleneWatchCli.exe` in a separate child process so your live camera session and saved GUI settings are never affected.
+
+![Batch scan recordings dialog listing folders and SER/AVI metadata](docs/images/manual-batch-scan.png)
+
+*Desktop **Batch scan recordings** dialog (**Recordings** tab, shown on sample lunar SER and AVI files): folders and recordings are inspected recursively with container format, bit depth, duration, resolution, and frame count, and individual folders or files can be unchecked before scanning.*
+
+![Batch scan recordings Detection tab with Auto-tune K and lunar artifact filtering](docs/images/manual-batch-detection.png)
+
+*The **Detection** tab configured for **Shadows / crossings** with per-recording **Auto-tune K**, **K ceiling**, **Use configured K for recordings too short to auto-tune**, **Stabilize detection**, and **Filter out lunar edge artifacts**.*
+
+| Tab | What you configure |
+| --- | --- |
+| **Recordings** | Choose a root folder and click **List recordings** to discover `.ser` and `.avi` files recursively (grouped by folder with format, bit depth, duration, resolution, and frame count), then uncheck any folders or files to skip. |
+| **Detection** | Choose **Flashes** or **Shadows / crossings**, adjust **Sensitivity K**, enable **Auto-tune K for each recording** (with tuning window, optional **K ceiling**, and short-recording fallback), patch size/shape limits, one- or two-frame confirmation, stabilization, background learning, and watch-specific filters (**Ignore background brighter than** for Flashes; **Large-darkening frame share** and **Filter out lunar edge artifacts** for Shadows / crossings). |
+| **Output** | Choose the batch output folder, tick **Resume an interrupted batch in this folder** when continuing a stopped run, toggle **Save clips and evidence** (leave off for a fast scan-only sweep with reports and counts only), toggle **Open report when finished**, and set clip timing, offline lunar plate solving on flash worksheets, RAM ceiling, disk reserve, and fallback FPS. |
+
+Step by step:
 
 1. Open **Session → Batch scan recordings…**. In **Recordings**, choose a root directory and select **List recordings**. SeleneWatch searches subfolders and groups the files by folder. The list shows the container, pixel format, bit depth, duration, resolution and frame count. Unreadable files show the reader's error.
 2. Clear the check box beside any folder or file you want to skip. The selection starts with every readable file checked. You can scan recordings from several folders in one batch.

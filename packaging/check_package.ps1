@@ -40,6 +40,7 @@ try {
         'docs\images\manual-output-folder.png', 'docs\images\manual-timelapse.png', 'docs\images\manual-resharpen.png',
         'docs\images\manual-site-instrument.png', 'docs\images\manual-darkening-transit.png',
         'docs\images\manual-transit-overview.png', 'docs\images\manual-sky-streak.jpg', 'docs\images\manual-sky-flash.jpg',
+        'docs\images\manual-lunar-atlas.png', 'docs\images\manual-batch-scan.png', 'docs\images\manual-batch-detection.png',
         'licenses\Qt-LICENSE.txt', 'licenses\Qt-third-party-notices.txt', 'licenses\QR-Code-generator-LICENSE.txt',
         'licenses\OpenCV-LICENSE.txt', 'licenses\CFITSIO-LICENSE.txt', 'licenses\FFmpeg-LICENSE.txt',
         'data\lunar_atlas\lunar_albedo.jpg', 'data\lunar_atlas\lunar_dem.png', 'data\lunar_atlas\ATTRIBUTION.txt'

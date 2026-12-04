@@ -13,6 +13,7 @@ constexpr auto kSectionPhone = "19-checking-on-selenewatch-from-your-phone";
 constexpr auto kSectionGuides = "6-feature-lock-and-guiding";
 constexpr auto kSectionRecording = "7-recording-every-frame";
 constexpr auto kSectionLunar = "5-impact-flashes-on-the-moons-dark-side";
+constexpr auto kSectionLunarAtlas = "lunar-atlas";
 constexpr auto kSectionTransits = "4-shadows-crossing-the-moon";
 constexpr auto kSectionTimelapse = "3-time-lapses-of-the-moon-and-the-planets";
 constexpr auto kSectionTimelapseImprove = "improving-it-afterwards";
@@ -21,6 +22,8 @@ constexpr auto kSectionSky = "2-watching-the-sky";
 constexpr auto kSectionReport = "the-nightly-report";
 constexpr auto kSectionOutputs = "8-the-report-and-the-saved-files";
 constexpr auto kSectionTestSignals = "9-test-signals";
+constexpr auto kSectionBatchScan = "batch-scanning-in-the-desktop-app";
+constexpr auto kSectionCli = "annex-b-command-line-scanner-selenewatchcli";
 }
 
 const std::vector<StartupTip>& allStartupTips()
@@ -311,6 +314,40 @@ const std::vector<StartupTip>& allStartupTips()
             "(or 24-bit RGB) for further processing in SER Player, or tick <b>Stretch SER (match MP4)</b> for a "
             "ready-to-view stretched video.",
             kSectionTimelapseImprove
+        },
+        {
+            "Identify craters live with Lunar Atlas",
+            "Switch to <b>Mode: Lunar Atlas</b> while previewing the Moon to overlay craters, maria, mountains, "
+            "valleys, historic landing sites, and a 15&deg; selenographic grid on your live view. Once the view "
+            "settles for 5 seconds, click <b>Identify Moon</b>&mdash;by default it solves completely offline against "
+            "bundled NASA LRO/LOLA maps (with optional <b>SkySolver</b> fallback). Click any feature to inspect its "
+            "LRO close-up, LOLA elevation profile, Sun altitude, and shadows.",
+            kSectionLunarAtlas
+        },
+        {
+            "Tour the Moon with camera framing & guiding",
+            "In <b>Lunar Atlas</b>, the preview keeps your natural camera framing while labels follow live drift "
+            "automatically. You can still open <b>Tools &rarr; Guiding</b> to hold a crater centred on your mount, "
+            "and tick <b>Show guiding lock</b> under <b>Overlay layers</b> only when you want the box visible. "
+            "Pressing <b>Record</b> while locked also saves an annotated PNG and feature catalogs beside <code>recording.ser</code>.",
+            kSectionLunarAtlas
+        },
+        {
+            "Batch scan folders of recordings in the app",
+            "Have a folder tree of archive <code>.ser</code> or uncompressed <code>.avi</code> videos to check? "
+            "Open <b>Session &rarr; Batch scan recordings&hellip;</b>, pick a root folder and click <b>List recordings</b> "
+            "to choose folders and files, pick <b>Flashes</b> or <b>Shadows / crossings</b> (with optional "
+            "<b>Auto-tune K for each recording</b>), and run a fast scan-only pass first before ticking "
+            "<b>Save clips and evidence</b> on promising files.",
+            kSectionBatchScan
+        },
+        {
+            "Scan recordings unattended from the command line",
+            "<code>SeleneWatchCli.exe</code> ships beside <code>SeleneWatch.exe</code> for scripting single files "
+            "or recursive folders without opening the window (<code>scan</code>, <code>tune</code>, <code>inspect</code>, "
+            "<code>profiles</code>). Use <code>--scan-only</code> for a quick sweep, <code>--auto-tune-k</code> to "
+            "flag clips that need manual <b>K</b>, and <code>--resume</code> to continue interrupted batches.",
+            kSectionCli
         },
         {
             "Remember to turn Testing tools off",

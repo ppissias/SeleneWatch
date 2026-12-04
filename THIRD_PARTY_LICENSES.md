@@ -108,8 +108,8 @@ This document tracks all external libraries, frameworks, SDKs, and third-party c
 
 Made by the Release build's `package` target, from the command line or Visual Studio (see [DEVELOPER.md](DEVELOPER.md) in the source repository, *Building a release*):
 
-- **SeleneWatch:** `SeleneWatch.exe`, under BSD-2-Clause (`LICENSE.txt`).
-- **Qt 6.12.0, LGPLv3:** `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Network.dll`, and the plugins `platforms/qwindows.dll`, `styles/qmodernwindowsstyle.dll`, `imageformats/qgif.dll`, `qico.dll`, `qjpeg.dll`, `tls/qschannelbackend.dll`, unmodified from the Qt installation and dynamically linked, so a user can replace them with compatible builds.
+- **SeleneWatch:** `SeleneWatch.exe` and `SeleneWatchCli.exe`, under BSD-2-Clause (`LICENSE.txt`).
+- **Qt 6.12.0, LGPLv3:** `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Network.dll`, and the plugins `platforms/qwindows.dll`, `platforms/qoffscreen.dll`, `styles/qmodernwindowsstyle.dll`, `imageformats/qgif.dll`, `qico.dll`, `qjpeg.dll`, `tls/qschannelbackend.dll`, unmodified from the Qt installation and dynamically linked, so a user can replace them with compatible builds.
   - License texts: `licenses/Qt-LICENSE.txt`, Qt's statement with the LGPLv3 and the GPLv3 it supplements.
   - The third-party code inside those DLLs (zlib, PCRE2, HarfBuzz, FreeType, libpng, libjpeg-turbo, double-conversion and others): `licenses/Qt-third-party-notices.txt`, generated from the Qt documentation by `packaging/make_qt_notices.ps1`.
   - Source: Qt 6.12.0's source code is published by The Qt Company at [download.qt.io](https://download.qt.io/official_releases/qt/6.12/6.12.0/) (moved to `download.qt.io/archive/qt/6.12/6.12.0/` once superseded) and in Git at [code.qt.io](https://code.qt.io/) (tag `v6.12.0`). SeleneWatch uses Qt unmodified; its own source is public at [github.com/ppissias/SeleneWatch](https://github.com/ppissias/SeleneWatch).
@@ -143,7 +143,7 @@ None of them grants redistribution clearly. Any of them therefore follows the QH
 - **Component:** `opencv_world4140.dll` (`opencv_world4140d.dll` in Debug)
 - **License:** Apache License 2.0 (`licenses/OpenCV-LICENSE.txt`)
 - **Upstream:** https://opencv.org/ (`opencv-4.14.0-windows.exe`, SHA-256 `5f266a8b73bed535962d7e861a6457e32a0dd5f463ad0a7cf8707a135469be63`)
-- **Usage:** Demosaicing, phase-correlation burst alignment, rigid Euclidean/ECC lunar field-rotation alignment, linear unsharp masking, and frame resampling in **Time-lapse** mode.
+- **Usage:** Demosaicing, phase-correlation burst alignment and live Lunar Atlas drift tracking, rigid Euclidean/ECC lunar field-rotation alignment, linear unsharp masking, frame resampling in **Time-lapse** mode, and SIFT/FLANN/RANSAC/CLAHE orthographic template matching in the offline local lunar plate solver (`src/display/local_lunar_solver.cpp`).
 - **Obligations:** Permissive (`Apache-2.0`). Include `licenses/OpenCV-LICENSE.txt` and attribution notice in distributions. Compatible with BSD-2-Clause.
 
 ### CFITSIO 4.7.0 (Shipped — Dynamic Link)
@@ -177,12 +177,17 @@ When proposing or introducing any new third-party dependency into SeleneWatch:
 
 ### 10. IAU / USGS Lunar Nomenclature & Historic Mission Coordinates (Lunar Atlas)
 
-- **Source:** [USGS Astrogeology Science Center — Gazetteer of Planetary Nomenclature](https://planetarynames.wr.usgs.gov/) (IAU Working Group for Planetary System Nomenclature) and NASA mission coordinates.
+- **Source:** [USGS Astrogeology Science Center — Gazetteer of Planetary Nomenclature](https://planetarynames.wr.usgs.gov/) (IAU Working Group for Planetary System Nomenclature) and published lunar mission landing-site coordinates (Apollo, Surveyor, Luna / Lunokhod, Chang'e, Chandrayaan-3).
 - **License / Status:** Public domain (US Government work / factual geographic coordinates and diameters).
 - **Usage:** Compact curated table of nearside lunar craters, maria, mountains/valleys/rilles, and historic landing sites compiled into `src/display/lunar_atlas.cpp` for offline projection onto live Lunar Atlas overlays. Original SeleneWatch code remains BSD-2-Clause.
 
 ### 11. NASA Scientific Visualization Studio — CGI Moon Kit (LROC WAC & LOLA, Offline Lunar Solver)
 
-- **Source:** [NASA SVS ID 4720 — CGI Moon Kit](https://svs.gsfc.nasa.gov/4720) (Ernie Wright, NASA Goddard Space Flight Center; LROC WAC mosaic by NASA/GSFC/ASU; LOLA 16 px/deg DEM by NASA/GSFC LOLA Science Team).
+- **Source:** [NASA SVS ID 4720 — CGI Moon Kit](https://svs.gsfc.nasa.gov/4720) (Ernie Wright, NASA Goddard Space Flight Center; LROC WAC global mosaic by NASA/GSFC/Arizona State University, Robinson et al. 2010; LOLA 16 px/deg DEM by NASA/GSFC LOLA Science Team, Smith et al. 2010).
 - **Files shipped:** `data/lunar_atlas/lunar_albedo.jpg` (4778×4096 grayscale nearside crop `[-105°..+105°]` from `lroc_color_poles_8k.tif`), `data/lunar_atlas/lunar_dem.png` (3360×2880 16-bit nearside crop from `ldem_16_uint.tif`), and `data/lunar_atlas/ATTRIBUTION.txt`.
 - **License / Status:** Public domain (U.S. Government work created by NASA). Free to redistribute without restriction; attribution provided in `data/lunar_atlas/ATTRIBUTION.txt` and **Help → Credits & Acknowledgements**. Original SeleneWatch ephemeris, renderer, and matching code (`src/display/local_lunar_solver.h/.cpp`) remains BSD-2-Clause.
+
+### 12. SkySolver (Optional External Online Service)
+
+- **Service:** [SkySolver](https://skysolver.app) (`https://skysolver.app/api/v1/solve/moon`).
+- **Integration & Distribution:** No third-party library or code is bundled. SeleneWatch contacts the anonymous HTTPS REST API only when the observer explicitly chooses **Local → SkySolver fallback** or **SkySolver (online)** in **Lunar Atlas**, or clicks **Solve with SkySolver** inside a saved `flash-<n>.html` report. The default **Local (offline)** solver operates completely without network access.
