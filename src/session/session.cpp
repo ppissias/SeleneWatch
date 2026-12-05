@@ -480,7 +480,7 @@ void Session::updateRecording(const FramePtr& frame)
             if (recordingScheduleRevision_ == scheduleRevision) schedule.reset();
             endRecording("stopped by the observer", true);
         }
-        else if (recordingScheduleRevision_ && schedule && frame->timestamp >= schedule->end)
+        else if (recordingScheduleRevision_ && schedule && frame->timestampKnown && frame->timestamp >= schedule->end)
         {
             endRecording("the scheduled end");
             clearScheduleIfCurrent(scheduleRevision);
@@ -512,7 +512,7 @@ void Session::updateRecording(const FramePtr& frame)
         return;
     }
     if (!monitoring) return;
-    if (schedule && frame->timestamp >= schedule->start)
+    if (schedule && frame->timestampKnown && frame->timestamp >= schedule->start)
     {
         if (frame->timestamp < schedule->end)
         {
@@ -532,6 +532,7 @@ void Session::updateRecording(const FramePtr& frame)
 void Session::beginRecording(const FramePtr& first, const std::string& startedBy, uint64_t maxFrames,
     std::optional<LunarAtlasRecordingSnapshot> lunarAtlas, std::string lunarAtlasSkipReason)
 {
+    const auto nowUtc = std::chrono::system_clock::now();
     RecordingWriter::Start start;
     start.folder = mode_.load() == Mode::Monitoring ? QDir(watchFolder_).filePath("recordings") : recordingFolder();
     start.stream = streamInfo_;
@@ -545,6 +546,7 @@ void Session::beginRecording(const FramePtr& first, const std::string& startedBy
     start.maxFrames = maxFrames;
     start.diskReserveBytes = captureSettings_.diskReserveBytes;
     start.startedBy = startedBy;
+    start.startedAtUtc = nowUtc;
     start.queueBytes = recordingQueueBytes_ ? recordingQueueBytes_ : captureSettings_.memoryBytes / 8;
     start.lunarAtlas = std::move(lunarAtlas);
     start.lunarAtlasSkipReason = std::move(lunarAtlasSkipReason);
@@ -556,9 +558,10 @@ void Session::beginRecording(const FramePtr& first, const std::string& startedBy
     if (mode_.load() == Mode::Monitoring)
     {
         recordingKnown_ = true;
-        recordingName_ = utcStamp(first->timestamp).toStdString();
+        const auto folderTime = first->timestampKnown ? first->timestamp : nowUtc;
+        recordingName_ = utcStamp(folderTime).toStdString();
         writer_.logRecord(QString("%1 recording_start name=%2 first_frame_index=%3 started_by=\"%4\" folder=\"%5\"\n")
-            .arg(utcText(first->timestamp), QString::fromStdString(recordingName_)).arg(first->frameIndex)
+            .arg(utcText(folderTime), QString::fromStdString(recordingName_)).arg(first->frameIndex)
             .arg(QString::fromStdString(startedBy), QDir::toNativeSeparators(start.folder)));
     }
     if (recordingMaxFrames_ > 0 && recordingFrames_ >= recordingMaxFrames_)

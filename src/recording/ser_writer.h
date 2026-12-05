@@ -31,7 +31,7 @@ public:
     // read up to here. It has no trailer of times then.
     bool updateCount(QString& error);
     bool finish(QString& error);
-    [[nodiscard]] size_t frames() const { return times_.size(); }
+    [[nodiscard]] size_t frames() const { return frameCount_; }
 
 private:
     bool write(const char* bytes, qint64 count, QString& error);
@@ -47,6 +47,8 @@ private:
     bool failed_{false};
     bool finished_{false};
     bool testSource_{false};
+    bool writeTimestamps_{true};
+    size_t frameCount_{0};
     std::vector<int64_t> times_;
 };
 

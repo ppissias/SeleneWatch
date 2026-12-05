@@ -217,6 +217,7 @@ void ToupTekSource::run(std::stop_token stop, FrameSourceListener& listener)
                 continue;
             }
             f->timestamp = std::chrono::system_clock::now();
+            f->timestampKnown = true;
             f->steadyTimestamp = std::chrono::steady_clock::now();
             last = f->steadyTimestamp;
             if (result.width != s.width || result.height != s.height)

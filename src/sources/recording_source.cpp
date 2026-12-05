@@ -293,6 +293,7 @@ void RecordingSource::run(std::stop_token stopToken, FrameSourceListener& listen
             frame->frameIndex = frameIndex;
             frame->sourceDroppedFrames.reset();
             frame->timestamp = time;
+            frame->timestampKnown = reader_->hasAbsoluteTime();
             frame->steadyTimestamp = steady_clock::now();
             listener.onFrame(std::move(frame));
 

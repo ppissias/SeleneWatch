@@ -223,7 +223,11 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
         : featured->change == ChangeKind::Fall ? "darkening" : "automatic trigger";
     const QString targetLabel = clip.captureSettings.target == Target::Sky ? "Sky"
         : first.settings.darkening ? "Moon / Sun" : "Moon";
-    QString heading = QString("%1 · frame %2 · %3 · %4 mode").arg(captionTime(first.triggerTime)).arg(first.triggerFrameIndex)
+    const bool timestampsKnown = clip.frames.empty() ? true : clip.frames.front()->timestampKnown;
+    const QString triggerWhen = timestampsKnown
+        ? captionTime(first.triggerTime)
+        : QString("Unknown UTC (+%1 s)").arg(seconds(first.triggerTime.time_since_epoch()), 0, 'f', 2);
+    QString heading = QString("%1 · frame %2 · %3 · %4 mode").arg(triggerWhen).arg(first.triggerFrameIndex)
         .arg(kind, targetLabel);
     if (clip.triggers.size() > 1) heading += QString(" · %1 triggers").arg(clip.triggers.size());
     if (first.continuesPreviousClip) heading += " · continues the previous clip";
@@ -1067,7 +1071,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         return {};
     }
 
-    const QString folder = createClipFolder(sessionLayout_ ? QDir(outputRoot_).filePath("clips") : outputRoot_, utcStamp(clip.triggers.front().triggerTime), error);
+    const bool timestampsKnown = clip.frames.empty() ? true : clip.frames.front()->timestampKnown;
+    const auto folderTime = timestampsKnown ? clip.triggers.front().triggerTime : std::chrono::system_clock::now();
+    const QString folder = createClipFolder(sessionLayout_ ? QDir(outputRoot_).filePath("clips") : outputRoot_, utcStamp(folderTime), error);
     if (folder.isEmpty())
     {
         return {};
@@ -1131,8 +1137,17 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         for (size_t i = 0; i < clip.frames.size(); ++i)
         {
             const Frame& frame = *clip.frames[i];
-            out << frameFileName(i) << " " << frame.frameIndex << " " << utcText(frame.timestamp)
-                << " ser_utc_ticks=" << timeToSerTicks(frame.timestamp);
+            if (frame.timestampKnown)
+            {
+                out << frameFileName(i) << " " << frame.frameIndex << " " << utcText(frame.timestamp)
+                    << " ser_utc_ticks=" << timeToSerTicks(frame.timestamp);
+            }
+            else
+            {
+                const double relSeconds = std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count();
+                out << frameFileName(i) << " " << frame.frameIndex << " unknown"
+                    << " relative_s=" << QString::number(relSeconds, 'f', 6);
+            }
             if (frame.blip)
             {
                 out << " test_blip=" << frame.blip->firstFrameIndex << " blip_frame=" << frame.blip->frameNumber;

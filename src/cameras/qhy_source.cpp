@@ -226,7 +226,7 @@ void QhySource::run(std::stop_token stop,FrameSourceListener& listener)
                     throw std::runtime_error("QHY returned no frame within twice its exposure plus five seconds. Check the camera connection.");
                 std::this_thread::sleep_for(std::chrono::milliseconds{2}); continue;
             }
-            f->timestamp=std::chrono::system_clock::now(); f->steadyTimestamp=std::chrono::steady_clock::now(); last=f->steadyTimestamp;
+            f->timestamp=std::chrono::system_clock::now(); f->timestampKnown=true; f->steadyTimestamp=std::chrono::steady_clock::now(); last=f->steadyTimestamp;
             if (result.width!=s.width || result.height!=s.height || result.channels!=1
                 || result.bits!=(s.format==PixelFormat::Mono16?16:8))
                 throw std::runtime_error("QHY delivered an unexpected geometry/depth/channel count; frame not published");

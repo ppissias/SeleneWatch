@@ -64,6 +64,10 @@ struct Frame
     uint64_t frameIndex = 0;
 
     std::chrono::system_clock::time_point timestamp{};
+    // True when timestamp is an absolute UTC time from a live camera,
+    // synthetic stream, or dated recording. False when an undated recording
+    // counts relative offsets from the Unix epoch.
+    bool timestampKnown = true;
     std::chrono::steady_clock::time_point steadyTimestamp{};
 
     // Present only on frames to which the Session applied a test blip.

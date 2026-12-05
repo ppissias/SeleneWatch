@@ -650,7 +650,7 @@ At the top, the report says how many events of each group the session has. Each 
             clips/<UTC>/             one clip: see below
             recordings/<UTC>/        recordings made while monitoring
             timelapse/               the slow sky watch's time-lapse
-    recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve)
+    recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve). Replaying an undated file names the folder with the current UTC time (`recorded_at_utc`) and leaves absolute frame UTC unset inside `recording.ser` and `recording.txt`.
     timelapses/<UTC start>/
         stacks/                      each stack, as 32-bit FITS
         sharpened/                   each stack sharpened

@@ -2059,6 +2059,7 @@ void AviReaderTest::fireCaptureLogGivesTheMeanRate()
     AviReader reader;
     std::string error;
     QVERIFY2(reader.open(fsPath(path), 30.0, error), error.c_str());
+    QVERIFY(reader.hasAbsoluteTime());
     QVERIFY(reader.frameTime(0) == start);
     QVERIFY(reader.frameTime(3) == start + milliseconds{150});
     StreamInfo info = reader.describe();
@@ -2100,6 +2101,7 @@ void AviReaderTest::ignoresLogsThatCannotGiveTheStart()
     AviReader old;
     std::string error;
     QVERIFY2(old.open(fsPath(oldPath), 30.0, error), error.c_str());
+    QVERIFY(!old.hasAbsoluteTime());
     QVERIFY(old.frameTime(0) == system_clock::time_point{});
     QVERIFY(QString::fromStdString(old.describe().frameTime).contains("unknown start time"));
     QCOMPARE(QString::fromStdString(old.describe().gain), QString("611"));
@@ -2111,6 +2113,7 @@ void AviReaderTest::ignoresLogsThatCannotGiveTheStart()
 
     AviReader other;
     QVERIFY2(other.open(fsPath(otherPath), 30.0, error), error.c_str());
+    QVERIFY(!other.hasAbsoluteTime());
     QVERIFY(other.frameTime(0) == system_clock::time_point{});
     QVERIFY(other.describe().camera.empty());
 }

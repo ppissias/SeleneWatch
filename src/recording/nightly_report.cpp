@@ -1246,11 +1246,16 @@ QString writeNightlyReport(const QString& folder, QString& error)
     {
         out << "<section id='recordings'><h2>Continuous recordings</h2><ul>";
         for (const auto& r : recordings)
-            out << "<li>" << h(r.info.value("first_frame_utc", r.name)) << " · " << h(r.info.value("started_by"))
+        {
+            const QString firstUtc = r.info.value("first_frame_utc");
+            const QString when = (!firstUtc.isEmpty() && firstUtc != "unknown")
+                ? firstUtc : r.info.value("recorded_at_utc", r.name);
+            out << "<li>" << h(when) << " · " << h(r.info.value("started_by"))
                 << " · " << h(r.info.value("frames_written", "unknown")) << " frames · "
                 << (r.info.value("complete") == "yes" ? "complete" : "partial") << " "
                 << openLink(root, r.path + "/recording.ser", "open", "Open SER") << openLink(root, r.path + "/recording.ser", "show", "Show in folder")
                 << link(root, r.path + "/recording.txt", "Metadata") << "</li>";
+        }
         out << "</ul></section>";
     }
     out << "<section id='conditions'><h2>Source files</h2><footer>"

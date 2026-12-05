@@ -151,6 +151,7 @@ void SyntheticFrameSource::run(std::stop_token stopToken, FrameSourceListener& l
 void SyntheticFrameSource::generateFrame(Frame& frame, uint64_t index)
 {
     frame.timestamp = std::chrono::system_clock::now();
+    frame.timestampKnown = true;
     frame.steadyTimestamp = std::chrono::steady_clock::now();
 
     int framesLeft = flashFramesRemaining_.load();

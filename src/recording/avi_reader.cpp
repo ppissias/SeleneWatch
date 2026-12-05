@@ -655,6 +655,11 @@ std::chrono::system_clock::time_point AviReader::frameTime(int index) const
         std::chrono::duration<double>(static_cast<double>(frameNumber(index)) / frameRate_));
 }
 
+bool AviReader::hasAbsoluteTime() const
+{
+    return log_ && log_->startUtc.has_value();
+}
+
 const std::string& AviReader::indexUsed() const
 {
     return indexUsed_;

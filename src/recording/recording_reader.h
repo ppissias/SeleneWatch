@@ -34,6 +34,11 @@ public:
 
     [[nodiscard]] virtual std::chrono::system_clock::time_point frameTime(int index) const = 0;
 
+    // True when frameTime() returns an absolute UTC time from the file or its
+    // companion log; false when the start time is unknown and frameTime()
+    // counts relative offsets from zero (the Unix epoch).
+    [[nodiscard]] virtual bool hasAbsoluteTime() const = 0;
+
     // What the file says about its stream: the camera and its settings,
     // what its frame times and indices mean, and what was done to the
     // samples on the way in. The source and the playback are left to the caller.

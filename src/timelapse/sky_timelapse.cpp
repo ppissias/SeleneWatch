@@ -110,6 +110,7 @@ void SkyTimelapse::offer(const Frame& frame)
     copy->bayer = frame.bayer;
     copy->frameIndex = frame.frameIndex;
     copy->timestamp = frame.timestamp;
+    copy->timestampKnown = frame.timestampKnown;
     copy->steadyTimestamp = frame.steadyTimestamp;
     copy->blip = frame.blip;
     copy->syntheticFlash = frame.syntheticFlash;
@@ -206,7 +207,8 @@ void SkyTimelapse::write(const Frame& frame)
             .arg(interval, 0, 'g', 6).arg(pixelFormatName(frame.format)).arg(frame.significantBits)
             .arg(alignmentName(frame.alignment)).arg(bayerName(frame.bayer)));
     const bool test = frame.blip.has_value() || frame.syntheticFlash || frame.testSource;
-    appendLine(log, QString("%1 utc=%2 frame=%3%4\n").arg(name, utcText(frame.timestamp)).arg(frame.frameIndex)
+    const QString utcField = frame.timestampKnown ? utcText(frame.timestamp) : QStringLiteral("unknown");
+    appendLine(log, QString("%1 utc=%2 frame=%3%4\n").arg(name, utcField).arg(frame.frameIndex)
         .arg(test ? " contains_test_signal=yes" : ""));
 
     // The video: the preview's auto-stretch, its levels eased from frame to frame.

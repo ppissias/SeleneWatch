@@ -131,8 +131,13 @@ bool SerWriter::start(const Frame& layout, const std::string& camera, QString& e
     std::copy(mark.begin(),mark.end(),header.data()+42);
     std::copy_n(camera.data(), std::min(camera.size(), size_t{40}), header.data() + 82);
     std::copy_n(telescope.data(), std::min(telescope.size(), size_t{40}), header.data() + 122);
-    // Local time is unknown. Only DateTime_UTC is populated.
-    put(header, 170, static_cast<uint64_t>(timeToSerTicks(layout.timestamp)), 8);
+    writeTimestamps_ = layout.timestampKnown;
+    // Local time is unknown. Only DateTime_UTC is populated, and only when the
+    // source provides absolute UTC timestamps (undated files leave it 0).
+    if (writeTimestamps_)
+    {
+        put(header, 170, static_cast<uint64_t>(timeToSerTicks(layout.timestamp)), 8);
+    }
     started_ = true;
     return write(header.constData(), header.size(), error);
 }
@@ -146,19 +151,32 @@ bool SerWriter::append(const Frame& frame, QString& error)
     }
     if (!validFrame(frame, error) || frame.width != width_ || frame.height != height_
         || frame.format != format_ || frame.bayer != bayer_ || frame.significantBits != bits_
-        || frame.alignment != alignment_ || times_.size() >= std::numeric_limits<uint32_t>::max())
+        || frame.alignment != alignment_ || frameCount_ >= std::numeric_limits<uint32_t>::max())
     {
         failed_ = true;
         if (error.isEmpty()) error = "frame layout changed inside a SER clip";
         return false;
     }
-    const int64_t time = timeToSerTicks(frame.timestamp);
+    if (writeTimestamps_ && !frame.timestampKnown)
+    {
+        writeTimestamps_ = false;
+        times_.clear();
+    }
+    int64_t time = 0;
+    if (writeTimestamps_)
+    {
+        time = timeToSerTicks(frame.timestamp);
+    }
     testSource_ = testSource_ || frame.testSource || frame.syntheticFlash || frame.blip.has_value();
     if (!write(reinterpret_cast<const char*>(frame.data.data()), static_cast<qint64>(frame.data.size()), error))
     {
         return false;
     }
-    times_.push_back(time);
+    ++frameCount_;
+    if (writeTimestamps_)
+    {
+        times_.push_back(time);
+    }
     return true;
 }
 
@@ -171,7 +189,7 @@ bool SerWriter::updateCount(QString& error)
     }
     const qint64 end = output_.pos();
     QByteArray count(4, '\0');
-    put(count, 0, times_.size(), 4);
+    put(count, 0, frameCount_, 4);
     if (!output_.seek(38) || !write(count.constData(), count.size(), error) || !output_.seek(end))
     {
         failed_ = true;
@@ -181,21 +199,35 @@ bool SerWriter::updateCount(QString& error)
     return true;
 }
 
-// Flush the UTC trailer before finalizing the test declaration and frame count.
+// Flush the UTC trailer (when frame timestamps are known) before finalizing
+// the test declaration and frame count.
 bool SerWriter::finish(QString& error)
 {
-    if (!started_ || failed_ || finished_ || times_.empty())
+    if (!started_ || failed_ || finished_ || frameCount_ == 0)
     {
         error = "SER clip cannot be completed";
         return false;
     }
-    QByteArray trailer(static_cast<qsizetype>(times_.size()) * 8, '\0');
-    for (size_t i = 0; i < times_.size(); ++i)
+    if (writeTimestamps_ && times_.size() == frameCount_)
     {
-        put(trailer, static_cast<qsizetype>(i) * 8, static_cast<uint64_t>(times_[i]), 8);
+        QByteArray trailer(static_cast<qsizetype>(times_.size()) * 8, '\0');
+        for (size_t i = 0; i < times_.size(); ++i)
+        {
+            put(trailer, static_cast<qsizetype>(i) * 8, static_cast<uint64_t>(times_[i]), 8);
+        }
+        if (!write(trailer.constData(), trailer.size(), error)) return false;
     }
-    if (!write(trailer.constData(), trailer.size(), error)) return false;
     const qint64 end = output_.pos();
+    if (!writeTimestamps_)
+    {
+        const QByteArray zero(8, '\0');
+        if (!output_.seek(170) || !write(zero.constData(), zero.size(), error))
+        {
+            failed_ = true;
+            if (error.isEmpty()) error = "could not clear SER DateTime_UTC";
+            return false;
+        }
+    }
     const auto mark=observer(testSource_,bits_,alignment_);
     if (testSource_ && (!output_.seek(42) || !write(mark.constData(),mark.size(), error)))
     {
@@ -204,7 +236,7 @@ bool SerWriter::finish(QString& error)
         return false;
     }
     QByteArray count(4, '\0');
-    put(count, 0, times_.size(), 4);
+    put(count, 0, frameCount_, 4);
     if (!output_.seek(38) || !write(count.constData(), count.size(), error) || !output_.seek(end))
     {
         failed_ = true;

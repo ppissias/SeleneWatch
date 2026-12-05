@@ -240,6 +240,7 @@ void PlayerOneSource::run(std::stop_token stop, FrameSourceListener& listener)
                 continue;
             }
             f->timestamp = std::chrono::system_clock::now();
+            f->timestampKnown = true;
             f->steadyTimestamp = std::chrono::steady_clock::now();
             lastFrame = f->steadyTimestamp;
             quietLimit = 2 * exposureSeconds(actual_.current) + 5;

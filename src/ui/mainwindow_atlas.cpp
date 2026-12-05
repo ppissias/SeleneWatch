@@ -521,7 +521,7 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
             {
                 LocalLunarSolveOptions opts;
                 opts.utc = ref->timestamp;
-                opts.timestampReliable = (ref->timestamp.time_since_epoch().count() != 0);
+                opts.timestampReliable = ref->timestampKnown && (ref->timestamp.time_since_epoch().count() != 0);
                 opts.arcsecPerPixel = site.arcsecPerPixel();
                 opts.observerLatDeg = site.latitudeDeg;
                 opts.observerLonDeg = site.longitudeDeg;

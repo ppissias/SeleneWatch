@@ -52,6 +52,9 @@ public:
         std::string clockRecord;
         // Who started it: the observer, or a schedule.
         std::string startedBy;
+        // Host UTC when the recording was started (recorded as recorded_at_utc,
+        // and used for the folder stamp when frames have no absolute UTC).
+        std::chrono::system_clock::time_point startedAtUtc{};
         // The queue's allowance.
         size_t queueBytes{0};
         // Optional Lunar Atlas snapshot to export alongside recording.ser when complete.

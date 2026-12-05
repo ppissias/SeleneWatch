@@ -227,7 +227,7 @@ void ZwoSource::run(std::stop_token stop,FrameSourceListener& listener)
                     throw std::runtime_error("ASI produced no frame within twice the exposure plus five seconds");
                 continue;
             }
-            f->timestamp=std::chrono::system_clock::now(); f->steadyTimestamp=std::chrono::steady_clock::now(); lastFrame=f->steadyTimestamp;
+            f->timestamp=std::chrono::system_clock::now(); f->timestampKnown=true; f->steadyTimestamp=std::chrono::steady_clock::now(); lastFrame=f->steadyTimestamp;
             quietLimit=2*exposureSeconds(actual_.current)+5;
             f->width=s.width; f->height=s.height; f->format=s.format;
             f->significantBits=s.format==PixelFormat::Mono16?16:8; f->alignment=BitAlignment::Low;

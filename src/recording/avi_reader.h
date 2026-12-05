@@ -55,6 +55,7 @@ public:
     [[nodiscard]] size_t frameBytes() const override;
     [[nodiscard]] uint64_t frameNumber(int index) const override;
     [[nodiscard]] std::chrono::system_clock::time_point frameTime(int index) const override;
+    [[nodiscard]] bool hasAbsoluteTime() const override;
     [[nodiscard]] StreamInfo describe() const override;
     bool readFrame(int index, Frame& frame, std::string& error) override;
 

@@ -173,6 +173,7 @@ private slots:
     void theClockIsComparedWithAnNtpServer();
     void theSiteIsRecordedEverywhere();
     void previewRecordingWithFrameLimitWritesExactFramesWithoutCandidates();
+    void undatedReplayRecordingUsesCurrentUtcFolderAndLeavesSerUndated();
     void outputPathsAndValidationSeparateModesAndDetectIssues();
     void nightlyReportIncludesInlineAnimatedGifControls();
     void nightlyReportShowsSetupStreamHealthTimelapseAndMultiHourGuiding();
@@ -613,6 +614,76 @@ void SessionRecordTest::previewRecordingWithFrameLimitWritesExactFramesWithoutCa
     QVERIFY2(reader.open(std::filesystem::path(folder.filePath("recording.ser").toStdWString()), 30, readError), readError.c_str());
     QCOMPARE(reader.frameCount(), 10);
     QVERIFY(!QFile::exists(QDir(eventsFolder(root, Target::Moon)).filePath("candidates.txt")));
+}
+
+void SessionRecordTest::undatedReplayRecordingUsesCurrentUtcFolderAndLeavesSerUndated()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    // Build an undated SER file (DateTime_UTC == 0, no timestamp trailer) just
+    // like an AVI without a FireCapture log.
+    const QString input = QDir(directory.path()).filePath("undated_input.ser");
+    {
+        QFile file(input);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        SerWriter writer(file);
+        QString err;
+        std::mt19937 random(77);
+        Frame layout = *makeFrame(0, random);
+        layout.timestamp = std::chrono::system_clock::time_point{};
+        layout.timestampKnown = false;
+        QVERIFY2(writer.start(layout, "undated source", err), qPrintable(err));
+        for (int i = 0; i < 20; ++i)
+        {
+            Frame frame = *makeFrame(static_cast<uint64_t>(i), random);
+            frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::milliseconds{i * 33};
+            frame.timestampKnown = false;
+            QVERIFY2(writer.append(frame, err), qPrintable(err));
+        }
+        QVERIFY2(writer.finish(err), qPrintable(err));
+    }
+
+    const QString root = QDir(directory.path()).filePath("root");
+    QDir().mkpath(root);
+    QObject context;
+    Session session(&context, root, {});
+    auto source = std::make_unique<RecordingSource>(std::filesystem::path(input.toStdWString()));
+    source->setSpeed(RecordingSource::Speed::Fast);
+    session.setSource(std::move(source));
+    QString error;
+    QVERIFY2(session.start(error, Session::Mode::Preview), qPrintable(error));
+    QVERIFY(session.requestRecording(true, 6));
+    QTRY_VERIFY_WITH_TIMEOUT(session.recordingStatus().frames == 6 && !session.recordingStatus().active, 5000);
+    session.recordingWriter().waitIdle();
+    session.stop();
+
+    const QDir folder = recordingFolder(root);
+    QVERIFY(folder.exists());
+    const QString year = QDateTime::currentDateTimeUtc().toString("yyyy");
+    QVERIFY2(!folder.dirName().startsWith("1970"), qPrintable(folder.dirName()));
+    QVERIFY2(folder.dirName().startsWith(year), qPrintable(folder.dirName()));
+
+    const QString note = contents(folder.filePath("recording.txt"));
+    QVERIFY2(note.contains("recorded_at_utc: " + year + "-"), qPrintable(note));
+    QVERIFY2(note.contains("first_frame_utc: unknown\n"), qPrintable(note));
+    QVERIFY2(note.contains("last_frame_utc: unknown\n"), qPrintable(note));
+    QVERIFY2(!note.contains("1970-01-01"), qPrintable(note));
+    QVERIFY2(note.endsWith("complete: yes\n"), qPrintable(note));
+
+    const QString framesText = contents(folder.filePath("frames.txt"));
+    QVERIFY2(framesText.contains(" unknown relative_s="), qPrintable(framesText));
+    QVERIFY2(!framesText.contains("1970-01-01"), qPrintable(framesText));
+    QVERIFY2(!framesText.contains("ser_utc_ticks="), qPrintable(framesText));
+
+    SerReader reader;
+    std::string readError;
+    QVERIFY2(reader.open(std::filesystem::path(folder.filePath("recording.ser").toStdWString()), 30, readError),
+        readError.c_str());
+    QCOMPARE(reader.frameCount(), 6);
+    QVERIFY(!reader.hasFrameTimes());
+    QVERIFY(!reader.startTime().has_value());
+    QVERIFY(!reader.hasAbsoluteTime());
 }
 
 void SessionRecordTest::outputPathsAndValidationSeparateModesAndDetectIssues()

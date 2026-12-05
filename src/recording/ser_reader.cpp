@@ -383,6 +383,11 @@ std::chrono::system_clock::time_point SerReader::frameTime(int index) const
         std::chrono::duration<double>(index / fallbackFps_));
 }
 
+bool SerReader::hasAbsoluteTime() const
+{
+    return hasFrameTimes() || startTime().has_value();
+}
+
 std::optional<std::chrono::system_clock::time_point> SerReader::startTime() const
 {
     if (startTicks_ == 0)

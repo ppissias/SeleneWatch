@@ -159,6 +159,8 @@ private:
         int periodIndex{0};
         std::chrono::system_clock::time_point windowStartUtc{};
         std::chrono::system_clock::time_point windowEndUtc{};
+        std::chrono::system_clock::time_point windowRecordedAtUtc{};
+        bool windowTimestampKnown{true};
         uint64_t framesCaptured{0};
         std::vector<RawBurstFrame> frames;
         size_t chargedBytes{0};
@@ -171,6 +173,7 @@ private:
         QString fileName;
         std::chrono::system_clock::time_point dateObs{};
         std::chrono::system_clock::time_point dateEnd{};
+        bool timestampKnown{true};
         uint64_t captured{0};
         uint64_t kept{0};
         double quality{0};
@@ -198,7 +201,8 @@ private:
     bool tryReserveBurstMemory(size_t bytes);
     [[nodiscard]] FramePtr copyRawFrame(const Frame& frame) const;
     void releaseBurstMemory(size_t bytes);
-    void startNextWindowIfDueLocked(double tSec, std::chrono::system_clock::time_point utcNow, bool transitClipBusy);
+    void startNextWindowIfDueLocked(double tSec, std::chrono::system_clock::time_point utcNow,
+        bool timestampKnown, bool transitClipBusy);
     void skipPeriod(int period, std::chrono::system_clock::time_point utc, const QString& reason);
     [[nodiscard]] bool stackingOrQueued() const;
     void finishCurrentWindowLocked(bool allowAfterStop);
@@ -224,6 +228,8 @@ private:
     double windowEndSec_{0};
     std::chrono::system_clock::time_point windowStartUtc_{};
     std::chrono::system_clock::time_point windowEndUtc_{};
+    std::chrono::system_clock::time_point windowRecordedAtUtc_{};
+    bool windowTimestampKnown_{true};
     uint64_t currentCaptured_{0};
     uint64_t currentRamRefused_{0};
     std::vector<RawBurstFrame> currentHeap_; // Min-heap by sharpness

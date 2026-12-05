@@ -194,6 +194,7 @@ FramePtr TimelapseSession::copyRawFrame(const Frame& frame) const
         copy->bayer = frame.bayer;
         copy->frameIndex = frame.frameIndex;
         copy->timestamp = frame.timestamp;
+        copy->timestampKnown = frame.timestampKnown;
         copy->steadyTimestamp = frame.steadyTimestamp;
         copy->blip = frame.blip;
         copy->syntheticFlash = frame.syntheticFlash;
@@ -247,7 +248,7 @@ TimelapseWork TimelapseSession::onFrame(const FramePtr& frame, bool transitClipB
         if (collecting_ && tSec >= windowEndSec_)
             finishCurrentWindowLocked(/*allowAfterStop=*/false);
 
-        startNextWindowIfDueLocked(tSec, frame->timestamp, transitClipBusy);
+        startNextWindowIfDueLocked(tSec, frame->timestamp, frame->timestampKnown, transitClipBusy);
 
         if (collecting_)
         {
@@ -375,7 +376,7 @@ void TimelapseSession::skipPeriod(int period, std::chrono::system_clock::time_po
 }
 
 void TimelapseSession::startNextWindowIfDueLocked(double tSec, std::chrono::system_clock::time_point utcNow,
-    bool transitClipBusy)
+    bool timestampKnown, bool transitClipBusy)
 {
     if (collecting_ || !accepting_.load(std::memory_order_relaxed)) return;
 
@@ -454,6 +455,8 @@ void TimelapseSession::startNextWindowIfDueLocked(double tSec, std::chrono::syst
     windowEndSec_ = kWindowEnd;
     windowStartUtc_ = utcNow;
     windowEndUtc_ = utcNow;
+    windowRecordedAtUtc_ = std::chrono::system_clock::now();
+    windowTimestampKnown_ = timestampKnown;
     currentCaptured_ = 0;
     currentRamRefused_ = 0;
     currentHeap_.clear();
@@ -495,6 +498,8 @@ void TimelapseSession::finishCurrentWindowLocked(bool allowAfterStop)
     job.periodIndex = currentPeriodIndex_;
     job.windowStartUtc = windowStartUtc_;
     job.windowEndUtc = windowEndUtc_;
+    job.windowRecordedAtUtc = windowRecordedAtUtc_;
+    job.windowTimestampKnown = windowTimestampKnown_;
     job.framesCaptured = currentCaptured_;
     job.ramRefused = currentRamRefused_;
     job.frames = std::move(currentHeap_);
@@ -877,9 +882,12 @@ void TimelapseSession::processBurst(BurstJob& job)
 
     const auto midOffset = (job.windowEndUtc - job.windowStartUtc) / 2;
     FitsMetadata meta;
-    meta.dateObs = job.windowStartUtc;
-    meta.dateAvg = job.windowStartUtc + midOffset;
-    meta.dateEnd = job.windowEndUtc;
+    if (job.windowTimestampKnown)
+    {
+        meta.dateObs = job.windowStartUtc;
+        meta.dateAvg = job.windowStartUtc + midOffset;
+        meta.dateEnd = job.windowEndUtc;
+    }
     meta.exptimeSeconds = parseExposureSeconds(config_.stream.exposure);
     if (const auto parsedGain = parseOptionalDouble(config_.stream.gain))
     {
@@ -903,7 +911,8 @@ void TimelapseSession::processBurst(BurstJob& job)
     aligned.aligned.meta = meta;
 
     const int stackIdx = static_cast<int>(stackLogs_.size()) + 1;
-    const QString fitsName = QString("%1_%2.fits").arg(stackIdx, 4, 10, QChar('0')).arg(utcStamp(job.windowStartUtc));
+    const auto fileStamp = job.windowTimestampKnown ? job.windowStartUtc : job.windowRecordedAtUtc;
+    const QString fitsName = QString("%1_%2.fits").arg(stackIdx, 4, 10, QChar('0')).arg(utcStamp(fileStamp));
     const FitsImage sharpened = applyLinearSharpening(aligned.aligned, config_.settings.sharpening);
 
     QString writeErr;
@@ -943,8 +952,9 @@ void TimelapseSession::processBurst(BurstJob& job)
     const double procSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - tStart).count();
     const bool cloudDrop = baselineQuality_ > 0 && avgSharp < 0.35 * baselineQuality_;
 
-    stackLogs_.push_back({stackIdx, fitsName, meta.dateObs, meta.dateEnd, meta.framesCaptured, meta.framesKept,
-        avgSharp, aligned.shiftX, aligned.shiftY, aligned.rotationDeg, procSec, job.ramRefused});
+    stackLogs_.push_back({stackIdx, fitsName, meta.dateObs, meta.dateEnd, job.windowTimestampKnown,
+        meta.framesCaptured, meta.framesKept, avgSharp, aligned.shiftX, aligned.shiftY, aligned.rotationDeg,
+        procSec, job.ramRefused});
 
     TimelapseStatus snap;
     {
@@ -990,8 +1000,9 @@ bool TimelapseSession::writeRawSer(BurstJob& job, QString& error)
     std::sort(rawKept.begin(), rawKept.end(), [](const FramePtr& a, const FramePtr& b) {
         return a->frameIndex < b->frameIndex;
     });
+    const auto fileStamp = job.windowTimestampKnown ? job.windowStartUtc : job.windowRecordedAtUtc;
     const QString serName = QString("%1_%2.ser").arg(job.periodIndex + 1, 4, 10, QChar('0'))
-        .arg(utcStamp(job.windowStartUtc));
+        .arg(utcStamp(fileStamp));
     QFile serFile(QDir(sessionDir_).filePath("raw/" + serName));
     if (!serFile.open(QIODevice::WriteOnly))
     {
@@ -1167,8 +1178,8 @@ void TimelapseSession::writeMetadataLog(const QString& reason, const TimelapseEx
     {
         out << "stack: index=" << e.index
             << " file=" << e.fileName
-            << " start=" << utcText(e.dateObs)
-            << " end=" << utcText(e.dateEnd)
+            << " start=" << (e.timestampKnown ? utcText(e.dateObs) : QStringLiteral("unknown"))
+            << " end=" << (e.timestampKnown ? utcText(e.dateEnd) : QStringLiteral("unknown"))
             << " captured=" << e.captured
             << " kept=" << e.kept
             << " quality=" << QString::number(e.quality, 'g', 6)

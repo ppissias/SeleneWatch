@@ -48,6 +48,7 @@ private slots:
     void aLaterTestFrameMarksTheWholeSource();
     void declarationsRejectContradictionsAndLegacyFilesStillInfer();
     void malformedAndTruncatedSerFilesFailGracefully();
+    void undatedFramesOmitUtcHeaderAndTrailer();
 };
 
 void SerWriterTest::exactPixelsHeaderAndTimes_data()
@@ -376,6 +377,56 @@ void SerWriterTest::malformedAndTruncatedSerFilesFailGracefully()
         QCOMPARE(out.height, 3);
         QCOMPARE(out.data.size(), size_t{15});
     }
+}
+
+void SerWriterTest::undatedFramesOmitUtcHeaderAndTrailer()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath("undated.ser");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadWrite | QIODevice::Truncate));
+
+    Frame f;
+    f.width = 4;
+    f.height = 3;
+    f.format = PixelFormat::Mono8;
+    f.timestamp = std::chrono::system_clock::time_point{} + std::chrono::milliseconds{33};
+    f.timestampKnown = false;
+    f.data.assign(12, 91);
+
+    SerWriter writer(file);
+    QString err;
+    QVERIFY2(writer.start(f, "undated test", err), qPrintable(err));
+    QVERIFY2(writer.append(f, err), qPrintable(err));
+    f.timestamp += std::chrono::milliseconds{33};
+    f.data.assign(12, 123);
+    QVERIFY2(writer.append(f, err), qPrintable(err));
+    QCOMPARE(writer.frames(), size_t{2});
+    QVERIFY2(writer.finish(err), qPrintable(err));
+    file.close();
+
+    QFile verify(path);
+    QVERIFY(verify.open(QIODevice::ReadOnly));
+    const QByteArray bytes = verify.readAll();
+    // 178-byte header + 2 * 12 bytes of pixels, with no UTC trailer.
+    QCOMPARE(bytes.size(), 178 + 24);
+    QCOMPARE(word(bytes, 38, 4), uint64_t{2});
+    QCOMPARE(word(bytes, 170, 8), uint64_t{0});
+
+    SerReader reader;
+    std::string readErr;
+    QVERIFY2(reader.open(std::filesystem::path(path.toStdWString()), 30.0, readErr), readErr.c_str());
+    QCOMPARE(reader.frameCount(), 2);
+    QVERIFY(!reader.hasFrameTimes());
+    QVERIFY(!reader.startTime().has_value());
+    QVERIFY(!reader.hasAbsoluteTime());
+    Frame out;
+    out.data.resize(reader.frameBytes());
+    QVERIFY2(reader.readFrame(0, out, readErr), readErr.c_str());
+    QCOMPARE(out.data[0], uint8_t{91});
+    QVERIFY2(reader.readFrame(1, out, readErr), readErr.c_str());
+    QCOMPARE(out.data[0], uint8_t{123});
 }
 
 QTEST_GUILESS_MAIN(SerWriterTest)

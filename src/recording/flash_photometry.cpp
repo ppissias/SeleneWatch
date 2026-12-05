@@ -287,7 +287,7 @@ try
             else
             {
                 solveOpts.utc = stackRef->timestamp;
-                solveOpts.timestampReliable = (stackRef->timestamp.time_since_epoch().count() != 0);
+                solveOpts.timestampReliable = stackRef->timestampKnown && (stackRef->timestamp.time_since_epoch().count() != 0);
                 solveOpts.arcsecPerPixel = clip.site.arcsecPerPixel();
                 solveOpts.observerLatDeg = clip.site.latitudeDeg;
                 solveOpts.observerLonDeg = clip.site.longitudeDeg;
@@ -353,7 +353,7 @@ try
                          {"clip", folder.dirName()},
                          {"onset_frame", QString::number(t.onsetFrameIndex)},
                          {"trigger_frame", QString::number(t.triggerFrameIndex)},
-                         {"trigger_utc", utcText(t.triggerTime)},
+                         {"trigger_utc", first.timestampKnown ? utcText(t.triggerTime) : QString()},
                          {"x", t.peakX},
                          {"y", t.peakY},
                          {"trigger_stack_dx", trigStackDx},
@@ -444,8 +444,8 @@ try
         {
             const bool marked = frame->testSource || frame->syntheticFlash || frame->blip.has_value();
             QJsonObject row{{"frame", QString::number(frame->frameIndex)},
-                            {"utc", utcText(frame->timestamp)},
-                            {"ser_utc_ticks", QString::number(timeToSerTicks(frame->timestamp))},
+                            {"utc", frame->timestampKnown ? utcText(frame->timestamp) : QStringLiteral("unknown")},
+                            {"ser_utc_ticks", frame->timestampKnown ? QString::number(timeToSerTicks(frame->timestamp)) : QString()},
                             {"test", marked},
                             {"bands", measure(*frame, t.peakX, t.peakY, radius, inner, outer)}};
             if (frame->sourceDroppedFrames)
