@@ -182,8 +182,7 @@ bool MainWindow::lunarAtlasCanIdentify() const
         return false;
     if (!session_->isRunning() && !latestFrame_)
         return false;
-    const AtlasTrackState st = lunarAtlasTracker_.state();
-    return st == AtlasTrackState::ReadyToSolve || st == AtlasTrackState::Locked;
+    return lunarAtlasTracker_.canIdentify();
 }
 
 void MainWindow::clearLunarAtlas(bool keepOverlay)
@@ -246,7 +245,7 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
     lunarAtlasLastSample_ = now;
 
     const AtlasTrackState prevState = lunarAtlasTracker_.state();
-    const bool prevCanIdentify = (prevState == AtlasTrackState::ReadyToSolve || prevState == AtlasTrackState::Locked);
+    const bool prevCanIdentify = lunarAtlasTracker_.canIdentify();
     const AtlasTrackUpdate upd = lunarAtlasTracker_.onFrame(frame, now);
     const bool wasHidden = lunarAtlasOverlayHidden_;
     const bool hasValidView = lunarAtlasView_ && lunarAtlasView_->valid;

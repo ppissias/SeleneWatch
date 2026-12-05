@@ -318,8 +318,8 @@ const std::vector<StartupTip>& allStartupTips()
         {
             "Identify craters live with Lunar Atlas",
             "Switch to <b>Mode: Lunar Atlas</b> while previewing the Moon to overlay craters, maria, mountains, "
-            "valleys, historic landing sites, and a 15&deg; selenographic grid on your live view. Once the view "
-            "settles for 5 seconds, click <b>Identify Moon</b>&mdash;by default it solves completely offline against "
+            "valleys, historic landing sites, and a 15&deg; selenographic grid on your live view. Once a few steady frames "
+            "are buffered, click <b>Identify Moon</b>&mdash;by default it solves completely offline against "
             "bundled NASA LRO/LOLA maps (with optional <b>SkySolver</b> fallback). Click any feature to inspect its "
             "LRO close-up, LOLA elevation profile, Sun altitude, and shadows.",
             kSectionLunarAtlas

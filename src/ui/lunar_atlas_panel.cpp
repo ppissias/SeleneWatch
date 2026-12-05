@@ -501,7 +501,7 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     identifyButton_->setObjectName("atlasIdentifyButton");
     identifyButton_->setToolTip(
         "Stack recent steady frames and identify lunar craters & coordinates. "
-        "Enabled once the view has been steady for 5 seconds (or while locked).");
+        "Enabled once a few steady frames are buffered (or while locked).");
     identifyButton_->setEnabled(false);
     clearButton_ = new QPushButton("Clear", solveBox);
     clearButton_->setObjectName("atlasClearButton");
@@ -533,7 +533,7 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     autoIdentifyCheck_ = new QCheckBox("Auto-identify when telescope settles", solveBox);
     autoIdentifyCheck_->setObjectName("atlasAutoIdentifyCheck");
     autoIdentifyCheck_->setToolTip(
-        "Automatically stacks recent steady frames and identifies the Moon once the view has been steady for 5 seconds, "
+        "Automatically stacks recent steady frames and identifies the Moon once the view has been steady for 2.5 seconds, "
         "then tracks live drift locally without extra solve requests.");
     solveLayout->addWidget(autoIdentifyCheck_);
 
@@ -557,7 +557,7 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     detailLabel_->hide();
     solveLayout->addWidget(detailLabel_);
 
-    solutionLabel_ = new QLabel("Ready to identify locally offline once steady for 5 seconds.", solveBox);
+    solutionLabel_ = new QLabel("Ready to identify locally offline once a few steady frames are buffered.", solveBox);
     solutionLabel_->setObjectName("atlasSolutionLabel");
     solutionLabel_->setWordWrap(true);
     solveLayout->addWidget(solutionLabel_);
@@ -804,7 +804,7 @@ void LunarAtlasPanel::setSolution(const std::optional<LunarView>& view, std::opt
         if (view && !view->error.isEmpty())
             solutionLabel_->setText("Not solved: " + view->error);
         else
-            solutionLabel_->setText("Ready to identify locally offline once steady for 5 seconds.");
+            solutionLabel_->setText("Ready to identify locally offline once a few steady frames are buffered.");
         return;
     }
 

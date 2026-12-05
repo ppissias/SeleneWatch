@@ -202,8 +202,8 @@ struct AtlasTrackUpdate
     int bufferedFrames{0};
     double steadySeconds{0.0}; // Continuous steady time toward kSettleDurationSec
     bool overlayVisible{false};// True only while locked on terrain matching the active solve
-    bool canIdentify{false};   // True once steady for kSettleDurationSec (or while Locked)
-    bool shouldAutoSolve{false};
+    bool canIdentify{false};   // True once steady enough to identify manually (or while Locked)
+    bool shouldAutoSolve{false}; // True once steady for kSettleDurationSec and not yet attempted
 };
 
 // Result of matching a newly finished solve reference against the current live frame.
@@ -367,14 +367,15 @@ class LunarAtlasTracker
 {
 public:
     static constexpr size_t kMaxBufferedFrames = 24;
-    static constexpr double kMoveSpeedPxPerSec = 25.0;       // Sustained slew speed threshold (native px/s)
-    static constexpr double kSteadySpeedPxPerSec = 14.0;     // Windowed net speed threshold (~0.5-0.8 s, absorbs seeing)
-    static constexpr double kMaxSeeingJumpPxPerSec = 45.0;   // Instantaneous step spike excluded from steady stack buffer
-    static constexpr double kSettleDurationSec = 5.0;        // Required steady seconds before enabling/triggering solve
+    static constexpr size_t kMinManualIdentifyFrames = 4;    // Minimum steady frames to allow manual Identify Moon
+    static constexpr double kMoveSpeedPxPerSec = 38.0;       // Sustained slew floor to reset an active settle (native px/s)
+    static constexpr double kSteadySpeedPxPerSec = 22.0;     // Windowed net speed floor to start/progress settling (native px/s)
+    static constexpr double kMaxSeeingJumpPxPerSec = 60.0;   // Instantaneous step spike excluded from steady stack buffer
+    static constexpr double kSettleDurationSec = 2.5;        // Required steady seconds before ReadyToSolve / auto-identify
     static constexpr double kMaxAxisDriftFraction = 0.30;    // Sustained displacement limit per axis (30% of W or H)
     static constexpr double kReacquireAxisDriftFraction = 0.25; // Hysteresis inside 30% when recovering original lock
     static constexpr int kConfirmSlewSamples = 3;            // Consecutive bad/out-of-bounds samples to confirm a slew
-    static constexpr int kConfirmMotionSamples = 2;          // Consecutive moving samples required to reset settle timer
+    static constexpr int kConfirmMotionSamples = 3;          // Consecutive moving samples required to reset settle timer
     static constexpr int kReacquireSamples = 2;              // Consecutive credible anchor matches to restore lock
 
     LunarAtlasTracker();
@@ -409,9 +410,11 @@ public:
     void markAutoSolveAttempted();
 
     [[nodiscard]] AtlasTrackState state() const { return state_; }
+    [[nodiscard]] bool canIdentify() const { return canIdentify_; }
 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     AtlasTrackState state_{AtlasTrackState::Idle};
+    bool canIdentify_{false};
 };

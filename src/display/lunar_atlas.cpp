@@ -1051,6 +1051,7 @@ void LunarAtlasTracker::reset()
     impl_->goodAnchorSamples = 0;
     impl_->lastDriftDx = impl_->lastDriftDy = 0.0;
     state_ = AtlasTrackState::Idle;
+    canIdentify_ = false;
 }
 
 void LunarAtlasTracker::clearLock()
@@ -1064,6 +1065,7 @@ void LunarAtlasTracker::clearLock()
     if (state_ == AtlasTrackState::Locked)
         state_ = AtlasTrackState::Settling;
     impl_->hasSteadyStart = false;
+    canIdentify_ = false;
 }
 
 void LunarAtlasTracker::markAutoSolveAttempted()
@@ -1110,6 +1112,7 @@ AtlasAnchorMatch LunarAtlasTracker::anchorToSolvedFrame(const FramePtr& solvedRe
                     impl_->lastDriftDx = dx;
                     impl_->lastDriftDy = dy;
                     state_ = AtlasTrackState::Locked;
+                    canIdentify_ = true;
                     result.matched = true;
                     result.driftDx = dx;
                     result.driftDy = dy;
@@ -1120,7 +1123,7 @@ AtlasAnchorMatch LunarAtlasTracker::anchorToSolvedFrame(const FramePtr& solvedRe
             }
         }
         // The telescope moved off the solved terrain or frame geometry changed while solving.
-        // Refuse to draw stale labels and require a full steady settle on the new view.
+        // Refuse to draw stale labels and require a fresh steady settle on the new view.
         impl_->hasAnchor = false;
         impl_->anchorSmall.release();
         impl_->lastDriftDx = 0.0;
@@ -1128,6 +1131,7 @@ AtlasAnchorMatch LunarAtlasTracker::anchorToSolvedFrame(const FramePtr& solvedRe
         impl_->hasSteadyStart = false;
         impl_->buffer.clear();
         state_ = AtlasTrackState::Settling;
+        canIdentify_ = false;
         result.matched = false;
         return result;
     }
@@ -1135,6 +1139,7 @@ AtlasAnchorMatch LunarAtlasTracker::anchorToSolvedFrame(const FramePtr& solvedRe
     impl_->lastDriftDx = 0.0;
     impl_->lastDriftDy = 0.0;
     state_ = AtlasTrackState::Locked;
+    canIdentify_ = true;
     result.matched = true;
     result.correlation = 1.0;
     return result;
@@ -1209,6 +1214,10 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
     while (impl_->history.size() > 8)
         impl_->history.pop_front();
 
+    const double maxDim = static_cast<double>(std::max(frame->width, frame->height));
+    const double steadySpeedLimit = std::max(kSteadySpeedPxPerSec, 0.015 * maxDim);
+    const double slewSpeedLimit = std::max(kMoveSpeedPxPerSec, 0.025 * maxDim);
+    const double seeingJumpLimit = std::max(kMaxSeeingJumpPxPerSec, 0.04 * maxDim);
     const double maxDxLimit = kMaxAxisDriftFraction * frame->width;
     const double maxDyLimit = kMaxAxisDriftFraction * frame->height;
     const double reacquireDxLimit = kReacquireAxisDriftFraction * frame->width;
@@ -1219,6 +1228,8 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
         while (impl_->buffer.size() > kMaxBufferedFrames)
             impl_->buffer.pop_front();
     };
+
+    bool sampleSteadyForIdentify = false;
 
     if (state_ == AtlasTrackState::Locked && impl_->hasAnchor && impl_->anchorSmall.size() == curSmall.size())
     {
@@ -1240,7 +1251,7 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
             impl_->lastDriftDx = driftDx;
             impl_->lastDriftDy = driftDy;
             upd.correlation = anchorCorr;
-            if (stepSpeed <= kMaxSeeingJumpPxPerSec && stepCorr >= 0.06)
+            if (stepSpeed <= seeingJumpLimit && stepCorr >= 0.06)
                 pushSteadyFrame(frame);
         }
         else if (++impl_->badAnchorSamples < kConfirmSlewSamples)
@@ -1251,9 +1262,9 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
         else
         {
             // Confirmed slew or sustained loss of match: hide the stale overlay and
-            // require a full 5 s steady settle for the new view. Keep anchorSmall in
-            // the background so a passing cloud returning to the same terrain can
-            // restore lock cleanly once it matches strongly again.
+            // require a fresh steady settle for auto-identify on the new view. Keep
+            // anchorSmall in the background so a passing cloud returning to the same
+            // terrain can restore lock cleanly once it matches strongly again.
             impl_->badAnchorSamples = 0;
             impl_->goodAnchorSamples = 0;
             impl_->consecutiveMovingSamples = 0;
@@ -1262,14 +1273,14 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
             impl_->buffer.clear();
             impl_->history.clear();
             impl_->history.push_back({curSmall, now});
-            state_ = (effectiveSpeed > kSteadySpeedPxPerSec || stepCorr < 0.06)
+            state_ = (effectiveSpeed > steadySpeedLimit || stepCorr < 0.06)
                 ? AtlasTrackState::Moving
                 : AtlasTrackState::Settling;
             if (state_ == AtlasTrackState::Settling)
             {
                 impl_->hasSteadyStart = true;
                 impl_->steadySince = now;
-                if (stepSpeed <= kMaxSeeingJumpPxPerSec && stepCorr >= 0.06)
+                if (stepSpeed <= seeingJumpLimit && stepCorr >= 0.06)
                     pushSteadyFrame(frame);
             }
             upd.correlation = anchorCorr;
@@ -1301,7 +1312,7 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
                     impl_->consecutiveMovingSamples = 0;
                     upd.correlation = anchorCorr;
                     state_ = AtlasTrackState::Locked;
-                    if (stepSpeed <= kMaxSeeingJumpPxPerSec && stepCorr >= 0.06)
+                    if (stepSpeed <= seeingJumpLimit && stepCorr >= 0.06)
                         pushSteadyFrame(frame);
                     reacquired = true;
                 }
@@ -1314,7 +1325,11 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
 
         if (!reacquired)
         {
-            const bool sampleMoving = (effectiveSpeed > kSteadySpeedPxPerSec) || (stepCorr < 0.06);
+            // Hysteresis: entering Settling requires speed <= steadySpeedLimit, while
+            // resetting an active settle requires sustained speed > slewSpeedLimit
+            // (a real pan/slew, not lunar drift or seeing gusts).
+            const double motionLimit = impl_->hasSteadyStart ? slewSpeedLimit : steadySpeedLimit;
+            const bool sampleMoving = (effectiveSpeed > motionLimit) || (stepCorr < 0.06);
             if (sampleMoving)
                 ++impl_->consecutiveMovingSamples;
             else
@@ -1322,7 +1337,7 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
 
             if (impl_->consecutiveMovingSamples >= kConfirmMotionSamples)
             {
-                // Confirmed ongoing motion: reset the 5 s countdown and clear non-steady frames.
+                // Confirmed ongoing motion: reset the settle countdown and clear non-steady frames.
                 impl_->buffer.clear();
                 impl_->hasSteadyStart = false;
                 impl_->autoSolveAttempted = false;
@@ -1332,10 +1347,12 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
             }
             else
             {
-                // Steady (or only an isolated single-sample seeing wobble that must not reset the timer).
-                // Require an actual steady sample before entering ReadyToSolve so a solve never
-                // starts on the first frame of a pan.
-                const bool sampleSteady = !sampleMoving && stepSpeed <= kMaxSeeingJumpPxPerSec && stepCorr >= 0.06;
+                // Steady (or a brief seeing/wind wobble that must not reset the timer).
+                // Require an actual steady sample before buffering or entering ReadyToSolve
+                // so a solve never starts on the first frame of a pan.
+                const bool sampleSteady = !sampleMoving && effectiveSpeed <= steadySpeedLimit
+                    && stepSpeed <= seeingJumpLimit && stepCorr >= 0.06;
+                sampleSteadyForIdentify = sampleSteady;
                 if (sampleSteady)
                 {
                     pushSteadyFrame(frame);
@@ -1350,7 +1367,7 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
                 {
                     const double steadySec = std::max(0.0, std::chrono::duration<double>(now - impl_->steadySince).count());
                     upd.steadySeconds = std::min(steadySec, kSettleDurationSec);
-                    if (sampleSteady && steadySec >= kSettleDurationSec && impl_->buffer.size() >= 4)
+                    if (sampleSteady && steadySec >= kSettleDurationSec && impl_->buffer.size() >= kMinManualIdentifyFrames)
                     {
                         state_ = AtlasTrackState::ReadyToSolve;
                         upd.shouldAutoSolve = !impl_->autoSolveAttempted;
@@ -1376,7 +1393,10 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
         upd.correlation = stepCorr;
     upd.bufferedFrames = static_cast<int>(impl_->buffer.size());
     upd.overlayVisible = (state_ == AtlasTrackState::Locked);
-    upd.canIdentify = (state_ == AtlasTrackState::ReadyToSolve || state_ == AtlasTrackState::Locked);
+    upd.canIdentify = (state_ == AtlasTrackState::ReadyToSolve || state_ == AtlasTrackState::Locked)
+        || (state_ == AtlasTrackState::Settling && sampleSteadyForIdentify
+            && impl_->consecutiveMovingSamples == 0 && impl_->buffer.size() >= kMinManualIdentifyFrames);
+    canIdentify_ = upd.canIdentify;
     return upd;
 }
 

@@ -278,21 +278,29 @@ private slots:
         QVERIFY(!moving.canIdentify);
         QVERIFY(!moving.shouldAutoSolve);
 
-        // 2. Steady frames over 5.0 s -> Settling (with steadySeconds progress) -> ReadyToSolve.
-        //    An isolated single-sample seeing wobble midway must NOT reset the 5 s countdown.
+        // 2. Steady frames over 2.5 s -> Settling (with steadySeconds progress) -> ReadyToSolve.
+        //    Manual canIdentify enables once 4 steady frames are buffered while shouldAutoSolve
+        //    waits for kSettleDurationSec. A brief seeing wobble midway must NOT reset the countdown.
         AtlasTrackUpdate settled;
         FramePtr steadyRef = makeTexturedFrame(192, 160, 42, 0, 4);
         FramePtr wobble = makeTexturedFrame(192, 160, 42 + 6, -4, 5);
-        for (int i = 0; i < 42; ++i)
+        for (int i = 0; i < 24; ++i)
         {
             t += std::chrono::milliseconds(140);
-            const FramePtr& cur = (i == 18) ? wobble : steadyRef;
+            const FramePtr& cur = (i == 10) ? wobble : steadyRef;
             settled = tracker.onFrame(cur, t);
-            if (i == 15)
+            if (i == 1)
             {
                 QCOMPARE(settled.state, AtlasTrackState::Settling);
                 QVERIFY(!settled.canIdentify);
-                QVERIFY(settled.steadySeconds >= 1.5 && settled.steadySeconds < 5.0);
+                QVERIFY(!settled.shouldAutoSolve);
+            }
+            if (i == 8)
+            {
+                QCOMPARE(settled.state, AtlasTrackState::Settling);
+                QVERIFY(settled.canIdentify);
+                QVERIFY(!settled.shouldAutoSolve);
+                QVERIFY(settled.steadySeconds >= 0.8 && settled.steadySeconds < LunarAtlasTracker::kSettleDurationSec);
             }
         }
         QCOMPARE(settled.state, AtlasTrackState::ReadyToSolve);
@@ -566,10 +574,10 @@ private slots:
         LunarAtlasTracker tracker;
         auto t = std::chrono::steady_clock::now();
 
-        // 1. Settle on a static scene for 5 s -> ReadyToSolve with shouldAutoSolve == true.
+        // 1. Settle on a static scene for kSettleDurationSec (2.5 s) -> ReadyToSolve with shouldAutoSolve == true.
         FramePtr steady = makeTexturedFrame(384, 288, 0, 0, 1);
         AtlasTrackUpdate upd;
-        for (int i = 0; i < 40; ++i)
+        for (int i = 0; i < 24; ++i)
         {
             t += std::chrono::milliseconds(140);
             upd = tracker.onFrame(steady, t);
@@ -585,7 +593,7 @@ private slots:
         QCOMPARE(upd.state, AtlasTrackState::ReadyToSolve);
         QVERIFY(!upd.shouldAutoSolve);
 
-        // 3. A real slew (3 moving samples) resets the single-attempt guard and requires a full 5 s settle.
+        // 3. A real slew (kConfirmMotionSamples moving samples) resets the single-attempt guard and settles again.
         for (int s = 1; s <= 4; ++s)
         {
             t += std::chrono::milliseconds(140);
@@ -595,7 +603,7 @@ private slots:
         QVERIFY(!upd.canIdentify);
 
         FramePtr slewed = makeTexturedFrame(384, 288, 88, 0, 20);
-        for (int i = 0; i < 40; ++i)
+        for (int i = 0; i < 24; ++i)
         {
             t += std::chrono::milliseconds(140);
             upd = tracker.onFrame(slewed, t);
@@ -643,7 +651,7 @@ private slots:
         QVERIFY(std::abs(upd.driftDx - 6.0) < 1.0);
         QVERIFY(std::abs(upd.driftDy - (-4.0)) < 1.0);
 
-        // 6. Sustained pan > 30% of width (384 * 0.30 = 115.2 px) hides overlay and gates solve for 5 s.
+        // 6. Sustained pan > 30% of width (384 * 0.30 = 115.2 px) hides overlay and gates auto-solve for 2.5 s.
         //    Build a fresh frame shifted by 135 px (~35% W) on X.
         auto panned = makeTexturedFrame(384, 288, 88 + 135, 0, 40);
         for (int i = 0; i < 4; ++i)
@@ -655,15 +663,16 @@ private slots:
         QVERIFY(!upd.overlayVisible);
         QVERIFY(!upd.canIdentify);
 
-        // Still gated before 5 s, ready after 5 s.
-        for (int i = 0; i < 20; ++i)
+        // Auto-solve stays gated before 2.5 s while manual identify enables once 4 steady frames buffer.
+        for (int i = 0; i < 10; ++i)
         {
             t += std::chrono::milliseconds(140);
             upd = tracker.onFrame(panned, t);
         }
         QCOMPARE(upd.state, AtlasTrackState::Settling);
-        QVERIFY(!upd.canIdentify);
-        for (int i = 0; i < 22; ++i)
+        QVERIFY(upd.canIdentify);
+        QVERIFY(!upd.shouldAutoSolve);
+        for (int i = 0; i < 12; ++i)
         {
             t += std::chrono::milliseconds(140);
             upd = tracker.onFrame(panned, t);
@@ -683,29 +692,65 @@ private slots:
         QVERIFY(!dimMismatch.matched);
         QVERIFY(tracker.state() != AtlasTrackState::Locked);
 
-        // 9. Feature-57 review P2: a pan starting right on the 5.0 s settling boundary must NOT
-        //    enter ReadyToSolve or request auto-solve; a second pan sample enters Moving.
+        // 9. Feature-57 review P2: a pan starting right on the 2.5 s settling boundary must NOT
+        //    enter ReadyToSolve or request auto-solve; kConfirmMotionSamples (3) pan samples enter Moving.
         tracker.reset();
         FramePtr base = makeTexturedFrame(384, 288, 0, 0, 60);
-        for (int i = 0; i < 35; ++i)
+        for (int i = 0; i < 17; ++i)
         {
             t += std::chrono::milliseconds(140);
             upd = tracker.onFrame(base, t);
         }
         QCOMPARE(upd.state, AtlasTrackState::Settling);
-        QVERIFY(upd.steadySeconds >= 4.7 && upd.steadySeconds < 5.0);
-        // First pan jump right at >= 5.0 s: preserves elapsed timer, must NOT trigger ReadyToSolve!
-        t += std::chrono::milliseconds(200);
+        QVERIFY(upd.steadySeconds >= 2.1 && upd.steadySeconds < LunarAtlasTracker::kSettleDurationSec);
+        // First pan jump right at >= 2.5 s: preserves elapsed timer, must NOT trigger ReadyToSolve or allow identify!
+        t += std::chrono::milliseconds(300);
         upd = tracker.onFrame(makeTexturedFrame(384, 288, 28, 0, 61), t);
         QCOMPARE(upd.state, AtlasTrackState::Settling);
         QVERIFY(!upd.canIdentify);
         QVERIFY(!upd.shouldAutoSolve);
-        // Second pan jump immediately transitions to Moving.
+        // Second pan jump: still inside kConfirmMotionSamples (3) tolerance, identify remains blocked.
         t += std::chrono::milliseconds(140);
         upd = tracker.onFrame(makeTexturedFrame(384, 288, 56, 0, 62), t);
+        QCOMPARE(upd.state, AtlasTrackState::Settling);
+        QVERIFY(!upd.canIdentify);
+        QVERIFY(!upd.shouldAutoSolve);
+        // Third consecutive pan jump confirms slew and transitions to Moving.
+        t += std::chrono::milliseconds(140);
+        upd = tracker.onFrame(makeTexturedFrame(384, 288, 84, 0, 63), t);
         QCOMPARE(upd.state, AtlasTrackState::Moving);
         QVERIFY(!upd.canIdentify);
         QVERIFY(!upd.shouldAutoSolve);
+
+        // 10. Hysteresis: moderate drift between steadySpeedLimit (22 px/s) and slewSpeedLimit (38 px/s)
+        //     must NOT wipe an active settle countdown back to Moving.
+        tracker.reset();
+        FramePtr hystBase = makeTexturedFrame(384, 288, 0, 0, 70);
+        for (int i = 0; i < 10; ++i)
+        {
+            t += std::chrono::milliseconds(140);
+            upd = tracker.onFrame(hystBase, t);
+        }
+        QCOMPARE(upd.state, AtlasTrackState::Settling);
+        const double elapsedBeforeDrift = upd.steadySeconds;
+        QVERIFY(elapsedBeforeDrift >= 1.1);
+        // ~28.6 px/s drift (4 px / 0.14 s) for 5 samples stays inside the (22, 38] hysteresis band.
+        for (int s = 1; s <= 5; ++s)
+        {
+            t += std::chrono::milliseconds(140);
+            upd = tracker.onFrame(makeTexturedFrame(384, 288, s * 4, 0, 70 + s), t);
+            QCOMPARE(upd.state, AtlasTrackState::Settling);
+            QVERIFY(upd.steadySeconds >= elapsedBeforeDrift);
+        }
+        // Resuming steady frames finishes settling immediately without restarting from 0 s.
+        FramePtr hystEnd = makeTexturedFrame(384, 288, 20, 0, 80);
+        for (int i = 0; i < 6; ++i)
+        {
+            t += std::chrono::milliseconds(140);
+            upd = tracker.onFrame(hystEnd, t);
+        }
+        QCOMPARE(upd.state, AtlasTrackState::ReadyToSolve);
+        QVERIFY(upd.shouldAutoSolve);
     }
 
     void realLunarPingPongReplayStaysLockedWithoutFlicker()
@@ -1382,7 +1427,7 @@ private slots:
             QVERIFY2(w.finish(err), qPrintable(err));
         };
         writeSer(ser1, moonImg, 96);     // ~6.4 s @ 15 fps
-        writeSer(ser2, mirroredImg, 11); // ~0.73 s @ 15 fps
+        writeSer(ser2, mirroredImg, 4);  // ~0.26 s @ 15 fps (< 4 sampled steady frames)
 
         QCoreApplication::setOrganizationName("SeleneWatchTests");
         QCoreApplication::setApplicationName("SeleneWatchSourceBoundaryTest");
@@ -1410,16 +1455,16 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(!stopBtn->isEnabled() && startBtn->isEnabled(), 10000);
             QVERIFY2(solutionLbl->text().contains("Center:"), "Natural EOF must preserve solved overlay");
 
-            // Now open and start Recording 2 (0.73 s mirrored, same 640x640 dimensions) in the SAME window.
+            // Now open and start Recording 2 (0.26 s mirrored, same 640x640 dimensions) in the SAME window.
             win.selectRecording(ser2);
             QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 5000);
             startBtn->click();
             QVERIFY2(!solutionLbl->text().contains("Center:"), "Starting a new recording must clear prior solve");
             QVERIFY2(!identifyBtn->isEnabled(), "Starting a new recording must disable Identify Moon immediately");
-            QTest::qWait(250);
-            QVERIFY2(!identifyBtn->isEnabled(), "Mirrored short recording must not inherit prior lock at 250 ms");
+            QTest::qWait(150);
+            QVERIFY2(!identifyBtn->isEnabled(), "Mirrored short recording must not inherit prior lock");
             QTRY_VERIFY_WITH_TIMEOUT(!stopBtn->isEnabled() && startBtn->isEnabled(), 6000);
-            QVERIFY2(!identifyBtn->isEnabled(), "Short recording must keep Identify Moon disabled at EOF");
+            QVERIFY2(!identifyBtn->isEnabled(), "Very short recording (< 4 steady samples) must keep Identify Moon disabled at EOF");
             QVERIFY2(!statusLbl->text().contains("Locked"), qPrintable("Unexpected status: " + statusLbl->text()));
         }
 
