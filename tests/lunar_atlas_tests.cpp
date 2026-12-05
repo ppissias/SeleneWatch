@@ -1199,6 +1199,50 @@ private slots:
         QVERIFY2(std::hypot(pCold->x() - pWarm->x(), pCold->y() - pWarm->y()) < 2.0,
             qPrintable(QString("Cold/warm mismatch: %1 px").arg(std::hypot(pCold->x() - pWarm->x(), pCold->y() - pWarm->y()))));
 
+        // 4b. Seeing-softened high-magnification terminator close-up (Plato region on 2015-12-19):
+        //     crop around Plato from a 600 px radius synthetic shaded disk, upscale 4x with smooth
+        //     blur to emulate Barlowed seeing (~0.72 km/px -> ~0.18-0.25 km/px), and verify blind solve.
+        {
+            const auto termUtc = makeUtc(2015, 12, 19, 17, 24, 25);
+            const LunarEphemeris termEph = computeLunarEphemeris(termUtc);
+            const QByteArray fullSynB64 = solver.renderSyntheticMoonJpeg(termEph, 600.0, 1240, 1240, true, 0.0, 1);
+            QImage fullSyn;
+            QVERIFY(fullSyn.loadFromData(QByteArray::fromBase64(fullSynB64), "JPG"));
+            LunarView synView;
+            synView.valid = synView.solved = true;
+            synView.cx = 620.0; synView.cy = 620.0; synView.radiusPx = 600.0;
+            synView.lon0Deg = termEph.lon0Deg; synView.lat0Deg = termEph.lat0Deg;
+            const auto platoInSyn = synView.project(-9.3, 51.6);
+            QVERIFY(platoInSyn.has_value());
+            const QRect cropRect(static_cast<int>(std::lround(platoInSyn->x())) - 110,
+                static_cast<int>(std::lround(platoInSyn->y())) - 85, 220, 170);
+            // Smooth downsample then 4x upscale emulates ground-based seeing softening micro-relief.
+            const QImage softened = fullSyn.copy(cropRect)
+                .scaled(110, 85, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                .scaled(880, 680, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            QByteArray jpgBytes;
+            QBuffer buf(&jpgBytes);
+            QVERIFY(buf.open(QIODevice::WriteOnly));
+            QVERIFY(softened.save(&buf, "JPG", 90));
+
+            MoonSolveStack softStack;
+            softStack.width = softStack.nativeWidth = softened.width();
+            softStack.height = softStack.nativeHeight = softened.height();
+            softStack.stackedFrames = 1;
+            softStack.naturalJpegB64 = jpgBytes.toBase64();
+
+            LocalLunarSolveOptions softOpts;
+            softOpts.utc = termUtc;
+            softOpts.timestampReliable = true;
+            const LunarView softView = solver.solve(softStack, softOpts);
+            QVERIFY2(isAcceptableLunarSolution(softView), qPrintable("Soft terminator solve failed: " + softView.error));
+            QCOMPARE(softView.path, QString("local-shaded"));
+            const auto platoFit = softView.project(-9.3, 51.6);
+            QVERIFY(platoFit.has_value());
+            QVERIFY2(std::hypot(platoFit->x() - softened.width() * 0.5, platoFit->y() - softened.height() * 0.5) < 35.0,
+                qPrintable(QString("Plato fit=(%1,%2)").arg(platoFit->x()).arg(platoFit->y())));
+        }
+
         // 5. Multi-trigger flash registration (P1 fix): two triggers on the exact same feature with
         //    a (+32, -16) px frame shift between them must register to the same stack coordinate,
         //    and an unregistrable trigger frame must mark trigger_stack_registered = false.

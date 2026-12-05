@@ -116,6 +116,10 @@ struct CachedSynthetic
     cv::Mat image;
     std::vector<cv::KeyPoint> keypoints;
     cv::Mat descriptors;
+    // Lazily populated CLAHE + seeing-smoothed SIFT features for dim terminator / soft close-ups.
+    bool softBuilt{false};
+    std::vector<cv::KeyPoint> softKeypoints;
+    cv::Mat softDescriptors;
 };
 
 struct CandidateMatch
@@ -366,9 +370,9 @@ struct LocalLunarSolver::Impl
     cv::Mat gradN;
     std::vector<CachedSynthetic> cache;
 
-    const CachedSynthetic& getOrRender(const LunarEphemeris& eph, double synR, bool shaded)
+    CachedSynthetic& getOrRender(const LunarEphemeris& eph, double synR, bool shaded)
     {
-        for (const auto& c : cache)
+        for (auto& c : cache)
         {
             if (c.valid && c.shaded == shaded && std::abs(c.synR - synR) < 1.0
                 && std::abs(c.lon0Deg - eph.lon0Deg) < 0.10
@@ -575,6 +579,21 @@ struct LocalLunarSolver::Impl
         cache.push_back(std::move(entry));
         return cache.back();
     }
+
+    static void ensureSoftFeatures(CachedSynthetic& syn)
+    {
+        if (syn.softBuilt || syn.image.empty())
+            return;
+        syn.softBuilt = true;
+        cv::Mat claheImg;
+        auto clahe = cv::createCLAHE(3.0, cv::Size(16, 16));
+        clahe->apply(syn.image, claheImg);
+        cv::Mat blurred;
+        cv::GaussianBlur(claheImg, blurred, cv::Size(0, 0), 1.9);
+        cv::Mat kpMask = (syn.image > 5);
+        auto sift = cv::SIFT::create(10000, 3, 0.015);
+        sift->detectAndCompute(blurred, kpMask, syn.softKeypoints, syn.softDescriptors);
+    }
 };
 
 LocalLunarSolver::LocalLunarSolver()
@@ -762,6 +781,7 @@ try
     }
 
     auto siftCam = cv::SIFT::create(3000, 3, 0.02);
+    auto siftCamSoft = cv::SIFT::create(3000, 3, 0.015);
     cv::FlannBasedMatcher flann(cv::makePtr<cv::flann::KDTreeIndexParams>(5),
         cv::makePtr<cv::flann::SearchParams>(64));
 
@@ -799,12 +819,20 @@ try
 
     const auto tryPass = [&](const LunarEphemeris& eph, double synR, bool shaded,
                              const cv::Mat& camImg, const std::vector<double>& camScales,
-                             const QString& pathTag, const QString& variantTag) {
+                             const QString& pathTag, const QString& variantTag,
+                             bool softFeatures = false) {
         if (isCancelled())
             return;
-        const CachedSynthetic& syn = impl_->getOrRender(eph, synR, shaded);
-        if (syn.descriptors.empty() || syn.keypoints.size() < 20)
+        CachedSynthetic& syn = impl_->getOrRender(eph, synR, shaded);
+        if (softFeatures)
+            Impl::ensureSoftFeatures(syn);
+        const auto& synKeypoints = softFeatures ? syn.softKeypoints : syn.keypoints;
+        const cv::Mat& synDescriptors = softFeatures ? syn.softDescriptors : syn.descriptors;
+        if (synDescriptors.empty() || synKeypoints.size() < 20)
             return;
+        auto& camDetector = softFeatures ? siftCamSoft : siftCam;
+        const float ratioThreshold = softFeatures ? 0.80f : 0.78f;
+        const uint8_t synMinLit = softFeatures ? 5 : 8;
 
         for (double cs : camScales)
         {
@@ -831,21 +859,21 @@ try
 
                 std::vector<cv::KeyPoint> kpC;
                 cv::Mat desC;
-                siftCam->detectAndCompute(cImg, cv::noArray(), kpC, desC);
+                camDetector->detectAndCompute(cImg, cv::noArray(), kpC, desC);
                 if (desC.empty() || kpC.size() < 10)
                     continue;
 
                 std::vector<std::vector<cv::DMatch>> knn;
-                flann.knnMatch(desC, syn.descriptors, knn, 2);
+                flann.knnMatch(desC, synDescriptors, knn, 2);
                 std::vector<cv::Point2f> ptsC, ptsS;
                 ptsC.reserve(knn.size());
                 ptsS.reserve(knn.size());
                 for (const auto& pair : knn)
                 {
-                    if (pair.size() == 2 && pair[0].distance < 0.78f * pair[1].distance)
+                    if (pair.size() == 2 && pair[0].distance < ratioThreshold * pair[1].distance)
                     {
                         ptsC.push_back(kpC[pair[0].queryIdx].pt);
-                        ptsS.push_back(syn.keypoints[pair[0].trainIdx].pt);
+                        ptsS.push_back(synKeypoints[pair[0].trainIdx].pt);
                     }
                 }
                 if (ptsC.size() < 8)
@@ -879,7 +907,7 @@ try
                     const uint8_t* r2 = warpedSyn.ptr<uint8_t>(y);
                     for (int x = 0; x < cw; ++x)
                     {
-                        if (r2[x] > 8 && r1[x] > 5)
+                        if (r2[x] > synMinLit && r1[x] > 5)
                         {
                             sum1 += r1[x];
                             sum2 += r2[x];
@@ -900,7 +928,7 @@ try
                     const uint8_t* r2 = warpedSyn.ptr<uint8_t>(y);
                     for (int x = 0; x < cw; ++x)
                     {
-                        if (r2[x] > 8 && r1[x] > 5)
+                        if (r2[x] > synMinLit && r1[x] > 5)
                         {
                             const double d1 = r1[x] - mean1;
                             const double d2 = r2[x] - mean2;
@@ -976,6 +1004,16 @@ try
             tryPass(baseEph, 1100.0, true, nat8, {0.55, 0.30, 0.17}, QStringLiteral("local-shaded"), QStringLiteral("natural"));
         if (!best.valid || best.ncc < 0.65)
             tryPass(baseEph, 480.0, true, nat8, {1.0, 0.55}, QStringLiteral("local-shaded"), QStringLiteral("natural"));
+        // Seeing-softened CLAHE shaded fallback for dim terminator and high-magnification
+        // seeing-blurred close-ups (reuses the cached synR=1100 render).
+        if (options.allowHighResShaded && (!isStrong(best) || best.ncc < 0.55))
+        {
+            tryPass(baseEph, 1100.0, true, nat8, {0.30, 0.17, 0.12},
+                QStringLiteral("local-shaded"), QStringLiteral("natural"), true);
+            if (!isStrong(best) || best.ncc < 0.55)
+                tryPass(baseEph, 1100.0, true, clahe8, {0.30, 0.17, 0.12},
+                    QStringLiteral("local-shaded"), QStringLiteral("clahe"), true);
+        }
     }
 
     // Pass 2: Albedo + CLAHE fallback (Full Moon, near-full small disks, earthshine, and blind-date clips).
