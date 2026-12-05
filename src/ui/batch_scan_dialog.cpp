@@ -2,6 +2,7 @@
 
 #include "detection/target_defaults.h"
 #include "recording/metadata_text.h"
+#include "ui/widgets/control_help.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
@@ -33,6 +34,7 @@
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QTreeWidget>
 #include <QtWidgets/QVBoxLayout>
+#include <QtWidgets/QWhatsThis>
 
 #include <limits>
 
@@ -101,15 +103,27 @@ BatchScanDialog::BatchScanDialog(const QString& outputRoot, QWidget* parent)
     tabs_->addTab(recordingPage(), "Recordings");
     tabs_->addTab(detectionPage(), "Detection");
     tabs_->addTab(outputPage(outputRoot), "Output");
+    const QStringList tabHelp{
+        "Choose the folder to search, then the recordings to scan.",
+        "What the detector looks for in every selected recording.",
+        "Where the batch report goes, and whether clips and evidence are saved.",
+    };
+    for (int i = 0; i < tabHelp.size(); ++i)
+    {
+        tabs_->setTabToolTip(i, tabHelp[i]);
+        tabs_->setTabWhatsThis(i, tabHelp[i]);
+    }
     layout->addWidget(tabs_, 1);
 
     log_ = new QPlainTextEdit;
     log_->setReadOnly(true);
     log_->setMaximumBlockCount(500);
     log_->setMaximumHeight(132);
+    log_->setToolTip("The batch scanner's messages: one line for each finished recording, and any warnings or errors.");
     log_->hide();
     layout->addWidget(log_);
     progress_ = new QProgressBar;
+    progress_->setToolTip("Recordings finished out of those selected.");
     progress_->hide();
     layout->addWidget(progress_);
     status_ = new QLabel;
@@ -121,11 +135,18 @@ BatchScanDialog::BatchScanDialog(const QString& outputRoot, QWidget* parent)
     report_ = new QPushButton("Open batch report");
     report_->setObjectName("batchOpenReport");
     report_->setEnabled(false);
+    report_->setToolTip("Open the report of the last batch in your browser: overall counts, settings, and a link to "
+        "each recording's result.");
     start_ = new QPushButton("Start batch scan");
     start_->setObjectName("batchStartScan");
+    start_->setToolTip("Scan the checked recordings with the Detection and Output settings. Available after List "
+        "recordings, with at least one recording checked.");
     stop_ = new QPushButton("Stop after this recording");
     stop_->setObjectName("batchStopScan");
+    stop_->setToolTip("Finish the recording being scanned, then stop and write the report so far. Resume continues "
+        "the batch later.");
     auto* close = new QPushButton("Close");
+    close->setToolTip("Close this window. During a scan it asks the scanner to stop after the current recording.");
     buttons->addWidget(report_);
     buttons->addStretch();
     buttons->addWidget(stop_);
@@ -152,6 +173,10 @@ BatchScanDialog::BatchScanDialog(const QString& outputRoot, QWidget* parent)
     });
     applyWatchDefaults();
     updateControls();
+    // Feature-24: tool tips double as What's This text and ⓘ links. Shift+F1
+    // works here as in the main window.
+    addAction(QWhatsThis::createAction(this));
+    installControlHelp(this);
 }
 
 BatchScanDialog::~BatchScanDialog()
@@ -170,9 +195,13 @@ QWidget* BatchScanDialog::recordingPage()
     root_->setObjectName("batchInputRoot");
     root_->setPlaceholderText("Root directory containing recordings");
     root_->setAccessibleName("Recording root directory");
+    root_->setToolTip("The folder to search for SER and uncompressed AVI recordings. Subfolders are searched too.");
     auto* browse = new QPushButton("Browse…");
+    browse->setToolTip("Choose the folder to search, then list its recordings.");
     auto* list = new QPushButton("List recordings");
     list->setObjectName("batchListRecordings");
+    list->setToolTip("Search the folder and its subfolders and list each recording's format, duration, size and "
+        "frame count. Files that cannot be read show why.");
     browse->setAutoDefault(false);
     list->setAutoDefault(false);
     directory->addWidget(root_, 1);
@@ -182,6 +211,17 @@ QWidget* BatchScanDialog::recordingPage()
     recordings_ = new QTreeWidget;
     recordings_->setObjectName("batchRecordingTree");
     recordings_->setHeaderLabels({"Folder / recording", "Format", "Duration", "Resolution", "Frames", "Status"});
+    recordings_->setToolTip("The recordings found, grouped by folder. Checked recordings are scanned; clear a folder "
+        "or file to skip it.");
+    const QStringList columnHelp{
+        "Check the recordings to scan. Hover over a file name for its full path.",
+        "Container, pixel format and significant bits per pixel.",
+        "Length from the file's timestamps or frame rate, or from the fallback frame rate on the Output tab.",
+        "Frame width × height in pixels.",
+        "Number of frames in the file.",
+        "Why a file cannot be read, or its result from the last batch: candidates, clips and the K used.",
+    };
+    for (int col = 0; col < columnHelp.size(); ++col) recordings_->headerItem()->setToolTip(col, columnHelp[col]);
     recordings_->setAlternatingRowColors(true);
     recordings_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int col = 1; col <= 4; ++col) recordings_->header()->setSectionResizeMode(col, QHeaderView::ResizeToContents);
@@ -190,8 +230,10 @@ QWidget* BatchScanDialog::recordingPage()
     selectionRow->addWidget(new QLabel("Select:"));
     selectAll_ = new QPushButton("All");
     selectAll_->setObjectName("batchSelectAll");
+    selectAll_->setToolTip("Check every readable recording.");
     selectNone_ = new QPushButton("None");
     selectNone_->setObjectName("batchSelectNone");
+    selectNone_->setToolTip("Clear every recording.");
     selectCandidates_ = new QPushButton("With candidates");
     selectCandidates_->setObjectName("batchSelectCandidates");
     selectCandidates_->setToolTip("Select only recordings that had at least one candidate in the last scan.");
@@ -239,14 +281,21 @@ QWidget* BatchScanDialog::detectionPage()
     watch_ = new QComboBox;
     watch_->setObjectName("batchWatch");
     watch_->addItems({"Flashes", "Shadows / crossings"});
+    watch_->setToolTip("Flashes looks for pixels brightening on the Moon's dark side. Shadows / crossings looks for "
+        "pixels darkening as a plane, bird or the ISS crosses the sunlit Moon. Changing it restores that watch's default settings.");
     form->addRow("Watch", watch_);
     k_ = number(form, "Sensitivity K", 0.01, 1000000);
     tune_ = option(form, "Auto-tune K for each recording");
     tune_->setToolTip("Use the sensitivity as the centre of the tuning search. After tuning, the scan starts from the first frame.");
     tuneSeconds_ = number(form, "Tuning window (s)", 0.1, 3600, 1);
     tuneSeconds_->setValue(15);
+    tuneSeconds_->setToolTip("How long a quiet span auto-tune measures after background learning. A recording too "
+        "short for it is marked Needs manual K, unless the option below applies.");
     capK_ = option(form, "Allow further rounds up to a K ceiling");
+    capK_->setToolTip("Off: auto-tune runs one round, as in the main window. On: no tested K exceeds the ceiling, and "
+        "when the first round finds no quiet K, further rounds test higher values up to it.");
     maxK_ = number(form, "K ceiling", 0.01, 1000000);
+    maxK_->setToolTip("The highest K auto-tune may test or choose.");
     maxK_->setValue(20);
     fallbackK_ = option(form, "Use configured K for recordings too short to auto-tune");
     fallbackK_->setToolTip("Applies when the whole file is shorter than 80% of the tuning window. Background learning stays as set below.");
@@ -258,14 +307,27 @@ QWidget* BatchScanDialog::detectionPage()
     box_ = number(form, "Maximum box / patch ratio", 1, 1000000);
     oneFrame_ = option(form, "Trigger on one frame");
     stabilize_ = option(form, "Stabilize detection");
+    stabilize_->setToolTip("Aligns each frame to sub-pixel precision inside the detector before looking for events, "
+        "following the Moon's disk or a crater patch. The recordings are not changed. Falls back to unstabilized "
+        "detection if the lock is lost.");
     warmup_ = option(form, "Learn the initial background", true);
+    warmup_->setToolTip("Nothing triggers while the detector learns the background at the start of each recording "
+        "(the reference time, at most 15 s). Turn off only for very short test clips.");
     reference_ = number(form, "Background reference time (s)", 0.001, 3600, 3);
+    reference_->setToolTip("Time constant for background learning. Lower values follow brightness changes faster.");
     minNoise_ = number(form, "Minimum noise (ADU)", 0.001, 65535, 3);
+    minNoise_->setToolTip("Safety floor for each pixel's estimated noise, in the camera's native ADU. Keep it below the "
+        "camera's real noise. Raising it above that lowers sensitivity across the whole frame.");
     brightnessCeiling_ = number(form, "Ignore background brighter than (%)", 0, 100);
-    brightnessCeiling_->setToolTip("Set to 0 to watch at every brightness.");
+    brightnessCeiling_->setToolTip("Pixels whose learned brightness is above this percentage of full scale are not "
+        "tested: the sunlit side and the glare by the terminator, where no flash can be seen. Set to 0 to watch at "
+        "every brightness.");
     darkening_ = number(form, "Large-darkening frame share (%)", 0, 100);
-    darkening_->setToolTip("Set to 0 to use compact shadow patches only.");
+    darkening_->setToolTip("A frame fires when this share of the pixels falls by K at once: a plane or bird filling "
+        "the field. A cloud edge does the same. Set to 0 to use compact shadow patches only.");
     filter_ = option(form, "Filter out lunar edge artifacts");
+    filter_->setToolTip("Drop dark patches in newly exposed stabilized strips or explained by moving lunar limbs "
+        "before they are counted or saved. Leave this off to save and label them for review.");
     connect(watch_, &QComboBox::currentIndexChanged, this, &BatchScanDialog::applyWatchDefaults);
     connect(tune_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
     connect(capK_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
@@ -292,7 +354,10 @@ QWidget* BatchScanDialog::outputPage(const QString& outputRoot)
     autoOutputPath_ = makeFreshOutputFolder();
     output_ = new QLineEdit(QDir::toNativeSeparators(autoOutputPath_));
     output_->setObjectName("batchOutputFolder");
+    output_->setToolTip("Where the batch report, summary files and any clips are written. The default is a new "
+        "timestamped folder under your SeleneWatch output folder.");
     auto* browse = new QPushButton("Browse…");
+    browse->setToolTip("Choose another output folder.");
     auto* fresh = new QPushButton("New folder");
     fresh->setObjectName("batchNewOutputFolder");
     fresh->setToolTip("Set a fresh timestamped output folder for a new batch run.");
@@ -307,24 +372,36 @@ QWidget* BatchScanDialog::outputPage(const QString& outputRoot)
     resume_->setToolTip("Use the original recording selection and detection settings.");
     saveClips_ = option(form, "Save clips and evidence");
     saveClips_->setObjectName("batchSaveClips");
-    saveClips_->setToolTip("Leave off for a scan-only batch with reports and candidate counts.");
+    saveClips_->setToolTip("Also write a lossless clip and an evidence report for each candidate. Leave off for a "
+        "scan-only batch with reports and candidate counts.");
     openReport_ = option(form, "Open report when finished", true);
     openReport_->setObjectName("batchOpenWhenFinished");
+    openReport_->setToolTip("Open the batch report in your browser when the batch finishes.");
     const auto capture = defaultCaptureSettings(Watch::MoonFlashes);
     history_ = number(form, "Clip history (s)", 0, 600);
     history_->setValue(capture.historySeconds);
+    history_->setToolTip("Seconds of recording kept before each trigger in a saved clip. Capped by the RAM ceiling.");
     post_ = number(form, "Quiet time after trigger (s)", 0.01, 3600);
     post_->setValue(capture.postSeconds);
+    post_->setToolTip("A clip continues until the event has been quiet this long.");
     maxPost_ = number(form, "Maximum time after trigger (s)", 0.01, 3600);
     maxPost_->setValue(capture.maxPostSeconds);
+    maxPost_->setToolTip("A clip stops this long after the trigger even if the event is still active.");
     lunarSolve_ = option(form, "Try offline lunar plate solving on flash worksheets", true);
+    lunarSolve_->setToolTip("Match each flash worksheet's stacked image against the bundled NASA lunar maps to show "
+        "the limb, named craters and the flash's selenographic coordinates. Offline. Flashes only, with clips saved.");
     memory_ = integer(form, "RAM ceiling (MiB)", 16, 65536);
     memory_->setValue(static_cast<int>(capture.memoryBytes / (1024 * 1024)));
+    memory_->setToolTip("Most RAM the scanner uses for frames: the pre-event history and clips being collected. "
+        "History is shortened to fit.");
     reserve_ = integer(form, "Disk reserve for clips (GiB)", 0, 100000);
     reserve_->setValue(static_cast<int>(capture.diskReserveBytes / (uint64_t{1024} * 1024 * 1024)));
+    reserve_->setToolTip("A clip is not written when it would leave less than this free on the output drive. Its "
+        "candidates are still logged.");
     fps_ = number(form, "Fallback frame rate (fps)", 0.001, 1000000, 3);
     fps_->setValue(30);
-    fps_->setToolTip("If a file has no timing information, use this rate for its duration and scan.");
+    fps_->setToolTip("If a file has no timing information, use this rate for its duration and scan. List the "
+        "recordings again after changing it.");
     connect(fps_, &QDoubleSpinBox::valueChanged, this, [this] {
         inspectedRoot_.clear();
         if (job_ == Job::Idle && recordings_->topLevelItemCount())
@@ -361,6 +438,35 @@ void BatchScanDialog::applyWatchDefaults()
     brightnessCeiling_->setValue(100 * settings.ignoreAboveShare);
     darkening_->setValue(100 * settings.darkeningShare);
     filter_->setChecked(settings.filterLunarArtifacts);
+    // Feature-45: the patch controls' help names the change the watch looks for.
+    const auto explain = [](QWidget* control, const QString& text) {
+        control->setToolTip(text);
+        control->setWhatsThis(text);
+    };
+    explain(k_, flashes
+        ? "Sensitivity K: a pixel fires when it rises K times its own noise above the learned background. Lower is more "
+          "sensitive and gives more false triggers. With auto-tune, the centre of the tuning search."
+        : "Sensitivity K: a pixel fires when it falls K times its own noise below the learned background. On sunlit "
+          "terrain K 12 or more keeps seeing from triggering. Lower is more sensitive and gives more false triggers. "
+          "With auto-tune, the centre of the tuning search.");
+    explain(minPixels_, flashes
+        ? "The fewest connected firing pixels that count as an event. Raise it to ignore single hot pixels and noise."
+        : "The fewest connected darkened pixels that count as a shadow. Raise it to ignore noise and small seeing ripples.");
+    explain(maxPixels_, flashes
+        ? "The most connected firing pixels an event may have. Larger patches (a seeing ripple across a crater rim, a "
+          "cloud) are ignored."
+        : "The most connected darkened pixels a shadow may have: a plane or the ISS covers many. Larger patches (a "
+          "cloud edge) are ignored.");
+    explain(box_, flashes
+        ? "Largest allowed bounding-box area divided by the number of pixels in the patch. A compact flash is near 1-2; "
+          "a long thin edge is much higher."
+        : "Largest allowed bounding-box area divided by the number of pixels in the shadow. A plane's or the ISS's "
+          "silhouette is near 1-2; a seeing ripple along a crater rim is much higher.");
+    explain(oneFrame_, flashes
+        ? "Trigger on a single passing frame. Off requires two consecutive passing frames; a single-frame flash can "
+          "then be missed."
+        : "Trigger on a single passing frame. Off requires two consecutive passing frames; a shadow seen on one frame "
+          "only can then be missed.");
     settingsForm_->setRowVisible(brightnessCeiling_, flashes);
     settingsForm_->setRowVisible(darkening_, !flashes);
     settingsForm_->setRowVisible(filter_, !flashes);

@@ -1575,17 +1575,23 @@ void UiTest::everyControlHasHelp()
     window.findChild<QAction*>("testingToolsAction")->setChecked(true);
     chooseSource(window, "zwo");
     QVERIFY(window.findChild<QAction*>("whatsThisAction"));
+    QAction* batchScan = window.findChild<QAction*>("batchScanAction");
+    QVERIFY(batchScan && !batchScan->toolTip().isEmpty());
+    batchScan->trigger();
+    auto* batch = window.findChild<BatchScanDialog*>("batchScanDialog");
+    QVERIFY(batch);
     QStringList missing;
     for (const Watch watch : {Watch::MoonFlashes, Watch::MoonShadows, Watch::Sky})
     {
         chooseWatch(window, watch);
         for (QWidget* widget : window.findChildren<QWidget*>())
         {
-            // Include the main window, auto-tune, Capture & storage, and floating tool docks.
+            // Include the main window, auto-tune, Capture & storage, batch scan, and floating tool docks.
             const QString winName = widget->window() ? widget->window()->objectName() : QString();
             const bool ours = widget->window() == &window
                 || winName == "autoTuneWindow"
                 || winName == "captureStorageDialog"
+                || winName == "batchScanDialog"
                 || winName == "displayDock"
                 || winName == "guidingDock"
                 || winName == "cameraDock";
@@ -1620,6 +1626,19 @@ void UiTest::everyControlHasHelp()
     QVERIFY(fps->text().startsWith("Target FPS:"));
     emit fps->linkActivated("help");
     QWhatsThis::hideText();
+
+    // The batch dialog's form labels carry the ⓘ, and the patch controls'
+    // help follows its own watch.
+    QLabel* batchK = nullptr;
+    for (QLabel* label : batch->findChildren<QLabel*>())
+        if (label->text().startsWith("Sensitivity K ")) batchK = label;
+    QVERIFY(batchK && batchK->text().contains("ⓘ"));
+    auto* batchWatch = batch->findChild<QComboBox*>("batchWatch");
+    auto* batchKBox = qobject_cast<QDoubleSpinBox*>(batchK->buddy());
+    QVERIFY(batchKBox && batchKBox->whatsThis().contains("rises"));
+    batchWatch->setCurrentIndex(1);
+    QVERIFY(batchKBox->toolTip().contains("falls") && batchKBox->whatsThis() == batchKBox->toolTip());
+    batch->close();
 
     // Tune camera & detection button and Follow the sky's brightness carry ⓘ icons,
     // and the follower's limit rows show only while Follow the sky's brightness is checked.

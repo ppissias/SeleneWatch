@@ -2103,6 +2103,7 @@ void MainWindow::setupSessionMenu()
     menu->addSeparator();
     auto* batchScan = menu->addAction("Batch scan recordings…");
     batchScan->setObjectName("batchScanAction");
+    batchScan->setToolTip("Scan a folder of saved SER or AVI recordings for flashes or shadows and write one report.");
     connect(batchScan, &QAction::triggered, this, [this] {
         auto* dialog = findChild<BatchScanDialog*>("batchScanDialog");
         if (!dialog)
