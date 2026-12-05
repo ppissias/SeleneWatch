@@ -11,11 +11,17 @@ namespace {
 
 constexpr std::string_view kTestMark = "SeleneWatch TEST DATA";
 
-QByteArray observer(bool test,int bits,BitAlignment alignment)
+QByteArray observer(bool test, bool undated, int bits, BitAlignment alignment)
 {
-    QByteArray value=test?QByteArray(kTestMark.data(),static_cast<qsizetype>(kTestMark.size())):QByteArray("SeleneWatch");
-    value+=";layout="; value+=QByteArray::number(bits); value+=(alignment==BitAlignment::High?'H':'L');
-    QByteArray field(40,'\0'); std::copy(value.begin(),value.end(),field.begin()); return field;
+    QByteArray value = test ? QByteArray(kTestMark.data(), static_cast<qsizetype>(kTestMark.size()))
+                            : QByteArray("SeleneWatch");
+    if (undated) value += ";undated";
+    value += ";layout=";
+    value += QByteArray::number(bits);
+    value += (alignment == BitAlignment::High ? 'H' : 'L');
+    QByteArray field(40, '\0');
+    std::copy(value.begin(), value.end(), field.begin());
+    return field;
 }
 
 void put(QByteArray& bytes, qsizetype at, uint64_t value, int width)
@@ -100,7 +106,7 @@ bool SerWriter::write(const char* bytes, qint64 count, QString& error)
 
 // Write a provisional header and establish the sample layout for all frames in this clip.
 bool SerWriter::start(const Frame& layout, const std::string& camera, QString& error, bool testSource,
-    const std::string& telescope)
+    const std::string& telescope, std::chrono::system_clock::time_point undatedAnchor)
 {
     if (started_ || !output_.isWritable() || output_.isSequential() || output_.pos() != 0)
     {
@@ -127,17 +133,28 @@ bool SerWriter::start(const Frame& layout, const std::string& camera, QString& e
         : (alignment_ == BitAlignment::Low && bits_ >= 9 ? bits_ : 16);
     put(header, 34, static_cast<uint32_t>(depth), 4);
     testSource_ = testSource || layout.testSource || layout.syntheticFlash || layout.blip.has_value();
-    const auto mark=observer(testSource_,bits_,alignment_);
-    std::copy(mark.begin(),mark.end(),header.data()+42);
+    undated_ = !layout.timestampKnown;
+    if (undated_)
+    {
+        const auto anchor = undatedAnchor != std::chrono::system_clock::time_point{}
+            ? undatedAnchor : std::chrono::system_clock::now();
+        timeOffset_ = anchor - layout.timestamp;
+    }
+    else
+    {
+        timeOffset_ = std::chrono::system_clock::duration::zero();
+    }
+    const auto mark = observer(testSource_, undated_, bits_, alignment_);
+    std::copy(mark.begin(), mark.end(), header.data() + 42);
     std::copy_n(camera.data(), std::min(camera.size(), size_t{40}), header.data() + 82);
     std::copy_n(telescope.data(), std::min(telescope.size(), size_t{40}), header.data() + 122);
-    writeTimestamps_ = layout.timestampKnown;
-    // Local time is unknown. Only DateTime_UTC is populated, and only when the
-    // source provides absolute UTC timestamps (undated files leave it 0).
-    if (writeTimestamps_)
-    {
-        put(header, 170, static_cast<uint64_t>(timeToSerTicks(layout.timestamp)), 8);
-    }
+    // Per the SER v3 specification, DateTime <= 0 at offset 162 signals "no
+    // timestamps and no trailer", causing SER Player and other tools to ignore
+    // the trailer and fall back to a default FPS. Populate both DateTime and
+    // DateTime_UTC with the UTC start ticks (matching FireCapture).
+    const uint64_t startTicks = static_cast<uint64_t>(timeToSerTicks(layout.timestamp + timeOffset_));
+    put(header, 162, startTicks, 8);
+    put(header, 170, startTicks, 8);
     started_ = true;
     return write(header.constData(), header.size(), error);
 }
@@ -151,32 +168,20 @@ bool SerWriter::append(const Frame& frame, QString& error)
     }
     if (!validFrame(frame, error) || frame.width != width_ || frame.height != height_
         || frame.format != format_ || frame.bayer != bayer_ || frame.significantBits != bits_
-        || frame.alignment != alignment_ || frameCount_ >= std::numeric_limits<uint32_t>::max())
+        || frame.alignment != alignment_ || times_.size() >= std::numeric_limits<uint32_t>::max())
     {
         failed_ = true;
         if (error.isEmpty()) error = "frame layout changed inside a SER clip";
         return false;
     }
-    if (writeTimestamps_ && !frame.timestampKnown)
-    {
-        writeTimestamps_ = false;
-        times_.clear();
-    }
-    int64_t time = 0;
-    if (writeTimestamps_)
-    {
-        time = timeToSerTicks(frame.timestamp);
-    }
+    if (!frame.timestampKnown) undated_ = true;
+    const int64_t time = timeToSerTicks(frame.timestamp + timeOffset_);
     testSource_ = testSource_ || frame.testSource || frame.syntheticFlash || frame.blip.has_value();
     if (!write(reinterpret_cast<const char*>(frame.data.data()), static_cast<qint64>(frame.data.size()), error))
     {
         return false;
     }
-    ++frameCount_;
-    if (writeTimestamps_)
-    {
-        times_.push_back(time);
-    }
+    times_.push_back(time);
     return true;
 }
 
@@ -189,7 +194,7 @@ bool SerWriter::updateCount(QString& error)
     }
     const qint64 end = output_.pos();
     QByteArray count(4, '\0');
-    put(count, 0, frameCount_, 4);
+    put(count, 0, times_.size(), 4);
     if (!output_.seek(38) || !write(count.constData(), count.size(), error) || !output_.seek(end))
     {
         failed_ = true;
@@ -199,44 +204,30 @@ bool SerWriter::updateCount(QString& error)
     return true;
 }
 
-// Flush the UTC trailer (when frame timestamps are known) before finalizing
-// the test declaration and frame count.
+// Flush the UTC trailer before finalizing the observer marks and frame count.
 bool SerWriter::finish(QString& error)
 {
-    if (!started_ || failed_ || finished_ || frameCount_ == 0)
+    if (!started_ || failed_ || finished_ || times_.empty())
     {
         error = "SER clip cannot be completed";
         return false;
     }
-    if (writeTimestamps_ && times_.size() == frameCount_)
+    QByteArray trailer(static_cast<qsizetype>(times_.size()) * 8, '\0');
+    for (size_t i = 0; i < times_.size(); ++i)
     {
-        QByteArray trailer(static_cast<qsizetype>(times_.size()) * 8, '\0');
-        for (size_t i = 0; i < times_.size(); ++i)
-        {
-            put(trailer, static_cast<qsizetype>(i) * 8, static_cast<uint64_t>(times_[i]), 8);
-        }
-        if (!write(trailer.constData(), trailer.size(), error)) return false;
+        put(trailer, static_cast<qsizetype>(i) * 8, static_cast<uint64_t>(times_[i]), 8);
     }
+    if (!write(trailer.constData(), trailer.size(), error)) return false;
     const qint64 end = output_.pos();
-    if (!writeTimestamps_)
-    {
-        const QByteArray zero(8, '\0');
-        if (!output_.seek(170) || !write(zero.constData(), zero.size(), error))
-        {
-            failed_ = true;
-            if (error.isEmpty()) error = "could not clear SER DateTime_UTC";
-            return false;
-        }
-    }
-    const auto mark=observer(testSource_,bits_,alignment_);
-    if (testSource_ && (!output_.seek(42) || !write(mark.constData(),mark.size(), error)))
+    const auto mark = observer(testSource_, undated_, bits_, alignment_);
+    if ((testSource_ || undated_) && (!output_.seek(42) || !write(mark.constData(), mark.size(), error)))
     {
         failed_ = true;
-        if (error.isEmpty()) error = "could not finalize the SER test mark";
+        if (error.isEmpty()) error = "could not finalize the SER observer mark";
         return false;
     }
     QByteArray count(4, '\0');
-    put(count, 0, frameCount_, 4);
+    put(count, 0, times_.size(), 4);
     if (!output_.seek(38) || !write(count.constData(), count.size(), error) || !output_.seek(end))
     {
         failed_ = true;

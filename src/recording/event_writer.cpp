@@ -1190,7 +1190,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     }
     SerWriter ser(evidence);
     const auto writeStarted = std::chrono::steady_clock::now();
-    if (!ser.start(*clip.frames.front(), clip.stream.camera, error, containsTestSignal(clip), clip.site.telescope)) return {};
+    if (!ser.start(*clip.frames.front(), clip.stream.camera, error, containsTestSignal(clip), clip.site.telescope, folderTime)) return {};
     for (const FramePtr& frame : clip.frames)
     {
         if (!ser.append(*frame, error)) return {};

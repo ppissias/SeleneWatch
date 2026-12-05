@@ -621,8 +621,8 @@ void SessionRecordTest::undatedReplayRecordingUsesCurrentUtcFolderAndLeavesSerUn
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
 
-    // Build an undated SER file (DateTime_UTC == 0, no timestamp trailer) just
-    // like an AVI without a FireCapture log.
+    // Build an undated SER file (8 fps = 125 ms/frame) so we verify both the
+    // host-UTC folder stamp and preservation of the source's exact frame rate.
     const QString input = QDir(directory.path()).filePath("undated_input.ser");
     {
         QFile file(input);
@@ -637,7 +637,7 @@ void SessionRecordTest::undatedReplayRecordingUsesCurrentUtcFolderAndLeavesSerUn
         for (int i = 0; i < 20; ++i)
         {
             Frame frame = *makeFrame(static_cast<uint64_t>(i), random);
-            frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::milliseconds{i * 33};
+            frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::milliseconds{i * 125};
             frame.timestampKnown = false;
             QVERIFY2(writer.append(frame, err), qPrintable(err));
         }
@@ -667,6 +667,8 @@ void SessionRecordTest::undatedReplayRecordingUsesCurrentUtcFolderAndLeavesSerUn
     const QString note = contents(folder.filePath("recording.txt"));
     QVERIFY2(note.contains("recorded_at_utc: " + year + "-"), qPrintable(note));
     QVERIFY2(note.contains("first_frame_utc: unknown\n"), qPrintable(note));
+    QVERIFY2(note.contains("ser_timestamps: relative intervals anchored at recorded_at_utc (capture UTC unknown)\n"),
+        qPrintable(note));
     QVERIFY2(note.contains("last_frame_utc: unknown\n"), qPrintable(note));
     QVERIFY2(!note.contains("1970-01-01"), qPrintable(note));
     QVERIFY2(note.endsWith("complete: yes\n"), qPrintable(note));
@@ -676,12 +678,23 @@ void SessionRecordTest::undatedReplayRecordingUsesCurrentUtcFolderAndLeavesSerUn
     QVERIFY2(!framesText.contains("1970-01-01"), qPrintable(framesText));
     QVERIFY2(!framesText.contains("ser_utc_ticks="), qPrintable(framesText));
 
+    // Verify both DateTime (offset 162) and DateTime_UTC (offset 170) are
+    // populated and equal so external SER players honor the trailer FPS.
+    QFile rawSer(folder.filePath("recording.ser"));
+    QVERIFY(rawSer.open(QIODevice::ReadOnly));
+    const QByteArray header = rawSer.read(178);
+    QCOMPARE(header.size(), 178);
+    QCOMPARE(header.mid(162, 8), header.mid(170, 8));
+    QVERIFY(header.mid(162, 8) != QByteArray(8, '\0'));
+    rawSer.close();
+
     SerReader reader;
     std::string readError;
     QVERIFY2(reader.open(std::filesystem::path(folder.filePath("recording.ser").toStdWString()), 30, readError),
         readError.c_str());
     QCOMPARE(reader.frameCount(), 6);
-    QVERIFY(!reader.hasFrameTimes());
+    QVERIFY(reader.hasFrameTimes());
+    QCOMPARE(reader.frameTime(1) - reader.frameTime(0), std::chrono::milliseconds{125});
     QVERIFY(!reader.startTime().has_value());
     QVERIFY(!reader.hasAbsoluteTime());
 }

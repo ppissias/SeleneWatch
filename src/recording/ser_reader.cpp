@@ -90,6 +90,7 @@ bool SerReader::open(const std::filesystem::path& path, double fallbackFps, std:
 {
     pathText_ = utf8Path(path);
     testSource_ = false;
+    undatedSource_ = false;
     declaredLayout_ = false;
     fallbackFps_ = std::max(1.0, fallbackFps);
 
@@ -136,6 +137,8 @@ bool SerReader::open(const std::filesystem::path& path, double fallbackFps, std:
     instrument_ = readText(header + kInstrumentAt, kTextFieldBytes);
     const auto observer=readText(header + 42,kTextFieldBytes);
     testSource_ = observer.starts_with("SeleneWatch TEST DATA");
+    undatedSource_ = observer.starts_with("SeleneWatch")
+        && (observer.find(";undated;") != std::string::npos || observer.ends_with(";undated"));
     const auto layoutAt=observer.find(";layout=");
     if (observer.starts_with("SeleneWatch") && layoutAt!=std::string::npos)
     {
@@ -270,7 +273,9 @@ StreamInfo SerReader::describe() const
 
     if (hasFrameTimes())
     {
-        info.frameTime = "UTC from the file's trailer, as the capture program wrote it";
+        info.frameTime = undatedSource_
+            ? "relative intervals from an undated source (SER trailer anchored at save time, not capture UTC)"
+            : "UTC from the file's trailer, as the capture program wrote it";
     }
     else
     {
@@ -385,12 +390,12 @@ std::chrono::system_clock::time_point SerReader::frameTime(int index) const
 
 bool SerReader::hasAbsoluteTime() const
 {
-    return hasFrameTimes() || startTime().has_value();
+    return !undatedSource_ && (hasFrameTimes() || startTime().has_value());
 }
 
 std::optional<std::chrono::system_clock::time_point> SerReader::startTime() const
 {
-    if (startTicks_ == 0)
+    if (undatedSource_ || startTicks_ == 0)
     {
         return std::nullopt;
     }

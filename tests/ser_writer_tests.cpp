@@ -48,7 +48,7 @@ private slots:
     void aLaterTestFrameMarksTheWholeSource();
     void declarationsRejectContradictionsAndLegacyFilesStillInfer();
     void malformedAndTruncatedSerFilesFailGracefully();
-    void undatedFramesOmitUtcHeaderAndTrailer();
+    void undatedFramesAnchorTrailerAndPreserveSourceIntervals();
 };
 
 void SerWriterTest::exactPixelsHeaderAndTimes_data()
@@ -117,7 +117,9 @@ void SerWriterTest::exactPixelsHeaderAndTimes()
     QCOMPARE(word(bytes, 30, 4), uint64_t{2});
     QCOMPARE(word(bytes, 34, 4), static_cast<uint64_t>(format == 1 ? (high ? 16 : bits) : 8));
     QCOMPARE(word(bytes, 38, 4), uint64_t{2});
-    QCOMPARE(word(bytes, 162, 8), uint64_t{0});
+    // Per the SER v3 spec, DateTime (offset 162) must be > 0 when a trailer is
+    // present; SeleneWatch writes UTC ticks to both DateTime and DateTime_UTC.
+    QCOMPARE(word(bytes, 162, 8), uint64_t{621355968001234567});
     // Explicit epoch/layout check, independent of the production time conversion.
     QCOMPARE(word(bytes, 170, 8), uint64_t{621355968001234567});
     QCOMPARE(word(bytes, 178 + static_cast<int>(2 * frame.data.size()), 8), uint64_t{621355968001234567});
@@ -379,7 +381,7 @@ void SerWriterTest::malformedAndTruncatedSerFilesFailGracefully()
     }
 }
 
-void SerWriterTest::undatedFramesOmitUtcHeaderAndTrailer()
+void SerWriterTest::undatedFramesAnchorTrailerAndPreserveSourceIntervals()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -387,19 +389,20 @@ void SerWriterTest::undatedFramesOmitUtcHeaderAndTrailer()
     QFile file(path);
     QVERIFY(file.open(QIODevice::ReadWrite | QIODevice::Truncate));
 
+    const auto anchor = std::chrono::system_clock::time_point{} + std::chrono::seconds{1'796'472'000};
     Frame f;
     f.width = 4;
     f.height = 3;
     f.format = PixelFormat::Mono8;
-    f.timestamp = std::chrono::system_clock::time_point{} + std::chrono::milliseconds{33};
+    f.timestamp = std::chrono::system_clock::time_point{} + std::chrono::milliseconds{125};
     f.timestampKnown = false;
     f.data.assign(12, 91);
 
     SerWriter writer(file);
     QString err;
-    QVERIFY2(writer.start(f, "undated test", err), qPrintable(err));
+    QVERIFY2(writer.start(f, "undated test", err, false, {}, anchor), qPrintable(err));
     QVERIFY2(writer.append(f, err), qPrintable(err));
-    f.timestamp += std::chrono::milliseconds{33};
+    f.timestamp += std::chrono::milliseconds{125};
     f.data.assign(12, 123);
     QVERIFY2(writer.append(f, err), qPrintable(err));
     QCOMPARE(writer.frames(), size_t{2});
@@ -409,16 +412,23 @@ void SerWriterTest::undatedFramesOmitUtcHeaderAndTrailer()
     QFile verify(path);
     QVERIFY(verify.open(QIODevice::ReadOnly));
     const QByteArray bytes = verify.readAll();
-    // 178-byte header + 2 * 12 bytes of pixels, with no UTC trailer.
-    QCOMPARE(bytes.size(), 178 + 24);
+    // 178-byte header + 2 * 12 bytes of pixels + 2 * 8 bytes of trailer.
+    QCOMPARE(bytes.size(), 178 + 24 + 16);
     QCOMPARE(word(bytes, 38, 4), uint64_t{2});
-    QCOMPARE(word(bytes, 170, 8), uint64_t{0});
+    QCOMPARE(QByteArray(bytes.constData() + 42), QByteArray("SeleneWatch;undated;layout=8L"));
+    const uint64_t expectedStart = static_cast<uint64_t>(timeToSerTicks(anchor));
+    QCOMPARE(word(bytes, 162, 8), expectedStart);
+    QCOMPARE(word(bytes, 170, 8), expectedStart);
+    QCOMPARE(word(bytes, 178 + 24, 8), expectedStart);
+    QCOMPARE(word(bytes, 178 + 24 + 8, 8), static_cast<uint64_t>(timeToSerTicks(anchor + std::chrono::milliseconds{125})));
 
     SerReader reader;
     std::string readErr;
     QVERIFY2(reader.open(std::filesystem::path(path.toStdWString()), 30.0, readErr), readErr.c_str());
     QCOMPARE(reader.frameCount(), 2);
-    QVERIFY(!reader.hasFrameTimes());
+    QVERIFY(reader.hasFrameTimes());
+    QCOMPARE(reader.frameTime(0), anchor);
+    QCOMPARE(reader.frameTime(1) - reader.frameTime(0), std::chrono::milliseconds{125});
     QVERIFY(!reader.startTime().has_value());
     QVERIFY(!reader.hasAbsoluteTime());
     Frame out;
@@ -427,6 +437,37 @@ void SerWriterTest::undatedFramesOmitUtcHeaderAndTrailer()
     QCOMPARE(out.data[0], uint8_t{91});
     QVERIFY2(reader.readFrame(1, out, readErr), readErr.c_str());
     QCOMPARE(out.data[0], uint8_t{123});
+
+    // Worst-case 40-byte Observer mark: TEST DATA + undated + 16H fits and round-trips.
+    const QString testPath = dir.filePath("undated_test_16h.ser");
+    QFile testFile(testPath);
+    QVERIFY(testFile.open(QIODevice::ReadWrite | QIODevice::Truncate));
+    Frame f16;
+    f16.width = 2;
+    f16.height = 2;
+    f16.format = PixelFormat::Mono16;
+    f16.significantBits = 16;
+    f16.alignment = BitAlignment::High;
+    f16.timestamp = std::chrono::system_clock::time_point{};
+    f16.timestampKnown = false;
+    f16.testSource = true;
+    f16.data.assign(8, 0);
+    SerWriter w16(testFile);
+    QVERIFY2(w16.start(f16, "cam", err, true, {}, anchor), qPrintable(err));
+    QVERIFY2(w16.append(f16, err), qPrintable(err));
+    QVERIFY2(w16.finish(err), qPrintable(err));
+    testFile.close();
+
+    SerReader r16;
+    QVERIFY2(r16.open(std::filesystem::path(testPath.toStdWString()), 30.0, readErr), readErr.c_str());
+    QVERIFY(!r16.hasAbsoluteTime());
+    QVERIFY(r16.hasFrameTimes());
+    Frame out16;
+    out16.data.resize(r16.frameBytes());
+    QVERIFY2(r16.readFrame(0, out16, readErr), readErr.c_str());
+    QVERIFY(out16.testSource);
+    QCOMPARE(out16.significantBits, 16);
+    QCOMPARE(out16.alignment, BitAlignment::High);
 }
 
 QTEST_GUILESS_MAIN(SerWriterTest)

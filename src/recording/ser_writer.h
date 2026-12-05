@@ -22,16 +22,20 @@ public:
     explicit SerWriter(QIODevice& output);
     // camera goes into the header's Instrument field and telescope, when
     // given, into its Telescope field (Feature-14). The Observer field holds
-    // SeleneWatch's sample-layout and test mark.
+    // SeleneWatch's sample-layout, undated-source, and test marks.
+    // When layout.timestampKnown is false, undatedAnchor (or current host UTC
+    // when default-constructed) anchors DateTime, DateTime_UTC, and the
+    // per-frame trailer so external SER players preserve the source frame rate
+    // while SeleneWatch marks that absolute capture UTC is unknown.
     bool start(const Frame& layout, const std::string& camera, QString& error, bool testSource = false,
-        const std::string& telescope = {});
+        const std::string& telescope = {}, std::chrono::system_clock::time_point undatedAnchor = {});
     bool append(const Frame& frame, QString& error);
     // A long recording (Feature-14): writes the count of frames appended so
     // far into the header, so a file whose finish never runs can still be
     // read up to here. It has no trailer of times then.
     bool updateCount(QString& error);
     bool finish(QString& error);
-    [[nodiscard]] size_t frames() const { return frameCount_; }
+    [[nodiscard]] size_t frames() const { return times_.size(); }
 
 private:
     bool write(const char* bytes, qint64 count, QString& error);
@@ -47,8 +51,8 @@ private:
     bool failed_{false};
     bool finished_{false};
     bool testSource_{false};
-    bool writeTimestamps_{true};
-    size_t frameCount_{0};
+    bool undated_{false};
+    std::chrono::system_clock::duration timeOffset_{};
     std::vector<int64_t> times_;
 };
 

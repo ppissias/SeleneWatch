@@ -423,7 +423,7 @@ void RecordingWriter::run(std::stop_token stopToken)
             if (open->folder.isEmpty() || !open->serFile.open(QIODevice::ReadWrite | QIODevice::NewOnly)
                 || !open->framesFile.open(QIODevice::WriteOnly | QIODevice::Text)
                 || !open->noteFile.open(QIODevice::WriteOnly | QIODevice::Text)
-                || !open->ser->start(first, open->start.stream.camera, error, false, open->start.site.telescope))
+                || !open->ser->start(first, open->start.stream.camera, error, false, open->start.site.telescope, recordedAt))
             {
                 open->failed = true;
                 endItself(open->generation, QString("the recording could not be created: %1").arg(error.isEmpty() ? "file error" : error).toStdString());
@@ -445,6 +445,8 @@ void RecordingWriter::run(std::stop_token stopToken)
             out << "first_frame_index: " << first.frameIndex << "\n";
             out << "first_frame_utc: "
                 << (first.timestampKnown ? utcText(first.timestamp) : QStringLiteral("unknown")) << "\n";
+            if (!first.timestampKnown)
+                out << "ser_timestamps: relative intervals anchored at recorded_at_utc (capture UTC unknown)\n";
             out.flush();
             open->noteFile.flush();
             open->recordedAtUtc = recordedAt;

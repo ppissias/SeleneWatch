@@ -1011,7 +1011,7 @@ bool TimelapseSession::writeRawSer(BurstJob& job, QString& error)
     }
     SerWriter sw(serFile);
     QString err;
-    bool ok = sw.start(*rawKept.front(), config_.stream.camera, err, false, config_.site.telescope);
+    bool ok = sw.start(*rawKept.front(), config_.stream.camera, err, false, config_.site.telescope, job.windowRecordedAtUtc);
     for (size_t i = 0; ok && i < rawKept.size(); ++i)
         ok = sw.append(*rawKept[i], err);
     if (ok) ok = sw.finish(err);
