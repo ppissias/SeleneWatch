@@ -1,7 +1,11 @@
 #include "recording/report_links.h"
 
 #include <QtCore/QDir>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QSettings>
 #include <QtCore/QStringList>
 #include <QtCore/QUrl>
@@ -10,8 +14,63 @@
 namespace {
 
 const QStringList kTypes = {"ser", "avi", "png", "gif", "jpg", "jpeg", "mp4", "txt"};
+const QStringList kBatchRecordingTypes = {"ser", "avi"};
 // A clip's files are two levels below its watch folder.
 constexpr int kLevelsUp = 3;
+
+bool sameCanonicalPath(const QString& a, const QString& b)
+{
+#ifdef Q_OS_WIN
+    return a.compare(b, Qt::CaseInsensitive) == 0;
+#else
+    return a == b;
+#endif
+}
+
+bool listedInBatchSummary(const QUrl& batchUrl, const QString& canonicalTarget, QString& error)
+{
+    if (!batchUrl.isLocalFile())
+    {
+        error = "The batch report link does not name a local batch summary.";
+        return false;
+    }
+    const QFileInfo summaryInfo(batchUrl.toLocalFile());
+    if (!summaryInfo.isFile() || summaryInfo.fileName().compare("batch_summary.json", Qt::CaseInsensitive) != 0)
+    {
+        error = "The batch summary was not found: " + QDir::toNativeSeparators(summaryInfo.absoluteFilePath());
+        return false;
+    }
+    QFile file(summaryInfo.canonicalFilePath());
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        error = "Could not read batch summary: " + QDir::toNativeSeparators(summaryInfo.absoluteFilePath());
+        return false;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+    {
+        error = "The batch summary is not valid JSON: " + QDir::toNativeSeparators(summaryInfo.absoluteFilePath());
+        return false;
+    }
+    const QJsonObject root = doc.object();
+    if (!root.contains(QStringLiteral("checkpoint_version")) || !root.value(QStringLiteral("recordings")).isArray())
+    {
+        error = "The referenced file is not a SeleneWatch batch summary: "
+            + QDir::toNativeSeparators(summaryInfo.absoluteFilePath());
+        return false;
+    }
+    for (const QJsonValue& entry : root.value(QStringLiteral("recordings")).toArray())
+    {
+        const QString inputPath = entry.toObject().value(QStringLiteral("input_path")).toString();
+        if (inputPath.isEmpty()) continue;
+        const QString listed = QFileInfo(inputPath).canonicalFilePath();
+        if (!listed.isEmpty() && sameCanonicalPath(listed, canonicalTarget)) return true;
+    }
+    error = "From a batch report, SeleneWatch opens only recordings listed in that batch summary, not "
+        + QDir::toNativeSeparators(canonicalTarget);
+    return false;
+}
 
 } // namespace
 
@@ -31,7 +90,8 @@ std::optional<ReportLinkTarget> reportLinkTarget(const QString& text, QString& e
         error = QString("A report link cannot ask for \"%1\".").arg(link.path());
         return std::nullopt;
     }
-    const QUrl file(QUrlQuery(link).queryItemValue("file", QUrl::FullyDecoded));
+    const QUrlQuery query(link);
+    const QUrl file(query.queryItemValue("file", QUrl::FullyDecoded));
     if (!file.isLocalFile())
     {
         error = "The link does not name a file on this computer.";
@@ -45,7 +105,8 @@ std::optional<ReportLinkTarget> reportLinkTarget(const QString& text, QString& e
     }
     target.path = info.canonicalFilePath();
     const QFileInfo canonical(target.path);
-    if (!kTypes.contains(canonical.suffix().toLower()))
+    const QString suffix = canonical.suffix().toLower();
+    if (!kTypes.contains(suffix))
     {
         error = "From a report, SeleneWatch opens only SER, AVI, PNG, GIF, JPEG, MP4 and text files, not "
             + QDir::toNativeSeparators(target.path);
@@ -56,6 +117,18 @@ std::optional<ReportLinkTarget> reportLinkTarget(const QString& text, QString& e
     {
         if (QFileInfo(folder.filePath("candidates.txt")).isFile()) return target;
         if (!folder.cdUp()) break;
+    }
+    const QString batchParam = query.queryItemValue("batch", QUrl::FullyDecoded);
+    if (!batchParam.isEmpty())
+    {
+        if (!kBatchRecordingTypes.contains(suffix))
+        {
+            error = "From a batch report, SeleneWatch opens only SER and AVI recordings, not "
+                + QDir::toNativeSeparators(target.path);
+            return std::nullopt;
+        }
+        if (listedInBatchSummary(QUrl(batchParam), target.path, error)) return target;
+        return std::nullopt;
     }
     error = "From a report, SeleneWatch opens only files inside a monitoring session folder, not "
         + QDir::toNativeSeparators(target.path);

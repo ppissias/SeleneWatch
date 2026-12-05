@@ -79,6 +79,7 @@ struct CliOptions
     std::optional<double> autoTuneMaxK;
     bool tuneOnce{false};
     QString tuneFromPath;
+    QString kFromPath; // Optional previous batch_summary.json supplying per-recording K values.
 };
 
 // File facts recorded with a result so a replacement at the same path is scanned again.

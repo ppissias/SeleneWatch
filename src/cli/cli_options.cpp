@@ -328,6 +328,8 @@ QString cliUsageText()
         "  --auto-tune-max-k <value>  Cap all K tests and allow further rounds up to this K.\n"
         "  --tune-once                Auto-tune on the first recording and reuse K for the batch.\n"
         "  --tune-from <file>         Auto-tune on a reference recording and reuse K for the batch.\n"
+        "  --k-from <file.json>       Reuse each unchanged recording's measured K from a prior\n"
+        "                             batch_summary.json, skipping auto-tune for those files.\n"
         "\n"
         "Clip & Output Controls:\n"
         "  --history-seconds <sec>    Pre-trigger ring history (seconds).\n"
@@ -737,6 +739,16 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
             out.tuneFromPath = val;
             out.autoTuneK = true;
         }
+        else if (flag == QStringLiteral("--k-from"))
+        {
+            if (!takeValue(val)) return false;
+            if (val.trimmed().isEmpty())
+            {
+                error = QStringLiteral("--k-from needs a path.");
+                return false;
+            }
+            out.kFromPath = val;
+        }
         else if (flag == QStringLiteral("--history-seconds"))
         {
             double v = 0;
@@ -799,6 +811,11 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
     if (out.command != CliCommand::Scan && !out.stopFile.isEmpty())
     {
         error = QStringLiteral("--stop-file applies only to 'scan'.");
+        return false;
+    }
+    if (out.command != CliCommand::Scan && !out.kFromPath.isEmpty())
+    {
+        error = QStringLiteral("--k-from applies only to 'scan'.");
         return false;
     }
     if (out.command == CliCommand::Profiles && !out.inputs.isEmpty())

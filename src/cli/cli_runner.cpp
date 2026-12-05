@@ -13,6 +13,7 @@
 #include "settings/detection_profiles.h"
 #include "sources/recording_source.h"
 
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QEventLoop>
@@ -447,9 +448,70 @@ int runProfilesCommand(const CliOptions& opts, QTextStream& out)
     return CliExitCode::Ok;
 }
 
+// Cached per-recording K value and file identity loaded from --k-from.
+struct PriorKEntry
+{
+    double k{0.0};
+    qint64 sizeBytes{-1};
+    qint64 modifiedUtcMs{0};
+};
+
+bool loadPriorKMap(const QString& path, std::map<QString, PriorKEntry>& mapOut, QString& hashOut, QString& error)
+{
+    mapOut.clear();
+    hashOut.clear();
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        error = QString("Could not read --k-from file %1: %2").arg(path, file.errorString());
+        return false;
+    }
+    const QByteArray bytes = file.readAll();
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()
+        || !doc.object().value(QStringLiteral("recordings")).isArray())
+    {
+        error = QString("--k-from file %1 must be a batch summary JSON with a 'recordings' array.").arg(path);
+        return false;
+    }
+    hashOut = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    for (const QJsonValue& value : doc.object().value(QStringLiteral("recordings")).toArray())
+    {
+        const QJsonObject row = value.toObject();
+        const QString status = row.value(QStringLiteral("status")).toString();
+        if (!status.isEmpty() && status != QStringLiteral("ok")) continue;
+        const double usedK = row.value(QStringLiteral("used_k")).toDouble(0.0);
+        if (!std::isfinite(usedK) || usedK <= 0.0) continue;
+        QString key = row.value(QStringLiteral("canonical_key")).toString();
+        if (key.isEmpty())
+        {
+            const QString inputPath = row.value(QStringLiteral("input_path")).toString();
+            if (!inputPath.isEmpty()) key = cliFileIdentity(inputPath).canonicalKey;
+        }
+        if (key.isEmpty()) continue;
+        mapOut[key] = PriorKEntry{
+            usedK,
+            row.value(QStringLiteral("file_size_bytes")).toInteger(-1),
+            row.value(QStringLiteral("file_modified_utc_ms")).toInteger(0),
+        };
+    }
+    return true;
+}
+
+std::optional<double> lookupReusedK(const std::map<QString, PriorKEntry>& priorKs, const CliFileIdentity& identity)
+{
+    const auto it = priorKs.find(identity.canonicalKey);
+    if (it == priorKs.end()) return std::nullopt;
+    const PriorKEntry& entry = it->second;
+    if (entry.sizeBytes >= 0 && (entry.sizeBytes != identity.sizeBytes || entry.modifiedUtcMs != identity.modifiedUtcMs))
+        return std::nullopt;
+    return entry.k;
+}
+
 CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFileIdentity& identity,
     const CliOptions& opts, const QString& outputDir, const std::shared_ptr<LocalLunarSolver>& solver,
-    CliBatchReport& batch)
+    const std::map<QString, PriorKEntry>& priorKs, CliBatchReport& batch)
 {
     CliRecordingResult result;
     result.inputPath = rec.absolutePath;
@@ -468,7 +530,15 @@ CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFil
     DetectionSettings effectiveDetection = batch.detection;
     QString autoTuneLogText;
     const double minimumSpan = minimumTuneCoverage(opts.autoTuneSeconds);
-    if (opts.shortRecordingFallback && result.durationSeconds < minimumSpan)
+    if (const auto reusedK = lookupReusedK(priorKs, identity))
+    {
+        effectiveDetection.sigma = *reusedK;
+        result.reusedK = true;
+        result.autoTuneNote = QString("Reused K=%1 from previous batch").arg(QString::number(*reusedK, 'g', 6));
+        autoTuneLogText = utcText(std::chrono::system_clock::now())
+            + " cli_reused_k k=" + QString::number(*reusedK, 'g', 6) + "\n";
+    }
+    else if (opts.shortRecordingFallback && result.durationSeconds < minimumSpan)
     {
         result.usedFallbackK = true;
         result.autoTuneNote = QString("Used configured K=%1. The %2 s recording is shorter than the %3 s minimum tuning span.")
@@ -651,6 +721,18 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
         }
     }
 
+    std::map<QString, PriorKEntry> priorKs;
+    QString priorKHash;
+    if (!opts.kFromPath.isEmpty())
+    {
+        QString kErr;
+        if (!loadPriorKMap(opts.kFromPath, priorKs, priorKHash, kErr))
+        {
+            err << "Error: " << kErr << "\n";
+            return CliExitCode::Error;
+        }
+    }
+
     CliBatchReport batch;
     batch.software = QStringLiteral(SELENEWATCH_VERSION);
     batch.createdUtc = utcText(std::chrono::system_clock::now());
@@ -670,6 +752,8 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     batch.autoTuneSeconds = opts.autoTuneSeconds;
     batch.autoTuneMaxK = opts.autoTuneMaxK;
     batch.tuneOnce = opts.tuneOnce;
+    batch.kFromHash = priorKHash;
+    batch.kFromCount = priorKs.size();
     batch.selectedRecordings = recordings.size();
 
     const QString referencePath = opts.tuneFromPath.isEmpty() ? QString()
@@ -789,7 +873,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
 
         QElapsedTimer timer;
         timer.start();
-        CliRecordingResult result = processRecording(rec, identity, opts, outputDir, sharedSolver, batch);
+        CliRecordingResult result = processRecording(rec, identity, opts, outputDir, sharedSolver, priorKs, batch);
         result.elapsedSeconds = timer.elapsed() / 1000.0;
 
         if (!opts.quiet)
@@ -813,7 +897,8 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
                 progress << "OK: " << rec.relativePath << "  frames=" << result.framesProcessed
                          << "  K=" << QString::number(result.usedK, 'g', 6)
                          << "  candidates=" << result.candidateCount;
-                if (result.usedFallbackK) progress << "  (short recording, configured K)";
+                if (result.reusedK) progress << "  (reused K)";
+                else if (result.usedFallbackK) progress << "  (short recording, configured K)";
                 if (!opts.scanOnly) progress << "  clips=" << result.clipsSaved;
                 progress << "  (" << QString::number(result.elapsedSeconds, 'f', 2) << " s)\n";
             }

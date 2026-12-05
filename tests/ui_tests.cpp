@@ -163,6 +163,7 @@ private slots:
     void everyControlFitsOnASmallLaptopScreen();
     void darkeningIsForTheMoonOnly();
     void batchScansOnlyTheSelectedRecordings();
+    void batchRerunsCandidatesWithReusedKAndFreshFolder();
     void shadowsUseTheLimitsAtTheTop();
     void everyControlHasHelp();
     void thePhoneStatusPageIsOffUntilAsked();
@@ -1344,6 +1345,96 @@ void UiTest::batchScansOnlyTheSelectedRecordings()
     QCOMPARE(rows.size(), 1);
     QCOMPARE(rows.at(0).toObject().value("input_path").toString(), selected);
     QVERIFY(text(destination + "/batch_report.html").contains("recording-reports/"));
+}
+
+void UiTest::batchRerunsCandidatesWithReusedKAndFreshFolder()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QDir root(directory.path());
+    QVERIFY(root.mkpath("recordings"));
+    const auto writeClip = [&](const QString& filePath, bool withFlash) {
+        QFile file(filePath);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        Frame frame;
+        frame.width = 64;
+        frame.height = 48;
+        frame.format = PixelFormat::Mono8;
+        frame.significantBits = 8;
+        frame.data.assign(64 * 48, 20);
+        frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::seconds{1700000000};
+        QString error;
+        SerWriter writer(file);
+        QVERIFY2(writer.start(frame, "TEST: batch rerun", error), qPrintable(error));
+        for (int f = 0; f < 120; ++f)
+        {
+            frame.data.assign(64 * 48, 20);
+            if (withFlash && (f == 90 || f == 91))
+            {
+                for (int y = 20; y < 25; ++y)
+                    for (int x = 28; x < 33; ++x)
+                        frame.data[static_cast<size_t>(y) * 64 + x] = 200;
+            }
+            QVERIFY2(writer.append(frame, error), qPrintable(error));
+            frame.timestamp += std::chrono::milliseconds{33};
+            ++frame.frameIndex;
+        }
+        QVERIFY2(writer.finish(error), qPrintable(error));
+    };
+    const QString flashFile = root.filePath("recordings/a_flash.ser");
+    const QString quietFile = root.filePath("recordings/b_quiet.ser");
+    writeClip(flashFile, true);
+    writeClip(quietFile, false);
+
+    const QString outputRoot = root.filePath("out");
+    MainWindow window(nullptr, outputRoot);
+    window.show();
+    window.findChild<QAction*>("batchScanAction")->trigger();
+    auto* dialog = window.findChild<BatchScanDialog*>("batchScanDialog");
+    QVERIFY(dialog);
+    dialog->findChild<QLineEdit*>("batchInputRoot")->setText(root.filePath("recordings"));
+    dialog->findChild<QCheckBox*>("batchOpenWhenFinished")->setChecked(false);
+    auto* tree = dialog->findChild<QTreeWidget*>("batchRecordingTree");
+    dialog->findChild<QPushButton*>("batchListRecordings")->click();
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 1, 10000);
+    QCOMPARE(tree->topLevelItem(0)->childCount(), 2);
+
+    // Pass 1: scan-only using the default auto-generated output folder.
+    auto* outputEdit = dialog->findChild<QLineEdit*>("batchOutputFolder");
+    const QString pass1Dir = QDir::fromNativeSeparators(outputEdit->text());
+    auto* start = dialog->findChild<QPushButton*>("batchStartScan");
+    start->click();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog->findChild<QPushButton*>("batchOpenReport")->isEnabled(), 15000);
+    QVERIFY(QFileInfo::exists(pass1Dir + "/batch_summary.json"));
+    QVERIFY(text(pass1Dir + "/batch_report.html").contains("Open SER"));
+
+    // Tree status shows candidate results, and quick selection picks only the flash file.
+    auto* selectCandidates = dialog->findChild<QPushButton*>("batchSelectCandidates");
+    QVERIFY(selectCandidates->isEnabled());
+    selectCandidates->click();
+    QCOMPARE(tree->topLevelItem(0)->child(0)->checkState(0), Qt::Checked);
+    QCOMPARE(tree->topLevelItem(0)->child(1)->checkState(0), Qt::Unchecked);
+    QVERIFY(tree->topLevelItem(0)->child(0)->text(5).contains("1 candidate"));
+    QVERIFY(tree->topLevelItem(0)->child(1)->text(5).contains("0 candidates"));
+
+    // Pass 2: enable Reuse K and Save clips without manually changing Output folder.
+    auto* reuseK = dialog->findChild<QCheckBox*>("batchReuseLastK");
+    auto* saveClips = dialog->findChild<QCheckBox*>("batchSaveClips");
+    QVERIFY(reuseK->isEnabled());
+    reuseK->setChecked(true);
+    saveClips->setChecked(true);
+    start->click();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog->findChild<QPushButton*>("batchOpenReport")->isEnabled(), 15000);
+
+    const QString pass2Dir = QDir::fromNativeSeparators(outputEdit->text());
+    QVERIFY(pass2Dir != pass1Dir);
+    QVERIFY(QFileInfo::exists(pass1Dir + "/batch_summary.json"));
+    const QJsonObject pass2 = QJsonDocument::fromJson(text(pass2Dir + "/batch_summary.json").toUtf8()).object();
+    const QJsonArray rows = pass2.value("recordings").toArray();
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.at(0).toObject().value("input_path").toString(), flashFile);
+    QCOMPARE(rows.at(0).toObject().value("reused_k").toBool(), true);
+    QCOMPARE(rows.at(0).toObject().value("clips_saved").toInt(), 1);
 }
 
 void UiTest::darkeningIsForTheMoonOnly()

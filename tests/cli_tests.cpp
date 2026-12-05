@@ -286,6 +286,7 @@ private slots:
     void recursiveBatchResumeAndCorruptFileResilience();
     void resumeRejectsDifferentSettingsAndRescansReplacedInput();
     void resumeReusesTuneOnceCalibration();
+    void batchReportLinksSourceFilesAndKFromReusesPriorK();
 
 private:
     QString settingsAppName_;
@@ -1117,6 +1118,75 @@ void CliTests::resumeReusesTuneOnceCalibration()
     QCOMPARE(runCli(args + QStringList{noisy, "--resume"}, out, err), CliExitCode::Error);
     QVERIFY(errText.contains("calibration recording changed"));
     QCOMPARE(readJsonFile(summary), resumed);
+}
+
+void CliTests::batchReportLinksSourceFilesAndKFromReusesPriorK()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString serPath = temp.filePath("a_flash.ser");
+    const QString aviPath = temp.filePath("b_quiet.avi");
+    QString error;
+    QVERIFY2(writeSyntheticSer(serPath, 96, 72, 120, 30.0, 22,
+        {SyntheticPatch{90, 91, 40, 30, 5, 160}}, error), qPrintable(error));
+    QVERIFY(writeSyntheticY800Avi(aviPath, 96, 72, 60, 30, 22, {}));
+
+    const QString pass1Out = temp.filePath("pass1");
+    const QString pass2Out = temp.filePath("pass2");
+    QString outText, errText;
+    QTextStream out(&outText), err(&errText);
+
+    // Pass 1: scan-only with explicit K=7.5.
+    QCOMPARE(runCli({"SeleneWatchCli", "scan", serPath, aviPath, "--scan-only", "--k", "7.5",
+        "--output", pass1Out}, out, err), CliExitCode::Ok);
+
+    // Scan-only HTML report and per-recording pages link directly to the source SER/AVI files.
+    auto readText = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    };
+    const QString batchHtml = readText(QDir(pass1Out).filePath("batch_report.html"));
+    QVERIFY(batchHtml.contains("Open SER"));
+    QVERIFY(batchHtml.contains("Open AVI"));
+    QVERIFY(batchHtml.contains("Show in folder"));
+    QVERIFY(batchHtml.contains("data-batch=\"batch_summary.json\""));
+    QVERIFY(batchHtml.contains("a.dataset.batch"));
+
+    const QDir recReports(QDir(pass1Out).filePath("recording-reports"));
+    const QStringList pages = recReports.entryList({"*.html"}, QDir::Files);
+    QCOMPARE(pages.size(), 2);
+    for (const QString& page : pages)
+    {
+        const QString pageHtml = readText(recReports.filePath(page));
+        QVERIFY(pageHtml.contains("data-batch=\"../batch_summary.json\""));
+        QVERIFY(pageHtml.contains("Show in folder"));
+        QVERIFY(pageHtml.contains("Open SER") || pageHtml.contains("Open AVI"));
+    }
+
+    // Pass 2: reuse per-recording K from Pass 1 (skipping auto-tune even though --auto-tune-k is on,
+    // and overriding the configured --k=15 for unchanged recordings).
+    const QString pass1Summary = QDir(pass1Out).filePath("batch_summary.json");
+    outText.clear();
+    errText.clear();
+    QCOMPARE(runCli({"SeleneWatchCli", "scan", serPath, "--no-lunar-solve", "--k", "15",
+        "--auto-tune-k", "--auto-tune-seconds", "20", "--k-from", pass1Summary,
+        "--output", pass2Out}, out, err), CliExitCode::Ok);
+    const QJsonObject pass2 = readJsonFile(QDir(pass2Out).filePath("batch_summary.json"));
+    const QJsonArray pass2Rows = pass2.value("recordings").toArray();
+    QCOMPARE(pass2Rows.size(), 1);
+    const QJsonObject row = pass2Rows.at(0).toObject();
+    QCOMPARE(row.value("status").toString(), QStringLiteral("ok"));
+    QCOMPARE(row.value("used_k").toDouble(), 7.5);
+    QCOMPARE(row.value("reused_k").toBool(), true);
+    QCOMPARE(row.value("auto_tuned").toBool(), false);
+    QCOMPARE(row.value("candidate_count").toInt(), 1);
+    QCOMPARE(row.value("clips_saved").toInt(), 1);
+    QVERIFY(readText(QDir(pass2Out).filePath("batch_report.html")).contains("(reused)"));
+
+    // Invalid --k-from usage is rejected cleanly.
+    QCOMPARE(runCli({"SeleneWatchCli", "tune", serPath, "--k-from", pass1Summary}, out, err), CliExitCode::Usage);
+    QCOMPARE(runCli({"SeleneWatchCli", "scan", serPath, "--scan-only", "--k-from", temp.filePath("missing.json"),
+        "--output", temp.filePath("pass3")}, out, err), CliExitCode::Error);
 }
 
 QTEST_MAIN(CliTests)

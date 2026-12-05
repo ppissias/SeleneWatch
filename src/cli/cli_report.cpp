@@ -202,6 +202,7 @@ QJsonObject recordingToJson(const CliRecordingResult& r)
         {QStringLiteral("used_k"), r.usedK},
         {QStringLiteral("auto_tuned"), r.autoTuned},
         {QStringLiteral("used_fallback_k"), r.usedFallbackK},
+        {QStringLiteral("reused_k"), r.reusedK},
         {QStringLiteral("auto_tune_note"), r.autoTuneNote},
         {QStringLiteral("tune_rows"), tuneRowsToJson(r.tuneRows)},
         {QStringLiteral("candidate_count"), r.candidateCount},
@@ -236,6 +237,7 @@ CliRecordingResult recordingFromJson(const QJsonObject& obj)
     r.usedK = obj.value(QStringLiteral("used_k")).toDouble(0.0);
     r.autoTuned = obj.value(QStringLiteral("auto_tuned")).toBool(false);
     r.usedFallbackK = obj.value(QStringLiteral("used_fallback_k")).toBool(false);
+    r.reusedK = obj.value(QStringLiteral("reused_k")).toBool(false);
     r.autoTuneNote = obj.value(QStringLiteral("auto_tune_note")).toString();
     r.tuneRows = tuneRowsFromJson(obj.value(QStringLiteral("tune_rows")).toArray());
     r.candidateCount = obj.value(QStringLiteral("candidate_count")).toInt(0);
@@ -353,6 +355,7 @@ table.data td.num,table.data th.num{text-align:right;font-variant-numeric:tabula
 .pill{display:inline-block;padding:2px 8px;border-radius:4px;font-size:.78rem;font-weight:700;color:#0b1218;white-space:nowrap}
 .pill.ok{background:#86e0c4}.pill.manual{background:#ffd166}.pill.err{background:#f78c6b}.pill.skipped{background:#8fb3c4}
 .mono{font-family:Consolas,ui-monospace,monospace;font-size:.82rem}details.tuneDetails{margin-top:4px;font-size:.82rem;color:var(--muted)}
+.recLinks{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:4px;font-size:.84rem}
 )CSS";
 
 void startReport(QTextStream& out, const QString& title)
@@ -393,6 +396,20 @@ void writeCandidateRows(QTextStream& out, const CliRecordingResult& result)
     }
 }
 
+QString openRecordingLabel(const QString& inputPath)
+{
+    return QFileInfo(inputPath).suffix().compare(QStringLiteral("avi"), Qt::CaseInsensitive) == 0
+        ? QStringLiteral("Open AVI")
+        : QStringLiteral("Open SER");
+}
+
+QString recordingActionLinksHtml(const QString& inputPath, const QString& batchSummaryHref)
+{
+    if (inputPath.isEmpty()) return {};
+    return reportBatchOpenLinkHtml(inputPath, batchSummaryHref, QStringLiteral("open"), openRecordingLabel(inputPath))
+        + reportBatchOpenLinkHtml(inputPath, batchSummaryHref, QStringLiteral("show"), QStringLiteral("Show in folder"));
+}
+
 QString buildRecordingReportHtml(const CliBatchReport& report, const CliRecordingResult& result)
 {
     QString html;
@@ -400,7 +417,8 @@ QString buildRecordingReportHtml(const CliBatchReport& report, const CliRecordin
     startReport(out, result.relativePath + " — SeleneWatch");
     out << "<header><div class='brand'>SELENEWATCH</div><h1>Recording results</h1><p>"
         << h(result.relativePath) << " &middot; " << h(QString::fromLatin1(watchName(report.watch))) << "</p></header>"
-        << "<nav><a href='../batch_report.html'>Back to batch report</a>";
+        << "<nav><a href='../batch_report.html'>Back to batch report</a>"
+        << recordingActionLinksHtml(result.inputPath, QStringLiteral("../batch_summary.json"));
     if (!result.reportPath.isEmpty()) out << reportFileLinkHtml("../" + result.reportPath, "Open evidence report");
     out << "</nav><section><h2>Recording</h2><table class='kv'>"
         << "<tr><th>Source</th><td>" << h(QDir::toNativeSeparators(result.inputPath)) << "</td></tr>"
@@ -410,7 +428,8 @@ QString buildRecordingReportHtml(const CliBatchReport& report, const CliRecordin
         << "<tr><th>Span</th><td>" << QString::number(result.durationSeconds, 'f', 2) << " s</td></tr>"
         << "<tr><th>Frames processed</th><td>" << result.framesProcessed << " / " << result.framesTotal << "</td></tr>"
         << "<tr><th>K</th><td>" << (result.usedK > 0 ? QString::number(result.usedK, 'g', 6) : QStringLiteral("&mdash;")) << "</td></tr>"
-        << "<tr><th>Clips saved</th><td>" << result.clipsSaved << "</td></tr></table>";
+        << "<tr><th>Clips saved</th><td>" << result.clipsSaved << "</td></tr></table>"
+        << reportBatchOpenLinksHint;
     if (!result.autoTuneNote.isEmpty()) out << "<p>" << h(result.autoTuneNote) << "</p>";
     if (!result.error.isEmpty()) out << "<p class='warn'>" << h(result.error) << "</p>";
     out << "</section>";
@@ -435,7 +454,7 @@ QString buildRecordingReportHtml(const CliBatchReport& report, const CliRecordin
         }
         out << "</section>";
     }
-    out << "<footer>" << h(report.software) << "</footer></main></body></html>\n";
+    out << "<footer>" << h(report.software) << "</footer></main><script>" << reportOpenLinksJs << "</script></body></html>\n";
     return html;
 }
 
@@ -516,6 +535,8 @@ QString buildBatchReportHtml(const CliBatchReport& report)
             << "</td></tr>";
         if (report.shortRecordingFallback) out << "<tr><th>Short recordings</th><td>Use configured K</td></tr>";
     }
+    if (report.kFromCount > 0)
+        out << "<tr><th>Prior K map</th><td>Reused up to " << report.kFromCount << " recording(s)</td></tr>";
     out << "<tr><th>Files</th><td>"
         << reportFileLinkHtml(QStringLiteral("batch_summary.csv"), QStringLiteral("batch_summary.csv")) << "&middot; "
         << reportFileLinkHtml(QStringLiteral("batch_candidates.csv"), QStringLiteral("batch_candidates.csv")) << "&middot; "
@@ -532,7 +553,9 @@ QString buildBatchReportHtml(const CliBatchReport& report)
         for (const CliRecordingResult& r : report.results)
         {
             if (r.status != QStringLiteral("needs_manual_k")) continue;
-            out << "<tr><td class='mono'>" << h(r.relativePath) << "</td><td>" << h(r.autoTuneNote) << "</td><td class='mono'>";
+            out << "<tr><td class='mono'>" << reportFileLinkHtml(recordingPage(r), r.relativePath)
+                << "<div class='recLinks'>" << recordingActionLinksHtml(r.inputPath, QStringLiteral("batch_summary.json")) << "</div></td>"
+                << "<td>" << h(r.autoTuneNote) << "</td><td class='mono'>";
             for (size_t i = 0; i < r.tuneRows.size(); ++i)
             {
                 const CliTuneRowRecord& row = r.tuneRows[i];
@@ -549,7 +572,8 @@ QString buildBatchReportHtml(const CliBatchReport& report)
         out << "</tbody></table></section>\n";
     }
 
-    out << "<section><h2>Recordings</h2><div class='tableScroll'><table class='data'><thead><tr>"
+    out << "<section><h2>Recordings</h2>" << reportBatchOpenLinksHint
+        << "<div class='tableScroll'><table class='data'><thead><tr>"
         << "<th>Recording</th><th>Status</th><th class='num'>Frames</th><th class='num'>Span (s)</th>"
         << "<th class='num'>K</th><th class='num'>Candidates</th><th class='num'>Clips</th><th>Report / Notes</th>"
         << "</tr></thead><tbody>\n";
@@ -561,11 +585,20 @@ QString buildBatchReportHtml(const CliBatchReport& report)
             << "<td class='num'>" << r.framesProcessed << " / " << r.framesTotal << "</td>"
             << "<td class='num'>" << QString::number(r.durationSeconds, 'f', 1) << "</td>"
             << "<td class='num'>" << (r.usedK > 0.0 ? QString::number(r.usedK, 'g', 6) : QStringLiteral("&mdash;"))
-            << (r.usedFallbackK ? QStringLiteral(" (short file fallback)") : r.autoTuned ? QStringLiteral(" (auto)") : QString()) << "</td>"
+            << (r.reusedK ? QStringLiteral(" (reused)")
+                : r.usedFallbackK ? QStringLiteral(" (short file fallback)")
+                : r.autoTuned ? QStringLiteral(" (auto)")
+                : QString()) << "</td>"
             << "<td class='num'>" << r.candidateCount << "</td>"
             << "<td class='num'>" << r.clipsSaved << "</td><td>";
-        if (!r.reportPath.isEmpty())
-            out << reportFileLinkHtml(r.reportPath, QStringLiteral("Open evidence report"));
+        const QString sourceLinks = recordingActionLinksHtml(r.inputPath, QStringLiteral("batch_summary.json"));
+        if (!sourceLinks.isEmpty() || !r.reportPath.isEmpty())
+        {
+            out << "<div class='recLinks'>" << sourceLinks;
+            if (!r.reportPath.isEmpty())
+                out << reportFileLinkHtml(r.reportPath, QStringLiteral("Open evidence report"));
+            out << "</div>";
+        }
         if (!r.error.isEmpty())
             out << "<span class='warn'>" << h(r.error) << "</span> ";
         if (!r.autoTuneNote.isEmpty())
@@ -600,7 +633,7 @@ QString buildBatchReportHtml(const CliBatchReport& report)
     out << "</section>\n";
 
     out << "<footer><span>" << h(report.software) << "</span><span>Offline batch report &mdash; no network access required.</span></footer>\n"
-        << "</main></body></html>\n";
+        << "</main><script>" << reportOpenLinksJs << "</script></body></html>\n";
     return html;
 }
 
@@ -628,6 +661,8 @@ QJsonObject batchSettingsToJson(const CliBatchReport& report)
         autoTuneJson.insert(QStringLiteral("max_k"), *report.autoTuneMaxK);
     if (report.shortRecordingFallback)
         autoTuneJson.insert(QStringLiteral("short_recording_fallback"), true);
+    if (!report.kFromHash.isEmpty())
+        autoTuneJson.insert(QStringLiteral("k_from_hash"), report.kFromHash);
 
     return QJsonObject{
         {QStringLiteral("checkpoint_version"), kCheckpointVersion},

@@ -666,6 +666,48 @@ private slots:
         QVERIFY(!reportLinkTarget(linkTo("run", session + "/candidates.txt"), error));
         QVERIFY(!reportLinkTarget("selenewatch:open?file=https%3A%2F%2Fexample.com%2Fa.ser", error));
         QVERIFY(!reportLinkTarget("https://example.com/?file=a.ser", error));
+
+        // Batch report links may open/show SER and AVI files listed in that batch's summary.
+        const QString batchDir = temp.filePath("batch-out");
+        QVERIFY(QDir().mkpath(batchDir));
+        const QString listedSer = temp.filePath("archive/moon.ser");
+        const QString listedAvi = temp.filePath("archive/moon.avi");
+        const QString unlistedSer = temp.filePath("archive/other.ser");
+        const QString listedTxt = temp.filePath("archive/notes.txt");
+        QVERIFY(QDir().mkpath(temp.filePath("archive")));
+        make(listedSer);
+        make(listedAvi);
+        make(unlistedSer);
+        make(listedTxt);
+        const QString summaryPath = batchDir + "/batch_summary.json";
+        {
+            QFile summary(summaryPath);
+            QVERIFY(summary.open(QIODevice::WriteOnly));
+            const QJsonObject json{
+                {"checkpoint_version", 1},
+                {"recordings", QJsonArray{
+                    QJsonObject{{"input_path", listedSer}},
+                    QJsonObject{{"input_path", listedAvi}},
+                    QJsonObject{{"input_path", listedTxt}},
+                }},
+            };
+            summary.write(QJsonDocument(json).toJson());
+        }
+        const auto batchLinkTo = [&](const QString& action, const QString& path, const QString& batchFile) {
+            return linkTo(action, path) + "&batch="
+                + QString::fromLatin1(QUrl::toPercentEncoding(QUrl::fromLocalFile(batchFile).toString()));
+        };
+        const auto batchSer = reportLinkTarget(batchLinkTo("open", listedSer, summaryPath), error);
+        QVERIFY2(batchSer, qPrintable(error));
+        QCOMPARE(batchSer->action, ReportLinkAction::Open);
+        QCOMPARE(batchSer->path, QFileInfo(listedSer).canonicalFilePath());
+        const auto batchAvi = reportLinkTarget(batchLinkTo("show", listedAvi, summaryPath), error);
+        QVERIFY2(batchAvi && batchAvi->action == ReportLinkAction::Show, qPrintable(error));
+        QVERIFY(!reportLinkTarget(batchLinkTo("open", unlistedSer, summaryPath), error));
+        QVERIFY2(error.contains("listed in that batch summary"), qPrintable(error));
+        QVERIFY(!reportLinkTarget(batchLinkTo("open", listedTxt, summaryPath), error));
+        QVERIFY2(error.contains("only SER and AVI"), qPrintable(error));
+        QVERIFY(!reportLinkTarget(batchLinkTo("open", listedSer, batchDir + "/missing.json"), error));
     }
 
     void nativeManualEvidenceAndRefusedRequestsStayOnRecord()

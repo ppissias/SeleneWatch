@@ -63,9 +63,24 @@ QCheckBox* option(QFormLayout* form, const QString& label, bool checked = false)
     return box;
 }
 
+constexpr int kPathRole = Qt::UserRole;
+constexpr int kStatusRole = Qt::UserRole + 1;
+constexpr int kCandidatesRole = Qt::UserRole + 2;
+
 QString pathText(const QLineEdit* edit)
 {
     return QDir::fromNativeSeparators(edit->text().trimmed());
+}
+
+QString canonicalKeyFor(const QString& path)
+{
+    const QFileInfo info(path);
+    const QString canonical = info.canonicalFilePath();
+    QString resolved = canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : QDir::cleanPath(canonical);
+#ifdef Q_OS_WIN
+    resolved = resolved.toLower();
+#endif
+    return resolved;
 }
 
 QString mainReport(const QString& folder)
@@ -75,7 +90,8 @@ QString mainReport(const QString& folder)
 
 } // namespace
 
-BatchScanDialog::BatchScanDialog(const QString& outputRoot, QWidget* parent) : QDialog(parent)
+BatchScanDialog::BatchScanDialog(const QString& outputRoot, QWidget* parent)
+    : QDialog(parent), outputRoot_(QDir::fromNativeSeparators(outputRoot))
 {
     setObjectName("batchScanDialog");
     setWindowTitle("Batch scan recordings");
@@ -170,8 +186,32 @@ QWidget* BatchScanDialog::recordingPage()
     recordings_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int col = 1; col <= 4; ++col) recordings_->header()->setSectionResizeMode(col, QHeaderView::ResizeToContents);
     layout->addWidget(recordings_, 1);
+    auto* selectionRow = new QHBoxLayout;
+    selectionRow->addWidget(new QLabel("Select:"));
+    selectAll_ = new QPushButton("All");
+    selectAll_->setObjectName("batchSelectAll");
+    selectNone_ = new QPushButton("None");
+    selectNone_->setObjectName("batchSelectNone");
+    selectCandidates_ = new QPushButton("With candidates");
+    selectCandidates_->setObjectName("batchSelectCandidates");
+    selectCandidates_->setToolTip("Select only recordings that had at least one candidate in the last scan.");
+    selectAttention_ = new QPushButton("Needs manual K / errors");
+    selectAttention_->setObjectName("batchSelectAttention");
+    selectAttention_->setToolTip("Select only recordings that needed manual K or failed in the last scan.");
+    for (auto* button : {selectAll_, selectNone_, selectCandidates_, selectAttention_})
+    {
+        button->setAutoDefault(false);
+        selectionRow->addWidget(button);
+    }
+    selectionRow->addStretch();
     selection_ = new QLabel;
-    layout->addWidget(selection_);
+    selectionRow->addWidget(selection_);
+    layout->addLayout(selectionRow);
+
+    connect(selectAll_, &QPushButton::clicked, this, [this] { selectPreset(SelectionPreset::All); });
+    connect(selectNone_, &QPushButton::clicked, this, [this] { selectPreset(SelectionPreset::None); });
+    connect(selectCandidates_, &QPushButton::clicked, this, [this] { selectPreset(SelectionPreset::WithCandidates); });
+    connect(selectAttention_, &QPushButton::clicked, this, [this] { selectPreset(SelectionPreset::NeedsAttention); });
 
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getExistingDirectory(this, "Choose recording root directory", pathText(root_));
@@ -210,6 +250,9 @@ QWidget* BatchScanDialog::detectionPage()
     maxK_->setValue(20);
     fallbackK_ = option(form, "Use configured K for recordings too short to auto-tune");
     fallbackK_->setToolTip("Applies when the whole file is shorter than 80% of the tuning window. Background learning stays as set below.");
+    reuseK_ = option(form, "Reuse each recording's K from the last scan");
+    reuseK_->setObjectName("batchReuseLastK");
+    reuseK_->setToolTip("Skip auto-tuning recordings that already received a K in an earlier scan of this watch. Other selected recordings still use the settings above.");
     minPixels_ = integer(form, "Minimum patch pixels", 1, std::numeric_limits<int>::max());
     maxPixels_ = integer(form, "Maximum patch pixels", 1, std::numeric_limits<int>::max());
     box_ = number(form, "Maximum box / patch ratio", 1, 1000000);
@@ -226,25 +269,44 @@ QWidget* BatchScanDialog::detectionPage()
     connect(watch_, &QComboBox::currentIndexChanged, this, &BatchScanDialog::applyWatchDefaults);
     connect(tune_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
     connect(capK_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
+    connect(reuseK_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
     return scroll;
+}
+
+QString BatchScanDialog::makeFreshOutputFolder() const
+{
+    const QDir base(outputRoot_);
+    const QString stem = "batches/batch-" + utcStamp(std::chrono::system_clock::now());
+    QString candidate = QDir::cleanPath(base.filePath(stem));
+    for (int suffix = 2; QFileInfo::exists(candidate); ++suffix)
+        candidate = QDir::cleanPath(base.filePath(QString("%1-%2").arg(stem).arg(suffix)));
+    return candidate;
 }
 
 QWidget* BatchScanDialog::outputPage(const QString& outputRoot)
 {
+    Q_UNUSED(outputRoot);
     auto* page = new QWidget;
     auto* form = new QFormLayout(page);
     auto* directory = new QHBoxLayout;
-    const QString name = "batch-" + utcStamp(std::chrono::system_clock::now());
-    output_ = new QLineEdit(QDir::toNativeSeparators(QDir(outputRoot).filePath("batches/" + name)));
+    autoOutputPath_ = makeFreshOutputFolder();
+    output_ = new QLineEdit(QDir::toNativeSeparators(autoOutputPath_));
     output_->setObjectName("batchOutputFolder");
     auto* browse = new QPushButton("Browse…");
+    auto* fresh = new QPushButton("New folder");
+    fresh->setObjectName("batchNewOutputFolder");
+    fresh->setToolTip("Set a fresh timestamped output folder for a new batch run.");
     browse->setAutoDefault(false);
+    fresh->setAutoDefault(false);
     directory->addWidget(output_, 1);
     directory->addWidget(browse);
+    directory->addWidget(fresh);
     form->addRow("Output folder", directory);
     resume_ = option(form, "Resume an interrupted batch in this folder");
+    resume_->setObjectName("batchResume");
     resume_->setToolTip("Use the original recording selection and detection settings.");
     saveClips_ = option(form, "Save clips and evidence");
+    saveClips_->setObjectName("batchSaveClips");
     saveClips_->setToolTip("Leave off for a scan-only batch with reports and candidate counts.");
     openReport_ = option(form, "Open report when finished", true);
     openReport_->setObjectName("batchOpenWhenFinished");
@@ -274,6 +336,12 @@ QWidget* BatchScanDialog::outputPage(const QString& outputRoot)
         const QString path = QFileDialog::getExistingDirectory(this, "Choose batch output folder", pathText(output_));
         if (!path.isEmpty()) output_->setText(QDir::toNativeSeparators(path));
     });
+    connect(fresh, &QPushButton::clicked, this, [this] {
+        autoOutputPath_ = makeFreshOutputFolder();
+        output_->setText(QDir::toNativeSeparators(autoOutputPath_));
+        resume_->setChecked(false);
+        updateControls();
+    });
     return page;
 }
 
@@ -302,15 +370,43 @@ void BatchScanDialog::applyWatchDefaults()
 void BatchScanDialog::updateControls()
 {
     const bool idle = job_ == Job::Idle;
+    int readableCount = 0;
+    int candidateCount = 0;
+    int attentionCount = 0;
+    for (int i = 0; i < recordings_->topLevelItemCount(); ++i)
+    {
+        const auto* folder = recordings_->topLevelItem(i);
+        for (int j = 0; j < folder->childCount(); ++j)
+        {
+            const auto* item = folder->child(j);
+            if (!item->data(0, kPathRole).isValid()) continue;
+            ++readableCount;
+            if (item->data(0, kCandidatesRole).toInt() > 0) ++candidateCount;
+            const QString lastStatus = item->data(0, kStatusRole).toString();
+            if (lastStatus == QStringLiteral("needs_manual_k") || lastStatus == QStringLiteral("error"))
+                ++attentionCount;
+        }
+    }
     const auto count = selectedRecordings().size();
     selection_->setText(QString("%1 recording(s) selected").arg(count));
     tabs_->setEnabled(idle);
+    selectAll_->setEnabled(idle && readableCount > 0);
+    selectNone_->setEnabled(idle && readableCount > 0);
+    selectCandidates_->setEnabled(idle && candidateCount > 0);
+    selectAttention_->setEnabled(idle && attentionCount > 0);
     start_->setEnabled(idle && !inspectedRoot_.isEmpty() && pathText(root_) == inspectedRoot_ && count > 0);
     stop_->setEnabled(job_ == Job::Scan && !stopRequested_);
     tuneSeconds_->setEnabled(tune_->isChecked());
     capK_->setEnabled(tune_->isChecked());
     fallbackK_->setEnabled(tune_->isChecked());
     maxK_->setEnabled(tune_->isChecked() && capK_->isChecked());
+    const bool canReuseK = !measuredKs_.isEmpty() && measuredKWatch_ == watch_->currentIndex();
+    if (!canReuseK && reuseK_->isChecked())
+    {
+        const QSignalBlocker blocker(reuseK_);
+        reuseK_->setChecked(false);
+    }
+    reuseK_->setEnabled(canReuseK);
     for (auto* field : {history_, post_, maxPost_}) field->setEnabled(saveClips_->isChecked());
     reserve_->setEnabled(saveClips_->isChecked());
     lunarSolve_->setEnabled(saveClips_->isChecked() && watch_->currentIndex() == 0);
@@ -327,6 +423,12 @@ void BatchScanDialog::inspect()
     }
     inspectedRoot_ = root;
     recordings_->clear();
+    measuredKs_.clear();
+    measuredKWatch_ = -1;
+    {
+        const QSignalBlocker blocker(reuseK_);
+        reuseK_->setChecked(false);
+    }
     status_->setText("Reading recording formats and durations…");
     progress_->setRange(0, 0);
     progress_->show();
@@ -371,7 +473,7 @@ void BatchScanDialog::showRecordings()
         item->setToolTip(5, why);
         if (readable)
         {
-            item->setData(0, Qt::UserRole, path);
+            item->setData(0, kPathRole, path);
             item->setCheckState(0, Qt::Checked);
             ++readableCount;
         }
@@ -384,6 +486,131 @@ void BatchScanDialog::showRecordings()
     }
     status_->setText(readableCount ? "Select the recordings to scan, then check Detection and Output."
                                    : "No readable SER or uncompressed AVI recordings were found.");
+}
+
+void BatchScanDialog::selectPreset(SelectionPreset preset)
+{
+    const QSignalBlocker blocker(recordings_);
+    for (int i = 0; i < recordings_->topLevelItemCount(); ++i)
+    {
+        auto* folder = recordings_->topLevelItem(i);
+        for (int j = 0; j < folder->childCount(); ++j)
+        {
+            auto* item = folder->child(j);
+            if (!item->data(0, kPathRole).isValid()) continue;
+            bool check = false;
+            switch (preset)
+            {
+            case SelectionPreset::All:
+                check = true;
+                break;
+            case SelectionPreset::None:
+                check = false;
+                break;
+            case SelectionPreset::WithCandidates:
+                check = item->data(0, kCandidatesRole).toInt() > 0;
+                break;
+            case SelectionPreset::NeedsAttention:
+            {
+                const QString lastStatus = item->data(0, kStatusRole).toString();
+                check = lastStatus == QStringLiteral("needs_manual_k") || lastStatus == QStringLiteral("error");
+                break;
+            }
+            }
+            item->setCheckState(0, check ? Qt::Checked : Qt::Unchecked);
+        }
+    }
+    updateControls();
+}
+
+void BatchScanDialog::applyBatchSummary(const QString& summaryPath)
+{
+    QFile file(summaryPath);
+    if (!file.open(QIODevice::ReadOnly)) return;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject() || !doc.object().value(QStringLiteral("recordings")).isArray()) return;
+
+    QHash<QString, QJsonObject> byKey;
+    for (const QJsonValue& entry : doc.object().value(QStringLiteral("recordings")).toArray())
+    {
+        const QJsonObject row = entry.toObject();
+        QString key = row.value(QStringLiteral("canonical_key")).toString();
+        if (key.isEmpty())
+        {
+            const QString inputPath = row.value(QStringLiteral("input_path")).toString();
+            if (!inputPath.isEmpty()) key = canonicalKeyFor(inputPath);
+        }
+        if (!key.isEmpty()) byKey.insert(key, row);
+    }
+
+    if (measuredKWatch_ != runningWatch_)
+    {
+        measuredKs_.clear();
+        measuredKWatch_ = runningWatch_;
+    }
+
+    const QSignalBlocker blocker(recordings_);
+    for (int i = 0; i < recordings_->topLevelItemCount(); ++i)
+    {
+        auto* folder = recordings_->topLevelItem(i);
+        for (int j = 0; j < folder->childCount(); ++j)
+        {
+            auto* item = folder->child(j);
+            const QString path = item->data(0, kPathRole).toString();
+            if (path.isEmpty()) continue;
+            const QString key = canonicalKeyFor(path);
+            const auto found = byKey.constFind(key);
+            if (found == byKey.constEnd()) continue;
+
+            const QJsonObject& row = found.value();
+            const QString rowStatus = row.value(QStringLiteral("status")).toString();
+            const int candidates = row.value(QStringLiteral("candidate_count")).toInt(0);
+            const int clips = row.value(QStringLiteral("clips_saved")).toInt(0);
+            const double usedK = row.value(QStringLiteral("used_k")).toDouble(0.0);
+            const bool reused = row.value(QStringLiteral("reused_k")).toBool(false);
+            const QString note = row.value(QStringLiteral("auto_tune_note")).toString();
+            const QString err = row.value(QStringLiteral("error")).toString();
+
+            item->setData(0, kStatusRole, rowStatus);
+            item->setData(0, kCandidatesRole, candidates);
+
+            QString statusText;
+            QString tip;
+            if (rowStatus == QStringLiteral("ok"))
+            {
+                QStringList parts;
+                parts << QString("%1 %2").arg(candidates).arg(candidates == 1 ? QStringLiteral("candidate") : QStringLiteral("candidates"));
+                if (clips > 0)
+                    parts << QString("%1 %2").arg(clips).arg(clips == 1 ? QStringLiteral("clip") : QStringLiteral("clips"));
+                if (usedK > 0.0)
+                    parts << QString("K=%1%2").arg(QString::number(usedK, 'g', 6), reused ? QStringLiteral(" (reused)") : QString());
+                statusText = parts.join(QStringLiteral(" · "));
+                tip = note.isEmpty() ? statusText : note;
+                if (usedK > 0.0)
+                {
+                    measuredKs_.insert(key, MeasuredK{
+                        row.value(QStringLiteral("input_path")).toString(path),
+                        key,
+                        row.value(QStringLiteral("file_size_bytes")).toInteger(-1),
+                        row.value(QStringLiteral("file_modified_utc_ms")).toInteger(0),
+                        usedK,
+                    });
+                }
+            }
+            else if (rowStatus == QStringLiteral("needs_manual_k"))
+            {
+                statusText = QStringLiteral("Needs manual K");
+                tip = note;
+            }
+            else
+            {
+                statusText = err.isEmpty() ? QStringLiteral("Error") : QString("Error: %1").arg(err);
+                tip = err;
+            }
+            item->setText(5, statusText);
+            item->setToolTip(5, tip);
+        }
+    }
 }
 
 QStringList BatchScanDialog::selectedRecordings() const
@@ -445,23 +672,54 @@ void BatchScanDialog::startScan()
         status_->setText("Check that the maximum patch size and maximum clip tail are at least their corresponding minimums.");
         return;
     }
-    const auto destination = pathText(output_);
-    if (destination.isEmpty() || !scratch_.isValid() || !QDir().mkpath(destination))
+    QString destination = pathText(output_);
+    if (destination.isEmpty() || !scratch_.isValid())
     {
         status_->setText("Choose a writable output folder.");
         return;
     }
-    const QDir output(destination);
-    const auto manifest = output.filePath("batch-inputs.json");
-    const auto checkpoint = output.filePath("batch_summary.json");
     const auto selection = QJsonArray::fromStringList(paths);
-    const bool hasManifest = QFileInfo::exists(manifest);
-    bool sameSelection = false;
-    if (hasManifest)
+    const auto inspectDestination = [&](const QString& dirPath, QDir& dirOut, QString& manifestOut,
+                                        QString& checkpointOut, bool& hasManifestOut, bool& sameSelectionOut) {
+        dirOut = QDir(dirPath);
+        manifestOut = dirOut.filePath("batch-inputs.json");
+        checkpointOut = dirOut.filePath("batch_summary.json");
+        hasManifestOut = QFileInfo::exists(manifestOut);
+        sameSelectionOut = false;
+        if (hasManifestOut)
+        {
+            QFile saved(manifestOut);
+            sameSelectionOut = saved.open(QIODevice::ReadOnly)
+                && QJsonDocument::fromJson(saved.readAll()).array() == selection;
+        }
+    };
+    QDir output;
+    QString manifest, checkpoint;
+    bool hasManifest = false, sameSelection = false;
+    inspectDestination(destination, output, manifest, checkpoint, hasManifest, sameSelection);
+    if (!resume_->isChecked())
     {
-        QFile saved(manifest);
-        sameSelection = saved.open(QIODevice::ReadOnly)
-            && QJsonDocument::fromJson(saved.readAll()).array() == selection;
+        const bool alreadyHasBatch = QFileInfo::exists(checkpoint) || QFileInfo::exists(mainReport(destination))
+            || (hasManifest && !sameSelection);
+        if (alreadyHasBatch && QDir::cleanPath(destination) == QDir::cleanPath(autoOutputPath_))
+        {
+            // Automatically roll to a fresh timestamped folder when re-running
+            // from the default output path so earlier batch results stay intact.
+            autoOutputPath_ = makeFreshOutputFolder();
+            destination = autoOutputPath_;
+            output_->setText(QDir::toNativeSeparators(destination));
+            inspectDestination(destination, output, manifest, checkpoint, hasManifest, sameSelection);
+        }
+        else if (alreadyHasBatch)
+        {
+            status_->setText("This folder already contains a batch. Click New folder on the Output tab, choose another folder, or select Resume.");
+            return;
+        }
+    }
+    if (!QDir().mkpath(destination))
+    {
+        status_->setText("Choose a writable output folder.");
+        return;
     }
     if (resume_->isChecked())
     {
@@ -471,24 +729,55 @@ void BatchScanDialog::startScan()
             return;
         }
     }
-    else
+    else if (!hasManifest)
     {
-        if (QFileInfo::exists(checkpoint) || QFileInfo::exists(mainReport(destination)) || (hasManifest && !sameSelection))
+        QSaveFile file(manifest);
+        const auto bytes = QJsonDocument(selection).toJson(QJsonDocument::Indented);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
         {
-            status_->setText("This folder already contains a batch. Choose a new folder or select Resume.");
+            status_->setText("Could not save the selected recording list in the output folder.");
             return;
         }
-        if (!hasManifest)
+    }
+    QString kFromPath;
+    if (reuseK_->isChecked() && !measuredKs_.isEmpty() && measuredKWatch_ == watch_->currentIndex())
+    {
+        kFromPath = output.filePath("batch-k-from.json");
+        if (resume_->isChecked())
         {
-            QSaveFile file(manifest);
-            const auto bytes = QJsonDocument(selection).toJson(QJsonDocument::Indented);
+            if (!QFileInfo::exists(kFromPath))
+            {
+                status_->setText("Resume with reused K requires the batch-k-from.json saved in that batch folder.");
+                return;
+            }
+        }
+        else
+        {
+            QStringList keys = measuredKs_.keys();
+            keys.sort(Qt::CaseSensitive);
+            QJsonArray rows;
+            for (const QString& key : keys)
+            {
+                const auto& entry = measuredKs_.value(key);
+                rows.append(QJsonObject{
+                    {QStringLiteral("input_path"), entry.inputPath},
+                    {QStringLiteral("canonical_key"), entry.canonicalKey},
+                    {QStringLiteral("file_size_bytes"), entry.sizeBytes},
+                    {QStringLiteral("file_modified_utc_ms"), entry.modifiedUtcMs},
+                    {QStringLiteral("status"), QStringLiteral("ok")},
+                    {QStringLiteral("used_k"), entry.k},
+                });
+            }
+            QSaveFile file(kFromPath);
+            const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("recordings"), rows}}).toJson(QJsonDocument::Indented);
             if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
             {
-                status_->setText("Could not save the selected recording list in the output folder.");
+                status_->setText("Could not save the reused K list in the output folder.");
                 return;
             }
         }
     }
+    runningWatch_ = watch_->currentIndex();
     runningOutput_ = output.absolutePath();
     stopPath_ = scratch_.filePath("stop");
     if (QFileInfo::exists(stopPath_) && !QFile::remove(stopPath_))
@@ -506,6 +795,7 @@ void BatchScanDialog::startScan()
     status_->setText("Scanning selected recordings…");
     QStringList args{"scan", "--input-list", manifest, "--output", runningOutput_, "--stop-file", stopPath_};
     args << detectionArguments();
+    if (!kFromPath.isEmpty()) args << "--k-from" << kFromPath;
     if (resume_->isChecked()) args << "--resume";
     launch(Job::Scan, args);
 }
@@ -577,6 +867,7 @@ void BatchScanDialog::finish(Job job, int code, const QString& error)
     else if (job == Job::Scan)
     {
         if (!pendingLine_.isEmpty()) log_->appendPlainText(QString::fromUtf8(pendingLine_));
+        applyBatchSummary(QDir(runningOutput_).filePath(QStringLiteral("batch_summary.json")));
         const bool hasReport = QFileInfo::exists(mainReport(runningOutput_));
         report_->setEnabled(hasReport);
         if (!error.isEmpty()) status_->setText(error);

@@ -28,13 +28,31 @@ inline QString reportOpenLinkHtml(const QString& href, const QString& action, co
         + title.toHtmlEscaped() + "</a> ";
 }
 
+// Batch-report variant for opening or showing a source SER/AVI recording via
+// selenewatch:open/show, carrying the relative path to batch_summary.json so
+// SeleneWatch can verify the file belongs to that batch.
+inline QString reportBatchOpenLinkHtml(const QString& localPath, const QString& batchSummaryHref,
+    const QString& action, const QString& title)
+{
+    const QString tip = action == "show" ? "Shows the recording in Explorer, through SeleneWatch. The browser asks first."
+                                         : "Opens the recording with its program (e.g. SER Player), through SeleneWatch. The browser asks first.";
+    const QString fileUrl = QString::fromLatin1(QUrl::fromLocalFile(localPath).toEncoded());
+    return "<a data-open='" + action + "' data-batch=\"" + reportUrlEncode(batchSummaryHref) + "\" title='" + tip
+        + "' href=\"" + fileUrl.toHtmlEscaped() + "\">" + title.toHtmlEscaped() + "</a> ";
+}
+
 constexpr auto reportOpenLinksHint =
     "<p class='hint'><b>Open SER</b> and <b>Show in folder</b> go through SeleneWatch, so the file opens in its own "
     "program instead of being downloaded. The browser asks first. They work on the computer where SeleneWatch last ran.</p>";
 
+constexpr auto reportBatchOpenLinksHint =
+    "<p class='hint'><b>Open SER / Open AVI</b> and <b>Show in folder</b> go through SeleneWatch, so the recording opens in its own "
+    "program (such as SER Player) instead of being downloaded. The browser asks first. They work on the computer where SeleneWatch last ran.</p>";
+
 // Feature-46: SeleneWatch opens these files in their own programs.
 constexpr auto reportOpenLinksJs = R"JS(document.querySelectorAll('a[data-open]').forEach(a=>{
-  a.href='selenewatch:'+a.dataset.open+'?file='+encodeURIComponent(new URL(a.getAttribute('href'),location.href).href);
+  const batch=a.dataset.batch?'&batch='+encodeURIComponent(new URL(a.dataset.batch,location.href).href):'';
+  a.href='selenewatch:'+a.dataset.open+'?file='+encodeURIComponent(new URL(a.getAttribute('href'),location.href).href)+batch;
 });)JS";
 
 // Base visual theme shared by both the nightly report and lunar flash candidate pages.

@@ -83,6 +83,7 @@ struct CliRecordingResult
     double usedK{0.0};
     bool autoTuned{false};
     bool usedFallbackK{false};
+    bool reusedK{false};
     QString autoTuneNote;
     std::vector<CliTuneRowRecord> tuneRows;
     int candidateCount{0};
@@ -118,6 +119,8 @@ struct CliBatchReport
     bool interrupted{false};
     size_t selectedRecordings{0};
     QString tuneFromKey;
+    QString kFromHash;
+    size_t kFromCount{0};
     std::optional<CliSharedCalibration> sharedCalibration;
     std::vector<CliRecordingResult> results;
 };
