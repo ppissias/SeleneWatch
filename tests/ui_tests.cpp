@@ -2285,13 +2285,16 @@ void UiTest::theReleaseIsShown()
     QVERIFY(QFile::exists(":/docs/images/logos/claude.png") && QFile::exists(":/docs/images/logos/openai.png")
         && QFile::exists(":/docs/images/logos/gemini.png") && QFile::exists(":/docs/images/logos/grok.png"));
     QVERIFY(refsText.contains("Welford (1962)") && refsText.contains("Immerkær (1996)")
-        && refsText.contains("Huber (1964)") && refsText.contains("Van Flandern & Pulkkinen (1979)"));
+        && refsText.contains("Huber (1964)") && refsText.contains("Van Flandern & Pulkkinen (1979)")
+        && refsText.contains("Snyder (1987)") && refsText.contains("flash_photometry"));
     QVERIFY(!refsText.contains("Evangelidis") && !refsText.contains("Kuglin"));
-    QVERIFY(formatsText.contains("SER Format (v3)") && formatsText.contains("RFC 5905")
-        && formatsText.contains("ASCOM") && !formatsText.contains("Pence"));
+    QVERIFY(formatsText.contains("SER Format (v3)") && formatsText.contains("OpenDML AVI 2.0")
+        && formatsText.contains("RFC 5905") && formatsText.contains("ASCOM") && !formatsText.contains("Pence"));
     QVERIFY(formatsText.contains("Joel Kowsky") && formatsText.contains("NHQ201903160004")
         && formatsText.contains("Marshall Space Flight Center") && formatsText.contains("SVS 11806")
-        && formatsText.contains("USGS Gazetteer of Planetary Nomenclature"));
+        && formatsText.contains("Robinson et al. (2010)") && formatsText.contains("Smith et al. (2010)")
+        && formatsText.contains("USGS Gazetteer of Planetary Nomenclature")
+        && formatsText.contains("Yanagisawa & Kakinuma (2022)"));
     QVERIFY(AboutDialog::licenseText().contains("BSD 2-Clause"));
 }
 
