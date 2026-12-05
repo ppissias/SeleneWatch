@@ -99,6 +99,7 @@ private slots:
     void lunarArtifactFilterKeepsOtherTriggersOnTheFrame();
     void largeDarkeningExcludesRejectedLunarPixels();
     void lunarLimbMotionLeavesAnUnexplainedShadow();
+    void unfilteredLargeDarkeningSkipsPatchesAndKeepsLimbLabels();
 };
 
 void DetectionTest::lunarArtifactFilterKeepsOtherTriggersOnTheFrame()
@@ -196,6 +197,88 @@ void DetectionTest::lunarLimbMotionLeavesAnUnexplainedShadow()
         for (int x = 86; x < 94; ++x)
             current.data[static_cast<size_t>(y) * current.width + x] = 15;
     QVERIFY(!followsLunarLimb(previous, current, measured));
+}
+
+void DetectionTest::unfilteredLargeDarkeningSkipsPatchesAndKeepsLimbLabels()
+{
+    // 1. With filterLunarArtifacts off, a frame already exceeding darkeningShare
+    // skips compact patch search even when maxDarkPixels is huge.
+    {
+        DetectionSettings settings = defaultDetectionSettings(Watch::MoonShadows);
+        settings.filterLunarArtifacts = false;
+        settings.minPixels = 4;
+        settings.maxDarkPixels = 10000;
+        settings.darkeningShare = 0.05;
+        FlashDetector detector(settings);
+        for (uint64_t i = 0; i < 6; ++i) observe(detector, flat(i, 160));
+        Frame frame = flat(6, 160);
+        // 64x64 = 4096 px -> 300 darkened px (~7.3%) split into many small patches,
+        // all well below sparseLimit (4 * 10000 = 40000).
+        for (int y = 2; y < 60; y += 6)
+            for (int x = 2; x < 60; x += 6)
+                patch(frame, x, y, 2, -80);
+        QVERIFY(detector.analyze(frame));
+        QCOMPARE(detector.candidates().size(), size_t{1});
+        QCOMPARE(detector.candidates().front().change, ChangeKind::LargeFall);
+        QCOMPARE(detector.summary().change, ChangeKind::LargeFall);
+        QVERIFY(!detector.summary().patchSearchLimited);
+    }
+
+    // 2. With filterLunarArtifacts off and no LargeFall, limbMotion is still
+    // labeled on triggered candidates (1-frame) and on the reported summary
+    // patch before triggering (2-frame).
+    const auto limb = [](uint64_t index, int boundary) {
+        Frame frame = flat(index);
+        frame.width = 180; frame.height = 160;
+        frame.data.resize(static_cast<size_t>(frame.width) * frame.height);
+        for (int y = 0; y < frame.height; ++y)
+            for (int x = 0; x < frame.width; ++x)
+                frame.data[static_cast<size_t>(y) * frame.width + x] =
+                    static_cast<uint8_t>(12 + std::clamp(48 * (y - boundary), 0, 180));
+        return frame;
+    };
+    for (const bool oneFrame : {true, false})
+    {
+        DetectionSettings settings = defaultDetectionSettings(Watch::MoonShadows);
+        settings.filterLunarArtifacts = false;
+        settings.sigma = 15;
+        settings.oneFrame = oneFrame;
+        settings.minPixels = 4;
+        settings.maxDarkBoxRatio = 20;
+        FlashDetector detector(settings);
+        const int flankOffsets[] = {0, 6, -6, 6, -6, 0};
+        for (uint64_t i = 0; i < 6; ++i)
+        {
+            Frame f = limb(i, 70);
+            // Raise learned variance on the flanks without triggering so the
+            // full limb retreats cleanly by 1 px between frames 5 and 6 while
+            // only the quiet central 12 px segment crosses K=15.
+            const int delta = flankOffsets[i];
+            if (delta != 0)
+            {
+                for (int y = 70; y < 76; ++y)
+                    for (int x = 0; x < f.width; ++x)
+                        if (x < 84 || x >= 96)
+                        {
+                            auto& px = f.data[static_cast<size_t>(y) * f.width + x];
+                            px = static_cast<uint8_t>(std::clamp(static_cast<int>(px) + delta, 0, 255));
+                        }
+            }
+            auto ptr = std::make_shared<Frame>(std::move(f));
+            detector.analyze(ptr);
+            detector.updateReference(*ptr);
+        }
+        const auto retreated = std::make_shared<Frame>(limb(6, 71));
+        const bool triggered = detector.analyze(retreated);
+        QCOMPARE(triggered, oneFrame);
+        QVERIFY(detector.summary().passed);
+        QVERIFY(detector.summary().limbMotion);
+        if (oneFrame)
+        {
+            QCOMPARE(detector.candidates().size(), size_t{1});
+            QVERIFY(detector.candidates().front().limbMotion);
+        }
+    }
 }
 
 // Feature-31: for flashes on the earthlit side, pixels whose learned

@@ -628,9 +628,11 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         // bounded by max(4096, four times the observer's maximum patch size).
         // Feature-45: it searches the one direction looked for, with that
         // direction's limits and its patches from the frame before.
+        constexpr int kMaxUnfilteredLimbChecksPerFrame = 32;
         const auto searchPatches = [&](const BudgetVector<size_t>& threshold, const BudgetVector<float>& strength,
             ChangeKind change, int maxPixels, double maxBoxRatio, const std::vector<Patch>& previous, std::vector<Patch>& current)
         {
+            int limbChecks = 0;
             visited_.assign(threshold.size(), 0);
             for (size_t seed = 0; seed < threshold.size(); ++seed)
             {
@@ -682,13 +684,16 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     const bool agesAvailable = settings_.stabilizeDetection && !starsAligned
                         && shift.mode != ShiftMode::Off && !referenceAge_.empty();
                     measured.freshReference = agesAvailable && referenceAge_[peakAt] < starWarmup;
-                    if (!settings_.filterLunarArtifacts || !measured.freshReference)
-                        measured.limbMotion = previousFrame && followsLunarLimb(*previousFrame, frame, measured);
-                    if (settings_.filterLunarArtifacts && (measured.freshReference || measured.limbMotion))
+                    if (settings_.filterLunarArtifacts)
                     {
-                        rejectedPixels += count;
-                        for (const size_t index : pending_) visited_[index] = 2;
-                        continue;
+                        if (!measured.freshReference)
+                            measured.limbMotion = previousFrame && followsLunarLimb(*previousFrame, frame, measured);
+                        if (measured.freshReference || measured.limbMotion)
+                        {
+                            rejectedPixels += count;
+                            for (const size_t index : pending_) visited_[index] = 2;
+                            continue;
+                        }
                     }
                 }
                 if (passes)
@@ -710,6 +715,15 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     }
                     patch.measured.triggered = !patch.measured.firing && (settings_.oneFrame || patch.consecutive >= 2);
                     patch.measured.firing = patch.measured.firing || patch.measured.triggered;
+                    // When lunar edge filtering is off, limbMotion is only an informational
+                    // label: defer the limb fit to triggered patches and cap checks per
+                    // frame so a noisy frame cannot stall live acquisition.
+                    if (!settings_.filterLunarArtifacts && change == ChangeKind::Fall && patch.measured.triggered
+                        && previousFrame && limbChecks < kMaxUnfilteredLimbChecksPerFrame)
+                    {
+                        ++limbChecks;
+                        patch.measured.limbMotion = followsLunarLimb(*previousFrame, frame, patch.measured);
+                    }
                     measured = patch.measured;
                     // Strongest passing patch on this frame (rise or fall, matching the watch).
                     if (!strongest_.passed || measured.peakSigma > strongest_.peakSigma) strongest_ = measured;
@@ -730,10 +744,24 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 if (priority > bestPriority || (priority == bestPriority && measured.peakSigma > best.peakSigma))
                 { best = measured; bestPriority = priority; }
             }
+            if (!settings_.filterLunarArtifacts && change == ChangeKind::Fall && bestPriority > 0
+                && !best.triggered && !best.limbMotion && previousFrame && limbChecks < kMaxUnfilteredLimbChecksPerFrame)
+            {
+                ++limbChecks;
+                best.limbMotion = followsLunarLimb(*previousFrame, frame, best);
+            }
         };
+        const double largeShare = falls ? settings_.darkeningShare : settings_.brighteningShare;
+        const size_t eligible = starsAligned ? eligibleStarPixels : unmaskedPixels_;
+        // Without lunar artifact filtering, nothing can reduce whole.brightPixels
+        // below the large-darkening share; skip compact patch search and limb
+        // checks on frames already covered by LargeFall.
+        const bool skipPatchesForLargeFall = falls && !settings_.filterLunarArtifacts
+            && largeShare > 0 && eligible > 0
+            && static_cast<double>(whole.brightPixels) >= largeShare * static_cast<double>(eligible);
         std::vector<Patch> patches;
         const bool limited = static_cast<size_t>(whole.brightPixels) > sparseLimit;
-        if (!limited && !thresholdPixels_.empty())
+        if (!limited && !skipPatchesForLargeFall && !thresholdPixels_.empty())
             searchPatches(thresholdPixels_, thresholdSigma_, falls ? ChangeKind::Fall : ChangeKind::Rise,
                 settings_.patchMaxPixels(), settings_.patchMaxBoxRatio(), active_, patches);
         // A discarded compact patch contributes neither its pixels nor its
@@ -773,9 +801,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         // frame is at K at once. One frame is enough: a lightning stroke can
         // be one frame. While it lasts the whole frame is held from learning,
         // so a flash does not raise the noise of the frames after it.
-        const double largeShare = falls ? settings_.darkeningShare : settings_.brighteningShare;
         holdAll_ = false;
-        const size_t eligible = starsAligned ? eligibleStarPixels : unmaskedPixels_;
         if (largeShare > 0 && eligible > 0
             && static_cast<double>(whole.brightPixels) >= largeShare * static_cast<double>(eligible))
         {
