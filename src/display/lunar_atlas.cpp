@@ -1522,7 +1522,9 @@ QString formatLunarAtlasText(const LunarAtlasRecordingSnapshot& snapshot,
     out << "catalog: IAU / USGS Gazetteer of Planetary Nomenclature (public domain)\n";
     out << "verdict: " << view.verdict << "\n";
     out << "solve_path: " << view.path << "\n";
-    if (view.undatedEstimate)
+    if (view.undatedEstimate && view.librationFitted)
+        out << "libration_fitted: yes (capture UTC unknown; fitted from the image; coordinates estimated)\n";
+    else if (view.undatedEstimate)
         out << "libration_assumed: yes (capture UTC unknown; assumed 0 deg, 0 deg; coordinates estimated)\n";
     if (!view.variant.isEmpty())
         out << "stretch_variant: " << view.variant << "\n";
@@ -1626,6 +1628,7 @@ QByteArray formatLunarAtlasJson(const LunarAtlasRecordingSnapshot& snapshot,
     sol.insert(QStringLiteral("verdict"), view.verdict);
     sol.insert(QStringLiteral("solve_path"), view.path);
     sol.insert(QStringLiteral("undated_estimate"), view.undatedEstimate);
+    sol.insert(QStringLiteral("libration_fitted"), view.librationFitted);
     sol.insert(QStringLiteral("stretch_variant"), view.variant);
     sol.insert(QStringLiteral("confidence"), view.confidence);
     sol.insert(QStringLiteral("runner_up"), view.runnerUp);

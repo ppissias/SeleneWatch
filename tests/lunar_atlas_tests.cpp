@@ -1164,7 +1164,8 @@ private slots:
         LunarAtlasRecordingSnapshot undatedSnap;
         undatedSnap.baseImage = QImage(640, 640, QImage::Format_RGB32);
         undatedSnap.overlay.view = undatedView;
-        QVERIFY(formatLunarAtlasText(undatedSnap, "test", "rec", "").contains("libration_assumed: yes"));
+        QVERIFY(formatLunarAtlasText(undatedSnap, "test", "rec", "").contains(
+            undatedView.librationFitted ? "libration_fitted: yes" : "libration_assumed: yes"));
         QVERIFY(formatLunarAtlasJson(undatedSnap, "test", "rec", "").contains("\"undated_estimate\": true"));
 
         // 4. Cold vs warm template cache consistency: warm cache at nearby epoch must report the
@@ -1323,6 +1324,80 @@ private slots:
         // 6. Bundled map verification helper used by packaging/check_package.ps1 succeeds.
         QString bundleErr;
         QVERIFY2(MainWindow::verifyBundledLunarSolver(&bundleErr), qPrintable(bundleErr));
+    }
+
+    // An undated close-up of a thin crescent's sunlit limb (FireCapture AVIs carry no
+    // capture time): the solver must find the Sun's longitude well outside the old
+    // +/-65 deg sweep and fit the libration from the image, so the limb zone lands where
+    // a dated solve puts it. Geometry of 2015-03-24 19:50 UTC: 25% lit, Sun at ~127 deg E,
+    // libration (5.5 deg lat, 7.0 deg lon).
+    void undatedCrescentLimbFitsSunAndLibration()
+    {
+        std::tm tm{};
+        tm.tm_year = 2015 - 1900;
+        tm.tm_mon = 2;
+        tm.tm_mday = 24;
+        tm.tm_hour = 19;
+        tm.tm_min = 50;
+#if defined(_WIN32)
+        const auto utc = std::chrono::system_clock::from_time_t(_mkgmtime(&tm));
+#else
+        const auto utc = std::chrono::system_clock::from_time_t(timegm(&tm));
+#endif
+        const LunarEphemeris eph = computeLunarEphemeris(utc);
+        QVERIFY2(eph.sunLonDeg > 110.0 && eph.lat0Deg > 4.0 && eph.lon0Deg > 5.0,
+            qPrintable(QString("sun %1, lib (%2, %3)").arg(eph.sunLonDeg).arg(eph.lat0Deg).arg(eph.lon0Deg)));
+
+        LocalLunarSolver solver;
+        const QByteArray fullB64 = solver.renderSyntheticMoonJpeg(eph, 600.0, 1240, 1240, true, 0.0, 1);
+        QImage full;
+        QVERIFY(full.loadFromData(QByteArray::fromBase64(fullB64), "JPG"));
+        LunarView truth;
+        truth.valid = truth.solved = true;
+        truth.cx = 620.0;
+        truth.cy = 620.0;
+        truth.radiusPx = 600.0;
+        truth.lon0Deg = eph.lon0Deg;
+        truth.lat0Deg = eph.lat0Deg;
+        // Mare Crisium and the sunlit east limb beside it.
+        const auto crisium = truth.project(59.1, 17.0);
+        QVERIFY(crisium.has_value());
+        const QRect crop(static_cast<int>(std::lround(crisium->x())) - 300,
+            static_cast<int>(std::lround(crisium->y())) - 240, 480, 480);
+        const QImage closeUp = full.copy(crop);
+        QByteArray jpg;
+        QBuffer buffer(&jpg);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(closeUp.save(&buffer, "JPG", 92));
+
+        MoonSolveStack stack;
+        stack.width = stack.nativeWidth = closeUp.width();
+        stack.height = stack.nativeHeight = closeUp.height();
+        stack.stackedFrames = 1;
+        stack.naturalJpegB64 = jpg.toBase64();
+
+        LocalLunarSolveOptions undated;
+        undated.timestampReliable = false;
+        const LunarView view = solver.solve(stack, undated);
+        QVERIFY2(isAcceptableLunarSolution(view), qPrintable("Undated crescent solve failed: " + view.error));
+        QVERIFY(view.undatedEstimate);
+        QVERIFY(!view.hasSun);
+        QVERIFY2(view.librationFitted && std::abs(view.lat0Deg - eph.lat0Deg) < 2.5
+                && std::abs(view.lon0Deg - eph.lon0Deg) < 2.5,
+            qPrintable(QString("fitted libration (%1, %2)").arg(view.lat0Deg).arg(view.lon0Deg)));
+
+        // Landmarks across the frame, out to the limb zone, land within a few pixels of the truth.
+        for (const auto& [lon, lat] : std::vector<std::pair<double, double>>{
+                 {59.1, 17.0},  // Mare Crisium
+                 {61.0, -8.9},  // Langrenus
+                 {80.0, 15.0}}) // limb zone east of Crisium
+        {
+            const auto pTrue = truth.project(lon, lat);
+            const auto pFit = view.project(lon, lat);
+            QVERIFY(pTrue && pFit);
+            const double err = std::hypot(pTrue->x() - crop.x() - pFit->x(), pTrue->y() - crop.y() - pFit->y());
+            QVERIFY2(err < 6.0, qPrintable(QString("(%1, %2) off by %3 px").arg(lon).arg(lat).arg(err)));
+        }
     }
 
     void shortClipRemainsDisabledAndSubpixelDriftAccumulates()

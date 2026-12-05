@@ -824,7 +824,11 @@ void LunarAtlasPanel::setSolution(const std::optional<LunarView>& view, std::opt
                  .arg(view->confidence, 0, 'f', 3)
                  .arg(view->runnerUp, 0, 'f', 3)
                  .arg(view->variant);
-    if (view->undatedEstimate)
+    if (view->undatedEstimate && view->librationFitted)
+        lines << QString("Note: capture UTC unknown — libration fitted from the image (%1° lat, %2° lon); "
+                         "coordinates are approximate.")
+                     .arg(view->lat0Deg, 0, 'f', 1).arg(view->lon0Deg, 0, 'f', 1);
+    else if (view->undatedEstimate)
         lines << "Note: capture UTC unknown — libration assumed (0°, 0°); coordinates are approximate.";
     if (!scaleOk)
         lines << "Warning: fitted scale disagrees with configured optics; verify crater overlay.";

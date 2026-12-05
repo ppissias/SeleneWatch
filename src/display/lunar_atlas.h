@@ -81,8 +81,11 @@ struct LunarView
     // Frame center selenographic position, stretch variant, and date provenance.
     std::optional<SelenographicCoord> frameCenter;
     QString variant;
-    // True when solved without a reliable capture UTC (sub-Earth libration assumed 0, 0).
+    // True when solved without a reliable capture UTC: the sub-Earth libration was
+    // not computed from a date. It is assumed (0, 0) unless librationFitted.
     bool undatedEstimate{false};
+    // True when an undated solve fitted the libration (lon0Deg, lat0Deg) from the image.
+    bool librationFitted{false};
 
     // Projects a selenographic point into native frame pixels with optional live drift shift.
     [[nodiscard]] inline std::optional<QPointF> project(double lonDeg, double latDeg,

@@ -309,6 +309,12 @@ function draw(rows){
         (data.edge?" Aperture or annulus meets the image edge.":"")+" Orange points hit the aperture code ceiling ("+data.code_ceiling+").");
 }
 
+// How an undated solve's sub-Earth libration was obtained: fitted from the image, or assumed.
+function librationText(ps){
+    if(ps&&ps.libration_fitted&&ps.view)
+        return "sub-Earth libration fitted from the image ("+Number(ps.view.lat0).toFixed(1)+"° lat, "+Number(ps.view.lon0).toFixed(1)+"° lon)";
+    return "sub-Earth libration assumed (0°, 0°)";
+}
 function addKvRow(table,label,value,warn=false){
     const tr=document.createElement("tr");
     const th=document.createElement("th");th.textContent=label;
@@ -527,7 +533,7 @@ function renderSolveSummary(){
             :"Off lunar disk (sky)");
     addKvRow(tbl,"Trigger lunar coordinates",posText,!plateSolve.trigger_registered || plateSolve.undated_estimate===true);
     if(plateSolve.undated_estimate===true)
-        addKvRow(tbl,"Coordinate accuracy","Estimated — capture UTC unknown; sub-Earth libration assumed (0°, 0°)",true);
+        addKvRow(tbl,"Coordinate accuracy","Estimated — capture UTC unknown; "+librationText(plateSolve),true);
     else if(plateSolve.is_local===false)
         addKvRow(tbl,"Coordinate accuracy","Online service (timing provenance not reported by service)");
     addKvRow(tbl,"Nearest named feature",plateSolve.nearest_feature||"Unavailable");
@@ -664,8 +670,8 @@ function initSolveSection(){
         plateSolve={
             service:ls.service||"local-offline (NASA LRO/LOLA)",is_local:true,
             variant:ls.variant||"clahe",solved:!!ls.solved,verdict:ls.verdict||"verified",path:ls.path||"local",
-            undated_estimate:!!ls.undated_estimate,
-            accuracy:ls.undated_estimate?"estimated (no UTC; libration assumed 0,0)":"dated (ephemeris libration)",
+            undated_estimate:!!ls.undated_estimate,libration_fitted:!!ls.libration_fitted,
+            accuracy:ls.undated_estimate?"estimated (no UTC; "+librationText({libration_fitted:!!ls.libration_fitted,view:ls.view})+")":"dated (ephemeris libration)",
             trigger_registered:trig.registered,
             confidence:ls.confidence??0,runner_up:ls.runner_up??0,view:ls.view,
             native_scale_km_px:nativeScale,scale_check:scaleCheck.label,scale_mismatch:scaleCheck.mismatch,
@@ -676,7 +682,7 @@ function initSolveSection(){
         solveBtn.textContent="Re-solve online (SkySolver)";
         renderSolveSummary();
         const warn=(plateSolve.scale_mismatch?" — WARNING: scale mismatch, check overlay!":"")
-            +(plateSolve.undated_estimate?" — ESTIMATED (capture UTC unknown; libration assumed 0°, 0°)":"");
+            +(plateSolve.undated_estimate?" — ESTIMATED (capture UTC unknown; "+librationText(plateSolve)+")":"");
         const unregMsg=data.trigger_frame_present===false
             ?"lunar disk matched, but trigger frame is missing from clip (coordinates unavailable)"
             :"lunar disk matched, but trigger frame could not be registered to clip stack (coordinates unavailable)";

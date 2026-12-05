@@ -137,6 +137,12 @@ struct CandidateMatch
     bool shaded{true};
     QString path;
     QString variant;
+    // The pass that produced the match, so an undated solve can re-run it with a
+    // refined Sun longitude and libration.
+    double synR{0.0};
+    double camScale{1.0};
+    bool softFeatures{false};
+    const cv::Mat* camImg{nullptr};
 };
 } // namespace
 
@@ -369,6 +375,14 @@ struct LocalLunarSolver::Impl
     cv::Mat gradE;
     cv::Mat gradN;
     std::vector<CachedSynthetic> cache;
+    // The last undated solve's fitted geometry. Recordings from one night share it,
+    // so the next undated solve starts there before sweeping the whole lunation.
+    struct UndatedFit
+    {
+        LunarEphemeris eph;
+        bool shaded{false};
+    };
+    std::optional<UndatedFit> lastUndatedFit;
 
     CachedSynthetic& getOrRender(const LunarEphemeris& eph, double synR, bool shaded)
     {
@@ -779,6 +793,13 @@ try
         out.error = QStringLiteral("Solve cancelled.");
         return out;
     }
+    // An undated solve starts from the libration fitted for the previous undated one.
+    const std::optional<Impl::UndatedFit> previousFit = hasGoodTime ? std::nullopt : impl_->lastUndatedFit;
+    if (previousFit)
+    {
+        baseEph.lon0Deg = previousFit->eph.lon0Deg;
+        baseEph.lat0Deg = previousFit->eph.lat0Deg;
+    }
 
     auto siftCam = cv::SIFT::create(3000, 3, 0.02);
     auto siftCamSoft = cv::SIFT::create(3000, 3, 0.015);
@@ -820,7 +841,8 @@ try
     const auto tryPass = [&](const LunarEphemeris& eph, double synR, bool shaded,
                              const cv::Mat& camImg, const std::vector<double>& camScales,
                              const QString& pathTag, const QString& variantTag,
-                             bool softFeatures = false) {
+                             bool softFeatures = false, CandidateMatch* trialBest = nullptr,
+                             int onlyParity = 0) {
         if (isCancelled())
             return;
         CachedSynthetic& syn = impl_->getOrRender(eph, synR, shaded);
@@ -851,6 +873,8 @@ try
             {
                 if (isCancelled())
                     return;
+                if (onlyParity != 0 && parity != onlyParity)
+                    continue;
                 cv::Mat cImg;
                 if (parity == 1)
                     cImg = camScaled;
@@ -981,7 +1005,19 @@ try
                 cand.shaded = shaded;
                 cand.path = pathTag;
                 cand.variant = variantTag;
-                recordCandidate(cand);
+                cand.synR = synR;
+                cand.camScale = cs;
+                cand.softFeatures = softFeatures;
+                cand.camImg = &camImg;
+                if (trialBest)
+                {
+                    if (!trialBest->valid || cand.score > trialBest->score)
+                        *trialBest = cand;
+                }
+                else
+                {
+                    recordCandidate(cand);
+                }
             }
         }
     };
@@ -1035,19 +1071,85 @@ try
     }
 
     // Pass 3: When source has no real UTC timestamp (e.g. legacy AVI) and albedo didn't lock,
-    // sweep representative solar longitudes to recover shadowed sunlit close-ups offline.
+    // sweep the Sun around the whole lunation to recover shadowed sunlit close-ups offline.
+    // A crescent has the Sun up to ~150 deg from the sub-Earth point, so the sweep covers
+    // every phase, with the same template sizes and camera scales as a dated solve.
     if (!hasGoodTime && options.allowBlindPhaseFallback && (!best.valid || best.ncc < 0.50))
     {
-        for (double testSunLon : {-65.0, -25.0, 25.0, 65.0})
+        std::vector<double> sunLons{-150.0, -120.0, -90.0, -60.0, -30.0, 30.0, 60.0, 90.0, 120.0, 150.0};
+        if (previousFit && previousFit->shaded)
+            sunLons.insert(sunLons.begin(), previousFit->eph.sunLonDeg);
+        for (double testSunLon : sunLons)
         {
             if (isCancelled())
                 break;
             LunarEphemeris testEph = baseEph;
             testEph.sunLonDeg = testSunLon;
             testEph.sunLatDeg = 0.0;
-            tryPass(testEph, 700.0, true, nat8, {0.55, 0.30}, QStringLiteral("local-blind-shaded"), QStringLiteral("natural"));
+            if (options.allowHighResShaded)
+                tryPass(testEph, 1100.0, true, nat8, {0.55, 0.30, 0.17}, QStringLiteral("local-blind-shaded"), QStringLiteral("natural"));
+            tryPass(testEph, 480.0, true, nat8, {1.0, 0.55}, QStringLiteral("local-blind-shaded"), QStringLiteral("natural"));
             if (best.valid && best.ncc >= 0.72)
                 break;
+        }
+    }
+
+    // Pass 4: With no capture UTC, fit from the image what a date would have given:
+    // the Sun's longitude (for a shaded match) and the sub-Earth libration, which
+    // reaches +/-7.9 deg in longitude and +/-6.7 deg in latitude. A flat fit to a
+    // (0, 0) template cannot absorb it: the limb zone lands up to a tenth of the
+    // radius off. Each step re-runs only the winning template size, camera scale,
+    // stretch and parity, and keeps a change only when the match improves.
+    bool refined = false;
+    if (!hasGoodTime && best.valid && best.camImg)
+    {
+        struct Axis
+        {
+            double LunarEphemeris::*field;
+            double limit; // 0 = wraps (Sun longitude)
+            double step;
+            bool shadedOnly;
+        };
+        static constexpr Axis kAxes[] = {
+            {&LunarEphemeris::sunLonDeg, 0.0, 10.0, true},
+            {&LunarEphemeris::lat0Deg, 6.7, 3.0, false},
+            {&LunarEphemeris::lon0Deg, 7.9, 3.0, false},
+        };
+        for (int round = 0; round < 2 && !isCancelled(); ++round)
+        {
+            // A second, finer round only refines values the first one moved.
+            if (round == 1 && !refined)
+                break;
+            for (const Axis& axis : kAxes)
+            {
+                if (axis.shadedOnly && !best.shaded)
+                    continue;
+                const double step = axis.step / (round + 1);
+                for (int dir : {1, -1})
+                {
+                    bool movedThisWay = false;
+                    while (!isCancelled())
+                    {
+                        LunarEphemeris eph = best.eph;
+                        double& value = eph.*axis.field;
+                        value += dir * step;
+                        if (axis.limit > 0.0 && std::abs(value) > axis.limit)
+                            break;
+                        if (axis.limit == 0.0)
+                            value = norm180(value);
+                        CandidateMatch trial;
+                        tryPass(eph, best.synR, best.shaded, *best.camImg, {best.camScale},
+                            best.path, best.variant, best.softFeatures, &trial, best.parity);
+                        if (!trial.valid || trial.score <= best.score + 0.004)
+                            break;
+                        best = trial;
+                        movedThisWay = true;
+                        refined = true;
+                    }
+                    if (movedThisWay)
+                        break;
+                }
+            }
         }
     }
 
@@ -1081,6 +1183,9 @@ try
         }
     }
     out.undatedEstimate = !hasGoodTime;
+    if (!hasGoodTime && out.solved)
+        impl_->lastUndatedFit = Impl::UndatedFit{best.eph, best.shaded};
+    out.librationFitted = !hasGoodTime && (best.eph.lat0Deg != 0.0 || best.eph.lon0Deg != 0.0);
     if (out.undatedEstimate)
     {
         out.verdict = QStringLiteral("estimated (no UTC)");

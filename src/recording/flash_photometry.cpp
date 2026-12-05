@@ -211,6 +211,7 @@ QJsonObject localSolveToJson(const LunarView& lv, const MoonSolveStack& solveSta
         {"path", lv.path},
         {"variant", lv.variant},
         {"undated_estimate", lv.undatedEstimate},
+        {"libration_fitted", lv.librationFitted},
         {"confidence", lv.confidence},
         {"runner_up", lv.runnerUp},
         {"scale_km_px", lv.scaleKmPerPx / std::max(1e-6, sAvg)},
