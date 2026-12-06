@@ -1400,6 +1400,53 @@ private slots:
         }
     }
 
+    // A dated close-up one day before Full Moon, beside the western terminator
+    // (test_data/Moon_203806.avi with its FireCapture log, 2015-10-26 19:38 UT, 99% lit).
+    // Above 97% lit only the albedo pass runs, and its flat render scores the crater
+    // shadows the camera recorded as a mismatch (0.34); the match must be verified against
+    // the shaded render of the capture time. A synthetic render cannot stand in: at 99% lit
+    // it draws too little shadow to fail the flat render.
+    void datedNearFullCloseUpByTerminatorSolves()
+    {
+        const QString aviPath = QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/Moon_203806.avi");
+        if (!QFileInfo::exists(aviPath))
+            QSKIP("test_data/Moon_203806.avi not present.");
+        std::string err;
+        auto reader = openRecordingReader(std::filesystem::path(aviPath.toStdWString()), 30.0, err);
+        QVERIFY2(reader != nullptr, err.c_str());
+        QVERIFY2(reader->hasAbsoluteTime(), "Expected the capture time from Moon_203806.txt");
+        std::vector<FramePtr> burst;
+        for (int i = 0; i < std::min(reader->frameCount(), 30); ++i)
+        {
+            auto fr = std::make_shared<Frame>();
+            fr->data.resize(reader->frameBytes());
+            QVERIFY2(reader->readFrame(i, *fr, err), err.c_str());
+            fr->frameIndex = static_cast<uint64_t>(i);
+            fr->timestamp = reader->frameTime(i);
+            fr->timestampKnown = true;
+            burst.push_back(std::move(fr));
+        }
+        const MoonSolveStack stack = buildMoonSolveStack(burst, *burst.front(), false, 30);
+
+        LocalLunarSolver solver;
+        LocalLunarSolveOptions dated;
+        dated.utc = burst.front()->timestamp;
+        dated.timestampReliable = true;
+        const LunarView view = solver.solve(stack, dated);
+        QVERIFY2(isAcceptableLunarSolution(view), qPrintable("Dated near-full close-up failed: " + view.error));
+        QVERIFY(!view.undatedEstimate);
+        QVERIFY(view.hasSun);
+        QVERIFY2(view.confidence >= 0.70, qPrintable(QString("confidence=%1").arg(view.confidence)));
+
+        // Aristarchus (23.7N, 47.4W), 63 px across here, is the bright crater measured at
+        // native (845, 289); the solve must put it inside the crater.
+        const auto aristarchus = view.project(-47.4, 23.7);
+        QVERIFY(aristarchus.has_value());
+        const double offPx = std::hypot(aristarchus->x() - 845.0, aristarchus->y() - 289.0);
+        QVERIFY2(offPx < 25.0, qPrintable(QString("Aristarchus at (%1, %2), %3 px off")
+                                         .arg(aristarchus->x()).arg(aristarchus->y()).arg(offPx)));
+    }
+
     void shortClipRemainsDisabledAndSubpixelDriftAccumulates()
     {
         // 1. Subpixel drift accumulation: 0.2 px per sample over 25 samples reaches ~5 px total drift.

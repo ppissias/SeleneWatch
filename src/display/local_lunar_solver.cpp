@@ -102,6 +102,52 @@ cv::Mat decodeBase64Gray(const QByteArray& b64)
     return cv::imdecode(buf, cv::IMREAD_GRAYSCALE);
 }
 
+// Normalized cross-correlation of a camera image and a warped render, over the
+// pixels lit in both. Empty when fewer than minOverlap pixels are.
+std::optional<double> litDiskNcc(const cv::Mat& cam, const cv::Mat& syn, uint8_t synMinLit, int minOverlap)
+{
+    double sum1 = 0.0, sum2 = 0.0;
+    int overlap = 0;
+    for (int y = 0; y < cam.rows; ++y)
+    {
+        const uint8_t* r1 = cam.ptr<uint8_t>(y);
+        const uint8_t* r2 = syn.ptr<uint8_t>(y);
+        for (int x = 0; x < cam.cols; ++x)
+        {
+            if (r2[x] > synMinLit && r1[x] > 5)
+            {
+                sum1 += r1[x];
+                sum2 += r2[x];
+                ++overlap;
+            }
+        }
+    }
+    if (overlap < minOverlap)
+        return std::nullopt;
+
+    const double mean1 = sum1 / overlap;
+    const double mean2 = sum2 / overlap;
+    double num = 0.0, den1 = 0.0, den2 = 0.0;
+    for (int y = 0; y < cam.rows; ++y)
+    {
+        const uint8_t* r1 = cam.ptr<uint8_t>(y);
+        const uint8_t* r2 = syn.ptr<uint8_t>(y);
+        for (int x = 0; x < cam.cols; ++x)
+        {
+            if (r2[x] > synMinLit && r1[x] > 5)
+            {
+                const double d1 = r1[x] - mean1;
+                const double d2 = r2[x] - mean2;
+                num += d1 * d2;
+                den1 += d1 * d1;
+                den2 += d2 * d2;
+            }
+        }
+    }
+    const double denom = std::sqrt(den1 * den2);
+    return denom > 1e-6 ? (num / denom) : 0.0;
+}
+
 struct CachedSynthetic
 {
     bool valid{false};
@@ -587,8 +633,9 @@ struct LocalLunarSolver::Impl
         auto sift = cv::SIFT::create(8000, 3, 0.02);
         sift->detectAndCompute(kpImg, kpMask, entry.keypoints, entry.descriptors);
 
-        // Keep at most 4 cached synthetic renders to bound RAM (~30 MB max).
-        if (cache.size() >= 4)
+        // Keep at most 6 cached synthetic renders to bound RAM (up to ~15 MB each with
+        // features): a dated solve that reaches the albedo pass uses five.
+        if (cache.size() >= 6)
             cache.erase(cache.begin());
         cache.push_back(std::move(entry));
         return cache.back();
@@ -845,6 +892,11 @@ try
                              int onlyParity = 0) {
         if (isCancelled())
             return;
+        // With a capture UTC the shaded render shows the Sun's real shadows. Rendered
+        // first: getOrRender can move cache entries, and the Mat keeps its pixels alive.
+        cv::Mat shadedCheck;
+        if (!shaded && hasGoodTime)
+            shadedCheck = impl_->getOrRender(eph, synR, true).image;
         CachedSynthetic& syn = impl_->getOrRender(eph, synR, shaded);
         if (softFeatures)
             Impl::ensureSoftFeatures(syn);
@@ -868,6 +920,10 @@ try
             cv::Mat camScaled;
             cv::resize(camImg, camScaled, cv::Size(cw, ch), 0.0, 0.0,
                 cs < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR);
+            cv::Mat natScaled;
+            if (!shadedCheck.empty())
+                cv::resize(nat8, natScaled, cv::Size(cw, ch), 0.0, 0.0,
+                    cs < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR);
 
             for (int parity : {1, -1})
             {
@@ -919,51 +975,27 @@ try
 
                 cv::Mat Minv;
                 cv::invertAffineTransform(M, Minv);
-                cv::Mat warpedSyn;
-                cv::warpAffine(syn.image, warpedSyn, Minv, cv::Size(cw, ch), cv::INTER_LINEAR);
-
-                // Dense normalized cross-correlation over overlapping lit disk pixels.
-                double sum1 = 0.0, sum2 = 0.0;
-                int overlap = 0;
-                for (int y = 0; y < ch; ++y)
-                {
-                    const uint8_t* r1 = cImg.ptr<uint8_t>(y);
-                    const uint8_t* r2 = warpedSyn.ptr<uint8_t>(y);
-                    for (int x = 0; x < cw; ++x)
-                    {
-                        if (r2[x] > synMinLit && r1[x] > 5)
-                        {
-                            sum1 += r1[x];
-                            sum2 += r2[x];
-                            ++overlap;
-                        }
-                    }
-                }
-                const int minOverlap = std::min(static_cast<int>(0.03 * cw * ch), 6000);
-                if (overlap < minOverlap || overlap < 1200)
+                const int minOverlap = std::max(1200, std::min(static_cast<int>(0.03 * cw * ch), 6000));
+                const auto verify = [&](const cv::Mat& cam, const cv::Mat& synImage) {
+                    cv::Mat warped;
+                    cv::warpAffine(synImage, warped, Minv, cv::Size(cw, ch), cv::INTER_LINEAR);
+                    return litDiskNcc(cam, warped, synMinLit, minOverlap);
+                };
+                const std::optional<double> matchNcc = verify(cImg, syn.image);
+                if (!matchNcc)
                     continue;
-
-                const double mean1 = sum1 / overlap;
-                const double mean2 = sum2 / overlap;
-                double num = 0.0, den1 = 0.0, den2 = 0.0;
-                for (int y = 0; y < ch; ++y)
+                double ncc = *matchNcc;
+                // A dated albedo match is also verified on the natural stack against the
+                // shaded render, which models the relief shadows the camera recorded.
+                if (!shadedCheck.empty())
                 {
-                    const uint8_t* r1 = cImg.ptr<uint8_t>(y);
-                    const uint8_t* r2 = warpedSyn.ptr<uint8_t>(y);
-                    for (int x = 0; x < cw; ++x)
-                    {
-                        if (r2[x] > synMinLit && r1[x] > 5)
-                        {
-                            const double d1 = r1[x] - mean1;
-                            const double d2 = r2[x] - mean2;
-                            num += d1 * d2;
-                            den1 += d1 * d1;
-                            den2 += d2 * d2;
-                        }
-                    }
+                    cv::Mat natImg;
+                    if (parity == 1)
+                        natImg = natScaled;
+                    else
+                        cv::flip(natScaled, natImg, 1);
+                    ncc = std::max(ncc, verify(natImg, shadedCheck).value_or(0.0));
                 }
-                const double denom = std::sqrt(den1 * den2);
-                const double ncc = denom > 1e-6 ? (num / denom) : 0.0;
                 if (ncc < 0.30)
                     continue;
 
