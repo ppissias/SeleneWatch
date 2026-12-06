@@ -1,0 +1,76 @@
+# SeleneWatch release notes
+
+The newest release comes first. Each release is tagged `vYYYY.MM-NN` and published on the [releases page](https://github.com/ppissias/SeleneWatch/releases). The [User Manual](MANUAL.md) describes every control in full.
+
+---
+
+## 2026.12-01 (6 December 2026)
+
+This release adds **Lunar Atlas**, a map of the Moon drawn over your camera view, which works without an internet connection. It also adds two ways to scan a whole archive of recordings for flashes and shadows: a window in the app and a command-line scanner. Users of 2026.11-01 see a notice about this release the next time they start the app.
+
+### Watching the sky
+
+- **Compensate for star drift** (new, off by default). On a fixed tripod the stars move across the sensor and can trigger the detector again and again. With this option ticked, SeleneWatch follows several stars and shifts its comparison with them. Sky that drifts into view is learned before it may trigger. The status bar shows the drift speed. It is saved separately for **Fast sky events** and **Slow & faint sky**, and it works on raw colour cameras too. [Watching the sky](MANUAL.md#2-watching-the-sky)
+  - *Tested:* on replays with synthetic stars over real camera noise, false candidates fell to zero from up to 119 per replay, and 36 of 36 test trails were found instead of 33. A night under real stars is still to come.
+
+### Lunar Atlas (new)
+
+Switch to **Lunar Atlas** in the **Mode** bar while you preview the Moon, live from the camera or from a SER or AVI recording. Then press **Identify Moon**. SeleneWatch works out which part of the Moon is in view and labels it. It draws crater rings and names, maria, mountains and valleys, landing sites, a 15° latitude and longitude grid, and lunar north. [Lunar Atlas](MANUAL.md#lunar-atlas)
+
+- **Works offline.** The default solver, **Local (offline)**, compares your frame with a Moon rendered from NASA LRO and LOLA maps that come with the app, lit as it was at the capture time. Nothing is sent over the internet. You can also choose the online SkySolver service, either directly or as a fallback when the local solver is unsure. Online requests are limited to 8 a minute.
+- **Follows the drift.** Once the Moon is identified, the labels follow it as it drifts or the seeing shakes it, without solving again. **Auto-identify when telescope settles** solves once after the view has been steady for 2.5 seconds.
+- **Click a feature for its details:** a NASA LRO close-up, an elevation profile, how high the Sun is there and where shadows fall, and the nearest neighbouring features. Under the mouse pointer the panel shows latitude, longitude, elevation and Sun altitude.
+- **Save overlay & feature list with recordings** (on by default). When you record while the view is identified and steady, an annotated picture and a list of the features in view are saved beside the recording.
+- **Recordings without a capture time**, such as AVIs without a FireCapture log, can be identified too. SeleneWatch tries the Sun at every phase and works out from the image how the Moon was tilted toward Earth (its libration). The coordinates are then labelled as estimated. The first such recording of a night takes about 15 seconds to identify, and later ones from the same night a few seconds.
+- **Guiding** still works from **Tools → Guiding**. **Show guiding lock** under **Overlay layers** draws the lock box on the Atlas view.
+- *Tested on recorded lunar close-ups from three nights:*
+  - 35 of 35 recordings of a near-full Moon, with their capture time.
+  - 10 of 10 crescent recordings without a capture time. One of them was identified only after another recording from the same night.
+  - A recording near the north pole without a capture time.
+
+### Time-lapses of the Moon and the planets
+
+- A Moon time-lapse with **Also watch for transits** now also writes a nightly report. It is listed with the other recent reports.
+
+### Shadows crossing the Moon
+
+- **Candidates at the lunar edge are labelled.** At high magnification, stabilization can expose pixels at the frame edge that make dark patches. Seeing can also move the lunar limb. SeleneWatch now labels these candidates as possible edge artifacts and keeps their evidence in the report. Tick **Filter out lunar edge artifacts** (off by default) to reject them while detecting.
+- **Trigger comparisons in reports.** For each trigger, the report shows the whole frame, crops from the frames before, at and after the trigger, and how the brightness changed.
+- **Faster on noisy frames.** With the filter off, detection is faster on noisy frames. On a NASA video of the ISS crossing the Moon, a scan that had not finished after 60 seconds now takes about 7 seconds.
+- Auto-tune now measures with the same stabilization the live detector uses.
+
+### Impact flashes on the Moon's dark side
+
+- **A worksheet for each flash candidate.** Each automatic flash candidate gets an ID and its own worksheet page beside its clip, linked from the nightly report. The worksheet shows:
+  - the trigger frame and the timing;
+  - a light curve measured in a small circle (aperture) around the flash;
+  - CSV downloads to compare with other stations.
+  [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
+- **Lunar position of the flash.** When the Moon in the clip can be identified, the worksheet gives the flash's position on the Moon. If the recording has no capture time, the position is labelled as estimated, with the fitted libration.
+
+### Scanning an archive of recordings (new)
+
+- **Session → Batch scan recordings…** opens a window where you choose a folder and tick the recordings to scan, subfolders included. Each recording's format, length and size are listed, and unreadable files show the reason. You can then:
+  - choose the watch (flashes or shadows) and its detection settings;
+  - set K yourself or let SeleneWatch tune it for each recording;
+  - choose whether to save clips or only list candidates.
+  Progress shows as the scan runs. You can stop after the current recording and resume later. The result is one index page with a page for each recording, and they all open offline. Every control has a tooltip and **Help → What's This?** help. [Batch scanning in the desktop app](MANUAL.md#batch-scanning-in-the-desktop-app)
+- **`SeleneWatchCli.exe`**, a command-line scanner, is now included in the packages. It scans one recording or whole folder trees with the same detection as the app, can tune K for each recording, and can resume an interrupted batch. [Command-line scanner](MANUAL.md#annex-b-command-line-scanner-selenewatchcli)
+
+### Recordings and saved files
+
+- **Scheduled recordings stop when stopped.** A scheduled recording no longer starts again after you stop it, or after the disk reserve stops it.
+- **Recordings without a capture time:**
+  - their output folders are named with the current UTC date instead of 1970;
+  - SER files saved from them are marked as undated and keep the original frame rate in other SER players.
+- **SER headers** written by SeleneWatch now fill both of the header's date fields, as FireCapture does, so other players read the frame times.
+
+### Interface and documentation
+
+- Separator lines are easier to see in all themes.
+- The README links to video tutorials on YouTube, and the MANUAL covers colour cameras, Lunar Atlas and batch scanning.
+- **Help → Acknowledgements** credits NASA LRO/LOLA, SkySolver and the IAU/USGS lunar names.
+
+### What was tested
+
+The release build passes all 28 automated test suites. The desktop end-to-end test also passes: it covers a synthetic Moon and sky, a time-lapse, and a real lunar recording.
