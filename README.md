@@ -12,13 +12,13 @@ It combines real-time event detection, UTC-timestamped lossless recordings (with
 
 It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER and AVI recordings.
 
-[Download releases](https://github.com/ppissias/SeleneWatch/releases) · [Website](https://startales.eu/SeleneWatch/) · [Video tutorial](https://youtu.be/CpH4f08rm_M) · [User manual](MANUAL.md) · [Camera settings guide](CAMERA_SETTINGS_GUIDE.md)
+[Download releases](https://github.com/ppissias/SeleneWatch/releases) · [Website](https://startales.eu/SeleneWatch/) · [Video tutorials](#video-tutorials) · [User manual](MANUAL.md) · [Camera settings guide](CAMERA_SETTINGS_GUIDE.md)
 
 > **What SeleneWatch saves are candidates, not discoveries.** A clip shows that something changed in the frame. What it was is for you to judge, and a lunar impact flash is normally confirmed only when another observer recorded it too.
 
 ## Start here
 
-- [Video tutorial](#video-tutorial)
+- [Video tutorials](#video-tutorials)
 - [What you can do with it](#what-you-can-do-with-it) ([Sky](#1-watch-the-sky-through-the-night) · [Capture](#2-capture-lunar-and-planetary-video) · [Lunar Atlas](#3-explore-the-moon-with-live-lunar-atlas) · [Time-lapses](#4-time-lapses-of-the-moon-and-the-planets) · [Lunar shadows](#5-shadows-crossing-the-moon) · [Impact flashes](#6-impact-flashes-on-the-moons-dark-side))
 - [Surface-feature and planetary guiding](#surface-feature-and-planetary-guiding)
 - [Batch scanning and command-line scanner](#also-in-selenewatch)
@@ -33,7 +33,7 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
 
 ---
 
-## Video tutorial
+## Video tutorials
 
 <p align="center">
   <a href="https://youtu.be/CpH4f08rm_M">
@@ -42,6 +42,14 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
 </p>
 
 *Watch the [SeleneWatch Tutorial on YouTube](https://youtu.be/CpH4f08rm_M) for a walkthrough of sky monitoring, transit detection, lunar impact flashes, and lunar and planetary time-lapses.*
+
+<p align="center">
+  <a href="https://youtu.be/46wMeEYT3oE">
+    <img src="docs/images/youtube-lunar-atlas.jpg" alt="Live Lunar Plate Solving and Interactive Lunar Atlas on YouTube — SeleneWatch labelling the craters around Plato offline, with the Fontenelle feature card open" width="760">
+  </a>
+</p>
+
+*Watch [Live Lunar Plate Solving & Interactive Lunar Atlas on YouTube](https://youtu.be/46wMeEYT3oE) to see Lunar Atlas identify the Moon offline, label the craters in view, and open a crater's details.*
 
 ---
 
@@ -230,6 +238,7 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 | Document | For | What it covers |
 | --- | --- | --- |
 | [Video tutorial](https://youtu.be/CpH4f08rm_M) | Observers | YouTube walkthrough of sky monitoring, transits, lunar impact flashes, and time-lapses |
+| [Lunar Atlas video](https://youtu.be/46wMeEYT3oE) | Observers | YouTube walkthrough of live lunar plate solving and the interactive Lunar Atlas |
 | [User manual](MANUAL.md) | Observers | Setting up, observing workflows, the report and the files, troubleshooting |
 | [Camera settings guide](CAMERA_SETTINGS_GUIDE.md) | Observers | Exposure, gain and histogram for each kind of observing |
 | [Developer guide](DEVELOPER.md) | Contributors | Building from source, tests, packaging |
