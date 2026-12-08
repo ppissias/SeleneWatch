@@ -9,6 +9,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | Feature | Focus | Status |
 | --- | --- | --- |
 | [Feature-27 — Detector tuning, capture status and nightly review](#feature-27--detector-tuning-capture-status-and-nightly-review) | Explain detector feedback, show what is being saved, review a night's coverage and candidates, and validate tuning on earthshine | Item 3 (nightly review) implemented; items 1 and 2 proposed |
+| [Feature-66 — Evidence integrity and unambiguous observing state](#feature-66--evidence-integrity-and-unambiguous-observing-state) | Preserve correct times and provenance, keep capture and guiding bounded, and make the window describe the state that is actually running | Proposed |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -42,6 +43,212 @@ Let the observer step through candidates using the existing overviews and animat
 - Exercise Preview and Monitoring with continuous recording both on and off. In each combination the banner correctly names both activities, including after recording stops or fails.
 - Review a watch with zero candidates and a watch containing a known interruption, a saved clip and an unsaved candidate. The observer can account for each outcome, open a saved preview and find their follow-up mark after reopening the night.
 - Make a representative earthshine recording the next lunar validation milestone. Replay the same span with candidate settings under consideration for Feature-26. Count candidates and clips requiring review on the original data. In separate marked trials, report flashes recovered out of those injected, with their positions, amplitudes and durations. Use both measurements when choosing an observing profile. [Open lunar calibration work](docs/feature-9-validation.md)
+
+---
+
+## Feature-66 — Evidence integrity and unambiguous observing state
+
+*Proposed on 8 December 2026 following a full-repository code review of `main` at `4dff118`.*
+
+This feature collects correctness gaps found across the observing pipeline. It does not add a new observing algorithm or a new evidence format. It closes places where a saved file, detector, mount action or control can contradict the frames that were captured or the state shown to the observer.
+
+The review covered source acquisition, frame ownership, capture and recording, detection, auto-tune, guiding, time-lapse, Lunar Atlas, the desktop window, settings, the remote page and the offline CLI. The checks included a clean Debug build and the full CTest suite: 27 of 28 suites completed successfully. `unfilteredLargeDarkeningSkipsPatchesAndKeepsLimbLabels()` exceeded Qt Test's 300-second Debug timeout and exceeded a separate 90-second targeted timeout. That test was in the unfiltered labeling path; the independently reviewed risk below is the uncapped filtered lunar-limb path. Physical cameras, a real ASCOM mount, a real observing night and real Windows GUI E2E were not run. [Evidence rules](PROJECT_DESCRIPTION.md#4-evidence-rules) · [Time model](PROJECT_DESCRIPTION.md#5-time-model) · [Frame ownership](PROJECT_DESCRIPTION.md#frame-ownership)
+
+### 1. Use the correct clock for each job
+
+Live capture and replay currently share code that needs two different time meanings. A live camera frame has host arrival UTC in `timestamp` and a monotonic interval clock in `steadyTimestamp`. A replayed frame has its stored source cadence in `timestamp`; its `steadyTimestamp` measures playback, not source time. A wall-clock correction during live capture can therefore alter ring retention, clip duration, detector learning and stabilization. On replay, a missing absolute capture time can be formatted as if it were a real UTC value.
+
+**Required behaviour**
+
+- Name and preserve an explicit interval-clock choice for each source. Live-camera intervals, ring expiry, clip post-roll and detector persistence use the monotonic time. Replay intervals use the recording's stored times or its documented fallback frame rate.
+- No change to the host wall clock may extend or shorten a live ring interval, clip or detector-history interval. A forward or backward system-clock correction must remain only a UTC-quality event in the record.
+- Carry `timestampKnown` through triggers, candidates, manual captures and every event summary. Where capture UTC is unknown, journals, reports and UI readouts say **unknown** and use an explicit relative offset when useful.
+- An undated SER or AVI must never acquire a plausible but false absolute capture UTC merely because a folder, export or playback began at a particular host time. The host time may be stored separately as `recorded_at_utc`, `written_at_utc` or `exported_at_utc`.
+- The same source-frame time feeds a time-lapse SER export, Lunar Atlas solve sidecars and flash-report geometry. A later display or UI action does not replace the frame's source time.
+- An exported stack whose FITS input has no `DATE-OBS` remains undated. The SER reader must read back `timestampKnown=false` and preserve the `;undated` meaning.
+
+The affected paths include `FrameRingBuffer`, `EventCapture`, `FlashDetector`, stabilization, `TimelapseSession`, `StackProcessor`, `EventWriter`, `MainWindow`'s Atlas snapshots and `RecordingWriter`. [Core frame](src/core/frame.h) · [Time model](PROJECT_DESCRIPTION.md#5-time-model)
+
+### 2. One authoritative owner for capture-time configuration
+
+A camera's exposure, gain, offset, binning, ROI and sample format describe the evidence in the file. During Preview continuous recording, direct camera edits and the sky exposure follower can currently remain active. A file whose `recording.txt` records the starting configuration can then contain frames from a different configuration. A ROI Apply can also stop and restart an active recording without a new file boundary.
+
+**Required behaviour**
+
+- Monitoring, continuous recording, time-lapse and a pending start all own the camera configuration for their active interval. Their camera controls and automatic followers are either disabled visibly or require an explicit stop/restart acknowledgement.
+- One rule decides whether a requested setting is allowed, deferred or rejected. The window does not implement a second rule beside `Session` or a camera panel.
+- If an observer intentionally starts a new configuration, the old evidence file is closed first and the new output has a new, complete stream description and session boundary. A single file is never described by one configuration while containing another.
+- The status strip says which activity owns the camera, for example **Camera locked by recording** or **Camera available in Preview**. Disabled settings explain which running activity owns them.
+
+`camera_panel` may still offer readbacks while recording; readbacks are not live edits. The rule must cover direct controls, sky follower changes, ROI changes and camera adapter apply paths. [Camera settings](src/ui/cameras/camera_panel.cpp) · [Continuous recording](src/ui/mainwindow.cpp) · [Recording metadata](src/recording/recording_writer.cpp)
+
+### 3. Give asynchronous work a run identity
+
+`Session` source callbacks, clip-writer results and end-of-run reports cross thread boundaries at different times. A new observing run currently has no identity separating a late result from the previous run. A delayed result can update the new run's counters, last clip, failure state or end condition.
+
+**Required behaviour**
+
+- Every observing run has an identity allocated before acquisition starts and retained until all jobs belonging to that run have finished.
+- Queued source, candidate, writer, storage and report notifications carry that identity.
+- The window applies notifications to the matching run. A late result from an older run remains visible in that run's record, but it cannot reset, end or mark the active run as failed.
+- A deliberate Stop and an immediate Start have the same safe separation as a source failure followed by Start.
+- The window can identify the active run in its status readout and in the session's plain-text record. A run identity is not a replacement for the clip folder's unique identity.
+
+Tests must hold a writer callback or disk-reserve result until after a second run starts, then prove that only the old run's counters and history receive it.
+
+### 4. Never guide from a stale measurement
+
+Mount pulses are bounded and self-ending, but calibration can continue stepping an old lock observation while the image stream is stalled. The guide thread needs a frame-age rule at the same level as the existing measurement-confidence rule.
+
+**Required behaviour**
+
+- Calibration and normal guiding accept a lock observation only while it is fresh. A camera stall, a too-old sequence number or a missing frame pauses further mount commands.
+- The visible guide state changes to a named stale-data state and records the last frame age. The mount is not pulsed again until fresh lock measurements arrive and the observer or the configured recovery rule permits continuation.
+- Calibration does not complete a leg or issue its return pulse from reused observations. A lost calibration is reported and may be restarted explicitly.
+- Ending a session does not start a new pulse. An already dispatched self-ending pulse is recorded as in-flight and its completion is awaited or explicitly reported before session finalization claims that guiding is stopped.
+
+The test uses the real `Guider` thread with a sequence that stays valid but stops receiving new frames. It verifies that no second calibration pulse is sent from that stale observation.
+
+### 5. Re-arm every detector state
+
+Starting Monitoring or an auto-tune watch must clear or deliberately reconfirm state from the previous run. A continuing wide brightening or darkening currently remains active across re-arm, preventing its first Monitoring frame from becoming a candidate.
+
+**Required behaviour**
+
+- `FlashDetector::rearm()` has one complete reset/reconfirmation contract for compact patches, wide changes, limb motion and detector working history.
+- A wide change already active in Preview is either deliberately emitted/reconfirmed as one candidate at Monitoring entry or included in a fresh baseline before a later event. The chosen behaviour is documented and tested.
+- Auto-tune watches use the same contract as the live detector. Tuning feedback must not inherit a hidden active state from the Preview detector.
+- Resetting a watch, entering Monitoring and changing the reference all produce the same state contract rather than separate partial resets.
+
+### 6. Bound lunar-limb work on the source path
+
+Lunar-edge filtering is useful only if it does not stop acquisition. The unfiltered labeling path has a 32-patch limit; the filtered path can run a full limb fit for every passing patch. The Debug timeout seen during the review is not by itself proof of a Release hang, but the uncapped work is a separate, source-thread risk.
+
+**Required behaviour**
+
+- Give lunar-limb filtering an explicit per-frame work budget in time, pixel count or patch count, including the filtered and unfiltered paths.
+- Work beyond the budget is counted as overload or an incomplete filter decision. It is not silently accepted, rejected or left to block the next frame.
+- A missed filter decision is recorded with the candidate it can affect. Evidence frames remain unchanged and acquisition continues.
+- The budget and measured cost appear in detector diagnostics so an observer can distinguish an overloaded filter from a quiet stream.
+- The work-limit tests run a frame with thousands of plausible small patches and prove a finite processing bound. A Release-scale test verifies the target frame rate does not fall merely because the number of patches grows.
+
+The implementation may use bounded batching, early conservative exits or worker handoff. Moving work off the source thread is acceptable only if its result cannot arrive after the frame has disappeared from the bounded ring without an explicit overload record.
+
+### 7. Publish one meaning of a solved lunar geometry
+
+`LocalLunarSolver` can mark a result solved, weak or failed. Acceptance code must not turn a local result that the solver rejected into a solved result for the UI or a saved report.
+
+**Required behaviour**
+
+- Use one shared decision for accepting geometry in Lunar Atlas, flash photometry, flash review pages and any other consumer.
+- A result rejected for insufficient confidence or inlier quality is not displayed, saved or exported as **solved**. A clearly labelled tentative result may be shown only if this is an explicit product decision and the same label is saved with its coordinates.
+- Saved coordinates include the solver's accepted/weak/failed state, score and inlier information needed to reproduce the decision.
+- A test constructs the low-confidence, unambiguous local result currently accepted by one layer and verifies that every consumer gives it the same outcome.
+
+### 8. Complete an evidence record independently of optional review aids
+
+Native event evidence is finalised before baseline, peak and difference images. Failure to make an optional PNG currently can leave a complete SER without a completion marker and without its normal report entry.
+
+**Required behaviour**
+
+- Define the minimum required completion boundary: the raw SER (and other primary evidence), required per-frame sidecar, dropped-frame record and clip metadata.
+- Once that boundary is durable, the clip remains saved even if a PNG, GIF, comparison, light-curve page or other derived review aid fails.
+- Derived-output failures become explicit warnings on the clip and nightly report. The observer can see what is missing and what can be rebuilt.
+- The completion marker records the primary evidence outcome and a list of failed optional outputs; it does not turn optional display work into a failure of the raw observation.
+- Disk-full and image-allocation failure tests cover a PNG or GIF failure after the SER has been written.
+
+### 9. Mark test data at the first modified frame
+
+A frame changed by an injected test signal must remain identifiable even if the process terminates before orderly recording finalization. The late test mark cannot exist only in a writer's in-memory observer flag.
+
+**Required behaviour**
+
+- Before or at the first persisted test-marked frame, update the SER header's durable test marker and flush it far enough to survive the same failures that leave a readable partial SER.
+- Every partial-recording path preserves both the coarse **TEST DATA** mark and the per-frame test mark.
+- The SER reader trusts neither a raw clip nor a continuous recording merely because its final `finish()` did not run.
+- A test injects a late blip, calls the same periodic count update used during recording, closes the file without `finish()`, and verifies that a reader still identifies it as test data.
+
+### 10. Do not save a frame without its index record
+
+Sky time-lapse writing can save a PNG and advance the frame count even if `frames.txt` cannot record the frame's index, source UTC, unknown-time state or test mark.
+
+**Required behaviour**
+
+- A time-lapse frame and its minimum index record are one completion decision. A frame that cannot be indexed is not presented as a completed saved frame.
+- On sidecar failure, the writer stops or removes the incomplete image according to the same recoverable-output rule. It must not silently keep an unindexed PNG while continuing the session.
+- Final `timelapse.txt` accurately counts only frames whose metadata was committed.
+- A disk-I/O test fails after PNG creation and proves that the image, index and reported count cannot disagree.
+
+Apply the same rule to other direct-to-disk frame sequences that depend on a sidecar for source time, loss, or test provenance.
+
+### 11. Traverse CLI input trees safely
+
+Recursive batch discovery currently follows directory symlinks and junctions without tracking the canonical directories it has entered. A link to an ancestor can repeat traversal until path or stack limits are reached.
+
+**Required behaviour**
+
+- Resolve and record each canonical directory visited, not only each recording file.
+- A cycle is reported as a skipped input with the link and target; traversal continues for the other roots.
+- Symlinked recordings are either followed once or reported as unsupported by an explicit option. The behaviour is identical in `inspect`, `scan` and desktop-started batch scans.
+- A Windows test uses a directory junction, or an equivalent directory-link fixture when privileges permit, and proves bounded discovery.
+- The CLI does not silently scan an output folder through a directory link that would otherwise be excluded.
+
+### 12. Replace silent time-lapse fallbacks with readiness
+
+**Crop around locked feature** can remain checked while no lock region is available. Start then writes full-frame stacks without changing the visible selection.
+
+**Required behaviour**
+
+- A time-lapse start checks output space, end condition, source, lock requirement, crop availability and raw-SER disk estimate together.
+- If crop is selected without a valid lock region, Start is blocked with a direct explanation or the observer explicitly selects **Full frame** after seeing the consequence.
+- If the lock is lost after the session starts, the running policy is explicit: pause, skip that burst, fall back with a recorded decision, or stop. It never changes crop mode without a session record.
+- The start summary remains visible while work is running, including whether crop-to-lock is active.
+
+### 13. Show actual service state, not saved intent
+
+Saved settings can say that the phone page should be enabled while the listener failed to bind. Reopening the status dialog can then show an answering state and QR code for a server that is not running.
+
+**Required behaviour**
+
+- Keep desired remote configuration separate from actual listener state.
+- **On** and the QR code appear only while the status server is successfully listening on the advertised local address.
+- A bind failure is shown as **Failed**, with retry and the reason. Reopening the dialog preserves that honest state instead of reconstructing success from the saved checkbox.
+- Startup, port changes and retries have tests against `RemoteStatusDialog`, not only against the server API.
+- Use the same desired/actual distinction for active batch scans and other background jobs shown during close or shutdown.
+
+### 14. Organize the window around workflow and safety
+
+The source controls, workflow choice, Preview/Monitoring state, capture actions, test injection, session end and live diagnostics currently compete in a dense command area. A tidy appearance is not enough; the organization should reduce the chance of starting the wrong activity or missing failed evidence.
+
+**Required behaviour**
+
+- Separate **source**, **watching workflow**, **execution actions**, **session end** and **diagnostics** into labelled groups.
+- Keep Preview, Monitoring, continuous recording and time-lapse as distinct concurrent facts. Never reduce them to a single mode label where doing so says that capture is off while a SER is being written.
+- Add a persistent safety strip with priority for recording/capture state, storage and writer failures, unsaved candidates, dropped frames, camera lock ownership and mount state. Detailed frame rate and format readouts are secondary.
+- Give a camera, storage or writer failure a persistent acknowledgement and the affected run identity. Do not clear it merely because the observer starts another source or run.
+- Put a concise readiness checklist beside the Start action for Monitoring and Time-lapse, while retaining the detailed settings in their existing panels.
+- At supported small laptop sizes and Windows display scaling, the safety state and Start/Stop actions remain visible without inspecting another dock or dialog.
+
+The existing workspaces remain. This proposal reorganizes the controls around what they do, rather than adding more modes or duplicating settings.
+
+### Acceptance and verification
+
+1. Automated clock-step tests move wall time forward and backward during a live source. Ring occupancy, clip duration, detector intervals and stabilization intervals remain based on the expected monotonic span, while the UTC-quality record shows the disagreement.
+2. Undated SER and AVI tests trigger automatic and manual clips, a time-lapse export and a Lunar Atlas sidecar. No field described as source capture UTC contains export, playback or folder-creation time.
+3. Continuous recording tests attempt direct exposure/gain edits, follower updates and ROI apply. They are rejected or create a deliberate closed-boundary/new-recording sequence with matching metadata.
+4. A delayed result from the previous session is delivered after a new Start. It cannot change the active run's counters, failure state, image or end condition.
+5. A camera-stall guide test proves that calibration and normal guidance issue no pulse from a reused frame observation.
+6. Detector re-arm tests cover an already active wide brightening and darkening in Preview, Monitoring and auto-tune.
+7. A lunar-edge stress frame with many candidate patches finishes within a measured work budget and records any omitted filter decisions.
+8. Lunar solve consumers agree on the low-confidence case and never label a rejected geometry as solved.
+9. Raw evidence remains completed and reported when an optional PNG/GIF/report aid fails. Missing derivatives are listed for rebuild.
+10. A late test blip survives unfinalized SER reopening as test data. A sky time-lapse sidecar failure cannot leave an indexed count and on-disk image that disagree.
+11. CLI traversal terminates on a directory-link cycle and reports the skipped cycle.
+12. Time-lapse Start cannot silently ignore a selected crop, and a running crop policy is recorded if the lock is lost.
+13. A failed remote bind remains visibly failed after closing and reopening the dialog. No listener means no QR code and no **On** state.
+14. Offscreen UI tests cover the safety strip and control ownership. The real Windows GUI E2E checks the main observing workflows on the supported laptop layout, including a recording while camera edits are attempted and a failed remote bind.
+
+The final validation follows [DEVELOPER.md](DEVELOPER.md#9-running-tests-and-manual-probes): full Release build and CTest, package checks, and the real Windows GUI E2E after confirming that no observing run is using the Release directory or desktop. Camera, clock and mount changes also need one controlled real-camera or ASCOM session because the current automated adapters cannot prove all vendor and hardware timing behaviour.
 
 ---
 
