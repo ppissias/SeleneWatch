@@ -58,6 +58,16 @@ QWidget* MainWindow::makeSessionEndRow(QWidget* parent)
     layout->addWidget(sessionEndSummary_, 1);
     layout->addWidget(sessionEndWarning_);
     layout->addWidget(sessionEndChange_);
+    acknowledgeMountStop_ = new QPushButton("Acknowledge mount warning", row);
+    acknowledgeMountStop_->setToolTip("Confirm you checked the mount before starting another guided activity.");
+    acknowledgeMountStop_->hide();
+    layout->addWidget(acknowledgeMountStop_);
+    connect(acknowledgeMountStop_, &QPushButton::clicked, this, [this] {
+        mountStopProblem_.clear();
+        updateSessionEndRow(std::chrono::system_clock::now());
+        updateControls();
+        updateStatusLabel();
+    });
     connect(sessionEndChange_, &QPushButton::clicked, this, &MainWindow::onChangeSessionEnd);
     return row;
 }
@@ -239,6 +249,9 @@ void MainWindow::updateSessionEndRow(std::chrono::system_clock::time_point now)
         + "Monitoring or a time-lapse ends at the first condition met (Change…). Guiding lost, the camera lost or "
           "the disk full end it too. The mount's choice applies to every end that SeleneWatch makes by itself; your "
           "own Stop leaves the mount as it is.");
+    if (pendingMount_) warning = "Waiting for mount to stop tracking";
+    else if (!mountStopProblem_.isEmpty()) warning = "Check the mount";
+    if (acknowledgeMountStop_) acknowledgeMountStop_->setVisible(!pendingMount_ && !mountStopProblem_.isEmpty());
     sessionEndWarning_->setText(warning);
     sessionEndWarning_->setVisible(!warning.isEmpty());
 }
@@ -266,15 +279,15 @@ void MainWindow::endSession(const QString& why)
     {
         if (mountAtEnd_ == MountAtEnd::StopTracking)
         {
-            pendingMount_ = MountRecord{session_->guider().status().guide.trackingStops, run.timeLapse, run.folder, note};
+            pendingMount_ = MountRecord{session_->guider().status().guide.trackingStops, run.timeLapse, run.folder, note, mountAtEnd_};
             session_->guider().requestStopTracking();
-            endNote_ += " Stopping the mount's tracking…";
+            endNote_ += " Waiting for mount to stop tracking.";
         }
         else
         {
             const QString result = mountAtEnd_ == MountAtEnd::KeepTracking ? "kept tracking, as chosen"
                                                                            : "left as it was (no choice made)";
-            recordMountAtEnd({0, run.timeLapse, run.folder, note}, result);
+            recordMountAtEnd({0, run.timeLapse, run.folder, note, mountAtEnd_}, result);
             endNote_ += " The mount " + result + ".";
         }
     }
@@ -286,13 +299,26 @@ void MainWindow::endSession(const QString& why)
 // The guider's answer to a tracking stop. Called with each guider status.
 void MainWindow::checkTrackingStop(const GuideStatus& guide)
 {
-    if (!pendingMount_ || guide.trackingStops <= pendingMount_->trackingStops) return;
+    if (!pendingMount_) return;
+    if (guide.trackingStops <= pendingMount_->trackingStops)
+    {
+        if (guide.mountNotResponding && mountStopProblem_.isEmpty())
+        {
+            mountStopProblem_ = "The mount has not answered. Its tracking state is unknown.";
+            showMessage(mountStopProblem_);
+            updateStatusLabel();
+        }
+        return;
+    }
     const MountRecord record = *pendingMount_;
     pendingMount_.reset();
     const QString result = QString::fromStdString(guide.trackingStopResult);
     recordMountAtEnd(record, result);
+    mountStopProblem_ = guide.trackingStopConfirmed ? QString() : "Check the mount: " + result;
     endNote_ = record.note + " The mount: " + result + ".";
     showMessage(endNote_);
+    updateControls();
+    updateStatusLabel();
 }
 
 // What the mount did goes into the session's record: session.txt and its
@@ -303,11 +329,11 @@ void MainWindow::recordMountAtEnd(const MountRecord& record, const QString& resu
     if (!record.timeLapse)
     {
         const QString line = QString("%1 mount_at_end action=%2 result=\"%3\"\n")
-            .arg(utcText(std::chrono::system_clock::now()), mountAtEndName(mountAtEnd_), result);
+            .arg(utcText(std::chrono::system_clock::now()), mountAtEndName(record.action), result);
         session_->addToRecord(record.folder, "session.txt", line, true);
         return;
     }
-    timeLapseMountLine_ = std::pair{record.folder, QString("mount_at_end: %1, %2\n").arg(mountAtEndName(mountAtEnd_), result)};
+    timeLapseMountLine_ = std::pair{record.folder, QString("mount_at_end: %1, %2\n").arg(mountAtEndName(record.action), result)};
     if (!session_->timeLapseFinalizing() && session_->mode() != Session::Mode::TimeLapse) writeTimeLapseMountLine(record.folder);
 }
 

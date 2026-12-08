@@ -52,6 +52,10 @@ struct ClipWriteResult
     // was measured.
     QString group;
     QString groupFacts;
+    std::optional<std::chrono::system_clock::time_point> captureUtc;
+    QString relativeSeconds;
+    bool fallbackTiming{false};
+    uint64_t runId{0};
 };
 
 // A guide pulse, kept by the writer to mark candidates that fall inside a
@@ -148,6 +152,7 @@ public:
     void setFlashSolveEnabled(bool enabled);
     // Feature-62: waits until queued and active offline lunar solves finish.
     void waitForFlashSolves();
+    [[nodiscard]] QString pendingWork() const;
     // Any thread. Queues a folder switch so previously queued clips finish
     // writing to the old folder first.
     void setOutputRoot(QString outputRoot, bool sessionLayout = false);
@@ -231,6 +236,7 @@ private:
     std::deque<Job> queue_;
     WriterUsage usage_;
     bool ended_{false};
+    bool busy_{false};
     bool blockOnQueueFull_{false};
     std::atomic<bool> flashSolveEnabled_{true};
 
@@ -241,7 +247,7 @@ private:
     // Optional post-clip offline lunar solver thread so plate solving never delays evidence writing.
     void enqueueFlashSolve(PendingFlashSolve job);
     void runFlashSolver(std::stop_token stopToken);
-    std::mutex flashSolveMutex_;
+    mutable std::mutex flashSolveMutex_;
     std::condition_variable flashSolveCv_;
     std::condition_variable flashSolveIdleCv_;
     std::deque<PendingFlashSolve> flashSolveQueue_;

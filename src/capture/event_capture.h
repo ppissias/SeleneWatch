@@ -77,7 +77,7 @@ private:
     void beginClip(const ClipTrigger& trigger, bool withHistory = true);
     void handOff(std::string reason);
     void rememberPeak(const Frame& frame);
-    [[nodiscard]] ClipTrigger currentTrigger(const DetectionSummary& measured, bool continuation) const;
+    [[nodiscard]] ClipTrigger currentTrigger(const DetectionSummary& measured, const Frame& frame, bool continuation) const;
 
     FrameRingBuffer ring_;
     MemoryBudget budget_;
@@ -92,5 +92,5 @@ private:
     bool monitoring_{true};
     std::optional<ClipTrigger> manualTail_;
 
-    std::chrono::system_clock::time_point lastFiringTime_{};
+    std::chrono::nanoseconds lastFiringTime_{};
 };

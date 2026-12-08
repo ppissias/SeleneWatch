@@ -74,8 +74,8 @@ function show(s){
     ['Not saved',s.clipsNotSaved||'',s.clipsNotSaved?'bad':'']]);
   const c=s.lastClip;$('last').hidden=!c;
   if(c){const p=el('span','pill '+c.group,c.group);$('last').replaceChildren(el('b','','Last clip: '),p,
-    el('span','',clock(c.time)+', '+ago(c.time,now)),el('div','muted',c.facts));}
-  const key=c?c.time:'';
+    el('span','',c.time?clock(c.time)+', '+ago(c.time,now):'Capture UTC unknown'+(c.relativeSeconds?' · +'+c.relativeSeconds+' s'+(c.timingEstimated?' (estimated)':''):'')),el('div','muted',c.facts));}
+  const key=c?(c.id||c.time):'';
   if(s.hasLastClipImage&&key!==lastClip){$('lastImg').src='last-clip.png'+q+'&t='+encodeURIComponent(key);lastClip=key;}
   $('lastImg').hidden=!s.hasLastClipImage;
   rows('guiding',[['Lock',s.lock,s.locked?'good':s.lock==='lost'?'bad':''],
@@ -142,7 +142,9 @@ QByteArray statusJson(const RemoteStatus& s)
     for (auto it = s.groups.cbegin(); it != s.groups.cend(); ++it) groups[it.key()] = it.value();
     o["groups"] = groups;
     if (s.lastClip)
-        o["lastClip"] = QJsonObject{{"time", timeValue(s.lastClip->time)}, {"group", s.lastClip->group}, {"facts", s.lastClip->facts}};
+        o["lastClip"] = QJsonObject{{"time", timeValue(s.lastClip->time)}, {"group", s.lastClip->group},
+            {"facts", s.lastClip->facts}, {"id", s.lastClip->id}, {"relativeSeconds", s.lastClip->relativeSeconds},
+            {"timingEstimated", s.lastClip->fallbackTiming}};
     else
         o["lastClip"] = QJsonValue();
     o["lock"] = s.lock;

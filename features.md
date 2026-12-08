@@ -9,7 +9,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | Feature | Focus | Status |
 | --- | --- | --- |
 | [Feature-27 — Detector tuning, capture status and nightly review](#feature-27--detector-tuning-capture-status-and-nightly-review) | Explain detector feedback, show what is being saved, review a night's coverage and candidates, and validate tuning on earthshine | Item 3 (nightly review) implemented; items 1 and 2 proposed |
-| [Feature-66 — Evidence integrity and unambiguous observing state](#feature-66--evidence-integrity-and-unambiguous-observing-state) | Preserve correct times and provenance, keep capture and guiding bounded, and make the window describe the state that is actually running | Proposed |
+| [Feature-66 — Evidence integrity and unambiguous observing state](#feature-66--evidence-integrity-and-unambiguous-observing-state) | Preserve correct times and provenance, keep capture and guiding bounded, and make the window describe the state that is actually running | Approved items implemented |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -474,6 +474,10 @@ The numbers below follow the eleven scenarios above. This update supersedes earl
 9. **Sky time-lapse PNG saved when its index fails (§10).** Deferred.
 10. **Pending replay Start (GUI review).** Agreed. Bind Start to the selected source and file. While the request is pending, show **Reading index for A…**, disable repeat Start and offer **Cancel start**. Changing the source or file cancels the queued Start. The new source starts only after its own explicit Start request. [Pending start and index completion](src/ui/mainwindow.cpp#L3987)
 11. **Recursive directory links (§11).** Deferred. The reproduced case included repeated rows and files reached through an excluded folder.
+
+#### Implementation of the approved items
+
+Items 1–6 and 10 are implemented. The window shows when it is finishing a session, waiting for the mount, waiting for fresh guide frames, or reading a recording index. The test suite checks a camera stall during calibration, a live clock correction during capture, an undated replay and export, evidence writing after Stop, mount completion, the live camera control lock, and cancellation of a pending playback Start. The guide threshold starts at the larger of 2 seconds and three normal frame intervals. Long exposures and mount driver delays still need a check on physical hardware.
 
 ---
 

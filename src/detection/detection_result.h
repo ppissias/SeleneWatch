@@ -73,6 +73,8 @@ struct DetectionSummary
     DetectionSettings settings;
     uint64_t frameIndex{0};
     std::chrono::system_clock::time_point time{};
+    bool timestampKnown{true};
+    bool fallbackTiming{false};
     double noiseFloor{0.5};
     double peakSigma{0};
     double peakAdu{0};
@@ -111,11 +113,11 @@ struct DetectionSummary
     int stabilizationLockHeight{0};
 };
 
-// A compact reading for the live history plot, timestamped by the source.
+// A compact reading for the live history plot, on the source's interval clock.
 // With darkening, the deepest fall and the pixels that fell by K.
 struct DetectionHistoryPoint
 {
-    std::chrono::system_clock::time_point time;
+    std::chrono::nanoseconds time;
     double peakSigma{0};
     int brightPixels{0};
 };

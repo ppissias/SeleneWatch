@@ -195,6 +195,8 @@ QString guidingText(const GuideStatus& guide)
 {
     QString text = guideModeName(guide.mode);
     text[0] = text[0].toUpper();
+    if (guide.mode == GuideMode::Idle && guide.pulseInFlight)
+        text = guide.mountNotResponding ? "Pulse completion unknown" : "Waiting for current pulse to finish";
     if (guide.mode == GuideMode::Guiding)
         text = QString("<b>Guiding</b>: RA error %1 px, Dec error %2 px")
                    .arg(signedPixels(guide.raErrorPixels), signedPixels(guide.decErrorPixels));
@@ -648,7 +650,7 @@ GuidingPanel::GuidingPanel(QWidget* parent)
     connect(connectButton_, &QPushButton::clicked, this, &GuidingPanel::connectRequested);
     connect(disconnectButton_, &QPushButton::clicked, this, &GuidingPanel::disconnectRequested);
     connect(calibrateButton_, &QPushButton::clicked, this, &GuidingPanel::calibrateRequested);
-    connect(guideButton_, &QPushButton::clicked, this, [this] { emit guidingRequested(mode_ != GuideMode::Guiding); });
+    connect(guideButton_, &QPushButton::clicked, this, [this] { emit guidingRequested(mode_ == GuideMode::Idle); });
     connect(tolerance_, &QDoubleSpinBox::valueChanged, this, [this] {
         updateTolerance();
         emit toleranceChanged();
@@ -674,6 +676,7 @@ void GuidingPanel::setStatus(const GuiderStatus& status)
     const LockStatus& lock = status.lock;
     const GuideStatus& guide = status.guide;
     locked_ = lock.state != LockState::Off;
+    readyLock_ = lock.state == LockState::Locked && !guide.framesStale && !guide.pulseInFlight;
     connected_ = guide.mountConnected;
     mode_ = guide.mode;
     calibrated_ = guide.calibration.has_value();
@@ -694,8 +697,12 @@ void GuidingPanel::setStatus(const GuiderStatus& status)
     mountState_->setText(mountText(guide));
     calibration_->setText(calibrationText(guide));
     guiding_->setText(guidingText(guide));
-    guideMessage_->setText(QString::fromStdString(guide.message));
-    guideMessage_->setVisible(!guide.message.empty());
+    const QString reason = guide.framesStale
+        ? QString("Waiting for fresh camera frames · last frame %1 s ago. %2")
+            .arg(guide.lastFrameAge, 0, 'f', 1).arg(QString::fromStdString(guide.message))
+        : QString::fromStdString(guide.message);
+    guideMessage_->setText(reason);
+    guideMessage_->setVisible(!reason.isEmpty());
 
     // Update live instrument header metrics and 2D drift bullseye plot.
     if (lock.state == LockState::Off)
@@ -745,6 +752,12 @@ void GuidingPanel::setStatus(const GuiderStatus& status)
     updateTolerance();
 }
 
+void GuidingPanel::setMountStartBlocked(bool blocked)
+{
+    mountStartBlocked_ = blocked;
+    updateMountControls();
+}
+
 void GuidingPanel::updateMountControls()
 {
     const bool ascom = mountKind() == MountKind::Ascom;
@@ -754,9 +767,11 @@ void GuidingPanel::updateMountControls()
     chooseButton_->setEnabled(ascom && ascomAvailable_ && !connected_);
     connectButton_->setEnabled(!connected_ && (!ascom || (ascomAvailable_ && !driver_->property("progId").toString().isEmpty())));
     disconnectButton_->setEnabled(connected_);
-    calibrateButton_->setEnabled(connected_ && locked_ && mode_ != GuideMode::Calibrating);
-    guideButton_->setText(mode_ == GuideMode::Guiding ? "Stop guiding" : "Start guiding");
-    guideButton_->setEnabled(mode_ == GuideMode::Guiding || (connected_ && locked_ && calibrated_ && mode_ == GuideMode::Idle));
+    const bool ready = connected_ && readyLock_ && !mountStartBlocked_;
+    calibrateButton_->setEnabled(ready && mode_ == GuideMode::Idle);
+    guideButton_->setText(mode_ == GuideMode::Calibrating ? "Cancel calibration"
+        : mode_ == GuideMode::Guiding ? "Stop guiding" : "Start guiding");
+    guideButton_->setEnabled(mode_ != GuideMode::Idle || (ready && calibrated_));
 }
 
 void GuidingPanel::updateTolerance()

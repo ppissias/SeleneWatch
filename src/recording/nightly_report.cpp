@@ -125,7 +125,9 @@ TriggerPoint pointOf(const QString& trigger)
 {
     const QString line = " " + trigger;
     TriggerPoint point;
-    point.time = timePoint(field(line, "trigger_time")).value_or(Clock::time_point{});
+    if (const auto utc = timePoint(field(line, "trigger_time"))) point.time = *utc;
+    else point.time = Clock::time_point{} + std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<double>(field(line, "relative_s").toDouble()));
     point.frameIndex = field(line, "trigger_frame_index").toULongLong();
     const QString kind = field(line, "kind");
     if (kind == "manual") point.change = TriggerPoint::Change::Manual;
@@ -212,7 +214,11 @@ Journal journal(QFile& file)
 {
     Journal j;
     const auto addException = [&](const QString& line, const QString& reason) {
-        QStringList details{line.section(' ', 0, 0), reason};
+        QString when = line.section(' ', 0, 0);
+        if (const auto offset = field(line, "relative_s"); !offset.isEmpty())
+            when += " (+" + offset + " s)";
+        if (field(line, "timing_estimated") == "yes") when += " (estimated)";
+        QStringList details{when, reason};
         details.append(artifactLabels(line));
         j.exceptions << details.join(" · ");
     };
@@ -697,7 +703,10 @@ void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool incl
     for (const QString& t : clip.triggers)
     {
         const QString line = " " + t;
-        out << "<li>" << h(field(line,"trigger_time")) << " · " << h(field(line,"kind"));
+        out << "<li>" << h(field(line,"trigger_time"));
+        if (const auto offset = field(line, "relative_s"); !offset.isEmpty()) out << h(" (+" + offset + " s)");
+        if (field(line, "timing_estimated") == "yes") out << " (estimated)";
+        out << " · " << h(field(line,"kind"));
         if (!field(line,"peak_sigma").isEmpty()) out << " · " << field(line,"peak_sigma").toDouble() << " σ · "
             << h(field(line,"bright_pixel_count")) << " px at " << h(field(line,"peak"));
         for (const QString& tag : artifactLabels(line)) out << " · " << h(tag);

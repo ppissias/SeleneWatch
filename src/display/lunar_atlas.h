@@ -168,7 +168,8 @@ struct LunarAtlasRecordingSnapshot
     QImage baseImage;
     LunarAtlasOverlay overlay;
     std::optional<double> arcsecPerPixel;
-    std::chrono::system_clock::time_point capturedAt{};
+    std::optional<std::chrono::system_clock::time_point> capturedAt;
+    QString relativeSeconds;
 };
 
 // Aligned, stretched JPEGs prepared from a burst or clip of lunar frames for plate solving.

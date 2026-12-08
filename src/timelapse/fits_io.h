@@ -3,6 +3,7 @@
 #include <QtCore/QString>
 
 #include <chrono>
+#include <optional>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@ struct FitsMetadata
     std::chrono::system_clock::time_point dateObs{};
     std::chrono::system_clock::time_point dateAvg{};
     std::chrono::system_clock::time_point dateEnd{};
+    std::optional<double> sourceRelativeSeconds; // Start of an undated capture window, in source seconds.
     double exptimeSeconds{0};
     double gain{0};
     bool hasGain{false};

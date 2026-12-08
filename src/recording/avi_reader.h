@@ -56,6 +56,7 @@ public:
     [[nodiscard]] uint64_t frameNumber(int index) const override;
     [[nodiscard]] std::chrono::system_clock::time_point frameTime(int index) const override;
     [[nodiscard]] bool hasAbsoluteTime() const override;
+    [[nodiscard]] bool usesFallbackRate() const override { return rateSource_ == RateSource::Window; }
     [[nodiscard]] StreamInfo describe() const override;
     bool readFrame(int index, Frame& frame, std::string& error) override;
 

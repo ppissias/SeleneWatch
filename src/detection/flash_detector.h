@@ -167,7 +167,7 @@ private:
     int bits_{0};
     BitAlignment alignment_{BitAlignment::Low};
     BayerPattern bayer_{BayerPattern::None};
-    std::chrono::system_clock::time_point previousTime_{};
+    std::optional<std::chrono::nanoseconds> previousTime_;
     double frameInterval_{0};
     bool awaitingUpdate_{false};
     FrameShift lastShift_{};

@@ -277,6 +277,11 @@ void Guider::publish()
         guide.unplannedStops = unplannedStops_;
         guide.trackingStops = trackingStops_;
         guide.trackingStopResult = trackingStopResult_;
+        guide.trackingStopConfirmed = trackingStopConfirmed_;
+        const auto now = std::chrono::steady_clock::now();
+        guide.framesStale = lastFrame_.has_value() && !freshFrames(now);
+        guide.lastFrameAge = lastFrame_ ? std::chrono::duration<double>(now - lastFrameArrival_).count() : 0;
+        guide.pulseInFlight = pulseInFlight_;
     }
     if (statusChanged_ && !notifyPending_.exchange(true)) statusChanged_();
 }
@@ -300,16 +305,30 @@ void Guider::log(const QString& lines, bool recording)
 
 void Guider::noteFrame(const Frame& frame)
 {
-    if (lastFrame_ && frame.frameIndex > lastFrame_->first && frame.timestamp > lastFrame_->second)
+    lastFrameArrival_ = frame.steadyTimestamp == std::chrono::steady_clock::time_point{}
+        ? std::chrono::steady_clock::now() : frame.steadyTimestamp;
+    const auto time = frame.intervalTime();
+    if (lastFrame_ && frame.frameIndex > lastFrame_->first && time > lastFrame_->second
+        && !staleSince_)
     {
-        const double seconds = std::chrono::duration<double>(frame.timestamp - lastFrame_->second).count();
+        const double seconds = std::chrono::duration<double>(time - lastFrame_->second).count();
         frameIntervals_.push_back(seconds / static_cast<double>(frame.frameIndex - lastFrame_->first));
         while (frameIntervals_.size() > 15) frameIntervals_.pop_front();
         std::vector<double> sorted(frameIntervals_.begin(), frameIntervals_.end());
         std::sort(sorted.begin(), sorted.end());
         frameInterval_ = sorted[sorted.size() / 2];
     }
-    lastFrame_ = std::pair{frame.frameIndex, frame.timestamp};
+    lastFrame_ = std::pair{frame.frameIndex, time};
+}
+
+double Guider::frameStaleAfter(double normalInterval)
+{
+    return std::max(2.0, 3 * normalInterval);
+}
+
+bool Guider::freshFrames(std::chrono::steady_clock::time_point now) const
+{
+    return lastFrame_ && std::chrono::duration<double>(now - lastFrameArrival_).count() < frameStaleAfter(std::max(frameInterval_, liveExposure_.load()));
 }
 
 GuideObservation Guider::observation(const MountState& state) const
@@ -373,6 +392,11 @@ void Guider::disconnectMount(bool recording)
 {
     if (!mount_) return;
     stopActivity("The mount was disconnected.", recording);
+    if (pulseInFlight_)
+    {
+        pulseInFlight_ = false;
+        log(hostTime() + " guide_pulse_completion_unknown\n", recording);
+    }
     const std::string name = mount_->name();
     try
     {
@@ -392,6 +416,7 @@ void Guider::stopTracking(bool recording)
 {
     stopActivity("The session ended.", recording);
     std::string result;
+    trackingStopConfirmed_ = false;
     if (!mount_)
     {
         result = "no mount is connected";
@@ -404,6 +429,7 @@ void Guider::stopTracking(bool recording)
             if (!mountState_.tracking)
             {
                 result = "the mount was already not tracking";
+                trackingStopConfirmed_ = true;
             }
             else if (!mountState_.canSetTracking)
             {
@@ -413,6 +439,7 @@ void Guider::stopTracking(bool recording)
             {
                 mountCall([&] { mount_->stopTracking(); });
                 mountState_ = mountCall([&] { return mount_->state(); });
+                trackingStopConfirmed_ = !mountState_.tracking;
                 result = mountState_.tracking ? "the mount still reports tracking" : "tracking stopped";
             }
             mountError_.clear();
@@ -490,6 +517,11 @@ void Guider::handleMountRequests(Requests& requests, bool recording)
         return;
     }
     const GuideObservation o = observation(mountState_);
+    if (!freshFrames(o.now) || pulseInFlight_ || mountState_.pulseGuiding)
+    {
+        message_ = (pulseInFlight_ || mountState_.pulseGuiding) ? "Wait for the current mount pulse to finish." : "Waiting for fresh camera frames.";
+        return;
+    }
 
     if (wantsCalibration)
     {
@@ -546,6 +578,17 @@ void Guider::execute(const GuideDecision& decision, bool calibration, bool recor
     if (decision.restartEstimate) tracker_.restartEstimate();
     if (!decision.pulse) return;
     const GuidePulse pulse = *decision.pulse;
+    const auto sent = std::chrono::steady_clock::now();
+    {
+        std::lock_guard lock(mutex_);
+        if (requests_.end || requests_.stopTracking || requests_.disconnect || requests_.unlock
+            || (requests_.guide && !*requests_.guide) || !freshFrames(sent)) return;
+        // Claim the dispatch before releasing the request lock. A Stop after this
+        // point can prevent further pulses while this self-ending pulse is tracked.
+        pulseInFlight_ = true;
+    }
+    pulseEndsAt_ = sent + std::chrono::milliseconds{pulse.milliseconds};
+    publish();
     const LockStatus& lock = tracker_.status();
     try
     {
@@ -561,6 +604,8 @@ void Guider::execute(const GuideDecision& decision, bool calibration, bool recor
     lastPulse_ = pulse;
     lastPulseTime_ = std::chrono::system_clock::now();
     const double settle = calibration ? Calibrator::kSettleSeconds : GuideController::Settings{}.settleSeconds;
+    pulseSettledAt_ = std::max(pulseEndsAt_, std::chrono::steady_clock::now())
+        + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(settle));
     QString line = utcText(lastPulseTime_)
         + QString(" guide_pulse purpose=%1 direction=%2 ms=%3")
               .arg(calibration ? "calibration" : "guiding", guideDirectionName(pulse.direction)).arg(pulse.milliseconds)
@@ -583,30 +628,95 @@ bool Guider::stepMount(bool recording)
 {
     if (!mount_) return false;
     const auto now = std::chrono::steady_clock::now();
-    if (mode_ == GuideMode::Idle && std::chrono::duration<double>(now - lastStateRead_).count() < kIdleStateSeconds) return false;
+    if (mode_ == GuideMode::Idle && !pulseInFlight_ && std::chrono::duration<double>(now - lastStateRead_).count() < kIdleStateSeconds) return false;
     try
     {
         mountState_ = mountCall([&] { return mount_->state(); });
         lastStateRead_ = now;
         mountError_.clear();
+        if (pulseInFlight_ && now >= pulseEndsAt_ && !mountState_.pulseGuiding)
+        {
+            pulseInFlight_ = false;
+            log(hostTime() + " guide_pulse_finished\n", recording);
+        }
+        else if (pulseInFlight_ && std::chrono::duration<double>(now - pulseEndsAt_).count() > Calibrator::kPulseOverrunSeconds)
+        {
+            pulseInFlight_ = false;
+            const std::string problem = "The mount still reports a pulse after its expected end.";
+            log(hostTime() + " guide_pulse_completion_unknown\n", recording);
+            if (mode_ == GuideMode::Idle) message_ = problem;
+            else stopActivity(problem, recording, true);
+        }
     }
     catch (const std::exception& error)
     {
         lastStateRead_ = now;
         mountError_ = error.what();
+        if (pulseInFlight_ && now >= pulseEndsAt_)
+        {
+            pulseInFlight_ = false;
+            log(hostTime() + " guide_pulse_completion_unknown\n", recording);
+        }
         stopActivity(std::string("The mount did not answer: ") + error.what(), recording, true);
         return true;
     }
 
-    // Safety rule 5: a calibration holds for the side of pier it was made on.
-    if (calibration_ && mode_ != GuideMode::Guiding && mountState_.pierSide != calibration_->pierSide)
+    // A pier change invalidates calibration even when no new camera measurement arrives.
+    if (calibration_ && mountState_.pierSide != calibration_->pierSide)
     {
         calibration_.reset();
-        message_ = "The mount changed its side of pier; the calibration was discarded. Calibrate again.";
+        const std::string reason = "The mount changed its side of pier. Calibrate again.";
+        if (mode_ == GuideMode::Guiding) stopActivity(reason, recording, true);
+        else message_ = reason;
         log(hostTime() + " guide_calibration_discarded reason=\"pier side changed\"\n", recording);
     }
 
     const GuideObservation o = observation(mountState_);
+    if (mode_ == GuideMode::Idle)
+    {
+        if (o.locked && freshFrames(o.now)) staleSince_.reset();
+        return true;
+    }
+    if (const auto refusal = mountRefusal(mountState_); !refusal.empty())
+    {
+        stopActivity(refusal, recording, true);
+        return true;
+    }
+    if (!freshFrames(o.now))
+    {
+        if (!staleSince_)
+        {
+            staleSince_ = o.now;
+            tracker_.reacquire();
+            message_ = "Waiting for fresh camera frames.";
+            log(hostTime() + " guide_frames_stale\n", recording);
+        }
+        if (mode_ == GuideMode::Calibrating)
+            stopActivity("Calibration stopped: camera frames are stale. Calibrate again.", recording);
+        else if (std::chrono::duration<double>(o.now - *staleSince_).count() >= tracker_.searchSeconds())
+            stopActivity("Camera frames did not recover within the guiding grace period.", recording, true);
+        return true;
+    }
+    if (mode_ == GuideMode::Calibrating && !o.locked)
+    {
+        stopActivity("Calibration stopped: the feature lock was lost. Lock again before calibrating.", recording);
+        return true;
+    }
+    if (staleSince_)
+    {
+        if (std::chrono::duration<double>(o.now - *staleSince_).count() >= tracker_.searchSeconds())
+        {
+            stopActivity("Camera frames did not recover within the guiding grace period.", recording, true);
+            return true;
+        }
+        if (!o.locked) return true;
+        staleSince_.reset();
+        message_.clear();
+        log(hostTime() + " guide_frames_resumed\n", recording);
+    }
+    if (pulseInFlight_ || o.mount.pulseGuiding || measurementArrival_ <= steppedMeasurement_ || measurementArrival_ < pulseSettledAt_)
+        return true;
+    steppedMeasurement_ = measurementArrival_;
     if (mode_ == GuideMode::Calibrating)
     {
         execute(calibrator_->step(o), true, recording);
@@ -698,19 +808,27 @@ void Guider::run(std::stop_token stopToken)
             {
                 tracker_.discontinuity();
                 lastFrame_.reset();
+                measurementArrival_ = {};
+                steppedMeasurement_ = {};
+                staleSince_.reset();
+                frameIntervals_.clear();
+                frameInterval_ = 0;
             }
-            if (frame)
+            if (frame && (!lastFrame_ || frame->frameIndex > lastFrame_->first || requests.lock))
             {
                 noteFrame(*frame);
                 if (requests.lock)
                 {
-                    tracker_.lock(*frame, *requests.lock);
+                    if (tracker_.lock(*frame, *requests.lock)) measurementArrival_ = lastFrameArrival_;
+                    staleSince_.reset();
                     locked = true;
                 }
                 else
                 {
                     const LockState state = tracker_.status().state;
                     measured = tracker_.step(*frame);
+                    if (measured && tracker_.status().lastMatch && tracker_.status().lastMatch->valid)
+                        measurementArrival_ = lastFrameArrival_;
                     // A layout change releases the lock inside step.
                     unlocked = unlocked || (state != LockState::Off && tracker_.status().state == LockState::Off);
                 }
@@ -772,8 +890,9 @@ void Guider::logLock(const LockStatus& before, const LockStatus& after, bool loc
         lastLogTime_.reset();
         return;
     }
-    const QString time = utcText(after.frameTime);
-    const QString frame = QString(" frame=%1").arg(after.frameIndex);
+    const QString time = captureUtcText(after.frameTime, after.timestampKnown);
+    QString frame = QString(" frame=%1").arg(after.frameIndex);
+    if (!after.timestampKnown) frame += " relative_s=" + sourceOffsetText(after.frameTime);
     QString lines;
     if (unlocked && before.state != LockState::Off)
         lines += time + " guide_unlock" + frame + " reason=" + quotedText(after.message) + "\n";
@@ -792,7 +911,7 @@ void Guider::logLock(const LockStatus& before, const LockStatus& after, bool loc
         {
             lines += time + " guide_refused" + frame + " reason=" + quotedText(after.message) + "\n";
         }
-        lastLogTime_ = after.frameTime;
+        lastLogTime_ = after.intervalTime;
     }
     if (!measured)
     {
@@ -809,8 +928,8 @@ void Guider::logLock(const LockStatus& before, const LockStatus& after, bool loc
     {
         lines += time + QString(" guide_template_refresh count=%1").arg(after.templateRefreshes) + frame + "\n";
     }
-    const bool due = !lastLogTime_ || after.frameTime < *lastLogTime_
-        || after.frameTime - *lastLogTime_ >= std::chrono::seconds{1};
+    const bool due = !lastLogTime_ || after.intervalTime < *lastLogTime_
+        || after.intervalTime - *lastLogTime_ >= std::chrono::seconds{1};
     if (due && after.lastMatch)
     {
         const LockMatch& match = *after.lastMatch;
@@ -823,8 +942,8 @@ void Guider::logLock(const LockStatus& before, const LockStatus& after, bool loc
                       ? " estimate_dx=" + signedValue(after.estimateDx, 2) + " estimate_dy=" + signedValue(after.estimateDy, 2)
                       : QString(" estimate=none"))
             + QString(" samples=%1\n").arg(after.estimateSamples);
-        lastLogTime_ = after.frameTime;
-        if (recording)
+        lastLogTime_ = after.intervalTime;
+        if (after.timestampKnown)
         {
             // Kept by the writer so a clip can say what guiding was doing at its trigger.
             GuideStateRecord record;

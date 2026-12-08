@@ -30,6 +30,7 @@ public:
     // Lock at selection needs a running stream and a selected pixel; Draw
     // lock box needs a running stream.
     void setAvailable(bool running, bool pixelSelected);
+    void setMountStartBlocked(bool blocked);
     // Feature-28: whether the next drag on the preview draws the lock box.
     void setDrawingLock(bool on);
     [[nodiscard]] bool drawingLock() const;
@@ -111,6 +112,8 @@ private:
     QLabel* guideMessage_;
 
     bool locked_{false};
+    bool readyLock_{false};
+    bool mountStartBlocked_{false};
     bool connected_{false};
     bool ascomAvailable_{false};
     GuideMode mode_{GuideMode::Idle};

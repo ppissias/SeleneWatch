@@ -77,10 +77,10 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
             clip_.frames.push_back(frame); ++clip_.framesAfter;
             clip_.payloadBytes += frame->data.capacity();
         }
-        else beginClip(currentTrigger(detector_.candidates().front(),false));
+        else beginClip(currentTrigger(detector_.candidates().front(), *frame, false));
         for (size_t i=0;i<detector_.candidates().size();++i)
         {
-            const auto trigger=currentTrigger(detector_.candidates()[i],false);
+            const auto trigger=currentTrigger(detector_.candidates()[i], *frame, false);
             if (!starting || i>0)
                 clip_.triggers.push_back(trigger);
             if (onCandidate_) onCandidate_();
@@ -94,15 +94,16 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
     if (collecting_)
     {
         rememberPeak(*frame);
-        if (detector_.summary().newlyReleased) clip_.releases.push_back({frame->frameIndex, frame->timestamp});
-        if (firing) lastFiringTime_ = frame->timestamp;
-        const double quiet = std::chrono::duration<double>(frame->timestamp - lastFiringTime_).count();
-        const double after = std::chrono::duration<double>(frame->timestamp - clip_.triggers.front().triggerTime).count();
+        if (detector_.summary().newlyReleased) clip_.releases.push_back({frame->frameIndex, frame->timestamp, frame->timestampKnown});
+        if (firing) lastFiringTime_ = frame->intervalTime();
+        const double quiet = std::chrono::duration<double>(frame->intervalTime() - lastFiringTime_).count();
+        const double after = std::chrono::duration<double>(frame->intervalTime() - clip_.triggers.front().intervalTime).count();
         if (quiet >= captureSettings_.postSeconds) handOff("post-event interval complete");
         else if (after >= captureSettings_.maxPostSeconds || clip_.payloadBytes >= maxClipBytes_)
         {
-            const bool manualTail = manualTail_ && std::chrono::duration<double>(frame->timestamp-manualTail_->triggerTime).count()<captureSettings_.postSeconds;
+            const bool manualTail = manualTail_ && std::chrono::duration<double>(frame->intervalTime()-manualTail_->intervalTime).count()<captureSettings_.postSeconds;
             const auto previous = clip_.triggers.front().triggerTime;
+            const bool previousTimeKnown = clip_.triggers.front().timestampKnown;
             // On the Moon each clip of a long event starts with its own
             // history, so it stands on its own. In Sky mode an aircraft can
             // stay for minutes, so the next clip starts after this one.
@@ -110,8 +111,8 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
             handOff(after >= captureSettings_.maxPostSeconds ? "maximum post-event interval" : "clip memory allowance");
             if (firing)
             {
-                beginClip(currentTrigger(detector_.summary(),true), withHistory);
-                clip_.continuesClipTriggeredAt = previous;
+                beginClip(currentTrigger(detector_.summary(), *frame, true), withHistory);
+                if (previousTimeKnown) clip_.continuesClipTriggeredAt = previous;
                 if (withHistory) rememberPeak(*frame);
             }
             if (manualTail)
@@ -120,12 +121,14 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
                 auto continuation=*manualTail_;
                 continuation.continuesPreviousClip=true;
                 continuation.triggerFrameIndex=frame->frameIndex; continuation.triggerTime=frame->timestamp;
+                continuation.timestampKnown = frame->timestampKnown;
+                continuation.intervalTime = frame->intervalTime();
                 if (collecting_) clip_.triggers.push_back(continuation);
                 else
                 {
                     beginClip(continuation, withHistory);
-                    clip_.continuesClipTriggeredAt = previous;
-                    lastFiringTime_=manualTail_->triggerTime;
+                    if (previousTimeKnown) clip_.continuesClipTriggeredAt = previous;
+                    lastFiringTime_=manualTail_->intervalTime;
                 }
             }
         }
@@ -157,10 +160,13 @@ bool EventCapture::saveNow(std::chrono::system_clock::time_point requestedAt)
     trigger.onsetFrameIndex=trigger.triggerFrameIndex=frame.frameIndex;
     trigger.triggerTime=frame.timestamp;
     trigger.requestSourceTime=frame.timestamp;
+    trigger.timestampKnown = trigger.requestSourceTimeKnown = frame.timestampKnown;
+    trigger.intervalTime = frame.intervalTime();
+    trigger.fallbackTiming = frame.fallbackTiming;
     if (collecting_) clip_.triggers.push_back(trigger);
     else beginClip(trigger);
     manualTail_=trigger;
-    lastFiringTime_=frame.timestamp;
+    lastFiringTime_=frame.intervalTime();
     return true;
 }
 
@@ -175,12 +181,15 @@ void EventCapture::beginClip(const ClipTrigger& trigger, bool withHistory)
     for (const auto& frame : clip_.frames) clip_.payloadBytes += frame->data.capacity();
     clip_.triggers.push_back(trigger);
     clip_.framesBefore = clip_.frames.empty() ? 0 : static_cast<int>(clip_.frames.size()) - 1;
-    lastFiringTime_ = trigger.triggerTime;
+    lastFiringTime_ = trigger.intervalTime;
 }
 
-ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, bool continuation) const
+ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, const Frame& frame, bool continuation) const
 {
     ClipTrigger trigger{measured.onsetFrameIndex, measured.frameIndex, measured.time, measured.brightPixels, continuation};
+    trigger.timestampKnown = frame.timestampKnown;
+    trigger.intervalTime = frame.intervalTime();
+    trigger.fallbackTiming = frame.fallbackTiming;
     trigger.settings = measured.settings;
     trigger.peakSigma = measured.peakSigma; trigger.noiseFloor = measured.noiseFloor;
     trigger.peakX = measured.peakX; trigger.peakY = measured.peakY;

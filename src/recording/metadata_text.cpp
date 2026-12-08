@@ -21,6 +21,16 @@ QString utcText(std::chrono::system_clock::time_point time)
     return utcDateTime(time).toString(Qt::ISODateWithMs);
 }
 
+QString captureUtcText(std::chrono::system_clock::time_point time, bool known)
+{
+    return known ? utcText(time) : QStringLiteral("unknown");
+}
+
+QString sourceOffsetText(std::chrono::system_clock::time_point time)
+{
+    return QString::number(std::chrono::duration<double>(time.time_since_epoch()).count(), 'f', 6);
+}
+
 QString orUnknown(const std::string& text)
 {
     return text.empty() ? QString("unknown") : QString::fromStdString(text);

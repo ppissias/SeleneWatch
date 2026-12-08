@@ -136,7 +136,7 @@ Spin boxes, sliders and closed lists ignore the mouse wheel, so scrolling a pane
    - **A camera.** Press **Refresh cameras** in its panel and choose your camera.
    - **Recording file**, then **Open…**: a SER file, or an uncompressed AVI. When FireCapture's log file is beside it, its start time, exposure, gain and frame rate are used. **Speed** plays it in real time or as fast as possible. Tick **Loop first … s** to repeat the start of the recording and choose how each lap transitions: **Reset each lap** restarts the detector and history at every wrap, **Continuous (ping-pong)** plays forward and backward with no jump at the ends so the detector, history and auto-tune run as one uninterrupted stream, and **Continuous (wrap)** wraps back to the start without resetting the detector.
    - **Synthetic** (with **View → Testing tools** on): a cratered Moon, or a starry sky with a horizon, depending on what you watch. Useful for practice without hardware.
-2. Press **Start preview**. Nothing is saved in Preview unless you press **Record**.
+2. Press **Start preview**. Nothing is saved in Preview unless you press **Record**. While a recording's index is being read, **Cancel start** clears the request. Choosing another file or source also clears it. Start the new source when you are ready.
 3. In the camera's panel, set **Exposure**, **Gain**, **Offset** and the other controls with their sliders or by typing a value. When a camera is first connected, SeleneWatch starts its speed and USB bandwidth / USB traffic controls at their fastest settings for maximum frame rate (you can lower them if a shared USB hub drops frames). **Exposure range** sets the slider's steps for what you watch (**Planetary**, up to 20 ms; **Fast**, 5 to 100 ms; **Sky**, 50 ms to 5 s), and changes by itself when you change what you watch. Changes reach the camera within a moment; the detector then relearns the background for a few seconds (**Settling**). Changing the raw format, the binning, or a typed region of interest needs **Apply settings**, which restarts Preview briefly.
    - **Region of interest:** **Draw ROI** and drag a box on the image to crop the sensor to it at once; or choose a centred crop under **ROI preset**; **Center** centres the crop and **Full** returns to the whole sensor. Each camera's own rules for crop sizes are applied for you.
    - **RAW16** keeps every bit the camera delivers.
@@ -184,7 +184,7 @@ The **Ends** row above the image says when Monitoring or a time-lapse will end b
 - **When it ends:** at a local time; after a duration; **at dawn**, when the Sun rises above an altitude (−10° unless you change it); or, for the Moon, **when the Moon is below** an altitude (10°). Tick any of them: the first one met ends the session. Dawn and the Moon need the site's position ([1.4](#14-your-site-and-instrument)).
 - **What the mount does then** (with a mount connected): **Stops tracking** or **Keeps tracking**. SeleneWatch asks the first time. On a German equatorial mount, hours of tracking unattended can turn the telescope into the pier, so if it keeps tracking, set the limits in the mount's driver. SeleneWatch never slews or parks the mount.
 
-A session also ends by itself when the camera fails, when the disk reaches its reserve, or when guiding is lost ([chapter 6](#6-feature-lock-and-guiding)). The clip in hand, any recording and the report are finished first, the camera is closed, and the mount does what you chose. The reason is recorded with the session. **When you press Stop yourself**, the mount is left as it is: you are there.
+A session also ends by itself when the camera fails, when the disk reaches its reserve, or when guiding is lost ([chapter 6](#6-feature-lock-and-guiding)). After capture stops, **Finishing previous session…** shows which files or reports are still being prepared. Start becomes available when that work has finished. **Waiting for mount to stop tracking** blocks mount-dependent starts while the mount command is pending. If its result is uncertain, check the mount and acknowledge the warning. The reason and the mount result are recorded with the session. **When you press Stop yourself**, the mount is left as it is.
 
 ### 1.9 Checking on SeleneWatch from your phone
 
@@ -555,6 +555,8 @@ For the Moon and the planets. Even with the mount tracking, the Moon drifts slow
 
 **What guiding never does.** It sends only guide pulses: no slews, syncs or parks. It stops by itself if the lock is lost, tracking stops, the mount flips, corrections stop working, or it would pulse too much. While guiding, a stop like this ends the session too ([1.8](#18-ending-a-session-by-itself)); stopping guiding yourself ends nothing. Every correction is recorded, and a candidate that happens during a correction is marked as such.
 
+If frames stop arriving, **Waiting for fresh camera frames** shows how old the last frame is. Further pulses wait for a fresh measurement after settling. Stalled calibration stops and can be restarted explicitly. Guiding resumes if it finds a valid lock within **Lock lost after**, or ends the guided session when that period expires.
+
 ### Guiding controls
 
 | Control | What it does |
@@ -609,7 +611,11 @@ SeleneWatch aligns images in three places: **Guiding**, **Live detection stabili
 - **Unlimited**, or a number of frames after which it stops by itself. While recording, the button turns into a red **Stop** that shows how long the recording is.
 - **Session → Schedule a recording…** records from a time you set, for a number of seconds, by the frames' own times. It starts and stops on the exact frames, while Monitoring runs. Pressing the recording's **Stop** button or hitting a write error or disk limit clears the schedule that started it. Start a little before the predicted time.
 
-Recordings made while monitoring are kept with that session; those made in Preview, under `recordings` in the output folder. If the disk gets too slow or too full, the recording stops cleanly and says why.
+Camera settings lock from the Record request until the live recording closes. The sky exposure follower waits during this time. Display stretch, zoom and readbacks remain available. To change exposure, gain or framing, finish the recording, make the change, then record to a fresh file.
+
+Recordings made while monitoring are kept with that session. Those made in Preview go under `recordings` in the output folder. If the disk gets too slow or too full, the recording stops cleanly and says why.
+
+Undated SER and AVI files can still be played, scanned and copied. Reports show **Capture UTC unknown** with a relative offset, labelled estimated when the fallback frame rate was used. UTC scheduling needs a source with known capture UTC. For live capture, elapsed intervals follow a monotonic clock. If the PC clock jumps, frame UTC readings are retained and the session record flags the jump.
 
 ---
 

@@ -1623,7 +1623,7 @@ private slots:
 
             // Now open and start Recording 2 (0.26 s mirrored, same 640x640 dimensions) in the SAME window.
             win.selectRecording(ser2);
-            QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled() && win.findChild<QLabel*>("fileLabel")->text().contains(" frames, "), 5000);
             startBtn->click();
             QVERIFY2(!solutionLbl->text().contains("Center:"), "Starting a new recording must clear prior solve");
             QVERIFY2(!identifyBtn->isEnabled(), "Starting a new recording must disable Identify Moon immediately");

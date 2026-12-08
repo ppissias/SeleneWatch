@@ -52,6 +52,8 @@ struct LockStatus
     // The frame of the latest step.
     uint64_t frameIndex{0};
     std::chrono::system_clock::time_point frameTime{};
+    std::chrono::nanoseconds intervalTime{};
+    bool timestampKnown{false};
     // Why the lock was refused, ended, or lost. Empty otherwise.
     std::string message;
 };
@@ -101,6 +103,8 @@ public:
     // The next frame does not follow the last one (a loop restarting, or a
     // stream started again). The estimate starts afresh; the lock stays.
     void discontinuity();
+    // Require two agreeing matches after a frame delivery stall.
+    void reacquire();
 
     // The image has moved on purpose (a guide pulse): only matches from now
     // on count towards the estimate. The lock and its timers stay.
@@ -115,26 +119,26 @@ public:
 private:
     struct Offset
     {
-        std::chrono::system_clock::time_point time;
+        std::chrono::nanoseconds time;
         double dx, dy;
     };
 
-    void updateEstimate(std::chrono::system_clock::time_point now);
+    void updateEstimate(std::chrono::nanoseconds now);
     void clearEstimate();
 
     std::optional<FeatureLock> lock_;
     LockStatus status_;
     std::deque<Offset> offsets_;
     std::deque<Offset> driftOffsets_;
-    std::optional<std::chrono::system_clock::time_point> lastStep_;
-    std::chrono::system_clock::time_point lastValid_{};
-    std::chrono::system_clock::time_point searchingSince_{};
+    std::optional<std::chrono::nanoseconds> lastStep_;
+    std::chrono::nanoseconds lastValid_{};
+    std::chrono::nanoseconds searchingSince_{};
     // The first of two agreeing matches while searching.
     std::optional<LockMatch> candidate_;
     bool restart_{false};
     double searchSeconds_{kDefaultSearchSeconds};
     // Anchor offset accumulated across conservative Feature Lock template refreshes.
     double anchorDx_{0}, anchorDy_{0};
-    std::optional<std::chrono::system_clock::time_point> decaySince_;
-    std::optional<std::chrono::system_clock::time_point> lastRefresh_;
+    std::optional<std::chrono::nanoseconds> decaySince_;
+    std::optional<std::chrono::nanoseconds> lastRefresh_;
 };

@@ -1513,6 +1513,7 @@ QString formatLunarAtlasText(const LunarAtlasRecordingSnapshot& snapshot,
     out << "kind: lunar atlas recording annotation\n";
     if (!capturedUtc.isEmpty())
         out << "captured_utc: " << capturedUtc << "\n";
+    if (!snapshot.relativeSeconds.isEmpty()) out << "source_relative_s: " << snapshot.relativeSeconds << "\n";
     if (!recordingFolderName.isEmpty())
         out << "recording_folder: " << recordingFolderName << "\n";
     out << "frame_size: " << exp.frameWidth << "x" << exp.frameHeight << "\n";
@@ -1611,6 +1612,7 @@ QByteArray formatLunarAtlasJson(const LunarAtlasRecordingSnapshot& snapshot,
     root.insert(QStringLiteral("kind"), QStringLiteral("lunar atlas recording annotation"));
     if (!capturedUtc.isEmpty())
         root.insert(QStringLiteral("captured_utc"), capturedUtc);
+    if (!snapshot.relativeSeconds.isEmpty()) root.insert(QStringLiteral("source_relative_s"), snapshot.relativeSeconds);
     if (!recordingFolderName.isEmpty())
         root.insert(QStringLiteral("recording_folder"), recordingFolderName);
     root.insert(QStringLiteral("frame_size"), QJsonObject{

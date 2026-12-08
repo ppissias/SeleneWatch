@@ -241,6 +241,9 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     session_ = std::make_unique<Session>(this, outputRoot, std::move(notifications));
 
     setupStatusBar();
+    finishingTimer_ = new QTimer(this);
+    finishingTimer_->setInterval(150);
+    connect(finishingTimer_, &QTimer::timeout, this, [this] { updateControls(); updateStatusLabel(); });
     setupPreviewZoomBar();
     setupBlipControls();
     setupDetectionPanel();
@@ -307,7 +310,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
             camera && camera->controls() && camera->controls()->drawingRoi())
         {
             chooseDrawing(Drawing::None);
-            if (!session_->isRunning() || session_->mode() != Session::Mode::Preview || activeCamera() != camera)
+            if (!session_->cameraSettingsEditable() || activeCamera() != camera)
                 return;
             const AlignedRoi aligned = camera->controls()->setDrawnRoi(region);
             const QString note = aligned.adjusted
@@ -1205,6 +1208,13 @@ void MainWindow::checkSkyExposure(std::chrono::steady_clock::time_point now)
         detectionPanel_->showFollow("Follows the sky while a camera runs.");
         return;
     }
+    if (session_->recordingStartPending() || session_->recordingStatus().active
+        || (session_->mode() != Session::Mode::Monitoring && !session_->cameraSettingsEditable()))
+    {
+        skyExposureState_ = {};
+        detectionPanel_->showFollow("Paused while the camera settings are locked.");
+        return;
+    }
     // Feature-26: auto-tune measures one settled configuration at a time, so
     // the follower waits, and its hold starts afresh when it resumes.
     if (autoTuneMeasuring())
@@ -1320,7 +1330,7 @@ void MainWindow::updateViewportDrawButtons()
     const bool previewing = running && session_->mode() == Session::Mode::Preview;
     CameraFamilyPanel* selected = selectedCamera();
     const bool hasCameraRoi = selected && selected->controls() != nullptr;
-    const bool roiReady = hasCameraRoi && previewing && activeCamera() == selected;
+    const bool roiReady = hasCameraRoi && previewing && activeCamera() == selected && session_->cameraSettingsEditable();
 
     if (previewDrawLockButton_)
     {
@@ -1699,8 +1709,12 @@ void MainWindow::setupGuidingPanel()
     connect(guidingPanel_, &GuidingPanel::chooseDriverRequested, this, &MainWindow::onChooseMountDriver);
     connect(guidingPanel_, &GuidingPanel::connectRequested, this, &MainWindow::onConnectMount);
     connect(guidingPanel_, &GuidingPanel::disconnectRequested, this, [&guider] { guider.requestDisconnect(); });
-    connect(guidingPanel_, &GuidingPanel::calibrateRequested, this, [&guider] { guider.requestCalibration(); });
-    connect(guidingPanel_, &GuidingPanel::guidingRequested, this, [&guider](bool on) { guider.requestGuiding(on); });
+    connect(guidingPanel_, &GuidingPanel::calibrateRequested, this, [this, &guider] {
+        if (!mountStartBlocked() && session_->finishingWork().isEmpty()) guider.requestCalibration();
+    });
+    connect(guidingPanel_, &GuidingPanel::guidingRequested, this, [this, &guider](bool on) {
+        if (!on || (!mountStartBlocked() && session_->finishingWork().isEmpty())) guider.requestGuiding(on);
+    });
     connect(guidingPanel_, &GuidingPanel::toleranceChanged, this, [this] { sendTolerance(); saveGuidingSettings(); });
     connect(guidingPanel_, &GuidingPanel::correctionTuningChanged, this, [this, &guider] {
         guider.setCorrectionTuning(guidingPanel_->aggressivenessPercent() / 100.0, guidingPanel_->maxPulseMs());
@@ -1874,6 +1888,7 @@ void MainWindow::updateTimelapseWorkspaceUi()
 
 void MainWindow::onStartTimeLapse()
 {
+    if (mountStartBlocked() || !session_->finishingWork().isEmpty() || session_->recordingStartPending()) return;
     if (session_->timeLapseFinalizing())
     {
         showMessage("Wait for the previous time-lapse video to finish finalizing.", 4000);
@@ -2049,7 +2064,13 @@ void MainWindow::onTimeLapseFinished(const TimelapseFinishResult& result)
         });
         return;
     }
-    if (result.ok)
+    if (sessionRun_ && sessionRun_->timeLapse && sessionRun_->folder == result.sessionDir)
+    {
+        endSession(result.stopReason.isEmpty() ? QStringLiteral("the time-lapse stopped")
+            : QStringLiteral("the time-lapse stopped: ") + result.stopReason);
+        if (!result.exportResult.error.isEmpty()) showMessage(endNote_ + " " + result.exportResult.error);
+    }
+    else if (result.ok)
     {
         showMessage(QString("Time-lapse complete: %1 stacks (%2 skipped) saved to %3.")
             .arg(result.stacksCompleted).arg(result.periodsSkipped)
@@ -2408,6 +2429,7 @@ void MainWindow::onCameraSupport()
 
 void MainWindow::onScheduleRecording()
 {
+    const bool undated = recordingSelected() && preparedReader_ && !preparedReader_->hasAbsoluteTime();
     QDialog dialog(this);
     dialog.setWindowTitle("Schedule a recording");
     auto* form = new QFormLayout(&dialog);
@@ -2431,9 +2453,11 @@ void MainWindow::onScheduleRecording()
     form->addRow("For", seconds);
     auto* note = new QLabel("It runs while Monitoring, by the frames' times. For a predicted transit or "
         "occultation, start a little before the prediction.", &dialog);
+    if (undated) note->setText("A UTC schedule needs a source with known capture UTC. You can clear the existing schedule.");
     note->setWordWrap(true);
     form->addRow(note);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setEnabled(!undated);
     auto* clear = buttons->addButton("Clear the schedule", QDialogButtonBox::ResetRole);
     form->addRow(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -2671,6 +2695,7 @@ void MainWindow::checkLegacyEventsNotice()
 void MainWindow::onRecordClicked()
 {
     const bool recording = session_->recordingStatus().active;
+    if (!recording && (session_->recordingStartPending() || !session_->finishingWork().isEmpty())) return;
     if (!recording && !ensureOutputFolderReady("recording"))
     {
         updateControls();
@@ -2731,7 +2756,8 @@ void MainWindow::onRecordingChanged()
 void MainWindow::updateRecordButton()
 {
     const auto status = session_->recordingStatus();
-    recordButton_->setText(status.active ? "Stop " + recordingLength(status.streamSeconds) : QString("Record"));
+    recordButton_->setText(status.active ? "Stop " + recordingLength(status.streamSeconds)
+        : session_->recordingStartPending() ? QString("Starting recording…") : QString("Record"));
     if (status.active == recordButtonStops_) return;
     recordButtonStops_ = status.active;
     recordButton_->setIcon(recordMark(status.active));
@@ -2759,9 +2785,13 @@ QString MainWindow::recordingReadout() const
             .arg(static_cast<double>(status.bytes) / 1e9, 0, 'f', 2).arg(status.megabytesPerSecond, 0, 'f', 0);
     }
     if (const auto schedule = session_->schedule())
+    {
+        if (recordingSelected() && preparedReader_ && !preparedReader_->hasAbsoluteTime())
+            return QStringLiteral("Schedule waiting for a source with known capture UTC.");
         return QString("Recording scheduled from %1 UTC for %2 s; it runs while Monitoring.")
             .arg(utcText(schedule->start).replace('T', ' ').chopped(1))
             .arg(std::chrono::duration<double>(schedule->end - schedule->start).count(), 0, 'f', 1);
+    }
     return {};
 }
 
@@ -3279,14 +3309,19 @@ void MainWindow::updateControls()
     const bool monitoring = session_->mode()==Session::Mode::Monitoring;
     const bool timeLapsing = session_->mode()==Session::Mode::TimeLapse;
     const bool timeLapseFinalizing = session_->timeLapseFinalizing();
-    const bool busy = running || timeLapseFinalizing;
+    const QString finishing = session_->finishingWork();
+    const bool finishingSession = !finishing.isEmpty();
+    if (finishingSession && !finishingTimer_->isActive()) finishingTimer_->start();
+    else if (!finishingSession) finishingTimer_->stop();
+    const bool busy = running || timeLapseFinalizing || finishingSession;
+    const bool recordPending = session_->recordingStartPending();
     const bool pending = session_->modeChangePending();
 
     CameraFamilyPanel* selected = selectedCamera();
     const QString sourceKey = ui_->sourceComboBox->currentData().toString();
     const bool chosen = !sourceKey.isEmpty();
     const bool syntheticSelected = sourceKey == "synthetic";
-    ui_->startButton->setEnabled(!busy && chosen && (!selected || selected->hasCamera()));
+    ui_->startButton->setEnabled(!busy && !startWhenRead_ && chosen && (!selected || selected->hasCamera()));
     ui_->startButton->setVisible(!running);
     if (connectAtStartup_)
     {
@@ -3297,11 +3332,14 @@ void MainWindow::updateControls()
     }
     if (recordingFileGroup_) recordingFileGroup_->setVisible(recording);
     if (testingAction_) testingAction_->setEnabled(!busy);
-    ui_->stopButton->setEnabled(running);
-    ui_->stopButton->setVisible(running);
+    ui_->stopButton->setEnabled(running || startWhenRead_.has_value());
+    ui_->stopButton->setVisible(running || startWhenRead_.has_value());
+    ui_->stopButton->setText(startWhenRead_ ? QStringLiteral("Cancel start") : QStringLiteral("Stop"));
     const bool showTlPrimary = (workspace_ == Workspace::TimeLapse) || timeLapsing || timeLapseFinalizing;
     const bool showAtlasPrimary = (workspace_ == Workspace::LunarAtlas) && !timeLapsing && !timeLapseFinalizing;
-    ui_->monitoringButton->setEnabled(running && !showTlPrimary && !showAtlasPrimary && !session_->sourceFinished() && !pending);
+    ui_->monitoringButton->setEnabled(running && !showTlPrimary && !showAtlasPrimary && !session_->sourceFinished()
+        && !pending && (monitoring || (!finishingSession && !mountStartBlocked() && !recordPending
+            && !session_->recordingStatus().active)));
     ui_->monitoringButton->setVisible(running && !showTlPrimary && !showAtlasPrimary);
     ui_->monitoringButton->setText(monitoring?"Stop monitoring":"Start monitoring");
     if (toolbarAtlasIdentifyButton_)
@@ -3338,7 +3376,7 @@ void MainWindow::updateControls()
         {
             toolbarTimelapseButton_->setText("Start time-lapse");
             toolbarTimelapseButton_->setEnabled(running && !monitoring && !pending && !session_->sourceFinished()
-                && !session_->recordingStatus().active);
+                && !session_->recordingStatus().active && !recordPending && !mountStartBlocked() && !finishingSession);
             toolbarTimelapseButton_->setStyleSheet(primaryActionStyle(currentUiTheme()));
         }
     }
@@ -3348,10 +3386,10 @@ void MainWindow::updateControls()
     {
         updateRecordButton();
         recordButton_->setEnabled(session_->recordingStatus().active
-            || (running && !timeLapsing && !timeLapseFinalizing && !pending && !session_->sourceFinished()));
+            || (running && !timeLapsing && !finishingSession && !recordPending && !pending && !session_->sourceFinished()));
     }
     if (recordFramesSpinBox_)
-        recordFramesSpinBox_->setEnabled(!session_->recordingStatus().active && !timeLapsing && !timeLapseFinalizing);
+        recordFramesSpinBox_->setEnabled(!session_->recordingStatus().active && !recordPending && !timeLapsing && !finishingSession);
     ui_->injectFlashButton->setEnabled(running && !timeLapsing && !timeLapseFinalizing && synthetic_ != nullptr);
     ui_->injectFlashButton->setVisible(testingTools_ && syntheticSelected);
 
@@ -3399,14 +3437,21 @@ void MainWindow::updateControls()
     {
         const bool thisFamily = family.panel == selected;
         family.dock->setEnabled(thisFamily);
-        family.panel->setRunning(running && thisFamily, running && (monitoring || timeLapsing || pending));
+        const bool cameraLocked = finishingSession || (running && !session_->cameraSettingsEditable());
+        family.panel->setRunning(running && thisFamily, cameraLocked);
+        family.dock->setToolTip(cameraLocked ? QStringLiteral("Camera settings are locked while capture owns the camera.") : QString());
     }
     syncToolButtons();
-    if (guidingPanel_) guidingPanel_->setAvailable(running, ui_->previewWidget->selectedPosition().has_value());
+    if (guidingPanel_)
+    {
+        guidingPanel_->setAvailable(running, ui_->previewWidget->selectedPosition().has_value());
+        guidingPanel_->setMountStartBlocked(mountStartBlocked() || finishingSession);
+    }
     if (timelapsePanel_)
     {
         const bool hasLock = session_->guider().status().lock.state == LockState::Locked;
-        timelapsePanel_->setStreamInfo(running, monitoring || pending, session_->recordingStatus().active, timeLapsing,
+        timelapsePanel_->setStreamInfo(running, monitoring || pending || mountStartBlocked() || finishingSession,
+            session_->recordingStatus().active || recordPending, timeLapsing,
             measuredFps_, lastFrameWidth_, lastFrameHeight_, lastFrameBpp_, hasLock, timeLapseFinalizing);
         const bool transitStabilized = watch_ == Watch::MoonShadows
             ? detectionPanel_->settings().stabilizeDetection
@@ -3535,7 +3580,8 @@ void MainWindow::updateStreamReadout()
     updateBufferReadout();
     updateBlipReadout();
     if (session_->recordingStatus().active) updateRecordButton();
-    if (session_->recordingStatus().active || session_->schedule() || session_->watchTimelapseStatus().active) updateStatusLabel();
+    if (activeCamera() || session_->recordingStatus().active || session_->schedule() || session_->watchTimelapseStatus().active)
+        updateStatusLabel();
 
     const auto now = std::chrono::steady_clock::now();
     const uint64_t acquired = session_->acquiredFrames();
@@ -3576,7 +3622,11 @@ void MainWindow::updateCandidateReadout()
 // notification cannot leave a stale text behind.
 void MainWindow::updateStatusLabel()
 {
-    if (sourceFailed_)
+    const QString finishing = session_->finishingWork();
+    if (pendingMount_) statusLabel_->setText("Waiting for mount to stop tracking");
+    else if (!mountStopProblem_.isEmpty()) statusLabel_->setText("Mount stop needs attention");
+    else if (!finishing.isEmpty()) statusLabel_->setText("Finishing previous session… " + finishing);
+    else if (sourceFailed_)
     {
         statusLabel_->setText("Status: Source failed");
     }
@@ -3605,7 +3655,27 @@ void MainWindow::updateStatusLabel()
     modeLabel_->setStyleSheet(modePillStyle(monitoring, timeLapsing, running));
     QString pill;
     QString tip;
-    if (session_->previewWatchChangePending())
+    if (pendingMount_)
+    {
+        pill = "Waiting for mount to stop tracking";
+        tip = mountStopProblem_.isEmpty() ? QStringLiteral("The previous session's tracking stop is pending.") : mountStopProblem_;
+    }
+    else if (!mountStopProblem_.isEmpty())
+    {
+        pill = "Mount stop needs attention";
+        tip = mountStopProblem_;
+    }
+    else if (!finishing.isEmpty())
+    {
+        pill = "FINISHING";
+        tip = "Finishing previous session… " + finishing;
+    }
+    else if (startWhenRead_)
+    {
+        pill = QString("Reading index for %1…").arg(QFileInfo(startWhenRead_->path).fileName());
+        tip = pill;
+    }
+    else if (session_->previewWatchChangePending())
     {
         pill = "PREVIEW · Applying watch…";
         tip = "Applying the selected watch.";
@@ -3637,8 +3707,21 @@ void MainWindow::updateStatusLabel()
     else
     {
         pill = "PREVIEW";
-        tip = "Capture OFF. Tune the camera and detector, then start monitoring. Previously queued clips can finish writing.";
+        tip = "Event capture OFF. Tune the camera and detector, then start monitoring. Previously queued clips can finish writing.";
     }
+    if (activeCamera() && session_->isRunning() && latestFrame_
+        && latestFrame_->steadyTimestamp != std::chrono::steady_clock::time_point{})
+    {
+        const auto age = std::chrono::duration<double>(std::chrono::steady_clock::now() - latestFrame_->steadyTimestamp).count();
+        const auto exposure = session_->streamInfo().liveExposureSeconds;
+        if (age >= Guider::frameStaleAfter(std::max(exposure, 1.0 / std::max(1.0, measuredFps_))))
+        {
+            pill += " · Waiting for fresh camera frames";
+            tip += QString("\nLast camera frame %1 s ago.").arg(age, 0, 'f', 1);
+        }
+    }
+    if (activeCamera() && session_->isRunning() && !session_->cameraSettingsEditable())
+        tip += "\nCamera settings locked by capture.";
     if (const QString recording = recordingReadout(); !recording.isEmpty())
     {
         pill += " · " + recording;
@@ -3796,17 +3879,18 @@ void MainWindow::onStartClicked()
 
 void MainWindow::startStream(Session::Mode mode)
 {
-    // A recording starts from its reader. Its index is read off this thread;
-    // a short read is waited for, a long one starts the stream when done.
+    if (!session_->finishingWork().isEmpty() || (mode == Session::Mode::Monitoring && mountStartBlocked()) || startWhenRead_)
+        return;
+    // A recording starts only when the index for this file and cadence is ready.
     if (recordingSelected() && !recordingPath_.isEmpty())
     {
         if (!preparing_.valid() && !recordingReady()) prepareRecording();
-        if (preparing_.valid()) takePreparedRecording(std::chrono::milliseconds{200});
         if (preparing_.valid())
         {
-            startWhenRead_ = mode;
-            showMessage("Reading the recording's index; it starts when that is done.");
+            startWhenRead_ = PendingPlaybackStart{mode, recordingPath_, ui_->targetFpsSpinBox->value()};
+            showMessage(QString("Reading index for %1…").arg(QFileInfo(recordingPath_).fileName()));
             updateControls();
+            updateStatusLabel();
             return;
         }
         if (!preparedReader_)
@@ -3874,6 +3958,14 @@ void MainWindow::startStream(Session::Mode mode)
 
 void MainWindow::onStopClicked()
 {
+    if (startWhenRead_)
+    {
+        startWhenRead_.reset();
+        showMessage("Playback start cancelled.", 4000);
+        updateControls();
+        updateStatusLabel();
+        return;
+    }
     // Feature-32: the observer's stop leaves the mount as it is.
     sessionRun_.reset();
     endNote_.clear();
@@ -3884,6 +3976,8 @@ void MainWindow::onMonitoringClicked()
 {
     if (!session_->isRunning() || session_->modeChangePending()) return;
     const bool monitoring=session_->mode()==Session::Mode::Monitoring;
+    if (!monitoring && (mountStartBlocked() || !session_->finishingWork().isEmpty() || session_->recordingStartPending()
+        || session_->recordingStatus().active)) return;
     if (!monitoring && !ensureOutputFolderReady("monitoring")) return;
     // Feature-32: the first start with a mount asks what it does at the end;
     // the observer's own stop leaves it as it is.
@@ -3895,7 +3989,7 @@ void MainWindow::onMonitoringClicked()
         // evidence frame. Never assign live Preview readbacks to buffered data.
         if (!validateCameraSettings()) return;
         bufferReadoutTimer_->stop();
-        session_->stop("monitoring settings boundary");
+        session_->stop("monitoring settings boundary", true);
         startStream(Session::Mode::Monitoring);
         if (session_->isRunning()) beginSessionRun(false);
         return;
@@ -3941,12 +4035,14 @@ void MainWindow::onOpenFileClicked()
 
 void MainWindow::selectRecording(QString path)
 {
-    if (session_->isRunning()) return;
+    if (session_->isRunning() || !session_->finishingWork().isEmpty()) return;
+    if (std::exchange(startWhenRead_, std::nullopt)) showMessage("Playback start cancelled because the file changed.", 4000);
     recordingPath_ = std::move(path);
     ui_->sourceComboBox->setCurrentIndex(ui_->sourceComboBox->findData("recording"));
     ui_->fileLabel->setToolTip(QDir::toNativeSeparators(recordingPath_));
     prepareRecording();
     updateControls();
+    updateStatusLabel();
 }
 
 bool MainWindow::recordingReady() const
@@ -4003,19 +4099,26 @@ bool MainWindow::takePreparedRecording(std::chrono::milliseconds wait)
     const QString name = QFileInfo(prepared.path).fileName();
     ui_->fileLabel->setText(preparedReader_ ? QString("%1 — %2").arg(name, prepared.summary) : QString("%1 — cannot be read").arg(name));
     if (!preparedReader_) showMessage(QString("Cannot read %1: %2").arg(name, prepared.error));
-    if (startWhenRead_)
+    if (const auto request = std::exchange(startWhenRead_, std::nullopt))
     {
-        const Session::Mode mode = *startWhenRead_;
-        startWhenRead_.reset();
-        if (preparedReader_ && !session_->isRunning()) startStream(mode);
+        if (recordingSelected() && preparedReader_ && !session_->isRunning()
+            && request->path == preparedPath_ && request->fps == preparedFps_)
+            startStream(request->mode);
     }
     updateControls();
+    updateStatusLabel();
     return true;
 }
 
 void MainWindow::onSourceKindChanged()
 {
     if (session_->isRunning()) return;
+    if (startWhenRead_)
+    {
+        startWhenRead_.reset();
+        showMessage("Playback start cancelled because the source changed.", 4000);
+        updateStatusLabel();
+    }
     CameraFamilyPanel* selected = selectedCamera();
     bool hadOpenCameraDock = false;
     for (const auto& family : cameraFamilies_)
@@ -4070,8 +4173,7 @@ void MainWindow::onApplyCamera()
 
 void MainWindow::applyCameraSettings(const QString& note)
 {
-    if (session_->mode()==Session::Mode::Monitoring || session_->mode()==Session::Mode::TimeLapse
-        || session_->modeChangePending()) return;
+    if (!session_->finishingWork().isEmpty() || (session_->isRunning() && !session_->cameraSettingsEditable())) return;
     QString finalNote = note;
     if (CameraFamilyPanel* camera = selectedCamera(); camera && camera->hasCamera() && camera->controls())
     {
@@ -4086,7 +4188,7 @@ void MainWindow::applyCameraSettings(const QString& note)
     if (!validateCameraSettings()) return;
     if (session_->isRunning())
     {
-        bufferReadoutTimer_->stop(); session_->stop("camera settings changed");
+        bufferReadoutTimer_->stop(); session_->stop("camera settings changed", true);
         startStream(Session::Mode::Preview);
         if (session_->isRunning() && !finalNote.isEmpty()) showMessage(finalNote, 5000);
     }
@@ -4103,8 +4205,7 @@ void MainWindow::applyCameraSettings(const QString& note)
 
 void MainWindow::applyCameraRoiChange(const QString& note)
 {
-    if (session_->mode()==Session::Mode::Monitoring || session_->mode()==Session::Mode::TimeLapse
-        || session_->modeChangePending()) return;
+    if (!session_->finishingWork().isEmpty() || (session_->isRunning() && !session_->cameraSettingsEditable())) return;
     CameraFamilyPanel* camera = selectedCamera();
     if (!camera || !camera->hasCamera() || !camera->controls()) return;
     if (session_->isRunning() && session_->mode()==Session::Mode::Preview)
@@ -4124,7 +4225,7 @@ void MainWindow::applyCameraRoiChange(const QString& note)
 
 void MainWindow::onApplyLiveCamera()
 {
-    if (session_->mode()!=Session::Mode::Preview || session_->modeChangePending() || session_->sourceFinished()) return;
+    if (!session_->cameraSettingsEditable()) return;
     try
     {
         if (CameraFamilyPanel* camera = activeCamera()) camera->requestLiveControls();
@@ -4179,7 +4280,17 @@ void MainWindow::onTargetFpsChanged(int fps)
     }
     // A file without frame times or a rate is timed at this rate, so its
     // reader is read again.
-    if (recordingSelected() && !session_->isRunning() && !recordingPath_.isEmpty()) prepareRecording();
+    if (recordingSelected() && !session_->isRunning() && !recordingPath_.isEmpty())
+    {
+        if (startWhenRead_)
+        {
+            startWhenRead_.reset();
+            showMessage("Playback start cancelled because the fallback rate changed.", 4000);
+            updateControls();
+            updateStatusLabel();
+        }
+        prepareRecording();
+    }
 }
 
 void MainWindow::onSpeedChanged()
@@ -4255,6 +4366,7 @@ void MainWindow::onSaveNowClicked()
 
 void MainWindow::onClipWritten(const ClipWriteResult& result)
 {
+    if (result.runId && result.runId != session_->runId()) return;
     if (result.memoryLimited) { ++clipsLimited_; updateCandidateReadout(); }
     // Feature-47: what the status page counts. A clip folder is named by its
     // first trigger's UTC time.
@@ -4262,9 +4374,8 @@ void MainWindow::onClipWritten(const ClipWriteResult& result)
     {
         ++remoteCounts_.saved;
         if (!result.group.isEmpty()) ++remoteCounts_.groups[result.group];
-        QDateTime time = QDateTime::fromString(QFileInfo(result.folder).fileName(), "yyyyMMdd-HHmmss-zzz");
-        time.setTimeZone(QTimeZone::UTC);
-        remoteCounts_.lastClip = RemoteStatus::Clip{time.isValid() ? time : QDateTime::currentDateTimeUtc(), result.group, result.groupFacts};
+        remoteCounts_.lastClip = RemoteStatus::Clip{result.captureUtc ? utcDateTime(*result.captureUtc) : QDateTime{},
+            result.group, result.groupFacts, QFileInfo(result.folder).fileName(), result.relativeSeconds, result.fallbackTiming};
         remoteCounts_.lastClipFolder = result.folder;
         remoteCounts_.lastClipFrame = QSize(lastFrameWidth_, lastFrameHeight_);
     }

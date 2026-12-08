@@ -354,6 +354,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     summary_.settings = settings_;
     summary_.frameIndex = frame.frameIndex;
     summary_.time = frame.timestamp;
+    summary_.timestampKnown = frame.timestampKnown;
+    summary_.fallbackTiming = frame.fallbackTiming;
     summary_.probeX = display.probeX; summary_.probeY = display.probeY;
     summary_.stabilizationState = shift.state;
     summary_.stabilizationMethod = shift.method;
@@ -369,7 +371,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     map_.reset();
     candidates_.clear();
     protected_.assign(pixels, 0);
-    frameInterval_ = std::chrono::duration<double>(frame.timestamp - previousTime_).count();
+    frameInterval_ = previousTime_ ? std::chrono::duration<double>(frame.intervalTime() - *previousTime_).count() : 1.0 / 30;
     if (!(frameInterval_ > 0) || !std::isfinite(frameInterval_)) frameInterval_ = 1.0/30;
     frameInterval_ = std::min(frameInterval_, 10.0);
 
@@ -852,12 +854,12 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     for (auto& candidate : candidates_) copyContext(candidate);
     copyContext(strongest_);
     awaitingUpdate_ = true;
-    previousTime_ = frame.timestamp;
+    previousTime_ = frame.intervalTime();
     if (summary_.ready)
     {
-        history_.push_back({frame.timestamp, summary_.peakSigma, summary_.patchSearchLimited ? 0 : summary_.brightPixels});
+        history_.push_back({frame.intervalTime(), summary_.peakSigma, summary_.patchSearchLimited ? 0 : summary_.brightPixels});
         while (!history_.empty() && (history_.size() > 4096
-            || frame.timestamp - history_.front().time > std::chrono::seconds{10})) history_.pop_front();
+            || frame.intervalTime() - history_.front().time > std::chrono::seconds{10})) history_.pop_front();
     }
     summary_.processingMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     strongest_.processingMs = summary_.processingMs;

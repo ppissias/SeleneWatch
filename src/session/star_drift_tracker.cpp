@@ -299,11 +299,11 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
         }
         // A new set of stars is first matched on the next frame.
         addAnchors(frame, true);
-        lastTime_ = frame.timestamp;
+        lastTime_ = frame.intervalTime();
         return finish();
     }
-    const double dt = lastTime_ ? std::clamp(std::chrono::duration<double>(frame.timestamp - *lastTime_).count(), 0.0, 5.0) : 0;
-    lastTime_ = frame.timestamp;
+    const double dt = lastTime_ ? std::clamp(std::chrono::duration<double>(frame.intervalTime() - *lastTime_).count(), 0.0, 5.0) : 0;
+    lastTime_ = frame.intervalTime();
     sinceAnchors_ += dt;
     for (Anchor& anchor : anchors_) anchor.seconds += dt;
 

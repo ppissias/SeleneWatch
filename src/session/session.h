@@ -110,6 +110,11 @@ public:
     bool requestMonitoring(bool monitoring);
     // Context thread. Switch detector and limits on the current Preview stream.
     [[nodiscard]] bool canChangePreviewWatch() const;
+    [[nodiscard]] bool cameraSettingsEditable() const override;
+    [[nodiscard]] bool recordingStartPending() const;
+    // Empty when a new capture can begin, otherwise the unfinished work for the window.
+    [[nodiscard]] QString finishingWork() const;
+    [[nodiscard]] uint64_t runId() const { return runId_.load(); }
     [[nodiscard]] bool previewWatchChangePending() const;
     bool requestPreviewWatch(Watch watch, const DetectionSettings& detection, CaptureSettings capture);
     [[nodiscard]] Mode mode() const;
@@ -284,6 +289,8 @@ private:
     uint64_t watchFrames_{0};
     uint64_t watchFrameGaps_{0};
     bool watchHasFrameIndex_{false};
+    std::optional<std::chrono::system_clock::time_point> lastWatchFrameUtc_;
+    std::chrono::nanoseconds lastWatchFrameInterval_{};
     uint64_t watchLastFrameIndex_{0};
     std::optional<uint64_t> watchSourceDropsStart_;
     std::optional<uint64_t> watchSourceDropsLast_;
@@ -328,7 +335,7 @@ private:
     FrameStabilizer stabilizer_;
     StarDriftTracker starDrift_{memory_};
     bool prevStabilizeEnabled_{false};
-    std::chrono::system_clock::time_point lastStabilizerTime_{};
+    std::optional<std::chrono::nanoseconds> lastStabilizerTime_;
     LatestFrameSlot previewSlot_;
     BlipInjector blip_;
     mutable std::mutex requestMutex_;
@@ -352,7 +359,11 @@ private:
     std::atomic<uint64_t> droppedFrames_{0};
     std::atomic<bool> dropsKnown_{false};
     std::atomic<bool> sourceFinished_{false};
-    bool running_{false};
+    std::atomic<bool> running_{false};
+    mutable std::atomic<bool> finishing_{false};
+    std::atomic<int> reportsPending_{0};
+    std::atomic<uint64_t> runId_{0};
+    std::atomic<uint64_t> sourceGeneration_{0};
 
     // After the writer, which it feeds; stopped before the writer shuts down.
     Guider guider_;
@@ -391,7 +402,7 @@ private:
     // Declared last, so it is stopped and destroyed before what it feeds.
     void openTransitWatch();
     void updateTransitWatch(const FramePtr& frame, TimelapseWork work);
-    void setTransitState(TransitWatchState state, std::chrono::system_clock::time_point utc);
+    void setTransitState(TransitWatchState state, std::chrono::system_clock::time_point utc, bool timestampKnown);
     void closeTransitWatch(const std::string& reason);
     void finishTimeLapse(uint64_t id, TimelapseFinishResult result);
 
@@ -402,6 +413,7 @@ private:
     std::atomic<unsigned> transitWrites_{0};
     std::chrono::steady_clock::time_point transitWatchStart_{};
     std::chrono::system_clock::time_point transitFrameUtc_{};
+    bool transitFrameUtcKnown_{true};
     std::atomic<bool> captureResetRequested_{false};
     mutable std::mutex timelapseMutex_;
     std::optional<DetectionSettings> transitDetection_;

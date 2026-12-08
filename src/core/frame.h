@@ -69,6 +69,17 @@ struct Frame
     // counts relative offsets from the Unix epoch.
     bool timestampKnown = true;
     std::chrono::steady_clock::time_point steadyTimestamp{};
+    bool fallbackTiming{false}; // Source timing was estimated from the configured fallback rate.
+    bool replayed{false}; // The steady stamp on replay measures delivery, not source cadence.
+
+    // Only differences within one source are meaningful. A test or imported frame
+    // without a steady stamp uses its source times as its interval clock.
+    [[nodiscard]] std::chrono::nanoseconds intervalTime() const
+    {
+        if (!replayed && steadyTimestamp != std::chrono::steady_clock::time_point{})
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(steadyTimestamp.time_since_epoch());
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(timestamp.time_since_epoch());
+    }
 
     // Present only on frames to which the Session applied a test blip.
     std::optional<BlipMark> blip;

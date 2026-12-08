@@ -203,7 +203,7 @@ private:
     void releaseBurstMemory(size_t bytes);
     void startNextWindowIfDueLocked(double tSec, std::chrono::system_clock::time_point utcNow,
         bool timestampKnown, bool transitClipBusy);
-    void skipPeriod(int period, std::chrono::system_clock::time_point utc, const QString& reason);
+    void skipPeriod(int period, std::chrono::system_clock::time_point utc, bool timestampKnown, const QString& reason);
     [[nodiscard]] bool stackingOrQueued() const;
     void finishCurrentWindowLocked(bool allowAfterStop);
     void discardCurrentBurstLocked();

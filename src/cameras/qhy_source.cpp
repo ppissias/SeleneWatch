@@ -40,6 +40,7 @@ StreamInfo describeStream(const QhyProfile& profile)
     info.camera=info.source;
     info.deviceId=profile.camera.device.id;
     info.sdkVersion=profile.sdkVersion;
+    info.liveExposureSeconds = exposureSeconds(s);
     info.exposure=controlText(s,QhyControl::Exposure," us");
     info.gain=controlText(s,QhyControl::Gain);
     info.offset=controlText(s,QhyControl::Offset);
@@ -160,7 +161,7 @@ std::optional<double> QhySource::applyLiveControls(FrameSourceListener& listener
         std::lock_guard lock(settingsMutex_);
         request.swap(liveRequest_);
     }
-    if (!request) return {};
+    if (!request || !listener.cameraSettingsEditable()) return {};
     validateControls(actual_,*request);
     const auto& previous=actual_.current;
     const auto previousExposure=exposureSeconds(previous);

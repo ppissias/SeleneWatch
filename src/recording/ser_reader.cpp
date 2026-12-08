@@ -388,6 +388,12 @@ std::chrono::system_clock::time_point SerReader::frameTime(int index) const
         std::chrono::duration<double>(index / fallbackFps_));
 }
 
+std::chrono::system_clock::duration SerReader::relativeTimeOrigin() const
+{
+    return undatedSource_ && hasFrameTimes() ? serTicksToTime(trailer_.front()).time_since_epoch()
+        : std::chrono::system_clock::duration{};
+}
+
 bool SerReader::hasAbsoluteTime() const
 {
     return !undatedSource_ && (hasFrameTimes() || startTime().has_value());

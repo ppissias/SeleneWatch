@@ -125,7 +125,10 @@ let plateSolve=null;
 const text=(id,value)=>{byId(id).textContent=value;};
 const fmt=(v,digits=2)=>v==null||!Number.isFinite(v)?"unavailable":v.toFixed(digits);
 
-text("headline",(data.trigger_utc?data.trigger_utc.replace("T"," ").replace(/Z$/," UTC"):"Lunar flash candidate")+(data.test_data?" · TEST DATA":""));
+let headline=data.trigger_utc?data.trigger_utc.replace("T"," ").replace(/Z$/," UTC"):"Lunar flash candidate · Capture UTC unknown";
+if(data.trigger_relative_s) headline+=" · +"+data.trigger_relative_s+" s";
+if(data.trigger_timing_estimated) headline+=" (estimated)";
+text("headline",headline+(data.test_data?" · TEST DATA":""));
 text("identity","Candidate "+data.candidate_id+" · Clip "+data.clip+" · "+(data.site||"Site unrecorded"));
 text("caption","Trigger frame "+data.trigger_frame+" at native pixel ("+data.x+", "+data.y+"), origin top left. Yellow marks the "+
     data.aperture_radius_px+" px aperture; dashed cyan marks the "+data.annulus_inner_px+"–"+data.annulus_outer_px+" px background annulus. Detector onset frame "+data.onset_frame+".");

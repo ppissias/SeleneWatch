@@ -105,6 +105,9 @@ void readMetadataKeys(fitsfile* fptr, FitsMetadata& m)
     m.dateObs = parseFitsUtc(readStrKey(fptr, "DATE-OBS").c_str());
     m.dateAvg = parseFitsUtc(readStrKey(fptr, "DATE-AVG").c_str());
     m.dateEnd = parseFitsUtc(readStrKey(fptr, "DATE-END").c_str());
+    double relative = 0;
+    if (readDoubleKey(fptr, "SRCREL", relative) && std::isfinite(relative) && relative >= 0)
+        m.sourceRelativeSeconds = relative;
     (void)readDoubleKey(fptr, "EXPTIME", m.exptimeSeconds);
     m.hasGain = readDoubleKey(fptr, "GAIN", m.gain);
     m.camera = readStrKey(fptr, "INSTRUME");
@@ -247,6 +250,8 @@ bool writeFitsFloat(const QString& path, const FitsImage& image, QString& error)
         writeStrKey(fptr, "DATE-AVG", dAvg.toStdString(), "UTC mid-point of capture window", status);
     if (const QString dEnd = formatFitsUtc(m.dateEnd); !dEnd.isEmpty())
         writeStrKey(fptr, "DATE-END", dEnd.toStdString(), "UTC end of capture window", status);
+    if (m.sourceRelativeSeconds)
+        writeDoubleKey(fptr, "SRCREL", *m.sourceRelativeSeconds, "Source-relative start in seconds, UTC unknown", status);
     if (m.exptimeSeconds > 0)
         writeDoubleKey(fptr, "EXPTIME", m.exptimeSeconds, "Single frame exposure in seconds", status);
     if (m.hasGain)

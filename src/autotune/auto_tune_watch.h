@@ -158,7 +158,8 @@ private:
     std::vector<double> levels_, atZero_, atMax_;
     // Feature-34: Brightness also measures the area's temporal noise.
     TemporalNoise noise_;
-    std::chrono::system_clock::time_point started_{}, lastTime_{};
+    std::optional<std::chrono::nanoseconds> started_;
+    std::chrono::nanoseconds lastTime_{};
     uint64_t lastIndex_{0};
     bool haveLast_{false};
     double interval_{0};
@@ -171,5 +172,5 @@ private:
     // Footprint: a copy of the live detector that keeps patches of any size.
     std::unique_ptr<FlashDetector> footprint_;
     int footprintMax_{0};
-    std::chrono::system_clock::time_point flashAsked_{};
+    std::chrono::nanoseconds flashAsked_{};
 };

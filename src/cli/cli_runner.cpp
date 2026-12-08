@@ -307,7 +307,9 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
             c.relativePath = rec.relativePath;
             c.onsetFrameIndex = s.onsetFrameIndex;
             c.triggerFrameIndex = s.frameIndex;
-            c.timeUtc = utcText(s.time);
+            c.timeUtc = captureUtcText(s.time, s.timestampKnown);
+            if (!s.timestampKnown) c.relativeSeconds = sourceOffsetText(s.time);
+            c.timingEstimated = s.fallbackTiming;
             c.changeKind = changeKindName(s.change);
             c.pixels = s.brightPixels;
             c.peakSigma = s.peakSigma;

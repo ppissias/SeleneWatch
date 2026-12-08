@@ -69,6 +69,7 @@ public:
     [[nodiscard]] Status status() const;
     // Waits until everything queued is written (tests and shutdown).
     void waitIdle();
+    [[nodiscard]] bool busy() const;
 
     static constexpr int kVideoFps = 25;
     static constexpr int kVideoLongEdge = 1920;
@@ -92,7 +93,7 @@ private:
     Status status_;
     bool keeping_{false};
     bool finishQueued_{false};
-    std::optional<std::chrono::system_clock::time_point> nextDue_;
+    std::optional<std::chrono::nanoseconds> nextDue_;
     uint64_t reserveBytes_{0};
     std::chrono::system_clock::time_point started_{};
 

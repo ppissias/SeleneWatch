@@ -130,9 +130,9 @@ struct RecordingWriter::Open
     FrameTimingMeter timing;
     uint64_t position{0};
     std::optional<uint64_t> lastIndex;
-    std::chrono::system_clock::time_point recordedAtUtc{};
-    std::chrono::system_clock::time_point firstTime{}, lastTime{};
-    bool firstTimestampKnown{true}, lastTimestampKnown{true};
+    std::chrono::system_clock::time_point lastTime{};
+    bool lastTimestampKnown{true};
+    std::chrono::nanoseconds firstInterval{}, lastInterval{};
     uint64_t gaps{0}, missing{0}, bytes{0};
     double writeSeconds{0};
     std::chrono::steady_clock::time_point nextUpdate{};
@@ -275,6 +275,12 @@ void RecordingWriter::afterQueued(std::function<void()> callback)
     ready_.notify_one();
 }
 
+bool RecordingWriter::busy() const
+{
+    std::lock_guard lock(mutex_);
+    return busy_ || !queue_.empty();
+}
+
 void RecordingWriter::waitIdle()
 {
     std::unique_lock lock(mutex_);
@@ -301,10 +307,8 @@ void RecordingWriter::run(std::stop_token stopToken)
             if (!open->failed && !open->folder.isEmpty() && open->start.lunarAtlas && skipReason.empty())
             {
                 const auto& snap = *open->start.lunarAtlas;
-                const auto stamp = snap.capturedAt.time_since_epoch().count() != 0
-                    ? snap.capturedAt
-                    : (open->firstTimestampKnown ? open->firstTime : open->recordedAtUtc);
-                atlasSaved = writeLunarAtlasFiles(QDir(open->folder), snap, utcText(stamp), atlasError);
+                const QString captureTime = snap.capturedAt ? utcText(*snap.capturedAt) : QStringLiteral("unknown");
+                atlasSaved = writeLunarAtlasFiles(QDir(open->folder), snap, captureTime, atlasError);
             }
             if (open->noteFile.isOpen())
             {
@@ -346,7 +350,7 @@ void RecordingWriter::run(std::stop_token stopToken)
                 ended.name = open->folder.isEmpty() ? QString() : QDir(open->folder).dirName();
                 ended.frames = open->position;
                 ended.bytes = open->bytes;
-                ended.streamSeconds = std::chrono::duration<double>(open->lastTime - open->firstTime).count();
+                ended.streamSeconds = std::chrono::duration<double>(open->lastInterval - open->firstInterval).count();
                 ended.frameLimit = open->start.maxFrames;
                 ended.megabytesPerSecond = open->writeSeconds > 0 ? static_cast<double>(open->bytes) / open->writeSeconds / 1e6 : 0;
                 if (generation_ == open->generation) status_ = ended;
@@ -406,10 +410,10 @@ void RecordingWriter::run(std::stop_token stopToken)
         {
             // A new recording; one left open had its end queued before.
             if (open) finish("a new recording started");
-            open = std::make_unique<Open>(!job.start->stream.sdkVersion.empty());
+            const Frame& first = *job.frame;
+            open = std::make_unique<Open>(!first.replayed && first.steadyTimestamp != std::chrono::steady_clock::time_point{});
             open->generation = job.generation;
             open->start = *job.start;
-            const Frame& first = *job.frame;
             const auto recordedAt = open->start.startedAtUtc != std::chrono::system_clock::time_point{}
                 ? open->start.startedAtUtc : std::chrono::system_clock::now();
             const auto folderTime = first.timestampKnown ? first.timestamp : recordedAt;
@@ -449,9 +453,7 @@ void RecordingWriter::run(std::stop_token stopToken)
                 out << "ser_timestamps: relative intervals anchored at recorded_at_utc (capture UTC unknown)\n";
             out.flush();
             open->noteFile.flush();
-            open->recordedAtUtc = recordedAt;
-            open->firstTime = first.timestamp;
-            open->firstTimestampKnown = first.timestampKnown;
+            open->firstInterval = first.intervalTime();
             open->lastTimestampKnown = first.timestampKnown;
             open->nextUpdate = std::chrono::steady_clock::now() + kUpdateInterval;
             {
@@ -487,10 +489,10 @@ void RecordingWriter::run(std::stop_token stopToken)
         }
         else
         {
-            const double relSeconds = std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count();
             lines << open->position << " " << frame.frameIndex << " unknown"
-                  << " relative_s=" << QString::number(relSeconds, 'f', 6);
+                  << " relative_s=" << sourceOffsetText(frame.timestamp);
         }
+        if (frame.fallbackTiming) lines << " timing_estimated=yes";
         if (frame.blip) lines << " test_blip=" << frame.blip->firstFrameIndex << " blip_frame=" << frame.blip->frameNumber;
         if (frame.syntheticFlash) lines << " synthetic_flash";
         if (frame.testSource) lines << " test_source";
@@ -501,6 +503,7 @@ void RecordingWriter::run(std::stop_token stopToken)
         ++open->position;
         open->lastIndex = frame.frameIndex;
         open->lastTime = frame.timestamp;
+        open->lastInterval = frame.intervalTime();
         open->lastTimestampKnown = frame.timestampKnown;
         open->bytes += frame.data.size();
         const auto now = std::chrono::steady_clock::now();
@@ -511,7 +514,7 @@ void RecordingWriter::run(std::stop_token stopToken)
             {
                 status_.frames = open->position;
                 status_.bytes = open->bytes;
-                status_.streamSeconds = std::chrono::duration<double>(open->lastTime - open->firstTime).count();
+                status_.streamSeconds = std::chrono::duration<double>(open->lastInterval - open->firstInterval).count();
                 status_.megabytesPerSecond = open->writeSeconds > 0 ? static_cast<double>(open->bytes) / open->writeSeconds / 1e6 : 0;
             }
         }

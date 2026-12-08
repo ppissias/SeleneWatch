@@ -59,6 +59,6 @@ private:
     double sinceAnchors_{0}, lostSeconds_{0};
     int consecutiveMatches_{0};
     int speedSamples_{0};
-    std::optional<std::chrono::system_clock::time_point> lastTime_;
+    std::optional<std::chrono::nanoseconds> lastTime_;
     StabilizationState state_{StabilizationState::Off};
 };

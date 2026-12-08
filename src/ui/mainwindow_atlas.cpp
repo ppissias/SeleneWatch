@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "recording/metadata_text.h"
 #include "ui_mainwindow.h"
 
 #include "display/local_lunar_solver.h"
@@ -927,6 +928,7 @@ std::optional<LunarAtlasRecordingSnapshot> MainWindow::currentLunarAtlasRecordin
         *lunarAtlasView_, base.width(), base.height(), filter,
         lunarAtlasDriftDx_, lunarAtlasDriftDy_, 42);
     snap.arcsecPerPixel = savedSite().arcsecPerPixel();
-    snap.capturedAt = std::chrono::system_clock::now();
+    if (latestFrame_ && latestFrame_->timestampKnown) snap.capturedAt = latestFrame_->timestamp;
+    else if (latestFrame_) snap.relativeSeconds = sourceOffsetText(latestFrame_->timestamp);
     return snap;
 }

@@ -67,6 +67,10 @@ struct GuideStatus
     // Feature-32: how many tracking stops were asked for, and the result of the last one.
     int trackingStops{0};
     std::string trackingStopResult;
+    bool trackingStopConfirmed{false};
+    bool framesStale{false};
+    double lastFrameAge{0};
+    bool pulseInFlight{false};
 };
 
 // Value snapshot of the guider thread's combined feature-lock and mount-guiding
@@ -108,6 +112,8 @@ public:
     static constexpr double kMountCallLimitSeconds = 5.0;
     // The mount's state is read this often while idle; every step otherwise.
     static constexpr double kIdleStateSeconds = 1.0;
+    [[nodiscard]] static double frameStaleAfter(double normalInterval);
+    void setLiveExposure(double seconds) { liveExposure_.store(seconds); }
 
     // statusChanged runs on the guide thread and must only post. It is called
     // again only after status() has been read, so a slow reader is not flooded.
@@ -186,6 +192,7 @@ private:
     void disconnectMount(bool recording);
     [[nodiscard]] GuideObservation observation(const MountState& state) const;
     void noteFrame(const Frame& frame);
+    [[nodiscard]] bool freshFrames(std::chrono::steady_clock::time_point now) const;
 
     // Guide thread. Runs a mount call with the not-responding watch.
     template <typename Call>
@@ -213,10 +220,11 @@ private:
     mutable std::atomic<bool> notifyPending_{false};
     // Steady-clock ticks when the running mount call began; 0 when none runs.
     std::atomic<int64_t> callStarted_{0};
+    std::atomic<double> liveExposure_{0};
 
     // Guide thread only.
     LockTracker tracker_;
-    std::optional<std::chrono::system_clock::time_point> lastLogTime_;
+    std::optional<std::chrono::nanoseconds> lastLogTime_;
     std::unique_ptr<Mount> mount_;
     MountState mountState_;
     std::string mountError_;
@@ -233,10 +241,15 @@ private:
     int unplannedStops_{0};
     int trackingStops_{0};
     std::string trackingStopResult_;
+    bool trackingStopConfirmed_{false};
     int pulses_{0};
     std::optional<GuidePulse> lastPulse_;
     std::chrono::system_clock::time_point lastPulseTime_{};
-    std::optional<std::pair<uint64_t, std::chrono::system_clock::time_point>> lastFrame_;
+    std::optional<std::pair<uint64_t, std::chrono::nanoseconds>> lastFrame_;
+    std::chrono::steady_clock::time_point lastFrameArrival_{}, measurementArrival_{}, steppedMeasurement_{};
+    std::chrono::steady_clock::time_point pulseEndsAt_{}, pulseSettledAt_{};
+    std::optional<std::chrono::steady_clock::time_point> staleSince_;
+    bool pulseInFlight_{false};
     std::deque<double> frameIntervals_;
     double frameInterval_{0};
 

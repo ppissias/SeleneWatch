@@ -54,6 +54,8 @@ public:
     // The trailer's time for a frame, or a nominal time without a trailer.
     [[nodiscard]] std::chrono::system_clock::time_point frameTime(int index) const override;
     [[nodiscard]] bool hasAbsoluteTime() const override;
+    [[nodiscard]] std::chrono::system_clock::duration relativeTimeOrigin() const override;
+    [[nodiscard]] bool usesFallbackRate() const override { return !hasFrameTimes(); }
 
     // The header's DateTime_UTC. Empty when the file leaves it at zero.
     [[nodiscard]] std::optional<std::chrono::system_clock::time_point> startTime() const;

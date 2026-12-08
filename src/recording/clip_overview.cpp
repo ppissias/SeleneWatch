@@ -89,7 +89,7 @@ float median(BudgetVector<float>& values)
     return *middle;
 }
 
-double seconds(std::chrono::system_clock::duration duration)
+double seconds(auto duration)
 {
     return std::chrono::duration<double>(duration).count();
 }
@@ -106,7 +106,7 @@ double midtones(double m, double value)
 struct FrameActivity
 {
     uint64_t index{0};
-    std::chrono::system_clock::time_point time{};
+    std::chrono::nanoseconds time{};
     // Learning frames are not measured.
     bool learning{true};
     // Pixels that changed by K.
@@ -158,33 +158,33 @@ Activity measure(const std::vector<FramePtr>& frames, const OverviewRequest& req
 
     for (size_t i = 0; i < pixels; ++i) mean[i] = sampleAt(first, i, shift);
     size_t learned = 1;
-    const auto learningEnd = first.timestamp
-        + std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(kLearningSeconds));
-    auto previous = first.timestamp;
-    activity.frames.push_back({first.frameIndex, first.timestamp});
+    const auto learningEnd = first.intervalTime()
+        + std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(kLearningSeconds));
+    auto previous = first.intervalTime();
+    activity.frames.push_back({first.frameIndex, first.intervalTime()});
     const float k = static_cast<float>(request.sigma);
     bool measuring = false;
 
     for (size_t n = 1; n < frames.size(); ++n)
     {
         const Frame& frame = *frames[n];
-        FrameActivity record{frame.frameIndex, frame.timestamp};
+        FrameActivity record{frame.frameIndex, frame.intervalTime()};
         if (!sameLayout(frame, first))
         {
             activity.frames.push_back(record);
             continue;
         }
         const bool atOnset = request.onsetFrameIndex && frame.frameIndex >= *request.onsetFrameIndex;
-        record.learning = frame.timestamp < learningEnd && !atOnset;
+        record.learning = record.time < learningEnd && !atOnset;
         if (!record.learning && !measuring)
         {
             measuring = true;
-            activity.learnedSeconds = seconds(frame.timestamp - first.timestamp);
+            activity.learnedSeconds = seconds(record.time - first.intervalTime());
         }
-        double interval = seconds(frame.timestamp - previous);
+        double interval = seconds(record.time - previous);
         if (!(interval > 0) || !std::isfinite(interval)) interval = 1.0 / 30;
         interval = std::min(interval, 10.0);
-        previous = frame.timestamp;
+        previous = record.time;
 
         // The detector's noise floor: a robust scale of the difference on a
         // bounded grid, with the median difference removed.
@@ -282,7 +282,7 @@ Activity measure(const std::vector<FramePtr>& frames, const OverviewRequest& req
         }
         activity.frames.push_back(record);
     }
-    if (!measuring) activity.learnedSeconds = seconds(frames.back()->timestamp - first.timestamp);
+    if (!measuring) activity.learnedSeconds = seconds(frames.back()->intervalTime() - first.intervalTime());
     return activity;
 }
 

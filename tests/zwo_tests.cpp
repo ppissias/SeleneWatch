@@ -86,7 +86,7 @@ private slots:
         QCOMPARE(sink.settings.exposure,std::string("2000 us")); QVERIFY(sink.settling>=1);
         QCOMPARE(api->closed.load(),api->opened.load());
     }
-    void aCameraChangeOutsidePreviewStopsBeforeMislabelledEvidenceCanArrive()
+    void aCameraChangeOutsidePreviewIsRefusedBeforeReachingTheSdk()
     {
         QTemporaryDir dir; QObject context; std::vector<ClipWriteResult> results;
         auto api=std::make_shared<FakeZwoApi>(); const auto p=ZwoSource::inspect(api,0);
@@ -100,13 +100,16 @@ private slots:
             QVERIFY(session.requestManualSave()); QTRY_VERIFY_WITH_TIMEOUT(!session.manualSavePending(),3000);
             auto changed=p.current.controls; changed[ZwoControl::Gain]=14;
             camera->requestLiveControls(changed);
-            QTRY_VERIFY_WITH_TIMEOUT(session.sourceFinished(),3000);
+            const auto before = session.acquiredFrames();
+            QTRY_VERIFY_WITH_TIMEOUT(session.acquiredFrames() >= before + 2, 3000);
+            QVERIFY(!session.sourceFinished());
+            QCOMPARE(camera->actualProfile().current.controls.at(ZwoControl::Gain), int64_t{10});
             QCOMPARE(session.streamInfo().gain,std::string("10")); session.stop();
         }
         QCoreApplication::processEvents(); QCOMPARE(results.size(),size_t{1}); QVERIFY(results[0].notSaved.isEmpty());
         const auto note=text(results[0].folder+"/event.txt");
         QVERIFY(note.contains("gain: 10\n")); QVERIFY(!note.contains("gain: 14\n"));
-        QVERIFY(note.contains("source failure: camera settings changed outside Preview"));
+        QVERIFY(note.contains("collection_end: stopped"));
         QCOMPARE(api->closed.load(),api->opened.load());
     }
     void replayKeepsTheDeclaredWordInterpretationAndDecisions()

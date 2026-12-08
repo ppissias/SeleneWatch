@@ -134,7 +134,9 @@ QString triggerFields(const ClipTrigger& trigger)
     if (trigger.kind==TriggerKind::Manual)
     {
         text += " kind=manual requested_host_utc=" + utcText(trigger.requestedAt);
-        text += " requested_source_utc=" + utcText(trigger.requestSourceTime);
+        text += " requested_source_utc=" + captureUtcText(trigger.requestSourceTime, trigger.requestSourceTimeKnown);
+        if (!trigger.requestSourceTimeKnown)
+            text += " requested_source_relative_s=" + sourceOffsetText(trigger.requestSourceTime);
         text += QString(" detection_sigma=%1 detection_min_pixels=%2 detection_max_pixels=%3 detection_one_frame=%4")
             .arg(trigger.settings.sigma,0,'g',17).arg(trigger.settings.minPixels).arg(trigger.settings.maxPixels).arg(trigger.settings.oneFrame?"yes":"no");
     }
@@ -223,12 +225,12 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
         : featured->change == ChangeKind::Fall ? "darkening" : "automatic trigger";
     const QString targetLabel = clip.captureSettings.target == Target::Sky ? "Sky"
         : first.settings.darkening ? "Moon / Sun" : "Moon";
-    const bool timestampsKnown = clip.frames.empty() ? true : clip.frames.front()->timestampKnown;
-    const QString triggerWhen = timestampsKnown
+    const QString triggerWhen = first.timestampKnown
         ? captionTime(first.triggerTime)
         : QString("Unknown UTC (+%1 s)").arg(seconds(first.triggerTime.time_since_epoch()), 0, 'f', 2);
     QString heading = QString("%1 · frame %2 · %3 · %4 mode").arg(triggerWhen).arg(first.triggerFrameIndex)
         .arg(kind, targetLabel);
+    if (first.fallbackTiming) heading += " · timing estimated";
     if (clip.triggers.size() > 1) heading += QString(" · %1 triggers").arg(clip.triggers.size());
     if (first.continuesPreviousClip) heading += " · continues the previous clip";
     lines << heading;
@@ -251,14 +253,14 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
             .arg(featured->peakX).arg(featured->peakY).arg(frameSuffix).arg(featured->settings.sigma, 0, 'g', 4)
             .arg(featured->settings.minPixels).arg(featured->settings.maxPixels);
 
-    const auto start = clip.frames.front()->timestamp;
+    const auto start = clip.frames.front()->intervalTime();
     uint64_t dropped = 0;
     for (size_t i = 1; i < clip.frames.size(); ++i)
         if (clip.frames[i]->frameIndex > clip.frames[i - 1]->frameIndex + 1)
             dropped += clip.frames[i]->frameIndex - clip.frames[i - 1]->frameIndex - 1;
     lines << QString("Clip: %1 frames, %2 s, from %3 s before the trigger · ended: %4")
-        .arg(clip.frames.size()).arg(seconds(clip.frames.back()->timestamp - start), 0, 'f', 2)
-        .arg(seconds(first.triggerTime - start), 0, 'f', 2).arg(QString::fromStdString(clip.endReason));
+        .arg(clip.frames.size()).arg(std::chrono::duration<double>(clip.frames.back()->intervalTime() - start).count(), 0, 'f', 2)
+        .arg(std::chrono::duration<double>(first.intervalTime - start).count(), 0, 'f', 2).arg(QString::fromStdString(clip.endReason));
     QStringList flags;
     if (duringCorrection) flags << "during mount correction";
     if (dropped) flags << QString("%1 dropped frames").arg(dropped);
@@ -508,6 +510,14 @@ void EventWriter::waitForFlashSolves()
     flashSolveIdleCv_.wait(lock, [&] {
         return flashSolveEnded_ || (flashSolveQueue_.empty() && !flashSolveActive_);
     });
+}
+
+QString EventWriter::pendingWork() const
+{
+    std::scoped_lock lock(mutex_, flashSolveMutex_);
+    if (busy_ || !queue_.empty()) return QStringLiteral("Writing observation files and reports");
+    if (flashSolveActive_ || !flashSolveQueue_.empty()) return QStringLiteral("Solving saved flash images");
+    return {};
 }
 
 void EventWriter::setOutputRoot(QString outputRoot, bool sessionLayout)
@@ -893,6 +903,7 @@ void EventWriter::run(std::stop_token stopToken)
     {
         std::lock_guard<std::mutex> lock(mutex_);
         ended_ = true;
+        busy_ = false;
         abandoned.swap(queue_);
         usage_.retainedBytes = 0;
         usage_.outstandingClips = 0;
@@ -913,6 +924,7 @@ void EventWriter::writeQueuedJobs(std::stop_token stopToken)
         Job job;
         {
             std::unique_lock<std::mutex> lock(mutex_);
+            busy_ = false;
             ready_.wait(lock, [&] {
                 return stopToken.stop_requested() || !queue_.empty();
             });
@@ -922,6 +934,7 @@ void EventWriter::writeQueuedJobs(std::stop_token stopToken)
             }
             job = std::move(queue_.front());
             queue_.pop_front();
+            busy_ = true;
         }
 
         if (job.drained)
@@ -1006,6 +1019,7 @@ void EventWriter::writeQueuedJobs(std::stop_token stopToken)
 ClipWriteResult EventWriter::process(Job& job)
 {
     ClipWriteResult result;
+    result.runId = job.clip.runId;
     result.memoryLimited = job.clip.endReason == "clip memory allowance";
 
     if (job.sessionStart)
@@ -1036,6 +1050,10 @@ ClipWriteResult EventWriter::process(Job& job)
             if (error.isEmpty())
             {
                 result.folder = folder;
+                const auto& trigger = job.clip.triggers.front();
+                if (trigger.timestampKnown) result.captureUtc = trigger.triggerTime;
+                else result.relativeSeconds = sourceOffsetText(trigger.triggerTime);
+                result.fallbackTiming = trigger.fallbackTiming;
             }
             else
             {
@@ -1071,8 +1089,8 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         return {};
     }
 
-    const bool timestampsKnown = clip.frames.empty() ? true : clip.frames.front()->timestampKnown;
-    const auto folderTime = timestampsKnown ? clip.triggers.front().triggerTime : std::chrono::system_clock::now();
+    const auto writtenAt = std::chrono::system_clock::now();
+    const auto folderTime = clip.triggers.front().timestampKnown ? clip.triggers.front().triggerTime : writtenAt;
     const QString folder = createClipFolder(sessionLayout_ ? QDir(outputRoot_).filePath("clips") : outputRoot_, utcStamp(folderTime), error);
     if (folder.isEmpty())
     {
@@ -1091,12 +1109,14 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         QTextStream out(&note);
         out << "software: SeleneWatch " << SELENEWATCH_VERSION << "\n";
         out << "mode: " << targetName(clip.captureSettings.target) << "\n";
+        out << "written_at_utc: " << utcText(writtenAt) << "\n";
         writeStreamLines(out, clip.stream, clip.frames.empty() ? nullptr : clip.frames.front().get());
         // Feature-14: where and with what, how far to trust the times, and
         // the continuous recording this clip fell in.
         writeSiteLines(out, clip.site);
         out << "clock_check: " << (clip.clockRecord.empty() ? QString("not made") : QString::fromStdString(clip.clockRecord)) << "\n";
-        out << "frame_intervals: " << timingText(measureFrameTiming(clip.frames, !clip.stream.sdkVersion.empty())) << "\n";
+        out << "frame_intervals: " << timingText(measureFrameTiming(clip.frames, !clip.frames.empty() && !clip.frames.front()->replayed &&
+            clip.frames.front()->steadyTimestamp != std::chrono::steady_clock::time_point{})) << "\n";
         if (!clip.duringRecording.empty())
             out << "during_recording: " << QString::fromStdString(clip.duringRecording) << "\n";
         writeTestSignalLines(out, clip);
@@ -1104,8 +1124,11 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         for (const ClipTrigger& trigger : clip.triggers)
         {
             out << "trigger: " << triggerFields(trigger)
-                << " trigger_time=" << utcText(trigger.triggerTime)
-                << (duringMountCorrection(trigger.triggerTime) ? " during_mount_correction=yes" : "") << "\n";
+                << " trigger_time=" << captureUtcText(trigger.triggerTime, trigger.timestampKnown);
+            if (!trigger.timestampKnown) out << " relative_s=" << sourceOffsetText(trigger.triggerTime);
+            if (trigger.fallbackTiming) out << " timing_estimated=yes";
+            if (trigger.timestampKnown && duringMountCorrection(trigger.triggerTime)) out << " during_mount_correction=yes";
+            out << "\n";
         }
         writeGuidingLines(out, clip, pulses_, guideStates_);
         out << "detector: per-pixel sigma / compact patch\n";
@@ -1131,7 +1154,11 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         if (clip.continuesClipTriggeredAt)
             out << "continues_clip: " << utcStamp(*clip.continuesClipTriggeredAt) << "\n";
         for (const ReleaseRecord& release : clip.releases)
-            out << "released_to_background: frame_index=" << release.frameIndex << " utc=" << utcText(release.time) << "\n";
+        {
+            out << "released_to_background: frame_index=" << release.frameIndex << " utc=" << captureUtcText(release.time, release.timestampKnown);
+            if (!release.timestampKnown) out << " relative_s=" << sourceOffsetText(release.time);
+            out << "\n";
+        }
         out << "difference_memory_limited: " << (clip.previewLimited ? "yes" : "no") << "\n";
         out << "frames:\n";
         for (size_t i = 0; i < clip.frames.size(); ++i)
@@ -1144,10 +1171,10 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
             }
             else
             {
-                const double relSeconds = std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count();
                 out << frameFileName(i) << " " << frame.frameIndex << " unknown"
-                    << " relative_s=" << QString::number(relSeconds, 'f', 6);
+                    << " relative_s=" << sourceOffsetText(frame.timestamp);
             }
+            if (frame.fallbackTiming) out << " timing_estimated=yes";
             if (frame.blip)
             {
                 out << " test_blip=" << frame.blip->firstFrameIndex << " blip_frame=" << frame.blip->frameNumber;
@@ -1413,7 +1440,7 @@ QString EventWriter::writeOverview(const EventClip& clip, const QString& folder,
     for (const ClipTrigger& trigger : clip.triggers)
     {
         request.triggers.push_back(triggerPointOf(trigger));
-        duringCorrection = duringCorrection || duringMountCorrection(trigger.triggerTime);
+        duringCorrection = duringCorrection || (trigger.timestampKnown && duringMountCorrection(trigger.triggerTime));
     }
     request.mask = first.settings.mask;
     request.caption = overviewCaption(clip, duringCorrection);
@@ -1463,13 +1490,15 @@ bool EventWriter::appendCandidates(const Job& job, const ClipWriteResult& result
     QTextStream out(&lines);
     for (const ClipTrigger& trigger : clip.triggers)
     {
-        out << utcText(trigger.triggerTime) << " ";
+        out << captureUtcText(trigger.triggerTime, trigger.timestampKnown) << " ";
         if (pending) out << (trigger.kind==TriggerKind::Manual ? "manual_pending " : "candidate_pending ");
         out << triggerFields(trigger)
             << " mode=" << targetName(clip.captureSettings.target)
-            << (duringMountCorrection(trigger.triggerTime) ? " during_mount_correction=yes" : "")
+            << (trigger.timestampKnown && duringMountCorrection(trigger.triggerTime) ? " during_mount_correction=yes" : "")
             << (job.containsTestSignal ? " contains_test_signal=yes" : "")
             << " record_id=" << job.recordId;
+        if (!trigger.timestampKnown) out << " relative_s=" << sourceOffsetText(trigger.triggerTime);
+        if (trigger.fallbackTiming) out << " timing_estimated=yes";
         if (!pending && !result.group.isEmpty())
             out << " group=" << result.group;
         if (!pending) out << " " << outcome;

@@ -20,6 +20,9 @@
 [[nodiscard]] QString utcStamp(std::chrono::system_clock::time_point time);
 // ISO 8601 with milliseconds and Z.
 [[nodiscard]] QString utcText(std::chrono::system_clock::time_point time);
+[[nodiscard]] QString captureUtcText(std::chrono::system_clock::time_point time, bool known);
+// An undated source counts from zero. Keep the offset separate from absolute UTC.
+[[nodiscard]] QString sourceOffsetText(std::chrono::system_clock::time_point time);
 [[nodiscard]] QString orUnknown(const std::string& text);
 
 // The stream and, when given, the frame layout: source, camera, settings,

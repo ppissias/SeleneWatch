@@ -77,6 +77,8 @@ QJsonObject candidateToJson(const CliCandidateRecord& c)
         {QStringLiteral("onset_frame_index"), static_cast<qint64>(c.onsetFrameIndex)},
         {QStringLiteral("trigger_frame_index"), static_cast<qint64>(c.triggerFrameIndex)},
         {QStringLiteral("time_utc"), c.timeUtc},
+        {QStringLiteral("relative_s"), c.relativeSeconds},
+        {QStringLiteral("timing_estimated"), c.timingEstimated},
         {QStringLiteral("change_kind"), c.changeKind},
         {QStringLiteral("pixels"), c.pixels},
         {QStringLiteral("peak_sigma"), c.peakSigma},
@@ -101,6 +103,8 @@ CliCandidateRecord candidateFromJson(const QJsonObject& obj)
     c.onsetFrameIndex = static_cast<uint64_t>(obj.value(QStringLiteral("onset_frame_index")).toInteger(0));
     c.triggerFrameIndex = static_cast<uint64_t>(obj.value(QStringLiteral("trigger_frame_index")).toInteger(0));
     c.timeUtc = obj.value(QStringLiteral("time_utc")).toString();
+    c.relativeSeconds = obj.value(QStringLiteral("relative_s")).toString();
+    c.timingEstimated = obj.value(QStringLiteral("timing_estimated")).toBool();
     c.changeKind = obj.value(QStringLiteral("change_kind")).toString();
     c.pixels = obj.value(QStringLiteral("pixels")).toInt(0);
     c.peakSigma = obj.value(QStringLiteral("peak_sigma")).toDouble(0.0);
@@ -300,7 +304,7 @@ QString buildCandidatesCsv(const CliBatchReport& report)
     QString text;
     QTextStream out(&text);
     out << "relative_path,recording_path,onset_frame_index,trigger_frame_index,time_utc,change_kind,"
-           "pixels,peak_sigma,noise_floor_adu,peak_x,peak_y,box_x,box_y,box_width,box_height,share,fresh_reference,limb_motion\n";
+           "pixels,peak_sigma,noise_floor_adu,peak_x,peak_y,box_x,box_y,box_width,box_height,share,fresh_reference,limb_motion,relative_s,timing_estimated\n";
     for (const CliRecordingResult& r : report.results)
     {
         for (const CliCandidateRecord& c : r.candidates)
@@ -324,6 +328,8 @@ QString buildCandidatesCsv(const CliBatchReport& report)
                 QString::number(c.share, 'f', 6),
                 c.freshReference ? "yes" : "no",
                 c.limbMotion ? "yes" : "no",
+                c.relativeSeconds,
+                c.timingEstimated ? "yes" : "no",
             };
             for (qsizetype i = 0; i < cols.size(); ++i)
             {
@@ -386,7 +392,9 @@ void writeCandidateRows(QTextStream& out, const CliRecordingResult& result)
         if (c.limbMotion) flags << "Limb motion";
         out << "<tr><td class='mono'>" << h(c.relativePath) << "</td>"
             << "<td class='num'>" << c.triggerFrameIndex << "</td>"
-            << "<td class='mono'>" << h(c.timeUtc) << "</td>"
+            << "<td class='mono'>" << h(c.timeUtc)
+            << (c.relativeSeconds.isEmpty() ? QString() : h(" (+" + c.relativeSeconds + " s)"))
+            << (c.timingEstimated ? " (estimated)" : "") << "</td>"
             << "<td>" << h(c.changeKind) << "</td>"
             << "<td class='num'>" << c.pixels << "</td>"
             << "<td class='num'>" << QString::number(c.peakSigma, 'f', 1) << "</td>"

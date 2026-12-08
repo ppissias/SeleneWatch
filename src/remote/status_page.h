@@ -58,6 +58,9 @@ struct RemoteStatus
         QDateTime time;
         QString group;
         QString facts;
+        QString id;
+        QString relativeSeconds;
+        bool fallbackTiming{false};
     };
     std::optional<Clip> lastClip;
 

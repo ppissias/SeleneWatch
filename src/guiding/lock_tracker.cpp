@@ -7,7 +7,7 @@
 
 namespace {
 
-double seconds(std::chrono::system_clock::duration duration)
+double seconds(std::chrono::nanoseconds duration)
 {
     return std::chrono::duration<double>(duration).count();
 }
@@ -51,6 +51,8 @@ bool LockTracker::lock(const Frame& frame, LockRegion region)
     status_ = {};
     status_.frameIndex = frame.frameIndex;
     status_.frameTime = frame.timestamp;
+    status_.intervalTime = frame.intervalTime();
+    status_.timestampKnown = frame.timestampKnown;
     if (!lock_)
     {
         status_.message = "Cannot lock: " + refusal;
@@ -61,8 +63,8 @@ bool LockTracker::lock(const Frame& frame, LockRegion region)
     status_.region = lock_->region();
     status_.binning = lock_->binning();
     status_.quality = lock_->quality();
-    lastStep_ = frame.timestamp;
-    lastValid_ = frame.timestamp;
+    lastStep_ = frame.intervalTime();
+    lastValid_ = frame.intervalTime();
     return true;
 }
 
@@ -70,6 +72,8 @@ void LockTracker::unlock(std::string reason)
 {
     const uint64_t frameIndex = status_.frameIndex;
     const auto frameTime = status_.frameTime;
+    const auto intervalTime = status_.intervalTime;
+    const bool timestampKnown = status_.timestampKnown;
     lock_.reset();
     clearEstimate();
     candidate_.reset();
@@ -80,12 +84,24 @@ void LockTracker::unlock(std::string reason)
     status_ = {};
     status_.frameIndex = frameIndex;
     status_.frameTime = frameTime;
+    status_.intervalTime = intervalTime;
+    status_.timestampKnown = timestampKnown;
     status_.message = std::move(reason);
 }
 
 void LockTracker::discontinuity()
 {
     restart_ = true;
+}
+
+void LockTracker::reacquire()
+{
+    if (!active()) return;
+    status_.state = LockState::Searching;
+    status_.message = "Waiting for fresh camera frames.";
+    restart_ = true;
+    candidate_.reset();
+    clearEstimate();
 }
 
 bool LockTracker::step(const Frame& frame)
@@ -97,7 +113,7 @@ bool LockTracker::step(const Frame& frame)
         return false;
     }
 
-    const auto now = frame.timestamp;
+    const auto now = frame.intervalTime();
     // A restarted or looped stream, or a clock that went back, starts a fresh
     // estimate and fresh timers. The search stays centred where the feature
     // was last found.
@@ -113,7 +129,9 @@ bool LockTracker::step(const Frame& frame)
     if (lastStep_ && seconds(now - *lastStep_) < kMeasureIntervalSeconds) return false;
     lastStep_ = now;
     status_.frameIndex = frame.frameIndex;
-    status_.frameTime = now;
+    status_.frameTime = frame.timestamp;
+    status_.intervalTime = frame.intervalTime();
+    status_.timestampKnown = frame.timestampKnown;
 
     const bool searching = status_.state == LockState::Searching;
     LockMatch match = lock_->find(frame, status_.foundDx - anchorDx_, status_.foundDy - anchorDy_,
@@ -225,7 +243,7 @@ void LockTracker::setSearchSeconds(double seconds)
     searchSeconds_ = std::clamp(seconds, kMinSearchSeconds, kMaxSearchSeconds);
 }
 
-void LockTracker::updateEstimate(std::chrono::system_clock::time_point now)
+void LockTracker::updateEstimate(std::chrono::nanoseconds now)
 {
     while (!offsets_.empty() && seconds(now - offsets_.front().time) > kEstimateSeconds) offsets_.pop_front();
     status_.estimateSamples = static_cast<int>(offsets_.size());

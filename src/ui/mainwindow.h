@@ -283,6 +283,7 @@ private:
         QString folder;
         // "04:30: the session ended (…)."
         QString note;
+        MountAtEnd action;
     };
     [[nodiscard]] QWidget* makeSessionEndRow(QWidget* parent);
     void loadSessionEnd();
@@ -290,6 +291,7 @@ private:
     [[nodiscard]] bool askMountAtEnd();
     [[nodiscard]] bool moonEnds() const;
     [[nodiscard]] bool mountForEnd() const;
+    [[nodiscard]] bool mountStartBlocked() const { return pendingMount_.has_value() || !mountStopProblem_.isEmpty(); }
     void beginSessionRun(bool timeLapse);
     // Feature-47: the status page for a phone (mainwindow_remote.cpp). The
     // server answers from snapshots of what the window shows.
@@ -439,12 +441,14 @@ private:
     std::optional<SessionRun> sessionRun_;
     int sessionRunGone_{0};
     std::optional<MountRecord> pendingMount_;
+    QString mountStopProblem_;
     // Why the last session ended by itself, kept in the status line when its report arrives.
     QString endNote_;
     std::optional<std::pair<QString, QString>> timeLapseMountLine_;
     ElidedLabel* sessionEndSummary_{nullptr};
     QLabel* sessionEndWarning_{nullptr};
     QPushButton* sessionEndChange_{nullptr};
+    QPushButton* acknowledgeMountStop_{nullptr};
     QTimer* sessionEndTimer_{nullptr};
     // Feature-26: auto-tune's panel, the earthshine box and the area grown
     // from it, and the measurement in hand. A K result is bound to the
@@ -544,7 +548,14 @@ private:
     QString preparedPath_;
     int preparedFps_{0};
     QString preparedError_;
-    std::optional<Session::Mode> startWhenRead_;
+    // A user Start stays tied to the exact file and cadence being prepared.
+    struct PendingPlaybackStart
+    {
+        Session::Mode mode;
+        QString path;
+        int fps;
+    };
+    std::optional<PendingPlaybackStart> startWhenRead_;
 
     // The status bar: a line for messages, with the readouts below it, so
     // neither takes the other's width.
@@ -560,6 +571,7 @@ private:
     QFrame* stabilizeSeparator_{nullptr};
     QLabel* stabilizeLabel_{nullptr};
     QTimer* bufferReadoutTimer_{nullptr};
+    QTimer* finishingTimer_{nullptr};
     QPushButton* recordButton_{nullptr};
     // Whether the Record button is drawn as the red Stop button (Feature-33).
     bool recordButtonStops_{false};

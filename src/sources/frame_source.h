@@ -20,6 +20,9 @@ public:
     // looped playback starts again.
     virtual void onDiscontinuity() = 0;
 
+    // Camera worker, before applying a pending live edit between SDK reads.
+    [[nodiscard]] virtual bool cameraSettingsEditable() const { return true; }
+
     // Live camera readbacks changed. Buffered frame association is unknown
     // in Preview; the duration is a conservative settling estimate, not a
     // per-frame settings guarantee. Recording requires a fresh camera open.

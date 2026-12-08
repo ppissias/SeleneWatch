@@ -224,6 +224,8 @@ private slots:
     void guidingInstrumentHeaderBullseyePlotAndAdvancedSection();
     void cameraToolToggleResetLayoutAndRecordingPreviewFirst();
     void recordingContinuousLoopControlsAndPlayback();
+    void pendingPlaybackStartIsCancelledBySourceSelection();
+    void recordingLocksTheLiveCamera();
     void closingMainWindowClosesModelessDialogsAndFloatingDocks();
 };
 
@@ -272,6 +274,7 @@ void UiTest::testingToolsAndConnectAtStartup()
         stop->click();
         QTRY_VERIFY_WITH_TIMEOUT(!stop->isEnabled(), 3000);
         // Off again: the synthetic source goes, and nothing is chosen.
+        QTRY_VERIFY_WITH_TIMEOUT(tools->isEnabled(), 5000);
         tools->trigger();
         QVERIFY(source->currentData().toString().isEmpty());
         QCOMPARE(source->findData("synthetic"), -1);
@@ -414,7 +417,8 @@ void UiTest::playerOneAndToupTekInTheWindow()
     stop->click();
     QTRY_VERIFY_WITH_TIMEOUT(!stop->isEnabled(), 3000);
     QCOMPARE(playerOne->opened.load(), playerOne->closed.load());
-    // Back to automatic discovery.
+    // Back to automatic discovery once the previous watch has finished writing.
+    QTRY_VERIFY_WITH_TIMEOUT(source->isEnabled(), 5000);
     window.findChild<QPushButton*>("automaticPlayerOneRuntime")->click();
     QVERIFY(playerOne->runtimeOverride.isEmpty());
     QVERIFY(!QSettings().contains("playerone/runtimePath"));
@@ -719,8 +723,8 @@ void UiTest::qhyReadbacksBayerEvidenceAndUnknownDrops()
     QCOMPARE(api->stops.load(),1);
     api->notReady=false;
 
+    QTRY_VERIFY_WITH_TIMEOUT(panel->findChild<QDoubleSpinBox*>("cameraControl1")->isEnabled(),3000);
     gain=panel->findChild<QDoubleSpinBox*>("cameraControl1");
-    QVERIFY(gain->isEnabled());
     gain->setValue(20.25);
     auto* format=panel->findChild<QComboBox*>("cameraFormat");
     format->setCurrentIndex(format->findData(static_cast<int>(PixelFormat::Mono16)));
@@ -845,7 +849,7 @@ void UiTest::cameraReadbacksRestartAndDisconnectKeepSeparateEvidence()
     save->click(); QTRY_VERIFY_WITH_TIMEOUT(save->isEnabled(),3000);
     monitoring->click(); QTRY_COMPARE_WITH_TIMEOUT(monitoring->text(),QString("Start monitoring"),3000);
     QVERIFY(!save->isEnabled()); QCOMPARE(api->starts.load(),4); QCOMPARE(api->stops.load(),3);
-    QVERIFY(panel->findChild<QDoubleSpinBox*>("cameraControl1")->isEnabled());
+    QTRY_VERIFY_WITH_TIMEOUT(panel->findChild<QDoubleSpinBox*>("cameraControl1")->isEnabled(),3000);
     panel->findChild<QDoubleSpinBox*>("cameraControl1")->setValue(20);
     QTRY_COMPARE_WITH_TIMEOUT(panel->profile().current.controls.at(ZwoControl::Gain),int64_t{20},3000);
     format->setCurrentIndex(format->findData(static_cast<int>(PixelFormat::Mono8)));
@@ -2231,7 +2235,9 @@ void UiTest::siteAndRecordingControls()
 
     recordFrames->setValue(0);
     const auto recordInMonitoring = [&] {
-        window.findChild<QPushButton*>("startButton")->click();
+        auto* start = window.findChild<QPushButton*>("startButton");
+        QTRY_VERIFY_WITH_TIMEOUT(start->isEnabled(), 5000);
+        start->click();
         QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("monitoringButton")->isEnabled(), 3000);
         window.findChild<QPushButton*>("monitoringButton")->click();
         QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("captureModeLabel")->text().contains("MONITORING") && record->isEnabled(), 3000);
@@ -2692,7 +2698,9 @@ void UiTest::stretchARecordingWhileCapturingThenRestoreSettings()
         auto* stop = window.findChild<QPushButton*>("stopButton");
         auto* preview = window.findChild<PreviewWidget*>();
         start->click();
-        window.findChild<QPushButton*>("monitoringButton")->click();
+        auto* monitoring = window.findChild<QPushButton*>("monitoringButton");
+        QTRY_VERIFY_WITH_TIMEOUT(monitoring->isEnabled(), 5000);
+        monitoring->click();
         QTRY_VERIFY_WITH_TIMEOUT(!preview->imageRect().isEmpty(), 5000);
         QTRY_COMPARE_WITH_TIMEOUT(panel->findChild<QDoubleSpinBox*>("displayWhite")->maximum(), 4095.0, 3000);
         QVERIFY(!capture->findChild<QDoubleSpinBox*>("historySeconds")->isEnabled());
@@ -2947,6 +2955,7 @@ void UiTest::watchesCanChangeInPreviewAndTransitControlsFollowTheMoon()
     settings.captureWindowSeconds = 0.3;
     settings.video.writeMp4 = false;
     timeLapse->setSettings(settings);
+    QTRY_VERIFY_WITH_TIMEOUT(startLapse->isEnabled(), 5000);
     startLapse->click();
     QTRY_VERIFY(!watch->isEnabled() && !transits->isEnabled() && startLapse->text().contains("Stop"));
     auto* transitStatus = timeLapse->findChild<QLabel*>("timelapseTransitStatus");
@@ -3720,6 +3729,7 @@ void UiTest::moonAndSkyEndToEndInjectionsRecordOnDisk()
     const QString flashWatch = latestWatch(QDir(dir.path()).filePath("events/moon"));
 
     // Feature-31: shadows on the sunlit side are their own watch, monitored apart.
+    QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 10000);
     chooseWatch(window, Watch::MoonShadows);
     QVERIFY(panel->settings().darkening);
     startBtn->click();
@@ -3756,6 +3766,7 @@ void UiTest::moonAndSkyEndToEndInjectionsRecordOnDisk()
     QVERIFY2(sawMoonRise, "Expected Moon bright flash clip on disk");
     QVERIFY2(sawMoonDark, "Expected Moon dark transit clip on disk");
     // --- 2. Sky Watch: Synthetic Sky + Horizon mask + Meteor streak + Lightning ---
+    QTRY_VERIFY_WITH_TIMEOUT(startBtn->isEnabled(), 10000);
     chooseWatch(window, Watch::Sky);
     QCOMPARE(panel->target(), Target::Sky);
     historySpin->setValue(0.5);
@@ -3866,6 +3877,7 @@ void UiTest::closingDuringTimelapseWaitsForTheVideo()
     auto* startTl = tl->findChild<QPushButton*>("timelapseStartButton");
     auto* statsLabel = tl->findChild<QLabel*>("timelapseStats");
     QVERIFY(!startTl->isEnabled()); // Feature-52: Preview always comes first.
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
     window.findChild<QPushButton*>("startButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(startTl->isEnabled(), 5000);
     startTl->click();
@@ -3933,6 +3945,9 @@ void UiTest::aSessionEndsByItselfAndStopsTheMountsTracking()
 
     // An hour later: Monitoring and the stream end, then the mount's tracking.
     window.checkSessionEnd(std::chrono::system_clock::now() + std::chrono::minutes{61});
+    QVERIFY(mode->text().contains("Waiting for mount to stop tracking"));
+    QVERIFY(!monitoring->isEnabled());
+    QVERIFY(!window.findChild<QPushButton*>("startButton")->isEnabled());
     QTRY_VERIFY_WITH_TIMEOUT(!stop->isEnabled(), 5000);
     QTRY_VERIFY_WITH_TIMEOUT(!pointing->tracking(), 5000);
     const QString watch = latestWatch(eventsFolder(directory.path(), Target::Moon));
@@ -3949,6 +3964,7 @@ void UiTest::aSessionEndsByItselfAndStopsTheMountsTracking()
 
     // The observer's own Stop leaves the mount tracking, and nothing is asked again.
     pointing->setTracking(true);
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
     window.findChild<QPushButton*>("startButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(stop->isEnabled() && mode->text().contains("PREVIEW"), 5000);
     monitoring->click();
@@ -3965,6 +3981,7 @@ void UiTest::aSessionEndsByItselfAndStopsTheMountsTracking()
     tl->findChild<QSpinBox*>("timelapseVideoFps")->setValue(5);
     auto* startTl = tl->findChild<QPushButton*>("timelapseStartButton");
     QVERIFY(!startTl->isEnabled()); // Feature-52: Preview always comes first.
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
     window.findChild<QPushButton*>("startButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(startTl->isEnabled(), 5000);
     startTl->click();
@@ -5097,6 +5114,68 @@ void UiTest::cameraToolToggleResetLayoutAndRecordingPreviewFirst()
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 4000);
     QVERIFY(tlPrimary->isHidden());
     QVERIFY(!tlSidebar->isEnabled());
+}
+
+void UiTest::recordingLocksTheLiveCamera()
+{
+    QTemporaryDir directory;
+    auto api = std::make_shared<FakeZwoApi>();
+    MainWindow window(nullptr, directory.path(), api);
+    window.show();
+    chooseSource(window, "zwo");
+    auto* panel = window.findChild<CameraPanel*>();
+    auto* record = window.findChild<QPushButton*>("recordButton");
+    QVERIFY(panel && record);
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(api->delivered >= 2, 3000);
+    const auto gain = [&] { return panel->findChild<QDoubleSpinBox*>("cameraControl1"); };
+    QVERIFY(gain() && gain()->isEnabled());
+    const auto oldGain = panel->profile().current.controls.at(ZwoControl::Gain);
+    gain()->setValue(gain()->value() + 12); // Debounced edit queued just before Record.
+    record->click();
+    QVERIFY(gain() && !gain()->isEnabled());
+    QTRY_VERIFY_WITH_TIMEOUT(record->text().startsWith("Stop"), 5000);
+    QTest::qWait(300);
+    QCOMPARE(panel->profile().current.controls.at(ZwoControl::Gain), oldGain);
+    record->click();
+    QTRY_VERIFY_WITH_TIMEOUT(gain() && gain()->isEnabled() && record->text() == "Record", 5000);
+    window.findChild<QPushButton*>("stopButton")->click();
+}
+
+void UiTest::pendingPlaybackStartIsCancelledBySourceSelection()
+{
+    QTemporaryDir dir;
+    const auto path = dir.filePath("archive.ser");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    Frame frame;
+    frame.width = 64;
+    frame.height = 64;
+    frame.data.assign(64 * 64, 40);
+    frame.timestamp = std::chrono::system_clock::now();
+    SerWriter writer(file);
+    QString error;
+    QVERIFY(writer.start(frame, "Test archive", error));
+    QVERIFY(writer.append(frame, error));
+    QVERIFY(writer.finish(error));
+    file.close();
+
+    MainWindow window(nullptr, dir.filePath("output"));
+    useSynthetic(window);
+    window.show();
+    auto* start = window.findChild<QPushButton*>("startButton");
+    auto* stop = window.findChild<QPushButton*>("stopButton");
+    window.selectRecording(path);
+    start->click(); // No event loop turn has delivered the prepared file yet.
+    QVERIFY(!start->isEnabled());
+    QCOMPARE(stop->text(), QString("Cancel start"));
+    chooseSource(window, "synthetic");
+    QTest::qWait(250);
+    QVERIFY(start->isEnabled());
+    QVERIFY(stop->isHidden());
+    start->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!stop->isHidden(), 3000);
+    stop->click();
 }
 
 // Feature-53: recording loop mode selector (Reset each lap, Continuous ping-pong,

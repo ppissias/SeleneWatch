@@ -23,7 +23,7 @@ void FrameRingBuffer::push(FramePtr frame)
     frames_.push_back(std::move(frame));
     while (frames_.size() > 1)
     {
-        const bool old = std::chrono::duration<double>(frames_.back()->timestamp - frames_.front()->timestamp).count() > seconds_;
+        const bool old = std::chrono::duration<double>(frames_.back()->intervalTime() - frames_.front()->intervalTime()).count() > seconds_;
         const bool full = bytes_ > maxBytes_;
         if (!old && !full) break;
         if (full && !old) clamped_ = true;
@@ -52,7 +52,7 @@ RingUsage FrameRingBuffer::usage() const
 {
     std::lock_guard lock(mutex_);
     return {frames_.size(), bytes_, frames_.empty() ? 0 : std::max(0.0,
-        std::chrono::duration<double>(frames_.back()->timestamp - frames_.front()->timestamp).count()), clamped_};
+        std::chrono::duration<double>(frames_.back()->intervalTime() - frames_.front()->intervalTime()).count()), clamped_};
 }
 
 std::vector<FramePtr> FrameRingBuffer::stored() const

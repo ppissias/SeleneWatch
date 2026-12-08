@@ -115,6 +115,7 @@ void ZwoSource::updateInfo()
     const auto& s=actual_.current;
     info_={}; info_.source=actual_.camera.name; info_.camera=actual_.camera.name;
     info_.serial=actual_.serial; info_.sdkVersion=actual_.sdkVersion;
+    info_.liveExposureSeconds = exposureSeconds(s);
     info_.exposure=controlText(s,ZwoControl::Exposure," us"); info_.gain=controlText(s,ZwoControl::Gain);
     info_.offset=controlText(s,ZwoControl::Offset); info_.usbBandwidth=controlText(s,ZwoControl::Bandwidth);
     info_.highSpeed=controlText(s,ZwoControl::HighSpeed); info_.binning=std::to_string(s.bin);
@@ -152,7 +153,7 @@ std::optional<double> ZwoSource::applyLiveControls(FrameSourceListener& listener
 {
     std::optional<std::map<ZwoControl,int64_t>> request;
     { std::lock_guard lock(settingsMutex_); request=std::move(liveRequest_); liveRequest_.reset(); }
-    if (!request) return {};
+    if (!request || !listener.cameraSettingsEditable()) return {};
     const auto previous=actual_.current;
     bool changed=false;
     for (const auto& [kind,value]:*request)

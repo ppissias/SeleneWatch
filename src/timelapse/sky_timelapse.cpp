@@ -89,11 +89,12 @@ void SkyTimelapse::offer(const Frame& frame)
 {
     std::lock_guard lock(mutex_);
     if (!keeping_) return;
-    const auto interval = std::chrono::duration_cast<std::chrono::system_clock::duration>(
+    const auto interval = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::duration<double>(status_.intervalSeconds));
     // Not yet due, unless the source time jumped back (a recording that loops).
-    if (nextDue_ && frame.timestamp < *nextDue_ && frame.timestamp + interval >= *nextDue_) return;
-    nextDue_ = frame.timestamp + interval;
+    const auto sourceTime = frame.intervalTime();
+    if (nextDue_ && sourceTime < *nextDue_ && sourceTime + interval >= *nextDue_) return;
+    nextDue_ = sourceTime + interval;
     const auto waiting = std::count_if(queue_.begin(), queue_.end(), [](const Item& item) { return item.frame != nullptr; });
     if (waiting >= 2)
     {
@@ -112,6 +113,8 @@ void SkyTimelapse::offer(const Frame& frame)
     copy->timestamp = frame.timestamp;
     copy->timestampKnown = frame.timestampKnown;
     copy->steadyTimestamp = frame.steadyTimestamp;
+    copy->replayed = frame.replayed;
+    copy->fallbackTiming = frame.fallbackTiming;
     copy->blip = frame.blip;
     copy->syntheticFlash = frame.syntheticFlash;
     copy->testSource = frame.testSource;
@@ -134,6 +137,12 @@ SkyTimelapse::Status SkyTimelapse::status() const
 {
     std::lock_guard lock(mutex_);
     return status_;
+}
+
+bool SkyTimelapse::busy() const
+{
+    std::lock_guard lock(mutex_);
+    return busy_ || !queue_.empty();
 }
 
 void SkyTimelapse::waitIdle()
@@ -208,8 +217,11 @@ void SkyTimelapse::write(const Frame& frame)
             .arg(alignmentName(frame.alignment)).arg(bayerName(frame.bayer)));
     const bool test = frame.blip.has_value() || frame.syntheticFlash || frame.testSource;
     const QString utcField = frame.timestampKnown ? utcText(frame.timestamp) : QStringLiteral("unknown");
-    appendLine(log, QString("%1 utc=%2 frame=%3%4\n").arg(name, utcField).arg(frame.frameIndex)
-        .arg(test ? " contains_test_signal=yes" : ""));
+    QString entry = QString("%1 utc=%2 frame=%3").arg(name, utcField).arg(frame.frameIndex);
+    if (!frame.timestampKnown) entry += " relative_s=" + sourceOffsetText(frame.timestamp);
+    if (frame.fallbackTiming) entry += " timing_estimated=yes";
+    if (test) entry += " contains_test_signal=yes";
+    appendLine(log, entry + '\n');
 
     // The video: the preview's auto-stretch, its levels eased from frame to frame.
     if (!videoFailed_)

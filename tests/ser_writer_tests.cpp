@@ -428,6 +428,7 @@ void SerWriterTest::undatedFramesAnchorTrailerAndPreserveSourceIntervals()
     QCOMPARE(reader.frameCount(), 2);
     QVERIFY(reader.hasFrameTimes());
     QCOMPARE(reader.frameTime(0), anchor);
+    QCOMPARE(reader.relativeTimeOrigin(), anchor.time_since_epoch());
     QCOMPARE(reader.frameTime(1) - reader.frameTime(0), std::chrono::milliseconds{125});
     QVERIFY(!reader.startTime().has_value());
     QVERIFY(!reader.hasAbsoluteTime());

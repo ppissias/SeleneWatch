@@ -191,7 +191,7 @@ Draw a box around a crisp lunar crater, terminator detail, or a planet's disk (S
 
 Leaving the telescope running outside while you step indoors? Turn on **Session → Status on your phone…** and scan the QR code to open a read-only status page on your local home network—no cloud account, no port forwarding, protected by a session key, and off by default.
 
-From your phone's browser you can check what SeleneWatch is doing (Monitoring, Preview, or Time-lapse), when the session is scheduled to end, whether the feature lock and guiding hold, live frame rate and free disk space, the latest saved clip's crops, and a live preview snapshot.
+From your phone's browser you can check what SeleneWatch is doing (Monitoring, Preview, or Time-lapse), when the session is scheduled to end, whether the feature lock and guiding hold, live frame rate and free disk space, the latest saved clip's crops, and a live preview snapshot. An undated replay is still usable, with relative timing and capture UTC marked unknown.
 
 <p align="center">
   <img src="docs/images/phone-status.png" alt="SeleneWatch read-only status page on a phone showing live Monitoring status, session end time, event counts with the last clip's crops, guiding lock, camera and disk health, and a live preview snapshot" width="320">
@@ -204,6 +204,7 @@ From your phone's browser you can check what SeleneWatch is doing (Monitoring, P
 ## Also in SeleneWatch
 
 - **Cameras:** ZWO ASI, QHYCCD, Player One, and ToupTek (with the brands whose cameras it makes, such as Altair). Recordings in SER and uncompressed AVI, with FireCapture's log files. A synthetic Moon and sky for practice without hardware.
+- **Capture controls:** SeleneWatch locks the live camera settings while recording. When a session ends, it shows which files it is still finishing and when you can start again.
 - **Focused workspace:** switch between **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse**, and **Lunar Atlas** in the top **Mode** bar; open **Camera**, **Guiding**, and **Display** as floating tool windows from the **Tools** bar; adjust clip timing and safety limits under **Session → Capture & storage…**; switch between Dark, Red night vision, and System themes, or press `F11` for Focus view.
 - **Preview first, then capture:** Preview always comes first across live cameras and recordings. See the camera's real pixels at any zoom, optionally stabilize the preview or detection against mount shake, stretch the display, read the histogram, let the detector adapt cleanly to the scene, and see what would trigger, without saving anything.
 - **Auto-tune:** measures the scene and suggests the exposure, gain and sensitivity for what you are watching.

@@ -42,6 +42,7 @@ StreamInfo describeStream(const ToupTekProfile& profile)
     info.deviceId = profile.camera.device.id;
     info.serial = profile.serial;
     info.sdkVersion = profile.sdkVersion;
+    info.liveExposureSeconds = exposureSeconds(s);
     info.exposure = controlText(s, ToupTekControl::Exposure, " us");
     info.gain = controlText(s, ToupTekControl::Gain, " (ToupTek gain %, 100 = unity)");
     info.offset = controlText(s, ToupTekControl::BlackLevel, " (ToupTek black level)");
@@ -160,7 +161,7 @@ std::optional<double> ToupTekSource::applyLiveControls(FrameSourceListener& list
         std::lock_guard lock(settingsMutex_);
         request.swap(liveRequest_);
     }
-    if (!request) return {};
+    if (!request || !listener.cameraSettingsEditable()) return {};
     const auto previous = actual_.current;
     bool changed = false;
     for (const auto& [kind, value] : *request)

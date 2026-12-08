@@ -116,6 +116,7 @@ void PlayerOneSource::updateInfo()
     info_.camera = actual_.camera.name;
     info_.serial = actual_.camera.serial;
     info_.sdkVersion = actual_.sdkVersion;
+    info_.liveExposureSeconds = exposureSeconds(s);
     info_.exposure = controlText(s, PlayerOneControl::Exposure, " us");
     info_.gain = controlText(s, PlayerOneControl::Gain);
     info_.offset = controlText(s, PlayerOneControl::Offset);
@@ -160,7 +161,7 @@ std::optional<double> PlayerOneSource::applyLiveControls(FrameSourceListener& li
         std::lock_guard lock(settingsMutex_);
         request.swap(liveRequest_);
     }
-    if (!request) return {};
+    if (!request || !listener.cameraSettingsEditable()) return {};
     const auto previous = actual_.current;
     bool changed = false;
     for (const auto& [kind, value] : *request)

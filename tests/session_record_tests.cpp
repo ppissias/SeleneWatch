@@ -166,6 +166,7 @@ private slots:
     void aStoppedScheduledRecordingStaysStopped_data();
     void aStoppedScheduledRecordingStaysStopped();
     void aRecordingStartedByTheObserverIsComplete();
+    void finalizingSessionBlocksTheNextStart();
     void aSlowDiskStopsTheRecordingWithoutLosingFrames();
     void theDiskReserveStopsTheRecording();
     void aRecordingCanBeReadBeforeItIsFinished();
@@ -368,6 +369,26 @@ void SessionRecordTest::aRecordingStartedByTheObserverIsComplete()
         && note.contains("dropped_frame_gaps: 0 missing_frames=0\n") && note.endsWith("complete: yes\n"), qPrintable(note));
     // Recording needs Monitoring.
     QVERIFY(!session.requestRecording(true));
+}
+
+void SessionRecordTest::finalizingSessionBlocksTheNextStart()
+{
+    QTemporaryDir dir;
+    const auto input = makeRecording(dir.path(), 300, -1);
+    QObject context;
+    Session session(&context, dir.filePath("output"), {});
+    session.recordingWriter().setWriteDelay(milliseconds{50});
+    session.setSource(std::make_unique<RecordingSource>(std::filesystem::path(input.toStdWString())));
+    QString error;
+    QVERIFY2(session.start(error, Session::Mode::Monitoring), qPrintable(error));
+    QVERIFY(session.requestRecording(true));
+    QTRY_VERIFY_WITH_TIMEOUT(session.recordingStatus().active, 4000);
+    session.stop();
+    QVERIFY(!session.finishingWork().isEmpty());
+    QVERIFY(!session.start(error, Session::Mode::Preview));
+    QTRY_VERIFY_WITH_TIMEOUT(session.finishingWork().isEmpty(), 12000);
+    QVERIFY2(session.start(error, Session::Mode::Preview), qPrintable(error));
+    session.stop();
 }
 
 // Done-when item 3: the queue fills, the recording stops and says why, and

@@ -53,6 +53,10 @@ struct ClipTrigger
     double starDriftSpeed{0}; // Measured sky drift in pixels per second.
     bool freshReference{false};
     bool limbMotion{false};
+    bool timestampKnown{true};
+    bool requestSourceTimeKnown{true};
+    bool fallbackTiming{false};
+    std::chrono::nanoseconds intervalTime{};
 };
 
 // A patch or large change in the clip that reached the release limit and
@@ -61,6 +65,7 @@ struct ReleaseRecord
 {
     uint64_t frameIndex{0};
     std::chrono::system_clock::time_point time{};
+    bool timestampKnown{true};
 };
 
 // Frames kept around one or more candidates, oldest first.
@@ -97,6 +102,7 @@ struct EventClip
     // What the source said about its stream. Added when the clip is handed
     // to the writer.
     StreamInfo stream;
+    uint64_t runId{0};
 
     // Feature-14, added at hand-off too: who observed from where with what,
     // the last clock check, and the continuous recording the clip fell in.

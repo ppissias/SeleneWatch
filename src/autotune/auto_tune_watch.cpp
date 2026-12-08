@@ -106,14 +106,14 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
     if (!request_) return std::nullopt;
 
     // The stream's pace, for the detector's learning time and the frame budget.
-    if (haveLast_ && frame.timestamp > lastTime_)
+    if (haveLast_ && frame.intervalTime() > lastTime_)
     {
-        const double dt = std::chrono::duration<double>(frame.timestamp - lastTime_).count();
+        const double dt = std::chrono::duration<double>(frame.intervalTime() - lastTime_).count();
         interval_ = interval_ > 0 ? 0.9 * interval_ + 0.1 * dt : dt;
     }
     const bool looped = haveLast_ && frame.frameIndex <= lastIndex_;
     haveLast_ = true;
-    lastTime_ = frame.timestamp;
+    lastTime_ = frame.intervalTime();
     lastIndex_ = frame.frameIndex;
 
     if (!context.preview)
@@ -172,7 +172,7 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
         if (request_->kind == TuneWatchRequest::Kind::FlashCheck || request_->kind == TuneWatchRequest::Kind::Footprint)
         {
             injecting_ = true;
-            flashAsked_ = frame.timestamp;
+            flashAsked_ = frame.intervalTime();
             return request_->flash;
         }
         // Brightness is measured from this frame; the K rows from the next.
@@ -299,10 +299,10 @@ void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const
 {
     const FrameShift shift = context.detectorShift;
     const TuneWatchRequest& request = *request_;
-    if (started_ == std::chrono::system_clock::time_point{}) started_ = frame.timestamp;
+    if (!started_) started_ = frame.intervalTime();
     ++working_.frames;
     const double frameSeconds = interval_ > 0 ? interval_ : 1.0 / 30;
-    working_.seconds = std::chrono::duration<double>(frame.timestamp - started_).count() + frameSeconds;
+    working_.seconds = std::chrono::duration<double>(frame.intervalTime() - *started_).count() + frameSeconds;
     working_.progress = request.seconds > 0 ? std::min(1.0, working_.seconds / request.seconds) : 1.0;
 
     switch (request.kind)
@@ -384,7 +384,7 @@ void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const
                 return;
             }
         }
-        else if (frame.timestamp - flashAsked_ > std::chrono::seconds{3})
+        else if (frame.intervalTime() - flashAsked_ > std::chrono::seconds{3})
             finish(TuneWatchStatus::State::Cancelled, "The test flash was not injected; another flash may have been in progress.");
         return;
     }
@@ -429,7 +429,7 @@ void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const
                     "than, or too faint for the noise there.";
             finish(TuneWatchStatus::State::Finished, {});
         }
-        else if (!flashFirst_ && frame.timestamp - flashAsked_ > std::chrono::seconds{3})
+        else if (!flashFirst_ && frame.intervalTime() - flashAsked_ > std::chrono::seconds{3})
             finish(TuneWatchStatus::State::Cancelled, "The footprint flash was not injected; another flash may have been in progress.");
         return;
     }

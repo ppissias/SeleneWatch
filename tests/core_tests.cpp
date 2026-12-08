@@ -917,6 +917,7 @@ private slots:
     void endlessTriggerSplitsAtTheCap();
     void partialClipOnStop();
     void stopWhileIdleSavesNothing();
+    void clockStepsLeaveTheRingAndManualTailOnLiveCadence();
 };
 
 // Checks evidence bytes, candidate records and how the writer handles refused or failed jobs.
@@ -937,7 +938,68 @@ private slots:
     void submitAfterShutdownIsRefused();
     void captureToWriterEndToEnd();
     void blipMetadataSurvivesAPartialClipAndRefusal();
+    void undatedCandidatesKeepTheirRelativeTime();
 };
+
+void EventCaptureTest::clockStepsLeaveTheRingAndManualTailOnLiveCadence()
+{
+    CaptureSettings settings;
+    settings.historySeconds = 0.2;
+    settings.postSeconds = 0.2;
+    settings.maxPostSeconds = 1;
+    std::vector<EventClip> clips;
+    EventCapture capture(settings, {}, [&](EventClip clip) { clips.push_back(std::move(clip)); });
+    capture.setMonitoring(true);
+    const auto offer = [&](int index, int clockStepMinutes) {
+        auto frame = std::make_shared<Frame>(*smallFrame(index,
+            testTime(index * 100) + minutes{clockStepMinutes}, {20, 20, 20, 20}));
+        frame->steadyTimestamp = steady_clock::time_point{} + seconds{100} + milliseconds{index * 100};
+        capture.onFrame(frame);
+    };
+    offer(0, 0);
+    offer(1, 0);
+    offer(2, 0);
+    QVERIFY(capture.saveNow(testTime(200)));
+    offer(3, 5);
+    QVERIFY(clips.empty());
+    QCOMPARE(capture.bufferSize(), size_t{3});
+    offer(4, -5);
+    QCOMPARE(clips.size(), size_t{1});
+    QCOMPARE(clips.front().frames.back()->timestamp, testTime(400) - minutes{5});
+    QCOMPARE(clips.front().frames.size(), size_t{5});
+}
+
+void EventWriterTest::undatedCandidatesKeepTheirRelativeTime()
+{
+    QTemporaryDir directory;
+    QObject context;
+    EventWriter writer(&context, directory.path(), size_t{1} << 20, {});
+    auto clip = smallClip(system_clock::time_point{} + seconds{3});
+    for (auto& frame : clip.frames)
+    {
+        auto undated = std::make_shared<Frame>(*frame);
+        undated->timestampKnown = false;
+        undated->replayed = true;
+        frame = std::move(undated);
+    }
+    auto& trigger = clip.triggers.front();
+    trigger.timestampKnown = false;
+    trigger.fallbackTiming = true;
+    trigger.kind = TriggerKind::Manual;
+    trigger.requestedAt = testTime(0);
+    trigger.requestSourceTime = trigger.triggerTime;
+    trigger.requestSourceTimeKnown = false;
+    writer.submit(std::move(clip));
+    writer.shutdown();
+    const auto folders = clipFolders(directory.path());
+    QCOMPARE(folders.size(), 1);
+    const auto note = readText(directory.filePath(folders.front() + "/event.txt"));
+    QVERIFY(note.contains("requested_source_utc=unknown requested_source_relative_s=3.000000"));
+    QVERIFY(note.contains("trigger_time=unknown relative_s=3.000000 timing_estimated=yes"));
+    const auto candidates = readText(directory.filePath("candidates.txt"));
+    QVERIFY(candidates.contains("unknown manual_pending"));
+    QVERIFY(candidates.contains("relative_s=3.000000 timing_estimated=yes"));
+}
 
 // ---------------------------------------------------------------- FramePool
 
@@ -2918,6 +2980,7 @@ void SessionTest::stopCancelsAnUnfinishedInjection()
     session.stop();
     QVERIFY(!session.blipBusy());
     QVERIFY(!session.requestBlip(settings));
+    QTRY_VERIFY_WITH_TIMEOUT(session.finishingWork().isEmpty(), 5000);
     QVERIFY2(session.start(error, Session::Mode::Monitoring), qPrintable(error));
     observed.reset();
     QTRY_VERIFY_WITH_TIMEOUT(([&] {

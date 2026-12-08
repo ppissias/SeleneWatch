@@ -24,6 +24,12 @@ namespace {
 
 constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
 
+QString captureTimeFields(std::chrono::system_clock::time_point time, bool known)
+{
+    const QString utc = "utc=" + captureUtcText(time, known);
+    return known ? utc : utc + " relative_s=" + sourceOffsetText(time);
+}
+
 QString createUniqueSessionDir(const QString& root, const QString& stamp)
 {
     if (!QDir().mkpath(root)) return {};
@@ -196,6 +202,8 @@ FramePtr TimelapseSession::copyRawFrame(const Frame& frame) const
         copy->timestamp = frame.timestamp;
         copy->timestampKnown = frame.timestampKnown;
         copy->steadyTimestamp = frame.steadyTimestamp;
+        copy->replayed = frame.replayed;
+        copy->fallbackTiming = frame.fallbackTiming;
         copy->blip = frame.blip;
         copy->syntheticFlash = frame.syntheticFlash;
         copy->testSource = frame.testSource;
@@ -357,7 +365,7 @@ bool TimelapseSession::stackingOrQueued() const
     return stacking_ || pendingJob_.has_value();
 }
 
-void TimelapseSession::skipPeriod(int period, std::chrono::system_clock::time_point utc, const QString& reason)
+void TimelapseSession::skipPeriod(int period, std::chrono::system_clock::time_point utc, bool timestampKnown, const QString& reason)
 {
     currentPeriodIndex_ = period;
     TimelapseStatus snap;
@@ -367,8 +375,8 @@ void TimelapseSession::skipPeriod(int period, std::chrono::system_clock::time_po
         ++consecutiveSkips_;
         status_.overloadWarning = true;
         overloadWarningText_ = QString("Stack skipped (%1 skipped; %2).").arg(status_.periodsSkipped).arg(reason);
-        skippedLogs_.push_back(QString("skip period=%1 utc=%2 reason=\"%3\"")
-            .arg(period).arg(utcText(utc), reason));
+        skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"%3\"")
+            .arg(period).arg(captureTimeFields(utc, timestampKnown), reason));
         refreshWarningTextLocked();
         snap = status_;
     }
@@ -404,8 +412,8 @@ void TimelapseSession::startNextWindowIfDueLocked(double tSec, std::chrono::syst
             overloadWarningText_ = QString("Capture window missed (%1 skipped).").arg(status_.periodsSkipped);
             for (int m = firstMissed; m < firstMissed + logCount; ++m)
             {
-                skippedLogs_.push_back(QString("skip period=%1 utc=%2 reason=\"%3\"")
-                    .arg(m).arg(utcText(utcNow), m == deferredPeriod_ ? "transit clip occupied burst grace" : "window missed"));
+                skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"%3\"")
+                    .arg(m).arg(captureTimeFields(utcNow, timestampKnown), m == deferredPeriod_ ? "transit clip occupied burst grace" : "window missed"));
             }
             refreshWarningTextLocked();
             snap = status_;
@@ -420,7 +428,7 @@ void TimelapseSession::startNextWindowIfDueLocked(double tSec, std::chrono::syst
         const double latestStart = kStart + std::min(graceSeconds, interval - config_.settings.captureWindowSeconds);
         if (tSec > latestStart + 1e-9 || (transitClipBusy && tSec >= latestStart - 1e-9))
         {
-            skipPeriod(k, utcNow, "transit clip occupied burst grace");
+            skipPeriod(k, utcNow, timestampKnown, "transit clip occupied burst grace");
             return;
         }
         if (transitClipBusy)
@@ -445,7 +453,7 @@ void TimelapseSession::startNextWindowIfDueLocked(double tSec, std::chrono::syst
 
     if (overload || memTight)
     {
-        skipPeriod(k, utcNow, overload ? "processing overload" : "memory limit");
+        skipPeriod(k, utcNow, timestampKnown, overload ? "processing overload" : "memory limit");
         return;
     }
 
@@ -520,8 +528,8 @@ void TimelapseSession::finishCurrentWindowLocked(bool allowAfterStop)
                 ++consecutiveSkips_;
                 status_.overloadWarning = true;
                 overloadWarningText_ = QString("Processing fell behind (%1 skipped).").arg(status_.periodsSkipped);
-                skippedLogs_.push_back(QString("skip period=%1 utc=%2 reason=\"queue full at handoff\"")
-                    .arg(job.periodIndex).arg(utcText(job.windowStartUtc)));
+                skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"queue full at handoff\"")
+                    .arg(job.periodIndex).arg(captureTimeFields(job.windowStartUtc, job.windowTimestampKnown)));
                 refreshWarningTextLocked();
                 statusSnap = status_;
             }
@@ -683,8 +691,8 @@ void TimelapseSession::workerLoop(std::stop_token stopToken)
 
     if (discarded)
     {
-        problemLogs_.push_back(QString("discarded period=%1 utc=%2 reason=\"%3\"")
-            .arg(discarded->periodIndex).arg(utcText(discarded->windowStartUtc), QString::fromStdString(finalReason)));
+        problemLogs_.push_back(QString("discarded period=%1 %2 reason=\"%3\"")
+            .arg(discarded->periodIndex).arg(captureTimeFields(discarded->windowStartUtc, discarded->windowTimestampKnown), QString::fromStdString(finalReason)));
         discarded->frames.clear();
         releaseBurstMemory(discarded->chargedBytes);
     }
@@ -734,8 +742,8 @@ void TimelapseSession::skipBurstAfterError(const BurstJob& job, const QString& r
         ++status_.periodsSkipped;
         status_.overloadWarning = true;
         overloadWarningText_ = QString("Stack skipped: %1 (%2 skipped).").arg(reason).arg(status_.periodsSkipped);
-        skippedLogs_.push_back(QString("skip period=%1 utc=%2 reason=\"%3\"")
-            .arg(job.periodIndex).arg(utcText(job.windowStartUtc), reason));
+        skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"%3\"")
+            .arg(job.periodIndex).arg(captureTimeFields(job.windowStartUtc, job.windowTimestampKnown), reason));
         refreshWarningTextLocked();
         snap = status_;
     }
@@ -745,17 +753,18 @@ void TimelapseSession::skipBurstAfterError(const BurstJob& job, const QString& r
 void TimelapseSession::stopAfterInternalError(const BurstJob* job, const QString& what)
 {
     accepting_.store(false);
-    problemLogs_.push_back(QString("error period=%1 utc=%2 what=\"%3\"")
+    problemLogs_.push_back(QString("error period=%1 %2 what=\"%3\"")
         .arg(job ? job->periodIndex : -1)
-        .arg(job ? utcText(job->windowStartUtc) : utcText(std::chrono::system_clock::now()), what));
+        .arg(job ? captureTimeFields(job->windowStartUtc, job->windowTimestampKnown)
+                : "utc=" + utcText(std::chrono::system_clock::now()), what));
     TimelapseStatus snap;
     {
         std::lock_guard lock(mutex_);
         if (job)
         {
             ++status_.periodsSkipped;
-            skippedLogs_.push_back(QString("skip period=%1 utc=%2 reason=\"internal error\"")
-                .arg(job->periodIndex).arg(utcText(job->windowStartUtc)));
+            skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"internal error\"")
+                .arg(job->periodIndex).arg(captureTimeFields(job->windowStartUtc, job->windowTimestampKnown)));
         }
         fatalWarningText_ = QString("Internal error while stacking (%1) — time-lapse stopped.").arg(what);
         refreshWarningTextLocked();
@@ -811,8 +820,8 @@ void TimelapseSession::processBurst(BurstJob& job)
         QString serError;
         if (!writeRawSer(job, serError))
         {
-            problemLogs_.push_back(QString("raw_ser_error period=%1 utc=%2 error=\"%3\"")
-                .arg(job.periodIndex).arg(utcText(job.windowStartUtc), serError));
+            problemLogs_.push_back(QString("raw_ser_error period=%1 %2 error=\"%3\"")
+                .arg(job.periodIndex).arg(captureTimeFields(job.windowStartUtc, job.windowTimestampKnown), serError));
         }
     }
     for (auto& f : job.frames) f.rawFullFrame.reset();
@@ -888,6 +897,7 @@ void TimelapseSession::processBurst(BurstJob& job)
         meta.dateAvg = job.windowStartUtc + midOffset;
         meta.dateEnd = job.windowEndUtc;
     }
+    else meta.sourceRelativeSeconds = std::chrono::duration<double>(job.windowStartUtc.time_since_epoch()).count();
     meta.exptimeSeconds = parseExposureSeconds(config_.stream.exposure);
     if (const auto parsedGain = parseOptionalDouble(config_.stream.gain))
     {

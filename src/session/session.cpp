@@ -1,5 +1,7 @@
 #include "session/session.h"
 
+#include <QtCore/QPointer>
+
 #include "session/clock_check.h"
 #include "detection/target_defaults.h"
 #include "recording/metadata_text.h"
@@ -65,6 +67,7 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
           // the source thread. The window is not in between.
           [this](EventClip clip) {
               clip.stream = streamInfo_;
+              clip.runId = runId_.load();
               {
                   std::lock_guard lock(requestMutex_);
                   clip.site = site_;
@@ -149,12 +152,14 @@ bool Session::openWatch(QString& error)
             return false;
         }
     }
+    if (newFolder) ++runId_;
     writer_.setOutputRoot(watchFolder_, true);
     watchIntervalOpen_ = true;
     watchStart_ = std::chrono::steady_clock::now();
     watchFrames_ = 0;
     watchFrameGaps_ = 0;
     watchHasFrameIndex_ = false;
+    lastWatchFrameUtc_.reset();
     watchLastFrameIndex_ = 0;
     watchSourceDropsStart_.reset();
     watchSourceDropsLast_.reset();
@@ -215,6 +220,8 @@ void Session::closeWatch(const QString& reason, bool resume)
         watchDetectionLogged_ = false;
     }
     if (resume) return;
+    ++reportsPending_;
+    finishing_.store(true);
     skyTimelapse_.finish(reason);
     const QString folder = std::exchange(watchFolder_, QString{});
     {
@@ -224,7 +231,12 @@ void Session::closeWatch(const QString& reason, bool resume)
     // The recorder may still be flushing its SER. Its stop record and all
     // earlier clip outcomes must reach the event writer before finalization.
     recorder_.afterQueued([this, folder, done = notifications_.reportReady] {
-        writer_.finishReport(folder, [done](QString path, QString error) { if (done) done(path, error); });
+        const QPointer<QObject> alive(&timeLapseCallbacks_);
+        writer_.finishReport(folder, [this, alive, done](QString path, QString error) {
+            if (!alive) return;
+            --reportsPending_;
+            if (done) done(path, error);
+        });
     });
     writer_.setOutputRoot(eventsRoot());
 }
@@ -239,9 +251,17 @@ void Session::addToRecord(const QString& folder, const QString& fileName, const 
 {
     if (folder.isEmpty()) return;
     // Behind the recorder, as closeWatch queues the report.
+    if (rewriteReport) ++reportsPending_;
+    finishing_.store(true);
     recorder_.afterQueued([this, folder, fileName, line, rewriteReport] {
         writer_.logRecord(line, folder, fileName);
-        if (rewriteReport) writer_.finishReport(folder, [this, folder](QString, QString error) { retryReport(folder, error, 5); });
+        if (rewriteReport)
+        {
+            const QPointer<QObject> alive(&timeLapseCallbacks_);
+            writer_.finishReport(folder, [this, alive, folder](QString, QString error) {
+                if (alive) retryReport(folder, error, 5);
+            });
+        }
     });
 }
 
@@ -250,10 +270,16 @@ void Session::addToRecord(const QString& folder, const QString& fileName, const 
 // again a second later, a few times.
 void Session::retryReport(const QString& folder, const QString& error, int attemptsLeft)
 {
-    if (error.isEmpty() || attemptsLeft <= 0) return;
-    QTimer::singleShot(1000, context_, [this, folder, attemptsLeft] {
-        writer_.finishReport(folder, [this, folder, attemptsLeft](QString, QString error) {
-            retryReport(folder, error, attemptsLeft - 1);
+    if (error.isEmpty() || attemptsLeft <= 0)
+    {
+        --reportsPending_;
+        if (!error.isEmpty() && notifications_.reportReady) notifications_.reportReady({}, error);
+        return;
+    }
+    QTimer::singleShot(1000, &timeLapseCallbacks_, [this, folder, attemptsLeft] {
+        const QPointer<QObject> alive(&timeLapseCallbacks_);
+        writer_.finishReport(folder, [this, alive, folder, attemptsLeft](QString, QString error) {
+            if (alive) retryReport(folder, error, attemptsLeft - 1);
         });
     });
 }
@@ -345,8 +371,10 @@ bool Session::requestRecording(bool record, uint64_t maxFrames,
     std::optional<LunarAtlasRecordingSnapshot> lunarAtlas,
     std::string lunarAtlasSkipReason)
 {
+    if (record && !finishingWork().isEmpty()) return false;
     std::lock_guard lock(requestMutex_);
     if (!running_ || sourceFinished_.load() || mode_.load() == Mode::TimeLapse || previewWatchRequest_) return false;
+    if (record && (recordStarting_ || recordRequest_.value_or(false) || recorder_.status().active)) return false;
     recordRequest_ = record;
     recordMaxFrames_ = record ? maxFrames : 0;
     recordLunarAtlas_ = record ? std::move(lunarAtlas) : std::nullopt;
@@ -442,6 +470,35 @@ std::optional<Session::Schedule> Session::schedule() const
     return schedule_;
 }
 
+bool Session::recordingStartPending() const
+{
+    std::lock_guard lock(requestMutex_);
+    return recordStarting_ || recordRequest_.value_or(false);
+}
+
+bool Session::cameraSettingsEditable() const
+{
+    std::lock_guard lock(requestMutex_);
+    return running_ && mode_.load() == Mode::Preview && !sourceFinished_.load()
+        && !monitoringRequest_ && !previewWatchRequest_ && !recordStarting_
+        && !recordRequest_.value_or(false) && !recorder_.status().active;
+}
+
+QString Session::finishingWork() const
+{
+    if (timeLapseFinalizing()) return QStringLiteral("Finishing time-lapse output");
+    if (!finishing_.load()) return {};
+    const auto guide = guider_.status().guide;
+    if (guide.pulseInFlight && !guide.mountNotResponding) return QStringLiteral("Waiting for the current guide pulse to finish");
+    if (clockBusy_.load()) return QStringLiteral("Checking the session clock");
+    if (skyTimelapse_.busy()) return QStringLiteral("Finishing sky time-lapse output");
+    if (recorder_.busy()) return QStringLiteral("Closing the recording");
+    if (const auto work = writer_.pendingWork(); !work.isEmpty()) return work;
+    if (reportsPending_.load() != 0) return QStringLiteral("Finishing the nightly report");
+    finishing_.store(false);
+    return {};
+}
+
 RecordingWriter::Status Session::recordingStatus() const
 {
     return recorder_.status();
@@ -459,6 +516,7 @@ void Session::updateRecording(const FramePtr& frame)
     uint64_t scheduleRevision;
     {
         std::lock_guard lock(requestMutex_);
+        if (recordRequest_.value_or(false) && std::chrono::steady_clock::now() < settlingUntil_) return;
         request = recordRequest_;
         recordStarting_ = request.value_or(false);
         requestMaxFrames = recordMaxFrames_;
@@ -627,6 +685,11 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
     {
         return true;
     }
+    if (const auto work = finishingWork(); !work.isEmpty())
+    {
+        error = work;
+        return false;
+    }
     if (!source_)
     {
         error = "no source is selected";
@@ -649,7 +712,9 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
         return false;
     }
 
-    { std::lock_guard lock(requestMutex_); streamInfo_ = source_->streamInfo(); }
+    const auto sourceInfo = source_->streamInfo();
+    { std::lock_guard lock(requestMutex_); streamInfo_ = sourceInfo; }
+    guider_.setLiveExposure(sourceInfo.liveExposureSeconds);
     acquiredFrames_.store(0, std::memory_order_relaxed);
     droppedFrames_.store(0); dropsKnown_.store(false);
     sourceFinished_.store(false);
@@ -685,8 +750,10 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
         tuneWatch_.start(std::move(*initialAutoTune));
         post(notifications_.autoTuneChanged);
     }
-    source_->start(*this);
+    ++sourceGeneration_;
+    if (mode == Mode::Preview) ++runId_;
     running_ = true;
+    source_->start(*this);
     return true;
 }
 
@@ -706,8 +773,10 @@ void Session::stop(std::string reason, bool resumeWatch)
             activeTimelapseId_ = 0;
         }
     }
+    if (!resumeWatch) finishing_.store(true);
     if (tl) tl->stop(reason);
     source_->stop();
+    ++sourceGeneration_;
     // Do not block the GUI thread on FFmpeg finalization here; tl stays alive
     // in finishingTimelapses_ until its queued finished callback cleans it up
     // (or ~Session / waitTimeLapseFinished joins it).
@@ -738,9 +807,11 @@ void Session::stop(std::string reason, bool resumeWatch)
 
 bool Session::requestMonitoring(bool monitoring)
 {
+    if (monitoring && !finishingWork().isEmpty()) return false;
     std::lock_guard lock(requestMutex_);
     if (!running_ || sourceFinished_.load() || monitoringRequest_ || previewWatchRequest_
-        || mode_.load() == Mode::TimeLapse || (monitoring && cameraTuned_)) return false;
+        || mode_.load() == Mode::TimeLapse) return false;
+    if (monitoring && (cameraTuned_ || recordStarting_ || recordRequest_.value_or(false) || recorder_.status().active)) return false;
     monitoringRequest_ = monitoring;
     return true;
 }
@@ -967,12 +1038,17 @@ void Session::setDetectionDisplay(DetectionOverlay overlay, int probeX, int prob
 bool Session::startTimeLapse(const TimelapseSettings& settings, QString& error,
     FreeSpaceQuery freeSpace, std::chrono::milliseconds stackDelay, std::optional<DetectionSettings> transitDetection)
 {
+    if (const auto work = finishingWork(); !work.isEmpty())
+    {
+        error = work;
+        return false;
+    }
     if (!settings.valid())
     {
         error = "invalid time-lapse settings";
         return false;
     }
-    if (mode_.load() == Mode::Monitoring || modeChangePending() || recordingStatus().active
+    if (mode_.load() == Mode::Monitoring || modeChangePending() || recordingStartPending() || recordingStatus().active
         || (running_ && sourceFinished()))
     {
         error = "stop Monitoring and recording before starting a time-lapse";
@@ -1041,6 +1117,7 @@ bool Session::startTimeLapse(const TimelapseSettings& settings, QString& error,
     }
     transitState_.store(TransitWatchState::Off);
     captureResetRequested_.store(true);
+    ++runId_;
     mode_.store(Mode::TimeLapse);
     post(notifications_.modeChanged);
     return true;
@@ -1064,6 +1141,7 @@ void Session::finishTimeLapse(uint64_t id, TimelapseFinishResult result)
         }
         std::erase_if(finishingTimelapses_, [id](const auto& entry) { return entry.first == id; });
     }
+    finishing_.store(true);
     if (clearedActive && running_ && mode_.load() == Mode::TimeLapse) mode_.store(Mode::Preview);
     const QString transitFolder = QDir(result.sessionDir).filePath("transits");
     if (QFileInfo::exists(transitFolder)) result.transitFolder = transitFolder;
@@ -1141,7 +1219,7 @@ void Session::openTransitWatch()
     writer_.logSessionStart(streamInfo_, site_, clockRecord_, testingTools_);
 }
 
-void Session::setTransitState(TransitWatchState state, std::chrono::system_clock::time_point utc)
+void Session::setTransitState(TransitWatchState state, std::chrono::system_clock::time_point utc, bool timestampKnown)
 {
     const auto previous = transitState_.exchange(state);
     if (previous == state) return;
@@ -1171,17 +1249,19 @@ void Session::setTransitState(TransitWatchState state, std::chrono::system_clock
     else if (!watching(state) && (watching(previous) || previous == TransitWatchState::Off))
         line = "transit_pause reason=time-lapse";
     if (!line.isEmpty())
-        writer_.logRecord(utcText(utc) + " " + line + "\n", transitFolder_, "session.txt");
+        writer_.logRecord(captureUtcText(utc, timestampKnown) + " " + line
+            + (timestampKnown ? QString() : " relative_s=" + sourceOffsetText(utc)) + "\n", transitFolder_, "session.txt");
 }
 
 void Session::updateTransitWatch(const FramePtr& frame, TimelapseWork work)
 {
     if (transitFolder_.isEmpty()) return;
     transitFrameUtc_ = frame->timestamp;
+    transitFrameUtcKnown_ = frame->timestampKnown;
     if (work != TimelapseWork::Idle)
     {
         setTransitState(work == TimelapseWork::Capturing ? TransitWatchState::Capturing : TransitWatchState::Stacking,
-            frame->timestamp);
+            frame->timestamp, frame->timestampKnown);
         return;
     }
     bool stabilizeTransit = false;
@@ -1192,7 +1272,7 @@ void Session::updateTransitWatch(const FramePtr& frame, TimelapseWork work)
     const FrameShift shift = stepStabilizer(*frame, stabilizeTransit, transitFolder_);
     capture_.onFrame(frame, {}, shift);
     setTransitState(capture_.collectingClip() || transitWrites_.load() ? TransitWatchState::Saving : TransitWatchState::Watching,
-        frame->timestamp);
+        frame->timestamp, frame->timestampKnown);
 }
 
 void Session::closeTransitWatch(const std::string& reason)
@@ -1209,9 +1289,15 @@ void Session::closeTransitWatch(const std::string& reason)
         capture_.setMonitoring(false);
         capture_.reset();
         resetStabilizer();
-        setTransitState(TransitWatchState::Finished, transitState_.load() == TransitWatchState::Off
-            ? std::chrono::system_clock::now() : transitFrameUtc_);
-        writer_.finishReport(transitFolder_, [done = notifications_.reportReady](QString path, QString error) {
+        const bool noSourceFrame = transitState_.load() == TransitWatchState::Off;
+        setTransitState(TransitWatchState::Finished, noSourceFrame ? std::chrono::system_clock::now() : transitFrameUtc_,
+            noSourceFrame || transitFrameUtcKnown_);
+        ++reportsPending_;
+        finishing_.store(true);
+        const QPointer<QObject> alive(&timeLapseCallbacks_);
+        writer_.finishReport(transitFolder_, [this, alive, done = notifications_.reportReady](QString path, QString error) {
+            if (!alive) return;
+            --reportsPending_;
             if (done) done(path, error);
         });
         transitFolder_.clear();
@@ -1249,10 +1335,10 @@ FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QStri
     }
     if (!enabled) return {.referenceReset = referenceChanged};
 
-    double dt = lastStabilizerTime_.time_since_epoch().count() != 0
-        ? std::chrono::duration<double>(frame.timestamp - lastStabilizerTime_).count()
+    double dt = lastStabilizerTime_
+        ? std::chrono::duration<double>(frame.intervalTime() - *lastStabilizerTime_).count()
         : (1.0 / 30.0);
-    lastStabilizerTime_ = frame.timestamp;
+    lastStabilizerTime_ = frame.intervalTime();
 
     FrameStabilizer::StepResult res;
     if (skyMask) res = starDrift_.step(frame, *skyMask);
@@ -1269,7 +1355,8 @@ FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QStri
         capture_.recenterDetector(res.recenterStepX, res.recenterStepY, frame, res.shift);
 
     if (!res.logEvent.empty() && !logFolder.isEmpty())
-        writer_.logRecord(utcText(frame.timestamp) + " " + QString::fromStdString(res.logEvent) + "\n", logFolder, "session.txt");
+        writer_.logRecord(captureUtcText(frame.timestamp, frame.timestampKnown) + " " + QString::fromStdString(res.logEvent)
+            + (frame.timestampKnown ? QString() : " relative_s=" + sourceOffsetText(frame.timestamp)) + "\n", logFolder, "session.txt");
 
     res.shift.recenterX = res.recenterStepX;
     res.shift.recenterY = res.recenterStepY;
@@ -1393,6 +1480,21 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     if (monitoring)
     {
         ++watchFrames_;
+        if (!published->replayed && published->timestampKnown &&
+            published->steadyTimestamp != std::chrono::steady_clock::time_point{})
+        {
+            if (lastWatchFrameUtc_)
+            {
+                const auto utcDelta = published->timestamp - *lastWatchFrameUtc_;
+                const auto intervalDelta = published->intervalTime() - lastWatchFrameInterval_;
+                const auto step = std::chrono::duration<double, std::milli>(utcDelta - intervalDelta).count();
+                if (std::abs(step) >= 100 && !watchFolder_.isEmpty())
+                    writer_.logRecord(utcText(published->timestamp) + QString(" utc_clock_step frame=%1 delta_ms=%2\n")
+                        .arg(published->frameIndex).arg(step, 0, 'f', 3), watchFolder_, "session.txt");
+            }
+            lastWatchFrameUtc_ = published->timestamp;
+            lastWatchFrameInterval_ = published->intervalTime();
+        }
         if (watchHasFrameIndex_ && published->frameIndex > watchLastFrameIndex_ + 1)
             watchFrameGaps_ += published->frameIndex - watchLastFrameIndex_ - 1;
         watchLastFrameIndex_ = published->frameIndex;
@@ -1485,6 +1587,7 @@ void Session::onSettingsChanged(const StreamInfo& info, std::chrono::duration<do
     settlingUntil_ = std::chrono::steady_clock::now()
         + std::chrono::duration_cast<std::chrono::steady_clock::duration>(settling);
     { std::lock_guard lock(requestMutex_); streamInfo_ = info; cameraTuned_ = true; }
+    guider_.setLiveExposure(info.liveExposureSeconds);
     // Feature-26: a measurement belongs to the camera settings it started with.
     tuneWatch_.cancel("The camera settings changed during the measurement.");
     post(notifications_.cameraSettingsChanged);
@@ -1516,7 +1619,10 @@ void Session::onEnded()
         tuneWatch_.sourceInterrupted("the recording ended");
         post(notifications_.autoTuneChanged);
     }
-    post(notifications_.ended);
+    const auto generation = sourceGeneration_.load();
+    QMetaObject::invokeMethod(&timeLapseCallbacks_, [this, generation] {
+        if (generation == sourceGeneration_.load() && notifications_.ended) notifications_.ended();
+    }, Qt::QueuedConnection);
 }
 
 void Session::onFailed(const std::string& message)
@@ -1536,8 +1642,9 @@ void Session::onFailed(const std::string& message)
     const QString text = QString::fromStdString(message);
     if (notifications_.failed)
     {
-        QMetaObject::invokeMethod(context_, [failed = notifications_.failed, text] {
-            failed(text);
+        const auto generation = sourceGeneration_.load();
+        QMetaObject::invokeMethod(&timeLapseCallbacks_, [this, generation, text] {
+            if (generation == sourceGeneration_.load()) notifications_.failed(text);
         }, Qt::QueuedConnection);
     }
 }

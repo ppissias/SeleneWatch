@@ -21,6 +21,8 @@ struct CliCandidateRecord
     uint64_t onsetFrameIndex{0};
     uint64_t triggerFrameIndex{0};
     QString timeUtc;
+    QString relativeSeconds;
+    bool timingEstimated{false};
     QString changeKind; // "rise", "fall", "large_rise", "large_fall"
     int pixels{0};
     double peakSigma{0.0};

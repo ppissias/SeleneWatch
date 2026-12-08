@@ -1483,29 +1483,36 @@ void TimelapseTests::guidingRecoveryCloudBaselineAndMissedWindows()
     QVERIFY(!session.status().guidingLostWarning);
     QVERIFY2(session.status().warningText.isEmpty(), qPrintable(session.status().warningText));
 
-    // #8 + New I:
+    const auto replayFrame = [&](const std::vector<float>& field, uint64_t index, int seconds, int milliseconds) {
+        auto frame = std::make_shared<Frame>(*makeMono8Frame(w, h, field, index,
+            std::chrono::system_clock::time_point{} + std::chrono::seconds{seconds} + std::chrono::milliseconds{milliseconds}));
+        frame->timestampKnown = false;
+        frame->replayed = true;
+        session.onFrame(frame);
+    };
+
     // Period 0: blurry/cloudy opening stack.
     for (int i = 0; i < 4; ++i)
-        session.onFrame(makeMono8Frame(w, h, blurryField, static_cast<uint64_t>(i), utcPoint(0, i * 60)));
-    session.onFrame(makeMono8Frame(w, h, blurryField, 4, utcPoint(0, 450)));
+        replayFrame(blurryField, static_cast<uint64_t>(i), 0, i * 60);
+    replayFrame(blurryField, 4, 0, 450);
     QTRY_VERIFY_WITH_TIMEOUT(session.status().stacksCompleted >= 1, 5000);
 
     // Jump straight past Period 1 ([1.0, 1.4)) to t = 2.05s (Period 2) -> must log Period 1 missed!
     for (int i = 0; i < 4; ++i)
-        session.onFrame(makeMono8Frame(w, h, sharpField, static_cast<uint64_t>(20 + i), utcPoint(2, 50 + i * 60)));
-    session.onFrame(makeMono8Frame(w, h, sharpField, 24, utcPoint(2, 450)));
+        replayFrame(sharpField, static_cast<uint64_t>(20 + i), 2, 50 + i * 60);
+    replayFrame(sharpField, 24, 2, 450);
     QTRY_VERIFY_WITH_TIMEOUT(session.status().stacksCompleted >= 2, 5000);
 
     // Period 3: another sharp stack -> running median baseline recovers to sharp level.
     for (int i = 0; i < 4; ++i)
-        session.onFrame(makeMono8Frame(w, h, sharpField, static_cast<uint64_t>(30 + i), utcPoint(3, 50 + i * 60)));
-    session.onFrame(makeMono8Frame(w, h, sharpField, 34, utcPoint(3, 450)));
+        replayFrame(sharpField, static_cast<uint64_t>(30 + i), 3, 50 + i * 60);
+    replayFrame(sharpField, 34, 3, 450);
     QTRY_VERIFY_WITH_TIMEOUT(session.status().stacksCompleted >= 3, 5000);
 
     // Period 4: cloudy stack -> must trigger cloudWarning against the recovered baseline!
     for (int i = 0; i < 4; ++i)
-        session.onFrame(makeMono8Frame(w, h, blurryField, static_cast<uint64_t>(40 + i), utcPoint(4, 50 + i * 60)));
-    session.onFrame(makeMono8Frame(w, h, blurryField, 44, utcPoint(4, 450)));
+        replayFrame(blurryField, static_cast<uint64_t>(40 + i), 4, 50 + i * 60);
+    replayFrame(blurryField, 44, 4, 450);
     QTRY_VERIFY_WITH_TIMEOUT(session.status().stacksCompleted >= 4, 5000);
 
     const TimelapseStatus mid = session.status();
@@ -1516,7 +1523,7 @@ void TimelapseTests::guidingRecoveryCloudBaselineAndMissedWindows()
     session.waitFinished();
 
     const QString logText = readTextFile(QDir(mid.sessionDir).filePath("timelapse.txt"));
-    QVERIFY2(logText.contains("skip period=1") && logText.contains("window missed"), qPrintable(logText));
+    QVERIFY2(logText.contains("skip period=1 utc=unknown relative_s=2.050000 reason=\"window missed\""), qPrintable(logText));
 }
 
 void TimelapseTests::fitsBitpixStrictValidationAndConsistentScaling()
@@ -2660,6 +2667,28 @@ void TimelapseTests::serTimelapseExportLinearAndStretchedWithTimestamps()
     // Linear x=0 -> ~0.10 * 65535 (~6554), x=63 -> ~0.50 * 65535 (~32768).
     QVERIFY(linPx[0] > 5500 && linPx[0] < 7500);
     QVERIFY(linPx[63] > 31500 && linPx[63] < 34000);
+
+    // Undated FITS stacks keep playback cadence without acquiring a capture date.
+    const QString undatedDir = tmp.filePath("undated");
+    QVERIFY(QDir().mkpath(undatedDir));
+    for (int i = 1; i <= 3; ++i)
+    {
+        const auto name = QString("%1.fits").arg(i, 4, 10, QChar('0'));
+        FitsImage stack;
+        QString error;
+        QVERIFY2(readFitsFloat(QDir(fitsDir).filePath(name), stack, error), qPrintable(error));
+        stack.meta.dateAvg = stack.meta.dateObs;
+        stack.meta.dateObs = {};
+        QVERIFY2(writeFitsFloat(QDir(undatedDir).filePath(name), stack, error), qPrintable(error));
+    }
+    auto undatedTone = linearTone;
+    undatedTone.fps = 4;
+    const auto undated = exportTimelapseFromFits(undatedDir, tmp.filePath("out_undated"), undatedTone);
+    QVERIFY2(undated.ok, qPrintable(undated.error));
+    SerReader undatedReader;
+    QVERIFY2(undatedReader.open(std::filesystem::path(undated.serPath.toStdWString()), 30, serErr), serErr.c_str());
+    QVERIFY(!undatedReader.hasAbsoluteTime());
+    QCOMPARE(undatedReader.frameTime(1) - undatedReader.frameTime(0), std::chrono::milliseconds{250});
 
     // 2. Stretched 16-bit mono SER matching MP4 auto-stretch.
     VideoToneSettings stretchTone = linearTone;

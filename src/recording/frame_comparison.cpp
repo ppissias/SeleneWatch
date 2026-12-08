@@ -127,8 +127,11 @@ QImage render(const Frame* before, const Frame& trigger, const Frame* after,
     result.fill(QColor(21, 26, 32));
     QPainter painter(&result);
     painter.setPen(Qt::white);
-    painter.drawText(gap, 18, QString("Trigger frame %1   %2 UTC   •   the same crop and brightness levels across frames")
-        .arg(trigger.frameIndex).arg(utcText(trigger.timestamp).chopped(1)));
+    const QString time = trigger.timestampKnown ? utcText(trigger.timestamp).chopped(1) + " UTC"
+        : "Capture UTC unknown · " + sourceOffsetText(trigger.timestamp) + " s from source start"
+            + (trigger.fallbackTiming ? " (estimated)" : "");
+    painter.drawText(gap, 18, QString("Trigger frame %1   %2   •   the same crop and brightness levels across frames")
+        .arg(trigger.frameIndex).arg(time));
     const QRect full(0, 0, trigger.width, trigger.height);
     const QRect crop = comparisonCrop(triggers, trigger);
     const Levels levels = levelsFor(crop, before, trigger, after);

@@ -116,6 +116,7 @@ public:
     void setWriteDelay(std::chrono::milliseconds delay);
     // Waits until everything queued is written and finished.
     void waitIdle();
+    [[nodiscard]] bool busy() const;
     // Run on the writer thread after all preceding recordings have finished.
     void afterQueued(std::function<void()> callback);
 

@@ -7,6 +7,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QSaveFile>
 
 #include <algorithm>
 #include <chrono>
@@ -154,6 +155,8 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     {
         QString path;
         double quality{0};
+        bool dated{false};
+        std::optional<double> relativeSeconds;
     };
     std::vector<Entry> entries;
     entries.reserve(files.size());
@@ -174,7 +177,7 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
             return res;
         }
         if (frameW == 0 && w > 0 && h > 0) { frameW = w; frameH = h; }
-        entries.push_back({f, meta.qualityScore});
+        entries.push_back({f, meta.qualityScore, meta.dateObs != std::chrono::system_clock::time_point{}, meta.sourceRelativeSeconds});
         qualities.push_back(meta.qualityScore);
     }
 
@@ -192,12 +195,22 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
 
     std::vector<QString> keptPaths;
     std::vector<double> keptQualities;
+    std::vector<double> offsets;
+    std::optional<bool> dated;
     for (size_t i = 0; i < entries.size(); ++i)
     {
         if (decisions[i].kept)
         {
             keptPaths.push_back(entries[i].path);
             keptQualities.push_back(entries[i].quality);
+            if (tone.writeSer && dated && entries[i].dated != *dated)
+            {
+                res.error = "SER export requires all selected stacks to have capture UTC or all to be undated.";
+                return res;
+            }
+            dated = entries[i].dated;
+            if (const auto offset = entries[i].relativeSeconds; offset && (offsets.empty() || *offset > offsets.back()))
+                offsets.push_back(*offset);
         }
         else ++res.stacksDropped;
     }
@@ -273,63 +286,58 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
 
     if (tone.writeSer)
     {
-        QFile serFile(ser);
-        if (!serFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        QSaveFile serFile(ser);
+        if (!serFile.open(QIODevice::WriteOnly))
         {
             res.error = QString("Could not open %1 for writing: %2").arg(ser, serFile.errorString());
             return res;
         }
         SerWriter writer(serFile);
-        bool started = false;
+        const bool sourceOffsets = offsets.size() == keptPaths.size();
         for (int i = 0; i < total; ++i)
         {
             if (cancel && cancel->load())
             {
-                serFile.close();
-                QFile::remove(ser);
                 res.error = "cancelled";
                 return res;
             }
             FitsImage img;
             if (!readFitsFloat(keptPaths[static_cast<size_t>(i)], img, res.error))
             {
-                serFile.close();
-                QFile::remove(ser);
                 return res;
             }
             const FitsImage* refPtr = (i == refIdx) ? &img : &refImg;
             Frame frame = fitsToSerFrame(img, tone.stretchSer, black, white, tone.gamma, crop,
                 refPtr, tone.brightnessMode, alignedPixels, chBlackPtr);
             frame.frameIndex = static_cast<uint64_t>(i);
-            if (!started)
+            if (!frame.timestampKnown)
+            {
+                const double relative = sourceOffsets ? offsets[static_cast<size_t>(i)]
+                    : i / std::max(1.0, static_cast<double>(tone.fps));
+                frame.timestamp += std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                    std::chrono::duration<double>(relative));
+            }
+            if (i == 0)
             {
                 const std::string camera = !img.meta.camera.empty() ? img.meta.camera : refImg.meta.camera;
                 const std::string telescope = !img.meta.telescope.empty() ? img.meta.telescope : refImg.meta.telescope;
                 if (!writer.start(frame, camera, res.error, false, telescope))
                 {
-                    serFile.close();
-                    QFile::remove(ser);
                     return res;
                 }
-                started = true;
             }
             if (!writer.append(frame, res.error))
             {
-                serFile.close();
-                QFile::remove(ser);
                 return res;
             }
             ++emitted;
             if (progress) progress(emitted, total * std::max(1, passes));
         }
-        if (!writer.finish(res.error) || !serFile.flush())
+        if (!writer.finish(res.error) || !serFile.commit())
         {
             if (res.error.isEmpty()) res.error = QString("Could not flush %1").arg(ser);
-            serFile.close();
-            QFile::remove(ser);
             return res;
         }
-        serFile.close();
     }
 
     res.ok = true;

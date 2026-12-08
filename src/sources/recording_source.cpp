@@ -177,7 +177,7 @@ void RecordingSource::stop()
 
 system_clock::time_point RecordingSource::fileTime(int position) const
 {
-    return reader_->frameTime(position);
+    return reader_->frameTime(position) - reader_->relativeTimeOrigin();
 }
 
 void RecordingSource::run(std::stop_token stopToken, FrameSourceListener& listener)
@@ -292,6 +292,8 @@ void RecordingSource::run(std::stop_token stopToken, FrameSourceListener& listen
             }
             frame->frameIndex = frameIndex;
             frame->sourceDroppedFrames.reset();
+            frame->replayed = true;
+            frame->fallbackTiming = reader_->usesFallbackRate();
             frame->timestamp = time;
             frame->timestampKnown = reader_->hasAbsoluteTime();
             frame->steadyTimestamp = steady_clock::now();

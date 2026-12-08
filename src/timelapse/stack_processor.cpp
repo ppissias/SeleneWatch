@@ -2172,9 +2172,8 @@ Frame fitsToSerFrame(const FitsImage& image,
     out.height = norm.rows;
     out.bayer = BayerPattern::None;
     const auto epoch = std::chrono::system_clock::time_point{};
-    if (image.meta.dateObs != epoch) out.timestamp = image.meta.dateObs;
-    else if (image.meta.dateAvg != epoch) out.timestamp = image.meta.dateAvg;
-    else out.timestamp = std::chrono::system_clock::now();
+    out.timestampKnown = image.meta.dateObs != epoch;
+    if (out.timestampKnown) out.timestamp = image.meta.dateObs;
 
     if (image.channels == 3)
     {

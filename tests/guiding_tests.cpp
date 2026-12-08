@@ -428,6 +428,38 @@ private slots:
         QCOMPARE(writer.usage().guidingWriteFailures, uint64_t{0});
     }
 
+    void cameraStallDoesNotAdvanceCalibration()
+    {
+        QTemporaryDir directory;
+        QObject context;
+        EventWriter writer(&context, directory.path(), size_t{1} << 20, {});
+        Guider guider(writer, {});
+        const auto pointing = std::make_shared<SimulatedPointing>(SimulatedPointing::Settings{});
+        guider.requestConnect([pointing] { return std::make_unique<SimulatedMount>(pointing); });
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected, 3000);
+        const Canvas canvas;
+        const auto started = std::chrono::steady_clock::now();
+        uint64_t index = 0;
+        const auto offer = [&] {
+            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+            guider.offer(canvas.frame(0, 0, elapsed, ++index), true);
+        };
+        guider.requestLock({100, 70, 24, 24});
+        offer();
+        QTRY_COMPARE_WITH_TIMEOUT(guider.status().lock.state, LockState::Locked, 3000);
+        guider.requestCalibration();
+        QTRY_COMPARE_WITH_TIMEOUT(guider.status().guide.mode, GuideMode::Calibrating, 3000);
+        while (guider.status().guide.pulses == 0 && std::chrono::steady_clock::now() - started < std::chrono::seconds{18})
+        {
+            offer();
+            QTest::qWait(50);
+        }
+        QCOMPARE(guider.status().guide.pulses, 1);
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.framesStale && guider.status().guide.mode == GuideMode::Idle, 6000);
+        QCOMPARE(guider.status().guide.pulses, 1);
+        QVERIFY(guider.status().guide.message.find("stale") != std::string::npos);
+    }
+
     // Part B: the simulation itself.
     void simulatedPointingFollowsPulsesAndBacklash()
     {

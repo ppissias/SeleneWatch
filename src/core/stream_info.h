@@ -46,6 +46,7 @@ struct StreamInfo
     std::string serial, sdkVersion, offset, binning, roi, sensorBits, sampleLayout;
     std::string usbBandwidth, highSpeed;
     std::string deviceId, transferSpeed;
+    double liveExposureSeconds{0}; // Camera readback used to recognize stalls during long exposures.
 };
 
 // A path as UTF-8 text, for StreamInfo and for messages.
