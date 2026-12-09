@@ -50,7 +50,7 @@ Switch to **Lunar Atlas** in the **Mode** bar while you preview the Moon, live f
 
 ### Scanning an archive of recordings (new)
 
-- **Session → Batch scan recordings…** opens a window where you choose a folder and tick the recordings to scan, subfolders included. Each recording's format, length and size are listed, and unreadable files show the reason. You can then:
+- **Results → Batch scan recordings…** opens a window where you choose a folder and tick the recordings to scan, subfolders included. Each recording's format, length and size are listed, and unreadable files show the reason. You can then:
   - choose the watch (flashes or shadows) and its detection settings;
   - set K yourself or let SeleneWatch tune it for each recording;
   - choose whether to save clips or only list candidates.

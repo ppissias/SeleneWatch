@@ -179,7 +179,7 @@ QString MainWindow::twilightAdvice() const
     const ObservingSite site = savedSite();
     if (!site.hasPosition())
         return workflow == TuneWorkflow::Sky ? "Auto-tune is best run in full darkness, not at dusk or dawn: the sky "
-            "keeps changing then. (With the site's position, Session → Site and instrument, the Sun's altitude is shown.)"
+            "keeps changing then. (With the site's position, Settings → Site and instrument, the Sun's altitude is shown.)"
             : QString();
     const double altitude = sunAltitudeDegrees(*site.latitudeDeg, *site.longitudeDeg, std::chrono::system_clock::now());
     if (workflow == TuneWorkflow::Sky && altitude > -18)
@@ -926,10 +926,10 @@ void MainWindow::updateFlashWidth()
             .arg(autoTunePanel_->seeingArcsec(), 0, 'f', 1).arg(*scale, 0, 'f', 2)
             .arg(pixelFromCamera ? ", with the pixel size the camera reports" : "");
     else if (savedSite().focalLengthMm > 0)
-        text = QString("A flash is assumed %1 px wide (the Test flash FWHM). Enter the pixel size in Session → Site and "
+        text = QString("A flash is assumed %1 px wide (the Test flash FWHM). Enter the pixel size in Settings → Site and "
             "instrument, or connect the camera, for a width from your seeing.").arg(width.pixels, 0, 'f', 1);
     else
-        text = QString("A flash is assumed %1 px wide (the Test flash FWHM). Enter the focal length in Session → Site and "
+        text = QString("A flash is assumed %1 px wide (the Test flash FWHM). Enter the focal length in Settings → Site and "
             "instrument for a width from your seeing.").arg(width.pixels, 0, 'f', 1);
     autoTunePanel_->setFlashWidthText(text);
 }

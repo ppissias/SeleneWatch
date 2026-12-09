@@ -61,7 +61,7 @@ public:
     [[nodiscard]] virtual double pixelSizeUm() const = 0;
 
     // While stopped: loads the family's SDK if needed and lists the connected
-    // cameras, opening none (Session → Camera support).
+    // cameras, opening none (Settings → Camera support).
     [[nodiscard]] virtual CameraSupport checkSupport() = 0;
     // What the observer installs for this family, and where to get it.
     [[nodiscard]] virtual QString installHint() const = 0;

@@ -304,7 +304,7 @@ void UiTest::testingToolsAndConnectAtStartup()
     QVERIFY(window.findChild<QComboBox*>("sourceComboBox")->currentData().toString().isEmpty());
 }
 
-// Session → Camera support: each family's state, SDK library, version and
+// Settings → Camera support: each family's state, SDK library, version and
 // cameras, without opening a camera; a family missing from the build; the
 // DLL choice; and nothing checked while a stream runs.
 void UiTest::cameraSupportShowsEachFamily()
@@ -2286,11 +2286,29 @@ void UiTest::theReleaseIsShown()
     QVERIFY(window.findChild<QAction*>("aboutAction"));
     QVERIFY(window.findChild<QAction*>("openEventsAction"));
     QVERIFY(window.findChild<QAction*>("exitAction"));
-    // Top-level menu order: Session | View | Help.
+    // Top-level menu order: session actions, results, view, persistent settings and help.
     QStringList topMenus;
     for (QAction* a : window.menuBar()->actions())
         if (a->menu()) topMenus << a->text();
-    QCOMPARE(topMenus, QStringList({"Session", "View", "Help"}));
+    QCOMPARE(topMenus, QStringList({"Session", "Results", "View", "Settings", "Help"}));
+    auto actionTexts = [](QMenu* menu) {
+        QStringList texts;
+        for (QAction* action : menu->actions())
+            if (!action->isSeparator()) texts << action->text();
+        return texts;
+    };
+    auto* sessionMenu = window.findChild<QMenu*>("sessionMenu");
+    auto* resultsMenu = window.findChild<QMenu*>("resultsMenu");
+    auto* settingsMenu = window.findChild<QMenu*>("settingsMenu");
+    QVERIFY(sessionMenu && resultsMenu && settingsMenu);
+    QCOMPARE(actionTexts(sessionMenu),
+        QStringList({"Schedule a recording…", "Status on your phone…", "Exit"}));
+    QCOMPARE(actionTexts(resultsMenu),
+        QStringList({"Open last nightly report", "Open output folder",
+            "Re-sharpen time-lapse…", "Batch scan recordings…"}));
+    QCOMPARE(actionTexts(settingsMenu),
+        QStringList({"Site and instrument…", "Output folder…",
+            "Capture && storage…", "Camera support…"}));
     // Help → Acknowledgements opens the tabbed Credits & Acknowledgements dialog,
     // and Help → About embeds the BSD 2-Clause LICENSE text.
     QVERIFY(window.findChild<QAction*>("acknowledgementsAction"));

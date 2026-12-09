@@ -55,7 +55,7 @@ SessionEndDialog::SessionEndDialog(const SessionEndSettings& settings, MountAtEn
     atDawn_ = new QCheckBox("At dawn", conditions);
     atDawn_->setObjectName("sessionEndAtDawn");
     atDawn_->setToolTip("The session ends when the Sun rises above the altitude. Needs the site's position "
-        "(Session → Site and instrument).");
+        "(Settings → Site and instrument).");
     sunLimit_ = new QDoubleSpinBox(conditions);
     sunLimit_->setObjectName("sessionEndSunLimit");
     sunLimit_->setRange(-18, 0);
@@ -70,7 +70,7 @@ SessionEndDialog::SessionEndDialog(const SessionEndSettings& settings, MountAtEn
     moonBelow_ = new QCheckBox("When the Moon is below", conditions);
     moonBelow_->setObjectName("sessionEndMoonBelow");
     moonBelow_->setToolTip("The session ends when the Moon sinks below the altitude: the natural end of an evening "
-        "crescent. Needs the site's position (Session → Site and instrument).");
+        "crescent. Needs the site's position (Settings → Site and instrument).");
     moonLimit_ = new QDoubleSpinBox(conditions);
     moonLimit_->setObjectName("sessionEndMoonLimit");
     moonLimit_->setRange(0, 60);

@@ -11,7 +11,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 
-// Session → Site and instrument (Feature-14 Part C): who observes, from
+// Settings → Site and instrument (Feature-14 Part C): who observes, from
 // where, with what, and whether the PC clock is compared with an NTP server
 // at each Start. It edits values; the window saves them and hands them on.
 // Feature-29: the values can be saved as named presets and loaded back.

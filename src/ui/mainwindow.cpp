@@ -2106,37 +2106,41 @@ void MainWindow::saveGuidingSettings()
 
 void MainWindow::setupSessionMenu()
 {
-    auto* menu = new QMenu("Session", menuBar());
-    menu->setObjectName("sessionMenu");
-    if (viewMenu_) menuBar()->insertMenu(viewMenu_->menuAction(), menu);
-    else menuBar()->addMenu(menu);
+    auto* sessionMenu = new QMenu("Session", menuBar());
+    sessionMenu->setObjectName("sessionMenu");
+    auto* resultsMenu = new QMenu("Results", menuBar());
+    resultsMenu->setObjectName("resultsMenu");
+    auto* settingsMenu = new QMenu("Settings", menuBar());
+    settingsMenu->setObjectName("settingsMenu");
+    if (viewMenu_)
+    {
+        menuBar()->insertMenu(viewMenu_->menuAction(), sessionMenu);
+        menuBar()->insertMenu(viewMenu_->menuAction(), resultsMenu);
+        menuBar()->addMenu(settingsMenu);
+    }
+    else
+    {
+        menuBar()->addMenu(sessionMenu);
+        menuBar()->addMenu(resultsMenu);
+        menuBar()->addMenu(settingsMenu);
+    }
 
     // During a session
-    auto* schedule = menu->addAction("Schedule a recording…");
+    auto* schedule = sessionMenu->addAction("Schedule a recording…");
     schedule->setObjectName("scheduleAction");
     connect(schedule, &QAction::triggered, this, &MainWindow::onScheduleRecording);
-    auto* phone = menu->addAction("Status on your phone…");
+    auto* phone = sessionMenu->addAction("Status on your phone…");
     phone->setObjectName("remoteStatusAction");
     phone->setToolTip("Show what SeleneWatch is doing on a read-only page for your phone's browser, on the local network");
     connect(phone, &QAction::triggered, this, &MainWindow::openRemoteStatus);
+    sessionMenu->addSeparator();
+    auto* exitAction = sessionMenu->addAction("Exit");
+    exitAction->setObjectName("exitAction");
+    exitAction->setShortcut(QKeySequence::Quit);
+    connect(exitAction, &QAction::triggered, this, &QWidget::close);
 
     // Review & post-processing
-    menu->addSeparator();
-    auto* batchScan = menu->addAction("Batch scan recordings…");
-    batchScan->setObjectName("batchScanAction");
-    batchScan->setToolTip("Scan a folder of saved SER or AVI recordings for flashes or shadows and write one report.");
-    connect(batchScan, &QAction::triggered, this, [this] {
-        auto* dialog = findChild<BatchScanDialog*>("batchScanDialog");
-        if (!dialog)
-        {
-            dialog = new BatchScanDialog(session_->outputRoot(), this);
-            dialog->setAttribute(Qt::WA_DeleteOnClose);
-        }
-        dialog->show();
-        dialog->raise();
-        dialog->activateWindow();
-    });
-    auto* lastReport = menu->addAction("Open last nightly report");
+    auto* lastReport = resultsMenu->addAction("Open last nightly report");
     lastReport->setObjectName("lastReportAction");
     lastReport->setToolTip("Open the most recently finished monitoring report in your browser.");
     connect(lastReport, &QAction::triggered, this, [this] {
@@ -2161,39 +2165,47 @@ void MainWindow::setupSessionMenu()
         if (!newest.exists() || !QDesktopServices::openUrl(QUrl::fromLocalFile(newest.absoluteFilePath())))
             showMessage("No nightly report could be opened in the selected output folder.");
     });
-    auto* resharpen = menu->addAction("Re-sharpen time-lapse…");
-    resharpen->setObjectName("resharpenAction");
-    connect(resharpen, &QAction::triggered, this, [this] { onOpenResharpen(); });
-    auto* events = menu->addAction("Open output folder");
+    auto* events = resultsMenu->addAction("Open output folder");
     events->setObjectName("openEventsAction");
     events->setToolTip("Events (moon, sky), recordings, and time-lapses");
     connect(events, &QAction::triggered, this, [this] {
         QDir().mkpath(session_->outputRoot());
         QDesktopServices::openUrl(QUrl::fromLocalFile(session_->outputRoot()));
     });
+    resultsMenu->addSeparator();
+    auto* resharpen = resultsMenu->addAction("Re-sharpen time-lapse…");
+    resharpen->setObjectName("resharpenAction");
+    connect(resharpen, &QAction::triggered, this, [this] { onOpenResharpen(); });
+    auto* batchScan = resultsMenu->addAction("Batch scan recordings…");
+    batchScan->setObjectName("batchScanAction");
+    batchScan->setToolTip("Scan a folder of saved SER or AVI recordings for flashes or shadows and write one report.");
+    connect(batchScan, &QAction::triggered, this, [this] {
+        auto* dialog = findChild<BatchScanDialog*>("batchScanDialog");
+        if (!dialog)
+        {
+            dialog = new BatchScanDialog(session_->outputRoot(), this);
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+        }
+        dialog->show();
+        dialog->raise();
+        dialog->activateWindow();
+    });
 
-    // Setup
-    menu->addSeparator();
-    auto* captureStorage = menu->addAction("Capture && storage…");
+    // Persistent configuration
+    auto* site = settingsMenu->addAction("Site and instrument…");
+    site->setObjectName("siteAction");
+    connect(site, &QAction::triggered, this, &MainWindow::onSiteAndInstrument);
+    auto* folder = settingsMenu->addAction("Output folder…");
+    folder->setObjectName("outputFolderAction");
+    connect(folder, &QAction::triggered, this, &MainWindow::onOutputFolder);
+    auto* captureStorage = settingsMenu->addAction("Capture && storage…");
     captureStorage->setObjectName("captureStorageAction");
     captureStorage->setToolTip("Configure pre-event clip timing, RAM ceiling, and disk reserve (applied at the next Start).");
     connect(captureStorage, &QAction::triggered, this, &MainWindow::onCaptureStorage);
-    auto* folder = menu->addAction("Output folder…");
-    folder->setObjectName("outputFolderAction");
-    connect(folder, &QAction::triggered, this, &MainWindow::onOutputFolder);
-    auto* site = menu->addAction("Site and instrument…");
-    site->setObjectName("siteAction");
-    connect(site, &QAction::triggered, this, &MainWindow::onSiteAndInstrument);
-    auto* cameras = menu->addAction("Camera support…");
+    auto* cameras = settingsMenu->addAction("Camera support…");
     cameras->setObjectName("cameraSupportAction");
     cameras->setToolTip("Which camera families this version supports, their SDK libraries and versions, and the connected cameras");
     connect(cameras, &QAction::triggered, this, &MainWindow::onCameraSupport);
-
-    menu->addSeparator();
-    auto* exitAction = menu->addAction("Exit");
-    exitAction->setObjectName("exitAction");
-    exitAction->setShortcut(QKeySequence::Quit);
-    connect(exitAction, &QAction::triggered, this, &QWidget::close);
 
     reportOffer_ = new QWidget(this);
     auto* reportRow = new QHBoxLayout(reportOffer_);
@@ -2203,7 +2215,7 @@ void MainWindow::setupSessionMenu()
     openReport->setObjectName("openNightlyReport");
     later->setObjectName("deferNightlyReport");
     openReport->setToolTip("Open the finished monitoring report in your browser.");
-    later->setToolTip("Dismiss this offer. The report remains in the Session menu.");
+    later->setToolTip("Dismiss this offer. The report remains in the Results menu.");
     reportRow->addWidget(openReport);
     reportRow->addWidget(later);
     statusBar()->addPermanentWidget(reportOffer_);
@@ -3181,7 +3193,7 @@ void MainWindow::onBlipKindChanged()
     ui_->blipFwhmLabel->setText(iss ? "Length:" : "FWHM:");
     ui_->blipFwhmSpinBox->setToolTip(iss
         ? "The station's length in original frame pixels. The default is the ISS about 45° up (41″ long) at the "
-          "image scale of Session → Site and instrument, or 120 px without one. Overhead it is about 54″."
+          "image scale of Settings → Site and instrument, or 120 px without one. Overhead it is about 54″."
         : "Full width at half maximum of the Gaussian, in original frame pixels");
     ui_->blipAmplitudeLabel->setText(iss ? "Blocks:" : "Peak:");
     ui_->blipAmplitudeSpinBox->setSuffix(iss ? " %" : " ADU");

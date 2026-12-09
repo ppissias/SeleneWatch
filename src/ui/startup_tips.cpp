@@ -47,14 +47,14 @@ const std::vector<StartupTip>& allStartupTips()
         },
         {
             "One organized output folder",
-            "Set one root directory under <b>Session &rarr; Output folder&hellip;</b>. SeleneWatch keeps all lunar "
+            "Set one root directory under <b>Settings &rarr; Output folder&hellip;</b>. SeleneWatch keeps all lunar "
             "and sky sessions, continuous recordings, and time-lapses neatly organized beneath it&mdash;and warns "
             "against cloud-synced folders or missing drives before an overnight run starts.",
             kSectionOutput
         },
         {
             "Camera drivers & Connect at startup",
-            "Open <b>Session &rarr; Camera support&hellip;</b> while stopped to check ZWO, QHY, Player One, and "
+            "Open <b>Settings &rarr; Camera support&hellip;</b> while stopped to check ZWO, QHY, Player One, and "
             "ToupTek x64 SDK discovery&mdash;or choose a custom vendor DLL. Once your usual camera is chosen, tick "
             "<b>Connect at startup</b> in the top bar so SeleneWatch selects it automatically on launch.",
             kSectionDrivers
@@ -140,7 +140,7 @@ const std::vector<StartupTip>& allStartupTips()
         },
         {
             "Site, optics & NTP clock check",
-            "Open <b>Session &rarr; Site and instrument&hellip;</b> once to save your location and optics: reports "
+            "Open <b>Settings &rarr; Site and instrument&hellip;</b> once to save your location and optics: reports "
             "and overviews will then compute angular speeds in <code>&deg;/s</code>, dusk/dawn and Moon-altitude "
             "limits work automatically, and ticking <b>Compare the PC clock with an NTP server</b> logs clock offset.",
             kSectionSite
@@ -154,7 +154,7 @@ const std::vector<StartupTip>& allStartupTips()
         },
         {
             "Morning review with the nightly report",
-            "Every Monitoring session writes an offline <code>report.html</code> (reopen via <b>Session &rarr; Open "
+            "Every Monitoring session writes an offline <code>report.html</code> (reopen via <b>Results &rarr; Open "
             "last nightly report</b>). It groups events by measurement (<b>brief</b>, <b>moving</b>, <b>wide</b>, "
             "<b>other</b>), merges multi-clip crossings, plays animated preview GIFs inline, and opens the raw "
             "<code>event.ser</code> directly in your SER player.",
@@ -177,7 +177,7 @@ const std::vector<StartupTip>& allStartupTips()
         },
         {
             "Disk reserve safety",
-            "Set <b>Disk reserve</b> under <b>Session &rarr; Capture &amp; storage&hellip;</b> to keep a safety margin "
+            "Set <b>Disk reserve</b> under <b>Settings &rarr; Capture &amp; storage&hellip;</b> to keep a safety margin "
             "of free space on your output drive&mdash;especially when recording long SER runs or ticking <b>Also save "
             "raw SER bursts</b> in <b>Time-lapse</b>. If free space drops below the reserve, SeleneWatch stops writing "
             "safely instead of filling your disk.",
@@ -242,7 +242,7 @@ const std::vector<StartupTip>& allStartupTips()
             "Ending an unattended night",
             "<b>Ends</b>, above the preview, stops <b>Monitoring</b> or a time-lapse by itself: at a local time, "
             "after a duration, at dawn, or when the Moon sinks below an altitude, whichever comes first "
-            "(<b>Change&hellip;</b>). Dawn and the Moon use your position from <b>Session &rarr; Site and "
+            "(<b>Change&hellip;</b>). Dawn and the Moon use your position from <b>Settings &rarr; Site and "
             "instrument&hellip;</b>. With a mount connected, choose whether it then keeps or stops tracking.",
             kSectionEnds
         },
@@ -294,7 +294,7 @@ const std::vector<StartupTip>& allStartupTips()
         },
         {
             "Non-destructive re-sharpening & cloud levelling",
-            "After any time-lapse, open <b>Session &rarr; Re-sharpen time-lapse&hellip;</b> to compare synchronized "
+            "After any time-lapse, open <b>Results &rarr; Re-sharpen time-lapse&hellip;</b> to compare synchronized "
             "<b>Before</b> and <b>After</b> views while adjusting sharpening, tone mapping, and <b>Brightness "
             "levelling</b> (including <b>Global + patchy</b> for thin passing clouds) without altering your raw "
             "<code>stacks/</code> FITS files.",
@@ -335,7 +335,7 @@ const std::vector<StartupTip>& allStartupTips()
         {
             "Batch scan folders of recordings in the app",
             "Have a folder tree of archive <code>.ser</code> or uncompressed <code>.avi</code> videos to check? "
-            "Open <b>Session &rarr; Batch scan recordings&hellip;</b>, pick a root folder and click <b>List recordings</b> "
+            "Open <b>Results &rarr; Batch scan recordings&hellip;</b>, pick a root folder and click <b>List recordings</b> "
             "to choose folders and files, pick <b>Flashes</b> or <b>Shadows / crossings</b> (with optional "
             "<b>Auto-tune K for each recording</b>), and run a fast scan-only pass first before ticking "
             "<b>Save clips and evidence</b> on promising files.",

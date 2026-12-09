@@ -230,7 +230,7 @@ AutoTunePanel::AutoTunePanel(QWidget* parent) : QWidget(parent)
     seeing_->setValue(2.5);
     seeing_->setSuffix(" ″");
     seeing_->setToolTip("Your typical seeing (the FWHM of a star). A flash is a point source, as wide as a star: its "
-        "width in pixels is the seeing over the image scale (Session → Site and instrument).");
+        "width in pixels is the seeing over the image scale (Settings → Site and instrument).");
     seeingForm->addRow("Typical seeing", seeing_);
     minColumn->addLayout(seeingForm);
     flashWidth_ = wrapped(minBox, "autoTuneFlashWidth");

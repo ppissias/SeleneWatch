@@ -10,7 +10,7 @@ class QLabel;
 class QPushButton;
 class QTableWidget;
 
-// Session → Camera support: for every camera family, whether this version
+// Settings → Camera support: for every camera family, whether this version
 // supports it, which SDK library it uses and its version, the connected
 // cameras, and what to install. The observer can choose a family's DLL here.
 // Checks run only when the window opens or the observer asks, and only while

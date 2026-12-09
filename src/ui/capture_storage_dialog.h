@@ -14,7 +14,7 @@ class QPushButton;
 class QSpinBox;
 
 // Stopped-session clip capture, RAM ceiling, and disk reserve settings, plus
-// live buffer/writer usage. Opened via Session → Capture & storage… so the
+// live buffer/writer usage. Opened via Settings → Capture & storage… so the
 // floating Display tool window stays purely live screen stretch controls.
 class CaptureStorageDialog : public QDialog
 {
