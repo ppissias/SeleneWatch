@@ -2386,7 +2386,9 @@ void UiTest::theReleaseIsShown()
     QVERIFY(QFile::exists(":/docs/images/logos/claude.png") && QFile::exists(":/docs/images/logos/openai.png")
         && QFile::exists(":/docs/images/logos/gemini.png") && QFile::exists(":/docs/images/logos/grok.png"));
     QVERIFY(refsText.contains("Welford (1962)") && refsText.contains("Immerkær (1996)")
-        && refsText.contains("Huber (1964)") && refsText.contains("Van Flandern & Pulkkinen (1979)")
+        && refsText.contains("Huber (1964)") && refsText.contains("Starck, Fadili & Murtagh (2007)")
+        && refsText.contains("Donoho (1995)") && refsText.contains("Lupton, Blanton")
+        && refsText.contains("Van Flandern & Pulkkinen (1979)")
         && refsText.contains("Snyder (1987)") && refsText.contains("flash_photometry"));
     QVERIFY(!refsText.contains("Evangelidis") && !refsText.contains("Kuglin"));
     QVERIFY(formatsText.contains("SER Format (v3)") && formatsText.contains("OpenDML AVI 2.0")

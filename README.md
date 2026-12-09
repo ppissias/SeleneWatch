@@ -263,7 +263,7 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 SeleneWatch is built with the following open-source libraries and components (license details in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)):
 
 - **Qt 6** by The Qt Company and contributors ([qt.io](https://www.qt.io)) — desktop interface, images, networking and threads, dynamically linked under the GNU LGPL v3.
-- **OpenCV** by the OpenCV team ([opencv.org](https://opencv.org)) — edge-aware debayering, phase-correlation burst alignment and live Lunar Atlas drift tracking, rigid Euclidean/ECC lunar alignment, SIFT/FLANN/RANSAC/CLAHE orthographic feature matching in the offline local lunar plate solver, Lanczos resampling, bilateral pre-denoise and linear unsharp masking, under the Apache License 2.0.
+- **OpenCV** by the OpenCV team ([opencv.org](https://opencv.org)) — edge-aware debayering, phase-correlation burst alignment and live Lunar Atlas drift tracking, rigid Euclidean/ECC lunar alignment, SIFT/FLANN/RANSAC/CLAHE orthographic feature matching in the offline local lunar plate solver, Lanczos resampling, bilateral pre-denoise, linear unsharp masking, and morphological/distance-transform region masking, under the Apache License 2.0.
 - **CFITSIO** by NASA/GSFC HEASARC ([heasarc.gsfc.nasa.gov/fitsio](https://heasarc.gsfc.nasa.gov/fitsio/)) — reading and writing linear 32-bit floating-point FITS stacks with astronomy metadata headers.
 - **FFmpeg** by the FFmpeg developers ([ffmpeg.org](https://ffmpeg.org)) — external LGPLv3 shared build (`win64-lgpl-shared`, with `libopenh264`) for encoding MP4, palette-optimized GIF time-lapses and compact event clip previews.
 - **QR Code generator library** by Project Nayuki ([nayuki.io](https://www.nayuki.io/page/qr-code-generator-library)) — generates the QR code for **Session → Status on your phone**, under the MIT License.
@@ -298,7 +298,7 @@ References for established methods, standards and interfaces implemented directl
 #### Detecting changes in the image
 
 - **Wren, Azarbayejani, Darrell & Pentland (1997)** — *Pfinder: Real-Time Tracking of the Human Body*, [IEEE TPAMI 19(7), 780–785](https://doi.org/10.1109/34.598236). Per-pixel running Gaussian background model in `FlashDetector` and `clip_overview`, with an exponential time constant in seconds and firing-pixel hold-out.
-- **Hampel (1974)** — *The Influence Curve and Its Role in Robust Estimation*, [JASA 69(346), 383–393](https://doi.org/10.1080/01621459.1974.10482962). Robust MAD × 1.4826 scale estimator for the noise floor in `FlashDetector`, structured-scene pixel noise in `FeatureLock`, residual scale in time-lapse brightness levelling (`stack_processor`), and sigma-clipped sky-annulus photometry in `flash_photometry`.
+- **Hampel (1974)** — *The Influence Curve and Its Role in Robust Estimation*, [JASA 69(346), 383–393](https://doi.org/10.1080/01621459.1974.10482962). Robust MAD × 1.4826 scale estimator for the noise floor in `FlashDetector`, structured-scene pixel noise in `FeatureLock`, residual and per-layer wavelet noise scales in `stack_processor`, and sigma-clipped sky-annulus photometry in `flash_photometry`.
 - **Welford (1962)** — *Note on a Method for Calculating Corrected Sums of Squares and Products*, [Technometrics 4(3), 419–420](https://doi.org/10.1080/00401706.1962.10490022). One-pass running mean and variance in `FrameTimingMeter` and `auto_tune`.
 
 #### Keeping the field (feature lock & guiding)
@@ -306,9 +306,12 @@ References for established methods, standards and interfaces implemented directl
 - **Lewis (1995)** — *Fast Normalized Cross-Correlation*, Vision Interface 1995 ([author's expanded version](https://www.scribblethink.org/Work/nvisionInterface/nip.html)). Direct zero-mean normalised cross-correlation with parabolic sub-pixel peak fitting in `FeatureLock`.
 - **Immerkær (1996)** — *Fast Noise Variance Estimation*, [CVIU 64(2), 300–302](https://doi.org/10.1006/cviu.1996.0060). The 3×3 second-difference operator (factor 6), paired with Hampel's MAD × 1.4826 scale, in `FeatureLock::pixelNoise`.
 
-#### Time-lapse brightness levelling
+#### Time-lapse brightness levelling, sharpening & tone-mapping
 
 - **Huber (1964)** — *Robust Estimation of a Location Parameter*, [Ann. Math. Statist. 35(1), 73–101](https://doi.org/10.1214/aoms/1177703732). Huber-reweighted iteratively reweighted least squares (IRLS) implemented in `stack_processor` to fit affine brightness levelling between aligned time-lapse stacks without cloud-edge bias.
+- **Starck, Fadili & Murtagh (2007)** — *The Undecimated Wavelet Decomposition and its Reconstruction*, [IEEE TIP 16(2), 297–309](https://doi.org/10.1109/TIP.2006.887733). Four-layer dyadic isotropic undecimated (*à trous*) B3-spline (`[1, 4, 6, 4, 1]/16`) wavelet decomposition and additive reconstruction implemented directly in `stack_processor` (`applyLinearSharpening`).
+- **Donoho (1995)** — *De-Noising by Soft-Thresholding*, [IEEE Trans. Inf. Theory 41(3), 613–627](https://doi.org/10.1109/18.382009). Per-layer soft-threshold wavelet noise shrinkage (paired with Hampel's MAD × 1.4826 noise-floor scale) in `stack_processor`.
+- **Lupton, Blanton, Fekete, Hogg, O'Mullane, Szalay & Wherry (2004)** — *Preparing Red-Green-Blue Images from CCD Data*, [PASP 116(816), 133–137](https://doi.org/10.1086/382245). Colour-preserving luminance-ratio `asinh` stretch with hue-preserving highlight scaling implemented directly in `stack_processor` (`applyStretchCurve`) for global and dual-region planet/moon video tone-mapping.
 
 #### Sun, Moon positions & offline lunar shading
 
