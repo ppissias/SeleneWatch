@@ -318,6 +318,13 @@ private:
     void setupTimelapsePanel();
     void setupLunarAtlasPanel();
     void syncLunarAtlasPreviewMode();
+    [[nodiscard]] bool canOpenLunarAtlasImage() const;
+    void chooseLunarAtlasImage();
+    void openLunarAtlasImage(QString path);
+    void editLunarAtlasImageUtc();
+    void showLunarAtlasImageDetails();
+    void queueLunarAtlasJob(std::function<void()> job);
+    void cancelLunarAtlasWork();
     void onLunarAtlasIdentifyRequested(bool automatic = false);
     void onLunarAtlasFrame(const FramePtr& frame);
     void onLunarAtlasSolveFinished(const LunarView& view);
@@ -648,11 +655,22 @@ private:
     QPushButton* toolbarTimelapseButton_{nullptr};
     QToolButton* workspaceAtlasButton_{nullptr};
     QPushButton* toolbarAtlasIdentifyButton_{nullptr};
+    QPushButton* toolbarAtlasOpenImageButton_{nullptr};
     LunarAtlasPanel* lunarAtlasPanel_{nullptr};
     LunarFeaturePopup* lunarAtlasPopup_{nullptr};
     QDockWidget* lunarAtlasDock_{nullptr};
     LunarAtlasClient* lunarAtlasClient_{nullptr};
     std::shared_ptr<LocalLunarSolver> lunarAtlasLocalSolver_;
+    // The Atlas owns this still on the GUI thread. Solve jobs read their own
+    // shared copy of its pixels and a snapshot of its optional capture time.
+    struct LunarAtlasImage
+    {
+        QImage pixels;
+        QString fileName;
+        QDateTime captureUtc;
+    };
+    std::optional<LunarAtlasImage> lunarAtlasImage_;
+    bool lunarAtlasOpeningImage_{false};
     LunarAtlasTracker lunarAtlasTracker_;
     std::optional<LunarView> lunarAtlasView_;
     std::vector<ProjectedLunarFeature> lunarAtlasFeatures_;

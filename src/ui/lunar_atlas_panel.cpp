@@ -508,8 +508,7 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     identifyButton_ = new QPushButton("Identify Moon", solveBox);
     identifyButton_->setObjectName("atlasIdentifyButton");
     identifyButton_->setToolTip(
-        "Stack recent steady frames and identify lunar craters & coordinates. "
-        "Enabled once a few steady frames are buffered (or while locked).");
+        "Identify lunar features in the open image or in recent steady preview frames.");
     identifyButton_->setEnabled(false);
     clearButton_ = new QPushButton("Clear", solveBox);
     clearButton_->setObjectName("atlasClearButton");
@@ -538,6 +537,13 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     solverRow->addWidget(solverCombo_, 1);
     solveLayout->addLayout(solverRow);
 
+    captureUtcButton_ = new QPushButton("Capture UTC…", solveBox);
+    captureUtcButton_->setObjectName("atlasCaptureUtcButton");
+    captureUtcButton_->setToolTip("Set the capture time for this image to help the offline solver match the lighting.");
+    captureUtcButton_->hide();
+    connect(captureUtcButton_, &QPushButton::clicked, this, &LunarAtlasPanel::captureUtcRequested);
+    solveLayout->addWidget(captureUtcButton_);
+
     autoIdentifyCheck_ = new QCheckBox("Auto-identify when telescope settles", solveBox);
     autoIdentifyCheck_->setObjectName("atlasAutoIdentifyCheck");
     autoIdentifyCheck_->setToolTip(
@@ -554,18 +560,19 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
     saveWithRecordingCheck_->setChecked(QSettings().value("lunarAtlas/saveWithRecording", true).toBool());
     solveLayout->addWidget(saveWithRecordingCheck_);
 
-    statusLabel_ = new QLabel("Idle — start a Moon preview or recording.", solveBox);
+    statusLabel_ = new QLabel("Open a Moon image or start preview.", solveBox);
     statusLabel_->setObjectName("atlasStatusLabel");
     statusLabel_->setWordWrap(true);
     solveLayout->addWidget(statusLabel_);
 
     detailLabel_ = new QLabel(solveBox);
+    detailLabel_->setTextFormat(Qt::PlainText);
     detailLabel_->setWordWrap(true);
     detailLabel_->setProperty("secondaryLabel", true);
     detailLabel_->hide();
     solveLayout->addWidget(detailLabel_);
 
-    solutionLabel_ = new QLabel("Ready to identify locally offline once a few steady frames are buffered.", solveBox);
+    solutionLabel_ = new QLabel(solveBox);
     solutionLabel_->setObjectName("atlasSolutionLabel");
     solutionLabel_->setWordWrap(true);
     solveLayout->addWidget(solutionLabel_);
@@ -781,19 +788,29 @@ void LunarAtlasPanel::emitFilterChanged()
 void LunarAtlasPanel::setStreamRunning(bool running)
 {
     streamRunning_ = running;
-    identifyButton_->setEnabled(streamRunning_ && identifyAllowed_ && !solving_);
+    setIdentifyAllowed(identifyAllowed_);
+}
+
+void LunarAtlasPanel::setStillImage(bool loaded, bool opening)
+{
+    stillImage_ = loaded;
+    captureUtcButton_->setVisible(loaded);
+    captureUtcButton_->setEnabled(!opening);
+    autoIdentifyCheck_->setEnabled(!loaded && !opening);
+    saveWithRecordingCheck_->setEnabled(!loaded && !opening);
+    setIdentifyAllowed(identifyAllowed_);
 }
 
 void LunarAtlasPanel::setIdentifyAllowed(bool allowed)
 {
     identifyAllowed_ = allowed;
-    identifyButton_->setEnabled(streamRunning_ && identifyAllowed_ && !solving_);
+    identifyButton_->setEnabled((streamRunning_ || stillImage_) && identifyAllowed_ && !solving_);
 }
 
 void LunarAtlasPanel::setSolving(bool solving)
 {
     solving_ = solving;
-    identifyButton_->setEnabled(streamRunning_ && identifyAllowed_ && !solving_);
+    setIdentifyAllowed(identifyAllowed_);
     identifyButton_->setText(solving_ ? "Solving…" : "Identify Moon");
 }
 
@@ -812,7 +829,7 @@ void LunarAtlasPanel::setSolution(const std::optional<LunarView>& view, std::opt
         if (view && !view->error.isEmpty())
             solutionLabel_->setText("Not solved: " + view->error);
         else
-            solutionLabel_->setText("Ready to identify locally offline once a few steady frames are buffered.");
+            solutionLabel_->clear();
         return;
     }
 

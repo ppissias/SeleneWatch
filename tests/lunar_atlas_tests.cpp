@@ -16,15 +16,19 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMimeData>
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
+#include <QtGui/QDragEnterEvent>
+#include <QtGui/QDropEvent>
 #include <QtGui/QImage>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
 #include <QtTest/QtTest>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QFileDialog>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QListWidget>
 #include <QtWidgets/QPushButton>
@@ -190,6 +194,111 @@ class LunarAtlasTest : public QObject
     Q_OBJECT
 
 private slots:
+    void stillImageOpensSolvesAndYieldsToPreview()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const auto utc = std::chrono::system_clock::time_point{
+            std::chrono::milliseconds{QDateTime::fromString("2018-07-27T20:14:49Z", Qt::ISODate).toMSecsSinceEpoch()}};
+        LocalLunarSolver solver;
+        const QByteArray jpeg = QByteArray::fromBase64(
+            solver.renderSyntheticMoonJpeg(computeLunarEphemeris(utc), 220.0, 640, 640, false, 15.0, 1));
+        QVERIFY(!jpeg.isEmpty());
+        const QImage moon = QImage::fromData(jpeg);
+        QImage large = moon.scaled(2560, 2560, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+            .convertToFormat(QImage::Format_Grayscale16);
+        large.setText("DATE-OBS", "2018-07-27T23:14:49+03:00");
+        const QString png = tmp.filePath("dated.png");
+        const QString jpg = tmp.filePath("undated.jpg");
+        const QString bad = tmp.filePath("invalid.png");
+        QVERIFY(large.save(png));
+        QVERIFY(moon.save(jpg));
+        QFile badFile(bad);
+        QVERIFY(badFile.open(QIODevice::WriteOnly));
+        QVERIFY(badFile.write("invalid image") > 0);
+        badFile.close();
+
+        const MoonSolveStack stack = buildMoonSolveImage(large);
+        QCOMPARE(stack.stackedFrames, 1);
+        QCOMPARE(QSize(stack.width, stack.height), QSize(1280, 1280));
+        QCOMPARE(QSize(stack.nativeWidth, stack.nativeHeight), large.size());
+
+        QCoreApplication::setOrganizationName("SeleneWatchTests");
+        QCoreApplication::setApplicationName("SeleneWatchStillAtlasTest");
+        QSettings().clear();
+        QSettings().setValue("testing/tools", true);
+        MainWindow win(nullptr, tmp.path());
+        auto* atlas = win.findChild<QToolButton*>("workspaceAtlasButton");
+        auto* preview = win.findChild<PreviewWidget*>("previewWidget");
+        auto* open = win.findChild<QPushButton*>("toolbarAtlasOpenImageButton");
+        auto* identify = win.findChild<QPushButton*>("toolbarAtlasIdentifyButton");
+        auto* source = win.findChild<QComboBox*>("sourceComboBox");
+        auto* start = win.findChild<QPushButton*>("startButton");
+        auto* stop = win.findChild<QPushButton*>("stopButton");
+        auto* status = win.findChild<QLabel*>("atlasStatusLabel");
+        auto* solution = win.findChild<QLabel*>("atlasSolutionLabel");
+        auto* features = win.findChild<QListWidget*>("atlasFeatureList");
+        QVERIFY(atlas && preview && open && identify && source && start && stop && status && solution && features);
+        QVERIFY(open->isHidden());
+        atlas->click();
+        QVERIFY(preview->acceptDrops());
+        QVERIFY(!open->isHidden());
+        QVERIFY(!identify->isEnabled());
+
+        QTimer::singleShot(0, &win, [&] {
+            if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget()))
+            {
+                dialog->selectFile(png);
+                QMetaObject::invokeMethod(dialog, "accept");
+            }
+        });
+        open->click();
+        QTRY_COMPARE_WITH_TIMEOUT(preview->image().size(), large.size(), 5000);
+        QCOMPARE(preview->image().format(), QImage::Format_Grayscale16);
+        QVERIFY(identify->isEnabled());
+        identify->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text() == "Image solved", qPrintable(solution->text()), 25000);
+        QVERIFY(solution->text().contains("Center:"));
+        QVERIFY(!solution->text().contains("no UTC"));
+        QVERIFY(features->count() > 0);
+
+        const auto drop = [&](const QString& path) {
+            QMimeData mime;
+            mime.setUrls({QUrl::fromLocalFile(path)});
+            QDragEnterEvent enter(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(preview, &enter);
+            QVERIFY(enter.isAccepted());
+            QDropEvent event(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(preview, &event);
+            QVERIFY(event.isAccepted());
+        };
+        drop(bad);
+        QTRY_COMPARE_WITH_TIMEOUT(status->text(), QString("Could not open image"), 5000);
+        QCOMPARE(preview->image().size(), large.size());
+        QVERIFY(solution->text().contains("Center:"));
+
+        identify->click();
+        drop(jpg);
+        QTRY_COMPARE_WITH_TIMEOUT(preview->image().size(), moon.size(), 5000);
+        QCOMPARE(status->text(), QString("Image ready"));
+        QVERIFY(solution->text().isEmpty());
+        QVERIFY(identify->isEnabled());
+
+        const int synthetic = source->findData("synthetic");
+        QVERIFY(synthetic >= 0);
+        source->setCurrentIndex(synthetic);
+        QVERIFY(start->isEnabled());
+        identify->click();
+        start->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!preview->image().isNull() && preview->image().size() != moon.size(), 5000);
+        QVERIFY(open->isHidden());
+        QVERIFY(!preview->acceptDrops());
+        QVERIFY(solution->text().isEmpty());
+        stop->click();
+        QVERIFY(preview->image().isNull());
+        QVERIFY(preview->acceptDrops());
+    }
+
     void parseAndRoundTripOrthographicProjection()
     {
         // Rescaling from 540x640 solve image back to 1080x1280 native frame doubles cx/cy/R and halves km/px.

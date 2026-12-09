@@ -64,6 +64,7 @@ void PreviewWidget::clear()
 
 void PreviewWidget::setEmptyText(QString text)
 {
+    if (emptyText_ == text) return;
     emptyText_ = std::move(text);
     if (image_.isNull()) update();
 }

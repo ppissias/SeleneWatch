@@ -5,19 +5,35 @@
 #include "display/local_lunar_solver.h"
 #include "display/preview_image.h"
 #include "ui/display_panel.h"
+#include "ui/histogram_panel.h"
 #include "ui/lunar_atlas_client.h"
 #include "ui/lunar_atlas_panel.h"
 #include "ui/preview_widget.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QFileInfo>
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
+#include <QtGui/QImageReader>
 #include <QtWidgets/QDockWidget>
+#include <QtWidgets/QFileDialog>
+#include <QtWidgets/QInputDialog>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QPushButton>
 
 #include <cmath>
 #include <thread>
+
+namespace
+{
+
+QDateTime explicitCaptureUtc(const QString& text)
+{
+    const QDateTime parsed = QDateTime::fromString(text.trimmed(), Qt::ISODateWithMs);
+    return parsed.isValid() && parsed.timeSpec() != Qt::LocalTime ? parsed.toUTC() : QDateTime{};
+}
+
+} // namespace
 
 void MainWindow::setupLunarAtlasPanel()
 {
@@ -41,6 +57,7 @@ void MainWindow::setupLunarAtlasPanel()
     connect(lunarAtlasPanel_, &LunarAtlasPanel::identifyRequested, this, [this] {
         onLunarAtlasIdentifyRequested(false);
     });
+    connect(lunarAtlasPanel_, &LunarAtlasPanel::captureUtcRequested, this, &MainWindow::editLunarAtlasImageUtc);
     connect(lunarAtlasPanel_, &LunarAtlasPanel::clearOverlayRequested, this, [this] {
         clearLunarAtlas(false);
         lunarAtlasPanel_->setStatus("Overlay cleared", "Click Identify Moon when ready.");
@@ -98,6 +115,7 @@ void MainWindow::setupLunarAtlasPanel()
             lunarAtlasPanel_->setStatus("Solving…", status);
     });
     connect(lunarAtlasClient_, &LunarAtlasClient::solveFinished, this, &MainWindow::onLunarAtlasSolveFinished);
+    ui_->previewWidget->installEventFilter(this);
     connect(ui_->previewWidget, &PreviewWidget::cursorFrameMoved, this, &MainWindow::onLunarAtlasCursorMoved);
     connect(ui_->previewWidget, &PreviewWidget::atlasFeatureHovered, this, &MainWindow::onLunarAtlasFeatureHovered);
     connect(ui_->previewWidget, &PreviewWidget::atlasInspectClicked, this, &MainWindow::onLunarAtlasInspectClicked);
@@ -119,15 +137,146 @@ void MainWindow::setLunarMapDirectory(QString mapDir)
 void MainWindow::syncLunarAtlasPreviewMode()
 {
     const bool atlasActive = (workspace_ == Workspace::LunarAtlas && target() != Target::Sky);
+    if (!atlasActive && (lunarAtlasImage_ || lunarAtlasOpeningImage_))
+    {
+        if (lunarAtlasImage_)
+            ui_->previewWidget->clear();
+        lunarAtlasImage_.reset();
+        clearLunarAtlas(false);
+    }
     if (ui_ && ui_->previewWidget)
     {
         ui_->previewWidget->setAtlasInspectMode(atlasActive);
         ui_->previewWidget->setShowGuidingLock(atlasActive
-            ? (lunarAtlasPanel_ && lunarAtlasPanel_->showGuidingLock())
+            ? (!lunarAtlasImage_ && lunarAtlasPanel_ && lunarAtlasPanel_->showGuidingLock())
             : (!previewShowLockCheckBox_ || previewShowLockCheckBox_->isChecked()));
     }
     if (!atlasActive && lunarAtlasPopup_)
         lunarAtlasPopup_->hide();
+}
+
+bool MainWindow::canOpenLunarAtlasImage() const
+{
+    return workspace_ == Workspace::LunarAtlas && !session_->isRunning()
+        && !session_->timeLapseFinalizing() && !startWhenRead_;
+}
+
+void MainWindow::chooseLunarAtlasImage()
+{
+    if (!canOpenLunarAtlasImage())
+        return;
+    const QString path = QFileDialog::getOpenFileName(this, "Open Moon image", {},
+        "Moon images (*.png *.jpg *.jpeg)");
+    if (!path.isEmpty())
+        openLunarAtlasImage(path);
+}
+
+void MainWindow::openLunarAtlasImage(QString path)
+{
+    if (!canOpenLunarAtlasImage())
+        return;
+
+    cancelLunarAtlasWork();
+    const uint64_t gen = lunarAtlasSolveGen_.load(std::memory_order_acquire);
+    lunarAtlasOpeningImage_ = true;
+    const QString name = QFileInfo(path).fileName();
+    lunarAtlasPanel_->setStatus("Opening image…", name);
+    updateControls();
+
+    queueLunarAtlasJob([this, gen, path = std::move(path), name] {
+        LunarAtlasImage image;
+        image.fileName = name;
+        QString error;
+        try
+        {
+            QImageReader reader(path);
+            reader.setDecideFormatFromContent(true);
+            reader.setAutoTransform(true);
+            if (!reader.canRead())
+                error = reader.errorString();
+            else if (reader.format() != "png" && reader.format() != "jpeg")
+                error = QStringLiteral("Choose a PNG or JPEG image.");
+            else
+            {
+                image.pixels = reader.read();
+                if (image.pixels.isNull())
+                    error = reader.errorString();
+                else if (image.pixels.width() < 8 || image.pixels.height() < 8)
+                    error = QStringLiteral("The image must be at least 8 pixels wide and high.");
+                else
+                    image.captureUtc = explicitCaptureUtc(image.pixels.text(QStringLiteral("DATE-OBS")));
+            }
+        }
+        catch (const std::exception& e)
+        {
+            error = QString::fromUtf8(e.what());
+        }
+
+        QMetaObject::invokeMethod(this, [this, gen, image = std::move(image), error]() mutable {
+            if (gen != lunarAtlasSolveGen_.load(std::memory_order_acquire))
+                return;
+            lunarAtlasOpeningImage_ = false;
+            if (!canOpenLunarAtlasImage())
+            {
+                updateControls();
+                return;
+            }
+            if (!error.isEmpty())
+            {
+                lunarAtlasPanel_->setStatus("Could not open image", error);
+                updateControls();
+                return;
+            }
+
+            latestFrame_.reset();
+            lunarAtlasImage_ = std::move(image);
+            clearLunarAtlas(false);
+            chooseDrawing(Drawing::None);
+            ui_->previewWidget->clear();
+            ui_->previewWidget->setAnchorBox(std::nullopt);
+            ui_->previewWidget->setMask({});
+            ui_->previewWidget->setTuneArea({}, 1, std::nullopt);
+            ui_->previewWidget->setFitToWindow();
+            ui_->previewWidget->setImage(lunarAtlasImage_->pixels);
+            histogramPanel_->clear();
+            syncLunarAtlasPreviewMode();
+            showLunarAtlasImageDetails();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::editLunarAtlasImageUtc()
+{
+    if (!lunarAtlasImage_ || lunarAtlasOpeningImage_)
+        return;
+    const uint64_t gen = lunarAtlasSolveGen_.load(std::memory_order_acquire);
+    bool accepted = false;
+    const QString text = QInputDialog::getText(this, "Capture UTC",
+        "Enter the capture time, for example 2026-01-15T20:30:00Z. Leave blank if unknown.",
+        QLineEdit::Normal, lunarAtlasImage_->captureUtc.toString(Qt::ISODateWithMs), &accepted).trimmed();
+    if (!accepted || !lunarAtlasImage_ || gen != lunarAtlasSolveGen_.load(std::memory_order_acquire))
+        return;
+    const QDateTime utc = explicitCaptureUtc(text);
+    if (!text.isEmpty() && !utc.isValid())
+    {
+        showMessage("Enter an ISO date and time with Z or an explicit UTC offset.", 6000);
+        return;
+    }
+    if (utc != lunarAtlasImage_->captureUtc)
+    {
+        lunarAtlasImage_->captureUtc = utc;
+        clearLunarAtlas(false);
+        showLunarAtlasImageDetails();
+    }
+}
+
+void MainWindow::showLunarAtlasImageDetails()
+{
+    const auto& image = *lunarAtlasImage_;
+    const QString time = image.captureUtc.isValid()
+        ? image.captureUtc.toString(Qt::ISODateWithMs) : QStringLiteral("Unknown capture UTC");
+    lunarAtlasPanel_->setStatus("Image ready", QString("%1 · %2 × %3 · %4")
+        .arg(image.fileName).arg(image.pixels.width()).arg(image.pixels.height()).arg(time));
 }
 
 bool MainWindow::verifyBundledLunarSolver(QString* errorOut)
@@ -181,14 +330,17 @@ bool MainWindow::verifyBundledLunarSolver(QString* errorOut)
 
 bool MainWindow::lunarAtlasCanIdentify() const
 {
-    if (lunarAtlasStacking_ || (lunarAtlasClient_ && lunarAtlasClient_->isBusy()))
+    if (workspace_ != Workspace::LunarAtlas || lunarAtlasOpeningImage_ || lunarAtlasStacking_
+        || (lunarAtlasClient_ && lunarAtlasClient_->isBusy()))
         return false;
+    if (lunarAtlasImage_)
+        return true;
     if (!session_->isRunning() && !latestFrame_)
         return false;
     return lunarAtlasTracker_.canIdentify();
 }
 
-void MainWindow::clearLunarAtlas(bool keepOverlay)
+void MainWindow::cancelLunarAtlasWork()
 {
     ++lunarAtlasSolveGen_;
     {
@@ -196,9 +348,17 @@ void MainWindow::clearLunarAtlas(bool keepOverlay)
         lunarAtlasPendingJob_ = nullptr;
     }
     lunarAtlasStacking_ = false;
+    lunarAtlasOpeningImage_ = false;
     lunarAtlasPendingRef_.reset();
     if (lunarAtlasClient_)
         lunarAtlasClient_->cancel();
+    if (lunarAtlasPanel_)
+        lunarAtlasPanel_->setSolving(false);
+}
+
+void MainWindow::clearLunarAtlas(bool keepOverlay)
+{
+    cancelLunarAtlasWork();
     lunarAtlasTracker_.reset();
     lunarAtlasDriftDx_ = 0.0;
     lunarAtlasDriftDy_ = 0.0;
@@ -218,6 +378,7 @@ void MainWindow::clearLunarAtlas(bool keepOverlay)
         ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
         if (lunarAtlasPanel_)
         {
+            lunarAtlasPanel_->setStatus(lunarAtlasImage_ ? "Image ready" : "Open a Moon image or start preview.");
             lunarAtlasPanel_->setSolution(std::nullopt, savedSite().arcsecPerPixel());
             lunarAtlasPanel_->setVisibleFeatures({}, nullptr);
             lunarAtlasPanel_->setSelectedFeatureDetails(std::nullopt);
@@ -225,17 +386,12 @@ void MainWindow::clearLunarAtlas(bool keepOverlay)
             lunarAtlasPanel_->setCursorReadout(std::nullopt, std::nullopt);
         }
     }
-    if (lunarAtlasPanel_)
-    {
-        lunarAtlasPanel_->setSolving(false);
-        lunarAtlasPanel_->setIdentifyAllowed(false);
-    }
     updateControls();
 }
 
 void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
 {
-    if (workspace_ != Workspace::LunarAtlas || !frame)
+    if (workspace_ != Workspace::LunarAtlas || lunarAtlasImage_ || !frame)
         return;
 
     const auto now = std::chrono::steady_clock::now();
@@ -409,6 +565,19 @@ void MainWindow::runLunarAtlasWorker()
     }
 }
 
+void MainWindow::queueLunarAtlasJob(std::function<void()> job)
+{
+    {
+        std::lock_guard<std::mutex> lock(lunarAtlasWorkerMutex_);
+        if (lunarAtlasWorkerStop_)
+            return;
+        lunarAtlasPendingJob_ = std::move(job);
+        if (!lunarAtlasWorker_.joinable())
+            lunarAtlasWorker_ = std::jthread([this] { runLunarAtlasWorker(); });
+    }
+    lunarAtlasWorkerCv_.notify_one();
+}
+
 void MainWindow::ensureLunarMapsLoadedAsync()
 {
     if (!lunarAtlasLocalSolver_)
@@ -474,13 +643,18 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
     if (!lunarAtlasCanIdentify())
         return;
 
-    std::vector<FramePtr> burst = lunarAtlasTracker_.bufferedFrames();
-    if (burst.empty() && latestFrame_)
-        burst.push_back(latestFrame_);
-    if (burst.empty())
+    const auto still = lunarAtlasImage_;
+    std::vector<FramePtr> burst;
+    if (!still)
     {
-        showMessage("Wait for at least one lunar frame before identifying.", 4000);
-        return;
+        burst = lunarAtlasTracker_.bufferedFrames();
+        if (burst.empty() && latestFrame_)
+            burst.push_back(latestFrame_);
+        if (burst.empty())
+        {
+            showMessage("Wait for at least one lunar frame before identifying.", 4000);
+            return;
+        }
     }
 
     const LunarAtlasSolverMode mode = lunarAtlasPanel_
@@ -488,19 +662,24 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
         : LunarAtlasSolverMode::LocalOffline;
     const bool tryLocal = (mode != LunarAtlasSolverMode::SkySolverOnline);
     const ObservingSite site = savedSite();
+    const std::optional<double> scale = still ? std::nullopt : site.arcsecPerPixel();
 
-    FramePtr ref = burst.back();
+    FramePtr ref = still ? FramePtr{} : burst.back();
     lunarAtlasPendingRef_ = ref;
     lunarAtlasStacking_ = true;
     const uint64_t gen = ++lunarAtlasSolveGen_;
     if (lunarAtlasPanel_)
     {
         lunarAtlasPanel_->setSolving(true);
-        lunarAtlasPanel_->setStatus(
-            automatic ? "Auto-identifying…" : (tryLocal ? "Solving locally (offline)…" : "Stacking recent frames…"),
-            tryLocal
-                ? QString("Aligning %1 frames & matching NASA LRO/LOLA maps").arg(burst.size())
-                : QString("Aligning %1 frames before contacting SkySolver").arg(burst.size()));
+        if (still)
+            lunarAtlasPanel_->setStatus(tryLocal ? "Solving locally (offline)…" : "Preparing image for SkySolver…",
+                still->fileName);
+        else
+            lunarAtlasPanel_->setStatus(
+                automatic ? "Auto-identifying…" : (tryLocal ? "Solving locally (offline)…" : "Stacking recent frames…"),
+                tryLocal
+                    ? QString("Aligning %1 frames & matching NASA LRO/LOLA maps").arg(burst.size())
+                    : QString("Aligning %1 frames before contacting SkySolver").arg(burst.size()));
     }
     updateControls();
 
@@ -509,24 +688,37 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
     // during Preview: incrementing lunarAtlasSolveGen_ cancels any active work and
     // overwriting lunarAtlasPendingJob_ supersedes any queued work immediately.
     std::shared_ptr<LocalLunarSolver> localSolver = lunarAtlasLocalSolver_;
-    auto burstPtr = std::make_shared<std::vector<FramePtr>>(std::move(burst));
-    std::function<void()> job = [this, gen, mode, tryLocal, site, localSolver, burstPtr, ref = std::move(ref)]() {
+    queueLunarAtlasJob([this, gen, mode, tryLocal, site, scale, localSolver, still,
+                         burst = std::move(burst), ref = std::move(ref)] {
         MoonSolveStack stack;
         std::optional<LunarView> localResult;
         QString workerError;
         try
         {
-            stack = buildMoonSolveStack(*burstPtr, *ref, /*includeGlareFlat=*/false, 30,
-                &lunarAtlasSolveGen_, gen);
-            if (tryLocal && localSolver
+            stack = still ? buildMoonSolveImage(still->pixels)
+                          : buildMoonSolveStack(burst, *ref, /*includeGlareFlat=*/false, 30,
+                              &lunarAtlasSolveGen_, gen);
+            if (still && stack.naturalJpegB64.isEmpty() && stack.claheJpegB64.isEmpty())
+                workerError = QStringLiteral("The image could not be prepared for solving.");
+            else if (tryLocal && localSolver
                 && lunarAtlasSolveGen_.load(std::memory_order_acquire) == gen)
             {
                 LocalLunarSolveOptions opts;
-                opts.utc = ref->timestamp;
-                opts.timestampReliable = ref->timestampKnown && (ref->timestamp.time_since_epoch().count() != 0);
-                opts.arcsecPerPixel = site.arcsecPerPixel();
-                opts.observerLatDeg = site.latitudeDeg;
-                opts.observerLonDeg = site.longitudeDeg;
+                opts.arcsecPerPixel = scale;
+                if (still)
+                {
+                    opts.timestampReliable = still->captureUtc.isValid();
+                    if (opts.timestampReliable)
+                        opts.utc = std::chrono::system_clock::time_point{
+                            std::chrono::milliseconds{still->captureUtc.toMSecsSinceEpoch()}};
+                }
+                else
+                {
+                    opts.utc = ref->timestamp;
+                    opts.timestampReliable = ref->timestampKnown && (ref->timestamp.time_since_epoch().count() != 0);
+                    opts.observerLatDeg = site.latitudeDeg;
+                    opts.observerLonDeg = site.longitudeDeg;
+                }
                 opts.activeGeneration = &lunarAtlasSolveGen_;
                 opts.expectedGeneration = gen;
                 localResult = localSolver->solve(stack, opts);
@@ -544,13 +736,14 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
         if (lunarAtlasSolveGen_.load(std::memory_order_acquire) != gen)
             return;
 
-        QMetaObject::invokeMethod(this, [this, gen, mode, site, workerError,
+        QMetaObject::invokeMethod(this, [this, gen, mode, scale, workerError,
                                          stack = std::move(stack),
                                          localResult = std::move(localResult)]() {
             if (gen != lunarAtlasSolveGen_.load(std::memory_order_acquire))
                 return;
             lunarAtlasStacking_ = false;
-            if ((!session_->isRunning() && !latestFrame_) || workspace_ != Workspace::LunarAtlas)
+            if (workspace_ != Workspace::LunarAtlas
+                || (!session_->isRunning() && !latestFrame_ && !lunarAtlasImage_))
             {
                 if (lunarAtlasPanel_) lunarAtlasPanel_->setSolving(false);
                 updateControls();
@@ -576,18 +769,9 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
                         "Local offline match unclear — querying skysolver.app");
                 }
             }
-            lunarAtlasClient_->solve(stack, site.arcsecPerPixel());
+            lunarAtlasClient_->solve(stack, scale);
         }, Qt::QueuedConnection);
-    };
-    {
-        std::lock_guard<std::mutex> lock(lunarAtlasWorkerMutex_);
-        if (lunarAtlasWorkerStop_)
-            return;
-        lunarAtlasPendingJob_ = std::move(job);
-        if (!lunarAtlasWorker_.joinable())
-            lunarAtlasWorker_ = std::jthread([this] { runLunarAtlasWorker(); });
-    }
-    lunarAtlasWorkerCv_.notify_one();
+    });
 }
 
 void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
@@ -599,7 +783,8 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
     if (workspace_ != Workspace::LunarAtlas)
         return;
 
-    const std::optional<double> arcsecPerPx = savedSite().arcsecPerPixel();
+    const bool still = lunarAtlasImage_.has_value();
+    const std::optional<double> arcsecPerPx = still ? std::nullopt : savedSite().arcsecPerPixel();
     if (!view.valid)
     {
         if (lunarAtlasPanel_)
@@ -624,7 +809,7 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
         return;
     }
 
-    const FramePtr anchorRef = lunarAtlasPendingRef_ ? lunarAtlasPendingRef_ : latestFrame_;
+    const FramePtr anchorRef = still ? nullptr : (lunarAtlasPendingRef_ ? lunarAtlasPendingRef_ : latestFrame_);
     const AtlasAnchorMatch match = anchorRef
         ? lunarAtlasTracker_.anchorToSolvedFrame(anchorRef, latestFrame_)
         : AtlasAnchorMatch{true, 0.0, 0.0, 1.0};
@@ -662,7 +847,7 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
     {
         lunarAtlasPanel_->setSolution(view, arcsecPerPx);
         lunarAtlasPanel_->setStatus(
-            scaleOk ? "Locked (tracking live drift)" : "Solved · scale mismatch warning",
+            still ? "Image solved" : (scaleOk ? "Locked (tracking live drift)" : "Solved · scale mismatch warning"),
             QString("%1 (%2) · %3 km/px").arg(view.verdict, view.path).arg(view.scaleKmPerPx, 0, 'f', 3));
     }
     updateControls();
@@ -686,15 +871,17 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
         if (auto snap = currentLunarAtlasRecordingSnapshot())
             session_->setRecordingLunarAtlas(std::move(*snap));
     }
+    const QString result = still ? QStringLiteral("Lunar Atlas image solved") : QStringLiteral("Lunar Atlas locked");
     showMessage(view.frameCenter
-        ? QString("Lunar Atlas locked: center %1 (%2 km/px)").arg(formatSelenographicCoord(*view.frameCenter)).arg(view.scaleKmPerPx, 0, 'f', 2)
-        : QString("Lunar Atlas locked (%1 km/px)").arg(view.scaleKmPerPx, 0, 'f', 2), 5000);
+        ? QString("%1: center %2 (%3 km/px)").arg(result, formatSelenographicCoord(*view.frameCenter)).arg(view.scaleKmPerPx, 0, 'f', 2)
+        : QString("%1 (%2 km/px)").arg(result).arg(view.scaleKmPerPx, 0, 'f', 2), 5000);
 }
 
 void MainWindow::updateLunarAtlasOverlay(bool rebuildFeatureList)
 {
+    const QSize size = lunarAtlasImage_ ? lunarAtlasImage_->pixels.size() : QSize(lastFrameWidth_, lastFrameHeight_);
     if (workspace_ != Workspace::LunarAtlas || lunarAtlasOverlayHidden_
-        || !lunarAtlasView_ || !lunarAtlasView_->valid || lastFrameWidth_ <= 0 || lastFrameHeight_ <= 0)
+        || !lunarAtlasView_ || !lunarAtlasView_->valid || size.isEmpty())
     {
         if (lunarAtlasPopup_)
             lunarAtlasPopup_->hide();
@@ -716,7 +903,7 @@ void MainWindow::updateLunarAtlasOverlay(bool rebuildFeatureList)
 
     const LunarAtlasFilter filter = lunarAtlasPanel_ ? lunarAtlasPanel_->filter() : LunarAtlasFilter{};
     lunarAtlasFeatures_ = projectVisibleLunarFeatures(
-        *lunarAtlasView_, lastFrameWidth_, lastFrameHeight_, filter,
+        *lunarAtlasView_, size.width(), size.height(), filter,
         lunarAtlasDriftDx_, lunarAtlasDriftDy_, 42);
 
     lunarAtlasHoveredIndex_ = findProjectedLunarFeatureIndex(lunarAtlasFeatures_, prevHoveredFeature);
@@ -902,7 +1089,8 @@ bool MainWindow::onLunarAtlasPositionClicked(QPoint framePos)
 
 std::optional<LunarAtlasRecordingSnapshot> MainWindow::currentLunarAtlasRecordingSnapshot() const
 {
-    if (workspace_ != Workspace::LunarAtlas || !lunarAtlasPanel_ || !lunarAtlasPanel_->saveWithRecording()
+    if (workspace_ != Workspace::LunarAtlas || lunarAtlasImage_
+        || !lunarAtlasPanel_ || !lunarAtlasPanel_->saveWithRecording()
         || !lunarAtlasView_ || !lunarAtlasView_->valid || lunarAtlasRecordingInvalidated_
         || lunarAtlasTracker_.state() != AtlasTrackState::Locked)
     {

@@ -315,6 +315,8 @@ These targets are built alongside the application and are never executed by CTes
 
 Lunar Atlas keeps the current lunar watch in Preview. `MainWindow` suppresses the detector's display shift and automatic lock box while Atlas is active. `PreviewWidget` draws the guiding lock according to the Atlas preference and shows an active drawing outline independently. The Atlas tracker continues to use published frames in camera coordinates (Feature-63).
 
+Feature-67 lets the stopped Atlas own a decoded still image. Its worker reads the source file with Qt and uses the same natural and CLAHE stretches as live solving. It bounds the solve image at 1,280 pixels on the longest side and projects the result onto the original image dimensions. The still belongs to the Atlas workspace and never enters the acquisition session, tracker or recorder. Opening a replacement, changing capture UTC or starting preview invalidates the previous solve generation. The offline solver uses explicit capture UTC when available and searches scale without the active camera's optics settings.
+
 All application code is under `src/`, one folder per job (Design-2). `src/` is the include root, so an include names the folder: `#include "cameras/zwo_api.h"`. Paths in this guide such as `cameras/vendor_runtime` are under `src/`. The folders, from the bottom up; each uses only the folders listed for it:
 
 | Folder | Job | May use |

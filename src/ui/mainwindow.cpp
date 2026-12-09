@@ -43,6 +43,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QMimeData>
 #include <QtCore/QTimer>
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryFile>
@@ -52,6 +53,7 @@
 #include <QtGui/QActionGroup>
 #include <QtGui/QCloseEvent>
 #include <QtGui/QDesktopServices>
+#include <QtGui/QDropEvent>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QKeySequence>
 #include <QtGui/QPainter>
@@ -568,15 +570,21 @@ void MainWindow::arrangeTopControls()
     });
     toolbarAtlasIdentifyButton_ = new QPushButton("Identify Moon", bar);
     toolbarAtlasIdentifyButton_->setObjectName("toolbarAtlasIdentifyButton");
-    toolbarAtlasIdentifyButton_->setToolTip("Stack recent frames and identify lunar craters & coordinates online via SkySolver.");
+    toolbarAtlasIdentifyButton_->setToolTip("Identify lunar features using the solver selected in Lunar Atlas.");
     toolbarAtlasIdentifyButton_->hide();
     connect(toolbarAtlasIdentifyButton_, &QPushButton::clicked, this, [this] {
         onLunarAtlasIdentifyRequested(false);
     });
+    toolbarAtlasOpenImageButton_ = new QPushButton("Open image…", bar);
+    toolbarAtlasOpenImageButton_->setObjectName("toolbarAtlasOpenImageButton");
+    toolbarAtlasOpenImageButton_->setToolTip("Open a single lunar PNG or JPEG.");
+    toolbarAtlasOpenImageButton_->hide();
+    connect(toolbarAtlasOpenImageButton_, &QPushButton::clicked, this, &MainWindow::chooseLunarAtlasImage);
     barRow->addWidget(ui_->startButton);
     barRow->addWidget(ui_->stopButton);
     barRow->addWidget(ui_->monitoringButton);
     barRow->addWidget(toolbarTimelapseButton_);
+    barRow->addWidget(toolbarAtlasOpenImageButton_);
     barRow->addWidget(toolbarAtlasIdentifyButton_);
     barRow->addWidget(ui_->saveNowButton);
     barRow->addWidget(recordButton_);
@@ -1617,6 +1625,23 @@ void MainWindow::showEvent(QShowEvent* event)
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == ui_->previewWidget && (event->type() == QEvent::DragEnter
+        || event->type() == QEvent::DragMove || event->type() == QEvent::Drop))
+    {
+        auto* drop = static_cast<QDropEvent*>(event);
+        const auto urls = drop->mimeData()->urls();
+        if (canOpenLunarAtlasImage() && urls.size() == 1 && urls.front().isLocalFile()
+            && (drop->possibleActions() & Qt::CopyAction))
+        {
+            drop->setDropAction(Qt::CopyAction);
+            drop->accept();
+            if (event->type() == QEvent::Drop)
+                openLunarAtlasImage(urls.front().toLocalFile());
+        }
+        else
+            drop->ignore();
+        return true;
+    }
     if (watched == workspaceBarWidget_ && event->type() == QEvent::Resize)
     {
         updateTopModeBadgeVisibility();
@@ -3146,7 +3171,7 @@ void MainWindow::onLockChanged()
 
 void MainWindow::renderPreview()
 {
-    if (!latestFrame_ || tlViewMode_ != TimelapseViewMode::Live) return;
+    if (!latestFrame_ || lunarAtlasImage_ || tlViewMode_ != TimelapseViewMode::Live) return;
     try
     {
         DisplayLevels levels;
@@ -3742,19 +3767,28 @@ void MainWindow::updateControls()
             && !session_->recordingStatus().active)));
     ui_->monitoringButton->setVisible(running && !showTlPrimary && !showAtlasPrimary);
     ui_->monitoringButton->setText(monitoring?"Stop monitoring":"Start monitoring");
+    const bool canOpenImage = canOpenLunarAtlasImage();
+    if (toolbarAtlasOpenImageButton_)
+        toolbarAtlasOpenImageButton_->setVisible(canOpenImage);
+    ui_->previewWidget->setAcceptDrops(canOpenImage);
+    if (tlViewMode_ == TimelapseViewMode::Live)
+        ui_->previewWidget->setEmptyText(canOpenImage
+            ? "Drop a Moon image here or click Open image…"
+            : "Choose a source and press Start");
     if (toolbarAtlasIdentifyButton_)
     {
         const bool atlasBusy = lunarAtlasStacking_ || (lunarAtlasClient_ && lunarAtlasClient_->isBusy());
-        const bool hasStream = (running || latestFrame_ != nullptr) && showAtlasPrimary;
+        const bool hasImage = (running || latestFrame_ != nullptr || lunarAtlasImage_) && showAtlasPrimary;
         const bool ready = lunarAtlasCanIdentify();
-        toolbarAtlasIdentifyButton_->setVisible(hasStream);
-        toolbarAtlasIdentifyButton_->setEnabled(hasStream && ready && !atlasBusy);
+        toolbarAtlasIdentifyButton_->setVisible(hasImage);
+        toolbarAtlasIdentifyButton_->setEnabled(hasImage && ready);
         toolbarAtlasIdentifyButton_->setText(atlasBusy ? "Solving…" : "Identify Moon");
         toolbarAtlasIdentifyButton_->setStyleSheet((atlasBusy || !ready) ? QString{} : primaryActionStyle(currentUiTheme()));
     }
     if (lunarAtlasPanel_)
     {
         lunarAtlasPanel_->setStreamRunning(running || latestFrame_ != nullptr);
+        lunarAtlasPanel_->setStillImage(lunarAtlasImage_.has_value(), lunarAtlasOpeningImage_);
         lunarAtlasPanel_->setIdentifyAllowed(lunarAtlasCanIdentify());
     }
     if (toolbarTimelapseButton_)
@@ -4315,6 +4349,7 @@ void MainWindow::startStream(Session::Mode mode)
     session_->setSource(std::move(source));
     ui_->previewWidget->clear();
     latestFrame_.reset();
+    lunarAtlasImage_.reset();
     // Clear any Lunar Atlas overlay, lock, buffered frames, and pending solve from
     // the previous stream (including an EOF overlay kept for inspection) before
     // frames from the new source arrive.
@@ -4414,7 +4449,14 @@ void MainWindow::finishStream(const std::string& reason)
     bufferReadoutTimer_->stop();
     const bool keepAtlas = (reason == "recording ended") && workspace_ == Workspace::LunarAtlas;
     if (!keepAtlas)
+    {
+        if (workspace_ == Workspace::LunarAtlas)
+        {
+            latestFrame_.reset();
+            ui_->previewWidget->clear();
+        }
         clearLunarAtlas(false);
+    }
     session_->stop(reason);
     chooseDrawing(Drawing::None);
     saveDetectionPanel();

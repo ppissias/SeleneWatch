@@ -513,6 +513,10 @@ Open **Flash candidate and light curve** on the event in the nightly report. Eac
 
 Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon (live camera or a SER/AVI recording) to overlay crater rings, names, maria, mountains/valleys, historic landing sites, a 15° selenographic lat/lon grid, and a lunar North arrow directly on the live view.
 
+To identify a still image, stop preview and drop one PNG or JPEG onto the Atlas, or click **Open image…**. Click **Identify Moon** to solve it. The solver uses a copy up to 1,280 pixels on its longest side. You can zoom into the original image, and the labels stay fixed on the photo.
+
+If you know when the photo was taken, enter it with **Capture UTC…**. The Atlas also reads a PNG's `DATE-OBS` text when it includes a UTC offset or `Z`. The offline solver can use an image alone, and labels its coordinates **estimated (no UTC)** when it has no reliable capture time. **Start preview** switches the Atlas to the camera or recording.
+
 ![Lunar Atlas identifying lunar craters and LOLA topography offline](docs/images/manual-lunar-atlas.png)
 
 *Recorded lunar video (`Moon_171311.ser`) solved offline in **Lunar Atlas**: foreshortened crater rings, named features, 15° lat/lon grid, Lunar North arrow, live cursor coordinates and elevation, and the floating **Aristoteles** inspector card showing its north-up NASA LRO shaded close-up, west-to-east LOLA elevation profile, local Sun/shadow geometry, and nearby features.*
@@ -532,7 +536,9 @@ Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon (liv
 
 | Control | What it does | Starting value |
 | --- | --- | --- |
-| **Identify Moon** / **Clear** | Stacks recent steady frames (enabled once 4 steady frames are buffered) to identify the lunar field, or clears the active overlay | Enabled once steady frames arrive |
+| **Open image…** | Opens one PNG or JPEG for inspection. You can also drop the file onto the Atlas | Available with preview stopped |
+| **Capture UTC…** | Sets the still image's capture time for the offline solver. Leave it blank if unknown | Capture time from the image if present |
+| **Identify Moon** / **Clear** | Identifies the open image or stacks recent steady frames to identify the lunar field. **Clear** clears the active overlay | Identify is enabled once an image opens or four steady frames arrive |
 | **Solver** | Chooses **Local (offline)** against bundled NASA LRO/LOLA maps, **Local → SkySolver fallback**, or **SkySolver (online)** | Local (offline) |
 | **Auto-identify when telescope settles** | Runs one solve automatically each time the telescope settles for 2.5 seconds on a new field | Off |
 | **Save overlay & feature list with recordings** | Writes `lunar_atlas_overlay.png`, `lunar_atlas.txt`, and `lunar_atlas.json` beside `recording.ser` when recording while locked and steady | On |

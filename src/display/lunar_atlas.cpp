@@ -321,17 +321,38 @@ bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
     return true;
 }
 
+namespace
+{
+
+constexpr int kMaxSolveImageSide = 1280;
+
+bool limitSolveImageSize(cv::Mat& image)
+{
+    const int maxDim = std::max(image.cols, image.rows);
+    if (maxDim <= kMaxSolveImageSide)
+        return true;
+    const double scale = double(kMaxSolveImageSide) / maxDim;
+    if (cvRound(std::min(image.cols, image.rows) * scale) == 0)
+        return false;
+    cv::resize(image, image, cv::Size(), scale, scale, cv::INTER_AREA);
+    return true;
+}
+
+MoonSolveStack encodeMoonSolveStack(const cv::Mat& stack, int nativeWidth, int nativeHeight,
+    int count, bool includeGlareFlat);
+
+} // namespace
+
 MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
     const Frame& refFrame, bool includeGlareFlat, int maxSampledFrames,
     const std::atomic<uint64_t>* activeGeneration, uint64_t expectedGeneration)
 {
-    MoonSolveStack result;
     const auto isCancelled = [&]() {
         return activeGeneration
             && activeGeneration->load(std::memory_order_acquire) != expectedGeneration;
     };
     if (frames.empty() || refFrame.width < 8 || refFrame.height < 8 || isCancelled())
-        return result;
+        return {};
 
     const size_t total = frames.size();
     const size_t step = std::max<size_t>(1, total / static_cast<size_t>(std::max(1, maxSampledFrames)));
@@ -397,18 +418,22 @@ MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
     cv::Mat stack = acc / static_cast<float>(count);
     if (refFrame.bayer != BayerPattern::None && refFrame.format != PixelFormat::RGB888)
         cv::blur(stack, stack, cv::Size(2, 2));
+    if (!limitSolveImageSize(stack))
+        return {};
+    return encodeMoonSolveStack(stack, refFrame.width, refFrame.height, count, includeGlareFlat);
+}
 
-    const int maxDim = std::max(stack.cols, stack.rows);
-    if (maxDim > 1280)
-    {
-        const double s = 1280.0 / maxDim;
-        cv::resize(stack, stack, cv::Size(), s, s, cv::INTER_AREA);
-    }
+namespace
+{
 
+MoonSolveStack encodeMoonSolveStack(const cv::Mat& stack, int nativeWidth, int nativeHeight,
+    int count, bool includeGlareFlat)
+{
+    MoonSolveStack result;
     result.width = stack.cols;
     result.height = stack.rows;
-    result.nativeWidth = refFrame.width;
-    result.nativeHeight = refFrame.height;
+    result.nativeWidth = nativeWidth;
+    result.nativeHeight = nativeHeight;
     result.stackedFrames = count;
 
     // Natural linear stretch (0.5-99.8%): solves sunlit close-ups, full disk, and bright earthshine cleanly.
@@ -532,6 +557,40 @@ MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
         }
     }
     return result;
+}
+
+} // namespace
+
+MoonSolveStack buildMoonSolveImage(const QImage& image)
+{
+    if (image.width() < 8 || image.height() < 8)
+        return {};
+
+    QImage pixels = image;
+    int type = CV_8UC1;
+    if (image.format() == QImage::Format_Grayscale16)
+        type = CV_16UC1;
+    else if (image.format() != QImage::Format_Grayscale8)
+    {
+        const bool highDepth = image.depth() > 32;
+        pixels = image.convertToFormat(highDepth
+            ? QImage::Format_RGBA64_Premultiplied : QImage::Format_RGBA8888_Premultiplied);
+        type = highDepth ? CV_16UC4 : CV_8UC4;
+    }
+    if (pixels.isNull())
+        return {};
+
+    // This view borrows the decoded data. Resizing and colour conversion write
+    // into separately allocated matrices before any stretch is applied.
+    cv::Mat samples(pixels.height(), pixels.width(), type,
+        const_cast<uchar*>(pixels.constBits()), static_cast<size_t>(pixels.bytesPerLine()));
+    if (!limitSolveImageSize(samples) || samples.cols < 8 || samples.rows < 8)
+        return {};
+    if (samples.channels() == 4)
+        cv::cvtColor(samples, samples, cv::COLOR_RGBA2GRAY);
+    cv::Mat gray;
+    samples.convertTo(gray, CV_32FC1);
+    return encodeMoonSolveStack(gray, image.width(), image.height(), 1, false);
 }
 
 const std::vector<LunarFeature>& lunarCatalog()

@@ -112,6 +112,7 @@ public:
     [[nodiscard]] bool showGuidingLock() const;
 
     void setStreamRunning(bool running);
+    void setStillImage(bool loaded, bool opening);
     void setIdentifyAllowed(bool allowed);
     void setSolving(bool solving);
     void setStatus(const QString& stateText, const QString& detailText = {});
@@ -128,6 +129,7 @@ public:
 
 signals:
     void identifyRequested();
+    void captureUtcRequested();
     void clearOverlayRequested();
     void autoIdentifyToggled(bool enabled);
     void filterChanged(const LunarAtlasFilter& filter);
@@ -140,6 +142,7 @@ private:
     ModeHeaderBadge* modeHeader_{nullptr};
     QPushButton* identifyButton_{nullptr};
     QPushButton* clearButton_{nullptr};
+    QPushButton* captureUtcButton_{nullptr};
     QComboBox* solverCombo_{nullptr};
     QCheckBox* autoIdentifyCheck_{nullptr};
     QCheckBox* saveWithRecordingCheck_{nullptr};
@@ -167,6 +170,7 @@ private:
 
     QListWidget* featureList_{nullptr};
     bool streamRunning_{false};
+    bool stillImage_{false};
     bool identifyAllowed_{false};
     bool solving_{false};
 };

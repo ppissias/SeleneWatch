@@ -172,7 +172,7 @@ struct LunarAtlasRecordingSnapshot
     QString relativeSeconds;
 };
 
-// Aligned, stretched JPEGs prepared from a burst or clip of lunar frames for plate solving.
+// Stretched JPEGs prepared from a still image or aligned lunar frames for plate solving.
 struct MoonSolveStack
 {
     QByteArray naturalJpegB64; // Linear 0.5-99.8% stretch (ideal for sunlit Moon & bright earthshine)
@@ -243,6 +243,10 @@ struct AtlasAnchorMatch
 [[nodiscard]] MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
     const Frame& refFrame, bool includeGlareFlat = false, int maxSampledFrames = 120,
     const std::atomic<uint64_t>* activeGeneration = nullptr, uint64_t expectedGeneration = 0);
+
+// Prepares one still image with the same stretches as the burst stacker. The
+// solver dimensions are bounded while native dimensions anchor the overlay.
+[[nodiscard]] MoonSolveStack buildMoonSolveImage(const QImage& image);
 
 // Projects catalog features visible inside the frame, applies scale-aware filtering
 // and label decluttering, and returns them ordered by visual priority.
