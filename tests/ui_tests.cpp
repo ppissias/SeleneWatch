@@ -26,6 +26,7 @@
 #include "ui/acknowledgements_dialog.h"
 #include "ui/manual_dialog.h"
 #include "ui/preview_widget.h"
+#include "ui/remote_status_dialog.h"
 #include "ui/site_dialog.h"
 #include "sky/site_presets.h"
 #include "ui/startup_tips.h"
@@ -1567,17 +1568,65 @@ void UiTest::thePhoneStatusPageIsOffUntilAsked()
     action->trigger();
     auto* dialog = window.findChild<QDialog*>("remoteStatusDialog");
     QVERIFY(dialog && dialog->isVisible());
-    QVERIFY(!dialog->findChild<QCheckBox*>("remoteEnabled")->isChecked());
+    auto* toggle = dialog->findChild<QPushButton*>("remoteToggleButton");
+    auto* autoStart = dialog->findChild<QCheckBox*>("remoteAutoStart");
+    QVERIFY(toggle && autoStart);
+    QCOMPARE(toggle->text(), QString("Start status page"));
+    QVERIFY(!autoStart->isChecked());
     QCOMPARE(dialog->findChild<QSpinBox*>("remotePort")->value(), 8080);
     QVERIFY(dialog->findChild<QLabel*>("remoteState")->text().startsWith("Off"));
     QVERIFY(dialog->findChild<QLabel*>("remoteQrCode")->isHidden());
-    // A key is made once and kept.
+    // A key is made once and kept; legacy remote/enabled does not auto-start the server.
     const QString key = QSettings().value("remote/key").toString();
     QCOMPARE(key.size(), 12);
+    QVERIFY(!QSettings().value("remote/autoStart", false).toBool());
+
+    // Ticking auto-start persists the preference without starting the server right now.
+    autoStart->setChecked(true);
+    QVERIFY(QSettings().value("remote/autoStart", false).toBool());
+    QCOMPARE(toggle->text(), QString("Start status page"));
+    QVERIFY(dialog->findChild<QLabel*>("remoteState")->text().startsWith("Off"));
+    QVERIFY(dialog->findChild<QLabel*>("remoteQrCode")->isHidden());
+    autoStart->setChecked(false);
+    QVERIFY(!QSettings().value("remote/autoStart", false).toBool());
+
+    QSettings().setValue("remote/enabled", true);
     MainWindow again(nullptr, directory.path(), std::make_shared<FakeZwoApi>());
     QCOMPARE(QSettings().value("remote/key").toString(), key);
-    QVERIFY(!QSettings().value("remote/enabled", false).toBool());
+    QVERIFY(!QSettings().value("remote/autoStart", false).toBool());
     dialog->close();
+
+    // Verify Start/Stop button, auto-start independence, and bind-error recovery via a stub apply.
+    RemoteStatusDialog::Settings lastApplied;
+    QString nextError;
+    RemoteStatusDialog stub({false, false, 8080, key}, [&](const RemoteStatusDialog::Settings& s) {
+        lastApplied = s;
+        return nextError;
+    });
+    auto* stubToggle = stub.findChild<QPushButton*>("remoteToggleButton");
+    auto* stubAuto = stub.findChild<QCheckBox*>("remoteAutoStart");
+    auto* stubState = stub.findChild<QLabel*>("remoteState");
+    QVERIFY(stubToggle && stubAuto && stubState);
+    QCOMPARE(stubToggle->text(), QString("Start status page"));
+
+    stubToggle->click();
+    QVERIFY(lastApplied.enabled && !lastApplied.autoStart);
+    QCOMPARE(stubToggle->text(), QString("Stop status page"));
+
+    stubAuto->setChecked(true);
+    QVERIFY(lastApplied.enabled && lastApplied.autoStart);
+    QCOMPARE(stubToggle->text(), QString("Stop status page"));
+
+    stubToggle->click();
+    QVERIFY(!lastApplied.enabled && lastApplied.autoStart);
+    QCOMPARE(stubToggle->text(), QString("Start status page"));
+    QVERIFY(stubState->text().contains("start automatically"));
+
+    nextError = "port 8080: address in use";
+    stubToggle->click();
+    QCOMPARE(stubToggle->text(), QString("Start status page"));
+    QVERIFY(stubState->text().contains("Not running:"));
+    QVERIFY(stubState->text().contains("address in use"));
 }
 
 void UiTest::everyControlHasHelp()

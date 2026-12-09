@@ -189,7 +189,7 @@ Draw a box around a crisp lunar crater, terminator detail, or a planet's disk (S
 
 ## Status on your phone
 
-Leaving the telescope running outside while you step indoors? Turn on **Session → Status on your phone…** and scan the QR code to open a read-only status page on your local home network—no cloud account, no port forwarding, protected by a session key, and off by default.
+Leaving the telescope running outside while you step indoors? Open **Session → Status on your phone…**, click **Start status page** (and optionally tick **Start automatically when SeleneWatch opens**), and scan the QR code to open a read-only status page on your local home network—no cloud account, no port forwarding, protected by a session key, and off by default.
 
 From your phone's browser you can check what SeleneWatch is doing (Monitoring, Preview, or Time-lapse), when the session is scheduled to end, whether the feature lock and guiding hold, live frame rate and free disk space, the latest saved clip's crops, and a live preview snapshot. An undated replay is still usable, with relative timing and capture UTC marked unknown.
 

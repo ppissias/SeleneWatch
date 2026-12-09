@@ -64,9 +64,10 @@ void MainWindow::setupRemoteStatus()
     remoteServer_ = new StatusServer(std::move(sources), this);
     QSettings settings;
     if (settings.value("remote/key").toString().isEmpty()) settings.setValue("remote/key", newAccessKey());
-    if (settings.value("remote/enabled", false).toBool())
+    if (settings.value("remote/autoStart", false).toBool())
     {
-        const QString error = applyRemoteStatus({true, static_cast<quint16>(settings.value("remote/port", kDefaultPort).toUInt()),
+        const QString error = applyRemoteStatus({true, true,
+            static_cast<quint16>(settings.value("remote/port", kDefaultPort).toUInt()),
             settings.value("remote/key").toString()});
         if (!error.isEmpty()) showMessage("The status page for your phone did not start: " + error);
     }
@@ -79,12 +80,21 @@ void MainWindow::stopRemoteStatus()
 
 void MainWindow::openRemoteStatus()
 {
+    const QSettings settings;
+    const RemoteStatusDialog::Settings current{
+        remoteServer_ && remoteServer_->listening(),
+        settings.value("remote/autoStart", false).toBool(),
+        static_cast<quint16>(settings.value("remote/port", kDefaultPort).toUInt()),
+        settings.value("remote/key").toString()
+    };
     if (!remoteDialog_)
     {
-        const QSettings settings;
-        remoteDialog_ = new RemoteStatusDialog({settings.value("remote/enabled", false).toBool(),
-            static_cast<quint16>(settings.value("remote/port", kDefaultPort).toUInt()), settings.value("remote/key").toString()},
+        remoteDialog_ = new RemoteStatusDialog(current,
             [this](const RemoteStatusDialog::Settings& chosen) { return applyRemoteStatus(chosen); }, this);
+    }
+    else
+    {
+        remoteDialog_->syncSettings(current);
     }
     remoteDialog_->show();
     remoteDialog_->raise();
@@ -94,7 +104,7 @@ void MainWindow::openRemoteStatus()
 QString MainWindow::applyRemoteStatus(const RemoteStatusDialog::Settings& chosen)
 {
     QSettings settings;
-    settings.setValue("remote/enabled", chosen.enabled);
+    settings.setValue("remote/autoStart", chosen.autoStart);
     settings.setValue("remote/port", chosen.port);
     settings.setValue("remote/key", chosen.key);
     if (!chosen.enabled)

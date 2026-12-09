@@ -2,10 +2,13 @@
 
 #include "remote/phone_link.h"
 #include "remote/status_page.h"
+#include "ui/widgets/theme.h"
 
+#include <QtCore/QSignalBlocker>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QPixmap>
+#include <QtGui/QShowEvent>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QDialogButtonBox>
@@ -30,12 +33,21 @@ RemoteStatusDialog::RemoteStatusDialog(Settings settings, std::function<QString(
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
-    enabled_ = new QCheckBox("Show the status page on this network", this);
-    enabled_->setObjectName("remoteEnabled");
-    enabled_->setChecked(settings_.enabled);
-    enabled_->setToolTip("Off by default. While on, SeleneWatch answers on the port below, only to computers and "
-                         "phones on the local network that have the access key in the address.");
-    layout->addWidget(enabled_);
+    auto* controlRow = new QHBoxLayout;
+    toggleButton_ = new QPushButton(this);
+    toggleButton_->setObjectName("remoteToggleButton");
+    toggleButton_->setToolTip("Start or stop the local read-only web server for this session. Off by default — "
+                              "SeleneWatch opens a local network port only after you click Start status page.");
+    controlRow->addWidget(toggleButton_);
+    controlRow->addStretch(1);
+    layout->addLayout(controlRow);
+
+    autoStart_ = new QCheckBox("Start automatically when SeleneWatch opens", this);
+    autoStart_->setObjectName("remoteAutoStart");
+    autoStart_->setChecked(settings_.autoStart);
+    autoStart_->setToolTip("Off by default so SeleneWatch does not open a local network port at startup. Tick this if "
+                           "you want the phone status page to start automatically every time SeleneWatch launches.");
+    layout->addWidget(autoStart_);
 
     auto* form = new QFormLayout;
     port_ = new QSpinBox(this);
@@ -85,10 +97,11 @@ RemoteStatusDialog::RemoteStatusDialog(Settings settings, std::function<QString(
     state_->setWordWrap(true);
     layout->addWidget(state_);
 
-    auto* help = new QLabel("Your phone must be on the same network as this computer. The first time, Windows may ask "
-                            "whether SeleneWatch may use the network: allow it on private networks. If the router gives "
-                            "this computer another address, scan the code again, or reserve its address in the router. "
-                            "Away from home, a private network app such as Tailscale on both reaches it the same way.", this);
+    auto* help = new QLabel("Your phone must be on the same network as this computer. The first time you start the "
+                            "status page, Windows may ask whether SeleneWatch may use the network: allow it on private "
+                            "networks. If the router gives this computer another address, scan the code again, or "
+                            "reserve its address in the router. Away from home, a private network app such as "
+                            "Tailscale on both reaches it the same way.", this);
     help->setWordWrap(true);
     help->setStyleSheet("color: palette(placeholder-text);");
     layout->addWidget(help);
@@ -97,7 +110,14 @@ RemoteStatusDialog::RemoteStatusDialog(Settings settings, std::function<QString(
     connect(close, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(close);
 
-    connect(enabled_, &QCheckBox::toggled, this, [this] { applySettings(); });
+    connect(toggleButton_, &QPushButton::clicked, this, [this] {
+        settings_.enabled = !settings_.enabled;
+        applySettings();
+    });
+    connect(autoStart_, &QCheckBox::toggled, this, [this](bool on) {
+        settings_.autoStart = on;
+        applySettings();
+    });
     connect(port_, &QSpinBox::editingFinished, this, [this] {
         if (port_->value() != settings_.port) applySettings();
     });
@@ -116,11 +136,31 @@ RemoteStatusDialog::RemoteStatusDialog(Settings settings, std::function<QString(
     showAddress();
 }
 
+void RemoteStatusDialog::syncSettings(const Settings& settings)
+{
+    settings_ = settings;
+    error_.clear();
+    {
+        const QSignalBlocker blockAuto(autoStart_);
+        const QSignalBlocker blockPort(port_);
+        autoStart_->setChecked(settings_.autoStart);
+        port_->setValue(settings_.port);
+    }
+    showAddress();
+}
+
+void RemoteStatusDialog::showEvent(QShowEvent* event)
+{
+    QDialog::showEvent(event);
+    showAddress();
+}
+
 void RemoteStatusDialog::applySettings()
 {
-    settings_.enabled = enabled_->isChecked();
     settings_.port = static_cast<quint16>(port_->value());
+    settings_.autoStart = autoStart_->isChecked();
     error_ = apply_(settings_);
+    if (!error_.isEmpty()) settings_.enabled = false;
     showAddress();
 }
 
@@ -128,6 +168,10 @@ void RemoteStatusDialog::showAddress()
 {
     const bool on = settings_.enabled && error_.isEmpty();
     const bool known = addresses_->count() > 0;
+    const UiTheme theme = currentUiTheme();
+    toggleButton_->setText(on ? "Stop status page" : "Start status page");
+    toggleButton_->setStyleSheet(on ? stopActionStyle(theme) : primaryActionStyle(theme));
+
     const QString host = known ? addresses_->currentData().toString() : QString();
     const QString url = known ? statusUrl(host, settings_.port, settings_.key) : QString();
     const QImage code = on && known ? qrImage(url, 5) : QImage();
@@ -145,7 +189,9 @@ void RemoteStatusDialog::showAddress()
     if (!error_.isEmpty())
         state_->setText(QString("<b style='color:#c0392b'>Not running:</b> %1").arg(error_.toHtmlEscaped()));
     else if (!settings_.enabled)
-        state_->setText("Off. Tick the box to show the page.");
+        state_->setText(settings_.autoStart
+            ? "Off for this session. Click Start status page to turn it on now (set to start automatically next time SeleneWatch opens)."
+            : "Off. Click Start status page to turn it on for this session.");
     else if (!known)
         state_->setText("On, but this computer has no address on a local network. Connect it to your Wi-Fi.");
     else

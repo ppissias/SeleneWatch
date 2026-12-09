@@ -192,10 +192,11 @@ A session also ends by itself when the camera fails, when the disk reaches its r
 
 While a session runs unattended, you can follow it from your phone's browser, for example from inside the house: whether it still monitors, whether the lock holds, and how many events it has caught. The page only shows; nothing on it changes SeleneWatch.
 
-**Turning it on (once):**
-1. Choose **Session → Status on your phone…** and tick **Show the status page on this network**. It is off until you do, and SeleneWatch remembers your choice.
-2. The first time, Windows may ask whether SeleneWatch may use the network. Allow it on **private networks**.
-3. Point your phone's camera at the QR code and open the link. Keep it as a bookmark: it stays the same from night to night.
+**Turning it on:**
+1. Choose **Session → Status on your phone…** and click **Start status page**. The local server stays off until you start it, so SeleneWatch does not open a network port or ask Windows for firewall permission until you choose to use this feature.
+2. If you want the status page to start automatically whenever SeleneWatch opens, tick **Start automatically when SeleneWatch opens**.
+3. The first time you start it, Windows may ask whether SeleneWatch may use the network. Allow it on **private networks**.
+4. Point your phone's camera at the QR code and open the link. Keep it as a bookmark: it stays the same from night to night.
 
 The phone must be on the same network as the computer, normally your home Wi-Fi.
 
