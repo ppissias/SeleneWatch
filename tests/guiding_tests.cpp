@@ -568,6 +568,98 @@ private slots:
         QVERIFY2(std::hypot(result.north.x - north.x, result.north.y - north.y) < 0.06 * speed,
             qPrintable(QString("north %1,%2 expected %3,%4").arg(result.north.x * 1000).arg(result.north.y * 1000).arg(north.x * 1000).arg(north.y * 1000)));
         QVERIFY(std::abs(result.axisAngleDegrees - 90) < 5);
+        QVERIFY(!result.orthogonalized);
+    }
+
+    // Perpendicular backlash detection, moderate RA-drift skew (~49 deg)
+    // orthogonalization, and severe-skew rejection with failure diagnostics.
+    void calibrationOrthogonalizesModerateSkewAndRejectsSevereSkew()
+    {
+        auto runWithExtraRaDriftDuringNorth = [](double extraRaPxPerSec, bool mirrored) {
+            SimulatedPointing::Settings settings;
+            settings.mirrored = mirrored;
+            settings.decBacklash = 15.0; // 4 s at 3.75"/s
+            Loop loop(settings);
+            const auto westRate = loop.pointing->imageRate(GuideDirection::West);
+            const double wLen = std::hypot(westRate.x, westRate.y);
+            const ImageVector uRa{westRate.x / wLen, westRate.y / wLen};
+
+            Calibrator calibrator;
+            std::optional<double> perturbStart;
+            auto observePerturbed = [&] {
+                GuideObservation o = loop.observe();
+                if (!perturbStart && calibrator.progress().find("backlash") != std::string::npos)
+                    perturbStart = loop.elapsed();
+                if (perturbStart)
+                {
+                    const double dt = std::max(0.0, loop.elapsed() - *perturbStart);
+                    const double shiftX = uRa.x * extraRaPxPerSec * dt;
+                    const double shiftY = uRa.y * extraRaPxPerSec * dt;
+                    o.foundDx += shiftX;
+                    o.foundDy += shiftY;
+                    o.estimateDx += shiftX;
+                    o.estimateDy += shiftY;
+                }
+                return o;
+            };
+            while (!calibrator.finished() && loop.elapsed() < 600)
+                loop.step(calibrator.step(observePerturbed()));
+            return std::tuple{calibrator, loop.pointing->imageRate(GuideDirection::North), loop.pointing->imageRate(GuideDirection::West)};
+        };
+
+        // Case 1: ~2.0 px/s unmodeled RA PE during Backlash + North produces ~49°
+        // raw axis angle. Backlash must ignore RA motion and clear all 15" Dec backlash,
+        // and North must orthogonalize cleanly to true Dec (for both normal and mirrored optics).
+        for (const bool mirrored : {false, true})
+        {
+            auto [calibrator, trueNorth, trueWest] = runWithExtraRaDriftDuringNorth(2.0, mirrored);
+            QVERIFY2(calibrator.finished() && !calibrator.failed(), calibrator.failure().c_str());
+            const GuideCalibration& result = *calibrator.result();
+            QVERIFY2(result.backlashMs >= 4000, qPrintable(QString("backlashMs=%1").arg(result.backlashMs)));
+            QVERIFY2(result.axisAngleDegrees >= 45.0 && result.axisAngleDegrees <= 65.0,
+                qPrintable(QString("raw axisAngleDegrees=%1").arg(result.axisAngleDegrees)));
+            QVERIFY(result.orthogonalized);
+            const double decSpeed = std::hypot(trueNorth.x, trueNorth.y);
+            QVERIFY2(std::hypot(result.north.x - trueNorth.x, result.north.y - trueNorth.y) < 0.08 * decSpeed,
+                qPrintable(QString("north %1,%2 expected %3,%4")
+                    .arg(result.north.x * 1000).arg(result.north.y * 1000)
+                    .arg(trueNorth.x * 1000).arg(trueNorth.y * 1000)));
+            const double cosOrth = dot(result.west, result.north) / (result.west.length() * result.north.length());
+            QVERIFY2(std::abs(cosOrth) < 1e-6, qPrintable(QString("cosOrth=%1").arg(cosOrth)));
+            Q_UNUSED(trueWest);
+
+            // Confirm the orthogonalized calibration keeps a drifting target centered cleanly.
+            SimulatedPointing::Settings guidePointing;
+            guidePointing.mirrored = mirrored;
+            Loop guideLoop(guidePointing);
+            GuideController::Settings guideSettings;
+            guideSettings.tolerancePixels = 10;
+            GuideController controller(result, guideSettings);
+            while (guideLoop.elapsed() < 300)
+            {
+                guideLoop.step(controller.step(guideLoop.observe()));
+                QVERIFY2(!controller.stopped(), controller.stopReason().c_str());
+            }
+            const auto finalSky = guideLoop.pointing->skyOffset(guideLoop.now);
+            QVERIFY2(std::abs(finalSky.x) <= 13.0 && std::abs(finalSky.y) <= 13.0,
+                qPrintable(QString("finalSky=%1,%2").arg(finalSky.x).arg(finalSky.y)));
+        }
+
+        // Case 2: severe RA drift pushing raw angle below 45° still fails safely
+        // and populates diagnostic vectors for guiding.txt.
+        {
+            auto [calibrator, trueNorth, trueWest] = runWithExtraRaDriftDuringNorth(4.0, false);
+            Q_UNUSED(trueNorth);
+            Q_UNUSED(trueWest);
+            QVERIFY(calibrator.failed());
+            QVERIFY2(calibrator.failure().find("too far from 90") != std::string::npos, calibrator.failure().c_str());
+            const std::string& diag = calibrator.failureDiagnostics();
+            QVERIFY2(diag.find("west_px_per_s=") != std::string::npos
+                && diag.find("north_px_per_s=") != std::string::npos
+                && diag.find("drift_px_per_s=") != std::string::npos
+                && diag.find("axis_angle_deg=") != std::string::npos,
+                diag.c_str());
+        }
     }
 
     // Done-when 5: an hour of constant drift stays in the box, with about the

@@ -725,17 +725,23 @@ bool Guider::stepMount(bool recording)
             if (calibrator_->failed())
             {
                 message_ = calibrator_->failure();
-                log(hostTime() + " guide_calibration_failed reason=" + quotedText(message_) + "\n", recording);
+                const std::string& diag = calibrator_->failureDiagnostics();
+                log(hostTime() + " guide_calibration_failed reason=" + quotedText(message_)
+                        + (diag.empty() ? QString() : QString(" ") + QString::fromStdString(diag)) + "\n",
+                    recording);
             }
             else
             {
                 calibration_ = calibrator_->result();
                 const GuideCalibration& c = *calibration_;
-                message_ = "Calibrated.";
+                message_ = c.orthogonalized
+                    ? std::format("Calibrated (axes measured {:.0f}°; Dec orthogonalized to RA).", c.axisAngleDegrees)
+                    : "Calibrated.";
                 log(hostTime() + " guide_calibration west_px_per_s=" + vectorText(c.west, 1000, 3) + " north_px_per_s="
                         + vectorText(c.north, 1000, 3) + " drift_px_per_s=" + vectorText(c.drift, 1, 3)
-                        + QString(" axis_angle_deg=%1 backlash_ms=%2 pier=%3 arcsec_per_px=%4\n")
-                              .arg(c.axisAngleDegrees, 0, 'f', 1).arg(c.backlashMs).arg(pierSideName(c.pierSide))
+                        + QString(" axis_angle_deg=%1 orthogonalized=%2 backlash_ms=%3 pier=%4 arcsec_per_px=%5\n")
+                              .arg(c.axisAngleDegrees, 0, 'f', 1).arg(c.orthogonalized ? "yes" : "no")
+                              .arg(c.backlashMs).arg(pierSideName(c.pierSide))
                               .arg(c.arcsecPerPixel ? QString::number(*c.arcsecPerPixel, 'f', 3) : QString("unknown")),
                     recording);
             }

@@ -32,6 +32,9 @@ struct GuideCalibration
     PierSide pierSide{PierSide::Unknown};
     // The angle between the two axes as seen on the image; near 90.
     double axisAngleDegrees{90};
+    // True when raw skew exceeded Calibrator::kWarnSkewDegrees and north was
+    // projected perpendicular to west to remove unmodeled RA drift/PE.
+    bool orthogonalized{false};
     // From the mount's reported declination guide rate, when it has one.
     std::optional<double> arcsecPerPixel;
     // Pulse time each measured leg took.

@@ -12,6 +12,15 @@ double seconds(std::chrono::steady_clock::duration duration)
     return std::chrono::duration<double>(duration).count();
 }
 
+// Component of v perpendicular to a non-zero reference axis, preserving the
+// side of axis that v lies on (handles both normal and mirrored optics).
+ImageVector perpendicularComponent(const ImageVector& v, const ImageVector& axis)
+{
+    const double lenSq = dot(axis, axis);
+    if (lenSq <= 1e-18) return v;
+    return v - axis * (dot(v, axis) / lenSq);
+}
+
 } // namespace
 
 std::string mountRefusal(const MountState& state)
@@ -27,8 +36,20 @@ std::string mountRefusal(const MountState& state)
 
 void Calibrator::fail(std::string reason)
 {
+    if (failureDiagnostics_.empty()) recordFailureDiagnostics();
     phase_ = Phase::Failed;
     failure_ = "Calibration failed: " + std::move(reason);
+}
+
+void Calibrator::recordFailureDiagnostics(std::optional<ImageVector> northRate, std::optional<double> angle)
+{
+    std::string text = std::format("west_px_per_s={:.3f},{:.3f} drift_px_per_s={:.3f},{:.3f} west_ms={} backlash_ms={} north_ms={}",
+        west_.x * 1000.0, west_.y * 1000.0, drift_.x, drift_.y, westMs_, backlashMs_, northMs_);
+    if (northRate)
+        text += std::format(" north_px_per_s={:.3f},{:.3f}", northRate->x * 1000.0, northRate->y * 1000.0);
+    if (angle)
+        text += std::format(" axis_angle_deg={:.1f}", *angle);
+    failureDiagnostics_ = std::move(text);
 }
 
 std::string Calibrator::progress() const
@@ -242,7 +263,11 @@ GuideDecision Calibrator::step(const GuideObservation& o)
         return decision;
 
     case Phase::Backlash:
-        if ((found - backlashStart_.position - driftSince(backlashStart_, o.now)).length() >= kBacklashPixels
+    {
+        // Require backlash clearance perpendicular to RA so RA periodic error or
+        // seeing wobble along RA cannot end Dec backlash clearance prematurely.
+        const ImageVector move = found - backlashStart_.position - driftSince(backlashStart_, o.now);
+        if (perpendicularComponent(move, west_).length() >= kBacklashPixels
             || backlashMs_ >= kMaxBacklashMs)
         {
             phase_ = Phase::NorthStart;
@@ -250,6 +275,7 @@ GuideDecision Calibrator::step(const GuideObservation& o)
         }
         backlashMs_ += kStepMs;
         return send(GuideDirection::North, kStepMs, o);
+    }
 
     case Phase::NorthStart:
         if (auto point = fresh(o, decision))
@@ -261,7 +287,9 @@ GuideDecision Calibrator::step(const GuideObservation& o)
         return decision;
 
     case Phase::North:
-        if ((found - northStart_.position - driftSince(northStart_, o.now)).length() >= kTargetPixels || legMs_ >= kMaxLegMs)
+    {
+        const ImageVector move = found - northStart_.position - driftSince(northStart_, o.now);
+        if (perpendicularComponent(move, west_).length() >= kTargetPixels || legMs_ >= kMaxLegMs)
         {
             northMs_ = legMs_;
             phase_ = Phase::NorthEnd;
@@ -269,33 +297,41 @@ GuideDecision Calibrator::step(const GuideObservation& o)
         }
         legMs_ += kStepMs;
         return send(GuideDirection::North, kStepMs, o);
+    }
 
     case Phase::NorthEnd:
         if (auto point = fresh(o, decision))
         {
             const ImageVector northMove = point->position - northStart_.position - driftSince(northStart_, point->time);
-            if (northMove.length() < kMinMovePixels)
+            const ImageVector northPerpMove = perpendicularComponent(northMove, west_);
+            const ImageVector measuredNorth = northMs_ > 0 ? (northMove / northMs_) : ImageVector{};
+            if (northMove.length() < kMinMovePixels || northPerpMove.length() < kMinMovePixels)
             {
-                fail(std::format("{:.1f} s of north pulses moved the feature {:.1f} pixels, less than {:.0f}. "
+                recordFailureDiagnostics(measuredNorth);
+                fail(std::format("{:.1f} s of north pulses moved the feature {:.1f} pixels ({:.1f} px perpendicular to RA), less than {:.0f}. "
                     "The mount does not respond to declination pulses, or its backlash exceeds {:.0f} s of pulses.",
-                    northMs_ / 1000.0, northMove.length(), kMinMovePixels, kMaxBacklashMs / 1000.0));
+                    northMs_ / 1000.0, northMove.length(), northPerpMove.length(), kMinMovePixels, kMaxBacklashMs / 1000.0));
                 return decision;
             }
-            const ImageVector north = northMove / northMs_;
-            const double cosine = dot(west_, north) / (west_.length() * north.length());
+            const double cosine = dot(west_, measuredNorth) / (west_.length() * measuredNorth.length());
             const double angle = std::acos(std::clamp(cosine, -1.0, 1.0)) * 180.0 / std::numbers::pi;
-            if (std::abs(angle - 90.0) > kMaxSkewDegrees)
+            const double skew = std::abs(angle - 90.0);
+            if (skew > kMaxSkewDegrees)
             {
-                fail(std::format("the RA and declination directions are {:.0f} degrees apart on the image, not near 90. "
+                recordFailureDiagnostics(measuredNorth, angle);
+                fail(std::format("the RA and declination directions are {:.0f} degrees apart on the image, too far from 90. "
                     "The field may have drifted unevenly, or the lock may have slipped; calibrate again.", angle));
                 return decision;
             }
+            const bool orthogonalized = skew > kWarnSkewDegrees;
+            const ImageVector north = orthogonalized ? (northPerpMove / northMs_) : measuredNorth;
             GuideCalibration calibration;
             calibration.west = west_;
             calibration.north = north;
             calibration.drift = drift_;
             calibration.pierSide = *pierSide_;
             calibration.axisAngleDegrees = angle;
+            calibration.orthogonalized = orthogonalized;
             calibration.westMs = westMs_;
             calibration.northMs = northMs_;
             calibration.backlashMs = backlashMs_;

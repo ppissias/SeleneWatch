@@ -182,8 +182,9 @@ QString calibrationText(const GuideStatus& guide)
     if (guide.mode == GuideMode::Calibrating) return "Calibrating: " + QString::fromStdString(guide.calibrationProgress);
     if (!guide.calibration) return "Not calibrated";
     const GuideCalibration& c = *guide.calibration;
-    QString text = QString("West %1; north %2; axes %3° apart; drift %4 px/s; pier %5")
+    QString text = QString("West %1; north %2; axes %3° apart%4; drift %5 px/s; pier %6")
                        .arg(rateText(c.west), rateText(c.north)).arg(c.axisAngleDegrees, 0, 'f', 0)
+                       .arg(c.orthogonalized ? " (Dec orthogonalized to RA)" : "")
                        .arg(c.drift.length(), 0, 'f', 2).arg(pierSideName(c.pierSide));
     if (guide.guideSpeedPixelsPerFrame > 0)
         text += QString("; a pulse moves %1 px per frame").arg(guide.guideSpeedPixelsPerFrame, 0, 'f', 2);
@@ -245,6 +246,7 @@ GuiderStatus widestStatus()
     calibration.west = calibration.north = ImageVector{-0.01414, -0.01414};
     calibration.drift = ImageVector{-0.99, -0.99};
     calibration.axisAngleDegrees = 179;
+    calibration.orthogonalized = true;
     calibration.arcsecPerPixel = 2.99;
     guide.calibration = calibration;
     guide.guideSpeedPixelsPerFrame = 0.25;
