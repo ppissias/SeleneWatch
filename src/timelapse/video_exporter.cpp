@@ -269,7 +269,7 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
             if (!readFitsFloat(keptPaths[static_cast<size_t>(i)], img, err)) return {};
             const FitsImage* refPtr = (i == refIdx) ? &img : &refImg;
             QImage mapped = toneMapFitsToImage(img, black, white, tone.gamma, 1.0, crop, 0,
-                refPtr, tone.brightnessMode, alignedPixels, chBlackPtr);
+                refPtr, tone.brightnessMode, alignedPixels, chBlackPtr, &tone);
             if (mapped.isNull())
             {
                 err = "could not tone-map FITS stack";
@@ -308,7 +308,7 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
             }
             const FitsImage* refPtr = (i == refIdx) ? &img : &refImg;
             Frame frame = fitsToSerFrame(img, tone.stretchSer, black, white, tone.gamma, crop,
-                refPtr, tone.brightnessMode, alignedPixels, chBlackPtr);
+                refPtr, tone.brightnessMode, alignedPixels, chBlackPtr, &tone);
             frame.frameIndex = static_cast<uint64_t>(i);
             if (!frame.timestampKnown)
             {
@@ -527,7 +527,7 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
             }
         }
 
-        const FitsImage sharpened = applyLinearSharpening(work, sharpening);
+        const FitsImage sharpened = applyLinearSharpening(work, sharpening, &tone);
         const QString outFile = QDir(sharpOut).filePath(QFileInfo(files[static_cast<size_t>(i)]).fileName());
         if (!writeFitsFloat(outFile, sharpened, res.error)) return res;
         if (progress)

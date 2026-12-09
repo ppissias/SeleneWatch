@@ -137,9 +137,19 @@ struct SessionAlignResult
 // warp margins already present in a saved FITS stack.
 [[nodiscard]] QRect fitsValidOverlapRect(const FitsImage& image);
 
-// Applies linear float denoise + thresholded unsharp masking without gamma/stretch.
+// Applies linear float denoise + wavelets and/or thresholded unsharp masking
+// without gamma/stretch. When settings.sharpenRegionOnly is true and regionTone
+// has an active dual-region mask, sharpening is smoothly blended into the target
+// region only so faint background sky and moons stay unsharpened.
 [[nodiscard]] FitsImage applyLinearSharpening(const FitsImage& unsharpened,
-    const SharpeningSettings& settings);
+    const SharpeningSettings& settings,
+    const VideoToneSettings* regionTone = nullptr);
+
+// Builds a translucent RGBA overlay showing the active dual-region target mask
+// (cyan inner boundary, amber outer feather boundary) in crop coordinates.
+// Returns a null QImage when regionMaskMode is Off or no region is available.
+[[nodiscard]] QImage buildRegionMaskOverlayImage(const FitsImage& image,
+    const VideoToneSettings& tone, const QRect& crop = {});
 
 // Summary of a stack's luminance contrast inside the valid overlap, used to pick
 // a clear reference stack even when sensor noise inflates qualityScore under cloud.
@@ -181,27 +191,31 @@ void computeAutoStretchLevels(const FitsImage& image, double& outBlack, double& 
 // Format_Grayscale8) for live thumbnails or FFmpeg video export.
 // When reference is non-null and levelling != Off, equalizes brightness (and
 // optionally low-frequency uneven clouds) to reference inside crop before
-// applying black/white stretch and gamma. When channelBlack is provided for an
-// RGB image, each channel subtracts its own additive black floor while sharing
-// the common contrast span (white - black), neutralizing daytime blue sky or
-// light-pollution cast without washing out planetary colour ratios.
+// applying stretch. When toneOpts is provided, applies its StretchCurve
+// (Gamma or colour-preserving Lupton Asinh) and optional dual-region planet /
+// background blending. When channelBlack is provided for an RGB image, each
+// channel subtracts its own additive black floor while sharing the common
+// contrast span (white - black).
 [[nodiscard]] QImage toneMapFitsToImage(const FitsImage& image,
     double black, double white, double gamma, double brightnessScale = 1.0,
     const QRect& crop = {}, int maxLongSide = 0,
     const FitsImage* reference = nullptr,
     BrightnessLevellingMode levelling = BrightnessLevellingMode::Off,
     bool alignedPixels = true,
-    const std::array<double, 3>* channelBlack = nullptr);
+    const std::array<double, 3>* channelBlack = nullptr,
+    const VideoToneSettings* toneOpts = nullptr);
 
 // Converts a linear float FitsImage into a lossless Frame for SER export
 // (Mono16 16-bit for mono stacks, RGB888 for colour stacks), sharing the same
-// crop and brightness levelling as toneMapFitsToImage. When stretch is false,
-// preserves unclipped linear [0, 1] values; when true, applies black/white
-// stretch and gamma identically to MP4 export.
+// crop, brightness levelling, and stretch options as toneMapFitsToImage. When
+// stretch is false, preserves unclipped linear [0, 1] values; when true,
+// applies the same tone-mapping curve (and dual-region stretch if set in
+// toneOpts) as MP4 export.
 [[nodiscard]] Frame fitsToSerFrame(const FitsImage& image,
     bool stretch, double black, double white, double gamma,
     const QRect& crop = {},
     const FitsImage* reference = nullptr,
     BrightnessLevellingMode levelling = BrightnessLevellingMode::Off,
     bool alignedPixels = true,
-    const std::array<double, 3>* channelBlack = nullptr);
+    const std::array<double, 3>* channelBlack = nullptr,
+    const VideoToneSettings* toneOpts = nullptr);

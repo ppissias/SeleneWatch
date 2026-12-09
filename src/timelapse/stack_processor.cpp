@@ -1652,17 +1652,202 @@ SessionAlignResult realignStackToReference(const FitsImage& stack,
     return out;
 }
 
-FitsImage applyLinearSharpening(const FitsImage& unsharpened, const SharpeningSettings& settings)
+namespace {
+
+inline int reflect101(int i, int n)
+{
+    if (n <= 1) return 0;
+    while (i < 0 || i >= n)
+    {
+        if (i < 0) i = -i;
+        if (i >= n) i = 2 * n - 2 - i;
+    }
+    return i;
+}
+
+// Fast O(5 ops/px) separable 1D à trous B3-spline [1, 4, 6, 4, 1]/16 convolution
+// with dilation step = 2^layer on a single CV_32FC1 plane.
+cv::Mat b3SplineStepPlane(const cv::Mat& plane, int step)
+{
+    const int rows = plane.rows;
+    const int cols = plane.cols;
+    cv::Mat tmp(rows, cols, CV_32FC1);
+    std::vector<int> xm2(static_cast<size_t>(cols)), xm1(static_cast<size_t>(cols)),
+        xp1(static_cast<size_t>(cols)), xp2(static_cast<size_t>(cols));
+    for (int x = 0; x < cols; ++x)
+    {
+        xm2[static_cast<size_t>(x)] = reflect101(x - 2 * step, cols);
+        xm1[static_cast<size_t>(x)] = reflect101(x - step, cols);
+        xp1[static_cast<size_t>(x)] = reflect101(x + step, cols);
+        xp2[static_cast<size_t>(x)] = reflect101(x + 2 * step, cols);
+    }
+    constexpr float kW0 = 6.0f / 16.0f;
+    constexpr float kW1 = 4.0f / 16.0f;
+    constexpr float kW2 = 1.0f / 16.0f;
+    for (int y = 0; y < rows; ++y)
+    {
+        const float* s = plane.ptr<float>(y);
+        float* d = tmp.ptr<float>(y);
+        for (int x = 0; x < cols; ++x)
+        {
+            const size_t xi = static_cast<size_t>(x);
+            d[x] = kW2 * (s[xm2[xi]] + s[xp2[xi]]) + kW1 * (s[xm1[xi]] + s[xp1[xi]]) + kW0 * s[x];
+        }
+    }
+    cv::Mat out(rows, cols, CV_32FC1);
+    for (int y = 0; y < rows; ++y)
+    {
+        const float* rm2 = tmp.ptr<float>(reflect101(y - 2 * step, rows));
+        const float* rm1 = tmp.ptr<float>(reflect101(y - step, rows));
+        const float* r0 = tmp.ptr<float>(y);
+        const float* rp1 = tmp.ptr<float>(reflect101(y + step, rows));
+        const float* rp2 = tmp.ptr<float>(reflect101(y + 2 * step, rows));
+        float* d = out.ptr<float>(y);
+        for (int x = 0; x < cols; ++x)
+            d[x] = kW2 * (rm2[x] + rp2[x]) + kW1 * (rm1[x] + rp1[x]) + kW0 * r0[x];
+    }
+    return out;
+}
+
+float estimateAbsMedian(const cv::Mat& plane)
+{
+    const int stepY = std::max(1, plane.rows / 96);
+    const int stepX = std::max(1, plane.cols / 96);
+    std::vector<float> vals;
+    vals.reserve(static_cast<size_t>((plane.rows + stepY - 1) / stepY)
+        * static_cast<size_t>((plane.cols + stepX - 1) / stepX));
+    for (int y = 0; y < plane.rows; y += stepY)
+    {
+        const float* row = plane.ptr<float>(y);
+        for (int x = 0; x < plane.cols; x += stepX)
+            vals.push_back(std::abs(row[x]));
+    }
+    if (vals.empty()) return 0.0f;
+    const size_t mid = vals.size() / 2;
+    std::nth_element(vals.begin(), vals.begin() + static_cast<std::ptrdiff_t>(mid), vals.end());
+    return vals[mid];
+}
+
+// 4-layer dyadic à trous B3-spline wavelet sharpening + per-layer noise-floor
+// soft shrinkage on one linear float plane.
+cv::Mat applyWaveletsPlane(const cv::Mat& plane, const SharpeningSettings& settings)
+{
+    cv::Mat current = plane.clone();
+    cv::Mat accum = cv::Mat::zeros(plane.size(), CV_32FC1);
+    const float baseThresh = static_cast<float>(settings.threshold);
+    for (int layer = 0; layer < SharpeningSettings::kWaveletLayers; ++layer)
+    {
+        const int step = 1 << layer;
+        cv::Mat smooth = b3SplineStepPlane(current, step);
+        cv::Mat detail = current - smooth;
+        const float strength = static_cast<float>(settings.waveletStrength[static_cast<size_t>(layer)]);
+        const float denoise = static_cast<float>(settings.waveletDenoise[static_cast<size_t>(layer)]);
+        if (strength > 0.0f || denoise > 0.0f)
+        {
+            const float sigma = denoise > 0.0f ? (estimateAbsMedian(detail) / 0.6745f) : 0.0f;
+            const float tau = baseThresh + 4.0f * denoise * sigma;
+            const float keepNoise = 1.0f - denoise;
+            const float boost = 1.0f + strength;
+            for (int y = 0; y < detail.rows; ++y)
+            {
+                float* dRow = detail.ptr<float>(y);
+                float* aRow = accum.ptr<float>(y);
+                for (int x = 0; x < detail.cols; ++x)
+                {
+                    const float d = dRow[x];
+                    const float ad = std::abs(d);
+                    if (ad <= tau)
+                    {
+                        aRow[x] += keepNoise * d;
+                    }
+                    else
+                    {
+                        const float sgn = d >= 0.0f ? 1.0f : -1.0f;
+                        const float base = sgn * tau;
+                        const float excess = d - base;
+                        aRow[x] += keepNoise * base + boost * excess;
+                    }
+                }
+            }
+        }
+        else
+        {
+            accum += detail;
+        }
+        current = std::move(smooth);
+    }
+    accum += current;
+    return accum;
+}
+
+cv::Mat applyWaveletsMat(const cv::Mat& src, const SharpeningSettings& settings)
+{
+    if (src.channels() == 1)
+        return applyWaveletsPlane(src, settings);
+    std::vector<cv::Mat> ch;
+    cv::split(src, ch);
+    for (cv::Mat& c : ch) c = applyWaveletsPlane(c, settings);
+    cv::Mat merged;
+    cv::merge(ch, merged);
+    return merged;
+}
+
+// Forward declaration: defined below alongside luminance helpers.
+cv::Mat buildRegionMaskMat(const cv::Mat& linearMat, const VideoToneSettings& tone, const QRect& crop);
+
+void blendWithMask(cv::Mat& dst, const cv::Mat& a, const cv::Mat& b, const cv::Mat& mask)
+{
+    dst.create(a.size(), a.type());
+    const int channels = a.channels();
+    for (int y = 0; y < a.rows; ++y)
+    {
+        const float* aRow = a.ptr<float>(y);
+        const float* bRow = b.ptr<float>(y);
+        const float* mRow = mask.ptr<float>(y);
+        float* dRow = dst.ptr<float>(y);
+        if (channels == 1)
+        {
+            for (int x = 0; x < a.cols; ++x)
+            {
+                const float w = mRow[x];
+                dRow[x] = w * aRow[x] + (1.0f - w) * bRow[x];
+            }
+        }
+        else
+        {
+            for (int x = 0; x < a.cols; ++x)
+            {
+                const float w = mRow[x];
+                const float iw = 1.0f - w;
+                const int idx = x * 3;
+                dRow[idx] = w * aRow[idx] + iw * bRow[idx];
+                dRow[idx + 1] = w * aRow[idx + 1] + iw * bRow[idx + 1];
+                dRow[idx + 2] = w * aRow[idx + 2] + iw * bRow[idx + 2];
+            }
+        }
+    }
+}
+
+} // namespace
+
+FitsImage applyLinearSharpening(const FitsImage& unsharpened, const SharpeningSettings& settings,
+    const VideoToneSettings* regionTone)
 {
     if (!unsharpened.valid()) return unsharpened;
-    cv::Mat src = fitsToMat(unsharpened);
-    if (settings.denoise > 0.0)
+    const cv::Mat orig = fitsToMat(unsharpened);
+    cv::Mat src = orig.clone();
+    const bool active = settings.preset != SharpeningPreset::Off;
+    if (active && settings.denoise > 0.0)
     {
         cv::Mat denoised;
         cv::bilateralFilter(src, denoised, 5, 0.04 * settings.denoise, 1.2 + 1.5 * settings.denoise);
         src = denoised;
     }
-    if (settings.amount > 0.0 && settings.preset != SharpeningPreset::Off)
+    if (settings.hasWavelets())
+    {
+        src = applyWaveletsMat(src, settings);
+    }
+    if (settings.hasUsm())
     {
         cv::Mat blurred;
         cv::GaussianBlur(src, blurred, cv::Size(0, 0), settings.radius);
@@ -1680,6 +1865,16 @@ FitsImage applyLinearSharpening(const FitsImage& unsharpened, const SharpeningSe
             diff = sign.mul(excess);
         }
         src = src + diff * static_cast<float>(settings.amount);
+    }
+    if (settings.sharpenRegionOnly && regionTone && regionTone->regionMaskMode != RegionMaskMode::Off)
+    {
+        const cv::Mat mask = buildRegionMaskMat(orig, *regionTone, {});
+        if (!mask.empty())
+        {
+            cv::Mat blended;
+            blendWithMask(blended, src, orig, mask);
+            src = std::move(blended);
+        }
     }
     cv::min(src, 1.0f, src);
     cv::max(src, 0.0f, src);
@@ -2117,23 +2312,277 @@ cv::Mat prepareLevelledFitsMat(const FitsImage& image,
     return m;
 }
 
-cv::Mat applyStretchAndGamma(const cv::Mat& m, double black, double white, double gamma,
-    const std::array<double, 3>* channelBlack = nullptr)
+// Builds a smooth [0, 1] Euclidean distance-feathered mask (1.0 inside target +
+// margin, cosine-ramping outward across maskFeatherPx to 0.0 outside) so bright
+// planet edges and rings never bleed into the stronger outer moon stretch.
+cv::Mat buildRegionMaskMat(const cv::Mat& linearMat, const VideoToneSettings& tone, const QRect& crop)
+{
+    if (linearMat.empty() || tone.regionMaskMode == RegionMaskMode::Off)
+        return {};
+    const int w = linearMat.cols;
+    const int h = linearMat.rows;
+    if (w < 2 || h < 2) return {};
+
+    cv::Mat targetBin = cv::Mat::zeros(h, w, CV_8UC1);
+    bool hasAnyTarget = false;
+
+    if (tone.regionMaskMode == RegionMaskMode::AutoBrightTarget)
+    {
+        const cv::Mat lum = matLuminance(linearMat);
+        cv::Mat blurLum;
+        cv::GaussianBlur(lum, blurLum, cv::Size(3, 3), 0.8);
+        std::vector<float> samples = sampleLuminanceGrid(blurLum);
+        std::sort(samples.begin(), samples.end());
+        const double bg = quantileOfSorted(samples, 0.15);
+        double hi = 0.0;
+        cv::minMaxLoc(blurLum, nullptr, &hi);
+        const double span = hi - bg;
+        if (span < 1e-4) return {};
+
+        const float thresh = static_cast<float>(bg + std::clamp(tone.autoMaskThreshold, 0.002, 0.5) * span);
+        cv::Mat rawBin;
+        cv::compare(blurLum, thresh, rawBin, cv::CMP_GE);
+        const cv::Mat closeKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
+        cv::morphologyEx(rawBin, rawBin, cv::MORPH_CLOSE, closeKernel);
+
+        cv::Mat labels, stats, centroids;
+        const int numLabels = cv::connectedComponentsWithStats(rawBin, labels, stats, centroids, 8, CV_32S);
+        int bestLabel = -1;
+        int bestArea = 0;
+        for (int lbl = 1; lbl < numLabels; ++lbl)
+        {
+            const int area = stats.at<int>(lbl, cv::CC_STAT_AREA);
+            if (area > bestArea)
+            {
+                bestArea = area;
+                bestLabel = lbl;
+            }
+        }
+        if (bestLabel < 1 || bestArea < 4) return {};
+        cv::compare(labels, bestLabel, targetBin, cv::CMP_EQ);
+        hasAnyTarget = true;
+    }
+    else
+    {
+        if (!tone.manualRegion || tone.manualRegion->width() < 2 || tone.manualRegion->height() < 2)
+            return {};
+        QRect r = *tone.manualRegion;
+        if (crop.isValid() && !crop.isEmpty())
+            r = r.translated(-crop.x(), -crop.y());
+        if (tone.regionMaskMode == RegionMaskMode::ManualBox)
+        {
+            const QRect clipped = r.intersected(QRect(0, 0, w, h));
+            if (clipped.width() < 1 || clipped.height() < 1) return {};
+            cv::rectangle(targetBin, cv::Rect(clipped.x(), clipped.y(), clipped.width(), clipped.height()),
+                cv::Scalar(255), cv::FILLED);
+            hasAnyTarget = true;
+        }
+        else // ManualEllipse
+        {
+            const double cx = r.x() + r.width() * 0.5;
+            const double cy = r.y() + r.height() * 0.5;
+            const int rx = std::max(1, static_cast<int>(std::lround(r.width() * 0.5)));
+            const int ry = std::max(1, static_cast<int>(std::lround(r.height() * 0.5)));
+            cv::ellipse(targetBin, cv::Point(static_cast<int>(std::lround(cx)), static_cast<int>(std::lround(cy))),
+                cv::Size(rx, ry), 0.0, 0.0, 360.0, cv::Scalar(255), cv::FILLED);
+            hasAnyTarget = cv::countNonZero(targetBin) > 0;
+        }
+    }
+
+    if (!hasAnyTarget) return {};
+
+    // distanceTransform measures Euclidean distance to the nearest zero pixel;
+    // pass inverted mask (0 inside target, 255 outside) so distance grows outward.
+    cv::Mat outside = 255 - targetBin;
+    cv::Mat dist;
+    cv::distanceTransform(outside, dist, cv::DIST_L2, 5);
+
+    const float margin = static_cast<float>(std::clamp(tone.maskMarginPx, 0, 120));
+    const float feather = static_cast<float>(std::clamp(tone.maskFeatherPx, 0, 120));
+    constexpr float kPi = 3.14159265358979323846f;
+    cv::Mat mask(h, w, CV_32FC1);
+    for (int y = 0; y < h; ++y)
+    {
+        const float* dRow = dist.ptr<float>(y);
+        float* mRow = mask.ptr<float>(y);
+        for (int x = 0; x < w; ++x)
+        {
+            const float d = dRow[x];
+            if (d <= margin)
+                mRow[x] = 1.0f;
+            else if (feather <= 0.5f || d >= margin + feather)
+                mRow[x] = 0.0f;
+            else
+                mRow[x] = 0.5f * (1.0f + std::cos(kPi * (d - margin) / feather));
+        }
+    }
+    return mask;
+}
+
+cv::Mat applyStretchCurve(const cv::Mat& m, double black, double white, StretchCurve curve,
+    double gamma, double asinhBeta, const std::array<double, 3>* channelBlack = nullptr,
+    double preGain = 1.0)
 {
     const double safeSpan = std::max(1e-5, white - black);
-    const double invGamma = 1.0 / std::clamp(gamma, 0.2, 4.0);
     const cv::Scalar blackScalar = (m.channels() == 3 && channelBlack)
         ? cv::Scalar((*channelBlack)[0], (*channelBlack)[1], (*channelBlack)[2])
         : cv::Scalar::all(black);
-    cv::Mat scaled = (m - blackScalar) * static_cast<float>(1.0 / safeSpan);
-    cv::min(scaled, 1.0f, scaled);
+    const float gainF = static_cast<float>(std::clamp(preGain, 0.5, 50.0));
+    cv::Mat scaled = (m - blackScalar) * static_cast<float>(gainF / safeSpan);
     cv::max(scaled, 0.0f, scaled);
+
+    if (curve == StretchCurve::Asinh)
+    {
+        const float beta = static_cast<float>(std::clamp(asinhBeta, 0.0, 1000.0));
+        if (beta <= 1e-4f)
+        {
+            cv::min(scaled, 1.0f, scaled);
+            return scaled;
+        }
+        const float invDenom = 1.0f / std::asinh(beta);
+        if (scaled.channels() == 1)
+        {
+            for (int y = 0; y < scaled.rows; ++y)
+            {
+                float* row = scaled.ptr<float>(y);
+                for (int x = 0; x < scaled.cols; ++x)
+                    row[x] = std::min(1.0f, std::asinh(beta * row[x]) * invDenom);
+            }
+        }
+        else
+        {
+            // Lupton colour-preserving luminance asinh stretch: scales RGB by
+            // stretched-luminance / luminance and preserves hue on highlights.
+            for (int y = 0; y < scaled.rows; ++y)
+            {
+                float* row = scaled.ptr<float>(y);
+                for (int x = 0; x < scaled.cols; ++x)
+                {
+                    const int idx = x * 3;
+                    const float r = row[idx];
+                    const float g = row[idx + 1];
+                    const float b = row[idx + 2];
+                    const float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                    if (lum > 1e-7f)
+                    {
+                        const float stretchedLum = std::min(1.0f, std::asinh(beta * lum) * invDenom);
+                        const float factor = stretchedLum / lum;
+                        float nr = r * factor;
+                        float ng = g * factor;
+                        float nb = b * factor;
+                        const float maxC = std::max({nr, ng, nb});
+                        if (maxC > 1.0f)
+                        {
+                            const float invMax = 1.0f / maxC;
+                            nr *= invMax;
+                            ng *= invMax;
+                            nb *= invMax;
+                        }
+                        row[idx] = nr;
+                        row[idx + 1] = ng;
+                        row[idx + 2] = nb;
+                    }
+                    else
+                    {
+                        row[idx] = 0.0f;
+                        row[idx + 1] = 0.0f;
+                        row[idx + 2] = 0.0f;
+                    }
+                }
+            }
+        }
+        return scaled;
+    }
+
+    cv::min(scaled, 1.0f, scaled);
+    const double invGamma = 1.0 / std::clamp(gamma, 0.2, 4.0);
     if (std::abs(invGamma - 1.0) > 1e-3)
         cv::pow(scaled, invGamma, scaled);
     return scaled;
 }
 
+cv::Mat applyToneMapping(const cv::Mat& linearMat, double black, double white, double gamma,
+    const QRect& crop, const std::array<double, 3>* channelBlack, const VideoToneSettings* toneOpts)
+{
+    const StretchCurve curve = toneOpts ? toneOpts->stretchCurve : StretchCurve::Gamma;
+    const double asinhBeta = toneOpts ? toneOpts->asinhStretch : 0.0;
+    cv::Mat inner = applyStretchCurve(linearMat, black, white, curve, gamma, asinhBeta, channelBlack);
+    if (!toneOpts || toneOpts->regionMaskMode == RegionMaskMode::Off)
+        return inner;
+
+    const cv::Mat mask = buildRegionMaskMat(linearMat, *toneOpts, crop);
+    if (mask.empty()) return inner;
+
+    cv::Mat outerSrc = linearMat;
+    if (toneOpts->outerDenoise > 0.0)
+    {
+        cv::Mat denoised;
+        // Tight range sigma smooths faint sky grain without blurring point-like moons.
+        cv::bilateralFilter(linearMat, denoised, 5, 0.008 * toneOpts->outerDenoise, 1.5);
+        outerSrc = std::move(denoised);
+    }
+
+    const double span = std::max(1e-5, white - black);
+    const double blackShift = std::clamp(toneOpts->outerBlackOffset, 0.0, 0.5) * span;
+    const double outerBlack = std::min(white - 1e-4, black + blackShift);
+    std::array<double, 3> outerChBlack{};
+    const std::array<double, 3>* outerChPtr = nullptr;
+    if (channelBlack)
+    {
+        for (int c = 0; c < 3; ++c)
+            outerChBlack[static_cast<size_t>(c)] = std::min(white - 1e-4, (*channelBlack)[static_cast<size_t>(c)] + blackShift);
+        outerChPtr = &outerChBlack;
+    }
+    const cv::Mat outer = applyStretchCurve(outerSrc, outerBlack, white, StretchCurve::Asinh,
+        1.0, toneOpts->outerAsinhStretch, outerChPtr, toneOpts->outerGain);
+
+    cv::Mat blended;
+    blendWithMask(blended, inner, outer, mask);
+    return blended;
+}
+
 } // namespace
+
+QImage buildRegionMaskOverlayImage(const FitsImage& image, const VideoToneSettings& tone, const QRect& crop)
+{
+    if (!image.valid() || tone.regionMaskMode == RegionMaskMode::Off) return {};
+    const cv::Mat full = fitsToMat(image);
+    const cv::Mat view = croppedView(full, crop);
+    const cv::Mat mask = buildRegionMaskMat(view, tone, crop);
+    if (mask.empty()) return {};
+
+    const int w = mask.cols;
+    const int h = mask.rows;
+    QImage out(w, h, QImage::Format_ARGB32);
+    out.fill(Qt::transparent);
+
+    const auto at = [&](int y, int x) -> float {
+        return mask.ptr<float>(std::clamp(y, 0, h - 1))[std::clamp(x, 0, w - 1)];
+    };
+    for (int y = 0; y < h; ++y)
+    {
+        QRgb* dst = reinterpret_cast<QRgb*>(out.scanLine(y));
+        const float* row = mask.ptr<float>(y);
+        for (int x = 0; x < w; ++x)
+        {
+            const float m = row[x];
+            if (m >= 0.96f)
+            {
+                const bool innerEdge = at(y - 1, x) < 0.96f || at(y + 1, x) < 0.96f
+                    || at(y, x - 1) < 0.96f || at(y, x + 1) < 0.96f;
+                if (innerEdge)
+                    dst[x] = qRgba(90, 225, 255, 235);
+            }
+            else if (m > 0.04f)
+            {
+                const bool outerEdge = at(y - 1, x) <= 0.04f || at(y + 1, x) <= 0.04f
+                    || at(y, x - 1) <= 0.04f || at(y, x + 1) <= 0.04f;
+                dst[x] = outerEdge ? qRgba(255, 195, 90, 210) : qRgba(90, 225, 255, 34);
+            }
+        }
+    }
+    return out;
+}
 
 QImage toneMapFitsToImage(const FitsImage& image,
     double black, double white, double gamma, double brightnessScale,
@@ -2141,22 +2590,23 @@ QImage toneMapFitsToImage(const FitsImage& image,
     const FitsImage* reference,
     BrightnessLevellingMode levelling,
     bool alignedPixels,
-    const std::array<double, 3>* channelBlack)
+    const std::array<double, 3>* channelBlack,
+    const VideoToneSettings* toneOpts)
 {
     if (!image.valid()) return {};
-    cv::Mat m = prepareLevelledFitsMat(image, black, white, brightnessScale, crop, reference, levelling, alignedPixels);
+    const cv::Mat m = prepareLevelledFitsMat(image, black, white, brightnessScale, crop, reference, levelling, alignedPixels);
+    cv::Mat scaled = applyToneMapping(m, black, white, gamma, crop, channelBlack, toneOpts);
 
-    if (maxLongSide > 0 && std::max(m.cols, m.rows) > maxLongSide)
+    if (maxLongSide > 0 && std::max(scaled.cols, scaled.rows) > maxLongSide)
     {
-        const double scale = static_cast<double>(maxLongSide) / std::max(m.cols, m.rows);
-        const int nw = std::max(2, static_cast<int>(std::lround(m.cols * scale)));
-        const int nh = std::max(2, static_cast<int>(std::lround(m.rows * scale)));
+        const double scale = static_cast<double>(maxLongSide) / std::max(scaled.cols, scaled.rows);
+        const int nw = std::max(2, static_cast<int>(std::lround(scaled.cols * scale)));
+        const int nh = std::max(2, static_cast<int>(std::lround(scaled.rows * scale)));
         cv::Mat resized;
-        cv::resize(m, resized, cv::Size(nw, nh), 0, 0, cv::INTER_AREA);
-        m = resized;
+        cv::resize(scaled, resized, cv::Size(nw, nh), 0, 0, cv::INTER_AREA);
+        scaled = std::move(resized);
     }
 
-    const cv::Mat scaled = applyStretchAndGamma(m, black, white, gamma, channelBlack);
     cv::Mat u8;
     scaled.convertTo(u8, image.channels == 3 ? CV_8UC3 : CV_8UC1, 255.0);
     const QImage::Format fmt = image.channels == 3 ? QImage::Format_RGB888 : QImage::Format_Grayscale8;
@@ -2173,7 +2623,8 @@ Frame fitsToSerFrame(const FitsImage& image,
     const FitsImage* reference,
     BrightnessLevellingMode levelling,
     bool alignedPixels,
-    const std::array<double, 3>* channelBlack)
+    const std::array<double, 3>* channelBlack,
+    const VideoToneSettings* toneOpts)
 {
     Frame out;
     if (!image.valid()) return out;
@@ -2182,7 +2633,7 @@ Frame fitsToSerFrame(const FitsImage& image,
     cv::Mat norm;
     if (stretch)
     {
-        norm = applyStretchAndGamma(m, black, white, gamma, channelBlack);
+        norm = applyToneMapping(m, black, white, gamma, crop, channelBlack, toneOpts);
     }
     else
     {

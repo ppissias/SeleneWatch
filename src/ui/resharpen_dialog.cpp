@@ -311,8 +311,99 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     ctrlCol->addWidget(realignBox);
 
     auto* sharpBox = new QGroupBox("Linear sharpening (FITS + video)", ctrlHost);
-    auto* sharpForm = new QFormLayout(sharpBox);
-    radius_ = new QDoubleSpinBox(sharpBox);
+    auto* sharpLay = new QVBoxLayout(sharpBox);
+    sharpLay->setContentsMargins(8, 8, 8, 8);
+    sharpLay->setSpacing(6);
+
+    auto* methodForm = new QFormLayout();
+    methodForm->setContentsMargins(0, 0, 0, 0);
+    sharpMethod_ = new QComboBox(sharpBox);
+    sharpMethod_->setObjectName("resharpenSharpMethod");
+    sharpMethod_->addItem("Unsharp mask", static_cast<int>(SharpeningMethod::UnsharpMask));
+    sharpMethod_->addItem("Wavelets (à trous)", static_cast<int>(SharpeningMethod::Wavelets));
+    sharpMethod_->addItem("Wavelets + Unsharp mask", static_cast<int>(SharpeningMethod::WaveletsAndUsm));
+    sharpMethod_->setToolTip("Choose linear sharpening engine: Unsharp mask (single radius), 4-layer dyadic à trous "
+        "B3-spline Wavelets (ideal for planets such as Saturn/Jupiter and fine lunar detail), or Wavelets followed by "
+        "a mild Unsharp mask finish.");
+    methodForm->addRow("Method", sharpMethod_);
+    sharpLay->addLayout(methodForm);
+
+    waveletsBox_ = new QWidget(sharpBox);
+    waveletsBox_->setObjectName("resharpenWaveletsBox");
+    auto* wavLay = new QVBoxLayout(waveletsBox_);
+    wavLay->setContentsMargins(0, 0, 0, 0);
+    wavLay->setSpacing(4);
+    auto* wavPresetRow = new QHBoxLayout();
+    wavPresetRow->setContentsMargins(0, 0, 0, 0);
+    wavPresetRow->addWidget(new QLabel("Starter:", waveletsBox_));
+    waveletPreset_ = new QComboBox(waveletsBox_);
+    waveletPreset_->setObjectName("resharpenWaveletPreset");
+    waveletPreset_->addItem("(Choose wavelet starter…)", -1);
+    waveletPreset_->addItem("Saturn / planet smooth", 0);
+    waveletPreset_->addItem("Planet crisp", 1);
+    waveletPreset_->addItem("Moon fine", 2);
+    waveletPreset_->addItem("Reset flat (all 0)", 3);
+    waveletPreset_->setToolTip("Loads sensible starting wavelet layer gains and noise suppression for planets or the Moon.");
+    wavPresetRow->addWidget(waveletPreset_, 1);
+    wavLay->addLayout(wavPresetRow);
+
+    auto* wavForm = new QFormLayout();
+    wavForm->setContentsMargins(0, 0, 0, 0);
+    wavForm->setSpacing(4);
+    static constexpr const char* kLayerLabels[SharpeningSettings::kWaveletLayers] = {
+        "L1 (1 px)", "L2 (2 px)", "L3 (4 px)", "L4 (8 px)"
+    };
+    static constexpr const char* kLayerTips[SharpeningSettings::kWaveletLayers] = {
+        "Finest detail (~1 px: Cassini division, smallest craterlets). Pair with Layer 1 denoise if sky grain appears.",
+        "Fine detail (~2 px: ring structure, narrow cloud bands, crater rims).",
+        "Medium detail (~4 px: planetary belts, equatorial zones, medium lunar terrain).",
+        "Broad contrast (~8 px: globe shading and large-scale contrast)."
+    };
+    for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
+    {
+        auto* row = new QWidget(waveletsBox_);
+        auto* rLay = new QHBoxLayout(row);
+        rLay->setContentsMargins(0, 0, 0, 0);
+        rLay->setSpacing(4);
+
+        auto* sb = new QDoubleSpinBox(row);
+        sb->setObjectName(QString("resharpenWaveletL%1").arg(i + 1));
+        sb->setRange(0.0, 5.0);
+        sb->setDecimals(2);
+        sb->setSingleStep(0.1);
+        sb->setValue(0.0);
+        sb->setToolTip(kLayerTips[i]);
+        waveletStrength_[static_cast<size_t>(i)] = sb;
+
+        QSlider* sl = nullptr;
+        QWidget* sliderPart = makeSliderRow(row, sb, sl, QString("resharpenWaveletL%1Slider").arg(i + 1), 0.0, 4.0, 100.0);
+        sb->setMinimumWidth(68);
+        waveletStrengthSlider_[static_cast<size_t>(i)] = sl;
+        rLay->addWidget(sliderPart, 1);
+
+        auto* dn = new QDoubleSpinBox(row);
+        dn->setObjectName(QString("resharpenWaveletD%1").arg(i + 1));
+        dn->setRange(0.0, 1.0);
+        dn->setDecimals(2);
+        dn->setSingleStep(0.05);
+        dn->setValue(0.0);
+        dn->setPrefix("dn ");
+        dn->setMinimumWidth(78);
+        dn->setToolTip(QString("Layer %1 noise suppression (0 = off, 1 = strong soft-thresholding calibrated to this layer's noise floor).").arg(i + 1));
+        waveletDenoise_[static_cast<size_t>(i)] = dn;
+        rLay->addWidget(dn);
+
+        wavForm->addRow(kLayerLabels[i], row);
+    }
+    wavLay->addLayout(wavForm);
+    waveletsBox_->hide();
+    sharpLay->addWidget(waveletsBox_);
+
+    usmBox_ = new QWidget(sharpBox);
+    usmBox_->setObjectName("resharpenUsmBox");
+    auto* usmForm = new QFormLayout(usmBox_);
+    usmForm->setContentsMargins(0, 0, 0, 0);
+    radius_ = new QDoubleSpinBox(usmBox_);
     radius_->setObjectName("resharpenRadius");
     radius_->setToolTip("Size of details to sharpen (Gaussian blur radius in pixels). Small values (1–2 px) crisp "
         "fine crater edges; larger values (2.5–5 px) boost broader lunar or planetary structure.");
@@ -320,7 +411,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     radius_->setDecimals(2);
     radius_->setSingleStep(0.1);
     radius_->setValue(1.4);
-    amount_ = new QDoubleSpinBox(sharpBox);
+    amount_ = new QDoubleSpinBox(usmBox_);
     amount_->setObjectName("resharpenAmount");
     amount_->setToolTip("Strength of unsharp-mask sharpening (0 = off). Higher values increase edge contrast, while "
         "too much creates bright/dark halos and amplifies grain. Zoom to 100% or 200% to judge accurately.");
@@ -328,6 +419,12 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     amount_->setDecimals(2);
     amount_->setSingleStep(0.1);
     amount_->setValue(0.6);
+    usmForm->addRow("USM radius (px)", makeSliderRow(usmBox_, radius_, radiusSlider_, "resharpenRadiusSlider", 0.30, 6.00, 100.0));
+    usmForm->addRow("USM amount", makeSliderRow(usmBox_, amount_, amountSlider_, "resharpenAmountSlider", 0.00, 4.00, 100.0));
+    sharpLay->addWidget(usmBox_);
+
+    auto* sharedSharpForm = new QFormLayout();
+    sharedSharpForm->setContentsMargins(0, 0, 0, 0);
     threshold_ = new QDoubleSpinBox(sharpBox);
     threshold_->setObjectName("resharpenThreshold");
     threshold_->setToolTip("Ignores tiny brightness differences below this level (on a 0–1 scale) so sharpening "
@@ -345,10 +442,20 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     denoise_->setDecimals(2);
     denoise_->setSingleStep(0.05);
     denoise_->setValue(0.0);
-    sharpForm->addRow("USM radius (px)", makeSliderRow(sharpBox, radius_, radiusSlider_, "resharpenRadiusSlider", 0.30, 6.00, 100.0));
-    sharpForm->addRow("USM amount", makeSliderRow(sharpBox, amount_, amountSlider_, "resharpenAmountSlider", 0.00, 4.00, 100.0));
-    sharpForm->addRow("Noise threshold", makeSliderRow(sharpBox, threshold_, thresholdSlider_, "resharpenThresholdSlider", 0.0000, 0.0500, 10000.0));
-    sharpForm->addRow("Pre-denoise", makeSliderRow(sharpBox, denoise_, denoiseSlider_, "resharpenDenoiseSlider", 0.00, 1.00, 100.0));
+    sharedSharpForm->addRow("Noise threshold", makeSliderRow(sharpBox, threshold_, thresholdSlider_, "resharpenThresholdSlider", 0.0000, 0.0500, 10000.0));
+    sharedSharpForm->addRow("Pre-denoise", makeSliderRow(sharpBox, denoise_, denoiseSlider_, "resharpenDenoiseSlider", 0.00, 1.00, 100.0));
+    sharpLay->addLayout(sharedSharpForm);
+
+    sharpenRegionOnlyRow_ = new QWidget(sharpBox);
+    auto* sharpenRegLay = checkboxRowWithHelp(
+        (sharpenRegionOnly_ = new QCheckBox("Sharpen target region only (keep sky/moons clean)", sharpenRegionOnlyRow_)),
+        sharpenRegionOnlyRow_);
+    sharpenRegionOnly_->setObjectName("resharpenSharpenRegionOnly");
+    sharpenRegionOnly_->setToolTip("When a dual-region mask is enabled below, restricts linear sharpening strictly to "
+        "the feathered planet/target region so dark sky noise is not amplified and faint moons do not get ringing halos.");
+    sharpenRegionOnlyRow_->setLayout(sharpenRegLay);
+    sharpenRegionOnlyRow_->hide();
+    sharpLay->addWidget(sharpenRegionOnlyRow_);
     ctrlCol->addWidget(sharpBox);
 
     auto* videoBox = new QGroupBox("Video tone-mapping && export (MP4/GIF only)", ctrlHost);
@@ -382,6 +489,12 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     whiteLevel_->setDecimals(3);
     whiteLevel_->setSingleStep(0.01);
     whiteLevel_->setValue(1.0);
+    stretchCurve_ = new QComboBox(videoBox);
+    stretchCurve_->setObjectName("resharpenStretchCurve");
+    stretchCurve_->addItem("Gamma", static_cast<int>(StretchCurve::Gamma));
+    stretchCurve_->addItem("Asinh (colour-preserving)", static_cast<int>(StretchCurve::Asinh));
+    stretchCurve_->setToolTip("Main tone curve for the whole frame (or for the inner planet region when Dual-region "
+        "stretch is active). Asinh lifts faint detail smoothly while preserving planetary colour ratios.");
     gamma_ = new QDoubleSpinBox(videoBox);
     gamma_->setObjectName("resharpenGamma");
     gamma_->setToolTip("Midtone brightness curve for the exported video (1.0 = linear; above 1.0 brightens shadows "
@@ -390,6 +503,148 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     gamma_->setDecimals(2);
     gamma_->setSingleStep(0.05);
     gamma_->setValue(1.0);
+    gammaRow_ = makeSliderRow(videoBox, gamma_, gammaSlider_, "resharpenGammaSlider", 0.20, 2.50, 100.0);
+
+    asinhStretch_ = new QDoubleSpinBox(videoBox);
+    asinhStretch_->setObjectName("resharpenAsinh");
+    asinhStretch_->setToolTip("Colour-preserving Lupton asinh stretch factor (0 = linear; higher values lift faint "
+        "midtones and shadow detail without blowing out bright highlights or desaturating planet colours).");
+    asinhStretch_->setRange(0.0, 1000.0);
+    asinhStretch_->setDecimals(1);
+    asinhStretch_->setSingleStep(2.0);
+    asinhStretch_->setValue(10.0);
+    asinhRow_ = makeSliderRow(videoBox, asinhStretch_, asinhSlider_, "resharpenAsinhSlider", 0.0, 300.0, 10.0);
+
+    regionMaskMode_ = new QComboBox(videoBox);
+    regionMaskMode_->setObjectName("resharpenRegionMaskMode");
+    regionMaskMode_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    regionMaskMode_->setMinimumContentsLength(16);
+    regionMaskMode_->addItem("Off (whole frame)", static_cast<int>(RegionMaskMode::Off));
+    regionMaskMode_->addItem("Auto bright target (planet & rings)", static_cast<int>(RegionMaskMode::AutoBrightTarget));
+    regionMaskMode_->addItem("Manual ellipse", static_cast<int>(RegionMaskMode::ManualEllipse));
+    regionMaskMode_->addItem("Manual box", static_cast<int>(RegionMaskMode::ManualBox));
+    regionMaskMode_->setToolTip("Applies the main stretch inside the bright target (e.g., Saturn's disc and rings) and "
+        "an independent outer asinh stretch outside to reveal faint moons (Titan, Rhea, Dione, Tethys, Enceladus) or "
+        "lunar earthshine, blended across a smooth outward feather.");
+
+    regionControlsBox_ = new QWidget(videoBox);
+    regionControlsBox_->setObjectName("resharpenRegionControlsBox");
+    auto* regForm = new QFormLayout(regionControlsBox_);
+    regForm->setContentsMargins(0, 2, 0, 2);
+    regForm->setSpacing(4);
+
+    autoMaskThreshold_ = new QDoubleSpinBox(regionControlsBox_);
+    autoMaskThreshold_->setObjectName("resharpenAutoMaskThreshold");
+    autoMaskThreshold_->setRange(0.002, 0.500);
+    autoMaskThreshold_->setDecimals(3);
+    autoMaskThreshold_->setSingleStep(0.005);
+    autoMaskThreshold_->setValue(0.040);
+    autoMaskThreshold_->setToolTip("Brightness cutoff (fraction of planet peak above sky floor) for Auto bright target. "
+        "Lower values include dimmer outer rings; only the largest connected object is masked so nearby moons stay in "
+        "the outer region.");
+    autoMaskRow_ = makeSliderRow(regionControlsBox_, autoMaskThreshold_, autoMaskSlider_, "resharpenAutoMaskSlider", 0.005, 0.250, 1000.0);
+
+    manualMaskRow_ = new QWidget(regionControlsBox_);
+    auto* manLay = new QVBoxLayout(manualMaskRow_);
+    manLay->setContentsMargins(0, 0, 0, 0);
+    manLay->setSpacing(3);
+    auto* manBtns = new QHBoxLayout();
+    manBtns->setContentsMargins(0, 0, 0, 0);
+    manBtns->setSpacing(4);
+    drawRegionBtn_ = new QToolButton(manualMaskRow_);
+    drawRegionBtn_->setObjectName("resharpenDrawRegion");
+    drawRegionBtn_->setText("Draw region");
+    drawRegionBtn_->setCheckable(true);
+    drawRegionBtn_->setToolTip("Drag on the Before or After preview to draw the inner target ellipse or box (e.g., around Saturn and its rings).");
+    clearRegionBtn_ = new QToolButton(manualMaskRow_);
+    clearRegionBtn_->setObjectName("resharpenClearRegion");
+    clearRegionBtn_->setText("Clear");
+    clearRegionBtn_->setToolTip("Clear the manual target region.");
+    clearRegionBtn_->setEnabled(false);
+    manBtns->addWidget(drawRegionBtn_);
+    manBtns->addWidget(clearRegionBtn_);
+    manBtns->addStretch(1);
+    manualMaskStatus_ = new QLabel("Click Draw region and drag around the planet.", manualMaskRow_);
+    manualMaskStatus_->setObjectName("resharpenManualMaskStatus");
+    manualMaskStatus_->setWordWrap(true);
+    manualMaskStatus_->setStyleSheet("color: #888888;");
+    manLay->addLayout(manBtns);
+    manLay->addWidget(manualMaskStatus_);
+
+    auto* geomRow = new QHBoxLayout();
+    geomRow->setContentsMargins(0, 0, 0, 0);
+    geomRow->setSpacing(6);
+    maskMarginPx_ = new QSpinBox(regionControlsBox_);
+    maskMarginPx_->setObjectName("resharpenMaskMargin");
+    maskMarginPx_->setRange(0, 120);
+    maskMarginPx_->setValue(8);
+    maskMarginPx_->setSuffix(" px");
+    maskMarginPx_->setToolTip("Extra outward padding around the planet/rings before the feather transition begins, "
+        "preventing outer moon boost from creating a halo on the bright limb.");
+    maskFeatherPx_ = new QSpinBox(regionControlsBox_);
+    maskFeatherPx_->setObjectName("resharpenMaskFeather");
+    maskFeatherPx_->setRange(0, 120);
+    maskFeatherPx_->setValue(16);
+    maskFeatherPx_->setSuffix(" px");
+    maskFeatherPx_->setToolTip("Width of the smooth cosine transition from inner planet stretch to outer background/moon stretch.");
+    geomRow->addWidget(new QLabel("Margin:", regionControlsBox_));
+    geomRow->addWidget(maskMarginPx_);
+    geomRow->addWidget(new QLabel("Feather:", regionControlsBox_));
+    geomRow->addWidget(maskFeatherPx_);
+    geomRow->addStretch(1);
+
+    outerAsinh_ = new QDoubleSpinBox(regionControlsBox_);
+    outerAsinh_->setObjectName("resharpenOuterAsinh");
+    outerAsinh_->setRange(0.0, 1000.0);
+    outerAsinh_->setDecimals(1);
+    outerAsinh_->setSingleStep(5.0);
+    outerAsinh_->setValue(80.0);
+    outerAsinh_->setToolTip("Colour-preserving asinh stretch applied outside the target mask to bring out faint moons "
+        "like Titan, Rhea, Dione, Tethys, and Enceladus without affecting the planet disc.");
+
+    outerGain_ = new QDoubleSpinBox(regionControlsBox_);
+    outerGain_->setObjectName("resharpenOuterGain");
+    outerGain_->setRange(0.5, 50.0);
+    outerGain_->setDecimals(1);
+    outerGain_->setSingleStep(0.5);
+    outerGain_->setValue(2.0);
+    outerGain_->setSuffix("×");
+    outerGain_->setToolTip("Linear pre-gain multiplier applied outside the target mask before asinh compression. "
+        "Raise to 4×–15× to pull out very faint moons (such as Enceladus or Mimas) while brighter moons like Titan "
+        "stay smoothly compressed.");
+
+    outerBlackOffset_ = new QDoubleSpinBox(regionControlsBox_);
+    outerBlackOffset_->setObjectName("resharpenOuterBlackOffset");
+    outerBlackOffset_->setRange(0.0, 0.500);
+    outerBlackOffset_->setDecimals(3);
+    outerBlackOffset_->setSingleStep(0.005);
+    outerBlackOffset_->setValue(0.0);
+    outerBlackOffset_->setToolTip("Optional extra black-floor shift applied only outside the mask so strongly stretched "
+        "sky stays dark around faint moons.");
+
+    outerDenoise_ = new QDoubleSpinBox(regionControlsBox_);
+    outerDenoise_->setObjectName("resharpenOuterDenoise");
+    outerDenoise_->setRange(0.0, 1.0);
+    outerDenoise_->setDecimals(2);
+    outerDenoise_->setSingleStep(0.05);
+    outerDenoise_->setValue(0.0);
+    outerDenoise_->setToolTip("Optional light edge-preserving sky smoothing outside the target mask before outer asinh "
+        "stretching (0 = off). Keeps faint sky grain smooth while preserving point-like moons.");
+
+    showMaskOverlay_ = new QCheckBox("Show mask boundary overlay", regionControlsBox_);
+    showMaskOverlay_->setObjectName("resharpenShowMaskOverlay");
+    showMaskOverlay_->setToolTip("Draws the inner target boundary (cyan) and outer feather boundary (amber) on the "
+        "preview so you can tune threshold, margin, and feather accurately (display only, never exported).");
+
+    regForm->addRow("Target threshold", autoMaskRow_);
+    regForm->addRow("Manual shape", manualMaskRow_);
+    regForm->addRow("Transition", geomRow);
+    regForm->addRow("Outer asinh (moons)", makeSliderRow(regionControlsBox_, outerAsinh_, outerAsinhSlider_, "resharpenOuterAsinhSlider", 0.0, 500.0, 10.0));
+    regForm->addRow("Outer gain", makeSliderRow(regionControlsBox_, outerGain_, outerGainSlider_, "resharpenOuterGainSlider", 1.0, 25.0, 10.0));
+    regForm->addRow("Outer black offset", makeSliderRow(regionControlsBox_, outerBlackOffset_, outerBlackSlider_, "resharpenOuterBlackSlider", 0.0, 0.200, 1000.0));
+    regForm->addRow("Outer sky denoise", makeSliderRow(regionControlsBox_, outerDenoise_, outerDenoiseSlider_, "resharpenOuterDenoiseSlider", 0.0, 1.0, 100.0));
+    regForm->addRow(checkboxRowWithHelp(showMaskOverlay_, regionControlsBox_));
+    regionControlsBox_->hide();
     brightnessLevel_ = new QComboBox(videoBox);
     brightnessLevel_->setObjectName("resharpenBrightnessLevel");
     brightnessLevel_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -513,7 +768,11 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     videoForm->addRow(neutralizeBgRow_);
     videoForm->addRow("Black level", makeSliderRow(videoBox, blackLevel_, blackSlider_, "resharpenBlackSlider", 0.00, 0.98, 1000.0));
     videoForm->addRow("White level", makeSliderRow(videoBox, whiteLevel_, whiteSlider_, "resharpenWhiteSlider", 0.02, 1.00, 1000.0));
-    videoForm->addRow("Gamma", makeSliderRow(videoBox, gamma_, gammaSlider_, "resharpenGammaSlider", 0.20, 2.50, 100.0));
+    videoForm->addRow("Stretch curve", stretchCurve_);
+    videoForm->addRow("Gamma", gammaRow_);
+    videoForm->addRow("Asinh stretch", asinhRow_);
+    videoForm->addRow("Region stretch", regionMaskMode_);
+    videoForm->addRow(regionControlsBox_);
     videoForm->addRow("Brightness levelling", brightnessLevel_);
     videoForm->addRow("Quality filter", qualityMode_);
     videoForm->addRow("Filter threshold", qualThreshRow);
@@ -592,8 +851,35 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         updatePreview();
     });
     connect(drawFeatureBoxBtn_, &QToolButton::toggled, this, [this](bool on) {
+        if (on && drawRegionBtn_ && drawRegionBtn_->isChecked())
+        {
+            const QSignalBlocker br(drawRegionBtn_);
+            drawRegionBtn_->setChecked(false);
+        }
         beforeView_->setDragMode(on ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
+        afterView_->setDragMode(PreviewWidget::DragMode::Pan);
         if (on) beforeView_->setDragColour(QColor(PreviewWidget::kLockColour));
+    });
+    connect(drawRegionBtn_, &QToolButton::toggled, this, [this](bool on) {
+        if (on && drawFeatureBoxBtn_ && drawFeatureBoxBtn_->isChecked())
+        {
+            const QSignalBlocker bf(drawFeatureBoxBtn_);
+            drawFeatureBoxBtn_->setChecked(false);
+        }
+        const auto mode = on ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan;
+        beforeView_->setDragMode(mode);
+        afterView_->setDragMode(mode);
+        if (on)
+        {
+            const QColor col("#5ae1ff");
+            beforeView_->setDragColour(col);
+            afterView_->setDragColour(col);
+        }
+    });
+    connect(clearRegionBtn_, &QToolButton::clicked, this, [this] {
+        manualRegion_.reset();
+        updateToneControls();
+        updatePreview();
     });
     connect(clearFeatureBoxBtn_, &QToolButton::clicked, this, [this] {
         realignBox_.reset();
@@ -619,6 +905,11 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         updatePreview();
     });
     connect(beforeView_, &PreviewWidget::regionSelected, this, [this](QRect region) {
+        if (drawRegionBtn_ && drawRegionBtn_->isChecked())
+        {
+            handleManualRegionDrawn(region);
+            return;
+        }
         if (!drawFeatureBoxBtn_->isChecked() || !loadedRaw_) return;
         const QRect clamped = region.intersected(QRect(0, 0, loadedRaw_->width, loadedRaw_->height));
         if (clamped.width() < 16 || clamped.height() < 16) return;
@@ -631,13 +922,63 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         updateRealignControls();
         updatePreview();
     });
+    connect(afterView_, &PreviewWidget::regionSelected, this, [this](QRect region) {
+        if (drawRegionBtn_ && drawRegionBtn_->isChecked())
+            handleManualRegionDrawn(region);
+    });
 
     previewTimer_ = new QTimer(this);
     previewTimer_->setSingleShot(true);
     connect(previewTimer_, &QTimer::timeout, this, &ResharpenDialog::updatePreview);
 
-    for (auto* sb : {radius_, amount_, threshold_, denoise_, blackLevel_, whiteLevel_, gamma_})
+    connect(sharpMethod_, &QComboBox::currentIndexChanged, this, [this] {
+        updateSharpeningControls();
+        if (!updating_) updatePreview();
+    });
+    connect(waveletPreset_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (updating_ || idx <= 0) return;
+        const int presetId = waveletPreset_->currentData().toInt();
+        std::array<double, SharpeningSettings::kWaveletLayers> str{0.0, 0.0, 0.0, 0.0};
+        std::array<double, SharpeningSettings::kWaveletLayers> dn{0.0, 0.0, 0.0, 0.0};
+        if (presetId == 0) { str = {0.60, 1.20, 0.80, 0.30}; dn = {0.35, 0.15, 0.00, 0.00}; }
+        else if (presetId == 1) { str = {1.40, 1.80, 1.00, 0.40}; dn = {0.25, 0.10, 0.00, 0.00}; }
+        else if (presetId == 2) { str = {1.20, 1.00, 0.50, 0.20}; dn = {0.15, 0.05, 0.00, 0.00}; }
+        updating_ = true;
+        for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
+        {
+            waveletStrength_[static_cast<size_t>(i)]->setValue(str[static_cast<size_t>(i)]);
+            waveletDenoise_[static_cast<size_t>(i)]->setValue(dn[static_cast<size_t>(i)]);
+        }
+        waveletPreset_->setCurrentIndex(0);
+        updating_ = false;
+        updatePreview();
+    });
+    for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
+    {
+        connect(waveletStrength_[static_cast<size_t>(i)], &QDoubleSpinBox::valueChanged, this, [this] {
+            if (!updating_) schedulePreviewUpdate();
+        });
+        connect(waveletDenoise_[static_cast<size_t>(i)], &QDoubleSpinBox::valueChanged, this, [this] {
+            if (!updating_) schedulePreviewUpdate();
+        });
+    }
+    connect(sharpenRegionOnly_, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
+
+    for (auto* sb : {radius_, amount_, threshold_, denoise_, blackLevel_, whiteLevel_, gamma_,
+                     asinhStretch_, autoMaskThreshold_, outerAsinh_, outerGain_, outerBlackOffset_, outerDenoise_})
         connect(sb, &QDoubleSpinBox::valueChanged, this, [this] { if (!updating_) schedulePreviewUpdate(); });
+    for (auto* sp : {maskMarginPx_, maskFeatherPx_})
+        connect(sp, &QSpinBox::valueChanged, this, [this] { if (!updating_) schedulePreviewUpdate(); });
+    connect(stretchCurve_, &QComboBox::currentIndexChanged, this, [this] {
+        updateToneControls();
+        if (!updating_) updatePreview();
+    });
+    connect(regionMaskMode_, &QComboBox::currentIndexChanged, this, [this] {
+        updateToneControls();
+        updateSharpeningControls();
+        if (!updating_) updatePreview();
+    });
+    connect(showMaskOverlay_, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
     connect(autoStretch_, &QCheckBox::toggled, this, [this](bool on) {
         blackLevel_->setEnabled(!on);
         blackSlider_->setEnabled(!on);
@@ -654,13 +995,8 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         if (!updating_) updatePreview();
     });
     connect(neutralizeBg_, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
-    connect(rebuildVideoOnly_, &QCheckBox::toggled, this, [this](bool only) {
-        for (QWidget* w : std::initializer_list<QWidget*>{
-                 radius_, radiusSlider_, amount_, amountSlider_,
-                 threshold_, thresholdSlider_, denoise_, denoiseSlider_})
-        {
-            w->setEnabled(!only);
-        }
+    connect(rebuildVideoOnly_, &QCheckBox::toggled, this, [this](bool) {
+        updateSharpeningControls();
         if (!updating_) updatePreview();
     });
     connect(cropOverlap_, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
@@ -743,6 +1079,8 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     blackSlider_->setEnabled(!autoStretch_->isChecked());
     whiteLevel_->setEnabled(!autoStretch_->isChecked());
     whiteSlider_->setEnabled(!autoStretch_->isChecked());
+    updateToneControls();
+    updateSharpeningControls();
     updateQualityFilterControls();
     updateRealignControls();
     installControlHelp(this);
@@ -785,6 +1123,14 @@ void ResharpenDialog::refreshSavedProfiles()
 void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, const VideoToneSettings& tone)
 {
     updating_ = true;
+    const int mIdx = sharpMethod_->findData(static_cast<int>(sharp.method));
+    sharpMethod_->setCurrentIndex(std::max(0, mIdx));
+    for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
+    {
+        waveletStrength_[static_cast<size_t>(i)]->setValue(sharp.waveletStrength[static_cast<size_t>(i)]);
+        waveletDenoise_[static_cast<size_t>(i)]->setValue(sharp.waveletDenoise[static_cast<size_t>(i)]);
+    }
+    sharpenRegionOnly_->setChecked(sharp.sharpenRegionOnly);
     radius_->setValue(sharp.radius);
     amount_->setValue(sharp.amount);
     threshold_->setValue(sharp.threshold);
@@ -797,7 +1143,20 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
     blackSlider_->setEnabled(!tone.autoStretch);
     whiteLevel_->setEnabled(!tone.autoStretch);
     whiteSlider_->setEnabled(!tone.autoStretch);
+    const int cIdx = stretchCurve_->findData(static_cast<int>(tone.stretchCurve));
+    stretchCurve_->setCurrentIndex(std::max(0, cIdx));
     gamma_->setValue(tone.gamma);
+    asinhStretch_->setValue(tone.asinhStretch);
+    const int rIdx = regionMaskMode_->findData(static_cast<int>(tone.regionMaskMode));
+    regionMaskMode_->setCurrentIndex(std::max(0, rIdx));
+    autoMaskThreshold_->setValue(tone.autoMaskThreshold);
+    maskMarginPx_->setValue(tone.maskMarginPx);
+    maskFeatherPx_->setValue(tone.maskFeatherPx);
+    manualRegion_ = tone.manualRegion;
+    outerAsinh_->setValue(tone.outerAsinhStretch);
+    outerGain_->setValue(tone.outerGain);
+    outerBlackOffset_->setValue(tone.outerBlackOffset);
+    outerDenoise_->setValue(tone.outerDenoise);
     const int bIdx = brightnessLevel_->findData(static_cast<int>(tone.brightnessMode));
     brightnessLevel_->setCurrentIndex(std::max(0, bIdx));
     const bool filterActive = (tone.qualityFilterMode == QualityFilterMode::KeepBestPct)
@@ -814,6 +1173,8 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
     }
     if (tone.minQualityRatio > 0.0) minQualityPct_->setValue(tone.minQualityRatio * 100.0);
     if (tone.keepBestPercent < 100.0) keepBestPct_->setValue(tone.keepBestPercent);
+    updateToneControls();
+    updateSharpeningControls();
     updateQualityFilterControls();
     cropOverlap_->setChecked(tone.cropToOverlap);
     fps_->setValue(tone.fps);
@@ -834,6 +1195,7 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     openDirBtn_->setEnabled(QDir(sessionDir_).exists());
 
     sessionOverlap_.reset();
+    manualRegion_.reset();
     const QString profFile = QDir(sessionDir_).filePath("sharpening_profile.json");
     if (QFileInfo::exists(profFile))
     {
@@ -863,9 +1225,13 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         realignMode_->setCurrentIndex(0);
     }
     drawFeatureBoxBtn_->setChecked(false);
+    drawRegionBtn_->setChecked(false);
     beforeView_->setAnchorBox(std::nullopt);
     afterView_->setAnchorBox(std::nullopt);
+    beforeView_->setDetectionOverlay({}, {});
+    afterView_->setDetectionOverlay({}, {});
     beforeView_->setDragMode(PreviewWidget::DragMode::Pan);
+    afterView_->setDragMode(PreviewWidget::DragMode::Pan);
     saveAlignedStacks_->setChecked(false);
     const QSignalBlocker b(stackCombo_);
     stackCombo_->clear();
@@ -939,6 +1305,8 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         statusLabel_->setText("No stacks/ FITS files found in this folder.");
     }
     applyBtn_->setEnabled(!stackFiles_.empty());
+    updateToneControls();
+    updateSharpeningControls();
 }
 
 void ResharpenDialog::loadSelectedStack()
@@ -993,11 +1361,20 @@ void ResharpenDialog::loadSelectedStack()
 SharpeningSettings ResharpenDialog::currentSharpening() const
 {
     SharpeningSettings s;
-    s.preset = amount_->value() <= 0.0 ? SharpeningPreset::Off : SharpeningPreset::Custom;
+    s.method = static_cast<SharpeningMethod>(sharpMethod_->currentData().toInt());
     s.radius = radius_->value();
     s.amount = amount_->value();
     s.threshold = threshold_->value();
     s.denoise = denoise_->value();
+    for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
+    {
+        s.waveletStrength[static_cast<size_t>(i)] = waveletStrength_[static_cast<size_t>(i)]->value();
+        s.waveletDenoise[static_cast<size_t>(i)] = waveletDenoise_[static_cast<size_t>(i)]->value();
+    }
+    s.sharpenRegionOnly = sharpenRegionOnly_->isChecked();
+    s.preset = SharpeningPreset::Custom;
+    if (!s.hasUsm() && !s.hasWavelets() && s.denoise <= 0.0)
+        s.preset = SharpeningPreset::Off;
     const QString sel = profileCombo_->currentData().toString();
     s.profileName = sel.isEmpty() ? QString("Custom") : sel;
     return s;
@@ -1010,7 +1387,18 @@ VideoToneSettings ResharpenDialog::currentTone() const
     v.neutralizeBackground = neutralizeBg_ ? neutralizeBg_->isChecked() : true;
     v.blackLevel = blackLevel_->value();
     v.whiteLevel = std::max(v.blackLevel + 0.01, whiteLevel_->value());
+    v.stretchCurve = static_cast<StretchCurve>(stretchCurve_->currentData().toInt());
     v.gamma = gamma_->value();
+    v.asinhStretch = asinhStretch_->value();
+    v.regionMaskMode = static_cast<RegionMaskMode>(regionMaskMode_->currentData().toInt());
+    v.autoMaskThreshold = autoMaskThreshold_->value();
+    v.maskMarginPx = maskMarginPx_->value();
+    v.maskFeatherPx = maskFeatherPx_->value();
+    v.manualRegion = manualRegion_;
+    v.outerAsinhStretch = outerAsinh_->value();
+    v.outerGain = outerGain_->value();
+    v.outerBlackOffset = outerBlackOffset_->value();
+    v.outerDenoise = outerDenoise_->value();
     v.brightnessMode = static_cast<BrightnessLevellingMode>(brightnessLevel_->currentData().toInt());
     const int qMode = qualityMode_->currentData().toInt();
     if (qMode < 0)
@@ -1152,6 +1540,7 @@ void ResharpenDialog::updatePreview()
     }
 
     // Build the exact linear After stack (reusing sharpened/ when Rebuild video only is checked).
+    lastPreviewCrop_ = crop;
     FitsImage computedAfter;
     const FitsImage* afterFits = nullptr;
     if (rebuildOnly)
@@ -1160,9 +1549,17 @@ void ResharpenDialog::updatePreview()
     }
     else
     {
-        computedAfter = applyLinearSharpening(*baseForAfter, sharp);
+        computedAfter = applyLinearSharpening(*baseForAfter, sharp, &tone);
         afterFits = &computedAfter;
     }
+
+    auto sameMaskSettings = [](const VideoToneSettings& a, const VideoToneSettings& b) {
+        return a.regionMaskMode == b.regionMaskMode
+            && a.autoMaskThreshold == b.autoMaskThreshold
+            && a.maskMarginPx == b.maskMarginPx
+            && a.maskFeatherPx == b.maskFeatherPx
+            && a.manualRegion == b.manualRegion;
+    };
 
     // Use the sharpened highest-quality stack (or re-align reference) for auto-stretch
     // and brightness levelling, matching exportTimelapseFromFits.
@@ -1173,7 +1570,7 @@ void ResharpenDialog::updatePreview()
     {
         if (const FitsImage* refRaw = ensureRealignReferenceLoaded(refIdx))
         {
-            customRefSharp = applyLinearSharpening(*refRaw, sharp);
+            customRefSharp = applyLinearSharpening(*refRaw, sharp, &tone);
             refFits = &customRefSharp;
         }
     }
@@ -1185,10 +1582,12 @@ void ResharpenDialog::updatePreview()
         }
         else
         {
-            if (!cachedBestAppliedValid_ || cachedBestSharpSettings_ != sharp)
+            const bool maskChanged = sharp.sharpenRegionOnly && !sameMaskSettings(cachedBestMaskTone_, tone);
+            if (!cachedBestAppliedValid_ || cachedBestSharpSettings_ != sharp || maskChanged)
             {
-                cachedBestApplied_ = applyLinearSharpening(*bestRaw_, sharp);
+                cachedBestApplied_ = applyLinearSharpening(*bestRaw_, sharp, &tone);
                 cachedBestSharpSettings_ = sharp;
+                cachedBestMaskTone_ = tone;
                 cachedBestAppliedValid_ = true;
             }
             refFits = &*cachedBestApplied_;
@@ -1206,17 +1605,24 @@ void ResharpenDialog::updatePreview()
 
     const bool alignedPixels = refFits->meta.targetPreset != "planet";
 
+    // Before shows the raw unsharpened stack with the main base stretch (no
+    // sharpening, brightness levelling, or dual-region outer moon boost).
+    VideoToneSettings beforeTone = tone;
+    beforeTone.regionMaskMode = RegionMaskMode::Off;
     if (cachedBeforeImg_.isNull() || cachedBeforeBlack_ != black
         || cachedBeforeWhite_ != white || cachedBeforeGamma_ != tone.gamma
+        || cachedBeforeCurve_ != tone.stretchCurve || cachedBeforeAsinh_ != tone.asinhStretch
         || cachedBeforeAutoStretch_ != (tone.autoStretch || useChBlack)
         || cachedBeforeChannelBlack_ != channelBlack
         || cachedBeforeCrop_ != crop)
     {
         cachedBeforeImg_ = toneMapFitsToImage(*loadedRaw_, black, white, tone.gamma, 1.0, crop, 0,
-            nullptr, BrightnessLevellingMode::Off, true, chBlackPtr);
+            nullptr, BrightnessLevellingMode::Off, true, chBlackPtr, &beforeTone);
         cachedBeforeBlack_ = black;
         cachedBeforeWhite_ = white;
         cachedBeforeGamma_ = tone.gamma;
+        cachedBeforeCurve_ = tone.stretchCurve;
+        cachedBeforeAsinh_ = tone.asinhStretch;
         cachedBeforeAutoStretch_ = (tone.autoStretch || useChBlack);
         cachedBeforeChannelBlack_ = channelBlack;
         cachedBeforeCrop_ = crop;
@@ -1224,8 +1630,29 @@ void ResharpenDialog::updatePreview()
     }
 
     const QImage after = toneMapFitsToImage(*afterFits, black, white, tone.gamma, 1.0, crop, 0,
-        refFits, tone.brightnessMode, alignedPixels, chBlackPtr);
+        refFits, tone.brightnessMode, alignedPixels, chBlackPtr, &tone);
     afterView_->setImage(after);
+
+    if (showMaskOverlay_ && showMaskOverlay_->isChecked() && tone.regionMaskMode != RegionMaskMode::Off)
+    {
+        const QImage ov = buildRegionMaskOverlayImage(*afterFits, tone, crop);
+        if (!ov.isNull())
+        {
+            const QRect box(0, 0, ov.width(), ov.height());
+            beforeView_->setDetectionOverlay(ov, box);
+            afterView_->setDetectionOverlay(ov, box);
+        }
+        else
+        {
+            beforeView_->setDetectionOverlay({}, {});
+            afterView_->setDetectionOverlay({}, {});
+        }
+    }
+    else
+    {
+        beforeView_->setDetectionOverlay({}, {});
+        afterView_->setDetectionOverlay({}, {});
+    }
 }
 
 void ResharpenDialog::syncPreviewView(PreviewWidget* target, bool fitToWindow, double zoom, QPointF pan)
@@ -1253,6 +1680,92 @@ void ResharpenDialog::updateZoomControls(double effectiveZoom, bool fitToWindow)
     zoom400Btn_->setChecked(!fitToWindow && std::abs(effectiveZoom - 4.0) < 0.01);
     const int pct = std::max(1, static_cast<int>(std::lround(effectiveZoom * 100.0)));
     zoomReadout_->setText(fitToWindow ? QString("Fit (%1%)").arg(pct) : QString("%1%").arg(pct));
+}
+
+void ResharpenDialog::updateSharpeningControls()
+{
+    if (!sharpMethod_) return;
+    const auto method = static_cast<SharpeningMethod>(sharpMethod_->currentData().toInt());
+    const bool showWavelets = (method != SharpeningMethod::UnsharpMask);
+    const bool showUsm = (method != SharpeningMethod::Wavelets);
+    const bool rebuildOnly = rebuildVideoOnly_ && rebuildVideoOnly_->isChecked() && !isRealignActive();
+    const bool hasRegion = regionMaskMode_
+        && static_cast<RegionMaskMode>(regionMaskMode_->currentData().toInt()) != RegionMaskMode::Off;
+
+    waveletsBox_->setVisible(showWavelets);
+    usmBox_->setVisible(showUsm);
+    sharpenRegionOnlyRow_->setVisible(hasRegion);
+
+    sharpMethod_->setEnabled(!rebuildOnly);
+    waveletPreset_->setEnabled(!rebuildOnly && showWavelets);
+    for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
+    {
+        waveletStrength_[static_cast<size_t>(i)]->setEnabled(!rebuildOnly && showWavelets);
+        waveletStrengthSlider_[static_cast<size_t>(i)]->setEnabled(!rebuildOnly && showWavelets);
+        waveletDenoise_[static_cast<size_t>(i)]->setEnabled(!rebuildOnly && showWavelets);
+    }
+    for (QWidget* w : std::initializer_list<QWidget*>{
+             radius_, radiusSlider_, amount_, amountSlider_})
+        w->setEnabled(!rebuildOnly && showUsm);
+    for (QWidget* w : std::initializer_list<QWidget*>{
+             threshold_, thresholdSlider_, denoise_, denoiseSlider_})
+        w->setEnabled(!rebuildOnly);
+    sharpenRegionOnly_->setEnabled(!rebuildOnly && hasRegion);
+}
+
+void ResharpenDialog::updateToneControls()
+{
+    if (!stretchCurve_ || !regionMaskMode_) return;
+    const auto curve = static_cast<StretchCurve>(stretchCurve_->currentData().toInt());
+    const bool isAsinh = (curve == StretchCurve::Asinh);
+    if (auto* form = qobject_cast<QFormLayout*>(gammaRow_->parentWidget()->layout()))
+    {
+        form->setRowVisible(gammaRow_, !isAsinh);
+        form->setRowVisible(asinhRow_, isAsinh);
+    }
+
+    const auto maskMode = static_cast<RegionMaskMode>(regionMaskMode_->currentData().toInt());
+    const bool maskOn = (maskMode != RegionMaskMode::Off);
+    const bool isAuto = (maskMode == RegionMaskMode::AutoBrightTarget);
+    const bool isManual = (maskMode == RegionMaskMode::ManualEllipse || maskMode == RegionMaskMode::ManualBox);
+    regionControlsBox_->setVisible(maskOn);
+    if (auto* regForm = qobject_cast<QFormLayout*>(regionControlsBox_->layout()))
+    {
+        regForm->setRowVisible(autoMaskRow_, isAuto);
+        regForm->setRowVisible(manualMaskRow_, isManual);
+    }
+    if (!isManual && drawRegionBtn_->isChecked())
+        drawRegionBtn_->setChecked(false);
+    drawRegionBtn_->setEnabled(isManual && !stackFiles_.empty());
+    clearRegionBtn_->setEnabled(isManual && manualRegion_.has_value());
+    if (isManual)
+    {
+        if (manualRegion_)
+        {
+            const QString shape = (maskMode == RegionMaskMode::ManualEllipse) ? "Ellipse" : "Box";
+            manualMaskStatus_->setText(QString("%1: %2×%3 px at (%4, %5)")
+                .arg(shape).arg(manualRegion_->width()).arg(manualRegion_->height())
+                .arg(manualRegion_->x()).arg(manualRegion_->y()));
+        }
+        else
+        {
+            manualMaskStatus_->setText("Click Draw region and drag around the planet.");
+        }
+    }
+}
+
+void ResharpenDialog::handleManualRegionDrawn(QRect region)
+{
+    if (!loadedRaw_) return;
+    QRect full = (lastPreviewCrop_.isValid() && !lastPreviewCrop_.isEmpty())
+        ? region.translated(lastPreviewCrop_.topLeft())
+        : region;
+    full = full.intersected(QRect(0, 0, loadedRaw_->width, loadedRaw_->height));
+    if (full.width() < 8 || full.height() < 8) return;
+    manualRegion_ = full;
+    drawRegionBtn_->setChecked(false);
+    updateToneControls();
+    updatePreview();
 }
 
 void ResharpenDialog::updateQualityFilterControls()
@@ -1498,6 +2011,10 @@ void ResharpenDialog::setBusy(bool busy)
         && stackCombo_->currentIndex() >= 0 && stackCombo_->currentIndex() != effectiveRealignRefIndex());
     correctRotation_->setEnabled(!busy);
     saveAlignedStacks_->setEnabled(!busy);
+    drawRegionBtn_->setEnabled(!busy && !stackFiles_.empty()
+        && (static_cast<RegionMaskMode>(regionMaskMode_->currentData().toInt()) == RegionMaskMode::ManualEllipse
+            || static_cast<RegionMaskMode>(regionMaskMode_->currentData().toInt()) == RegionMaskMode::ManualBox));
+    clearRegionBtn_->setEnabled(!busy && manualRegion_.has_value());
     cancelBtn_->setEnabled(busy);
 }
 
@@ -1508,6 +2025,13 @@ void ResharpenDialog::onApplyAll()
     if (mode == StackRealignMode::FeatureBox && !realignBox_.has_value())
     {
         statusLabel_->setText("Draw a feature box on the Before preview first, or switch Re-align mode to Off / Auto multi-point.");
+        return;
+    }
+    const VideoToneSettings preTone = currentTone();
+    if ((preTone.regionMaskMode == RegionMaskMode::ManualEllipse || preTone.regionMaskMode == RegionMaskMode::ManualBox)
+        && !preTone.manualRegion.has_value())
+    {
+        statusLabel_->setText("Draw a target region on the preview first, or switch Region stretch to Auto bright target / Off.");
         return;
     }
     if (worker_.joinable()) worker_.join();

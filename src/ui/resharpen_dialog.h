@@ -63,6 +63,8 @@ private:
     void syncPreviewView(PreviewWidget* target, bool fitToWindow, double zoom, QPointF pan);
     void updateZoomControls(double effectiveZoom, bool fitToWindow);
     void updateQualityFilterControls();
+    void updateSharpeningControls();
+    void updateToneControls();
     void refreshQualityFilter();
     void stepDroppedStack(int direction);
     void onStackTableItemChanged(QTableWidgetItem* item);
@@ -73,6 +75,7 @@ private:
     [[nodiscard]] const FitsImage* ensureRealignReferenceLoaded(int refIdx);
     void updateRealignControls();
     void invalidateRealignCache();
+    void handleManualRegionDrawn(QRect region);
 
     QString timelapsesRoot_;
     QString sessionDir_;
@@ -89,6 +92,7 @@ private:
     std::optional<FitsImage> bestSharpened_;
     std::optional<FitsImage> cachedBestApplied_;
     SharpeningSettings cachedBestSharpSettings_;
+    VideoToneSettings cachedBestMaskTone_;
     bool cachedBestAppliedValid_{false};
     std::vector<SavedSharpeningProfile> savedProfiles_;
     bool updating_{false};
@@ -96,9 +100,13 @@ private:
     double cachedBeforeBlack_{-1.0};
     double cachedBeforeWhite_{-1.0};
     double cachedBeforeGamma_{-1.0};
+    StretchCurve cachedBeforeCurve_{StretchCurve::Gamma};
+    double cachedBeforeAsinh_{-1.0};
     std::array<double, 3> cachedBeforeChannelBlack_{-1.0, -1.0, -1.0};
     bool cachedBeforeAutoStretch_{false};
     QRect cachedBeforeCrop_;
+    QRect lastPreviewCrop_;
+    std::optional<QRect> manualRegion_;
 
     std::optional<QRect> realignBox_;
     int realignRefIndex_{-1};
@@ -131,6 +139,13 @@ private:
     QCheckBox* saveAlignedStacks_{nullptr};
     QLabel* realignStatus_{nullptr};
 
+    QComboBox* sharpMethod_{nullptr};
+    QWidget* waveletsBox_{nullptr};
+    QComboBox* waveletPreset_{nullptr};
+    std::array<QDoubleSpinBox*, SharpeningSettings::kWaveletLayers> waveletStrength_{};
+    std::array<QSlider*, SharpeningSettings::kWaveletLayers> waveletStrengthSlider_{};
+    std::array<QDoubleSpinBox*, SharpeningSettings::kWaveletLayers> waveletDenoise_{};
+    QWidget* usmBox_{nullptr};
     QDoubleSpinBox* radius_{nullptr};
     QSlider* radiusSlider_{nullptr};
     QDoubleSpinBox* amount_{nullptr};
@@ -139,6 +154,8 @@ private:
     QSlider* thresholdSlider_{nullptr};
     QDoubleSpinBox* denoise_{nullptr};
     QSlider* denoiseSlider_{nullptr};
+    QWidget* sharpenRegionOnlyRow_{nullptr};
+    QCheckBox* sharpenRegionOnly_{nullptr};
 
     QCheckBox* autoStretch_{nullptr};
     QWidget* neutralizeBgRow_{nullptr};
@@ -147,8 +164,33 @@ private:
     QSlider* blackSlider_{nullptr};
     QDoubleSpinBox* whiteLevel_{nullptr};
     QSlider* whiteSlider_{nullptr};
+    QComboBox* stretchCurve_{nullptr};
+    QWidget* gammaRow_{nullptr};
     QDoubleSpinBox* gamma_{nullptr};
     QSlider* gammaSlider_{nullptr};
+    QWidget* asinhRow_{nullptr};
+    QDoubleSpinBox* asinhStretch_{nullptr};
+    QSlider* asinhSlider_{nullptr};
+    QComboBox* regionMaskMode_{nullptr};
+    QWidget* regionControlsBox_{nullptr};
+    QWidget* autoMaskRow_{nullptr};
+    QDoubleSpinBox* autoMaskThreshold_{nullptr};
+    QSlider* autoMaskSlider_{nullptr};
+    QWidget* manualMaskRow_{nullptr};
+    QToolButton* drawRegionBtn_{nullptr};
+    QToolButton* clearRegionBtn_{nullptr};
+    QLabel* manualMaskStatus_{nullptr};
+    QSpinBox* maskMarginPx_{nullptr};
+    QSpinBox* maskFeatherPx_{nullptr};
+    QDoubleSpinBox* outerAsinh_{nullptr};
+    QSlider* outerAsinhSlider_{nullptr};
+    QDoubleSpinBox* outerGain_{nullptr};
+    QSlider* outerGainSlider_{nullptr};
+    QDoubleSpinBox* outerBlackOffset_{nullptr};
+    QSlider* outerBlackSlider_{nullptr};
+    QDoubleSpinBox* outerDenoise_{nullptr};
+    QSlider* outerDenoiseSlider_{nullptr};
+    QCheckBox* showMaskOverlay_{nullptr};
     QComboBox* brightnessLevel_{nullptr};
     QComboBox* qualityMode_{nullptr};
     QDoubleSpinBox* minQualityPct_{nullptr};

@@ -236,6 +236,7 @@ private slots:
     void workspaceModesHaveDistinctVisualsAndHeaders();
     void histogramKeepsCompactDefaultAndPerModeResizedHeight();
     void excludedMaskAvailabilityNoiseLegendAndLockControls();
+    void resharpenWaveletsAsinhAndDualRegionControls();
 };
 
 // No source at start; View → Testing tools offers the synthetic source and the
@@ -5812,6 +5813,125 @@ void UiTest::excludedMaskAvailabilityNoiseLegendAndLockControls()
     QApplication::processEvents();
     QVERIFY(!clearLock->isVisible());
     window.findChild<QPushButton*>("stopButton")->click();
+}
+
+void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString sessionDir = tmp.filePath("saturn_session");
+    const QString stacksDir = QDir(sessionDir).filePath("stacks");
+    QVERIFY(QDir().mkpath(stacksDir));
+
+    // Create 2 synthetic RGB Saturn + faint moon FITS stacks.
+    const int w = 160, h = 120;
+    const size_t n = static_cast<size_t>(w) * h;
+    for (int k = 0; k < 2; ++k)
+    {
+        FitsImage img;
+        img.width = w;
+        img.height = h;
+        img.channels = 3;
+        img.meta.targetPreset = "planet";
+        img.meta.qualityScore = 0.05 + 0.002 * k;
+        img.pixels.assign(3 * n, 0.0005f);
+        for (int y = 0; y < h; ++y)
+        {
+            for (int x = 0; x < w; ++x)
+            {
+                const double dx = x - w * 0.5;
+                const double dy = y - h * 0.5;
+                const size_t idx = static_cast<size_t>(y) * w + x;
+                const double r = std::hypot(dx / 16.0, dy / 14.0);
+                if (r < 1.0)
+                {
+                    const float g = static_cast<float>(0.85 * std::sqrt(1.0 - r * r));
+                    img.pixels[idx] = g * 0.95f;
+                    img.pixels[n + idx] = g * 0.78f;
+                    img.pixels[2 * n + idx] = g * 0.45f;
+                }
+                const double dm = std::hypot(x - 24.0, y - 60.0);
+                if (dm < 4.0)
+                {
+                    const float m = static_cast<float>(0.008 * std::exp(-0.5 * dm * dm / 1.5));
+                    img.pixels[idx] += m; img.pixels[n + idx] += m; img.pixels[2 * n + idx] += m;
+                }
+            }
+        }
+        QString err;
+        QVERIFY2(writeFitsFloat(QDir(stacksDir).filePath(QString("000%1_test.fits").arg(k + 1)), img, err), qPrintable(err));
+    }
+
+    ResharpenDialog dlg(tmp.path(), sessionDir);
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+
+    auto* methodCombo = dlg.findChild<QComboBox*>("resharpenSharpMethod");
+    auto* wavBox = dlg.findChild<QWidget*>("resharpenWaveletsBox");
+    auto* usmBox = dlg.findChild<QWidget*>("resharpenUsmBox");
+    auto* wavPreset = dlg.findChild<QComboBox*>("resharpenWaveletPreset");
+    auto* wavL2 = dlg.findChild<QDoubleSpinBox*>("resharpenWaveletL2");
+    auto* sharpRegOnly = dlg.findChild<QCheckBox*>("resharpenSharpenRegionOnly");
+    auto* stretchCurve = dlg.findChild<QComboBox*>("resharpenStretchCurve");
+    auto* asinhSpin = dlg.findChild<QDoubleSpinBox*>("resharpenAsinh");
+    auto* regionMode = dlg.findChild<QComboBox*>("resharpenRegionMaskMode");
+    auto* regionBox = dlg.findChild<QWidget*>("resharpenRegionControlsBox");
+    auto* drawRegion = dlg.findChild<QToolButton*>("resharpenDrawRegion");
+    auto* outerAsinh = dlg.findChild<QDoubleSpinBox*>("resharpenOuterAsinh");
+    auto* showMask = dlg.findChild<QCheckBox*>("resharpenShowMaskOverlay");
+    auto* afterView = dlg.findChild<PreviewWidget*>("resharpenAfter");
+    auto* applyBtn = dlg.findChild<QPushButton*>("resharpenApply");
+    auto* statusLbl = dlg.findChild<QLabel*>("resharpenStatus");
+    QVERIFY(methodCombo && wavBox && usmBox && wavPreset && wavL2 && sharpRegOnly
+        && stretchCurve && asinhSpin && regionMode && regionBox && drawRegion
+        && outerAsinh && showMask && afterView && applyBtn && statusLbl);
+
+    // Default: USM visible, Wavelets hidden, dual-region hidden.
+    QVERIFY(usmBox->isVisible() && !wavBox->isVisible() && !regionBox->isVisible() && !sharpRegOnly->isVisible());
+
+    // Switch to Wavelets and load "Saturn / planet smooth" starter preset.
+    methodCombo->setCurrentIndex(methodCombo->findData(static_cast<int>(SharpeningMethod::Wavelets)));
+    QApplication::processEvents();
+    QVERIFY(wavBox->isVisible() && !usmBox->isVisible());
+    wavPreset->setCurrentIndex(1); // Saturn / planet smooth
+    QVERIFY(wavL2->value() > 1.0);
+
+    // Switch to Wavelets + USM -> both visible.
+    methodCombo->setCurrentIndex(methodCombo->findData(static_cast<int>(SharpeningMethod::WaveletsAndUsm)));
+    QApplication::processEvents();
+    QVERIFY(wavBox->isVisible() && usmBox->isVisible());
+
+    // Switch stretch curve to Asinh and enable Auto bright target dual-region stretch.
+    stretchCurve->setCurrentIndex(stretchCurve->findData(static_cast<int>(StretchCurve::Asinh)));
+    asinhSpin->setValue(15.0);
+    regionMode->setCurrentIndex(regionMode->findData(static_cast<int>(RegionMaskMode::AutoBrightTarget)));
+    QApplication::processEvents();
+    QVERIFY(regionBox->isVisible() && sharpRegOnly->isVisible());
+    sharpRegOnly->setChecked(true);
+    outerAsinh->setValue(200.0);
+    showMask->setChecked(true);
+    QApplication::processEvents();
+
+    // Switch to Manual ellipse and drag a region on the After preview.
+    regionMode->setCurrentIndex(regionMode->findData(static_cast<int>(RegionMaskMode::ManualEllipse)));
+    QApplication::processEvents();
+    QVERIFY(drawRegion->isEnabled());
+    drawRegion->setChecked(true);
+    const QRect imgRect = afterView->imageRect();
+    QVERIFY(!imgRect.isEmpty());
+    const QPoint p0(imgRect.center().x() - imgRect.width() / 5, imgRect.center().y() - imgRect.height() / 5);
+    const QPoint p1(imgRect.center().x() + imgRect.width() / 5, imgRect.center().y() + imgRect.height() / 5);
+    QTest::mousePress(afterView, Qt::LeftButton, Qt::NoModifier, p0);
+    QTest::mouseMove(afterView, p1);
+    QTest::mouseRelease(afterView, Qt::LeftButton, Qt::NoModifier, p1);
+    QApplication::processEvents();
+    QVERIFY(!drawRegion->isChecked());
+    QVERIFY(dlg.findChild<QLabel*>("resharpenManualMaskStatus")->text().startsWith("Ellipse:"));
+
+    // Re-generate time-lapse end-to-end with wavelets + asinh + dual-region manual ellipse.
+    dlg.findChild<QCheckBox*>("resharpenWriteMp4")->setChecked(true);
+    applyBtn->click();
+    QTRY_VERIFY_WITH_TIMEOUT(statusLbl->text().startsWith("Done:"), 20000);
 }
 
 int main(int argc, char** argv)

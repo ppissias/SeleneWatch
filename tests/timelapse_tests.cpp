@@ -251,6 +251,7 @@ private slots:
     void rawSerRetainsOnlyKeptFramesAndWorkerDebayers();
     void autoStretchNeutralizesAdditiveBlueSkyWithoutWashingOutRedPlanet();
     void moonAlignmentRejectsBogusRotationOnLowContrastSmallAnchor();
+    void waveletSharpeningAsinhAndDualRegionSaturnMoons();
     void rotatedMoonInscribedOverlapHasNoBlackCorners();
     void guidingRecoveryCloudBaselineAndMissedWindows();
     void fitsBitpixStrictValidationAndConsistentScaling();
@@ -3302,6 +3303,239 @@ void TimelapseTests::moonAlignmentRejectsBogusRotationOnLowContrastSmallAnchor()
         qPrintable(QString("Unexpected rotation spin-out: %1 deg").arg(aligned.rotationDeg)));
     QVERIFY2(std::abs(aligned.shiftX - 18.0) < 1.5 && std::abs(aligned.shiftY - (-12.0)) < 1.5,
         qPrintable(QString("Unexpected shift: (%1, %2)").arg(aligned.shiftX).arg(aligned.shiftY)));
+}
+
+void TimelapseTests::waveletSharpeningAsinhAndDualRegionSaturnMoons()
+{
+    // 1. Settings JSON round-trip and backward compatibility with legacy profiles.
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    SharpeningSettings s;
+    s.preset = SharpeningPreset::Custom;
+    s.method = SharpeningMethod::WaveletsAndUsm;
+    s.radius = 1.6;
+    s.amount = 0.5;
+    s.threshold = 0.002;
+    s.denoise = 0.1;
+    s.waveletStrength = {0.8, 1.5, 0.9, 0.3};
+    s.waveletDenoise = {0.35, 0.15, 0.05, 0.0};
+    s.sharpenRegionOnly = true;
+    s.profileName = "Saturn Moons";
+
+    VideoToneSettings v;
+    v.autoStretch = false;
+    v.blackLevel = 0.0;
+    v.whiteLevel = 0.95;
+    v.stretchCurve = StretchCurve::Asinh;
+    v.asinhStretch = 12.0;
+    v.regionMaskMode = RegionMaskMode::ManualEllipse;
+    v.autoMaskThreshold = 0.035;
+    v.maskMarginPx = 10;
+    v.maskFeatherPx = 18;
+    v.manualRegion = QRect(70, 55, 100, 70);
+    v.outerAsinhStretch = 220.0;
+    v.outerGain = 4.5;
+    v.outerBlackOffset = 0.004;
+    v.outerDenoise = 0.25;
+
+    QString err;
+    const QString profPath = tmp.filePath("saturn_profile.json");
+    QVERIFY2(saveProfileJson(profPath, s, v, err), qPrintable(err));
+    SharpeningSettings loadedS;
+    VideoToneSettings loadedV;
+    QVERIFY2(loadProfileJson(profPath, loadedS, loadedV, err), qPrintable(err));
+    QCOMPARE(loadedS, s);
+    QCOMPARE(loadedV, v);
+
+    // 2. Build a synthetic RGB Saturn (golden globe + rings + faint equatorial band)
+    //    with two faint moons (Titan + Enceladus) in dark sky with slight grain.
+    const int w = 240, h = 180;
+    const size_t n = static_cast<size_t>(w) * h;
+    FitsImage saturn;
+    saturn.width = w;
+    saturn.height = h;
+    saturn.channels = 3;
+    saturn.meta.targetPreset = "planet";
+    saturn.pixels.assign(3 * n, 0.0f);
+
+    const double cx = w * 0.5, cy = h * 0.5;
+    const int titanX = 36, titanY = 92;
+    const int encX = 204, encY = 86;
+    auto addRgb = [&](int x, int y, double r, double g, double b) {
+        const size_t idx = static_cast<size_t>(y) * w + x;
+        saturn.pixels[idx] = static_cast<float>(std::clamp(saturn.pixels[idx] + r, 0.0, 1.0));
+        saturn.pixels[n + idx] = static_cast<float>(std::clamp(saturn.pixels[n + idx] + g, 0.0, 1.0));
+        saturn.pixels[2 * n + idx] = static_cast<float>(std::clamp(saturn.pixels[2 * n + idx] + b, 0.0, 1.0));
+    };
+
+    uint32_t seed = 1337u;
+    auto nextNoise = [&]() -> double {
+        seed = seed * 1664525u + 1013904223u;
+        return ((seed >> 16) & 0xFFFF) / 65535.0 - 0.5;
+    };
+
+    for (int y = 0; y < h; ++y)
+    {
+        for (int x = 0; x < w; ++x)
+        {
+            const double dx = x - cx;
+            const double dy = y - cy;
+            // Subtle sky grain (0.0005 base +/- 0.0002)
+            const double sky = 0.0005 + 0.0003 * nextNoise();
+            double r = sky, g = sky, b = sky;
+
+            // Rings ellipse (tilted horizontal wide ellipse, Cassini gap at re=0.72)
+            const double re = std::hypot(dx / 38.0, dy / 11.0);
+            if (re >= 0.52 && re <= 1.0)
+            {
+                const double cassini = 1.0 - 0.55 * std::exp(-std::pow((re - 0.74) / 0.04, 2));
+                const double ring = 0.62 * cassini;
+                r += ring * 0.92; g += ring * 0.80; b += ring * 0.58;
+            }
+            // Planet globe with subtle equatorial cloud bands
+            const double rp = std::hypot(dx / 18.0, dy / 16.0);
+            if (rp <= 1.0)
+            {
+                const double limb = std::sqrt(std::max(0.0, 1.0 - rp * rp));
+                const double band = 1.0 + 0.12 * std::cos(dy * 0.95);
+                const double globe = 0.85 * limb * band;
+                r = sky + globe * 0.95; g = sky + globe * 0.76; b = sky + globe * 0.44;
+            }
+            // Faint moons outside the planet/rings
+            const double dTitan = std::hypot(x - titanX, y - titanY);
+            if (dTitan < 5.0)
+            {
+                const double m = 0.018 * std::exp(-0.5 * dTitan * dTitan / 1.8);
+                r += m * 0.95; g += m * 0.82; b += m * 0.55;
+            }
+            const double dEnc = std::hypot(x - encX, y - encY);
+            if (dEnc < 5.0)
+            {
+                const double m = 0.006 * std::exp(-0.5 * dEnc * dEnc / 1.6);
+                r += m; g += m; b += m;
+            }
+            addRgb(x, y, r, g, b);
+        }
+    }
+
+    // 3. Wavelet identity check (all 0 strength and 0 denoise -> unchanged).
+    SharpeningSettings wavFlat;
+    wavFlat.preset = SharpeningPreset::Custom;
+    wavFlat.method = SharpeningMethod::Wavelets;
+    wavFlat.threshold = 0.0;
+    const FitsImage flatOut = applyLinearSharpening(saturn, wavFlat);
+    double maxDiff = 0.0;
+    for (size_t i = 0; i < saturn.pixels.size(); ++i)
+        maxDiff = std::max<double>(maxDiff, std::abs(flatOut.pixels[i] - saturn.pixels[i]));
+    QVERIFY2(maxDiff < 1e-4, qPrintable(QString("Wavelet identity drift: %1").arg(maxDiff)));
+
+    // 4. Wavelet sharpening with sharpenRegionOnly boosts Saturn's band contrast
+    //    while keeping the outer moon/sky region completely untouched.
+    VideoToneSettings autoDual;
+    autoDual.autoStretch = false;
+    autoDual.blackLevel = 0.0;
+    autoDual.whiteLevel = 1.0;
+    autoDual.stretchCurve = StretchCurve::Gamma;
+    autoDual.gamma = 1.0;
+    autoDual.regionMaskMode = RegionMaskMode::AutoBrightTarget;
+    autoDual.autoMaskThreshold = 0.04;
+    autoDual.maskMarginPx = 6;
+    autoDual.maskFeatherPx = 14;
+    autoDual.outerAsinhStretch = 250.0;
+
+    SharpeningSettings wavSaturn;
+    wavSaturn.preset = SharpeningPreset::Custom;
+    wavSaturn.method = SharpeningMethod::Wavelets;
+    wavSaturn.threshold = 0.0;
+    wavSaturn.waveletStrength = {0.8, 1.5, 0.8, 0.2};
+    wavSaturn.waveletDenoise = {0.3, 0.1, 0.0, 0.0};
+    wavSaturn.sharpenRegionOnly = true;
+
+    const FitsImage sharpSaturn = applyLinearSharpening(saturn, wavSaturn, &autoDual);
+    // Band contrast along globe center column increases.
+    auto globeBandStd = [&](const FitsImage& f) {
+        double mean = 0.0, m2 = 0.0;
+        int cnt = 0;
+        for (int dy = -8; dy <= 8; ++dy)
+        {
+            const float val = f.pixels[static_cast<size_t>(h / 2 + dy) * w + (w / 2)];
+            mean += val; ++cnt;
+        }
+        mean /= cnt;
+        for (int dy = -8; dy <= 8; ++dy)
+        {
+            const double d = f.pixels[static_cast<size_t>(h / 2 + dy) * w + (w / 2)] - mean;
+            m2 += d * d;
+        }
+        return std::sqrt(m2 / cnt);
+    };
+    QVERIFY2(globeBandStd(sharpSaturn) > globeBandStd(saturn) * 1.15,
+        qPrintable(QString("Wavelet band contrast did not rise: raw=%1 sharp=%2")
+            .arg(globeBandStd(saturn)).arg(globeBandStd(sharpSaturn))));
+    // Outer moon pixel is untouched when sharpenRegionOnly is true.
+    const size_t encIdx = static_cast<size_t>(encY) * w + encX;
+    QVERIFY2(std::abs(sharpSaturn.pixels[encIdx] - saturn.pixels[encIdx]) < 1e-6,
+        "Outer moon should be completely untouched when sharpenRegionOnly is active");
+
+    // 5. Linear baseline vs AutoBrightTarget dual-region stretch:
+    //    Saturn stays crisp & golden while Enceladus jumps >10x in brightness!
+    VideoToneSettings linearTone = autoDual;
+    linearTone.regionMaskMode = RegionMaskMode::Off;
+    const QImage linearImg = toneMapFitsToImage(sharpSaturn, 0.0, 1.0, 1.0, 1.0, {}, 0,
+        nullptr, BrightnessLevellingMode::Off, true, nullptr, &linearTone);
+    const QImage dualImg = toneMapFitsToImage(sharpSaturn, 0.0, 1.0, 1.0, 1.0, {}, 0,
+        nullptr, BrightnessLevellingMode::Off, true, nullptr, &autoDual);
+
+    const QColor linSaturn = linearImg.pixelColor(w / 2, h / 2);
+    const QColor dualSaturn = dualImg.pixelColor(w / 2, h / 2);
+    const QColor linEnc = linearImg.pixelColor(encX, encY);
+    const QColor dualEnc = dualImg.pixelColor(encX, encY);
+    const QColor dualSky = dualImg.pixelColor(10, 10);
+
+    QCOMPARE(dualSaturn, linSaturn); // Inner planet disc strictly untouched by outer moon boost!
+    QVERIFY2(dualSaturn.red() > dualSaturn.green() && dualSaturn.green() > dualSaturn.blue(),
+        qPrintable(QString("Saturn must stay warm golden, got RGB(%1,%2,%3)")
+            .arg(dualSaturn.red()).arg(dualSaturn.green()).arg(dualSaturn.blue())));
+    QVERIFY2(linEnc.red() <= 5 && dualEnc.red() >= 60,
+        qPrintable(QString("Enceladus lift failed: linear=%1 dual=%2").arg(linEnc.red()).arg(dualEnc.red())));
+    QVERIFY2(dualSky.red() < 30,
+        qPrintable(QString("Sky should stay dark, got %1").arg(dualSky.red())));
+
+    // 6. Mask overlay image renders non-transparent inner (cyan) and outer (amber) contours.
+    const QImage maskOverlay = buildRegionMaskOverlayImage(sharpSaturn, autoDual);
+    QCOMPARE(maskOverlay.size(), QSize(w, h));
+    int cyanCount = 0, amberCount = 0;
+    for (int y = 0; y < h; ++y)
+    {
+        for (int x = 0; x < w; ++x)
+        {
+            const QColor c = maskOverlay.pixelColor(x, y);
+            if (c.alpha() > 180 && c.blue() > 200) ++cyanCount;
+            else if (c.alpha() > 180 && c.red() > 200 && c.blue() < 150) ++amberCount;
+        }
+    }
+    QVERIFY2(cyanCount > 40 && amberCount > 40,
+        qPrintable(QString("Expected cyan & amber mask contours, got cyan=%1 amber=%2").arg(cyanCount).arg(amberCount)));
+
+    // 7. ManualEllipse with crop offset preserves planet and lifts Enceladus cleanly,
+    //    and fitsToSerFrame(stretch=true) matches dual-region boost.
+    VideoToneSettings manualDual = autoDual;
+    manualDual.regionMaskMode = RegionMaskMode::ManualEllipse;
+    manualDual.manualRegion = QRect(76, 70, 88, 40);
+    const QRect crop(16, 10, 208, 160);
+    const QImage manualImg = toneMapFitsToImage(sharpSaturn, 0.0, 1.0, 1.0, 1.0, crop, 0,
+        nullptr, BrightnessLevellingMode::Off, true, nullptr, &manualDual);
+    const QColor manSaturn = manualImg.pixelColor(w / 2 - crop.x(), h / 2 - crop.y());
+    const QColor manEnc = manualImg.pixelColor(encX - crop.x(), encY - crop.y());
+    QCOMPARE(manSaturn, linSaturn);
+    QVERIFY2(manEnc.red() >= 60, qPrintable(QString("Cropped ManualEllipse Enceladus=%1").arg(manEnc.red())));
+
+    const Frame serFrame = fitsToSerFrame(sharpSaturn, /*stretch=*/true, 0.0, 1.0, 1.0, crop,
+        nullptr, BrightnessLevellingMode::Off, true, nullptr, &manualDual);
+    QCOMPARE(serFrame.width, crop.width());
+    QCOMPARE(serFrame.height, crop.height());
+    const size_t serEncOff = (static_cast<size_t>(encY - crop.y()) * crop.width() + (encX - crop.x())) * 3;
+    QVERIFY2(serFrame.data[serEncOff] >= 60, qPrintable(QString("Stretched SER Enceladus=%1").arg(serFrame.data[serEncOff])));
 }
 
 QTEST_MAIN(TimelapseTests)

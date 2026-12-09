@@ -2,6 +2,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QSettings>
@@ -32,6 +33,39 @@ const char* sharpeningPresetName(SharpeningPreset preset)
     return "mild";
 }
 
+const char* sharpeningMethodName(SharpeningMethod method)
+{
+    switch (method)
+    {
+    case SharpeningMethod::UnsharpMask: return "unsharp_mask";
+    case SharpeningMethod::Wavelets: return "wavelets";
+    case SharpeningMethod::WaveletsAndUsm: return "wavelets_and_usm";
+    }
+    return "unsharp_mask";
+}
+
+const char* stretchCurveName(StretchCurve curve)
+{
+    switch (curve)
+    {
+    case StretchCurve::Gamma: return "gamma";
+    case StretchCurve::Asinh: return "asinh";
+    }
+    return "gamma";
+}
+
+const char* regionMaskModeName(RegionMaskMode mode)
+{
+    switch (mode)
+    {
+    case RegionMaskMode::Off: return "off";
+    case RegionMaskMode::AutoBrightTarget: return "auto_bright_target";
+    case RegionMaskMode::ManualEllipse: return "manual_ellipse";
+    case RegionMaskMode::ManualBox: return "manual_box";
+    }
+    return "off";
+}
+
 const char* brightnessLevellingModeName(BrightnessLevellingMode mode)
 {
     switch (mode)
@@ -54,12 +88,37 @@ const char* qualityFilterModeName(QualityFilterMode mode)
     return "local_median";
 }
 
+bool SharpeningSettings::hasWavelets() const
+{
+    if (preset == SharpeningPreset::Off || method == SharpeningMethod::UnsharpMask) return false;
+    for (int i = 0; i < kWaveletLayers; ++i)
+    {
+        if (waveletStrength[static_cast<size_t>(i)] > 0.0 || waveletDenoise[static_cast<size_t>(i)] > 0.0)
+            return true;
+    }
+    return false;
+}
+
+bool SharpeningSettings::hasUsm() const
+{
+    return preset != SharpeningPreset::Off && method != SharpeningMethod::Wavelets && amount > 0.0;
+}
+
 bool SharpeningSettings::valid() const
 {
-    return std::isfinite(radius) && radius >= 0.3 && radius <= 20.0
-        && std::isfinite(amount) && amount >= 0.0 && amount <= 10.0
-        && std::isfinite(threshold) && threshold >= 0.0 && threshold <= 0.5
-        && std::isfinite(denoise) && denoise >= 0.0 && denoise <= 1.0;
+    if (!std::isfinite(radius) || radius < 0.3 || radius > 20.0
+        || !std::isfinite(amount) || amount < 0.0 || amount > 10.0
+        || !std::isfinite(threshold) || threshold < 0.0 || threshold > 0.5
+        || !std::isfinite(denoise) || denoise < 0.0 || denoise > 1.0)
+        return false;
+    for (int i = 0; i < kWaveletLayers; ++i)
+    {
+        const double st = waveletStrength[static_cast<size_t>(i)];
+        const double dn = waveletDenoise[static_cast<size_t>(i)];
+        if (!std::isfinite(st) || st < 0.0 || st > 6.0) return false;
+        if (!std::isfinite(dn) || dn < 0.0 || dn > 1.0) return false;
+    }
+    return true;
 }
 
 bool VideoToneSettings::valid() const
@@ -67,6 +126,14 @@ bool VideoToneSettings::valid() const
     return std::isfinite(blackLevel) && std::isfinite(whiteLevel)
         && blackLevel >= 0.0 && whiteLevel <= 1.0 && blackLevel < whiteLevel
         && std::isfinite(gamma) && gamma >= 0.2 && gamma <= 4.0
+        && std::isfinite(asinhStretch) && asinhStretch >= 0.0 && asinhStretch <= 1000.0
+        && std::isfinite(autoMaskThreshold) && autoMaskThreshold >= 0.002 && autoMaskThreshold <= 0.5
+        && maskMarginPx >= 0 && maskMarginPx <= 120
+        && maskFeatherPx >= 0 && maskFeatherPx <= 120
+        && std::isfinite(outerAsinhStretch) && outerAsinhStretch >= 0.0 && outerAsinhStretch <= 1000.0
+        && std::isfinite(outerGain) && outerGain >= 0.5 && outerGain <= 50.0
+        && std::isfinite(outerBlackOffset) && outerBlackOffset >= 0.0 && outerBlackOffset <= 0.5
+        && std::isfinite(outerDenoise) && outerDenoise >= 0.0 && outerDenoise <= 1.0
         && std::isfinite(minQualityRatio) && minQualityRatio >= 0.0 && minQualityRatio <= 0.99
         && std::isfinite(keepBestPercent) && keepBestPercent >= 1.0 && keepBestPercent <= 100.0
         && fps >= 1 && fps <= 60;
@@ -162,11 +229,21 @@ QJsonObject toJson(const SharpeningSettings& s)
 {
     QJsonObject obj;
     obj["preset"] = sharpeningPresetName(s.preset);
+    obj["method"] = sharpeningMethodName(s.method);
     obj["profileName"] = s.profileName;
     obj["radius"] = s.radius;
     obj["amount"] = s.amount;
     obj["threshold"] = s.threshold;
     obj["denoise"] = s.denoise;
+    QJsonArray wStr, wDen;
+    for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
+    {
+        wStr.append(s.waveletStrength[static_cast<size_t>(i)]);
+        wDen.append(s.waveletDenoise[static_cast<size_t>(i)]);
+    }
+    obj["waveletStrength"] = wStr;
+    obj["waveletDenoise"] = wDen;
+    obj["sharpenRegionOnly"] = s.sharpenRegionOnly;
     return obj;
 }
 
@@ -177,7 +254,26 @@ QJsonObject toJson(const VideoToneSettings& v)
     obj["neutralizeBackground"] = v.neutralizeBackground;
     obj["blackLevel"] = v.blackLevel;
     obj["whiteLevel"] = v.whiteLevel;
+    obj["stretchCurve"] = stretchCurveName(v.stretchCurve);
     obj["gamma"] = v.gamma;
+    obj["asinhStretch"] = v.asinhStretch;
+    obj["regionMaskMode"] = regionMaskModeName(v.regionMaskMode);
+    obj["autoMaskThreshold"] = v.autoMaskThreshold;
+    obj["maskMarginPx"] = v.maskMarginPx;
+    obj["maskFeatherPx"] = v.maskFeatherPx;
+    if (v.manualRegion && v.manualRegion->isValid() && !v.manualRegion->isEmpty())
+    {
+        QJsonObject mr;
+        mr["x"] = v.manualRegion->x();
+        mr["y"] = v.manualRegion->y();
+        mr["width"] = v.manualRegion->width();
+        mr["height"] = v.manualRegion->height();
+        obj["manualRegion"] = mr;
+    }
+    obj["outerAsinhStretch"] = v.outerAsinhStretch;
+    obj["outerGain"] = v.outerGain;
+    obj["outerBlackOffset"] = v.outerBlackOffset;
+    obj["outerDenoise"] = v.outerDenoise;
     obj["brightnessLevelling"] = (v.brightnessMode != BrightnessLevellingMode::Off);
     obj["brightnessMode"] = brightnessLevellingModeName(v.brightnessMode);
     obj["qualityFilterMode"] = qualityFilterModeName(v.qualityFilterMode);
@@ -200,11 +296,28 @@ SharpeningSettings sharpeningFromJson(const QJsonObject& obj)
     else if (preset == "medium") s.preset = SharpeningPreset::Medium;
     else if (preset == "custom") s.preset = SharpeningPreset::Custom;
     else s.preset = SharpeningPreset::Mild;
+    const QString method = obj["method"].toString("unsharp_mask");
+    if (method == "wavelets") s.method = SharpeningMethod::Wavelets;
+    else if (method == "wavelets_and_usm") s.method = SharpeningMethod::WaveletsAndUsm;
+    else s.method = SharpeningMethod::UnsharpMask;
     s.profileName = obj["profileName"].toString(s.profileName);
     s.radius = obj["radius"].toDouble(s.radius);
     s.amount = obj["amount"].toDouble(s.amount);
     s.threshold = obj["threshold"].toDouble(s.threshold);
     s.denoise = obj["denoise"].toDouble(s.denoise);
+    if (obj.contains("waveletStrength") && obj["waveletStrength"].isArray())
+    {
+        const QJsonArray arr = obj["waveletStrength"].toArray();
+        for (int i = 0; i < std::min<int>(SharpeningSettings::kWaveletLayers, static_cast<int>(arr.size())); ++i)
+            s.waveletStrength[static_cast<size_t>(i)] = arr[i].toDouble(0.0);
+    }
+    if (obj.contains("waveletDenoise") && obj["waveletDenoise"].isArray())
+    {
+        const QJsonArray arr = obj["waveletDenoise"].toArray();
+        for (int i = 0; i < std::min<int>(SharpeningSettings::kWaveletLayers, static_cast<int>(arr.size())); ++i)
+            s.waveletDenoise[static_cast<size_t>(i)] = arr[i].toDouble(0.0);
+    }
+    s.sharpenRegionOnly = obj["sharpenRegionOnly"].toBool(false);
     return s.valid() ? s : SharpeningSettings{};
 }
 
@@ -215,7 +328,32 @@ VideoToneSettings videoFromJson(const QJsonObject& obj)
     v.neutralizeBackground = obj["neutralizeBackground"].toBool(v.neutralizeBackground);
     v.blackLevel = obj["blackLevel"].toDouble(v.blackLevel);
     v.whiteLevel = obj["whiteLevel"].toDouble(v.whiteLevel);
+    const QString curve = obj["stretchCurve"].toString("gamma");
+    v.stretchCurve = (curve == "asinh") ? StretchCurve::Asinh : StretchCurve::Gamma;
     v.gamma = obj["gamma"].toDouble(v.gamma);
+    v.asinhStretch = obj["asinhStretch"].toDouble(v.asinhStretch);
+    const QString maskMode = obj["regionMaskMode"].toString("off");
+    if (maskMode == "auto_bright_target") v.regionMaskMode = RegionMaskMode::AutoBrightTarget;
+    else if (maskMode == "manual_ellipse") v.regionMaskMode = RegionMaskMode::ManualEllipse;
+    else if (maskMode == "manual_box") v.regionMaskMode = RegionMaskMode::ManualBox;
+    else v.regionMaskMode = RegionMaskMode::Off;
+    v.autoMaskThreshold = obj["autoMaskThreshold"].toDouble(v.autoMaskThreshold);
+    v.maskMarginPx = obj["maskMarginPx"].toInt(v.maskMarginPx);
+    v.maskFeatherPx = obj["maskFeatherPx"].toInt(v.maskFeatherPx);
+    if (obj.contains("manualRegion") && obj["manualRegion"].isObject())
+    {
+        const QJsonObject mr = obj["manualRegion"].toObject();
+        const int x = mr["x"].toInt(-1);
+        const int y = mr["y"].toInt(-1);
+        const int w = mr["width"].toInt(0);
+        const int h = mr["height"].toInt(0);
+        if (x >= 0 && y >= 0 && w >= 2 && h >= 2)
+            v.manualRegion = QRect(x, y, w, h);
+    }
+    v.outerAsinhStretch = obj["outerAsinhStretch"].toDouble(v.outerAsinhStretch);
+    v.outerGain = obj["outerGain"].toDouble(v.outerGain);
+    v.outerBlackOffset = obj["outerBlackOffset"].toDouble(v.outerBlackOffset);
+    v.outerDenoise = obj["outerDenoise"].toDouble(v.outerDenoise);
     if (obj.contains("brightnessMode") && obj["brightnessMode"].isString())
     {
         const QString mode = obj["brightnessMode"].toString();

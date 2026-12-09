@@ -4,6 +4,7 @@
 #include <QtCore/QRect>
 #include <QtCore/QString>
 
+#include <array>
 #include <optional>
 #include <vector>
 
@@ -20,6 +21,27 @@ enum class SharpeningPreset
     Mild,
     Medium,
     Custom
+};
+
+enum class SharpeningMethod
+{
+    UnsharpMask,
+    Wavelets,
+    WaveletsAndUsm
+};
+
+enum class StretchCurve
+{
+    Gamma,
+    Asinh
+};
+
+enum class RegionMaskMode
+{
+    Off,
+    AutoBrightTarget, // Automatically wraps bright planet & rings above sky floor
+    ManualEllipse,    // Observer-drawn ellipse on the preview
+    ManualBox         // Observer-drawn rectangle on the preview
 };
 
 enum class BrightnessLevellingMode
@@ -47,6 +69,9 @@ enum class StopConditionKind
 
 [[nodiscard]] const char* timelapsePresetName(TimelapsePreset preset);
 [[nodiscard]] const char* sharpeningPresetName(SharpeningPreset preset);
+[[nodiscard]] const char* sharpeningMethodName(SharpeningMethod method);
+[[nodiscard]] const char* stretchCurveName(StretchCurve curve);
+[[nodiscard]] const char* regionMaskModeName(RegionMaskMode mode);
 [[nodiscard]] const char* brightnessLevellingModeName(BrightnessLevellingMode mode);
 [[nodiscard]] const char* qualityFilterModeName(QualityFilterMode mode);
 
@@ -54,26 +79,52 @@ enum class StopConditionKind
 // sharpened/ and in Re-sharpen (FITS remains linear; video stretch is separate).
 struct SharpeningSettings
 {
+    static constexpr int kWaveletLayers = 4;
+
     SharpeningPreset preset{SharpeningPreset::Mild};
+    SharpeningMethod method{SharpeningMethod::UnsharpMask};
     double radius{1.4};       // Gaussian blur sigma in pixels (unsharp mask)
     double amount{0.6};       // Unsharp mask strength
     double threshold{0.004};  // Soft noise-floor threshold in normalized [0, 1] units
     double denoise{0.0};      // Optional light pre-sharpen denoise [0, 1]
+    // Dyadic à trous B3-spline wavelet layer gains (scales ~1, 2, 4, 8 px) and
+    // per-layer noise suppression [0, 1] calibrated to each layer's noise floor.
+    std::array<double, kWaveletLayers> waveletStrength{0.0, 0.0, 0.0, 0.0};
+    std::array<double, kWaveletLayers> waveletDenoise{0.0, 0.0, 0.0, 0.0};
+    // When true and a dual-region mask is active, apply sharpening only inside
+    // the feathered target region so sky noise around faint moons stays untouched.
+    bool sharpenRegionOnly{false};
     QString profileName{"Mild"};
 
+    [[nodiscard]] bool hasWavelets() const;
+    [[nodiscard]] bool hasUsm() const;
     [[nodiscard]] bool valid() const;
     [[nodiscard]] bool operator==(const SharpeningSettings&) const = default;
 };
 
 // Display/video tone-mapping and assembly settings applied only during MP4/GIF
-// rendering, leaving FITS stacks untouched.
+// rendering (and optional stretched SER), leaving FITS stacks untouched.
 struct VideoToneSettings
 {
     bool autoStretch{true};
     bool neutralizeBackground{true};
     double blackLevel{0.0};
     double whiteLevel{1.0};
+    StretchCurve stretchCurve{StretchCurve::Gamma};
     double gamma{1.0};
+    double asinhStretch{10.0}; // Colour-preserving Lupton asinh beta (0 = linear)
+    // Optional dual-region tone-mapping: inner target uses the main stretch above;
+    // outer background / moons region uses outerAsinhStretch blended smoothly
+    // across a feathered Euclidean distance ramp.
+    RegionMaskMode regionMaskMode{RegionMaskMode::Off};
+    double autoMaskThreshold{0.04}; // Fraction of target contrast span above sky floor
+    int maskMarginPx{8};            // Outward dilation around target/shape in pixels
+    int maskFeatherPx{16};          // Smooth cosine transition width in pixels
+    std::optional<QRect> manualRegion; // Full-FITS rect for ManualEllipse / ManualBox
+    double outerAsinhStretch{80.0}; // Outer (moons/background) asinh stretch beta
+    double outerGain{2.0};          // Outer linear pre-gain before asinh [0.5, 50.0] to lift very faint moons
+    double outerBlackOffset{0.0};   // Extra normalized black-point shift for outer sky
+    double outerDenoise{0.0};       // Optional light edge-preserving sky denoise [0, 1]
     BrightnessLevellingMode brightnessMode{BrightnessLevellingMode::Global};
     QualityFilterMode qualityFilterMode{QualityFilterMode::LocalMedian};
     double minQualityRatio{0.0}; // 0 keeps all stacks; >0 drops stacks below ratio * local/global median quality
@@ -83,7 +134,7 @@ struct VideoToneSettings
     bool writeMp4{true};
     bool writeGif{false};
     bool writeSer{false};
-    bool stretchSer{false}; // false = linear 16-bit mono / RGB; true = apply black/white stretch & gamma like MP4
+    bool stretchSer{false}; // false = linear 16-bit mono / RGB; true = apply tone-mapping like MP4
 
     [[nodiscard]] bool valid() const;
     [[nodiscard]] bool operator==(const VideoToneSettings&) const = default;

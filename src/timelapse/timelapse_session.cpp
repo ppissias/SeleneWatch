@@ -934,7 +934,7 @@ void TimelapseSession::processBurst(BurstJob& job)
     const int stackIdx = static_cast<int>(stackLogs_.size()) + 1;
     const auto fileStamp = job.windowTimestampKnown ? job.windowStartUtc : job.windowRecordedAtUtc;
     const QString fitsName = QString("%1_%2.fits").arg(stackIdx, 4, 10, QChar('0')).arg(utcStamp(fileStamp));
-    const FitsImage sharpened = applyLinearSharpening(aligned.aligned, config_.settings.sharpening);
+    const FitsImage sharpened = applyLinearSharpening(aligned.aligned, config_.settings.sharpening, &config_.settings.video);
 
     QString writeErr;
     const bool rawOk = !sessionDir_.isEmpty()
@@ -969,7 +969,7 @@ void TimelapseSession::processBurst(BurstJob& job)
         else
             computeAutoStretchLevels(sharpened, b, w, commonOverlap_, &chBlack);
         thumb = toneMapFitsToImage(sharpened, b, w, config_.settings.video.gamma, 1.0, {}, 512,
-            nullptr, BrightnessLevellingMode::Off, true, useChBlack ? &chBlack : nullptr);
+            nullptr, BrightnessLevellingMode::Off, true, useChBlack ? &chBlack : nullptr, &config_.settings.video);
     }
     catch (...)
     {
