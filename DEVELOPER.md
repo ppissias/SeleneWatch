@@ -133,6 +133,7 @@ The README, the MANUAL and the website are read by observers, most of them not p
 - **Nothing private or incidental.** No recording file names or paths in the text, the captions or the pictures; remove an overview's source line before using it. Output file names only where the observer needs them, in the MANUAL's chapter on the saved files. Never the site's position.
 - **Keep it true as the code changes.** A change of behaviour updates the MANUAL in the same change. A fact (a default, a limit, a measurement) is stated once in detail and linked from elsewhere, not repeated.
 - **Keep the links working.** The window opens MANUAL sections by their heading's anchor (the startup tips, checked by the `ui` suite), and the README and the website link to them too. When a heading changes, update all three, and check that every image exists and every anchor resolves. Use plain Markdown in the MANUAL, which the window shows with its own viewer: no HTML layout.
+- **Newest video tutorial first.** List video tutorials newest first in both the README (Video tutorials and Documentation table) and the website (`Tutorial.tsx`), keeping thumbnails in sync across both repositories.
 
 ---
 
