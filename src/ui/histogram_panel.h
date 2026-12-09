@@ -19,6 +19,7 @@ public:
     void setOptions(bool fitRange, bool logCounts);
     [[nodiscard]] bool fitRange() const;
     [[nodiscard]] bool logCounts() const;
+    [[nodiscard]] QSize sizeHint() const override;
 
 signals:
     void rangeChanged();

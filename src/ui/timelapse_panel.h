@@ -22,6 +22,7 @@ class QPushButton;
 class QSpinBox;
 class QTimer;
 class QToolButton;
+class ModeHeaderBadge;
 
 // Right-sidebar panel for Mode: Time-lapse. Owns persisted time-lapse burst,
 // lunar anchor, transit-watch, and export controls; forwards start/stop and
@@ -50,6 +51,7 @@ public:
     void updateStatus(const TimelapseStatus& status);
     void onSessionFinished(const TimelapseFinishResult& result);
     void clearRunVisuals();
+    void refreshTheme();
 
 signals:
     void startRequested();
@@ -90,6 +92,7 @@ private:
     std::optional<QRect> lunarAnchor_;
     std::vector<SavedSharpeningProfile> savedProfiles_;
 
+    ModeHeaderBadge* modeHeader_{nullptr};
     QFormLayout* form_{nullptr};
     QComboBox* preset_{nullptr};
     QDoubleSpinBox* interval_{nullptr};

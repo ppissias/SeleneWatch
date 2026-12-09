@@ -18,9 +18,7 @@ PreviewWidget::PreviewWidget(QWidget* parent)
     setMinimumSize(320, 240);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setCursor(Qt::CrossCursor);
-    setToolTip("Click the image to select a pixel for a test flash. Use the mouse wheel to zoom and drag to pan while "
-        "zoomed. Choose a draw tool (Draw lock box, Draw earthshine box, Select lunar anchor, or Draw mask) to drag a "
-        "box on the frame; right- or middle-drag still pans. Coordinates refer to the original frame.");
+    updateToolTip();
 }
 
 void PreviewWidget::setImage(QImage image)
@@ -92,20 +90,45 @@ void PreviewWidget::setAtlasInspectMode(bool enabled)
     if (atlasInspectMode_ == enabled) return;
     atlasInspectMode_ = enabled;
     if (enabled)
-    {
         selected_.reset();
-        setToolTip("Click a labeled lunar feature (marker, crater ring, or name) to inspect topography and details; "
-            "click elsewhere to dismiss. Use the mouse wheel to zoom and drag to pan.");
-    }
     else
-    {
         hoveringAtlasFeature_ = false;
-        setToolTip("Click the image to select a pixel for a test flash. Use the mouse wheel to zoom and drag to pan while "
-            "zoomed. Choose a draw tool (Draw lock box, Draw earthshine box, Select lunar anchor, or Draw mask) to drag a "
-            "box on the frame; right- or middle-drag still pans. Coordinates refer to the original frame.");
-    }
+    updateToolTip();
     updateIdleCursor();
     update();
+}
+
+void PreviewWidget::setTestingToolsHint(bool enabled)
+{
+    if (testingToolsHint_ == enabled) return;
+    testingToolsHint_ = enabled;
+    updateToolTip();
+}
+
+void PreviewWidget::updateToolTip()
+{
+    if (atlasInspectMode_)
+    {
+        setToolTip(
+            "Click a labeled lunar feature (marker, crater ring, or name)\n"
+            "to inspect topography and details; click elsewhere to dismiss.\n"
+            "Mouse wheel: zoom · Drag: pan");
+        return;
+    }
+    if (testingToolsHint_)
+    {
+        setToolTip(
+            "Click: select a pixel for a test flash or guiding lock\n"
+            "Mouse wheel: zoom · Drag: pan while zoomed\n"
+            "Draw tools: left-drag draws a box · right- or middle-drag pans\n"
+            "Coordinates refer to the original frame.");
+        return;
+    }
+    setToolTip(
+        "Mouse wheel: zoom · Drag: pan while zoomed\n"
+        "Click: select a pixel (noise readout or guiding lock)\n"
+        "Draw tools: left-drag draws a box · right- or middle-drag pans\n"
+        "Coordinates refer to the original frame.");
 }
 
 void PreviewWidget::setShowGuidingLock(bool show)

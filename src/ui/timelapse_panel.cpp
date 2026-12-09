@@ -1,4 +1,5 @@
 #include "ui/timelapse_panel.h"
+#include "ui/widgets/workspace_mode.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QSettings>
@@ -33,6 +34,12 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
+    auto* headerWrap = new QHBoxLayout;
+    headerWrap->setContentsMargins(6, 6, 6, 2);
+    modeHeader_ = new ModeHeaderBadge(ModeHeaderBadge::Variant::SidebarBanner, WorkspaceMode::TimeLapse, this);
+    modeHeader_->setObjectName("timelapseModeHeader");
+    headerWrap->addWidget(modeHeader_);
+    outer->addLayout(headerWrap);
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -769,4 +776,9 @@ void TimelapsePanel::saveToQSettings() const
     saved.setValue("videoFps", videoFps_->value());
     saved.setValue("watchTransits", watchTransits_->isChecked());
     saved.endGroup();
+}
+
+void TimelapsePanel::refreshTheme()
+{
+    if (modeHeader_) modeHeader_->refreshTheme();
 }

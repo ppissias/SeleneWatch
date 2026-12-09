@@ -7,7 +7,9 @@
 #include "ui/cameras/camera_panel.h"
 #include "ui/auto_tune_panel.h"
 #include "ui/cameras/camera_settings_editor.h"
+#include "ui/widgets/control_help.h"
 #include "ui/widgets/elided_label.h"
+#include "ui/widgets/workspace_mode.h"
 #include "ui/guiding_panel.h"
 #include "mounts/simulated_mount.h"
 #include "ui/session_end_dialog.h"
@@ -53,6 +55,7 @@
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QToolTip>
 #include <QtWidgets/QDateTimeEdit>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QDockWidget>
@@ -227,6 +230,9 @@ private slots:
     void pendingPlaybackStartIsCancelledBySourceSelection();
     void recordingLocksTheLiveCamera();
     void closingMainWindowClosesModelessDialogsAndFloatingDocks();
+    void toolTipsWrapMultiLineAcrossAppAndPreview();
+    void workspaceModesHaveDistinctVisualsAndHeaders();
+    void histogramKeepsCompactDefaultAndPerModeResizedHeight();
 };
 
 // No source at start; View → Testing tools offers the synthetic source and the
@@ -5325,6 +5331,249 @@ void UiTest::closingMainWindowClosesModelessDialogsAndFloatingDocks()
     QVERIFY(!manual->isVisible());
     QVERIFY(!autoTune->isVisible());
     QVERIFY(!detDock->isVisible());
+}
+
+void UiTest::toolTipsWrapMultiLineAcrossAppAndPreview()
+{
+    // Pure word-wrapping helper wraps long plain text while preserving paragraphs and rich text.
+    const QString longTip =
+        "This is a deliberately long plain-text tooltip explaining how a control behaves across several sentences "
+        "without any explicit newlines in the source string.";
+    const QString wrapped = wrapToolTipText(longTip, 50);
+    QVERIFY(wrapped.contains('\n'));
+    for (const QString& line : wrapped.split('\n'))
+        QVERIFY2(line.size() <= 50, qPrintable(line));
+    QCOMPARE(wrapToolTipText("Short tip", 50), QString("Short tip"));
+    QCOMPARE(wrapToolTipText("<b>Rich text tooltip</b>", 10), QString("<b>Rich text tooltip</b>"));
+    QCOMPARE(wrapToolTipText("Line one\nLine two", 50), QString("Line one\nLine two"));
+
+    QTemporaryDir dir;
+    MainWindow window(nullptr, dir.path());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    // Preview tooltip is multi-line and adapts to Testing tools and Lunar Atlas mode.
+    auto* preview = window.findChild<PreviewWidget*>("previewWidget");
+    QVERIFY(preview);
+    QVERIFY(preview->toolTip().contains('\n'));
+    QVERIFY(!preview->toolTip().contains("test flash", Qt::CaseInsensitive));
+    for (const QString& line : preview->toolTip().split('\n'))
+        QVERIFY2(line.size() <= 72, qPrintable(line));
+
+    window.setTestingTools(true);
+    QVERIFY(preview->toolTip().contains('\n'));
+    QVERIFY(preview->toolTip().contains("test flash", Qt::CaseInsensitive));
+
+    window.findChild<QToolButton*>("workspaceAtlasButton")->click();
+    QApplication::processEvents();
+    QVERIFY(preview->toolTip().contains('\n'));
+    QVERIFY(preview->toolTip().contains("lunar feature", Qt::CaseInsensitive));
+
+    // Global tooltip filter wraps any long single-line widget tooltip on display without altering toolTip()/whatsThis().
+    window.findChild<QToolButton*>("workspaceFlashesButton")->click();
+    QApplication::processEvents();
+    auto* targetChoice = window.findChild<QComboBox*>("targetChoice");
+    QVERIFY(targetChoice && targetChoice->toolTip().size() > 100 && !targetChoice->toolTip().contains('\n'));
+    const QString origTip = targetChoice->toolTip();
+    const QString origWhatsThis = targetChoice->whatsThis();
+    QHelpEvent tipEvent(QEvent::ToolTip, targetChoice->rect().center(),
+        targetChoice->mapToGlobal(targetChoice->rect().center()));
+    QApplication::sendEvent(targetChoice, &tipEvent);
+    QVERIFY(QToolTip::text().contains('\n'));
+    for (const QString& line : QToolTip::text().split('\n'))
+        QVERIFY2(line.size() <= 60, qPrintable(line));
+    QCOMPARE(targetChoice->toolTip(), origTip);
+    QCOMPARE(targetChoice->whatsThis(), origWhatsThis);
+    QToolTip::hideText();
+}
+
+void UiTest::workspaceModesHaveDistinctVisualsAndHeaders()
+{
+    // Verify distinct non-red accents in Dark/System and strict zero-green/zero-blue red in NightRed.
+    QSet<QRgb> darkAccents;
+    QSet<QRgb> lightAccents;
+    for (int i = 0; i < kWorkspaceModeCount; ++i)
+    {
+        const auto mode = static_cast<WorkspaceMode>(i);
+        darkAccents.insert(workspaceVisuals(mode, UiTheme::Dark).accent.rgb());
+        lightAccents.insert(workspaceVisuals(mode, UiTheme::System).accent.rgb());
+        const WorkspaceVisuals red = workspaceVisuals(mode, UiTheme::NightRed);
+        for (const QColor& c : {red.accent, red.activeBg, red.activeBorder, red.idleBg, red.bannerBg, red.titleText})
+        {
+            QVERIFY2(c.red() >= c.green() && c.red() >= c.blue(), qPrintable(c.name()));
+            QVERIFY2(c.green() <= 0xb2 && c.blue() <= 0xb2, qPrintable(c.name()));
+        }
+        // Pure night-red dark surfaces keep green & blue strictly low/zero.
+        QVERIFY(red.bannerBg.green() <= 10 && red.bannerBg.blue() <= 10);
+        QVERIFY(red.idleBg.green() <= 10 && red.idleBg.blue() <= 10);
+        QVERIFY(!workspaceModeIcon(mode, 18, true, UiTheme::Dark).isNull());
+        QVERIFY(!workspaceModeIcon(mode, 18, false, UiTheme::NightRed).isNull());
+    }
+    QCOMPARE(darkAccents.size(), kWorkspaceModeCount);
+    QCOMPARE(lightAccents.size(), kWorkspaceModeCount);
+
+    QTemporaryDir dir;
+    MainWindow window(nullptr, dir.path());
+    window.resize(1366, 760);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    auto* topBadge = window.findChild<ModeHeaderBadge*>("workspaceActiveBadge");
+    auto* detHeader = window.findChild<ModeHeaderBadge*>("detectionModeHeader");
+    auto* tlHeader = window.findChild<ModeHeaderBadge*>("timelapseModeHeader");
+    auto* atlasHeader = window.findChild<ModeHeaderBadge*>("lunarAtlasModeHeader");
+    auto* detDock = window.findChild<QDockWidget*>("detectionDock");
+    QVERIFY(topBadge && detHeader && tlHeader && atlasHeader && detDock);
+    QVERIFY(topBadge->isVisible());
+
+    const std::pair<const char*, WorkspaceMode> checks[] = {
+        {"workspaceFlashesButton", WorkspaceMode::Flashes},
+        {"workspaceShadowsButton", WorkspaceMode::Shadows},
+        {"workspaceSkyButton", WorkspaceMode::Sky},
+        {"workspaceTimelapseButton", WorkspaceMode::TimeLapse},
+        {"workspaceAtlasButton", WorkspaceMode::LunarAtlas},
+    };
+    for (const auto& [btnName, mode] : checks)
+    {
+        auto* btn = window.findChild<QToolButton*>(btnName);
+        QVERIFY(btn);
+        QVERIFY(!btn->icon().isNull());
+        btn->click();
+        QApplication::processEvents();
+        QCOMPARE(topBadge->mode(), mode);
+        if (mode == WorkspaceMode::Flashes || mode == WorkspaceMode::Shadows || mode == WorkspaceMode::Sky)
+        {
+            QCOMPARE(detHeader->mode(), mode);
+            QCOMPARE(detDock->windowTitle(), workspaceVisuals(mode).dockTitle);
+        }
+        else if (mode == WorkspaceMode::TimeLapse)
+        {
+            QCOMPARE(tlHeader->mode(), WorkspaceMode::TimeLapse);
+        }
+        else if (mode == WorkspaceMode::LunarAtlas)
+        {
+            QCOMPARE(atlasHeader->mode(), WorkspaceMode::LunarAtlas);
+        }
+    }
+}
+
+void UiTest::histogramKeepsCompactDefaultAndPerModeResizedHeight()
+{
+    QTemporaryDir dir;
+    auto settle = [] {
+        QApplication::processEvents();
+        QTest::qWait(25);
+        QApplication::processEvents();
+    };
+
+    {
+        MainWindow window(nullptr, dir.path());
+        window.resize(1280, 760);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle();
+
+        auto* histBtn = window.findChild<QToolButton*>("previewHistogramToggle");
+        auto* histDock = window.findChild<QDockWidget*>("histogramDock");
+        auto* detDock = window.findChild<QDockWidget*>("detectionDock");
+        auto* tlDock = window.findChild<QDockWidget*>("timelapseDock");
+        auto* flashesBtn = window.findChild<QToolButton*>("workspaceFlashesButton");
+        auto* shadowsBtn = window.findChild<QToolButton*>("workspaceShadowsButton");
+        auto* skyBtn = window.findChild<QToolButton*>("workspaceSkyButton");
+        auto* tlBtn = window.findChild<QToolButton*>("workspaceTimelapseButton");
+        auto* atlasBtn = window.findChild<QToolButton*>("workspaceAtlasButton");
+        QVERIFY(histBtn && histDock && detDock && tlDock && flashesBtn && shadowsBtn && skyBtn && tlBtn && atlasBtn);
+
+        // Turn on Histogram: must open at compact default height (~140 px), never shooting up.
+        histBtn->click();
+        settle();
+        QVERIFY(histDock->isVisible());
+        QVERIFY2(histDock->height() >= 110 && histDock->height() <= 175,
+            qPrintable(QString("Default Flashes histogram height=%1").arg(histDock->height())));
+
+        // Cycle through every mode (especially Flashes -> Time-lapse -> Lunar Atlas -> Sky -> Shadows -> Flashes):
+        // histogram must NEVER expand upward on any transition.
+        for (QToolButton* btn : {tlBtn, atlasBtn, skyBtn, shadowsBtn, flashesBtn, tlBtn, atlasBtn, flashesBtn})
+        {
+            btn->click();
+            settle();
+            QVERIFY(histDock->isVisible());
+            QVERIFY2(histDock->height() >= 110 && histDock->height() <= 175,
+                qPrintable(QString("Histogram expanded after %1: height=%2").arg(btn->objectName()).arg(histDock->height())));
+        }
+
+        // User resizes Histogram to 230 px in Flashes: Time-lapse & Lunar Atlas stay at default (~140 px),
+        // and returning to Flashes restores 230 px.
+        window.resizeDocks({detDock, histDock}, {420, 230}, Qt::Vertical);
+        settle();
+        const int flashesCustom = histDock->height();
+        QVERIFY2(std::abs(flashesCustom - 230) <= 20, qPrintable(QString("flashesCustom=%1").arg(flashesCustom)));
+
+        tlBtn->click();
+        settle();
+        QVERIFY2(histDock->height() >= 110 && histDock->height() <= 175,
+            qPrintable(QString("Time-lapse should keep default height, got %1").arg(histDock->height())));
+
+        // User resizes Histogram to 195 px in Time-lapse.
+        window.resizeDocks({tlDock, histDock}, {455, 195}, Qt::Vertical);
+        settle();
+        const int tlCustom = histDock->height();
+        QVERIFY2(std::abs(tlCustom - 195) <= 20, qPrintable(QString("tlCustom=%1").arg(tlCustom)));
+
+        // Lunar Atlas stays at compact default.
+        atlasBtn->click();
+        settle();
+        QVERIFY2(histDock->height() >= 110 && histDock->height() <= 175,
+            qPrintable(QString("Lunar Atlas should keep default height, got %1").arg(histDock->height())));
+
+        // Returning to Flashes restores Flashes' resized height; returning to Time-lapse restores Time-lapse's.
+        flashesBtn->click();
+        settle();
+        QVERIFY2(std::abs(histDock->height() - flashesCustom) <= 15,
+            qPrintable(QString("Flashes restored=%1 expected=%2").arg(histDock->height()).arg(flashesCustom)));
+
+        tlBtn->click();
+        settle();
+        QVERIFY2(std::abs(histDock->height() - tlCustom) <= 15,
+            qPrintable(QString("Time-lapse restored=%1 expected=%2").arg(histDock->height()).arg(tlCustom)));
+
+        // Return to Flashes and close cleanly so per-mode heights persist.
+        flashesBtn->click();
+        settle();
+        QVERIFY(window.close());
+        QApplication::processEvents();
+    }
+
+    // Reopen MainWindow: saved per-mode histogram heights must persist across restarts,
+    // and Reset window layout must restore the compact default.
+    {
+        MainWindow reopened(nullptr, dir.path());
+        reopened.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&reopened));
+        settle();
+
+        auto* histDock = reopened.findChild<QDockWidget*>("histogramDock");
+        auto* histBtn = reopened.findChild<QToolButton*>("previewHistogramToggle");
+        auto* tlBtn = reopened.findChild<QToolButton*>("workspaceTimelapseButton");
+        auto* resetLayout = reopened.findChild<QAction*>("resetLayoutAction");
+        QVERIFY(histDock && histBtn && tlBtn && resetLayout);
+        QVERIFY(histDock->isVisible());
+        QVERIFY2(histDock->height() >= 205 && histDock->height() <= 255,
+            qPrintable(QString("Reopened Flashes height=%1").arg(histDock->height())));
+
+        tlBtn->click();
+        settle();
+        QVERIFY2(histDock->height() >= 175 && histDock->height() <= 215,
+            qPrintable(QString("Reopened Time-lapse height=%1").arg(histDock->height())));
+
+        resetLayout->trigger();
+        settle();
+        histBtn->click();
+        settle();
+        QVERIFY(histDock->isVisible());
+        QVERIFY2(histDock->height() >= 110 && histDock->height() <= 175,
+            qPrintable(QString("Post-reset histogram height=%1").arg(histDock->height())));
+    }
 }
 
 int main(int argc, char** argv)

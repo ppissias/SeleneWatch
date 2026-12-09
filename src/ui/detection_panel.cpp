@@ -2,6 +2,7 @@
 #include "ui/widgets/collapsible_section.h"
 #include "ui/widgets/control_help.h"
 #include "ui/widgets/theme.h"
+#include "ui/widgets/workspace_mode.h"
 #include "settings/detection_profiles.h"
 #include "display/preview_image.h"
 #include "ui/widgets/readout_label.h"
@@ -290,6 +291,12 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     setMinimumWidth(340);
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
+    auto* headerWrap = new QHBoxLayout;
+    headerWrap->setContentsMargins(6, 6, 6, 2);
+    modeHeader_ = new ModeHeaderBadge(ModeHeaderBadge::Variant::SidebarBanner, WorkspaceMode::Flashes, this);
+    modeHeader_->setObjectName("detectionModeHeader");
+    headerWrap->addWidget(modeHeader_);
+    outer->addLayout(headerWrap);
     // Feature-26: above the scrolled settings, so it is always in view. It
     // opens auto-tune's own window (Feature-28), leaving the settings in place.
     auto* autoTuneRow = new QHBoxLayout;
@@ -840,6 +847,12 @@ void DetectionPanel::setWatch(Watch watch)
     target_->setCurrentIndex(std::max(0, target_->findData(static_cast<int>(watch))));
     updating_ = updating;
     const bool isSky = watchTarget(watch) == Target::Sky;
+    if (modeHeader_)
+    {
+        const WorkspaceMode ws = watch == Watch::MoonShadows ? WorkspaceMode::Shadows
+            : (isSky ? WorkspaceMode::Sky : WorkspaceMode::Flashes);
+        modeHeader_->setMode(ws);
+    }
     sky_->setVisible(isSky);
     skyAdvanced_->setVisible(isSky);
     timelapseRow_->setVisible(watch == Watch::SkySlow);
@@ -1355,6 +1368,7 @@ void DetectionPanel::setTimeLapseState(bool active, bool watchingTransits, const
 
 void DetectionPanel::refreshTheme()
 {
+    if (modeHeader_) modeHeader_->refreshTheme();
     if (autoTune_) autoTune_->setStyleSheet(autoTuneButtonStyle());
     if (timeLapseActive_ && timeLapseBanner_)
         timeLapseBanner_->setStyleSheet(timeLapseBannerStyle(timeLapseTransits_));

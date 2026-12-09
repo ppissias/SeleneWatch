@@ -1,4 +1,5 @@
 #include "ui/lunar_atlas_panel.h"
+#include "ui/widgets/workspace_mode.h"
 
 #include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
@@ -479,6 +480,13 @@ LunarAtlasPanel::LunarAtlasPanel(QWidget* parent)
 {
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
+
+    auto* headerWrap = new QHBoxLayout;
+    headerWrap->setContentsMargins(6, 6, 6, 2);
+    modeHeader_ = new ModeHeaderBadge(ModeHeaderBadge::Variant::SidebarBanner, WorkspaceMode::LunarAtlas, this);
+    modeHeader_->setObjectName("lunarAtlasModeHeader");
+    headerWrap->addWidget(modeHeader_);
+    outer->addLayout(headerWrap);
 
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
@@ -968,4 +976,9 @@ void LunarAtlasPanel::setCursorReadout(const std::optional<SelenographicCoord>& 
     if (!nearestName.isEmpty())
         text += " · near " + nearestName;
     cursorLabel_->setText(text);
+}
+
+void LunarAtlasPanel::refreshTheme()
+{
+    if (modeHeader_) modeHeader_->refreshTheme();
 }

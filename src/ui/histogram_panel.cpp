@@ -27,8 +27,10 @@ public:
     explicit HistogramPlot(QWidget* parent) : QWidget(parent)
     {
         setMinimumHeight(82);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     }
+
+    [[nodiscard]] QSize sizeHint() const override { return {280, 90}; }
 
     void setHistogram(const PreviewHistogram& histogram)
     {
@@ -154,3 +156,8 @@ void HistogramPanel::setOptions(bool fitRange, bool logCounts)
 
 bool HistogramPanel::fitRange() const { return fitRange_->isChecked(); }
 bool HistogramPanel::logCounts() const { return logCounts_->isChecked(); }
+
+QSize HistogramPanel::sizeHint() const
+{
+    return {320, 140};
+}

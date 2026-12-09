@@ -51,6 +51,9 @@ public:
     // label pills) via atlasInspectClicked without leaving a test-flash crosshair.
     void setAtlasInspectMode(bool enabled);
     [[nodiscard]] bool atlasInspectMode() const { return atlasInspectMode_; }
+    // Keeps the preview tooltip concise and mentions test-flash placement only
+    // when Testing tools are enabled.
+    void setTestingToolsHint(bool enabled);
     // Controls the guiding lock box and its tracked position on the preview.
     // The box being drawn is shown independently.
     void setShowGuidingLock(bool show);
@@ -128,6 +131,7 @@ private:
     [[nodiscard]] QPointF clampedPanOffset(const QRect& area, int scaledW, int scaledH, QPointF desired) const;
     [[nodiscard]] bool canPan() const;
     void updateIdleCursor();
+    void updateToolTip();
 
     QImage image_;
     QString emptyText_{"Choose a source and press Start"};
@@ -149,6 +153,7 @@ private:
     DragMode dragMode_{DragMode::Pan};
     bool pixelSelectionEnabled_{true};
     bool atlasInspectMode_{false};
+    bool testingToolsHint_{false};
     bool showGuidingLock_{true};
     bool hoveringAtlasFeature_{false};
     // A left press on the image, and whether it has become a region drag or pan.

@@ -17,6 +17,7 @@ class QSpinBox;
 class QToolButton;
 class CollapsibleSection;
 class MeterSlider;
+class ModeHeaderBadge;
 class PeakHistory;
 
 // The observer's trigger controls and a read-only view of source-thread
@@ -102,6 +103,7 @@ private:
     void onDeleteProfileClicked();
     void onProfileComboChanged(int index);
 
+    ModeHeaderBadge* modeHeader_;
     QPushButton* autoTune_;
     QLabel* timeLapseBanner_;
     QWidget* content_;

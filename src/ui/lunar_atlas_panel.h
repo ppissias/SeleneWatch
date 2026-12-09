@@ -21,6 +21,7 @@ class QLabel;
 class QListWidget;
 class QPushButton;
 class QToolButton;
+class ModeHeaderBadge;
 
 // Solver backend choice for the Lunar Atlas workspace.
 enum class LunarAtlasSolverMode
@@ -123,6 +124,7 @@ public:
     void setCursorReadout(const std::optional<SelenographicCoord>& coord,
         std::optional<double> solarElevationDeg, const QString& nearestName = {},
         std::optional<double> elevationKm = std::nullopt);
+    void refreshTheme();
 
 signals:
     void identifyRequested();
@@ -135,6 +137,7 @@ signals:
 private:
     void emitFilterChanged();
 
+    ModeHeaderBadge* modeHeader_{nullptr};
     QPushButton* identifyButton_{nullptr};
     QPushButton* clearButton_{nullptr};
     QComboBox* solverCombo_{nullptr};

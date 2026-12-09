@@ -10,6 +10,7 @@
 #include "remote/status_page.h"
 #include "ui/remote_status_dialog.h"
 #include "ui/widgets/theme.h"
+#include "ui/widgets/workspace_mode.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QSize>
@@ -18,6 +19,7 @@
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QMainWindow>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -35,6 +37,7 @@ class QButtonGroup;
 class QCheckBox;
 class QDialog;
 class QCloseEvent;
+class QShowEvent;
 class QProgressDialog;
 class QMenu;
 class QPushButton;
@@ -344,6 +347,8 @@ private:
     // open with a progress dialog until the video is built (or abandoned),
     // then closes itself.
     void closeEvent(QCloseEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void showClosingProgress();
     void updateClosingProgress(const TimelapseStatus& status);
     void onOpenResharpen(const QString& sessionDir = {});
@@ -364,9 +369,17 @@ private:
     // end by itself (Feature-32); the reason goes into the session's record.
     void finishStream(const std::string& reason = "stopped");
 
-    enum class Workspace { Flashes, Shadows, Sky, TimeLapse, LunarAtlas };
+    using Workspace = WorkspaceMode;
     void selectWorkspace(Workspace workspace);
     void syncWorkspaceButtons();
+    void refreshWorkspaceVisuals();
+    void updateTopModeBadgeVisibility();
+    [[nodiscard]] QDockWidget* activeModeDock() const;
+    void showActiveModeDock();
+    void loadHistogramHeights();
+    void saveHistogramHeights() const;
+    void recordHistogramHeight(Workspace workspace);
+    void applyHistogramHeight(Workspace workspace, bool deferReapply = false);
     void updateViewportDrawButtons();
     void updateControls();
     void updateRecordButton();
@@ -596,6 +609,7 @@ private:
     AcknowledgementsDialog* acknowledgementsDialog_{nullptr};
     AboutDialog* aboutDialog_{nullptr};
     WheelGuard* wheelGuard_{nullptr};
+    QObject* toolTipWrapFilter_{nullptr};
     QToolButton* zoomFitButton_{nullptr};
     QToolButton* zoom100Button_{nullptr};
     QToolButton* zoom200Button_{nullptr};
@@ -609,6 +623,8 @@ private:
     QLabel* zoomReadoutLabel_{nullptr};
     ElidedLabel* previewHintLabel_{nullptr};
     QToolBar* workspaceToolBar_{nullptr};
+    QWidget* workspaceBarWidget_{nullptr};
+    ModeHeaderBadge* topModeBadge_{nullptr};
     QButtonGroup* workspaceButtons_{nullptr};
     QToolButton* workspaceFlashesButton_{nullptr};
     QToolButton* workspaceShadowsButton_{nullptr};
@@ -665,6 +681,9 @@ private:
     Watch lastLunarWatch_{Watch::MoonShadows};
     Watch lastSkyWatch_{Watch::Sky};
     bool switchingWorkspace_{false};
+    std::array<int, kWorkspaceModeCount> histogramHeights_{};
+    int histogramApplyDepth_{0};
+    bool initialHistogramApplied_{false};
     QToolBar* commandToolBar_{nullptr};
     QWidget* recordingFileGroup_{nullptr};
     QWidget* playbackBar_{nullptr};

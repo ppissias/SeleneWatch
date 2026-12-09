@@ -253,6 +253,7 @@ add_library(selenewatch_ui STATIC
     src/ui/widgets/timelapse_stack_strip.h src/ui/widgets/timelapse_stack_strip.cpp
     src/ui/widgets/control_help.h src/ui/widgets/control_help.cpp src/ui/widgets/readout_label.h src/ui/widgets/readout_label.cpp
     src/ui/widgets/theme.h src/ui/widgets/theme.cpp
+    src/ui/widgets/workspace_mode.h src/ui/widgets/workspace_mode.cpp
     src/ui/widgets/wheel_guard.h
     src/ui/cameras/camera_family_panel.h src/ui/cameras/camera_panel.h src/ui/cameras/camera_panel.cpp
     src/ui/cameras/camera_settings_editor.h src/ui/cameras/camera_settings_editor.cpp

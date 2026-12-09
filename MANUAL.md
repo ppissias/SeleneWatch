@@ -72,7 +72,7 @@ To guide a mount (for the Moon and the planets), install the [ASCOM Platform](ht
 
 *The main window while monitoring the Moon: the Mode and Tools bar at the top, the command bar and preview toolbar below it, the live image filling the window, and the Detection panel with the live peak-sigma graph and histogram on the right.*
 
-**The mode bar** at the very top switches between the five workspaces — **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse**, and **Lunar Atlas** — selecting the matching watch, swapping the right sidebar to the active workspace's controls (**Detection**, **Time-lapse**, or **Lunar Atlas**), and updating the primary start action without resetting settings. Right beside them on the same bar, highlighted **Tools** toggle buttons (**Camera settings**, **Guiding**, **Display**) open or hide floating instrument windows (which can also be docked by dragging) without crowding the sidebar.
+**The mode bar** at the very top switches between the five workspaces — **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse**, and **Lunar Atlas** — each with its own icon, colour accent, top-bar badge, and right-sidebar header banner (in **Red night vision**, icons and contrast replace non-red colours). Choosing a mode selects the matching watch, swaps the right sidebar to that mode's controls (**Detection**, **Time-lapse**, or **Lunar Atlas**), and updates the primary start action without resetting settings. Right beside them on the same bar, highlighted **Tools** toggle buttons (**Camera settings**, **Guiding**, **Display**) open or hide floating instrument windows (which can also be docked by dragging) without crowding the sidebar.
 
 **The command bar** below it holds what you use most:
 - **Source**: a camera, a recording, or the synthetic test scenes (with testing tools on). **Connect at startup** opens the same camera next time.
@@ -154,7 +154,7 @@ What you set in the **Display** window (**Tools → Display** or **View → Disp
 *The floating Display tool (**Tools → Display**) stretching a faint image on screen with Black / white levels while the histogram shows the camera's real values.*
 
 - **Display:** **Linear** shows the full range; **Black / white levels** stretches between two values you set; **Auto-stretch** chooses them from the image. **Invert brightness** and **Show Bayer colour** are for viewing only ([Annex A](#annex-a-how-colour-cameras-are-handled)).
-- **The histogram** (**Histogram** on the preview bar, or **View → Histogram**) shows the camera's values before any stretch, with the share of pixels at zero and at the top of the range, where detail is lost.
+- **The histogram** (**Histogram** on the preview bar, or **View → Histogram**) shows the camera's values before any stretch, with the share of pixels at zero and at the top of the range, where detail is lost. It starts at a compact height at the bottom of the right sidebar and remembers whatever height you resize it to for each mode.
 - **Capture & storage** (**Settings → Capture & storage…**) sets clip timing (**Pre-event history**, **Quiet tail**, **Maximum after trigger**), **RAM ceiling**, and **Disk reserve**, which take effect at the next Start.
 
 The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) suggests exposure, gain and histogram levels for each kind of observing.

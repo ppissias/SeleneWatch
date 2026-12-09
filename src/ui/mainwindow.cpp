@@ -57,6 +57,7 @@
 #include <QtGui/QPainter>
 #include <QtGui/QPixmap>
 #include <QtGui/QScreen>
+#include <QtGui/QShowEvent>
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QDateTimeEdit>
 #include <QtWidgets/QDialogButtonBox>
@@ -156,6 +157,8 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     wheelGuard_ = new WheelGuard(this);
     if (QCoreApplication* app = QCoreApplication::instance())
         app->installEventFilter(wheelGuard_);
+    // Wrap all long plain-text tooltips across the window, docks, and dialogs into multi-line bubbles.
+    toolTipWrapFilter_ = installToolTipWrapping(this);
 
     // Remembered output root across restarts and upgrades, or isolated root in tests.
     customOutputRoot_ = !outputRoot.isEmpty();
@@ -442,10 +445,12 @@ void MainWindow::arrangeTopControls()
     };
 
     auto* wsBar = new CommandBarWidget(workspaceToolBar_);
+    workspaceBarWidget_ = wsBar;
     wsBar->setObjectName("workspaceBar");
     wsBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    wsBar->installEventFilter(this);
     auto* wsRow = new QHBoxLayout(wsBar);
-    wsRow->setContentsMargins(6, 2, 6, 2);
+    wsRow->setContentsMargins(8, 4, 8, 4);
     wsRow->setSpacing(6);
     auto* wsLabel = new QLabel("Mode:", wsBar);
     wsRow->addWidget(wsLabel);
@@ -455,6 +460,8 @@ void MainWindow::arrangeTopControls()
         auto* btn = new QToolButton(wsBar);
         btn->setObjectName(objName);
         btn->setText(text);
+        btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        btn->setIconSize(QSize(18, 18));
         btn->setCheckable(true);
         btn->setToolTip(tip);
         workspaceButtons_->addButton(btn, static_cast<int>(ws));
@@ -478,12 +485,12 @@ void MainWindow::arrangeTopControls()
         "Lunar Atlas: identify lunar craters, maria, and landing sites offline from bundled NASA LRO/LOLA maps (or online via SkySolver), track live drift, and inspect topography.",
         Workspace::LunarAtlas);
 
-    wsRow->addSpacing(20);
+    wsRow->addSpacing(14);
     auto* wsSep = new QFrame(wsBar);
     wsSep->setFrameShape(QFrame::VLine);
     wsSep->setFrameShadow(QFrame::Sunken);
     wsRow->addWidget(wsSep);
-    wsRow->addSpacing(14);
+    wsRow->addSpacing(10);
 
     // Floating instrument tool windows grouped right after Mode: toward the center
     // and highlighted so the observer spots Camera, Guiding, and Display immediately.
@@ -507,6 +514,10 @@ void MainWindow::arrangeTopControls()
         "Open or hide the floating live Display stretch window (screen only; raw recordings and detection are unchanged).");
     toolCameraButton_->hide();
     wsRow->addStretch(1);
+    topModeBadge_ = new ModeHeaderBadge(ModeHeaderBadge::Variant::TopBarCompact, workspace_, wsBar);
+    topModeBadge_->setObjectName("workspaceActiveBadge");
+    topModeBadge_->setToolTip("Active observing mode.");
+    wsRow->addWidget(topModeBadge_);
     connect(toolCameraButton_, &QToolButton::toggled, this, [this](bool on) {
         CameraFamilyPanel* selected = selectedCamera();
         for (const auto& family : cameraFamilies_)
@@ -709,20 +720,11 @@ void MainWindow::applyDefaultDockLayout()
     if (detectionDock_ && lunarAtlasDock_) tabifyDockWidget(detectionDock_, lunarAtlasDock_);
     if (histogramDock_) addDockWidget(Qt::RightDockWidgetArea, histogramDock_);
 
-    const bool tlActive = workspace_ == Workspace::TimeLapse && target() != Target::Sky;
-    const bool atlasActive = workspace_ == Workspace::LunarAtlas && target() != Target::Sky;
-    if (detectionDock_) detectionDock_->setVisible(!tlActive && !atlasActive);
-    if (timelapseDock_) timelapseDock_->setVisible(tlActive);
-    if (lunarAtlasDock_) lunarAtlasDock_->setVisible(atlasActive);
-    if (atlasActive && lunarAtlasDock_) lunarAtlasDock_->raise();
-    else if (tlActive && timelapseDock_) timelapseDock_->raise();
-    else if (detectionDock_) detectionDock_->raise();
+    showActiveModeDock();
     if (histogramDock_) histogramDock_->setVisible(histWasVisible);
 
-    QDockWidget* activeModeDock = atlasActive ? lunarAtlasDock_ : (tlActive ? timelapseDock_ : detectionDock_);
-    if (activeModeDock) resizeDocks({activeModeDock}, {360}, Qt::Horizontal);
-    if (activeModeDock && histogramDock_)
-        resizeDocks({activeModeDock, histogramDock_}, {520, 140}, Qt::Vertical);
+    if (QDockWidget* active = activeModeDock()) resizeDocks({active}, {360}, Qt::Horizontal);
+    applyHistogramHeight(workspace_, false);
     syncToolButtons();
 }
 
@@ -731,6 +733,8 @@ void MainWindow::saveWindowLayout()
     // Never persist the temporary Focus-view hidden state as the observer's permanent dock layout.
     const bool wasFocus = focusView_;
     if (wasFocus) setFocusView(false);
+    recordHistogramHeight(workspace_);
+    saveHistogramHeights();
     QSettings saved;
     saved.setValue("ui/windowGeometry", saveGeometry());
     saved.setValue("ui/windowState", saveState(4));
@@ -796,15 +800,19 @@ void MainWindow::restoreWindowLayout()
         const QSignalBlocker blocked(histogramToggleButton_);
         histogramToggleButton_->setChecked(!histogramDock_->isHidden());
     }
+    if (histogramDock_ && !histogramDock_->isHidden())
+        applyHistogramHeight(workspace_, true);
     syncToolButtons();
 }
 
 void MainWindow::resetWindowLayout()
 {
     if (focusView_) setFocusView(false);
+    histogramHeights_.fill(0);
     QSettings saved;
     saved.remove("ui/windowGeometry");
     saved.remove("ui/windowState");
+    saved.remove("histogram/height");
     saved.sync();
     applyDefaultDockLayout();
     if (histogramDock_) histogramDock_->hide();
@@ -822,6 +830,7 @@ void MainWindow::resetWindowLayout()
 void MainWindow::setFocusView(bool on)
 {
     if (focusView_ == on) return;
+    if (on) recordHistogramHeight(workspace_);
     focusView_ = on;
     if (focusViewAction_) { const QSignalBlocker b(focusViewAction_); focusViewAction_->setChecked(on); }
     if (focusViewButton_) { const QSignalBlocker b(focusViewButton_); focusViewButton_->setChecked(on); }
@@ -859,6 +868,7 @@ void MainWindow::setFocusView(bool on)
             if (!isCameraDock || isSelectedCameraDock) dock->show();
         }
         focusSavedDocks_.clear();
+        applyHistogramHeight(workspace_, true);
     }
     updateTimelapseWorkspaceUi();
     syncToolButtons();
@@ -891,6 +901,9 @@ void MainWindow::applyTheme(UiTheme theme, bool persist)
         previewHintLabel_->setStyleSheet(theme == UiTheme::NightRed ? "color: #9e2d2d;" : "color: #888888;");
     }
     if (detectionPanel_) detectionPanel_->refreshTheme();
+    if (timelapsePanel_) timelapsePanel_->refreshTheme();
+    if (lunarAtlasPanel_) lunarAtlasPanel_->refreshTheme();
+    refreshWorkspaceVisuals();
     for (const auto& family : cameraFamilies_)
         if (CameraSettingsEditor* c = family.panel->controls()) c->refreshTheme();
     updateStatusLabel();
@@ -955,6 +968,7 @@ void MainWindow::applyTestingTools(bool on)
     ui_->blipGroupBox->setVisible(on);
     ui_->injectFlashButton->setVisible(on);
     testingBadge_->setVisible(on);
+    ui_->previewWidget->setTestingToolsHint(on);
     if (captureStorageDialog_) captureStorageDialog_->setTestingTools(on);
     session_->setTestingTools(on);
     rebuildSourceList();
@@ -985,13 +999,23 @@ MainWindow::~MainWindow()
         if (QCoreApplication* app = QCoreApplication::instance())
             app->removeEventFilter(wheelGuard_);
     }
+    if (toolTipWrapFilter_)
+    {
+        if (QCoreApplication* app = QCoreApplication::instance())
+            app->removeEventFilter(toolTipWrapFilter_);
+    }
     // QMainWindow may hide its docks while its base destructor runs, after
     // this derived window and its members have ceased to exist.
     if (detectionDock_) disconnect(detectionDock_, nullptr, this, nullptr);
     if (detectionPanel_) disconnect(detectionPanel_, nullptr, this, nullptr);
     if (displayDock_) disconnect(displayDock_, nullptr, this, nullptr);
     if (displayPanel_) disconnect(displayPanel_, nullptr, this, nullptr);
-    if (histogramDock_) disconnect(histogramDock_, nullptr, this, nullptr);
+    if (histogramDock_)
+    {
+        histogramDock_->removeEventFilter(this);
+        disconnect(histogramDock_, nullptr, this, nullptr);
+    }
+    if (workspaceBarWidget_) workspaceBarWidget_->removeEventFilter(this);
     if (histogramPanel_) disconnect(histogramPanel_, nullptr, this, nullptr);
     if (guidingDock_) disconnect(guidingDock_, nullptr, this, nullptr);
     if (guidingPanel_) disconnect(guidingPanel_, nullptr, this, nullptr);
@@ -1123,9 +1147,11 @@ void MainWindow::onWatchRequested(Watch watch)
     else lastLunarWatch_ = watch_;
     if (!switchingWorkspace_)
     {
-        workspace_ = watch_ == Watch::MoonShadows ? Workspace::Shadows
+        const Workspace nextWorkspace = watch_ == Watch::MoonShadows ? Workspace::Shadows
             : (watch_ == Watch::Sky || watch_ == Watch::SkySlow) ? Workspace::Sky
             : Workspace::Flashes;
+        if (nextWorkspace != workspace_) recordHistogramHeight(workspace_);
+        workspace_ = nextWorkspace;
         syncWorkspaceButtons();
     }
     saveWatch(watch_);
@@ -1385,10 +1411,214 @@ void MainWindow::updatePreviewHint(Drawing drawing)
 
 void MainWindow::syncWorkspaceButtons()
 {
-    if (!workspaceButtons_) return;
-    const QSignalBlocker blocked(workspaceButtons_);
-    if (auto* btn = workspaceButtons_->button(static_cast<int>(workspace_)))
-        btn->setChecked(true);
+    if (workspaceButtons_)
+    {
+        const QSignalBlocker blocked(workspaceButtons_);
+        if (auto* btn = workspaceButtons_->button(static_cast<int>(workspace_)))
+            btn->setChecked(true);
+    }
+    refreshWorkspaceVisuals();
+}
+
+void MainWindow::refreshWorkspaceVisuals()
+{
+    const UiTheme theme = currentUiTheme();
+    const std::pair<QToolButton*, Workspace> buttons[] = {
+        {workspaceFlashesButton_, Workspace::Flashes},
+        {workspaceShadowsButton_, Workspace::Shadows},
+        {workspaceSkyButton_, Workspace::Sky},
+        {workspaceTimelapseButton_, Workspace::TimeLapse},
+        {workspaceAtlasButton_, Workspace::LunarAtlas},
+    };
+    for (const auto& [btn, ws] : buttons)
+    {
+        if (!btn) continue;
+        btn->setStyleSheet(workspaceButtonStyle(ws, theme));
+        btn->setIcon(workspaceModeIcon(ws, 18, ws == workspace_, theme));
+    }
+    if (workspaceToolBar_)
+        workspaceToolBar_->setStyleSheet(workspaceToolBarStyle(workspace_, theme));
+    if (topModeBadge_)
+    {
+        topModeBadge_->setMode(workspace_);
+        topModeBadge_->refreshTheme(theme);
+    }
+    if (detectionDock_)
+    {
+        const Workspace detMode = watch_ == Watch::MoonShadows ? Workspace::Shadows
+            : (target() == Target::Sky ? Workspace::Sky : Workspace::Flashes);
+        detectionDock_->setWindowTitle(workspaceVisuals(detMode, theme).dockTitle);
+    }
+    updateTopModeBadgeVisibility();
+}
+
+void MainWindow::updateTopModeBadgeVisibility()
+{
+    if (!workspaceBarWidget_ || !topModeBadge_) return;
+    const auto* layout = qobject_cast<QHBoxLayout*>(workspaceBarWidget_->layout());
+    if (!layout) return;
+
+    const int barW = workspaceBarWidget_->width();
+    if (barW <= 0) return;
+
+    const QMargins m = layout->contentsMargins();
+    int used = m.left() + m.right();
+    int visibleItems = 0;
+    for (int i = 0; i < layout->count(); ++i)
+    {
+        QLayoutItem* item = layout->itemAt(i);
+        if (!item) continue;
+        if (QWidget* w = item->widget())
+        {
+            if (w == topModeBadge_ || w->isHidden()) continue;
+            used += w->sizeHint().width();
+            ++visibleItems;
+        }
+        else if (QSpacerItem* sp = item->spacerItem())
+        {
+            if (sp->expandingDirections() == Qt::Orientations())
+            {
+                used += sp->sizeHint().width();
+                ++visibleItems;
+            }
+        }
+    }
+    if (visibleItems > 0) used += layout->spacing() * visibleItems;
+
+    const int remaining = barW - used - 8;
+    const bool showBadge = remaining >= 150;
+    if (topModeBadge_->isVisible() != showBadge)
+        topModeBadge_->setVisible(showBadge);
+    if (showBadge)
+    {
+        const int targetMax = std::clamp(remaining, 150, topModeBadge_->sizeHint().width());
+        if (topModeBadge_->maximumWidth() != targetMax)
+            topModeBadge_->setMaximumWidth(targetMax);
+    }
+}
+
+QDockWidget* MainWindow::activeModeDock() const
+{
+    const bool sky = target() == Target::Sky;
+    if (workspace_ == Workspace::LunarAtlas && !sky) return lunarAtlasDock_;
+    if (workspace_ == Workspace::TimeLapse && !sky) return timelapseDock_;
+    return detectionDock_;
+}
+
+void MainWindow::showActiveModeDock()
+{
+    if (focusView_) return;
+    QDockWidget* active = activeModeDock();
+    // Show and raise the incoming dock BEFORE hiding the outgoing ones so the
+    // top right-dock slot never empties and lets the histogram expand upwards.
+    if (active)
+    {
+        active->setVisible(true);
+        active->raise();
+    }
+    for (QDockWidget* dock : {detectionDock_, timelapseDock_, lunarAtlasDock_})
+    {
+        if (dock && dock != active) dock->setVisible(false);
+    }
+}
+
+void MainWindow::loadHistogramHeights()
+{
+    const QSettings saved;
+    for (int i = 0; i < kWorkspaceModeCount; ++i)
+    {
+        const auto ws = static_cast<Workspace>(i);
+        const int h = saved.value(QString("histogram/height/%1").arg(workspaceModeKey(ws)), 0).toInt();
+        histogramHeights_[static_cast<size_t>(i)] = h >= 110 ? h : 0;
+    }
+}
+
+void MainWindow::saveHistogramHeights() const
+{
+    QSettings saved;
+    for (int i = 0; i < kWorkspaceModeCount; ++i)
+    {
+        const auto ws = static_cast<Workspace>(i);
+        const QString key = QString("histogram/height/%1").arg(workspaceModeKey(ws));
+        const int h = histogramHeights_[static_cast<size_t>(i)];
+        if (h >= 110) saved.setValue(key, h);
+        else saved.remove(key);
+    }
+}
+
+void MainWindow::recordHistogramHeight(Workspace workspace)
+{
+    if (histogramApplyDepth_ > 0 || focusView_ || !histogramDock_
+        || !histogramDock_->isVisible() || histogramDock_->isFloating())
+        return;
+    QDockWidget* active = activeModeDock();
+    if (!active || !active->isVisible() || active->isFloating()) return;
+    if (dockWidgetArea(histogramDock_) != Qt::RightDockWidgetArea
+        || dockWidgetArea(active) != Qt::RightDockWidgetArea)
+        return;
+    const int histH = histogramDock_->height();
+    if (histH < 110 || active->height() < 120) return;
+    histogramHeights_[static_cast<size_t>(workspace)] = histH;
+}
+
+void MainWindow::applyHistogramHeight(Workspace workspace, bool deferReapply)
+{
+    if (focusView_ || !histogramDock_ || histogramDock_->isHidden() || histogramDock_->isFloating()) return;
+    QDockWidget* active = activeModeDock();
+    if (!active || active->isHidden() || active->isFloating()) return;
+    if (dockWidgetArea(histogramDock_) != Qt::RightDockWidgetArea
+        || dockWidgetArea(active) != Qt::RightDockWidgetArea)
+        return;
+
+    constexpr int kDefaultHistogramHeight = 140;
+    constexpr int kMinHistogramHeight = 110;
+    const int savedH = histogramHeights_[static_cast<size_t>(workspace)];
+    const int desired = savedH >= kMinHistogramHeight ? savedH : kDefaultHistogramHeight;
+    const int dockAreaH = std::max(360,
+        centralWidget() && centralWidget()->height() > 200 ? centralWidget()->height() : height() - 160);
+    const int maxHist = std::max(kMinHistogramHeight, dockAreaH - 220);
+    const int targetHist = std::clamp(desired, kMinHistogramHeight, maxHist);
+    const int targetTop = std::max(220, dockAreaH - targetHist);
+
+    ++histogramApplyDepth_;
+    resizeDocks({active, histogramDock_}, {targetTop, targetHist}, Qt::Vertical);
+    if (deferReapply)
+    {
+        const Workspace targetWs = workspace;
+        QTimer::singleShot(0, this, [this, targetWs] {
+            if (workspace_ == targetWs) applyHistogramHeight(targetWs, false);
+            --histogramApplyDepth_;
+        });
+    }
+    else
+    {
+        --histogramApplyDepth_;
+    }
+}
+
+void MainWindow::showEvent(QShowEvent* event)
+{
+    QMainWindow::showEvent(event);
+    if (!initialHistogramApplied_)
+    {
+        initialHistogramApplied_ = true;
+        updateTopModeBadgeVisibility();
+        applyHistogramHeight(workspace_, true);
+    }
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == workspaceBarWidget_ && event->type() == QEvent::Resize)
+    {
+        updateTopModeBadgeVisibility();
+    }
+    else if (watched == histogramDock_ && event->type() == QEvent::Resize)
+    {
+        if (initialHistogramApplied_ && histogramApplyDepth_ == 0 && !switchingWorkspace_ && !focusView_)
+            recordHistogramHeight(workspace_);
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::selectWorkspace(Workspace workspace)
@@ -1400,6 +1630,10 @@ void MainWindow::selectWorkspace(Workspace workspace)
         syncWorkspaceButtons();
         return;
     }
+
+    const Workspace previousWorkspace = workspace_;
+    if (workspace != previousWorkspace)
+        recordHistogramHeight(previousWorkspace);
 
     if (workspace == Workspace::LunarAtlas && workspace_ != workspace
         && guidingPanel_ && guidingPanel_->drawingLock())
@@ -1430,15 +1664,8 @@ void MainWindow::selectWorkspace(Workspace workspace)
     switchingWorkspace_ = false;
     const bool tlActive = workspace_ == Workspace::TimeLapse && target() != Target::Sky;
     const bool atlasActive = workspace_ == Workspace::LunarAtlas && target() != Target::Sky;
-    if (!focusView_)
-    {
-        if (detectionDock_) detectionDock_->setVisible(!tlActive && !atlasActive);
-        if (timelapseDock_) timelapseDock_->setVisible(tlActive);
-        if (lunarAtlasDock_) lunarAtlasDock_->setVisible(atlasActive);
-        if (atlasActive && lunarAtlasDock_) lunarAtlasDock_->raise();
-        else if (tlActive && timelapseDock_) timelapseDock_->raise();
-        else if (detectionDock_) detectionDock_->raise();
-    }
+    showActiveModeDock();
+    applyHistogramHeight(workspace_, true);
     if (!tlActive && tlViewMode_ != TimelapseViewMode::Live)
         setTimelapseViewMode(TimelapseViewMode::Live);
     if (!atlasActive)
@@ -1506,6 +1733,7 @@ void MainWindow::syncToolButtons()
         const QSignalBlocker blocked(toolDisplayButton_);
         toolDisplayButton_->setChecked(displayDock_ && !displayDock_->isHidden());
     }
+    updateTopModeBadgeVisibility();
 }
 
 void MainWindow::applyTarget()
@@ -1526,12 +1754,10 @@ void MainWindow::applyTarget()
     if (timelapseDock_)
     {
         timelapseDock_->toggleViewAction()->setVisible(!sky);
-        if (sky) timelapseDock_->hide();
     }
     if (lunarAtlasDock_)
     {
         lunarAtlasDock_->toggleViewAction()->setVisible(!sky);
-        if (sky) lunarAtlasDock_->hide();
     }
     if (timelapsePanel_)
     {
@@ -1547,16 +1773,15 @@ void MainWindow::applyTarget()
     }
     if (sky && (workspace_ == Workspace::TimeLapse || workspace_ == Workspace::LunarAtlas))
     {
+        if (!switchingWorkspace_) recordHistogramHeight(workspace_);
         workspace_ = Workspace::Sky;
         syncWorkspaceButtons();
     }
-    if (!focusView_)
+    if (!switchingWorkspace_)
     {
-        const bool tlActive = workspace_ == Workspace::TimeLapse && !sky;
-        const bool atlasActive = workspace_ == Workspace::LunarAtlas && !sky;
-        if (detectionDock_) detectionDock_->setVisible(!tlActive && !atlasActive);
-        if (timelapseDock_) timelapseDock_->setVisible(tlActive);
-        if (lunarAtlasDock_) lunarAtlasDock_->setVisible(atlasActive);
+        showActiveModeDock();
+        applyHistogramHeight(workspace_, true);
+        refreshWorkspaceVisuals();
     }
     if (workspace_ != Workspace::LunarAtlas)
         ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
@@ -1624,6 +1849,8 @@ void MainWindow::saveDisplaySettings()
     saved.setValue("histogram/visible", !histogramDock_->isHidden());
     saved.setValue("histogram/fitRange", histogramPanel_->fitRange());
     saved.setValue("histogram/logCounts", histogramPanel_->logCounts());
+    recordHistogramHeight(workspace_);
+    saveHistogramHeights();
     saved.sync();
     saveCapturePanel();
 }
@@ -1634,8 +1861,10 @@ void MainWindow::setupHistogramPanel()
     histogramDock_ = new QDockWidget("Histogram", this);
     histogramDock_->setObjectName("histogramDock");
     histogramDock_->setWidget(histogramPanel_);
+    histogramDock_->installEventFilter(this);
     addDockWidget(Qt::RightDockWidgetArea, histogramDock_);
     viewMenu_->addAction(histogramDock_->toggleViewAction());
+    loadHistogramHeights();
 
     const QSettings saved;
     histogramPanel_->setOptions(saved.value("histogram/fitRange", false).toBool(),
@@ -1647,14 +1876,21 @@ void MainWindow::setupHistogramPanel()
             const QSignalBlocker blocked(histogramToggleButton_);
             histogramToggleButton_->setChecked(visible);
         }
-        if (visible) updateHistogram(true);
+        if (visible)
+        {
+            updateHistogram(true);
+            if (!switchingWorkspace_ && !focusView_)
+                applyHistogramHeight(workspace_, true);
+        }
     });
     if (histogramToggleButton_)
     {
         const QSignalBlocker blocked(histogramToggleButton_);
         histogramToggleButton_->setChecked(!histogramDock_->isHidden());
         connect(histogramToggleButton_, &QToolButton::toggled, this, [this](bool on) {
-            if (histogramDock_) histogramDock_->setVisible(on);
+            if (!histogramDock_) return;
+            if (!on) recordHistogramHeight(workspace_);
+            histogramDock_->setVisible(on);
         });
     }
     connect(histogramPanel_, &HistogramPanel::rangeChanged, this, [this] { updateHistogram(true); });
@@ -1925,12 +2161,10 @@ void MainWindow::onStartTimeLapse()
         return;
     }
     beginSessionRun(true);
+    if (workspace_ != Workspace::TimeLapse) recordHistogramHeight(workspace_);
     workspace_ = Workspace::TimeLapse;
-    if (!focusView_)
-    {
-        if (detectionDock_) detectionDock_->hide();
-        if (timelapseDock_) { timelapseDock_->show(); timelapseDock_->raise(); }
-    }
+    showActiveModeDock();
+    applyHistogramHeight(workspace_, true);
     updateTimelapseWorkspaceUi();
     syncWorkspaceButtons();
     QString started = tlSettings.watchTransits ? "Time-lapse started with transit watching between stacks." : "Time-lapse started.";
