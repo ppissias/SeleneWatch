@@ -93,6 +93,7 @@ private:
     Measurement measureDiskCentroid(const Frame& frame) const;
     bool refreshFeatureLock(const Frame& frame, double currentDx, double currentDy);
     void adoptPreferredRegion(const Frame& frame, LockRegion region, StepResult& out);
+    void adoptAutoRegion(const Frame& frame, StepResult& out);
     void populateLockBounds(FrameShift& shift) const;
 
     int width_{0}, height_{0}, bits_{0};

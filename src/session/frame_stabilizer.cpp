@@ -317,6 +317,49 @@ void FrameStabilizer::adoptPreferredRegion(const Frame& frame, LockRegion region
     }
 }
 
+void FrameStabilizer::adoptAutoRegion(const Frame& frame, StepResult& out)
+{
+    const bool wasTracking = (state_ == StabilizationState::Locked || state_ == StabilizationState::GraceHold);
+    if (initEstimator(frame, std::nullopt))
+    {
+        sinceRefreshSec_ = 0.0;
+        if (wasTracking)
+        {
+            if (method_ == StabilizationMethod::DiskCentroid)
+            {
+                refCx_ -= lastDx_;
+                refCy_ -= lastDy_;
+            }
+            else
+            {
+                anchorDx_ = lastDx_;
+                anchorDy_ = lastDy_;
+            }
+        }
+        else
+        {
+            anchorDx_ = anchorDy_ = 0.0;
+            lastDx_ = lastDy_ = 0.0;
+            graceElapsedSec_ = 0.0;
+            reacquireStreak_ = 0;
+            state_ = StabilizationState::Locked;
+            out.resetDetector = true;
+            out.logEvent = std::string("registration_locked method=") + stabilizationMethodName(method_);
+        }
+        return;
+    }
+    initialized_ = false;
+    lock_.reset();
+    method_ = StabilizationMethod::None;
+    source_ = StabilizationSource::None;
+    state_ = StabilizationState::LostFallback;
+    lastDx_ = lastDy_ = 0.0;
+    graceElapsedSec_ = 0.0;
+    reacquireStreak_ = 0;
+    out.resetDetector = true;
+    out.logEvent = "registration_lost reason=no_lockable_feature";
+}
+
 FrameStabilizer::StepResult FrameStabilizer::step(
     const Frame& frame, double frameIntervalSec, std::optional<LockRegion> preferredLockRegion)
 {
@@ -347,6 +390,23 @@ FrameStabilizer::StepResult FrameStabilizer::step(
             out.logEvent = "registration_lost reason=no_lockable_feature";
         }
         return out;
+    }
+
+    if (!preferredLockRegion && preferredApplied_)
+    {
+        preferredApplied_ = false;
+        appliedPreferred_ = {};
+        if (source_ == StabilizationSource::GuidingBox)
+        {
+            adoptAutoRegion(frame, out);
+            if (out.resetDetector)
+            {
+                out.shift = state_ == StabilizationState::Locked
+                    ? stamp({ShiftMode::Subpixel, 0.0, 0.0, state_, method_, source_, 0.0})
+                    : FrameShift{ShiftMode::Off, 0.0, 0.0, state_, method_, source_, 0.0};
+                return out;
+            }
+        }
     }
 
     const auto regionChanged = [&]() {

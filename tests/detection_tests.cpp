@@ -1050,6 +1050,14 @@ void DetectionTest::frameStabilizerHandlesOcclusionCloudsAndRecenter()
         QVERIFY(sawLostEvent);
         QVERIFY(sawRelockedEvent);
         QCOMPARE(stab.state(), StabilizationState::Locked);
+
+        // 2c. Clearing the guiding lock (preferred -> nullopt) switches stabilization cleanly
+        // to an automatic feature instead of holding the cleared guiding box.
+        const Frame afterClear = shiftedLunarDisk(130, 240, 180, 0.05 * 130.0, 0.0);
+        const auto clearedStep = stab.step(afterClear, 1.0 / 30.0, std::nullopt);
+        QCOMPARE(clearedStep.shift.state, StabilizationState::Locked);
+        QVERIFY(clearedStep.shift.source == StabilizationSource::AutoPatch
+            || clearedStep.shift.source == StabilizationSource::IsolatedDisk);
     }
 }
 

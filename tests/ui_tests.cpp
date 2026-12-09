@@ -55,6 +55,7 @@
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QLayout>
 #include <QtWidgets/QToolTip>
 #include <QtWidgets/QDateTimeEdit>
 #include <QtWidgets/QDialog>
@@ -233,6 +234,7 @@ private slots:
     void toolTipsWrapMultiLineAcrossAppAndPreview();
     void workspaceModesHaveDistinctVisualsAndHeaders();
     void histogramKeepsCompactDefaultAndPerModeResizedHeight();
+    void excludedMaskAvailabilityNoiseLegendAndLockControls();
 };
 
 // No source at start; View → Testing tools offers the synthetic source and the
@@ -5574,6 +5576,168 @@ void UiTest::histogramKeepsCompactDefaultAndPerModeResizedHeight()
         QVERIFY2(histDock->height() >= 110 && histDock->height() <= 175,
             qPrintable(QString("Post-reset histogram height=%1").arg(histDock->height())));
     }
+}
+
+void UiTest::excludedMaskAvailabilityNoiseLegendAndLockControls()
+{
+    QTemporaryDir dir;
+    MainWindow window(nullptr, dir.path());
+    window.resize(1366, 760);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    auto* panel = window.findChild<DetectionPanel*>();
+    auto* overlayCombo = panel->findChild<QComboBox*>("detectionOverlay");
+    auto* legendBar = panel->findChild<QWidget*>("detectionOverlayLegend");
+    auto* ignoreAbove = panel->findChild<QDoubleSpinBox*>("detectionIgnoreAbove");
+    auto* showMaskCheck = panel->findChild<QCheckBox*>("detectionShowExcludedMask");
+    auto* preview = window.findChild<PreviewWidget*>("previewWidget");
+    auto* drawLock = window.findChild<QToolButton*>("previewDrawLock");
+    auto* clearLock = window.findChild<QToolButton*>("previewClearLock");
+    auto* showLock = window.findChild<QCheckBox*>("previewShowLock");
+    auto* drawRoi = window.findChild<QToolButton*>("previewDrawRoi");
+    QVERIFY(panel && overlayCombo && legendBar && ignoreAbove && showMaskCheck
+        && preview && drawLock && clearLock && showLock && drawRoi);
+
+    auto hasExcludedMaskOption = [&] {
+        return overlayCombo->findData(static_cast<int>(DetectionOverlay::Mask)) >= 0;
+    };
+
+    // Flashes default (Ignore brighter than = 30%): Excluded mask is available.
+    QVERIFY(hasExcludedMaskOption());
+    QVERIFY(showMaskCheck->isEnabled());
+
+    // Turning Ignore brighter than Off (0%) removes Excluded mask and disables Show mask.
+    overlayCombo->setCurrentIndex(overlayCombo->findData(static_cast<int>(DetectionOverlay::Mask)));
+    QCOMPARE(panel->overlay(), DetectionOverlay::Mask);
+    ignoreAbove->setValue(0);
+    QVERIFY(!hasExcludedMaskOption());
+    QCOMPARE(panel->overlay(), DetectionOverlay::None);
+    QVERIFY(!showMaskCheck->isEnabled() && !showMaskCheck->isChecked());
+
+    // Restoring Ignore brighter than > 0 brings Excluded mask back in Flashes,
+    // and switching to Shadows or Sky removes it.
+    ignoreAbove->setValue(30);
+    QVERIFY(hasExcludedMaskOption());
+    window.findChild<QToolButton*>("workspaceShadowsButton")->click();
+    QApplication::processEvents();
+    QVERIFY(!hasExcludedMaskOption());
+    window.findChild<QToolButton*>("workspaceSkyButton")->click();
+    QApplication::processEvents();
+    QVERIFY(!hasExcludedMaskOption());
+    window.findChild<QToolButton*>("workspaceFlashesButton")->click();
+    QApplication::processEvents();
+    QVERIFY(hasExcludedMaskOption());
+
+    // Excluded mask only shades brightness-ceiling pixels (>= 0.75), NOT stabilized border 0.5 pixels.
+    overlayCombo->setCurrentIndex(overlayCombo->findData(static_cast<int>(DetectionOverlay::Mask)));
+    {
+        DetectionView view;
+        view.summary.ready = true;
+        view.summary.settings = panel->settings();
+        auto map = std::make_shared<DetectionMap>(MemoryBudget{});
+        map->width = 4; map->height = 1; map->kind = DetectionOverlay::Mask;
+        map->values = {0.5f, 0.0f, 1.0f, 0.5f};
+        view.map = map;
+        panel->setView(view);
+        const QImage img = panel->overlayImage();
+        QVERIFY(!img.isNull());
+        QCOMPARE(qAlpha(img.pixel(0, 0)), 0);
+        QCOMPARE(qAlpha(img.pixel(1, 0)), 0);
+        QVERIFY(qAlpha(img.pixel(2, 0)) > 0);
+        QCOMPARE(qAlpha(img.pixel(3, 0)), 0);
+        QVERIFY(!legendBar->isVisible());
+    }
+
+    // Noise map uses the distinct deep-blue -> teal -> amber -> bright-yellow ramp (no red)
+    // and displays the inline color-bar legend.
+    overlayCombo->setCurrentIndex(overlayCombo->findData(static_cast<int>(DetectionOverlay::Noise)));
+    {
+        DetectionView view;
+        view.summary.ready = true;
+        view.summary.settings = panel->settings();
+        auto map = std::make_shared<DetectionMap>(MemoryBudget{});
+        map->width = 20; map->height = 1; map->kind = DetectionOverlay::Noise;
+        map->values.resize(20);
+        for (int i = 0; i < 20; ++i) map->values[static_cast<size_t>(i)] = static_cast<float>(i);
+        view.map = map;
+        panel->setView(view);
+        QVERIFY(legendBar->isVisible());
+        const QImage img = panel->overlayImage();
+        QVERIFY(!img.isNull());
+        const QColor low = img.pixelColor(0, 0);
+        const QColor high = img.pixelColor(19, 0);
+        QVERIFY2(low.blue() > low.red(), qPrintable(low.name()));
+        // High end is bright yellow (high R and high G), never alarm red.
+        QVERIFY2(high.red() > 220 && high.green() > 200 && high.blue() < 120, qPrintable(high.name()));
+    }
+
+    // Sigma map shows the legend bar; None hides it.
+    overlayCombo->setCurrentIndex(overlayCombo->findData(static_cast<int>(DetectionOverlay::Sigma)));
+    {
+        DetectionView view;
+        view.summary.ready = true;
+        view.summary.settings = panel->settings();
+        auto map = std::make_shared<DetectionMap>(MemoryBudget{});
+        map->width = 4; map->height = 1; map->kind = DetectionOverlay::Sigma;
+        map->values = {0.0f, 3.0f, 6.0f, 9.0f};
+        view.map = map;
+        panel->setView(view);
+        QVERIFY(legendBar->isVisible());
+    }
+    overlayCombo->setCurrentIndex(0);
+    QVERIFY(!legendBar->isVisible());
+
+    // Show guiding / stabilization lock sits between Lock box and ROI on the preview bar,
+    // toggles preview lock display, and Clear lock appears and clears an active guiding lock.
+    auto* zoomBar = drawLock->parentWidget();
+    QVERIFY(zoomBar && zoomBar->layout());
+    const int idxLock = zoomBar->layout()->indexOf(drawLock);
+    const int idxClear = zoomBar->layout()->indexOf(clearLock);
+    const int idxShow = zoomBar->layout()->indexOf(showLock);
+    const int idxRoi = zoomBar->layout()->indexOf(drawRoi);
+    QVERIFY(idxLock >= 0 && idxClear > idxLock && idxShow > idxClear && idxRoi > idxShow);
+    QVERIFY(showLock->isChecked());
+    QVERIFY(!clearLock->isVisible());
+
+    showLock->setChecked(false);
+    QVERIFY(!preview->showGuidingLock());
+    QCOMPARE(preview->stabilizedBorderShift(), QPointF(0.0, 0.0));
+    showLock->setChecked(true);
+    QVERIFY(preview->showGuidingLock());
+
+    // Start synthetic Moon preview, lock a feature, verify Clear lock appears and clears it,
+    // and ensure the lock checkbox is never clipped even when Anchor or Clear lock are visible.
+    useSynthetic(window);
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!preview->imageRect().isEmpty(), 5000);
+    QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, preview->imageRect().center());
+    window.findChild<QPushButton*>("lockAtSelectionButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(clearLock->isVisible() && clearLock->isEnabled(), 5000);
+
+    // Check tight laptop/125%-DPI logical width (1280x760) with Clear lock + Anchor both visible.
+    window.resize(1280, 760);
+    auto* wsTimelapse = window.findChild<QToolButton*>("workspaceTimelapseButton");
+    QVERIFY(wsTimelapse);
+    wsTimelapse->click();
+    QApplication::processEvents();
+    QTest::qWait(50);
+    auto* drawAnchor = window.findChild<QToolButton*>("previewDrawAnchor");
+    QVERIFY(drawAnchor && drawAnchor->isVisible());
+    QVERIFY2(showLock->width() >= showLock->sizeHint().width(),
+        qPrintable(QString("showLock clipped in Time-lapse: width=%1 sizeHint=%2")
+            .arg(showLock->width()).arg(showLock->sizeHint().width())));
+    window.findChild<QToolButton*>("workspaceFlashesButton")->click();
+    QApplication::processEvents();
+    QTest::qWait(50);
+    QVERIFY2(showLock->width() >= showLock->sizeHint().width(),
+        qPrintable(QString("showLock clipped in Flashes: width=%1 sizeHint=%2")
+            .arg(showLock->width()).arg(showLock->sizeHint().width())));
+
+    clearLock->click();
+    QApplication::processEvents();
+    QVERIFY(!clearLock->isVisible());
+    window.findChild<QPushButton*>("stopButton")->click();
 }
 
 int main(int argc, char** argv)

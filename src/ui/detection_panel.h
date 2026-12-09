@@ -18,6 +18,7 @@ class QToolButton;
 class CollapsibleSection;
 class MeterSlider;
 class ModeHeaderBadge;
+class OverlayLegendBar;
 class PeakHistory;
 
 // The observer's trigger controls and a read-only view of source-thread
@@ -96,6 +97,7 @@ signals:
 
 private:
     void showWatchedChange();
+    void updateExcludedMaskAvailability();
     void controlsChanged(bool maximumChanged = false);
     void updateDecision();
     void showMask();
@@ -167,6 +169,7 @@ private:
     QLabel* sizeReading_;
     QLabel* state_;
     QLabel* mapScale_;
+    OverlayLegendBar* overlayLegend_;
     PeakHistory* history_;
     QImage overlayImage_;
     DetectionSummary latest_;

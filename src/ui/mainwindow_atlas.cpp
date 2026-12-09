@@ -122,7 +122,9 @@ void MainWindow::syncLunarAtlasPreviewMode()
     if (ui_ && ui_->previewWidget)
     {
         ui_->previewWidget->setAtlasInspectMode(atlasActive);
-        ui_->previewWidget->setShowGuidingLock(!atlasActive || (lunarAtlasPanel_ && lunarAtlasPanel_->showGuidingLock()));
+        ui_->previewWidget->setShowGuidingLock(atlasActive
+            ? (lunarAtlasPanel_ && lunarAtlasPanel_->showGuidingLock())
+            : (!previewShowLockCheckBox_ || previewShowLockCheckBox_->isChecked()));
     }
     if (!atlasActive && lunarAtlasPopup_)
         lunarAtlasPopup_->hide();

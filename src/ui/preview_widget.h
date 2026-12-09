@@ -71,10 +71,17 @@ public:
     [[nodiscard]] QPointF displayShift() const { return displayShift_; }
     // Frame coordinates. found is drawn green when valid, amber otherwise.
     void setLockBoxes(std::optional<QRect> locked, std::optional<QRectF> found, bool foundValid);
+    // Label drawn on the guiding lock box (e.g. "Guiding lock" or "Guiding + Stabilize lock").
+    void setGuidingLockLabel(QString label);
+    [[nodiscard]] QString guidingLockLabel() const { return guidingLockLabel_; }
     // Frame coordinates. Automatic stabilization lock indicator shown when
     // Stabilize detection is active without an explicit Guiding lock box.
     void setAutoStabilizeBox(std::optional<QRectF> box, QString label = {});
     [[nodiscard]] std::optional<QRectF> autoStabilizeBox() const { return autoStabilizeBox_; }
+    // Shifted edge strips excluded by detector stabilization (in frame pixels).
+    // Zero disables border shading.
+    void setStabilizedBorderShift(QPointF frameShift);
+    [[nodiscard]] QPointF stabilizedBorderShift() const { return stabilizedBorderShift_; }
     // Frame coordinates. Optional lunar constant anchor region (Feature-18).
     void setAnchorBox(std::optional<QRect> anchor);
     // Frame coordinates. The detection mask (Feature-11), drawn hatched, and
@@ -140,8 +147,10 @@ private:
     std::optional<QPoint> selected_;
     std::optional<QRect> lockBox_;
     std::optional<QRectF> foundBox_;
+    QString guidingLockLabel_{"Guiding lock"};
     std::optional<QRectF> autoStabilizeBox_;
     QString autoStabilizeLabel_;
+    QPointF stabilizedBorderShift_{0.0, 0.0};
     std::optional<QRect> anchorBox_;
     bool foundValid_{false};
     std::vector<QPolygon> mask_;

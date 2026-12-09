@@ -48,6 +48,8 @@ void PreviewWidget::clear()
     foundBox_.reset();
     autoStabilizeBox_.reset();
     autoStabilizeLabel_.clear();
+    guidingLockLabel_ = QStringLiteral("Guiding lock");
+    stabilizedBorderShift_ = {0.0, 0.0};
     pressPosition_.reset();
     dragging_ = false;
     leftPanning_ = false;
@@ -193,11 +195,26 @@ void PreviewWidget::setLockBoxes(std::optional<QRect> locked, std::optional<QRec
     update();
 }
 
+void PreviewWidget::setGuidingLockLabel(QString label)
+{
+    if (label.isEmpty()) label = QStringLiteral("Guiding lock");
+    if (guidingLockLabel_ == label) return;
+    guidingLockLabel_ = std::move(label);
+    update();
+}
+
 void PreviewWidget::setAutoStabilizeBox(std::optional<QRectF> box, QString label)
 {
     if (autoStabilizeBox_ == box && autoStabilizeLabel_ == label) return;
     autoStabilizeBox_ = box;
     autoStabilizeLabel_ = std::move(label);
+    update();
+}
+
+void PreviewWidget::setStabilizedBorderShift(QPointF frameShift)
+{
+    if (stabilizedBorderShift_ == frameShift) return;
+    stabilizedBorderShift_ = frameShift;
     update();
 }
 
@@ -604,6 +621,54 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         }
         painter.restore();
     }
+    const bool hasStabilizedBorders = !image_.isNull()
+        && (std::abs(stabilizedBorderShift_.x()) > 0.5 || std::abs(stabilizedBorderShift_.y()) > 0.5);
+    if (hasStabilizedBorders)
+    {
+        painter.save();
+        painter.setClipRect(visibleImage);
+        const double fw = static_cast<double>(image_.width());
+        const double fh = static_cast<double>(image_.height());
+        const double dx = stabilizedBorderShift_.x();
+        const double dy = stabilizedBorderShift_.y();
+        const double leftW = dx > 0.5 ? std::min(fw, std::ceil(dx)) : 0.0;
+        const double rightW = dx < -0.5 ? std::min(fw, std::ceil(-dx)) : 0.0;
+        const double topH = dy > 0.5 ? std::min(fh, std::ceil(dy)) : 0.0;
+        const double bottomH = dy < -0.5 ? std::min(fh, std::ceil(-dy)) : 0.0;
+        const double innerW = std::max(0.0, fw - leftW - rightW);
+
+        const QColor fillCol(218, 160, 48, 95);
+        const QPen edgePen(QColor(240, 192, 74, 215), 1.0, Qt::DashLine);
+        if (leftW > 0.0)
+        {
+            const QRectF r = toWidget(QRectF(0.0, 0.0, leftW, fh));
+            painter.fillRect(r, fillCol);
+            painter.setPen(edgePen);
+            painter.drawLine(r.topRight(), r.bottomRight());
+        }
+        if (rightW > 0.0)
+        {
+            const QRectF r = toWidget(QRectF(fw - rightW, 0.0, rightW, fh));
+            painter.fillRect(r, fillCol);
+            painter.setPen(edgePen);
+            painter.drawLine(r.topLeft(), r.bottomLeft());
+        }
+        if (topH > 0.0 && innerW > 0.0)
+        {
+            const QRectF r = toWidget(QRectF(leftW, 0.0, innerW, topH));
+            painter.fillRect(r, fillCol);
+            painter.setPen(edgePen);
+            painter.drawLine(r.bottomLeft(), r.bottomRight());
+        }
+        if (bottomH > 0.0 && innerW > 0.0)
+        {
+            const QRectF r = toWidget(QRectF(leftW, fh - bottomH, innerW, bottomH));
+            painter.fillRect(r, fillCol);
+            painter.setPen(edgePen);
+            painter.drawLine(r.topLeft(), r.topRight());
+        }
+        painter.restore();
+    }
     if (lockBox_ || foundBox_ || autoStabilizeBox_ || anchorBox_ || dragging_)
     {
         painter.save();
@@ -627,7 +692,8 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
             {
                 painter.setPen(QPen(QColor(kLockColour), 1, Qt::DashLine));
                 painter.drawRect(toWidget(*lockBox_));
-                drawBoxLabel(painter, toWidget(*lockBox_), "Guiding lock", QColor(kLockColour));
+                drawBoxLabel(painter, toWidget(*lockBox_),
+                    guidingLockLabel_.isEmpty() ? QString("Guiding lock") : guidingLockLabel_, QColor(kLockColour));
             }
             if (foundBox_)
             {
@@ -641,6 +707,81 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
             painter.drawRect(QRectF(*pressPosition_, dragPosition_).normalized());
         }
         painter.restore();
+    }
+    // Compact bottom-left overlay legend shown only when at least one lock/region
+    // indicator is currently drawn on the preview.
+    if (visibleImage.width() >= 220 && visibleImage.height() >= 120)
+    {
+        enum class SwatchKind { DashedBox, SolidBox, DashDotBox, ShadedStrip };
+        struct LegendEntry { QColor color; SwatchKind kind; QString text; };
+        std::vector<LegendEntry> legend;
+        if (showGuidingLock_ && lockBox_)
+            legend.push_back({QColor(kLockColour), SwatchKind::DashedBox,
+                guidingLockLabel_.isEmpty() ? QString("Guiding lock") : guidingLockLabel_});
+        if (showGuidingLock_ && foundBox_)
+            legend.push_back({foundValid_ ? QColor("#66ff88") : QColor("#ffaa33"), SwatchKind::SolidBox,
+                foundValid_ ? QString("Tracked position") : QString("Track lost")});
+        if (autoStabilizeBox_ && autoStabilizeBox_->isValid() && !lockBox_)
+            legend.push_back({QColor("#f0c04a"), SwatchKind::DashedBox,
+                autoStabilizeLabel_.isEmpty() ? QString("Auto stabilize lock") : autoStabilizeLabel_});
+        if (hasStabilizedBorders)
+            legend.push_back({QColor(218, 160, 48), SwatchKind::ShadedStrip, QString("Stabilized edge (excluded)")});
+        if (anchorBox_ && anchorBox_->isValid())
+            legend.push_back({QColor("#ff99dd"), SwatchKind::DashDotBox, QString("Lunar anchor")});
+        if (tuneBox_)
+            legend.push_back({QColor(kEarthshineColour), SwatchKind::DashedBox, QString("Earthshine area")});
+
+        if (!legend.empty())
+        {
+            painter.save();
+            painter.setClipRect(visibleImage);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            QFont lf = painter.font();
+            lf.setPointSizeF(std::max(7.5, lf.pointSizeF() - 1.0));
+            painter.setFont(lf);
+            const QFontMetrics fm(lf);
+            const int rowH = std::max(15, fm.height() + 2);
+            const int swatchW = 14;
+            const int swatchH = 9;
+            int maxTextW = 0;
+            for (const auto& e : legend) maxTextW = std::max(maxTextW, fm.horizontalAdvance(e.text));
+            const int padX = 8;
+            const int padY = 5;
+            const int boxW = std::min(visibleImage.width() - 16, padX * 2 + swatchW + 6 + maxTextW);
+            const int boxH = padY * 2 + static_cast<int>(legend.size()) * rowH;
+            const QRectF card(visibleImage.left() + 8, visibleImage.bottom() - 8 - boxH, boxW, boxH);
+            painter.setPen(QPen(QColor(82, 96, 122, 195), 1.0));
+            painter.setBrush(QColor(15, 19, 27, 205));
+            painter.drawRoundedRect(card, 5.0, 5.0);
+
+            qreal y = card.top() + padY;
+            for (const auto& e : legend)
+            {
+                const QRectF sw(card.left() + padX, y + (rowH - swatchH) / 2.0, swatchW, swatchH);
+                if (e.kind == SwatchKind::ShadedStrip)
+                {
+                    QColor fill = e.color;
+                    fill.setAlpha(135);
+                    painter.setBrush(fill);
+                    painter.setPen(QPen(e.color.lighter(115), 1.0, Qt::DashLine));
+                    painter.drawRect(sw);
+                }
+                else
+                {
+                    painter.setBrush(Qt::NoBrush);
+                    const Qt::PenStyle ps = e.kind == SwatchKind::DashedBox ? Qt::DashLine
+                        : (e.kind == SwatchKind::DashDotBox ? Qt::DashDotLine : Qt::SolidLine);
+                    painter.setPen(QPen(e.color, e.kind == SwatchKind::SolidBox ? 1.8 : 1.3, ps));
+                    painter.drawRect(sw);
+                }
+                painter.setPen(QColor(232, 238, 246));
+                const QRectF tr(sw.right() + 6, y, std::max(0.0, card.right() - padX - (sw.right() + 6)), rowH);
+                painter.drawText(tr, Qt::AlignLeft | Qt::AlignVCenter,
+                    fm.elidedText(e.text, Qt::ElideRight, static_cast<int>(tr.width())));
+                y += rowH;
+            }
+            painter.restore();
+        }
     }
     if (lunarAtlasOverlay_ && lunarAtlasOverlay_->view.valid && !image_.isNull())
         paintLunarAtlasOverlay(painter, display, visibleImage, image_.size(), *lunarAtlasOverlay_, 0, &atlasHitTargets_);

@@ -614,9 +614,12 @@ private:
     QToolButton* zoom100Button_{nullptr};
     QToolButton* zoom200Button_{nullptr};
     QToolButton* previewDrawLockButton_{nullptr};
+    QToolButton* previewClearLockButton_{nullptr};
+    QCheckBox* previewShowLockCheckBox_{nullptr};
     QToolButton* previewDrawAnchorButton_{nullptr};
     QToolButton* previewDrawMaskButton_{nullptr};
     QToolButton* previewDrawRoiButton_{nullptr};
+    bool hasGuidingLock_{false};
     QToolButton* stabilizedViewButton_{nullptr};
     QToolButton* histogramToggleButton_{nullptr};
     QToolButton* focusViewButton_{nullptr};

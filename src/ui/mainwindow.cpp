@@ -56,6 +56,7 @@
 #include <QtGui/QKeySequence>
 #include <QtGui/QPainter>
 #include <QtGui/QPixmap>
+#include <QtGui/QResizeEvent>
 #include <QtGui/QScreen>
 #include <QtGui/QShowEvent>
 #include <QtWidgets/QButtonGroup>
@@ -1363,6 +1364,13 @@ void MainWindow::updateViewportDrawButtons()
         const bool showLock = !sky && workspace_ != Workspace::LunarAtlas;
         previewDrawLockButton_->setVisible(showLock);
         previewDrawLockButton_->setEnabled(showLock && running);
+        if (previewClearLockButton_)
+        {
+            previewClearLockButton_->setVisible(showLock && hasGuidingLock_);
+            previewClearLockButton_->setEnabled(showLock && running && hasGuidingLock_);
+        }
+        if (previewShowLockCheckBox_)
+            previewShowLockCheckBox_->setVisible(showLock);
     }
     if (previewDrawAnchorButton_)
     {
@@ -2071,6 +2079,8 @@ void MainWindow::renderTimelapseViewport()
     ui_->previewWidget->setDisplayShift(QPointF(0.0, 0.0));
     ui_->previewWidget->setDetectionOverlay({}, {});
     ui_->previewWidget->setLockBoxes({}, {}, false);
+    ui_->previewWidget->setAutoStabilizeBox(std::nullopt);
+    ui_->previewWidget->setStabilizedBorderShift(QPointF(0.0, 0.0));
     ui_->previewWidget->setAnchorBox(std::nullopt);
 
     if (!timelapseStackStrip_ || timelapseStackStrip_->stackCount() == 0)
@@ -3105,6 +3115,12 @@ void MainWindow::onLockChanged()
     checkTrackingStop(all.guide);
     updateSessionEndRow(std::chrono::system_clock::now());
     const LockStatus& status = all.lock;
+    const bool lockedNow = status.state != LockState::Off;
+    if (hasGuidingLock_ != lockedNow)
+    {
+        hasGuidingLock_ = lockedNow;
+        updateViewportDrawButtons();
+    }
     const QString guiding = all.guide.mode == GuideMode::Idle ? QString() : QString(" | %1").arg(guideModeName(all.guide.mode));
     if (status.state == LockState::Off)
     {
@@ -3229,39 +3245,151 @@ void MainWindow::setupStatusBar()
 
 void MainWindow::setupPreviewZoomBar()
 {
-    auto* zoomBar = new QWidget(ui_->centralWidget);
-    zoomBar->setObjectName("previewZoomBar");
-    auto* row = new QHBoxLayout(zoomBar);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(4);
-    row->addWidget(new QLabel("View:", zoomBar));
+    // Preview toolbar that keeps zoom/draw controls on the left and view toggles
+    // flush right on one row at normal widths, wrapping the hint and right toggles
+    // onto a second row whenever space gets tight so no control is ever clipped.
+    class PreviewBarWidget final : public QWidget
+    {
+    public:
+        explicit PreviewBarWidget(QWidget* parent) : QWidget(parent)
+        {
+            auto* vbox = new QVBoxLayout(this);
+            vbox->setContentsMargins(0, 0, 0, 0);
+            vbox->setSpacing(3);
+            row1_ = new QHBoxLayout();
+            row1_->setContentsMargins(0, 0, 0, 0);
+            row1_->setSpacing(4);
+            row2Widget_ = new QWidget(this);
+            row2_ = new QHBoxLayout(row2Widget_);
+            row2_->setContentsMargins(0, 0, 0, 0);
+            row2_->setSpacing(4);
+            row2Widget_->hide();
+            vbox->addLayout(row1_);
+            vbox->addWidget(row2Widget_);
+        }
+        void setupGroups(QWidget* left, QWidget* hint, QWidget* right)
+        {
+            left_ = left; hint_ = hint; right_ = right;
+            left_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            right_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            row1_->addWidget(left_);
+            row1_->addWidget(hint_, 1);
+            row1_->addWidget(right_);
+        }
+        [[nodiscard]] QSize minimumSizeHint() const override
+        {
+            const int lw = left_ ? left_->sizeHint().width() : 0;
+            const int rw = (right_ ? right_->sizeHint().width() : 0)
+                + (hint_ ? hint_->minimumSizeHint().width() : 0) + row2_->spacing();
+            return {std::max(lw, rw), QWidget::minimumSizeHint().height()};
+        }
+    protected:
+        bool event(QEvent* event) override
+        {
+            if (event->type() == QEvent::LayoutRequest || event->type() == QEvent::Show)
+                updateWrap(width());
+            return QWidget::event(event);
+        }
+        void resizeEvent(QResizeEvent* event) override
+        {
+            updateWrap(event->size().width());
+            QWidget::resizeEvent(event);
+        }
+    private:
+        void updateWrap(int availW)
+        {
+            if (updatingWrap_ || !left_ || !hint_ || !right_ || availW <= 0) return;
+            const int hintMin = std::max(hint_->minimumSizeHint().width(), 64);
+            const int need = left_->sizeHint().width() + hintMin + right_->sizeHint().width()
+                + 2 * row1_->spacing() + 4;
+            const bool shouldWrap = availW < need;
+            if (shouldWrap == wrapped_) return;
+            updatingWrap_ = true;
+            wrapped_ = shouldWrap;
+            if (wrapped_)
+            {
+                row1_->removeWidget(hint_);
+                row1_->removeWidget(right_);
+                row1Spacer_ = new QSpacerItem(0, 0, QSizePolicy::Expanding, QSizePolicy::Minimum);
+                row1_->addItem(row1Spacer_);
+                hint_->setParent(row2Widget_);
+                right_->setParent(row2Widget_);
+                row2_->addWidget(hint_, 1);
+                row2_->addWidget(right_);
+                hint_->show();
+                right_->show();
+                row2Widget_->show();
+            }
+            else
+            {
+                row2Widget_->hide();
+                row2_->removeWidget(hint_);
+                row2_->removeWidget(right_);
+                if (row1Spacer_)
+                {
+                    row1_->removeItem(row1Spacer_);
+                    delete row1Spacer_;
+                    row1Spacer_ = nullptr;
+                }
+                hint_->setParent(this);
+                right_->setParent(this);
+                row1_->addWidget(hint_, 1);
+                row1_->addWidget(right_);
+                hint_->show();
+                right_->show();
+            }
+            updatingWrap_ = false;
+        }
+        QHBoxLayout* row1_{nullptr};
+        QWidget* row2Widget_{nullptr};
+        QHBoxLayout* row2_{nullptr};
+        QSpacerItem* row1Spacer_{nullptr};
+        QWidget* left_{nullptr};
+        QWidget* hint_{nullptr};
+        QWidget* right_{nullptr};
+        bool wrapped_{false};
+        bool updatingWrap_{false};
+    };
 
-    zoomFitButton_ = new QToolButton(zoomBar);
+    auto* zoomBar = new PreviewBarWidget(ui_->centralWidget);
+    zoomBar->setObjectName("previewZoomBar");
+    auto* leftGroup = new QWidget(zoomBar);
+    auto* leftRow = new QHBoxLayout(leftGroup);
+    leftRow->setContentsMargins(0, 0, 0, 0);
+    leftRow->setSpacing(4);
+    auto* rightGroup = new QWidget(zoomBar);
+    auto* rightRow = new QHBoxLayout(rightGroup);
+    rightRow->setContentsMargins(0, 0, 0, 0);
+    rightRow->setSpacing(4);
+
+    leftRow->addWidget(new QLabel("View:", leftGroup));
+
+    zoomFitButton_ = new QToolButton(leftGroup);
     zoomFitButton_->setObjectName("previewZoomFit");
     zoomFitButton_->setText("Fit");
     zoomFitButton_->setCheckable(true);
     zoomFitButton_->setChecked(true);
     zoomFitButton_->setToolTip("Fit the live frame to the preview window.");
 
-    zoom100Button_ = new QToolButton(zoomBar);
+    zoom100Button_ = new QToolButton(leftGroup);
     zoom100Button_->setObjectName("previewZoom100");
     zoom100Button_->setText("100%");
     zoom100Button_->setCheckable(true);
     zoom100Button_->setToolTip("Show actual sensor pixels (1:1).");
 
-    zoom200Button_ = new QToolButton(zoomBar);
+    zoom200Button_ = new QToolButton(leftGroup);
     zoom200Button_->setObjectName("previewZoom200");
     zoom200Button_->setText("200%");
     zoom200Button_->setCheckable(true);
     zoom200Button_->setToolTip("Zoom to 200% of actual pixels.");
 
-    zoomReadoutLabel_ = new QLabel("Fit", zoomBar);
+    zoomReadoutLabel_ = new QLabel("Fit", leftGroup);
     zoomReadoutLabel_->setObjectName("previewZoomLabel");
 
     // Feature-51 Phase 2: context-sensitive quick drawing tools right on the
     // preview bar, synced with the panel tools via chooseDrawing().
     auto makeDrawBtn = [&](const QString& text, const QString& objName, const QString& tip) {
-        auto* btn = new QToolButton(zoomBar);
+        auto* btn = new QToolButton(leftGroup);
         btn->setObjectName(objName);
         btn->setText(text);
         btn->setCheckable(true);
@@ -3270,6 +3398,18 @@ void MainWindow::setupPreviewZoomBar()
     };
     previewDrawLockButton_ = makeDrawBtn("Lock box", "previewDrawLock",
         "Draw a guiding / stabilization lock box directly on the preview (drag around a crater or planet).");
+    previewClearLockButton_ = new QToolButton(leftGroup);
+    previewClearLockButton_->setObjectName("previewClearLock");
+    previewClearLockButton_->setText("Clear lock");
+    previewClearLockButton_->setToolTip("Release the current guiding lock box. When Stabilize detection is enabled, "
+        "stabilization automatically picks a feature lock on the next frame.");
+    previewClearLockButton_->hide();
+    previewShowLockCheckBox_ = new QCheckBox("Show guiding / stabilization lock", leftGroup);
+    previewShowLockCheckBox_->setObjectName("previewShowLock");
+    previewShowLockCheckBox_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    previewShowLockCheckBox_->setChecked(QSettings().value("preview/showLockOverlay", true).toBool());
+    previewShowLockCheckBox_->setToolTip("Show or hide the guiding lock box, automatic stabilization lock box, "
+        "stabilized edge exclusion strips, and preview legend. Display only — tracking and stabilization keep running.");
     previewDrawAnchorButton_ = makeDrawBtn("Anchor", "previewDrawAnchor",
         "Draw a sunlit lunar anchor box on the preview for Time-lapse shift & rotation alignment.");
     previewDrawMaskButton_ = makeDrawBtn("Mask", "previewDrawMask",
@@ -3312,7 +3452,7 @@ void MainWindow::setupPreviewZoomBar()
     previewHintLabel_->setStyleSheet("color: #888888;");
     previewHintLabel_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 
-    stabilizedViewButton_ = new QToolButton(zoomBar);
+    stabilizedViewButton_ = new QToolButton(rightGroup);
     stabilizedViewButton_->setObjectName("previewStabilizedView");
     stabilizedViewButton_->setText("Stabilized view");
     stabilizedViewButton_->setCheckable(true);
@@ -3320,33 +3460,34 @@ void MainWindow::setupPreviewZoomBar()
     stabilizedViewButton_->setToolTip("Enable 'Stabilize detection against drift/shake' in the Detection panel to view "
         "the stabilized preview (display only; raw recordings and clips are never altered).");
 
-    histogramToggleButton_ = new QToolButton(zoomBar);
+    histogramToggleButton_ = new QToolButton(rightGroup);
     histogramToggleButton_->setObjectName("previewHistogramToggle");
     histogramToggleButton_->setText("Histogram");
     histogramToggleButton_->setCheckable(true);
     histogramToggleButton_->setToolTip("Show or hide the live native-ADU histogram in the right sidebar.");
 
-    focusViewButton_ = new QToolButton(zoomBar);
+    focusViewButton_ = new QToolButton(rightGroup);
     focusViewButton_->setObjectName("previewFocusView");
     focusViewButton_->setText("Focus view");
     focusViewButton_->setCheckable(true);
     focusViewButton_->setToolTip("Hide all side panels to maximize the live camera view (F11). Click again to restore.");
 
-    row->addWidget(zoomFitButton_);
-    row->addWidget(zoom100Button_);
-    row->addWidget(zoom200Button_);
-    row->addSpacing(6);
-    row->addWidget(zoomReadoutLabel_);
-    row->addSpacing(6);
-    row->addWidget(previewDrawLockButton_);
-    row->addWidget(previewDrawAnchorButton_);
-    row->addWidget(previewDrawMaskButton_);
-    row->addWidget(previewDrawRoiButton_);
-    row->addSpacing(6);
-    row->addWidget(previewHintLabel_, 1);
-    row->addWidget(stabilizedViewButton_);
-    row->addWidget(histogramToggleButton_);
-    row->addWidget(focusViewButton_);
+    leftRow->addWidget(zoomFitButton_);
+    leftRow->addWidget(zoom100Button_);
+    leftRow->addWidget(zoom200Button_);
+    leftRow->addSpacing(6);
+    leftRow->addWidget(zoomReadoutLabel_);
+    leftRow->addSpacing(6);
+    leftRow->addWidget(previewDrawLockButton_);
+    leftRow->addWidget(previewClearLockButton_);
+    leftRow->addWidget(previewShowLockCheckBox_);
+    leftRow->addWidget(previewDrawAnchorButton_);
+    leftRow->addWidget(previewDrawMaskButton_);
+    leftRow->addWidget(previewDrawRoiButton_);
+    rightRow->addWidget(stabilizedViewButton_);
+    rightRow->addWidget(histogramToggleButton_);
+    rightRow->addWidget(focusViewButton_);
+    zoomBar->setupGroups(leftGroup, previewHintLabel_, rightGroup);
 
     const int previewIndex = ui_->verticalLayout->indexOf(ui_->previewWidget);
     ui_->verticalLayout->insertWidget(std::max(0, previewIndex), zoomBar);
@@ -3365,6 +3506,19 @@ void MainWindow::setupPreviewZoomBar()
         if (guidingPanel_) guidingPanel_->setDrawingLock(on);
         chooseDrawing(on ? Drawing::LockBox : Drawing::None);
         if (on) showMessage("Drag a rectangle on the preview around a crater or planet to lock on it.", 5000);
+    });
+    connect(previewClearLockButton_, &QToolButton::clicked, this, [this] {
+        if (guidingPanel_ && guidingPanel_->drawingLock()) chooseDrawing(Drawing::None);
+        session_->guider().requestUnlock();
+        hasGuidingLock_ = false;
+        ui_->previewWidget->setLockBoxes({}, {}, false);
+        updateViewportDrawButtons();
+        showMessage("Guiding lock cleared.", 3000);
+    });
+    connect(previewShowLockCheckBox_, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings().setValue("preview/showLockOverlay", on);
+        syncLunarAtlasPreviewMode();
+        updateStabilizeReadout(latestDetection_);
     });
     connect(previewDrawAnchorButton_, &QToolButton::toggled, this, [this](bool on) {
         if (timelapsePanel_) timelapsePanel_->setSelectingAnchor(on);
@@ -3740,10 +3894,16 @@ void MainWindow::updateStabilizeReadout(const DetectionSummary& summary)
         ui_->previewWidget->setDisplayShift(shiftActive
             ? QPointF(summary.stabilizationDx, summary.stabilizationDy) : QPointF(0.0, 0.0));
 
-        const bool showAutoBox = showDetectionStabilization
+        const bool showLocks = !previewShowLockCheckBox_ || previewShowLockCheckBox_->isChecked();
+        const bool showStabilizeOverlay = showDetectionStabilization && showLocks;
+        const bool showAutoBox = showStabilizeOverlay
             && (summary.stabilizationSource == StabilizationSource::AutoPatch
                 || summary.stabilizationSource == StabilizationSource::IsolatedDisk)
             && summary.stabilizationLockWidth > 0 && summary.stabilizationLockHeight > 0;
+        const bool stabUsesGuidingBox = showStabilizeOverlay
+            && summary.stabilizationSource == StabilizationSource::GuidingBox;
+        ui_->previewWidget->setGuidingLockLabel(stabUsesGuidingBox
+            ? QStringLiteral("Guiding + Stabilize lock") : QStringLiteral("Guiding lock"));
         if (showAutoBox)
         {
             const QString label = summary.stabilizationMethod == StabilizationMethod::DiskCentroid
@@ -3757,6 +3917,8 @@ void MainWindow::updateStabilizeReadout(const DetectionSummary& summary)
         {
             ui_->previewWidget->setAutoStabilizeBox(std::nullopt);
         }
+        ui_->previewWidget->setStabilizedBorderShift(showStabilizeOverlay
+            ? QPointF(summary.stabilizationDx, summary.stabilizationDy) : QPointF(0.0, 0.0));
     }
     if (!stabilizeLabel_ || !stabilizeSeparator_) return;
     // Feature-54: the Sky watches show star drift here too, for when the

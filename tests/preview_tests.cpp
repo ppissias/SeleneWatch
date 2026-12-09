@@ -357,6 +357,21 @@ void PreviewWidgetTest::atlasInspectModeClicksNeverPlaceCrosshairAndCanHideGuidi
     QImage withAutoOnly(preview.size(), QImage::Format_RGB32);
     preview.render(&withAutoOnly);
     QVERIFY(hasNonBlackIn(withAutoOnly, QRect(198, 198, 70, 70)));
+
+    // Stabilized border exclusion strips render amber shading on shifted edges and clear cleanly.
+    preview.setAutoStabilizeBox(std::nullopt);
+    preview.setStabilizedBorderShift(QPointF(16.0, 12.0));
+    QImage withBorders(preview.size(), QImage::Format_RGB32);
+    preview.render(&withBorders);
+    QVERIFY(hasNonBlackIn(withBorders, QRect(2, 2, 12, 12)));
+    preview.setStabilizedBorderShift(QPointF(0.0, 0.0));
+    QImage withoutBorders(preview.size(), QImage::Format_RGB32);
+    preview.render(&withoutBorders);
+    QVERIFY(!hasNonBlackIn(withoutBorders, QRect(2, 2, 12, 12)));
+
+    // Custom guiding lock label updates cleanly.
+    preview.setGuidingLockLabel("Guiding + Stabilize lock");
+    QCOMPARE(preview.guidingLockLabel(), QString("Guiding + Stabilize lock"));
 }
 
 void PreviewWidgetTest::atlasHitTestingUsesStableIdentityAndDrawnGeometry()

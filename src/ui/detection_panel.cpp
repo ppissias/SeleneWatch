@@ -112,7 +112,41 @@ QString stateText(const DetectionSummary& summary, const QString& decision)
 
 QString noiseScaleText(double scale)
 {
-    return QString("Noise colour scale: 0 to %1 ADU (95th percentile). Display only.").arg(scale, 0, 'f', 2);
+    return QString("Noise: 0 to ≥ %1 ADU (95th pct). Yellow = least sensitive. Display only.").arg(scale, 0, 'f', 2);
+}
+
+// Perceptual non-red ramp for Noise map (deep blue -> teal -> amber -> bright yellow)
+// so red stays reserved for above-threshold Sigma pixels and excluded masks.
+QColor noiseMapColor(double t)
+{
+    struct Stop { double pos; int r, g, b; };
+    constexpr Stop kStops[] = {
+        {0.00,  22,  58, 148},
+        {0.35,  18, 168, 168},
+        {0.72, 235, 154,  28},
+        {1.00, 255, 244,  88},
+    };
+    const double u = std::clamp(t, 0.0, 1.0);
+    for (int i = 0; i < 3; ++i)
+    {
+        if (u <= kStops[i + 1].pos)
+        {
+            const double f = (u - kStops[i].pos) / (kStops[i + 1].pos - kStops[i].pos);
+            const auto lerp = [f](int a, int b) { return static_cast<int>(std::lround(a + f * (b - a))); };
+            return QColor(lerp(kStops[i].r, kStops[i + 1].r),
+                          lerp(kStops[i].g, kStops[i + 1].g),
+                          lerp(kStops[i].b, kStops[i + 1].b));
+        }
+    }
+    return QColor(255, 244, 88);
+}
+
+// Sigma map ramp: blue (calm) through green/yellow to red at or above K.
+QColor sigmaMapColor(double t, bool atThreshold)
+{
+    if (atThreshold) return QColor("#ff3838");
+    const double u = std::clamp(t, 0.0, 1.0);
+    return QColor::fromHsvF(static_cast<float>((1.0 - u) * 0.65), 0.9f, 1.0f);
 }
 
 // The widest values the readouts are expected to show, with both reasons to
@@ -283,6 +317,68 @@ private:
     bool warmingUp_{false};
     double warmupTotal_{0};
     double warmupRemaining_{0};
+};
+
+// Slim gradient color-bar legend shown beneath Preview overlay for Noise map
+// and Sigma map so low-to-high color meanings are visible at a glance.
+class OverlayLegendBar final : public QWidget
+{
+public:
+    explicit OverlayLegendBar(QWidget* parent = nullptr) : QWidget(parent)
+    {
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setFixedHeight(28);
+        hide();
+    }
+
+    void setLegend(DetectionOverlay kind, const QString& leftLabel, const QString& rightLabel)
+    {
+        const bool active = (kind == DetectionOverlay::Noise || kind == DetectionOverlay::Sigma);
+        kind_ = kind;
+        leftLabel_ = leftLabel;
+        rightLabel_ = rightLabel;
+        setVisible(active);
+        if (active) update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        if (kind_ != DetectionOverlay::Noise && kind_ != DetectionOverlay::Sigma) return;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRect bar(0, 1, std::max(1, width()), 9);
+        QLinearGradient grad(bar.left(), 0, bar.right(), 0);
+        constexpr int kSamples = 16;
+        for (int i = 0; i <= kSamples; ++i)
+        {
+            const double t = static_cast<double>(i) / kSamples;
+            const QColor c = kind_ == DetectionOverlay::Noise
+                ? noiseMapColor(t)
+                : sigmaMapColor(t, i == kSamples);
+            grad.setColorAt(t, c);
+        }
+        p.setPen(QPen(palette().color(QPalette::Mid), 1.0));
+        p.setBrush(grad);
+        p.drawRoundedRect(QRectF(bar).adjusted(0.5, 0.5, -0.5, -0.5), 2.5, 2.5);
+
+        QFont f = font();
+        f.setPointSizeF(std::max(7.5, f.pointSizeF() - 1.0));
+        p.setFont(f);
+        p.setPen(palette().color(QPalette::WindowText));
+        const QRect textRect(0, bar.bottom() + 2, width(), height() - bar.bottom() - 2);
+        const QFontMetrics fm(f);
+        const int rightW = fm.horizontalAdvance(rightLabel_);
+        const int leftAvail = std::max(0, width() - rightW - 8);
+        p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(leftLabel_, Qt::ElideRight, leftAvail));
+        p.drawText(textRect, Qt::AlignRight | Qt::AlignVCenter, rightLabel_);
+    }
+
+private:
+    DetectionOverlay kind_{DetectionOverlay::None};
+    QString leftLabel_;
+    QString rightLabel_;
 };
 
 DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
@@ -564,18 +660,24 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
 
     overlay_ = new QComboBox(essentialGrid);
     overlay_->setObjectName("detectionOverlay");
-    overlay_->addItems({"None", "Sigma map", "Noise map", "Excluded mask"});
+    overlay_->addItem("None", static_cast<int>(DetectionOverlay::None));
+    overlay_->addItem("Sigma map", static_cast<int>(DetectionOverlay::Sigma));
+    overlay_->addItem("Noise map", static_cast<int>(DetectionOverlay::Noise));
+    overlay_->addItem("Excluded mask", static_cast<int>(DetectionOverlay::Mask));
     layout->addWidget(named("Preview overlay", overlay_, essentialGrid), 9, 0);
     layout->addWidget(overlay_, 9, 1);
+    overlayLegend_ = new OverlayLegendBar(essentialGrid);
+    overlayLegend_->setObjectName("detectionOverlayLegend");
+    layout->addWidget(overlayLegend_, 10, 0, 1, 2);
     mapScale_ = new ReadoutLabel({noiseScaleText(9999.99), kOverlaySkipped,
-        "Red hatch: excluded (100.0%). Clear: watched (100.0%). Display only."}, essentialGrid);
+        "Red hatch: brighter than 100% (100.0% excluded). Clear: watched (100.0%). Display only."}, essentialGrid);
     mapScale_->setText("Overlays affect the display only.");
-    layout->addWidget(mapScale_, 10, 0, 1, 2);
+    layout->addWidget(mapScale_, 11, 0, 1, 2);
     filterLunarArtifacts_ = new QCheckBox("Filter out lunar edge artifacts", essentialGrid);
     filterLunarArtifacts_->setObjectName("filterLunarArtifacts");
     filterLunarArtifacts_->setToolTip("Drop dark patches in newly exposed stabilized strips or explained by moving lunar limbs "
         "before they can trigger a clip. Leave this off to save and label them for review.");
-    layout->addWidget(filterLunarArtifacts_, 11, 0, 1, 2);
+    layout->addWidget(filterLunarArtifacts_, 12, 0, 1, 2);
 
     // Collapsible Advanced detection section (persists open/closed state).
     advancedSection_ = new CollapsibleSection("Advanced detection", "ui/sections/detectionAdvanced", false, content);
@@ -633,8 +735,8 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
         "triggers. It follows the Moon's drift. Off tests every pixel.");
     showExcludedMask_ = new QCheckBox("Show mask", flashControls_);
     showExcludedMask_->setObjectName("detectionShowExcludedMask");
-    showExcludedMask_->setToolTip("Shades pixels excluded by Ignore brighter than (and any active mask or stabilized "
-        "border) in red hatch directly on the preview. Clear pixels are actively watched. Display only.");
+    showExcludedMask_->setToolTip("Shades pixels excluded by Ignore brighter than in red hatch directly on the preview. "
+        "Clear pixels are actively watched. Available when Ignore brighter than is enabled. Display only.");
     ignoreRow->addWidget(ignoreAbove_, 1);
     ignoreRow->addWidget(showExcludedMask_);
     flashForm->addRow("Ignore brighter than", ignoreRow);
@@ -720,13 +822,16 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
             const QSignalBlocker blocked(showExcludedMask_);
             showExcludedMask_->setChecked(overlay() == DetectionOverlay::Mask);
         }
+        if (overlay() == DetectionOverlay::None || overlay() == DetectionOverlay::Mask)
+            overlayLegend_->setLegend(DetectionOverlay::None, {}, {});
         emit displayChanged();
     });
     connect(showExcludedMask_, &QCheckBox::toggled, this, [this](bool on) {
-        if (on)
-            overlay_->setCurrentIndex(static_cast<int>(DetectionOverlay::Mask));
-        else if (overlay() == DetectionOverlay::Mask)
-            overlay_->setCurrentIndex(static_cast<int>(DetectionOverlay::None));
+        const int maskIdx = overlay_->findData(static_cast<int>(DetectionOverlay::Mask));
+        if (on && maskIdx >= 0)
+            overlay_->setCurrentIndex(maskIdx);
+        else if (!on && overlay() == DetectionOverlay::Mask)
+            overlay_->setCurrentIndex(0);
     });
     connect(target_, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!updating_) emit watchRequested(static_cast<Watch>(target_->itemData(index).toInt()));
@@ -783,9 +888,44 @@ void DetectionPanel::showWatchedChange()
         : "Maximum box / patch: how spread out a patch may be. A compact flash is near 1-2; a long thin edge is much higher.");
     oneFrame_->setToolTip(QString("Off requires two consecutive passing frames. %1 can then be missed.")
         .arg(falls ? "A shadow seen on one frame only" : "A single-frame flash"));
-    overlay_->setToolTip(QString("Draws a map on the preview, for the screen only: none, the sigma map (pixels that %1 "
-        "in red), the noise map, or the excluded mask (red hatch marks pixels ignored by Ignore brighter than, a horizon "
-        "mask, or the stabilized edge; clear pixels are watched).").arg(falls ? "fell by K or more" : "are at or above K"));
+    updateExcludedMaskAvailability();
+}
+
+void DetectionPanel::updateExcludedMaskAvailability()
+{
+    const bool available = (watch_ == Watch::MoonFlashes) && (ignoreAbove_->value() > 0.0);
+    const int maskIdx = overlay_->findData(static_cast<int>(DetectionOverlay::Mask));
+    if (available && maskIdx < 0)
+    {
+        overlay_->addItem("Excluded mask", static_cast<int>(DetectionOverlay::Mask));
+    }
+    else if (!available && maskIdx >= 0)
+    {
+        if (overlay_->currentIndex() == maskIdx) overlay_->setCurrentIndex(0);
+        overlay_->removeItem(maskIdx);
+    }
+    if (showExcludedMask_)
+    {
+        showExcludedMask_->setEnabled(available);
+        if (!available && showExcludedMask_->isChecked())
+        {
+            const QSignalBlocker blocked(showExcludedMask_);
+            showExcludedMask_->setChecked(false);
+        }
+    }
+    const bool falls = looksForFalls(watch_);
+    QString tip = QString(
+        "Diagnostic map drawn on the preview (display only — saved frames are never altered):\n"
+        "• Sigma map: how close each pixel is to K (blue = calm, red = %1).\n"
+        "• Noise map: per-pixel frame-to-frame fluctuation (deep blue = quiet and most sensitive; "
+        "teal = moderate; amber to bright yellow = noisiest 5% of pixels, where the detector is least sensitive).")
+        .arg(falls ? "fell by K or more" : "at or above K");
+    if (available)
+    {
+        tip += "\n• Excluded mask: red hatch marks pixels brighter than Ignore brighter than; clear pixels are watched.";
+    }
+    overlay_->setToolTip(tip);
+    overlay_->setWhatsThis(tip);
 }
 
 DetectionSettings DetectionPanel::settings() const
@@ -993,6 +1133,7 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     referenceSlider_->setValue(referenceSlider_->position(referenceTime_->value()));
     noiseSlider_->setValue(noiseSlider_->position(minimumNoise_->value()));
     updating_ = false;
+    updateExcludedMaskAvailability();
 }
 
 void DetectionPanel::controlsChanged(bool maximumChanged)
@@ -1156,7 +1297,11 @@ void DetectionPanel::onDeleteProfileClicked()
     deleteProfile(name);
 }
 
-DetectionOverlay DetectionPanel::overlay() const { return static_cast<DetectionOverlay>(overlay_->currentIndex()); }
+DetectionOverlay DetectionPanel::overlay() const
+{
+    const QVariant data = overlay_->currentData();
+    return data.isValid() ? static_cast<DetectionOverlay>(data.toInt()) : DetectionOverlay::None;
+}
 QImage DetectionPanel::overlayImage() const { return overlayImage_; }
 
 void DetectionPanel::setView(const DetectionView& view)
@@ -1252,6 +1397,7 @@ void DetectionPanel::setView(const DetectionView& view)
     overlayImage_ = {};
     if (!view.map || overlay() == DetectionOverlay::None)
     {
+        overlayLegend_->setLegend(DetectionOverlay::None, {}, {});
         mapScale_->setText(summary.overlaySkipped ? kOverlaySkipped : "Overlays affect the display only.");
         return;
     }
@@ -1259,6 +1405,7 @@ void DetectionPanel::setView(const DetectionView& view)
     if (map.kind != overlay() || map.values.empty()) return;
     if (map.kind == DetectionOverlay::Mask)
     {
+        overlayLegend_->setLegend(DetectionOverlay::None, {}, {});
         overlayImage_ = makeBudgetImage(map.width, map.height, QImage::Format_ARGB32, map.values.get_allocator().budget);
         size_t excluded = 0;
         for (int y = 0; y < map.height; ++y)
@@ -1274,11 +1421,6 @@ void DetectionPanel::setView(const DetectionView& view)
                     row[x] = hatch ? qRgba(255, 95, 75, 165) : qRgba(220, 55, 45, 85);
                     ++excluded;
                 }
-                else if (value >= 0.25f)
-                {
-                    row[x] = qRgba(200, 155, 50, 95);
-                    ++excluded;
-                }
                 else
                 {
                     row[x] = qRgba(0, 0, 0, 0);
@@ -1286,6 +1428,7 @@ void DetectionPanel::setView(const DetectionView& view)
             }
         }
         const size_t total = static_cast<size_t>(map.width) * static_cast<size_t>(map.height);
+        const int ceilingPct = static_cast<int>(std::lround(100.0 * summary.settings.ignoreAboveShare));
         if (excluded == 0)
         {
             mapScale_->setText("All pixels watched (0% excluded). Display only.");
@@ -1293,8 +1436,8 @@ void DetectionPanel::setView(const DetectionView& view)
         else
         {
             const double excludedPct = total > 0 ? 100.0 * static_cast<double>(excluded) / static_cast<double>(total) : 0.0;
-            mapScale_->setText(QString("Red hatch: excluded (%1%). Clear: watched (%2%). Display only.")
-                .arg(excludedPct, 0, 'f', 1).arg(100.0 - excludedPct, 0, 'f', 1));
+            mapScale_->setText(QString("Red hatch: brighter than %1% (%2% excluded). Clear: watched (%3%). Display only.")
+                .arg(ceilingPct).arg(excludedPct, 0, 'f', 1).arg(100.0 - excludedPct, 0, 'f', 1));
         }
         return;
     }
@@ -1312,8 +1455,10 @@ void DetectionPanel::setView(const DetectionView& view)
     QRgb palette[256];
     for (int level = 0; level < 256; ++level)
     {
-        const QColor color = level == 255 && map.kind == DetectionOverlay::Sigma ? QColor("#ff3838")
-            : QColor::fromHsvF((1.0f - level / 255.0f) * 0.65f, 0.9f, 1.0f);
+        const double t = level / 255.0;
+        const QColor color = map.kind == DetectionOverlay::Noise
+            ? noiseMapColor(t)
+            : sigmaMapColor(t, level == 255);
         palette[level] = qRgba(color.red(), color.green(), color.blue(), 50 + level * 140 / 255);
     }
     for (int y = 0; y < map.height; ++y)
@@ -1325,9 +1470,20 @@ void DetectionPanel::setView(const DetectionView& view)
             row[x] = palette[static_cast<int>(std::clamp(value / scale, 0.0, 1.0) * 255)];
         }
     }
-    mapScale_->setText(map.kind == DetectionOverlay::Sigma
-        ? QString("Red: %1 (K %2 sigma). Display only.").arg(atKText(summary.settings)).arg(scale, 0, 'f', 1)
-        : noiseScaleText(scale));
+    if (map.kind == DetectionOverlay::Sigma)
+    {
+        overlayLegend_->setLegend(DetectionOverlay::Sigma,
+            QStringLiteral("0 σ (calm)"),
+            QString("≥ K %1 σ (passes)").arg(scale, 0, 'f', 1));
+        mapScale_->setText(QString("Red: %1 (K %2 sigma). Display only.").arg(atKText(summary.settings)).arg(scale, 0, 'f', 1));
+    }
+    else
+    {
+        overlayLegend_->setLegend(DetectionOverlay::Noise,
+            QStringLiteral("0 ADU (quiet)"),
+            QString("≥ %1 ADU (noisiest 5%)").arg(scale, 0, 'f', 2));
+        mapScale_->setText(noiseScaleText(scale));
+    }
 }
 
 void DetectionPanel::setMonitoring(bool monitoring)
@@ -1369,6 +1525,7 @@ void DetectionPanel::setTimeLapseState(bool active, bool watchingTransits, const
 void DetectionPanel::refreshTheme()
 {
     if (modeHeader_) modeHeader_->refreshTheme();
+    if (overlayLegend_) overlayLegend_->update();
     if (autoTune_) autoTune_->setStyleSheet(autoTuneButtonStyle());
     if (timeLapseActive_ && timeLapseBanner_)
         timeLapseBanner_->setStyleSheet(timeLapseBannerStyle(timeLapseTransits_));
