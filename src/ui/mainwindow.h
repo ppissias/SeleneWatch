@@ -666,6 +666,7 @@ private:
     struct LunarAtlasImage
     {
         QImage pixels;
+        std::optional<MoonSolveStack> preparedSolve; // FITS is prepared while its float samples are available.
         QString fileName;
         QDateTime captureUtc;
     };

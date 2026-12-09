@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <optional>
+#include <span>
 #include <vector>
 
 // Category of a catalogued lunar surface feature for filtering and styling.
@@ -247,6 +248,15 @@ struct AtlasAnchorMatch
 // Prepares one still image with the same stretches as the burst stacker. The
 // solver dimensions are bounded while native dimensions anchor the overlay.
 [[nodiscard]] MoonSolveStack buildMoonSolveImage(const QImage& image);
+
+// Reads one TIFF raster through the shipped OpenCV codec, preserving dimensions
+// and 8- or 16-bit samples in a Qt image. Reports an error on unsupported TIFFs.
+[[nodiscard]] QImage readLunarAtlasTiff(const QString& path, QString& error);
+
+// Makes a native-size display stretch and prepares a separate solve from
+// linear mono or planar RGB floats. Undefined samples are treated as black.
+[[nodiscard]] QImage prepareLunarAtlasFloatImage(std::span<const float> samples, QSize size,
+    int channels, MoonSolveStack& solve);
 
 // Projects catalog features visible inside the frame, applies scale-aware filtering
 // and label decluttering, and returns them ordered by visual priority.

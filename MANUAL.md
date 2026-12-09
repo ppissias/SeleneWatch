@@ -312,6 +312,8 @@ What both share:
 
 Shadows lengthen across craters near the terminator, Jupiter turns in ten hours, its moons move from night to night. A time-lapse shows changes too slow to see at the eyepiece.
 
+For clouds or a fixed view, use **Sky**, choose **Slow & faint sky (long exposures)** under **Watching**, and turn on **Time-lapse while monitoring**. Set the interval and click **Start monitoring**. It keeps one frame per interval in the camera's framing and writes a stretched MP4 as it goes. [Watching the sky](#2-watching-the-sky)
+
 ### How it works
 
 - **Bursts at a fixed interval.** Every **Interval** (for example 60 seconds), SeleneWatch collects frames for the **Capture window** (for example 15 seconds), scores the sharpness of each, and keeps the sharpest (**Keep best**, at most **Max frames/period**).
@@ -513,9 +515,11 @@ Open **Flash candidate and light curve** on the event in the nightly report. Eac
 
 Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon (live camera or a SER/AVI recording) to overlay crater rings, names, maria, mountains/valleys, historic landing sites, a 15° selenographic lat/lon grid, and a lunar North arrow directly on the live view.
 
-To identify a still image, stop preview and drop one PNG or JPEG onto the Atlas, or click **Open image…**. Click **Identify Moon** to solve it. The solver uses a copy up to 1,280 pixels on its longest side. You can zoom into the original image, and the labels stay fixed on the photo.
+To identify a still image, stop preview and drop one PNG, JPEG, TIFF, or FITS file onto the Atlas, or click **Open image…**. Click **Identify Moon** to solve it. The solver uses a copy up to 1,280 pixels on its longest side. You can zoom into the image at its original resolution, and the labels stay fixed on the photo.
 
-If you know when the photo was taken, enter it with **Capture UTC…**. The Atlas also reads a PNG's `DATE-OBS` text when it includes a UTC offset or `Z`. The offline solver can use an image alone, and labels its coordinates **estimated (no UTC)** when it has no reliable capture time. **Start preview** switches the Atlas to the camera or recording.
+TIFF accepts single-page 8- or 16-bit grayscale and color images. FITS accepts a primary image with 8- or 16-bit integer or 32-bit float samples, including stacks saved by SeleneWatch. The Atlas reads one plane as grayscale and three planes as RGB. The limit is about 67 megapixels for grayscale and 22 megapixels for RGB.
+
+If you know when the photo was taken, enter it with **Capture UTC…**. The Atlas also reads a PNG's `DATE-OBS` text when it includes a UTC offset or `Z`. For FITS it uses the capture midpoint (`DATE-AVG`) or start (`DATE-OBS`) in UTC when available. The offline solver can use an image alone, and labels its coordinates **estimated (no UTC)** when it has no reliable capture time. **Start preview** switches the Atlas to the camera or recording.
 
 ![Lunar Atlas identifying lunar craters and LOLA topography offline](docs/images/manual-lunar-atlas.png)
 
@@ -536,7 +540,7 @@ If you know when the photo was taken, enter it with **Capture UTC…**. The Atla
 
 | Control | What it does | Starting value |
 | --- | --- | --- |
-| **Open image…** | Opens one PNG or JPEG for inspection. You can also drop the file onto the Atlas | Available with preview stopped |
+| **Open image…** | Opens one PNG, JPEG, TIFF, or FITS image for inspection. You can also drop the file onto the Atlas | Available with preview stopped |
 | **Capture UTC…** | Sets the still image's capture time for the offline solver. Leave it blank if unknown | Capture time from the image if present |
 | **Identify Moon** / **Clear** | Identifies the open image or stacks recent steady frames to identify the lunar field. **Clear** clears the active overlay | Identify is enabled once an image opens or four steady frames arrive |
 | **Solver** | Chooses **Local (offline)** against bundled NASA LRO/LOLA maps, **Local → SkySolver fallback**, or **SkySolver (online)** | Local (offline) |

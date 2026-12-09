@@ -1559,6 +1559,12 @@ void TimelapseTests::fitsBitpixStrictValidationAndConsistentScaling()
         qPrintable(QString("high=%1").arg(highImg.pixels[0])));
     QVERIFY(highImg.pixels[0] > lowImg.pixels[0]);
 
+    FitsImage physical;
+    std::optional<std::chrono::system_clock::time_point> capturedAt;
+    QVERIFY2(readFitsStill(high16, physical, capturedAt, err), qPrintable(err));
+    QCOMPARE(physical.pixels[0], 5000.0f);
+    QVERIFY(!capturedAt);
+
     // Unsupported BITPIX (-64 double and 32 int) must be strictly rejected.
     for (int badBitpix : {DOUBLE_IMG, LONG_IMG})
     {
@@ -1593,6 +1599,9 @@ void TimelapseTests::fitsBitpixStrictValidationAndConsistentScaling()
         QCOMPARE(fits_create_diskfile(&fptr, enc.constData(), &status), 0);
         long naxes[2]{8, 8};
         QCOMPARE(fits_create_img(fptr, FLOAT_IMG, 2, naxes, &status), 0);
+        QCOMPARE(fits_update_key(fptr, TSTRING, "TIMESYS", const_cast<char*>("TAI"), nullptr, &status), 0);
+        QCOMPARE(fits_update_key(fptr, TSTRING, "DATE-OBS",
+            const_cast<char*>("2026-01-02T03:04:05"), nullptr, &status), 0);
         std::vector<float> vals(64, 0.5f);
         vals[0] = -0.25f;
         vals[1] = 1.75f;
@@ -1606,6 +1615,11 @@ void TimelapseTests::fitsBitpixStrictValidationAndConsistentScaling()
     QCOMPARE(oorImg.pixels[1], 1.0f);
     QCOMPARE(oorImg.pixels[2], 0.0f);
     QVERIFY(std::abs(oorImg.pixels[10] - 0.5f) < 1e-5f);
+    QVERIFY2(readFitsStill(oorPath, physical, capturedAt, err), qPrintable(err));
+    QCOMPARE(physical.pixels[0], -0.25f);
+    QCOMPARE(physical.pixels[1], 1.75f);
+    QVERIFY(std::isnan(physical.pixels[2]));
+    QVERIFY(!capturedAt);
 }
 
 void TimelapseTests::bayerGrbgGbrgAnd12BitHighAlignedStacking()

@@ -315,7 +315,7 @@ These targets are built alongside the application and are never executed by CTes
 
 Lunar Atlas keeps the current lunar watch in Preview. `MainWindow` suppresses the detector's display shift and automatic lock box while Atlas is active. `PreviewWidget` draws the guiding lock according to the Atlas preference and shows an active drawing outline independently. The Atlas tracker continues to use published frames in camera coordinates (Feature-63).
 
-Feature-67 lets the stopped Atlas own a decoded still image. Its worker reads the source file with Qt and uses the same natural and CLAHE stretches as live solving. It bounds the solve image at 1,280 pixels on the longest side and projects the result onto the original image dimensions. The still belongs to the Atlas workspace and never enters the acquisition session, tracker or recorder. Opening a replacement, changing capture UTC or starting preview invalidates the previous solve generation. The offline solver uses explicit capture UTC when available and searches scale without the active camera's optics settings.
+Feature-67 lets the stopped Atlas own a decoded still image. Its worker reads PNG and JPEG with Qt, TIFF with the codec in OpenCV, and FITS with CFITSIO. Still-image FITS decoding shares the stack file reader and retains physical samples before forming a display stretch and a solve image. It uses UTC `DATE-AVG` or `DATE-OBS` when available. The still uses the same natural and CLAHE stretches as live solving. The worker bounds the solve image at 1,280 pixels on the longest side and projects the result onto the original image dimensions. The still belongs to the Atlas workspace and never enters the acquisition session, tracker or recorder. Opening a replacement, changing capture UTC or starting preview invalidates the previous solve generation. The offline solver uses explicit capture UTC when available and searches scale without the active camera's optics settings.
 
 All application code is under `src/`, one folder per job (Design-2). `src/` is the include root, so an include names the folder: `#include "cameras/zwo_api.h"`. Paths in this guide such as `cameras/vendor_runtime` are under `src/`. The folders, from the bottom up; each uses only the folders listed for it:
 
@@ -393,7 +393,7 @@ Both packages contain:
 - `opencv_world4140.dll`, `cfitsio.dll`, and external LGPLv3 `ffmpeg.exe` + FFmpeg shared DLLs (`avcodec-63.dll`, `avdevice-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll`)
 - `LICENSE.txt`, `README.md`, `MANUAL.md`, `CAMERA_SETTINGS_GUIDE.md`, `THIRD_PARTY_LICENSES.md`
 - `icons/selenewatch-256.png` and `docs/images/` (logo and documentation screenshots referenced by `README.md` and `MANUAL.md`)
-- `licenses/`: Qt's LGPLv3/GPLv3 license text (`Qt-LICENSE.txt`), generated third-party notices for shipped Qt libraries (`Qt-third-party-notices.txt`), `ZWO-ASI-SDK.txt` (when built with ZWO), `OpenCV-LICENSE.txt`, `CFITSIO-LICENSE.txt`, `FFmpeg-LICENSE.txt`, and `QR-Code-generator-LICENSE.txt`
+- `licenses/` contains Qt's LGPLv3/GPLv3 license text (`Qt-LICENSE.txt`), generated third-party notices for shipped Qt libraries (`Qt-third-party-notices.txt`), `ZWO-ASI-SDK.txt` (when built with ZWO), `OpenCV-LICENSE.txt`, `libtiff-LICENSE.md`, `CFITSIO-LICENSE.txt`, `FFmpeg-LICENSE.txt`, and `QR-Code-generator-LICENSE.txt`.
 
 Tests, probes, and QHY / Player One / ToupTek vendor files are never shipped. Debug builds have no `package` target.
 

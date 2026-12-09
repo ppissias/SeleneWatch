@@ -577,7 +577,7 @@ void MainWindow::arrangeTopControls()
     });
     toolbarAtlasOpenImageButton_ = new QPushButton("Open image…", bar);
     toolbarAtlasOpenImageButton_->setObjectName("toolbarAtlasOpenImageButton");
-    toolbarAtlasOpenImageButton_->setToolTip("Open a single lunar PNG or JPEG.");
+    toolbarAtlasOpenImageButton_->setToolTip("Open a single lunar PNG, JPEG, TIFF, or FITS image.");
     toolbarAtlasOpenImageButton_->hide();
     connect(toolbarAtlasOpenImageButton_, &QPushButton::clicked, this, &MainWindow::chooseLunarAtlasImage);
     barRow->addWidget(ui_->startButton);

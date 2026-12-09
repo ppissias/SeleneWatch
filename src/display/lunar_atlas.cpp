@@ -1,6 +1,7 @@
 #include "display/lunar_atlas.h"
 #include "display/lunar_atlas_painter.h"
 
+#include <QtCore/QFile>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -591,6 +592,137 @@ MoonSolveStack buildMoonSolveImage(const QImage& image)
     cv::Mat gray;
     samples.convertTo(gray, CV_32FC1);
     return encodeMoonSolveStack(gray, image.width(), image.height(), 1, false);
+}
+
+QImage readLunarAtlasTiff(const QString& path, QString& error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        error = file.errorString();
+        return {};
+    }
+
+    const QByteArray header = file.peek(4);
+    if (header != QByteArrayLiteral("II*\0") && header != QByteArrayLiteral("MM\0*")
+        && header != QByteArrayLiteral("II+\0") && header != QByteArrayLiteral("MM\0+"))
+    {
+        error = QStringLiteral("The file is missing a TIFF header.");
+        return {};
+    }
+    if (file.size() > std::numeric_limits<int>::max())
+    {
+        error = QStringLiteral("TIFF file is too large to load.");
+        return {};
+    }
+    const QByteArray bytes = file.readAll();
+    const cv::Mat buffer(1, static_cast<int>(bytes.size()), CV_8UC1, const_cast<char*>(bytes.constData()));
+    std::vector<cv::Mat> pages;
+    if (!cv::imdecodemulti(buffer, cv::IMREAD_UNCHANGED, pages, cv::Range(0, 2)) || pages.empty())
+    {
+        error = QStringLiteral("The TIFF could not be decoded.");
+        return {};
+    }
+    if (pages.size() != 1)
+    {
+        error = QStringLiteral("Choose a single-page TIFF image.");
+        return {};
+    }
+
+    const cv::Mat& samples = pages.front();
+    const int channels = samples.channels();
+    const bool highDepth = samples.depth() == CV_16U;
+    if ((!highDepth && samples.depth() != CV_8U) || (channels != 1 && channels != 3 && channels != 4))
+    {
+        error = QStringLiteral("Choose an 8- or 16-bit grayscale or color TIFF.");
+        return {};
+    }
+    const QImage::Format format = channels == 1
+        ? (highDepth ? QImage::Format_Grayscale16 : QImage::Format_Grayscale8)
+        : (highDepth ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
+    QImage image(samples.cols, samples.rows, format);
+    if (image.isNull())
+    {
+        error = QStringLiteral("Could not allocate the TIFF image.");
+        return {};
+    }
+    cv::Mat pixels(image.height(), image.width(), CV_MAKETYPE(samples.depth(), channels == 1 ? 1 : 4),
+        image.bits(), static_cast<size_t>(image.bytesPerLine()));
+    if (channels == 1)
+        samples.copyTo(pixels);
+    else
+        cv::cvtColor(samples, pixels, channels == 3 ? cv::COLOR_BGR2RGBA : cv::COLOR_BGRA2RGBA);
+    return image;
+}
+
+QImage prepareLunarAtlasFloatImage(std::span<const float> samples, QSize size,
+    int channels, MoonSolveStack& solve)
+{
+    if (size.width() < 8 || size.height() < 8 || (channels != 1 && channels != 3))
+        return {};
+    const size_t plane = static_cast<size_t>(size.width()) * size.height();
+    if (samples.size() != plane * channels)
+        return {};
+
+    float blackSample = std::numeric_limits<float>::infinity();
+    for (const float sample : samples)
+    {
+        if (std::isfinite(sample))
+            blackSample = std::min(blackSample, sample);
+    }
+    if (!std::isfinite(blackSample))
+        return {};
+
+    const auto sampleAt = [&](size_t index) {
+        return std::isfinite(samples[index]) ? samples[index] : blackSample;
+    };
+    cv::Mat gray(size.height(), size.width(), CV_32FC1);
+    for (int y = 0; y < size.height(); ++y)
+    {
+        float* row = gray.ptr<float>(y);
+        for (int x = 0; x < size.width(); ++x)
+        {
+            const size_t i = static_cast<size_t>(y) * size.width() + x;
+            row[x] = channels == 1 ? sampleAt(i) : static_cast<float>(
+                0.299 * sampleAt(i) + 0.587 * sampleAt(plane + i) + 0.114 * sampleAt(2 * plane + i));
+        }
+    }
+    if (!limitSolveImageSize(gray) || gray.cols < 8 || gray.rows < 8)
+        return {};
+
+    double lo = matPercentile(gray, {}, 0.5);
+    double hi = matPercentile(gray, {}, 99.9);
+    if (hi <= lo)
+        cv::minMaxLoc(gray, &lo, &hi);
+    const double scale = hi > lo ? 65535.0 / (hi - lo) : 1.0;
+    const auto stretch = [lo, scale](float value) {
+        return std::clamp((double(value) - lo) * scale, 0.0, 65535.0);
+    };
+    for (int y = 0; y < gray.rows; ++y)
+    {
+        float* row = gray.ptr<float>(y);
+        for (int x = 0; x < gray.cols; ++x)
+            row[x] = static_cast<float>(stretch(row[x]));
+    }
+    solve = encodeMoonSolveStack(gray, size.width(), size.height(), 1, false);
+
+    QImage display(size, channels == 1 ? QImage::Format_Grayscale16 : QImage::Format_RGBX64);
+    if (display.isNull())
+        return {};
+    const auto pixel = [&](size_t index) { return static_cast<quint16>(std::lround(stretch(sampleAt(index)))); };
+    for (int y = 0; y < size.height(); ++y)
+    {
+        uchar* row = display.scanLine(y);
+        for (int x = 0; x < size.width(); ++x)
+        {
+            const size_t i = static_cast<size_t>(y) * size.width() + x;
+            if (channels == 1)
+                reinterpret_cast<quint16*>(row)[x] = pixel(i);
+            else
+                reinterpret_cast<QRgba64*>(row)[x] = qRgba64(pixel(i), pixel(plane + i), pixel(2 * plane + i), 65535);
+        }
+    }
+    return display;
 }
 
 const std::vector<LunarFeature>& lunarCatalog()

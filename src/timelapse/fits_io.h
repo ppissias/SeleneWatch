@@ -36,8 +36,9 @@ struct FitsMetadata
     double rawMaxAdu{255.0};
 };
 
-// Planar 32-bit float image: channels == 1 (NAXIS=2) or 3 (NAXIS=3, R then G then B),
-// normalized to [0.0, 1.0].
+// Planar 32-bit float image: channels == 1 (NAXIS=2) or 3 (NAXIS=3, R then G then B).
+// The time-lapse reader supplies normalized samples, and the still-image reader
+// supplies physical FITS values after BSCALE/BZERO as reported by CFITSIO.
 struct FitsImage
 {
     int width{0};
@@ -55,5 +56,9 @@ struct FitsImage
 
 bool writeFitsFloat(const QString& path, const FitsImage& image, QString& error);
 bool readFitsFloat(const QString& path, FitsImage& image, QString& error);
+// Reads one still image without the time-lapse stack normalization. Undefined
+// samples are NaN. A date is supplied only for a complete capture time in UTC.
+bool readFitsStill(const QString& path, FitsImage& image,
+    std::optional<std::chrono::system_clock::time_point>& captureUtc, QString& error);
 bool readFitsMetadata(const QString& path, FitsMetadata& meta,
     int& width, int& height, int& channels, QString& error);

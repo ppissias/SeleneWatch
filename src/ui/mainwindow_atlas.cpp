@@ -4,6 +4,7 @@
 
 #include "display/local_lunar_solver.h"
 #include "display/preview_image.h"
+#include "timelapse/fits_io.h"
 #include "ui/display_panel.h"
 #include "ui/histogram_panel.h"
 #include "ui/lunar_atlas_client.h"
@@ -166,7 +167,7 @@ void MainWindow::chooseLunarAtlasImage()
     if (!canOpenLunarAtlasImage())
         return;
     const QString path = QFileDialog::getOpenFileName(this, "Open Moon image", {},
-        "Moon images (*.png *.jpg *.jpeg)");
+        "Moon images (*.png *.jpg *.jpeg *.tif *.tiff *.fit *.fits *.fts)");
     if (!path.isEmpty())
         openLunarAtlasImage(path);
 }
@@ -189,23 +190,41 @@ void MainWindow::openLunarAtlasImage(QString path)
         QString error;
         try
         {
-            QImageReader reader(path);
-            reader.setDecideFormatFromContent(true);
-            reader.setAutoTransform(true);
-            if (!reader.canRead())
-                error = reader.errorString();
-            else if (reader.format() != "png" && reader.format() != "jpeg")
-                error = QStringLiteral("Choose a PNG or JPEG image.");
+            const QString suffix = QFileInfo(path).suffix().toLower();
+            if (suffix == "fits" || suffix == "fit" || suffix == "fts")
+            {
+                FitsImage fits;
+                std::optional<std::chrono::system_clock::time_point> capturedAt;
+                if (readFitsStill(path, fits, capturedAt, error))
+                {
+                    image.pixels = prepareLunarAtlasFloatImage(fits.pixels, QSize(fits.width, fits.height),
+                        fits.channels, image.preparedSolve.emplace());
+                    if (capturedAt)
+                        image.captureUtc = utcDateTime(*capturedAt);
+                }
+            }
+            else if (suffix == "tif" || suffix == "tiff")
+                image.pixels = readLunarAtlasTiff(path, error);
             else
             {
-                image.pixels = reader.read();
-                if (image.pixels.isNull())
+                QImageReader reader(path);
+                reader.setDecideFormatFromContent(true);
+                reader.setAutoTransform(true);
+                if (!reader.canRead())
                     error = reader.errorString();
-                else if (image.pixels.width() < 8 || image.pixels.height() < 8)
-                    error = QStringLiteral("The image must be at least 8 pixels wide and high.");
+                else if (reader.format() != "png" && reader.format() != "jpeg")
+                    error = QStringLiteral("Choose a PNG, JPEG, TIFF, or FITS image.");
                 else
-                    image.captureUtc = explicitCaptureUtc(image.pixels.text(QStringLiteral("DATE-OBS")));
+                {
+                    image.pixels = reader.read();
+                    if (image.pixels.isNull())
+                        error = reader.errorString();
+                    else
+                        image.captureUtc = explicitCaptureUtc(image.pixels.text(QStringLiteral("DATE-OBS")));
+                }
             }
+            if (error.isEmpty() && (image.pixels.width() < 8 || image.pixels.height() < 8))
+                error = QStringLiteral("The file must contain one usable image at least 8 pixels wide and high.");
         }
         catch (const std::exception& e)
         {
@@ -695,9 +714,11 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
         QString workerError;
         try
         {
-            stack = still ? buildMoonSolveImage(still->pixels)
-                          : buildMoonSolveStack(burst, *ref, /*includeGlareFlat=*/false, 30,
-                              &lunarAtlasSolveGen_, gen);
+            if (still)
+                stack = still->preparedSolve ? *still->preparedSolve : buildMoonSolveImage(still->pixels);
+            else
+                stack = buildMoonSolveStack(burst, *ref, /*includeGlareFlat=*/false, 30,
+                    &lunarAtlasSolveGen_, gen);
             if (still && stack.naturalJpegB64.isEmpty() && stack.claheJpegB64.isEmpty())
                 workerError = QStringLiteral("The image could not be prepared for solving.");
             else if (tryLocal && localSolver

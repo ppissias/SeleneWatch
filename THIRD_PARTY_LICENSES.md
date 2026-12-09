@@ -145,12 +145,14 @@ None of them grants redistribution clearly. Any of them therefore follows the QH
 - **Upstream:** https://opencv.org/ (`opencv-4.14.0-windows.exe`, SHA-256 `5f266a8b73bed535962d7e861a6457e32a0dd5f463ad0a7cf8707a135469be63`)
 - **Usage:** Demosaicing, phase-correlation burst alignment and live Lunar Atlas drift tracking, rigid Euclidean/ECC lunar field-rotation alignment, linear unsharp masking, frame resampling in **Time-lapse** mode, and SIFT/FLANN/RANSAC/CLAHE orthographic template matching in the offline local lunar plate solver (`src/display/local_lunar_solver.cpp`).
 - **Obligations:** Permissive (`Apache-2.0`). Include `licenses/OpenCV-LICENSE.txt` and attribution notice in distributions. Compatible with BSD-2-Clause.
+- **LibTIFF 4.7.1:** The released OpenCV DLL includes the TIFF decoder used by Lunar Atlas. Preserve the copyright and permission notice in `licenses/libtiff-LICENSE.md`, copied from the OpenCV build. [LibTIFF source and license](https://gitlab.com/libtiff/libtiff/-/tree/v4.7.1)
 
 ### CFITSIO 4.7.0 (Shipped — Dynamic Link)
 - **Component:** `cfitsio.dll`
 - **License:** NASA/GSFC permissive open-source license (`licenses/CFITSIO-LICENSE.txt`)
 - **Upstream:** https://heasarc.gsfc.nasa.gov/fitsio/ (`cfitsio-4.7.0.zip`, SHA-256 `5fa2107a3567c2769b4ec3f3759380c117d53cc20f89225ddea69c54454823d3`, Release build with static zlib)
 - **Usage:** Reading and writing linear 32-bit floating-point FITS stacks (`BITPIX = -32`, 2D mono and 3D plane-sequential R,G,B) and FITS astronomy headers (`DATE-OBS`, `DATE-AVG`, `DATE-END`, `EXPTIME`, `GAIN`, `RAWCOUNT`, `STACKCNT`, `QUALSCOR`, `ALIGNDX`, `ALIGNDY`, `ALIGNROT`, `SHARPPRO`).
+- **Lunar Atlas:** Reads 8- and 16-bit integer and 32-bit floating-point FITS samples with their physical scaling. Checks `TIMESYS` when interpreting capture UTC.
 - **Obligations:** Permissive. Include `licenses/CFITSIO-LICENSE.txt` with copyright notice and warranty disclaimer in all distributions. Compatible with BSD-2-Clause.
 
 ### FFmpeg 9.0 LGPL Shared (Shipped — External CLI Subprocess)

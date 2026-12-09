@@ -4248,3 +4248,13 @@ The Atlas reads the file on its worker and keeps the original dimensions for dis
 - The offscreen Atlas test opens a 2,560 × 2,560 grayscale PNG through the chooser, solves it with embedded capture UTC and checks the full-size view. It covers drag-and-drop, a corrupt replacement, replacing the image or starting preview during a solve, and returning to the drop target on Stop.
 - Four archival stills solved offline without capture UTC, including a full disk and two close-ups. The full disk took about two seconds and the close-ups took about 16 seconds each in Release on the test workstation. A separate Windows desktop check opened and solved a 5,748 × 3,475 stitched mosaic in about 12 seconds and inspected the projected overlay.
 - The Release build, bundled map self-check, Lunar Atlas suite and Windows GUI end-to-end scenarios passed. The full run passed 27 of 28 CTest suites. The simulated calibration in `lostGuidingEndsTheSession` exceeded its 120-second limit in both the pre-feature Debug build and the updated Release build.
+
+### Follow-up — TIFF and FITS still images
+
+The same chooser and drop target accept single-page 8- and 16-bit grayscale or color TIFFs and primary mono or planar RGB FITS images. TIFF import uses the codec in the shipped OpenCV build. FITS import uses CFITSIO and reads the physical values after FITS scaling. It prepares the solve from float samples and builds a native-size display stretch. The Atlas uses `DATE-AVG` for the capture midpoint or falls back to `DATE-OBS` for the start when the time system is UTC. The existing time-lapse FITS reader retains its normalized sample range.
+
+The automated checks solve a 16-bit TIFF and a float FITS, verify native dimensions, check rejection of a multi-page TIFF, preserve values outside the normalized stack range, and confirm that a non-UTC FITS time is left unknown.
+
+The Windows app solved a 5,748 × 3,475 TIFF mosaic and a float FITS version of the same image offline in about 11 seconds each. The Windows GUI end-to-end scenarios passed. The ZIP package passed its contents, runtime dependencies, startup, and map checks. The WiX installer also built.
+
+The Release test run passed 27 of 28 suites, including Lunar Atlas and time-lapse. The only failure was the previously reproduced simulated calibration timeout in `lostGuidingEndsTheSession`.

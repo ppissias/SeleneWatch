@@ -461,7 +461,7 @@ add_test(NAME touptek COMMAND SeleneWatchToupTekTests -o -,tap)
 
 add_executable(SeleneWatchLunarAtlasTests tests/lunar_atlas_tests.cpp)
 target_compile_definitions(SeleneWatchLunarAtlasTests PRIVATE SELENEWATCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(SeleneWatchLunarAtlasTests PRIVATE selenewatch_ui Qt6::Test)
+target_link_libraries(SeleneWatchLunarAtlasTests PRIVATE selenewatch_ui Qt6::Test opencv_world)
 selenewatch_compile_options(SeleneWatchLunarAtlasTests)
 add_test(NAME lunar_atlas COMMAND SeleneWatchLunarAtlasTests -o -,tap)
 set_tests_properties(lunar_atlas PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -4,6 +4,7 @@
 #include "recording/flash_photometry.h"
 #include "recording/recording_reader.h"
 #include "recording/ser_writer.h"
+#include "timelapse/fits_io.h"
 #include "ui/lunar_atlas_client.h"
 #include "ui/lunar_atlas_panel.h"
 #include "ui/mainwindow.h"
@@ -35,11 +36,25 @@
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QToolButton>
 
+#include <opencv2/imgcodecs.hpp>
+
 #include <cmath>
 #include <vector>
 
 namespace
 {
+void dropAtlasImage(PreviewWidget* preview, const QString& path)
+{
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(path)});
+    QDragEnterEvent enter(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(preview, &enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent event(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(preview, &event);
+    QVERIFY(event.isAccepted());
+}
+
 FramePtr makeTexturedFrame(int w, int h, double shiftX, double shiftY, uint64_t index,
     std::chrono::system_clock::time_point ts = std::chrono::system_clock::now())
 {
@@ -262,23 +277,13 @@ private slots:
         QVERIFY(!solution->text().contains("no UTC"));
         QVERIFY(features->count() > 0);
 
-        const auto drop = [&](const QString& path) {
-            QMimeData mime;
-            mime.setUrls({QUrl::fromLocalFile(path)});
-            QDragEnterEvent enter(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
-            QApplication::sendEvent(preview, &enter);
-            QVERIFY(enter.isAccepted());
-            QDropEvent event(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
-            QApplication::sendEvent(preview, &event);
-            QVERIFY(event.isAccepted());
-        };
-        drop(bad);
+        dropAtlasImage(preview, bad);
         QTRY_COMPARE_WITH_TIMEOUT(status->text(), QString("Could not open image"), 5000);
         QCOMPARE(preview->image().size(), large.size());
         QVERIFY(solution->text().contains("Center:"));
 
         identify->click();
-        drop(jpg);
+        dropAtlasImage(preview, jpg);
         QTRY_COMPARE_WITH_TIMEOUT(preview->image().size(), moon.size(), 5000);
         QCOMPARE(status->text(), QString("Image ready"));
         QVERIFY(solution->text().isEmpty());
@@ -297,6 +302,91 @@ private slots:
         stop->click();
         QVERIFY(preview->image().isNull());
         QVERIFY(preview->acceptDrops());
+    }
+
+    void tiffAndFitsOpenAtNativeSizeAndSolve()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const auto utc = std::chrono::system_clock::time_point{
+            std::chrono::milliseconds{QDateTime::fromString("2018-07-27T20:14:49Z", Qt::ISODate).toMSecsSinceEpoch()}};
+        LocalLunarSolver solver;
+        const QByteArray jpeg = QByteArray::fromBase64(
+            solver.renderSyntheticMoonJpeg(computeLunarEphemeris(utc), 220.0, 640, 640, false, 15.0, 1));
+        QVERIFY(!jpeg.isEmpty());
+        const QImage moon = QImage::fromData(jpeg).convertToFormat(QImage::Format_Grayscale8);
+        const QImage deep = moon.convertToFormat(QImage::Format_Grayscale16);
+        const QString tiffPath = tmp.filePath("Moon–16.tiff");
+        const QString multiPath = tmp.filePath("pages.tif");
+        const QString fitsPath = tmp.filePath("Moon–float.fts");
+
+        cv::Mat plane(deep.height(), deep.width(), CV_16UC1, const_cast<uchar*>(deep.constBits()),
+            static_cast<size_t>(deep.bytesPerLine()));
+        std::vector<uchar> encoded;
+        QVERIFY(cv::imencode(".tiff", plane, encoded));
+        const auto saveTiff = [&](const QString& path) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly)
+                && file.write(reinterpret_cast<const char*>(encoded.data()), encoded.size()) == qint64(encoded.size());
+        };
+        QVERIFY(saveTiff(tiffPath));
+        QVERIFY(cv::imencodemulti(".tiff", std::vector<cv::Mat>{plane, plane}, encoded));
+        QVERIFY(saveTiff(multiPath));
+
+        FitsImage image;
+        image.width = moon.width();
+        image.height = moon.height();
+        image.meta.dateAvg = utc;
+        image.meta.dateObs = utc - std::chrono::minutes(1);
+        for (int y = 0; y < moon.height(); ++y)
+        {
+            const uchar* row = moon.constScanLine(y);
+            for (int x = 0; x < moon.width(); ++x)
+                image.pixels.push_back(-10000.0f + 300.0f * row[x]);
+        }
+        QString error;
+        QVERIFY2(writeFitsFloat(fitsPath, image, error), qPrintable(error));
+        FitsImage readback;
+        std::optional<std::chrono::system_clock::time_point> capturedAt;
+        QVERIFY2(readFitsStill(fitsPath, readback, capturedAt, error), qPrintable(error));
+        QVERIFY(readback.pixels == image.pixels);
+        QVERIFY(capturedAt.has_value());
+        QVERIFY(*capturedAt == utc);
+
+        QCoreApplication::setOrganizationName("SeleneWatchTests");
+        QCoreApplication::setApplicationName("SeleneWatchAtlasAdditionalFormatsTest");
+        QSettings().clear();
+        MainWindow win(nullptr, tmp.path());
+        auto* atlas = win.findChild<QToolButton*>("workspaceAtlasButton");
+        auto* preview = win.findChild<PreviewWidget*>("previewWidget");
+        auto* identify = win.findChild<QPushButton*>("toolbarAtlasIdentifyButton");
+        auto* status = win.findChild<QLabel*>("atlasStatusLabel");
+        auto* solution = win.findChild<QLabel*>("atlasSolutionLabel");
+        QVERIFY(atlas && preview && identify && status && solution);
+        atlas->click();
+
+        dropAtlasImage(preview, tiffPath);
+        QTRY_COMPARE_WITH_TIMEOUT(status->text(), QString("Image ready"), 5000);
+        QCOMPARE(preview->image(), deep);
+        QVERIFY(identify->isEnabled());
+        identify->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text() == "Image solved", qPrintable(solution->text()), 25000);
+        QVERIFY(solution->text().contains("estimated (no UTC)"));
+
+        dropAtlasImage(preview, multiPath);
+        QTRY_COMPARE_WITH_TIMEOUT(status->text(), QString("Could not open image"), 5000);
+        QCOMPARE(preview->image(), deep);
+        QVERIFY(solution->text().contains("Center:"));
+
+        dropAtlasImage(preview, fitsPath);
+        QTRY_COMPARE_WITH_TIMEOUT(status->text(), QString("Image ready"), 5000);
+        QCOMPARE(preview->image().size(), moon.size());
+        QCOMPARE(preview->image().format(), QImage::Format_Grayscale16);
+        QVERIFY(solution->text().isEmpty());
+        identify->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text() == "Image solved", qPrintable(solution->text()), 25000);
+        QVERIFY(solution->text().contains("Center:"));
+        QVERIFY(!solution->text().contains("no UTC"));
     }
 
     void parseAndRoundTripOrthographicProjection()

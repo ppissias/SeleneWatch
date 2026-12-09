@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
 namespace {
 
@@ -341,18 +342,19 @@ bool readFitsMetadata(const QString& path, FitsMetadata& meta,
     return true;
 }
 
-bool readFitsFloat(const QString& path, FitsImage& image, QString& error)
+namespace
 {
-    MappedFitsReader reader;
-    if (!reader.open(path, error)) return false;
 
+bool readFitsPixels(fitsfile* file, FitsImage& image, bool normalizeStack, QString& error)
+{
     int status = 0;
     int bitpix = 0;
     int naxis = 0;
     long naxes[3]{0, 0, 1};
-    fits_get_img_param(reader.fptr, 3, &bitpix, &naxis, naxes, &status);
+    fits_get_img_param(file, 3, &bitpix, &naxis, naxes, &status);
     if (status != 0 || (naxis != 2 && !(naxis == 3 && (naxes[2] == 1 || naxes[2] == 3)))
-        || naxes[0] <= 0 || naxes[1] <= 0)
+        || naxes[0] <= 0 || naxes[1] <= 0
+        || naxes[0] > std::numeric_limits<int>::max() || naxes[1] > std::numeric_limits<int>::max())
     {
         error = status != 0
             ? QString("CFITSIO read header failed: %1").arg(fitsErrorText(status))
@@ -369,16 +371,23 @@ bool readFitsFloat(const QString& path, FitsImage& image, QString& error)
     result.width = static_cast<int>(naxes[0]);
     result.height = static_cast<int>(naxes[1]);
     result.channels = (naxis == 3 && naxes[2] == 3) ? 3 : 1;
-    const size_t total = static_cast<size_t>(result.width) * result.height * result.channels;
+    const uint64_t count = uint64_t(result.width) * result.height * result.channels;
+    constexpr uint64_t kMaxStillSamples = 64 * 1024 * 1024;
+    if (count > result.pixels.max_size() || (!normalizeStack && count > kMaxStillSamples))
+    {
+        error = QStringLiteral("FITS image is too large to load.");
+        return false;
+    }
+    const size_t total = static_cast<size_t>(count);
     result.pixels.resize(total);
 
-    float nulval = 0.0f;
+    float nulval = normalizeStack ? 0.0f : std::numeric_limits<float>::quiet_NaN();
     int anynul = 0;
-    fits_read_img(reader.fptr, TFLOAT, 1, static_cast<LONGLONG>(total), &nulval, result.pixels.data(), &anynul, &status);
+    fits_read_img(file, TFLOAT, 1, static_cast<LONGLONG>(total), &nulval, result.pixels.data(), &anynul, &status);
 
     // Consistent per-BITPIX normalization into [0, 1] with sanity clamping for
     // out-of-range or non-finite samples (no per-frame 4095 ADU threshold jump).
-    if (status == 0)
+    if (status == 0 && normalizeStack)
     {
         const float invScale = bitpix == BYTE_IMG ? (1.0f / 255.0f)
             : (bitpix == SHORT_IMG ? (1.0f / 65535.0f) : 1.0f);
@@ -389,13 +398,57 @@ bool readFitsFloat(const QString& path, FitsImage& image, QString& error)
         }
     }
 
-    readMetadataKeys(reader.fptr, result.meta);
     if (status != 0)
     {
         error = QString("CFITSIO read pixels failed: %1").arg(fitsErrorText(status));
         return false;
     }
 
+    if (normalizeStack)
+        readMetadataKeys(file, result.meta);
     image = std::move(result);
+    return true;
+}
+
+std::optional<std::chrono::system_clock::time_point> readStillCaptureUtc(fitsfile* file)
+{
+    const QString timeSystem = QString::fromStdString(readStrKey(file, "TIMESYS")).trimmed();
+    if (!timeSystem.isEmpty() && timeSystem.compare("UTC", Qt::CaseInsensitive) != 0)
+        return std::nullopt;
+
+    // DATE-AVG represents a stack better than the start of its capture window.
+    // FITS defaults to UTC when TIMESYS is absent. A date alone is incomplete.
+    for (const char* key : {"DATE-AVG", "DATE-OBS"})
+    {
+        QString value = QString::fromStdString(readStrKey(file, key)).trimmed();
+        const qsizetype separator = value.indexOf('T');
+        if (separator < 0)
+            continue;
+        const QString clock = value.mid(separator + 1);
+        if (!clock.endsWith('Z') && !clock.contains('+') && !clock.contains('-'))
+            value += 'Z';
+        const QDateTime time = QDateTime::fromString(value, Qt::ISODateWithMs);
+        if (!time.isValid())
+            continue;
+        return std::chrono::system_clock::time_point{std::chrono::milliseconds{time.toMSecsSinceEpoch()}};
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+bool readFitsFloat(const QString& path, FitsImage& image, QString& error)
+{
+    MappedFitsReader reader;
+    return reader.open(path, error) && readFitsPixels(reader.fptr, image, true, error);
+}
+
+bool readFitsStill(const QString& path, FitsImage& image,
+    std::optional<std::chrono::system_clock::time_point>& captureUtc, QString& error)
+{
+    MappedFitsReader reader;
+    if (!reader.open(path, error) || !readFitsPixels(reader.fptr, image, false, error))
+        return false;
+    captureUtc = readStillCaptureUtc(reader.fptr);
     return true;
 }

@@ -97,7 +97,7 @@ Frame your target in Preview and press **Record**. Set a frame count or record u
 
 Switch to **Lunar Atlas** in the top **Mode** bar while previewing the Moon—from a live camera or a SER/AVI recording—to identify lunar craters, maria, mountain ranges, valleys, rilles, and historic mission landing sites directly on the live image.
 
-With preview stopped, drop a Moon photo onto the Atlas or click **Open image…**, then **Identify Moon** to explore the same features on a still image.
+With preview stopped, drop a Moon photo or stack (PNG, JPEG, TIFF, or FITS) onto the Atlas or click **Open image…**, then **Identify Moon** to explore the same features on a still image.
 
 By default, SeleneWatch solves the Moon **locally and offline** against bundled public-domain NASA LRO/LOLA maps using your capture UTC timestamp (with optional online fallback to [SkySolver](https://skysolver.app) if needed). Once identified, foreshortened crater rings, feature labels, a 15° selenographic grid, and a Lunar North arrow follow live telescope drift in the camera view. Move the pointer across the Moon to read live latitude, longitude, LOLA elevation, and Sun altitude, or click any feature to open its north-up NASA LRO close-up, west-to-east LOLA elevation profile, local shadow geometry, and nearby landmarks. You can also save an annotated PNG overlay and feature catalogs (`lunar_atlas.txt` and `lunar_atlas.json`) automatically alongside untouched raw `.ser` recordings. [Lunar Atlas in the manual](MANUAL.md#lunar-atlas)
 
