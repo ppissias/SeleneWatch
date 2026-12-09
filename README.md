@@ -37,7 +37,7 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
 
 <p align="center">
   <a href="https://youtu.be/CpH4f08rm_M">
-    <img src="docs/images/youtube-tutorial.jpg" alt="SeleneWatch Tutorial on YouTube — Sky Monitoring, Transit Detection, Lunar Impact Monitor, and Time-lapses" width="760">
+    <img src="docs/images/youtube-tutorial.jpg" alt="SeleneWatch Tutorial on YouTube — Real-time sky, lunar and planetary monitoring" width="760">
   </a>
 </p>
 
