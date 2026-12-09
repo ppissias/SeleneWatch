@@ -29,7 +29,9 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
 - [Documentation](#documentation)
 - [Acknowledgements](#acknowledgements)
 
-![SeleneWatch monitoring the Moon](docs/images/readme-main-window.png)
+![SeleneWatch replaying a lunar recording in Shadows / crossings mode](docs/images/readme-main-window.png)
+
+*SeleneWatch monitoring a recorded lunar sample in **Shadows / crossings**, with the detection graph and histogram on the right.*
 
 ---
 

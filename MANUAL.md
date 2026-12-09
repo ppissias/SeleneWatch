@@ -68,9 +68,9 @@ To guide a mount (for the Moon and the planets), install the [ASCOM Platform](ht
 
 ### 1.2 The main window
 
-![SeleneWatch's main window while monitoring the Moon](docs/images/readme-main-window.png)
+![SeleneWatch's main window during a lunar replay in Shadows / crossings mode](docs/images/readme-main-window.png)
 
-*The main window while monitoring the Moon: the Mode and Tools bar at the top, the command bar and preview toolbar below it, the live image filling the window, and the Detection panel with the live peak-sigma graph and histogram on the right.*
+*The main window monitoring a recorded lunar sample in **Shadows / crossings**. The mode and tools bar sits above the command bar and preview controls. The Detection panel shows the deepest fall in brightness, with the histogram below.*
 
 **The mode bar** at the very top switches between the five workspaces — **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse**, and **Lunar Atlas** — each with its own icon, colour accent, top-bar badge, and right-sidebar header banner (in **Red night vision**, icons and contrast replace non-red colours). Choosing a mode selects the matching watch, swaps the right sidebar to that mode's controls (**Detection**, **Time-lapse**, or **Lunar Atlas**), and updates the primary start action without resetting settings. Right beside them on the same bar, highlighted **Tools** toggle buttons (**Camera settings**, **Guiding**, **Display**) open or hide floating instrument windows (which can also be docked by dragging) without crowding the sidebar.
 
