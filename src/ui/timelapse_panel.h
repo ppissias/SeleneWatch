@@ -64,7 +64,9 @@ signals:
     void runVisualsCleared();
 
 private:
-    void applyPresetDefaults(TimelapsePreset preset);
+    [[nodiscard]] TimelapsePreset selectedPreset() const;
+    void loadBurstSettings(TimelapsePreset preset, bool resetFrameSelection);
+    void updateFramingControls();
     void showAnchor();
     void updateEstimates();
     void updateTransitControls();
@@ -80,6 +82,7 @@ private:
     bool monitoring_{false};
     bool recording_{false};
     bool timeLapsing_{false};
+    bool finalizing_{false};
     bool moonWatch_{true};
     bool transitEditable_{true};
     bool transitSettingsSaved_{false};

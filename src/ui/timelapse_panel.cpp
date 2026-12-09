@@ -54,9 +54,11 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     preset_->setObjectName("timelapsePreset");
     preset_->setToolTip("Moon: rigid alignment with field rotation, keeps the best 25 %; select a lunar anchor, or a "
         "passing cloud can rotate a stack wrongly. Planet: keeps the disk where it was in the first stack, by its "
-        "brightness-weighted centre, never rotated; keeps the best 15 %. Sets the defaults below.");
+        "brightness-weighted centre, never rotated; keeps the best 15 %. Fixed camera: keeps the camera framing "
+        "for sunsets, clouds and other moving scenes.");
     preset_->addItem("Moon", static_cast<int>(TimelapsePreset::Moon));
     preset_->addItem("Planet", static_cast<int>(TimelapsePreset::Planet));
+    preset_->addItem("Fixed camera", static_cast<int>(TimelapsePreset::FixedCamera));
     form->addRow("Target preset", preset_);
 
     interval_ = new QDoubleSpinBox(body);
@@ -271,12 +273,22 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     setMinimumWidth(std::max(360, body->minimumSizeHint().width() + sbExtent + 8));
 
     connect(preset_, &QComboBox::currentIndexChanged, this, [this] {
-        showAnchor();
         if (updating_) return;
-        applyPresetDefaults(static_cast<TimelapsePreset>(preset_->currentData().toInt()));
+        const auto preset = selectedPreset();
+        if (preset != TimelapsePreset::Moon && selectingAnchor())
+        {
+            cancelAnchorSelection();
+            emit anchorSelectionChanged(false);
+        }
+        updating_ = true;
+        loadBurstSettings(preset, preset != TimelapsePreset::FixedCamera);
+        updating_ = false;
+        updateFramingControls();
+        showAnchor();
         updateTransitControls();
         saveToQSettings();
         updateEstimates();
+        emit anchorChanged(preset == TimelapsePreset::Moon ? lunarAnchor_ : std::nullopt);
     });
     connect(interval_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
         if (window_->value() > v) window_->setValue(v);
@@ -345,41 +357,41 @@ void TimelapsePanel::refreshProfiles()
     sharpening_->setCurrentIndex(idx >= 0 ? idx : 1);
 }
 
-void TimelapsePanel::applyPresetDefaults(TimelapsePreset preset)
+TimelapsePreset TimelapsePanel::selectedPreset() const
 {
-    const QSignalBlocker b1(keepPercent_);
-    const QSignalBlocker b2(maxFrames_);
-    const QSignalBlocker b3(selectAnchor_);
+    return static_cast<TimelapsePreset>(preset_->currentData().toInt());
+}
+
+void TimelapsePanel::loadBurstSettings(TimelapsePreset preset, bool resetFrameSelection)
+{
+    const bool fixedCamera = preset == TimelapsePreset::FixedCamera;
+    QSettings saved;
+    saved.beginGroup(fixedCamera ? "timelapse/fixedCamera" : "timelapse");
     const TimelapseSettings def = defaultTimelapseSettings(preset);
-    keepPercent_->setValue(def.keepPercent);
-    maxFrames_->setValue(def.maxFramesPerPeriod);
-    if (preset == TimelapsePreset::Planet)
-    {
-        const bool wasSelecting = selectAnchor_->isChecked();
-        selectAnchor_->setChecked(false);
-        selectAnchor_->setEnabled(false);
-        if (wasSelecting) emit anchorSelectionChanged(false);
-    }
-    else
-    {
-        selectAnchor_->setEnabled(!timeLapsing_);
-    }
+    interval_->setValue(saved.value("interval", def.intervalSeconds).toDouble());
+    window_->setValue(saved.value("window", def.captureWindowSeconds).toDouble());
+    keepPercent_->setValue(resetFrameSelection ? def.keepPercent : saved.value("keepPercent", def.keepPercent).toDouble());
+    maxFrames_->setValue(resetFrameSelection ? def.maxFramesPerPeriod : saved.value("maxFrames", def.maxFramesPerPeriod).toInt());
+    const QString defaultKey = fixedCamera ? "preset:off" : "preset:mild";
+    const int sharpIndex = sharpening_->findData(saved.value("sharpeningKey", defaultKey).toString());
+    sharpening_->setCurrentIndex(sharpIndex >= 0 ? sharpIndex : sharpening_->findData(defaultKey));
 }
 
 TimelapseSettings TimelapsePanel::settings() const
 {
-    TimelapseSettings s;
-    s.preset = static_cast<TimelapsePreset>(preset_->currentData().toInt());
+    const auto preset = selectedPreset();
+    const bool fixedCamera = preset == TimelapsePreset::FixedCamera;
+    TimelapseSettings s = defaultTimelapseSettings(preset);
     s.intervalSeconds = interval_->value();
     s.captureWindowSeconds = std::min(window_->value(), s.intervalSeconds);
     s.keepPercent = keepPercent_->value();
     s.maxFramesPerPeriod = maxFrames_->value();
-    s.cropToLock = cropToLock_->isChecked();
+    s.cropToLock = !fixedCamera && cropToLock_->isChecked();
     s.lunarAnchor = (s.preset == TimelapsePreset::Moon) ? lunarAnchor_ : std::nullopt;
     s.stopKind = static_cast<StopConditionKind>(stopKind_->currentData().toInt());
     s.targetStacks = targetStacks_->value();
     s.saveRawSer = saveRawSer_->isChecked();
-    s.watchTransits = moonWatch_ && watchTransits_->isChecked();
+    s.watchTransits = moonWatch_ && !fixedCamera && watchTransits_->isChecked();
 
     const QString key = sharpening_->currentData().toString();
     if (key == "preset:off") s.sharpening = sharpeningForPreset(SharpeningPreset::Off);
@@ -399,10 +411,6 @@ TimelapseSettings TimelapsePanel::settings() const
             }
         }
     }
-    else
-    {
-        s.sharpening = sharpeningForPreset(SharpeningPreset::Mild);
-    }
 
     s.video.writeMp4 = writeMp4_->isChecked();
     s.video.writeGif = writeGif_->isChecked();
@@ -415,11 +423,16 @@ TimelapseSettings TimelapsePanel::settings() const
 void TimelapsePanel::setSettings(const TimelapseSettings& s)
 {
     updating_ = true;
-    preset_->setCurrentIndex(s.preset == TimelapsePreset::Planet ? 1 : 0);
+    preset_->setCurrentIndex(std::max(0, preset_->findData(static_cast<int>(s.preset))));
     interval_->setValue(s.intervalSeconds);
     window_->setValue(s.captureWindowSeconds);
     keepPercent_->setValue(s.keepPercent);
     maxFrames_->setValue(std::clamp(s.maxFramesPerPeriod, 1, TimelapseSettings::kMaxFramesCap));
+    const QString sharpKey = s.sharpening.preset == SharpeningPreset::Custom
+        ? "profile:" + s.sharpening.profileName
+        : QStringLiteral("preset:") + QString::fromLatin1(sharpeningPresetName(s.sharpening.preset));
+    const int sharpIndex = sharpening_->findData(sharpKey);
+    if (sharpIndex >= 0) sharpening_->setCurrentIndex(sharpIndex);
     cropToLock_->setChecked(s.cropToLock);
     setLunarAnchor(s.lunarAnchor);
     stopKind_->setCurrentIndex(std::max(0, stopKind_->findData(static_cast<int>(s.stopKind))));
@@ -434,6 +447,7 @@ void TimelapsePanel::setSettings(const TimelapseSettings& s)
     updating_ = false;
     updateTransitControls();
     updateEstimates();
+    emit anchorChanged(settings().lunarAnchor);
 }
 
 void TimelapsePanel::setTransitOptions(bool moonWatch, bool hasSavedSettings, bool editable, bool stabilized)
@@ -447,9 +461,9 @@ void TimelapsePanel::setTransitOptions(bool moonWatch, bool hasSavedSettings, bo
 
 void TimelapsePanel::updateTransitControls()
 {
-    const bool available = moonWatch_;
+    const bool available = moonWatch_ && selectedPreset() != TimelapsePreset::FixedCamera;
     const bool selected = available && watchTransits_->isChecked();
-    const bool planet = preset_->currentData().toInt() == static_cast<int>(TimelapsePreset::Planet);
+    const bool planet = selectedPreset() == TimelapsePreset::Planet;
     watchTransits_->setVisible(available);
     watchTransits_->setEnabled(transitEditable_);
     transitHelp_->setVisible(selected);
@@ -470,6 +484,7 @@ void TimelapsePanel::setStreamInfo(bool running, bool monitoring, bool recording
     monitoring_ = monitoring;
     recording_ = recording;
     timeLapsing_ = timeLapsing;
+    finalizing_ = finalizing;
     if (estimatedFps > 0.5) estimatedFps_ = estimatedFps;
     if (frameWidth > 0) frameWidth_ = frameWidth;
     if (frameHeight > 0) frameHeight_ = frameHeight;
@@ -479,14 +494,12 @@ void TimelapsePanel::setStreamInfo(bool running, bool monitoring, bool recording
     const bool busy = timeLapsing_ || finalizing;
     const bool editable = !busy;
     for (QWidget* w : std::initializer_list<QWidget*>{preset_, interval_, window_, keepPercent_, maxFrames_,
-             sharpening_, cropToLock_, clearAnchor_, stopKind_, targetStacks_,
+             sharpening_, stopKind_, targetStacks_,
              writeMp4_, writeGif_, writeSer_, stretchSer_, videoFps_, saveRawSer_})
     {
         w->setEnabled(editable);
     }
-    selectAnchor_->setEnabled(editable && running_
-        && static_cast<TimelapsePreset>(preset_->currentData().toInt()) == TimelapsePreset::Moon);
-    cropToLock_->setEnabled(editable && hasLock_);
+    updateFramingControls();
 
     if (finalizing)
     {
@@ -509,8 +522,18 @@ void TimelapsePanel::setLunarAnchor(const std::optional<QRect>& rect)
         const QSignalBlocker b(selectAnchor_);
         selectAnchor_->setChecked(false);
     }
+    updateFramingControls();
     showAnchor();
-    clearAnchor_->setEnabled(!timeLapsing_ && rect.has_value());
+}
+
+void TimelapsePanel::updateFramingControls()
+{
+    const auto preset = selectedPreset();
+    const bool editable = !timeLapsing_ && !finalizing_;
+    const bool moon = preset == TimelapsePreset::Moon;
+    selectAnchor_->setEnabled(editable && running_ && moon);
+    clearAnchor_->setEnabled(editable && moon && lunarAnchor_.has_value());
+    cropToLock_->setEnabled(editable && hasLock_ && preset != TimelapsePreset::FixedCamera);
 }
 
 // What the alignment between stacks is fitted on. Without an anchor, a Moon
@@ -518,9 +541,11 @@ void TimelapsePanel::setLunarAnchor(const std::optional<QRect>& rect)
 // a passing cloud can rotate a stack wrongly, so the row warns.
 void TimelapsePanel::showAnchor()
 {
-    const bool planet = static_cast<TimelapsePreset>(preset_->currentData().toInt()) == TimelapsePreset::Planet;
+    const auto preset = selectedPreset();
     const bool anchored = lunarAnchor_ && lunarAnchor_->isValid();
-    if (planet)
+    if (preset == TimelapsePreset::FixedCamera)
+        anchorLabel_->setText("Original camera framing throughout the time-lapse.");
+    else if (preset == TimelapsePreset::Planet)
         anchorLabel_->setText("Not used: a planet is aligned on its disk, without rotation.");
     else if (anchored)
         anchorLabel_->setText(QString("Anchor (%1, %2) %3 × %4 px").arg(lunarAnchor_->x()).arg(lunarAnchor_->y())
@@ -529,7 +554,7 @@ void TimelapsePanel::showAnchor()
         anchorLabel_->setText("No anchor: shift and rotation are fitted over the whole frame, sky included, so a "
             "passing cloud can rotate a stack wrongly. Select a steady sunlit area.");
     // The same amber as the time-lapse warnings below.
-    anchorLabel_->setStyleSheet(!planet && !anchored ? "color: #b45309; font-weight: bold;" : QString());
+    anchorLabel_->setStyleSheet(preset == TimelapsePreset::Moon && !anchored ? "color: #b45309; font-weight: bold;" : QString());
 }
 
 bool TimelapsePanel::selectingAnchor() const
@@ -568,10 +593,10 @@ void TimelapsePanel::updateEstimates()
     if (saveRawSer_->isChecked())
         note += QString("\nRaw SER bursts are ON: about %1 GB/hr of that.").arg(rawSerGiBPerHour(), 0, 'f', 1);
 
-    const auto preset = static_cast<TimelapsePreset>(preset_->currentData().toInt());
+    const auto preset = selectedPreset();
     if (preset == TimelapsePreset::Planet && window_->value() > 90.0)
         note += "\nWarning: >90 s window can smear detail from planet rotation.";
-    if (estKept < 10)
+    if (estKept < 10 && preset != TimelapsePreset::FixedCamera)
         note += "\nNote: fewer than 10 frames kept per stack at this FPS/window.";
     estimateLabel_->setText(note);
 }
@@ -729,15 +754,9 @@ void TimelapsePanel::loadFromQSettings()
     saved.beginGroup("timelapse");
     updating_ = true;
     const int p = saved.value("preset", 0).toInt();
-    preset_->setCurrentIndex(p == 1 ? 1 : 0);
-    interval_->setValue(saved.value("interval", 60.0).toDouble());
-    window_->setValue(saved.value("window", 15.0).toDouble());
-    keepPercent_->setValue(saved.value("keepPercent", p == 1 ? 15.0 : 25.0).toDouble());
-    maxFrames_->setValue(std::clamp(saved.value("maxFrames", p == 1 ? 200 : 150).toInt(), 1, TimelapseSettings::kMaxFramesCap));
+    preset_->setCurrentIndex(std::max(0, preset_->findData(p)));
+    loadBurstSettings(selectedPreset(), false);
     cropToLock_->setChecked(saved.value("cropToLock", false).toBool());
-    const QString sharpKey = saved.value("sharpeningKey", "preset:mild").toString();
-    const int si = sharpening_->findData(sharpKey);
-    if (si >= 0) sharpening_->setCurrentIndex(si);
     // Feature-32: a saved duration or UTC end time is now part of Ends; it reads as "when the session ends".
     stopKind_->setCurrentIndex(std::max(0, stopKind_->findData(saved.value("stopKind", 0).toInt())));
     saved.remove("durationMin");
@@ -754,6 +773,8 @@ void TimelapsePanel::loadFromQSettings()
     saved.remove("saveRawSer");
     saved.endGroup();
     updating_ = false;
+    updateFramingControls();
+    showAnchor();
 }
 
 void TimelapsePanel::saveToQSettings() const
@@ -761,12 +782,7 @@ void TimelapsePanel::saveToQSettings() const
     QSettings saved;
     saved.beginGroup("timelapse");
     saved.setValue("preset", preset_->currentData().toInt());
-    saved.setValue("interval", interval_->value());
-    saved.setValue("window", window_->value());
-    saved.setValue("keepPercent", keepPercent_->value());
-    saved.setValue("maxFrames", maxFrames_->value());
     saved.setValue("cropToLock", cropToLock_->isChecked());
-    saved.setValue("sharpeningKey", sharpening_->currentData().toString());
     saved.setValue("stopKind", stopKind_->currentData().toInt());
     saved.setValue("targetStacks", targetStacks_->value());
     saved.setValue("writeMp4", writeMp4_->isChecked());
@@ -775,6 +791,13 @@ void TimelapsePanel::saveToQSettings() const
     saved.setValue("stretchSer", stretchSer_->isChecked());
     saved.setValue("videoFps", videoFps_->value());
     saved.setValue("watchTransits", watchTransits_->isChecked());
+    if (selectedPreset() == TimelapsePreset::FixedCamera) saved.beginGroup("fixedCamera");
+    saved.setValue("interval", interval_->value());
+    saved.setValue("window", window_->value());
+    saved.setValue("keepPercent", keepPercent_->value());
+    saved.setValue("maxFrames", maxFrames_->value());
+    saved.setValue("sharpeningKey", sharpening_->currentData().toString());
+    if (selectedPreset() == TimelapsePreset::FixedCamera) saved.endGroup();
     saved.endGroup();
 }
 

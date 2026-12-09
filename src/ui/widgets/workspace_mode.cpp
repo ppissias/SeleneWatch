@@ -258,7 +258,7 @@ WorkspaceVisuals workspaceVisuals(WorkspaceMode mode, UiTheme theme)
     case WorkspaceMode::TimeLapse:
         v.label = QStringLiteral("Time-lapse");
         v.title = QStringLiteral("Time-lapse");
-        v.subtitle = QStringLiteral("Periodic bursts · aligned sharp stacks");
+        v.subtitle = QStringLiteral("Interval capture · stacks and video");
         v.dockTitle = QStringLiteral("Time-lapse");
         break;
     case WorkspaceMode::LunarAtlas:

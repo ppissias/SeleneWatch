@@ -11,7 +11,13 @@
 
 const char* timelapsePresetName(TimelapsePreset preset)
 {
-    return preset == TimelapsePreset::Planet ? "planet" : "moon";
+    switch (preset)
+    {
+    case TimelapsePreset::Moon: return "moon";
+    case TimelapsePreset::Planet: return "planet";
+    case TimelapsePreset::FixedCamera: return "fixed_camera";
+    }
+    return "moon";
 }
 
 const char* sharpeningPresetName(SharpeningPreset preset)
@@ -73,6 +79,7 @@ bool TimelapseSettings::valid() const
     if (!std::isfinite(keepPercent) || keepPercent < 1.0 || keepPercent > 100.0) return false;
     if (maxFramesPerPeriod < 1 || maxFramesPerPeriod > kMaxFramesCap) return false;
     if (stopKind == StopConditionKind::StackCount && targetStacks < 1) return false;
+    if (preset == TimelapsePreset::FixedCamera && watchTransits) return false;
     if (!sharpening.valid() || !video.valid()) return false;
     return true;
 }
@@ -113,20 +120,23 @@ TimelapseSettings defaultTimelapseSettings(TimelapsePreset preset)
 {
     TimelapseSettings s;
     s.preset = preset;
-    s.intervalSeconds = 60.0;
-    s.captureWindowSeconds = 15.0;
     if (preset == TimelapsePreset::Planet)
     {
         s.keepPercent = 15.0;
         s.maxFramesPerPeriod = 200;
     }
-    else
+    else if (preset == TimelapsePreset::FixedCamera)
     {
-        s.keepPercent = 25.0;
-        s.maxFramesPerPeriod = 150;
+        s.intervalSeconds = 5.0;
+        s.captureWindowSeconds = 1.0;
+        s.keepPercent = 100.0;
+        s.maxFramesPerPeriod = 1;
+        s.sharpening = sharpeningForPreset(SharpeningPreset::Off);
+        s.video.autoStretch = false;
+        s.video.neutralizeBackground = false;
+        s.video.brightnessMode = BrightnessLevellingMode::Off;
+        s.video.cropToOverlap = false;
     }
-    s.sharpening = sharpeningForPreset(SharpeningPreset::Mild);
-    s.video.fps = 12;
     return s;
 }
 

@@ -312,16 +312,17 @@ What both share:
 
 Shadows lengthen across craters near the terminator, Jupiter turns in ten hours, its moons move from night to night. A time-lapse shows changes too slow to see at the eyepiece.
 
-For clouds or a fixed view, use **Sky**, choose **Slow & faint sky (long exposures)** under **Watching**, and turn on **Time-lapse while monitoring**. Set the interval and click **Start monitoring**. It keeps one frame per interval in the camera's framing and writes a stretched MP4 as it goes. [Watching the sky](#2-watching-the-sky)
+For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Target preset** in **Time-lapse**. Set the camera on a tripod or switch off mount tracking and guiding, then frame the scene in Preview and click **Start time-lapse**. The video is built when the time-lapse ends. [Time-lapse while monitoring](#2-watching-the-sky) is also available on the slow sky watch.
 
 ### How it works
 
 - **Bursts at a fixed interval.** Every **Interval** (for example 60 seconds), SeleneWatch collects frames for the **Capture window** (for example 15 seconds), scores the sharpness of each, and keeps the sharpest (**Keep best**, at most **Max frames/period**).
-- **Aligned and stacked.** The frames of a burst are aligned on each other and stacked; then each stack is aligned on the first:
+- **Stacked.** The Moon and Planet presets align the frames of each burst before stacking, then align the stacks across the run.
   - **The Moon** is aligned by shift and rotation, inside the **lunar anchor** you choose: a steady, sunlit area. Without an anchor the whole frame is used, sky included, and a passing cloud can turn a stack wrongly. The panel warns in amber until you set one.
   - **A planet** is never rotated: each stack is shifted so the planet's disk stays where it was. Bright moons beside Jupiter count towards its centre, so the disk may wander by a pixel or two as they move.
+  - **Fixed camera** keeps the original position and angle of every frame. With several frames kept per burst, it combines them at their original pixel positions. Use a short window and one kept frame for fast-moving clouds to avoid blending their motion.
 - **Kept safely.** Each stack is saved at once as a 32-bit FITS file, as it is and sharpened, so a crash loses nothing finished. If processing ever falls behind, SeleneWatch skips a burst rather than fall further behind, and records it.
-- **The output** (any combination of MP4, GIF and lossless SER) is built when the time-lapse ends, with the brightness of the stacks matched, so haze and thin cloud do not make it flicker. `timelapse.ser` keeps one frame per stack (linear 16-bit mono or RGB by default, with real UTC timestamps for SER Player; tick **Stretch SER (match MP4)** to bake in the MP4's stretch and gamma).
+- **The output** (any combination of MP4, GIF and lossless SER) is built when the time-lapse ends. The Moon and Planet presets match the brightness of the stacks by default. **Fixed camera** starts with brightness matching, auto stretch and colour neutralization off to show the scene's changing light and colour. `timelapse.ser` keeps one frame per stack (linear 16-bit mono or RGB by default, with real UTC timestamps for SER Player; tick **Stretch SER (match MP4)** to bake in the MP4's stretch and gamma).
 - **The field is kept in place.** The feature lock follows a crater or the planet's disk, and guiding corrects the mount ([chapter 6](#6-feature-lock-and-guiding)).
 
 ### Step by step
@@ -329,7 +330,7 @@ For clouds or a fixed view, use **Sky**, choose **Slow & faint sky (long exposur
 1. In Preview, frame the Moon or the planet. Use short exposures for sharp frames, and check with the histogram that the brightest parts are not saturated.
 2. Lock on a crater, or on the planet with the lock box around the whole disk and some dark sky around it, and start guiding if you have a mount ([chapter 6](#6-feature-lock-and-guiding)).
 3. Open **View → Time-lapse**:
-   - **Target preset:** **Moon** or **Planet**.
+   - Choose **Moon**, **Planet**, or **Fixed camera** under **Target preset**.
    - **Interval** and **Capture window**. For a planet, keep the capture window short (a minute or so) so its rotation does not blur a burst.
    - **Moon: Lunar anchor → Select…** and drag a box around a sunlit area that will stay lit, with steady shadows, for the whole session.
    - **Sharpening**, **Stops** (when the session ends, or after a number of stacks; [1.8](#18-ending-a-session-by-itself)), and **Output**: MP4, GIF, SER (plus **Stretch SER (match MP4)** when SER is ticked), and frames per second.
@@ -374,12 +375,12 @@ With **Also watch for transits**, the shadows watch runs between the bursts and 
 
 | Control | What it does |
 | --- | --- |
-| **Target preset** | Moon (aligned by shift and rotation) or Planet (centred on its disk, never rotated) |
-| **Interval**, **Capture window** | How often a burst starts, and how long it collects frames |
-| **Keep best**, **Max frames/period** | The share of frames kept, and the most kept (up to 200) |
+| **Target preset** | **Moon** fits shift and rotation. **Planet** centres the disk. **Fixed camera** keeps the camera framing. |
+| **Interval**, **Capture window** | How often a burst starts, and how long it collects frames. **Fixed camera** starts at 5 s and 1 s. |
+| **Keep best**, **Max frames/period** | The share of frames kept, and the most kept (up to 200). **Fixed camera** starts at 100% and one frame. |
 | **Lunar anchor** | Moon: the area each stack is aligned on. Strongly recommended |
-| **Crop around locked feature** | Crops each stack around the lock. Does not replace the lunar anchor |
-| **Sharpening** | Off, Mild, Medium, or a saved profile |
+| **Crop around locked feature** | Crops each stack around the lock. Available for **Moon** and **Planet**. |
+| **Sharpening** | Off, Mild, Medium, or a saved profile. **Fixed camera** starts with sharpening off. |
 | **Stops** | When the session ends, or after a number of stacks |
 | **Output** | MP4, GIF and lossless SER (linear by default, or stretched to match MP4), frames per second |
 | **Also save raw SER bursts** | Keeps every stacked frame (very large) |
@@ -592,7 +593,7 @@ SeleneWatch aligns images in three places: **Guiding**, **Live detection stabili
 | --- | --- | --- |
 | **Guiding** (mount corrections) | **Disk centroid** if your lock box encloses an isolated bright disk with dark sky borders; **Feature Lock** if your lock box lies on lunar terrain | Automatic from the box you draw |
 | **Live detection stabilization** (optional, off by default) | **Disk centroid** on an isolated bright disk (even if you drew a guiding box around the planet); **Feature Lock** using your guiding box if it sits on lunar terrain, or an auto-picked crater patch if no lock box is set | Automatic from the frame and guiding box |
-| **Time-lapse stacking** (burst alignment and video) | **Moon** aligns stacks by shift and rotation (with your lunar anchor); **Planet** centres each stack on the planet's disk without rotating | Chosen by you (**Target preset** in Time-lapse) |
+| **Time-lapse stacking** (burst alignment and video) | **Moon** aligns stacks by shift and rotation. **Planet** centres each stack on the disk. **Fixed camera** skips alignment. | Chosen by you (**Target preset** in Time-lapse) |
 
 **Drawing a guiding box on a planet vs. the Moon.** When guiding on Jupiter, Mars or Saturn, draw the lock box around the whole planet with dark sky around all four sides of the box. Both Guiding and Live detection stabilization recognize the isolated disk and track it by **Disk centroid**, while Time-lapse follows your **Planet** preset. When watching lunar craters or earthshine, draw the box on craters inside the lunar surface: both Guiding and Live detection stabilization use **Feature Lock** on your chosen crater.
 

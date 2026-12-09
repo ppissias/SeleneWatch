@@ -4258,3 +4258,14 @@ The automated checks solve a 16-bit TIFF and a float FITS, verify native dimensi
 The Windows app solved a 5,748 × 3,475 TIFF mosaic and a float FITS version of the same image offline in about 11 seconds each. The Windows GUI end-to-end scenarios passed. The ZIP package passed its contents, runtime dependencies, startup, and map checks. The WiX installer also built.
 
 The Release test run passed 27 of 28 suites, including Lunar Atlas and time-lapse. The only failure was the previously reproduced simulated calibration timeout in `lostGuidingEndsTheSession`.
+
+## Feature-68 — Fixed-camera time-lapses
+
+**Time-lapse → Target preset → Fixed camera** is intended for sunsets, moving clouds, and other scenes filmed from a fixed position. It keeps the existing interval, burst selection, session stop conditions, stack previews, FITS files, optional raw SER bursts, and MP4, GIF or SER export. The preset combines multiple kept frames at their original coordinates and skips alignment across stacks. It ignores lunar anchor and guiding lock regions, keeps the full camera framing, and does not run the transit watch. The observer controls any attached mount's tracking and guiding independently.
+
+The initial interval is five seconds and the capture window is one second. The burst keeps up to one frame and sharpening is off. Brightness matching, auto stretch and colour neutralization start off so the exported video retains the scene's changes in light and colour. Fixed-camera cadence, frame selection and sharpening choices are remembered separately. The FITS target and session log identify the preset as `fixed_camera`.
+
+### Verification
+
+- The time-lapse suite checks pixel coordinates for one-frame and multi-frame stacks, the brightness and capture UTC in the SER export, and the original samples and UTC in the optional raw bursts. It also replays the archived Moon and planet recordings.
+- All 28 CTest suites passed. The Windows desktop test selected **Fixed camera**, captured stacks, exported MP4 and rebuilt it through **Re-sharpen**, then switched to **Moon** to replay a lunar recording.

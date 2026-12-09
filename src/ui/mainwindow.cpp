@@ -562,7 +562,7 @@ void MainWindow::arrangeTopControls()
     ui_->stopButton->setText("Stop");
     toolbarTimelapseButton_ = new QPushButton("Start time-lapse", bar);
     toolbarTimelapseButton_->setObjectName("toolbarTimelapseButton");
-    toolbarTimelapseButton_->setToolTip("Starts a lunar or planetary time-lapse from the running Preview stream, or stops it and builds the video. Start Preview first.");
+    toolbarTimelapseButton_->setToolTip("Starts a time-lapse from the running Preview stream, or stops it and builds the video. Start Preview first.");
     toolbarTimelapseButton_->hide();
     connect(toolbarTimelapseButton_, &QPushButton::clicked, this, [this] {
         if (session_->mode() == Session::Mode::TimeLapse) onStopTimeLapse();
@@ -2023,6 +2023,7 @@ void MainWindow::setupTimelapsePanel()
     });
     connect(timelapsePanel_, &TimelapsePanel::anchorChanged, this, [this](const std::optional<QRect>& rect) {
         ui_->previewWidget->setAnchorBox(rect);
+        updateViewportDrawButtons();
     });
     connect(timelapsePanel_, &TimelapsePanel::stackCompleted, this,
         [this](int stackNumber, const QImage& image, const QString& summary) {

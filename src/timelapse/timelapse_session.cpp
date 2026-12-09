@@ -105,6 +105,11 @@ TimelapseSession::TimelapseSession(QObject* context, Config config)
 {
     if (!config_.freeSpace) config_.freeSpace = freeBytesAt;
 
+    if (config_.settings.preset == TimelapsePreset::FixedCamera)
+    {
+        config_.settings.lunarAnchor.reset();
+        config_.lockRegion.reset();
+    }
     if (config_.settings.region && config_.settings.region->isValid())
     {
         effectiveCropRoi_ = config_.settings.region;
@@ -833,7 +838,8 @@ void TimelapseSession::processBurst(BurstJob& job)
         alignRoi = QRect(config_.lockRegion->x, config_.lockRegion->y,
             config_.lockRegion->width, config_.lockRegion->height);
 
-    BurstStackResult stacked = stackBurst(job.frames, alignRoi);
+    const bool fixedCamera = config_.settings.preset == TimelapsePreset::FixedCamera;
+    BurstStackResult stacked = stackBurst(job.frames, alignRoi, nullptr, !fixedCamera);
     if (!stacked.ok)
     {
         skipBurstAfterError(job, QString("stacking failed: %1").arg(stacked.error));
@@ -850,7 +856,12 @@ void TimelapseSession::processBurst(BurstJob& job)
         anchor = anchor->translated(-effectiveCropRoi_->x(), -effectiveCropRoi_->y());
 
     SessionAlignResult aligned;
-    if (!referenceStack_)
+    if (fixedCamera)
+    {
+        aligned.aligned = std::move(stacked.stack);
+        commonOverlap_ = stacked.validOverlap;
+    }
+    else if (!referenceStack_)
     {
         aligned.aligned = stacked.stack;
         aligned.validOverlap = stacked.validOverlap;
@@ -917,7 +928,7 @@ void TimelapseSession::processBurst(BurstJob& job)
     meta.rotationDeg = aligned.rotationDeg;
     meta.sharpeningProfile = "none";
     meta.softwareVersion = config_.softwareVersion;
-    meta.rawMaxAdu = stacked.stack.meta.rawMaxAdu;
+    meta.rawMaxAdu = aligned.aligned.meta.rawMaxAdu;
     aligned.aligned.meta = meta;
 
     const int stackIdx = static_cast<int>(stackLogs_.size()) + 1;
@@ -951,16 +962,21 @@ void TimelapseSession::processBurst(BurstJob& job)
     {
         double b = 0, w = 1;
         std::array<double, 3> chBlack{0.0, 0.0, 0.0};
-        computeAutoStretchLevels(sharpened, b, w, commonOverlap_, &chBlack);
+        const auto& tone = config_.settings.video;
+        bool useChBlack = sharpened.channels == 3;
+        if (fixedCamera)
+            useChBlack = resolveStretchLevels(sharpened, tone, commonOverlap_, b, w, chBlack);
+        else
+            computeAutoStretchLevels(sharpened, b, w, commonOverlap_, &chBlack);
         thumb = toneMapFitsToImage(sharpened, b, w, config_.settings.video.gamma, 1.0, {}, 512,
-            nullptr, BrightnessLevellingMode::Off, true, sharpened.channels == 3 ? &chBlack : nullptr);
+            nullptr, BrightnessLevellingMode::Off, true, useChBlack ? &chBlack : nullptr);
     }
     catch (...)
     {
         thumb = {}; // Display only
     }
     const double procSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - tStart).count();
-    const bool cloudDrop = baselineQuality_ > 0 && avgSharp < 0.35 * baselineQuality_;
+    const bool cloudDrop = !fixedCamera && baselineQuality_ > 0 && avgSharp < 0.35 * baselineQuality_;
 
     stackLogs_.push_back({stackIdx, fitsName, meta.dateObs, meta.dateEnd, job.windowTimestampKnown,
         meta.framesCaptured, meta.framesKept, avgSharp, aligned.shiftX, aligned.shiftY, aligned.rotationDeg,
@@ -1149,10 +1165,11 @@ void TimelapseSession::writeMetadataLog(const QString& reason, const TimelapseEx
     QTextStream out(&file);
     out << "software: SeleneWatch " << QString::fromStdString(config_.softwareVersion) << "\n";
     out << "preset: " << timelapsePresetName(config_.settings.preset) << "\n";
-    // Where the Moon's alignment between stacks was fitted: inside the anchor,
-    // or over the whole frame. A planet does not use one.
+    // Record the lunar anchor used for between-stack alignment, if any.
     const std::optional<QRect>& anchor = config_.settings.lunarAnchor;
-    if (config_.settings.preset == TimelapsePreset::Planet)
+    if (config_.settings.preset == TimelapsePreset::FixedCamera)
+        out << "lunar_anchor: off (fixed camera)\n";
+    else if (config_.settings.preset == TimelapsePreset::Planet)
         out << "lunar_anchor: not used (planet)\n";
     else if (anchor && anchor->isValid())
         out << "lunar_anchor: x=" << anchor->x() << " y=" << anchor->y() << " width=" << anchor->width()

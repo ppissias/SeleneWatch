@@ -643,7 +643,8 @@ BurstStackResult stackBurstImpl(size_t count, int w, int h, int ch, double rawMa
     const std::function<double(size_t)>& sharpnessOf,
     const std::function<cv::Mat(size_t)>& matOf,
     const std::optional<QRect>& alignRoi,
-    std::atomic<bool>* cancel)
+    std::atomic<bool>* cancel,
+    bool alignFrames)
 {
     BurstStackResult result;
     if (count == 0)
@@ -656,54 +657,80 @@ BurstStackResult stackBurstImpl(size_t count, int w, int h, int ch, double rawMa
         result.error = "invalid burst frame size";
         return result;
     }
-
-    // Order indices by sharpness descending so pass 1 averages the cleanest frames.
-    std::vector<size_t> order(count);
-    std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-        return sharpnessOf(a) > sharpnessOf(b);
-    });
-
-    const QRect roi = alignRoi ? clampRect(*alignRoi, w, h) : QRect(0, 0, w, h);
-    const cv::Rect cvRoi(roi.x(), roi.y(), roi.width(), roi.height());
-    cv::Mat hann;
-    cv::createHanningWindow(hann, cv::Size(roi.width(), roi.height()), CV_32F);
-
-    const cv::Mat bestMat = matOf(order.front());
-    const cv::Mat bestLum = matLuminance(bestMat);
-    const cv::Mat bestPatch = bestLum(cvRoi);
-
-    // Pass 1: align top subset to sharpest frame to build a low-noise reference.
-    const size_t refCount = std::min(count, std::max<size_t>(1, std::max<size_t>(4, count / 4)));
-    cv::Mat refAccum = cv::Mat::zeros(h, w, CV_32FC1);
-    for (size_t i = 0; i < refCount; ++i)
+    if (cancel && cancel->load())
     {
-        if (cancel && cancel->load())
-        {
-            result.error = "cancelled";
-            return result;
-        }
-        const cv::Mat lum = (i == 0) ? bestLum : matLuminance(matOf(order[i]));
-        cv::Point2d delta(0.0, 0.0);
-        if (i > 0)
-        {
-            delta = estimateShiftPhase(bestPatch, lum(cvRoi), hann);
-            if (std::abs(delta.x) > roi.width() * 0.4 || std::abs(delta.y) > roi.height() * 0.4)
-                delta = {0.0, 0.0};
-        }
-        const cv::Matx23d M(1.0, 0.0, delta.x, 0.0, 1.0, delta.y);
-        cv::Mat warped;
-        cv::warpAffine(lum, warped, M, cv::Size(w, h), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-        refAccum += warped;
+        result.error = "cancelled";
+        return result;
     }
-    const cv::Mat meanRefLum = refAccum * (1.0 / static_cast<double>(refCount));
-    const cv::Mat meanRefPatch = meanRefLum(cvRoi);
+    if (!alignFrames && count == 1)
+    {
+        cv::Mat frame = matOf(0);
+        cv::min(frame, 1.0f, frame);
+        result.stack = matToFits(frame);
+        result.stack.meta.rawMaxAdu = rawMaxAdu;
+        result.validOverlap = QRect(0, 0, w, h);
+        result.ok = true;
+        return result;
+    }
 
-    // Pass 2a: align every kept frame to meanRefLum, track common overlap, sum and sumSq.
+    const auto warpFrame = [&](const cv::Mat& frame, cv::Point2d shift, int interpolation) {
+        const cv::Matx23d transform(1.0, 0.0, shift.x, 0.0, 1.0, shift.y);
+        cv::Mat warped;
+        cv::warpAffine(frame, warped, transform, cv::Size(w, h), interpolation, cv::BORDER_REPLICATE);
+        return warped;
+    };
+
+    cv::Rect cvRoi;
+    cv::Mat hann, meanRefPatch;
+    if (alignFrames)
+    {
+        // Pass 1: align a subset of the sharpest frames to build a low-noise reference.
+        std::vector<size_t> order(count);
+        std::iota(order.begin(), order.end(), 0);
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+            return sharpnessOf(a) > sharpnessOf(b);
+        });
+        const QRect roi = alignRoi ? clampRect(*alignRoi, w, h) : QRect(0, 0, w, h);
+        cvRoi = cv::Rect(roi.x(), roi.y(), roi.width(), roi.height());
+        cv::createHanningWindow(hann, cvRoi.size(), CV_32F);
+        const cv::Mat bestLum = matLuminance(matOf(order.front()));
+        const cv::Mat bestPatch = bestLum(cvRoi);
+
+        const size_t refCount = std::min(count, std::max<size_t>(4, count / 4));
+        cv::Mat refAccum = cv::Mat::zeros(h, w, CV_32FC1);
+        for (size_t i = 0; i < refCount; ++i)
+        {
+            if (cancel && cancel->load())
+            {
+                result.error = "cancelled";
+                return result;
+            }
+            const cv::Mat lum = (i == 0) ? bestLum : matLuminance(matOf(order[i]));
+            cv::Point2d delta;
+            if (i > 0)
+            {
+                delta = estimateShiftPhase(bestPatch, lum(cvRoi), hann);
+                if (std::abs(delta.x) > cvRoi.width * 0.4 || std::abs(delta.y) > cvRoi.height * 0.4)
+                    delta = {0.0, 0.0};
+            }
+            refAccum += warpFrame(lum, delta, cv::INTER_LINEAR);
+        }
+        const cv::Mat meanRefLum = refAccum * (1.0 / static_cast<double>(refCount));
+        meanRefPatch = meanRefLum(cvRoi);
+    }
+
+    // Pass 2a: sum the kept frames, measuring and correcting shifts when enabled.
     const int cvType = ch == 3 ? CV_32FC3 : CV_32FC1;
     cv::Mat sum = cv::Mat::zeros(h, w, cvType);
     cv::Mat sumSq = cv::Mat::zeros(h, w, cvType);
     std::vector<cv::Point2d> shifts(count);
+    const auto alignedFrame = [&](const cv::Mat& frame, size_t i) {
+        if (!alignFrames) return frame;
+        // Replicate the border so Lanczos-4 does not pull black into the valid area.
+        cv::Mat warped = warpFrame(frame, shifts[i], cv::INTER_LANCZOS4);
+        cv::max(warped, 0.0f, warped);
+        return warped;
+    };
     double minDx = 0, maxDx = 0, minDy = 0, maxDy = 0;
     for (size_t i = 0; i < count; ++i)
     {
@@ -713,23 +740,21 @@ BurstStackResult stackBurstImpl(size_t count, int w, int h, int ch, double rawMa
             return result;
         }
         const cv::Mat frameMat = matOf(i);
-        const cv::Mat lum = matLuminance(frameMat);
-        cv::Point2d delta = estimateShiftPhase(meanRefPatch, lum(cvRoi), hann);
-        if (std::abs(delta.x) > roi.width() * 0.4 || std::abs(delta.y) > roi.height() * 0.4)
-            delta = {0.0, 0.0};
-        shifts[i] = delta;
-        if (i == 0) { minDx = maxDx = delta.x; minDy = maxDy = delta.y; }
-        else
+        if (alignFrames)
         {
-            minDx = std::min(minDx, delta.x); maxDx = std::max(maxDx, delta.x);
-            minDy = std::min(minDy, delta.y); maxDy = std::max(maxDy, delta.y);
+            const cv::Mat lum = matLuminance(frameMat);
+            cv::Point2d delta = estimateShiftPhase(meanRefPatch, lum(cvRoi), hann);
+            if (std::abs(delta.x) > cvRoi.width * 0.4 || std::abs(delta.y) > cvRoi.height * 0.4)
+                delta = {0.0, 0.0};
+            shifts[i] = delta;
+            if (i == 0) { minDx = maxDx = delta.x; minDy = maxDy = delta.y; }
+            else
+            {
+                minDx = std::min(minDx, delta.x); maxDx = std::max(maxDx, delta.x);
+                minDy = std::min(minDy, delta.y); maxDy = std::max(maxDy, delta.y);
+            }
         }
-
-        const cv::Matx23d M(1.0, 0.0, delta.x, 0.0, 1.0, delta.y);
-        cv::Mat warped;
-        // BORDER_REPLICATE prevents Lanczos-4 from pulling constant-0 black edges into the valid area.
-        cv::warpAffine(frameMat, warped, M, cv::Size(w, h), cv::INTER_LANCZOS4, cv::BORDER_REPLICATE);
-        cv::max(warped, 0.0f, warped);
+        const cv::Mat warped = alignedFrame(frameMat, i);
         sum += warped;
         sumSq += warped.mul(warped);
     }
@@ -761,11 +786,7 @@ BurstStackResult stackBurstImpl(size_t count, int w, int h, int ch, double rawMa
                 result.error = "cancelled";
                 return result;
             }
-            const cv::Mat frameMat = matOf(i);
-            const cv::Matx23d M(1.0, 0.0, shifts[i].x, 0.0, 1.0, shifts[i].y);
-            cv::Mat warped;
-            cv::warpAffine(frameMat, warped, M, cv::Size(w, h), cv::INTER_LANCZOS4, cv::BORDER_REPLICATE);
-            cv::max(warped, 0.0f, warped);
+            const cv::Mat warped = alignedFrame(matOf(i), i);
 
             std::vector<cv::Mat> wCh;
             cv::split(warped, wCh);
@@ -1246,12 +1267,13 @@ BurstStackResult stackBurst(const std::vector<PreparedBurstFrame>& kept,
         kept.front().channels, kept.front().rawMaxAdu,
         [&](size_t i) { return kept[i].sharpness; },
         [&](size_t i) { return burstFrameToMat(kept[i]); },
-        alignRoi, cancel);
+        alignRoi, cancel, true);
 }
 
 BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
     const std::optional<QRect>& alignRoi,
-    std::atomic<bool>* cancel)
+    std::atomic<bool>* cancel,
+    bool alignFrames)
 {
     if (kept.empty())
     {
@@ -1264,7 +1286,7 @@ BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
         ch, kept.front().rawMaxAdu,
         [&](size_t i) { return kept[i].sharpness; },
         [&](size_t i) { return rawBurstFrameToMat(kept[i]); },
-        alignRoi, cancel);
+        alignRoi, cancel, alignFrames);
 }
 
 SessionAlignResult alignStackToReference(const FitsImage& stack,
@@ -1275,6 +1297,7 @@ SessionAlignResult alignStackToReference(const FitsImage& stack,
     SessionAlignResult out;
     out.aligned = stack;
     out.validOverlap = QRect(0, 0, stack.width, stack.height);
+    if (preset == TimelapsePreset::FixedCamera) return out;
     if (!stack.valid() || !reference.valid() || stack.width != reference.width || stack.height != reference.height)
     {
         out.usedFallback = true;

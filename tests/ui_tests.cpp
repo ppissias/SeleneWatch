@@ -3112,6 +3112,31 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     QTRY_VERIFY_WITH_TIMEOUT(tl->settings().lunarAnchor.has_value(), 2000);
     QVERIFY(anchorLabel->text().contains("Anchor ("));
 
+    const auto lunarAnchor = tl->settings().lunarAnchor;
+    const int fixedCameraIndex = preset->findText("Fixed camera");
+    QVERIFY(fixedCameraIndex >= 0);
+    preset->setCurrentIndex(fixedCameraIndex);
+    QCOMPARE(interval->value(), 5.0);
+    QCOMPARE(winSpin->value(), 1.0);
+    QCOMPARE(maxFrames->value(), 1);
+    QCOMPARE(tl->settings().sharpening.preset, SharpeningPreset::Off);
+    QVERIFY(!tl->settings().video.neutralizeBackground);
+    QVERIFY(!tl->settings().lunarAnchor && !selectAnchor->isEnabled());
+    QVERIFY(!tl->findChild<QCheckBox*>("timelapseCropLock")->isEnabled());
+    QVERIFY(tl->findChild<QCheckBox*>("timelapseWatchTransits")->isHidden());
+    interval->setValue(8.0);
+    {
+        TimelapsePanel reopened;
+        QCOMPARE(reopened.settings().preset, TimelapsePreset::FixedCamera);
+        QCOMPARE(reopened.settings().intervalSeconds, 8.0);
+    }
+    preset->setCurrentIndex(0);
+    QCOMPARE(interval->value(), 0.5);
+    QCOMPARE(tl->settings().lunarAnchor, lunarAnchor);
+    preset->setCurrentIndex(fixedCameraIndex);
+    QCOMPARE(interval->value(), 8.0);
+    preset->setCurrentIndex(0);
+
     // Configure rapid synthetic session and start / run / stop Time-lapse.
     interval->setValue(0.45);
     winSpin->setValue(0.25);

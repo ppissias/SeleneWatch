@@ -2,7 +2,7 @@
 
 This guide covers the principles the code follows, the design rules and patterns that come from them, building SeleneWatch from source, running automated tests and manual hardware probes, the code layout, and packaging a release. It is for developers and coding agents. The principles guide changes; the other sections describe the current code. Pending design and refactoring work is in [DESIGN-IMPROVEMENTS.md](DESIGN-IMPROVEMENTS.md), and pending functionality in [features.md](features.md).
 
-The user-facing feature name is **Time-lapse** or **lunar and planetary time-lapses**. Introductions may describe planetary rotation and changing lunar shadows; technical instructions describe frame selection, alignment, and stacking directly.
+The user-facing feature name is **Time-lapse**. Introductions may describe planetary rotation, changing lunar shadows, or a sunset filmed from a fixed camera. Technical instructions describe frame selection, alignment, and stacking directly.
 
 - For what the application does, see [README.md](README.md).
 - For operating instructions at the telescope, see [MANUAL.md](MANUAL.md).
@@ -107,6 +107,8 @@ Short recipes for the common additions. Each follows a pattern above.
 3. List it in MANUAL.md, and check it in a session-record or capture test.
 
 **Lunar edge artifacts.** The crossings detector labels fresh reference strips and matched limb motion before accepting a patch. The opt-in filter rejects that patch before capture and CLI counts. Lunar K comparison detectors receive the same frame shift as the live detector and discard a measurement on a reference reset. The writer groups automatic triggers by their exact frame number when making the comparison images.
+
+**Fixed camera time-lapses (Feature-68).** The preset shares the existing burst cadence, selection, FITS and optional raw SER writers, and video export. It skips both phase correlation within bursts and registration between stacks. Kept frames are combined in camera coordinates. The session ignores feature locks and lunar anchor boxes for burst processing. FITS headers and the session log record `fixed_camera`. The panel stores its cadence, burst size and sharpening under `timelapse/fixedCamera` and shares the export and stop controls.
 
 ## 4. Working rules
 
@@ -259,7 +261,7 @@ ctest --test-dir out/build/debug --output-on-failure
 - Window and offscreen rendering tests set `QT_QPA_PLATFORM=offscreen` and isolate QSettings under a test namespace.
 - CTest invokes Qt Test targets with `-o -,tap` so test output reaches stdout on Windows even when launched without an attached console.
 - **Optional real archive data (`test_data/`, gitignored):** Placing real `.avi` / `.ser` recordings and matching FireCapture `.txt` logs (`Moon_221449.avi`, `Mars_222831.avi`, `Moon_171311.ser`) into `test_data/` at the repository root enables `TimelapseTest::realArchiveRecordingsIfPresent()`; when `test_data/` is absent, the test skips cleanly via `QSKIP`.
-- **Real Windows GUI end-to-end test (`tests/gui_e2e_test.ps1`):** Launches the real built `out\build\release\SeleneWatch.exe` visibly on Windows using Windows UI Automation with isolated settings (`SELENEWATCH_SETTINGS_NAME=SeleneWatchGuiE2ETest`) and a temporary output folder, exercising Moon Preview zoom + profile save + bright/darkening clips on disk, Sky Watch meteor/lightning clips on disk, Time-lapse + Re-sharpen + non-destructive video rebuild, and real lunar AVI playback, saving verification screenshots to `out\gui-e2e\`.
+- **Real Windows GUI end-to-end test (`tests/gui_e2e_test.ps1`):** Launches the real built `out\build\release\SeleneWatch.exe` visibly on Windows using Windows UI Automation with isolated settings (`SELENEWATCH_SETTINGS_NAME=SeleneWatchGuiE2ETest`) and a temporary output folder. It exercises Moon Preview, profile saving, bright and darkening clips, Sky Watch clips, Fixed camera capture and video rebuild, and Moon time-lapse on a real lunar AVI. It saves verification screenshots to `out\gui-e2e\`.
 
 #### Flash170201 replay regression
 

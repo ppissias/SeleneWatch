@@ -99,18 +99,21 @@ struct SessionAlignResult
     const std::optional<QRect>& qualityRoi = {});
 
 // Two-pass apodized subpixel phase-correlation alignment and sigma-clipped
-// floating-point averaging over kept burst frames (<= 200).
+// floating-point averaging over kept burst frames (<= 200). Fixed camera
+// bursts average samples at their original coordinates.
 [[nodiscard]] BurstStackResult stackBurst(const std::vector<PreparedBurstFrame>& kept,
     const std::optional<QRect>& alignRoi = {},
     std::atomic<bool>* cancel = nullptr);
 [[nodiscard]] BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
     const std::optional<QRect>& alignRoi = {},
-    std::atomic<bool>* cancel = nullptr);
+    std::atomic<bool>* cancel = nullptr,
+    bool alignFrames = true);
 
 // Aligns a finished stack to the session reference stack:
 // - Planet: intensity centroid / limb centering (robust against surface rotation)
 // - Moon: 2D rigid translation + rotation (robust against Alt-Az field rotation),
 //   prioritizing lunarAnchor when specified.
+// - Fixed camera: keeps the input coordinates and full overlap.
 [[nodiscard]] SessionAlignResult alignStackToReference(const FitsImage& stack,
     const FitsImage& reference,
     TimelapsePreset preset,

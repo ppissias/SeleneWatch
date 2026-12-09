@@ -115,6 +115,8 @@ Switch to **Mode: Time-lapse**, preview and frame your target, and start a sessi
 
 With **Also watch for transits** enabled, you get a nightly report of crossings detected between bursts when the time-lapse ends.
 
+Choose **Fixed camera** under **Target preset** for sunsets, moving clouds, or a landscape. The time-lapse keeps the camera framing and shows changes in light as the scene changes. [Time-lapse instructions](MANUAL.md#3-time-lapses-of-the-moon-and-the-planets)
+
 Every stack is kept as a 32-bit FITS file. Afterwards you can re-align (by feature box or automatic multi-point alignment), sharpen again, level brightness across thin clouds, drop blurred or cloudy stacks (by their sharpness, compared with the stacks around them), check every dropped stack, and rebuild MP4, GIF, or lossless SER without capturing again.
 
 ![SeleneWatch time-lapse imaging workflow diagram](docs/images/timelapse-infographic.jpg)

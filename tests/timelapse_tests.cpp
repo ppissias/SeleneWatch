@@ -238,6 +238,7 @@ private slots:
     void debayerBayerPatternsAndNormalizedSharpness();
     void twoPassPhaseCorrelationAndSigmaClipping();
     void planetCentroidAndMoonAnchorAlignment();
+    void fixedCameraPreservesSceneMovementAndBrightness();
     void linearSharpeningPreservesLinearity();
     void perPeriodCapAndParallelOverlapWithoutSkips();
     void overloadPreCaptureSkipGateAndMemoryBound();
@@ -745,6 +746,109 @@ void TimelapseTests::linearSharpeningPreservesLinearity()
         }
     }
     QVERIFY(gradSharp > gradOrig * 1.25);
+}
+
+void TimelapseTests::fixedCameraPreservesSceneMovementAndBrightness()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    auto settings = defaultTimelapseSettings(TimelapsePreset::FixedCamera);
+    QCOMPARE(settings.maxFramesPerPeriod, 1);
+    QCOMPARE(settings.sharpening.preset, SharpeningPreset::Off);
+    QCOMPARE(settings.video.brightnessMode, BrightnessLevellingMode::Off);
+    settings.maxFramesPerPeriod = 2;
+    settings.cropToLock = true; // A saved lock and anchor must have no effect on the stack.
+    settings.lunarAnchor = QRect(15, 15, 30, 30);
+    settings.saveRawSer = true;
+    settings.video.writeMp4 = false;
+    settings.video.writeSer = true;
+    settings.video.stretchSer = true;
+    QVERIFY(settings.valid());
+
+    QObject ctx;
+    TimelapseSession::Config cfg;
+    cfg.timelapsesRoot = tmp.path();
+    cfg.settings = settings;
+    cfg.lockRegion = LockRegion{15, 15, 30, 30};
+    cfg.stream.playback = "synthetic_fixed_camera.ser";
+    cfg.memory = MemoryBudget(32ULL * 1024 * 1024);
+    TimelapseSession session(&ctx, cfg);
+    QVERIFY2(session.valid(), qPrintable(session.initError()));
+
+    constexpr int width = 128;
+    constexpr int height = 96;
+    const auto scene = makeLunarCraterField(width, height);
+    const auto shifted = warpFloatField(scene, width, height, 8, 3, 0);
+    const auto rotated = warpFloatField(scene, width, height, 17, -4, 10);
+    const auto first = makeMono16Frame(width, height, scene, 0, utcPoint(0));
+    const auto second = makeMono16Frame(width, height, shifted, 1, utcPoint(0, 100));
+    const auto third = makeMono16Frame(width, height, rotated, 3, utcPoint(5), 0.4);
+    session.onFrame(first);
+    session.onFrame(second);
+    session.onFrame(makeMono16Frame(width, height, scene, 2, utcPoint(2)));
+    QTRY_COMPARE_WITH_TIMEOUT(session.status().stacksCompleted, 1, 5000);
+    session.onFrame(third);
+    session.stop("test done");
+    session.waitFinished();
+
+    const QDir output(session.sessionDir());
+    const QDir stacks(output.filePath("stacks"));
+    const auto files = stacks.entryList({"*.fits"}, QDir::Files, QDir::Name);
+    QCOMPARE(files.size(), 2);
+    QString error;
+    const auto a = prepareBurstFrame(*first);
+    const auto b = prepareBurstFrame(*second);
+    const auto c = prepareBurstFrame(*third);
+    for (int i = 0; i < files.size(); ++i)
+    {
+        FitsImage stack;
+        QVERIFY2(readFitsFloat(stacks.filePath(files[i]), stack, error), qPrintable(error));
+        QCOMPARE(stack.meta.targetPreset, std::string("fixed_camera"));
+        QCOMPARE(stack.meta.framesKept, i == 0 ? uint64_t{2} : uint64_t{1});
+        QCOMPARE(stack.meta.shiftX, 0.0);
+        QCOMPARE(stack.meta.shiftY, 0.0);
+        QCOMPARE(stack.meta.rotationDeg, 0.0);
+        QCOMPARE(stack.width, width);
+        QCOMPARE(stack.height, height);
+        for (size_t pixel = 0; pixel < stack.pixels.size(); ++pixel)
+        {
+            const float expected = i == 0 ? (a.pixels[pixel] + b.pixels[pixel]) * 0.5f : c.pixels[pixel];
+            QVERIFY(std::abs(stack.pixels[pixel] - expected) < 1e-6f);
+        }
+    }
+    const QString log = readTextFile(output.filePath("timelapse.txt"));
+    QVERIFY(log.contains("preset: fixed_camera\n"));
+    QVERIFY(log.contains("lunar_anchor: off (fixed camera)\n"));
+    QVERIFY(log.contains("common_overlap: x=0 y=0 width=128 height=96\n"));
+    QVERIFY(log.contains("video_stacks_used: 2\n"));
+
+    std::string serError;
+    SerReader exported;
+    QVERIFY2(exported.open(std::filesystem::path(output.filePath("timelapse.ser").toStdWString()), 12.0, serError),
+        serError.c_str());
+    QCOMPARE(exported.frameCount(), 2);
+    QCOMPARE(exported.frameTime(1), third->timestamp);
+    Frame darker;
+    darker.data.resize(exported.frameBytes());
+    QVERIFY2(exported.readFrame(1, darker, serError), serError.c_str());
+    const size_t centre = static_cast<size_t>(height / 2) * width + width / 2;
+    uint16_t code = 0;
+    std::memcpy(&code, darker.data.data() + centre * sizeof(code), sizeof(code));
+    QVERIFY(std::abs(code / 65535.0 - c.pixels[centre]) < 2.0 / 65535.0);
+
+    const QDir raw(output.filePath("raw"));
+    const auto bursts = raw.entryList({"*.ser"}, QDir::Files, QDir::Name);
+    QCOMPARE(bursts.size(), 2);
+    SerReader original;
+    QVERIFY2(original.open(std::filesystem::path(raw.filePath(bursts.first()).toStdWString()), 12.0, serError),
+        serError.c_str());
+    QCOMPARE(original.frameCount(), 2);
+    QCOMPARE(original.frameTime(1), second->timestamp);
+    Frame keptRaw;
+    keptRaw.data.resize(original.frameBytes());
+    QVERIFY2(original.readFrame(1, keptRaw, serError), serError.c_str());
+    QVERIFY(keptRaw.data == second->data);
 }
 
 void TimelapseTests::perPeriodCapAndParallelOverlapWithoutSkips()

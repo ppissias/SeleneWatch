@@ -10,7 +10,8 @@
 enum class TimelapsePreset
 {
     Moon,
-    Planet
+    Planet,
+    FixedCamera
 };
 
 enum class SharpeningPreset
@@ -88,7 +89,7 @@ struct VideoToneSettings
     [[nodiscard]] bool operator==(const VideoToneSettings&) const = default;
 };
 
-// Complete observer settings for one lunar or planetary time-lapse run:
+// Complete observer settings for one time-lapse run:
 // burst cadence, frame selection, lunar anchor, stop condition, raw SER bursts,
 // optional transit watch between bursts, sharpening, and video export options.
 struct TimelapseSettings

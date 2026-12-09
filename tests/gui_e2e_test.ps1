@@ -10,7 +10,7 @@
       1. Synthetic Moon -> Preview zoom (100%, 200%, Fit) -> Preview blip (0 clips written)
          -> Save named Detection profile -> Monitoring bright flash + dark transit recorded on disk.
       2. Synthetic Sky -> Switch target to Sky -> Monitoring moving meteor streak + lightning recorded on disk.
-      3. Synthetic Moon -> Time-lapse capture -> Stop & MP4 build -> Re-sharpen -> Rebuild video only.
+      3. Synthetic stream -> Fixed camera time-lapse -> MP4 build -> Re-sharpen -> Rebuild video only.
       4. Real lunar recording (test_data\Moon_221449.avi, if present) -> Preview + blip -> Monitoring clip on disk
          -> Fast playback Time-lapse -> MP4 build.
 
@@ -303,6 +303,8 @@ try {
     Set-QSetting "timelapse" "window" "0.3"
     Set-QSetting "timelapse" "keepPercent" "100"
     Set-QSetting "timelapse" "maxFrames" "50"
+    Set-QSetting "timelapse\fixedCamera" "interval" "0.5"
+    Set-QSetting "timelapse\fixedCamera" "window" "0.3"
     Set-QSetting "timelapse" "stopKind" "0"
     Set-QSetting "timelapse" "writeMp4" "true"
     Set-QSetting "timelapse" "writeGif" "false"
@@ -591,12 +593,14 @@ try {
     Start-Sleep -Milliseconds 300
 
     # --- Scenario 3: Synthetic Time-lapse + Re-sharpen + Non-destructive Rebuild ---
-    Write-Host "`n[3/4] Synthetic Time-lapse + Re-sharpen + Rebuild..."
+    Write-Host "`n[3/4] Fixed camera Time-lapse + Re-sharpen + Rebuild..."
     $null = Start-StreamUi "Start synthetic time-lapse preview"
 
     $wsTimelapseBtn = Find-UiaElement -Root $mainWin -IdSuffix "workspaceTimelapseButton" -TimeoutMs 5000
     Invoke-UiaClick $wsTimelapseBtn "Switch to Time-lapse mode"
     Start-Sleep -Milliseconds 300
+    $tlPreset = Find-UiaElement -Root $mainWin -IdSuffix "timelapsePreset"
+    Select-UiaComboItem -Combo $tlPreset -ItemText "Fixed camera" -ProcessId $proc.Id
 
     $tlStartBtn = Find-UiaElement -Root $mainWin -IdSuffix "timelapseStartButton"
     Wait-Until { $tlStartBtn.Current.IsEnabled } "Start time-lapse button enabled"
@@ -639,6 +643,8 @@ try {
     $sessionDir = $sessions[0].FullName
     Assert-True (Test-Path (Join-Path $sessionDir "timelapse.mp4")) "Missing timelapse.mp4"
     Assert-True (Test-Path (Join-Path $sessionDir "timelapse.txt")) "Missing timelapse.txt"
+    Assert-True (Select-String -Path (Join-Path $sessionDir "timelapse.txt") -Pattern '^preset: fixed_camera$' -Quiet) `
+        "Expected the Fixed camera preset in timelapse.txt"
     Assert-True (Test-Path (Join-Path $sessionDir "sharpening_profile.json")) "Missing sharpening_profile.json"
     $profileJson = Get-Content (Join-Path $sessionDir "sharpening_profile.json") -Raw
     Assert-True ($profileJson -match '"commonOverlap"') "sharpening_profile.json missing persisted commonOverlap"
@@ -756,6 +762,8 @@ try {
         $wsTimelapse = Find-UiaElement -Root $mainWin -IdSuffix "workspaceTimelapseButton" -TimeoutMs 5000
         Invoke-UiaClick $wsTimelapse "Switch to Time-lapse mode"
         Start-Sleep -Milliseconds 250
+        $tlPreset = Find-UiaElement -Root $mainWin -IdSuffix "timelapsePreset"
+        Select-UiaComboItem -Combo $tlPreset -ItemText "Moon" -ProcessId $proc.Id
         $null = Start-StreamUi "Start real lunar AVI preview for time-lapse"
         $toolbarTlBtn = Find-UiaElement -Root $mainWin -IdSuffix "toolbarTimelapseButton" -TimeoutMs 5000
         Wait-Until { $toolbarTlBtn.Current.IsEnabled } "Toolbar Start time-lapse enabled in Preview" -TimeoutMs 5000
