@@ -465,7 +465,7 @@ The sunlit side and its glare are left out (**Ignore brighter than**, 30% of the
 2. Check the brightness: with **Auto-stretch** to see the earthshine, and with the histogram, the earthshine should sit at about 3 to 10% of the camera's range, with no pixels at zero. The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) explains why.
 3. Under **Watching**, choose **Flashes (Moon, earthlit side)**.
 4. **Auto-tune** ([1.7](#17-auto-tune)): draw a box on the earthshine, tune the camera, watch K, and measure the minimum patch. Auto-tune adds marked test flashes to work out how faint a flash can be caught.
-5. Lock, and start guiding if you have a mount. Set when the session ends ([1.8](#18-ending-a-session-by-itself)), for example when the Moon sinks below 10°.
+5. Lock on a feature (see [locking on earthshine with an overexposed sunlit limb](#61-how-selenewatch-tracks-the-moon-sun-and-planets)), and start guiding if you have a mount. Set when the session ends ([1.8](#18-ending-a-session-by-itself)), for example when the Moon sinks below 10°.
 6. Press **Start monitoring**. If you see a flash by eye that was not caught, press **Save now** to keep the frames from just before.
 7. When it ends, open the report ([chapter 8](#8-the-report-and-the-saved-files)).
 
@@ -597,6 +597,11 @@ SeleneWatch aligns images in three places: **Guiding**, **Live detection stabili
 | **Time-lapse stacking** (burst alignment and video) | **Moon** aligns stacks by shift and rotation. **Planet** centres each stack on the disk. **Fixed camera** skips alignment. | Chosen by you (**Target preset** in Time-lapse) |
 
 **Drawing a guiding box on a planet vs. the Moon.** When guiding on Jupiter, Mars or Saturn, draw the lock box around the whole planet with dark sky around all four sides of the box. Both Guiding and Live detection stabilization recognize the isolated disk and track it by **Disk centroid**, while Time-lapse follows your **Planet** preset. When watching lunar craters or earthshine, draw the box on craters inside the lunar surface: both Guiding and Live detection stabilization use **Feature Lock** on your chosen crater.
+
+**Drawing a lock box on earthshine when the sunlit side is overexposed.** When exposing for faint earthshine (3–10% of full scale), the sunlit crescent is intentionally clipped to full white. To keep guiding and live detection stabilization steady:
+- **Best choice — a large box purely on the earthlit side (no saturated pixels):** Drag a box roughly **250–400 pixels** across spanning dark maria and brighter earthlit highlands, or a curved stretch of the **dark limb against dark sky**. SeleneWatch automatically bins boxes wider than 96 pixels down to ≤ 96×96 pixels, cutting pixel noise 3–4× so faint earthshine locks cleanly without glare bias.
+- **If you include part of the overexposed sunlit side:** Keep **less than half of the box saturated** (more than 50% clipped pixels is refused) and frame a clear 2D shape—a **crescent horn (cusp)**, a **jagged, cratered section of the terminator**, or the **whole crescent** in a wide field (which automatically tracks by **Disk centroid**). Avoid placing the lock box across a smooth, mostly straight stretch of overexposed limb, which lacks detail along the edge and can be refused or drift slowly along the limb.
+- **Draw the lock box yourself when stabilizing detection:** Whenever **Stabilize detection against drift/shake** is on during an earthshine watch, drawing a manual lock box as above ensures stabilization tracks your chosen feature rather than picking a smaller automatic patch near the bright glare edge.
 
 **Multi-hour slow field rotation and changing lunar shadows.**
 - **Disk centroid** is inherently unaffected by field rotation or planetary rotation over any session length.
