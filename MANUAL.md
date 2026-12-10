@@ -359,9 +359,9 @@ For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Targe
 
 To make a close-up GIF of a planet and its moons or a lunar crater, select **GIF** under **Formats**, then zoom and pan in **After**. Click **Draw export crop** and drag a box, or choose **Use current view** to take the whole visible part of **After**. The dashed **Export crop** outline and the dimensions show your selection. **Clear crop** removes it.
 
-Choose **Zoom / scale** from 1× to 4× or **Fit to 640 px wide**. **Scaling filter** starts at **Lanczos**. Choose **Nearest** to keep square pixels visible. **Apply crop to** starts at **GIF only** and can include MP4. MP4 dimensions are even. Cropped exports can be up to 4096 pixels per side. **Crop to valid overlap** can trim the selected area after alignment. Stretch and brightness matching use the valid area before the export crop is applied.
+Choose **Zoom / scale** from 1× to 4× or **Fit to 640 px wide**. **Scaling filter** starts at **Lanczos**. Choose **Nearest** to keep square pixels visible. **Apply crop to** starts at **GIF only** and can include MP4. The readout shows dimensions for the selected cropped formats or asks you to enable one. MP4 dimensions are even. Cropped exports can be up to 4096 pixels per side. **Crop to valid overlap** can trim the selected area after alignment. Stretch and brightness matching use that area before the export crop is applied.
 
-With **Rebuild video only (reuse sharpened/)**, changing the crop, scale or frame rate uses the saved sharpened stacks and writes a new video folder. The export crop applies to GIF and optional MP4. FITS files and SER framing follow their usual settings.
+With **Rebuild video only (reuse sharpened/)**, changing the crop, scale or frame rate uses the saved sharpened stacks and writes a new video folder. The run profile keeps the crop for that export. Choosing a named sharpening profile keeps the rectangle you drew for the current session. FITS files and SER framing follow their usual settings.
 
 ![A stack from a Moon time-lapse](docs/images/timelapse-moon-stack.jpg)
 

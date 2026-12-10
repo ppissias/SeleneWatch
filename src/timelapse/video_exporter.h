@@ -46,10 +46,27 @@ struct TimelapseExportResult
     QString error;
 };
 
+// Processing area shared by the preview, crop checks, and encoders. Pass an
+// empty overlap to use the whole frame. A pending overlap uses the full native
+// frame for preliminary checks because the final even area's origin can change.
+[[nodiscard]] QRect timelapseProcessingArea(QSize frameSize, const QRect& overlap = {}, bool overlapPending = false);
+
 // Resolves the selected crop against the processing area and computes the
 // requested output size. An empty size means no usable crop or too large.
 [[nodiscard]] VideoExportFraming croppedVideoFraming(const VideoToneSettings& tone,
     const QRect& processingArea, bool mp4);
+
+// The framing of each enabled cropped format. A present framing with an empty
+// size failed validation. New alignment overlap can change the final size.
+struct CroppedVideoExports
+{
+    std::optional<VideoExportFraming> gif;
+    std::optional<VideoExportFraming> mp4;
+
+    [[nodiscard]] QString error(bool overlapPending = false) const;
+};
+
+[[nodiscard]] CroppedVideoExports croppedVideoExports(const VideoToneSettings& tone, const QRect& processingArea);
 
 // Reads sorted *.fits stacks from fitsDir, applies quality filtering, overlap
 // cropping, clear-reference selection, robust affine (or optional patchy-cloud)

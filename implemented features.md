@@ -4330,3 +4330,11 @@ Actionable follow-up items:
 4. **Low — Custom `exportScale_` items accumulate across sessions in one dialog instance** (`src/ui/resharpen_dialog.cpp:1453-1461`):
    - Loading a `sharpening_profile.json` with a non-default `exportWidth` or `exportScale` appends a custom item to `exportScale_` that is never removed when switching sessions.
    - **Follow-up:** Restore `exportScale_` to its standard items before appending any profile-specific scale entry.
+
+### Review follow-up
+
+- The crop readout lists the dimensions of each enabled cropped format. With no matching format enabled, it says which format or crop scope to select.
+- Named profiles store reusable export settings and preserve the current session's crop when applied. Legacy rectangles in named profiles are ignored. The per-run JSON still stores the rectangle for reproducibility. The scale list shows the standard choices and at most one profile-specific choice.
+- The dialog and exporter share the processing bounds and the per-format framing calculations. Re-sharpen and Rebuild check known invalid selections before creating a result folder. When re-alignment will set a new valid overlap, early checks use the full native bounds and the exporter validates the final size. An overlap that starts one pixel inward can retain the final column of an odd-width frame.
+- Automated checks cover GIF-only scope with MP4 or SER selected, applying current and legacy named profiles, custom scale replacement, rejection before writing a folder, and odd-width bounds. The archived Saturn and Titan replay reproduced the previous 660 × 376 GIF byte for byte.
+- All 28 CTest suites and the Windows desktop end-to-end checks passed during the follow-up. The final Release build also passed the focused crop and Re-sharpen tests after the odd-width refinement.

@@ -3179,7 +3179,17 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     customProf.sharpening.profileName = "UI Crisp";
     customProf.video.gamma = 1.45;
     customProf.video.autoStretch = false;
+    customProf.video.exportCrop = QRect(0, 0, 16, 16);
     saveNamedSharpeningProfile(customProf);
+    const QString profileKey = "timelapse/profiles/" + sanitizeProfileName(customProf.name) + "/json";
+    auto legacyProfile = QJsonDocument::fromJson(QSettings().value(profileKey).toByteArray()).object();
+    auto legacyVideo = legacyProfile["video"].toObject();
+    QVERIFY(!legacyVideo.contains("exportCrop"));
+    legacyVideo["exportCrop"] = QJsonObject{{"x", 0}, {"y", 0}, {"width", 16}, {"height", 16}};
+    legacyVideo["exportWidth"] = 620;
+    legacyProfile["video"] = legacyVideo;
+    legacyProfile["name"] = "Legacy crop";
+    QSettings().setValue("timelapse/profiles/Legacy_crop/json", QJsonDocument(legacyProfile).toJson());
     tl->refreshProfiles();
     auto* sharpCombo = tl->findChild<QComboBox*>("timelapseSharpening");
     const int profIdx = sharpCombo->findData("profile:UI Crisp");
@@ -3188,6 +3198,7 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     // Saved profile in Time-lapse panel must carry over its saved video tone settings too.
     QVERIFY(std::abs(tl->settings().video.gamma - 1.45) < 1e-4);
     QVERIFY(!tl->settings().video.autoStretch);
+    QVERIFY(!tl->settings().video.exportCrop);
 
     // Feature-32: a duration and an end time are the session's Ends setting;
     // the time-lapse's own choice is when the session ends, or a number of stacks.
@@ -3418,8 +3429,11 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
         auto* clearCrop = dlg.findChild<QToolButton*>("resharpenClearExportCrop");
         auto* cropStatus = dlg.findChild<QLabel*>("resharpenExportCropStatus");
         auto* scale = dlg.findChild<QComboBox*>("resharpenExportScale");
+        auto* scope = dlg.findChild<QComboBox*>("resharpenExportCropScope");
+        auto* profile = dlg.findChild<QComboBox*>("resharpenProfileCombo");
+        auto* writeMp4 = dlg.findChild<QCheckBox*>("resharpenWriteMp4");
         auto* writeGif = dlg.findChild<QCheckBox*>("resharpenWriteGif");
-        QVERIFY(drawCrop && useView && clearCrop && cropStatus && scale && writeGif);
+        QVERIFY(drawCrop && useView && clearCrop && cropStatus && scale && scope && profile && writeMp4 && writeGif);
         QVERIFY(!clearCrop->isEnabled());
         zoom400->click();
         const QRect view = afterView->visibleFrameRegion();
@@ -3437,6 +3451,28 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
         QTest::mouseRelease(afterView, Qt::LeftButton, Qt::NoModifier, end->toPoint());
         QVERIFY(!drawCrop->isChecked() && clearCrop->isEnabled());
         QVERIFY(cropStatus->text().startsWith("20 × 16 px crop"));
+        QVERIFY(cropStatus->text().contains("Enable GIF"));
+        QVERIFY(!cropStatus->text().contains("→"));
+        writeMp4->setChecked(false); // Only SER is enabled.
+        QVERIFY(cropStatus->text().contains("Enable GIF"));
+        writeMp4->setChecked(true);
+        scope->setCurrentIndex(scope->findData(false));
+        QVERIFY(cropStatus->text().contains("→ MP4 20 × 16 px"));
+        QVERIFY(!cropStatus->text().contains("GIF"));
+
+        int index = profile->findData("Legacy crop");
+        QVERIFY(index > 0);
+        profile->setCurrentIndex(index);
+        QVERIFY(cropStatus->text().startsWith("20 × 16 px crop"));
+        QCOMPARE(scale->count(), 6);
+        QCOMPARE(scale->currentData().toDouble(), -620.0);
+        index = profile->findData(customProf.name);
+        QVERIFY(index > 0);
+        profile->setCurrentIndex(index);
+        QVERIFY(cropStatus->text().startsWith("20 × 16 px crop"));
+        QCOMPARE(scale->count(), 5);
+        QCOMPARE(scale->currentData().toDouble(), 1.0);
+        dlgSer->setChecked(true);
         clearCrop->click();
         QVERIFY(!clearCrop->isEnabled());
         const QRect visible = afterView->visibleFrameRegion();
@@ -3444,6 +3480,8 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
         QVERIFY(clearCrop->isEnabled());
         scale->setCurrentIndex(scale->findData(3.0));
         writeGif->setChecked(true);
+        QVERIFY(cropStatus->text().contains("→ GIF"));
+        QVERIFY(!cropStatus->text().contains("MP4"));
 
         rebuildOnly->setChecked(true);
         applyBtn->click();

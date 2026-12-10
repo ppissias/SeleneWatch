@@ -79,6 +79,8 @@ private:
     void invalidateRealignCache();
     void handleManualRegionDrawn(QRect region);
     void setExportCropFromPreview(const QRect& region);
+    void setExportScale(double zoom);
+    [[nodiscard]] QRect exportProcessingArea(const VideoToneSettings& tone) const;
     void updateExportCropControls();
     void updatePreviewDragTools();
     void setWorkflow(TimelapsePreset preset, bool fromUser, bool detectedFromSession = false);

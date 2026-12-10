@@ -955,6 +955,52 @@ void TimelapseTests::croppedVideoKeepsFullFrameToneAndEvidence()
     const auto outside = exportTimelapseFromFits(fits.path(), tmp.filePath("outside"), tone, overlap);
     QVERIFY(!outside.ok);
     QVERIFY(outside.error.contains("export crop"));
+
+    QVERIFY(saveProfileJson(tmp.filePath("sharpening_profile.json"), savedSharp, savedTone, error, overlap));
+    QVERIFY(QDir().mkpath(tmp.filePath("stacks")));
+    QVERIFY(QFile::copy(fits.filePath("01.fits"), tmp.filePath("stacks/01.fits")));
+    const QDir session(tmp.path());
+    const auto beforeRejection = session.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (bool rebuildOnly : {true, false})
+    {
+        QString output;
+        const auto rejected = resharpenTimelapseSession(session.path(), {}, savedSharp, tone, rebuildOnly, output);
+        QVERIFY(!rejected.ok);
+        QVERIFY(rejected.error.contains("2 × 2 pixels"));
+        QVERIFY(output.isEmpty());
+        QCOMPARE(session.entryList(QDir::Dirs | QDir::NoDotAndDotDot), beforeRejection);
+    }
+
+    tone.exportCrop = QRect(80, 60, 10, 40);
+    tone.exportWidth = 4096;
+    const auto tooLarge = croppedVideoExports(tone, full);
+    QVERIFY(tooLarge.error().contains("4096"));
+    QVERIFY(tooLarge.error(/*overlapPending=*/true).isEmpty());
+    QString output;
+    const auto rejected = resharpenTimelapseSession(session.path(), {}, savedSharp, tone, false, output);
+    QVERIFY(!rejected.ok);
+    QVERIFY(rejected.error.contains("4096"));
+    QVERIFY(output.isEmpty());
+    QCOMPARE(session.entryList(QDir::Dirs | QDir::NoDotAndDotDot), beforeRejection);
+
+    const QRect oddFrame = timelapseProcessingArea(QSize(321, 241));
+    QCOMPARE(oddFrame, full);
+    tone.exportCrop = QRect(318, 10, 3, 10);
+    tone.exportWidth = 0;
+    tone.exportScale = 1.0;
+    const auto oddEdge = croppedVideoExports(tone, oddFrame);
+    QVERIFY(oddEdge.error().isEmpty());
+    QCOMPARE(oddEdge.gif->crop, QRect(318, 10, 2, 10));
+    QCOMPARE(oddEdge.gif->size, QSize(2, 10));
+
+    // A realigned area may start one pixel to the right, retaining the odd
+    // rightmost column that an even full-frame export would trim.
+    tone.exportCrop = QRect(319, 10, 2, 10);
+    QVERIFY(!croppedVideoExports(tone, oddFrame).error().isEmpty());
+    const QRect pending = timelapseProcessingArea(QSize(321, 241), {}, true);
+    QVERIFY(croppedVideoExports(tone, pending).error(/*overlapPending=*/true).isEmpty());
+    const QRect aligned = timelapseProcessingArea(QSize(321, 241), QRect(1, 0, 320, 240));
+    QVERIFY(croppedVideoExports(tone, aligned).error().isEmpty());
 }
 
 void TimelapseTests::perPeriodCapAndParallelOverlapWithoutSkips()

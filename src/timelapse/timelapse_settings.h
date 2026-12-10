@@ -144,6 +144,8 @@ struct VideoToneSettings
     bool writeSer{false};
     bool stretchSer{false}; // false = linear 16-bit mono / RGB; true = apply tone-mapping like MP4
 
+    [[nodiscard]] bool cropsMp4() const { return exportCrop && writeMp4 && !cropGifOnly; }
+    [[nodiscard]] bool cropsGif() const { return exportCrop && writeGif; }
     [[nodiscard]] bool valid() const;
     [[nodiscard]] bool operator==(const VideoToneSettings&) const = default;
 };

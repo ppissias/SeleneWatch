@@ -506,6 +506,8 @@ std::vector<SavedSharpeningProfile> loadSavedSharpeningProfiles()
             p.name = obj["name"].toString(key);
             p.sharpening = sharpeningFromJson(obj["sharpening"].toObject());
             p.video = videoFromJson(obj["video"].toObject());
+            // Older named profiles may still carry a crop from another session.
+            p.video.exportCrop.reset();
             list.push_back(std::move(p));
         }
         saved.endGroup();
@@ -523,7 +525,9 @@ void saveNamedSharpeningProfile(const SavedSharpeningProfile& profile)
     QJsonObject obj;
     obj["name"] = profile.name.trimmed();
     obj["sharpening"] = toJson(profile.sharpening);
-    obj["video"] = toJson(profile.video);
+    VideoToneSettings tone = profile.video;
+    tone.exportCrop.reset();
+    obj["video"] = toJson(tone);
     QSettings saved;
     saved.beginGroup("timelapse/profiles");
     saved.beginGroup(sanitizeProfileName(profile.name));

@@ -11,6 +11,7 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QMetaObject>
 #include <QtCore/QSignalBlocker>
+#include <QtCore/QStringList>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtGui/QCloseEvent>
@@ -47,7 +48,12 @@
 
 namespace {
 
-constexpr int kFitExportWidth = 640;
+constexpr std::array<double, 5> kStandardExportScales{1.0, 2.0, 3.0, 4.0, -640.0};
+
+QString exportScaleLabel(double zoom)
+{
+    return zoom < 0 ? QString("Fit to %1 px wide").arg(-zoom) : QString("%1×").arg(zoom);
+}
 
 QWidget* makeSliderRow(QWidget* parent, QDoubleSpinBox* spin, QSlider*& outSlider,
     const QString& sliderObjectName, double sliderMin, double sliderMax, double scale)
@@ -1005,8 +1011,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     cropForm->setContentsMargins(0, 0, 0, 0);
     exportScale_ = new QComboBox(exportCropOptions_);
     exportScale_->setObjectName("resharpenExportScale");
-    for (int scale = 1; scale <= 4; ++scale) exportScale_->addItem(QString("%1×").arg(scale), double(scale));
-    exportScale_->addItem(QString("Fit to %1 px wide").arg(kFitExportWidth), -double(kFitExportWidth));
+    for (double zoom : kStandardExportScales) exportScale_->addItem(exportScaleLabel(zoom), zoom);
     exportSampling_ = new QComboBox(exportCropOptions_);
     exportSampling_->setObjectName("resharpenExportSampling");
     exportSampling_->addItem("Lanczos", false);
@@ -1292,7 +1297,9 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         {
             if (p.name == name)
             {
-                setControlsFromSettings(p.sharpening, p.video);
+                VideoToneSettings tone = p.video;
+                tone.exportCrop = exportCrop_;
+                setControlsFromSettings(p.sharpening, tone);
                 updatePreview();
                 break;
             }
@@ -1450,15 +1457,7 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
     updateQualityFilterControls();
     cropOverlap_->setChecked(tone.cropToOverlap);
     exportCrop_ = tone.exportCrop;
-    const double zoom = tone.exportWidth > 0 ? -double(tone.exportWidth) : tone.exportScale;
-    int scaleIndex = exportScale_->findData(zoom);
-    if (scaleIndex < 0)
-    {
-        exportScale_->addItem(tone.exportWidth > 0 ? QString("Fit to %1 px wide").arg(tone.exportWidth)
-            : QString("%1×").arg(tone.exportScale), zoom);
-        scaleIndex = exportScale_->count() - 1;
-    }
-    exportScale_->setCurrentIndex(scaleIndex);
+    setExportScale(tone.exportWidth > 0 ? -double(tone.exportWidth) : tone.exportScale);
     exportSampling_->setCurrentIndex(tone.exportNearest ? 1 : 0);
     exportCropScope_->setCurrentIndex(tone.cropGifOnly ? 0 : 1);
     fps_->setValue(tone.fps);
@@ -1481,6 +1480,7 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     sessionOverlap_.reset();
     manualRegion_.reset();
     exportCrop_.reset();
+    setExportScale(1.0);
     bool loadedProfile = false;
     const QString profFile = QDir(sessionDir_).filePath("sharpening_profile.json");
     if (QFileInfo::exists(profFile))
@@ -1773,16 +1773,11 @@ void ResharpenDialog::updatePreview()
     // When re-aligning, show the full uncropped frame so drawn feature-box
     // coordinates match full FITS coordinates and the old overlap does not clip.
     QRect crop;
-    if (realignMode == StackRealignMode::Off
-        && tone.cropToOverlap && sessionOverlap_ && sessionOverlap_->isValid() && !sessionOverlap_->isEmpty())
+    if (realignMode == StackRealignMode::Off && tone.cropToOverlap && sessionOverlap_)
     {
         const QRect clipped = sessionOverlap_->intersected(QRect(0, 0, loadedRaw_->width, loadedRaw_->height));
         if (clipped.width() >= 2 && clipped.height() >= 2)
-        {
-            crop = clipped;
-            crop.setWidth(std::max(2, crop.width() & ~1));
-            crop.setHeight(std::max(2, crop.height() & ~1));
-        }
+            crop = timelapseProcessingArea(QSize(loadedRaw_->width, loadedRaw_->height), clipped);
     }
 
     // Optional live stack re-alignment for After preview (cached per stack/options
@@ -2355,6 +2350,30 @@ void ResharpenDialog::setExportCropFromPreview(const QRect& region)
     updateExportCropControls();
 }
 
+void ResharpenDialog::setExportScale(double zoom)
+{
+    const QSignalBlocker block(exportScale_);
+    constexpr int standardCount = static_cast<int>(kStandardExportScales.size());
+    if (exportScale_->count() > standardCount) exportScale_->removeItem(standardCount);
+    int index = exportScale_->findData(zoom);
+    if (index < 0)
+    {
+        exportScale_->addItem(exportScaleLabel(zoom), zoom);
+        index = standardCount;
+    }
+    exportScale_->setCurrentIndex(index);
+}
+
+QRect ResharpenDialog::exportProcessingArea(const VideoToneSettings& tone) const
+{
+    if (!loadedRaw_) return {};
+    const bool realign = isRealignActive();
+    const bool useSharpened = !realign && rebuildVideoOnly_->isChecked() && loadedSharpened_;
+    const auto& stack = useSharpened ? *loadedSharpened_ : *loadedRaw_;
+    return timelapseProcessingArea(QSize(stack.width, stack.height),
+        tone.cropToOverlap ? sessionOverlap_.value_or(QRect{}) : QRect{}, realign && tone.cropToOverlap);
+}
+
 void ResharpenDialog::updateExportCropControls()
 {
     const QSize imageSize = afterView_->image().size();
@@ -2365,29 +2384,45 @@ void ResharpenDialog::updateExportCropControls()
     exportCropOptions_->setVisible(exportCrop_.has_value());
     exportCropOptions_->setEnabled(!exportBusy_);
 
+    const VideoToneSettings tone = currentTone();
+    const QRect area = exportProcessingArea(tone);
     const QRect displayed(lastPreviewCrop_.topLeft(), imageSize);
-    const QRect shown = exportCrop_ ? exportCrop_->intersected(displayed) : QRect{};
+    const QRect shown = exportCrop_ ? exportCrop_->intersected(area).intersected(displayed) : QRect{};
     const std::optional<QRect> box = shown.isEmpty() ? std::nullopt
         : std::optional<QRect>(shown.translated(-displayed.topLeft()));
     beforeView_->setExportCropBox(isRealignActive() ? std::nullopt : box);
     afterView_->setExportCropBox(box);
     if (!exportCrop_) return;
 
-    const VideoToneSettings tone = currentTone();
-    const auto gif = croppedVideoFraming(tone, displayed, false);
-    const auto mp4 = croppedVideoFraming(tone, displayed, true);
-    if (gif.crop.width() < 2 || gif.crop.height() < 2)
-        exportCropStatus_->setText("The crop is outside the visible stack area.");
-    else if (gif.size.isEmpty())
-        exportCropStatus_->setText(QString("Choose a smaller crop or scale (up to %1 px per side).")
-            .arg(VideoToneSettings::kMaxCroppedExportSide));
-    else
+    const auto plan = croppedVideoExports(tone, area);
+    if (!plan.gif && !plan.mp4)
     {
-        const QString dimensions = QString("%1 × %2 px crop → %3 × %4 px")
-            .arg(gif.crop.width()).arg(gif.crop.height()).arg(gif.size.width()).arg(gif.size.height());
-        exportCropStatus_->setText(tone.cropGifOnly || mp4.size == gif.size
-            ? dimensions : dimensions + QString(" (MP4: %1 × %2 px)").arg(mp4.size.width()).arg(mp4.size.height()));
+        const QString instruction = tone.cropGifOnly
+            ? (tone.writeMp4 ? "Enable GIF or choose MP4 and GIF under Apply crop to." : "Enable GIF to use this crop.")
+            : "Enable GIF or MP4 to use this crop.";
+        exportCropStatus_->setText(QString("%1 × %2 px crop. %3")
+            .arg(exportCrop_->width()).arg(exportCrop_->height()).arg(instruction));
+        return;
     }
+    const bool overlapPending = isRealignActive() && tone.cropToOverlap;
+    const QString error = plan.error(overlapPending);
+    if (!error.isEmpty())
+    {
+        exportCropStatus_->setText(error);
+        return;
+    }
+    if (overlapPending && !plan.error().isEmpty())
+    {
+        exportCropStatus_->setText("The crop size will be checked against the new overlap after re-alignment.");
+        return;
+    }
+    const QRect crop = plan.gif ? plan.gif->crop : plan.mp4->crop;
+    QStringList formats;
+    if (plan.gif) formats << QString("GIF %1 × %2 px").arg(plan.gif->size.width()).arg(plan.gif->size.height());
+    if (plan.mp4) formats << QString("MP4 %1 × %2 px").arg(plan.mp4->size.width()).arg(plan.mp4->size.height());
+    QString dimensions = QString("%1 × %2 px crop → %3").arg(crop.width()).arg(crop.height()).arg(formats.join(" · "));
+    if (overlapPending) dimensions += ". Re-alignment can trim the crop.";
+    exportCropStatus_->setText(dimensions);
 }
 
 void ResharpenDialog::setBusy(bool busy)
@@ -2584,6 +2619,13 @@ void ResharpenDialog::onApplyAll()
         statusLabel_->setText("Draw a target region on the preview first, or switch Region stretch to Auto bright target / Off.");
         return;
     }
+    const auto cropPlan = croppedVideoExports(preTone, exportProcessingArea(preTone));
+    const QString cropError = cropPlan.error(isRealignActive() && preTone.cropToOverlap);
+    if (!cropError.isEmpty())
+    {
+        statusLabel_->setText(cropError);
+        return;
+    }
     if (worker_.joinable()) worker_.join();
 
     cancelFlag_.store(false);
@@ -2593,7 +2635,7 @@ void ResharpenDialog::onApplyAll()
 
     const QString dir = sessionDir_;
     const SharpeningSettings sharp = currentSharpening();
-    const VideoToneSettings tone = currentTone();
+    const VideoToneSettings tone = preTone;
     const bool rebuildOnly = rebuildVideoOnly_->isChecked() && mode == StackRealignMode::Off;
     const std::map<QString, bool> overrides = currentStackOverrides();
     RealignOptions realign;

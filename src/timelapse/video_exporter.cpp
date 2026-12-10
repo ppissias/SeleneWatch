@@ -129,6 +129,18 @@ std::vector<StackFilterDecision> evaluateStackQualityFilter(
     return out;
 }
 
+QRect timelapseProcessingArea(QSize frameSize, const QRect& overlap, bool overlapPending)
+{
+    if (frameSize.isEmpty()) return {};
+    const QRect full(QPoint{}, frameSize);
+    if (overlapPending) return full;
+    QRect crop = full.intersected(overlap);
+    if (crop.width() < 2 || crop.height() < 2) crop = full;
+    crop.setWidth(std::max(2, crop.width() & ~1));
+    crop.setHeight(std::max(2, crop.height() & ~1));
+    return crop;
+}
+
 VideoExportFraming croppedVideoFraming(const VideoToneSettings& tone, const QRect& processingArea, bool mp4)
 {
     VideoExportFraming out;
@@ -154,6 +166,52 @@ VideoExportFraming croppedVideoFraming(const VideoToneSettings& tone, const QRec
     out.size = QSize(w, h);
     return out;
 }
+
+CroppedVideoExports croppedVideoExports(const VideoToneSettings& tone, const QRect& processingArea)
+{
+    CroppedVideoExports plan;
+    if (tone.cropsGif()) plan.gif = croppedVideoFraming(tone, processingArea, false);
+    if (tone.cropsMp4()) plan.mp4 = croppedVideoFraming(tone, processingArea, true);
+    return plan;
+}
+
+QString CroppedVideoExports::error(bool overlapPending) const
+{
+    for (const auto* framing : {&gif, &mp4})
+    {
+        if (!*framing) continue;
+        if ((*framing)->crop.width() < 2 || (*framing)->crop.height() < 2)
+            return "Draw an export crop of at least 2 × 2 pixels within the image or valid overlap.";
+        if (!overlapPending && (*framing)->size.isEmpty())
+            return QString("Choose a smaller export crop or scale (up to %1 px per side).")
+                .arg(VideoToneSettings::kMaxCroppedExportSide);
+    }
+    return {};
+}
+
+namespace {
+
+bool checkCropBeforeWriting(const VideoToneSettings& tone, const QString& firstStack,
+    const QRect& savedOverlap, bool overlapPending, QString& error)
+{
+    if (!tone.cropsGif() && !tone.cropsMp4()) return true;
+    if (firstStack.isEmpty())
+    {
+        error = "No FITS stacks found for the cropped export.";
+        return false;
+    }
+    FitsMetadata metadata;
+    int width = 0, height = 0, channels = 0;
+    if (!readFitsMetadata(firstStack, metadata, width, height, channels, error)) return false;
+    // The full frame can rule out a selection outside the image. A new
+    // overlap may make an otherwise oversized crop fit the limit.
+    const QRect area = timelapseProcessingArea(QSize(width, height),
+        tone.cropToOverlap ? savedOverlap : QRect{}, overlapPending);
+    error = croppedVideoExports(tone, area).error(overlapPending);
+    return error.isEmpty();
+}
+
+} // namespace
 
 TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     const QString& outputDir,
@@ -241,25 +299,10 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
         else ++res.stacksDropped;
     }
 
-    QRect crop = (tone.cropToOverlap && commonOverlap.isValid() && !commonOverlap.isEmpty())
-        ? commonOverlap.intersected(QRect(0, 0, frameW, frameH))
-        : QRect(0, 0, frameW, frameH);
-    if (crop.width() < 2 || crop.height() < 2)
-        crop = QRect(0, 0, frameW, frameH);
-    // Ensure even dimensions for H.264 yuv420p.
-    crop.setWidth(std::max(2, crop.width() & ~1));
-    crop.setHeight(std::max(2, crop.height() & ~1));
-
-    const bool cropMp4 = tone.exportCrop && tone.writeMp4 && !tone.cropGifOnly;
-    const bool cropGif = tone.exportCrop && tone.writeGif;
-    const VideoExportFraming mp4Framing = cropMp4 ? croppedVideoFraming(tone, crop, true) : VideoExportFraming{};
-    const VideoExportFraming gifFraming = cropGif ? croppedVideoFraming(tone, crop, false) : VideoExportFraming{};
-    if ((cropMp4 && mp4Framing.size.isEmpty()) || (cropGif && gifFraming.size.isEmpty()))
-    {
-        res.error = QString("Choose an export crop within the image or valid overlap and a size up to %1 px per side.")
-            .arg(VideoToneSettings::kMaxCroppedExportSide);
-        return res;
-    }
+    const QRect crop = timelapseProcessingArea(QSize(frameW, frameH), tone.cropToOverlap ? commonOverlap : QRect{});
+    const auto framing = croppedVideoExports(tone, crop);
+    res.error = framing.error();
+    if (!res.error.isEmpty()) return res;
 
     // Pick the sharpest clear stack by measuring contrast span strictly inside crop
     // (one stack in RAM at a time), so heavy-cloud frames whose sensor noise inflated
@@ -298,14 +341,15 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     const int passes = (tone.writeMp4 ? 1 : 0) + (tone.writeGif ? 1 : 0) + (tone.writeSer ? 1 : 0);
     int emitted = 0;
 
-    const auto encode = [&](const QString& mp4Path, const QString& gifPath, const VideoExportFraming* framing) {
+    const auto encode = [&](const QString& mp4Path, const QString& gifPath,
+                            const std::optional<VideoExportFraming>& outputCrop) {
         // Stream one stack at a time into FFmpeg stdin so multi-hour sessions stay O(1) RAM.
         const auto produceFrame = [&](int i, QString& err) -> QImage {
             FitsImage img;
             if (!readFitsFloat(keptPaths[static_cast<size_t>(i)], img, err)) return {};
             const FitsImage* refPtr = (i == refIdx) ? &img : &refImg;
             QImage mapped = toneMapFitsToImage(img, black, white, tone.gamma, 1.0, crop, 0,
-                refPtr, tone.brightnessMode, alignedPixels, chBlackPtr, &tone, framing);
+                refPtr, tone.brightnessMode, alignedPixels, chBlackPtr, &tone, outputCrop ? &*outputCrop : nullptr);
             if (mapped.isNull())
             {
                 err = "could not tone-map FITS stack";
@@ -316,12 +360,12 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
             return mapped;
         };
 
-        const QSize size = framing ? framing->size : crop.size();
+        const QSize size = outputCrop ? outputCrop->size : crop.size();
         return encodeStreamWithFfmpeg(total, produceFrame, size.width(), size.height(), mp4Path, gifPath,
-            tone.fps, res.error, cancel, framing && !gifPath.isEmpty());
+            tone.fps, res.error, cancel, outputCrop && !gifPath.isEmpty());
     };
-    if (tone.writeMp4 && !encode(mp4, {}, cropMp4 ? &mp4Framing : nullptr)) return res;
-    if (tone.writeGif && !encode({}, gif, cropGif ? &gifFraming : nullptr)) return res;
+    if (tone.writeMp4 && !encode(mp4, {}, framing.mp4)) return res;
+    if (tone.writeGif && !encode({}, gif, framing.gif)) return res;
 
     if (tone.writeSer)
     {
@@ -419,6 +463,9 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
     if (rebuildVideoOnly)
     {
         const QString fitsDir = sourceFitsDir.isEmpty() ? QDir(sessionDir).filePath("sharpened") : sourceFitsDir;
+        if ((tone.cropsGif() || tone.cropsMp4())
+            && !checkCropBeforeWriting(tone, sortedFitsFiles(fitsDir).value(0), overlapRect, false, res.error))
+            return res;
         const QString parentBase = (QDir::cleanPath(fitsDir) == QDir::cleanPath(QDir(sessionDir).filePath("sharpened")))
             ? sessionDir
             : QFileInfo(fitsDir).absolutePath();
@@ -446,6 +493,8 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
         res.error = QString("No unsharpened stacks found in %1").arg(stacksDir);
         return res;
     }
+    if (!checkCropBeforeWriting(tone, files.first(), overlapRect, doRealign && tone.cropToOverlap, res.error))
+        return res;
 
     const int total = static_cast<int>(files.size());
     std::vector<StackFilterDecision> decisions;
