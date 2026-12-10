@@ -460,6 +460,8 @@ For an ISS transit or an occultation you know the time of, record every frame ar
 
 Small meteoroids hit the Moon all the time. On the night side, lit only faintly by sunlight reflected from the Earth (earthshine), a large enough impact shows as a brief flash, from a few hundredths of a second to a second. Watching for these **lunar impact flashes** is one of the ways amateurs contribute to the study of lunar transient phenomena. A flash seen by one observer is a candidate; it is confirmed when another observer recorded it at the same moment.
 
+Flashes are watched from a thin crescent, about 10% lit, up to half lit or more. How far past half depends on how well your telescope keeps the sunlit side's stray light out of the field, and on the sky: a well-baffled refractor on a transparent night can often reach 60%. A larger phase shows less earthshine, but gives many more hours to observe. [Camera settings guide](CAMERA_SETTINGS_GUIDE.md#13-recommended-camera-parameters-for-lunar-flashes)
+
 ### How it works
 
 SeleneWatch learns, pixel by pixel, the earthshine's brightness and its noise, over the last two seconds. A pixel that rises K times its own noise is marked, so the same K works on the quiet earthshine and on noisier areas. Marked pixels that touch form a patch; a patch of the right size and shape is a candidate. Because a flash can last a single frame, one frame is enough by default.

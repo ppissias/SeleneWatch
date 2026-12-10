@@ -28,6 +28,7 @@ This release reworks **time-lapse processing**: wavelet sharpening, a colour-pre
 
 - **Masks for sensor defects** (new in **Flashes** and **Shadows / crossings**). Click **Mask** on the preview bar and draw over a flickering pixel cluster, a dust shadow or a reflection. The mask stays on the same camera pixels when the Moon drifts or when **Stabilize detection** follows it. Masks are saved for each watch, can be included in named profiles, and work with `--mask` in `SeleneWatchCli`. [Masking sensor defects](MANUAL.md#masking-sensor-defects)
   - *Tested:* in automated tests with stabilization by whole and half pixels. It has not yet been tried on a real camera's defect.
+- **Observing past half Moon.** The [camera settings guide](CAMERA_SETTINGS_GUIDE.md#13-recommended-camera-parameters-for-lunar-flashes) and the MANUAL no longer stop flash watching at 50% illumination. The limit depends on how well your telescope keeps the sunlit side's stray light out of the field, and on the sky: a well-baffled refractor can often reach 60% or more, which adds many hours of observing each month.
 - **Starting a new watch starts afresh.** A wide brightening or darkening still running from the previous Monitoring run no longer stops the first event of the next one from being saved.
 
 ### Lunar Atlas
