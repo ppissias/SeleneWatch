@@ -4250,6 +4250,10 @@ void UiTest::lostGuidingEndsTheSession()
     QTRY_VERIFY_WITH_TIMEOUT(guide->text() == "Start guiding", 3000);
     QTest::qWait(1500);
     QVERIFY(mode->text().contains("MONITORING"));
+    // Feature-66: a pulse sent just before the stop is followed to its end (up
+    // to the 3 s maximum pulse); only then is Start guiding offered again. The
+    // simulated mount is slow, so its corrections are often long.
+    QTRY_VERIFY_WITH_TIMEOUT(guide->isEnabled(), 5000);
     guide->click();
     QTRY_VERIFY_WITH_TIMEOUT(guide->text() == "Stop guiding", 3000);
 
