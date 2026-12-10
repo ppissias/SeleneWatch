@@ -10,6 +10,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | --- | --- | --- |
 | [Feature-27 — Detector tuning, capture status and nightly review](#feature-27--detector-tuning-capture-status-and-nightly-review) | Explain detector feedback, show what is being saved, review a night's coverage and candidates, and validate tuning on earthshine | Item 3 (nightly review) implemented; items 1 and 2 proposed |
 | [Feature-66 — Evidence integrity and unambiguous observing state](#feature-66--evidence-integrity-and-unambiguous-observing-state) | Preserve correct times and provenance, keep capture and guiding bounded, and make the window describe the state that is actually running | Approved items implemented |
+| [Feature-69 — Earthshine guiding, stabilisation, and glare-edge protection with an overexposed sunlit limb](#feature-69--earthshine-guiding-stabilisation-and-glare-edge-protection-with-an-overexposed-sunlit-limb) | Reliable guiding lock, automatic frame stabilisation, and false-trigger-free glare-boundary masking when the sunlit lunar crescent is heavily overexposed | Proposed |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -478,6 +479,40 @@ The numbers below follow the eleven scenarios above. This update supersedes earl
 #### Implementation of the approved items
 
 Items 1–6 and 10 are implemented. The window shows when it is finishing a session, waiting for the mount, waiting for fresh guide frames, or reading a recording index. The test suite checks a camera stall during calibration, a live clock correction during capture, an undated replay and export, evidence writing after Stop, mount completion, the live camera control lock, and cancellation of a pending playback Start. The guide threshold starts at the larger of 2 seconds and three normal frame intervals. Long exposures and mount driver delays still need a check on physical hardware.
+
+---
+
+## Feature-69 — Earthshine guiding, stabilisation, and glare-edge protection with an overexposed sunlit limb
+
+*Proposed on 10 December 2026 following a workflow and code review of lunar impact-flash observing on an overexposed crescent Moon.*
+
+When watching the Earthlit (dark) side of a crescent or quarter Moon for lunar impact flashes, the observer intentionally exposes Earthshine to roughly `3–10%` of full scale so faint flashes stand out cleanly. At that exposure, the sunlit lunar crescent is heavily saturated (`100%` ADU) with an adjacent blooming/scattered-light glare gradient.
+
+The flash detector itself and **Auto-tune** already account for this exposure regime: **Auto-tune** measures only the selected Earthshine area (`3–10%`), and **Flashes** mode enables **Ignore brighter than `30%`** by default, leaving the sunlit side out of detection and the global MAD noise floor. However, the **guiding lock**, **automatic frame stabilisation**, and **glare boundary** have three concrete weak points in this scenario:
+
+1. **Automatic stabilisation (`FrameStabilizer`) locks onto the glare edge or fails on faint Earthshine.** [Frame stabilizer](src/session/frame_stabilizer.cpp#L104-L158) caps automatic patches at `128×128 px` (often too small to clear the `3×` noise contrast floor on quiet Earthshine maria) and ranks candidates with `≤ 15%` saturated pixels by raw variance—which steers selection directly onto the seeing-sensitive blooming glare edge next to the overexposed crescent rather than stable Earthshine terrain.
+2. **Guiding and manual lock boxes (`FeatureLock`) are dominated by saturated edges.** [Feature lock](src/guiding/feature_lock.cpp#L311-L463) refuses any box with `> 50%` saturated pixels (`kMaxSaturatedFraction = 0.50`) and computes both the gradient structure tensor (`kMinStructureRatio = 0.10`) and zero-mean normalised cross-correlation on raw linear ADU. A `100% → 5%` saturated boundary carries ~400× more squared gradient energy than `5% → 9%` Earthshine craters, so a box straddling a smooth overexposed limb or terminator is either refused as one-dimensional or slides along the edge as seeing/blooming varies.
+3. **Residual seeing wobble right outside the `Ignore brighter than` cutoff.** Because the glare gradient drops steeply from `100%` to `5%`, a 1–2 px atmospheric shift or slight stabilisation lag right along the `30%` exclusion edge can push adjacent unmasked pixels over `Kσ` and create false triggers along the terminator or glare halo.
+
+### Proposed work
+
+1. **Glare-aware automatic stabilisation with larger Earthshine fallback patches** ([src/session/frame_stabilizer.cpp](src/session/frame_stabilizer.cpp)):
+   - Rank **zero-saturation** (`0%` clipped) candidates ahead of partially saturated candidates instead of sorting all `≤ 15%`-saturated boxes purely by raw variance, so automatic stabilisation prefers true Earthshine features (maria/highlands or the curved dark limb) over a blooming glare rim.
+   - When `128×128 px` zero-saturation candidates lack contrast (`< kMinContrast`), retry with larger patches (`256×256` / `384×384 px`, bounded by frame size) so `FeatureLock`'s built-in `3×3` / `4×4` binning lowers pixel noise and extracts reliable lock contrast from faint Earthshine automatically.
+2. **Highlight-safe locking on mixed overexposed/Earthshine boxes** ([src/guiding/feature_lock.cpp](src/guiding/feature_lock.cpp), [src/guiding/lock_tracker.cpp](src/guiding/lock_tracker.cpp)):
+   - Evaluate a soft highlight clamp or saturated-pixel exclusion (for example, capping/masking clipped pixels and their immediate blooming fringe in the structure check and ZNCC template when a region mixes saturated sunlit crust with faint Earthshine) so faint Earthshine detail and dark-limb geometry remain usable without degrading normal sunlit-Moon or planetary `DiskCentroid` tracking.
+   - Verify template-refresh behaviour (`LockTracker`) on long Earthshine runs where the sunlit terminator slowly advances across craters.
+3. **Optional glare-halo margin on `Ignore brighter than`** ([src/detection/flash_detector.cpp](src/detection/flash_detector.cpp)):
+   - Add a small spatial dilation (margin of a few pixels, configurable or automatic) around pixels excluded by `mean_[i] > ignoreAboveShare` so seeing-induced glare flicker at the `30%` boundary cannot trigger false flash candidates while keeping interior Earthshine sensitivity unchanged.
+   - Reflect the dilated exclusion margin in the **Excluded mask** preview overlay so the observer sees the exact protected band around the sunlit limb and terminator.
+
+### Validation and acceptance
+
+- **Synthetic overexposed crescent test:** Generate a high-dynamic-range lunar sequence with Earthshine at `4–8%` (maria, highlands, faint craters, curved dark limb), a `100%`-saturated sunlit crescent with a realistic seeing-wobbling glare halo, mount drift, and injected faint Earthshine test flashes. Verify that:
+  - Automatic stabilisation locks onto stable zero-saturation Earthshine / dark-limb structure instead of the blooming glare edge.
+  - Guiding lock holds sub-pixel accuracy without sliding along the terminator.
+  - Flash detection produces zero false triggers along the `30%` glare boundary while recovering the injected Earthshine flashes.
+- **Real Earthshine field check:** Replay a real overexposed-crescent Earthshine SER recording (once captured) and confirm steady guiding/stabilisation lock, quiet glare rim, and recovered test flashes without sacrificing interior Earthshine sensitivity.
 
 ---
 
