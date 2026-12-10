@@ -460,7 +460,7 @@ For an ISS transit or an occultation you know the time of, record every frame ar
 
 Small meteoroids hit the Moon all the time. On the night side, lit only faintly by sunlight reflected from the Earth (earthshine), a large enough impact shows as a brief flash, from a few hundredths of a second to a second. Watching for these **lunar impact flashes** is one of the ways amateurs contribute to the study of lunar transient phenomena. A flash seen by one observer is a candidate; it is confirmed when another observer recorded it at the same moment.
 
-Flashes are watched from a thin crescent, about 10% lit, up to half lit or more. How far past half depends on how well your telescope keeps the sunlit side's stray light out of the field, and on the sky: a well-baffled refractor on a transparent night can often reach 60%. A larger phase shows less earthshine, but gives many more hours to observe. [Camera settings guide](CAMERA_SETTINGS_GUIDE.md#13-recommended-camera-parameters-for-lunar-flashes)
+Flashes are watched from a thin crescent, about 10% lit, up to half lit or more. How far past half depends on how well your telescope keeps the sunlit side's stray light out of the field, and on the sky: a well-baffled refractor on a transparent night can often reach 60%. A larger phase leaves less of the dark side to watch, but the Moon is farther from the Sun in the sky, so it is usually up longer after dark, and more nights each month are usable. How much you gain depends on your latitude and the season. [Camera settings guide](CAMERA_SETTINGS_GUIDE.md#13-recommended-camera-parameters-for-lunar-flashes)
 
 ### How it works
 
