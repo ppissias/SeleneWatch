@@ -11,6 +11,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-27 — Detector tuning, capture status and nightly review](#feature-27--detector-tuning-capture-status-and-nightly-review) | Explain detector feedback, show what is being saved, review a night's coverage and candidates, and validate tuning on earthshine | Item 3 (nightly review) implemented; items 1 and 2 proposed |
 | [Feature-66 — Evidence integrity and unambiguous observing state](#feature-66--evidence-integrity-and-unambiguous-observing-state) | Preserve correct times and provenance, keep capture and guiding bounded, and make the window describe the state that is actually running | Approved items implemented |
 | [Feature-69 — Earthshine guiding, stabilisation, and glare-edge protection with an overexposed sunlit limb](#feature-69--earthshine-guiding-stabilisation-and-glare-edge-protection-with-an-overexposed-sunlit-limb) | Reliable guiding lock, automatic frame stabilisation, and false-trigger-free glare-boundary masking when the sunlit lunar crescent is heavily overexposed | Proposed |
+| [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep lunar and planetary targets centred on tracking alt-azimuth mounts despite field rotation and changing axis geometry | Draft |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -516,6 +517,43 @@ The flash detector itself and **Auto-tune** already account for this exposure re
 
 ---
 
+## Feature-71 — Guiding on alt-azimuth mounts
+
+*Initial draft proposed on 10 December 2026 (promoted from Feature-8 open decisions; work in progress).*
+
+SeleneWatch currently refuses to calibrate or guide any ASCOM mount that reports `AlignmentMode == algAltAz` ([src/mounts/ascom_mount.cpp](src/mounts/ascom_mount.cpp#L309), [src/guiding/calibrator.cpp](src/guiding/calibrator.cpp#L30)). While live software stabilisation, Sky star-drift tracking, and Lunar time-lapse / Re-sharpen rotation alignment already cope with Alt-Az field rotation, long monitoring runs and time-lapses on tracking Alt-Az mounts (such as GoTo Dobsonians, fork mounts, or harmonic/dual-mode mounts in Alt-Az mode) still drift off-sensor without guiding corrections.
+
+### Initial scope
+
+Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while preserving SeleneWatch's existing guiding safety rules (bounded corrections, automatic stop on lost lock or runaway, and no slews or unrequested tracking changes).
+
+### Key differences from equatorial guiding
+
+1. **Mount command interface:**
+   - Support ASCOM Alt-Az mounts that implement `PulseGuide` (`CanPulseGuide = true`) first, where self-terminating pulses preserve the existing crash-safe motion model.
+   - Evaluate whether a bounded `MoveAxis` fallback is needed for Alt-Az drivers that report `CanPulseGuide = false`.
+2. **Changing axis orientation and scale (field rotation & altitude):**
+   - On an Alt-Az mount, the sky rotates continuously relative to the camera, and azimuth motion shrinks with `cos(altitude)` (becoming ill-conditioned near the zenith).
+   - Keep the 2D calibration matrix current during a session (for example by gently updating axis vectors from observed pulse results, rotating/scaling from mount telemetry, or re-calibrating when drift/error cues indicate axis skew) and stop cleanly near a configurable zenith exclusion limit.
+3. **Feature lock under field rotation:**
+   - Keep `LockTracker` locked as lunar detail slowly rotates on the sensor (e.g., gradual template refresh or small-angle rotation handling); planetary `DiskCentroid` tracking is already rotation-invariant.
+4. **Clear status & safety:**
+   - Replace the blanket `alt-azimuth` refusal with explicit Alt-Az status indicators (including field-rotation / zenith warnings) while keeping all existing pulse-rate, stale-frame, and give-up safety guards active.
+
+### Open design questions
+
+- Which Alt-Az mount(s) and ASCOM drivers should be targeted first (`PulseGuide` only vs. `MoveAxis` support)?
+- Preferred strategy for tracking changing axis angles/scales over a long run (online calibration adaptation from actual pulses vs. sky-geometry model using mount Alt/Az + site latitude vs. periodic quick recalibration)?
+- Minimum/maximum altitude guard (e.g., pausing or stopping guiding above ~75–80° altitude where azimuth rates spike)?
+- Any additional ideas from the maintainer to fold in before finalizing the specification.
+
+### Validation (initial outline)
+
+- Extend `SimulatedMount` with an Alt-Az mode (field rotation + altitude-dependent azimuth rate) and add unit/integration tests covering calibration, multi-minute drift tracking under rotation, and zenith refusal.
+- Hardware check on a real tracking Alt-Az mount over ASCOM.
+
+---
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
@@ -525,7 +563,6 @@ Work that earlier features set aside. None is designed yet; each would become a 
 | Measure the flash width from the blur of the Moon's limb, instead of the typical seeing | Feature-30 | — |
 | Watch the Moon's flashes and shadows at the same time | Feature-31 | The observer's decision ("not yet") |
 | Start a session by itself: at dusk, or when the Moon rises above an altitude | Feature-32 (**Watch from dusk to dawn** removed) | The observer's interest; it would extend **Ends** |
-| Guiding on alt-azimuth mounts | Feature-8 (open decisions) | An observer with an alt-azimuth mount |
 | Binning above 1 for colour cameras (ZWO, Player One) and for QHY | Feature-10, Feature-16 | Hardware checks of the Bayer cell and the binned data |
 | A GPS time reference | Feature-10, Feature-14 | A camera or receiver with GPS |
 | One machine-readable clip record beside `event.txt` | [Project description](PROJECT_DESCRIPTION.md), open decisions | A decision on the format |
