@@ -1,6 +1,7 @@
 #include "ui/auto_tune_panel.h"
 
 #include "recording/metadata_text.h"
+#include "ui/histogram_plot.h"
 
 #include <QtCore/QSignalBlocker>
 #include <QtWidgets/QCheckBox>
@@ -84,6 +85,19 @@ AutoTunePanel::AutoTunePanel(QWidget* parent) : QWidget(parent)
     boxLayout->addLayout(boxButtons);
     area_ = wrapped(boxRow_, "autoTuneArea");
     boxLayout->addWidget(area_);
+    // Feature-74: the measured area's histogram, the aim shaded and the
+    // median marked, so a second hump (glare, sky) shows at once.
+    areaPlot_ = new HistogramPlot(boxRow_);
+    areaPlot_->setObjectName("autoTuneAreaHistogram");
+    areaPlot_->setToolTip("The samples of the measured area: the outlined earthshine, or your box alone. The shaded band "
+        "is the aim, 3-10 % of full scale, and the upright line the median, the level auto-tune reports. One hump inside "
+        "the band is the earthshine; a second, brighter hump is glare or sunlit terrain in the area.");
+    areaPlot_->setAxisLabel("ADU");
+    areaPlot_->hide();
+    boxLayout->addWidget(areaPlot_);
+    areaStats_ = wrapped(boxRow_, "autoTuneAreaStats");
+    areaStats_->hide();
+    boxLayout->addWidget(areaStats_);
     column->addWidget(boxRow_);
     connect(drawBox_, &QToolButton::toggled, this, &AutoTunePanel::drawBoxToggled);
     connect(boxOnly_, &QCheckBox::toggled, this, &AutoTunePanel::boxOnlyToggled);
@@ -368,6 +382,35 @@ void AutoTunePanel::updateButtons()
 }
 
 void AutoTunePanel::setAreaText(const QString& text) { area_->setText(text); }
+
+void AutoTunePanel::setAreaHistogram(const std::optional<AreaHistogram>& histogram, const TuneAim& aim,
+    const QString& what)
+{
+    const bool shown = histogram.has_value() && histogram->samples > 0;
+    areaPlot_->setVisible(shown);
+    areaStats_->setVisible(shown);
+    if (!shown) return;
+    const AreaHistogram& h = *histogram;
+    PreviewHistogram plot;
+    plot.binCount = std::min(static_cast<int>(h.bins.size()), PreviewHistogram::maxBins);
+    for (int i = 0; i < plot.binCount; ++i) plot.bins[static_cast<size_t>(i)] = h.bins[static_cast<size_t>(i)];
+    plot.rangeMinimum = 0;
+    plot.rangeMaximum = static_cast<int>(std::lround(h.top * h.maxCode));
+    plot.maximumCode = static_cast<int>(h.maxCode);
+    plot.sampleCount = h.samples;
+    areaPlot_->setHistogram(plot);
+    areaPlot_->setBand(std::make_pair(aim.low * h.maxCode, aim.high * h.maxCode));
+    areaPlot_->setMarker(h.median * h.maxCode);
+    const auto percent = [](double share) { return QString::number(100 * share, 'f', 1) + " %"; };
+    const QString verdict = h.median < aim.low ? "below the aim" : h.median > aim.high ? "above the aim" : "in the aim";
+    areaStats_->setText(QString("%1: median %2 of full scale, %3 (%4-%5 %). Middle 90 %: %6 to %7. At 0: %8. "
+        "Saturated: %9. %10 samples.")
+            .arg(what, percent(h.median), verdict)
+            .arg(100 * aim.low, 0, 'f', 0).arg(100 * aim.high, 0, 'f', 0)
+            .arg(percent(h.low), percent(h.high), percent(h.atZero), percent(h.atMax))
+            .arg(h.samples)
+        + (h.atZero > 0.001 ? " Pixels at 0 hide the noise: raise the Offset." : QString()));
+}
 
 void AutoTunePanel::setDrawingBox(bool on)
 {

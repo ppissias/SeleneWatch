@@ -1,9 +1,9 @@
 #include "ui/histogram_panel.h"
+#include "ui/histogram_plot.h"
 #include "display/preview_image.h"
 #include "ui/widgets/theme.h"
 #include "ui/widgets/elided_label.h"
 
-#include <QtGui/QPainter>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
@@ -19,77 +19,6 @@ QString sampleRangeText(int minimum, int maximum, const QString& atZero, int max
         .arg(minimum).arg(maximum).arg(atZero).arg(maximumCode).arg(atMaximum);
 }
 }
-
-// Paints one native-sample histogram snapshot and its selected count scale on the GUI thread.
-class HistogramPlot final : public QWidget
-{
-public:
-    explicit HistogramPlot(QWidget* parent) : QWidget(parent)
-    {
-        setMinimumHeight(82);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    }
-
-    [[nodiscard]] QSize sizeHint() const override { return {280, 90}; }
-
-    void setHistogram(const PreviewHistogram& histogram)
-    {
-        histogram_ = histogram;
-        update();
-    }
-
-    void setLogCounts(bool enabled)
-    {
-        logCounts_ = enabled;
-        update();
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        const bool nightRed = currentUiTheme() == UiTheme::NightRed;
-        painter.fillRect(rect(), nightRed ? QColor("#0b0202") : QColor("#151c27"));
-        const auto& histogram = histogram_;
-        if (!histogram.sampleCount) return;
-
-        const int labelHeight = painter.fontMetrics().height();
-        const QRectF plot = QRectF(rect()).adjusted(8, 7, -8, -labelHeight - 7);
-        if (plot.isEmpty()) return;
-        painter.setPen(nightRed ? QColor("#4d1414") : QColor("#354657"));
-        for (double fraction : {0.0, 0.5, 1.0})
-        {
-            const double y = plot.top() + fraction * plot.height();
-            painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
-        }
-        const uint64_t maximum = *std::max_element(histogram.bins.begin(), histogram.bins.begin() + histogram.binCount);
-        const auto scale = [this](uint64_t count) {
-            const double value = static_cast<double>(count);
-            return logCounts_ ? std::log1p(value) : value;
-        };
-        const double top = scale(maximum);
-        const double step = plot.width() / histogram.binCount;
-        const QColor barColor = nightRed ? QColor("#cc2e2e") : QColor("#65d5bd");
-        for (int i = 0; i < histogram.binCount; ++i)
-        {
-            const uint64_t count = histogram.bins[static_cast<size_t>(i)];
-            if (count == 0) continue;
-            const double h = std::max(1.0, plot.height() * scale(count) / top);
-            painter.fillRect(QRectF(plot.left() + i * step, plot.bottom() - h, std::max(1.0, step), h), barColor);
-        }
-
-        painter.setPen(nightRed ? QColor("#e65555") : QColor("#dbe4ed"));
-        const QRectF labels(plot.left(), plot.bottom() + 2, plot.width(), labelHeight);
-        painter.drawText(labels, Qt::AlignLeft, QString::number(histogram.rangeMinimum));
-        if (histogram.rangeMaximum != histogram.rangeMinimum)
-            painter.drawText(labels, Qt::AlignRight, QString::number(histogram.rangeMaximum));
-        painter.drawText(labels, Qt::AlignHCenter, "Native ADU");
-    }
-
-private:
-    PreviewHistogram histogram_;
-    bool logCounts_{true};
-};
 
 HistogramPanel::HistogramPanel(QWidget* parent) : QWidget(parent)
 {

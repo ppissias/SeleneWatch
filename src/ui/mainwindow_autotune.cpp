@@ -237,16 +237,19 @@ void MainWindow::updateEarthshineArea()
     if (!shown)
     {
         ui_->previewWidget->setTuneArea({}, 1, std::nullopt);
+        updateAutoTuneHistogram(true);
         return;
     }
     if (!latestFrame_)
     {
         ui_->previewWidget->setTuneArea({}, 1, earthshineBox_);
         autoTunePanel_->setAreaText("The area is found once frames arrive.");
+        updateAutoTuneHistogram(true);
         return;
     }
     const QRect box = *earthshineBox_;
     earthshineArea_ = findEarthshine(*latestFrame_, {box.x(), box.y(), box.width(), box.height()});
+    updateAutoTuneHistogram(true);
     if (autoTunePanel_->boxOnly())
     {
         ui_->previewWidget->setTuneArea({}, 1, box);
@@ -272,6 +275,26 @@ void MainWindow::updateEarthshineArea()
         : QString("Earthshine area: %1 % of the frame, outlined on the preview. The box is at %2 % of full scale, the sky "
             "beyond the Moon's edge at %3 %. If the outline is wrong, draw the box again or measure only your box.")
               .arg(100 * area.shareOfFrame, 0, 'f', 0).arg(100 * area.boxLevel, 0, 'f', 1).arg(100 * area.skyLevel, 0, 'f', 1));
+}
+
+// Feature-74: the histogram of exactly what auto-tune measures (the outlined
+// earthshine, or the box alone), from the latest frame, at most every 300 ms.
+void MainWindow::updateAutoTuneHistogram(bool force)
+{
+    if (!autoTunePanel_) return;
+    const bool shown = autoTuneShown() && autoTuneWorkflow() == TuneWorkflow::MoonFlashes && earthshineBox_ && latestFrame_;
+    const TuneAim aim = tuneAim(TuneWorkflow::MoonFlashes);
+    if (!shown)
+    {
+        autoTunePanel_->setAreaHistogram(std::nullopt, aim, {});
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (!force && now - lastAutoTuneHistogramTime_ < std::chrono::milliseconds{300}) return;
+    lastAutoTuneHistogramTime_ = now;
+    const bool boxAlone = autoTunePanel_->boxOnly() || earthshineArea_.columns == 0 || earthshineArea_.boxOnly;
+    autoTunePanel_->setAreaHistogram(areaHistogram(*latestFrame_, autoTuneArea(), aim.high), aim,
+        boxAlone ? "Your box" : "The earthshine area");
 }
 
 TuneArea MainWindow::autoTuneArea() const

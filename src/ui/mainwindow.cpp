@@ -4770,6 +4770,7 @@ void MainWindow::showLatestFrame()
         }
         renderPreview();
         updateHistogram();
+        updateAutoTuneHistogram();
         onLunarAtlasFrame(frame);
         // Feature-26: the earthshine area, once a frame arrives after the box was drawn.
         if (autoTunePanel_ && earthshineBox_ && earthshineArea_.columns == 0) updateEarthshineArea();

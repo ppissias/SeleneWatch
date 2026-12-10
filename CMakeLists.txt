@@ -239,7 +239,7 @@ add_library(selenewatch_ui STATIC
     src/ui/capture_storage_dialog.h src/ui/capture_storage_dialog.cpp
     src/ui/batch_scan_dialog.h src/ui/batch_scan_dialog.cpp
     src/ui/display_panel.h src/ui/display_panel.cpp src/ui/guiding_panel.h src/ui/guiding_panel.cpp
-    src/ui/histogram_panel.h src/ui/histogram_panel.cpp src/ui/timelapse_panel.h src/ui/timelapse_panel.cpp
+    src/ui/histogram_panel.h src/ui/histogram_panel.cpp src/ui/histogram_plot.h src/ui/histogram_plot.cpp src/ui/timelapse_panel.h src/ui/timelapse_panel.cpp
     src/ui/lunar_atlas_client.h src/ui/lunar_atlas_client.cpp src/ui/lunar_atlas_panel.h src/ui/lunar_atlas_panel.cpp
     src/ui/preview_widget.h src/ui/preview_widget.cpp
     src/ui/session_end_dialog.h src/ui/session_end_dialog.cpp src/ui/site_dialog.h src/ui/site_dialog.cpp
@@ -396,6 +396,7 @@ set_tests_properties(darkening PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen
 
 add_executable(SeleneWatchAutoTuneTests tests/auto_tune_tests.cpp)
 target_link_libraries(SeleneWatchAutoTuneTests PRIVATE selenewatch_core Qt6::Test)
+target_compile_definitions(SeleneWatchAutoTuneTests PRIVATE SELENEWATCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 selenewatch_compile_options(SeleneWatchAutoTuneTests)
 add_test(NAME auto_tune COMMAND SeleneWatchAutoTuneTests -o -,tap)
 

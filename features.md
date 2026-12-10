@@ -570,6 +570,8 @@ An area measurement already exists, but only inside the Auto-tune window and onl
 
 Setting an ROI on the camera works as a workaround, but it changes what is recorded.
 
+Since Feature-74 (2026.12-02) the Auto-tune window shows a histogram of the earthshine area for impact flashes, from `areaHistogram` in [src/autotune/auto_tune.h](src/autotune/auto_tune.h), and the plot it uses is shared ([src/ui/histogram_plot.h](src/ui/histogram_plot.h)). The Measure box would reuse both.
+
 Observers also choose their nights by the Moon's phase, from about 10% lit to 50% or more depending on the telescope. SeleneWatch computes the illuminated fraction for Lunar Atlas solves (`computeLunarEphemeris`, `phaseFraction` in [src/display/local_lunar_solver.h](src/display/local_lunar_solver.h)) but shows it nowhere while watching.
 
 ### Proposal

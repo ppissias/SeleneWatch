@@ -56,6 +56,22 @@ struct BrightnessSample
 // None when the area has no samples in this frame (a fully masked sky).
 [[nodiscard]] std::optional<BrightnessSample> measureBrightness(const Frame& frame, const TuneArea& area, bool brightest);
 
+// Feature-74: the measured area's distribution for the auto-tune window,
+// from the very samples measureBrightness reads, so its median is the level.
+struct AreaHistogram
+{
+    std::vector<uint32_t> bins;         // Equal widths from 0 to top.
+    double top{1};                      // Share of full scale where the last bin ends.
+    double maxCode{255};
+    double low{0}, median{0}, high{0};  // 5th, 50th and 95th percentiles, shares of full scale.
+    double atZero{0}, atMax{0};         // Shares of the samples.
+    size_t samples{0};
+};
+// None when the area has no samples. The bins reach past both the aim's top
+// (aimHigh, a share of full scale) and the area's brightest samples.
+[[nodiscard]] std::optional<AreaHistogram> areaHistogram(const Frame& frame, const TuneArea& area, double aimHigh,
+    int bins = 100);
+
 // Feature-34: the area's temporal noise. Each sampled pixel's standard
 // deviation over the frames added, and the median over the pixels, as a
 // share of full scale. At most about 4096 pixels, spread evenly over the

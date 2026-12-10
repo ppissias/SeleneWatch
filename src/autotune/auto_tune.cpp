@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 
 namespace {
@@ -146,7 +147,18 @@ TuneArea skyArea(const DetectionMask& mask, int width, int height)
     return area;
 }
 
-std::optional<BrightnessSample> measureBrightness(const Frame& frame, const TuneArea& area, bool brightest)
+namespace {
+
+// The samples an area's brightness is measured from: at most about 16384,
+// spread evenly over the area.
+struct AreaSamples
+{
+    std::vector<double> values;
+    size_t atZero{0}, atMax{0};
+    double maxCode{255};
+};
+
+std::optional<AreaSamples> sampleArea(const Frame& frame, const TuneArea& area)
 {
     if (!frameIsWhole(frame) || !area.fits(frame)) return std::nullopt;
     const Samples samples(frame);
@@ -154,26 +166,62 @@ std::optional<BrightnessSample> measureBrightness(const Frame& frame, const Tune
     const size_t inside = area.wholeFrame() ? pixels
         : static_cast<size_t>(std::count_if(area.inside.begin(), area.inside.end(), [](uint8_t v) { return v != 0; }));
     if (inside == 0) return std::nullopt;
-    // At most about 16384 samples, spread evenly over the area.
     const size_t step = std::max(size_t{1}, inside / 16384);
-    std::vector<double> values;
-    values.reserve(std::min(inside, size_t{16384}) + 1);
-    size_t seen = 0, atZero = 0, atMax = 0;
+    AreaSamples out;
+    out.maxCode = samples.maxCode;
+    out.values.reserve(std::min(inside, size_t{16384}) + 1);
+    size_t seen = 0;
     for (size_t i = 0; i < pixels; ++i)
     {
         if (!area.wholeFrame() && !area.inside[i]) continue;
         if (seen++ % step) continue;
         const double value = samples.at(i);
-        values.push_back(value);
-        if (value <= 0) ++atZero;
-        if (value >= samples.maxCode) ++atMax;
+        out.values.push_back(value);
+        if (value <= 0) ++out.atZero;
+        if (value >= samples.maxCode) ++out.atMax;
     }
+    return out;
+}
+
+} // namespace
+
+std::optional<BrightnessSample> measureBrightness(const Frame& frame, const TuneArea& area, bool brightest)
+{
+    auto sampled = sampleArea(frame, area);
+    if (!sampled) return std::nullopt;
+    std::vector<double>& values = sampled->values;
     BrightnessSample result;
     result.samples = values.size();
-    result.atZero = static_cast<double>(atZero) / static_cast<double>(values.size());
-    result.atMax = static_cast<double>(atMax) / static_cast<double>(values.size());
-    result.level = percentile(values, brightest ? 0.999 : 0.5) / samples.maxCode;
+    result.atZero = static_cast<double>(sampled->atZero) / static_cast<double>(values.size());
+    result.atMax = static_cast<double>(sampled->atMax) / static_cast<double>(values.size());
+    result.level = percentile(values, brightest ? 0.999 : 0.5) / sampled->maxCode;
     return result;
+}
+
+std::optional<AreaHistogram> areaHistogram(const Frame& frame, const TuneArea& area, double aimHigh, int bins)
+{
+    auto sampled = sampleArea(frame, area);
+    if (!sampled || bins < 1) return std::nullopt;
+    std::vector<double>& values = sampled->values;
+    const double maxCode = sampled->maxCode;
+    AreaHistogram out;
+    out.maxCode = maxCode;
+    out.samples = values.size();
+    out.atZero = static_cast<double>(sampled->atZero) / static_cast<double>(values.size());
+    out.atMax = static_cast<double>(sampled->atMax) / static_cast<double>(values.size());
+    out.low = percentile(values, 0.05) / maxCode;
+    out.median = percentile(values, 0.5) / maxCode;
+    out.high = percentile(values, 0.95) / maxCode;
+    const double brightest = percentile(values, 0.995) / maxCode;
+    out.top = std::clamp(std::max(1.5 * aimHigh, 1.1 * brightest), 1.0 / maxCode, 1.0);
+    out.bins.assign(static_cast<size_t>(bins), 0);
+    for (const double value : values)
+    {
+        const double share = value / maxCode / out.top;
+        const int bin = std::clamp(static_cast<int>(share * bins), 0, bins - 1);
+        ++out.bins[static_cast<size_t>(bin)];
+    }
+    return out;
 }
 
 void TemporalNoise::add(const Frame& frame, const TuneArea& area)
@@ -233,6 +281,42 @@ TuneArea EarthshineArea::pixels(int width, int height) const
         }
     return area;
 }
+
+namespace {
+
+// Each cell's distance, in cells, to the nearest marked cell: a two-pass
+// chamfer transform, within 8 % of the straight-line distance.
+std::vector<double> cellDistances(const std::vector<uint8_t>& marked, int columns, int rows)
+{
+    constexpr double diagonal = 1.41421356;
+    std::vector<double> d(marked.size(), std::numeric_limits<double>::infinity());
+    for (size_t i = 0; i < marked.size(); ++i)
+        if (marked[i]) d[i] = 0;
+    const auto at = [&](int c, int r) -> double& { return d[static_cast<size_t>(r) * columns + c]; };
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < columns; ++c)
+        {
+            double& v = at(c, r);
+            if (c > 0) v = std::min(v, at(c - 1, r) + 1);
+            if (r == 0) continue;
+            v = std::min(v, at(c, r - 1) + 1);
+            if (c > 0) v = std::min(v, at(c - 1, r - 1) + diagonal);
+            if (c + 1 < columns) v = std::min(v, at(c + 1, r - 1) + diagonal);
+        }
+    for (int r = rows - 1; r >= 0; --r)
+        for (int c = columns - 1; c >= 0; --c)
+        {
+            double& v = at(c, r);
+            if (c + 1 < columns) v = std::min(v, at(c + 1, r) + 1);
+            if (r + 1 == rows) continue;
+            v = std::min(v, at(c, r + 1) + 1);
+            if (c + 1 < columns) v = std::min(v, at(c + 1, r + 1) + diagonal);
+            if (c > 0) v = std::min(v, at(c - 1, r + 1) + diagonal);
+        }
+    return d;
+}
+
+} // namespace
 
 EarthshineArea findEarthshine(const Frame& frame, const PixelBox& box)
 {
@@ -314,7 +398,62 @@ EarthshineArea findEarthshine(const Frame& frame, const PixelBox& box)
                 && mean[static_cast<size_t>(row) * area.columns + column] < low;
     if (!(sky < 0.6 * boxMean) || !skyAtBorder)
         return useBox("No darker sky beyond the Moon's edge is in view: measuring the box alone.");
-    const auto earthshine = [&](size_t cell) { return !saturated[cell] && mean[cell] >= low && mean[cell] <= high; };
+
+    // Feature-74: optics scatter the sunlit side's light into a halo that
+    // fades into the sky. At some distance from the sunlit side the halo is
+    // as bright as the earthshine, and a ring of it would join the area all
+    // round the crescent. So each cell is compared with the sky and glare at
+    // its own distance from the cells too bright to be earthshine: the
+    // darkest tenth of the cells at that distance, which never rises farther
+    // out. Without a halo that floor is the sky, as before.
+    std::vector<uint8_t> bright(cellTotal, 0);
+    bool anyBright = false;
+    for (size_t i = 0; i < cellTotal; ++i)
+        if (saturated[i] || mean[i] > high) bright[i] = 1, anyBright = true;
+    const std::vector<double> distance = anyBright ? cellDistances(bright, area.columns, area.rows) : std::vector<double>{};
+    std::vector<double> floorAt;
+    if (anyBright)
+    {
+        int farthest = 0;
+        for (size_t i = 0; i < cellTotal; ++i)
+            if (!bright[i]) farthest = std::max(farthest, static_cast<int>(std::lround(distance[i])));
+        std::vector<std::vector<double>> rings(static_cast<size_t>(farthest) + 1);
+        for (size_t i = 0; i < cellTotal; ++i)
+            if (!bright[i]) rings[static_cast<size_t>(std::lround(distance[i]))].push_back(mean[i]);
+        floorAt.assign(rings.size(), std::numeric_limits<double>::infinity());
+        double previous = std::numeric_limits<double>::infinity();
+        for (size_t d = 1; d < rings.size(); ++d)
+        {
+            if (rings[d].size() >= 8) previous = std::min(previous, percentile(rings[d], 0.1));
+            floorAt[d] = previous;
+        }
+        // Distances nearer than the first well-filled ring take its floor.
+        const auto first = std::find_if(floorAt.begin(), floorAt.end(), [](double v) { return std::isfinite(v); });
+        const double nearest = first == floorAt.end() ? sky : *first;
+        for (double& value : floorAt)
+            if (!std::isfinite(value)) value = nearest;
+    }
+    const auto floorOf = [&](size_t cell) {
+        if (!anyBright) return sky;
+        const auto d = static_cast<size_t>(std::lround(distance[cell]));
+        return floorAt[std::min(d, floorAt.size() - 1)];
+    };
+    std::vector<double> boxContrasts, boxGlare;
+    for (size_t cell : boxCells)
+    {
+        boxContrasts.push_back(mean[cell] - floorOf(cell));
+        boxGlare.push_back(floorOf(cell) - sky);
+    }
+    const double contrast = percentile(boxContrasts, 0.5);
+    const double glareAtBox = percentile(boxGlare, 0.5);
+    if (!(contrast > 0))
+        return useBox("The box is no brighter than the sky and glare around it: draw it on the earthshine.");
+    const auto earthshine = [&](size_t cell) {
+        if (bright[cell]) return false;
+        const double floor = floorOf(cell);
+        const double above = mean[cell] - floor;
+        return above >= 0.5 * contrast && above <= 3.0 * contrast && floor - sky <= 0.5 * contrast;
+    };
     std::vector<size_t> pending;
     for (size_t cell : boxCells)
         if (earthshine(cell) && !area.cells[cell]) { area.cells[cell] = 1; pending.push_back(cell); }
@@ -335,7 +474,9 @@ EarthshineArea findEarthshine(const Frame& frame, const PixelBox& box)
     area.cellCount = static_cast<int>(std::count(area.cells.begin(), area.cells.end(), uint8_t{1}));
     area.shareOfFrame = static_cast<double>(area.cellCount) / static_cast<double>(cellTotal);
     if (area.cellCount < static_cast<int>(boxCells.size()))
-        return useBox("The earthshine could not be told from its surroundings: measuring the box alone.");
+        return useBox(glareAtBox > 0.5 * contrast
+            ? "The box is in the glare beside the sunlit side: draw it farther from the crescent. Measuring the box alone."
+            : "The earthshine could not be told from its surroundings: measuring the box alone.");
     if (area.shareOfFrame > 0.9)
         return useBox("The area would cover nearly the whole frame: measuring the box alone.");
     return area;

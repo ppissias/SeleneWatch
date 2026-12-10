@@ -8,6 +8,7 @@
 #include <optional>
 #include <vector>
 
+class HistogramPlot;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -53,6 +54,9 @@ public:
 
     // Moon flashes: what the earthshine area is, or why only the box is measured.
     void setAreaText(const QString& text);
+    // Feature-74: the measured area's histogram and statistics against the
+    // aim; what names the area. Hidden without a histogram.
+    void setAreaHistogram(const std::optional<AreaHistogram>& histogram, const TuneAim& aim, const QString& what);
     void setDrawingBox(bool on);
     [[nodiscard]] bool boxOnly() const;
     // Sky: the longest exposure auto-tune uses, in microseconds. Feature-35:
@@ -126,6 +130,8 @@ private:
     QToolButton* drawBox_;
     QCheckBox* boxOnly_;
     QLabel* area_;
+    HistogramPlot* areaPlot_;
+    QLabel* areaStats_;
     QPushButton* tuneCamera_;
     QPushButton* restoreCamera_;
     QLabel* cameraRounds_;

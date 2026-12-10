@@ -3,6 +3,8 @@
 #include "session/blip_injector.h"
 #include "detection/flash_detector.h"
 
+#include <QtCore/QFile>
+#include <QtCore/QtEndian>
 #include <QtTest/QTest>
 
 #include <cmath>
@@ -288,6 +290,9 @@ class AutoTuneTest : public QObject
 private slots:
     void brightnessIsMeasuredOverTheArea();
     void theEarthshineAreaGrowsFromTheBox();
+    void theEarthshineAreaLeavesTheGlareHaloOut();
+    void aRealCrescentsGlareHaloIsLeftOut();
+    void theAreaHistogramShowsTheMeasuredSamples();
     void aTightCropMeasuresTheBoxAlone();
     void eachWorkflowReachesItsAim();
     void theMoonKeepsItsExposureForFlashesAndUsesGain();
@@ -500,6 +505,152 @@ void AutoTuneTest::theEarthshineAreaGrowsFromTheBox()
     QVERIFY(earthshine > 0.8 * allEarthshine);
     const auto measured = measureBrightness(*moon, pixels, false);
     QVERIFY(measured && std::abs(measured->level - 16.0 / 255) < 0.005);
+}
+
+// Feature-74: a crescent whose glare spreads into the sky as real optics
+// scatter it. 320 x 240: the Moon of radius 100 at (160, 120), sunlit beyond
+// x = 205 and saturated; earthshine at 16 on a sky at 4; and a halo of
+// 150 * exp(-d / 16) at a distance d from the sunlit side, everywhere else.
+// A ring of that halo is as bright as the earthshine.
+struct HaloCrescent
+{
+    static constexpr int width = 320, height = 240;
+    std::vector<double> halo;  // The glare alone.
+    std::vector<uint8_t> moon; // 1 earthshine, 2 sunlit, 0 sky.
+    std::shared_ptr<Frame> frame;
+    HaloCrescent()
+    {
+        const size_t pixels = static_cast<size_t>(width) * height;
+        moon.assign(pixels, 0);
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+                if (std::hypot(x - 160.0, y - 120.0) <= 100)
+                    moon[static_cast<size_t>(y) * width + x] = x > 205 ? 2 : 1;
+        // Distance to the sunlit side: a two-pass city-block transform is enough here.
+        std::vector<double> d(pixels, 1e9);
+        for (size_t i = 0; i < pixels; ++i) if (moon[i] == 2) d[i] = 0;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+            {
+                double& v = d[static_cast<size_t>(y) * width + x];
+                if (x > 0) v = std::min(v, d[static_cast<size_t>(y) * width + x - 1] + 1);
+                if (y > 0) v = std::min(v, d[static_cast<size_t>(y - 1) * width + x] + 1);
+            }
+        for (int y = height - 1; y >= 0; --y)
+            for (int x = width - 1; x >= 0; --x)
+            {
+                double& v = d[static_cast<size_t>(y) * width + x];
+                if (x + 1 < width) v = std::min(v, d[static_cast<size_t>(y) * width + x + 1] + 1);
+                if (y + 1 < height) v = std::min(v, d[static_cast<size_t>(y + 1) * width + x] + 1);
+            }
+        halo.resize(pixels);
+        frame = std::make_shared<Frame>();
+        frame->width = width;
+        frame->height = height;
+        frame->data.resize(pixels);
+        for (size_t i = 0; i < pixels; ++i)
+        {
+            halo[i] = moon[i] == 2 ? 0 : 150 * std::exp(-d[i] / 16);
+            const double value = moon[i] == 2 ? 255 : (moon[i] == 1 ? 16 : 4) + halo[i];
+            frame->data[i] = static_cast<uint8_t>(std::clamp(std::lround(value), 0L, 255L));
+        }
+    }
+};
+
+void AutoTuneTest::theEarthshineAreaLeavesTheGlareHaloOut()
+{
+    const HaloCrescent scene;
+    const EarthshineArea area = findEarthshine(*scene.frame, {90, 100, 32, 40});
+    QVERIFY2(!area.boxOnly, area.problem.c_str());
+    const TuneArea pixels = area.pixels(scene.width, scene.height);
+    int inside = 0, earthshine = 0, sky = 0, clearEarthshine = 0, clearInside = 0;
+    for (size_t i = 0; i < pixels.inside.size(); ++i)
+    {
+        const bool clear = scene.moon[i] == 1 && scene.halo[i] < 3;
+        clearEarthshine += clear;
+        if (!pixels.inside[i]) continue;
+        ++inside;
+        earthshine += scene.moon[i] == 1;
+        sky += scene.moon[i] == 0;
+        clearInside += clear;
+        QVERIFY(scene.moon[i] != 2);
+    }
+    // Before Feature-74 the area followed the halo ring round the crescent
+    // into the sky beyond it.
+    QVERIFY2(sky < 0.05 * inside && earthshine > 0.9 * inside,
+        qPrintable(QString("earthshine %1, sky %2 of %3").arg(earthshine).arg(sky).arg(inside)));
+    // Nearly all the earthshine clear of the glare is in it.
+    QVERIFY2(clearInside > 0.85 * clearEarthshine, qPrintable(QString("%1 of %2").arg(clearInside).arg(clearEarthshine)));
+    const auto measured = measureBrightness(*scene.frame, pixels, false);
+    QVERIFY(measured && std::abs(measured->level - 16.0 / 255) < 0.01);
+}
+
+// Feature-74: the recording the halo ring was seen on (a crescent with
+// earthshine at about 4 % and a saturated, glaring sunlit side, 512 x 512,
+// 16 bits). Kept locally in test_data; skipped where it is absent.
+void AutoTuneTest::aRealCrescentsGlareHaloIsLeftOut()
+{
+    QFile file(QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/earthshine_crescent_glare.ser"));
+    if (!file.open(QIODevice::ReadOnly)) QSKIP("test_data/earthshine_crescent_glare.ser is not present.");
+    const QByteArray header = file.read(178);
+    const auto word = [&](int at) { return qFromLittleEndian<qint32>(header.constData() + at); };
+    const int width = word(26), height = word(30);
+    QCOMPARE(word(34), 16);
+    auto frame = std::make_shared<Frame>();
+    frame->width = width;
+    frame->height = height;
+    frame->format = PixelFormat::Mono16;
+    frame->significantBits = 16;
+    const QByteArray bytes = file.read(static_cast<qint64>(width) * height * 2);
+    QCOMPARE(bytes.size(), width * height * 2);
+    frame->data.assign(bytes.begin(), bytes.end());
+
+    // The observer's box on the earthshine, left of the crescent.
+    const EarthshineArea area = findEarthshine(*frame, {150, 200, 70, 150});
+    QVERIFY2(!area.boxOnly, area.problem.c_str());
+    // The saturated crescent's leftmost column: nothing to its right may be
+    // earthshine. Before Feature-74 the area wrapped round the crescent.
+    int crescentLeft = width;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if (qFromLittleEndian<quint16>(bytes.constData() + 2 * (static_cast<qsizetype>(y) * width + x)) == 65535)
+                crescentLeft = std::min(crescentLeft, x);
+    QVERIFY(crescentLeft < width);
+    const TuneArea pixels = area.pixels(width, height);
+    int inside = 0, beyond = 0;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if (pixels.inside[static_cast<size_t>(y) * width + x]) { ++inside; beyond += x > crescentLeft; }
+    QVERIFY2(beyond == 0 && inside > 9'000 && inside < 40'000,
+        qPrintable(QString("%1 pixels, %2 beyond the crescent's left edge at x = %3").arg(inside).arg(beyond).arg(crescentLeft)));
+}
+
+void AutoTuneTest::theAreaHistogramShowsTheMeasuredSamples()
+{
+    const HaloCrescent scene;
+    const EarthshineArea area = findEarthshine(*scene.frame, {90, 100, 32, 40});
+    const TuneArea pixels = area.pixels(scene.width, scene.height);
+    const auto histogram = areaHistogram(*scene.frame, pixels, 0.10);
+    const auto measured = measureBrightness(*scene.frame, pixels, false);
+    QVERIFY(histogram && measured);
+    // The same samples: the median is the measured level.
+    QCOMPARE(histogram->median, measured->level);
+    QCOMPARE(histogram->samples, measured->samples);
+    QCOMPARE(histogram->atZero, measured->atZero);
+    uint64_t counted = 0;
+    for (const uint32_t count : histogram->bins) counted += count;
+    QCOMPARE(counted, static_cast<uint64_t>(histogram->samples));
+    QCOMPARE(histogram->bins.size(), size_t{100});
+    // The bins reach past the aim's top, and the percentiles are in order.
+    QVERIFY(histogram->top >= 0.15 && histogram->top <= 1.0);
+    QVERIFY(histogram->low <= histogram->median && histogram->median <= histogram->high);
+    // A saturated area reaches full scale.
+    const auto sunlit = areaHistogram(*scene.frame, {}, 0.10);
+    QVERIFY(sunlit && sunlit->top == 1.0 && sunlit->atMax > 0);
+    // No samples, no histogram.
+    TuneArea none = pixels;
+    std::fill(none.inside.begin(), none.inside.end(), uint8_t{0});
+    QVERIFY(!areaHistogram(*scene.frame, none, 0.10));
 }
 
 void AutoTuneTest::aTightCropMeasuresTheBoxAlone()

@@ -262,6 +262,8 @@ private:
     // Where a test flash goes: the clicked pixel, the earthshine box, or the measured area.
     [[nodiscard]] QPoint tuneFlashPoint() const;
     void updateEarthshineArea();
+    // Feature-74: the measured earthshine area's histogram in the auto-tune window.
+    void updateAutoTuneHistogram(bool force = false);
     [[nodiscard]] bool autoTuneMeasuring() const;
     [[nodiscard]] bool autoTuneShown() const;
     [[nodiscard]] TuneWorkflow autoTuneWorkflow() const;
@@ -528,6 +530,7 @@ private:
     int frameShortSide_{0};
     FramePtr latestFrame_;
     std::chrono::steady_clock::time_point lastHistogramTime_{};
+    std::chrono::steady_clock::time_point lastAutoTuneHistogramTime_{};
     // Feature-16: each camera family's panel and dock, in the Source list's
     // order. The panels hold their SDK boundaries.
     struct CameraFamily

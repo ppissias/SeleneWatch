@@ -177,6 +177,7 @@ private slots:
     void cameraSlidersSetTheBoxAndReachTheCameraOnce();
     void autoTuneTunesTheCameraLiveThenWatchesK();
     void autoTuneOutlinesTheEarthshineBox();
+    void autoTuneOnARealCrescentShowsTheEarthshineHistogram();
     void autoTuneSuggestsTheMinimumPatchForFlashes();
     void aDragDrawsOnlyWhatWasChosen();
     void sitePresetsSaveLoadAndDelete();
@@ -1918,6 +1919,15 @@ void UiTest::autoTuneOutlinesTheEarthshineBox()
     QTRY_VERIFY_WITH_TIMEOUT(panel->findChild<QLabel*>("autoTuneArea")->text().contains("box alone"), 3000);
     QTRY_VERIFY_WITH_TIMEOUT(tune->isEnabled(), 3000);
     QCOMPARE(QSettings().value("autotune/earthshineBox").toRect(), QRect(40, 20, 24, 16));
+    // Feature-74: the box's histogram and statistics, against the 3-10 % aim.
+    // The fake camera's fixed 41 % is above it.
+    auto* areaPlot = panel->findChild<QWidget*>("autoTuneAreaHistogram");
+    auto* areaStats = panel->findChild<QLabel*>("autoTuneAreaStats");
+    QVERIFY(areaPlot && areaStats);
+    QTRY_VERIFY_WITH_TIMEOUT(areaPlot->isVisible() && areaStats->isVisible(), 3000);
+    QVERIFY2(areaStats->text().startsWith("Your box: median") && areaStats->text().contains("above the aim (3-10 %)")
+        && areaStats->text().contains("samples."), qPrintable(areaStats->text()));
+    QVERIFY(!areaPlot->toolTip().isEmpty());
     tune->click();
     // The fake camera's fixed 41 % is far above the earthshine's 3-10 %: the
     // exposure is brought into 10-40 ms first, then the gain goes to its
@@ -5303,6 +5313,33 @@ void UiTest::cameraToolToggleResetLayoutAndRecordingPreviewFirst()
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 4000);
     QVERIFY(tlPrimary->isHidden());
     QVERIFY(!tlSidebar->isEnabled());
+}
+
+// Feature-74: on the recording where auto-tune's earthshine outline followed
+// the crescent's glare halo, the outline stays on the earthshine and the
+// window shows its histogram in the aim. Kept locally in test_data.
+void UiTest::autoTuneOnARealCrescentShowsTheEarthshineHistogram()
+{
+    const QString serPath = QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/earthshine_crescent_glare.ser");
+    if (!QFileInfo::exists(serPath)) QSKIP("test_data/earthshine_crescent_glare.ser is not present.");
+    QTemporaryDir directory;
+    MainWindow window(nullptr, directory.path());
+    window.selectRecording(serPath);
+    window.show();
+    window.findChild<QPushButton*>("autoTuneButton")->click();
+    auto* panel = window.findChild<AutoTunePanel*>();
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("captureModeLabel")->text().contains("PREVIEW"), 5000);
+    window.setEarthshineBox(QRect(150, 200, 70, 150));
+    auto* area = panel->findChild<QLabel*>("autoTuneArea");
+    auto* stats = panel->findChild<QLabel*>("autoTuneAreaStats");
+    QTRY_VERIFY2_WITH_TIMEOUT(area->text().startsWith("Earthshine area:"), qPrintable(area->text()), 5000);
+    QTRY_VERIFY2_WITH_TIMEOUT(stats->isVisible() && stats->text().startsWith("The earthshine area: median")
+        && stats->text().contains("in the aim"), qPrintable(stats->text()), 5000);
+    // This recording's black level clips: about a sixth of the area is at 0.
+    QVERIFY2(stats->text().endsWith("raise the Offset."), qPrintable(stats->text()));
+    window.findChild<QPushButton*>("stopButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
 }
 
 void UiTest::recordingLocksTheLiveCamera()
