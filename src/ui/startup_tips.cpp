@@ -293,8 +293,8 @@ const std::vector<StartupTip>& allStartupTips()
             kSectionTimelapseTransits
         },
         {
-            "Non-destructive re-sharpening & cloud levelling",
-            "After any time-lapse, open <b>Results &rarr; Re-sharpen time-lapse&hellip;</b> to compare synchronized "
+            "Process saved stacks and level brightness",
+            "After capture, open <b>Results &rarr; Process time-lapse&hellip;</b> to compare synchronized "
             "<b>Before</b> and <b>After</b> views while adjusting sharpening, tone mapping, and <b>Brightness "
             "levelling</b> (including <b>Global + patchy</b> for thin passing clouds) without altering your raw "
             "<code>stacks/</code> FITS files.",
@@ -302,14 +302,14 @@ const std::vector<StartupTip>& allStartupTips()
         },
         {
             "Drop cloudy stacks & inspect every cut",
-            "In <b>Re-sharpen time-lapse&hellip;</b>, use the quality filter (<b>Local rolling median</b> drops "
+            "In <b>Process time-lapse&hellip;</b>, use the quality filter (<b>Local rolling median</b> drops "
             "sudden cloudy dips without penalizing slow altitude drift) and step through rejected frames with "
             "<b>Dropped</b>&mdash;or open the stack quality list to override individual stacks before rebuilding.",
             kSectionTimelapseImprove
         },
         {
             "Lossless SER export for SER Player",
-            "Tick <b>SER</b> under <b>Output</b> in <b>Time-lapse</b> or <b>Re-sharpen</b> to export "
+            "Tick <b>SER</b> under <b>Formats</b> in <b>Process time-lapse</b> to export "
             "<code>timelapse.ser</code> with real per-frame UTC timestamps. By default it writes linear 16-bit mono "
             "(or 24-bit RGB) for further processing in SER Player, or tick <b>Stretch SER (match MP4)</b> for a "
             "ready-to-view stretched video.",

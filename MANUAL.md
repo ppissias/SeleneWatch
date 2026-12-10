@@ -93,7 +93,7 @@ SeleneWatch is always in one of these modes:
 
 **The panels.** The right sidebar holds the active mode's panel (**Detection**, **Time-lapse**, or **Lunar Atlas**) plus the optional **Histogram** below it. **Camera**, **Guiding**, and **Display** open as floating tool windows from the top **Tools** buttons (or the **View** menu) and can be dragged to dock if you prefer. Clip timing (**Pre-event history**, **Quiet tail**, **Maximum after trigger**), **RAM ceiling**, and **Disk reserve** live under **Settings → Capture & storage…**. The **View** menu also chooses the theme (**Dark**, **Red night vision** or **System**) and resets the layout. SeleneWatch remembers the window's layout, size and theme.
 
-**The menus.** **Session** holds actions for the run in progress, such as scheduling a recording or opening the phone status page. **Results** opens reports and the output folder, re-sharpens a finished time-lapse, and batch-scans saved recordings. **Settings** holds persistent choices for the site and instrument, output folder, capture and storage, and camera support.
+**The menus.** **Session** holds actions for the run in progress, such as scheduling a recording or opening the phone status page. **Results** opens reports and the output folder, opens a finished time-lapse for processing, and batch-scans saved recordings. **Settings** holds persistent choices for the site and instrument, output folder, capture and storage, and camera support.
 
 **Help on every control.** Point at a control for its explanation, or click the small **ⓘ** beside it. **Help → User Manual** (`F1`) opens this manual.
 
@@ -312,7 +312,7 @@ What both share:
 
 Shadows lengthen across craters near the terminator, Jupiter turns in ten hours, its moons move from night to night. A time-lapse shows changes too slow to see at the eyepiece.
 
-For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Target preset** in **Time-lapse**. Set the camera on a tripod or switch off mount tracking and guiding, then frame the scene in Preview and click **Start time-lapse**. The video is built when the time-lapse ends. [Time-lapse while monitoring](#2-watching-the-sky) is also available on the slow sky watch.
+For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Target preset** in **Time-lapse**. Set the camera on a tripod or switch off mount tracking and guiding, then frame the scene in Preview and click **Start time-lapse**. When capture ends, open **Process time-lapse…** on the capture panel to make the video. [Time-lapse while monitoring](#2-watching-the-sky) is also available on the slow sky watch.
 
 ### How it works
 
@@ -321,8 +321,7 @@ For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Targe
   - **The Moon** is aligned by shift and rotation, inside the **lunar anchor** you choose: a steady, sunlit area. Without an anchor the whole frame is used, sky included, and a passing cloud can turn a stack wrongly. The panel warns in amber until you set one.
   - **A planet** is never rotated: each stack is shifted so the planet's disk stays where it was. Bright moons beside Jupiter count towards its centre, so the disk may wander by a pixel or two as they move.
   - **Fixed camera** keeps the original position and angle of every frame. With several frames kept per burst, it combines them at their original pixel positions. Use a short window and one kept frame for fast-moving clouds to avoid blending their motion.
-- **Kept safely.** Each stack is saved at once as a 32-bit FITS file, as it is and sharpened, so a crash loses nothing finished. If processing ever falls behind, SeleneWatch skips a burst rather than fall further behind, and records it.
-- **The output** (any combination of MP4, GIF and lossless SER) is built when the time-lapse ends. The Moon and Planet presets match the brightness of the stacks by default. **Fixed camera** starts with brightness matching, auto stretch and colour neutralization off to show the scene's changing light and colour. `timelapse.ser` keeps one frame per stack (linear 16-bit mono or RGB by default, with real UTC timestamps for SER Player; tick **Stretch SER (match MP4)** to bake in the MP4's stretch and gamma).
+- **Kept safely.** SeleneWatch saves each completed stack as an unsharpened 32-bit FITS file with its capture times. If stacking falls behind, SeleneWatch skips a burst and records it.
 - **The field is kept in place.** The feature lock follows a crater or the planet's disk, and guiding corrects the mount ([chapter 6](#6-feature-lock-and-guiding)).
 
 ### Step by step
@@ -333,15 +332,15 @@ For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Targe
    - Choose **Moon**, **Planet**, or **Fixed camera** under **Target preset**.
    - **Interval** and **Capture window**. For a planet, keep the capture window short (a minute or so) so its rotation does not blur a burst.
    - **Moon: Lunar anchor → Select…** and drag a box around a sunlit area that will stay lit, with steady shadows, for the whole session.
-   - **Sharpening**, **Stops** (when the session ends, or after a number of stacks; [1.8](#18-ending-a-session-by-itself)), and **Output**: MP4, GIF, SER (plus **Stretch SER (match MP4)** when SER is ticked), and frames per second.
+   - **Stops** sets when capture ends. Choose when the session ends or after a number of stacks. [Ending a session by itself](#18-ending-a-session-by-itself)
    - **Also save raw SER bursts** keeps every stacked frame. It can fill a drive in one night, so it asks first and is off again the next time SeleneWatch starts.
    - **Also watch for transits** (Moon or Planet): watches for shadows between the bursts, with the shadows watch's settings ([chapter 4](#4-shadows-crossing-the-moon)).
 4. Press **Start time-lapse** (on the command bar or in the right sidebar). Above the main preview, **Time-lapse view** switches between **Live camera**, **Latest stack**, and **Sequence loop** so you can inspect stacks or watch the sequence play back at full zoom and pan while capture continues. Below the preview, the collapsible **Latest stacks** thumbnail strip shows each completed stack—click any thumbnail to inspect it full-size in the main viewport. The sidebar shows each stack's progress, sharpness, shift, rotation, and any warnings.
-5. When it ends, the panel shows the video being built. If you close SeleneWatch during a time-lapse, it asks first and finishes the video; **Close without video** leaves the stacks, and the video can be made later.
+5. When capture ends, click **Process time-lapse…** on the panel to open the saved stacks. If you close SeleneWatch while capturing, **Stop and close** finishes saving the time-lapse before the app closes.
 
 ### Improving it afterwards
 
-**Results → Re-sharpen time-lapse…** opens a finished time-lapse and works on its stacks without changing them. Controls are arranged in five collapsible steps matching the processing order:
+**Results → Process time-lapse…** opens the latest session with saved stacks. Use **Open session…** to choose an earlier run. The two previews let you compare the saved stack and the result while you work through the five sections.
 - **Workflow & profiles:** three icon buttons (**Moon**, **Planet**, **Fixed camera**) adapt the alignment, brightness levelling, and dual-region controls to your target, auto-detected from the session's FITS `OBJECT` metadata and freely switchable at any time. Settings can be saved and loaded as reusable profiles.
 - **1. Frames & alignment** *(applies to FITS, MP4, GIF, and SER)*:
   - **Quality filter:** drop blurred or cloudy stacks. **Local rolling median** compares each stack's sharpness with the stacks around it (ideal for long Moon runs), **Session median** compares with the whole session, and **Keep sharpest %** keeps the best share. **◀ Dropped / Dropped ▶** steps through dropped stacks, and the full-height **Frames / stacks** list on the left (toggled with **Inspect stacks**) lets you inspect every stack and keep or drop any frame by hand.
@@ -350,18 +349,20 @@ For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Targe
     - **Auto multi-point (rigid, Moon):** available in **Moon** workflow; selects crisp lunar features across the reference stack, rejects moving shadows or passing clouds, and fits a rigid shift + rotation.
     - **Correct rotation** (on by default for Moon, off for planets) fits both shift and field rotation; untick it for shift-only alignment.
     - **Save re-aligned FITS stacks** (off by default) also writes the unsharpened re-aligned stacks into the new run folder's `stacks/` subfolder.
-- **2. Sharpening (FITS + all exports):** choose **Unsharp mask** (single radius and strength), **Wavelets (à trous)** (4 dyadic B3-spline layers at ~1, 2, 4, and 8 px with per-layer noise suppression and planet/Moon starter presets), or **Wavelets + Unsharp mask**, comparing **Before** and **After** side by side at any zoom.
+- **2. Sharpening (FITS + all exports):** choose **Unsharp mask** (single radius and strength), **Wavelets (à trous)** (4 dyadic B3-spline layers at ~1, 2, 4, and 8 px with per-layer noise suppression and planet/Moon starter presets), or **Wavelets + Unsharp mask**, comparing **Before** and **After** side by side at any zoom. New captures start with sharpening strength at zero.
 - **3. Stretch & brightness (MP4, GIF, stretched SER):**
   - **Brightness levelling:** match brightness and haze across stacks against the sharpest clear stack — **Match planet brightness (disc & sky)** in **Planet** mode (uses the auto-detected planet disc core and surrounding sky so small planets are not swamped by empty dark sky), **Match brightness (global)**, or **Match brightness + patchy clouds (Moon)** in **Moon** mode.
   - **Auto stretch black/white** picks black and white display levels automatically from the sharpest clear stack (ignoring alignment borders and capturing small planets without clipping); untick to set **Black level** and **White level** by hand. **Neutralize colour background** (colour stacks only, on by default) removes each colour channel's additive sky floor so daytime sky or light pollution does not tint the Moon while planets keep their colour. Choose **Gamma** or **Asinh (colour-preserving)** as the main stretch curve.
 - **4. Dual-region (planet & moons / earthshine):** expanded by default in **Planet** mode and collapsed out of the way in **Moon** and **Fixed camera** (one click to open for crescent earthshine or eclipses). Choose **Auto bright target (planet & rings)** to wrap the brightest object automatically on every stack, or **Manual ellipse** / **Manual box** to drag your own shape (when **Re-align** is active, re-alignment runs first and manual zones are drawn on the re-aligned **After** pane). Tick **Sharpen target region only** here to keep sharpening strictly on the target. Outside the feathered boundary (**Margin** and **Feather**), the sky floor is matched automatically (`median + 3σ`) so both zones blend without a visible seam while **Outer asinh (moons)**, **Outer gain**, optional **Outer black offset**, and noise-scaled **Outer sky denoise** lift faint moons (such as Titan, Rhea, Dione, Tethys, and Enceladus) without blowing out the planet disc. Tick **Show mask boundary overlay** to preview the cyan inner and amber outer boundaries (display only, never exported).
-- **5. Export (MP4 / GIF / SER):** choose **Crop to valid overlap**, **Frame rate**, output formats (**MP4**, **GIF**, **SER**, with optional **Stretch SER (match MP4)**), or **Rebuild video only (reuse sharpened/)**. **Re-generate time-lapse** writes every output into a new timestamped folder beside the original run.
+- **5. Export (MP4 / GIF / SER)** lets you choose **Crop to valid overlap**, **Frame rate**, and the output formats. **SER** writes one lossless frame per kept stack with its UTC timestamp. Tick **Stretch SER (match MP4)** to apply the video stretch instead of saving linear 16-bit mono or RGB. Click **Process time-lapse** to save the processed stacks and selected exports in a new timestamped folder inside the session. The source stacks stay in their original folder.
 
-To make a close-up GIF of a planet and its moons or a lunar crater, select **GIF** under **Formats**, then zoom and pan in **After**. Click **Draw export crop** and drag a box, or choose **Use current view** to take the whole visible part of **After**. The dashed **Export crop** outline and the dimensions show your selection. **Clear crop** removes it.
+**MP4 quality** starts at **Medium**. Choose **High** or **Very high** to preserve finer details at the cost of a larger file. **Fixed camera** starts with brightness levelling, auto stretch and colour neutralization off to show the scene's changing light and colour.
 
-Choose **Zoom / scale** from 1× to 4× or **Fit to 640 px wide**. **Scaling filter** starts at **Lanczos**. Choose **Nearest** to keep square pixels visible. **Apply crop to** starts at **GIF only** and can include MP4. The readout shows dimensions for the selected cropped formats or asks you to enable one. MP4 dimensions are even. Cropped exports can be up to 4096 pixels per side. **Crop to valid overlap** can trim the selected area after alignment. Stretch and brightness matching use that area before the export crop is applied.
+For a close-up, zoom and pan in **After**, click **Draw export crop**, and drag a box. The size of the box at that zoom sets the output dimensions. After you draw it, you can zoom or pan to inspect the preview and the export size stays set. The dashed **Export crop** outline marks the selection. **Clear crop** removes it.
 
-With **Rebuild video only (reuse sharpened/)**, changing the crop, scale or frame rate uses the saved sharpened stacks and writes a new video folder. The run profile keeps the crop for that export. Choosing a named sharpening profile keeps the rectangle you drew for the current session. FITS files and SER framing follow their usual settings.
+**Apply crop to** starts at **GIF only** and can include MP4. The readout shows the pixel dimensions for each selected format. MP4 trims the last column or row if its width or height is odd. Cropped exports can be up to 4096 pixels per side. **Crop to valid overlap** may trim the selection after re-alignment while keeping the chosen magnification. **Scaling filter** starts at **Lanczos**. Choose **Nearest** to show the individual source pixels when enlarging the crop.
+
+To export a processed run again with a different crop, quality or frame rate, choose its folder with **Open session…**. **Rebuild video only (reuse sharpened/)** uses its saved FITS files and writes the new export into a separate folder. The run profile saves the crop and its size. You can apply a named profile without redrawing the crop.
 
 ![A stack from a Moon time-lapse](docs/images/timelapse-moon-stack.jpg)
 
@@ -371,9 +372,9 @@ With **Rebuild video only (reuse sharpened/)**, changing the crop, scale or fram
 
 *Test run on a recorded lunar video (`Moon_171311.ser`, not a live time-lapse): Time-lapse mode with the **Time-lapse view** bar (**Live camera**, **Latest stack**, **Sequence loop**) above the preview, the dashed **Lunar anchor** box on the sunlit surface, the **Latest stacks** thumbnail strip below, and the Time-lapse controls and session progress on the right.*
 
-![Re-sharpening a time-lapse](docs/images/manual-resharpen.png)
+![Processing a time-lapse](docs/images/manual-resharpen.png)
 
-*Re-sharpening (recorded-video test run on the Alpine Valley region): the **Frames / stacks** list on the left, synchronized **Before (unsharpened)** and **After (sharpened + tone preview)** views at 146% zoom in the centre, and the sharpening, colour background neutralization, brightness levelling, and export settings on the right.*
+*Processing a recorded-video test run on the Alpine Valley region in an earlier version of the window. The stack list is on the left, the synchronized **Before** and **After** views are in the centre at 146% zoom, and the processing controls are on the right.*
 
 ### Watching for transits during a Moon time-lapse
 
@@ -388,9 +389,7 @@ With **Also watch for transits**, the shadows watch runs between the bursts and 
 | **Keep best**, **Max frames/period** | The share of frames kept, and the most kept (up to 200). **Fixed camera** starts at 100% and one frame. |
 | **Lunar anchor** | Moon: the area each stack is aligned on. Strongly recommended |
 | **Crop around locked feature** | Crops each stack around the lock. Available for **Moon** and **Planet**. |
-| **Sharpening** | Off, Mild, Medium, or a saved profile. **Fixed camera** starts with sharpening off. |
 | **Stops** | When the session ends, or after a number of stacks |
-| **Output** | MP4, GIF and lossless SER (linear by default, or stretched to match MP4), frames per second |
 | **Also save raw SER bursts** | Keeps every stacked frame (very large) |
 | **Also watch for transits** | Moon or Planet: the shadows watch between bursts |
 
@@ -686,9 +685,13 @@ At the top, the report says how many events of each group the session has. Each 
     recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve). Replaying an undated file names the folder with the current UTC time (`recorded_at_utc`), keeps the source frame intervals in `recording.ser` anchored at save time, and records capture UTC as `unknown` in `recording.txt`.
     timelapses/<UTC start>/
         stacks/                      each stack, as 32-bit FITS
-        sharpened/                   each stack sharpened
-        timelapse.mp4, timelapse.gif, timelapse.ser  the video / SER sequence
-        timelapse.txt                the settings, every stack, and why it ended
+        timelapse.txt                capture settings, stacks, skipped bursts, and why capture ended
+        sharpening_profile.json     valid overlap and initial processing settings
+        raw/                         optional lossless SER bursts
+        sharpened_<profile>_<UTC>/   new folder for each processing run
+          sharpened/                 processed FITS stacks
+          timelapse.mp4, timelapse.gif, timelapse.ser  selected exports
+          sharpening_profile.json   applied processing and export settings
         transits/                    crossings saved during a Moon time-lapse
           report.html                nightly transit report
 ```
@@ -743,7 +746,7 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | The lock is refused: *one direction only* | Lock on a crater, not a straight limb or a flat sea. |
 | Calibration fails, or guiding stops | Check that tracking is on, that guide pulses move the image, and calibrate again after a meridian flip. |
 | A time-lapse skips periods: *processing fell behind* | Lengthen the interval, shorten the capture window, keep fewer frames, or crop. |
-| A time-lapse warns *possible cloud* | The stack is still kept; drop such stacks later with the quality filter in **Re-sharpen time-lapse…**. |
+| A time-lapse warns *possible cloud* | The stack is still kept; drop such stacks later with the quality filter in **Process time-lapse…**. |
 | The phone's status page does not open | Check the phone is on the same Wi-Fi and that the dialog says **On**. If Windows asked about the network and it was refused, allow SeleneWatch under **Windows Security → Firewall & network protection → Allow an app through firewall**. If the computer's network is set to *Public*, set it to *Private*. If the computer has a new address, scan the code again. |
 | *Not running: port 8080* | Another program uses that port: choose another **Port** and scan the new code. |
 | The page says *The key is wrong* | A new key was made: scan the code again. |
@@ -755,7 +758,7 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | Area | How far it has been tested |
 | --- | --- |
 | **Watching the sky** | Automated tests with a synthetic sky and test signals, and **all-night use outdoors with a ZWO ASI120MM Mini**: meteors, aircraft, satellites and short flashes caught, a horizon mask, the exposure follower, and the report of the night |
-| **Time-lapses** | Automated tests of stacking, alignment, rotation, planets, FITS files, the video and re-sharpening, recordings of the Moon and planets from 2010 to 2019, and **Moon time-lapses at the telescope** |
+| **Time-lapses** | Automated tests of stacking, alignment, rotation, planets, FITS files, processing and export, recordings of the Moon and planets from 2010 to 2019, and **Moon time-lapses at the telescope** |
 | **Shadows crossing the Moon** | Automated tests; test shadows added to five recordings of the sunlit Moon (no false trigger at K 12); test ISS silhouettes at their real size and speed on two of them (caught 23 times out of 24 with one frame, the default since then; never with two); public-domain NASA lunar and solar ISS transit sequences replayed at K 12 (both saved as Moving crossings). **Waiting for a real crossing at the telescope** and a predicted transit recorded on schedule |
 | **Impact flashes** | Automated tests, test flashes added to real lunar recordings to measure the faintest caught, and NASA MSFC's public-domain 17 March 2013 Mare Imbrium lunar impact flash recording replayed through the flashes watch (detected across 12 frames, 81.3 σ). **Waiting for a calibrated night on the earthshine** |
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (`Moon_171311.ser`, full-disk lunar captures) |

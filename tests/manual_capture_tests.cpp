@@ -295,7 +295,6 @@ private slots:
         lapse.intervalSeconds=3;
         lapse.captureWindowSeconds=0.5;
         lapse.watchTransits=true;
-        lapse.video.writeMp4=false;
         QString error;
         QVERIFY2(session.startTimeLapse(lapse, error), qPrintable(error));
         const auto folder=session.timeLapseStatus().sessionDir;
@@ -360,7 +359,6 @@ private slots:
         session.setSource(std::move(source));
         TimelapseSettings settings;
         settings.watchTransits = true;
-        settings.video.writeMp4 = false;
         QString error;
         QVERIFY2(session.startTimeLapse(settings, error), qPrintable(error));
         const QString folder = session.timeLapseStatus().sessionDir;

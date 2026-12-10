@@ -8,9 +8,7 @@
 #include <QtGui/QImage>
 #include <QtWidgets/QWidget>
 
-#include <deque>
 #include <optional>
-#include <vector>
 
 class QCheckBox;
 class QComboBox;
@@ -25,7 +23,7 @@ class QToolButton;
 class ModeHeaderBadge;
 
 // Right-sidebar panel for Mode: Time-lapse. Owns persisted time-lapse burst,
-// lunar anchor, transit-watch, and export controls; forwards start/stop and
+// lunar anchor, and transit-watch controls; forwards start/stop, processing, and
 // anchor-drawing requests to MainWindow and displays live TimelapseSession
 // progress, telemetry, and warnings without touching capture threads directly.
 class TimelapsePanel : public QWidget
@@ -36,11 +34,10 @@ public:
 
     [[nodiscard]] TimelapseSettings settings() const;
     void setSettings(const TimelapseSettings& settings);
-    void refreshProfiles();
     void setTransitOptions(bool moonWatch, bool hasSavedSettings, bool editable, bool stabilized = false);
 
     void setStreamInfo(bool running, bool monitoring, bool recording, bool timeLapsing,
-        double estimatedFps, int frameWidth, int frameHeight, int bytesPerPixel, bool hasLock,
+        double estimatedFps, int frameWidth, int frameHeight, int bytesPerPixel, int stackChannels, bool hasLock,
         bool finalizing = false);
 
     void setLunarAnchor(const std::optional<QRect>& rect);
@@ -56,7 +53,7 @@ public:
 signals:
     void startRequested();
     void stopRequested();
-    void resharpenRequested(const QString& sessionDir);
+    void processRequested(const QString& sessionDir);
     void configureTransitsRequested();
     void anchorSelectionChanged(bool active);
     void anchorChanged(const std::optional<QRect>& rect);
@@ -91,9 +88,9 @@ private:
     int frameWidth_{640};
     int frameHeight_{480};
     int bytesPerPixel_{1};
+    int stackChannels_{1};
     bool hasLock_{false};
     std::optional<QRect> lunarAnchor_;
-    std::vector<SavedSharpeningProfile> savedProfiles_;
 
     ModeHeaderBadge* modeHeader_{nullptr};
     QFormLayout* form_{nullptr};
@@ -102,7 +99,6 @@ private:
     QDoubleSpinBox* window_{nullptr};
     QDoubleSpinBox* keepPercent_{nullptr};
     QSpinBox* maxFrames_{nullptr};
-    QComboBox* sharpening_{nullptr};
     QCheckBox* cropToLock_{nullptr};
     QToolButton* selectAnchor_{nullptr};
     QPushButton* clearAnchor_{nullptr};
@@ -111,11 +107,6 @@ private:
     QComboBox* stopKind_{nullptr};
     QSpinBox* targetStacks_{nullptr};
 
-    QCheckBox* writeMp4_{nullptr};
-    QCheckBox* writeGif_{nullptr};
-    QCheckBox* writeSer_{nullptr};
-    QCheckBox* stretchSer_{nullptr};
-    QSpinBox* videoFps_{nullptr};
     QCheckBox* saveRawSer_{nullptr};
     QCheckBox* watchTransits_{nullptr};
     QLabel* transitHelp_{nullptr};
@@ -123,7 +114,7 @@ private:
     QLabel* estimateLabel_{nullptr};
 
     QPushButton* startStopButton_{nullptr};
-    QPushButton* resharpenButton_{nullptr};
+    QPushButton* processButton_{nullptr};
     QPushButton* openTransitsButton_{nullptr};
 
     QProgressBar* progressBar_{nullptr};

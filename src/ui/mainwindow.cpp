@@ -239,7 +239,6 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
             }
             detectionPanel_->setTimeLapseState(true, transits, detail);
         }
-        updateClosingProgress(status);
     };
     notifications.timeLapseFinished = [this](const TimelapseFinishResult& result) {
         onTimeLapseFinished(result);
@@ -482,7 +481,7 @@ void MainWindow::arrangeTopControls()
         "Sky monitoring: watch the night sky for fast events (meteors, lightning) or slow, faint light (aurora, airglow).",
         Workspace::Sky);
     workspaceTimelapseButton_ = makeWorkspaceBtn("Time-lapse", "workspaceTimelapseButton",
-        "Lunar & planetary time-lapses: capture periodic bursts, stack the sharpest frames, and build a video.",
+        "Capture periodic bursts and save FITS stacks for later processing.",
         Workspace::TimeLapse);
     workspaceAtlasButton_ = makeWorkspaceBtn("Lunar Atlas", "workspaceAtlasButton",
         "Lunar Atlas: identify lunar craters, maria, and landing sites offline from bundled NASA LRO/LOLA maps (or online via SkySolver), track live drift, and inspect topography.",
@@ -562,7 +561,7 @@ void MainWindow::arrangeTopControls()
     ui_->stopButton->setText("Stop");
     toolbarTimelapseButton_ = new QPushButton("Start time-lapse", bar);
     toolbarTimelapseButton_->setObjectName("toolbarTimelapseButton");
-    toolbarTimelapseButton_->setToolTip("Starts a time-lapse from the running Preview stream, or stops it and builds the video. Start Preview first.");
+    toolbarTimelapseButton_->setToolTip("Start a time-lapse from Preview or stop the current capture.");
     toolbarTimelapseButton_->hide();
     connect(toolbarTimelapseButton_, &QPushButton::clicked, this, [this] {
         if (session_->mode() == Session::Mode::TimeLapse) onStopTimeLapse();
@@ -2013,7 +2012,7 @@ void MainWindow::setupTimelapsePanel()
     viewMenu_->addAction(timelapseDock_->toggleViewAction());
     connect(timelapsePanel_, &TimelapsePanel::startRequested, this, &MainWindow::onStartTimeLapse);
     connect(timelapsePanel_, &TimelapsePanel::stopRequested, this, &MainWindow::onStopTimeLapse);
-    connect(timelapsePanel_, &TimelapsePanel::resharpenRequested, this, &MainWindow::onOpenResharpen);
+    connect(timelapsePanel_, &TimelapsePanel::processRequested, this, &MainWindow::onProcessTimeLapse);
     connect(timelapsePanel_, &TimelapsePanel::configureTransitsRequested, this, [this] {
         selectWorkspace(Workspace::Shadows);
     });
@@ -2163,7 +2162,7 @@ void MainWindow::onStartTimeLapse()
     if (mountStartBlocked() || !session_->finishingWork().isEmpty() || session_->recordingStartPending()) return;
     if (session_->timeLapseFinalizing())
     {
-        showMessage("Wait for the previous time-lapse video to finish finalizing.", 4000);
+        showMessage("Wait for the previous time-lapse capture to finish.", 4000);
         return;
     }
     if (!ensureOutputFolderReady("time-lapse")) return;
@@ -2220,7 +2219,7 @@ void MainWindow::onStopTimeLapse()
 {
     sessionRun_.reset();
     session_->stopTimeLapse("stopped by the observer");
-    showMessage("Stopping time-lapse and building video…", 4000);
+    showMessage("Stopping time-lapse capture…", 4000);
     updateControls();
     updateStatusLabel();
 }
@@ -2262,9 +2261,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
         box.setIcon(QMessageBox::Question);
         box.setWindowTitle("Time-lapse running");
         box.setText("A time-lapse is running.");
-        box.setInformativeText("SeleneWatch will stop it, build its video from the stacks so far, "
-            "and then close.");
-        QPushButton* stopAndClose = box.addButton("Stop, build video and close", QMessageBox::AcceptRole);
+        box.setInformativeText("SeleneWatch will finish saving the captured stacks and then close.");
+        QPushButton* stopAndClose = box.addButton("Stop and close", QMessageBox::AcceptRole);
         box.addButton(QMessageBox::Cancel);
         box.setDefaultButton(QMessageBox::Cancel);
         box.exec();
@@ -2289,33 +2287,12 @@ void MainWindow::showClosingProgress()
         closingProgress_->setAutoClose(false);
         closingProgress_->setAutoReset(false);
         closingProgress_->setMinimumDuration(0);
-        closingProgress_->setCancelButtonText("Close without video");
-        connect(closingProgress_, &QProgressDialog::canceled, this, [this] {
-            // FITS stacks stay on disk; Re-sharpen → Rebuild video only makes the video later.
-            session_->cancelTimeLapseExport();
-            showMessage("Video abandoned; SeleneWatch closes when the time-lapse has stopped.");
-        });
+        closingProgress_->setCancelButton(nullptr);
+        closingProgress_->setRange(0, 0);
+        closingProgress_->setLabelText("Finishing the time-lapse capture before SeleneWatch closes…");
     }
-    updateClosingProgress(session_->timeLapseStatus());
     closingProgress_->show();
     closingProgress_->raise();
-}
-
-void MainWindow::updateClosingProgress(const TimelapseStatus& status)
-{
-    if (!closingProgress_ || !closeAfterTimeLapse_ || closingProgress_->wasCanceled()) return;
-    QString text = "Building the time-lapse video before SeleneWatch closes…";
-    if (status.exportTotal > 0)
-    {
-        closingProgress_->setRange(0, status.exportTotal);
-        closingProgress_->setValue(std::min(status.exportDone, status.exportTotal));
-        text += QString("\n%1 / %2 frames encoded.").arg(status.exportDone).arg(status.exportTotal);
-    }
-    else
-    {
-        closingProgress_->setRange(0, 0); // Busy: the last stack is still being made
-    }
-    closingProgress_->setLabelText(text);
 }
 
 void MainWindow::onTimeLapseFinished(const TimelapseFinishResult& result)
@@ -2338,9 +2315,9 @@ void MainWindow::onTimeLapseFinished(const TimelapseFinishResult& result)
     {
         endSession(result.stopReason.isEmpty() ? QStringLiteral("the time-lapse stopped")
             : QStringLiteral("the time-lapse stopped: ") + result.stopReason);
-        if (!result.exportResult.error.isEmpty()) showMessage(endNote_ + " " + result.exportResult.error);
+        if (!result.error.isEmpty()) showMessage(endNote_ + " " + result.error);
     }
-    else if (result.ok)
+    else if (result.error.isEmpty())
     {
         showMessage(QString("Time-lapse complete: %1 stacks (%2 skipped) saved to %3.")
             .arg(result.stacksCompleted).arg(result.periodsSkipped)
@@ -2348,16 +2325,20 @@ void MainWindow::onTimeLapseFinished(const TimelapseFinishResult& result)
     }
     else
     {
-        showMessage(QString("Time-lapse finished with export warning: %1").arg(result.exportResult.error), 8000);
+        showMessage(QString("Time-lapse capture warning: %1").arg(result.error), 8000);
     }
     updateControls();
     updateStatusLabel();
 }
 
-void MainWindow::onOpenResharpen(const QString& sessionDir)
+void MainWindow::onProcessTimeLapse(const QString& sessionDir)
 {
+    if (session_->mode() == Session::Mode::TimeLapse || session_->timeLapseFinalizing())
+    {
+        showMessage("Finish capturing the time-lapse before processing it.");
+        return;
+    }
     ResharpenDialog dialog(session_->timelapsesFolder(), sessionDir, this);
-    connect(&dialog, &ResharpenDialog::profilesChanged, timelapsePanel_, &TimelapsePanel::refreshProfiles);
     dialog.exec();
 }
 
@@ -2443,9 +2424,9 @@ void MainWindow::setupSessionMenu()
         QDesktopServices::openUrl(QUrl::fromLocalFile(session_->outputRoot()));
     });
     resultsMenu->addSeparator();
-    auto* resharpen = resultsMenu->addAction("Re-sharpen time-lapse…");
-    resharpen->setObjectName("resharpenAction");
-    connect(resharpen, &QAction::triggered, this, [this] { onOpenResharpen(); });
+    auto* processTimeLapse = resultsMenu->addAction("Process time-lapse…");
+    processTimeLapse->setObjectName("processTimeLapseAction");
+    connect(processTimeLapse, &QAction::triggered, this, [this] { onProcessTimeLapse(); });
     auto* batchScan = resultsMenu->addAction("Batch scan recordings…");
     batchScan->setObjectName("batchScanAction");
     batchScan->setToolTip("Scan a folder of saved SER or AVI recordings for flashes or shadows and write one report.");
@@ -3467,7 +3448,7 @@ void MainWindow::setupPreviewZoomBar()
         "Show the live camera or recording stream in the main preview.", TimelapseViewMode::Live);
     tlViewLiveButton_->setChecked(true);
     tlViewLatestButton_ = makeTlBtn("Latest stack", "tlViewLatestButton",
-        "Show the most recently completed sharpened stack in the main preview at full zoom and pan.", TimelapseViewMode::LatestStack);
+        "Show the most recently saved stack in the main preview at full zoom and pan.", TimelapseViewMode::LatestStack);
     tlViewLoopButton_ = makeTlBtn("Sequence loop", "tlViewLoopButton",
         "Play all completed stacks so far as an animated loop right inside the main preview.", TimelapseViewMode::SequenceLoop);
     tlRow->addStretch(1);
@@ -3887,7 +3868,7 @@ void MainWindow::updateControls()
         const bool hasLock = session_->guider().status().lock.state == LockState::Locked;
         timelapsePanel_->setStreamInfo(running, monitoring || pending || mountStartBlocked() || finishingSession,
             session_->recordingStatus().active || recordPending, timeLapsing,
-            measuredFps_, lastFrameWidth_, lastFrameHeight_, lastFrameBpp_, hasLock, timeLapseFinalizing);
+            measuredFps_, lastFrameWidth_, lastFrameHeight_, lastFrameBpp_, lastFrameStackChannels_, hasLock, timeLapseFinalizing);
         const bool transitStabilized = watch_ == Watch::MoonShadows
             ? detectionPanel_->settings().stabilizeDetection
             : savedDetectionSettings(Watch::MoonShadows).stabilizeDetection;
@@ -4762,6 +4743,7 @@ void MainWindow::showLatestFrame()
         lastFrameWidth_ = frame->width;
         lastFrameHeight_ = frame->height;
         lastFrameBpp_ = static_cast<int>(bytesPerPixel(frame->format));
+        lastFrameStackChannels_ = (frame->format == PixelFormat::RGB888 || frame->bayer != BayerPattern::None) ? 3 : 1;
         updateFrameLabel(*frame);
         const bool firstFrame = !latestFrame_;
         latestFrame_ = frame;

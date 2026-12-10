@@ -145,23 +145,24 @@ VideoExportFraming croppedVideoFraming(const VideoToneSettings& tone, const QRec
 {
     VideoExportFraming out;
     if (!tone.exportCrop) return out;
-    out.crop = processingArea.intersected(*tone.exportCrop);
+    const auto& selection = *tone.exportCrop;
+    out.crop = selection.region.intersected(processingArea);
     out.nearest = tone.exportNearest;
-    if (out.crop.width() < 2 || out.crop.height() < 2) return out;
+    if (out.crop.width() < 2 || out.crop.height() < 2 || selection.displaySize.isEmpty()) return out;
 
-    const double scale = tone.exportWidth > 0
-        ? static_cast<double>(tone.exportWidth) / out.crop.width() : tone.exportScale;
-    const double scaledW = out.crop.width() * scale;
-    const double scaledH = out.crop.height() * scale;
-    constexpr int limit = VideoToneSettings::kMaxCroppedExportSide;
-    if (!std::isfinite(scaledW) || !std::isfinite(scaledH)
-        || scaledW < 1 || scaledH < 1 || scaledW > limit || scaledH > limit) return out;
-    int w = static_cast<int>(std::lround(scaledW));
-    int h = static_cast<int>(std::lround(scaledH));
+    // Keep the captured magnification when valid overlap trims either axis.
+    const double scaledW = selection.displaySize.width() * (out.crop.width() / double(selection.region.width()));
+    const double scaledH = selection.displaySize.height() * (out.crop.height() / double(selection.region.height()));
+    const int limit = VideoToneSettings::kMaxCroppedExportSide;
+    if (scaledW > limit || scaledH > limit) return out;
+    int w = std::max(1, qRound(scaledW));
+    int h = std::max(1, qRound(scaledH));
+    out.scaledSize = QSize(w, h);
     if (mp4)
     {
-        w = std::max(2, w & ~1);
-        h = std::max(2, h & ~1);
+        w &= ~1;
+        h &= ~1;
+        if (w == 0 || h == 0) return out;
     }
     out.size = QSize(w, h);
     return out;
@@ -183,8 +184,8 @@ QString CroppedVideoExports::error(bool overlapPending) const
         if ((*framing)->crop.width() < 2 || (*framing)->crop.height() < 2)
             return "Draw an export crop of at least 2 × 2 pixels within the image or valid overlap.";
         if (!overlapPending && (*framing)->size.isEmpty())
-            return QString("Choose a smaller export crop or scale (up to %1 px per side).")
-                .arg(VideoToneSettings::kMaxCroppedExportSide);
+            return QString("Draw a crop that displays between %1 and %2 px per side.")
+                .arg(framing == &mp4 ? 2 : 1).arg(VideoToneSettings::kMaxCroppedExportSide);
     }
     return {};
 }
@@ -362,7 +363,7 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
 
         const QSize size = outputCrop ? outputCrop->size : crop.size();
         return encodeStreamWithFfmpeg(total, produceFrame, size.width(), size.height(), mp4Path, gifPath,
-            tone.fps, res.error, cancel, outputCrop && !gifPath.isEmpty());
+            tone.fps, res.error, cancel, outputCrop && !gifPath.isEmpty(), tone.mp4Quality);
     };
     if (tone.writeMp4 && !encode(mp4, {}, framing.mp4)) return res;
     if (tone.writeGif && !encode({}, gif, framing.gif)) return res;
@@ -476,9 +477,9 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
             res.error = QString("Could not create video rebuild folder under %1").arg(parentBase);
             return res;
         }
-        QString profileErr;
-        (void)saveProfileJson(QDir(outTargetDir).filePath("sharpening_profile.json"),
-            sharpening, tone, profileErr, savedOverlap);
+        if (!saveProfileJson(QDir(outTargetDir).filePath("sharpening_profile.json"),
+                sharpening, tone, res.error, savedOverlap))
+            return res;
         if (progress) progress(0, 1, "Encoding video…");
         res = exportTimelapseFromFits(fitsDir, outTargetDir, tone, overlapRect, [&](int d, int t) {
             if (progress) progress(d, t, "Encoding video…");
@@ -631,12 +632,13 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
             finalOverlap = QRect(0, 0, refStack.width, refStack.height);
     }
 
-    QString profileErr;
-    (void)saveProfileJson(QDir(outTargetDir).filePath("sharpening_profile.json"),
-        sharpening, tone, profileErr, finalOverlap);
+    if (!saveProfileJson(QDir(outTargetDir).filePath("sharpening_profile.json"),
+            sharpening, tone, res.error, finalOverlap))
+        return res;
 
     res = exportTimelapseFromFits(sharpOut, outTargetDir, tone, finalOverlap.value_or(QRect{}), [&](int d, int t) {
         if (progress) progress(d, t, "Encoding video…");
     }, cancel, stackOverrides);
+    if (res.ok && !tone.writeMp4 && !tone.writeGif && !tone.writeSer) res.stacksUsed = total;
     return res;
 }

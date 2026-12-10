@@ -9,7 +9,6 @@
 #include "timelapse/fits_io.h"
 #include "timelapse/stack_processor.h"
 #include "timelapse/timelapse_settings.h"
-#include "timelapse/video_exporter.h"
 
 #include <QtCore/QObject>
 #include <QtCore/QRect>
@@ -48,10 +47,6 @@ struct TimelapseStatus
     double nextBurstInSeconds{0};
     double lastProcessingSeconds{0};
 
-    // Video assembly progress while finalizing (0/0 until encoding starts).
-    int exportDone{0};
-    int exportTotal{0};
-
     // Latest completed stack telemetry and thumbnail.
     uint64_t lastCapturedFrames{0};
     uint64_t lastKeptFrames{0};
@@ -75,28 +70,25 @@ struct TimelapseStatus
 // export (including stop reason, stack counts, export paths, and transit folder).
 struct TimelapseFinishResult
 {
-    bool ok{false};
     QString sessionDir;
     QString stopReason;
     int stacksCompleted{0};
     int periodsSkipped{0};
-    TimelapseExportResult exportResult;
+    QString error;
     QString transitFolder;
 };
 
-// Runs a lunar or planetary time-lapse session:
+// Captures lunar, planetary, and fixed camera time-lapse stacks:
 // - Source thread collects up to 100-200 best frames per fixed-cadence period,
 //   never holding camera FramePool frames or blocking acquisition. Every byte it
 //   keeps (cropped copies and, with saveRawSer, full raw copies) is charged to the
 //   session RAM budget and admitted only below kBudgetHeadroomPercent of the
 //   ceiling, so a full burst refuses frames instead of starving the camera.
-// - Worker thread aligns, stacks, sharpens, writes 32-bit float FITS immediately,
-//   and exports MP4/GIF when the session stops (or hits diskReserveBytes).
+// - Worker thread aligns, stacks, and writes 32-bit float FITS immediately.
 // - Depth-1 pending burst queue + pre-capture overload skip gate prevent RAM
 //   blowup if processing falls behind the interval.
 // - Errors: a RAM refusal while stacking skips that period; any other exception
-//   stops the session (never the program), is written to timelapse.txt, and the
-//   video is still assembled from the stacks already on disk.
+//   stops the session (never the program) and is written to timelapse.txt.
 class TimelapseSession
 {
 public:
@@ -131,7 +123,7 @@ public:
     void setGuidingStatus(const GuiderStatus& status, bool guidingWanted);
     // Any thread. Requests session stop (also triggered by stop condition or disk reserve).
     void stop(const std::string& reason = "stopped by the observer");
-    // Blocks until worker finishes active stack and builds MP4/GIF.
+    // Blocks until the worker has saved the final stack and capture log.
     void waitFinished();
 
     [[nodiscard]] TimelapseStatus status() const;
@@ -139,10 +131,6 @@ public:
     [[nodiscard]] bool valid() const { return initError_.isEmpty(); }
     [[nodiscard]] QString initError() const { return initError_; }
     [[nodiscard]] const QString& sessionDir() const { return sessionDir_; }
-
-    // Any thread. Abandons MP4/GIF assembly during finalization (for closing the
-    // program); FITS stacks stay on disk and Re-sharpen can rebuild the video.
-    void cancelExport();
 
     // Tests: inject processing delay, or run code (which may throw) at the start
     // of each stack on the worker thread.
@@ -192,8 +180,7 @@ private:
     void requestStopLocked(const std::string& reason, bool discardPending);
     bool writeRawSer(BurstJob& job, QString& error);
     void finalizeSession(const std::string& reason);
-    void writeMetadataLog(const QString& reason, const TimelapseExportResult& exportRes,
-        const std::vector<QString>& skippedLogs) const;
+    [[nodiscard]] bool writeMetadataLog(const QString& reason, const std::vector<QString>& skippedLogs) const;
     void postStatus();
     void postStatusSnapshot(TimelapseStatus snap) const;
     void refreshWarningTextLocked();
@@ -250,7 +237,6 @@ private:
     std::string stopReason_;
     std::chrono::milliseconds stackDelay_{0};
     std::function<void(int)> beforeStackForTests_;
-    std::atomic<bool> exportCancel_{false};
 
     // Worker-only session state.
     QString sessionDir_;

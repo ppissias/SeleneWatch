@@ -2916,13 +2916,15 @@ QImage toneMapFitsToImage(const FitsImage& image,
         const QRect local = framing->crop.translated(-crop.topLeft());
         if (!QRect(0, 0, scaled.cols, scaled.rows).contains(local)) return {};
         scaled = scaled(cv::Rect(local.x(), local.y(), local.width(), local.height()));
-        if (framing->size != local.size())
+        if (framing->scaledSize != local.size())
         {
             cv::Mat resized;
-            cv::resize(scaled, resized, cv::Size(framing->size.width(), framing->size.height()), 0, 0,
+            cv::resize(scaled, resized, cv::Size(framing->scaledSize.width(), framing->scaledSize.height()), 0, 0,
                 framing->nearest ? cv::INTER_NEAREST : cv::INTER_LANCZOS4);
             scaled = std::move(resized);
         }
+        if (framing->size != framing->scaledSize)
+            scaled = scaled(cv::Rect(0, 0, framing->size.width(), framing->size.height()));
     }
     else if (maxLongSide > 0 && std::max(scaled.cols, scaled.rows) > maxLongSide)
     {

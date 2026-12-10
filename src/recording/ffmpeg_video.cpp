@@ -106,7 +106,7 @@ bool runFfmpegPipeStream(const QString& ffmpegExe, const QStringList& args,
     }
 
     proc.closeWriteChannel();
-    while (!proc.waitForFinished(500))
+    while (proc.state() != QProcess::NotRunning && !proc.waitForFinished(500))
     {
         drainStderr(proc, stderrBuf);
         if (mustAbort()) return false;
@@ -155,7 +155,8 @@ bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
     int fps,
     QString& error,
     std::atomic<bool>* cancel,
-    bool preserveGifSize)
+    bool preserveGifSize,
+    Mp4Quality mp4Quality)
 {
     if (frameCount <= 0 || srcW <= 0 || srcH <= 0)
     {
@@ -178,7 +179,7 @@ bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
 
         const qint64 pixelsPerSec = static_cast<qint64>(evenW) * evenH * safeFps;
         const int targetKbps = static_cast<int>(std::clamp<qint64>(pixelsPerSec / 1800, 3000, 35000));
-        const QStringList args{
+        QStringList args{
             "-y", "-hide_banner", "-loglevel", "error",
             "-f", "rawvideo",
             "-pixel_format", "rgb24",
@@ -192,9 +193,15 @@ bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
             "-b:v", QString("%1k").arg(targetKbps),
             "-allow_skip_frames", "0",
             "-pix_fmt", "yuv420p",
-            "-movflags", "+faststart",
-            tmp
+            "-movflags", "+faststart"
         };
+        // OpenH264 needs both quantizer bounds. Keep every input frame, and
+        // use more frequent keyframes at the higher quality settings.
+        if (mp4Quality == Mp4Quality::High)
+            args << "-qmin" << "1" << "-qmax" << "16" << "-g" << QString::number(safeFps);
+        else if (mp4Quality == Mp4Quality::VeryHigh)
+            args << "-qmin" << "1" << "-qmax" << "12" << "-g" << QString::number(std::max(1, safeFps / 3));
+        args << tmp;
         if (!runFfmpegPipeStream(ffmpegExe, args, frameCount, produceFrame, evenW, evenH, error, cancel))
         {
             QFile::remove(tmp);

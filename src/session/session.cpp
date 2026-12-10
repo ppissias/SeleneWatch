@@ -486,7 +486,7 @@ bool Session::cameraSettingsEditable() const
 
 QString Session::finishingWork() const
 {
-    if (timeLapseFinalizing()) return QStringLiteral("Finishing time-lapse output");
+    if (timeLapseFinalizing()) return QStringLiteral("Finishing time-lapse capture");
     if (!finishing_.load()) return {};
     const auto guide = guider_.status().guide;
     if (guide.pulseInFlight && !guide.mountNotResponding) return QStringLiteral("Waiting for the current guide pulse to finish");
@@ -1158,7 +1158,7 @@ void Session::stopTimeLapse(const std::string& reason)
     }
     if (tl) tl->stop(reason);
     // Keep Mode::TimeLapse until the worker finishes finalizing and cfg.finished runs,
-    // preventing overlapping sessions or premature mode changes while FFmpeg is encoding.
+    // preventing overlapping sessions or premature mode changes while the capture log is being saved.
     post(notifications_.modeChanged);
 }
 
@@ -1172,18 +1172,6 @@ void Session::waitTimeLapseFinished()
             if (entry.second) pending.push_back(entry.second);
     }
     for (const auto& tl : pending) tl->waitFinished();
-}
-
-void Session::cancelTimeLapseExport()
-{
-    std::vector<std::shared_ptr<TimelapseSession>> all;
-    {
-        std::lock_guard lock(timelapseMutex_);
-        if (timelapse_) all.push_back(timelapse_);
-        for (const auto& entry : finishingTimelapses_)
-            if (entry.second) all.push_back(entry.second);
-    }
-    for (const auto& tl : all) tl->cancelExport();
 }
 
 bool Session::timeLapseFinalizing() const

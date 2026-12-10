@@ -48,13 +48,6 @@
 
 namespace {
 
-constexpr std::array<double, 5> kStandardExportScales{1.0, 2.0, 3.0, 4.0, -640.0};
-
-QString exportScaleLabel(double zoom)
-{
-    return zoom < 0 ? QString("Fit to %1 px wide").arg(-zoom) : QString("%1×").arg(zoom);
-}
-
 QWidget* makeSliderRow(QWidget* parent, QDoubleSpinBox* spin, QSlider*& outSlider,
     const QString& sliderObjectName, double sliderMin, double sliderMax, double scale)
 {
@@ -201,7 +194,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     , timelapsesRoot_(std::move(timelapsesRoot))
 {
     setObjectName("resharpenDialog");
-    setWindowTitle("Re-sharpen & rebuild time-lapse");
+    setWindowTitle("Process time-lapse");
     setWindowFlags((windowFlags() & ~Qt::WindowContextHelpButtonHint) | Qt::WindowMinMaxButtonsHint);
     setSizeGripEnabled(true);
     QSize initialSize(1260, 760);
@@ -227,7 +220,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     stackCombo_->setObjectName("resharpenStackCombo");
     stackCombo_->setToolTip("Choose which saved stack to preview. Defaults to the sharpest clear stack (used as the "
         "reference for brightness levelling).");
-    browseBtn_->setToolTip("Open a different finished time-lapse session folder.");
+    browseBtn_->setToolTip("Open a finished time-lapse or a previous processing run with saved FITS stacks.");
     auto* previewStackLabel = new QLabel("Preview stack:", this);
     previewStackLabel->setBuddy(stackCombo_);
     topRow->addWidget(sessionLabel_, 1);
@@ -306,13 +299,13 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         return view;
     };
 
-    auto* beforeBox = new QGroupBox("Before (unsharpened)", previewPane);
+    auto* beforeBox = new QGroupBox("Before (saved stack)", previewPane);
     auto* beforeLay = new QVBoxLayout(beforeBox);
     beforeLay->setContentsMargins(4, 4, 4, 4);
     beforeView_ = makePreviewView(beforeBox, "resharpenBefore");
     beforeLay->addWidget(beforeView_);
 
-    afterBox_ = new QGroupBox("After (sharpened + tone preview)", previewPane);
+    afterBox_ = new QGroupBox("After (processing preview)", previewPane);
     auto* afterLay = new QVBoxLayout(afterBox_);
     afterLay->setContentsMargins(4, 4, 4, 4);
     afterView_ = makePreviewView(afterBox_, "resharpenAfter");
@@ -964,6 +957,12 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     writeMp4_->setObjectName("resharpenWriteMp4");
     writeMp4_->setToolTip("Export an H.264 MP4 video.");
     writeMp4_->setChecked(true);
+    mp4Quality_ = new QComboBox(exportBox);
+    mp4Quality_->setObjectName("resharpenMp4Quality");
+    mp4Quality_->addItem("Medium", static_cast<int>(Mp4Quality::Medium));
+    mp4Quality_->addItem("High", static_cast<int>(Mp4Quality::High));
+    mp4Quality_->addItem("Very high", static_cast<int>(Mp4Quality::VeryHigh));
+    mp4Quality_->setToolTip("Medium uses the standard encoding. High and Very high preserve more detail and can make larger files.");
     writeGif_ = new QCheckBox("GIF", exportBox);
     writeGif_->setObjectName("resharpenWriteGif");
     writeGif_->setToolTip("Also export a looping animated GIF.");
@@ -993,25 +992,17 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     drawExportCropBtn_->setObjectName("resharpenDrawExportCrop");
     drawExportCropBtn_->setText("Draw export crop");
     drawExportCropBtn_->setCheckable(true);
-    drawExportCropBtn_->setToolTip("Drag a box on After at any zoom. Right- or middle-drag to pan while drawing.");
-    useCurrentViewBtn_ = new QToolButton(exportBox);
-    useCurrentViewBtn_->setObjectName("resharpenUseCurrentView");
-    useCurrentViewBtn_->setText("Use current view");
-    useCurrentViewBtn_->setToolTip("Use the part of the After image visible at the current zoom and pan.");
+    drawExportCropBtn_->setToolTip("Drag a box on After. Its displayed size sets the export dimensions. Right- or middle-drag to pan while drawing.");
     clearExportCropBtn_ = new QToolButton(exportBox);
     clearExportCropBtn_->setObjectName("resharpenClearExportCrop");
     clearExportCropBtn_->setText("Clear crop");
     cropRow->addWidget(drawExportCropBtn_);
-    cropRow->addWidget(useCurrentViewBtn_);
     cropRow->addWidget(clearExportCropBtn_);
     cropRow->addStretch(1);
 
     exportCropOptions_ = new QWidget(exportBox);
     auto* cropForm = new QFormLayout(exportCropOptions_);
     cropForm->setContentsMargins(0, 0, 0, 0);
-    exportScale_ = new QComboBox(exportCropOptions_);
-    exportScale_->setObjectName("resharpenExportScale");
-    for (double zoom : kStandardExportScales) exportScale_->addItem(exportScaleLabel(zoom), zoom);
     exportSampling_ = new QComboBox(exportCropOptions_);
     exportSampling_->setObjectName("resharpenExportSampling");
     exportSampling_->addItem("Lanczos", false);
@@ -1024,7 +1015,6 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     exportCropStatus_ = new QLabel(exportCropOptions_);
     exportCropStatus_->setObjectName("resharpenExportCropStatus");
     exportCropStatus_->setWordWrap(true);
-    cropForm->addRow("Zoom / scale", exportScale_);
     cropForm->addRow("Scaling filter", exportSampling_);
     cropForm->addRow("Apply crop to", exportCropScope_);
     cropForm->addRow(exportCropStatus_);
@@ -1033,6 +1023,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     exportForm->addRow(checkboxRowWithHelp(cropOverlap_, exportBox));
     exportForm->addRow("Frame rate", fps_);
     exportForm->addRow("Formats", fmtRow);
+    exportForm->addRow("MP4 quality", mp4Quality_);
     exportForm->addRow(stretchSerRow_);
     exportForm->addRow(checkboxRowWithHelp(rebuildVideoOnly_, exportBox));
     exportForm->addRow(cropRow);
@@ -1057,12 +1048,12 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     root->addWidget(statusLabel_);
 
     auto* btnRow = new QHBoxLayout();
-    applyBtn_ = new QPushButton("Re-generate time-lapse", this);
+    applyBtn_ = new QPushButton("Process time-lapse", this);
     applyBtn_->setObjectName("resharpenApply");
     applyBtn_->setAutoDefault(false);
     applyBtn_->setMinimumHeight(30);
     applyBtn_->setStyleSheet(primaryActionStyle(currentUiTheme()));
-    applyBtn_->setToolTip("Re-sharpen (and re-align, if selected) all kept stacks and generate the new time-lapse into a new folder.");
+    applyBtn_->setToolTip("Process the stacks with the selected settings and save the results in a new folder.");
     cancelBtn_ = new QPushButton("Cancel", this);
     cancelBtn_->setObjectName("resharpenCancel");
     cancelBtn_->setEnabled(false);
@@ -1121,18 +1112,16 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
             updatePreviewDragTools();
         });
     }
-    connect(useCurrentViewBtn_, &QToolButton::clicked, this, [this] {
-        setExportCropFromPreview(afterView_->visibleFrameRegion());
-    });
     connect(clearExportCropBtn_, &QToolButton::clicked, this, [this] {
         drawExportCropBtn_->setChecked(false);
         exportCrop_.reset();
         updateExportCropControls();
     });
-    for (QComboBox* option : {exportScale_, exportSampling_, exportCropScope_})
+    for (QComboBox* option : {exportSampling_, exportCropScope_})
         connect(option, &QComboBox::currentIndexChanged, this, [this] {
             if (!updating_) updateExportCropControls();
         });
+    connect(writeMp4_, &QCheckBox::toggled, mp4Quality_, &QWidget::setEnabled);
     for (QCheckBox* format : {writeMp4_, writeGif_})
         connect(format, &QCheckBox::toggled, this, [this] {
             if (!updating_) updateExportCropControls();
@@ -1319,14 +1308,12 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         refreshSavedProfiles();
         const int idx = profileCombo_->findData(name);
         if (idx >= 0) profileCombo_->setCurrentIndex(idx);
-        emit profilesChanged();
     });
     connect(deleteProfileBtn_, &QPushButton::clicked, this, [this] {
         const QString name = profileCombo_->currentData().toString();
         if (name.isEmpty()) return;
         removeNamedSharpeningProfile(name);
         refreshSavedProfiles();
-        emit profilesChanged();
     });
 
     connect(workflowMoonBtn_, &QToolButton::clicked, this, [this] {
@@ -1366,10 +1353,22 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     if (startDir.isEmpty() && !timelapsesRoot_.isEmpty())
     {
         const QDir rootDir(timelapsesRoot_);
-        const QStringList sessions = rootDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-        if (!sessions.isEmpty()) startDir = rootDir.filePath(sessions.back());
+        const QStringList sessions = rootDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::Reversed);
+        for (const QString& name : sessions)
+        {
+            const QDir stacks(rootDir.filePath(name + "/stacks"));
+            if (stacks.entryList({"*.fits", "*.fit"}, QDir::Files | QDir::Readable).isEmpty()) continue;
+            startDir = rootDir.filePath(name);
+            break;
+        }
     }
     if (!startDir.isEmpty()) openSession(startDir);
+    else
+    {
+        applyBtn_->setEnabled(false);
+        updateRealignControls();
+        updateExportCropControls();
+    }
 }
 
 ResharpenDialog::~ResharpenDialog()
@@ -1457,11 +1456,11 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
     updateQualityFilterControls();
     cropOverlap_->setChecked(tone.cropToOverlap);
     exportCrop_ = tone.exportCrop;
-    setExportScale(tone.exportWidth > 0 ? -double(tone.exportWidth) : tone.exportScale);
     exportSampling_->setCurrentIndex(tone.exportNearest ? 1 : 0);
     exportCropScope_->setCurrentIndex(tone.cropGifOnly ? 0 : 1);
     fps_->setValue(tone.fps);
     writeMp4_->setChecked(tone.writeMp4);
+    mp4Quality_->setCurrentIndex(mp4Quality_->findData(static_cast<int>(tone.mp4Quality)));
     writeGif_->setChecked(tone.writeGif);
     writeSer_->setChecked(tone.writeSer);
     stretchSer_->setChecked(tone.stretchSer);
@@ -1480,7 +1479,10 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     sessionOverlap_.reset();
     manualRegion_.reset();
     exportCrop_.reset();
-    setExportScale(1.0);
+    {
+        const QSignalBlocker profileBlock(profileCombo_);
+        profileCombo_->setCurrentIndex(0);
+    }
     bool loadedProfile = false;
     const QString profFile = QDir(sessionDir_).filePath("sharpening_profile.json");
     if (QFileInfo::exists(profFile))
@@ -1525,8 +1527,23 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     saveAlignedStacks_->setChecked(false);
     const QSignalBlocker b(stackCombo_);
     stackCombo_->clear();
-    const QDir stacksDir(QDir(sessionDir_).filePath("stacks"));
-    const QStringList names = stacksDir.entryList({"*.fits", "*.fit"}, QDir::Files | QDir::Readable, QDir::Name);
+    const QDir session(sessionDir_);
+    const QDir originalDir(session.filePath("stacks"));
+    const QDir sharpenedDir(session.filePath("sharpened"));
+    const QStringList filters{"*.fits", "*.fit"};
+    const auto originalNames = originalDir.entryList(filters, QDir::Files | QDir::Readable, QDir::Name);
+    const auto sharpenedNames = sharpenedDir.entryList(filters, QDir::Files | QDir::Readable, QDir::Name);
+    hasOriginalStacks_ = !originalNames.isEmpty();
+    // A processed run saves its profile only after all of its FITS stacks are written.
+    hasSharpenedStacks_ = !sharpenedNames.isEmpty()
+        && (hasOriginalStacks_ ? originalNames == sharpenedNames : loadedProfile);
+    const QDir& stacksDir = hasOriginalStacks_ ? originalDir : sharpenedDir;
+    const auto names = hasOriginalStacks_ ? originalNames
+        : (hasSharpenedStacks_ ? sharpenedNames : QStringList{});
+    {
+        const QSignalBlocker rebuildBlock(rebuildVideoOnly_);
+        rebuildVideoOnly_->setChecked(!hasOriginalStacks_ && hasSharpenedStacks_);
+    }
     std::vector<double> qualities;
     std::vector<double> spans;
     qualities.reserve(names.size());
@@ -1566,9 +1583,8 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         QString bestErr;
         if (readFitsFloat(stackFiles_[static_cast<size_t>(bestIndex)], bestImg, bestErr))
             bestRaw_ = std::move(bestImg);
-        const QString bestSharpPath = QDir(QDir(sessionDir_).filePath("sharpened"))
-            .filePath(QFileInfo(stackFiles_[static_cast<size_t>(bestIndex)]).fileName());
-        if (QFileInfo::exists(bestSharpPath))
+        const QString bestSharpPath = sharpenedDir.filePath(names[bestIndex]);
+        if (hasOriginalStacks_ && hasSharpenedStacks_)
         {
             FitsImage bs;
             QString bsErr;
@@ -1597,17 +1613,11 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         }
         setWorkflow(detected, /*fromUser=*/false, hasMetaPreset);
         if (!loadedProfile)
-        {
-            const BrightnessLevellingMode defBright = (detected == TimelapsePreset::Planet)
-                ? BrightnessLevellingMode::PlanetTarget
-                : (detected == TimelapsePreset::FixedCamera ? BrightnessLevellingMode::Off : BrightnessLevellingMode::Global);
-            rebuildBrightnessOptions(defBright);
-        }
+            setControlsFromSettings(sharpeningForPreset(SharpeningPreset::Off), defaultTimelapseTone(detected));
         {
             const QSignalBlocker bc(correctRotation_);
             correctRotation_->setChecked(detected == TimelapsePreset::Moon);
         }
-        updateRealignControls();
         loadSelectedStack();
         statusLabel_->setText(QString("Loaded %1 stacks (defaulting preview to sharpest clear stack).").arg(stackFiles_.size()));
     }
@@ -1618,7 +1628,8 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         beforeView_->clear();
         afterView_->clear();
         updateRealignControls();
-        statusLabel_->setText("No stacks/ FITS files found in this folder.");
+        statusLabel_->setText(sharpenedNames.isEmpty() ? "No time-lapse FITS stacks found in this folder."
+            : "No completed processing run found in this folder.");
     }
     applyBtn_->setEnabled(!stackFiles_.empty());
     updateToneControls();
@@ -1652,7 +1663,7 @@ void ResharpenDialog::loadSelectedStack()
     {
         loadedSharpened_ = bestSharpened_;
     }
-    else
+    else if (hasOriginalStacks_ && hasSharpenedStacks_)
     {
         const QString sharpPath = QDir(QDir(sessionDir_).filePath("sharpened"))
             .filePath(QFileInfo(path).fileName());
@@ -1740,13 +1751,11 @@ VideoToneSettings ResharpenDialog::currentTone() const
     }
     v.cropToOverlap = cropOverlap_->isChecked();
     v.exportCrop = exportCrop_;
-    const double zoom = exportScale_->currentData().toDouble();
-    if (zoom < 0) v.exportWidth = static_cast<int>(-zoom);
-    else v.exportScale = zoom;
     v.exportNearest = exportSampling_->currentData().toBool();
     v.cropGifOnly = exportCropScope_->currentData().toBool();
     v.fps = fps_->value();
     v.writeMp4 = writeMp4_->isChecked();
+    v.mp4Quality = static_cast<Mp4Quality>(mp4Quality_->currentData().toInt());
     v.writeGif = writeGif_->isChecked();
     v.writeSer = writeSer_->isChecked();
     v.stretchSer = stretchSer_->isChecked();
@@ -1923,7 +1932,7 @@ void ResharpenDialog::updatePreview()
 
     const bool alignedPixels = refFits->meta.targetPreset != "planet";
 
-    // Before shows the raw unsharpened stack with the main base stretch (no
+    // Before shows the loaded FITS pixels with the main base stretch (no
     // sharpening, brightness levelling, or dual-region outer moon boost).
     VideoToneSettings beforeTone = tone;
     beforeTone.regionMaskMode = RegionMaskMode::Off;
@@ -2309,19 +2318,14 @@ void ResharpenDialog::updateRealignControls()
     if (afterBox_)
     {
         afterBox_->setTitle(isRealignActive()
-            ? "After (re-aligned + sharpened + tone preview)"
-            : "After (sharpened + tone preview)");
+            ? "After (re-aligned processing preview)"
+            : "After (processing preview)");
     }
 
-    if (!isOff)
-    {
-        if (rebuildVideoOnly_->isChecked()) rebuildVideoOnly_->setChecked(false);
-        rebuildVideoOnly_->setEnabled(false);
-    }
-    else
-    {
-        rebuildVideoOnly_->setEnabled(true);
-    }
+    const bool canRebuild = isOff && hasSharpenedStacks_;
+    rebuildVideoOnly_->setEnabled(!exportBusy_ && canRebuild && hasOriginalStacks_);
+    if (!canRebuild && rebuildVideoOnly_->isChecked()) rebuildVideoOnly_->setChecked(false);
+    realignMode_->setEnabled(!exportBusy_ && hasOriginalStacks_);
     updatePreviewDragTools();
     updateToneControls();
 }
@@ -2345,23 +2349,11 @@ void ResharpenDialog::setExportCropFromPreview(const QRect& region)
     const QRect previewBounds(QPoint{}, afterView_->image().size());
     const QRect clamped = region.intersected(previewBounds);
     if (clamped.width() < 2 || clamped.height() < 2) return;
-    exportCrop_ = clamped.translated(lastPreviewCrop_.topLeft());
+    const QSize displaySize = afterView_->frameRegionDisplaySize(clamped);
+    if (displaySize.isEmpty()) return;
+    exportCrop_ = TimelapseExportCrop{clamped.translated(lastPreviewCrop_.topLeft()), displaySize};
     drawExportCropBtn_->setChecked(false);
     updateExportCropControls();
-}
-
-void ResharpenDialog::setExportScale(double zoom)
-{
-    const QSignalBlocker block(exportScale_);
-    constexpr int standardCount = static_cast<int>(kStandardExportScales.size());
-    if (exportScale_->count() > standardCount) exportScale_->removeItem(standardCount);
-    int index = exportScale_->findData(zoom);
-    if (index < 0)
-    {
-        exportScale_->addItem(exportScaleLabel(zoom), zoom);
-        index = standardCount;
-    }
-    exportScale_->setCurrentIndex(index);
 }
 
 QRect ResharpenDialog::exportProcessingArea(const VideoToneSettings& tone) const
@@ -2379,7 +2371,6 @@ void ResharpenDialog::updateExportCropControls()
     const QSize imageSize = afterView_->image().size();
     const bool canDraw = !exportBusy_ && !imageSize.isEmpty();
     drawExportCropBtn_->setEnabled(canDraw);
-    useCurrentViewBtn_->setEnabled(canDraw);
     clearExportCropBtn_->setEnabled(!exportBusy_ && exportCrop_.has_value());
     exportCropOptions_->setVisible(exportCrop_.has_value());
     exportCropOptions_->setEnabled(!exportBusy_);
@@ -2387,7 +2378,7 @@ void ResharpenDialog::updateExportCropControls()
     const VideoToneSettings tone = currentTone();
     const QRect area = exportProcessingArea(tone);
     const QRect displayed(lastPreviewCrop_.topLeft(), imageSize);
-    const QRect shown = exportCrop_ ? exportCrop_->intersected(area).intersected(displayed) : QRect{};
+    const QRect shown = exportCrop_ ? exportCrop_->region.intersected(area).intersected(displayed) : QRect{};
     const std::optional<QRect> box = shown.isEmpty() ? std::nullopt
         : std::optional<QRect>(shown.translated(-displayed.topLeft()));
     beforeView_->setExportCropBox(isRealignActive() ? std::nullopt : box);
@@ -2401,7 +2392,7 @@ void ResharpenDialog::updateExportCropControls()
             ? (tone.writeMp4 ? "Enable GIF or choose MP4 and GIF under Apply crop to." : "Enable GIF to use this crop.")
             : "Enable GIF or MP4 to use this crop.";
         exportCropStatus_->setText(QString("%1 × %2 px crop. %3")
-            .arg(exportCrop_->width()).arg(exportCrop_->height()).arg(instruction));
+            .arg(exportCrop_->displaySize.width()).arg(exportCrop_->displaySize.height()).arg(instruction));
         return;
     }
     const bool overlapPending = isRealignActive() && tone.cropToOverlap;
@@ -2439,7 +2430,8 @@ void ResharpenDialog::setBusy(bool busy)
     profileCombo_->setEnabled(!busy);
     saveProfileBtn_->setEnabled(!busy);
     deleteProfileBtn_->setEnabled(!busy);
-    realignMode_->setEnabled(!busy);
+    realignMode_->setEnabled(!busy && hasOriginalStacks_);
+    rebuildVideoOnly_->setEnabled(!busy && !isRealignActive() && hasOriginalStacks_ && hasSharpenedStacks_);
     drawFeatureBoxBtn_->setEnabled(!busy && !stackFiles_.empty());
     clearFeatureBoxBtn_->setEnabled(!busy && realignBox_.has_value());
     setRealignRefBtn_->setEnabled(!busy && !stackFiles_.empty()
@@ -2685,7 +2677,7 @@ void ResharpenDialog::onApplyAll()
                 progressBar_->setValue(progressBar_->maximum());
                 const QString droppedNote = res.stacksDropped > 0
                     ? QString(" (%1 dropped)").arg(res.stacksDropped) : QString();
-                statusLabel_->setText(QString("Done: %1 stacks encoded%2 to %3.")
+                statusLabel_->setText(QString("Done: %1 stacks processed%2. Saved to %3.")
                     .arg(res.stacksUsed).arg(droppedNote, QDir::toNativeSeparators(lastOutputDir_)));
                 if (!lastOutputDir_.isEmpty() && qEnvironmentVariable("QT_QPA_PLATFORM") != "offscreen")
                 {
@@ -2693,7 +2685,7 @@ void ResharpenDialog::onApplyAll()
                     box.setObjectName("resharpenDonePrompt");
                     box.setIcon(QMessageBox::Information);
                     box.setWindowTitle("Time-lapse ready");
-                    box.setText(QString("Re-generated time-lapse from %1 stacks%2.").arg(res.stacksUsed).arg(droppedNote));
+                    box.setText(QString("Processed time-lapse from %1 stacks%2.").arg(res.stacksUsed).arg(droppedNote));
                     box.setInformativeText(QString("Saved to:\n%1\n\nWould you like to open the output folder?")
                         .arg(QDir::toNativeSeparators(lastOutputDir_)));
                     QPushButton* openBtn = box.addButton("Open output folder", QMessageBox::AcceptRole);

@@ -457,10 +457,10 @@ void PreviewWidget::setExportCropBox(std::optional<QRect> box)
     update();
 }
 
-QRect PreviewWidget::visibleFrameRegion() const
+QSize PreviewWidget::frameRegionDisplaySize(const QRect& region) const
 {
-    const QRectF viewport(contentsRect());
-    return dragRegion(viewport.topLeft(), viewport.bottomRight());
+    if (image_.isNull() || region.isEmpty()) return {};
+    return toWidget(QRectF(region)).size().toSize();
 }
 
 QPointF PreviewWidget::clampedPanOffset(const QRect& area, int scaledW, int scaledH, QPointF desired) const

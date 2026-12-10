@@ -88,7 +88,8 @@ public:
     // Display-only export crop in the coordinates of the displayed image.
     static constexpr const char* kExportCropColour = "#ffd36a";
     void setExportCropBox(std::optional<QRect> box);
-    [[nodiscard]] QRect visibleFrameRegion() const;
+    // Size of a frame rectangle as drawn, in logical preview pixels.
+    [[nodiscard]] QSize frameRegionDisplaySize(const QRect& region) const;
     // Frame coordinates. The detection mask (Feature-11), drawn hatched, and
     // the corners of a shape being drawn (Feature-15), joined by a line.
     void setMask(std::vector<QPolygon> mask);

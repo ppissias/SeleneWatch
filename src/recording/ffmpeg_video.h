@@ -48,6 +48,9 @@ private:
     int width_{0}, height_{0};
 };
 
+// Quality choices for post-capture H.264 encoding.
+enum class Mp4Quality { Medium, High, VeryHigh };
+
 // Makes frame index (0 to frameCount - 1) for an encoder, or a null image
 // with err set to stop it.
 using FrameProducer = std::function<QImage(int index, QString& err)>;
@@ -63,7 +66,8 @@ bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
     int fps,
     QString& error,
     std::atomic<bool>* cancel,
-    bool preserveGifSize = false);
+    bool preserveGifSize = false,
+    Mp4Quality mp4Quality = Mp4Quality::Medium);
 
 // The same for frames already in memory.
 bool encodeImagesWithFfmpeg(const std::vector<QImage>& frames,

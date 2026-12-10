@@ -113,23 +113,19 @@ By default, SeleneWatch solves the Moon **locally and offline** against bundled 
 
 Shadows lengthen across lunar craters, Jupiter turns, its moons move. A time-lapse shows changes too slow to see at the eyepiece.
 
-Switch to **Mode: Time-lapse**, preview and frame your target, and start a session. At a fixed interval, for example every minute, SeleneWatch captures a short burst of frames, keeps the sharpest, aligns and stacks them, and builds the video when the session ends. Above the preview you can switch live between **Live camera**, **Latest stack**, and **Sequence loop**, and inspect completed frames from the collapsible **Latest stacks** strip below. A **feature lock** follows a crater or the planet's disk, and can guide your mount to keep it in the field for hours. A Moon time-lapse is aligned on a steady area you choose (the lunar anchor) rather than on the whole frame, where a passing cloud could turn the image; a planet is kept centred on its disk.
+Switch to **Mode: Time-lapse**, preview and frame your target, and start a session. At a fixed interval, for example every minute, SeleneWatch captures a short burst of frames, keeps the sharpest, aligns and stacks them, and saves each stack as a 32-bit FITS file. Above the preview you can switch live between **Live camera**, **Latest stack**, and **Sequence loop**, and inspect completed frames from the collapsible **Latest stacks** strip below. A **feature lock** follows a crater or the planet's disk, and can guide your mount to keep it in the field for hours. A Moon time-lapse is aligned on a steady area you choose (the lunar anchor) rather than on the whole frame, where a passing cloud could turn the image; a planet is kept centred on its disk.
 
 With **Also watch for transits** enabled, you get a nightly report of crossings detected between bursts when the time-lapse ends.
 
 Choose **Fixed camera** under **Target preset** for sunsets, moving clouds, or a landscape. The time-lapse keeps the camera framing and shows changes in light as the scene changes. [Time-lapse instructions](MANUAL.md#3-time-lapses-of-the-moon-and-the-planets)
 
-Every stack is kept as a 32-bit FITS file. Afterwards you can re-align (by feature box or automatic multi-point alignment), sharpen again with unsharp mask or 4-layer à trous wavelets, apply colour-preserving asinh or dual-region stretching (for example keeping Saturn's disc crisp while lifting its faint moons), level brightness across thin clouds, drop blurred or cloudy stacks (by their sharpness, compared with the stacks around them), check every dropped stack, and rebuild MP4, GIF, or lossless SER without capturing again.
+After capture, open **Process time-lapse…** to re-align, sharpen, adjust brightness and colour, review dropped stacks, and export MP4, GIF, or lossless SER. Each processing run has its own output folder.
 
-Draw an export crop in **Re-sharpen** to make a close-up GIF or MP4 of a planet and its moons or a region of the Moon. [Time-lapse instructions](MANUAL.md#improving-it-afterwards)
+Zoom and draw a crop in the **After** preview to export a close-up at the size you see. **MP4 quality** offers **Medium**, **High** and **Very high**. [Time-lapse instructions](MANUAL.md#improving-it-afterwards)
 
-![SeleneWatch time-lapse imaging workflow diagram](docs/images/timelapse-infographic.jpg)
+![Processing a lunar time-lapse in SeleneWatch](docs/images/manual-resharpen.png)
 
-*Diagram: how SeleneWatch builds a lunar or planetary time-lapse — interval bursts, sharpest-frame selection, alignment and stacking, and final video export.*
-
-![Re-sharpening a lunar time-lapse in SeleneWatch](docs/images/manual-resharpen.png)
-
-*Re-sharpening a lunar time-lapse (recorded-video test run on the Alpine Valley region): the full-height **Frames / stacks** list on the left, synchronized **Before (unsharpened)** and **After (sharpened + tone preview)** views at 146% zoom in the centre, and linear unsharp-mask, colour background neutralization, brightness levelling, and export controls on the right.*
+*Processing a recorded-video test run on the Alpine Valley region in an earlier version of the window. The stack list is on the left, the synchronized **Before** and **After** views are in the centre at 146% zoom, and the processing controls are on the right.*
 
 <a name="3-shadows-crossing-the-moon"></a>
 

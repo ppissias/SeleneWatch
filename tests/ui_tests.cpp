@@ -214,7 +214,7 @@ private slots:
     void outputFolderSafetyAndMigration();
     void timelapsePanelAndResharpenWorkflow();
     void rawSerNeedsConfirmationAndIsNotRemembered();
-    void closingDuringTimelapseWaitsForTheVideo();
+    void closingDuringTimelapseWaitsForTheCaptureLog();
     void userManualAndStartupTipsWorkflow();
     void recreateFolderWhilePreviewRunningAndWheelGuard();
     void detectionProfilesSaveLoadAndOptionalMask();
@@ -2364,7 +2364,7 @@ void UiTest::theReleaseIsShown()
         QStringList({"Schedule a recording…", "Status on your phone…", "Exit"}));
     QCOMPARE(actionTexts(resultsMenu),
         QStringList({"Open last nightly report", "Open output folder",
-            "Re-sharpen time-lapse…", "Batch scan recordings…"}));
+            "Process time-lapse…", "Batch scan recordings…"}));
     QCOMPARE(actionTexts(settingsMenu),
         QStringList({"Site and instrument…", "Output folder…",
             "Capture && storage…", "Camera support…"}));
@@ -3032,7 +3032,6 @@ void UiTest::watchesCanChangeInPreviewAndTransitControlsFollowTheMoon()
     auto settings = timeLapse->settings();
     settings.intervalSeconds = 2;
     settings.captureWindowSeconds = 0.3;
-    settings.video.writeMp4 = false;
     timeLapse->setSettings(settings);
     QTRY_VERIFY_WITH_TIMEOUT(startLapse->isEnabled(), 5000);
     startLapse->click();
@@ -3123,8 +3122,6 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     QCOMPARE(interval->value(), 5.0);
     QCOMPARE(winSpin->value(), 1.0);
     QCOMPARE(maxFrames->value(), 1);
-    QCOMPARE(tl->settings().sharpening.preset, SharpeningPreset::Off);
-    QVERIFY(!tl->settings().video.neutralizeBackground);
     QVERIFY(!tl->settings().lunarAnchor && !selectAnchor->isEnabled());
     QVERIFY(!tl->findChild<QCheckBox*>("timelapseCropLock")->isEnabled());
     QVERIFY(tl->findChild<QCheckBox*>("timelapseWatchTransits")->isHidden());
@@ -3145,9 +3142,6 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     interval->setValue(0.45);
     winSpin->setValue(0.25);
     tl->findChild<QComboBox*>("timelapseStopKind")->setCurrentIndex(0); // Manual stop
-    tl->findChild<QCheckBox*>("timelapseMp4")->setChecked(true);
-    tl->findChild<QCheckBox*>("timelapseGif")->setChecked(false);
-    tl->findChild<QSpinBox*>("timelapseVideoFps")->setValue(5);
 
     startTl->click();
     QTRY_VERIFY_WITH_TIMEOUT(startTl->text().contains("Stop"), 5000);
@@ -3156,7 +3150,7 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     auto* timingLabel = tl->findChild<QLabel*>("timelapseTiming");
     QVERIFY(timingLabel);
 
-    startTl->click(); // Stop time-lapse manually -> builds MP4
+    startTl->click(); // Stop time-lapse manually and save the capture.
     QTRY_VERIFY_WITH_TIMEOUT(timingLabel->text().startsWith("Finished ("), 15000);
     QTRY_VERIFY_WITH_TIMEOUT(startTl->text().contains("Start"), 5000);
 
@@ -3165,9 +3159,11 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     QCOMPARE(sessions.size(), 1);
     const QString sessionDir = QDir(tlRoot).filePath(sessions.first());
     QVERIFY(QDir(QDir(sessionDir).filePath("stacks")).entryList({"*.fits"}, QDir::Files).size() >= 2);
-    QVERIFY(QDir(QDir(sessionDir).filePath("sharpened")).entryList({"*.fits"}, QDir::Files).size() >= 2);
-    QVERIFY2(QFileInfo::exists(QDir(sessionDir).filePath("timelapse.mp4")),
-        qPrintable(timingLabel->text() + " | " + tl->findChild<QLabel*>("timelapseWarning")->text()));
+    QVERIFY(!QDir(QDir(sessionDir).filePath("sharpened")).exists());
+    QVERIFY(!QFileInfo::exists(QDir(sessionDir).filePath("timelapse.mp4")));
+    QVERIFY(timingLabel->text().contains("Ready to process"));
+    for (const char* captureControl : {"timelapseSharpening", "timelapseMp4", "timelapseGif", "timelapseSer", "timelapseVideoFps"})
+        QVERIFY(!tl->findChild<QWidget*>(captureControl));
     // Flash detection stays OFF during Time-lapse: no candidates log created.
     QVERIFY(!QFileInfo::exists(QDir(eventsFolder(dir.path(), Target::Moon)).filePath("candidates.txt")));
 
@@ -3179,7 +3175,8 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     customProf.sharpening.profileName = "UI Crisp";
     customProf.video.gamma = 1.45;
     customProf.video.autoStretch = false;
-    customProf.video.exportCrop = QRect(0, 0, 16, 16);
+    customProf.video.exportCrop = TimelapseExportCrop{QRect(0, 0, 16, 16), QSize(64, 64)};
+    customProf.video.mp4Quality = Mp4Quality::VeryHigh;
     saveNamedSharpeningProfile(customProf);
     const QString profileKey = "timelapse/profiles/" + sanitizeProfileName(customProf.name) + "/json";
     auto legacyProfile = QJsonDocument::fromJson(QSettings().value(profileKey).toByteArray()).object();
@@ -3190,16 +3187,6 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     legacyProfile["video"] = legacyVideo;
     legacyProfile["name"] = "Legacy crop";
     QSettings().setValue("timelapse/profiles/Legacy_crop/json", QJsonDocument(legacyProfile).toJson());
-    tl->refreshProfiles();
-    auto* sharpCombo = tl->findChild<QComboBox*>("timelapseSharpening");
-    const int profIdx = sharpCombo->findData("profile:UI Crisp");
-    QVERIFY(profIdx >= 0);
-    sharpCombo->setCurrentIndex(profIdx);
-    // Saved profile in Time-lapse panel must carry over its saved video tone settings too.
-    QVERIFY(std::abs(tl->settings().video.gamma - 1.45) < 1e-4);
-    QVERIFY(!tl->settings().video.autoStretch);
-    QVERIFY(!tl->settings().video.exportCrop);
-
     // Feature-32: a duration and an end time are the session's Ends setting;
     // the time-lapse's own choice is when the session ends, or a number of stacks.
     auto* stopKindCombo = tl->findChild<QComboBox*>("timelapseStopKind");
@@ -3210,6 +3197,7 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     stopKindCombo->setCurrentIndex(0);
 
     ResharpenDialog dlg(tlRoot, sessionDir, &window);
+    QCOMPARE(dlg.windowTitle(), QString("Process time-lapse"));
     QVERIFY(dlg.windowFlags().testFlag(Qt::WindowMaximizeButtonHint));
     QVERIFY(dlg.windowFlags().testFlag(Qt::WindowMinimizeButtonHint));
     dlg.show();
@@ -3296,11 +3284,7 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     autoStretch->setChecked(true);
     QVERIFY(!blackSlider->isEnabled() && !whiteSlider->isEnabled());
 
-    rebuildOnly->setChecked(true);
-    QVERIFY(!amountSlider->isEnabled() && !radiusSlider->isEnabled());
-    // Rebuild video only must preview the existing sharpened/ stack, not the unsharpened stacks/ image.
-    QTRY_VERIFY_WITH_TIMEOUT(afterView->image() != beforeView->image(), 2000);
-    rebuildOnly->setChecked(false);
+    QVERIFY(!rebuildOnly->isChecked() && !rebuildOnly->isEnabled());
     QVERIFY(amountSlider->isEnabled() && radiusSlider->isEnabled());
 
     amountSpin->setValue(2.1);
@@ -3314,8 +3298,7 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     QVERIFY(QFileInfo::exists(QDir(reOut).filePath("timelapse.mp4")));
     QVERIFY(QDir(QDir(reOut).filePath("sharpened")).entryList({"*.fits"}, QDir::Files).size() >= 2);
 
-    // Verify Crop-to-valid-overlap checkbox updates preview and Rebuild-video-only writes
-    // into a non-destructive video_* folder without overwriting the original timelapse.mp4.
+    // Exercise overlap, stack inspection, rebuild from a processing run, and re-alignment.
     {
         auto* cropCheck = dlg.findChild<QCheckBox*>("resharpenCropOverlap");
         auto* brightCombo = dlg.findChild<QComboBox*>("resharpenBrightnessLevel");
@@ -3373,7 +3356,7 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
 
         // The full-height frames/stacks list on the left is visible by default,
         // can be toggled with Inspect stacks, and supports manual keep/drop overrides.
-        QCOMPARE(applyBtn->text(), QString("Re-generate time-lapse"));
+        QCOMPARE(applyBtn->text(), QString("Process time-lapse"));
         QVERIFY(!applyBtn->styleSheet().isEmpty());
         QVERIFY(inspectBtn->isChecked());
         QVERIFY(stackTable->isVisibleTo(&dlg));
@@ -3399,105 +3382,102 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
         QVERIFY(fullImg.width() > 200);
         cropCheck->setChecked(true);
 
-        const QString origMp4 = QDir(sessionDir).filePath("timelapse.mp4");
+        // A processing folder can be opened on its own for export without repeating sharpening.
+        const QString origMp4 = QDir(reOut).filePath("timelapse.mp4");
         const QDateTime origMtime = QFileInfo(origMp4).lastModified();
-        QThread::msleep(20);
-        // Verify SER + Stretch SER checkboxes on both TimelapsePanel and ResharpenDialog,
-        // and rebuild video + timelapse.ser together non-destructively.
-        auto* tlSer = tl->findChild<QCheckBox*>("timelapseSer");
-        auto* tlStretchSer = tl->findChild<QCheckBox*>("timelapseStretchSer");
-        QVERIFY(tlSer && tlStretchSer);
-        QVERIFY(!tlSer->isChecked() && !tlStretchSer->isChecked());
-        QVERIFY(tlStretchSer->isHidden());
-        tlSer->setChecked(true);
-        QVERIFY(!tlStretchSer->isHidden());
-        tlStretchSer->setChecked(true);
-        QVERIFY(tl->settings().video.writeSer && tl->settings().video.stretchSer);
-        tlSer->setChecked(false);
-        QVERIFY(tlStretchSer->isHidden());
+        const QString runProfile = QDir(reOut).filePath("sharpening_profile.json");
+        QVERIFY(loadProfileJson(runProfile, ls, lv, perr));
+        QVERIFY(saveProfileJson(runProfile, ls, lv, perr, QRect(40, 40, 200, 140)));
+        {
+            ResharpenDialog rebuild(tlRoot, reOut, &window);
+            rebuild.show();
+            QCoreApplication::processEvents();
+            auto* reuse = rebuild.findChild<QCheckBox*>("resharpenRebuildOnly");
+            auto* renderBefore = rebuild.findChild<PreviewWidget*>("resharpenBefore");
+            auto* renderAfter = rebuild.findChild<PreviewWidget*>("resharpenAfter");
+            auto* renderAmount = rebuild.findChild<QDoubleSpinBox*>("resharpenAmount");
+            QVERIFY(reuse && renderBefore && renderAfter && renderAmount);
+            QVERIFY(reuse->isChecked() && !reuse->isEnabled());
+            QVERIFY(!renderAmount->isEnabled());
+            QCOMPARE(renderAfter->image().size(), QSize(200, 140));
 
+            auto* drawCrop = rebuild.findChild<QToolButton*>("resharpenDrawExportCrop");
+            auto* clearCrop = rebuild.findChild<QToolButton*>("resharpenClearExportCrop");
+            auto* cropStatus = rebuild.findChild<QLabel*>("resharpenExportCropStatus");
+            auto* scope = rebuild.findChild<QComboBox*>("resharpenExportCropScope");
+            auto* profile = rebuild.findChild<QComboBox*>("resharpenProfileCombo");
+            auto* quality = rebuild.findChild<QComboBox*>("resharpenMp4Quality");
+            auto* writeMp4 = rebuild.findChild<QCheckBox*>("resharpenWriteMp4");
+            auto* writeGif = rebuild.findChild<QCheckBox*>("resharpenWriteGif");
+            auto* writeSer = rebuild.findChild<QCheckBox*>("resharpenWriteSer");
+            auto* stretchSer = rebuild.findChild<QCheckBox*>("resharpenStretchSer");
+            QVERIFY(drawCrop && clearCrop && cropStatus && scope && profile && quality
+                && writeMp4 && writeGif && writeSer && stretchSer);
+            QVERIFY(!rebuild.findChild<QWidget*>("resharpenUseCurrentView"));
+            QVERIFY(!rebuild.findChild<QWidget*>("resharpenExportScale"));
+            QVERIFY(!clearCrop->isEnabled());
+            QCOMPARE(quality->count(), 3);
+            QCOMPARE(quality->currentData().toInt(), static_cast<int>(Mp4Quality::Medium));
+            renderAfter->setZoom(4.0);
+            const QPointF from(90.5, 65.5);
+            const QPointF to = from + QPointF(19, 15);
+            const auto start = renderAfter->frameToWidget(from);
+            const auto end = renderAfter->frameToWidget(to);
+            QVERIFY(start && end && renderAfter->rect().contains(end->toPoint()));
+            drawCrop->click();
+            QCOMPARE(renderAfter->dragMode(), PreviewWidget::DragMode::Region);
+            QCOMPARE(renderBefore->dragMode(), PreviewWidget::DragMode::Pan);
+            QTest::mousePress(renderAfter, Qt::LeftButton, Qt::NoModifier, start->toPoint());
+            QTest::mouseMove(renderAfter, end->toPoint());
+            QTest::mouseRelease(renderAfter, Qt::LeftButton, Qt::NoModifier, end->toPoint());
+            QVERIFY(!drawCrop->isChecked() && clearCrop->isEnabled());
+            QVERIFY(cropStatus->text().startsWith("80 × 64 px crop"));
+            QVERIFY(cropStatus->text().contains("Enable GIF"));
+            QVERIFY(!cropStatus->text().contains("→"));
+
+            scope->setCurrentIndex(scope->findData(false));
+            QVERIFY(cropStatus->text().contains("→ MP4 80 × 64 px"));
+            const QString capturedSize = cropStatus->text();
+            renderAfter->setZoom(2.0);
+            renderAfter->setZoomAndPan(2.0, QPointF(20, -10));
+            QCOMPARE(cropStatus->text(), capturedSize);
+            writeMp4->setChecked(false);
+            QVERIFY(!quality->isEnabled());
+            writeMp4->setChecked(true);
+            QVERIFY(quality->isEnabled());
+
+            // Applying either a current or legacy named profile retains the drawn crop and zoom.
+            for (const auto& name : {QString("Legacy crop"), customProf.name})
+            {
+                const int index = profile->findData(name);
+                QVERIFY(index > 0);
+                profile->setCurrentIndex(index);
+                QVERIFY(cropStatus->text().startsWith("80 × 64 px crop"));
+            }
+            QCOMPARE(quality->currentData().toInt(), static_cast<int>(Mp4Quality::VeryHigh));
+            QVERIFY(!stretchSer->isVisibleTo(&rebuild));
+            writeSer->setChecked(true);
+            QVERIFY(stretchSer->isVisibleTo(&rebuild));
+            writeGif->setChecked(true);
+            QVERIFY(cropStatus->text().contains("→ GIF 80 × 64 px"));
+            QVERIFY(!cropStatus->text().contains("MP4"));
+
+            rebuild.findChild<QPushButton*>("resharpenApply")->click();
+            QTRY_VERIFY_WITH_TIMEOUT(rebuild.findChild<QLabel*>("resharpenStatus")->text().startsWith("Done:"), 15000);
+            const QStringList vidDirs = QDir(reOut).entryList({"video_*"}, QDir::Dirs | QDir::NoDotAndDotDot);
+            QCOMPARE(vidDirs.size(), 1);
+            const QDir rebuiltDir(QDir(reOut).filePath(vidDirs.first()));
+            QVERIFY(QFileInfo::exists(rebuiltDir.filePath("timelapse.mp4")));
+            QVERIFY(QFileInfo::exists(rebuiltDir.filePath("timelapse.ser")));
+            QCOMPARE(QImageReader(rebuiltDir.filePath("timelapse.gif")).size(), QSize(80, 64));
+            QVERIFY(loadProfileJson(rebuiltDir.filePath("sharpening_profile.json"), ls, lv, perr));
+            QCOMPARE(lv.exportCrop, std::optional<TimelapseExportCrop>(TimelapseExportCrop{QRect(130, 105, 20, 16), QSize(80, 64)}));
+            QCOMPARE(lv.mp4Quality, Mp4Quality::VeryHigh);
+            QCOMPARE(QFileInfo(origMp4).lastModified(), origMtime);
+            clearCrop->click();
+            QVERIFY(!clearCrop->isEnabled());
+        }
         auto* dlgSer = dlg.findChild<QCheckBox*>("resharpenWriteSer");
-        auto* dlgStretchSer = dlg.findChild<QCheckBox*>("resharpenStretchSer");
-        QVERIFY(dlgSer && dlgStretchSer);
-        QVERIFY(!dlgSer->isChecked() && !dlgStretchSer->isChecked());
-        QVERIFY(!dlgStretchSer->isVisibleTo(&dlg));
-        dlgSer->setChecked(true);
-        QVERIFY(dlgStretchSer->isVisibleTo(&dlg));
-
-        auto* drawCrop = dlg.findChild<QToolButton*>("resharpenDrawExportCrop");
-        auto* useView = dlg.findChild<QToolButton*>("resharpenUseCurrentView");
-        auto* clearCrop = dlg.findChild<QToolButton*>("resharpenClearExportCrop");
-        auto* cropStatus = dlg.findChild<QLabel*>("resharpenExportCropStatus");
-        auto* scale = dlg.findChild<QComboBox*>("resharpenExportScale");
-        auto* scope = dlg.findChild<QComboBox*>("resharpenExportCropScope");
-        auto* profile = dlg.findChild<QComboBox*>("resharpenProfileCombo");
-        auto* writeMp4 = dlg.findChild<QCheckBox*>("resharpenWriteMp4");
-        auto* writeGif = dlg.findChild<QCheckBox*>("resharpenWriteGif");
-        QVERIFY(drawCrop && useView && clearCrop && cropStatus && scale && scope && profile && writeMp4 && writeGif);
-        QVERIFY(!clearCrop->isEnabled());
-        zoom400->click();
-        const QRect view = afterView->visibleFrameRegion();
-        QVERIFY(view.width() > 25 && view.height() > 25);
-        const QPointF from(view.x() + 5.5, view.y() + 5.5);
-        const QPointF to = from + QPointF(19, 15);
-        const auto start = afterView->frameToWidget(from);
-        const auto end = afterView->frameToWidget(to);
-        QVERIFY(start && end);
-        drawCrop->click();
-        QCOMPARE(afterView->dragMode(), PreviewWidget::DragMode::Region);
-        QCOMPARE(beforeView->dragMode(), PreviewWidget::DragMode::Pan);
-        QTest::mousePress(afterView, Qt::LeftButton, Qt::NoModifier, start->toPoint());
-        QTest::mouseMove(afterView, end->toPoint());
-        QTest::mouseRelease(afterView, Qt::LeftButton, Qt::NoModifier, end->toPoint());
-        QVERIFY(!drawCrop->isChecked() && clearCrop->isEnabled());
-        QVERIFY(cropStatus->text().startsWith("20 × 16 px crop"));
-        QVERIFY(cropStatus->text().contains("Enable GIF"));
-        QVERIFY(!cropStatus->text().contains("→"));
-        writeMp4->setChecked(false); // Only SER is enabled.
-        QVERIFY(cropStatus->text().contains("Enable GIF"));
-        writeMp4->setChecked(true);
-        scope->setCurrentIndex(scope->findData(false));
-        QVERIFY(cropStatus->text().contains("→ MP4 20 × 16 px"));
-        QVERIFY(!cropStatus->text().contains("GIF"));
-
-        int index = profile->findData("Legacy crop");
-        QVERIFY(index > 0);
-        profile->setCurrentIndex(index);
-        QVERIFY(cropStatus->text().startsWith("20 × 16 px crop"));
-        QCOMPARE(scale->count(), 6);
-        QCOMPARE(scale->currentData().toDouble(), -620.0);
-        index = profile->findData(customProf.name);
-        QVERIFY(index > 0);
-        profile->setCurrentIndex(index);
-        QVERIFY(cropStatus->text().startsWith("20 × 16 px crop"));
-        QCOMPARE(scale->count(), 5);
-        QCOMPARE(scale->currentData().toDouble(), 1.0);
-        dlgSer->setChecked(true);
-        clearCrop->click();
-        QVERIFY(!clearCrop->isEnabled());
-        const QRect visible = afterView->visibleFrameRegion();
-        useView->click();
-        QVERIFY(clearCrop->isEnabled());
-        scale->setCurrentIndex(scale->findData(3.0));
-        writeGif->setChecked(true);
-        QVERIFY(cropStatus->text().contains("→ GIF"));
-        QVERIFY(!cropStatus->text().contains("MP4"));
-
-        rebuildOnly->setChecked(true);
-        applyBtn->click();
-        QTRY_VERIFY_WITH_TIMEOUT(statusLbl->text().startsWith("Done:"), 15000);
-        const QStringList vidDirs = QDir(sessionDir).entryList({"video_*"}, QDir::Dirs | QDir::NoDotAndDotDot);
-        QCOMPARE(vidDirs.size(), 1);
-        const QDir rebuiltDir(QDir(sessionDir).filePath(vidDirs.first()));
-        QVERIFY(QFileInfo::exists(rebuiltDir.filePath("timelapse.mp4")));
-        QVERIFY(QFileInfo::exists(rebuiltDir.filePath("timelapse.ser")));
-        QCOMPARE(QImageReader(rebuiltDir.filePath("timelapse.gif")).size(), visible.size() * 3);
-        QVERIFY(loadProfileJson(rebuiltDir.filePath("sharpening_profile.json"), ls, lv, perr));
-        QCOMPARE(lv.exportCrop, std::optional<QRect>(visible.translated(40, 40)));
-        QCOMPARE(lv.exportScale, 3.0);
-        QCOMPARE(QFileInfo(origMp4).lastModified(), origMtime);
-        clearCrop->click();
-        writeGif->setChecked(false);
         zoomFit->click();
 
         // Verify post-capture stack re-alignment controls: Feature box + Auto multi-point
@@ -3552,10 +3532,10 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
         QVERIFY(QDir(realignOut.filePath("stacks")).entryList({"*.fits"}, QDir::Files).size() >= 2);
         QVERIFY(QDir(realignOut.filePath("sharpened")).entryList({"*.fits"}, QDir::Files).size() >= 2);
 
-        // Switching back to Off re-enables Rebuild video only cleanly.
+        // The original capture has no processed stacks to reuse.
         realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::Off)));
         QCoreApplication::processEvents();
-        QVERIFY(rebuildOnly->isEnabled());
+        QVERIFY(!rebuildOnly->isEnabled());
     }
 
     window.findChild<QPushButton*>("stopButton")->click();
@@ -4017,6 +3997,17 @@ void UiTest::rawSerNeedsConfirmationAndIsNotRemembered()
         QVERIFY(raw);
         QVERIFY(!raw->isChecked());
 
+        auto* estimate = panel.findChild<QLabel*>("timelapseEstimate");
+        QVERIFY(estimate);
+        auto capture = panel.settings();
+        capture.intervalSeconds = 4;
+        capture.captureWindowSeconds = 1;
+        panel.setSettings(capture);
+        panel.setStreamInfo(false, false, false, false, 30, 512, 512, 1, 1, false);
+        QVERIFY(estimate->text().contains("0.88 GiB/hr"));
+        panel.setStreamInfo(false, false, false, false, 30, 512, 512, 1, 3, false);
+        QVERIFY(estimate->text().contains("2.64 GiB/hr"));
+
         answerMessageBox("timelapseRawSerConfirm", false);
         raw->click();
         QVERIFY(!raw->isChecked());
@@ -4040,7 +4031,7 @@ void UiTest::rawSerNeedsConfirmationAndIsNotRemembered()
     QVERIFY(!again.findChild<QCheckBox*>("timelapseSaveSer")->isChecked());
 }
 
-void UiTest::closingDuringTimelapseWaitsForTheVideo()
+void UiTest::closingDuringTimelapseWaitsForTheCaptureLog()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -4053,8 +4044,6 @@ void UiTest::closingDuringTimelapseWaitsForTheVideo()
     tl->findChild<QDoubleSpinBox*>("timelapseInterval")->setValue(0.45);
     tl->findChild<QDoubleSpinBox*>("timelapseWindow")->setValue(0.25);
     tl->findChild<QComboBox*>("timelapseStopKind")->setCurrentIndex(0); // Manual stop
-    tl->findChild<QCheckBox*>("timelapseMp4")->setChecked(true);
-    tl->findChild<QCheckBox*>("timelapseGif")->setChecked(false);
     auto* startTl = tl->findChild<QPushButton*>("timelapseStartButton");
     auto* statsLabel = tl->findChild<QLabel*>("timelapseStats");
     QVERIFY(!startTl->isEnabled()); // Feature-52: Preview always comes first.
@@ -4064,7 +4053,7 @@ void UiTest::closingDuringTimelapseWaitsForTheVideo()
     startTl->click();
     QTRY_VERIFY_WITH_TIMEOUT(statsLabel->text().contains("Stacks: 1"), 15000);
 
-    // Closing stops the time-lapse but keeps the window, with progress, until the video exists.
+    // Closing waits for the capture to finish saving its stacks and log.
     window.close();
     QVERIFY(window.isVisible());
     auto* progress = window.findChild<QProgressDialog*>("closingTimelapseProgress");
@@ -4076,7 +4065,8 @@ void UiTest::closingDuringTimelapseWaitsForTheVideo()
     const QStringList sessions = QDir(tlRoot).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     QCOMPARE(sessions.size(), 1);
     const QString sessionDir = QDir(tlRoot).filePath(sessions.first());
-    QVERIFY(QFileInfo::exists(QDir(sessionDir).filePath("timelapse.mp4")));
+    QVERIFY(!QFileInfo::exists(QDir(sessionDir).filePath("timelapse.mp4")));
+    QVERIFY(!QDir(QDir(sessionDir).filePath("stacks")).entryList({"*.fits"}, QDir::Files).isEmpty());
     QVERIFY(text(QDir(sessionDir).filePath("timelapse.txt")).contains("stop_reason: the program closed"));
 }
 
@@ -4154,12 +4144,11 @@ void UiTest::aSessionEndsByItselfAndStopsTheMountsTracking()
     QTest::qWait(300);
     QVERIFY(pointing->tracking());
 
-    // A time-lapse ends the same way, its video built and its record kept.
+    // A time-lapse ends the same way, its stacks saved and its record kept.
     auto* tl = window.findChild<TimelapsePanel*>();
     tl->findChild<QDoubleSpinBox*>("timelapseInterval")->setValue(0.45);
     tl->findChild<QDoubleSpinBox*>("timelapseWindow")->setValue(0.25);
     tl->findChild<QComboBox*>("timelapseStopKind")->setCurrentIndex(0);
-    tl->findChild<QSpinBox*>("timelapseVideoFps")->setValue(5);
     auto* startTl = tl->findChild<QPushButton*>("timelapseStartButton");
     QVERIFY(!startTl->isEnabled()); // Feature-52: Preview always comes first.
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
@@ -6057,7 +6046,7 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::Off)));
     QApplication::processEvents();
 
-    // Re-generate time-lapse end-to-end with wavelets + asinh + dual-region manual ellipse.
+    // Process time-lapse end-to-end with wavelets + asinh + dual-region manual ellipse.
     dlg.findChild<QCheckBox*>("resharpenWriteMp4")->setChecked(true);
     applyBtn->click();
     QTRY_VERIFY_WITH_TIMEOUT(statusLbl->text().startsWith("Done:"), 20000);

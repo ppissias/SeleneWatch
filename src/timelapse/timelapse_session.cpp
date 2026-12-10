@@ -5,6 +5,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QSaveFile>
 #include <QtCore/QMetaObject>
 #include <QtCore/QTextStream>
 
@@ -127,7 +128,6 @@ TimelapseSession::TimelapseSession(QObject* context, Config config)
     sessionDir_ = createUniqueSessionDir(config_.timelapsesRoot, stamp);
     bool dirsOk = !sessionDir_.isEmpty()
         && QDir(sessionDir_).mkdir("stacks")
-        && QDir(sessionDir_).mkdir("sharpened")
         && (!config_.settings.saveRawSer || QDir(sessionDir_).mkdir("raw"));
     if (!dirsOk)
     {
@@ -140,9 +140,9 @@ TimelapseSession::TimelapseSession(QObject* context, Config config)
         return;
     }
 
-    QString err;
+    QString error;
     (void)saveProfileJson(QDir(sessionDir_).filePath("sharpening_profile.json"),
-        config_.settings.sharpening, config_.settings.video, err);
+        sharpeningForPreset(SharpeningPreset::Off), defaultTimelapseTone(config_.settings.preset), error);
 
     status_.active = true;
     status_.sessionDir = sessionDir_;
@@ -166,11 +166,6 @@ void TimelapseSession::setBeforeStackForTests(std::function<void(int periodIndex
 {
     std::lock_guard lock(mutex_);
     beforeStackForTests_ = std::move(hook);
-}
-
-void TimelapseSession::cancelExport()
-{
-    exportCancel_.store(true);
 }
 
 bool TimelapseSession::budgetHasRoomFor(size_t bytes) const
@@ -934,14 +929,9 @@ void TimelapseSession::processBurst(BurstJob& job)
     const int stackIdx = static_cast<int>(stackLogs_.size()) + 1;
     const auto fileStamp = job.windowTimestampKnown ? job.windowStartUtc : job.windowRecordedAtUtc;
     const QString fitsName = QString("%1_%2.fits").arg(stackIdx, 4, 10, QChar('0')).arg(utcStamp(fileStamp));
-    const FitsImage sharpened = applyLinearSharpening(aligned.aligned, config_.settings.sharpening, &config_.settings.video);
 
     QString writeErr;
-    const bool rawOk = !sessionDir_.isEmpty()
-        && writeFitsFloat(QDir(sessionDir_).filePath("stacks/" + fitsName), aligned.aligned, writeErr);
-    const bool sharpOk = rawOk
-        && writeFitsFloat(QDir(sessionDir_).filePath("sharpened/" + fitsName), sharpened, writeErr);
-    if (!sharpOk)
+    if (!writeFitsFloat(QDir(sessionDir_).filePath("stacks/" + fitsName), aligned.aligned, writeErr))
     {
         accepting_.store(false);
         TimelapseStatus snap;
@@ -962,14 +952,14 @@ void TimelapseSession::processBurst(BurstJob& job)
     {
         double b = 0, w = 1;
         std::array<double, 3> chBlack{0.0, 0.0, 0.0};
-        const auto& tone = config_.settings.video;
-        bool useChBlack = sharpened.channels == 3;
+        const auto tone = defaultTimelapseTone(config_.settings.preset);
+        bool useChBlack = aligned.aligned.channels == 3;
         if (fixedCamera)
-            useChBlack = resolveStretchLevels(sharpened, tone, commonOverlap_, b, w, chBlack);
+            useChBlack = resolveStretchLevels(aligned.aligned, tone, commonOverlap_, b, w, chBlack);
         else
-            computeAutoStretchLevels(sharpened, b, w, commonOverlap_, &chBlack);
-        thumb = toneMapFitsToImage(sharpened, b, w, config_.settings.video.gamma, 1.0, {}, 512,
-            nullptr, BrightnessLevellingMode::Off, true, useChBlack ? &chBlack : nullptr, &config_.settings.video);
+            computeAutoStretchLevels(aligned.aligned, b, w, commonOverlap_, &chBlack);
+        thumb = toneMapFitsToImage(aligned.aligned, b, w, tone.gamma, 1.0, {}, 512,
+            nullptr, BrightnessLevellingMode::Off, true, useChBlack ? &chBlack : nullptr, &tone);
     }
     catch (...)
     {
@@ -1069,51 +1059,13 @@ void TimelapseSession::finalizeSession(const std::string& reason)
     }
     postStatusSnapshot(std::move(snap));
 
-    // Persist final commonOverlap alongside sharpening/video settings so Re-sharpen
-    // and Rebuild can apply the exact same valid-overlap crop later.
+    QString error;
     if (!sessionDir_.isEmpty())
     {
-        QString profErr;
-        const std::optional<QRect> overlapOpt = (commonOverlap_.isValid() && !commonOverlap_.isEmpty())
+        const std::optional<QRect> overlap = commonOverlap_.isValid()
             ? std::optional<QRect>(commonOverlap_) : std::nullopt;
         (void)saveProfileJson(QDir(sessionDir_).filePath("sharpening_profile.json"),
-            config_.settings.sharpening, config_.settings.video, profErr, overlapOpt);
-    }
-
-    TimelapseExportResult exportRes;
-    if (!sessionDir_.isEmpty() && !stackLogs_.empty())
-    {
-        const auto progress = [this](int done, int total) {
-            TimelapseStatus progressSnap;
-            {
-                std::lock_guard lock(mutex_);
-                status_.exportDone = done;
-                status_.exportTotal = total;
-                progressSnap = status_;
-            }
-            postStatusSnapshot(std::move(progressSnap));
-        };
-        try
-        {
-            exportRes = exportTimelapseFromFits(QDir(sessionDir_).filePath("sharpened"),
-                sessionDir_, config_.settings.video, commonOverlap_, progress, &exportCancel_);
-        }
-        catch (const std::exception& ex)
-        {
-            exportRes = {};
-            exportRes.error = QString("internal error while building the video: %1").arg(QString::fromUtf8(ex.what()));
-        }
-        catch (...)
-        {
-            exportRes = {};
-            exportRes.error = "internal error while building the video";
-        }
-        if (!exportRes.ok && exportCancel_.load())
-            exportRes.error = "video not built (cancelled when the program closed); rebuild it with Re-sharpen";
-    }
-    else
-    {
-        exportRes.ok = stackLogs_.empty();
+            sharpeningForPreset(SharpeningPreset::Off), defaultTimelapseTone(config_.settings.preset), error, overlap);
     }
 
     std::vector<QString> skippedCopy;
@@ -1123,13 +1075,19 @@ void TimelapseSession::finalizeSession(const std::string& reason)
     }
     if (!sessionDir_.isEmpty())
     {
+        bool logged = false;
         try
         {
-            writeMetadataLog(QString::fromStdString(reason), exportRes, skippedCopy);
+            logged = writeMetadataLog(QString::fromStdString(reason), skippedCopy);
         }
         catch (...)
         {
-            // The session must still finish and report; the stacks are on disk.
+            // Still report completion. The individual stacks are already on disk.
+        }
+        if (!logged)
+        {
+            if (!error.isEmpty()) error += " ";
+            error += "Could not save the time-lapse capture log.";
         }
     }
 
@@ -1140,12 +1098,11 @@ void TimelapseSession::finalizeSession(const std::string& reason)
         status_.active = false;
         status_.finalizing = false;
         workerFinished_ = true;
-        finished.ok = exportRes.ok;
         finished.sessionDir = sessionDir_;
         finished.stopReason = status_.stopReason;
         finished.stacksCompleted = status_.stacksCompleted;
         finished.periodsSkipped = status_.periodsSkipped;
-        finished.exportResult = exportRes;
+        finished.error = error;
         finalSnap = status_;
     }
     doneCv_.notify_all();
@@ -1157,11 +1114,10 @@ void TimelapseSession::finalizeSession(const std::string& reason)
     }
 }
 
-void TimelapseSession::writeMetadataLog(const QString& reason, const TimelapseExportResult& exportRes,
-    const std::vector<QString>& skippedLogs) const
+bool TimelapseSession::writeMetadataLog(const QString& reason, const std::vector<QString>& skippedLogs) const
 {
-    QFile file(QDir(sessionDir_).filePath("timelapse.txt"));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) return;
+    QSaveFile file(QDir(sessionDir_).filePath("timelapse.txt"));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
     QTextStream out(&file);
     out << "software: SeleneWatch " << QString::fromStdString(config_.softwareVersion) << "\n";
     out << "preset: " << timelapsePresetName(config_.settings.preset) << "\n";
@@ -1181,8 +1137,6 @@ void TimelapseSession::writeMetadataLog(const QString& reason, const TimelapseEx
     if (config_.settings.watchTransits) out << "transit_watch: transits/session.txt\n";
     out << "keep_percent: " << config_.settings.keepPercent << "\n";
     out << "max_frames_per_period: " << config_.settings.maxFramesPerPeriod << "\n";
-    out << "sharpening_profile: " << config_.settings.sharpening.profileName << "\n";
-    out << "video_fps: " << config_.settings.video.fps << "\n";
     out << "stop_reason: " << reason << "\n";
     out << "stacks_completed: " << stackLogs_.size() << "\n";
     out << "periods_skipped: " << skippedLogs.size() << "\n";
@@ -1191,12 +1145,6 @@ void TimelapseSession::writeMetadataLog(const QString& reason, const TimelapseEx
         out << "common_overlap: x=" << commonOverlap_.x() << " y=" << commonOverlap_.y()
             << " width=" << commonOverlap_.width() << " height=" << commonOverlap_.height() << "\n";
     }
-    out << "video_stacks_used: " << exportRes.stacksUsed << "\n";
-    out << "video_stacks_dropped: " << exportRes.stacksDropped << "\n";
-    if (!exportRes.mp4Path.isEmpty()) out << "mp4: timelapse.mp4\n";
-    if (!exportRes.gifPath.isEmpty()) out << "gif: timelapse.gif\n";
-    if (!exportRes.serPath.isEmpty()) out << "ser: timelapse.ser\n";
-    if (!exportRes.error.isEmpty()) out << "export_error: " << exportRes.error << "\n";
     writeSiteLines(out, config_.site);
     writeStreamLines(out, config_.stream, nullptr);
     for (const QString& s : skippedLogs) out << s << "\n";
@@ -1218,4 +1166,6 @@ void TimelapseSession::writeMetadataLog(const QString& reason, const TimelapseEx
         out << "\n";
     }
     out.flush();
+    out.flush();
+    return out.status() == QTextStream::Ok && file.commit();
 }

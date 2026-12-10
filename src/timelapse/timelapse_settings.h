@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QtCore/QDateTime>
+#include "recording/ffmpeg_video.h"
+
 #include <QtCore/QRect>
 #include <QtCore/QString>
 
@@ -77,7 +79,7 @@ enum class StopConditionKind
 [[nodiscard]] const char* qualityFilterModeName(QualityFilterMode mode);
 
 // Linear float sharpening settings applied identically to every stack in
-// sharpened/ and in Re-sharpen (FITS remains linear; video stretch is separate).
+// the processed FITS stacks and the After preview. Video stretch is separate.
 struct SharpeningSettings
 {
     static constexpr int kWaveletLayers = 4;
@@ -101,6 +103,16 @@ struct SharpeningSettings
     [[nodiscard]] bool hasUsm() const;
     [[nodiscard]] bool valid() const;
     [[nodiscard]] bool operator==(const SharpeningSettings&) const = default;
+};
+
+// A crop in full FITS coordinates after any re-alignment and its size in
+// preview pixels at the moment it was drawn.
+struct TimelapseExportCrop
+{
+    QRect region;
+    QSize displaySize;
+
+    [[nodiscard]] bool operator==(const TimelapseExportCrop&) const = default;
 };
 
 // Display/video tone-mapping and assembly settings applied only during MP4/GIF
@@ -133,13 +145,12 @@ struct VideoToneSettings
     double minQualityRatio{0.0}; // 0 keeps all stacks; >0 drops stacks below ratio * local/global median quality
     double keepBestPercent{100.0}; // KeepBestPct mode: 100 keeps all; <100 keeps sharpest N% of stacks
     bool cropToOverlap{true};
-    std::optional<QRect> exportCrop; // Full FITS coordinates after any re-alignment.
-    double exportScale{1.0};
-    int exportWidth{0}; // When set, fit the crop to this width instead of using exportScale.
+    std::optional<TimelapseExportCrop> exportCrop;
     bool exportNearest{false};
     bool cropGifOnly{true};
     int fps{12};
     bool writeMp4{true};
+    Mp4Quality mp4Quality{Mp4Quality::Medium};
     bool writeGif{false};
     bool writeSer{false};
     bool stretchSer{false}; // false = linear 16-bit mono / RGB; true = apply tone-mapping like MP4
@@ -150,9 +161,9 @@ struct VideoToneSettings
     [[nodiscard]] bool operator==(const VideoToneSettings&) const = default;
 };
 
-// Complete observer settings for one time-lapse run:
+// Observer settings for capturing one time-lapse:
 // burst cadence, frame selection, lunar anchor, stop condition, raw SER bursts,
-// optional transit watch between bursts, sharpening, and video export options.
+// and optional transit watch between bursts.
 struct TimelapseSettings
 {
     static constexpr int kMaxFramesCap = 200;
@@ -171,14 +182,12 @@ struct TimelapseSettings
     int targetStacks{60};
     bool saveRawSer{false};
     bool watchTransits{false};
-    SharpeningSettings sharpening;
-    VideoToneSettings video;
-
     [[nodiscard]] bool valid() const;
 };
 
 [[nodiscard]] SharpeningSettings sharpeningForPreset(SharpeningPreset preset);
 [[nodiscard]] TimelapseSettings defaultTimelapseSettings(TimelapsePreset preset);
+[[nodiscard]] VideoToneSettings defaultTimelapseTone(TimelapsePreset preset);
 [[nodiscard]] QString sanitizeProfileName(const QString& name);
 
 bool saveProfileJson(const QString& path, const SharpeningSettings& sharpening,
@@ -188,8 +197,7 @@ bool loadProfileJson(const QString& path, SharpeningSettings& sharpening,
     VideoToneSettings& video, QString& error,
     std::optional<QRect>* outCommonOverlap = nullptr);
 
-// Named sharpening and video-tone preset persisted in QSettings for reuse in
-// TimelapsePanel and ResharpenDialog.
+// Named sharpening and video-tone preset reused in Process time-lapse.
 struct SavedSharpeningProfile
 {
     QString name;

@@ -189,10 +189,12 @@ void computeAutoStretchLevels(const FitsImage& image, double& outBlack, double& 
     const QRect& crop, double& outBlack, double& outWhite, std::array<double, 3>& outChannelBlack);
 
 // Optional framing applied after tone mapping and before conversion to 8 bits.
-// The crop is in full FITS coordinates and size is the encoded frame size.
+// The crop is in full FITS coordinates. An encoder can trim the scaled image
+// to the output size without changing its magnification.
 struct VideoExportFraming
 {
     QRect crop;
+    QSize scaledSize;
     QSize size;
     bool nearest{false};
 };

@@ -350,15 +350,12 @@ private:
     void onStartTimeLapse();
     void onStopTimeLapse();
     void onTimeLapseFinished(const TimelapseFinishResult& result);
-    // Closing while a time-lapse runs or builds its video: the window stays
-    // open with a progress dialog until the video is built (or abandoned),
-    // then closes itself.
+    // Closing during capture waits for the time-lapse stacks and log to finish saving.
     void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void showClosingProgress();
-    void updateClosingProgress(const TimelapseStatus& status);
-    void onOpenResharpen(const QString& sessionDir = {});
+    void onProcessTimeLapse(const QString& sessionDir = {});
     void onLockChanged();
     void onLockAtSelection();
     void onConnectMount();
@@ -521,6 +518,7 @@ private:
     int lastFrameWidth_{640};
     int lastFrameHeight_{480};
     int lastFrameBpp_{1};
+    int lastFrameStackChannels_{1};
     QLabel* lockLabel_{nullptr};
     QTimer* guidingTimer_{nullptr};
     // Moves the synthetic Moon for the simulated mount. Shared with the

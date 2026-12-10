@@ -2,6 +2,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QSaveFile>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -138,10 +139,9 @@ bool VideoToneSettings::valid() const
         && std::isfinite(outerDenoise) && outerDenoise >= 0.0 && outerDenoise <= 1.0
         && std::isfinite(minQualityRatio) && minQualityRatio >= 0.0 && minQualityRatio <= 0.99
         && std::isfinite(keepBestPercent) && keepBestPercent >= 1.0 && keepBestPercent <= 100.0
-        && (!exportCrop || (exportCrop->x() >= 0 && exportCrop->y() >= 0
-            && exportCrop->width() >= 2 && exportCrop->height() >= 2))
-        && std::isfinite(exportScale) && exportScale >= 1.0 && exportScale <= 4.0
-        && (exportWidth == 0 || (exportWidth >= 2 && exportWidth <= kMaxCroppedExportSide))
+        && (!exportCrop || (exportCrop->region.x() >= 0 && exportCrop->region.y() >= 0
+            && exportCrop->region.width() >= 2 && exportCrop->region.height() >= 2
+            && !exportCrop->displaySize.isEmpty()))
         && fps >= 1 && fps <= 60;
 }
 
@@ -153,7 +153,6 @@ bool TimelapseSettings::valid() const
     if (maxFramesPerPeriod < 1 || maxFramesPerPeriod > kMaxFramesCap) return false;
     if (stopKind == StopConditionKind::StackCount && targetStacks < 1) return false;
     if (preset == TimelapsePreset::FixedCamera && watchTransits) return false;
-    if (!sharpening.valid() || !video.valid()) return false;
     return true;
 }
 
@@ -197,7 +196,6 @@ TimelapseSettings defaultTimelapseSettings(TimelapsePreset preset)
     {
         s.keepPercent = 15.0;
         s.maxFramesPerPeriod = 200;
-        s.video.brightnessMode = BrightnessLevellingMode::PlanetTarget;
     }
     else if (preset == TimelapsePreset::FixedCamera)
     {
@@ -205,13 +203,25 @@ TimelapseSettings defaultTimelapseSettings(TimelapsePreset preset)
         s.captureWindowSeconds = 1.0;
         s.keepPercent = 100.0;
         s.maxFramesPerPeriod = 1;
-        s.sharpening = sharpeningForPreset(SharpeningPreset::Off);
-        s.video.autoStretch = false;
-        s.video.neutralizeBackground = false;
-        s.video.brightnessMode = BrightnessLevellingMode::Off;
-        s.video.cropToOverlap = false;
     }
     return s;
+}
+
+VideoToneSettings defaultTimelapseTone(TimelapsePreset preset)
+{
+    VideoToneSettings tone;
+    if (preset == TimelapsePreset::Planet)
+    {
+        tone.brightnessMode = BrightnessLevellingMode::PlanetTarget;
+    }
+    else if (preset == TimelapsePreset::FixedCamera)
+    {
+        tone.autoStretch = false;
+        tone.neutralizeBackground = false;
+        tone.brightnessMode = BrightnessLevellingMode::Off;
+        tone.cropToOverlap = false;
+    }
+    return tone;
 }
 
 QString sanitizeProfileName(const QString& name)
@@ -289,16 +299,21 @@ QJsonObject toJson(const VideoToneSettings& v)
     obj["cropToOverlap"] = v.cropToOverlap;
     if (v.exportCrop)
     {
-        const QRect& crop = *v.exportCrop;
+        const QRect& crop = v.exportCrop->region;
         obj["exportCrop"] = QJsonObject{{"x", crop.x()}, {"y", crop.y()},
-            {"width", crop.width()}, {"height", crop.height()}};
+            {"width", crop.width()}, {"height", crop.height()},
+            {"displayWidth", v.exportCrop->displaySize.width()}, {"displayHeight", v.exportCrop->displaySize.height()}};
     }
-    obj["exportScale"] = v.exportScale;
-    obj["exportWidth"] = v.exportWidth;
     obj["exportNearest"] = v.exportNearest;
     obj["cropGifOnly"] = v.cropGifOnly;
     obj["fps"] = v.fps;
     obj["writeMp4"] = v.writeMp4;
+    switch (v.mp4Quality)
+    {
+    case Mp4Quality::Medium: obj["mp4Quality"] = "medium"; break;
+    case Mp4Quality::High: obj["mp4Quality"] = "high"; break;
+    case Mp4Quality::VeryHigh: obj["mp4Quality"] = "very_high"; break;
+    }
     obj["writeGif"] = v.writeGif;
     obj["writeSer"] = v.writeSer;
     obj["stretchSer"] = v.stretchSer;
@@ -407,13 +422,29 @@ VideoToneSettings videoFromJson(const QJsonObject& obj)
     const int cropH = crop["height"].toInt();
     if (cropX >= 0 && cropY >= 0 && cropW >= 2 && cropH >= 2
         && cropX <= std::numeric_limits<int>::max() - cropW && cropY <= std::numeric_limits<int>::max() - cropH)
-        v.exportCrop = QRect(cropX, cropY, cropW, cropH);
-    v.exportScale = obj["exportScale"].toDouble(v.exportScale);
-    v.exportWidth = obj["exportWidth"].toInt(v.exportWidth);
+    {
+        QSize displaySize(crop["displayWidth"].toInt(), crop["displayHeight"].toInt());
+        if (displaySize.isEmpty())
+        {
+            // Profiles saved before crops captured the preview zoom stored a scale or a fit width.
+            const double scale = std::clamp(obj["exportScale"].toDouble(1.0), 1.0, 4.0);
+            const int fitWidth = std::clamp(obj["exportWidth"].toInt(), 0, VideoToneSettings::kMaxCroppedExportSide);
+            const double factor = fitWidth >= 2 ? static_cast<double>(fitWidth) / cropW : scale;
+            const auto scaled = [factor](int pixels) {
+                return static_cast<int>(std::clamp(std::round(pixels * factor), 1.0,
+                    static_cast<double>(std::numeric_limits<int>::max())));
+            };
+            displaySize = QSize(scaled(cropW), scaled(cropH));
+        }
+        v.exportCrop = TimelapseExportCrop{QRect(cropX, cropY, cropW, cropH), displaySize};
+    }
     v.exportNearest = obj["exportNearest"].toBool(v.exportNearest);
     v.cropGifOnly = obj["cropGifOnly"].toBool(v.cropGifOnly);
     v.fps = obj["fps"].toInt(v.fps);
     v.writeMp4 = obj["writeMp4"].toBool(v.writeMp4);
+    const QString quality = obj["mp4Quality"].toString();
+    if (quality == "high") v.mp4Quality = Mp4Quality::High;
+    if (quality == "very_high") v.mp4Quality = Mp4Quality::VeryHigh;
     v.writeGif = obj["writeGif"].toBool(v.writeGif);
     v.writeSer = obj["writeSer"].toBool(v.writeSer);
     v.stretchSer = obj["stretchSer"].toBool(v.stretchSer);
@@ -439,7 +470,7 @@ bool saveProfileJson(const QString& path, const SharpeningSettings& sharpening,
         ov["height"] = commonOverlap->height();
         root["commonOverlap"] = ov;
     }
-    QFile file(path);
+    QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
     {
         error = QString("Could not write %1: %2").arg(path, file.errorString());
@@ -449,6 +480,11 @@ bool saveProfileJson(const QString& path, const SharpeningSettings& sharpening,
     if (file.write(bytes) != bytes.size() || !file.flush())
     {
         error = QString("Could not flush %1").arg(path);
+        return false;
+    }
+    if (!file.commit())
+    {
+        error = QString("Could not save %1: %2").arg(path, file.errorString());
         return false;
     }
     return true;

@@ -10,7 +10,7 @@
       1. Synthetic Moon -> Preview zoom (100%, 200%, Fit) -> Preview blip (0 clips written)
          -> Save named Detection profile -> Monitoring bright flash + dark transit recorded on disk.
       2. Synthetic Sky -> Switch target to Sky -> Monitoring moving meteor streak + lightning recorded on disk.
-      3. Synthetic stream -> Fixed camera time-lapse -> MP4 build -> Re-sharpen -> Rebuild video only.
+      3. Synthetic stream -> Fixed camera capture -> Process time-lapse to MP4 -> Rebuild video only.
       4. Real lunar recording (test_data\Moon_221449.avi, if present) -> Preview + blip -> Monitoring clip on disk
          -> Fast playback Time-lapse -> MP4 build.
 
@@ -306,9 +306,6 @@ try {
     Set-QSetting "timelapse\fixedCamera" "interval" "0.5"
     Set-QSetting "timelapse\fixedCamera" "window" "0.3"
     Set-QSetting "timelapse" "stopKind" "0"
-    Set-QSetting "timelapse" "writeMp4" "true"
-    Set-QSetting "timelapse" "writeGif" "false"
-    Set-QSetting "timelapse" "videoFps" "5"
 
     function Click-ElementAtFraction([System.Windows.Automation.AutomationElement]$El, [double]$XFrac, [double]$YFrac) {
         $hwnd = Get-NearestHwnd $El
@@ -592,8 +589,8 @@ try {
     Select-UiaComboItem -Combo $blipKindCombo -ItemText "Bright flash" -ProcessId $proc.Id
     Start-Sleep -Milliseconds 300
 
-    # --- Scenario 3: Synthetic Time-lapse + Re-sharpen + Non-destructive Rebuild ---
-    Write-Host "`n[3/4] Fixed camera Time-lapse + Re-sharpen + Rebuild..."
+    # --- Scenario 3: Synthetic Time-lapse + Processing + Non-destructive Rebuild ---
+    Write-Host "`n[3/4] Fixed camera Time-lapse + Processing + Rebuild..."
     $null = Start-StreamUi "Start synthetic time-lapse preview"
 
     $wsTimelapseBtn = Find-UiaElement -Root $mainWin -IdSuffix "workspaceTimelapseButton" -TimeoutMs 5000
@@ -641,7 +638,8 @@ try {
     $sessions = @(Get-ChildItem -Path $tlRoot -Directory | Sort-Object Name)
     Assert-True ($sessions.Count -eq 1) "Expected 1 synthetic session directory, found $($sessions.Count)"
     $sessionDir = $sessions[0].FullName
-    Assert-True (Test-Path (Join-Path $sessionDir "timelapse.mp4")) "Missing timelapse.mp4"
+    Assert-True (!(Test-Path (Join-Path $sessionDir "timelapse.mp4"))) "Capture built an MP4 before processing"
+    Assert-True (!(Test-Path (Join-Path $sessionDir "sharpened"))) "Capture wrote a sharpened copy"
     Assert-True (Test-Path (Join-Path $sessionDir "timelapse.txt")) "Missing timelapse.txt"
     Assert-True (Select-String -Path (Join-Path $sessionDir "timelapse.txt") -Pattern '^preset: fixed_camera$' -Quiet) `
         "Expected the Fixed camera preset in timelapse.txt"
@@ -650,32 +648,48 @@ try {
     Assert-True ($profileJson -match '"commonOverlap"') "sharpening_profile.json missing persisted commonOverlap"
     $stackFits = @(Get-ChildItem (Join-Path $sessionDir "stacks") -Filter "*.fits")
     Assert-True ($stackFits.Count -ge 2) "Expected >=2 unsharpened stacks, found $($stackFits.Count)"
-    $origMp4Time = (Get-Item (Join-Path $sessionDir "timelapse.mp4")).LastWriteTimeUtc
+    $originalStackHash = (Get-FileHash $stackFits[0].FullName).Hash
 
-    # Open Re-sharpen dialog, apply sharpening, and test non-destructive Rebuild video only.
-    $resharpBtn = Find-UiaElement -Root $mainWin -IdSuffix "timelapseResharpenButton"
-    Wait-Until { $resharpBtn.Current.IsEnabled } "Re-sharpen button enabled"
-    Invoke-UiaClick $resharpBtn "Re-sharpen"
+    # Open processing directly from the capture panel and export the saved stacks.
+    $processBtn = Find-UiaElement -Root $mainWin -IdSuffix "timelapseProcessButton"
+    Wait-Until { $processBtn.Current.IsEnabled } "Process time-lapse button enabled"
+    Invoke-UiaClick $processBtn "Process time-lapse"
 
-    $dlg = Find-TopWindow -ProcessId $proc.Id -TitleContains "Re-sharpen" -OwnerWindow $mainWin -TimeoutMs 10000
+    $dlg = Find-TopWindow -ProcessId $proc.Id -TitleContains "Process time-lapse" -OwnerWindow $mainWin -TimeoutMs 10000
     Start-Sleep -Milliseconds 400
-    Save-WindowScreenshot $dlg (Join-Path $ScreenshotDir "04_resharpen_dialog.png")
+    Save-WindowScreenshot $dlg (Join-Path $ScreenshotDir "04_process_timelapse.png")
 
     $applyBtn = Find-UiaElement -Root $dlg -IdSuffix "resharpenApply"
     $statusLbl = Find-UiaElement -Root $dlg -IdSuffix "resharpenStatus"
-    Invoke-UiaClick $applyBtn "Re-generate time-lapse"
+    $quality = Find-UiaElement -Root $dlg -IdSuffix "resharpenMp4Quality"
+    Select-UiaComboItem -Combo $quality -ItemText "High" -ProcessId $proc.Id
+    Invoke-UiaClick $applyBtn "Process time-lapse"
     $donePrompt = Find-TopWindow -ProcessId $proc.Id -TitleContains "Time-lapse ready" -OwnerWindow $dlg -TimeoutMs 25000
     $notNowBtn = Find-UiaElement -Root $donePrompt -Name "Not now" -ControlType ([System.Windows.Automation.ControlType]::Button)
     Invoke-UiaClick $notNowBtn "Not now (sharpened)"
-    Wait-Until { $statusLbl.Current.Name -like "Done:*" } "Re-sharpen finished" -TimeoutMs 5000
-    Write-Host "  Re-sharpen: $($statusLbl.Current.Name)"
+    Wait-Until { $statusLbl.Current.Name -like "Done:*" } "Process time-lapse finished" -TimeoutMs 5000
+    Write-Host "  Process time-lapse: $($statusLbl.Current.Name)"
     $reDirs = @(Get-ChildItem -Path $sessionDir -Directory -Filter "sharpened_*")
     Assert-True ($reDirs.Count -eq 1) "Expected 1 sharpened_* output folder"
-    Assert-True (Test-Path (Join-Path $reDirs[0].FullName "timelapse.mp4")) "Missing re-sharpened timelapse.mp4"
+    Assert-True (Test-Path (Join-Path $reDirs[0].FullName "timelapse.mp4")) "Missing processed timelapse.mp4"
 
-    # Toggle Rebuild video only and verify non-destructive video_* output without overwriting original MP4.
+    $firstVideo = Join-Path $reDirs[0].FullName "timelapse.mp4"
+    $firstVideoHash = (Get-FileHash $firstVideo).Hash
+    Assert-True (Select-String -Path (Join-Path $reDirs[0].FullName "sharpening_profile.json") -Pattern '"mp4Quality": "high"' -Quiet) "MP4 preset was not saved"
+
+    # Open the processed run and rebuild from its saved FITS stacks.
+    $browseRun = Find-UiaElement -Root $dlg -IdSuffix "resharpenBrowse"
+    Invoke-UiaClick $browseRun "Open session"
+    $folderDialog = Find-TopWindow -ProcessId $proc.Id -TitleContains "Open time-lapse session folder" -OwnerWindow $dlg -TimeoutMs 10000
+    $folderItem = Find-UiaElement -Root $folderDialog -Name $reDirs[0].Name
+    Invoke-UiaClick $folderItem "Select the processed run"
+    $selectFolder = Find-UiaElement -Root $folderDialog -Name "Select Folder" -ControlType ([System.Windows.Automation.ControlType]::Button)
+    Invoke-UiaClick $selectFolder "Open the processed run"
+    $runLabel = Find-UiaElement -Root $dlg -IdSuffix "resharpenSessionLabel"
+    Wait-Until { $runLabel.Current.Name -eq $reDirs[0].FullName } "Processed folder opened" -TimeoutMs 5000
     $rebuildChk = Find-UiaElement -Root $dlg -IdSuffix "resharpenRebuildOnly"
-    Set-UiaCheckBox $rebuildChk $true
+    $togglePattern = $rebuildChk.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    Assert-True ($togglePattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) "Rebuild video only must be selected for processed stacks"
     Start-Sleep -Milliseconds 300
     Invoke-UiaClick $applyBtn "Apply Rebuild video only"
     $donePrompt2 = Find-TopWindow -ProcessId $proc.Id -TitleContains "Time-lapse ready" -OwnerWindow $dlg -TimeoutMs 25000
@@ -685,13 +699,14 @@ try {
         ($statusLbl.Current.Name -like "Done:*") -and ($statusLbl.Current.Name -match "video_")
     } "Rebuild video only finished into video_* folder" -TimeoutMs 5000
     Write-Host "  Rebuild video only: $($statusLbl.Current.Name)"
-    $vidDirs = @(Get-ChildItem -Path $sessionDir -Directory -Filter "video_*")
+    $vidDirs = @(Get-ChildItem -Path $reDirs[0].FullName -Directory -Filter "video_*")
     Assert-True ($vidDirs.Count -eq 1) "Expected 1 non-destructive video_* folder"
     Assert-True (Test-Path (Join-Path $vidDirs[0].FullName "timelapse.mp4")) "Missing rebuilt timelapse.mp4"
-    Assert-True (((Get-Item (Join-Path $sessionDir "timelapse.mp4")).LastWriteTimeUtc) -eq $origMp4Time) "Original timelapse.mp4 was unexpectedly overwritten!"
+    Assert-True (((Get-FileHash $firstVideo).Hash) -eq $firstVideoHash) "Processing run MP4 was overwritten"
+    Assert-True (((Get-FileHash $stackFits[0].FullName).Hash) -eq $originalStackHash) "Captured FITS stack was overwritten"
 
     $closeDlgBtn = Find-UiaElement -Root $dlg -IdSuffix "resharpenClose" -ControlType ([System.Windows.Automation.ControlType]::Button)
-    Invoke-UiaClick $closeDlgBtn "Close Re-sharpen"
+    Invoke-UiaClick $closeDlgBtn "Close Process time-lapse"
     Start-Sleep -Milliseconds 300
 
     Stop-StreamUi "Stop synthetic stream"
@@ -789,7 +804,7 @@ try {
         $sessions2 = @(Get-ChildItem -Path $tlRoot -Directory | Sort-Object Name)
         Assert-True ($sessions2.Count -eq 2) "Expected 2 session directories after real lunar run, found $($sessions2.Count)"
         $realSession = $sessions2[1].FullName
-        Assert-True (Test-Path (Join-Path $realSession "timelapse.mp4")) "Missing real lunar timelapse.mp4"
+        Assert-True (!(Test-Path (Join-Path $realSession "timelapse.mp4"))) "Lunar capture built a video before processing"
         $realFits = @(Get-ChildItem (Join-Path $realSession "stacks") -Filter "*.fits")
         Assert-True ($realFits.Count -ge 1) "Expected >=1 real lunar FITS stack"
 

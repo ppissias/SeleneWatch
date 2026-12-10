@@ -236,7 +236,6 @@ public:
     void waitTimeLapseFinished();
     // Abandons MP4/GIF assembly of every finalizing time-lapse (closing the
     // program); their FITS stacks stay on disk.
-    void cancelTimeLapseExport();
     [[nodiscard]] bool timeLapseFinalizing() const;
     [[nodiscard]] TimelapseStatus timeLapseStatus() const;
 

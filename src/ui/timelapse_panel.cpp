@@ -63,7 +63,7 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
 
     interval_ = new QDoubleSpinBox(body);
     interval_->setObjectName("timelapseInterval");
-    interval_->setToolTip("Time from the start of one burst to the start of the next: one stack, one video frame, per interval. At least the capture window.");
+    interval_->setToolTip("Time from the start of one burst to the start of the next. SeleneWatch saves one stack per interval. The interval must be at least as long as the capture window.");
     interval_->setRange(0.5, 86400.0);
     interval_->setDecimals(1);
     interval_->setSuffix(" s");
@@ -94,13 +94,6 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     maxFrames_->setValue(150);
     maxFrames_->setToolTip("Maximum kept frames stacked per period (100-200 recommended; hard limit 200).");
     form->addRow("Max frames/period", maxFrames_);
-
-    sharpening_ = new QComboBox(body);
-    sharpening_->setObjectName("timelapseSharpening");
-    sharpening_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    sharpening_->setMinimumContentsLength(14);
-    sharpening_->setToolTip("Sharpening applied to each stack for the video and sharpened/ copies. The unsharpened stacks are always kept, and Re-sharpen can change it later.");
-    form->addRow("Sharpening", sharpening_);
 
     cropToLock_ = new QCheckBox("Crop around locked feature", body);
     cropToLock_->setObjectName("timelapseCropLock");
@@ -136,7 +129,7 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     stopKind_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     stopKind_->setMinimumContentsLength(14);
     stopKind_->setToolTip("When the time-lapse ends: when the session ends (the Ends setting above the preview, or "
-        "Stop), or also after a number of stacks. The video is built when it ends.");
+        "Stop), or also after a number of stacks.");
     stopKind_->addItem("When the session ends", static_cast<int>(StopConditionKind::Manual));
     stopKind_->addItem("After a number of stacks", static_cast<int>(StopConditionKind::StackCount));
     form->addRow("Stops", stopKind_);
@@ -147,37 +140,6 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     targetStacks_->setRange(1, 10000);
     targetStacks_->setValue(60);
     form->addRow("Stack count", targetStacks_);
-
-    auto* outRow = new QHBoxLayout();
-    outRow->setSpacing(4);
-    writeMp4_ = new QCheckBox("MP4", body);
-    writeMp4_->setObjectName("timelapseMp4");
-    writeMp4_->setToolTip("Builds timelapse.mp4 (H.264) from the stacks when the time-lapse ends.");
-    writeMp4_->setChecked(true);
-    writeGif_ = new QCheckBox("GIF", body);
-    writeGif_->setObjectName("timelapseGif");
-    writeGif_->setToolTip("Also builds timelapse.gif, which plays everywhere but is larger and has fewer colours.");
-    writeSer_ = new QCheckBox("SER", body);
-    writeSer_->setObjectName("timelapseSer");
-    writeSer_->setToolTip("Also builds timelapse.ser (one lossless frame per stack with UTC timestamps) for SER "
-        "Player or further processing. Much smaller than raw SER bursts below.");
-    videoFps_ = new QSpinBox(body);
-    videoFps_->setObjectName("timelapseVideoFps");
-    videoFps_->setToolTip("Frames per second of the MP4/GIF video: each stack is one frame.");
-    videoFps_->setRange(1, 60);
-    videoFps_->setValue(12);
-    videoFps_->setSuffix(" fps");
-    outRow->addWidget(writeMp4_);
-    outRow->addWidget(writeGif_);
-    outRow->addWidget(writeSer_);
-    outRow->addWidget(videoFps_, 1);
-    form->addRow("Output", outRow);
-
-    stretchSer_ = new QCheckBox("Stretch SER (match MP4)", body);
-    stretchSer_->setObjectName("timelapseStretchSer");
-    stretchSer_->setToolTip("Off (default) writes unclipped linear 16-bit mono / RGB stacks to timelapse.ser for "
-        "further processing in SER Player. On applies the same black/white stretch and gamma as timelapse.mp4.");
-    form->addRow(stretchSer_);
 
     saveRawSer_ = new QCheckBox("Also save raw SER bursts (large files)", body);
     saveRawSer_->setObjectName("timelapseSaveSer");
@@ -208,12 +170,12 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     auto* btnRow = new QHBoxLayout();
     startStopButton_ = new QPushButton("Start time-lapse", body);
     startStopButton_->setObjectName("timelapseStartButton");
-    startStopButton_->setToolTip("Starts the time-lapse from the running Preview stream, or stops it and builds the video. Start Preview first to check framing, exposure, and your lunar anchor.");
-    resharpenButton_ = new QPushButton("Re-sharpen…", body);
-    resharpenButton_->setObjectName("timelapseResharpenButton");
-    resharpenButton_->setToolTip("Opens Re-sharpen for a finished time-lapse: try other sharpening and tone settings, and rebuild the video, without changing the stacks.");
+    startStopButton_->setToolTip("Start the time-lapse from Preview or stop the current capture. In Preview, check framing, exposure, and the lunar anchor.");
+    processButton_ = new QPushButton("Process time-lapse…", body);
+    processButton_->setObjectName("timelapseProcessButton");
+    processButton_->setToolTip("Opens the saved stacks for processing and export.");
     btnRow->addWidget(startStopButton_, 1);
-    btnRow->addWidget(resharpenButton_);
+    btnRow->addWidget(processButton_);
     root->addLayout(btnRow);
     openTransitsButton_ = new QPushButton("Open transit clips", body);
     openTransitsButton_->setObjectName("timelapseOpenTransits");
@@ -264,7 +226,6 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     scroll->setWidget(body);
     outer->addWidget(scroll);
 
-    refreshProfiles();
     loadFromQSettings();
     updateTransitControls();
 
@@ -303,15 +264,12 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
         saveToQSettings();
         updateEstimates();
     });
-    for (QObject* w : std::initializer_list<QObject*>{keepPercent_, maxFrames_, sharpening_, cropToLock_,
-             targetStacks_, writeMp4_, writeGif_, writeSer_, stretchSer_, videoFps_, saveRawSer_})
+    for (QObject* w : std::initializer_list<QObject*>{keepPercent_, maxFrames_, cropToLock_, targetStacks_, saveRawSer_})
     {
         if (auto* sb = qobject_cast<QDoubleSpinBox*>(w))
             connect(sb, &QDoubleSpinBox::valueChanged, this, [this] { if (!updating_) { saveToQSettings(); updateEstimates(); } });
         else if (auto* sp = qobject_cast<QSpinBox*>(w))
             connect(sp, &QSpinBox::valueChanged, this, [this] { if (!updating_) { saveToQSettings(); updateEstimates(); } });
-        else if (auto* cb = qobject_cast<QComboBox*>(w))
-            connect(cb, &QComboBox::currentIndexChanged, this, [this] { if (!updating_) { saveToQSettings(); updateEstimates(); } });
         else if (auto* ck = qobject_cast<QCheckBox*>(w))
             connect(ck, &QCheckBox::toggled, this, [this] { if (!updating_) { saveToQSettings(); updateEstimates(); } });
     }
@@ -335,26 +293,11 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
         if (timeLapsing_) emit stopRequested();
         else emit startRequested();
     });
-    connect(resharpenButton_, &QPushButton::clicked, this, [this] {
-        emit resharpenRequested(lastSessionDir_);
+    connect(processButton_, &QPushButton::clicked, this, [this] {
+        emit processRequested(lastSessionDir_);
     });
 
     updateEstimates();
-}
-
-void TimelapsePanel::refreshProfiles()
-{
-    const QSignalBlocker b(sharpening_);
-    const QString prev = sharpening_->currentData().toString();
-    sharpening_->clear();
-    sharpening_->addItem("Off", "preset:off");
-    sharpening_->addItem("Mild (default)", "preset:mild");
-    sharpening_->addItem("Medium", "preset:medium");
-    savedProfiles_ = loadSavedSharpeningProfiles();
-    for (const auto& p : savedProfiles_)
-        sharpening_->addItem(QString("Profile: %1").arg(p.name), "profile:" + p.name);
-    const int idx = sharpening_->findData(prev);
-    sharpening_->setCurrentIndex(idx >= 0 ? idx : 1);
 }
 
 TimelapsePreset TimelapsePanel::selectedPreset() const
@@ -372,9 +315,6 @@ void TimelapsePanel::loadBurstSettings(TimelapsePreset preset, bool resetFrameSe
     window_->setValue(saved.value("window", def.captureWindowSeconds).toDouble());
     keepPercent_->setValue(resetFrameSelection ? def.keepPercent : saved.value("keepPercent", def.keepPercent).toDouble());
     maxFrames_->setValue(resetFrameSelection ? def.maxFramesPerPeriod : saved.value("maxFrames", def.maxFramesPerPeriod).toInt());
-    const QString defaultKey = fixedCamera ? "preset:off" : "preset:mild";
-    const int sharpIndex = sharpening_->findData(saved.value("sharpeningKey", defaultKey).toString());
-    sharpening_->setCurrentIndex(sharpIndex >= 0 ? sharpIndex : sharpening_->findData(defaultKey));
 }
 
 TimelapseSettings TimelapsePanel::settings() const
@@ -392,31 +332,6 @@ TimelapseSettings TimelapsePanel::settings() const
     s.targetStacks = targetStacks_->value();
     s.saveRawSer = saveRawSer_->isChecked();
     s.watchTransits = moonWatch_ && !fixedCamera && watchTransits_->isChecked();
-
-    const QString key = sharpening_->currentData().toString();
-    if (key == "preset:off") s.sharpening = sharpeningForPreset(SharpeningPreset::Off);
-    else if (key == "preset:medium") s.sharpening = sharpeningForPreset(SharpeningPreset::Medium);
-    else if (key.startsWith("profile:"))
-    {
-        const QString name = key.mid(8);
-        s.sharpening = sharpeningForPreset(SharpeningPreset::Mild);
-        for (const auto& p : savedProfiles_)
-        {
-            if (p.name == name)
-            {
-                s.sharpening = p.sharpening;
-                s.sharpening.profileName = p.name;
-                s.video = p.video;
-                break;
-            }
-        }
-    }
-
-    s.video.writeMp4 = writeMp4_->isChecked();
-    s.video.writeGif = writeGif_->isChecked();
-    s.video.writeSer = writeSer_->isChecked();
-    s.video.stretchSer = stretchSer_->isChecked();
-    s.video.fps = videoFps_->value();
     return s;
 }
 
@@ -428,20 +343,10 @@ void TimelapsePanel::setSettings(const TimelapseSettings& s)
     window_->setValue(s.captureWindowSeconds);
     keepPercent_->setValue(s.keepPercent);
     maxFrames_->setValue(std::clamp(s.maxFramesPerPeriod, 1, TimelapseSettings::kMaxFramesCap));
-    const QString sharpKey = s.sharpening.preset == SharpeningPreset::Custom
-        ? "profile:" + s.sharpening.profileName
-        : QStringLiteral("preset:") + QString::fromLatin1(sharpeningPresetName(s.sharpening.preset));
-    const int sharpIndex = sharpening_->findData(sharpKey);
-    if (sharpIndex >= 0) sharpening_->setCurrentIndex(sharpIndex);
     cropToLock_->setChecked(s.cropToLock);
     setLunarAnchor(s.lunarAnchor);
     stopKind_->setCurrentIndex(std::max(0, stopKind_->findData(static_cast<int>(s.stopKind))));
     targetStacks_->setValue(s.targetStacks);
-    writeMp4_->setChecked(s.video.writeMp4);
-    writeGif_->setChecked(s.video.writeGif);
-    writeSer_->setChecked(s.video.writeSer);
-    stretchSer_->setChecked(s.video.stretchSer);
-    videoFps_->setValue(s.video.fps);
     saveRawSer_->setChecked(s.saveRawSer);
     watchTransits_->setChecked(s.watchTransits);
     updating_ = false;
@@ -477,7 +382,7 @@ void TimelapsePanel::updateTransitControls()
 }
 
 void TimelapsePanel::setStreamInfo(bool running, bool monitoring, bool recording, bool timeLapsing,
-    double estimatedFps, int frameWidth, int frameHeight, int bytesPerPixel, bool hasLock,
+    double estimatedFps, int frameWidth, int frameHeight, int bytesPerPixel, int stackChannels, bool hasLock,
     bool finalizing)
 {
     running_ = running;
@@ -489,13 +394,13 @@ void TimelapsePanel::setStreamInfo(bool running, bool monitoring, bool recording
     if (frameWidth > 0) frameWidth_ = frameWidth;
     if (frameHeight > 0) frameHeight_ = frameHeight;
     if (bytesPerPixel > 0) bytesPerPixel_ = bytesPerPixel;
+    stackChannels_ = stackChannels;
     hasLock_ = hasLock;
 
     const bool busy = timeLapsing_ || finalizing;
     const bool editable = !busy;
     for (QWidget* w : std::initializer_list<QWidget*>{preset_, interval_, window_, keepPercent_, maxFrames_,
-             sharpening_, stopKind_, targetStacks_,
-             writeMp4_, writeGif_, writeSer_, stretchSer_, videoFps_, saveRawSer_})
+             stopKind_, targetStacks_, saveRawSer_})
     {
         w->setEnabled(editable);
     }
@@ -511,7 +416,7 @@ void TimelapsePanel::setStreamInfo(bool running, bool monitoring, bool recording
         startStopButton_->setText(timeLapsing_ ? "Stop time-lapse" : "Start time-lapse");
         startStopButton_->setEnabled(timeLapsing_ || (running_ && !monitoring_ && !recording_));
     }
-    resharpenButton_->setEnabled(!busy);
+    processButton_->setEnabled(!busy);
     updateEstimates();
 }
 
@@ -578,20 +483,19 @@ void TimelapsePanel::updateEstimates()
 {
     const auto stop = static_cast<StopConditionKind>(stopKind_->currentData().toInt());
     form_->setRowVisible(targetStacks_, stop == StopConditionKind::StackCount);
-    form_->setRowVisible(stretchSer_, writeSer_->isChecked());
 
     const double estCaptured = std::max(1.0, window_->value() * estimatedFps_);
     const int estKept = estimatedKeptFrames();
     const double stacksPerHour = 3600.0 / std::max(0.5, interval_->value());
-    const double fitsBytesPerStack = static_cast<double>(frameWidth_) * frameHeight_ * 4.0 * 2.0; // unsharpened + sharpened
-    double gbPerHour = (stacksPerHour * fitsBytesPerStack) / (1024.0 * 1024.0 * 1024.0);
-    if (saveRawSer_->isChecked()) gbPerHour += rawSerGiBPerHour();
+    const double fitsBytesPerStack = static_cast<double>(frameWidth_) * frameHeight_ * stackChannels_ * sizeof(float);
+    double captureGiBPerHour = (stacksPerHour * fitsBytesPerStack) / (1024.0 * 1024.0 * 1024.0);
+    if (saveRawSer_->isChecked()) captureGiBPerHour += rawSerGiBPerHour();
 
-    QString note = QString("~%1 frames/window at %2 fps → stacking up to %3 best. Est. disk: %4 GB/hr.")
+    QString note = QString("~%1 frames/window at %2 fps → stacking up to %3 best. Est. capture storage %4 GiB/hr.")
         .arg(static_cast<int>(std::round(estCaptured))).arg(estimatedFps_, 0, 'f', 0)
-        .arg(estKept).arg(gbPerHour, 0, 'f', 2);
+        .arg(estKept).arg(captureGiBPerHour, 0, 'f', 2);
     if (saveRawSer_->isChecked())
-        note += QString("\nRaw SER bursts are ON: about %1 GB/hr of that.").arg(rawSerGiBPerHour(), 0, 'f', 1);
+        note += QString("\nRaw SER bursts are ON: about %1 GiB/hr of that.").arg(rawSerGiBPerHour(), 0, 'f', 1);
 
     const auto preset = selectedPreset();
     if (preset == TimelapsePreset::Planet && window_->value() > 90.0)
@@ -627,8 +531,8 @@ bool TimelapsePanel::confirmRawSer()
     box.setWindowTitle("Save raw SER bursts?");
     box.setText("Raw SER bursts use a lot of disk space and can fill a drive in one night.");
     box.setInformativeText(QString(
-        "With the current settings each burst keeps about %1 frames of %2 × %3 (%4 MB), "
-        "about %5 GB per hour.\n\n"
+        "With the current settings each burst keeps about %1 frames of %2 × %3 (%4 MiB), "
+        "about %5 GiB per hour.\n\n"
         "The time-lapse stops only when free space falls below the disk reserve in the Display panel. "
         "With the reserve set to None it continues until the drive is full.\n\n"
         "This option is off again each time SeleneWatch starts.")
@@ -643,7 +547,6 @@ bool TimelapsePanel::confirmRawSer()
 
 void TimelapsePanel::updateStatus(const TimelapseStatus& s)
 {
-    if (!s.sessionDir.isEmpty()) lastSessionDir_ = s.sessionDir;
     QString transit;
     switch (s.transitWatch)
     {
@@ -659,17 +562,8 @@ void TimelapsePanel::updateStatus(const TimelapseStatus& s)
 
     if (s.finalizing)
     {
-        if (s.exportTotal > 0)
-        {
-            progressBar_->setRange(0, s.exportTotal);
-            progressBar_->setValue(std::min(s.exportDone, s.exportTotal));
-            timingLabel_->setText(QString("Building the video: %1 / %2 frames…").arg(s.exportDone).arg(s.exportTotal));
-        }
-        else
-        {
-            progressBar_->setRange(0, 0);
-            timingLabel_->setText("Finalizing MP4/GIF video…");
-        }
+        progressBar_->setRange(0, 0);
+        timingLabel_->setText("Finishing the time-lapse capture…");
     }
     else if (s.active)
     {
@@ -719,7 +613,7 @@ void TimelapsePanel::updateStatus(const TimelapseStatus& s)
 
 void TimelapsePanel::onSessionFinished(const TimelapseFinishResult& result)
 {
-    if (!result.sessionDir.isEmpty()) lastSessionDir_ = result.sessionDir;
+    if (result.stacksCompleted > 0) lastSessionDir_ = result.sessionDir;
     lastTransitFolder_ = result.transitFolder;
     openTransitsButton_->setVisible(!lastTransitFolder_.isEmpty());
     transitStatus_->hide();
@@ -727,9 +621,10 @@ void TimelapsePanel::onSessionFinished(const TimelapseFinishResult& result)
     progressBar_->setValue(result.stacksCompleted > 0 ? 100 : 0);
     timingLabel_->setText(QString("Finished (%1). %2 stacks, %3 skipped.")
         .arg(result.stopReason).arg(result.stacksCompleted).arg(result.periodsSkipped));
-    if (!result.exportResult.error.isEmpty())
+    if (result.stacksCompleted > 0) timingLabel_->setText(timingLabel_->text() + " Ready to process.");
+    if (!result.error.isEmpty())
     {
-        warningLabel_->setText(result.exportResult.error);
+        warningLabel_->setText(result.error);
         warningLabel_->show();
     }
 }
@@ -761,11 +656,6 @@ void TimelapsePanel::loadFromQSettings()
     stopKind_->setCurrentIndex(std::max(0, stopKind_->findData(saved.value("stopKind", 0).toInt())));
     saved.remove("durationMin");
     targetStacks_->setValue(saved.value("targetStacks", 60).toInt());
-    writeMp4_->setChecked(saved.value("writeMp4", true).toBool());
-    writeGif_->setChecked(saved.value("writeGif", false).toBool());
-    writeSer_->setChecked(saved.value("writeSer", false).toBool());
-    stretchSer_->setChecked(saved.value("stretchSer", false).toBool());
-    videoFps_->setValue(std::clamp(saved.value("videoFps", 12).toInt(), 1, 60));
     // Raw SER bursts are never remembered: each run asks again (and an older
     // saved choice is dropped).
     saveRawSer_->setChecked(false);
@@ -785,18 +675,12 @@ void TimelapsePanel::saveToQSettings() const
     saved.setValue("cropToLock", cropToLock_->isChecked());
     saved.setValue("stopKind", stopKind_->currentData().toInt());
     saved.setValue("targetStacks", targetStacks_->value());
-    saved.setValue("writeMp4", writeMp4_->isChecked());
-    saved.setValue("writeGif", writeGif_->isChecked());
-    saved.setValue("writeSer", writeSer_->isChecked());
-    saved.setValue("stretchSer", stretchSer_->isChecked());
-    saved.setValue("videoFps", videoFps_->value());
     saved.setValue("watchTransits", watchTransits_->isChecked());
     if (selectedPreset() == TimelapsePreset::FixedCamera) saved.beginGroup("fixedCamera");
     saved.setValue("interval", interval_->value());
     saved.setValue("window", window_->value());
     saved.setValue("keepPercent", keepPercent_->value());
     saved.setValue("maxFrames", maxFrames_->value());
-    saved.setValue("sharpeningKey", sharpening_->currentData().toString());
     if (selectedPreset() == TimelapsePreset::FixedCamera) saved.endGroup();
     saved.endGroup();
 }

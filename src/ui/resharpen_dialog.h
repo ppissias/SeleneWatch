@@ -30,7 +30,7 @@ class QTableWidgetItem;
 class QTimer;
 class QToolButton;
 
-// Post-capture time-lapse re-processing dialog (Session -> Re-sharpen
+// Post-capture time-lapse processing dialog (Results → Process
 // time-lapse...). Lets the observer compare synchronized Before/After previews
 // while adjusting optional stack re-alignment, linear sharpening, cloud
 // brightness levelling, quality filtering with per-stack overrides, and
@@ -45,9 +45,6 @@ public:
     ~ResharpenDialog() override;
 
     void openSession(const QString& sessionDir);
-
-signals:
-    void profilesChanged();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -79,7 +76,6 @@ private:
     void invalidateRealignCache();
     void handleManualRegionDrawn(QRect region);
     void setExportCropFromPreview(const QRect& region);
-    void setExportScale(double zoom);
     [[nodiscard]] QRect exportProcessingArea(const VideoToneSettings& tone) const;
     void updateExportCropControls();
     void updatePreviewDragTools();
@@ -90,6 +86,8 @@ private:
 
     QString timelapsesRoot_;
     QString sessionDir_;
+    bool hasOriginalStacks_{false};
+    bool hasSharpenedStacks_{false};
     QString lastOutputDir_;
     std::vector<QString> stackFiles_;
     std::vector<double> stackQualities_;
@@ -118,7 +116,7 @@ private:
     QRect cachedBeforeCrop_;
     QRect lastPreviewCrop_;
     std::optional<QRect> manualRegion_;
-    std::optional<QRect> exportCrop_; // Full coordinates of the After stack.
+    std::optional<TimelapseExportCrop> exportCrop_; // Full coordinates of the After stack.
 
     std::optional<QRect> realignBox_;
     int realignRefIndex_{-1};
@@ -233,15 +231,14 @@ private:
     bool updatingTable_{false};
     QCheckBox* cropOverlap_{nullptr};
     QToolButton* drawExportCropBtn_{nullptr};
-    QToolButton* useCurrentViewBtn_{nullptr};
     QToolButton* clearExportCropBtn_{nullptr};
     QWidget* exportCropOptions_{nullptr};
     QLabel* exportCropStatus_{nullptr};
-    QComboBox* exportScale_{nullptr};
     QComboBox* exportSampling_{nullptr};
     QComboBox* exportCropScope_{nullptr};
     bool exportBusy_{false};
     QSpinBox* fps_{nullptr};
+    QComboBox* mp4Quality_{nullptr};
     QCheckBox* writeMp4_{nullptr};
     QCheckBox* writeGif_{nullptr};
     QCheckBox* writeSer_{nullptr};

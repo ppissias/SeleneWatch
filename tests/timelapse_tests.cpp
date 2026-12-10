@@ -30,6 +30,8 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QProcess>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QThread>
@@ -221,6 +223,12 @@ bool decodeWithFfmpeg(const QString& path)
     return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
 }
 
+QByteArray readBytes(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
 QString readTextFile(const QString& path)
 {
     QFile f(path);
@@ -245,7 +253,7 @@ private slots:
     void perPeriodCapAndParallelOverlapWithoutSkips();
     void overloadPreCaptureSkipGateAndMemoryBound();
     void aTransitCanUseUpOneBurstGraceWithoutMovingTheCadence();
-    void diskReserveStopsAndStillExportsVideo();
+    void diskReserveStopsAndKeepsStacksForProcessing();
     void sessionStartTimeLapseAndResharpenRebuild();
     void unicodeFitsPathsAndHeaderOnlyMetadata();
     void stopMidWindowPreservesBurstAndConcurrentStop();
@@ -266,7 +274,7 @@ private slots:
     void rawSerCopiesFramesWithinRamHeadroom();
     void stackCountTargetDiscardsQueuedBurst();
     void stackingErrorsSkipOrStopTheSessionOnly();
-    void cancelledExportKeepsStacksAndSaysHowToRebuild();
+    void closingCaptureSavesStacksAndLog();
     void eventPreviewGifStopsFfmpegAtTimeLimit();
     void skyTimelapseKeepsAFrameEveryIntervalAndItsVideo();
     void skyTimelapseStopsAtTheDiskReserve();
@@ -759,15 +767,11 @@ void TimelapseTests::fixedCameraPreservesSceneMovementAndBrightness()
 
     auto settings = defaultTimelapseSettings(TimelapsePreset::FixedCamera);
     QCOMPARE(settings.maxFramesPerPeriod, 1);
-    QCOMPARE(settings.sharpening.preset, SharpeningPreset::Off);
-    QCOMPARE(settings.video.brightnessMode, BrightnessLevellingMode::Off);
+    QCOMPARE(defaultTimelapseTone(settings.preset).brightnessMode, BrightnessLevellingMode::Off);
     settings.maxFramesPerPeriod = 2;
     settings.cropToLock = true; // A saved lock and anchor must have no effect on the stack.
     settings.lunarAnchor = QRect(15, 15, 30, 30);
     settings.saveRawSer = true;
-    settings.video.writeMp4 = false;
-    settings.video.writeSer = true;
-    settings.video.stretchSer = true;
     QVERIFY(settings.valid());
 
     QObject ctx;
@@ -809,6 +813,7 @@ void TimelapseTests::fixedCameraPreservesSceneMovementAndBrightness()
         FitsImage stack;
         QVERIFY2(readFitsFloat(stacks.filePath(files[i]), stack, error), qPrintable(error));
         QCOMPARE(stack.meta.targetPreset, std::string("fixed_camera"));
+        QCOMPARE(stack.meta.sharpeningProfile, std::string("none"));
         QCOMPARE(stack.meta.framesKept, i == 0 ? uint64_t{2} : uint64_t{1});
         QCOMPARE(stack.meta.shiftX, 0.0);
         QCOMPARE(stack.meta.shiftY, 0.0);
@@ -825,11 +830,22 @@ void TimelapseTests::fixedCameraPreservesSceneMovementAndBrightness()
     QVERIFY(log.contains("preset: fixed_camera\n"));
     QVERIFY(log.contains("lunar_anchor: off (fixed camera)\n"));
     QVERIFY(log.contains("common_overlap: x=0 y=0 width=128 height=96\n"));
-    QVERIFY(log.contains("video_stacks_used: 2\n"));
+    QVERIFY(log.contains("stacks_completed: 2\n"));
+    QVERIFY(!QDir(output.filePath("sharpened")).exists());
+    QVERIFY(!QFileInfo::exists(output.filePath("timelapse.ser")));
+
+    VideoToneSettings tone = defaultTimelapseTone(settings.preset);
+    tone.writeMp4 = false;
+    tone.writeSer = true;
+    tone.stretchSer = true;
+    QString processed;
+    const auto rendered = resharpenTimelapseSession(output.path(), {}, sharpeningForPreset(SharpeningPreset::Off),
+        tone, false, processed);
+    QVERIFY2(rendered.ok, qPrintable(rendered.error));
 
     std::string serError;
     SerReader exported;
-    QVERIFY2(exported.open(std::filesystem::path(output.filePath("timelapse.ser").toStdWString()), 12.0, serError),
+    QVERIFY2(exported.open(std::filesystem::path(rendered.serPath.toStdWString()), 12.0, serError),
         serError.c_str());
     QCOMPARE(exported.frameCount(), 2);
     QCOMPARE(exported.frameTime(1), third->timestamp);
@@ -884,11 +900,7 @@ void TimelapseTests::croppedVideoKeepsFullFrameToneAndEvidence()
     QString error;
     QVERIFY2(writeFitsFloat(fits.filePath("01.fits"), reference, error), qPrintable(error));
     QVERIFY2(writeFitsFloat(fits.filePath("02.fits"), dim, error), qPrintable(error));
-    const auto bytes = [](const QString& path) {
-        QFile file(path);
-        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
-    };
-    const QByteArray originalFits = bytes(fits.filePath("01.fits"));
+    const QByteArray originalFits = readBytes(fits.filePath("01.fits"));
     QVERIFY(!originalFits.isEmpty());
 
     VideoToneSettings tone;
@@ -899,11 +911,10 @@ void TimelapseTests::croppedVideoKeepsFullFrameToneAndEvidence()
     tone.brightnessMode = BrightnessLevellingMode::PlanetTarget;
     const auto unframed = exportTimelapseFromFits(fits.path(), tmp.filePath("original"), tone);
     QVERIFY2(unframed.ok, qPrintable(unframed.error));
-    const QByteArray originalSer = bytes(unframed.serPath);
+    const QByteArray originalSer = readBytes(unframed.serPath);
     QVERIFY(!originalSer.isEmpty());
 
-    tone.exportCrop = crop;
-    tone.exportScale = 3.0;
+    tone.exportCrop = TimelapseExportCrop{crop, QSize(600, 360)};
     tone.exportNearest = true;
     const auto framing = croppedVideoFraming(tone, full, false);
     QCOMPARE(framing.crop, crop);
@@ -919,6 +930,15 @@ void TimelapseTests::croppedVideoKeepsFullFrameToneAndEvidence()
         &reference, tone.brightnessMode, false, nullptr, &tone, &framing);
     QCOMPARE(enlarged, base.copy(crop).scaled(framing.size, Qt::IgnoreAspectRatio, Qt::FastTransformation));
 
+    const QRect oddSelection(60, 40, 199, 119);
+    auto oddTone = tone;
+    oddTone.exportCrop = TimelapseExportCrop{oddSelection, oddSelection.size()};
+    const auto oddFraming = croppedVideoFraming(oddTone, full, true);
+    QCOMPARE(oddFraming.size, QSize(198, 118));
+    const QImage trimmed = toneMapFitsToImage(dim, black, white, tone.gamma, 1.0, full, 0,
+        &reference, tone.brightnessMode, false, nullptr, &oddTone, &oddFraming);
+    QCOMPARE(trimmed, base.copy(QRect(oddSelection.topLeft(), oddFraming.size)));
+
     QString rebuiltDir;
     const auto zoomed = resharpenTimelapseSession(tmp.path(), {}, SharpeningSettings{}, tone, true, rebuiltDir);
     QVERIFY2(zoomed.ok, qPrintable(zoomed.error));
@@ -927,8 +947,8 @@ void TimelapseTests::croppedVideoKeepsFullFrameToneAndEvidence()
     QCOMPARE(gif.size(), QSize(600, 360));
     QVERIFY(!gif.read().isNull());
     QVERIFY(!gif.read().isNull());
-    QCOMPARE(bytes(zoomed.serPath), originalSer);
-    QCOMPARE(bytes(fits.filePath("01.fits")), originalFits);
+    QCOMPARE(readBytes(zoomed.serPath), originalSer);
+    QCOMPARE(readBytes(fits.filePath("01.fits")), originalFits);
     QVERIFY(!QDir(QDir(rebuiltDir).filePath("sharpened")).exists());
 
     SharpeningSettings savedSharp;
@@ -937,21 +957,46 @@ void TimelapseTests::croppedVideoKeepsFullFrameToneAndEvidence()
         qPrintable(error));
     QCOMPARE(savedTone, tone);
 
+    // Saved run profiles from earlier versions can still resolve an export crop.
+    auto legacyProfile = QJsonDocument::fromJson(readBytes(QDir(rebuiltDir).filePath("sharpening_profile.json"))).object();
+    auto legacyVideo = legacyProfile["video"].toObject();
+    auto legacyCrop = legacyVideo["exportCrop"].toObject();
+    legacyCrop.remove("displayWidth");
+    legacyCrop.remove("displayHeight");
+    legacyVideo["exportCrop"] = legacyCrop;
+    legacyVideo["exportWidth"] = 640;
+    legacyVideo.remove("mp4Quality");
+    legacyProfile["video"] = legacyVideo;
+    QFile legacyFile(tmp.filePath("legacy.json"));
+    QVERIFY(legacyFile.open(QIODevice::WriteOnly));
+    QVERIFY(legacyFile.write(QJsonDocument(legacyProfile).toJson()) > 0);
+    legacyFile.close();
+    VideoToneSettings legacyTone;
+    QVERIFY2(loadProfileJson(legacyFile.fileName(), savedSharp, legacyTone, error), qPrintable(error));
+    QCOMPARE(croppedVideoFraming(legacyTone, full, false).size, QSize(640, 384));
+    QCOMPARE(legacyTone.mp4Quality, Mp4Quality::Medium);
+
+    auto smaller = tone;
+    smaller.exportCrop->displaySize = QSize(99, 61);
+    QCOMPARE(croppedVideoFraming(smaller, full, false).size, QSize(99, 61));
+    QCOMPARE(croppedVideoFraming(smaller, full, true).size, QSize(98, 60));
+
     tone.cropGifOnly = false;
-    tone.exportWidth = 640;
+    tone.exportCrop->displaySize = QSize(643, 427);
+    tone.mp4Quality = Mp4Quality::High;
     const QRect overlap(70, 50, 180, 96);
     const auto clipped = croppedVideoFraming(tone, overlap, true);
     QCOMPARE(clipped.crop, overlap);
-    QCOMPARE(clipped.size, QSize(640, 340));
+    QCOMPARE(clipped.size, QSize(578, 342));
     const auto dual = exportTimelapseFromFits(fits.path(), tmp.filePath("cropped-both"), tone, overlap);
     QVERIFY2(dual.ok, qPrintable(dual.error));
-    QCOMPARE(QImageReader(dual.gifPath).size(), QSize(640, 341));
+    QCOMPARE(QImageReader(dual.gifPath).size(), QSize(579, 342));
     QProcess inspect;
     inspect.start(findFfmpegExecutable(), {"-hide_banner", "-i", dual.mp4Path, "-f", "null", "-"});
     QVERIFY(inspect.waitForFinished(15000));
-    QVERIFY(inspect.readAllStandardError().contains("640x340"));
+    QVERIFY(inspect.readAllStandardError().contains("578x342"));
 
-    tone.exportCrop = QRect(0, 0, 10, 10);
+    tone.exportCrop = TimelapseExportCrop{QRect(0, 0, 10, 10), QSize(10, 10)};
     const auto outside = exportTimelapseFromFits(fits.path(), tmp.filePath("outside"), tone, overlap);
     QVERIFY(!outside.ok);
     QVERIFY(outside.error.contains("export crop"));
@@ -971,8 +1016,7 @@ void TimelapseTests::croppedVideoKeepsFullFrameToneAndEvidence()
         QCOMPARE(session.entryList(QDir::Dirs | QDir::NoDotAndDotDot), beforeRejection);
     }
 
-    tone.exportCrop = QRect(80, 60, 10, 40);
-    tone.exportWidth = 4096;
+    tone.exportCrop = TimelapseExportCrop{QRect(80, 60, 10, 40), QSize(4096, 16384)};
     const auto tooLarge = croppedVideoExports(tone, full);
     QVERIFY(tooLarge.error().contains("4096"));
     QVERIFY(tooLarge.error(/*overlapPending=*/true).isEmpty());
@@ -985,9 +1029,7 @@ void TimelapseTests::croppedVideoKeepsFullFrameToneAndEvidence()
 
     const QRect oddFrame = timelapseProcessingArea(QSize(321, 241));
     QCOMPARE(oddFrame, full);
-    tone.exportCrop = QRect(318, 10, 3, 10);
-    tone.exportWidth = 0;
-    tone.exportScale = 1.0;
+    tone.exportCrop = TimelapseExportCrop{QRect(318, 10, 3, 10), QSize(3, 10)};
     const auto oddEdge = croppedVideoExports(tone, oddFrame);
     QVERIFY(oddEdge.error().isEmpty());
     QCOMPARE(oddEdge.gif->crop, QRect(318, 10, 2, 10));
@@ -995,7 +1037,7 @@ void TimelapseTests::croppedVideoKeepsFullFrameToneAndEvidence()
 
     // A realigned area may start one pixel to the right, retaining the odd
     // rightmost column that an even full-frame export would trim.
-    tone.exportCrop = QRect(319, 10, 2, 10);
+    tone.exportCrop = TimelapseExportCrop{QRect(319, 10, 2, 10), QSize(2, 10)};
     QVERIFY(!croppedVideoExports(tone, oddFrame).error().isEmpty());
     const QRect pending = timelapseProcessingArea(QSize(321, 241), {}, true);
     QVERIFY(croppedVideoExports(tone, pending).error(/*overlapPending=*/true).isEmpty());
@@ -1015,8 +1057,6 @@ void TimelapseTests::perPeriodCapAndParallelOverlapWithoutSkips()
     s.maxFramesPerPeriod = 250; // Must fail valid() until clamped to <= 200.
     QVERIFY(!s.valid());
     s.maxFramesPerPeriod = TimelapseSettings::kMaxFramesCap; // 200
-    s.video.writeMp4 = false;
-    s.video.writeGif = false;
     QVERIFY(s.valid());
 
     QObject ctx;
@@ -1085,8 +1125,6 @@ void TimelapseTests::overloadPreCaptureSkipGateAndMemoryBound()
     s.captureWindowSeconds = 0.5;
     s.keepPercent = 50.0;
     s.maxFramesPerPeriod = 100;
-    s.video.writeMp4 = false;
-    s.video.writeGif = false;
 
     const size_t budgetLimit = 40ULL * 1024 * 1024;
     QObject ctx;
@@ -1130,7 +1168,7 @@ void TimelapseTests::overloadPreCaptureSkipGateAndMemoryBound()
     QVERIFY(logText.contains("skip period=2"));
 }
 
-void TimelapseTests::diskReserveStopsAndStillExportsVideo()
+void TimelapseTests::diskReserveStopsAndKeepsStacksForProcessing()
 {
     QTemporaryDir tmp;
     QVERIFY(tmp.isValid());
@@ -1141,9 +1179,6 @@ void TimelapseTests::diskReserveStopsAndStillExportsVideo()
     s.captureWindowSeconds = 0.5;
     s.keepPercent = 100.0;
     s.maxFramesPerPeriod = 100;
-    s.video.writeMp4 = true;
-    s.video.writeGif = false;
-    s.video.fps = 5;
 
     QObject ctx;
     TimelapseSession::Config cfg;
@@ -1166,7 +1201,7 @@ void TimelapseTests::diskReserveStopsAndStillExportsVideo()
     session.onFrame(makeMono8Frame(64, 64, field, 6, utcPoint(0, 550)));
     QThread::msleep(60);
 
-    // Period 1 (space check #2 = 200 MiB < 2 GiB reserve -> stops and assembles MP4!).
+    // Period 1 (space check #2 = 200 MiB < 2 GiB reserve -> stops capture.).
     for (int i = 0; i < 6; ++i)
         session.onFrame(makeMono8Frame(64, 64, field, static_cast<uint64_t>(20 + i), utcPoint(1, i * 60)));
     session.onFrame(makeMono8Frame(64, 64, field, 26, utcPoint(1, 550)));
@@ -1177,11 +1212,11 @@ void TimelapseTests::diskReserveStopsAndStillExportsVideo()
     QCOMPARE(st.stacksCompleted, 1);
     QVERIFY(st.stopReason.contains("disk reserve"));
 
-    const QString mp4 = QDir(st.sessionDir).filePath("timelapse.mp4");
-    QVERIFY(QFileInfo::exists(mp4));
-    QVERIFY(QFileInfo(mp4).size() > 500);
-    QVERIFY(checkFileHasMp4Signature(mp4));
-    QVERIFY(decodeWithFfmpeg(mp4));
+    const QDir run(st.sessionDir);
+    QVERIFY(!QFileInfo::exists(run.filePath("timelapse.mp4")));
+    QVERIFY(!QDir(run.filePath("sharpened")).exists());
+    QCOMPARE(QDir(run.filePath("stacks")).entryList({"*.fits"}, QDir::Files).size(), 1);
+    QVERIFY(readTextFile(run.filePath("timelapse.txt")).contains("disk reserve"));
 }
 
 void TimelapseTests::aTransitCanUseUpOneBurstGraceWithoutMovingTheCadence()
@@ -1194,7 +1229,6 @@ void TimelapseTests::aTransitCanUseUpOneBurstGraceWithoutMovingTheCadence()
     config.settings.watchTransits = true;
     config.settings.intervalSeconds = 10;
     config.settings.captureWindowSeconds = 1;
-    config.settings.video.writeMp4 = false;
     TimelapseSession session(&context, std::move(config));
     QVERIFY(session.valid());
     uint64_t index = 0;
@@ -1250,9 +1284,6 @@ void TimelapseTests::sessionStartTimeLapseAndResharpenRebuild()
     s.stopKind = StopConditionKind::StackCount;
     s.targetStacks = 2;
     s.saveRawSer = false;
-    s.video.writeMp4 = true;
-    s.video.writeGif = true;
-    s.video.fps = 4;
 
     QVERIFY2(session.startTimeLapse(s, err), qPrintable(err));
     QCOMPARE(session.mode(), Session::Mode::TimeLapse);
@@ -1278,19 +1309,14 @@ void TimelapseTests::sessionStartTimeLapseAndResharpenRebuild()
     QVERIFY2(tlLog.contains("lunar_anchor: none (alignment fitted over the whole frame)\n"), qPrintable(tlLog));
     QVERIFY(QFileInfo::exists(sDir.filePath("sharpening_profile.json")));
     QCOMPARE(QDir(sDir.filePath("stacks")).entryList({"*.fits"}, QDir::Files).size(), 2);
-    QCOMPARE(QDir(sDir.filePath("sharpened")).entryList({"*.fits"}, QDir::Files).size(), 2);
+    QVERIFY(!QDir(sDir.filePath("sharpened")).exists());
+    QVERIFY(!QFileInfo::exists(sDir.filePath("timelapse.mp4")));
+    QVERIFY(!QFileInfo::exists(sDir.filePath("timelapse.gif")));
+    const QDir originals(sDir.filePath("stacks"));
+    const QString originalFitsPath = originals.filePath(originals.entryList({"*.fits"}, QDir::Files).first());
+    const QByteArray originalFits = readBytes(originalFitsPath);
 
-    const QString mp4 = sDir.filePath("timelapse.mp4");
-    const QString gif = sDir.filePath("timelapse.gif");
-    QVERIFY(QFileInfo::exists(mp4) && QFileInfo(mp4).size() > 500);
-    QVERIFY(QFileInfo::exists(gif) && QFileInfo(gif).size() > 500);
-    QVERIFY(checkFileHasMp4Signature(mp4));
-    QVERIFY(checkFileHasGifSignature(gif));
-    QVERIFY(decodeWithFfmpeg(mp4));
-
-    const QDateTime origMp4Mtime = QFileInfo(mp4).lastModified();
-
-    // Non-destructive Re-sharpen & Rebuild into sharpened_<profile>_<UTC>/.
+    // Non-destructive processing into sharpened_<profile>_<UTC>/.
     SharpeningSettings sharpCustom = sharpeningForPreset(SharpeningPreset::Medium);
     sharpCustom.profileName = "Lunar Crisp";
     sharpCustom.amount = 1.6;
@@ -1308,8 +1334,10 @@ void TimelapseTests::sessionStartTimeLapseAndResharpenRebuild()
     QVERIFY(QFileInfo::exists(QDir(outDir1).filePath("timelapse.mp4")));
     QVERIFY(!QFileInfo::exists(QDir(outDir1).filePath("timelapse.gif")));
     QCOMPARE(QDir(QDir(outDir1).filePath("sharpened")).entryList({"*.fits"}, QDir::Files).size(), 2);
-    // Original session video remains untouched.
-    QCOMPARE(QFileInfo(mp4).lastModified(), origMp4Mtime);
+    QCOMPARE(readBytes(originalFitsPath), originalFits);
+    QVERIFY(!QFileInfo::exists(sDir.filePath("timelapse.mp4")));
+    QVERIFY(checkFileHasMp4Signature(r1.mp4Path));
+    QVERIFY(decodeWithFfmpeg(r1.mp4Path));
 
     FitsImage reSharpFits;
     const QStringList reFitsFiles = QDir(QDir(outDir1).filePath("sharpened")).entryList({"*.fits"}, QDir::Files, QDir::Name);
@@ -1349,7 +1377,7 @@ void TimelapseTests::sessionStartTimeLapseAndResharpenRebuild()
 
         // Persist a distinct smaller overlap rect and confirm rebuild honours it.
         const QRect testOverlap(20, 20, 120, 80);
-        QVERIFY2(saveProfileJson(sDir.filePath("sharpening_profile.json"), loadedS, loadedV, pErr, testOverlap),
+        QVERIFY2(saveProfileJson(QDir(outDir1).filePath("sharpening_profile.json"), loadedS, loadedV, pErr, testOverlap),
             qPrintable(pErr));
         VideoToneSettings cropTone = toneCustom;
         cropTone.cropToOverlap = true;
@@ -1357,7 +1385,7 @@ void TimelapseTests::sessionStartTimeLapseAndResharpenRebuild()
         cropTone.writeGif = false;
         QString outDirCrop;
         const TimelapseExportResult rCrop = resharpenTimelapseSession(
-            sessionDir, {}, sharpCustom, cropTone, /*rebuildVideoOnly=*/true, outDirCrop);
+            outDir1, {}, sharpCustom, cropTone, /*rebuildVideoOnly=*/true, outDirCrop);
         QVERIFY2(rCrop.ok, qPrintable(rCrop.error));
         // Probe video dimensions via ffmpeg stderr/stream check.
         QProcess probe;
@@ -1427,8 +1455,6 @@ void TimelapseTests::stopMidWindowPreservesBurstAndConcurrentStop()
         s.captureWindowSeconds = 5.0;
         s.keepPercent = 100.0;
         s.maxFramesPerPeriod = 50;
-        s.video.writeMp4 = false;
-        s.video.writeGif = false;
 
         QObject ctx;
         TimelapseSession::Config cfg;
@@ -1460,8 +1486,6 @@ void TimelapseTests::stopMidWindowPreservesBurstAndConcurrentStop()
         s.captureWindowSeconds = 0.15;
         s.keepPercent = 50.0;
         s.maxFramesPerPeriod = 30;
-        s.video.writeMp4 = false;
-        s.video.writeGif = false;
 
         QObject ctx;
         TimelapseSession::Config cfg;
@@ -1504,8 +1528,6 @@ void TimelapseTests::exposureUnitsAndFailedFitsWriteHandling()
         s.intervalSeconds = 2.0;
         s.captureWindowSeconds = 1.0;
         s.keepPercent = 100.0;
-        s.video.writeMp4 = false;
-        s.video.writeGif = false;
 
         QObject ctx;
         TimelapseSession::Config cfg;
@@ -1545,8 +1567,6 @@ void TimelapseTests::exposureUnitsAndFailedFitsWriteHandling()
         TimelapseSettings s = defaultTimelapseSettings(TimelapsePreset::Moon);
         s.intervalSeconds = 2.0;
         s.captureWindowSeconds = 1.0;
-        s.video.writeMp4 = false;
-        s.video.writeGif = false;
 
         QObject ctx;
         TimelapseSession::Config badCfg;
@@ -1623,8 +1643,6 @@ void TimelapseTests::rawSerRetainsOnlyKeptFramesAndWorkerDebayers()
     s.keepPercent = 100.0;
     s.maxFramesPerPeriod = 5;
     s.saveRawSer = true;
-    s.video.writeMp4 = false;
-    s.video.writeGif = false;
 
     QObject ctx;
     TimelapseSession::Config cfg;
@@ -1715,8 +1733,6 @@ void TimelapseTests::guidingRecoveryCloudBaselineAndMissedWindows()
     s.captureWindowSeconds = 0.4;
     s.keepPercent = 100.0;
     s.maxFramesPerPeriod = 20;
-    s.video.writeMp4 = false;
-    s.video.writeGif = false;
 
     QObject ctx;
     TimelapseSession::Config cfg;
@@ -1982,10 +1998,6 @@ void TimelapseTests::multiStackMoonRotationAndPlanetDriftEndToEnd()
         s.maxFramesPerPeriod = 20;
         s.cropToLock = true;
         s.lunarAnchor = QRect(128, 48, 80, 80);
-        s.video.cropToOverlap = true;
-        s.video.writeMp4 = true;
-        s.video.writeGif = false;
-        s.video.fps = 5;
 
         QObject ctx;
         TimelapseSession::Config cfg;
@@ -2018,8 +2030,13 @@ void TimelapseTests::multiStackMoonRotationAndPlanetDriftEndToEnd()
 
         const TimelapseStatus st = session.status();
         QCOMPARE(st.stacksCompleted, 3);
-        const QString mp4 = QDir(st.sessionDir).filePath("timelapse.mp4");
-        QVERIFY(QFileInfo::exists(mp4) && decodeWithFfmpeg(mp4));
+        QVERIFY(!QFileInfo::exists(QDir(st.sessionDir).filePath("timelapse.mp4")));
+        QString processed;
+        const auto video = resharpenTimelapseSession(st.sessionDir, {}, sharpeningForPreset(SharpeningPreset::Off),
+            defaultTimelapseTone(TimelapsePreset::Moon), false, processed);
+        QVERIFY2(video.ok, qPrintable(video.error));
+        const QString mp4 = video.mp4Path;
+        QVERIFY(decodeWithFfmpeg(mp4));
         // The record says where the alignment was fitted.
         const QString moonLog = readTextFile(QDir(st.sessionDir).filePath("timelapse.txt"));
         QVERIFY2(moonLog.contains("lunar_anchor: x=128 y=48 width=80 height=80 in frame pixels\n"), qPrintable(moonLog));
@@ -2074,9 +2091,6 @@ void TimelapseTests::multiStackMoonRotationAndPlanetDriftEndToEnd()
         s.captureWindowSeconds = 0.4;
         s.keepPercent = 100.0;
         s.maxFramesPerPeriod = 20;
-        s.video.writeMp4 = true;
-        s.video.writeGif = false;
-        s.video.fps = 5;
 
         QObject ctx;
         TimelapseSession::Config cfg;
@@ -2105,7 +2119,7 @@ void TimelapseTests::multiStackMoonRotationAndPlanetDriftEndToEnd()
 
         const TimelapseStatus st = session.status();
         QCOMPARE(st.stacksCompleted, 3);
-        QVERIFY(decodeWithFfmpeg(QDir(st.sessionDir).filePath("timelapse.mp4")));
+        QVERIFY(!QFileInfo::exists(QDir(st.sessionDir).filePath("timelapse.mp4")));
         const QString planetLog = readTextFile(QDir(st.sessionDir).filePath("timelapse.txt"));
         QVERIFY2(planetLog.contains("lunar_anchor: not used (planet)\n"), qPrintable(planetLog));
 
@@ -2152,9 +2166,6 @@ void TimelapseTests::fakeZwoCameraTimeLapseAndNonBlockingStop()
     s.captureWindowSeconds = 0.2;
     s.keepPercent = 100.0;
     s.maxFramesPerPeriod = 30;
-    s.video.writeMp4 = true;
-    s.video.writeGif = false;
-    s.video.fps = 5;
 
     // Inject a 600 ms worker delay so we can prove Session::stop() returns promptly
     // instead of freezing the GUI thread while stacking/FFmpeg finishes!
@@ -2171,7 +2182,7 @@ void TimelapseTests::fakeZwoCameraTimeLapseAndNonBlockingStop()
 
     session.waitTimeLapseFinished();
     QTRY_VERIFY_WITH_TIMEOUT(finishedCalled, 5000);
-    QVERIFY(finishRes.ok);
+    QVERIFY2(finishRes.error.isEmpty(), qPrintable(finishRes.error));
     QVERIFY(finishRes.stacksCompleted >= 1);
     QCOMPARE(session.droppedFrames().value_or(99), uint64_t{0});
 
@@ -2488,13 +2499,10 @@ void TimelapseTests::realArchiveRecordingsIfPresent()
         s.maxFramesPerPeriod = 25;
         s.stopKind = StopConditionKind::StackCount;
         s.targetStacks = 2;
-        s.video.writeMp4 = true;
-        s.video.writeGif = false;
-        s.video.fps = 5;
 
         QVERIFY2(session.startTimeLapse(s, err), qPrintable(fileName + ": " + err));
         QTRY_VERIFY_WITH_TIMEOUT(finished, 45000);
-        QVERIFY2(finishRes.ok, qPrintable(fileName + ": " + finishRes.exportResult.error));
+        QVERIFY2(finishRes.error.isEmpty(), qPrintable(fileName + ": " + finishRes.error));
         QVERIFY2(finishRes.stacksCompleted >= 1, qPrintable(fileName));
 
         const QDir stacksDir(QDir(finishRes.sessionDir).filePath("stacks"));
@@ -2511,8 +2519,11 @@ void TimelapseTests::realArchiveRecordingsIfPresent()
                 qPrintable(QString("%1 EXPTIME=%2").arg(fileName).arg(meta.exptimeSeconds)));
         }
 
-        const QString mp4 = QDir(finishRes.sessionDir).filePath("timelapse.mp4");
-        QVERIFY2(QFileInfo::exists(mp4) && decodeWithFfmpeg(mp4), qPrintable(fileName));
+        QString processed;
+        const auto video = resharpenTimelapseSession(finishRes.sessionDir, {}, sharpeningForPreset(SharpeningPreset::Off),
+            defaultTimelapseTone(preset), false, processed);
+        QVERIFY2(video.ok, qPrintable(fileName + ": " + video.error));
+        QVERIFY2(decodeWithFfmpeg(video.mp4Path), qPrintable(fileName));
         session.stop();
         session.waitTimeLapseFinished();
     };
@@ -2531,8 +2542,6 @@ TimelapseSettings quickSettings()
     s.captureWindowSeconds = 1.0;
     s.keepPercent = 100.0;
     s.maxFramesPerPeriod = 200;
-    s.video.writeMp4 = false;
-    s.video.writeGif = false;
     return s;
 }
 
@@ -2708,16 +2717,13 @@ void TimelapseTests::stackingErrorsSkipOrStopTheSessionOnly()
     }
 }
 
-// Issue 5: closing the program can abandon the video; the stacks stay and the
-// log says how to make the video later.
-void TimelapseTests::cancelledExportKeepsStacksAndSaysHowToRebuild()
+void TimelapseTests::closingCaptureSavesStacksAndLog()
 {
     QTemporaryDir tmp;
     QVERIFY(tmp.isValid());
     const auto field = makeLunarCraterField(48, 48);
 
     TimelapseSettings s = quickSettings();
-    s.video.writeMp4 = true;
 
     QObject ctx;
     TimelapseSession::Config cfg;
@@ -2727,16 +2733,16 @@ void TimelapseTests::cancelledExportKeepsStacksAndSaysHowToRebuild()
     TimelapseSession session(&ctx, cfg);
     for (int i = 0; i < 5; ++i)
         session.onFrame(makeMono8Frame(48, 48, field, static_cast<uint64_t>(i), utcPoint(0, i * 100)));
-    session.cancelExport();
     session.stop("the program closed");
     session.waitFinished();
 
     const TimelapseStatus st = session.status();
     QCOMPARE(st.stacksCompleted, 1);
     QVERIFY(!QFileInfo::exists(QDir(st.sessionDir).filePath("timelapse.mp4")));
-    QCOMPARE(QDir(QDir(st.sessionDir).filePath("sharpened")).entryList({"*.fits"}, QDir::Files).size(), 1);
+    QCOMPARE(QDir(QDir(st.sessionDir).filePath("stacks")).entryList({"*.fits"}, QDir::Files).size(), 1);
+    QVERIFY(!QDir(QDir(st.sessionDir).filePath("sharpened")).exists());
     const QString logText = readTextFile(QDir(st.sessionDir).filePath("timelapse.txt"));
-    QVERIFY2(logText.contains("export_error: video not built (cancelled when the program closed)"), qPrintable(logText));
+    QVERIFY2(logText.contains("stop_reason: the program closed"), qPrintable(logText));
 }
 
 // Issue 3: the event preview GIF runs on the evidence writer's thread, so
