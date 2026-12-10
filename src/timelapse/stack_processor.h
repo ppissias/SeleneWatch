@@ -177,7 +177,8 @@ struct BrightnessMatch
 [[nodiscard]] BrightnessMatch computeBrightnessMatch(const FitsImage& image,
     const FitsImage& reference,
     const QRect& crop = {},
-    bool alignedPixels = true);
+    bool alignedPixels = true,
+    BrightnessLevellingMode mode = BrightnessLevellingMode::Global);
 void computeAutoStretchLevels(const FitsImage& image, double& outBlack, double& outWhite,
     const QRect& crop = {}, std::array<double, 3>* outChannelBlack = nullptr);
 

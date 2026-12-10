@@ -12,11 +12,13 @@
 #include <thread>
 #include <vector>
 
+class CollapsibleSection;
 class PreviewWidget;
 class QCheckBox;
 class QCloseEvent;
 class QComboBox;
 class QDoubleSpinBox;
+class QFormLayout;
 class QGroupBox;
 class QLabel;
 class QProgressBar;
@@ -76,6 +78,10 @@ private:
     void updateRealignControls();
     void invalidateRealignCache();
     void handleManualRegionDrawn(QRect region);
+    void setWorkflow(TimelapsePreset preset, bool fromUser, bool detectedFromSession = false);
+    void rebuildBrightnessOptions(BrightnessLevellingMode preferred);
+    void rebuildRealignOptions(StackRealignMode preferred);
+    [[nodiscard]] QString featureBoxLegendLabel() const;
 
     QString timelapsesRoot_;
     QString sessionDir_;
@@ -121,13 +127,29 @@ private:
     SessionAlignResult cachedAlignedResult_;
 
     QTimer* previewTimer_{nullptr};
+    TimelapsePreset workflow_{TimelapsePreset::Moon};
+    bool workflowDetectedFromSession_{false};
     QLabel* sessionLabel_{nullptr};
     QPushButton* browseBtn_{nullptr};
     QComboBox* stackCombo_{nullptr};
+    QToolButton* workflowMoonBtn_{nullptr};
+    QToolButton* workflowPlanetBtn_{nullptr};
+    QToolButton* workflowFixedBtn_{nullptr};
+    QLabel* workflowHint_{nullptr};
     QComboBox* profileCombo_{nullptr};
     QPushButton* saveProfileBtn_{nullptr};
     QPushButton* deleteProfileBtn_{nullptr};
 
+    CollapsibleSection* framesSection_{nullptr};
+    CollapsibleSection* sharpeningSection_{nullptr};
+    CollapsibleSection* stretchSection_{nullptr};
+    CollapsibleSection* dualRegionSection_{nullptr};
+    CollapsibleSection* exportSection_{nullptr};
+    QFormLayout* qualForm_{nullptr};
+    QWidget* qualThreshRow_{nullptr};
+    QFormLayout* stretchForm_{nullptr};
+
+    QWidget* realignGroupWidget_{nullptr};
     QComboBox* realignMode_{nullptr};
     QWidget* realignBoxRow_{nullptr};
     QToolButton* drawFeatureBoxBtn_{nullptr};

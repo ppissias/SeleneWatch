@@ -2,8 +2,10 @@
 
 #include "timelapse/stack_processor.h"
 #include "ui/preview_widget.h"
+#include "ui/widgets/collapsible_section.h"
 #include "ui/widgets/control_help.h"
 #include "ui/widgets/theme.h"
+#include "ui/widgets/workspace_mode.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
@@ -14,6 +16,9 @@
 #include <QtGui/QCloseEvent>
 #include <QtGui/QDesktopServices>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
+#include <QtGui/QPixmap>
 #include <QtGui/QScreen>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
@@ -69,6 +74,116 @@ QWidget* makeSliderRow(QWidget* parent, QDoubleSpinBox* spin, QSlider*& outSlide
                                        outSlider->minimum(), outSlider->maximum()));
     });
     return row;
+}
+
+WorkspaceMode workflowPaletteMode(TimelapsePreset preset)
+{
+    switch (preset)
+    {
+    case TimelapsePreset::Moon: return WorkspaceMode::Shadows;
+    case TimelapsePreset::Planet: return WorkspaceMode::Flashes;
+    case TimelapsePreset::FixedCamera: return WorkspaceMode::Sky;
+    }
+    return WorkspaceMode::Shadows;
+}
+
+QPixmap renderWorkflowPixmap(TimelapsePreset preset, int logicalSize, qreal dpr,
+    const QColor& fg, const QColor& accent, const QColor& bgCut)
+{
+    const int px = std::max(1, static_cast<int>(std::lround(logicalSize * dpr)));
+    QPixmap pm(px, px);
+    pm.fill(Qt::transparent);
+    pm.setDevicePixelRatio(dpr);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const double s = static_cast<double>(logicalSize);
+    const double cx = s * 0.5;
+    const double cy = s * 0.5;
+    const double r = s * 0.34;
+
+    if (preset == TimelapsePreset::Moon)
+    {
+        // Shaded lunar globe with curved terminator and two subtle craters.
+        QColor limb = fg;
+        limb.setAlpha(130);
+        p.setPen(QPen(limb, std::max(1.0, s * 0.06)));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(cx, cy), r, r);
+
+        QPainterPath disk;
+        disk.addEllipse(QPointF(cx, cy), r, r);
+        QPainterPath shadow;
+        shadow.addEllipse(QRectF(cx - r * 0.15, cy - r * 1.12, r * 1.55, r * 2.24));
+        QPainterPath sunlit = disk.subtracted(shadow);
+        p.setPen(Qt::NoPen);
+        p.setBrush(fg);
+        p.drawPath(sunlit);
+
+        p.setPen(QPen(accent, std::max(0.9, s * 0.065)));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(cx - r * 0.34, cy - r * 0.22), r * 0.22, r * 0.22);
+        p.drawEllipse(QPointF(cx - r * 0.18, cy + r * 0.34), r * 0.15, r * 0.15);
+    }
+    else if (preset == TimelapsePreset::Planet)
+    {
+        // Ringed planet (Saturn) + bright moon dot (Titan).
+        const double gr = r * 0.68;
+        p.save();
+        p.translate(cx - s * 0.04, cy + s * 0.02);
+        p.rotate(-22.0);
+        // Back half of ring
+        p.setPen(QPen(accent, std::max(1.2, s * 0.085), Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(-gr * 1.95, -gr * 0.55, gr * 3.90, gr * 1.10), 0, 180 * 16);
+        // Planet globe
+        p.setPen(Qt::NoPen);
+        p.setBrush(fg);
+        p.drawEllipse(QPointF(0.0, 0.0), gr, gr * 0.92);
+        // Subtle equatorial band
+        p.setPen(QPen(bgCut, std::max(0.8, s * 0.05)));
+        p.drawLine(QPointF(-gr * 0.78, -gr * 0.10), QPointF(gr * 0.78, -gr * 0.10));
+        // Front half of ring
+        p.setPen(QPen(accent, std::max(1.2, s * 0.085), Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(QRectF(-gr * 1.95, -gr * 0.55, gr * 3.90, gr * 1.10), 180 * 16, 180 * 16);
+        p.restore();
+        // Distant moon dot
+        p.setPen(Qt::NoPen);
+        p.setBrush(accent);
+        p.drawEllipse(QPointF(cx + r * 0.98, cy - r * 0.76), std::max(1.2, s * 0.075), std::max(1.2, s * 0.075));
+    }
+    else
+    {
+        // Fixed camera: wide framing viewfinder corners + horizon arc + stars.
+        const QRectF frame(cx - r * 1.12, cy - r * 0.86, r * 2.24, r * 1.72);
+        p.setPen(QPen(fg, std::max(1.0, s * 0.065), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(frame, s * 0.10, s * 0.10);
+
+        p.setPen(QPen(accent, std::max(1.1, s * 0.07), Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(QRectF(frame.left() + r * 0.15, frame.bottom() - r * 0.62,
+            frame.width() - r * 0.30, r * 0.85), 15 * 16, 150 * 16);
+
+        p.setPen(Qt::NoPen);
+        p.setBrush(accent);
+        p.drawEllipse(QPointF(cx - r * 0.48, cy - r * 0.30), std::max(1.0, s * 0.065), std::max(1.0, s * 0.065));
+        p.drawEllipse(QPointF(cx + r * 0.42, cy - r * 0.18), std::max(1.2, s * 0.08), std::max(1.2, s * 0.08));
+        p.setBrush(fg);
+        p.drawEllipse(QPointF(cx + r * 0.02, cy - r * 0.44), std::max(0.9, s * 0.055), std::max(0.9, s * 0.055));
+    }
+    return pm;
+}
+
+QIcon makeWorkflowIcon(TimelapsePreset preset, int logicalSize, bool active, UiTheme theme)
+{
+    const WorkspaceVisuals v = workspaceVisuals(workflowPaletteMode(preset), theme);
+    const QColor fg = active ? v.activeIconFg : v.iconFg;
+    const QColor acc = active ? v.activeIconAccent : v.iconAccent;
+    const QColor cut = active ? v.activeBg : v.idleBg;
+    QIcon icon;
+    icon.addPixmap(renderWorkflowPixmap(preset, logicalSize, 1.0, fg, acc, cut));
+    icon.addPixmap(renderWorkflowPixmap(preset, logicalSize, 2.0, fg, acc, cut));
+    return icon;
 }
 
 } // namespace
@@ -219,42 +334,166 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         return row;
     };
 
-    auto* profileBox = new QGroupBox("Saved profiles", ctrlHost);
-    auto* profLay = new QHBoxLayout(profileBox);
-    profileCombo_ = new QComboBox(profileBox);
+    // Top card: Target workflow selector (auto-detected from session FITS) + saved profiles.
+    auto* workflowBox = new QGroupBox("Workflow && profiles", ctrlHost);
+    auto* workflowLay = new QVBoxLayout(workflowBox);
+    workflowLay->setContentsMargins(8, 8, 8, 8);
+    workflowLay->setSpacing(6);
+
+    auto* wfBtnRow = new QHBoxLayout();
+    wfBtnRow->setContentsMargins(0, 0, 0, 0);
+    wfBtnRow->setSpacing(6);
+    const UiTheme theme = currentUiTheme();
+    auto makeWfBtn = [&](TimelapsePreset preset, const QString& label, const QString& objName, const QString& tip) {
+        auto* btn = new QToolButton(workflowBox);
+        btn->setObjectName(objName);
+        btn->setText(label);
+        btn->setCheckable(true);
+        btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        btn->setIconSize(QSize(18, 18));
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        btn->setStyleSheet(workspaceButtonStyle(workflowPaletteMode(preset), theme));
+        btn->setIcon(makeWorkflowIcon(preset, 18, false, theme));
+        btn->setToolTip(tip);
+        wfBtnRow->addWidget(btn);
+        return btn;
+    };
+    workflowMoonBtn_ = makeWfBtn(TimelapsePreset::Moon, "Moon", "resharpenWorkflowMoon",
+        "Moon workflow: rigid multi-point or feature-box alignment with rotation, global or patchy-cloud brightness "
+        "levelling, and lunar sharpening. Dual-region stretch stays collapsed unless needed (e.g. earthshine).");
+    workflowPlanetBtn_ = makeWfBtn(TimelapsePreset::Planet, "Planet", "resharpenWorkflowPlanet",
+        "Planet workflow: shift-only feature-box alignment, planet-disc brightness levelling, wavelets/USM, and "
+        "dual-region planet + moons stretch.");
+    workflowFixedBtn_ = makeWfBtn(TimelapsePreset::FixedCamera, "Fixed camera", "resharpenWorkflowFixed",
+        "Fixed camera workflow: preserves camera framing and natural brightness progression for wide-field, twilight, "
+        "or sky time-lapses.");
+    workflowLay->addLayout(wfBtnRow);
+
+    workflowHint_ = new QLabel(workflowBox);
+    workflowHint_->setObjectName("resharpenWorkflowHint");
+    workflowHint_->setWordWrap(true);
+    workflowHint_->setStyleSheet("color: #888888; font-size: 11px;");
+    workflowLay->addWidget(workflowHint_);
+
+    auto* profLay = new QHBoxLayout();
+    profLay->setContentsMargins(0, 2, 0, 0);
+    profLay->setSpacing(4);
+    profileCombo_ = new QComboBox(workflowBox);
     profileCombo_->setObjectName("resharpenProfileCombo");
     profileCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     profileCombo_->setMinimumContentsLength(14);
-    profileCombo_->setToolTip("Load a saved sharpening and video tone-mapping profile.");
-    saveProfileBtn_ = new QPushButton("Save…", profileBox);
-    saveProfileBtn_->setToolTip("Save the current sharpening and video tone-mapping settings as a reusable profile.");
-    deleteProfileBtn_ = new QPushButton("Delete", profileBox);
+    profileCombo_->setToolTip("Load a saved sharpening and stretch profile.");
+    saveProfileBtn_ = new QPushButton("Save…", workflowBox);
+    saveProfileBtn_->setToolTip("Save the current sharpening, stretch, and dual-region settings as a reusable profile.");
+    deleteProfileBtn_ = new QPushButton("Delete", workflowBox);
     deleteProfileBtn_->setToolTip("Delete the currently selected saved profile.");
     profLay->addWidget(profileCombo_, 1);
     profLay->addWidget(saveProfileBtn_);
     profLay->addWidget(deleteProfileBtn_);
-    ctrlCol->addWidget(profileBox);
+    workflowLay->addLayout(profLay);
+    ctrlCol->addWidget(workflowBox);
 
-    auto* realignBox = new QGroupBox("Re-align stacks (optional)", ctrlHost);
-    auto* realignLay = new QVBoxLayout(realignBox);
+    // 1. Frames & alignment (applies to FITS, MP4, GIF, and SER).
+    framesSection_ = new CollapsibleSection("1. Frames && alignment", QString(), true, ctrlHost);
+    framesSection_->setObjectName("resharpenFramesSection");
+    QWidget* framesHost = framesSection_->content();
+    QVBoxLayout* framesLay = framesSection_->contentLayout();
+
+    qualForm_ = new QFormLayout();
+    qualForm_->setContentsMargins(0, 0, 0, 0);
+    qualForm_->setSpacing(4);
+    qualityMode_ = new QComboBox(framesHost);
+    qualityMode_->setObjectName("resharpenQualityMode");
+    qualityMode_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    qualityMode_->setMinimumContentsLength(16);
+    qualityMode_->addItem("Off (keep all stacks)", -1);
+    qualityMode_->addItem("Local rolling median (best for long runs)", static_cast<int>(QualityFilterMode::LocalMedian));
+    qualityMode_->addItem("Session median (global)", static_cast<int>(QualityFilterMode::GlobalMedian));
+    qualityMode_->addItem("Keep sharpest %", static_cast<int>(QualityFilterMode::KeepBestPct));
+    qualityMode_->setToolTip("How blurry or cloudy stacks are excluded before building the time-lapse (applies to MP4, "
+        "GIF, and SER). Local rolling median compares each stack to its surrounding neighbors. Use Inspect stacks or "
+        "Dropped buttons below to inspect or override every stack.");
+    minQualityPct_ = new QDoubleSpinBox(framesHost);
+    minQualityPct_->setObjectName("resharpenMinQuality");
+    minQualityPct_->setToolTip("Drops stacks whose sharpness score is below this percentage of the local or session "
+        "median quality.");
+    minQualityPct_->setRange(1.0, 95.0);
+    minQualityPct_->setDecimals(0);
+    minQualityPct_->setValue(75.0);
+    minQualityPct_->setSuffix(" % of nearby median");
+    keepBestPct_ = new QDoubleSpinBox(framesHost);
+    keepBestPct_->setObjectName("resharpenKeepBestPct");
+    keepBestPct_->setToolTip("Keeps only this percentage of the sharpest stacks in the session.");
+    keepBestPct_->setRange(5.0, 100.0);
+    keepBestPct_->setDecimals(0);
+    keepBestPct_->setValue(80.0);
+    keepBestPct_->setSuffix(" % sharpest");
+    qualThreshRow_ = new QWidget(framesHost);
+    auto* qualThreshLay = new QHBoxLayout(qualThreshRow_);
+    qualThreshLay->setContentsMargins(0, 0, 0, 0);
+    qualThreshLay->addWidget(minQualityPct_);
+    qualThreshLay->addWidget(keepBestPct_);
+    qualThreshLay->addStretch(1);
+
+    auto* qualInspectCol = new QVBoxLayout();
+    qualInspectCol->setContentsMargins(0, 0, 0, 0);
+    qualInspectCol->setSpacing(4);
+    qualitySummary_ = new QLabel("No stacks loaded", framesHost);
+    qualitySummary_->setObjectName("resharpenQualitySummary");
+    auto* qualBtnRow = new QHBoxLayout();
+    qualBtnRow->setContentsMargins(0, 0, 0, 0);
+    qualBtnRow->setSpacing(4);
+    prevDroppedBtn_ = new QToolButton(framesHost);
+    prevDroppedBtn_->setObjectName("resharpenPrevDropped");
+    prevDroppedBtn_->setText("◀ Dropped");
+    prevDroppedBtn_->setToolTip("Jump the Before/After preview to the previous dropped stack.");
+    prevDroppedBtn_->setEnabled(false);
+    nextDroppedBtn_ = new QToolButton(framesHost);
+    nextDroppedBtn_->setObjectName("resharpenNextDropped");
+    nextDroppedBtn_->setText("Dropped ▶");
+    nextDroppedBtn_->setToolTip("Jump the Before/After preview to the next dropped stack.");
+    nextDroppedBtn_->setEnabled(false);
+    inspectStacksBtn_ = new QToolButton(framesHost);
+    inspectStacksBtn_->setObjectName("resharpenInspectStacks");
+    inspectStacksBtn_->setText("Inspect stacks");
+    inspectStacksBtn_->setCheckable(true);
+    inspectStacksBtn_->setChecked(true);
+    inspectStacksBtn_->setToolTip("Show or hide the full-height frames/stacks list on the left.");
+    resetOverridesBtn_ = new QToolButton(framesHost);
+    resetOverridesBtn_->setObjectName("resharpenResetOverrides");
+    resetOverridesBtn_->setText("Reset");
+    resetOverridesBtn_->setToolTip("Clear any manual per-stack keep/drop overrides.");
+    resetOverridesBtn_->setEnabled(false);
+    qualBtnRow->addWidget(prevDroppedBtn_);
+    qualBtnRow->addWidget(nextDroppedBtn_);
+    qualBtnRow->addWidget(inspectStacksBtn_);
+    qualBtnRow->addWidget(resetOverridesBtn_);
+    qualBtnRow->addStretch(1);
+    qualInspectCol->addWidget(qualitySummary_);
+    qualInspectCol->addLayout(qualBtnRow);
+    qualForm_->addRow("Quality filter", qualityMode_);
+    qualForm_->addRow("Filter threshold", qualThreshRow_);
+    qualForm_->addRow(qualInspectCol);
+    framesLay->addLayout(qualForm_);
+
+    realignGroupWidget_ = new QWidget(framesHost);
+    auto* realignLay = new QVBoxLayout(realignGroupWidget_);
+    realignLay->setContentsMargins(0, 4, 0, 0);
     realignLay->setSpacing(6);
     auto* realignModeForm = new QFormLayout();
     realignModeForm->setContentsMargins(0, 0, 0, 0);
-    realignMode_ = new QComboBox(realignBox);
+    realignMode_ = new QComboBox(realignGroupWidget_);
     realignMode_->setObjectName("resharpenRealignMode");
     realignMode_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     realignMode_->setMinimumContentsLength(16);
-    realignMode_->addItem("Off (keep existing alignment)", static_cast<int>(StackRealignMode::Off));
-    realignMode_->addItem("Feature box (draw on Before)", static_cast<int>(StackRealignMode::FeatureBox));
-    realignMode_->addItem("Auto multi-point (rigid, Moon)", static_cast<int>(StackRealignMode::AutoMultiPoint));
     realignMode_->setToolTip("Re-aligns every saved stack in stacks/ onto a reference stack before sharpening and "
-        "exporting (original stacks/ are never modified). Feature box locks onto a crater or region you drag on the "
-        "Before preview. Auto multi-point picks crisp surface features across the Moon, rejects moving shadows or "
-        "clouds, and fits a rigid shift + rotation.");
-    realignModeForm->addRow("Mode", realignMode_);
+        "exporting (original stacks/ are never modified). Feature box locks onto a planet or crater region you drag "
+        "on the Before preview. Auto multi-point picks crisp lunar features across the Moon, rejects moving shadows "
+        "or clouds, and fits a rigid shift + rotation.");
+    realignModeForm->addRow("Re-align", realignMode_);
     realignLay->addLayout(realignModeForm);
 
-    realignBoxRow_ = new QWidget(realignBox);
+    realignBoxRow_ = new QWidget(realignGroupWidget_);
     auto* realignBoxRowLay = new QHBoxLayout(realignBoxRow_);
     realignBoxRowLay->setContentsMargins(0, 0, 0, 0);
     realignBoxRowLay->setSpacing(6);
@@ -262,7 +501,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     drawFeatureBoxBtn_->setObjectName("resharpenDrawFeatureBox");
     drawFeatureBoxBtn_->setText("Draw feature box");
     drawFeatureBoxBtn_->setCheckable(true);
-    drawFeatureBoxBtn_->setToolTip("Click, then drag a box around a crisp crater or steady sunlit region on the "
+    drawFeatureBoxBtn_->setToolTip("Click, then drag a box around the planet or a crisp lunar crater on the "
         "Before preview. The currently displayed stack becomes the reference stack.");
     clearFeatureBoxBtn_ = new QToolButton(realignBoxRow_);
     clearFeatureBoxBtn_->setObjectName("resharpenClearFeatureBox");
@@ -274,7 +513,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     realignBoxRowLay->addStretch(1);
     realignLay->addWidget(realignBoxRow_);
 
-    realignRefRow_ = new QWidget(realignBox);
+    realignRefRow_ = new QWidget(realignGroupWidget_);
     auto* realignRefRowLay = new QHBoxLayout(realignRefRow_);
     realignRefRowLay->setContentsMargins(0, 0, 0, 0);
     realignRefRowLay->setSpacing(6);
@@ -286,7 +525,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     realignRefRowLay->addStretch(1);
     realignLay->addWidget(realignRefRow_);
 
-    realignOptsBox_ = new QWidget(realignBox);
+    realignOptsBox_ = new QWidget(realignGroupWidget_);
     auto* realignOptsLay = new QVBoxLayout(realignOptsBox_);
     realignOptsLay->setContentsMargins(0, 0, 0, 0);
     realignOptsLay->setSpacing(4);
@@ -308,11 +547,14 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     realignOptsLay->addLayout(checkboxRowWithHelp(saveAlignedStacks_, realignOptsBox_));
     realignOptsLay->addWidget(realignStatus_);
     realignLay->addWidget(realignOptsBox_);
-    ctrlCol->addWidget(realignBox);
+    framesLay->addWidget(realignGroupWidget_);
+    ctrlCol->addWidget(framesSection_);
 
-    auto* sharpBox = new QGroupBox("Linear sharpening (FITS + video)", ctrlHost);
-    auto* sharpLay = new QVBoxLayout(sharpBox);
-    sharpLay->setContentsMargins(8, 8, 8, 8);
+    // 2. Sharpening (applied linearly to sharpened/*.fits and all exports).
+    sharpeningSection_ = new CollapsibleSection("2. Sharpening (FITS + all exports)", QString(), true, ctrlHost);
+    sharpeningSection_->setObjectName("resharpenSharpeningSection");
+    QWidget* sharpBox = sharpeningSection_->content();
+    QVBoxLayout* sharpLay = sharpeningSection_->contentLayout();
     sharpLay->setSpacing(6);
 
     auto* methodForm = new QFormLayout();
@@ -445,27 +687,32 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     sharedSharpForm->addRow("Noise threshold", makeSliderRow(sharpBox, threshold_, thresholdSlider_, "resharpenThresholdSlider", 0.0000, 0.0500, 10000.0));
     sharedSharpForm->addRow("Pre-denoise", makeSliderRow(sharpBox, denoise_, denoiseSlider_, "resharpenDenoiseSlider", 0.00, 1.00, 100.0));
     sharpLay->addLayout(sharedSharpForm);
+    ctrlCol->addWidget(sharpeningSection_);
 
-    sharpenRegionOnlyRow_ = new QWidget(sharpBox);
-    auto* sharpenRegLay = checkboxRowWithHelp(
-        (sharpenRegionOnly_ = new QCheckBox("Sharpen target region only (keep sky/moons clean)", sharpenRegionOnlyRow_)),
-        sharpenRegionOnlyRow_);
-    sharpenRegionOnly_->setObjectName("resharpenSharpenRegionOnly");
-    sharpenRegionOnly_->setToolTip("When a dual-region mask is enabled below, restricts linear sharpening strictly to "
-        "the feathered planet/target region so dark sky noise is not amplified and faint moons do not get ringing halos.");
-    sharpenRegionOnlyRow_->setLayout(sharpenRegLay);
-    sharpenRegionOnlyRow_->hide();
-    sharpLay->addWidget(sharpenRegionOnlyRow_);
-    ctrlCol->addWidget(sharpBox);
+    // 3. Stretch & brightness (applies to MP4, GIF, and stretched SER).
+    stretchSection_ = new CollapsibleSection("3. Stretch && brightness (MP4, GIF, stretched SER)", QString(), true, ctrlHost);
+    stretchSection_->setObjectName("resharpenStretchSection");
+    QWidget* stretchBox = stretchSection_->content();
+    stretchForm_ = new QFormLayout();
+    stretchForm_->setContentsMargins(0, 0, 0, 0);
+    stretchForm_->setSpacing(4);
+    stretchSection_->contentLayout()->addLayout(stretchForm_);
 
-    auto* videoBox = new QGroupBox("Video tone-mapping && export (MP4/GIF only)", ctrlHost);
-    auto* videoForm = new QFormLayout(videoBox);
-    autoStretch_ = new QCheckBox("Auto stretch black/white", videoBox);
+    brightnessLevel_ = new QComboBox(stretchBox);
+    brightnessLevel_->setObjectName("resharpenBrightnessLevel");
+    brightnessLevel_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    brightnessLevel_->setMinimumContentsLength(16);
+    brightnessLevel_->setToolTip("Equalizes brightness and haze across stacks against the sharpest clear stack "
+        "(applies to MP4, GIF, and SER). Planet brightness matches the auto-detected planet disc and surrounding sky "
+        "without being swamped by empty dark sky; Global matches overall frame brightness; Patchy clouds smooths "
+        "uneven clouds crossing an aligned Moon. Pick a non-reference stack in Preview stack to see its effect.");
+
+    autoStretch_ = new QCheckBox("Auto stretch black/white", stretchBox);
     autoStretch_->setObjectName("resharpenAutoStretch");
-    autoStretch_->setToolTip("Automatically chooses black and white display levels for the video from the sharpest "
-        "clear stack. Uncheck to adjust Black level and White level manually.");
+    autoStretch_->setToolTip("Automatically chooses black and white display levels from the sharpest clear stack "
+        "(ignoring alignment borders and capturing small planets accurately). Uncheck to set Black and White manually.");
     autoStretch_->setChecked(true);
-    neutralizeBgRow_ = new QWidget(videoBox);
+    neutralizeBgRow_ = new QWidget(stretchBox);
     auto* neutralizeBgLay = checkboxRowWithHelp(
         (neutralizeBg_ = new QCheckBox("Neutralize colour background", neutralizeBgRow_)), neutralizeBgRow_);
     neutralizeBg_->setObjectName("resharpenNeutralizeBg");
@@ -475,37 +722,37 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         "auto or manual stretching, while planets like Mars keep their true colour. Uncheck for raw linked RGB stretch.");
     neutralizeBgRow_->setLayout(neutralizeBgLay);
     neutralizeBgRow_->hide();
-    blackLevel_ = new QDoubleSpinBox(videoBox);
-    blackLevel_->setToolTip("Normalized pixel brightness mapped to pure black in the exported video (used when Auto "
-        "stretch is off).");
+    blackLevel_ = new QDoubleSpinBox(stretchBox);
+    blackLevel_->setToolTip("Normalized pixel brightness mapped to pure black in the exported video/stretched SER "
+        "(used when Auto stretch is off).");
     blackLevel_->setRange(0.0, 0.98);
     blackLevel_->setDecimals(3);
     blackLevel_->setSingleStep(0.01);
     blackLevel_->setValue(0.0);
-    whiteLevel_ = new QDoubleSpinBox(videoBox);
-    whiteLevel_->setToolTip("Normalized pixel brightness mapped to pure white in the exported video (used when Auto "
-        "stretch is off).");
+    whiteLevel_ = new QDoubleSpinBox(stretchBox);
+    whiteLevel_->setToolTip("Normalized pixel brightness mapped to pure white in the exported video/stretched SER "
+        "(used when Auto stretch is off).");
     whiteLevel_->setRange(0.02, 1.0);
     whiteLevel_->setDecimals(3);
     whiteLevel_->setSingleStep(0.01);
     whiteLevel_->setValue(1.0);
-    stretchCurve_ = new QComboBox(videoBox);
+    stretchCurve_ = new QComboBox(stretchBox);
     stretchCurve_->setObjectName("resharpenStretchCurve");
     stretchCurve_->addItem("Gamma", static_cast<int>(StretchCurve::Gamma));
     stretchCurve_->addItem("Asinh (colour-preserving)", static_cast<int>(StretchCurve::Asinh));
     stretchCurve_->setToolTip("Main tone curve for the whole frame (or for the inner planet region when Dual-region "
-        "stretch is active). Asinh lifts faint detail smoothly while preserving planetary colour ratios.");
-    gamma_ = new QDoubleSpinBox(videoBox);
+        "is active). Asinh lifts faint detail smoothly while preserving planetary colour ratios.");
+    gamma_ = new QDoubleSpinBox(stretchBox);
     gamma_->setObjectName("resharpenGamma");
-    gamma_->setToolTip("Midtone brightness curve for the exported video (1.0 = linear; above 1.0 brightens shadows "
-        "and midtones, below 1.0 darkens them).");
+    gamma_->setToolTip("Midtone brightness curve (1.0 = linear; above 1.0 brightens shadows and midtones, below 1.0 "
+        "darkens them).");
     gamma_->setRange(0.2, 3.5);
     gamma_->setDecimals(2);
     gamma_->setSingleStep(0.05);
     gamma_->setValue(1.0);
-    gammaRow_ = makeSliderRow(videoBox, gamma_, gammaSlider_, "resharpenGammaSlider", 0.20, 2.50, 100.0);
+    gammaRow_ = makeSliderRow(stretchBox, gamma_, gammaSlider_, "resharpenGammaSlider", 0.20, 2.50, 100.0);
 
-    asinhStretch_ = new QDoubleSpinBox(videoBox);
+    asinhStretch_ = new QDoubleSpinBox(stretchBox);
     asinhStretch_->setObjectName("resharpenAsinh");
     asinhStretch_->setToolTip("Colour-preserving Lupton asinh stretch factor (0 = linear; higher values lift faint "
         "midtones and shadow detail without blowing out bright highlights or desaturating planet colours).");
@@ -513,9 +760,28 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     asinhStretch_->setDecimals(1);
     asinhStretch_->setSingleStep(2.0);
     asinhStretch_->setValue(10.0);
-    asinhRow_ = makeSliderRow(videoBox, asinhStretch_, asinhSlider_, "resharpenAsinhSlider", 0.0, 300.0, 10.0);
+    asinhRow_ = makeSliderRow(stretchBox, asinhStretch_, asinhSlider_, "resharpenAsinhSlider", 0.0, 300.0, 10.0);
 
-    regionMaskMode_ = new QComboBox(videoBox);
+    stretchForm_->addRow("Brightness levelling", brightnessLevel_);
+    stretchForm_->addRow(checkboxRowWithHelp(autoStretch_, stretchBox));
+    stretchForm_->addRow(neutralizeBgRow_);
+    stretchForm_->addRow("Black level", makeSliderRow(stretchBox, blackLevel_, blackSlider_, "resharpenBlackSlider", 0.00, 0.98, 1000.0));
+    stretchForm_->addRow("White level", makeSliderRow(stretchBox, whiteLevel_, whiteSlider_, "resharpenWhiteSlider", 0.02, 1.00, 1000.0));
+    stretchForm_->addRow("Stretch curve", stretchCurve_);
+    stretchForm_->addRow("Gamma", gammaRow_);
+    stretchForm_->addRow("Asinh stretch", asinhRow_);
+    ctrlCol->addWidget(stretchSection_);
+
+    // 4. Dual-region (all target-mask sharpening & outer-stretch controls together in one place).
+    dualRegionSection_ = new CollapsibleSection("4. Dual-region (earthshine / faint surround)", QString(), false, ctrlHost);
+    dualRegionSection_->setObjectName("resharpenDualRegionSection");
+    QWidget* dualHost = dualRegionSection_->content();
+    auto* dualForm = new QFormLayout();
+    dualForm->setContentsMargins(0, 0, 0, 0);
+    dualForm->setSpacing(4);
+    dualRegionSection_->contentLayout()->addLayout(dualForm);
+
+    regionMaskMode_ = new QComboBox(dualHost);
     regionMaskMode_->setObjectName("resharpenRegionMaskMode");
     regionMaskMode_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     regionMaskMode_->setMinimumContentsLength(16);
@@ -525,9 +791,9 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     regionMaskMode_->addItem("Manual box", static_cast<int>(RegionMaskMode::ManualBox));
     regionMaskMode_->setToolTip("Applies the main stretch inside the bright target (e.g., Saturn's disc and rings) and "
         "an independent outer asinh stretch outside to reveal faint moons (Titan, Rhea, Dione, Tethys, Enceladus) or "
-        "lunar earthshine, blended across a smooth outward feather.");
+        "lunar earthshine, blended across a smooth outward feather with automatic sky-floor matching.");
 
-    regionControlsBox_ = new QWidget(videoBox);
+    regionControlsBox_ = new QWidget(dualHost);
     regionControlsBox_->setObjectName("resharpenRegionControlsBox");
     auto* regForm = new QFormLayout(regionControlsBox_);
     regForm->setContentsMargins(0, 2, 0, 2);
@@ -594,6 +860,16 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     geomRow->addWidget(maskFeatherPx_);
     geomRow->addStretch(1);
 
+    sharpenRegionOnlyRow_ = new QWidget(regionControlsBox_);
+    auto* sharpenRegLay = checkboxRowWithHelp(
+        (sharpenRegionOnly_ = new QCheckBox("Sharpen target region only (keep sky/moons clean)", sharpenRegionOnlyRow_)),
+        sharpenRegionOnlyRow_);
+    sharpenRegionOnly_->setObjectName("resharpenSharpenRegionOnly");
+    sharpenRegionOnly_->setToolTip("Restricts linear sharpening (wavelets / USM) strictly to the feathered target "
+        "region so dark sky noise is not amplified and faint moons do not get ringing halos.");
+    sharpenRegionOnlyRow_->setLayout(sharpenRegLay);
+    sharpenRegionOnlyRow_->hide();
+
     outerAsinh_ = new QDoubleSpinBox(regionControlsBox_);
     outerAsinh_->setObjectName("resharpenOuterAsinh");
     outerAsinh_->setRange(0.0, 1000.0);
@@ -643,150 +919,73 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     regForm->addRow("Target threshold", autoMaskRow_);
     regForm->addRow("Manual shape", manualMaskRow_);
     regForm->addRow("Transition", geomRow);
+    regForm->addRow(sharpenRegionOnlyRow_);
     regForm->addRow("Outer asinh (moons)", makeSliderRow(regionControlsBox_, outerAsinh_, outerAsinhSlider_, "resharpenOuterAsinhSlider", 0.0, 500.0, 10.0));
     regForm->addRow("Outer gain", makeSliderRow(regionControlsBox_, outerGain_, outerGainSlider_, "resharpenOuterGainSlider", 1.0, 25.0, 10.0));
     regForm->addRow("Outer black offset", makeSliderRow(regionControlsBox_, outerBlackOffset_, outerBlackSlider_, "resharpenOuterBlackSlider", 0.0, 0.200, 1000.0));
     regForm->addRow("Outer sky denoise", makeSliderRow(regionControlsBox_, outerDenoise_, outerDenoiseSlider_, "resharpenOuterDenoiseSlider", 0.0, 1.0, 100.0));
     regForm->addRow(checkboxRowWithHelp(showMaskOverlay_, regionControlsBox_));
     regionControlsBox_->hide();
-    brightnessLevel_ = new QComboBox(videoBox);
-    brightnessLevel_->setObjectName("resharpenBrightnessLevel");
-    brightnessLevel_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    brightnessLevel_->setMinimumContentsLength(16);
-    brightnessLevel_->addItem("Off", static_cast<int>(BrightnessLevellingMode::Off));
-    brightnessLevel_->addItem("Match brightness (global)", static_cast<int>(BrightnessLevellingMode::Global));
-    brightnessLevel_->addItem("Match brightness + patchy clouds (Moon)", static_cast<int>(BrightnessLevellingMode::GlobalAndPatchy));
-    brightnessLevel_->setCurrentIndex(1);
-    brightnessLevel_->setToolTip("Equalizes brightness and haze across stacks against the sharpest clear stack. "
-        "Global matches overall brightness and haze while preserving moving lunar shadows and rotating planets; "
-        "Patchy clouds also smooths uneven clouds crossing part of an aligned Moon. Pick a non-reference stack in "
-        "Preview stack to see its effect here.");
-    qualityMode_ = new QComboBox(videoBox);
-    qualityMode_->setObjectName("resharpenQualityMode");
-    qualityMode_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    qualityMode_->setMinimumContentsLength(16);
-    qualityMode_->addItem("Off (keep all stacks)", -1);
-    qualityMode_->addItem("Local rolling median (best for long runs)", static_cast<int>(QualityFilterMode::LocalMedian));
-    qualityMode_->addItem("Session median (global)", static_cast<int>(QualityFilterMode::GlobalMedian));
-    qualityMode_->addItem("Keep sharpest %", static_cast<int>(QualityFilterMode::KeepBestPct));
-    qualityMode_->setToolTip("How blurry or cloudy stacks are excluded before building the video. Local rolling "
-        "median compares each stack to its surrounding neighbors (avoids dropping good frames when altitude or lunar "
-        "shadows drift slowly over hours). Session median compares to the whole night. Keep sharpest % keeps the top "
-        "fraction overall. Use Inspect stacks or Dropped buttons below to view every dropped frame before exporting.");
-    minQualityPct_ = new QDoubleSpinBox(videoBox);
-    minQualityPct_->setObjectName("resharpenMinQuality");
-    minQualityPct_->setToolTip("Drops stacks whose sharpness score is below this percentage of the local or session "
-        "median quality.");
-    minQualityPct_->setRange(1.0, 95.0);
-    minQualityPct_->setDecimals(0);
-    minQualityPct_->setValue(75.0);
-    minQualityPct_->setSuffix(" % of nearby median");
-    keepBestPct_ = new QDoubleSpinBox(videoBox);
-    keepBestPct_->setObjectName("resharpenKeepBestPct");
-    keepBestPct_->setToolTip("Keeps only this percentage of the sharpest stacks in the session.");
-    keepBestPct_->setRange(5.0, 100.0);
-    keepBestPct_->setDecimals(0);
-    keepBestPct_->setValue(80.0);
-    keepBestPct_->setSuffix(" % sharpest");
-    auto* qualThreshRow = new QHBoxLayout();
-    qualThreshRow->setContentsMargins(0, 0, 0, 0);
-    qualThreshRow->addWidget(minQualityPct_);
-    qualThreshRow->addWidget(keepBestPct_);
-    qualThreshRow->addStretch(1);
 
-    auto* qualInspectCol = new QVBoxLayout();
-    qualInspectCol->setContentsMargins(0, 0, 0, 0);
-    qualInspectCol->setSpacing(4);
-    qualitySummary_ = new QLabel("No stacks loaded", videoBox);
-    qualitySummary_->setObjectName("resharpenQualitySummary");
-    auto* qualBtnRow = new QHBoxLayout();
-    qualBtnRow->setContentsMargins(0, 0, 0, 0);
-    qualBtnRow->setSpacing(4);
-    prevDroppedBtn_ = new QToolButton(videoBox);
-    prevDroppedBtn_->setObjectName("resharpenPrevDropped");
-    prevDroppedBtn_->setText("◀ Dropped");
-    prevDroppedBtn_->setToolTip("Jump the Before/After preview to the previous dropped stack.");
-    prevDroppedBtn_->setEnabled(false);
-    nextDroppedBtn_ = new QToolButton(videoBox);
-    nextDroppedBtn_->setObjectName("resharpenNextDropped");
-    nextDroppedBtn_->setText("Dropped ▶");
-    nextDroppedBtn_->setToolTip("Jump the Before/After preview to the next dropped stack.");
-    nextDroppedBtn_->setEnabled(false);
-    inspectStacksBtn_ = new QToolButton(videoBox);
-    inspectStacksBtn_->setObjectName("resharpenInspectStacks");
-    inspectStacksBtn_->setText("Inspect stacks");
-    inspectStacksBtn_->setCheckable(true);
-    inspectStacksBtn_->setChecked(true);
-    inspectStacksBtn_->setToolTip("Show or hide the full-height frames/stacks list on the left.");
-    resetOverridesBtn_ = new QToolButton(videoBox);
-    resetOverridesBtn_->setObjectName("resharpenResetOverrides");
-    resetOverridesBtn_->setText("Reset");
-    resetOverridesBtn_->setToolTip("Clear any manual per-stack keep/drop overrides.");
-    resetOverridesBtn_->setEnabled(false);
-    qualBtnRow->addWidget(prevDroppedBtn_);
-    qualBtnRow->addWidget(nextDroppedBtn_);
-    qualBtnRow->addWidget(inspectStacksBtn_);
-    qualBtnRow->addWidget(resetOverridesBtn_);
-    qualBtnRow->addStretch(1);
-    qualInspectCol->addWidget(qualitySummary_);
-    qualInspectCol->addLayout(qualBtnRow);
-    cropOverlap_ = new QCheckBox("Crop to valid overlap", videoBox);
+    dualForm->addRow("Region mask", regionMaskMode_);
+    dualForm->addRow(regionControlsBox_);
+    ctrlCol->addWidget(dualRegionSection_);
+
+    // 5. Export (MP4 / GIF / SER).
+    exportSection_ = new CollapsibleSection("5. Export (MP4 / GIF / SER)", QString(), true, ctrlHost);
+    exportSection_->setObjectName("resharpenExportSection");
+    QWidget* exportBox = exportSection_->content();
+    auto* exportForm = new QFormLayout();
+    exportForm->setContentsMargins(0, 0, 0, 0);
+    exportForm->setSpacing(4);
+    exportSection_->contentLayout()->addLayout(exportForm);
+
+    cropOverlap_ = new QCheckBox("Crop to valid overlap", exportBox);
     cropOverlap_->setObjectName("resharpenCropOverlap");
-    cropOverlap_->setToolTip("Crops the video to the region covered by every stack so drifting black borders do not appear.");
+    cropOverlap_->setToolTip("Crops the exported MP4, GIF, and SER to the region covered by every stack so drifting "
+        "black borders do not appear.");
     cropOverlap_->setChecked(true);
-    fps_ = new QSpinBox(videoBox);
+    fps_ = new QSpinBox(exportBox);
     fps_->setObjectName("resharpenFps");
     fps_->setToolTip("Playback frame rate of the exported MP4/GIF video (applies on export, not preview).");
     fps_->setRange(1, 60);
     fps_->setValue(12);
     fps_->setSuffix(" fps");
     auto* fmtRow = new QHBoxLayout();
-    writeMp4_ = new QCheckBox("MP4", videoBox);
+    writeMp4_ = new QCheckBox("MP4", exportBox);
     writeMp4_->setObjectName("resharpenWriteMp4");
     writeMp4_->setToolTip("Export an H.264 MP4 video.");
     writeMp4_->setChecked(true);
-    writeGif_ = new QCheckBox("GIF", videoBox);
+    writeGif_ = new QCheckBox("GIF", exportBox);
     writeGif_->setObjectName("resharpenWriteGif");
     writeGif_->setToolTip("Also export a looping animated GIF.");
-    writeSer_ = new QCheckBox("SER", videoBox);
+    writeSer_ = new QCheckBox("SER", exportBox);
     writeSer_->setObjectName("resharpenWriteSer");
     writeSer_->setToolTip("Also export timelapse.ser (one lossless frame per kept stack with UTC timestamps) for "
         "SER Player or further processing.");
     fmtRow->addWidget(writeMp4_);
     fmtRow->addWidget(writeGif_);
     fmtRow->addWidget(writeSer_);
-    stretchSerRow_ = new QWidget(videoBox);
+    stretchSerRow_ = new QWidget(exportBox);
     auto* stretchSerLay = checkboxRowWithHelp(
         (stretchSer_ = new QCheckBox("Stretch SER (match MP4)", stretchSerRow_)), stretchSerRow_);
     stretchSer_->setObjectName("resharpenStretchSer");
     stretchSer_->setToolTip("Off (default) writes unclipped linear 16-bit mono / RGB stacks to timelapse.ser for "
-        "further processing in SER Player. On applies the same black/white stretch and gamma as timelapse.mp4.");
+        "further processing in SER Player. On applies the same stretch, brightness levelling, and dual-region tone-"
+        "mapping as timelapse.mp4.");
     stretchSerRow_->setLayout(stretchSerLay);
     stretchSerRow_->hide();
-    rebuildVideoOnly_ = new QCheckBox("Rebuild video only (reuse sharpened/)", videoBox);
+    rebuildVideoOnly_ = new QCheckBox("Rebuild video only (reuse sharpened/)", exportBox);
     rebuildVideoOnly_->setObjectName("resharpenRebuildOnly");
     rebuildVideoOnly_->setToolTip("Re-encodes the video directly from the existing sharpened/ FITS stacks without "
         "re-running sharpening.");
 
-    videoForm->addRow(checkboxRowWithHelp(autoStretch_, videoBox));
-    videoForm->addRow(neutralizeBgRow_);
-    videoForm->addRow("Black level", makeSliderRow(videoBox, blackLevel_, blackSlider_, "resharpenBlackSlider", 0.00, 0.98, 1000.0));
-    videoForm->addRow("White level", makeSliderRow(videoBox, whiteLevel_, whiteSlider_, "resharpenWhiteSlider", 0.02, 1.00, 1000.0));
-    videoForm->addRow("Stretch curve", stretchCurve_);
-    videoForm->addRow("Gamma", gammaRow_);
-    videoForm->addRow("Asinh stretch", asinhRow_);
-    videoForm->addRow("Region stretch", regionMaskMode_);
-    videoForm->addRow(regionControlsBox_);
-    videoForm->addRow("Brightness levelling", brightnessLevel_);
-    videoForm->addRow("Quality filter", qualityMode_);
-    videoForm->addRow("Filter threshold", qualThreshRow);
-    videoForm->addRow(qualInspectCol);
-    videoForm->addRow(checkboxRowWithHelp(cropOverlap_, videoBox));
-    videoForm->addRow("Frame rate", fps_);
-    videoForm->addRow("Formats", fmtRow);
-    videoForm->addRow(stretchSerRow_);
-    videoForm->addRow(checkboxRowWithHelp(rebuildVideoOnly_, videoBox));
-    ctrlCol->addWidget(videoBox);
+    exportForm->addRow(checkboxRowWithHelp(cropOverlap_, exportBox));
+    exportForm->addRow("Frame rate", fps_);
+    exportForm->addRow("Formats", fmtRow);
+    exportForm->addRow(stretchSerRow_);
+    exportForm->addRow(checkboxRowWithHelp(rebuildVideoOnly_, exportBox));
+    ctrlCol->addWidget(exportSection_);
 
     ctrlCol->addStretch(1);
     ctrlScroll->setWidget(ctrlHost);
@@ -1068,6 +1267,16 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         emit profilesChanged();
     });
 
+    connect(workflowMoonBtn_, &QToolButton::clicked, this, [this] {
+        setWorkflow(TimelapsePreset::Moon, /*fromUser=*/true);
+    });
+    connect(workflowPlanetBtn_, &QToolButton::clicked, this, [this] {
+        setWorkflow(TimelapsePreset::Planet, /*fromUser=*/true);
+    });
+    connect(workflowFixedBtn_, &QToolButton::clicked, this, [this] {
+        setWorkflow(TimelapsePreset::FixedCamera, /*fromUser=*/true);
+    });
+
     connect(applyBtn_, &QPushButton::clicked, this, &ResharpenDialog::onApplyAll);
     connect(cancelBtn_, &QPushButton::clicked, this, [this] { cancelFlag_.store(true); });
     connect(openDirBtn_, &QPushButton::clicked, this, [this] {
@@ -1080,6 +1289,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     });
 
     refreshSavedProfiles();
+    setWorkflow(TimelapsePreset::Moon, /*fromUser=*/false);
     blackLevel_->setEnabled(!autoStretch_->isChecked());
     blackSlider_->setEnabled(!autoStretch_->isChecked());
     whiteLevel_->setEnabled(!autoStretch_->isChecked());
@@ -1162,8 +1372,9 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
     outerGain_->setValue(tone.outerGain);
     outerBlackOffset_->setValue(tone.outerBlackOffset);
     outerDenoise_->setValue(tone.outerDenoise);
-    const int bIdx = brightnessLevel_->findData(static_cast<int>(tone.brightnessMode));
-    brightnessLevel_->setCurrentIndex(std::max(0, bIdx));
+    rebuildBrightnessOptions(tone.brightnessMode);
+    if (tone.regionMaskMode != RegionMaskMode::Off && dualRegionSection_)
+        dualRegionSection_->setExpanded(true);
     const bool filterActive = (tone.qualityFilterMode == QualityFilterMode::KeepBestPct)
         ? (tone.keepBestPercent < 100.0)
         : (tone.minQualityRatio > 0.0);
@@ -1175,6 +1386,7 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
     {
         const int qIdx = qualityMode_->findData(static_cast<int>(tone.qualityFilterMode));
         qualityMode_->setCurrentIndex(std::max(0, qIdx));
+        if (framesSection_) framesSection_->setExpanded(true);
     }
     if (tone.minQualityRatio > 0.0) minQualityPct_->setValue(tone.minQualityRatio * 100.0);
     if (tone.keepBestPercent < 100.0) keepBestPct_->setValue(tone.keepBestPercent);
@@ -1201,6 +1413,7 @@ void ResharpenDialog::openSession(const QString& sessionDir)
 
     sessionOverlap_.reset();
     manualRegion_.reset();
+    bool loadedProfile = false;
     const QString profFile = QDir(sessionDir_).filePath("sharpening_profile.json");
     if (QFileInfo::exists(profFile))
     {
@@ -1208,7 +1421,10 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         VideoToneSettings v;
         QString err;
         if (loadProfileJson(profFile, s, v, err, &sessionOverlap_))
+        {
             setControlsFromSettings(s, v);
+            loadedProfile = true;
+        }
     }
 
     stackFiles_.clear();
@@ -1292,9 +1508,35 @@ void ResharpenDialog::openSession(const QString& sessionDir)
 
         stackCombo_->setCurrentIndex(bestIndex);
         realignRefIndex_ = bestIndex;
+
+        // Auto-detect workflow from FITS OBJECT / targetPreset metadata.
+        TimelapsePreset detected = TimelapsePreset::Moon;
+        bool hasMetaPreset = false;
+        if (bestRaw_ && !bestRaw_->meta.targetPreset.empty())
+        {
+            const QString tag = QString::fromStdString(bestRaw_->meta.targetPreset).trimmed().toLower();
+            if (tag == "planet") { detected = TimelapsePreset::Planet; hasMetaPreset = true; }
+            else if (tag == "fixed" || tag == "fixed_camera") { detected = TimelapsePreset::FixedCamera; hasMetaPreset = true; }
+            else if (tag == "moon") { detected = TimelapsePreset::Moon; hasMetaPreset = true; }
+        }
+        if (!hasMetaPreset && loadedProfile)
+        {
+            const auto loadedRegion = static_cast<RegionMaskMode>(regionMaskMode_->currentData().toInt());
+            const auto loadedBright = static_cast<BrightnessLevellingMode>(brightnessLevel_->currentData().toInt());
+            if (loadedRegion != RegionMaskMode::Off || loadedBright == BrightnessLevellingMode::PlanetTarget)
+                detected = TimelapsePreset::Planet;
+        }
+        setWorkflow(detected, /*fromUser=*/false, hasMetaPreset);
+        if (!loadedProfile)
+        {
+            const BrightnessLevellingMode defBright = (detected == TimelapsePreset::Planet)
+                ? BrightnessLevellingMode::PlanetTarget
+                : (detected == TimelapsePreset::FixedCamera ? BrightnessLevellingMode::Off : BrightnessLevellingMode::Global);
+            rebuildBrightnessOptions(defBright);
+        }
         {
             const QSignalBlocker bc(correctRotation_);
-            correctRotation_->setChecked(!bestRaw_ || bestRaw_->meta.targetPreset != "planet");
+            correctRotation_->setChecked(detected == TimelapsePreset::Moon);
         }
         updateRealignControls();
         loadSelectedStack();
@@ -1727,10 +1969,10 @@ void ResharpenDialog::updateToneControls()
     if (!stretchCurve_ || !regionMaskMode_) return;
     const auto curve = static_cast<StretchCurve>(stretchCurve_->currentData().toInt());
     const bool isAsinh = (curve == StretchCurve::Asinh);
-    if (auto* form = qobject_cast<QFormLayout*>(gammaRow_->parentWidget()->layout()))
+    if (stretchForm_)
     {
-        form->setRowVisible(gammaRow_, !isAsinh);
-        form->setRowVisible(asinhRow_, isAsinh);
+        stretchForm_->setRowVisible(gammaRow_, !isAsinh);
+        stretchForm_->setRowVisible(asinhRow_, isAsinh);
     }
 
     const auto maskMode = static_cast<RegionMaskMode>(regionMaskMode_->currentData().toInt());
@@ -1786,6 +2028,8 @@ void ResharpenDialog::updateQualityFilterControls()
     const bool isOff = (mode < 0);
     const bool isKeepBest = (!isOff && static_cast<QualityFilterMode>(mode) == QualityFilterMode::KeepBestPct);
     const bool isMedian = (!isOff && !isKeepBest);
+    if (qualForm_ && qualThreshRow_)
+        qualForm_->setRowVisible(qualThreshRow_, !isOff);
     minQualityPct_->setVisible(isMedian);
     minQualityPct_->setEnabled(isMedian);
     if (isMedian)
@@ -1986,8 +2230,9 @@ void ResharpenDialog::updateRealignControls()
     setRealignRefBtn_->setEnabled(hasStacks && stackCombo_->currentIndex() >= 0 && stackCombo_->currentIndex() != refIdx);
 
     const std::optional<QRect> shownBox = isBox ? realignBox_ : std::nullopt;
-    beforeView_->setAnchorBox(shownBox);
-    afterView_->setAnchorBox(shownBox);
+    const QString boxLabel = featureBoxLegendLabel();
+    beforeView_->setAnchorBox(shownBox, boxLabel);
+    afterView_->setAnchorBox(shownBox, boxLabel);
 
     if (afterBox_)
     {
@@ -2019,6 +2264,9 @@ void ResharpenDialog::setBusy(bool busy)
     applyBtn_->setEnabled(!busy && !stackFiles_.empty());
     browseBtn_->setEnabled(!busy);
     stackCombo_->setEnabled(!busy);
+    if (workflowMoonBtn_) workflowMoonBtn_->setEnabled(!busy);
+    if (workflowPlanetBtn_) workflowPlanetBtn_->setEnabled(!busy);
+    if (workflowFixedBtn_) workflowFixedBtn_->setEnabled(!busy);
     profileCombo_->setEnabled(!busy);
     saveProfileBtn_->setEnabled(!busy);
     deleteProfileBtn_->setEnabled(!busy);
@@ -2034,6 +2282,156 @@ void ResharpenDialog::setBusy(bool busy)
             || static_cast<RegionMaskMode>(regionMaskMode_->currentData().toInt()) == RegionMaskMode::ManualBox));
     clearRegionBtn_->setEnabled(!busy && manualRegion_.has_value());
     cancelBtn_->setEnabled(busy);
+}
+
+QString ResharpenDialog::featureBoxLegendLabel() const
+{
+    switch (workflow_)
+    {
+    case TimelapsePreset::Planet: return QStringLiteral("Planet feature box");
+    case TimelapsePreset::Moon: return QStringLiteral("Lunar feature box");
+    case TimelapsePreset::FixedCamera: return QStringLiteral("Re-align feature box");
+    }
+    return QStringLiteral("Re-align feature box");
+}
+
+void ResharpenDialog::rebuildBrightnessOptions(BrightnessLevellingMode preferred)
+{
+    if (!brightnessLevel_) return;
+    const QSignalBlocker b(brightnessLevel_);
+    brightnessLevel_->clear();
+    brightnessLevel_->addItem("Off", static_cast<int>(BrightnessLevellingMode::Off));
+    if (workflow_ == TimelapsePreset::Planet)
+    {
+        brightnessLevel_->addItem("Match planet brightness (disc & sky)", static_cast<int>(BrightnessLevellingMode::PlanetTarget));
+        brightnessLevel_->addItem("Match brightness (global)", static_cast<int>(BrightnessLevellingMode::Global));
+    }
+    else if (workflow_ == TimelapsePreset::Moon)
+    {
+        brightnessLevel_->addItem("Match brightness (global)", static_cast<int>(BrightnessLevellingMode::Global));
+        brightnessLevel_->addItem("Match brightness + patchy clouds (Moon)", static_cast<int>(BrightnessLevellingMode::GlobalAndPatchy));
+    }
+    else
+    {
+        brightnessLevel_->addItem("Match brightness (global)", static_cast<int>(BrightnessLevellingMode::Global));
+    }
+
+    int idx = brightnessLevel_->findData(static_cast<int>(preferred));
+    if (idx < 0)
+    {
+        // Preserve any mode loaded from a saved profile without silently discarding it.
+        if (preferred == BrightnessLevellingMode::PlanetTarget)
+            brightnessLevel_->addItem("Match planet brightness (disc & sky)", static_cast<int>(BrightnessLevellingMode::PlanetTarget));
+        else if (preferred == BrightnessLevellingMode::GlobalAndPatchy)
+            brightnessLevel_->addItem("Match brightness + patchy clouds (Moon)", static_cast<int>(BrightnessLevellingMode::GlobalAndPatchy));
+        idx = brightnessLevel_->findData(static_cast<int>(preferred));
+    }
+    brightnessLevel_->setCurrentIndex(std::max(0, idx));
+}
+
+void ResharpenDialog::rebuildRealignOptions(StackRealignMode preferred)
+{
+    if (!realignMode_) return;
+    const QSignalBlocker b(realignMode_);
+    realignMode_->clear();
+    realignMode_->addItem("Off (keep existing alignment)", static_cast<int>(StackRealignMode::Off));
+    realignMode_->addItem("Feature box (draw on Before)", static_cast<int>(StackRealignMode::FeatureBox));
+    if (workflow_ == TimelapsePreset::Moon)
+        realignMode_->addItem("Auto multi-point (rigid, Moon)", static_cast<int>(StackRealignMode::AutoMultiPoint));
+
+    const int idx = realignMode_->findData(static_cast<int>(preferred));
+    if (idx >= 0)
+    {
+        realignMode_->setCurrentIndex(idx);
+    }
+    else
+    {
+        realignMode_->setCurrentIndex(0);
+        invalidateRealignCache();
+    }
+}
+
+void ResharpenDialog::setWorkflow(TimelapsePreset preset, bool fromUser, bool detectedFromSession)
+{
+    workflow_ = preset;
+    if (!fromUser)
+        workflowDetectedFromSession_ = detectedFromSession;
+    else
+        workflowDetectedFromSession_ = false;
+
+    const UiTheme theme = currentUiTheme();
+    auto syncBtn = [&](QToolButton* btn, TimelapsePreset p) {
+        if (!btn) return;
+        const bool active = (preset == p);
+        const QSignalBlocker b(btn);
+        btn->setChecked(active);
+        btn->setIcon(makeWorkflowIcon(p, 18, active, theme));
+    };
+    syncBtn(workflowMoonBtn_, TimelapsePreset::Moon);
+    syncBtn(workflowPlanetBtn_, TimelapsePreset::Planet);
+    syncBtn(workflowFixedBtn_, TimelapsePreset::FixedCamera);
+
+    const QString prefix = workflowDetectedFromSession_ ? QStringLiteral("Auto-detected: ") : QString();
+    if (workflowHint_)
+    {
+        if (preset == TimelapsePreset::Planet)
+            workflowHint_->setText(prefix + "Planet · wavelets, planet brightness levelling & dual-region moons");
+        else if (preset == TimelapsePreset::Moon)
+            workflowHint_->setText(prefix + "Moon · rigid alignment, patchy-cloud levelling & lunar detail");
+        else
+            workflowHint_->setText(prefix + "Fixed camera · original framing & natural brightness");
+    }
+
+    // Update Re-align and Brightness options while preserving compatible selections.
+    const StackRealignMode prevRealign = realignMode_ && realignMode_->count() > 0
+        ? static_cast<StackRealignMode>(realignMode_->currentData().toInt())
+        : StackRealignMode::Off;
+    rebuildRealignOptions(prevRealign);
+
+    BrightnessLevellingMode prevBright = brightnessLevel_ && brightnessLevel_->count() > 0
+        ? static_cast<BrightnessLevellingMode>(brightnessLevel_->currentData().toInt())
+        : (preset == TimelapsePreset::Planet ? BrightnessLevellingMode::PlanetTarget
+            : (preset == TimelapsePreset::FixedCamera ? BrightnessLevellingMode::Off : BrightnessLevellingMode::Global));
+    if (fromUser)
+    {
+        if (preset == TimelapsePreset::Planet && prevBright == BrightnessLevellingMode::GlobalAndPatchy)
+            prevBright = BrightnessLevellingMode::PlanetTarget;
+        else if (preset == TimelapsePreset::Moon && prevBright == BrightnessLevellingMode::PlanetTarget)
+            prevBright = BrightnessLevellingMode::Global;
+        else if (preset == TimelapsePreset::FixedCamera
+            && (prevBright == BrightnessLevellingMode::GlobalAndPatchy || prevBright == BrightnessLevellingMode::PlanetTarget))
+            prevBright = BrightnessLevellingMode::Off;
+    }
+    rebuildBrightnessOptions(prevBright);
+
+    if (fromUser && currentRealignMode() == StackRealignMode::Off && correctRotation_)
+    {
+        const QSignalBlocker bc(correctRotation_);
+        correctRotation_->setChecked(preset == TimelapsePreset::Moon);
+    }
+
+    const bool hasRegionActive = regionMaskMode_
+        && static_cast<RegionMaskMode>(regionMaskMode_->currentData().toInt()) != RegionMaskMode::Off;
+    const bool hasFilterActive = qualityMode_ && qualityMode_->currentData().toInt() >= 0;
+    const bool hasRealignActive = currentRealignMode() != StackRealignMode::Off;
+
+    if (realignGroupWidget_)
+        realignGroupWidget_->setVisible(preset != TimelapsePreset::FixedCamera || hasRealignActive);
+    if (framesSection_)
+        framesSection_->setExpanded(preset != TimelapsePreset::FixedCamera || hasFilterActive || hasRealignActive);
+    if (dualRegionSection_)
+    {
+        dualRegionSection_->toggleButton()->setText(preset == TimelapsePreset::Planet
+            ? QStringLiteral("4. Dual-region (planet && moons)")
+            : QStringLiteral("4. Dual-region (earthshine / faint surround)"));
+        dualRegionSection_->setExpanded(preset == TimelapsePreset::Planet || hasRegionActive);
+    }
+
+    updateRealignControls();
+    updateToneControls();
+    updateSharpeningControls();
+    if (fromUser && loadedRaw_)
+        updatePreview();
 }
 
 void ResharpenDialog::onApplyAll()

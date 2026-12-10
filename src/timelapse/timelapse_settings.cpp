@@ -73,6 +73,7 @@ const char* brightnessLevellingModeName(BrightnessLevellingMode mode)
     case BrightnessLevellingMode::Off: return "off";
     case BrightnessLevellingMode::Global: return "global";
     case BrightnessLevellingMode::GlobalAndPatchy: return "patchy";
+    case BrightnessLevellingMode::PlanetTarget: return "planet_target";
     }
     return "global";
 }
@@ -191,6 +192,7 @@ TimelapseSettings defaultTimelapseSettings(TimelapsePreset preset)
     {
         s.keepPercent = 15.0;
         s.maxFramesPerPeriod = 200;
+        s.video.brightnessMode = BrightnessLevellingMode::PlanetTarget;
     }
     else if (preset == TimelapsePreset::FixedCamera)
     {
@@ -359,6 +361,7 @@ VideoToneSettings videoFromJson(const QJsonObject& obj)
         const QString mode = obj["brightnessMode"].toString();
         if (mode == "off") v.brightnessMode = BrightnessLevellingMode::Off;
         else if (mode == "patchy") v.brightnessMode = BrightnessLevellingMode::GlobalAndPatchy;
+        else if (mode == "planet_target") v.brightnessMode = BrightnessLevellingMode::PlanetTarget;
         else v.brightnessMode = BrightnessLevellingMode::Global;
     }
     else

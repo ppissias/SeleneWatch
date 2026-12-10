@@ -48,7 +48,8 @@ enum class BrightnessLevellingMode
 {
     Off,
     Global,          // Robust affine match: removes uniform cloud dimming & haze while preserving shadows
-    GlobalAndPatchy  // Global match + smooth low-frequency spatial grid for uneven clouds (Moon)
+    GlobalAndPatchy, // Global match + smooth low-frequency spatial grid for uneven clouds (Moon)
+    PlanetTarget     // Matches the auto-detected bright planet disc & surrounding sky (ignores whole-frame sky)
 };
 
 enum class QualityFilterMode

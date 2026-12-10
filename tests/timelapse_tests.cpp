@@ -3662,6 +3662,56 @@ void TimelapseTests::smallPlanetAutoStretchZeroBorderAndSeamlessDualBlend()
         qPrintable(QString("Lifted sky seam mismatch: inner=%1 outer=%2").arg(liftedInner).arg(liftedOuter)));
     // Exact-zero warp border stays black (0) even when sky floor is lifted.
     QCOMPARE(lifted.pixelColor(4, 4).red(), 0);
+
+    // 4. PlanetTarget brightness levelling: equalizes a hazy, 50%-dimmed tiny Saturn
+    //    (shifted slightly with zero warp borders) back to the clear reference's globe
+    //    and sky levels, while safely leaving a blank thick-cloud frame at gain 1.0.
+    FitsImage hazySaturn = img;
+    for (int y = 0; y < h; ++y)
+    {
+        for (int x = 0; x < w; ++x)
+        {
+            const size_t idx = static_cast<size_t>(y) * w + x;
+            if (x < 16 || y < 10) { hazySaturn.pixels[idx] = 0.0f; continue; }
+            const int sx = std::clamp(x - 10, 16, w - 1);
+            const int sy = std::clamp(y - 6, 10, h - 1);
+            const float v = img.pixels[static_cast<size_t>(sy) * w + sx];
+            hazySaturn.pixels[idx] = static_cast<float>(std::clamp(0.018 + 0.50 * v, 0.0, 1.0));
+        }
+    }
+    const BrightnessMatch pMatch = computeBrightnessMatch(hazySaturn, img, {}, false, BrightnessLevellingMode::PlanetTarget);
+    QVERIFY2(pMatch.gain > 1.80 && pMatch.gain < 2.20,
+        qPrintable(QString("PlanetTarget gain expected ~2.0, got %1").arg(pMatch.gain)));
+
+    const QImage refPlanetImg = toneMapFitsToImage(img, black, white, 1.0, 1.0);
+    const QImage eqPlanetImg = toneMapFitsToImage(hazySaturn, black, white, 1.0, 1.0, {}, 0,
+        &img, BrightnessLevellingMode::PlanetTarget, false);
+    const int refGlobe = refPlanetImg.pixelColor(cx, cy).red();
+    const int eqGlobe = eqPlanetImg.pixelColor(cx + 10, cy + 6).red();
+    QVERIFY2(std::abs(eqGlobe - refGlobe) <= 8,
+        qPrintable(QString("PlanetTarget globe mismatch: ref=%1 eq=%2").arg(refGlobe).arg(eqGlobe)));
+    QCOMPARE(eqPlanetImg.pixelColor(4, 4).red(), 0); // Warp border stays exact 0 after levelling!
+
+    // Blank thick-cloud frame (no planet detectable): must not amplify sky noise.
+    FitsImage blankCloud = img;
+    for (float& px : blankCloud.pixels) px = 0.06f;
+    const BrightnessMatch cMatch = computeBrightnessMatch(blankCloud, img, {}, false, BrightnessLevellingMode::PlanetTarget);
+    QVERIFY2(std::abs(cMatch.gain - 1.0) < 1e-6, qPrintable(QString("Blank cloud gain=%1").arg(cMatch.gain)));
+    QVERIFY2(std::abs(cMatch.offset - (0.030 - 0.060)) < 0.005, qPrintable(QString("Blank cloud offset=%1").arg(cMatch.offset)));
+
+    // 5. Profile JSON round-trip preserves BrightnessLevellingMode::PlanetTarget.
+    QTemporaryDir tmpProf;
+    QVERIFY(tmpProf.isValid());
+    SharpeningSettings sp;
+    VideoToneSettings vp = dual;
+    vp.brightnessMode = BrightnessLevellingMode::PlanetTarget;
+    QString pErr;
+    const QString pFile = tmpProf.filePath("planet_profile.json");
+    QVERIFY2(saveProfileJson(pFile, sp, vp, pErr), qPrintable(pErr));
+    SharpeningSettings sp2;
+    VideoToneSettings vp2;
+    QVERIFY2(loadProfileJson(pFile, sp2, vp2, pErr), qPrintable(pErr));
+    QCOMPARE(vp2.brightnessMode, BrightnessLevellingMode::PlanetTarget);
 }
 
 QTEST_MAIN(TimelapseTests)

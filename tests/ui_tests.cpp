@@ -5868,6 +5868,14 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     dlg.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dlg));
 
+    auto* wfMoon = dlg.findChild<QToolButton*>("resharpenWorkflowMoon");
+    auto* wfPlanet = dlg.findChild<QToolButton*>("resharpenWorkflowPlanet");
+    auto* wfFixed = dlg.findChild<QToolButton*>("resharpenWorkflowFixed");
+    auto* wfHint = dlg.findChild<QLabel*>("resharpenWorkflowHint");
+    auto* brightCombo = dlg.findChild<QComboBox*>("resharpenBrightnessLevel");
+    auto* realignMode = dlg.findChild<QComboBox*>("resharpenRealignMode");
+    auto* beforeView = dlg.findChild<PreviewWidget*>("resharpenBefore");
+    auto* manualStatus = dlg.findChild<QLabel*>("resharpenManualMaskStatus");
     auto* methodCombo = dlg.findChild<QComboBox*>("resharpenSharpMethod");
     auto* wavBox = dlg.findChild<QWidget*>("resharpenWaveletsBox");
     auto* usmBox = dlg.findChild<QWidget*>("resharpenUsmBox");
@@ -5884,11 +5892,19 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     auto* afterView = dlg.findChild<PreviewWidget*>("resharpenAfter");
     auto* applyBtn = dlg.findChild<QPushButton*>("resharpenApply");
     auto* statusLbl = dlg.findChild<QLabel*>("resharpenStatus");
-    QVERIFY(methodCombo && wavBox && usmBox && wavPreset && wavL2 && sharpRegOnly
+    QVERIFY(wfMoon && wfPlanet && wfFixed && wfHint && brightCombo && realignMode && beforeView && manualStatus
+        && methodCombo && wavBox && usmBox && wavPreset && wavL2 && sharpRegOnly
         && stretchCurve && asinhSpin && regionMode && regionBox && drawRegion
         && outerAsinh && showMask && afterView && applyBtn && statusLbl);
 
-    // Default: USM visible, Wavelets hidden, dual-region hidden.
+    // Auto-detected Planet workflow from FITS OBJECT="planet": Planet button checked,
+    // PlanetTarget brightness levelling selected, dual-region section expanded, Moon-only
+    // AutoMultiPoint hidden, USM visible, Wavelets/region controls hidden until enabled.
+    QVERIFY(wfPlanet->isChecked() && !wfMoon->isChecked() && !wfFixed->isChecked());
+    QVERIFY(wfHint->text().contains("Auto-detected: Planet"));
+    QCOMPARE(brightCombo->currentData().toInt(), static_cast<int>(BrightnessLevellingMode::PlanetTarget));
+    QCOMPARE(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)), -1);
+    QVERIFY(regionMode->isVisibleTo(&dlg));
     QVERIFY(usmBox->isVisible() && !wavBox->isVisible() && !regionBox->isVisible() && !sharpRegOnly->isVisible());
 
     // Switch to Wavelets and load "Saturn / planet smooth" starter preset.
@@ -5914,13 +5930,18 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     showMask->setChecked(true);
     QApplication::processEvents();
 
-    // Switch to Manual ellipse and enable Re-align: manual region drag must be
-    // locked to the re-aligned After pane (ignoring drags on unaligned Before).
-    auto* realignMode = dlg.findChild<QComboBox*>("resharpenRealignMode");
-    auto* beforeView = dlg.findChild<PreviewWidget*>("resharpenBefore");
-    auto* manualStatus = dlg.findChild<QLabel*>("resharpenManualMaskStatus");
-    QVERIFY(realignMode && beforeView && manualStatus);
-    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
+    // Draw a Planet FeatureBox for Re-align: legend label must say "Planet feature box"
+    // (not "Lunar anchor"), and manual region drag must lock to the re-aligned After pane.
+    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::FeatureBox)));
+    QApplication::processEvents();
+    auto* drawFeatBtn = dlg.findChild<QToolButton*>("resharpenDrawFeatureBox");
+    QVERIFY(drawFeatBtn);
+    drawFeatBtn->setChecked(true);
+    emit beforeView->regionSelected(QRect(48, 36, 64, 48));
+    QApplication::processEvents();
+    QCOMPARE(beforeView->anchorBoxLabel(), QString("Planet feature box"));
+    QCOMPARE(afterView->anchorBoxLabel(), QString("Planet feature box"));
+
     regionMode->setCurrentIndex(regionMode->findData(static_cast<int>(RegionMaskMode::ManualEllipse)));
     QApplication::processEvents();
     QVERIFY(drawRegion->isEnabled());
@@ -5945,6 +5966,16 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     QApplication::processEvents();
     QVERIFY(!drawRegion->isChecked());
     QVERIFY(manualStatus->text().startsWith("Ellipse:"));
+
+    // Switching to Moon updates the feature-box legend to "Lunar feature box" and enables AutoMultiPoint.
+    wfMoon->click();
+    QApplication::processEvents();
+    QCOMPARE(beforeView->anchorBoxLabel(), QString("Lunar feature box"));
+    QVERIFY(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)) >= 0);
+    QCOMPARE(brightCombo->currentData().toInt(), static_cast<int>(BrightnessLevellingMode::Global));
+
+    // Switch back to Planet, turn Re-align off, and re-generate end-to-end.
+    wfPlanet->click();
     realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::Off)));
     QApplication::processEvents();
 

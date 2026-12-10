@@ -2098,6 +2098,127 @@ BrightnessMatch computeBrightnessMatchMats(const cv::Mat& curLum, const cv::Mat&
     return match;
 }
 
+// Identifies the largest connected bright target above the valid sky background.
+// Shared by AutoBrightTarget dual-region masking and PlanetTarget brightness levelling.
+cv::Mat detectBrightTargetBinaryMask(const cv::Mat& lum, const cv::Mat& validMask,
+    double relThreshold, double* outSkyBg = nullptr, double* outPeak = nullptr)
+{
+    if (lum.empty() || lum.cols < 2 || lum.rows < 2) return {};
+    cv::Mat blurLum;
+    cv::GaussianBlur(lum, blurLum, cv::Size(3, 3), 0.8);
+    std::vector<float> samples = sampleLuminanceGrid(blurLum, 96, &validMask);
+    if (samples.empty()) return {};
+    std::sort(samples.begin(), samples.end());
+    const double bg = quantileOfSorted(samples, 0.15);
+    double hi = 0.0;
+    cv::minMaxLoc(blurLum, nullptr, &hi, nullptr, nullptr, validMask);
+    if (outSkyBg) *outSkyBg = bg;
+    if (outPeak) *outPeak = hi;
+    const double span = hi - bg;
+    if (span < 1e-4) return {};
+
+    const float thresh = static_cast<float>(bg + std::clamp(relThreshold, 0.002, 0.5) * span);
+    cv::Mat rawBin;
+    cv::compare(blurLum, thresh, rawBin, cv::CMP_GE);
+    if (!validMask.empty()) cv::bitwise_and(rawBin, validMask, rawBin);
+    const cv::Mat closeKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
+    cv::morphologyEx(rawBin, rawBin, cv::MORPH_CLOSE, closeKernel);
+
+    cv::Mat labels, stats, centroids;
+    const int numLabels = cv::connectedComponentsWithStats(rawBin, labels, stats, centroids, 8, CV_32S);
+    int bestLabel = -1;
+    int bestArea = 0;
+    for (int lbl = 1; lbl < numLabels; ++lbl)
+    {
+        const int area = stats.at<int>(lbl, cv::CC_STAT_AREA);
+        if (area > bestArea)
+        {
+            bestArea = area;
+            bestLabel = lbl;
+        }
+    }
+    if (bestLabel < 1 || bestArea < 4) return {};
+    cv::Mat targetBin;
+    cv::compare(labels, bestLabel, targetBin, cv::CMP_EQ);
+    return targetBin;
+}
+
+// Measures planet disc core brightness and surrounding valid sky floor using
+// detectBrightTargetBinaryMask so tiny planets (<0.1% of frame area, e.g. Saturn)
+// are equalized accurately without being swamped by whole-frame sky statistics.
+BrightnessMatch computePlanetTargetMatchMats(const cv::Mat& curLum, const cv::Mat& refLum)
+{
+    BrightnessMatch out;
+    if (curLum.empty() || refLum.empty()) return out;
+
+    const auto measurePlanetAndSky = [](const cv::Mat& lum, double& outSky, double& outCore, bool& hasPlanet) {
+        outSky = 0.0;
+        outCore = 0.0;
+        hasPlanet = false;
+        const cv::Mat valid = buildInnerValidMask(lum);
+        double bg = 0.0, hi = 0.0;
+        const cv::Mat targetBin = detectBrightTargetBinaryMask(lum, valid, 0.05, &bg, &hi);
+
+        // Dilate target slightly so its atmospheric halo does not bias sky median.
+        cv::Mat skyMask = valid.clone();
+        if (!targetBin.empty())
+        {
+            cv::Mat dilated;
+            cv::dilate(targetBin, dilated, cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(17, 17)));
+            skyMask.setTo(0, dilated);
+        }
+        std::vector<float> skySamples = sampleLuminanceGrid(lum, 96, &skyMask);
+        if (skySamples.empty()) skySamples = sampleLuminanceGrid(lum, 96, &valid);
+        if (skySamples.empty()) return;
+        std::sort(skySamples.begin(), skySamples.end());
+        outSky = quantileOfSorted(skySamples, 0.50);
+
+        if (targetBin.empty() || hi - outSky < 0.012) return;
+
+        // Measure the median of the bright planet core (above 30% of peak over sky)
+        // inside targetBin so faint outer ring threshold shifts do not bias the level.
+        const float coreFloor = static_cast<float>(outSky + 0.30 * (hi - outSky));
+        std::vector<float> coreVals;
+        coreVals.reserve(512);
+        for (int y = 0; y < lum.rows; ++y)
+        {
+            const uint8_t* tRow = targetBin.ptr<uint8_t>(y);
+            const float* lRow = lum.ptr<float>(y);
+            for (int x = 0; x < lum.cols; ++x)
+            {
+                if (tRow[x] && lRow[x] >= coreFloor)
+                    coreVals.push_back(lRow[x]);
+            }
+        }
+        if (coreVals.size() < 4) return;
+        const size_t mid = coreVals.size() / 2;
+        std::nth_element(coreVals.begin(), coreVals.begin() + static_cast<ptrdiff_t>(mid), coreVals.end());
+        outCore = static_cast<double>(coreVals[mid]);
+        hasPlanet = (outCore - outSky) >= 0.012;
+    };
+
+    double refSky = 0.0, refCore = 0.0, curSky = 0.0, curCore = 0.0;
+    bool refHas = false, curHas = false;
+    measurePlanetAndSky(refLum, refSky, refCore, refHas);
+    measurePlanetAndSky(curLum, curSky, curCore, curHas);
+
+    if (refHas && curHas)
+    {
+        const double refSpan = refCore - refSky;
+        const double curSpan = curCore - curSky;
+        if (refSpan >= 0.012 && curSpan >= 0.012)
+        {
+            out.gain = std::clamp(refSpan / curSpan, 0.2, 8.0);
+            out.offset = refSky - out.gain * curSky;
+            return out;
+        }
+    }
+    // Thick cloud obscured the planet: match sky floor only without amplifying noise.
+    out.gain = 1.0;
+    out.offset = refSky - curSky;
+    return out;
+}
+
 } // namespace
 
 double measureTargetBrightness(const FitsImage& image)
@@ -2161,11 +2282,13 @@ int selectClearReferenceStack(const std::vector<double>& qualityScores, const st
 }
 
 BrightnessMatch computeBrightnessMatch(const FitsImage& image, const FitsImage& reference,
-    const QRect& crop, bool alignedPixels)
+    const QRect& crop, bool alignedPixels, BrightnessLevellingMode mode)
 {
     if (!image.valid() || !reference.valid()) return {};
     const cv::Mat curLum = matLuminance(croppedView(fitsToMat(image), crop));
     const cv::Mat refLum = matLuminance(croppedView(fitsToMat(reference), crop));
+    if (mode == BrightnessLevellingMode::PlanetTarget)
+        return computePlanetTargetMatchMats(curLum, refLum);
     return computeBrightnessMatchMats(curLum, refLum, alignedPixels, /*highlightGuard=*/true);
 }
 
@@ -2281,10 +2404,20 @@ cv::Mat prepareLevelledFitsMat(const FitsImage& image,
             const cv::Mat refMat = croppedView(fitsToMat(*reference), crop);
             const cv::Mat curLum = matLuminance(m);
             const cv::Mat refLum = matLuminance(refMat);
+            const cv::Mat rawValid = buildSourceValidMask(curLum);
+            const bool hasInvalidBorder = cv::countNonZero(rawValid) < rawValid.rows * rawValid.cols;
             const bool doPatchy = (levelling == BrightnessLevellingMode::GlobalAndPatchy)
                 && alignedPixels && m.size() == refMat.size();
-            const BrightnessMatch bm = computeBrightnessMatchMats(curLum, refLum, alignedPixels, /*highlightGuard=*/true);
+            const BrightnessMatch bm = (levelling == BrightnessLevellingMode::PlanetTarget)
+                ? computePlanetTargetMatchMats(curLum, refLum)
+                : computeBrightnessMatchMats(curLum, refLum, alignedPixels, /*highlightGuard=*/true);
             m = m * static_cast<float>(bm.gain) + cv::Scalar::all(bm.offset);
+            if (hasInvalidBorder)
+            {
+                cv::Mat invMask;
+                cv::bitwise_not(rawValid, invMask);
+                m.setTo(cv::Scalar::all(0.0), invMask);
+            }
 
             if (doPatchy && m.cols >= 16 && m.rows >= 16)
             {
@@ -2374,38 +2507,8 @@ cv::Mat buildRegionMaskMat(const cv::Mat& linearMat, const VideoToneSettings& to
     {
         const cv::Mat lum = matLuminance(linearMat);
         const cv::Mat valid = buildInnerValidMask(lum);
-        cv::Mat blurLum;
-        cv::GaussianBlur(lum, blurLum, cv::Size(3, 3), 0.8);
-        std::vector<float> samples = sampleLuminanceGrid(blurLum, 96, &valid);
-        std::sort(samples.begin(), samples.end());
-        const double bg = quantileOfSorted(samples, 0.15);
-        double hi = 0.0;
-        cv::minMaxLoc(blurLum, nullptr, &hi, nullptr, nullptr, valid);
-        const double span = hi - bg;
-        if (span < 1e-4) return {};
-
-        const float thresh = static_cast<float>(bg + std::clamp(tone.autoMaskThreshold, 0.002, 0.5) * span);
-        cv::Mat rawBin;
-        cv::compare(blurLum, thresh, rawBin, cv::CMP_GE);
-        cv::bitwise_and(rawBin, valid, rawBin);
-        const cv::Mat closeKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
-        cv::morphologyEx(rawBin, rawBin, cv::MORPH_CLOSE, closeKernel);
-
-        cv::Mat labels, stats, centroids;
-        const int numLabels = cv::connectedComponentsWithStats(rawBin, labels, stats, centroids, 8, CV_32S);
-        int bestLabel = -1;
-        int bestArea = 0;
-        for (int lbl = 1; lbl < numLabels; ++lbl)
-        {
-            const int area = stats.at<int>(lbl, cv::CC_STAT_AREA);
-            if (area > bestArea)
-            {
-                bestArea = area;
-                bestLabel = lbl;
-            }
-        }
-        if (bestLabel < 1 || bestArea < 4) return {};
-        cv::compare(labels, bestLabel, targetBin, cv::CMP_EQ);
+        targetBin = detectBrightTargetBinaryMask(lum, valid, tone.autoMaskThreshold);
+        if (targetBin.empty()) return {};
         hasAnyTarget = true;
     }
     else

@@ -219,9 +219,10 @@ void PreviewWidget::setStabilizedBorderShift(QPointF frameShift)
     update();
 }
 
-void PreviewWidget::setAnchorBox(std::optional<QRect> anchor)
+void PreviewWidget::setAnchorBox(std::optional<QRect> anchor, QString label)
 {
     anchorBox_ = anchor;
+    anchorBoxLabel_ = std::move(label);
     update();
 }
 
@@ -728,7 +729,8 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         if (hasStabilizedBorders)
             legend.push_back({QColor(218, 160, 48), SwatchKind::ShadedStrip, QString("Stabilized edge (excluded)")});
         if (anchorBox_ && anchorBox_->isValid())
-            legend.push_back({QColor("#ff99dd"), SwatchKind::DashDotBox, QString("Lunar anchor")});
+            legend.push_back({QColor("#ff99dd"), SwatchKind::DashDotBox,
+                anchorBoxLabel_.isEmpty() ? QString("Lunar anchor") : anchorBoxLabel_});
         if (tuneBox_)
             legend.push_back({QColor(kEarthshineColour), SwatchKind::DashedBox, QString("Earthshine area")});
 
