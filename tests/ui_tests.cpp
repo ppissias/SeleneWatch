@@ -2396,10 +2396,15 @@ void UiTest::theReleaseIsShown()
         && refsText.contains("Huber (1964)") && refsText.contains("Starck, Fadili & Murtagh (2007)")
         && refsText.contains("Donoho (1995)") && refsText.contains("Lupton, Blanton")
         && refsText.contains("Van Flandern & Pulkkinen (1979)")
-        && refsText.contains("Snyder (1987)") && refsText.contains("flash_photometry"));
-    QVERIFY(!refsText.contains("Evangelidis") && !refsText.contains("Kuglin"));
+        && refsText.contains("Snyder (1987)") && refsText.contains("flash_photometry")
+        && refsText.contains("integral images") && refsText.contains("lunar_limb"));
+    QVERIFY(!refsText.contains("Evangelidis") && !refsText.contains("Kuglin")
+        && !refsText.contains("without the paper's integral-image"));
+    QVERIFY(softwareText.contains("libjpeg-turbo") && softwareText.contains("FITS stills in Lunar Atlas"));
+    // Ubiquitous protocols (NTP, HTTP) are not credited as references.
     QVERIFY(formatsText.contains("SER Format (v3)") && formatsText.contains("OpenDML AVI 2.0")
-        && formatsText.contains("RFC 5905") && formatsText.contains("ASCOM") && !formatsText.contains("Pence"));
+        && formatsText.contains("ASCOM") && !formatsText.contains("Pence")
+        && !formatsText.contains("RFC 5905") && !formatsText.contains("RFC 9112"));
     QVERIFY(formatsText.contains("Joel Kowsky") && formatsText.contains("NHQ201903160004")
         && formatsText.contains("Marshall Space Flight Center") && formatsText.contains("SVS 11806")
         && formatsText.contains("Robinson et al. (2010)") && formatsText.contains("Smith et al. (2010)")

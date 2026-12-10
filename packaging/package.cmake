@@ -52,8 +52,12 @@ if(SELENEWATCH_OPENCV_DIR)
     if(EXISTS "${_opencv_pkg_dir}/../LICENSE.txt")
         install(FILES "${_opencv_pkg_dir}/../LICENSE.txt" DESTINATION licenses RENAME OpenCV-LICENSE.txt)
     endif()
-    if(EXISTS "${_opencv_pkg_dir}/etc/licenses/libtiff-LICENSE.md")
-        install(FILES "${_opencv_pkg_dir}/etc/licenses/libtiff-LICENSE.md" DESTINATION licenses)
+    # The libraries built into opencv_world (LibTIFF, libjpeg-turbo, libpng,
+    # OpenJPEG, zlib, Intel IPP and others) keep their own notices. OpenCV's
+    # FFmpeg plugin is not shipped, so its notices are left out.
+    if(EXISTS "${_opencv_pkg_dir}/etc/licenses")
+        install(DIRECTORY "${_opencv_pkg_dir}/etc/licenses/" DESTINATION licenses/OpenCV-third-party
+            PATTERN "ffmpeg-*" EXCLUDE)
     endif()
 endif()
 

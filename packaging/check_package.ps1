@@ -42,7 +42,10 @@ try {
         'docs\images\manual-transit-overview.png', 'docs\images\manual-sky-streak.jpg', 'docs\images\manual-sky-flash.jpg',
         'docs\images\manual-lunar-atlas.png', 'docs\images\manual-batch-scan.png', 'docs\images\manual-batch-detection.png',
         'licenses\Qt-LICENSE.txt', 'licenses\Qt-third-party-notices.txt', 'licenses\QR-Code-generator-LICENSE.txt',
-        'licenses\OpenCV-LICENSE.txt', 'licenses\libtiff-LICENSE.md', 'licenses\CFITSIO-LICENSE.txt', 'licenses\FFmpeg-LICENSE.txt',
+        'licenses\OpenCV-LICENSE.txt', 'licenses\OpenCV-third-party\libtiff-LICENSE.md',
+        'licenses\OpenCV-third-party\libjpeg-turbo-LICENSE.md', 'licenses\OpenCV-third-party\libpng-LICENSE',
+        'licenses\OpenCV-third-party\ippicv-EULA.rtf', 'licenses\OpenCV-third-party\zlib-LICENSE',
+        'licenses\CFITSIO-LICENSE.txt', 'licenses\FFmpeg-LICENSE.txt',
         'data\lunar_atlas\lunar_albedo.jpg', 'data\lunar_atlas\lunar_dem.png', 'data\lunar_atlas\ATTRIBUTION.txt'
     foreach ($file in $expected) {
         if (-not (Test-Path (Join-Path $app $file))) { throw "The package lacks $file" }
