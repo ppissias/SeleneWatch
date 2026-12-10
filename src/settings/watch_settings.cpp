@@ -140,8 +140,7 @@ DetectionSettings savedDetectionSettings(Watch watch)
     QVariantMap fields;
     for (const QString& name : saved.childKeys()) fields.insert(name, saved.value(name));
     DetectionSettings settings = detectionFromFields(fields, watch);
-    if (watchTarget(watch) == Target::Sky)
-        settings.mask = DetectionMask::fromText(saved.value("mask").toString().toStdString());
+    settings.mask = DetectionMask::fromText(saved.value("mask").toString().toStdString());
     return settings;
 }
 
@@ -151,7 +150,7 @@ void saveDetectionSettings(Watch watch, const DetectionSettings& settings)
     saved.beginGroup(detectionGroup(watch));
     const QVariantMap fields = detectionFields(settings, watch);
     for (auto field = fields.cbegin(); field != fields.cend(); ++field) saved.setValue(field.key(), field.value());
-    if (watchTarget(watch) == Target::Sky) saved.setValue("mask", QString::fromStdString(settings.mask.text()));
+    saved.setValue("mask", QString::fromStdString(settings.mask.text()));
     saved.endGroup();
     saved.sync();
 }

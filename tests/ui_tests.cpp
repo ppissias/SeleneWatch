@@ -1079,8 +1079,14 @@ void UiTest::eachTargetKeepsItsOwnSettings()
     QVERIFY(guiding->isEnabled());
     QCOMPARE(QSettings().value("sky/detection/sigma").toDouble(), 9.0);
     QCOMPARE(QSettings().value("sky/detection/mask").toString(), QString("0,400 640,400 640,480 0,480"));
+    // Feature-72: the flashes keep a camera-fixed mask of their own (a sensor
+    // defect here), and the shadows theirs.
+    QVERIFY(panel->addMaskRect(QRect(100, 100, 4, 4)));
+    QCOMPARE(panel->settings().mask.count(), 1);
     chooseWatch(window, Watch::MoonShadows);
     QCOMPARE(panel->settings().sigma, 14.0);
+    QVERIFY(panel->settings().mask.empty());
+    QCOMPARE(QSettings().value("detection/mask").toString(), QString("100,100 104,100 104,104 100,104"));
 
     chooseWatch(window, Watch::Sky);
     QCOMPARE(panel->settings().sigma, 9.0);
@@ -5041,10 +5047,14 @@ void UiTest::observationWorkspacesSyncWatchDocksAndPrimaryAction()
     wsFlashes->click();
     QVERIFY(!vpLock->isHidden());
     QVERIFY(vpAnchor->isHidden());
-    QVERIFY(vpMask->isHidden());
+    QVERIFY(!vpMask->isHidden()); // Feature-72: a camera-fixed mask for sensor defects.
+    vpMask->click();
+    QVERIFY(window.findChild<DetectionPanel*>()->drawingMask());
     wsTimelapse->click();
     QVERIFY(!vpLock->isHidden());
     QVERIFY(!vpAnchor->isHidden());
+    QVERIFY(vpMask->isHidden());
+    QVERIFY(!window.findChild<DetectionPanel*>()->drawingMask());
     wsSky->click();
     QVERIFY(vpLock->isHidden());
     QVERIFY(vpAnchor->isHidden());

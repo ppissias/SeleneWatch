@@ -10,8 +10,8 @@
 
 // A named detection profile stored in QSettings (under detection/profiles/<watch>/;
 // Feature-31: the Moon's flashes keep "moon", its shadows have "moonShadows").
-// In Sky mode, the horizon mask is optional and excluded by default unless the
-// observer explicitly opts in when saving the profile.
+// The watch's mask (Feature-72: every watch has one) is optional and excluded
+// by default unless the observer explicitly opts in when saving the profile.
 struct SavedDetectionProfile
 {
     QString name;

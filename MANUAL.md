@@ -252,7 +252,7 @@ What both share:
 2. Under **Watching**, choose **Fast sky events (meteors, lightning)** or **Slow & faint sky (long exposures)**.
 3. Start Preview at night and draw a mask over the horizon:
    - **Draw mask**, click the corners of each area and double-click to close it (or drag for a rectangle). Turn **Draw mask** off when done.
-   - **Save…** on the **Profile** row keeps these settings under a name; tick **Include horizon mask** to keep the mask with them, for a site of its own.
+   - **Save…** on the **Profile** row keeps these settings under a name; tick **Include mask** to keep the mask with them, for a site of its own.
 4. Set up the night:
    - **Change…** beside **Ends**: tick **At dawn**.
    - Tick **Follow the sky's brightness** and set its exposure and gain limits, or let auto-tune set them.
@@ -452,6 +452,7 @@ For an ISS transit or an occultation you know the time of, record every frame ar
 | **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for shadows (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the disk centroid or an automatic crater patch. Holds briefly through passing shadows and falls back cleanly to unstabilized detection if lock is lost. Adds ~1.5–2 ms/frame at 1280×960 (~7 ms/frame at 2128×2128) | Off |
 | **Large darkening** | The share of the frame that, darkening at once, triggers | Off |
 | **Filter out lunar edge artifacts** | Drops compact patches whose peak is in a newly exposed stabilized strip or whose dimming follows the lunar limb. A dropped patch creates no candidate entry or clip. With this off, the report labels those findings and keeps their clips. A real crossing in one of these areas can be dropped too. | Off |
+| **Mask** | Camera pixels left out: sensor defects such as a flickering pixel cluster, a dust shadow or a reflection. See [Masking sensor defects](#masking-sensor-defects) | None |
 
 ---
 
@@ -500,6 +501,18 @@ Open **Flash candidate and light curve** on the event in the nightly report. Eac
 
 *Adding a test flash on the dark limb in Preview: the graph of the strongest rise passes K, and the readout says it would trigger.*
 
+### Masking sensor defects
+
+Some cameras have a small spot that misbehaves: a cluster of pixels that flickers, the shadow of a dust grain, or a faint reflection. In **Flashes** and **Shadows** you can leave such a spot out, just as a sky watch leaves out the roofs.
+
+1. In Preview, find the spot. **Preview overlay → Sigma map** shows it lighting up when it fires.
+2. Turn on **Draw mask** (in **Detection**, or **Mask** above the preview) and drag a rectangle over the spot, or click the corners of a shape and double-click to close it. Turn **Draw mask** off when done.
+3. **Clear** removes every shape.
+
+The mask is fixed to the camera, not to the Moon: it stays on the same pixels of the sensor when the Moon drifts or when **Stabilize detection against drift/shake** follows it. With stabilization, a pixel of the stabilized image is left out whenever it is read from a masked camera pixel. Nothing is tested under the mask, so a flash or a shadow there is not caught; keep the shapes small. The saved frames keep those pixels as they were, and `event.txt` records the mask.
+
+**Flashes** and **Shadows** each keep their own mask, as each sky watch does. **Save…** on the **Profile** row keeps the mask with a profile when **Include mask** is ticked.
+
 ### Flash controls
 
 | Control | What it does | Starting value |
@@ -512,7 +525,8 @@ Open **Flash candidate and light curve** on the event in the nightly report. Eac
 | **Allow a one-frame trigger** | A flash on a single frame triggers | On |
 | **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for flashes (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the disk centroid or an automatic crater patch. Falls back cleanly to unstabilized detection if lock is lost | Off |
 | **Reference time**, **Minimum noise** | How quickly the background is learned, and the smallest noise assumed | 2 s, 0.5 |
-| **Preview overlay** | Shows on screen the pixels above K (**Sigma map**, blue to red at ≥ K), each pixel's frame-to-frame fluctuation (**Noise map**, deep blue = quiet/most sensitive to bright yellow = noisiest 5%/least sensitive, with an inline colour-bar legend), or — in **Flashes** when **Ignore brighter than** is enabled — the bright pixels excluded by that ceiling (**Excluded mask**) | None |
+| **Mask** | Camera pixels left out: sensor defects such as a flickering pixel cluster, a dust shadow or a reflection. See [Masking sensor defects](#masking-sensor-defects) | None |
+| **Preview overlay** | Shows on screen the pixels above K (**Sigma map**, blue to red at ≥ K), each pixel's frame-to-frame fluctuation (**Noise map**, deep blue = quiet/most sensitive to bright yellow = noisiest 5%/least sensitive, with an inline colour-bar legend), or — in **Flashes** when **Ignore brighter than** is enabled — the pixels excluded by that ceiling or by the drawn mask (**Excluded mask**) | None |
 | **Profile** | Saves and loads named detection settings | — |
 | **Pre-event history / Quiet tail / Maximum after trigger** (Settings → Capture & storage…) | How much of the clip is kept before and after | 5 s, 3 s, 10 s |
 | **RAM ceiling / Disk reserve** (Settings → Capture & storage…) | Memory for frames, and free disk space always left | 2048 MiB, 10 GiB |
@@ -900,7 +914,8 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--ignore-above <0..1>` | `flashes` only: ignore pixels whose background is brighter than this share of full scale (`0` turns the ceiling off). |
 | `--darkening-share <0..1>` | `crossings` only: share of pixels falling at once to trigger a large darkening (`0` is off). |
 | `--stabilize` / `--no-stabilize` | Moon watches only: turn shift stabilization on or off. |
-| `--brightening-share`, `--release-seconds`, `--star-drift`, `--mask <text-or-file>` | Sky watches only. |
+| `--brightening-share`, `--release-seconds`, `--star-drift` | Sky watches only. |
+| `--mask <text-or-file>` | Any watch: camera pixels left out, as shapes of `x,y` corners separated by spaces, shapes separated by `;` (for example `40,20 46,20 46,26 40,26`). |
 | `--auto-tune-k` | Run SeleneWatch's `K` auto-tune on each recording before scanning. |
 | `--filter-lunar-artifacts`, `--keep-lunar-artifacts` | Crossings only. Drop newly exposed strip and limb-motion candidates before counting or clip capture, or save and label them. Keeping them is the default. |
 | `--auto-tune-seconds <sec>` | Quiet span to measure after background learning (default: `20` s). |

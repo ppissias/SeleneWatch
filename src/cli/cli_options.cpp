@@ -169,8 +169,6 @@ bool loadJsonConfig(const QString& configPath, Watch watch, DetectionSettings& d
     const QString maskText = maskValue.toString().trimmed();
     if (!maskText.isEmpty())
     {
-        if (watchTarget(watch) != Target::Sky)
-            return invalid(maskField, QStringLiteral("is only valid for Sky watches"));
         detection.mask = DetectionMask::fromText(maskText.toStdString());
         if (detection.mask.empty() || !detection.mask.valid())
             return invalid(maskField, QStringLiteral("must contain a valid mask"));
@@ -318,7 +316,7 @@ QString cliUsageText()
         "  --brightening-share <0..1>       Sky only: large-brightening frame share.\n"
         "  --release-seconds <sec>          Sky only: release persistent patches after N seconds.\n"
         "  --star-drift / --no-star-drift   Sky only: enable/disable star-drift compensation.\n"
-        "  --mask <text-or-file>            Sky only: horizon mask text or path to mask file.\n"
+        "  --mask <text-or-file>            Camera-fixed mask text or path to mask file (any watch).\n"
         "\n"
         "Auto-Tune K Options:\n"
         "  --auto-tune-k              Estimate quiet K per recording using AutoTuneWatch + chooseK.\n"
@@ -868,7 +866,7 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
             return false;
         }
         detection = found->settings;
-        if (found->hasMask && watchTarget(opts.watch) == Target::Sky) detection.mask = found->mask;
+        if (found->hasMask) detection.mask = found->mask;
         settingsSource = QString("saved profile '%1' (%2)").arg(found->name, QString::fromLatin1(watchName(opts.watch)));
     }
     else if (!opts.configPath.isEmpty())
@@ -899,10 +897,10 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
         error = QStringLiteral("--stabilize / --no-stabilize is only valid for Moon watches (flashes or crossings).");
         return false;
     }
-    if ((opts.brighteningShare || opts.releaseSeconds || opts.compensateStarDrift || opts.maskSpec)
+    if ((opts.brighteningShare || opts.releaseSeconds || opts.compensateStarDrift)
         && watchTarget(opts.watch) != Target::Sky)
     {
-        error = QStringLiteral("--brightening-share, --release-seconds, --star-drift, and --mask are only valid for Sky watches.");
+        error = QStringLiteral("--brightening-share, --release-seconds, and --star-drift are only valid for Sky watches.");
         return false;
     }
 

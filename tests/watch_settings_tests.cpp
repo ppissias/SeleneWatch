@@ -38,18 +38,19 @@ namespace {
 
 constexpr Watch kWatches[] = {Watch::MoonFlashes, Watch::MoonShadows, Watch::Sky, Watch::SkySlow};
 
-// A valid detection setting that differs for each watch, with a sky mask.
+// A valid detection setting that differs for each watch, each with its own
+// mask (Feature-72: the Moon's watches keep one too).
 DetectionSettings distinctDetection(Watch watch, double sigma)
 {
     DetectionSettings settings = defaultDetectionSettings(watch);
     settings.sigma = sigma;
     settings.minPixels = static_cast<int>(sigma);
     settings.referenceTimeConstantSeconds = sigma / 2;
+    settings.mask = DetectionMask::fromText(std::to_string(static_cast<int>(sigma)) + ",10,40,30");
     if (watchTarget(watch) == Target::Sky)
     {
         settings.compensateStarDrift = watch == Watch::Sky;
         settings.releaseSeconds = sigma * 3;
-        settings.mask = DetectionMask::fromText("10,10,40,30");
     }
     else
     {
@@ -213,7 +214,7 @@ void WatchSettingsTest::namedProfilesSaveTheSameFields()
         profile.name = "Night one";
         profile.watch = watch;
         profile.settings = distinctDetection(watch, 9);
-        profile.hasMask = watchTarget(watch) == Target::Sky;
+        profile.hasMask = true;
         profile.mask = profile.settings.mask;
         saveNamedDetectionProfile(profile);
 

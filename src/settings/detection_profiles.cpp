@@ -45,7 +45,7 @@ std::vector<SavedDetectionProfile> loadSavedDetectionProfiles(Watch watch)
             {
                 profile.watch = watch;
                 profile.settings = detectionFromFields(obj["settings"].toObject().toVariantMap(), watch);
-                profile.hasMask = (watchTarget(watch) == Target::Sky) && obj["hasMask"].toBool(false);
+                profile.hasMask = obj["hasMask"].toBool(false);
                 if (profile.hasMask)
                 {
                     profile.mask = DetectionMask::fromText(obj["mask"].toString().toStdString());
@@ -79,7 +79,7 @@ void saveNamedDetectionProfile(const SavedDetectionProfile& profile)
     // The group's last part: moon, moonShadows, sky or skySlow.
     root["target"] = detectionProfilesGroup(profile.watch).section('/', -1);
     root["settings"] = QJsonObject::fromVariantMap(detectionFields(profile.settings, profile.watch));
-    const bool storeMask = (watchTarget(profile.watch) == Target::Sky) && profile.hasMask;
+    const bool storeMask = profile.hasMask;
     root["hasMask"] = storeMask;
     if (storeMask)
         root["mask"] = QString::fromStdString(profile.mask.text());

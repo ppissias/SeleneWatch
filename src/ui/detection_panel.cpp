@@ -458,7 +458,7 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     profileCombo_->setAccessibleName("Profile");
     profileCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     profileCombo_->setMinimumContentsLength(10);
-    profileCombo_->setToolTip("Saved detection profiles for the selected target. In Sky mode, the horizon mask is only changed by profiles saved with a mask.");
+    profileCombo_->setToolTip("Saved detection profiles for the selected watch. The mask is only changed by profiles saved with a mask.");
     saveProfile_ = new QToolButton(content);
     saveProfile_->setObjectName("detectionSaveProfile");
     saveProfile_->setText("Save…");
@@ -473,27 +473,27 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     profileRow->addWidget(deleteProfile_);
     column->addLayout(profileRow);
 
-    sky_ = new QWidget(content);
-    sky_->setObjectName("skySettings");
-    auto* skyForm = new QFormLayout(sky_);
-    skyForm->setContentsMargins(0, 0, 0, 0);
+    // Feature-11, and for every watch since Feature-72: the camera-fixed
+    // mask. Its help names what each watch leaves out (showWatchedChange).
     auto* maskRow = new QHBoxLayout;
-    maskLabel_ = new QLabel(sky_);
+    maskLabel_ = new QLabel(content);
     maskLabel_->setObjectName("maskSummary");
-    drawMask_ = new QToolButton(sky_);
+    drawMask_ = new QToolButton(content);
     drawMask_->setObjectName("drawMask");
     drawMask_->setText("Draw mask");
     drawMask_->setCheckable(true);
-    drawMask_->setToolTip("While on, shapes drawn on the preview are left out of detection: the ground, trees, roofs, lights. "
-        "Drag for a rectangle, or click the corners of a shape and double-click to close it.");
-    clearMask_ = new QToolButton(sky_);
+    clearMask_ = new QToolButton(content);
     clearMask_->setObjectName("clearMask");
-    clearMask_->setToolTip("Removes every shape of the horizon mask: the whole frame is watched again.");
     clearMask_->setText("Clear");
     maskRow->addWidget(maskLabel_, 1);
     maskRow->addWidget(drawMask_);
     maskRow->addWidget(clearMask_);
-    skyForm->addRow(maskRow);
+    column->addLayout(maskRow);
+
+    sky_ = new QWidget(content);
+    sky_->setObjectName("skySettings");
+    auto* skyForm = new QFormLayout(sky_);
+    skyForm->setContentsMargins(0, 0, 0, 0);
 
     // Feature-15: the exposure follower.
     follow_ = new QCheckBox("Follow the sky's brightness", sky_);
@@ -888,6 +888,16 @@ void DetectionPanel::showWatchedChange()
         : "Maximum box / patch: how spread out a patch may be. A compact flash is near 1-2; a long thin edge is much higher.");
     oneFrame_->setToolTip(QString("Off requires two consecutive passing frames. %1 can then be missed.")
         .arg(falls ? "A shadow seen on one frame only" : "A single-frame flash"));
+    // Feature-72: the mask is fixed to the camera in every watch. In the sky
+    // it covers the horizon; on the Moon, defects of the sensor or optics.
+    const bool sky = watchTarget(watch_) == Target::Sky;
+    drawMask_->setToolTip(QString("While on, shapes drawn on the preview are left out of detection: %1. "
+        "The mask stays on the same camera pixels%2. Drag for a rectangle, or click the corners of a shape and "
+        "double-click to close it.")
+        .arg(sky ? "the ground, trees, roofs, lights"
+                 : "sensor defects such as a flickering pixel cluster, a dust shadow or a reflection",
+             sky ? "" : ", even when the Moon drifts or Stabilize detection follows it"));
+    clearMask_->setToolTip("Removes every shape of this watch's mask: the whole frame is watched again.");
     updateExcludedMaskAvailability();
 }
 
@@ -922,7 +932,8 @@ void DetectionPanel::updateExcludedMaskAvailability()
         .arg(falls ? "fell by K or more" : "at or above K");
     if (available)
     {
-        tip += "\n• Excluded mask: red hatch marks pixels brighter than Ignore brighter than; clear pixels are watched.";
+        tip += "\n• Excluded mask: red hatch marks pixels brighter than Ignore brighter than or under the drawn mask; "
+            "clear pixels are watched.";
     }
     overlay_->setToolTip(tip);
     overlay_->setWhatsThis(tip);
@@ -1006,7 +1017,7 @@ void DetectionPanel::setWatch(Watch watch)
         stabilize_->setChecked(false);
         stabilizeStatus_->hide();
     }
-    if (!isSky) drawMask_->setChecked(false);
+    drawMask_->setChecked(false);
     // Feature-45: until the window sets the watch's own settings, the
     // controls show these ones' limits for the change this watch looks for.
     showWatchedChange();
@@ -1021,7 +1032,6 @@ void DetectionPanel::setTargetEditable(bool editable)
 
 bool DetectionPanel::addMaskShape(const MaskShape& shape)
 {
-    if (target() != Target::Sky) return false;
     const DetectionMask grown = mask_.with(shape);
     if (grown.count() == mask_.count()) return false;
     mask_ = grown;
@@ -1182,7 +1192,7 @@ bool DetectionPanel::saveCurrentProfile(const QString& name, bool includeMask)
     profile.name = trimmed;
     profile.watch = watch_;
     profile.settings = settings();
-    profile.hasMask = (watchTarget(watch_) == Target::Sky) && includeMask;
+    profile.hasMask = includeMask;
     if (profile.hasMask)
         profile.mask = mask_;
     else
@@ -1208,10 +1218,7 @@ bool DetectionPanel::applyProfile(const QString& name)
     {
         if (p.name.compare(trimmed, Qt::CaseInsensitive) != 0) continue;
         DetectionSettings next = p.settings;
-        if (watchTarget(watch_) == Target::Sky)
-            next.mask = p.hasMask ? p.mask : mask_;
-        else
-            next.mask = {};
+        next.mask = p.hasMask ? p.mask : mask_;
         setSettings(next);
         const int idx = profileCombo_->findData(p.name);
         if (idx > 0)
@@ -1259,20 +1266,16 @@ void DetectionPanel::onSaveProfileClicked()
     form->addRow("Profile name", nameEdit);
     layout->addLayout(form);
 
-    QCheckBox* includeMaskBox = nullptr;
-    if (watchTarget(watch_) == Target::Sky)
-    {
-        includeMaskBox = new QCheckBox(
-            mask_.empty()
-                ? QString("Include horizon mask (currently empty)")
-                : QString("Include horizon mask (%1 shape(s))").arg(mask_.count()),
-            &dialog);
-        includeMaskBox->setObjectName("detectionProfileIncludeMask");
-        includeMaskBox->setChecked(false);
-        includeMaskBox->setToolTip("Off (default): loading this profile keeps whatever horizon mask you already have. "
-            "On: loading this profile replaces the horizon mask with the saved one.");
-        layout->addWidget(includeMaskBox);
-    }
+    auto* includeMaskBox = new QCheckBox(
+        mask_.empty()
+            ? QString("Include mask (currently empty)")
+            : QString("Include mask (%1 shape(s))").arg(mask_.count()),
+        &dialog);
+    includeMaskBox->setObjectName("detectionProfileIncludeMask");
+    includeMaskBox->setChecked(false);
+    includeMaskBox->setToolTip("Off (default): loading this profile keeps whatever mask you already have. "
+        "On: loading this profile replaces the mask with the saved one.");
+    layout->addWidget(includeMaskBox);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     layout->addWidget(buttons);
@@ -1287,7 +1290,7 @@ void DetectionPanel::onSaveProfileClicked()
         QMessageBox::warning(this, "Save detection profile", "Enter a name for the detection profile.");
         return;
     }
-    saveCurrentProfile(name, includeMaskBox && includeMaskBox->isChecked());
+    saveCurrentProfile(name, includeMaskBox->isChecked());
 }
 
 void DetectionPanel::onDeleteProfileClicked()

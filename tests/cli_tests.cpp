@@ -496,6 +496,16 @@ void CliTests::parseArgumentsAndWatchValidation()
     QVERIFY(!resolveCliSettings(badOpts, det, cap, src, error));
     QVERIFY(error.contains("--star-drift"));
 
+    // Feature-72: a Moon watch takes a camera-fixed mask for sensor defects.
+    for (const char* watch : {"flashes", "crossings"})
+    {
+        CliOptions masked;
+        QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", watch,
+            "--mask", "40,20 46,20 46,26 40,26"}, masked, error));
+        QVERIFY2(resolveCliSettings(masked, det, cap, src, error), qPrintable(error));
+        QCOMPARE(det.mask, DetectionMask({DetectionMask::rectangle(40, 20, 6, 6)}));
+    }
+
     // Reject multiple base sources.
     QVERIFY(!parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--use-saved", "--profile", "Night"}, badOpts, error));
 }

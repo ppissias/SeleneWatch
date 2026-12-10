@@ -592,6 +592,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Moon, earthshine | Feature-5 | Auto-stretch shows earthshine detail on a 16-bit recording. |
 | Moon, earthshine | Feature-26 | On a replay: the suggested K stays quiet over a known span, and marked test flashes are recovered (Done-when 3). |
 | Moon, earthshine | Feature-30 | The suggested minimum patch and the footprint on real earthshine. |
+| Moon, earthshine | Feature-72 | A camera with a real flickering pixel cluster or dust shadow: a small mask over it stops its candidates in **Flashes** and **Shadows**, with **Stabilize detection** on while the Moon drifts, and a flash or shadow beside it is still caught. |
 | Moon, earthshine | Feature-31 | The flashes watch with **Ignore brighter than** leaves out the sunlit side and keeps the earthshine. |
 | Moon, earthshine | Feature-8, Feature-50 | Check guiding drift against `guiding.txt` and the mount's actual movement. If the lock score decays, check whether the template refresh preserves the measured drift. |
 | Moon, earthshine | Feature-34 | **Tune camera** on a real camera: the rounds it takes, the dark rounds, and the gain chosen by noise; ideally with a camera that has a high-conversion-gain mode. |

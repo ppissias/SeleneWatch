@@ -75,6 +75,7 @@ private slots:
     void adjustableModelSettingsReachTheDetector();
     void overlaysChangeNoPixelsOrDecisions();
     void maskOverlayMarksIgnoredPixelsAndMatchesDecisions();
+    void aMaskStaysOnItsCameraPixelsWhenStabilized();
     void capturedSettingsAndPeakRemainAtTheirOriginalValues();
     void aOneFrameBlipThroughSessionIsSaved();
     void aLoopFlushesTheClipAtItsBoundary();
@@ -914,6 +915,56 @@ Frame shiftedLunarDisk(uint64_t idx, int w, int h, double dx, double dy,
 // Feature-50: known fractional (dx, dy) shifts suppress limb false triggers,
 // recover both rising flashes and falling shadows in native frame coordinates,
 // and keep raw Bayer RGGB colour sub-planes uncorrupted.
+// Feature-72: on the Moon the mask covers sensor defects, so it stays on the
+// same camera pixels while stabilization shifts the detector's reference. A
+// defect flaring inside it does not fire; a flash beside it does.
+void DetectionTest::aMaskStaysOnItsCameraPixelsWhenStabilized()
+{
+    for (const double dx : {6.0, 6.5})
+    {
+        DetectionSettings settings = settingsForWatch(defaultDetectionSettings(Watch::MoonFlashes), Watch::MoonFlashes);
+        settings.ignoreAboveShare = 0;
+        settings.stabilizeDetection = true;
+        settings.mask = DetectionMask{}.with(DetectionMask::rectangle(40, 20, 6, 6));
+        QCOMPARE(settingsForWatch(settings, Watch::MoonFlashes).mask, settings.mask);
+        QCOMPARE(settingsForWatch(settings, Watch::MoonShadows).mask, settings.mask);
+        FlashDetector detector(settings);
+
+        FrameShift shift;
+        shift.mode = dx == std::round(dx) ? ShiftMode::Integer : ShiftMode::Subpixel;
+        shift.dx = dx;
+        shift.state = StabilizationState::Locked;
+        shift.method = StabilizationMethod::DiskCentroid;
+        for (uint64_t i = 0; i < 12; ++i)
+        {
+            const Frame frame = flat(i);
+            QVERIFY(!detector.analyze(frame, {}, shift));
+            detector.updateReference(frame);
+        }
+
+        // The defect flares on camera pixels (41..44, 21..24), inside the mask.
+        Frame defect = flat(12);
+        patch(defect, 41, 21, 4, 80);
+        QVERIFY2(!detector.analyze(defect, {DetectionOverlay::Mask, -1, -1, true}, shift),
+            qPrintable(QString("a masked defect fired at shift %1").arg(dx)));
+        const auto map = detector.view().map;
+        QVERIFY(map != nullptr);
+        QCOMPARE(map->values[22 * defect.width + 42], 1.0f);
+        QCOMPARE(map->values[22 * defect.width + 36], 0.0f);
+        detector.updateReference(defect);
+
+        // A flash beside the mask fires where it is on the camera.
+        Frame flash = flat(13);
+        patch(flash, 20, 30, 4, 80);
+        QVERIFY(detector.analyze(flash, {}, shift));
+        QCOMPARE(detector.candidates().size(), size_t{1});
+        const auto& found = detector.candidates().front();
+        QVERIFY2(found.peakX >= 20 && found.peakX <= 24 && found.peakY >= 30 && found.peakY <= 33,
+            qPrintable(QString("peak=(%1,%2)").arg(found.peakX).arg(found.peakY)));
+        detector.updateReference(flash);
+    }
+}
+
 void DetectionTest::stabilizedDetectionRecoversShiftedFlashesShadowsAndBayer()
 {
     for (const BayerPattern bayer : {BayerPattern::None, BayerPattern::RGGB})

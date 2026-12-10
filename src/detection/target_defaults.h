@@ -68,7 +68,9 @@
 // Feature-31: the settings as a watch uses them, whatever was saved before:
 // darkening is the shadows' watch and only theirs, and with it the detector
 // looks for falls and nothing else (Feature-45); the ceiling is the flashes'
-// only; the large brightening, release and mask are the sky's.
+// only; the large brightening and release are the sky's. Feature-72: every
+// watch keeps its own camera-fixed mask (roofs and trees in the sky, sensor
+// defects on the Moon).
 [[nodiscard]] inline DetectionSettings settingsForWatch(DetectionSettings settings, Watch watch)
 {
     const bool shadows = looksForFalls(watch);
@@ -89,7 +91,6 @@
         settings.compensateStarDrift = false;
         settings.brighteningShare = 0;
         settings.releaseSeconds = 0;
-        settings.mask = {};
     }
     return settings;
 }

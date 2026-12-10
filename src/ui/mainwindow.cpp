@@ -342,7 +342,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
             showMessage("Lunar time-lapse anchor region set.", 4000);
             return;
         }
-        // Feature-11: in Sky mode a drag draws the mask, and guiding is off.
+        // Feature-11 and Feature-72: with Draw mask on, a drag draws a mask rectangle.
         if (detectionPanel_->drawingMask())
         {
             pendingShape_.clear();
@@ -1388,8 +1388,11 @@ void MainWindow::updateViewportDrawButtons()
     }
     if (previewDrawMaskButton_)
     {
-        previewDrawMaskButton_->setVisible(sky);
-        previewDrawMaskButton_->setEnabled(sky);
+        // Feature-72: every watch has a mask; Time-lapse and Lunar Atlas do not.
+        const bool showMask = sky || workspace_ == Workspace::Flashes || workspace_ == Workspace::Shadows;
+        previewDrawMaskButton_->setVisible(showMask);
+        previewDrawMaskButton_->setEnabled(showMask);
+        if (!showMask && detectionPanel_ && detectionPanel_->drawingMask()) chooseDrawing(Drawing::None);
     }
     if (previewDrawRoiButton_)
     {
@@ -3420,7 +3423,8 @@ void MainWindow::setupPreviewZoomBar()
     previewDrawAnchorButton_ = makeDrawBtn("Anchor", "previewDrawAnchor",
         "Draw a sunlit lunar anchor box on the preview for Time-lapse shift & rotation alignment.");
     previewDrawMaskButton_ = makeDrawBtn("Mask", "previewDrawMask",
-        "Draw a horizon mask on the preview to exclude roofs, trees, or streetlights from sky detection.");
+        "Draw a mask on the preview to leave camera pixels out of detection: roofs, trees or streetlights in the "
+        "sky, sensor defects on the Moon.");
     previewDrawRoiButton_ = makeDrawBtn("ROI", "previewDrawRoi",
         "Drag a hardware camera ROI directly on the live preview (Preview mode only).");
     previewDrawAnchorButton_->hide();
@@ -3535,7 +3539,7 @@ void MainWindow::setupPreviewZoomBar()
     connect(previewDrawMaskButton_, &QToolButton::toggled, this, [this](bool on) {
         if (detectionPanel_) detectionPanel_->setDrawingMask(on);
         chooseDrawing(on ? Drawing::Mask : Drawing::None);
-        if (on) showMessage("Drag a rectangle or click corners and double-click to close a horizon mask shape.", 5000);
+        if (on) showMessage("Drag a rectangle or click corners and double-click to close a mask shape.", 5000);
     });
     connect(previewDrawRoiButton_, &QToolButton::toggled, this, [this](bool on) {
         if (CameraFamilyPanel* camera = selectedCamera(); camera && camera->controls())

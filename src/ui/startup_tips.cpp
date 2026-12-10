@@ -102,7 +102,7 @@ const std::vector<StartupTip>& allStartupTips()
             "Diagnosing triggers with overlays",
             "Not sure why a threshold is firing in <b>Preview</b>? Switch <b>Preview overlay</b> in <b>Detection</b> "
             "to <b>Sigma map</b> (pixels at or above <b>K</b> light up red), <b>Noise map</b>, or <b>Excluded mask</b> "
-            "(red hatch shows pixels ignored by <b>Ignore brighter than</b> or a horizon mask) to spot drifting "
+            "(red hatch shows pixels ignored by <b>Ignore brighter than</b> or a drawn mask) to spot drifting "
             "lunar limbs, hot pixels, or noisy edges at a glance. Overlays affect the display only.",
             kSectionLunar
         },
@@ -117,10 +117,18 @@ const std::vector<StartupTip>& allStartupTips()
         {
             "Named detection profiles",
             "Save named threshold presets with <b>Save&hellip;</b> on the <b>Profile</b> row at the top of "
-            "<b>Detection</b>. Under a sky watch, you can optionally tick <b>Include horizon mask</b> to bundle a "
-            "site's roofline mask with the profile, or leave it unticked to switch sensitivity presets without "
-            "altering your current mask.",
+            "<b>Detection</b>. You can optionally tick <b>Include mask</b> to bundle the watch's mask (a site's "
+            "roofline, or a camera's sensor defects) with the profile, or leave it unticked to switch sensitivity "
+            "presets without altering your current mask.",
             kSectionLunar
+        },
+        {
+            "Masking sensor defects",
+            "In <b>Flashes</b> or <b>Shadows</b>, turn on <b>Draw mask</b> and drag a rectangle (or click polygon "
+            "corners) over a flickering pixel cluster, a dust shadow or a reflection. The mask stays on the same "
+            "camera pixels even when the Moon drifts or <b>Stabilize detection</b> follows it. Each watch keeps its "
+            "own mask, and <code>event.ser</code> stays whole.",
+            "masking-sensor-defects"
         },
 
         // ── Phase 2: Camera depth, ROI, timing, review & rehearsal ───────────

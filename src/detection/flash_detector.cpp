@@ -444,7 +444,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 {
                     const size_t i = rowOff + rx;
                     const int nx = std::clamp(rx + view.nativeDx, 0, width_ - 1);
-                    const bool excluded = starsAligned ? view.samplesMaskedPixel(rx, ry, masked_) : masking && masked_[i];
+                    const bool excluded = masking && view.samplesMaskedPixel(rx, ry, masked_);
                     map->values[mapRowOff + nx] = (excluded || mean_[i] > ceiling) ? 1.0f : 0.0f;
                 }
             }
@@ -507,10 +507,13 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         {
         summary_.ready = true;
         // Feature-11 & Feature-31: polygon mask plus brightness ceiling (sunlit side).
+        // Feature-72: the mask is fixed to the camera in every watch, so with
+        // a shift a reference pixel is left out while it samples a masked one.
         float ceiling = std::numeric_limits<float>::infinity();
         const bool masking = syncMaskAndCeiling(ceiling);
-        const auto isMasked = [&](size_t i) {
-            return (starsAligned ? protected_[i] != 0 || referenceAge_[i] < starWarmup : masking && masked_[i])
+        const auto isMasked = [&](int rx, int ry, size_t i) {
+            return (starsAligned ? protected_[i] != 0 || referenceAge_[i] < starWarmup
+                       : masking && view.samplesMaskedPixel(rx, ry, masked_))
                 || mean_[i] > ceiling;
         };
 
@@ -530,7 +533,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 const int rx = view.rxMin + static_cast<int>(k % static_cast<size_t>(validW));
                 const int ry = view.ryMin + static_cast<int>(k / static_cast<size_t>(validW));
                 const size_t i = static_cast<size_t>(ry) * width_ + rx;
-                if (!isMasked(i)) grid_.push_back(view.sampleOne(rx, ry) - mean_[i]);
+                if (!isMasked(rx, ry, i)) grid_.push_back(view.sampleOne(rx, ry) - mean_[i]);
             }
             if (grid_.empty() && !starsAligned)
             {
@@ -585,10 +588,10 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 {
                     const int nx = std::clamp(rx + view.nativeDx, 0, width_ - 1);
                     map->values[mapRowOff + nx] = display.overlay == DetectionOverlay::Mask
-                        ? (isMasked(i) ? 1.0f : 0.0f)
+                        ? (isMasked(rx, ry, i) ? 1.0f : 0.0f)
                         : static_cast<float>(display.overlay == DetectionOverlay::Noise ? noise : std::max(0.0, sigma));
                 }
-                if (isMasked(i)) continue;
+                if (isMasked(rx, ry, i)) continue;
                 if (sigma > summary_.peakSigma)
                 {
                     summary_.peakSigma = sigma; summary_.peakAdu = delta;
