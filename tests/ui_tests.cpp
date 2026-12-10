@@ -38,6 +38,7 @@
 #include "recording/ser_writer.h"
 #include "sources/synthetic_scene.h"
 
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QJsonArray>
@@ -201,6 +202,7 @@ private slots:
         panel.setMonitoring(true); QVERIFY(state->text().contains("Candidate — capture ON"));
         panel.setMonitoring(false); QVERIFY(state->text().contains("Would trigger — capture OFF"));
     }
+    void aTestFlashDoesNotExcludeItsOwnPixel();
     void previewShowsWouldTriggerWithoutSaving();
     void dragLocksOnAFeatureAndClickStillSelects();
     void livePanelInjectionEvidenceAndSavedSettings();
@@ -458,6 +460,49 @@ void UiTest::playerOneAndToupTekInTheWindow()
     QVERIFY(window.findChild<QDockWidget*>("toupTekCameraDock")->isHidden());
 }
 
+// A bright test flash on a dark pixel lifts that pixel above Ignore brighter
+// than in the frames it is injected into. The detector judges the learned
+// background, so it still tests the pixel and catches the flash; the readout
+// must not say otherwise while the flash is shown.
+void UiTest::aTestFlashDoesNotExcludeItsOwnPixel()
+{
+    QTemporaryDir dir;
+    MainWindow window(nullptr, dir.path());
+    window.show();
+    useSynthetic(window);
+    window.findChild<QPushButton*>("startButton")->click();
+    auto* preview = window.findChild<PreviewWidget*>();
+    QTRY_VERIFY_WITH_TIMEOUT(!preview->imageRect().isEmpty(), 3000);
+    window.findChild<QDoubleSpinBox*>("detectionIgnoreAbove")->setValue(30);
+    // The synthetic frame's corner is dark sky, below the ceiling.
+    QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, preview->imageRect().topLeft() + QPoint(6, 6));
+    auto* blipStatus = window.findChild<QLabel*>("blipStatusLabel");
+    auto* inject = window.findChild<QPushButton*>("injectBlipButton");
+    auto* sigma = window.findChild<QLabel*>("sigmaReading");
+    QTRY_VERIFY_WITH_TIMEOUT(inject->isEnabled() && !sigma->text().contains("Adapting") && !sigma->text().contains("Learning"), 8000);
+    QTRY_VERIFY2_WITH_TIMEOUT(blipStatus->text().contains("sigma at centre"), qPrintable(blipStatus->text()), 3000);
+    QVERIFY2(!blipStatus->text().contains("does not test it"), qPrintable(blipStatus->text()));
+    window.findChild<QDoubleSpinBox*>("blipAmplitudeSpinBox")->setValue(200);
+    window.findChild<QSpinBox*>("blipFramesSpinBox")->setValue(15);
+    inject->click();
+    // While the flash is in the frames, and until it is caught, the readout
+    // never claims its pixel is left out.
+    bool warned = false;
+    QString warning;
+    QElapsedTimer timer;
+    timer.start();
+    auto* state = window.findChild<QLabel*>("detectionState");
+    while (timer.elapsed() < 3000 && !state->text().contains("Would trigger"))
+    {
+        QTest::qWait(10);
+        if (blipStatus->text().contains("does not test it")) { warned = true; warning = blipStatus->text(); }
+    }
+    QVERIFY2(state->text().contains("Would trigger"), qPrintable(state->text()));
+    QVERIFY2(!warned, qPrintable(warning));
+    window.findChild<QPushButton*>("stopButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
+}
+
 void UiTest::previewShowsWouldTriggerWithoutSaving()
 {
     QTemporaryDir dir;
@@ -480,7 +525,8 @@ void UiTest::previewShowsWouldTriggerWithoutSaving()
         // Feature-31: the synthetic Moon is all sunlit, above the flashes' ceiling:
         // the readout says a flash there is not tested. With the ceiling off it is.
         auto* blipStatus = window.findChild<QLabel*>("blipStatusLabel");
-        QTRY_VERIFY2_WITH_TIMEOUT(blipStatus->text().contains("does not test it"), qPrintable(blipStatus->text()), 3000);
+        // The detector's own decision, once it has learned the background.
+        QTRY_VERIFY2_WITH_TIMEOUT(blipStatus->text().contains("does not test it"), qPrintable(blipStatus->text()), 8000);
         window.findChild<QDoubleSpinBox*>("detectionIgnoreAbove")->setValue(0);
         QTest::mouseClick(preview,Qt::LeftButton,Qt::NoModifier,preview->imageRect().center());
         QVERIFY(!blipStatus->text().contains("does not test it"));

@@ -84,6 +84,12 @@ struct DetectionSummary
     int boxX{0}, boxY{0}, boxWidth{0}, boxHeight{0};
     double probeNoise{0};
     int probeX{-1}, probeY{-1};
+    // The probe pixel's learned background, a share of full scale (negative
+    // when not measured), and whether Ignore brighter than leaves it out.
+    // The detector judges the ceiling on this background, not on the frame,
+    // so a test flash at the probe does not exclude its own pixel.
+    double probeBackgroundShare{-1};
+    bool probeAboveCeiling{false};
     double processingMs{0};
     bool ready{false};
     bool warmingUp{false};

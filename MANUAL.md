@@ -478,7 +478,7 @@ The sunlit side and its glare are left out (**Ignore brighter than**, 30% of the
 6. Press **Start monitoring**. If you see a flash by eye that was not caught, press **Save now** to keep the frames from just before.
 7. When it ends, open the report ([chapter 8](#8-the-report-and-the-saved-files)).
 
-To check your settings by hand, turn on **View → Testing tools**, click on the earthshine, and add a **Bright flash** test signal ([chapter 9](#9-test-signals)). The readout says whether it would trigger.
+To check your settings by hand, turn on **View → Testing tools**, click on the earthshine, and add a **Bright flash** test signal ([chapter 9](#9-test-signals)). The readout says whether it would trigger. If the pixel you clicked is on the sunlit side or its glare, it also says the flashes watch does not test it. That is judged on the pixel's learned brightness, so a bright test flash never excludes its own pixel.
 
 ### Measuring a flash for another station
 

@@ -570,6 +570,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
             }
             catch (const MemoryLimitError&) { map.reset(); summary_.overlaySkipped = true; }
         }
+        const double fullScale = format_ == PixelFormat::Mono16 ? (1 << bits_) - 1 : 255;
         const int probeRefX = display.probeX >= 0 ? display.probeX - view.nativeDx : -1;
         const int probeRefY = display.probeY >= 0 ? display.probeY - view.nativeDy : -1;
         for (int ry = view.ryMin; ry < view.ryMax; ++ry)
@@ -590,6 +591,11 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     map->values[mapRowOff + nx] = display.overlay == DetectionOverlay::Mask
                         ? (isMasked(rx, ry, i) ? 1.0f : 0.0f)
                         : static_cast<float>(display.overlay == DetectionOverlay::Noise ? noise : std::max(0.0, sigma));
+                }
+                if (rx == probeRefX && ry == probeRefY)
+                {
+                    summary_.probeBackgroundShare = mean_[i] / fullScale;
+                    summary_.probeAboveCeiling = mean_[i] > ceiling;
                 }
                 if (isMasked(rx, ry, i)) continue;
                 if (sigma > summary_.peakSigma)

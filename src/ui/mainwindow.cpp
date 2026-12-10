@@ -4217,24 +4217,17 @@ void MainWindow::updateBlipReadout()
                 .arg(latestDetection_.probeNoise, 0, 'f', 2));
     }
     // Feature-31: the flashes watch does not test the sunlit side; a test
-    // flash placed there is not caught, and the readout says why.
+    // flash placed there is not caught, and the readout says why. The
+    // detector's own decision is shown: it judges the pixel's learned
+    // background, so the test flash itself, in the latest frame, does not
+    // make its pixel look excluded.
     const double ceiling = detectionPanel_ ? detectionPanel_->settings().ignoreAboveShare : 0;
-    if (!wholeFrame && centre && ceiling > 0 && latestFrame_)
-    {
-        TuneArea pixel;
-        pixel.width = latestFrame_->width;
-        pixel.height = latestFrame_->height;
-        pixel.inside.assign(static_cast<size_t>(pixel.width) * pixel.height, 0);
-        if (centre->x() < pixel.width && centre->y() < pixel.height)
-        {
-            pixel.inside[static_cast<size_t>(centre->y()) * pixel.width + centre->x()] = 1;
-            const auto brightness = measureBrightness(*latestFrame_, pixel, false);
-            if (brightness && brightness->level > ceiling)
-                ui_->blipStatusLabel->setText(ui_->blipStatusLabel->text()
-                    + QString("  This pixel is at %1 % of full scale, above Ignore brighter than (%2 %): the flashes "
-                        "watch does not test it.").arg(100 * brightness->level, 0, 'f', 0).arg(100 * ceiling, 0, 'f', 0));
-        }
-    }
+    if (!wholeFrame && centre && ceiling > 0 && latestDetection_.probeX == centre->x()
+        && latestDetection_.probeY == centre->y() && latestDetection_.probeAboveCeiling)
+        ui_->blipStatusLabel->setText(ui_->blipStatusLabel->text()
+            + QString("  This pixel's background is at %1 % of full scale, above Ignore brighter than (%2 %): the "
+                "flashes watch does not test it.")
+                .arg(100 * latestDetection_.probeBackgroundShare, 0, 'f', 0).arg(100 * ceiling, 0, 'f', 0));
 }
 
 std::unique_ptr<FrameSource> MainWindow::makeSource()
