@@ -12,6 +12,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-66 — Evidence integrity and unambiguous observing state](#feature-66--evidence-integrity-and-unambiguous-observing-state) | Preserve correct times and provenance, keep capture and guiding bounded, and make the window describe the state that is actually running | Approved items implemented |
 | [Feature-69 — Earthshine guiding, stabilisation, and glare-edge protection with an overexposed sunlit limb](#feature-69--earthshine-guiding-stabilisation-and-glare-edge-protection-with-an-overexposed-sunlit-limb) | Reliable guiding lock, automatic frame stabilisation, and false-trigger-free glare-boundary masking when the sunlit lunar crescent is heavily overexposed | Proposed |
 | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep lunar and planetary targets centred on tracking alt-azimuth mounts despite field rotation and changing axis geometry | Draft |
+| [Feature-73 — Measure an area: a histogram for a box you draw, and the Moon's phase](#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase) | Read the earthshine, sunlit terrain or sky level on the area that matters, in every mode, without changing what the camera records | Proposed |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -551,6 +552,78 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 
 - Extend `SimulatedMount` with an Alt-Az mode (field rotation + altitude-dependent azimuth rate) and add unit/integration tests covering calibration, multi-minute drift tracking under rotation, and zenith refusal.
 - Hardware check on a real tracking Alt-Az mount over ASCOM.
+
+---
+
+## Feature-73 — Measure an area: a histogram for a box you draw, and the Moon's phase
+
+*Proposed on 10 December 2026, after the maintainer asked how an observer measures the earthshine level the documentation asks for.*
+
+### The gap
+
+The MANUAL (chapter 5, step 2) and the [camera settings guide](CAMERA_SETTINGS_GUIDE.md) tell the observer to set the earthshine at 3–10% of full scale "with the histogram". The Histogram panel shows only the whole frame ([src/ui/histogram_panel.h](src/ui/histogram_panel.h)). On a lunar flash field the whole frame mixes four populations: the dark sky, the earthshine, the glare and the saturated crescent. Finding the earthshine's hump among them takes experience, and its position cannot be read as a number.
+
+An area measurement already exists, but only inside the Auto-tune window and only for Flashes. **Draw earthshine box** reports "the box is at X% of full scale, the sky beyond the Moon's edge at Y%" ([src/ui/mainwindow_autotune.cpp](src/ui/mainwindow_autotune.cpp#L272), `findEarthshine` and `measureBrightness` in [src/autotune/auto_tune.h](src/autotune/auto_tune.h)). The other aims have no area readout outside Auto-tune:
+- Shadows: the brightest sunlit areas at 60–80%;
+- Sky: the sky at 8–30%;
+- time-lapses: nothing saturated on the planet or the Moon.
+
+Setting an ROI on the camera works as a workaround, but it changes what is recorded.
+
+Observers also choose their nights by the Moon's phase, from about 10% lit to 50% or more depending on the telescope. SeleneWatch computes the illuminated fraction for Lunar Atlas solves (`computeLunarEphemeris`, `phaseFraction` in [src/display/local_lunar_solver.h](src/display/local_lunar_solver.h)) but shows it nowhere while watching.
+
+### Proposal
+
+1. **A Measure box on the preview bar**, beside **Lock box**, **Mask** and **ROI**.
+   - The observer drags a box in camera pixels.
+   - It is for display only. It does not change detection, the camera, clips, recordings or any saved evidence.
+   - **Clear** removes it.
+   - SeleneWatch keeps one box per workspace and remembers it as a display preference, not as a detection setting.
+2. **The Histogram panel switches between Whole frame and Box.** For the box it shows:
+   - the histogram of the box's samples, with the same rules as the whole frame (native ADU, Bayer samples as delivered, the existing fit-range and log options);
+   - the level, as a share of full scale;
+   - the share of samples at 0 and the share at the maximum code.
+3. **The level is Auto-tune's measurement, not a new one.** The box readout calls `measureBrightness`:
+   - the median, or the 99.9th percentile where the aim is "the brightest areas";
+   - the share at 0.
+   The same box therefore gives the same number in the Histogram panel and in Auto-tune. One implementation of each behaviour ([DEVELOPER.md](DEVELOPER.md), principles).
+4. **The aim for the current mode is shaded on the plot**, from the same place that defines Auto-tune's aims:
+
+   | Mode | What to measure | Aim |
+   | --- | --- | --- |
+   | Flashes | The earthshine | 3–10% |
+   | Shadows | The brightest sunlit areas | 60–80% |
+   | Sky (both watches) | The sky | 8–30% |
+   | Time-lapse, Lunar Atlas | The target | None saturated (no band) |
+
+   The readout says in plain words whether the box is below, inside or above the aim. It does not change any setting.
+5. **The Moon's phase in the Moon panels.**
+   - Flashes, Shadows and Lunar Atlas show the illuminated fraction and whether the Moon is waxing or waning, for example *Moon 42% lit, waxing*.
+   - The time is the frame's capture UTC: the current time live, and the recording's time on replay.
+   - An undated recording shows no phase.
+   - The value is also written to the session journal at Start.
+   - It is information only. There is no warning past 50%, because the limit depends on the telescope and the sky.
+
+### Open questions for the maintainer
+
+- Should the Measure box follow the Moon when **Stabilize detection** or the feature lock tracks a drift? Camera-fixed is simpler, and matches the mask (Feature-72). The earthshine drifts slowly, so a camera-fixed box may need redrawing during a long run.
+- Should the box's level be recorded in the session journal when Monitoring starts? It is a measurement of the evidence's exposure, but it describes only the observer's box.
+- Should **Draw earthshine box** in Auto-tune and the Measure box become one box, so that drawing one fills in the other?
+
+### Validation
+
+- **Core tests:**
+  - On a synthetic frame with known populations, the box histogram equals the histogram of the same pixels cropped out.
+  - Its level and share at 0 equal `measureBrightness` on the same area, for mono, 16-bit and Bayer frames.
+  - A box partly outside the frame is clipped.
+- **Phase test:** the illuminated fraction matches published JPL Horizons values (quantity 10) within 1% at several dates, waxing and waning.
+- **UI tests:**
+  - the Measure tool draws, clears, and is remembered per workspace;
+  - the Histogram panel switches scope;
+  - the aim band follows the mode;
+  - every new control has help and fits a small laptop screen.
+- **Desktop end-to-end test:** a screenshot of a box on the synthetic Moon's earthshine with its readout.
+- **At the telescope:** compare the box level with Auto-tune's on a real earthshine field.
 
 ---
 
