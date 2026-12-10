@@ -85,6 +85,10 @@ public:
     // Frame coordinates. Optional lunar constant anchor or re-align feature box.
     void setAnchorBox(std::optional<QRect> anchor, QString label = {});
     [[nodiscard]] QString anchorBoxLabel() const { return anchorBoxLabel_; }
+    // Display-only export crop in the coordinates of the displayed image.
+    static constexpr const char* kExportCropColour = "#ffd36a";
+    void setExportCropBox(std::optional<QRect> box);
+    [[nodiscard]] QRect visibleFrameRegion() const;
     // Frame coordinates. The detection mask (Feature-11), drawn hatched, and
     // the corners of a shape being drawn (Feature-15), joined by a line.
     void setMask(std::vector<QPolygon> mask);
@@ -154,6 +158,7 @@ private:
     QPointF stabilizedBorderShift_{0.0, 0.0};
     std::optional<QRect> anchorBox_;
     QString anchorBoxLabel_;
+    std::optional<QRect> exportCropBox_;
     bool foundValid_{false};
     std::vector<QPolygon> mask_;
     std::vector<QPoint> pending_;

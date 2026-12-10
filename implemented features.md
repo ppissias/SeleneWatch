@@ -4269,3 +4269,43 @@ The initial interval is five seconds and the capture window is one second. The b
 
 - The time-lapse suite checks pixel coordinates for one-frame and multi-frame stacks, the brightness and capture UTC in the SER export, and the original samples and UTC in the optional raw bursts. It also replays the archived Moon and planet recordings.
 - All 28 CTest suites passed. The Windows desktop test selected **Fixed camera**, captured stacks, exported MP4 and rebuilt it through **Re-sharpen**, then switched to **Moon** to replay a lunar recording.
+
+---
+
+## Feature-70 — Zoomed crop export for animated GIFs (and video) in Re-sharpen
+
+*Proposed on 10 December 2026 following Saturn + Titan time-lapse re-processing.*
+
+On small planetary targets (such as Saturn and its moons occupying ~150×100 pixels inside a 1280×960 sensor) or individual lunar craters, a full-frame animated GIF is either tiny and hard to see or bloated with empty black sky. Observers want to zoom into the preview to the exact framing they like, draw a crop box around the planet/moons or crater, and export a clean zoomed animated GIF directly.
+
+### Recommended architecture (direct from `sharpened/*.fits`, not dependent on SER export)
+
+Rather than requiring an extra post-SER conversion step, run zoomed-crop GIF export directly inside **Re-sharpen & rebuild time-lapse** (`5. Export (MP4 / GIF / SER)`):
+- **Higher precision & less disk use:** Exporting from linear float `sharpened/*.fits` avoids writing a large intermediate `.ser` file and applies tone-mapping, dual-region stretching, and brightness levelling at full 32-bit float precision before scaling and 2-pass FFmpeg palette quantization.
+- **Fast iteration:** Paired with **Rebuild video only (reuse `sharpened/`)**, adjusting the crop box, zoom scale, or frame rate re-generates a zoomed GIF in ~1–2 seconds without re-aligning or re-sharpening.
+- **Evidence preserved:** Full-frame `stacks/*.fits`, `sharpened/*.fits`, and optional `timelapse.ser` always remain untouched full-frame evidence; the export crop applies only to the derivative GIF (and optionally MP4 if chosen).
+
+### Proposed work
+
+1. **Interactive export crop & zoom controls in `ResharpenDialog` (`5. Export`)** ([src/ui/resharpen_dialog.cpp](src/ui/resharpen_dialog.cpp)):
+   - Add **Draw export crop** (drags a crop rectangle on the synchronized preview at any zoom level, using re-aligned coordinates when Re-align is active), **Use current view** (one-click crop to the currently visible zoomed viewport), and **Clear crop**.
+   - Display the export crop box distinctly on the preview (for example, a clean dashed border with an `Export crop` legend entry, never baked into exported pixels) along with its pixel dimensions (`W×H px`).
+   - Add an output **Zoom / scale** selector for cropped exports (`1×`, `2×`, `3×`, `4×`, or fit-to-width such as `640 px`) with choice of crisp upscaling (`Lanczos` default, or `Nearest` for pixel-exact inspection), and a **Quick export GIF** action (or checkbox scope: apply crop to `GIF only` vs `MP4 & GIF`).
+2. **Cropped & scaled export pipeline** ([src/timelapse/timelapse_settings.h](src/timelapse/timelapse_settings.h), [src/timelapse/video_exporter.cpp](src/timelapse/video_exporter.cpp)):
+   - Add optional `exportCrop` (`std::optional<QRect>`), `exportScale` (`double`, default `1.0`), and `cropGifOnly` (`bool`) to `VideoToneSettings` (persisted in `sharpening_profile.json` for reproducibility).
+   - Compute auto-stretch, brightness levelling, and dual-region target masks on the full valid overlap first so cropping tight around a planet + moon never shifts the sky-floor estimate or white point, then crop to `exportCrop` (intersected with valid overlap when `Crop to valid overlap` is enabled) and scale before encoding the 2-pass palette GIF (and MP4 when selected).
+3. **Optional future reuse for event SER clips:** Share the same cropped-and-scaled FFmpeg GIF helper so a future "Export zoomed GIF…" action from clip review can reuse one implementation without duplicating encoding logic.
+
+### Validation and acceptance
+
+- Unit test in `tests/timelapse_tests.cpp` verifying that exporting a zoomed `200×120` crop at `3×` scale produces a `600×360` animated GIF with consistent tone-mapping (unchanged sky floor / planet white point compared to full-frame export) while keeping `sharpened/*.fits` and `timelapse.ser` full-frame.
+- UI test in `tests/ui_tests.cpp` verifying **Draw export crop**, **Use current view**, **Clear crop**, and `Rebuild video only` GIF regeneration.
+- Real-data check on a Saturn + Titan time-lapse producing a crisp, lightweight zoomed looping GIF showing Saturn, rings, and Titan.
+
+### Implementation and verification
+
+- **Draw export crop** uses the After preview at any zoom. **Use current view** captures its visible pixels. The controls save a full-FITS rectangle that follows the output coordinate system after alignment. GIF is the default crop scope and MP4 can be included. Existing overlap rules still apply to SER.
+- The scaling choices are 1× through 4× and fit to 640 pixels wide. Lanczos is the default and Nearest preserves pixel boundaries. Cropped exports support up to 4096 pixels per side. The selected rectangle, scale, filter and scope are saved in the run profile.
+- The exporter uses the original processing area to set black and white levels, match brightness and build the target mask. It applies the crop and resize to the tone-mapped float pixels before quantizing the result for FFmpeg.
+- Automated tests compare the zoomed pixels with the corresponding part of the full-frame tone map, verify a 600 × 360 GIF and cropped MP4, and check original FITS bytes and SER output. The offscreen dialog test draws at 400%, uses the current view, clears a crop and rebuilds a GIF from existing FITS stacks. All 28 CTest suites and the Windows desktop end-to-end checks passed.
+- An archived Saturn and Titan session produced a 660 × 376 looping GIF from a 165 × 94 pixel crop. The GIF contains 35 frames, plays at 12 fps and is 501120 bytes. Saturn's ring and Titan are visible. This replay used the saved sharpness filter and dual-region tone settings.

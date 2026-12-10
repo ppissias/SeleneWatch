@@ -52,6 +52,7 @@
 #include <QtGui/QDesktopServices>
 #include <QtGui/QFontDatabase>
 #include <QtGui/QHelpEvent>
+#include <QtGui/QImageReader>
 #include <QtGui/QWheelEvent>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
@@ -3412,6 +3413,38 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
         dlgSer->setChecked(true);
         QVERIFY(dlgStretchSer->isVisibleTo(&dlg));
 
+        auto* drawCrop = dlg.findChild<QToolButton*>("resharpenDrawExportCrop");
+        auto* useView = dlg.findChild<QToolButton*>("resharpenUseCurrentView");
+        auto* clearCrop = dlg.findChild<QToolButton*>("resharpenClearExportCrop");
+        auto* cropStatus = dlg.findChild<QLabel*>("resharpenExportCropStatus");
+        auto* scale = dlg.findChild<QComboBox*>("resharpenExportScale");
+        auto* writeGif = dlg.findChild<QCheckBox*>("resharpenWriteGif");
+        QVERIFY(drawCrop && useView && clearCrop && cropStatus && scale && writeGif);
+        QVERIFY(!clearCrop->isEnabled());
+        zoom400->click();
+        const QRect view = afterView->visibleFrameRegion();
+        QVERIFY(view.width() > 25 && view.height() > 25);
+        const QPointF from(view.x() + 5.5, view.y() + 5.5);
+        const QPointF to = from + QPointF(19, 15);
+        const auto start = afterView->frameToWidget(from);
+        const auto end = afterView->frameToWidget(to);
+        QVERIFY(start && end);
+        drawCrop->click();
+        QCOMPARE(afterView->dragMode(), PreviewWidget::DragMode::Region);
+        QCOMPARE(beforeView->dragMode(), PreviewWidget::DragMode::Pan);
+        QTest::mousePress(afterView, Qt::LeftButton, Qt::NoModifier, start->toPoint());
+        QTest::mouseMove(afterView, end->toPoint());
+        QTest::mouseRelease(afterView, Qt::LeftButton, Qt::NoModifier, end->toPoint());
+        QVERIFY(!drawCrop->isChecked() && clearCrop->isEnabled());
+        QVERIFY(cropStatus->text().startsWith("20 × 16 px crop"));
+        clearCrop->click();
+        QVERIFY(!clearCrop->isEnabled());
+        const QRect visible = afterView->visibleFrameRegion();
+        useView->click();
+        QVERIFY(clearCrop->isEnabled());
+        scale->setCurrentIndex(scale->findData(3.0));
+        writeGif->setChecked(true);
+
         rebuildOnly->setChecked(true);
         applyBtn->click();
         QTRY_VERIFY_WITH_TIMEOUT(statusLbl->text().startsWith("Done:"), 15000);
@@ -3420,7 +3453,14 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
         const QDir rebuiltDir(QDir(sessionDir).filePath(vidDirs.first()));
         QVERIFY(QFileInfo::exists(rebuiltDir.filePath("timelapse.mp4")));
         QVERIFY(QFileInfo::exists(rebuiltDir.filePath("timelapse.ser")));
+        QCOMPARE(QImageReader(rebuiltDir.filePath("timelapse.gif")).size(), visible.size() * 3);
+        QVERIFY(loadProfileJson(rebuiltDir.filePath("sharpening_profile.json"), ls, lv, perr));
+        QCOMPARE(lv.exportCrop, std::optional<QRect>(visible.translated(40, 40)));
+        QCOMPARE(lv.exportScale, 3.0);
         QCOMPARE(QFileInfo(origMp4).lastModified(), origMtime);
+        clearCrop->click();
+        writeGif->setChecked(false);
+        zoomFit->click();
 
         // Verify post-capture stack re-alignment controls: Feature box + Auto multi-point
         // live After preview, rebuildVideoOnly auto-disable, and Save re-aligned FITS stacks.

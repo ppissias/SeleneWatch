@@ -188,6 +188,15 @@ void computeAutoStretchLevels(const FitsImage& image, double& outBlack, double& 
 [[nodiscard]] bool resolveStretchLevels(const FitsImage& refImage, const VideoToneSettings& tone,
     const QRect& crop, double& outBlack, double& outWhite, std::array<double, 3>& outChannelBlack);
 
+// Optional framing applied after tone mapping and before conversion to 8 bits.
+// The crop is in full FITS coordinates and size is the encoded frame size.
+struct VideoExportFraming
+{
+    QRect crop;
+    QSize size;
+    bool nearest{false};
+};
+
 // Tone-maps a linear float FitsImage into an 8-bit QImage (Format_RGB888 or
 // Format_Grayscale8) for live thumbnails or FFmpeg video export.
 // When reference is non-null and levelling != Off, equalizes brightness (and
@@ -204,7 +213,8 @@ void computeAutoStretchLevels(const FitsImage& image, double& outBlack, double& 
     BrightnessLevellingMode levelling = BrightnessLevellingMode::Off,
     bool alignedPixels = true,
     const std::array<double, 3>* channelBlack = nullptr,
-    const VideoToneSettings* toneOpts = nullptr);
+    const VideoToneSettings* toneOpts = nullptr,
+    const VideoExportFraming* framing = nullptr);
 
 // Converts a linear float FitsImage into a lossless Frame for SER export
 // (Mono16 16-bit for mono stacks, RGB888 for colour stacks), sharing the same

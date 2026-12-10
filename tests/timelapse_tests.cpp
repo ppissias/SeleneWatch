@@ -34,6 +34,7 @@
 #include <QtCore/QRegularExpression>
 #include <QtCore/QThread>
 #include <QtGui/QColor>
+#include <QtGui/QImageReader>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QThread>
 #include <QtCore/QTimeZone>
@@ -239,6 +240,7 @@ private slots:
     void twoPassPhaseCorrelationAndSigmaClipping();
     void planetCentroidAndMoonAnchorAlignment();
     void fixedCameraPreservesSceneMovementAndBrightness();
+    void croppedVideoKeepsFullFrameToneAndEvidence();
     void linearSharpeningPreservesLinearity();
     void perPeriodCapAndParallelOverlapWithoutSkips();
     void overloadPreCaptureSkipGateAndMemoryBound();
@@ -851,6 +853,108 @@ void TimelapseTests::fixedCameraPreservesSceneMovementAndBrightness()
     keptRaw.data.resize(original.frameBytes());
     QVERIFY2(original.readFrame(1, keptRaw, serError), serError.c_str());
     QVERIFY(keptRaw.data == second->data);
+}
+
+void TimelapseTests::croppedVideoKeepsFullFrameToneAndEvidence()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QVERIFY(QDir().mkpath(tmp.filePath("sharpened")));
+    const QDir fits(tmp.filePath("sharpened"));
+    constexpr int width = 320;
+    constexpr int height = 240;
+    const QRect crop(60, 40, 200, 120);
+    const QRect full(0, 0, width, height);
+
+    auto makeStack = [&](float transmission, int second) {
+        FitsImage image;
+        image.width = width;
+        image.height = height;
+        image.channels = 1;
+        image.meta.targetPreset = "planet";
+        image.meta.qualityScore = transmission;
+        image.meta.dateObs = utcPoint(second);
+        image.meta.dateEnd = image.meta.dateObs;
+        image.pixels = makeLunarCraterField(width, height);
+        for (auto& sample : image.pixels) sample *= transmission;
+        return image;
+    };
+    const FitsImage reference = makeStack(1.0f, 0);
+    const FitsImage dim = makeStack(0.65f, 1);
+    QString error;
+    QVERIFY2(writeFitsFloat(fits.filePath("01.fits"), reference, error), qPrintable(error));
+    QVERIFY2(writeFitsFloat(fits.filePath("02.fits"), dim, error), qPrintable(error));
+    const auto bytes = [](const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    const QByteArray originalFits = bytes(fits.filePath("01.fits"));
+    QVERIFY(!originalFits.isEmpty());
+
+    VideoToneSettings tone;
+    tone.writeGif = true;
+    tone.writeSer = true;
+    tone.regionMaskMode = RegionMaskMode::ManualEllipse;
+    tone.manualRegion = QRect(128, 85, 67, 55);
+    tone.brightnessMode = BrightnessLevellingMode::PlanetTarget;
+    const auto unframed = exportTimelapseFromFits(fits.path(), tmp.filePath("original"), tone);
+    QVERIFY2(unframed.ok, qPrintable(unframed.error));
+    const QByteArray originalSer = bytes(unframed.serPath);
+    QVERIFY(!originalSer.isEmpty());
+
+    tone.exportCrop = crop;
+    tone.exportScale = 3.0;
+    tone.exportNearest = true;
+    const auto framing = croppedVideoFraming(tone, full, false);
+    QCOMPARE(framing.crop, crop);
+    QCOMPARE(framing.size, QSize(600, 360));
+    // At 3× nearest, every output pixel must come from the corresponding
+    // already-tone-mapped full-frame pixel, even with levelling and the mask on.
+    double black = 0, white = 1;
+    std::array<double, 3> channelBlack{};
+    (void)resolveStretchLevels(reference, tone, full, black, white, channelBlack);
+    const QImage base = toneMapFitsToImage(dim, black, white, tone.gamma, 1.0, full, 0,
+        &reference, tone.brightnessMode, false, nullptr, &tone);
+    const QImage enlarged = toneMapFitsToImage(dim, black, white, tone.gamma, 1.0, full, 0,
+        &reference, tone.brightnessMode, false, nullptr, &tone, &framing);
+    QCOMPARE(enlarged, base.copy(crop).scaled(framing.size, Qt::IgnoreAspectRatio, Qt::FastTransformation));
+
+    QString rebuiltDir;
+    const auto zoomed = resharpenTimelapseSession(tmp.path(), {}, SharpeningSettings{}, tone, true, rebuiltDir);
+    QVERIFY2(zoomed.ok, qPrintable(zoomed.error));
+    QCOMPARE(zoomed.stacksUsed, 2);
+    QImageReader gif(zoomed.gifPath);
+    QCOMPARE(gif.size(), QSize(600, 360));
+    QVERIFY(!gif.read().isNull());
+    QVERIFY(!gif.read().isNull());
+    QCOMPARE(bytes(zoomed.serPath), originalSer);
+    QCOMPARE(bytes(fits.filePath("01.fits")), originalFits);
+    QVERIFY(!QDir(QDir(rebuiltDir).filePath("sharpened")).exists());
+
+    SharpeningSettings savedSharp;
+    VideoToneSettings savedTone;
+    QVERIFY2(loadProfileJson(QDir(rebuiltDir).filePath("sharpening_profile.json"), savedSharp, savedTone, error),
+        qPrintable(error));
+    QCOMPARE(savedTone, tone);
+
+    tone.cropGifOnly = false;
+    tone.exportWidth = 640;
+    const QRect overlap(70, 50, 180, 96);
+    const auto clipped = croppedVideoFraming(tone, overlap, true);
+    QCOMPARE(clipped.crop, overlap);
+    QCOMPARE(clipped.size, QSize(640, 340));
+    const auto dual = exportTimelapseFromFits(fits.path(), tmp.filePath("cropped-both"), tone, overlap);
+    QVERIFY2(dual.ok, qPrintable(dual.error));
+    QCOMPARE(QImageReader(dual.gifPath).size(), QSize(640, 341));
+    QProcess inspect;
+    inspect.start(findFfmpegExecutable(), {"-hide_banner", "-i", dual.mp4Path, "-f", "null", "-"});
+    QVERIFY(inspect.waitForFinished(15000));
+    QVERIFY(inspect.readAllStandardError().contains("640x340"));
+
+    tone.exportCrop = QRect(0, 0, 10, 10);
+    const auto outside = exportTimelapseFromFits(fits.path(), tmp.filePath("outside"), tone, overlap);
+    QVERIFY(!outside.ok);
+    QVERIFY(outside.error.contains("export crop"));
 }
 
 void TimelapseTests::perPeriodCapAndParallelOverlapWithoutSkips()

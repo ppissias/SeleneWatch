@@ -47,6 +47,8 @@
 
 namespace {
 
+constexpr int kFitExportWidth = 640;
+
 QWidget* makeSliderRow(QWidget* parent, QDoubleSpinBox* spin, QSlider*& outSlider,
     const QString& sliderObjectName, double sliderMin, double sliderMax, double scale)
 {
@@ -980,11 +982,56 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     rebuildVideoOnly_->setToolTip("Re-encodes the video directly from the existing sharpened/ FITS stacks without "
         "re-running sharpening.");
 
+    auto* cropRow = new QHBoxLayout();
+    drawExportCropBtn_ = new QToolButton(exportBox);
+    drawExportCropBtn_->setObjectName("resharpenDrawExportCrop");
+    drawExportCropBtn_->setText("Draw export crop");
+    drawExportCropBtn_->setCheckable(true);
+    drawExportCropBtn_->setToolTip("Drag a box on After at any zoom. Right- or middle-drag to pan while drawing.");
+    useCurrentViewBtn_ = new QToolButton(exportBox);
+    useCurrentViewBtn_->setObjectName("resharpenUseCurrentView");
+    useCurrentViewBtn_->setText("Use current view");
+    useCurrentViewBtn_->setToolTip("Use the part of the After image visible at the current zoom and pan.");
+    clearExportCropBtn_ = new QToolButton(exportBox);
+    clearExportCropBtn_->setObjectName("resharpenClearExportCrop");
+    clearExportCropBtn_->setText("Clear crop");
+    cropRow->addWidget(drawExportCropBtn_);
+    cropRow->addWidget(useCurrentViewBtn_);
+    cropRow->addWidget(clearExportCropBtn_);
+    cropRow->addStretch(1);
+
+    exportCropOptions_ = new QWidget(exportBox);
+    auto* cropForm = new QFormLayout(exportCropOptions_);
+    cropForm->setContentsMargins(0, 0, 0, 0);
+    exportScale_ = new QComboBox(exportCropOptions_);
+    exportScale_->setObjectName("resharpenExportScale");
+    for (int scale = 1; scale <= 4; ++scale) exportScale_->addItem(QString("%1×").arg(scale), double(scale));
+    exportScale_->addItem(QString("Fit to %1 px wide").arg(kFitExportWidth), -double(kFitExportWidth));
+    exportSampling_ = new QComboBox(exportCropOptions_);
+    exportSampling_->setObjectName("resharpenExportSampling");
+    exportSampling_->addItem("Lanczos", false);
+    exportSampling_->addItem("Nearest", true);
+    exportCropScope_ = new QComboBox(exportCropOptions_);
+    exportCropScope_->setObjectName("resharpenExportCropScope");
+    exportCropScope_->addItem("GIF only", true);
+    exportCropScope_->addItem("MP4 and GIF", false);
+    exportCropScope_->setToolTip("Applies the crop to the selected formats. SER uses its existing overlap setting.");
+    exportCropStatus_ = new QLabel(exportCropOptions_);
+    exportCropStatus_->setObjectName("resharpenExportCropStatus");
+    exportCropStatus_->setWordWrap(true);
+    cropForm->addRow("Zoom / scale", exportScale_);
+    cropForm->addRow("Scaling filter", exportSampling_);
+    cropForm->addRow("Apply crop to", exportCropScope_);
+    cropForm->addRow(exportCropStatus_);
+    exportCropOptions_->hide();
+
     exportForm->addRow(checkboxRowWithHelp(cropOverlap_, exportBox));
     exportForm->addRow("Frame rate", fps_);
     exportForm->addRow("Formats", fmtRow);
     exportForm->addRow(stretchSerRow_);
     exportForm->addRow(checkboxRowWithHelp(rebuildVideoOnly_, exportBox));
+    exportForm->addRow(cropRow);
+    exportForm->addRow(exportCropOptions_);
     ctrlCol->addWidget(exportSection_);
 
     ctrlCol->addStretch(1);
@@ -1053,32 +1100,38 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         updateRealignControls();
         updatePreview();
     });
-    connect(drawFeatureBoxBtn_, &QToolButton::toggled, this, [this](bool on) {
-        if (on && drawRegionBtn_ && drawRegionBtn_->isChecked())
-        {
-            const QSignalBlocker br(drawRegionBtn_);
-            drawRegionBtn_->setChecked(false);
-        }
-        beforeView_->setDragMode(on ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
-        afterView_->setDragMode(PreviewWidget::DragMode::Pan);
-        if (on) beforeView_->setDragColour(QColor(PreviewWidget::kLockColour));
+    const auto drawButtons = {drawFeatureBoxBtn_, drawRegionBtn_, drawExportCropBtn_};
+    for (QToolButton* button : drawButtons)
+    {
+        connect(button, &QToolButton::toggled, this, [this, button](bool on) {
+            if (on)
+            {
+                for (QToolButton* other : {drawFeatureBoxBtn_, drawRegionBtn_, drawExportCropBtn_})
+                {
+                    if (other == button) continue;
+                    const QSignalBlocker block(other);
+                    other->setChecked(false);
+                }
+            }
+            updatePreviewDragTools();
+        });
+    }
+    connect(useCurrentViewBtn_, &QToolButton::clicked, this, [this] {
+        setExportCropFromPreview(afterView_->visibleFrameRegion());
     });
-    connect(drawRegionBtn_, &QToolButton::toggled, this, [this](bool on) {
-        if (on && drawFeatureBoxBtn_ && drawFeatureBoxBtn_->isChecked())
-        {
-            const QSignalBlocker bf(drawFeatureBoxBtn_);
-            drawFeatureBoxBtn_->setChecked(false);
-        }
-        const bool afterOnly = isRealignActive();
-        beforeView_->setDragMode((on && !afterOnly) ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
-        afterView_->setDragMode(on ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
-        if (on)
-        {
-            const QColor col("#5ae1ff");
-            if (!afterOnly) beforeView_->setDragColour(col);
-            afterView_->setDragColour(col);
-        }
+    connect(clearExportCropBtn_, &QToolButton::clicked, this, [this] {
+        drawExportCropBtn_->setChecked(false);
+        exportCrop_.reset();
+        updateExportCropControls();
     });
+    for (QComboBox* option : {exportScale_, exportSampling_, exportCropScope_})
+        connect(option, &QComboBox::currentIndexChanged, this, [this] {
+            if (!updating_) updateExportCropControls();
+        });
+    for (QCheckBox* format : {writeMp4_, writeGif_})
+        connect(format, &QCheckBox::toggled, this, [this] {
+            if (!updating_) updateExportCropControls();
+        });
     connect(clearRegionBtn_, &QToolButton::clicked, this, [this] {
         manualRegion_.reset();
         updateToneControls();
@@ -1127,7 +1180,9 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         updatePreview();
     });
     connect(afterView_, &PreviewWidget::regionSelected, this, [this](QRect region) {
-        if (drawRegionBtn_ && drawRegionBtn_->isChecked())
+        if (drawExportCropBtn_->isChecked())
+            setExportCropFromPreview(region);
+        else if (drawRegionBtn_->isChecked())
             handleManualRegionDrawn(region);
     });
 
@@ -1394,6 +1449,18 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
     updateSharpeningControls();
     updateQualityFilterControls();
     cropOverlap_->setChecked(tone.cropToOverlap);
+    exportCrop_ = tone.exportCrop;
+    const double zoom = tone.exportWidth > 0 ? -double(tone.exportWidth) : tone.exportScale;
+    int scaleIndex = exportScale_->findData(zoom);
+    if (scaleIndex < 0)
+    {
+        exportScale_->addItem(tone.exportWidth > 0 ? QString("Fit to %1 px wide").arg(tone.exportWidth)
+            : QString("%1×").arg(tone.exportScale), zoom);
+        scaleIndex = exportScale_->count() - 1;
+    }
+    exportScale_->setCurrentIndex(scaleIndex);
+    exportSampling_->setCurrentIndex(tone.exportNearest ? 1 : 0);
+    exportCropScope_->setCurrentIndex(tone.cropGifOnly ? 0 : 1);
     fps_->setValue(tone.fps);
     writeMp4_->setChecked(tone.writeMp4);
     writeGif_->setChecked(tone.writeGif);
@@ -1413,6 +1480,7 @@ void ResharpenDialog::openSession(const QString& sessionDir)
 
     sessionOverlap_.reset();
     manualRegion_.reset();
+    exportCrop_.reset();
     bool loadedProfile = false;
     const QString profFile = QDir(sessionDir_).filePath("sharpening_profile.json");
     if (QFileInfo::exists(profFile))
@@ -1447,6 +1515,7 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     }
     drawFeatureBoxBtn_->setChecked(false);
     drawRegionBtn_->setChecked(false);
+    drawExportCropBtn_->setChecked(false);
     beforeView_->setAnchorBox(std::nullopt);
     afterView_->setAnchorBox(std::nullopt);
     beforeView_->setDetectionOverlay({}, {});
@@ -1554,6 +1623,7 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     applyBtn_->setEnabled(!stackFiles_.empty());
     updateToneControls();
     updateSharpeningControls();
+    updateExportCropControls();
 }
 
 void ResharpenDialog::loadSelectedStack()
@@ -1669,6 +1739,12 @@ VideoToneSettings ResharpenDialog::currentTone() const
         }
     }
     v.cropToOverlap = cropOverlap_->isChecked();
+    v.exportCrop = exportCrop_;
+    const double zoom = exportScale_->currentData().toDouble();
+    if (zoom < 0) v.exportWidth = static_cast<int>(-zoom);
+    else v.exportScale = zoom;
+    v.exportNearest = exportSampling_->currentData().toBool();
+    v.cropGifOnly = exportCropScope_->currentData().toBool();
     v.fps = fps_->value();
     v.writeMp4 = writeMp4_->isChecked();
     v.writeGif = writeGif_->isChecked();
@@ -1904,6 +1980,7 @@ void ResharpenDialog::updatePreview()
         beforeView_->setDetectionOverlay({}, {});
         afterView_->setDetectionOverlay({}, {});
     }
+    updateExportCropControls();
 }
 
 void ResharpenDialog::syncPreviewView(PreviewWidget* target, bool fitToWindow, double zoom, QPointF pan)
@@ -2250,17 +2327,74 @@ void ResharpenDialog::updateRealignControls()
     {
         rebuildVideoOnly_->setEnabled(true);
     }
-    if (drawRegionBtn_ && drawRegionBtn_->isChecked())
-    {
-        const bool afterOnly = isRealignActive();
-        beforeView_->setDragMode(afterOnly ? PreviewWidget::DragMode::Pan : PreviewWidget::DragMode::Region);
-        afterView_->setDragMode(PreviewWidget::DragMode::Region);
-    }
+    updatePreviewDragTools();
     updateToneControls();
+}
+
+void ResharpenDialog::updatePreviewDragTools()
+{
+    const bool feature = drawFeatureBoxBtn_->isChecked();
+    const bool targetRegion = drawRegionBtn_->isChecked();
+    const bool exportRegion = drawExportCropBtn_->isChecked();
+    const bool drawOnBefore = feature || (targetRegion && !isRealignActive());
+    beforeView_->setDragMode(drawOnBefore ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
+    afterView_->setDragMode(targetRegion || exportRegion ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
+    if (drawOnBefore) beforeView_->setDragColour(QColor(PreviewWidget::kLockColour));
+    if (targetRegion || exportRegion)
+        afterView_->setDragColour(QColor(exportRegion ? PreviewWidget::kExportCropColour : PreviewWidget::kLockColour));
+}
+
+void ResharpenDialog::setExportCropFromPreview(const QRect& region)
+{
+    if (exportBusy_ || !loadedRaw_) return;
+    const QRect previewBounds(QPoint{}, afterView_->image().size());
+    const QRect clamped = region.intersected(previewBounds);
+    if (clamped.width() < 2 || clamped.height() < 2) return;
+    exportCrop_ = clamped.translated(lastPreviewCrop_.topLeft());
+    drawExportCropBtn_->setChecked(false);
+    updateExportCropControls();
+}
+
+void ResharpenDialog::updateExportCropControls()
+{
+    const QSize imageSize = afterView_->image().size();
+    const bool canDraw = !exportBusy_ && !imageSize.isEmpty();
+    drawExportCropBtn_->setEnabled(canDraw);
+    useCurrentViewBtn_->setEnabled(canDraw);
+    clearExportCropBtn_->setEnabled(!exportBusy_ && exportCrop_.has_value());
+    exportCropOptions_->setVisible(exportCrop_.has_value());
+    exportCropOptions_->setEnabled(!exportBusy_);
+
+    const QRect displayed(lastPreviewCrop_.topLeft(), imageSize);
+    const QRect shown = exportCrop_ ? exportCrop_->intersected(displayed) : QRect{};
+    const std::optional<QRect> box = shown.isEmpty() ? std::nullopt
+        : std::optional<QRect>(shown.translated(-displayed.topLeft()));
+    beforeView_->setExportCropBox(isRealignActive() ? std::nullopt : box);
+    afterView_->setExportCropBox(box);
+    if (!exportCrop_) return;
+
+    const VideoToneSettings tone = currentTone();
+    const auto gif = croppedVideoFraming(tone, displayed, false);
+    const auto mp4 = croppedVideoFraming(tone, displayed, true);
+    if (gif.crop.width() < 2 || gif.crop.height() < 2)
+        exportCropStatus_->setText("The crop is outside the visible stack area.");
+    else if (gif.size.isEmpty())
+        exportCropStatus_->setText(QString("Choose a smaller crop or scale (up to %1 px per side).")
+            .arg(VideoToneSettings::kMaxCroppedExportSide));
+    else
+    {
+        const QString dimensions = QString("%1 × %2 px crop → %3 × %4 px")
+            .arg(gif.crop.width()).arg(gif.crop.height()).arg(gif.size.width()).arg(gif.size.height());
+        exportCropStatus_->setText(tone.cropGifOnly || mp4.size == gif.size
+            ? dimensions : dimensions + QString(" (MP4: %1 × %2 px)").arg(mp4.size.width()).arg(mp4.size.height()));
+    }
 }
 
 void ResharpenDialog::setBusy(bool busy)
 {
+    exportBusy_ = busy;
+    if (busy) drawExportCropBtn_->setChecked(false);
+    updateExportCropControls();
     applyBtn_->setEnabled(!busy && !stackFiles_.empty());
     browseBtn_->setEnabled(!busy);
     stackCombo_->setEnabled(!busy);

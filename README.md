@@ -121,6 +121,8 @@ Choose **Fixed camera** under **Target preset** for sunsets, moving clouds, or a
 
 Every stack is kept as a 32-bit FITS file. Afterwards you can re-align (by feature box or automatic multi-point alignment), sharpen again with unsharp mask or 4-layer à trous wavelets, apply colour-preserving asinh or dual-region stretching (for example keeping Saturn's disc crisp while lifting its faint moons), level brightness across thin clouds, drop blurred or cloudy stacks (by their sharpness, compared with the stacks around them), check every dropped stack, and rebuild MP4, GIF, or lossless SER without capturing again.
 
+Draw an export crop in **Re-sharpen** to make a close-up GIF or MP4 of a planet and its moons or a region of the Moon. [Time-lapse instructions](MANUAL.md#improving-it-afterwards)
+
 ![SeleneWatch time-lapse imaging workflow diagram](docs/images/timelapse-infographic.jpg)
 
 *Diagram: how SeleneWatch builds a lunar or planetary time-lapse — interval bursts, sharpest-frame selection, alignment and stacking, and final video export.*

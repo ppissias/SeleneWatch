@@ -107,6 +107,8 @@ struct SharpeningSettings
 // rendering (and optional stretched SER), leaving FITS stacks untouched.
 struct VideoToneSettings
 {
+    static constexpr int kMaxCroppedExportSide = 4096;
+
     bool autoStretch{true};
     bool neutralizeBackground{true};
     double blackLevel{0.0};
@@ -131,6 +133,11 @@ struct VideoToneSettings
     double minQualityRatio{0.0}; // 0 keeps all stacks; >0 drops stacks below ratio * local/global median quality
     double keepBestPercent{100.0}; // KeepBestPct mode: 100 keeps all; <100 keeps sharpest N% of stacks
     bool cropToOverlap{true};
+    std::optional<QRect> exportCrop; // Full FITS coordinates after any re-alignment.
+    double exportScale{1.0};
+    int exportWidth{0}; // When set, fit the crop to this width instead of using exportScale.
+    bool exportNearest{false};
+    bool cropGifOnly{true};
     int fps{12};
     bool writeMp4{true};
     bool writeGif{false};

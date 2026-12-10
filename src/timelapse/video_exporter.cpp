@@ -129,6 +129,32 @@ std::vector<StackFilterDecision> evaluateStackQualityFilter(
     return out;
 }
 
+VideoExportFraming croppedVideoFraming(const VideoToneSettings& tone, const QRect& processingArea, bool mp4)
+{
+    VideoExportFraming out;
+    if (!tone.exportCrop) return out;
+    out.crop = processingArea.intersected(*tone.exportCrop);
+    out.nearest = tone.exportNearest;
+    if (out.crop.width() < 2 || out.crop.height() < 2) return out;
+
+    const double scale = tone.exportWidth > 0
+        ? static_cast<double>(tone.exportWidth) / out.crop.width() : tone.exportScale;
+    const double scaledW = out.crop.width() * scale;
+    const double scaledH = out.crop.height() * scale;
+    constexpr int limit = VideoToneSettings::kMaxCroppedExportSide;
+    if (!std::isfinite(scaledW) || !std::isfinite(scaledH)
+        || scaledW < 1 || scaledH < 1 || scaledW > limit || scaledH > limit) return out;
+    int w = static_cast<int>(std::lround(scaledW));
+    int h = static_cast<int>(std::lround(scaledH));
+    if (mp4)
+    {
+        w = std::max(2, w & ~1);
+        h = std::max(2, h & ~1);
+    }
+    out.size = QSize(w, h);
+    return out;
+}
+
 TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     const QString& outputDir,
     const VideoToneSettings& tone,
@@ -224,6 +250,17 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     crop.setWidth(std::max(2, crop.width() & ~1));
     crop.setHeight(std::max(2, crop.height() & ~1));
 
+    const bool cropMp4 = tone.exportCrop && tone.writeMp4 && !tone.cropGifOnly;
+    const bool cropGif = tone.exportCrop && tone.writeGif;
+    const VideoExportFraming mp4Framing = cropMp4 ? croppedVideoFraming(tone, crop, true) : VideoExportFraming{};
+    const VideoExportFraming gifFraming = cropGif ? croppedVideoFraming(tone, crop, false) : VideoExportFraming{};
+    if ((cropMp4 && mp4Framing.size.isEmpty()) || (cropGif && gifFraming.size.isEmpty()))
+    {
+        res.error = QString("Choose an export crop within the image or valid overlap and a size up to %1 px per side.")
+            .arg(VideoToneSettings::kMaxCroppedExportSide);
+        return res;
+    }
+
     // Pick the sharpest clear stack by measuring contrast span strictly inside crop
     // (one stack in RAM at a time), so heavy-cloud frames whose sensor noise inflated
     // qualityScore never steal the reference levels.
@@ -261,15 +298,14 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     const int passes = (tone.writeMp4 ? 1 : 0) + (tone.writeGif ? 1 : 0) + (tone.writeSer ? 1 : 0);
     int emitted = 0;
 
-    if (tone.writeMp4 || tone.writeGif)
-    {
+    const auto encode = [&](const QString& mp4Path, const QString& gifPath, const VideoExportFraming* framing) {
         // Stream one stack at a time into FFmpeg stdin so multi-hour sessions stay O(1) RAM.
         const auto produceFrame = [&](int i, QString& err) -> QImage {
             FitsImage img;
             if (!readFitsFloat(keptPaths[static_cast<size_t>(i)], img, err)) return {};
             const FitsImage* refPtr = (i == refIdx) ? &img : &refImg;
             QImage mapped = toneMapFitsToImage(img, black, white, tone.gamma, 1.0, crop, 0,
-                refPtr, tone.brightnessMode, alignedPixels, chBlackPtr, &tone);
+                refPtr, tone.brightnessMode, alignedPixels, chBlackPtr, &tone, framing);
             if (mapped.isNull())
             {
                 err = "could not tone-map FITS stack";
@@ -280,9 +316,12 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
             return mapped;
         };
 
-        if (!encodeStreamWithFfmpeg(total, produceFrame, crop.width(), crop.height(), mp4, gif, tone.fps, res.error, cancel))
-            return res;
-    }
+        const QSize size = framing ? framing->size : crop.size();
+        return encodeStreamWithFfmpeg(total, produceFrame, size.width(), size.height(), mp4Path, gifPath,
+            tone.fps, res.error, cancel, framing && !gifPath.isEmpty());
+    };
+    if (tone.writeMp4 && !encode(mp4, {}, cropMp4 ? &mp4Framing : nullptr)) return res;
+    if (tone.writeGif && !encode({}, gif, cropGif ? &gifFraming : nullptr)) return res;
 
     if (tone.writeSer)
     {

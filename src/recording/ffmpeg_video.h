@@ -54,14 +54,16 @@ using FrameProducer = std::function<QImage(int index, QString& err)>;
 
 // Encodes frameCount frames of srcW × srcH, made one at a time, into an MP4
 // (libopenh264, yuv420p) and/or a palette-optimized GIF, for each path that
-// is not empty. Stops when cancel is set.
+// is not empty. preserveGifSize keeps explicitly requested export dimensions
+// instead of applying the default GIF width limit. Stops when cancel is set.
 bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
     int srcW, int srcH,
     const QString& mp4Path,
     const QString& gifPath,
     int fps,
     QString& error,
-    std::atomic<bool>* cancel);
+    std::atomic<bool>* cancel,
+    bool preserveGifSize = false);
 
 // The same for frames already in memory.
 bool encodeImagesWithFfmpeg(const std::vector<QImage>& frames,

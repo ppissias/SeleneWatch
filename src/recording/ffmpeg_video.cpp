@@ -154,7 +154,8 @@ bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
     const QString& gifPath,
     int fps,
     QString& error,
-    std::atomic<bool>* cancel)
+    std::atomic<bool>* cancel,
+    bool preserveGifSize)
 {
     if (frameCount <= 0 || srcW <= 0 || srcH <= 0)
     {
@@ -216,21 +217,24 @@ bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
         QFile::remove(tmp);
 
         const QString statsMode = frameCount > 1 ? "diff" : "full";
-        const QString filter = QString(
-            "scale='min(800,iw)':-2:flags=lanczos,split[s0][s1];"
+        const int gifW = preserveGifSize ? srcW : evenW;
+        const int gifH = preserveGifSize ? srcH : evenH;
+        const QString scale = preserveGifSize ? QString{} : QStringLiteral("scale='min(800,iw)':-2:flags=lanczos,");
+        const QString filter = scale + QString(
+            "split[s0][s1];"
             "[s0]palettegen=stats_mode=%1[p];[s1][p]paletteuse=dither=floyd_steinberg").arg(statsMode);
         const QStringList args{
             "-y", "-hide_banner", "-loglevel", "error",
             "-f", "rawvideo",
             "-pixel_format", "rgb24",
-            "-video_size", QString("%1x%2").arg(evenW).arg(evenH),
+            "-video_size", QString("%1x%2").arg(gifW).arg(gifH),
             "-framerate", QString::number(safeFps),
             "-i", "pipe:0",
             "-vf", filter,
             "-loop", "0",
             tmp
         };
-        if (!runFfmpegPipeStream(ffmpegExe, args, frameCount, produceFrame, evenW, evenH, error, cancel))
+        if (!runFfmpegPipeStream(ffmpegExe, args, frameCount, produceFrame, gifW, gifH, error, cancel))
         {
             QFile::remove(tmp);
             return false;

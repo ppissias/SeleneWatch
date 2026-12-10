@@ -78,6 +78,9 @@ private:
     void updateRealignControls();
     void invalidateRealignCache();
     void handleManualRegionDrawn(QRect region);
+    void setExportCropFromPreview(const QRect& region);
+    void updateExportCropControls();
+    void updatePreviewDragTools();
     void setWorkflow(TimelapsePreset preset, bool fromUser, bool detectedFromSession = false);
     void rebuildBrightnessOptions(BrightnessLevellingMode preferred);
     void rebuildRealignOptions(StackRealignMode preferred);
@@ -113,6 +116,7 @@ private:
     QRect cachedBeforeCrop_;
     QRect lastPreviewCrop_;
     std::optional<QRect> manualRegion_;
+    std::optional<QRect> exportCrop_; // Full coordinates of the After stack.
 
     std::optional<QRect> realignBox_;
     int realignRefIndex_{-1};
@@ -226,6 +230,15 @@ private:
     QTableWidget* stackTable_{nullptr};
     bool updatingTable_{false};
     QCheckBox* cropOverlap_{nullptr};
+    QToolButton* drawExportCropBtn_{nullptr};
+    QToolButton* useCurrentViewBtn_{nullptr};
+    QToolButton* clearExportCropBtn_{nullptr};
+    QWidget* exportCropOptions_{nullptr};
+    QLabel* exportCropStatus_{nullptr};
+    QComboBox* exportScale_{nullptr};
+    QComboBox* exportSampling_{nullptr};
+    QComboBox* exportCropScope_{nullptr};
+    bool exportBusy_{false};
     QSpinBox* fps_{nullptr};
     QCheckBox* writeMp4_{nullptr};
     QCheckBox* writeGif_{nullptr};

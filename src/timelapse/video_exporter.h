@@ -46,10 +46,15 @@ struct TimelapseExportResult
     QString error;
 };
 
+// Resolves the selected crop against the processing area and computes the
+// requested output size. An empty size means no usable crop or too large.
+[[nodiscard]] VideoExportFraming croppedVideoFraming(const VideoToneSettings& tone,
+    const QRect& processingArea, bool mp4);
+
 // Reads sorted *.fits stacks from fitsDir, applies quality filtering, overlap
 // cropping, clear-reference selection, robust affine (or optional patchy-cloud)
 // brightness levelling, and session-wide stretch/gamma (for video export only),
-// then writes timelapse.mp4 / .gif into outputDir.
+// then crops and scales the selected derivative formats before encoding.
 [[nodiscard]] TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     const QString& outputDir,
     const VideoToneSettings& tone,

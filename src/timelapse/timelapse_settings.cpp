@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 const char* timelapsePresetName(TimelapsePreset preset)
 {
@@ -137,6 +138,10 @@ bool VideoToneSettings::valid() const
         && std::isfinite(outerDenoise) && outerDenoise >= 0.0 && outerDenoise <= 1.0
         && std::isfinite(minQualityRatio) && minQualityRatio >= 0.0 && minQualityRatio <= 0.99
         && std::isfinite(keepBestPercent) && keepBestPercent >= 1.0 && keepBestPercent <= 100.0
+        && (!exportCrop || (exportCrop->x() >= 0 && exportCrop->y() >= 0
+            && exportCrop->width() >= 2 && exportCrop->height() >= 2))
+        && std::isfinite(exportScale) && exportScale >= 1.0 && exportScale <= 4.0
+        && (exportWidth == 0 || (exportWidth >= 2 && exportWidth <= kMaxCroppedExportSide))
         && fps >= 1 && fps <= 60;
 }
 
@@ -282,6 +287,16 @@ QJsonObject toJson(const VideoToneSettings& v)
     obj["minQualityRatio"] = v.minQualityRatio;
     obj["keepBestPercent"] = v.keepBestPercent;
     obj["cropToOverlap"] = v.cropToOverlap;
+    if (v.exportCrop)
+    {
+        const QRect& crop = *v.exportCrop;
+        obj["exportCrop"] = QJsonObject{{"x", crop.x()}, {"y", crop.y()},
+            {"width", crop.width()}, {"height", crop.height()}};
+    }
+    obj["exportScale"] = v.exportScale;
+    obj["exportWidth"] = v.exportWidth;
+    obj["exportNearest"] = v.exportNearest;
+    obj["cropGifOnly"] = v.cropGifOnly;
     obj["fps"] = v.fps;
     obj["writeMp4"] = v.writeMp4;
     obj["writeGif"] = v.writeGif;
@@ -385,6 +400,18 @@ VideoToneSettings videoFromJson(const QJsonObject& obj)
         v.qualityFilterMode = QualityFilterMode::GlobalMedian;
     }
     v.cropToOverlap = obj["cropToOverlap"].toBool(v.cropToOverlap);
+    const QJsonObject crop = obj["exportCrop"].toObject();
+    const int cropX = crop["x"].toInt(-1);
+    const int cropY = crop["y"].toInt(-1);
+    const int cropW = crop["width"].toInt();
+    const int cropH = crop["height"].toInt();
+    if (cropX >= 0 && cropY >= 0 && cropW >= 2 && cropH >= 2
+        && cropX <= std::numeric_limits<int>::max() - cropW && cropY <= std::numeric_limits<int>::max() - cropH)
+        v.exportCrop = QRect(cropX, cropY, cropW, cropH);
+    v.exportScale = obj["exportScale"].toDouble(v.exportScale);
+    v.exportWidth = obj["exportWidth"].toInt(v.exportWidth);
+    v.exportNearest = obj["exportNearest"].toBool(v.exportNearest);
+    v.cropGifOnly = obj["cropGifOnly"].toBool(v.cropGifOnly);
     v.fps = obj["fps"].toInt(v.fps);
     v.writeMp4 = obj["writeMp4"].toBool(v.writeMp4);
     v.writeGif = obj["writeGif"].toBool(v.writeGif);

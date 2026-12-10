@@ -412,6 +412,8 @@ TimelapseSettings TimelapsePanel::settings() const
         }
     }
 
+    // Export crop is selected in Re-sharpen, where the stack framing is visible.
+    s.video.exportCrop.reset();
     s.video.writeMp4 = writeMp4_->isChecked();
     s.video.writeGif = writeGif_->isChecked();
     s.video.writeSer = writeSer_->isChecked();

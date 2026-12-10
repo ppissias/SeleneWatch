@@ -2904,13 +2904,27 @@ QImage toneMapFitsToImage(const FitsImage& image,
     BrightnessLevellingMode levelling,
     bool alignedPixels,
     const std::array<double, 3>* channelBlack,
-    const VideoToneSettings* toneOpts)
+    const VideoToneSettings* toneOpts,
+    const VideoExportFraming* framing)
 {
     if (!image.valid()) return {};
     const cv::Mat m = prepareLevelledFitsMat(image, black, white, brightnessScale, crop, reference, levelling, alignedPixels);
     cv::Mat scaled = applyToneMapping(m, black, white, gamma, crop, channelBlack, toneOpts);
 
-    if (maxLongSide > 0 && std::max(scaled.cols, scaled.rows) > maxLongSide)
+    if (framing)
+    {
+        const QRect local = framing->crop.translated(-crop.topLeft());
+        if (!QRect(0, 0, scaled.cols, scaled.rows).contains(local)) return {};
+        scaled = scaled(cv::Rect(local.x(), local.y(), local.width(), local.height()));
+        if (framing->size != local.size())
+        {
+            cv::Mat resized;
+            cv::resize(scaled, resized, cv::Size(framing->size.width(), framing->size.height()), 0, 0,
+                framing->nearest ? cv::INTER_NEAREST : cv::INTER_LANCZOS4);
+            scaled = std::move(resized);
+        }
+    }
+    else if (maxLongSide > 0 && std::max(scaled.cols, scaled.rows) > maxLongSide)
     {
         const double scale = static_cast<double>(maxLongSide) / std::max(scaled.cols, scaled.rows);
         const int nw = std::max(2, static_cast<int>(std::lround(scaled.cols * scale)));
