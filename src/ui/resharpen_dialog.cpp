@@ -555,7 +555,8 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     drawRegionBtn_->setObjectName("resharpenDrawRegion");
     drawRegionBtn_->setText("Draw region");
     drawRegionBtn_->setCheckable(true);
-    drawRegionBtn_->setToolTip("Drag on the Before or After preview to draw the inner target ellipse or box (e.g., around Saturn and its rings).");
+    drawRegionBtn_->setToolTip("Drag on the preview to draw the inner target ellipse or box (e.g., around Saturn and its rings). "
+        "When Re-align is active, drag on the re-aligned After pane so the zone stays locked on the aligned target across all stacks.");
     clearRegionBtn_ = new QToolButton(manualMaskRow_);
     clearRegionBtn_->setObjectName("resharpenClearRegion");
     clearRegionBtn_->setText("Clear");
@@ -619,8 +620,9 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     outerBlackOffset_->setDecimals(3);
     outerBlackOffset_->setSingleStep(0.005);
     outerBlackOffset_->setValue(0.0);
-    outerBlackOffset_->setToolTip("Optional extra black-floor shift applied only outside the mask so strongly stretched "
-        "sky stays dark around faint moons.");
+    outerBlackOffset_->setToolTip("Extra black-floor trim applied only outside the mask. The outer sky floor is already "
+        "matched automatically to the sky background (median + 3σ) so both zones blend seamlessly; raise slightly only "
+        "to suppress a faint residual planet halo or noisy sky grain.");
 
     outerDenoise_ = new QDoubleSpinBox(regionControlsBox_);
     outerDenoise_->setObjectName("resharpenOuterDenoise");
@@ -629,12 +631,14 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     outerDenoise_->setSingleStep(0.05);
     outerDenoise_->setValue(0.0);
     outerDenoise_->setToolTip("Optional light edge-preserving sky smoothing outside the target mask before outer asinh "
-        "stretching (0 = off). Keeps faint sky grain smooth while preserving point-like moons.");
+        "stretching (0 = off). Automatically scales to the measured sky noise so read grain smooths cleanly while keeping "
+        "point-like moons sharp.");
 
     showMaskOverlay_ = new QCheckBox("Show mask boundary overlay", regionControlsBox_);
     showMaskOverlay_->setObjectName("resharpenShowMaskOverlay");
     showMaskOverlay_->setToolTip("Draws the inner target boundary (cyan) and outer feather boundary (amber) on the "
-        "preview so you can tune threshold, margin, and feather accurately (display only, never exported).");
+        "preview so you can tune threshold, margin, and feather accurately (display only, never exported). When Re-align "
+        "is active on a shifted stack, the aligned overlay is shown on After only.");
 
     regForm->addRow("Target threshold", autoMaskRow_);
     regForm->addRow("Manual shape", manualMaskRow_);
@@ -866,13 +870,13 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
             const QSignalBlocker bf(drawFeatureBoxBtn_);
             drawFeatureBoxBtn_->setChecked(false);
         }
-        const auto mode = on ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan;
-        beforeView_->setDragMode(mode);
-        afterView_->setDragMode(mode);
+        const bool afterOnly = isRealignActive();
+        beforeView_->setDragMode((on && !afterOnly) ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
+        afterView_->setDragMode(on ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
         if (on)
         {
             const QColor col("#5ae1ff");
-            beforeView_->setDragColour(col);
+            if (!afterOnly) beforeView_->setDragColour(col);
             afterView_->setDragColour(col);
         }
     });
@@ -907,7 +911,8 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     connect(beforeView_, &PreviewWidget::regionSelected, this, [this](QRect region) {
         if (drawRegionBtn_ && drawRegionBtn_->isChecked())
         {
-            handleManualRegionDrawn(region);
+            if (!isRealignActive())
+                handleManualRegionDrawn(region);
             return;
         }
         if (!drawFeatureBoxBtn_->isChecked() || !loadedRaw_) return;
@@ -1639,7 +1644,11 @@ void ResharpenDialog::updatePreview()
         if (!ov.isNull())
         {
             const QRect box(0, 0, ov.width(), ov.height());
-            beforeView_->setDetectionOverlay(ov, box);
+            const bool shiftedFromBefore = realignActive && curIdx != refIdx;
+            if (shiftedFromBefore)
+                beforeView_->setDetectionOverlay({}, {});
+            else
+                beforeView_->setDetectionOverlay(ov, box);
             afterView_->setDetectionOverlay(ov, box);
         }
         else
@@ -1749,7 +1758,9 @@ void ResharpenDialog::updateToneControls()
         }
         else
         {
-            manualMaskStatus_->setText("Click Draw region and drag around the planet.");
+            manualMaskStatus_->setText(isRealignActive()
+                ? "Click Draw region and drag on After (re-aligned) around the planet."
+                : "Click Draw region and drag around the planet.");
         }
     }
 }
@@ -1994,6 +2005,13 @@ void ResharpenDialog::updateRealignControls()
     {
         rebuildVideoOnly_->setEnabled(true);
     }
+    if (drawRegionBtn_ && drawRegionBtn_->isChecked())
+    {
+        const bool afterOnly = isRealignActive();
+        beforeView_->setDragMode(afterOnly ? PreviewWidget::DragMode::Pan : PreviewWidget::DragMode::Region);
+        afterView_->setDragMode(PreviewWidget::DragMode::Region);
+    }
+    updateToneControls();
 }
 
 void ResharpenDialog::setBusy(bool busy)

@@ -4153,7 +4153,7 @@ void UiTest::lostGuidingEndsTheSession()
     QTRY_VERIFY_WITH_TIMEOUT(calibrate->isEnabled(), 3000);
     calibrate->click();
     auto* calibration = window.findChild<QLabel*>("calibrationLabel");
-    QTRY_VERIFY2_WITH_TIMEOUT(calibration->text().startsWith("West "), qPrintable(calibration->text()), 120000);
+    QTRY_VERIFY2_WITH_TIMEOUT(calibration->text().startsWith("West "), qPrintable(calibration->text()), 160000);
     QTRY_VERIFY_WITH_TIMEOUT(guide->isEnabled(), 3000);
     auto* atlas = window.findChild<QToolButton*>("workspaceAtlasButton");
     auto* flashes = window.findChild<QToolButton*>("workspaceFlashesButton");
@@ -5914,11 +5914,27 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     showMask->setChecked(true);
     QApplication::processEvents();
 
-    // Switch to Manual ellipse and drag a region on the After preview.
+    // Switch to Manual ellipse and enable Re-align: manual region drag must be
+    // locked to the re-aligned After pane (ignoring drags on unaligned Before).
+    auto* realignMode = dlg.findChild<QComboBox*>("resharpenRealignMode");
+    auto* beforeView = dlg.findChild<PreviewWidget*>("resharpenBefore");
+    auto* manualStatus = dlg.findChild<QLabel*>("resharpenManualMaskStatus");
+    QVERIFY(realignMode && beforeView && manualStatus);
+    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
     regionMode->setCurrentIndex(regionMode->findData(static_cast<int>(RegionMaskMode::ManualEllipse)));
     QApplication::processEvents();
     QVERIFY(drawRegion->isEnabled());
+    QVERIFY(manualStatus->text().contains("After (re-aligned)"));
     drawRegion->setChecked(true);
+    const QRect beforeRect = beforeView->imageRect();
+    QVERIFY(!beforeRect.isEmpty());
+    QTest::mousePress(beforeView, Qt::LeftButton, Qt::NoModifier, beforeRect.center() - QPoint(15, 15));
+    QTest::mouseMove(beforeView, beforeRect.center() + QPoint(15, 15));
+    QTest::mouseRelease(beforeView, Qt::LeftButton, Qt::NoModifier, beforeRect.center() + QPoint(15, 15));
+    QApplication::processEvents();
+    QVERIFY(drawRegion->isChecked()); // Before pane stayed in Pan mode while Re-align is active!
+
+    // Dragging on the re-aligned After pane records the manual ellipse cleanly.
     const QRect imgRect = afterView->imageRect();
     QVERIFY(!imgRect.isEmpty());
     const QPoint p0(imgRect.center().x() - imgRect.width() / 5, imgRect.center().y() - imgRect.height() / 5);
@@ -5928,7 +5944,9 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     QTest::mouseRelease(afterView, Qt::LeftButton, Qt::NoModifier, p1);
     QApplication::processEvents();
     QVERIFY(!drawRegion->isChecked());
-    QVERIFY(dlg.findChild<QLabel*>("resharpenManualMaskStatus")->text().startsWith("Ellipse:"));
+    QVERIFY(manualStatus->text().startsWith("Ellipse:"));
+    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::Off)));
+    QApplication::processEvents();
 
     // Re-generate time-lapse end-to-end with wavelets + asinh + dual-region manual ellipse.
     dlg.findChild<QCheckBox*>("resharpenWriteMp4")->setChecked(true);

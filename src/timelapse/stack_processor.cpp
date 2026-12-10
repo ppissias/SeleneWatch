@@ -856,6 +856,20 @@ cv::Mat buildSourceValidMask(const cv::Mat& lum)
     return valid;
 }
 
+// Erodes border-connected zero warp margins by kLanczosRadius so Lanczos-4
+// ringing near aligned borders never biases auto-stretch or sky-floor stats.
+cv::Mat buildInnerValidMask(const cv::Mat& lum)
+{
+    const cv::Mat valid = buildSourceValidMask(lum);
+    if (cv::countNonZero(valid) == lum.rows * lum.cols)
+        return valid;
+    cv::Mat eroded;
+    const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT,
+        cv::Size(2 * kLanczosRadius + 1, 2 * kLanczosRadius + 1));
+    cv::erode(valid, eroded, kernel, cv::Point(-1, -1), 1, cv::BORDER_CONSTANT, cv::Scalar(255));
+    return cv::countNonZero(eroded) >= 64 ? eroded : valid;
+}
+
 // Applies a 2x3 affine transform (forward or inverse map) with Lanczos-4 interpolation,
 // updates alignment telemetry + FITS headers, and computes the largest inscribed valid
 // overlap strictly inside both pre-existing and newly warped borders.
@@ -1894,19 +1908,30 @@ cv::Mat croppedView(const cv::Mat& m, const QRect& crop)
     return m;
 }
 
-std::vector<float> sampleLuminanceGrid(const cv::Mat& lum, int targetGrid = 96)
+std::vector<float> sampleLuminanceGrid(const cv::Mat& lum, int targetGrid = 96,
+    const cv::Mat* validMask = nullptr)
 {
     std::vector<float> samples;
     if (lum.empty()) return samples;
     const int stepY = std::max(1, lum.rows / targetGrid);
     const int stepX = std::max(1, lum.cols / targetGrid);
+    const bool useMask = validMask && !validMask->empty()
+        && validMask->rows == lum.rows && validMask->cols == lum.cols
+        && validMask->type() == CV_8UC1;
     samples.reserve(static_cast<size_t>((lum.rows + stepY - 1) / stepY)
         * static_cast<size_t>((lum.cols + stepX - 1) / stepX));
     for (int y = 0; y < lum.rows; y += stepY)
     {
         const float* row = lum.ptr<float>(y);
-        for (int x = 0; x < lum.cols; x += stepX) samples.push_back(row[x]);
+        const uint8_t* mRow = useMask ? validMask->ptr<uint8_t>(y) : nullptr;
+        for (int x = 0; x < lum.cols; x += stepX)
+        {
+            if (!mRow || mRow[x] != 0)
+                samples.push_back(row[x]);
+        }
     }
+    if (useMask && samples.size() < 16)
+        return sampleLuminanceGrid(lum, targetGrid, nullptr);
     return samples;
 }
 
@@ -2153,6 +2178,25 @@ void computeAutoStretchLevels(const FitsImage& image, double& outBlack, double& 
     if (!image.valid()) return;
 
     const cv::Mat cropped = croppedView(fitsToMat(image), crop);
+    const cv::Mat lum = matLuminance(cropped);
+    const cv::Mat valid = buildInnerValidMask(lum);
+
+    // 3x3 median peak rejects single hot pixels while accurately capturing
+    // small bright planets (e.g. Saturn occupying <0.1% of the frame) that
+    // the 99.9th percentile would miss.
+    auto robustWhite = [&](const cv::Mat& plane, double qHi, double loFloor) {
+        double peak = qHi;
+        if (plane.rows >= 3 && plane.cols >= 3)
+        {
+            cv::Mat med3;
+            cv::medianBlur(plane, med3, 3);
+            double medMax = 0.0;
+            cv::minMaxLoc(med3, nullptr, &medMax, nullptr, nullptr, valid);
+            peak = std::max(peak, medMax);
+        }
+        return std::clamp(peak, loFloor + 0.01, 1.0);
+    };
+
     if (image.channels == 3)
     {
         std::vector<cv::Mat> ch;
@@ -2162,11 +2206,12 @@ void computeAutoStretchLevels(const FitsImage& image, double& outBlack, double& 
         double maxSpan = 0.01;
         for (int c = 0; c < 3; ++c)
         {
-            std::vector<float> grid = sampleLuminanceGrid(ch[static_cast<size_t>(c)], 96);
+            std::vector<float> grid = sampleLuminanceGrid(ch[static_cast<size_t>(c)], 96, &valid);
             if (grid.empty()) continue;
             std::sort(grid.begin(), grid.end());
             b[static_cast<size_t>(c)] = std::clamp(quantileOfSorted(grid, 0.001), 0.0, 0.99);
-            w[static_cast<size_t>(c)] = std::clamp(quantileOfSorted(grid, 0.999), b[static_cast<size_t>(c)] + 0.01, 1.0);
+            const double qHi = quantileOfSorted(grid, 0.999);
+            w[static_cast<size_t>(c)] = robustWhite(ch[static_cast<size_t>(c)], qHi, b[static_cast<size_t>(c)]);
             maxSpan = std::max(maxSpan, w[static_cast<size_t>(c)] - b[static_cast<size_t>(c)]);
         }
         outBlack = std::min({b[0], b[1], b[2]});
@@ -2175,12 +2220,11 @@ void computeAutoStretchLevels(const FitsImage& image, double& outBlack, double& 
         return;
     }
 
-    const cv::Mat lum = matLuminance(cropped);
-    std::vector<float> grid = sampleLuminanceGrid(lum, 96);
+    std::vector<float> grid = sampleLuminanceGrid(lum, 96, &valid);
     if (grid.empty()) return;
     std::sort(grid.begin(), grid.end());
     outBlack = std::clamp(quantileOfSorted(grid, 0.001), 0.0, 0.99);
-    outWhite = std::clamp(quantileOfSorted(grid, 0.999), outBlack + 0.01, 1.0);
+    outWhite = robustWhite(lum, quantileOfSorted(grid, 0.999), outBlack);
     if (outChannelBlack) *outChannelBlack = {outBlack, outBlack, outBlack};
 }
 
@@ -2329,19 +2373,21 @@ cv::Mat buildRegionMaskMat(const cv::Mat& linearMat, const VideoToneSettings& to
     if (tone.regionMaskMode == RegionMaskMode::AutoBrightTarget)
     {
         const cv::Mat lum = matLuminance(linearMat);
+        const cv::Mat valid = buildInnerValidMask(lum);
         cv::Mat blurLum;
         cv::GaussianBlur(lum, blurLum, cv::Size(3, 3), 0.8);
-        std::vector<float> samples = sampleLuminanceGrid(blurLum);
+        std::vector<float> samples = sampleLuminanceGrid(blurLum, 96, &valid);
         std::sort(samples.begin(), samples.end());
         const double bg = quantileOfSorted(samples, 0.15);
         double hi = 0.0;
-        cv::minMaxLoc(blurLum, nullptr, &hi);
+        cv::minMaxLoc(blurLum, nullptr, &hi, nullptr, nullptr, valid);
         const double span = hi - bg;
         if (span < 1e-4) return {};
 
         const float thresh = static_cast<float>(bg + std::clamp(tone.autoMaskThreshold, 0.002, 0.5) * span);
         cv::Mat rawBin;
         cv::compare(blurLum, thresh, rawBin, cv::CMP_GE);
+        cv::bitwise_and(rawBin, valid, rawBin);
         const cv::Mat closeKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
         cv::morphologyEx(rawBin, rawBin, cv::MORPH_CLOSE, closeKernel);
 
@@ -2501,6 +2547,82 @@ cv::Mat applyStretchCurve(const cv::Mat& m, double black, double white, StretchC
     return scaled;
 }
 
+struct OuterSkyStats {
+    std::array<double, 3> median{0.0, 0.0, 0.0};
+    std::array<double, 3> sigma{0.0, 0.0, 0.0};
+    double lumSigma = 0.0;
+    bool valid = false;
+};
+
+// Measures per-channel outer sky median and robust MAD-sigma (1.4826 * MAD)
+// strictly outside the target mask and inside the valid (non-warp-border) area.
+OuterSkyStats measureOuterSkyStats(const cv::Mat& src, const cv::Mat& mask, const cv::Mat& validMask)
+{
+    OuterSkyStats out;
+    if (src.empty()) return out;
+    const int ch = src.channels();
+    const int stepY = std::max(1, src.rows / 96);
+    const int stepX = std::max(1, src.cols / 96);
+
+    auto collect = [&](bool requireOutsideMask) {
+        std::array<std::vector<float>, 3> vals;
+        const size_t est = static_cast<size_t>((src.rows + stepY - 1) / stepY)
+            * static_cast<size_t>((src.cols + stepX - 1) / stepX);
+        for (int c = 0; c < ch; ++c) vals[static_cast<size_t>(c)].reserve(est);
+        for (int y = 0; y < src.rows; y += stepY)
+        {
+            const float* sRow = src.ptr<float>(y);
+            const float* mRow = (!mask.empty() && requireOutsideMask) ? mask.ptr<float>(y) : nullptr;
+            const uint8_t* vRow = !validMask.empty() ? validMask.ptr<uint8_t>(y) : nullptr;
+            for (int x = 0; x < src.cols; x += stepX)
+            {
+                if (vRow && vRow[x] == 0) continue;
+                if (mRow && mRow[x] >= 0.05f) continue;
+                for (int c = 0; c < ch; ++c)
+                    vals[static_cast<size_t>(c)].push_back(sRow[x * ch + c]);
+            }
+        }
+        return vals;
+    };
+
+    auto vals = collect(/*requireOutsideMask=*/true);
+    if (vals[0].size() < 16)
+        vals = collect(/*requireOutsideMask=*/false);
+    if (vals[0].size() < 8)
+        return out;
+
+    auto medianOf = [](std::vector<float>& v) -> double {
+        const size_t mid = v.size() / 2;
+        std::nth_element(v.begin(), v.begin() + static_cast<ptrdiff_t>(mid), v.end());
+        return static_cast<double>(v[mid]);
+    };
+
+    std::vector<float> devs;
+    devs.reserve(vals[0].size());
+    for (int c = 0; c < ch; ++c)
+    {
+        auto& vc = vals[static_cast<size_t>(c)];
+        const double med = medianOf(vc);
+        devs.clear();
+        for (float v : vc) devs.push_back(static_cast<float>(std::abs(static_cast<double>(v) - med)));
+        const double mad = medianOf(devs);
+        out.median[static_cast<size_t>(c)] = med;
+        out.sigma[static_cast<size_t>(c)] = 1.4826 * mad;
+    }
+    if (ch == 1)
+    {
+        out.median[1] = out.median[2] = out.median[0];
+        out.sigma[1] = out.sigma[2] = out.sigma[0];
+        out.lumSigma = out.sigma[0];
+    }
+    else
+    {
+        out.lumSigma = 0.2126 * out.sigma[0] + 0.7152 * out.sigma[1] + 0.0722 * out.sigma[2];
+    }
+    out.valid = true;
+    return out;
+}
+
 cv::Mat applyToneMapping(const cv::Mat& linearMat, double black, double white, double gamma,
     const QRect& crop, const std::array<double, 3>* channelBlack, const VideoToneSettings* toneOpts)
 {
@@ -2513,28 +2635,116 @@ cv::Mat applyToneMapping(const cv::Mat& linearMat, double black, double white, d
     const cv::Mat mask = buildRegionMaskMat(linearMat, *toneOpts, crop);
     if (mask.empty()) return inner;
 
+    const cv::Mat lumMat = matLuminance(linearMat);
+    const cv::Mat rawValidMask = buildSourceValidMask(lumMat);
+    const cv::Mat validMask = buildInnerValidMask(lumMat);
+    OuterSkyStats sky = measureOuterSkyStats(linearMat, mask, validMask);
+
     cv::Mat outerSrc = linearMat;
     if (toneOpts->outerDenoise > 0.0)
     {
         cv::Mat denoised;
-        // Tight range sigma smooths faint sky grain without blurring point-like moons.
-        cv::bilateralFilter(linearMat, denoised, 5, 0.008 * toneOpts->outerDenoise, 1.5);
+        // Scale bilateral range sigma to measured sky noise so read grain smooths
+        // cleanly without softening faint point-like moons.
+        const double baseSigma = sky.valid ? std::max(1e-4, 4.5 * sky.lumSigma) : 0.004;
+        const double sigmaColor = std::clamp(baseSigma * toneOpts->outerDenoise, 1e-4, 0.05);
+        cv::bilateralFilter(linearMat, denoised, 5, sigmaColor, 1.5);
         outerSrc = std::move(denoised);
+        const OuterSkyStats denoisedSky = measureOuterSkyStats(outerSrc, mask, validMask);
+        if (denoisedSky.valid) sky = denoisedSky;
     }
 
+    // Match the outer stretch floor to the actual outer sky median + 3*sigma so
+    // sky noise never lifts into a bright patch around the target mask, and anchor
+    // its zero output to the exact brightness the inner curve assigns to the sky.
     const double span = std::max(1e-5, white - black);
     const double blackShift = std::clamp(toneOpts->outerBlackOffset, 0.0, 0.5) * span;
-    const double outerBlack = std::min(white - 1e-4, black + blackShift);
+    double outerBlack = std::min(white - 1e-4, black + blackShift);
     std::array<double, 3> outerChBlack{};
     const std::array<double, 3>* outerChPtr = nullptr;
-    if (channelBlack)
+
+    if (linearMat.channels() == 3)
     {
         for (int c = 0; c < 3; ++c)
-            outerChBlack[static_cast<size_t>(c)] = std::min(white - 1e-4, (*channelBlack)[static_cast<size_t>(c)] + blackShift);
+        {
+            const size_t cs = static_cast<size_t>(c);
+            const double chBase = channelBlack ? (*channelBlack)[cs] : black;
+            const double skyFloor = sky.valid ? (sky.median[cs] + 3.0 * sky.sigma[cs]) : chBase;
+            outerChBlack[cs] = std::min(white - 1e-4, std::max(chBase, skyFloor) + blackShift);
+        }
+        outerBlack = std::min({outerChBlack[0], outerChBlack[1], outerChBlack[2]});
         outerChPtr = &outerChBlack;
     }
-    const cv::Mat outer = applyStretchCurve(outerSrc, outerBlack, white, StretchCurve::Asinh,
+    else if (sky.valid)
+    {
+        const double skyFloor = sky.median[0] + 3.0 * sky.sigma[0];
+        outerBlack = std::min(white - 1e-4, std::max(black, skyFloor) + blackShift);
+    }
+
+    cv::Mat outer = applyStretchCurve(outerSrc, outerBlack, white, StretchCurve::Asinh,
         1.0, toneOpts->outerAsinhStretch, outerChPtr, toneOpts->outerGain);
+
+    // Evaluate what brightness the inner stretch assigns to sky.median so both
+    // zones share the exact same background floor across the feather transition.
+    if (sky.valid)
+    {
+        const int ch = linearMat.channels();
+        cv::Mat skyPixel(1, 1, ch == 3 ? CV_32FC3 : CV_32FC1);
+        if (ch == 3)
+            skyPixel.at<cv::Vec3f>(0, 0) = cv::Vec3f(
+                static_cast<float>(sky.median[0]),
+                static_cast<float>(sky.median[1]),
+                static_cast<float>(sky.median[2]));
+        else
+            skyPixel.at<float>(0, 0) = static_cast<float>(sky.median[0]);
+        const cv::Mat innerSkyMat = applyStretchCurve(skyPixel, black, white, curve, gamma, asinhBeta, channelBlack);
+        const bool hasInvalidBorder = cv::countNonZero(rawValidMask) < rawValidMask.rows * rawValidMask.cols;
+        if (ch == 1)
+        {
+            const float skyOut = std::clamp(innerSkyMat.at<float>(0, 0), 0.0f, 0.99f);
+            if (skyOut > 1e-5f)
+            {
+                const float scale = 1.0f - skyOut;
+                for (int y = 0; y < outer.rows; ++y)
+                {
+                    float* row = outer.ptr<float>(y);
+                    const uint8_t* vRow = hasInvalidBorder ? rawValidMask.ptr<uint8_t>(y) : nullptr;
+                    for (int x = 0; x < outer.cols; ++x)
+                        row[x] = (vRow && vRow[x] == 0) ? 0.0f : (skyOut + scale * row[x]);
+                }
+            }
+        }
+        else
+        {
+            const cv::Vec3f skyOut = innerSkyMat.at<cv::Vec3f>(0, 0);
+            const float s0 = std::clamp(skyOut[0], 0.0f, 0.99f);
+            const float s1 = std::clamp(skyOut[1], 0.0f, 0.99f);
+            const float s2 = std::clamp(skyOut[2], 0.0f, 0.99f);
+            if (s0 > 1e-5f || s1 > 1e-5f || s2 > 1e-5f)
+            {
+                const float k0 = 1.0f - s0, k1 = 1.0f - s1, k2 = 1.0f - s2;
+                for (int y = 0; y < outer.rows; ++y)
+                {
+                    float* row = outer.ptr<float>(y);
+                    const uint8_t* vRow = hasInvalidBorder ? rawValidMask.ptr<uint8_t>(y) : nullptr;
+                    for (int x = 0; x < outer.cols; ++x)
+                    {
+                        const int idx = x * 3;
+                        if (vRow && vRow[x] == 0)
+                        {
+                            row[idx] = row[idx + 1] = row[idx + 2] = 0.0f;
+                        }
+                        else
+                        {
+                            row[idx] = s0 + k0 * row[idx];
+                            row[idx + 1] = s1 + k1 * row[idx + 1];
+                            row[idx + 2] = s2 + k2 * row[idx + 2];
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     cv::Mat blended;
     blendWithMask(blended, inner, outer, mask);

@@ -273,6 +273,7 @@ private slots:
     void anUnclosedVideoStillPlays();
     void realignStacksFeatureBoxAndAutoMultiPoint();
     void realignUnderHeavyCloudReopenAndCorruptProfile();
+    void smallPlanetAutoStretchZeroBorderAndSeamlessDualBlend();
 };
 
 namespace {
@@ -2147,11 +2148,12 @@ void TimelapseTests::cloudBrightnessEqualizationAndClearReferenceSelection()
             clearPix[static_cast<size_t>(y) * w + x] = 0.02f + 0.70f * base[static_cast<size_t>(y) * w + x];
     const FitsImage clearRef = makeMoonFits(clearPix, 0.00164);
 
-    // Auto-stretch inside overlap must not be dragged down to 0.0 by borders outside overlap.
+    // Auto-stretch ignores border-connected exact-zero warp margins even without a crop,
+    // and cropping restricts stretch levels to the cropped region.
     double bUncropped = 0, wUncropped = 1, bCropped = 0, wCropped = 1;
     computeAutoStretchLevels(clearRef, bUncropped, wUncropped);
     computeAutoStretchLevels(clearRef, bCropped, wCropped, overlap);
-    QVERIFY(bUncropped < 0.005);
+    QVERIFY2(bUncropped > 0.05, qPrintable(QString("bUncropped=%1").arg(bUncropped)));
     QVERIFY2(bCropped > 0.05, qPrintable(QString("bCropped=%1").arg(bCropped)));
 
     // Heavy 10x cloud + 0.020 scattered haze
@@ -3536,6 +3538,130 @@ void TimelapseTests::waveletSharpeningAsinhAndDualRegionSaturnMoons()
     QCOMPARE(serFrame.height, crop.height());
     const size_t serEncOff = (static_cast<size_t>(encY - crop.y()) * crop.width() + (encX - crop.x())) * 3;
     QVERIFY2(serFrame.data[serEncOff] >= 60, qPrintable(QString("Stretched SER Enceladus=%1").arg(serFrame.data[serEncOff])));
+}
+
+void TimelapseTests::smallPlanetAutoStretchZeroBorderAndSeamlessDualBlend()
+{
+    // Realistic mono Saturn stack: 640x480 with non-zero camera sky pedestal
+    // (0.030 +/- 0.0005), 3% exact-zero alignment warp borders along top & left,
+    // a tiny 24x16 Saturn (~0.06% of frame, peak 0.86), a single hot pixel (1.0),
+    // and Titan ~70 px away (+0.0085 above sky, ~17 sigma).
+    const int w = 640, h = 480;
+    FitsImage img;
+    img.width = w;
+    img.height = h;
+    img.channels = 1;
+    img.pixels.resize(static_cast<size_t>(w) * h, 0.0f);
+
+    uint32_t seed = 424242u;
+    auto nextGauss = [&]() -> double {
+        double s = 0.0;
+        for (int k = 0; k < 6; ++k)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            s += ((seed >> 16) & 0xFFFF) / 65535.0;
+        }
+        return (s - 3.0) * 1.4142; // ~N(0, 1)
+    };
+
+    const int cx = 300, cy = 230;
+    const int titanX = cx + 72, titanY = cy + 8;
+    for (int y = 0; y < h; ++y)
+    {
+        for (int x = 0; x < w; ++x)
+        {
+            // Simulate capture/re-align exact-zero warp border (~4% of pixels).
+            if (x < 16 || y < 10)
+            {
+                img.pixels[static_cast<size_t>(y) * w + x] = 0.0f;
+                continue;
+            }
+            double val = 0.030 + 0.00048 * nextGauss();
+            const double dx = x - cx, dy = y - cy;
+            const double re = std::hypot(dx / 16.0, dy / 4.0);
+            if (re <= 1.0) val += 0.42 * std::sqrt(std::max(0.0, 1.0 - re * re));
+            const double rp = std::hypot(dx / 7.5, dy / 6.5);
+            if (rp <= 1.0) val = 0.030 + 0.84 * std::sqrt(std::max(0.0, 1.0 - rp * rp));
+            const double dT = std::hypot(x - titanX, y - titanY);
+            if (dT < 5.0) val += 0.0085 * std::exp(-0.5 * dT * dT / 1.8);
+            img.pixels[static_cast<size_t>(y) * w + x] = static_cast<float>(std::clamp(val, 0.0, 1.0));
+        }
+    }
+    // Inject a single 1.0 hot pixel far from Saturn — must be rejected by 3x3 median peak!
+    img.pixels[static_cast<size_t>(100) * w + 120] = 1.0f;
+
+    // 1. Auto-stretch must ignore exact-zero borders AND capture tiny Saturn's true peak (~0.85)
+    //    without being pulled up to 1.0 by the single hot pixel or down to 0.09 by 99.9% quantile.
+    double black = 0.0, white = 1.0;
+    computeAutoStretchLevels(img, black, white);
+    QVERIFY2(black > 0.025 && black < 0.032,
+        qPrintable(QString("Zero warp border poisoned auto black: %1").arg(black)));
+    QVERIFY2(white > 0.72 && white < 0.92,
+        qPrintable(QString("Tiny-planet auto white failed: %1 (expected ~0.85)").arg(white)));
+
+    // 2. Dual-region stretch with realistic sky pedestal + noise-scaled outer denoise:
+    //    inner sky and outer sky must match seamlessly (zero black-hole / bright-patch step),
+    //    Saturn stays unclipped on rings, and Titan pops brightly!
+    VideoToneSettings dual;
+    dual.autoStretch = true;
+    dual.stretchCurve = StretchCurve::Gamma;
+    dual.gamma = 1.0;
+    dual.regionMaskMode = RegionMaskMode::AutoBrightTarget;
+    dual.autoMaskThreshold = 0.03;
+    dual.maskMarginPx = 8;
+    dual.maskFeatherPx = 20;
+    dual.outerAsinhStretch = 200.0;
+    dual.outerGain = 15.0;
+    dual.outerBlackOffset = 0.0;
+    dual.outerDenoise = 0.6;
+
+    const QImage out = toneMapFitsToImage(img, black, white, 1.0, 1.0, {}, 0,
+        nullptr, BrightnessLevellingMode::Off, false, nullptr, &dual);
+    QCOMPARE(out.size(), QSize(w, h));
+
+    auto patchMean = [&](int x0, int y0, int pw, int ph) {
+        double sum = 0.0;
+        int cnt = 0;
+        for (int y = y0; y < y0 + ph; ++y)
+            for (int x = x0; x < x0 + pw; ++x)
+            {
+                sum += out.pixelColor(x, y).red();
+                ++cnt;
+            }
+        return sum / std::max(1, cnt);
+    };
+    const double innerSky = patchMean(cx - 4, cy + 11, 8, 5); // inside mask margin, off planet
+    const double outerSky = patchMean(460, 120, 40, 40);      // far outer sky
+    const int titanPx = out.pixelColor(titanX, titanY).red();
+    const int ringPx = out.pixelColor(cx + 12, cy).red();
+
+    QVERIFY2(std::abs(outerSky - innerSky) < 4.0,
+        qPrintable(QString("Visible patch seam! innerSky=%1 outerSky=%2").arg(innerSky).arg(outerSky)));
+    QVERIFY2(outerSky < 8.0, qPrintable(QString("Outer sky lifted too high: %1").arg(outerSky)));
+    QVERIFY2(titanPx >= 80, qPrintable(QString("Titan did not lift cleanly with noise-scaled denoise: %1").arg(titanPx)));
+    QVERIFY2(ringPx > 60 && ringPx < 220, qPrintable(QString("Saturn ring should not be blown out: %1").arg(ringPx)));
+
+    // 3. Non-zero inner sky floor (e.g. manual black = 0.0 so inner sky is charcoal ~9/255):
+    //    outer sky must still match inner sky without a dark or bright seam!
+    const QImage lifted = toneMapFitsToImage(img, 0.0, white, 1.0, 1.0, {}, 0,
+        nullptr, BrightnessLevellingMode::Off, false, nullptr, &dual);
+    auto patchMeanLifted = [&](int x0, int y0, int pw, int ph) {
+        double sum = 0.0;
+        int cnt = 0;
+        for (int y = y0; y < y0 + ph; ++y)
+            for (int x = x0; x < x0 + pw; ++x)
+            {
+                sum += lifted.pixelColor(x, y).red();
+                ++cnt;
+            }
+        return sum / std::max(1, cnt);
+    };
+    const double liftedInner = patchMeanLifted(cx - 4, cy + 11, 8, 5);
+    const double liftedOuter = patchMeanLifted(460, 120, 40, 40);
+    QVERIFY2(liftedInner >= 6.0 && std::abs(liftedOuter - liftedInner) < 4.0,
+        qPrintable(QString("Lifted sky seam mismatch: inner=%1 outer=%2").arg(liftedInner).arg(liftedOuter)));
+    // Exact-zero warp border stays black (0) even when sky floor is lifted.
+    QCOMPARE(lifted.pixelColor(4, 4).red(), 0);
 }
 
 QTEST_MAIN(TimelapseTests)
