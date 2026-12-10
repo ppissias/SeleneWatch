@@ -4,6 +4,69 @@ The newest release comes first. Each release is tagged `vYYYY.MM-NN` and publish
 
 ---
 
+## 2026.12-02 (10 December 2026)
+
+This release reworks **time-lapse processing**: wavelet sharpening, a colour-preserving stretch, separate treatment of a planet and its faint moons, and cropped close-up GIFs and MP4s. **Lunar Atlas** can now identify still images as well as video. Masks can now hide sensor defects in the Moon watches. Fixes to observing integrity keep saved files, the mount and the controls in step with the frames that were actually captured. Users of 2026.12-01 see a notice about this release the next time they start the app.
+
+### Time-lapses of the Moon and the planets
+
+- **Capture and processing are now separate.** A time-lapse saves its unsharpened 32-bit FITS stacks while it captures. When capture ends, **Process time-lapse…** on the panel, or **Results → Process time-lapse…**, opens the stacks to make the video. You can process the same session again later with different settings. [Improving it afterwards](MANUAL.md#improving-it-afterwards)
+- **Fixed camera preset** (new) for sunsets, clouds and landscapes, with the camera on a tripod or the mount's tracking off. Every frame keeps its original position. Brightness levelling, auto stretch and colour neutralization start off, so the changing light and colour stay in the video. [Time-lapses](MANUAL.md#3-time-lapses-of-the-moon-and-the-planets)
+- **Processing is organised by target.** **Moon**, **Planet** and **Fixed camera** buttons set suitable alignment, brightness and region choices. SeleneWatch picks one from the session's saved metadata, and you can switch at any time. The controls are in five sections in processing order: frames and alignment, sharpening, stretch and brightness, dual-region, and export.
+- **Wavelet sharpening.** Besides the unsharp mask, you can sharpen with four wavelet layers (about 1, 2, 4 and 8 pixels), each with its own strength and noise suppression, starting from Moon or planet presets.
+- **Asinh stretch.** A colour-preserving asinh curve can replace the gamma curve, so faint detail rises without changing the colours of bright areas.
+- **A planet and its moons together (dual-region).** SeleneWatch can find the bright planet on every stack, or you draw an ellipse or a box. The planet keeps its own stretch, while the sky around it gets a stronger stretch, gain and optional noise smoothing to bring out faint moons. The two zones blend over a feathered border, and the sky level is matched across it. **Sharpen target region only** keeps sharpening on the planet.
+  - *Tested:* on a real Saturn time-lapse, Titan was lifted with no visible seam between the zones.
+- **Match planet brightness (disc & sky)** levels a small planet's brightness through haze and thin cloud, measured on the planet's disc and the sky around it instead of the whole frame.
+  - *Tested:* on a hazy Saturn stack against a clear one from the same night.
+- **Cropped close-ups.** Zoom in on **After**, click **Draw export crop** and drag a box: its size at that zoom sets the size of the GIF or MP4, up to 4096 pixels per side. **Scaling filter** chooses Lanczos for a smooth enlargement or Nearest to show the original pixels. The crop is saved with the run, so you can rebuild the video with another crop, quality or frame rate without sharpening again.
+  - *Tested:* a 660 × 376 animated GIF of 35 frames was built from an archived Saturn and Titan session.
+- **MP4 quality** has three presets: **Medium**, **High** and **Very high**.
+- Alignment borders no longer pull the automatic black level down to zero. Small planets such as Saturn are no longer blown out by the automatic white level.
+
+### Shadows crossing the Moon and impact flashes
+
+- **Masks for sensor defects** (new in **Flashes** and **Shadows / crossings**). Click **Mask** on the preview bar and draw over a flickering pixel cluster, a dust shadow or a reflection. The mask stays on the same camera pixels when the Moon drifts or when **Stabilize detection** follows it. Masks are saved for each watch, can be included in named profiles, and work with `--mask` in `SeleneWatchCli`. [Masking sensor defects](MANUAL.md#masking-sensor-defects)
+  - *Tested:* in automated tests with stabilization by whole and half pixels. It has not yet been tried on a real camera's defect.
+- **Starting a new watch starts afresh.** A wide brightening or darkening still running from the previous Monitoring run no longer stops the first event of the next one from being saved.
+
+### Lunar Atlas
+
+- **Identify still images** (new). Stop the preview, then drop a PNG, JPEG, TIFF or FITS file on the Atlas, or click **Open image…**, and press **Identify Moon**. You can zoom into the picture at full resolution with the labels fixed on it. If you know when the picture was taken, enter it with **Capture UTC…**. SeleneWatch also reads the time from FITS headers (`DATE-AVG` or `DATE-OBS`) and from a PNG's `DATE-OBS` text. Without a time, the coordinates are labelled as estimated. [Lunar Atlas](MANUAL.md#lunar-atlas)
+  - *Tested:* four archive stills were identified offline, and a 5748 × 3475 mosaic was identified, both as TIFF and as FITS.
+
+### Feature lock and guiding
+
+- **Guiding only from fresh measurements.** Calibration and guiding send a mount pulse only from a lock measured on a recent frame. When the camera stalls, guiding pauses and shows how old the last frame is, instead of correcting from an old position.
+- **A stop waits for the mount.** After **Stop guiding**, or at the end of a session, a pulse already sent is followed until it ends (at most 3 seconds). Only then is guiding reported as stopped, and only then does **Start guiding** become available again.
+- **More reliable calibration.** Declination backlash and the north leg are now measured across the RA axis, so periodic error or seeing along RA can no longer end them too early. A calibration whose axes are skewed by 20° to 45° is now corrected and accepted, and the correction is noted in `guiding.txt`. Calibrations skewed by more than 45° are still rejected. `guiding.txt` now records the measured axes and pulses of failed calibrations too.
+- **Clear lock** on the preview bar removes the lock. If **Stabilize detection** was using it, stabilization switches to its own automatic tracking. **Show guiding / stabilization lock** draws the lock box, the excluded edge strips and a small legend.
+- The MANUAL explains where to place the lock box when watching earthshine beside an overexposed crescent. [Feature lock and guiding](MANUAL.md#6-feature-lock-and-guiding)
+
+### Recordings and saved files
+
+- **Camera settings are locked while a recording starts or runs**, so every frame in a file matches the settings written in its `recording.txt`.
+- **Live intervals use a steady clock.** A correction of the computer's clock during a live session no longer stretches or shortens clips, the frame history or the detector's learning time. It is noted in the record instead.
+- **Recordings without a capture time stay undated** through clips, stacks, SER exports and reports, which say the time is unknown instead of showing a plausible but false date.
+- **Starting a recording waits for its index.** The window says when it is reading a recording's index, and choosing another recording meanwhile cancels the pending start.
+
+### Interface
+
+- **New menus.** **Session** holds actions for the run in progress, such as scheduling a recording or the phone status page. **Results** opens reports, the output folder, time-lapse processing and batch scans. **Settings** holds the site and instrument, the output folder, capture and storage, and camera support.
+- **Each mode has its own look.** The **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse** and **Lunar Atlas** buttons have their own icons and colours, repeated in a badge at the top right and in the sidebar header. The histogram keeps its own height in each mode.
+- **The phone status page starts only when you ask.** In **Session → Status on your phone…**, click **Start status page**. SeleneWatch no longer opens a network port, or causes a Windows firewall prompt, when it starts, unless you tick **Start automatically when SeleneWatch opens**. [Checking on SeleneWatch from your phone](MANUAL.md#19-checking-on-selenewatch-from-your-phone)
+- The **Noise map** uses a blue-to-yellow palette, keeping red for pixels above K and for excluded areas. Noise and sigma maps show a colour-bar legend.
+- Long tooltips wrap over several lines.
+- ToupTek cameras are now listed as tested on real hardware, with ZWO ASI and QHYCCD.
+- **Help → Acknowledgements** describes the feature-lock correlation correctly, lists the newer uses of OpenCV, CFITSIO and the robust noise estimate, and no longer lists the NTP standard.
+- The release packages now include the license notices of the libraries built into OpenCV, such as libjpeg-turbo, libpng, OpenJPEG, zlib, Protocol Buffers and Intel IPP.
+
+### What was tested
+
+The release build passes all 28 automated test suites. The desktop end-to-end test also passes. It covers a synthetic Moon with a saved profile and flash and shadow clips, a synthetic sky with auto-tune, a Fixed camera time-lapse that is processed and rebuilt, and a real lunar recording.
+
+---
+
 ## 2026.12-01 (6 December 2026)
 
 This release adds **Lunar Atlas**, a map of the Moon drawn over your camera view, which works without an internet connection. It also adds two ways to scan a whole archive of recordings for flashes and shadows: a window in the app and a command-line scanner. Users of 2026.11-01 see a notice about this release the next time they start the app.
