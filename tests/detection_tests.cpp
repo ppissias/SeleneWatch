@@ -212,9 +212,9 @@ void DetectionTest::unfilteredLargeDarkeningSkipsPatchesAndKeepsLimbLabels()
         FlashDetector detector(settings);
         for (uint64_t i = 0; i < 6; ++i) observe(detector, flat(i, 160));
         Frame frame = flat(6, 160);
-        // 64x64 = 4096 px -> 300 darkened px (~7.3%) split into many small patches,
-        // all well below sparseLimit (4 * 10000 = 40000).
-        for (int y = 2; y < 60; y += 6)
+        // 64x48 = 3072 px -> 320 darkened px (~10.4%) split into 80 small patches,
+        // all well below sparseLimit (4 * 10000 = 40000), and inside the frame.
+        for (int y = 2; y < frame.height - 2; y += 6)
             for (int x = 2; x < 60; x += 6)
                 patch(frame, x, y, 2, -80);
         QVERIFY(detector.analyze(frame));
