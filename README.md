@@ -37,21 +37,25 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
 
 ## Video tutorials
 
-<p align="center">
-  <a href="https://youtu.be/46wMeEYT3oE">
-    <img src="docs/images/youtube-lunar-atlas.jpg" alt="Live Lunar Plate Solving and Interactive Lunar Atlas on YouTube — SeleneWatch labelling the craters around Plato offline, with the Fontenelle feature card open" width="760">
-  </a>
-</p>
-
-*Watch [Live Lunar Plate Solving & Interactive Lunar Atlas on YouTube](https://youtu.be/46wMeEYT3oE) to see Lunar Atlas identify the Moon offline, label the craters in view, and open a crater's details.*
-
-<p align="center">
-  <a href="https://youtu.be/CpH4f08rm_M">
-    <img src="docs/images/youtube-tutorial.jpg" alt="SeleneWatch Tutorial on YouTube — Real-time sky, lunar and planetary monitoring" width="760">
-  </a>
-</p>
-
-*Watch the [SeleneWatch Tutorial on YouTube](https://youtu.be/CpH4f08rm_M) for a walkthrough of sky monitoring, transit detection, lunar impact flashes, and lunar and planetary time-lapses.*
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="https://youtu.be/gW-bCJMfgOw"><img src="docs/images/youtube-lif-monitoring.jpg" alt="Lunar Impact Flash (LIF) Monitoring on YouTube — SeleneWatch in Flashes mode on an earthshine crescent, with the noise map overlay" width="300"></a><br>
+      <b><a href="https://youtu.be/gW-bCJMfgOw">Lunar Impact Flash (LIF) Monitoring</a></b><br>
+      Watching the earthshine for lunar impact flashes in Flashes mode.
+    </td>
+    <td width="33%" valign="top">
+      <a href="https://youtu.be/46wMeEYT3oE"><img src="docs/images/youtube-lunar-atlas.jpg" alt="Live Lunar Plate Solving and Interactive Lunar Atlas on YouTube — SeleneWatch labelling the craters around Plato offline, with the Fontenelle feature card open" width="300"></a><br>
+      <b><a href="https://youtu.be/46wMeEYT3oE">Live Lunar Plate Solving &amp; Interactive Lunar Atlas</a></b><br>
+      Lunar Atlas identifies the Moon offline, labels the craters in view, and opens a crater's details.
+    </td>
+    <td width="33%" valign="top">
+      <a href="https://youtu.be/CpH4f08rm_M"><img src="docs/images/youtube-tutorial.jpg" alt="SeleneWatch Tutorial on YouTube — Real-time sky, lunar and planetary monitoring" width="300"></a><br>
+      <b><a href="https://youtu.be/CpH4f08rm_M">SeleneWatch Tutorial</a></b><br>
+      A walkthrough of sky monitoring, transit detection, lunar impact flashes, and lunar and planetary time-lapses.
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -242,6 +246,7 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 
 | Document | For | What it covers |
 | --- | --- | --- |
+| [Lunar impact flash video](https://youtu.be/gW-bCJMfgOw) | Observers | YouTube walkthrough of watching the earthshine for lunar impact flashes |
 | [Lunar Atlas video](https://youtu.be/46wMeEYT3oE) | Observers | YouTube walkthrough of live lunar plate solving and the interactive Lunar Atlas |
 | [Video tutorial](https://youtu.be/CpH4f08rm_M) | Observers | YouTube walkthrough of sky monitoring, transits, lunar impact flashes, and time-lapses |
 | [User manual](MANUAL.md) | Observers | Setting up, observing workflows, the report and the files, troubleshooting |
