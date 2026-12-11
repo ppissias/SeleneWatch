@@ -109,6 +109,7 @@ class OverviewTest : public QObject
     Q_OBJECT
 private slots:
     void aFlashIsMarkedAndShownInPlace();
+    void aFaintFlashKeepsItsPlaceBesideOtherActivity();
     void aMovingPointLeavesItsWholePath();
     void aDarkSilhouetteShowsAsAFall();
     void darkeningOverviewIgnoresBrightRiseAndHonorsPeakPoint();
@@ -153,6 +154,44 @@ void OverviewTest::aFlashIsMarkedAndShownInPlace()
     const QRgb centre = overview.image.pixel(flash);
     QVERIFY2(qRed(centre) > 200 && qGreen(centre) > 90 && qGreen(centre) < 200 && qBlue(centre) < 90,
         qPrintable(QString::number(centre, 16)));
+}
+
+// The detector caught a faint flash that the overview's own model, learned
+// from the clip alone, puts below K. Two frames later a point moves across
+// another part of the frame. The strip and the group belong to the flash
+// the detector named: before, they followed the moving point, called the
+// clip Moving and showed crops of the wrong place (a test blip on an
+// earthshine replay, 11 December 2026).
+void OverviewTest::aFaintFlashKeepsItsPlaceBesideOtherActivity()
+{
+    std::mt19937 random(21);
+    std::vector<FramePtr> frames;
+    for (uint64_t i = 0; i < 60; ++i)
+        frames.push_back(frame(i, [i](int x, int y) {
+            // The flash: 4 noise units on frame 40, under the overview's K of 6.
+            const bool flash = i == 40 && x >= 20 && x < 23 && y >= 20 && y < 23;
+            // The point: 3 x 3 at +80 on frames 42 to 49, 4 px a frame, about 70 px from the flash.
+            const int px = 70 + 4 * (static_cast<int>(i) - 42);
+            const bool point = i >= 42 && i <= 49 && x >= px && x < px + 3 && y >= 70 && y < 73;
+            return 200.0 + (flash ? 12 : 0) + (point ? 80 : 0);
+        }, 3, random));
+    OverviewRequest request;
+    request.onsetFrameIndex = 40;
+    request.peakFrameIndex = 40;
+    request.peakPoint = QPoint(21, 21);
+    request.referenceTime = timeOf(40);
+    request.triggers = {TriggerPoint{.time = timeOf(40), .frameIndex = 40, .peak = QPoint(21, 21), .box = QRect(20, 20, 3, 3), .pixels = 9, .sigma = 7}};
+    const ClipOverview overview = makeClipOverview(frames, request);
+
+    QCOMPARE(overview.mainFrameIndex, uint64_t{40});
+    QCOMPARE(overview.stripFrames, (std::vector<uint64_t>{39, 40, 41}));
+    for (const QPoint& centre : overview.stripCentres) QCOMPARE(centre, QPoint(21, 21));
+    QCOMPARE(overview.speed, 0.0);
+    QCOMPARE(overview.description.group, ClipGroup::Brief);
+    QVERIFY2(overview.activity.contains("the detector's frame") && overview.activity.contains("in place"),
+        qPrintable(overview.activity));
+    // The moving point is still measured, as activity elsewhere in the clip.
+    QVERIFY(overview.activeFrames >= 8);
 }
 
 void OverviewTest::aMovingPointLeavesItsWholePath()

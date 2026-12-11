@@ -326,11 +326,15 @@ bool linked(const FrameActivity& a, const FrameActivity& b)
 // The run of activity around the main frame, in clip order: linked active
 // frames no more than kRunGapSeconds apart. Activity elsewhere in between is
 // passed over. Empty when no activity is that close to the main frame.
-std::vector<size_t> runAround(const Activity& activity, size_t main, int minPixels)
+// anchored: the main frame is the detector's peak frame, with its peak pixel.
+// The run then starts there even when this model, which learns only from the
+// clip, does not count it as active: the detector saw the patch, and activity
+// elsewhere in the frame within kRunGapSeconds is not this event.
+std::vector<size_t> runAround(const Activity& activity, size_t main, int minPixels, bool anchored)
 {
     const auto& frames = activity.frames;
     std::optional<size_t> seed;
-    if (isActive(frames[main], minPixels)) seed = main;
+    if (anchored || isActive(frames[main], minPixels)) seed = main;
     else
         for (size_t p = 0; p < frames.size(); ++p)
         {
@@ -564,7 +568,8 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
     // frame, and after. Each crop follows the activity on its frame.
     struct Cell { size_t position; QString role; };
     std::vector<Cell> cells;
-    const std::vector<size_t> run = runAround(activity, main, request.minPixels);
+    const bool anchored = request.peakFrameIndex && request.peakPoint && activity.frames[main].index == *request.peakFrameIndex;
+    const std::vector<size_t> run = runAround(activity, main, request.minPixels, anchored);
     int crop = 0;
     if (!run.empty())
     {
@@ -609,10 +614,15 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         double strongest = 0;
         for (size_t p : run)
             if (std::abs(activity.frames[p].peak) > std::abs(strongest)) strongest = activity.frames[p].peak;
-        result.activity = QString("Around the peak at K %1: %2 %3%4, strongest %5 %6 σ")
+        result.activity = QString("Around the peak at K %1: %2 %3%4")
             .arg(k, 0, 'g', 4).arg(runFrames).arg(runFrames == 1 ? "frame" : "frames")
-            .arg(runFrames > 1 ? QString(" over %1 s").arg(duration, 0, 'f', 3) : QString())
-            .arg(strongest >= 0 ? "rise" : "fall").arg(std::abs(strongest), 0, 'f', 1);
+            .arg(runFrames > 1 ? QString(" over %1 s").arg(duration, 0, 'f', 3) : QString());
+        // The overview learns from the clip alone, so a patch just above K for
+        // the detector can stay below K here.
+        if (strongest != 0)
+            result.activity += QString(", strongest %1 %2 σ").arg(strongest >= 0 ? "rise" : "fall").arg(std::abs(strongest), 0, 'f', 1);
+        else
+            result.activity += QString(", the detector's frame; below K for this picture, which learns from the clip alone");
         // Motion needs three frames: two can be seeing on neighbouring edges.
         const double dx = end.centreX - start.centreX, dy = end.centreY - start.centreY;
         const bool apart = std::hypot(dx, dy) >= kMinMovePixels;
