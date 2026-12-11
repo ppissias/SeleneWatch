@@ -5382,7 +5382,7 @@ void UiTest::autoTuneOnARealCrescentShowsTheEarthshineHistogram()
     QTRY_VERIFY2_WITH_TIMEOUT(area->text().startsWith("Earthshine area:"), qPrintable(area->text()), 5000);
     QTRY_VERIFY2_WITH_TIMEOUT(stats->isVisible() && stats->text().startsWith("The earthshine area: median")
         && stats->text().contains("in the aim"), qPrintable(stats->text()), 5000);
-    // This recording's black level clips: about a sixth of the area is at 0.
+    // The stretch that made this file clipped the sky to 0: about a sixth of the area is at 0.
     QVERIFY2(stats->text().endsWith("raise the Offset."), qPrintable(stats->text()));
     window.findChild<QPushButton*>("stopButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);

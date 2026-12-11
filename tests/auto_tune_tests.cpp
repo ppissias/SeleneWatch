@@ -585,9 +585,10 @@ void AutoTuneTest::theEarthshineAreaLeavesTheGlareHaloOut()
     QVERIFY(measured && std::abs(measured->level - 16.0 / 255) < 0.01);
 }
 
-// Feature-74: the recording the halo ring was seen on (a crescent with
-// earthshine at about 4 % and a saturated, glaring sunlit side, 512 x 512,
-// 16 bits). Kept locally in test_data; skipped where it is absent.
+// Feature-74: the frames the halo ring was seen on: a crescent from the DMI
+// earthshine telescope (doi:10.17632/67tyxkj4sh.1), stretched so the earthshine
+// is at about 4 % and the glaring crescent saturates, 512 x 512, 16 bits (see
+// DEVELOPER.md). Kept locally in test_data; skipped where it is absent.
 void AutoTuneTest::aRealCrescentsGlareHaloIsLeftOut()
 {
     QFile file(QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/earthshine_crescent_glare.ser"));

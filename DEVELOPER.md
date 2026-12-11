@@ -275,6 +275,25 @@ Run `python tools/prepare_flash170201_replay.py` to prepare `test_data/Flash1702
 
 The `cli` suite checks each file when present. The original uses the short-recording fallback and disables warm-up to reach frames 50 and 51. The padded replay uses 12-second auto-tune and normal warm-up. It must choose K=5 and trigger on frames 1010 and 1011. Both scans set the 49.26 fps fallback rate and turn off the brightness ceiling for this crop. Each scan must save one clip and an evidence report in a temporary directory. The padded clip must carry the test-source mark. Missing fixtures are reported as skipped. The regression uses local files only.
 
+#### Earthshine crescent with glare (Feature-74)
+
+The source is one image series from the earthshine telescope of the Danish Meteorological Institute at Mauna Loa: Peter Thejll, Hans Gleisner and Chris Flynn, *Lunar images using Earthshine telescopes*, Mendeley Data, version 1, 21 November 2016, [doi:10.17632/67tyxkj4sh.1](https://doi.org/10.17632/67tyxkj4sh.1), released under CC0 1.0. The file used is `2456045.7861532MOON_B_AIR.fits.gz`:
+- 100 frames, 512 × 512, from an Andor DU897 camera, B filter;
+- exposures of 0.117 s, one every 0.42 s, starting 2012-04-27 20:50:22 UTC.
+
+The telescope records the sunlit crescent and the earthshine in the same frame, with the crescent's scattered light spreading into the sky. In the original frames:
+- the sky sits at the camera's bias, 396 counts;
+- the earthshine is about 3 counts above it;
+- the crescent reaches 44,048 counts;
+- no pixel is at 0 or saturated.
+
+`test_data/earthshine_crescent_glare.ser` is a 16-bit SER made from these frames for testing. It is not an observing recording:
+- the levels are stretched so the earthshine sits at about 4–5 % of full scale and the crescent saturates, which clips the sky to 0;
+- the frames are replayed at 30 fps (33 ms apart), starting at the original UTC;
+- the stretch is not scripted in this repository.
+
+`auto_tune` (`aRealCrescentsGlareHaloIsLeftOut`) and `ui` (`autoTuneOnARealCrescentShowsTheEarthshineHistogram`) use it when present and skip otherwise.
+
 ### Which tests to run, and when
 
 There are two levels of GUI testing:
