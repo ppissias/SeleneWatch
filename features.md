@@ -13,6 +13,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-69 — Earthshine guiding, stabilisation, and glare-edge protection with an overexposed sunlit limb](#feature-69--earthshine-guiding-stabilisation-and-glare-edge-protection-with-an-overexposed-sunlit-limb) | Reliable guiding lock, automatic frame stabilisation, and false-trigger-free glare-boundary masking when the sunlit lunar crescent is heavily overexposed | Proposed |
 | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep lunar and planetary targets centred on tracking alt-azimuth mounts despite field rotation and changing axis geometry | Draft |
 | [Feature-73 — Measure an area: a histogram for a box you draw, and the Moon's phase](#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase) | Read the earthshine, sunlit terrain or sky level on the area that matters, in every mode, without changing what the camera records | Proposed |
+| [Feature-75 — The clip overview reads the detector's own patches](#feature-75--the-clip-overview-reads-the-detectors-own-patches) | Take a clip's duration, motion and group from what the detector measured on each frame, instead of a second model learned from the clip alone | Proposed for the next release |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -629,6 +630,55 @@ Observers also choose their nights by the Moon's phase, from about 10% lit to 50
 
 ---
 
+## Feature-75 — The clip overview reads the detector's own patches
+
+*Proposed on 11 December 2026, after a test-blip session on an earthshine replay, for the release after 2026.12-02.*
+
+### What happened
+
+The maintainer injected three test blips into a replay of the DMI earthshine frames (see [DEVELOPER.md](DEVELOPER.md#earthshine-crescent-with-glare-feature-74)), with **Stabilize detection** on. The detector caught all three, at 8.1–8.7 σ on the blip's pixel (232, 173), and the frame comparisons were right. The overview picture and the report were not:
+- the first clip in the report (**Brief**) showed before/after frames 0.43–0.50 s after the trigger;
+- the other two were grouped **Moving** ("moved 91 px over 2.0 s", "moved 60 px over 0.833 s"), with crops 165–170 px wide showing the Moon's edge instead of the blip.
+
+The cause: the overview re-measures every clip with its own per-pixel model (Feature-12), learned from the clip alone. That model learns for one second, does not follow the drift the detector's stabilization follows, and does not apply **Ignore brighter than**. It put each blip at or under K (5.6–7.4 σ, one pixel, against K 5.8 and a two-pixel minimum). The run around the peak was then seeded from the nearest active frame anywhere in the frame: noise in the dark sky 140 px and more away, where the test file's stretch had left most pixels at 0.
+
+Commit `b79bbfd` (on `main`, not in 2026.12-02) keeps the run on the detector's peak frame and pixel, so these clips now come out **Brief** with the strip on the blip. That stops a faint flash from being replaced by other activity. It does not remove the cause: two models still judge one clip, and the weaker one decides how long an event lasted and whether it moved.
+
+### Why the overview has its own model
+
+Feature-12 decided that the overview is "made from the clip's own frames … it does not depend on what the detector held in memory", because:
+1. the detector records triggers, not events: a meteor gives one trigger, and the frames after it continue the same patch, so its duration and path are not kept;
+2. some clips have no trigger: **Save now**, a clip that continues a long event, and the history before a trigger, which the detector analysed live but did not keep;
+3. the picture can be remade from the saved clip.
+
+Reasons 1 and 2 are about what is recorded, not about needing a second model. The detector analyses every frame, including the history before a trigger and the frames of a manual save during Monitoring or Preview.
+
+### Proposal
+
+1. **The detector's patches, frame by frame.** For each analysed frame, the detector reports its passing patches: box, peak pixel, pixel count, peak σ, and the patch it continues from the previous frame. It already computes these (`FlashDetector::active_`), in its stabilized frame, with its mask, ceiling and long-learned noise. The record is small: a few patches a frame.
+2. **Kept with the frames.** The capture keeps each frame's record beside the frame in its history ring, and the clip carries the records of all its frames (`EventClip`), within the memory budget.
+3. **The overview reads them.** Duration, motion, speed, the strip's frames and crop centres, and the group (Brief, Moving, Wide) come from the chain of patches linked to the detector's peak patch. The overview's own model remains only for what the detector does not provide:
+   - the colour overlay of everything that changed in the clip;
+   - a clip with no detector records (an imported or older clip).
+4. **One rule for linking.** The chain follows the detector's own patch continuation, so "moved" means the detector followed one patch, not that two models agreed by chance.
+5. **The caption says where each value came from:** "detector" for the run, or "overview, learned from the clip" when there were no records.
+
+### Open questions for the maintainer
+
+- **Evidence or display?** Should the per-frame patch records also be written to `event.txt` beside each frame line? They are measurements made at capture and would let the command-line tools and a later report rebuild the run without the live detector. That makes them part of the clip's record ([Evidence Rules](PROJECT_DESCRIPTION.md#4-evidence-rules)).
+- **Frames before the first trigger.** The history ring holds frames from before the detector found anything. Their records exist (the detector analysed them), but a patch there may have been below the minimum size. Keep only passing patches, or also the strongest sub-threshold change near the later trigger?
+- **Manual saves in Preview.** The detector runs in Preview, so records exist there too. Should a Save now clip use them, or keep the overview's own model to show everything that changed?
+
+### Validation
+
+- **Overview tests:** the existing `overview` suite passes unchanged where it has no detector records. New cases:
+  - a faint flash under the overview model's K, with activity elsewhere: one frame, Brief, strip on the flash (`aFaintFlashKeepsItsPlaceBesideOtherActivity` already covers the stopgap);
+  - a moving point that the detector follows as one patch: Moving, with its speed within 10 %;
+  - a drifting scene with **Stabilize detection** on: the crescent edge's apparent motion is not reported as movement.
+- **Capture tests:** records are kept for the history frames and every clip frame, are charged to the memory budget, and are dropped with the frames.
+- **On real data:** the three clips of the 11 December session (`session-20261211-061527-733`) give Brief, at the blip, with the detector's σ in the caption. A real meteor or satellite clip from the archive keeps its Moving group and speed.
+
+---
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
