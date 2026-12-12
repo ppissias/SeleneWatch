@@ -120,17 +120,18 @@ private:
     BudgetVector<float> thresholdSigma_;
     BudgetVector<uint8_t> visited_;
     BudgetVector<size_t> pending_;
-    // Pixels that do not learn from this frame: kProtectedPatch around an
-    // active patch, kNotLearning for an aligned sky pixel that is masked or
-    // was just seeded. Only patches count as protected in the summary.
+    // Pixels that do not learn from this frame. Only patches count as
+    // protected in the summary. Invalid samples and new seeds are skipped.
     BudgetVector<uint8_t> protected_;
     static constexpr uint8_t kProtectedPatch = 1;
     static constexpr uint8_t kNotLearning = 2;
+    static constexpr uint8_t kOverflow = 4; // Search scratch only, does not suppress learning.
     // Feature-11: the mask as pixels, built for one mask and frame size.
     BudgetVector<uint8_t> masked_;
-    // Features 54 and 64: valid samples since a shifted reference pixel came
-    // into view. Sky uses this for learning. Moon uses it for the freshly
-    // exposed strips after recentering; 255 denotes the existing reference.
+    // Valid samples since a shifted reference pixel came into view.
+    // Keep tracking after mask removal until reset so newly uncovered
+    // pixels get a clean seed. 255 denotes a mature reference.
+    bool trackSamples_{false};
     BudgetVector<uint8_t> referenceAge_;
     [[nodiscard]] uint8_t referenceWarmupFrames() const;
     DetectionMask maskBuiltFor_;
@@ -171,5 +172,8 @@ private:
     double frameInterval_{0};
     bool awaitingUpdate_{false};
     FrameShift lastShift_{};
+    // Exact camera-to-reference mapping used by the last scoring pass.
+    int nativeDx_{}, nativeDy_{}, left_{}, right_{}, top_{}, bottom_{};
+    float ceiling_{};
     std::vector<float> rowBuf_;
 };

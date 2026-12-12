@@ -173,6 +173,8 @@ QString triggerFields(const ClipTrigger& trigger)
             text += QString(" star_drift_px_s=%1").arg(trigger.starDriftSpeed, 0, 'f', 3);
         if (trigger.freshReference) text += " fresh_reference=yes";
         if (trigger.limbMotion) text += " limb_motion=yes";
+        if (trigger.limbUnchecked) text += " limb_unchecked=yes";
+        if (trigger.patchSearchLimited) text += " patch_search_limited=yes";
     }
     text += detectorModelFields(trigger.settings);
     if (trigger.continuesPreviousClip)

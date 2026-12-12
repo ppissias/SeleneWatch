@@ -92,6 +92,8 @@ QJsonObject candidateToJson(const CliCandidateRecord& c)
         {QStringLiteral("share"), c.share},
         {QStringLiteral("fresh_reference"), c.freshReference},
         {QStringLiteral("limb_motion"), c.limbMotion},
+        {QStringLiteral("limb_unchecked"), c.limbUnchecked},
+        {QStringLiteral("patch_search_limited"), c.patchSearchLimited},
     };
 }
 
@@ -118,6 +120,8 @@ CliCandidateRecord candidateFromJson(const QJsonObject& obj)
     c.share = obj.value(QStringLiteral("share")).toDouble(0.0);
     c.freshReference = obj.value(QStringLiteral("fresh_reference")).toBool();
     c.limbMotion = obj.value(QStringLiteral("limb_motion")).toBool();
+    c.limbUnchecked = obj.value(QStringLiteral("limb_unchecked")).toBool();
+    c.patchSearchLimited = obj.value(QStringLiteral("patch_search_limited")).toBool();
     return c;
 }
 
@@ -198,6 +202,7 @@ QJsonObject recordingToJson(const CliRecordingResult& r)
         {QStringLiteral("scan_only"), r.scanOnly},
         {QStringLiteral("frames_total"), r.framesTotal},
         {QStringLiteral("frames_processed"), static_cast<qint64>(r.framesProcessed)},
+        {QStringLiteral("limited_frames"), static_cast<qint64>(r.limitedFrames)},
         {QStringLiteral("duration_seconds"), r.durationSeconds},
         {QStringLiteral("width"), r.width},
         {QStringLiteral("height"), r.height},
@@ -233,6 +238,7 @@ CliRecordingResult recordingFromJson(const QJsonObject& obj)
     r.scanOnly = obj.value(QStringLiteral("scan_only")).toBool(false);
     r.framesTotal = obj.value(QStringLiteral("frames_total")).toInt(0);
     r.framesProcessed = static_cast<uint64_t>(obj.value(QStringLiteral("frames_processed")).toInteger(0));
+    r.limitedFrames = static_cast<uint64_t>(obj.value(QStringLiteral("limited_frames")).toInteger(0));
     r.durationSeconds = obj.value(QStringLiteral("duration_seconds")).toDouble(0.0);
     r.width = obj.value(QStringLiteral("width")).toInt(0);
     r.height = obj.value(QStringLiteral("height")).toInt(0);
@@ -262,7 +268,7 @@ QString buildSummaryCsv(const CliBatchReport& report)
     QTextStream out(&text);
     out << "relative_path,input_path,status,watch,scan_only,frames_total,frames_processed,duration_seconds,"
            "width,height,pixel_format,bits,used_k,auto_tuned,candidate_count,clips_saved,clips_not_saved,"
-           "watch_folder,report_path,auto_tune_note,error,elapsed_seconds\n";
+           "watch_folder,report_path,auto_tune_note,error,elapsed_seconds,limited_frames\n";
     for (const CliRecordingResult& r : report.results)
     {
         const QStringList cols{
@@ -288,6 +294,7 @@ QString buildSummaryCsv(const CliBatchReport& report)
             r.autoTuneNote,
             r.error,
             QString::number(r.elapsedSeconds, 'f', 3),
+            QString::number(r.limitedFrames),
         };
         for (qsizetype i = 0; i < cols.size(); ++i)
         {
@@ -304,7 +311,7 @@ QString buildCandidatesCsv(const CliBatchReport& report)
     QString text;
     QTextStream out(&text);
     out << "relative_path,recording_path,onset_frame_index,trigger_frame_index,time_utc,change_kind,"
-           "pixels,peak_sigma,noise_floor_adu,peak_x,peak_y,box_x,box_y,box_width,box_height,share,fresh_reference,limb_motion,relative_s,timing_estimated\n";
+           "pixels,peak_sigma,noise_floor_adu,peak_x,peak_y,box_x,box_y,box_width,box_height,share,fresh_reference,limb_motion,relative_s,timing_estimated,limb_unchecked,patch_search_limited\n";
     for (const CliRecordingResult& r : report.results)
     {
         for (const CliCandidateRecord& c : r.candidates)
@@ -330,6 +337,8 @@ QString buildCandidatesCsv(const CliBatchReport& report)
                 c.limbMotion ? "yes" : "no",
                 c.relativeSeconds,
                 c.timingEstimated ? "yes" : "no",
+                c.limbUnchecked ? "yes" : "no",
+                c.patchSearchLimited ? "yes" : "no",
             };
             for (qsizetype i = 0; i < cols.size(); ++i)
             {
@@ -390,6 +399,8 @@ void writeCandidateRows(QTextStream& out, const CliRecordingResult& result)
         QStringList flags;
         if (c.freshReference) flags << "Newly exposed strip";
         if (c.limbMotion) flags << "Limb motion";
+        if (c.limbUnchecked) flags << "Limb unchecked";
+        if (c.patchSearchLimited) flags << "Limited patch search";
         out << "<tr><td class='mono'>" << h(c.relativePath) << "</td>"
             << "<td class='num'>" << c.triggerFrameIndex << "</td>"
             << "<td class='mono'>" << h(c.timeUtc)
@@ -435,6 +446,7 @@ QString buildRecordingReportHtml(const CliBatchReport& report, const CliRecordin
         << (result.significantBits ? QString(" · %1 bits · %2 × %3").arg(result.significantBits).arg(result.width).arg(result.height) : QString()) << "</td></tr>"
         << "<tr><th>Span</th><td>" << QString::number(result.durationSeconds, 'f', 2) << " s</td></tr>"
         << "<tr><th>Frames processed</th><td>" << result.framesProcessed << " / " << result.framesTotal << "</td></tr>"
+        << "<tr><th>Frames with limited patch search</th><td>" << result.limitedFrames << "</td></tr>"
         << "<tr><th>K</th><td>" << (result.usedK > 0 ? QString::number(result.usedK, 'g', 6) : QStringLiteral("&mdash;")) << "</td></tr>"
         << "<tr><th>Clips saved</th><td>" << result.clipsSaved << "</td></tr></table>"
         << reportBatchOpenLinksHint;

@@ -53,6 +53,8 @@ struct ClipTrigger
     double starDriftSpeed{0}; // Measured sky drift in pixels per second.
     bool freshReference{false};
     bool limbMotion{false};
+    bool limbUnchecked{false};
+    bool patchSearchLimited{false};
     bool timestampKnown{true};
     bool requestSourceTimeKnown{true};
     bool fallbackTiming{false};

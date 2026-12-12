@@ -1,0 +1,19 @@
+{
+  "fallbackFps": 30,
+  "k": 8,
+  "minPixels": 8,
+  "ignoreAbove": 0,
+  "refTime": 2,
+  "stabilize": true,
+  "warmup": true,
+  "windows": [
+    {"atFrame": 406, "x": 300, "y": 290, "frames": 1, "fwhm": 2, "amplitudes": [10, 20, 30, 45, 65, 90]},
+    {"atFrame": 432, "x": 300, "y": 290, "frames": 2, "fwhm": 2, "amplitudes": [10, 20, 30, 45, 65, 90]},
+    {"atFrame": 458, "x": 450, "y": 430, "frames": 1, "fwhm": 3, "amplitudes": [10, 20, 30, 45, 65, 90]},
+    {"atFrame": 484, "x": 450, "y": 430, "frames": 2, "fwhm": 3, "amplitudes": [10, 20, 30, 45, 65, 90]},
+    {"atFrame": 510, "x": 600, "y": 350, "frames": 1, "fwhm": 4, "amplitudes": [10, 20, 30, 45, 65, 90]},
+    {"atFrame": 536, "x": 600, "y": 350, "frames": 2, "fwhm": 4, "amplitudes": [10, 20, 30, 45, 65, 90]},
+    {"atFrame": 562, "x": 690, "y": 450, "frames": 1, "fwhm": 3, "amplitudes": [10, 20, 30, 45, 65, 90]},
+    {"atFrame": 588, "x": 690, "y": 450, "frames": 2, "fwhm": 3, "amplitudes": [10, 20, 30, 45, 65, 90]}
+  ]
+}

@@ -36,6 +36,8 @@ struct CliCandidateRecord
     double share{0.0};
     bool freshReference{false};
     bool limbMotion{false};
+    bool limbUnchecked{false};
+    bool patchSearchLimited{false};
 };
 
 // One K row measured during CLI auto-tuning (from AutoTuneWatch / KRowResult).
@@ -77,6 +79,7 @@ struct CliRecordingResult
     bool scanOnly{false};
     int framesTotal{0};
     uint64_t framesProcessed{0};
+    uint64_t limitedFrames{0};
     double durationSeconds{0.0};
     int width{0};
     int height{0};

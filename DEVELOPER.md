@@ -277,6 +277,14 @@ The `cli` suite checks each file when present. The original uses the short-recor
 
 #### Extended NASA and NELIOTA detector recordings
 
+The [detector baseline](docs/detector-baseline.md) describes the replay settings and the Phase 2 comparison. For the extended files use `tools/flash_bench/nasa.json` on all four SERs. Check the original short AVI separately because the extended NELIOTA lead-in omits the original lock interruption.
+
+Automatic feature tracking keeps a second non-overlapping template from the same reference when available. It shares the anchor, recentering and refresh. Only a failed or implausible primary match prompts the second search. Both use the same quality and displacement limits. Explicit guiding boxes and disk tracking retain their existing paths.
+
+Detector noise, auto-tune area noise and sky exposure use a deterministic two-dimensional sample grid with alternating Bayer positions. The detector skips masked interpolation footprints in both measurement and learning. The reference age map also tracks unseen points behind a lunar mask. Rearming clears compact and frame-wide episodes while retaining the learned background.
+
+At sparse overflow the detector counts pixels in up to 16 × 16 tiles. It skips the densest tiles until the retained pixels fit the original budget and discards components touching omitted pixels. Full-frame triggers retain their separate count. Ordinary CLI results record `limited_frames`. The two limb paths share a budget of 32 fits per frame. Candidate records carry `limb_unchecked` and `patch_search_limited` when applicable.
+
 With the NASA impact SER and `neliota/FDS_moon_2.avi` present under `test_data/`, run `python tools/extend_detector_recordings.py`. It creates background and single-original-flash variants under `test_data/extended/`; `manifest.json` records source frames, event locations, cadence, synthetic timestamps, hashes and pixel-verification results. The generated SER files remain local and are not committed. The original short NELIOTA AVI remains untouched as a separate regression case. The generator refuses to replace existing outputs.
 
 #### Earthshine crescent with glare (Feature-74)

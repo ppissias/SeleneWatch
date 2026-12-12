@@ -111,6 +111,9 @@ private:
 
     // FeatureLock anchor
     std::optional<FeatureLock> lock_;
+    // Non-overlapping automatic patch from the very same reference frame.
+    // Shares the anchor, so swapping patches never changes detector coordinates.
+    std::optional<FeatureLock> alternate_;
     double anchorDx_{0}, anchorDy_{0};
     bool preferredApplied_{false};
     LockRegion appliedPreferred_{};

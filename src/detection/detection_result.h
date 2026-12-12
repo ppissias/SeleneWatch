@@ -100,7 +100,9 @@ struct DetectionSummary
     bool firing{false};
     bool freshReference{false}; // The peak lies in a recently exposed stabilized strip.
     bool limbMotion{false};     // The neighbouring limb explains the measured dimming.
-    bool patchSearchLimited{false}; // The count and box then describe the whole frame.
+    bool limbUnchecked{false}; // No previous image or the per-frame fit budget ran out.
+    int limbChecks{0}; // Total limb fits attempted on this frame.
+    bool patchSearchLimited{false}; // Some dense regions were omitted from compact search.
     bool overlaySkipped{false};
     uint64_t onsetFrameIndex{0};
     size_t newCandidates{0}, activePatches{0}, protectedPixels{0}, learningFrames{0};

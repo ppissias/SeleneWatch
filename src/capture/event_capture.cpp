@@ -206,6 +206,8 @@ ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, const
     trigger.starDriftSpeed=measured.starDriftSpeed;
     trigger.freshReference = measured.freshReference;
     trigger.limbMotion = measured.limbMotion;
+    trigger.limbUnchecked = measured.limbUnchecked;
+    trigger.patchSearchLimited = measured.patchSearchLimited;
     return trigger;
 }
 

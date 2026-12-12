@@ -100,3 +100,49 @@ SeleneWatchProbe star-drift out/sky-slow-test.ser out/slow.json 0.8 --slow
 ```
 
 Omit the speed for noise alone and supply fresh output paths.
+
+## Phase 2 comparison, 12 December 2026
+
+### Did we regain the missed flash?
+
+Yes. In the original 93-frame `FDS_moon_2.avi`, automatic stabilization now tries a second, non-overlapping patch from the same reference frame if the primary match fails. The alternative must pass the same quality and displacement limits. With normal warm-up at K = 8 the detector searched 32 frames, up from one, with zero resets instead of two. The production CLI and the probe each reported **one candidate at frame 81**, peak (161, 945). The clip spent 85 frames locked and eight in grace. A genuine loss of both matches can still restart learning.
+
+```powershell
+SeleneWatchCli scan test_data/neliota/FDS_moon_2.avi --watch flashes --stabilize --k 8 --ignore-above 0 --scan-only --output out/short-comparison
+```
+
+All 136 original aligned injection outcomes at K = 6 were unchanged, including the individual misses. The original control peaks also matched in frame and position. Earthshine, the drifting Moon and the NASA background recovered 20/40, 29/48 and 14/48 respectively. The NASA K = 8 reference triggered at 125 and Flash170201 at 1010 and 1011. Fast and Slow Sky each recovered all three synthetic trails in both modes. With compensation off they had one and 17 other candidates respectively, and with compensation on both had zero.
+
+### Extended fixtures
+
+The [manifest](../test_data/extended/manifest.json) covers four files. The SHA-256 digests, TEST DATA headers, dimensions, increasing timestamps and all 2,597 decoded pixel planes were checked against the originals and the frame recipes. The two background files use 125 distinct NASA frames and only 14 distinct NELIOTA frames. The original NELIOTA interruption lies outside the repeated segment. Use the short file to check tracking continuity.
+
+Run `flash-bench` with `nasa.json` on all four extended SERs, then use `nasa-extended.json` and `neliota-extended.json` on their respective background files. All these plans use K = 8, minimum eight pixels, a two-second reference, normal warm-up, no brightness ceiling and automatic stabilization. Positions below are zero-based. Times are the 95th percentile of alignment, analysis and learning across the entire replay, in milliseconds per frame on one Windows Release workstation.
+
+| Extended recording | Searched | Control peaks before and after | p95 before → after |
+|---|---|---|---|
+| NASA background | 559/621 | None | 3.80 → 3.73 |
+| NASA with flash | 678/740 | One at 621 | 3.92 → 3.80 |
+| NELIOTA background | 551/612 | None | 12.16 → 11.82 |
+| NELIOTA with flash | 563/624 | One at 612 | 8.53 → 9.22 |
+
+The original short NELIOTA p95 increased from 4.44 to 10.98 ms because 31 additional frames underwent a search. On the drifting Moon it changed from 8.48 to 8.53 ms. These are single runs. Live acquisition, evidence writing and dropped frames under load need separate measurements.
+
+| Extended background | +10 ADU | +20 | +30 | +45 | +65 | +90 | Total |
+|---|---|---|---|---|---|---|---|
+| NASA | 0/8 | 0/8 | 2/8 | 6/8 | 8/8 | 8/8 | 24/48 |
+| NELIOTA | 0/8 | 6/8 | 6/8 | 6/8 | 8/8 | 8/8 | 34/48 |
+
+These are new reference measurements for the next experiment. All 96 trials ran on ready frames, without clipping at the centre, control coincidences or a limited search. The repeated frames add no independent evidence about false positives per hour.
+
+### Shadows and sensitivity to the noise estimate
+
+The production CLI scanned all 1,219 frames of `test_data/iss/iss_lunar_transit_1080p.ser` with `--watch shadows --scan-only --stabilize`. Compared with the packaged v2026.12-02 CLI, every candidate matched by frame and peak coordinates at both K values. At K = 12 both builds reported the 12 crossing frames, 583 through 594, with no others. At K = 8 both also reported five earlier candidates. The same packaged CLI missed frame 81 of the short NELIOTA recording using the flash command above.
+
+On the drifting Moon at the default K = 12, the historical recording probe still recovered 5/11 off and 8/11 subpixel, with no control triggers in either mode. Across the K sweep, three recovery counts changed. At K = 6 without alignment, recovery improved from 9/11 to 11/11. At K = 8 with subpixel alignment it fell from 11/11 to 10/11, missing the faint silhouette at frame 60. At K = 12 in the probe's integer mode it fell from 3/11 to 2/11. Control trigger counts stayed the same across the sweep. Keep these marginal cases for the next shadow comparison. This result does not establish a general sensitivity gain.
+
+### Coverage and reporting checks
+
+- In a synthetic 320 × 240 CLI replay, a 7,200-pixel disturbance with a 16-pixel extension touched a tile boundary. A separate 4 × 4 flash at (192, 192) was the only candidate. The scanner reported one limited frame and flagged that candidate. A connected fragment did not become a second detection.
+- In a second CLI replay with 40 separated 5 × 5 dark patches and lunar filtering on, the scanner retained all 40 and marked eight as unchecked. The direct detector tests verify the 32-fit limit with filtering both on and off. The saved test clip matched all 68 input pixel planes and all relative timestamp intervals. The undated test input and saved test clip use different time origins.
+- Regression cases cover a camera-fixed hot or cold defect under fractional drift, camera-to-reference noise mapping, Bayer phases, and large rises and falls continuing from Preview into Monitoring. The short NELIOTA regression runs when the local AVI is available.

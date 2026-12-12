@@ -252,6 +252,7 @@ public:
 
     // Safe from any thread.
     [[nodiscard]] uint64_t acquiredFrames() const;
+    [[nodiscard]] uint64_t limitedSearchFrames() const { return limitedSearchFrames_.load(std::memory_order_relaxed); }
     [[nodiscard]] std::optional<uint64_t> droppedFrames() const;
     [[nodiscard]] size_t bufferSize() const;
     [[nodiscard]] RingUsage historyUsage() const;
@@ -355,6 +356,7 @@ private:
     std::chrono::steady_clock::time_point settlingUntil_{};
     std::chrono::steady_clock::time_point lastPreviewTime_{};
     std::atomic<uint64_t> acquiredFrames_{0};
+    std::atomic<uint64_t> limitedSearchFrames_{0};
     std::atomic<uint64_t> droppedFrames_{0};
     std::atomic<bool> dropsKnown_{false};
     std::atomic<bool> sourceFinished_{false};

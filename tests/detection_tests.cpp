@@ -5,6 +5,7 @@
 #include "detection/lunar_limb.h"
 #include "detection/target_defaults.h"
 #include "recording/event_writer.h"
+#include "recording/recording_reader.h"
 #include "recording/ser_reader.h"
 #include "recording/ser_writer.h"
 #include "session/frame_stabilizer.h"
@@ -76,6 +77,11 @@ private slots:
     void overlaysChangeNoPixelsOrDecisions();
     void maskOverlayMarksIgnoredPixelsAndMatchesDecisions();
     void aMaskStaysOnItsCameraPixelsWhenStabilized();
+    void maskedSamplesNeverBecomeTerrain();
+    void rearmingStartsANewWideEpisode();
+    void overflowKeepsOnlyCompletePatches();
+    void bothLimbPathsBoundTheirFits();
+    void noiseGridCoversAllBayerPhases();
     void capturedSettingsAndPeakRemainAtTheirOriginalValues();
     void aOneFrameBlipThroughSessionIsSaved();
     void aLoopFlushesTheClipAtItsBoundary();
@@ -92,6 +98,7 @@ private slots:
     void theSunlitSideIsLeftOutForFlashes();
     void stabilizedDetectionRecoversShiftedFlashesShadowsAndBayer();
     void frameStabilizerHandlesOcclusionCloudsAndRecenter();
+    void automaticTrackingKeepsTheShortFlashSearchable();
     void stabilizedSessionPreservesRawSerAndLogsMetadata();
     void detectorLearningPeriodSuppressesStartupSpikesAndRearmPreservesState();
     void detectorLearningPeriodSlowRateFloorAndSessionFlow();
@@ -102,6 +109,156 @@ private slots:
     void lunarLimbMotionLeavesAnUnexplainedShadow();
     void unfilteredLargeDarkeningSkipsPatchesAndKeepsLimbLabels();
 };
+
+void DetectionTest::automaticTrackingKeepsTheShortFlashSearchable()
+{
+    const QString path = QFINDTESTDATA("../test_data/neliota/FDS_moon_2.avi");
+    if (path.isEmpty()) QSKIP("Optional short NELIOTA recording missing");
+    std::string error;
+    auto reader = openRecordingReader(std::filesystem::path(path.toStdWString()), 30, error);
+    QVERIFY2(reader, error.c_str());
+    DetectionSettings settings;
+    settings.sigma = 8;
+    settings.stabilizeDetection = true;
+    FlashDetector detector(settings);
+    detector.setWarmupEnabled(true);
+    FrameStabilizer tracker;
+    Frame frame;
+    frame.data.resize(reader->frameBytes());
+    int triggers = 0;
+    for (int i = 0; i < reader->frameCount(); ++i)
+    {
+        QVERIFY2(reader->readFrame(i, frame, error), error.c_str());
+        frame.frameIndex = reader->frameNumber(i);
+        frame.timestamp = reader->frameTime(i);
+        frame.replayed = true;
+        const double dt = i ? std::chrono::duration<double>(frame.timestamp - reader->frameTime(i - 1)).count() : 1.0 / 30;
+        const auto step = tracker.step(frame, dt);
+        QVERIFY(!step.resetDetector);
+        detector.analyze(frame, {}, step.shift);
+        for (const auto& candidate : detector.candidates())
+        {
+            QCOMPARE(i, 81);
+            QCOMPARE(candidate.stabilizationState, StabilizationState::Locked);
+            QVERIFY(std::hypot(candidate.peakX - 163, candidate.peakY - 946) < 5);
+            ++triggers;
+        }
+        detector.updateReference(frame);
+    }
+    QCOMPARE(triggers, 1);
+}
+
+void DetectionTest::maskedSamplesNeverBecomeTerrain()
+{
+    for (const int defect : {-95, 140})
+    {
+        DetectionSettings settings;
+        settings.stabilizeDetection = true;
+        settings.mask = DetectionMask{}.with(DetectionMask::rectangle(30, 20, 6, 6));
+        FlashDetector detector(settings);
+        for (int i = 0; i < 30; ++i)
+        {
+            Frame frame = flat(i);
+            patch(frame, 30, 20, 6, defect);
+            // Terrain around x=20 moves behind the defect, then back.
+            const double dx = i >= 10 && i < 22 ? 10.5 : 0;
+            FrameShift shift{ShiftMode::Subpixel, dx, 0, StabilizationState::Locked, StabilizationMethod::FeatureLock};
+            if (i == 29) patch(frame, 20, 21, 4, 12);
+            const bool hit = detector.analyze(frame, {DetectionOverlay::None, 20, 22, false}, shift);
+            QCOMPARE(hit, i == 29);
+            if (i >= 6)
+            {
+                QCOMPARE(detector.pixelNoise(22 * 64 + 31), 0.0);
+                QCOMPARE(detector.pixelNoise(22 * 64 + 20), detector.summary().probeNoise);
+                if (dx) QCOMPARE(detector.pixelNoise(22 * 64 + 4), 0.0);
+            }
+            detector.updateReference(frame);
+        }
+    }
+}
+
+void DetectionTest::rearmingStartsANewWideEpisode()
+{
+    for (const bool falls : {false, true})
+    {
+        DetectionSettings settings;
+        settings.darkening = falls;
+        if (falls) settings.darkeningShare = 0.2;
+        else settings.brighteningShare = 0.2;
+        FlashDetector detector(settings);
+        const int value = falls ? 50 : 150;
+        QVERIFY(!observe(detector, flat(0)));
+        QVERIFY(observe(detector, flat(1, value)));
+        QVERIFY(!observe(detector, flat(2, value)));
+        detector.rearm();
+        QVERIFY(observe(detector, flat(3, value)));
+        QCOMPARE(detector.onsetFrameIndex(), uint64_t{3});
+        QVERIFY(!observe(detector, flat(4, value)));
+    }
+}
+
+void DetectionTest::overflowKeepsOnlyCompletePatches()
+{
+    for (const bool falls : {false, true})
+    {
+        DetectionSettings settings;
+        settings.darkening = falls;
+        settings.maxDarkPixels = settings.maxPixels;
+        FlashDetector detector(settings);
+        Frame frame = flat(0);
+        frame.width = frame.height = 256;
+        frame.data.assign(256 * 256, 100);
+        QVERIFY(!observe(detector, frame));
+        ++frame.frameIndex;
+        const int change = falls ? -40 : 40;
+        patch(frame, 0, 0, 80, change);
+        patch(frame, 80, 48, 4, change); // A fragment attached across the tile boundary.
+        patch(frame, 192, 192, 4, change);
+        QVERIFY(observe(detector, frame));
+        QVERIFY(detector.summary().patchSearchLimited);
+        QCOMPARE(detector.candidates().size(), size_t{1});
+        QCOMPARE(detector.candidates().front().boxX, 192);
+        QCOMPARE(detector.candidates().front().boxY, 192);
+    }
+}
+
+void DetectionTest::bothLimbPathsBoundTheirFits()
+{
+    for (const bool filter : {false, true})
+    {
+        DetectionSettings settings;
+        settings.darkening = true;
+        settings.filterLunarArtifacts = filter;
+        FlashDetector detector(settings);
+        auto first = std::make_shared<Frame>(flat(0));
+        detector.analyze(first);
+        detector.updateReference(*first);
+        auto next = std::make_shared<Frame>(flat(1));
+        for (int y = 4; y <= 36; y += 8)
+            for (int x = 4; x <= 60; x += 8) patch(*next, x, y, 3, -50);
+        QVERIFY(detector.analyze(next));
+        QCOMPARE(detector.summary().limbChecks, 32);
+        const auto& hits = detector.candidates();
+        QCOMPARE(std::count_if(hits.begin(), hits.end(), [](const auto& c) { return c.limbUnchecked; }), 8);
+        detector.updateReference(*next);
+    }
+}
+
+void DetectionTest::noiseGridCoversAllBayerPhases()
+{
+    Frame frame = flat(0);
+    frame.width = frame.height = 512;
+    frame.data.assign(512 * 512, 100);
+    frame.bayer = BayerPattern::RGGB;
+    FlashDetector detector;
+    QVERIFY(!observe(detector, frame));
+    ++frame.frameIndex;
+    for (int y = 0; y < 512; ++y)
+        for (int x = 0; x < 512; ++x)
+            frame.data[y * 512 + x] = static_cast<uint8_t>(90 + (x % 2) * 20 + (y % 2) * 4);
+    QVERIFY(!observe(detector, frame));
+    QVERIFY(detector.summary().noiseFloor > 5);
+}
 
 void DetectionTest::lunarArtifactFilterKeepsOtherTriggersOnTheFrame()
 {

@@ -51,6 +51,7 @@ void FrameStabilizer::reset()
     source_ = StabilizationSource::None;
     initialized_ = false;
     refCx_ = refCy_ = refWeight_ = 0.0;
+    alternate_.reset();
     lock_.reset();
     anchorDx_ = anchorDy_ = 0.0;
     preferredApplied_ = false;
@@ -143,12 +144,19 @@ bool FrameStabilizer::initFeatureLock(const Frame& frame, std::optional<LockRegi
     std::sort(candidates.begin(), candidates.end(),
         [](const Candidate& a, const Candidate& b) { return a.variance > b.variance; });
 
-    for (const auto& c : candidates)
+    for (auto it = candidates.begin(); it != candidates.end(); ++it)
     {
-        auto locked = FeatureLock::take(frame, c.r, refusal, false);
+        const auto& region = it->r;
+        auto locked = FeatureLock::take(frame, region, refusal, false);
         if (locked)
         {
             lock_ = std::move(locked);
+            for (++it; it != candidates.end(); ++it)
+            {
+                if (std::abs(it->r.x - region.x) < box && std::abs(it->r.y - region.y) < box) continue;
+                alternate_ = FeatureLock::take(frame, it->r, refusal, false);
+                if (alternate_) break;
+            }
             anchorDx_ = 0.0;
             anchorDy_ = 0.0;
             method_ = StabilizationMethod::FeatureLock;
@@ -162,6 +170,7 @@ bool FrameStabilizer::initFeatureLock(const Frame& frame, std::optional<LockRegi
 
 bool FrameStabilizer::initEstimator(const Frame& frame, std::optional<LockRegion> preferredLockRegion)
 {
+    alternate_.reset();
     initialized_ = false;
     method_ = StabilizationMethod::None;
     source_ = StabilizationSource::None;
@@ -256,6 +265,15 @@ bool FrameStabilizer::refreshFeatureLock(const Frame& frame, double currentDx, d
     std::string refusal;
     auto fresh = FeatureLock::take(frame, next, refusal, false);
     if (!fresh) return false;
+    if (alternate_)
+    {
+        LockRegion other = alternate_->region();
+        other.x += shiftX;
+        other.y += shiftY;
+        if (other.x < 0 || other.y < 0 || other.x + other.width > frame.width || other.y + other.height > frame.height)
+            alternate_.reset();
+        else alternate_ = FeatureLock::take(frame, other, refusal, false);
+    }
     lock_ = std::move(fresh);
     anchorDx_ = currentDx;
     anchorDy_ = currentDy;
@@ -293,6 +311,7 @@ void FrameStabilizer::adoptPreferredRegion(const Frame& frame, LockRegion region
     std::string refusal;
     auto fresh = FeatureLock::take(frame, region, refusal, false);
     if (!fresh) return;
+    alternate_.reset();
     lock_ = std::move(fresh);
     method_ = StabilizationMethod::FeatureLock;
     source_ = StabilizationSource::GuidingBox;
@@ -426,7 +445,25 @@ FrameStabilizer::StepResult FrameStabilizer::step(
     }
 
     const int searchRadius = (state_ == StabilizationState::Locked) ? 16 : 32;
-    const Measurement m = initialized_ ? measure(frame, lastDx_, lastDy_, searchRadius) : Measurement{};
+    Measurement m = initialized_ ? measure(frame, lastDx_, lastDy_, searchRadius) : Measurement{};
+    // A passing obstruction or low contrast in one patch need not interrupt
+    // learning. Keep the same correlation and jump checks on the second patch.
+    if (source_ == StabilizationSource::AutoPatch && alternate_ && state_ != StabilizationState::LostFallback
+        && (!m.valid || std::hypot(m.dx - lastDx_, m.dy - lastDy_) > maxStepPx))
+    {
+        lock_.swap(alternate_);
+        auto other = measure(frame, lastDx_, lastDy_, searchRadius);
+        if (other.valid && std::hypot(other.dx - lastDx_, other.dy - lastDy_) <= maxStepPx)
+        {
+            other.elapsedMs += m.elapsedMs;
+            m = std::move(other);
+        }
+        else
+        {
+            lock_.swap(alternate_);
+            m.elapsedMs += other.elapsedMs;
+        }
+    }
     const bool plausible = m.valid && (state_ == StabilizationState::LostFallback
         || std::hypot(m.dx - lastDx_, m.dy - lastDy_) <= maxStepPx);
 

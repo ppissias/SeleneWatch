@@ -37,6 +37,8 @@ QStringList artifactLabels(const QString& trigger)
     QStringList tags;
     if (field(trigger, "fresh_reference") == "yes") tags << "Newly exposed strip";
     if (field(trigger, "limb_motion") == "yes") tags << "Limb motion";
+    if (field(trigger, "limb_unchecked") == "yes") tags << "Limb unchecked";
+    if (field(trigger, "patch_search_limited") == "yes") tags << "Limited patch search";
     return tags;
 }
 

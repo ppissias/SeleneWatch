@@ -1,15 +1,43 @@
 #include "detection/flash_detector.h"
 
 #include "core/frame_intensity.h"
+#include "core/sample_grid.h"
 #include "detection/lunar_limb.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
 
 namespace {
+
+// On sparse-buffer overflow, keep complete low-density tiles within the
+// original pixel budget. Equal-density tiles are always treated alike.
+struct SearchTiles
+{
+    static constexpr int side = 16;
+    std::array<size_t, side * side> counts{};
+    int tileWidth, tileHeight;
+
+    SearchTiles(int width, int height)
+        : tileWidth((width + side - 1) / side), tileHeight((height + side - 1) / side) {}
+
+    size_t index(int x, int y) const { return (y / tileHeight) * side + x / tileWidth; }
+
+    size_t cutoff(size_t budget) const
+    {
+        auto sorted = counts;
+        std::sort(sorted.begin(), sorted.end());
+        for (const size_t count : sorted)
+        {
+            if (count > budget) return count;
+            budget -= count;
+        }
+        return std::numeric_limits<size_t>::max();
+    }
+};
 
 // A derived scalar view of a frame at an optional shift (Feature-50), never
 // modifying the stored evidence. Raw Bayer mosaics step by 2 pixels so
@@ -287,6 +315,7 @@ void FlashDetector::setSettings(const DetectionSettings& settings)
 void FlashDetector::rearm()
 {
     active_.clear();
+    largeChange_ = {};
     candidates_.clear();
 }
 
@@ -294,6 +323,7 @@ void FlashDetector::reset(bool releaseBuffers)
 {
     previousFrame_.reset();
     referenceAge_.clear();
+    trackSamples_ = false;
     if (releaseBuffers)
     {
         referenceAge_ = BudgetVector<uint8_t>(referenceAge_.get_allocator());
@@ -347,6 +377,9 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     const size_t pixels = static_cast<size_t>(frame.width) * frame.height;
     const ShiftedView view(frame, shift);
     lastShift_ = shift;
+    nativeDx_ = view.nativeDx; nativeDy_ = view.nativeDy;
+    left_ = view.rxMin; right_ = view.rxMax;
+    top_ = view.ryMin; bottom_ = view.ryMax;
     rowBuf_.resize(static_cast<size_t>(frame.width));
 
     summary_ = {};
@@ -391,38 +424,47 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     };
     size_t eligibleStarPixels = 0;
     const uint8_t starWarmup = referenceWarmupFrames();
-    const auto prepareStarReference = [&] {
-        if (!starsAligned) return;
+    const bool newLayout = width_ != frame.width || height_ != frame.height || format_ != frame.format
+        || bits_ != frame.significantBits || alignment_ != frame.alignment || bayer_ != frame.bayer;
+    trackSamples_ = starsAligned || !settings_.mask.empty() || (!newLayout && trackSamples_);
+    const uint8_t sampleWarmup = starsAligned ? starWarmup : static_cast<uint8_t>(kMinWarmupFrames);
+    const auto prepareReference = [&] {
+        if (!trackSamples_) return;
         float ceiling;
         syncMaskAndCeiling(ceiling);
-        if (referenceAge_.size() != pixels) referenceAge_.assign(pixels, 0);
+        if (referenceAge_.size() != pixels) referenceAge_.assign(pixels, firstFrame_ || starsAligned ? 0 : 255);
         for (int ry = 0; ry < height_; ++ry)
         {
             const size_t start = static_cast<size_t>(ry) * width_;
             const auto row = referenceAge_.begin() + start;
             if (ry < view.ryMin || ry >= view.ryMax)
             {
-                std::fill(row, row + width_, 0);
+                if (starsAligned) std::fill(row, row + width_, 0);
                 continue;
             }
-            std::fill(row, row + view.rxMin, 0);
-            std::fill(row + view.rxMax, row + width_, 0);
+            if (starsAligned)
+            {
+                std::fill(row, row + view.rxMin, 0);
+                std::fill(row + view.rxMax, row + width_, 0);
+            }
             for (int rx = view.rxMin; rx < view.rxMax; ++rx)
             {
                 const size_t i = start + rx;
                 if (view.samplesMaskedPixel(rx, ry, masked_))
                 {
-                    referenceAge_[i] = 0;
+                    // A sensor defect crossing the Moon must never become
+                    // terrain. Retain the last clean reference across the gap.
+                    if (starsAligned) referenceAge_[i] = 0;
                     protected_[i] = kNotLearning;
                 }
                 else if (!referenceAge_[i])
                 {
                     mean_[i] = view.sampleOne(rx, ry);
                     variance_[i] = 0;
-                    referenceAge_[i] = 1;
+                    referenceAge_[i] = firstFrame_ && !starsAligned ? 255 : 1;
                     protected_[i] = kNotLearning;
                 }
-                else if (referenceAge_[i] >= starWarmup) ++eligibleStarPixels;
+                else if (starsAligned && referenceAge_[i] >= starWarmup) ++eligibleStarPixels;
             }
         }
     };
@@ -453,8 +495,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         catch (const MemoryLimitError&) { summary_.overlaySkipped = true; }
     };
 
-    if (width_ != frame.width || height_ != frame.height || format_ != frame.format
-        || bits_ != frame.significantBits || alignment_ != frame.alignment || bayer_ != frame.bayer)
+    if (newLayout)
     {
         width_ = frame.width; height_ = frame.height; format_ = frame.format;
         bits_ = frame.significantBits; alignment_ = frame.alignment; bayer_ = frame.bayer;
@@ -463,17 +504,20 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         learnedFrames_ = 1;
         learnedSeconds_ = 0;
         firstFrame_ = true;
-        for (int ry = view.ryMin; ry < view.ryMax; ++ry)
+        if (!trackSamples_)
         {
-            view.fillRow(ry, rowBuf_.data());
-            float* dst = mean_.data() + static_cast<size_t>(ry) * width_;
-            for (int rx = view.rxMin; rx < view.rxMax; ++rx) dst[rx] = rowBuf_[rx];
+            for (int ry = view.ryMin; ry < view.ryMax; ++ry)
+            {
+                view.fillRow(ry, rowBuf_.data());
+                float* dst = mean_.data() + static_cast<size_t>(ry) * width_;
+                for (int rx = view.rxMin; rx < view.rxMax; ++rx) dst[rx] = rowBuf_[rx];
+            }
         }
         active_.clear();
         history_.clear();
         largeChange_ = {}; holdAll_ = false;
         referenceAge_.clear();
-        prepareStarReference();
+        prepareReference();
         if (warmupEnabled_)
         {
             const double warmupTarget = std::clamp(settings_.referenceTimeConstantSeconds, 0.0, kMaxWarmupSeconds);
@@ -486,7 +530,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     else
     {
         firstFrame_ = false;
-        prepareStarReference();
+        prepareReference();
         const double warmupTarget = warmupEnabled_
             ? std::clamp(settings_.referenceTimeConstantSeconds, 0.0, kMaxWarmupSeconds)
             : 0.0;
@@ -510,42 +554,23 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         // Feature-72: the mask is fixed to the camera in every watch, so with
         // a shift a reference pixel is left out while it samples a masked one.
         float ceiling = std::numeric_limits<float>::infinity();
-        const bool masking = syncMaskAndCeiling(ceiling);
-        const auto isMasked = [&](int rx, int ry, size_t i) {
-            return (starsAligned ? protected_[i] != 0 || referenceAge_[i] < starWarmup
-                       : masking && view.samplesMaskedPixel(rx, ry, masked_))
+        syncMaskAndCeiling(ceiling);
+        ceiling_ = ceiling;
+        const auto isMasked = [&](size_t i) {
+            return (trackSamples_ && (protected_[i] != 0 || referenceAge_[i] < sampleWarmup))
                 || mean_[i] > ceiling;
         };
 
-        // Median absolute deviation on a bounded grid within the valid overlap.
-        // Removing the median difference keeps a uniform brightness step out of
-        // the noise floor. Masked pixels are left out unless the mask covers all.
+        // Use only eligible samples, including when most of the view is masked.
         grid_.clear();
         grid_.reserve(4096);
-        const int validW = std::max(0, view.rxMax - view.rxMin);
-        const int validH = std::max(0, view.ryMax - view.ryMin);
-        const size_t validPixels = static_cast<size_t>(validW) * validH;
-        if (validPixels > 0)
-        {
-            const size_t step = std::max(size_t{1}, (validPixels + 4095) / 4096);
-            for (size_t k = 0; k < validPixels; k += step)
-            {
-                const int rx = view.rxMin + static_cast<int>(k % static_cast<size_t>(validW));
-                const int ry = view.ryMin + static_cast<int>(k / static_cast<size_t>(validW));
-                const size_t i = static_cast<size_t>(ry) * width_ + rx;
-                if (!isMasked(rx, ry, i)) grid_.push_back(view.sampleOne(rx, ry) - mean_[i]);
-            }
-            if (grid_.empty() && !starsAligned)
-            {
-                for (size_t k = 0; k < validPixels; k += step)
-                {
-                    const int rx = view.rxMin + static_cast<int>(k % static_cast<size_t>(validW));
-                    const int ry = view.ryMin + static_cast<int>(k / static_cast<size_t>(validW));
-                    const size_t i = static_cast<size_t>(ry) * width_ + rx;
-                    grid_.push_back(view.sampleOne(rx, ry) - mean_[i]);
-                }
-            }
-        }
+        sampleGrid(view.rxMax - view.rxMin, view.ryMax - view.ryMin, 4096, [&](int x, int y) {
+            const int rx = view.rxMin + x, ry = view.ryMin + y;
+            const size_t i = static_cast<size_t>(ry) * width_ + rx;
+            if (isMasked(i)) return false;
+            grid_.push_back(view.sampleOne(rx, ry) - mean_[i]);
+            return true;
+        });
         const float centre = grid_.empty() ? 0.0f : median(grid_);
         for (float& value : grid_) value = std::abs(value - centre);
         summary_.noiseFloor = std::max(settings_.minNoiseAdu, grid_.empty() ? 0.0 : 1.4826 * median(grid_));
@@ -558,6 +583,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         int left = width_, top = height_, right = -1, bottom = -1;
         thresholdPixels_.clear(); thresholdSigma_.clear();
         const size_t sparseLimit = std::min(pixels, std::max(size_t{4096}, static_cast<size_t>(settings_.patchMaxPixels()) * 4));
+        SearchTiles tiles(width_, height_);
         const double floorVariance = summary_.noiseFloor * summary_.noiseFloor;
         std::shared_ptr<DetectionMap> map;
         if (display.makeMap && display.overlay != DetectionOverlay::None)
@@ -589,7 +615,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 {
                     const int nx = std::clamp(rx + view.nativeDx, 0, width_ - 1);
                     map->values[mapRowOff + nx] = display.overlay == DetectionOverlay::Mask
-                        ? (isMasked(rx, ry, i) ? 1.0f : 0.0f)
+                        ? (isMasked(i) ? 1.0f : 0.0f)
                         : static_cast<float>(display.overlay == DetectionOverlay::Noise ? noise : std::max(0.0, sigma));
                 }
                 if (rx == probeRefX && ry == probeRefY)
@@ -597,7 +623,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     summary_.probeBackgroundShare = mean_[i] / fullScale;
                     summary_.probeAboveCeiling = mean_[i] > ceiling;
                 }
-                if (isMasked(rx, ry, i)) continue;
+                if (isMasked(i)) continue;
                 if (sigma > summary_.peakSigma)
                 {
                     summary_.peakSigma = sigma; summary_.peakAdu = delta;
@@ -608,11 +634,13 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 if (sigma >= settings_.sigma)
                 {
                     ++summary_.brightPixels;
+                    ++tiles.counts[tiles.index(rx, ry)];
                     if (thresholdPixels_.size() < sparseLimit)
                     {
                         thresholdPixels_.push_back(i);
                         thresholdSigma_.push_back(static_cast<float>(sigma));
                     }
+                    else protected_[i] = kOverflow;
                     left = std::min(left, rx); top = std::min(top, ry);
                     right = std::max(right, rx); bottom = std::max(bottom, ry);
                 }
@@ -635,21 +663,33 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         int bestPriority = -1;
         // A global bounding box lets an unrelated hot pixel veto a real
         // flash. Split the sparse threshold pixels into 8-connected patches.
-        // Dense changes are rejected before this work; its storage/work is
-        // bounded by max(4096, four times the observer's maximum patch size).
+        // The connected component search remains bounded by max(4096,
+        // four times the observer's maximum patch size).
         // Feature-45: it searches the one direction looked for, with that
         // direction's limits and its patches from the frame before.
-        constexpr int kMaxUnfilteredLimbChecksPerFrame = 32;
+        const bool limited = static_cast<size_t>(whole.brightPixels) > sparseLimit;
+        whole.patchSearchLimited = limited;
+        constexpr int kMaxLimbChecksPerFrame = 32;
+        int limbChecks = 0;
+        const auto checkLimb = [&](DetectionSummary& patch) {
+            if (!previousFrame || limbChecks >= kMaxLimbChecksPerFrame)
+            {
+                patch.limbUnchecked = true;
+                return;
+            }
+            ++limbChecks;
+            patch.limbMotion = followsLunarLimb(*previousFrame, frame, patch);
+        };
         const auto searchPatches = [&](const BudgetVector<size_t>& threshold, const BudgetVector<float>& strength,
             ChangeKind change, int maxPixels, double maxBoxRatio, const std::vector<Patch>& previous, std::vector<Patch>& current)
         {
-            int limbChecks = 0;
             visited_.assign(threshold.size(), 0);
             for (size_t seed = 0; seed < threshold.size(); ++seed)
             {
                 if (visited_[seed]) continue;
                 pending_.clear(); pending_.push_back(seed); visited_[seed] = 1;
                 int count = 0, x0 = width_, y0 = height_, x1 = -1, y1 = -1;
+                bool incomplete = false;
                 double peak = 0; size_t peakAt = 0;
                 // Keep the component's indices so a rejected patch can also
                 // be removed from the frame-wide measurement.
@@ -666,12 +706,16 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     {
                         if ((!dx && !dy) || x + dx < 0 || x + dx >= width_ || y + dy < 0 || y + dy >= height_) continue;
                         const size_t neighbor = static_cast<size_t>(y + dy) * width_ + x + dx;
+                        if (limited && (protected_[neighbor] & kOverflow)) incomplete = true;
                         const auto at = std::lower_bound(threshold.begin(), threshold.end(), neighbor);
                         if (at == threshold.end() || *at != neighbor) continue;
                         const size_t pos = static_cast<size_t>(at - threshold.begin());
                         if (!visited_[pos]) { visited_[pos] = 1; pending_.push_back(pos); }
                     }
                 }
+                // A piece cut from a large disturbance must never become a
+                // compact candidate simply because its other pixels were omitted.
+                if (incomplete) continue;
                 const bool passes = count >= settings_.minPixels && count <= maxPixels
                     && static_cast<double>(x1 - x0 + 1) * (y1 - y0 + 1) <= maxBoxRatio * count;
                 const int peakRx = static_cast<int>(peakAt % static_cast<size_t>(width_));
@@ -697,8 +741,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     measured.freshReference = agesAvailable && referenceAge_[peakAt] < starWarmup;
                     if (settings_.filterLunarArtifacts)
                     {
-                        if (!measured.freshReference)
-                            measured.limbMotion = previousFrame && followsLunarLimb(*previousFrame, frame, measured);
+                        if (!measured.freshReference) checkLimb(measured);
                         if (measured.freshReference || measured.limbMotion)
                         {
                             rejectedPixels += count;
@@ -729,12 +772,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     // When lunar edge filtering is off, limbMotion is only an informational
                     // label: defer the limb fit to triggered patches and cap checks per
                     // frame so a noisy frame cannot stall live acquisition.
-                    if (!settings_.filterLunarArtifacts && change == ChangeKind::Fall && patch.measured.triggered
-                        && previousFrame && limbChecks < kMaxUnfilteredLimbChecksPerFrame)
-                    {
-                        ++limbChecks;
-                        patch.measured.limbMotion = followsLunarLimb(*previousFrame, frame, patch.measured);
-                    }
+                    if (!settings_.filterLunarArtifacts && change == ChangeKind::Fall && patch.measured.triggered)
+                        checkLimb(patch.measured);
                     measured = patch.measured;
                     // Strongest passing patch on this frame (rise or fall, matching the watch).
                     if (!strongest_.passed || measured.peakSigma > strongest_.peakSigma) strongest_ = measured;
@@ -748,19 +787,15 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     current.push_back(std::move(patch));
                     if (!released)
                         for (int py = std::max(0, y0 - 1); py <= std::min(height_ - 1, y1 + 1); ++py)
-                            std::fill(protected_.begin() + static_cast<ptrdiff_t>(py) * width_ + std::max(0, x0 - 1),
-                                protected_.begin() + static_cast<ptrdiff_t>(py) * width_ + std::min(width_, x1 + 2), kProtectedPatch);
+                            for (int px = std::max(0, x0 - 1); px < std::min(width_, x1 + 2); ++px)
+                                protected_[static_cast<size_t>(py) * width_ + px] |= kProtectedPatch;
                 }
                 const int priority = measured.triggered ? 3 : measured.firing ? 2 : passes ? 1 : 0;
                 if (priority > bestPriority || (priority == bestPriority && measured.peakSigma > best.peakSigma))
                 { best = measured; bestPriority = priority; }
             }
             if (!settings_.filterLunarArtifacts && change == ChangeKind::Fall && bestPriority > 0
-                && !best.triggered && !best.limbMotion && previousFrame && limbChecks < kMaxUnfilteredLimbChecksPerFrame)
-            {
-                ++limbChecks;
-                best.limbMotion = followsLunarLimb(*previousFrame, frame, best);
-            }
+                && !best.triggered && !best.limbMotion) checkLimb(best);
         };
         const double largeShare = falls ? settings_.darkeningShare : settings_.brighteningShare;
         const size_t eligible = starsAligned ? eligibleStarPixels : unmaskedPixels_;
@@ -771,13 +806,34 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
             && largeShare > 0 && eligible > 0
             && static_cast<double>(whole.brightPixels) >= largeShare * static_cast<double>(eligible);
         std::vector<Patch> patches;
-        const bool limited = static_cast<size_t>(whole.brightPixels) > sparseLimit;
-        if (!limited && !skipPatchesForLargeFall && !thresholdPixels_.empty())
+        // Preserve the independent frame-wide path at overload. Otherwise
+        // rebuild the sorted sparse list from the quiet tiles. The temporary
+        // bit on omitted pixels lets the search recognise truncated patches.
+        const bool wideAtLimit = limited && largeShare > 0 && eligible > 0
+            && whole.brightPixels >= largeShare * static_cast<double>(eligible);
+        if (limited && !wideAtLimit)
+        {
+            const size_t cutoff = tiles.cutoff(sparseLimit);
+            for (const auto i : thresholdPixels_) protected_[i] = kOverflow;
+            thresholdPixels_.clear();
+            thresholdSigma_.clear();
+            for (int y = view.ryMin; y < view.ryMax; ++y)
+                for (int x = view.rxMin; x < view.rxMax; ++x)
+                {
+                    const size_t i = static_cast<size_t>(y) * width_ + x;
+                    if (protected_[i] != kOverflow || tiles.counts[tiles.index(x, y)] >= cutoff) continue;
+                    protected_[i] = 0;
+                    const double noise = std::sqrt(std::max(static_cast<double>(variance_[i]), floorVariance));
+                    thresholdPixels_.push_back(i);
+                    thresholdSigma_.push_back(static_cast<float>(direction * (view.sampleOne(x, y) - mean_[i]) / noise));
+                }
+        }
+        if (!wideAtLimit && !skipPatchesForLargeFall && !thresholdPixels_.empty())
             searchPatches(thresholdPixels_, thresholdSigma_, falls ? ChangeKind::Fall : ChangeKind::Rise,
                 settings_.patchMaxPixels(), settings_.patchMaxBoxRatio(), active_, patches);
         // A discarded compact patch contributes neither its pixels nor its
         // peak to a frame-wide darkening trigger.
-        if (rejectedPixels > 0 && (settings_.darkeningShare > 0 || bestPriority < 0))
+        if (!limited && rejectedPixels > 0 && (settings_.darkeningShare > 0 || bestPriority < 0))
         {
             whole.brightPixels -= rejectedPixels;
             whole.peakSigma = 0;
@@ -806,6 +862,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         }
         summary_ = bestPriority >= 0 ? best : whole;
         summary_.patchSearchLimited = limited;
+        summary_.limbChecks = limbChecks;
 
         // Feature-11, Feature-13 and Feature-45: a large brightening or, with
         // darkening, a large darkening, when a set share of the unmasked
@@ -834,6 +891,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
             if (measured.triggered) candidates_.push_back(measured);
             summary_ = measured;
             summary_.patchSearchLimited = limited;
+            summary_.limbChecks = limbChecks;
             holdAll_ = !released;
         }
         else largeChange_.active = false;
@@ -844,11 +902,15 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     }
     summary_.newCandidates = candidates_.size(); summary_.activePatches = active_.size();
     // A held brightening protects every pixel, so nothing learns this frame.
-    summary_.protectedPixels = holdAll_ ? mean_.size()
-        : static_cast<size_t>(std::count(protected_.begin(), protected_.end(), kProtectedPatch));
+    if (holdAll_) summary_.protectedPixels = mean_.size();
+    else if (!active_.empty())
+        summary_.protectedPixels = static_cast<size_t>(std::count_if(protected_.begin(), protected_.end(),
+            [](uint8_t flags) { return flags & kProtectedPatch; }));
+    else summary_.protectedPixels = 0;
     summary_.learningFrames = learnedFrames_;
     for (const auto& patch : active_) summary_.longestActiveSeconds = std::max(summary_.longestActiveSeconds, patch.seconds);
     const auto copyContext = [this](DetectionSummary& candidate) {
+        candidate.limbChecks = summary_.limbChecks;
         candidate.newCandidates = summary_.newCandidates; candidate.activePatches = summary_.activePatches;
         candidate.protectedPixels = summary_.protectedPixels; candidate.learningFrames = summary_.learningFrames;
         candidate.longestActiveSeconds = summary_.longestActiveSeconds;
@@ -893,8 +955,8 @@ void FlashDetector::updateReference(const Frame& frame)
         // evenly, so its own mean and noise are known before it may trigger.
         const bool starsAligned = lastShift_.method == StabilizationMethod::StarField
             && lastShift_.mode != ShiftMode::Off && !referenceAge_.empty();
-        const uint8_t starWarmup = referenceWarmupFrames();
-        const bool lunarStrips = settings_.darkening && settings_.stabilizeDetection && !starsAligned
+        const uint8_t sampleWarmup = starsAligned ? referenceWarmupFrames() : static_cast<uint8_t>(kMinWarmupFrames);
+        const bool lunarStrips = settings_.darkening && settings_.stabilizeDetection && !trackSamples_
             && lastShift_.mode != ShiftMode::Off && !referenceAge_.empty();
         if (lunarStrips)
         {
@@ -917,12 +979,13 @@ void FlashDetector::updateReference(const Frame& frame)
             for (int rx = view.rxMin; rx < view.rxMax; ++rx)
             {
                 const size_t i = rowOff + rx;
-                if (protected_[i]) continue;
+                if (protected_[i] & (kProtectedPatch | kNotLearning)) continue;
                 if (lunarStrips && referenceAge_[i] < 255) ++referenceAge_[i];
                 float rate = alpha, remain = keep;
-                if (starsAligned && referenceAge_[i] < starWarmup)
+                if (trackSamples_ && referenceAge_[i] < 255)
                 {
-                    rate = std::max(alpha, 1.0f / static_cast<float>(referenceAge_[i] + 1));
+                    if (referenceAge_[i] < sampleWarmup)
+                        rate = std::max(alpha, 1.0f / static_cast<float>(referenceAge_[i] + 1));
                     remain = 1.0f - rate;
                     ++referenceAge_[i];
                 }
@@ -952,8 +1015,8 @@ void FlashDetector::recenterReference(int stepX, int stepY, const Frame& frame, 
     }
     if (stepX == 0 && stepY == 0) return;
 
-    if (settings_.darkening && settings_.stabilizeDetection && newShift.method != StabilizationMethod::StarField
-        && referenceAge_.empty())
+    if (referenceAge_.empty() && (!settings_.mask.empty() || (settings_.darkening && settings_.stabilizeDetection
+        && newShift.method != StabilizationMethod::StarField)))
         referenceAge_.assign(static_cast<size_t>(width_) * height_, 255);
     const ShiftedView newView(frame, newShift);
     const int yStart = stepY > 0 ? height_ - 1 : 0;
@@ -982,7 +1045,7 @@ void FlashDetector::recenterReference(int stepX, int stepY, const Frame& frame, 
             }
             else
             {
-                if (newView.rxMin < newView.rxMax && newView.ryMin < newView.ryMax)
+                if (settings_.mask.empty() && newView.rxMin < newView.rxMax && newView.ryMin < newView.ryMax)
                 {
                     const int cx = std::clamp(rx, newView.rxMin, newView.rxMax - 1);
                     const int cy = std::clamp(ry, newView.ryMin, newView.ryMax - 1);
@@ -1045,14 +1108,14 @@ void FlashDetector::difference(const Frame& frame, BudgetVector<float>& values) 
 double FlashDetector::pixelNoise(size_t pixel) const
 {
     if (pixel >= variance_.size() || !summary_.ready) return 0;
-    if (lastShift_.method == StabilizationMethod::StarField && lastShift_.mode != ShiftMode::Off)
-    {
-        const int x = static_cast<int>(pixel % width_) - static_cast<int>(std::lround(lastShift_.dx));
-        const int y = static_cast<int>(pixel / width_) - static_cast<int>(std::lround(lastShift_.dy));
-        if (x < 0 || x >= width_ || y < 0 || y >= height_) return 0;
-        pixel = static_cast<size_t>(y) * width_ + x;
-        if (referenceAge_[pixel] < referenceWarmupFrames()) return 0;
-    }
+    const int x = static_cast<int>(pixel % width_) - nativeDx_;
+    const int y = static_cast<int>(pixel / width_) - nativeDy_;
+    if (x < left_ || x >= right_ || y < top_ || y >= bottom_) return 0;
+    pixel = static_cast<size_t>(y) * width_ + x;
+    const bool stars = lastShift_.method == StabilizationMethod::StarField && lastShift_.mode != ShiftMode::Off;
+    if (mean_[pixel] > ceiling_ || (protected_[pixel] & kNotLearning)) return 0;
+    if (trackSamples_ && (pixel >= referenceAge_.size()
+        || referenceAge_[pixel] < (stars ? referenceWarmupFrames() : kMinWarmupFrames))) return 0;
     const double floor = summary_.noiseFloor;
     return std::sqrt(std::max(static_cast<double>(variance_[pixel]), floor * floor));
 }
@@ -1069,7 +1132,7 @@ size_t FlashDetector::workingBytes(size_t pixels, const DetectionSettings& setti
     // Reference and variance, the protected and mask maps, and the bounded
     // sparse search for the patches of the one direction looked for.
     const size_t sparse = std::max(size_t{4096}, static_cast<size_t>(settings.patchMaxPixels()) * 4);
-    return pixels * (2 * sizeof(float) + 2 + static_cast<size_t>(settings.compensateStarDrift
+    return pixels * (2 * sizeof(float) + 2 + static_cast<size_t>(settings.compensateStarDrift || !settings.mask.empty()
             || (settings.darkening && settings.stabilizeDetection)))
         + sparse * (sizeof(size_t) + sizeof(float) + 1 + sizeof(size_t)) + 4096 * sizeof(float);
 }

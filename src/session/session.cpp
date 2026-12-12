@@ -716,6 +716,7 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
     { std::lock_guard lock(requestMutex_); streamInfo_ = sourceInfo; }
     guider_.setLiveExposure(sourceInfo.liveExposureSeconds);
     acquiredFrames_.store(0, std::memory_order_relaxed);
+    limitedSearchFrames_.store(0, std::memory_order_relaxed);
     droppedFrames_.store(0); dropsKnown_.store(false);
     sourceFinished_.store(false);
     { std::lock_guard lock(requestMutex_); manualRequest_.reset(); monitoringRequest_.reset(); cameraTuned_ = false; }
@@ -1510,6 +1511,8 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
             ++watchStabFallbackFrames_;
     }
     capture_.onFrame(published, display, shift);
+    if (capture_.detectionSummary().patchSearchLimited)
+        limitedSearchFrames_.fetch_add(1, std::memory_order_relaxed);
     if (notifications_.candidatesDetected && !capture_.detectionCandidates().empty())
     {
         auto detected = capture_.detectionCandidates();

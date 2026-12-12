@@ -1,4 +1,6 @@
 #include "sky/sky_exposure.h"
+#include "core/frame_intensity.h"
+#include "core/sample_grid.h"
 
 #include <algorithm>
 #include <format>
@@ -60,20 +62,14 @@ std::optional<double> skyLevel(const Frame& frame, const DetectionMask& mask)
     }
     const int shift = frame.format == PixelFormat::Mono16 && frame.alignment == BitAlignment::High ? 16 - frame.significantBits : 0;
     const double fullScale = frame.format == PixelFormat::Mono16 ? (1 << frame.significantBits) - 1 : 255;
-    const size_t step = std::max(size_t{1}, pixels / 8192);
     std::vector<double> samples;
     samples.reserve(8192);
-    for (size_t i = 0; i < pixels; i += step)
-    {
-        if (!masked.empty() && masked[i]) continue;
-        const uint8_t* data = frame.data.data();
-        switch (frame.format)
-        {
-        case PixelFormat::Mono8: samples.push_back(data[i]); break;
-        case PixelFormat::Mono16: samples.push_back(((data[2 * i] | (data[2 * i + 1] << 8)) >> shift)); break;
-        case PixelFormat::RGB888: samples.push_back((data[3 * i] + data[3 * i + 1] + data[3 * i + 2]) / 3.0); break;
-        }
-    }
+    sampleGrid(frame.width, frame.height, 8192, [&](int x, int y) {
+        const size_t i = static_cast<size_t>(y) * frame.width + x;
+        if (!masked.empty() && masked[i]) return false;
+        samples.push_back(frameIntensitySample(frame.data.data(), frame.format, shift, i));
+        return true;
+    });
     if (samples.empty()) return std::nullopt;
     const auto middle = samples.begin() + static_cast<ptrdiff_t>(samples.size() / 2);
     std::nth_element(samples.begin(), middle, samples.end());

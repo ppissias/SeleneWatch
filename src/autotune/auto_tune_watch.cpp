@@ -1,4 +1,5 @@
 #include "autotune/auto_tune_watch.h"
+#include "core/sample_grid.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,20 +15,17 @@ double median(std::vector<double> values)
     return *middle;
 }
 // The median noise the detector uses for the area's pixels, in native ADU.
-double areaNoise(const FlashDetector& detector, const TuneArea& area, size_t pixels)
+double areaNoise(const FlashDetector& detector, const TuneArea& area, const Frame& frame)
 {
     std::vector<double> noise;
-    size_t inside = 0;
-    for (size_t i = 0; i < pixels; ++i)
-        if (area.wholeFrame() || area.inside[i]) ++inside;
-    const size_t step = std::max<size_t>(1, inside / 4096);
-    size_t seen = 0;
-    for (size_t i = 0; i < pixels; ++i)
-    {
-        if (!area.wholeFrame() && !area.inside[i]) continue;
-        if (seen++ % step) continue;
-        if (const double n = detector.pixelNoise(i); n > 0) noise.push_back(n);
-    }
+    sampleGrid(frame.width, frame.height, 4096, [&](int x, int y) {
+        const size_t i = static_cast<size_t>(y) * frame.width + x;
+        if (!area.wholeFrame() && !area.inside[i]) return false;
+        const double n = detector.pixelNoise(i);
+        if (n <= 0) return false;
+        noise.push_back(n);
+        return true;
+    });
     return median(std::move(noise));
 }
 
@@ -228,7 +226,7 @@ void AutoTuneWatch::begin(const Frame& frame, const FlashDetector& live, const C
         finish(TuneWatchStatus::State::Cancelled, "The mask covers the whole frame: there is nothing to watch.");
         return;
     }
-    working_.areaNoiseAdu = areaNoise(live, area, static_cast<size_t>(frame.width) * frame.height);
+    working_.areaNoiseAdu = areaNoise(live, area, frame);
     // Feature-30: the rows compare minimum patches at one K, or K values.
     const bool minPatches = !request_->minPixelValues.empty();
     const size_t wanted = minPatches ? request_->minPixelValues.size() : request_->kValues.size();
@@ -438,7 +436,7 @@ void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const
     if (working_.seconds >= request.seconds)
     {
         if (request.kind == TuneWatchRequest::Kind::Sensitivity)
-            working_.areaNoiseAdu = areaNoise(live, request.area, static_cast<size_t>(frame.width) * frame.height);
+            working_.areaNoiseAdu = areaNoise(live, request.area, frame);
         finish(TuneWatchStatus::State::Finished, working_.note);
     }
     else if (request.kind == TuneWatchRequest::Kind::Sensitivity && std::all_of(rows_.begin(), rows_.end(),

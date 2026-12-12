@@ -451,7 +451,7 @@ For an ISS transit or an occultation you know the time of, record every frame ar
 | **Allow a one-frame trigger** | On: one frame is enough, as the ISS and satellites need. Off: the same shadow must be seen on two frames in a row, which only aircraft and slower objects do | On |
 | **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for shadows (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the disk centroid or an automatic crater patch. Holds briefly through passing shadows and falls back cleanly to unstabilized detection if lock is lost. Adds ~1.5–2 ms/frame at 1280×960 (~7 ms/frame at 2128×2128) | Off |
 | **Large darkening** | The share of the frame that, darkening at once, triggers | Off |
-| **Filter out lunar edge artifacts** | Drops compact patches whose peak is in a newly exposed stabilized strip or whose dimming follows the lunar limb. A dropped patch creates no candidate entry or clip. With this off, the report labels those findings and keeps their clips. A real crossing in one of these areas can be dropped too. | Off |
+| **Filter out lunar edge artifacts** | Drops compact patches whose peak is in a newly exposed stabilized strip or whose dimming follows the lunar limb. A dropped patch creates no candidate entry or clip. With this off, the report labels those findings and keeps their clips. A real crossing in one of these areas can be dropped too. SeleneWatch checks edge motion up to 32 times per frame. If it runs out of checks or has no previous frame, it keeps the remaining candidates and labels them **Limb unchecked**. | Off |
 | **Mask** | Camera pixels left out: sensor defects such as a flickering pixel cluster, a dust shadow or a reflection. See [Masking sensor defects](#masking-sensor-defects) | None |
 
 ---
@@ -511,7 +511,7 @@ Some cameras have a small spot that misbehaves: a cluster of pixels that flicker
 2. Turn on **Draw mask** (in **Detection**, or **Mask** above the preview) and drag a rectangle over the spot, or click the corners of a shape and double-click to close it. Turn **Draw mask** off when done.
 3. **Clear** removes every shape.
 
-The mask is fixed to the camera, not to the Moon: it stays on the same pixels of the sensor when the Moon drifts or when **Stabilize detection against drift/shake** follows it. With stabilization, a pixel of the stabilized image is left out whenever it is read from a masked camera pixel. Nothing is tested under the mask, so a flash or a shadow there is not caught; keep the shapes small. The saved frames keep those pixels as they were, and `event.txt` records the mask.
+The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize detection against drift/shake**, SeleneWatch skips a sample if any camera pixel used to calculate it falls under the mask. It keeps the background it learned before the Moon crossed the mask. Areas first seen under the mask need five clear samples before the detector can check them. Keep the shapes small because the detector cannot see a flash or shadow underneath. The saved frames keep the original pixels and `event.txt` records the mask.
 
 **Flashes** and **Shadows** each keep their own mask, as each sky watch does. **Save…** on the **Profile** row keeps the mask with a profile when **Include mask** is ticked.
 
@@ -631,6 +631,7 @@ SeleneWatch aligns images in three places: **Guiding**, **Live detection stabili
 - **Guiding** with **Feature Lock** leaves its template untouched while correlation stays strong (85% or higher). If slow field rotation or changing shadows gently lower correlation into the 72–85% band for at least 5 seconds while locked, Guiding automatically refreshes the template (at most once every 5 minutes) while preserving the exact sub-pixel offset, preventing lock decay without introducing random-walk drift.
 
 **How far live stabilization follows drift, and when it resets.**
+- **Automatic crater tracking.** When two separate patches have enough detail, SeleneWatch keeps a second one in reserve. If the first one fails, a good match on the second lets detection continue without restarting background learning. If you have chosen a guiding box, SeleneWatch stays with your choice.
 - **Slow accumulated drift (32 px recentering, no blind reset):** while locked, **Live detection stabilization** follows slow drift smoothly until the shift reaches **32 pixels** in either axis. At 32 pixels it shifts the detector's learned background and noise maps in place by a whole number of pixels (an even number on raw Bayer colour sensors so the colour pattern stays aligned) and resets the accumulated shift back near 0. The interior keeps its learned noise model with no blind gap; only the newly exposed border strip starts learning fresh pixels. Because it keeps recentering every 32 pixels, slow drift is followed all the way across the frame until the tracked feature nears the frame edge (template refreshes stop within 16 pixels of the edge for **Feature Lock**, and **Disk centroid** drops lock once the disk clips the edge or its visible area changes outside 65%–145% of its initial size).
 - **Sudden frame-to-frame jumps (12 px/frame limit):** while locked, stabilization searches within **±16 pixels** of the previous frame's shift (**±32 pixels** while reacquiring) and rejects any single-frame jump larger than **12 pixels**.
 
@@ -933,6 +934,8 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 ### Auto-tune `K` and `needs_manual_k`
 
 With stabilization enabled, the K comparisons use the same shifts as detection. If the detector reference resets during the measurement, run the tune again. After choosing K, the CLI starts its detection pass from the beginning of the recording.
+
+**Limited patch search** means that too many pixels changed to check every small patch. SeleneWatch still checks quieter areas where possible. It ignores partial shapes that touch an omitted patch. The batch report counts these frames under **Frames with limited patch search** (`limited_frames` in JSON and CSV). Check that count even when there were no candidates. A quiet result on those frames can miss events in the busiest areas.
 
 When `--auto-tune-k` cannot find a quiet `K` (for example, every tested `K` triggered, too many pixels exceeded `K`, or the recording was shorter than the requested `--auto-tune-seconds` span), `SeleneWatchCli` does **not** guess a value. It marks that recording `needs_manual_k`, lists the tested `K` counts and reason in the batch report, skips detection for that file, and moves on to the rest of the batch. You can then inspect the tested counts and re-run that file with `--k <value>` or open it in the main window.
 

@@ -323,6 +323,8 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
             c.share = s.share;
             c.freshReference = s.freshReference;
             c.limbMotion = s.limbMotion;
+            c.limbUnchecked = s.limbUnchecked;
+            c.patchSearchLimited = s.patchSearchLimited;
             result.candidates.push_back(std::move(c));
         }
         result.candidateCount = static_cast<int>(result.candidates.size());
@@ -390,6 +392,7 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
     if (!sourceDone || !reportDone) loop.exec();
 
     result.framesProcessed = session.acquiredFrames();
+    result.limitedFrames = session.limitedSearchFrames();
     session.stop(sourceError.isEmpty() ? "source ended" : "source failure");
     if (!opts.scanOnly)
     {
