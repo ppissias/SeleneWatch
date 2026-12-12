@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 # The release: year, month, and the release's number in that month
 # (2026.11-01 is the first release of November 2026). Change it here only;
 # the code, the executable's properties and the packages take it from here.
-set(SELENEWATCH_RELEASE "2026.12-02")
+set(SELENEWATCH_RELEASE "2026.12-03")
 string(REGEX REPLACE "^([0-9]+)\\.0?([0-9]+)-0?([0-9]+)$" "\\1.\\2.\\3" selenewatch_numeric_version "${SELENEWATCH_RELEASE}")
 project(SeleneWatch VERSION ${selenewatch_numeric_version} LANGUAGES CXX)
 
