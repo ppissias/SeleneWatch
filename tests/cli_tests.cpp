@@ -275,6 +275,7 @@ private slots:
     void parseArgumentsAndWatchValidation();
     void settingsPrecedenceAndReadOnlyQSettings();
     void invalidConfigReportsField();
+    void shadowMotionSurvivesBatchResume();
     void recursiveDiscoverySkipsOutputAndWatchFolders();
     void inspectSelectedRecordingsStopAndResumeWithReports();
     void scanOnlyAndFullModeFlashParity();
@@ -503,6 +504,20 @@ void CliTests::parseArgumentsAndWatchValidation()
         "--enhanced-flashes"}, opts, error));
     QVERIFY(!resolveCliSettings(opts, det, cap, src, error));
 
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "crossings", "--enhanced-shadows"}, opts, error));
+    QVERIFY(resolveCliSettings(opts, det, cap, src, error));
+    QVERIFY(det.enhancedShadows && det.stabilizeDetection);
+    QCOMPARE(det.sigma, 12.0);
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "crossings",
+        "--enhanced-shadows", "--no-enhanced-shadows"}, opts, error));
+    QVERIFY(resolveCliSettings(opts, det, cap, src, error));
+    QVERIFY(!det.enhancedShadows && !det.stabilizeDetection);
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "crossings",
+        "--enhanced-shadows", "--no-stabilize"}, opts, error));
+    QVERIFY(!resolveCliSettings(opts, det, cap, src, error));
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "flashes", "--enhanced-shadows"}, opts, error));
+    QVERIFY(!resolveCliSettings(opts, det, cap, src, error));
+
     // Reject watch-incompatible flags cleanly.
     CliOptions badOpts;
     QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "crossings", "--ignore-above", "0.25"}, badOpts, error));
@@ -594,6 +609,44 @@ void CliTests::settingsPrecedenceAndReadOnlyQSettings()
     const DetectionSettings after = savedDetectionSettings(Watch::MoonFlashes);
     QCOMPARE(after.sigma, 9.5);
     QCOMPARE(after.minPixels, 11);
+}
+
+void CliTests::shadowMotionSurvivesBatchResume()
+{
+    QTemporaryDir output;
+    QVERIFY(output.isValid());
+    CliBatchReport report;
+    report.command = "scan";
+    report.watch = Watch::MoonShadows;
+    report.detection = defaultDetectionSettings(report.watch);
+    report.detection.enhancedShadows = report.detection.stabilizeDetection = true;
+    CliRecordingResult item;
+    item.status = "ok";
+    item.relativePath = "crossing.ser";
+    item.inputPath = output.filePath(item.relativePath);
+    item.identity = {item.inputPath, 1024, 17};
+    item.skippedShadowFrames = 7;
+    CliCandidateRecord candidate;
+    candidate.shadowMethod = "motion";
+    candidate.triggerFrameIndex = 42;
+    candidate.onsetFrameIndex = 40;
+    item.candidates.push_back(candidate);
+    item.candidateCount = 1;
+    QString error;
+    CliBatchReport resumed = report;
+    report.results.push_back(item);
+    QVERIFY2(writeCliBatchOutputs(output.path(), report, error), qPrintable(error));
+    QVERIFY2(loadCliBatchCheckpoint(output.path(), resumed, error), qPrintable(error));
+    QCOMPARE(resumed.results.size(), size_t{1});
+    QCOMPARE(resumed.results.front().skippedShadowFrames, uint64_t{7});
+    QCOMPARE(resumed.results.front().candidates.size(), size_t{1});
+    QCOMPARE(resumed.results.front().candidates.front().shadowMethod, QString("motion"));
+    QFile csv(output.filePath("batch_candidates.csv"));
+    QVERIFY(csv.open(QIODevice::ReadOnly));
+    QVERIFY(csv.readLine().trimmed().endsWith(",shadow_method"));
+    QVERIFY(csv.readLine().trimmed().endsWith(",motion"));
+    resumed.detection.enhancedShadows = false;
+    QVERIFY(!loadCliBatchCheckpoint(output.path(), resumed, error));
 }
 
 void CliTests::invalidConfigReportsField()

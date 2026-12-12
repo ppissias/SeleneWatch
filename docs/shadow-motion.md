@@ -118,13 +118,19 @@ A Release probe timed two independent replay states on each input frame, alterna
 
 On the 30 fps ISS clip, one frame with motion enabled and none with it disabled exceeded 33.3 ms. In two separate runs the earlier two-pass prototype took 23.43 and 27.44 ms on average, with p95 of 30.54 and 40.27 ms. System load varied. These are replay measurements. They cannot establish a live frame rate or camera drop rate.
 
+### Integrated detector checks
+
+On 13 December 2026 the Windows x64 Release build reproduced the two recovery comparisons above. With stabilization on, standard detection recovered 77 of 180 four-frame injections. Enabling the eight-pixel motion rule raised that to 121. On the new 80-trial background the counts were 9 and 16. The 11 single-frame cases and 16 edge cases stayed at 8 and 2 respectively. Across the 27 unmodified recordings (16,197 frames), all 167 standard peaks matched the earlier controls. The integrated search added no motion-only triggers in 798.00 seconds of eligible three-frame windows. It skipped 1,762 individual frames after initial learning, including 1,273 without lock in the 2013 recording. A skip also breaks continuity for the following two frames. The two known ISS transits still triggered through standard detection. These are replays of the same data used in development.
+
+To check the saved evidence, a separate CLI test used the first 120 frames of Moon_171311. On a private copy, set a 6 × 6 square to zero at y = 436 and x = 450, 490 and 530 on frames 80, 81 and 82. Set the standard minimum to 80 pixels and use K = 12 with stabilization. Standard detection found nothing. With enhanced detection on, the CLI saved one clip with onset 80, confirmation 82 and `shadow_method=motion`. All 120 frames and their SER timestamps matched the injected input byte for byte. A longer copy with the same crossing on frames 140–142 gave one event at every K from 11 to 14 in a three-second auto-tune watch.
+
 ### Next test
 
 Keep the tighter rule fixed. Test longer, independently recorded sessions with known guide corrections and real faint transits. Compare additional events per hour of eligible motion time, missed short crossings, time to first trigger and end-to-end frame losses. The later clips from the same two sessions share observing conditions. The injected silhouettes also follow straighter paths than some recorded transits. Both limit how far we can generalize from zero additional triggers.
 
 ## Repeating the comparison
 
-The manual CLI checks use fresh output directories. Repeat with K = 8 and with `--filter-lunar-artifacts` for the other settings. The motion experiment ran in an isolated probe and is unavailable in the live application.
+The manual CLI checks use fresh output directories. Repeat with K = 8 and with `--filter-lunar-artifacts` for the other settings. The two-pass comparison ran in an isolated probe. For the integrated [experimental motion check](../MANUAL.md#enhanced-shadow-detection-experimental), repeat the command below with `--enhanced-shadows` and a fresh output directory. Compare `shadow_method` in the candidate rows and `skipped_shadow_frames` in the batch summary.
 
 ```powershell
 SeleneWatchCli scan test_data/iss/iss_lunar_transit_1080p.ser --watch shadows --scan-only --stabilize --k 12 --output out/shadow-check

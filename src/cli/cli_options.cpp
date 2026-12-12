@@ -119,6 +119,7 @@ bool loadJsonConfig(const QString& configPath, Watch watch, DetectionSettings& d
     alias("max_box_ratio", "maxPatchBoxRatio");
     alias("max_dark_box_ratio", "maxDarkBoxRatio");
     alias("one_frame", "oneFrame");
+    alias("enhanced_shadows", "enhancedShadows");
     alias("enhanced_flashes", "enhancedFlashes");
     alias("min_flash_score", "minFlashScore");
     alias("ref_time", "referenceTimeConstantSeconds");
@@ -307,6 +308,7 @@ QString cliUsageText()
         "  --min-pixels <n>           Minimum connected patch area in pixels.\n"
         "  --max-pixels <n>           Maximum patch area (dark patch max for crossings).\n"
         "  --max-box-ratio <r>        Maximum bounding-box / pixel-count ratio.\n"
+        "  --enhanced-shadows / --no-enhanced-shadows  Experimental motion check (crossings, enables stabilization).\n"
         "  --enhanced-flashes / --no-enhanced-flashes  Experimental spatial fits (Flashes only).\n"
         "  --min-flash-score N       Minimum fit score (default 20, independent of K).\n"
         "  --one-frame / --two-frame  Trigger on one passing frame or two consecutive frames.\n"
@@ -628,6 +630,11 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
             if (!rejectInline()) return false;
             out.enhancedFlashes = flag == "--enhanced-flashes";
         }
+        else if (flag == "--enhanced-shadows" || flag == "--no-enhanced-shadows")
+        {
+            if (!rejectInline()) return false;
+            out.enhancedShadows = flag == "--enhanced-shadows";
+        }
         else if (flag == "--min-flash-score")
         {
             double v = 0;
@@ -907,6 +914,16 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
         error = QStringLiteral("Enhanced flash options are only valid for --watch flashes.");
         return false;
     }
+    if (opts.enhancedShadows && opts.watch != Watch::MoonShadows)
+    {
+        error = QStringLiteral("Enhanced shadow options are only valid for --watch crossings.");
+        return false;
+    }
+    if (opts.enhancedShadows == true && opts.stabilizeDetection == false)
+    {
+        error = QStringLiteral("--enhanced-shadows requires stabilization. Omit --no-stabilize.");
+        return false;
+    }
     if (opts.filterLunarArtifacts && opts.watch != Watch::MoonShadows)
     {
         error = QStringLiteral("Lunar artifact filtering is only available for the crossings watch.");
@@ -945,6 +962,8 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
     if (opts.ignoreAboveShare) detection.ignoreAboveShare = *opts.ignoreAboveShare;
     if (opts.darkeningShare) detection.darkeningShare = *opts.darkeningShare;
     if (opts.stabilizeDetection) detection.stabilizeDetection = *opts.stabilizeDetection;
+    if (opts.enhancedShadows) detection.enhancedShadows = *opts.enhancedShadows;
+    if (opts.stabilizeDetection == false) detection.enhancedShadows = false;
     if (opts.filterLunarArtifacts) detection.filterLunarArtifacts = *opts.filterLunarArtifacts;
     if (opts.brighteningShare) detection.brighteningShare = *opts.brighteningShare;
     if (opts.releaseSeconds) detection.releaseSeconds = *opts.releaseSeconds;

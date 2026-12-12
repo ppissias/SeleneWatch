@@ -254,6 +254,7 @@ public:
     // Safe from any thread.
     [[nodiscard]] uint64_t acquiredFrames() const;
     [[nodiscard]] ProcessingReading processing() const { return processing_.reading(); }
+    [[nodiscard]] uint64_t skippedShadowFrames() const { return skippedShadowFrames_.load(std::memory_order_relaxed); }
     [[nodiscard]] uint64_t limitedFlashFrames() const { return limitedFlashFrames_.load(std::memory_order_relaxed); }
     [[nodiscard]] uint64_t unsupportedFlashFrames() const { return unsupportedFlashFrames_.load(std::memory_order_relaxed); }
     [[nodiscard]] uint64_t limitedSearchFrames() const { return limitedSearchFrames_.load(std::memory_order_relaxed); }
@@ -294,6 +295,7 @@ private:
     std::chrono::steady_clock::time_point watchStart_{};
     // Source thread: per-monitoring-interval stream health and active detector config.
     uint64_t watchFrames_{0}, watchLimitedSearches_{0};
+    uint64_t watchSkippedShadows_{0};
     uint64_t watchLimitedFits_{0}, watchUnsupportedFits_{0};
     uint64_t watchFrameGaps_{0};
     bool watchHasFrameIndex_{false};
@@ -366,6 +368,7 @@ private:
     ProcessingMonitor processing_;
     std::atomic<uint64_t> acquiredFrames_{0};
     std::atomic<uint64_t> limitedSearchFrames_{0};
+    std::atomic<uint64_t> skippedShadowFrames_{0};
     std::atomic<uint64_t> limitedFlashFrames_{0}, unsupportedFlashFrames_{0};
     std::atomic<uint64_t> droppedFrames_{0};
     std::atomic<bool> dropsKnown_{false};
@@ -423,6 +426,7 @@ private:
     std::atomic<TransitWatchState> transitState_{TransitWatchState::Off};
     std::atomic<unsigned> transitWrites_{0};
     std::chrono::steady_clock::time_point transitWatchStart_{};
+    uint64_t transitSkippedShadows_{};
     std::chrono::system_clock::time_point transitFrameUtc_{};
     bool transitFrameUtcKnown_{true};
     std::atomic<bool> captureResetRequested_{false};

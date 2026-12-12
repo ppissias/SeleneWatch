@@ -44,6 +44,7 @@ DetectionSettings distinctDetection(Watch watch, double sigma)
 {
     DetectionSettings settings = defaultDetectionSettings(watch);
     settings.sigma = sigma;
+    settings.enhancedShadows = watch == Watch::MoonShadows;
     if (watch == Watch::MoonFlashes)
     {
         settings.enhancedFlashes = true;

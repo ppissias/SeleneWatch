@@ -123,6 +123,7 @@ private:
     QDoubleSpinBox* minimumNoise_;
     QCheckBox* oneFrame_;
     QCheckBox* enhancedFlashes_;
+    QCheckBox* enhancedShadows_;
     QLabel* flashScoreLabel_;
     QDoubleSpinBox* flashScore_;
     QCheckBox* stabilize_;

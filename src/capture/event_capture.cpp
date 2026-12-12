@@ -192,6 +192,8 @@ ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, const
     trigger.fallbackTiming = frame.fallbackTiming;
     trigger.settings = measured.settings;
     trigger.flash = measured.flash;
+    trigger.motionOnly = measured.motionOnly;
+    trigger.motionSkipped = measured.motionSkipped;
     trigger.peakSigma = measured.peakSigma; trigger.noiseFloor = measured.noiseFloor;
     trigger.peakX = measured.peakX; trigger.peakY = measured.peakY;
     trigger.boxX = measured.boxX; trigger.boxY = measured.boxY;

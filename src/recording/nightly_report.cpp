@@ -35,6 +35,8 @@ QString field(const QString& line, const QString& key)
 QStringList artifactLabels(const QString& trigger)
 {
     QStringList tags;
+    if (field(trigger, "shadow_method") == "motion") tags << "Enhanced shadow (motion)";
+    if (field(trigger, "shadow_motion_skipped") == "yes") tags << "Shadow motion skipped";
     const auto method = field(trigger, "flash_method");
     if (method == "enhanced") tags << "Enhanced";
     if (method == "standard+enhanced") tags << "Standard + enhanced";
@@ -852,6 +854,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     double seconds = 0;
     uint64_t totalFrames = 0, totalFrameGaps = 0, totalSourceDrops = 0;
     uint64_t totalStabActive = 0, totalStabFallback = 0;
+    uint64_t skippedShadows = 0;
     uint64_t limitedFits = 0, unsupportedFits = 0, limitedSearches = 0, timedFrames = 0;
     double processingMs = 0, pacedMs = 0, budgetMs = 0, peakLoad = 0, nearSeconds = 0;
     QStringList processingChanges;
@@ -896,6 +899,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
                 peakLoad = std::max(peakLoad, field(line, "processing_peak_pct").toDouble());
                 nearSeconds += field(line, "processing_near_s").toDouble();
                 limitedSearches += field(line, "limited_search_frames").toULongLong();
+                skippedShadows += field(line, "skipped_shadow_frames").toULongLong();
                 limitedFits += field(line, "limited_flash_frames").toULongLong();
                 unsupportedFits += field(line, "unsupported_flash_frames").toULongLong();
                 totalStabActive += field(line, "stab_active").toULongLong();
@@ -1064,6 +1068,8 @@ QString writeNightlyReport(const QString& folder, QString& error)
         const QString minPx = df("min_pixels", "detection_min_pixels");
         const QString maxPx = df("max_pixels", "detection_max_pixels");
         if (!minPx.isEmpty() && !maxPx.isEmpty()) kvRow(out, "Patch size", minPx + " – " + maxPx + " px");
+        if (df("enhanced_shadows") == "yes")
+            kvRow(out, "Enhanced shadows", "Three-frame motion check (experimental)");
         if (df("enhanced_flashes") == "yes")
             kvRow(out, "Enhanced flashes", "Minimum score " + df("min_flash_score"));
         const QString oneFrame = df("one_frame", "detection_one_frame");
@@ -1118,6 +1124,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
         if (hasRealValue(sf("frame_time"))) kvRow(out, "Frame timestamps", sf("frame_time"));
         if (hasRealValue(sf("frame_index"))) kvRow(out, "Frame index", sf("frame_index"));
         if (sf("testing_tools") == "on") kvRow(out, "Testing tools", "On (test signals enabled)", "warn");
+        if (skippedShadows) kvRow(out, "Frames with shadow motion skipped", QString::number(skippedShadows), "warn");
         if (hasFrames)
         {
             const double avgFps = seconds > 0.0 ? static_cast<double>(totalFrames) / seconds : 0.0;

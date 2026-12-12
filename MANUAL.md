@@ -110,7 +110,7 @@ Spin boxes, sliders and closed lists ignore the mouse wheel, so scrolling a pane
 - Synthetic input and real-time playback have a target interval. **Behind** means processing takes longer than that interval and delivery is falling behind. **Fast playback** shows milliseconds per frame without a speed warning.
 - Hover over **Processing** for average time and the time within which 95% of recent frames finished. The breakdown separates alignment, detection, enhanced fits, time-lapse and other work. It excludes decoding, drawing the window and background writes. Limited searches mean the detector could only check part of the frame or some possible fits. The frame still arrived.
 
-If the load stays high, try a smaller capture area or a lower frame rate. In Flashes, compare the same scene with enhanced detection off and on. SeleneWatch leaves the settings unchanged. The phone page shows the current load and warning. After Monitoring, the nightly report shows processing times, load for paced input, and when the near-limit warning appeared and ended.
+If the load stays high, try a smaller capture area or a lower frame rate. In Flashes or Shadows, compare the same scene with enhanced detection off and on. SeleneWatch leaves the settings unchanged. The phone page shows the current load and warning. After Monitoring, the nightly report shows processing times, load for paced input, and when the near-limit warning appeared and ended.
 
 ### 1.3 Where SeleneWatch saves
 
@@ -461,9 +461,20 @@ For an ISS transit or an occultation you know the time of, record every frame ar
 | **Maximum box / patch** | How long and thin a shadow may be | 10 times |
 | **Allow a one-frame trigger** | On: one frame is enough, as the ISS and satellites need. Off: the same shadow must be seen on two frames in a row, which only aircraft and slower objects do | On |
 | **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for shadows (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the disk centroid or an automatic crater patch. Holds briefly through passing shadows and falls back cleanly to unstabilized detection if lock is lost. Adds ~1.5–2 ms/frame at 1280×960 (~7 ms/frame at 2128×2128) | Off |
+| **Enhanced shadow detection (experimental)** | Also look for faint shadows moving steadily across three aligned frames. Turns on stabilization. | Off |
 | **Large darkening** | The share of the frame that, darkening at once, triggers | Off |
 | **Filter out lunar edge artifacts** | Drops compact patches whose peak is in a newly exposed stabilized strip or whose dimming follows the lunar limb. A dropped patch creates no candidate entry or clip. With this off, the report labels those findings and keeps their clips. A real crossing in one of these areas can be dropped too. SeleneWatch checks edge motion up to 32 times per frame. If it runs out of checks or has no previous frame, it keeps the remaining candidates and labels them **Limb unchecked**. | Off |
 | **Mask** | Camera pixels left out: sensor defects such as a flickering pixel cluster, a dust shadow or a reflection. See [Masking sensor defects](#masking-sensor-defects) | None |
+
+### Enhanced shadow detection (experimental)
+
+In **Shadows / crossings**, tick **Enhanced shadow detection (experimental)** in Preview or Monitoring. You can also try it in **Results → Batch scan recordings…**. The Shadows watch and named profiles remember your choice. Enabling it turns on **Stabilize detection against drift/shake**. Turning stabilization off clears the option. Turning only the motion check off leaves stabilization on, so you can compare the same recording with the same alignment.
+
+The usual detector still checks each frame with your **Sensitivity K**, minimum patch size and confirmation settings. Keep **Allow a one-frame trigger** on for fast crossings. The extra check looks for patches of at least six pixels that darken by at least six times their noise. It needs three consecutive frames with alignment locked, a steady direction and similar speed. It shares the mask and maximum patch limits. It always leaves out newly exposed strips and patches explained by motion of the lunar edge.
+
+A motion-only candidate triggers on the third frame. The first frame of the path is recorded as its onset. In the report look for **Enhanced shadow (motion)**. In the clip record and batch results, `shadow_method=motion` means only the extra check triggered. A matching standard trigger takes precedence. Check the original frames before interpreting a candidate. Unrelated dark patches can line up by chance.
+
+If alignment is lost, a frame is missing or the scene is too busy, standard detection continues. Hover over **Processing** for the number of skipped shadow motion checks. The nightly report and batch summary also record skips. Skipping a check does not discard the frame. **Auto-tune** tests your selected combination and leaves the motion thresholds fixed. It excludes trial settings with incomplete searches. If the same moving shadow triggers at every K, try a quiet section of the recording. Raising K only changes the standard check.
 
 ---
 
@@ -935,6 +946,7 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--k <value>` (or `--sigma`) | Threshold `K` in noise units (also sets the centre `K` when `--auto-tune-k` is used). |
 | `--min-pixels <n>`, `--max-pixels <n>`, `--max-box-ratio <r>` | Object size and shape limits (`--max-pixels` and `--max-box-ratio` apply to dark patches when `--watch crossings` is selected). |
 | `--one-frame` / `--two-frame` | Require one passing frame or two consecutive passing frames to trigger. |
+| `--enhanced-shadows` / `--no-enhanced-shadows` | Enable or disable [enhanced shadow detection](#enhanced-shadow-detection-experimental) in crossings. Enabling it turns on stabilization. Omit `--no-stabilize` when enabling it. |
 | `--enhanced-flashes` / `--no-enhanced-flashes` | Enable or disable [enhanced flash detection](#enhanced-flash-detection-experimental) in Flashes. |
 | `--min-flash-score N` | Set the minimum fit score for Flashes, from 0.01 to 1000000. Defaults to 20. Setting the score alone leaves the switch unchanged. |
 | `--ref-time <sec>`, `--min-noise-adu <adu>` | Background learning time constant and minimum pixel noise floor. |

@@ -39,6 +39,7 @@ QString detectorConfigLine(const char* kind, const DetectionSettings& d, const C
     if (d.releaseSeconds > 0) line += QString(" release_s=%1").arg(d.releaseSeconds, 0, 'g', 6);
     if (d.ignoreAboveShare > 0) line += QString(" ignore_above_share=%1").arg(d.ignoreAboveShare, 0, 'g', 6);
     if (!d.mask.empty()) line += QString(" mask_shapes=%1").arg(d.mask.count());
+    if (d.enhancedShadows) line += " enhanced_shadows=yes";
     if (d.enhancedFlashes)
         line += QString(" enhanced_flashes=yes min_flash_score=%1").arg(d.minFlashScore, 0, 'g', 17);
     if (d.stabilizeDetection) line += " stabilize=yes";
@@ -160,6 +161,7 @@ bool Session::openWatch(QString& error)
     watchStart_ = std::chrono::steady_clock::now();
     processing_.reset();
     watchFrames_ = watchLimitedSearches_ = 0;
+    watchSkippedShadows_ = 0;
     watchLimitedFits_ = watchUnsupportedFits_ = 0;
     watchFrameGaps_ = 0;
     watchHasFrameIndex_ = false;
@@ -215,6 +217,7 @@ void Session::closeWatch(const QString& reason, bool resume)
             + QString(" frames=%1 fps=%2 frame_gaps=%3").arg(watchFrames_).arg(fps, 0, 'f', 2).arg(watchFrameGaps_);
         if (watchSourceDropsStart_ && watchSourceDropsLast_ && *watchSourceDropsLast_ >= *watchSourceDropsStart_)
             stopLine += QString(" source_drops=%1").arg(*watchSourceDropsLast_ - *watchSourceDropsStart_);
+        if (watchSkippedShadows_) stopLine += QString(" skipped_shadow_frames=%1").arg(watchSkippedShadows_);
         if (watchLimitedFits_ || watchUnsupportedFits_)
             stopLine += QString(" limited_flash_frames=%1 unsupported_flash_frames=%2")
                 .arg(watchLimitedFits_).arg(watchUnsupportedFits_);
@@ -733,6 +736,7 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
     processing_.reset();
     acquiredFrames_.store(0, std::memory_order_relaxed);
     limitedSearchFrames_.store(0, std::memory_order_relaxed);
+    skippedShadowFrames_.store(0, std::memory_order_relaxed);
     limitedFlashFrames_.store(0, std::memory_order_relaxed);
     unsupportedFlashFrames_.store(0, std::memory_order_relaxed);
     droppedFrames_.store(0); dropsKnown_.store(false);
@@ -1241,13 +1245,15 @@ void Session::setTransitState(TransitWatchState state, std::chrono::system_clock
         if (watching(state))
         {
             transitWatchStart_ = now;
+            transitSkippedShadows_ = 0;
             boundary = " monitoring_start target=moon watch=moon_shadows";
         }
         else
         {
             const double seconds = std::chrono::duration<double>(now - transitWatchStart_).count();
-            boundary = " monitoring_stop seconds=" + QString::number(seconds, 'f', 3)
-                + (state == TransitWatchState::Finished ? " reason=time-lapse ended" : " reason=time-lapse burst");
+            boundary = " monitoring_stop seconds=" + QString::number(seconds, 'f', 3);
+            if (transitSkippedShadows_) boundary += QString(" skipped_shadow_frames=%1").arg(transitSkippedShadows_);
+            boundary += state == TransitWatchState::Finished ? " reason=time-lapse ended" : " reason=time-lapse burst";
         }
         writer_.logRecord(utcText(std::chrono::system_clock::now()) + boundary + "\n", transitFolder_, "session.txt");
     }
@@ -1281,6 +1287,11 @@ void Session::updateTransitWatch(const FramePtr& frame, TimelapseWork work)
     capture_.onFrame(frame, {}, shift);
     setTransitState(capture_.collectingClip() || transitWrites_.load() ? TransitWatchState::Saving : TransitWatchState::Watching,
         frame->timestamp, frame->timestampKnown);
+    if (capture_.detectionSummary().motionSkipped)
+    {
+        skippedShadowFrames_.fetch_add(1, std::memory_order_relaxed);
+        ++transitSkippedShadows_;
+    }
 }
 
 void Session::closeTransitWatch(const std::string& reason)
@@ -1541,6 +1552,11 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     }
     capture_.onFrame(published, display, shift);
     const auto& flash = capture_.detectionSummary().flash;
+    if (capture_.detectionSummary().motionSkipped)
+    {
+        skippedShadowFrames_.fetch_add(1, std::memory_order_relaxed);
+        if (monitoring) ++watchSkippedShadows_;
+    }
     if (flash.limited)
     {
         limitedFlashFrames_.fetch_add(1, std::memory_order_relaxed);

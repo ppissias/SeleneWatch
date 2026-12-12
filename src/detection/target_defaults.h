@@ -75,10 +75,12 @@
 {
     const bool shadows = looksForFalls(watch);
     settings.darkening = shadows;
+    if (shadows && settings.enhancedShadows) settings.stabilizeDetection = true;
     if (!shadows)
     {
         settings.darkeningShare = 0;
         settings.filterLunarArtifacts = false;
+        settings.enhancedShadows = false;
     }
     if (watch != Watch::MoonFlashes)
     {

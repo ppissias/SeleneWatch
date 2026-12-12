@@ -102,6 +102,8 @@ private slots:
     void frameStabilizerHandlesOcclusionCloudsAndRecenter();
     void automaticTrackingKeepsTheShortFlashSearchable();
     void enhancedFlashAdmissionAndCapture();
+    void enhancedShadowAdmissionAndCapture();
+    void shadowMotionNeedsContinuousCoverage();
     void matchedFlashesSupplementOnlyCompactSignals();
     void matchedFlashesRespectCoverageAndBudget();
     void stabilizedSessionPreservesRawSerAndLogsMetadata();
@@ -114,6 +116,170 @@ private slots:
     void lunarLimbMotionLeavesAnUnexplainedShadow();
     void unfilteredLargeDarkeningSkipsPatchesAndKeepsLimbLabels();
 };
+
+void DetectionTest::enhancedShadowAdmissionAndCapture()
+{
+    auto settings = defaultDetectionSettings(Watch::MoonShadows);
+    QVERIFY(!settings.enhancedShadows);
+    settings.minNoiseAdu = 1;
+    settings.stabilizeDetection = true;
+    FrameShift shift;
+    shift.state = StabilizationState::Locked;
+    shift.mode = ShiftMode::Integer;
+    const auto shadow = [](int i, int x, int side = 3, int depth = 9) {
+        auto frame = flat(i);
+        patch(frame, x, 20, side, -depth);
+        return std::make_shared<Frame>(frame);
+    };
+    const auto step = [&](FlashDetector& detector, FramePtr frame) {
+        const bool triggered = detector.analyze(frame, {}, shift);
+        detector.updateReference(*frame);
+        return triggered;
+    };
+    FlashDetector standard(settings);
+    for (int i = 0; i < 10; ++i) step(standard, std::make_shared<Frame>(flat(i)));
+    FlashDetector enhanced = standard;
+    settings.enhancedShadows = true;
+    enhanced.setSettings(settings);
+    for (int i = 10; i <= 12; ++i)
+    {
+        const auto frame = shadow(i, 6 + 20 * (i - 10));
+        QVERIFY(!step(standard, frame));
+        QCOMPARE(step(enhanced, frame), i == 12);
+        QCOMPARE(enhanced.summary().protectedPixels, standard.summary().protectedPixels);
+    }
+    QCOMPARE(enhanced.candidates().size(), size_t{1});
+    QVERIFY(enhanced.summary().motionOnly);
+    QCOMPARE(enhanced.summary().onsetFrameIndex, uint64_t{10});
+    QCOMPARE(enhanced.summary().frameIndex, uint64_t{12});
+    QCOMPARE(enhanced.summary().brightPixels, 9);
+    QCOMPARE(enhanced.summary().peakX, 46);
+    QCOMPARE(enhanced.summary().protectedPixels, size_t{0});
+
+    // A real one-frame candidate needs no motion. If the third patch also
+    // passes the standard test there is still only one trigger at that site.
+    FlashDetector both(settings);
+    step(both, std::make_shared<Frame>(flat(0)));
+    QVERIFY(step(both, shadow(1, 6, 5, 28)));
+    QVERIFY(step(both, shadow(2, 26, 5, 28)));
+    QVERIFY(step(both, shadow(3, 46, 5, 28)));
+    QCOMPARE(both.candidates().size(), size_t{1});
+    QVERIFY(!both.summary().motionOnly);
+    QCOMPARE(both.summary().onsetFrameIndex, uint64_t{3});
+
+    std::vector<EventClip> clips;
+    EventCapture capture({}, {}, [&](EventClip clip) { clips.push_back(std::move(clip)); }, settings);
+    capture.onFrame(std::make_shared<Frame>(flat(0)), {}, shift);
+    capture.setMonitoring(true);
+    capture.onFrame(shadow(1, 6), {}, shift);
+    capture.onFrame(shadow(2, 26), {}, shift);
+    const auto end = shadow(3, 46);
+    const auto raw = end->data;
+    capture.onFrame(end, {}, shift);
+    capture.setMonitoring(false);
+    QCOMPARE(clips.size(), size_t{1});
+    QCOMPARE(clips.front().triggers.size(), size_t{1});
+    const auto& trigger = clips.front().triggers.front();
+    QVERIFY(trigger.settings.enhancedShadows && trigger.motionOnly);
+    QCOMPARE(trigger.onsetFrameIndex, uint64_t{1});
+    QCOMPARE(trigger.triggerFrameIndex, uint64_t{3});
+    QCOMPARE(trigger.triggerTime, end->timestamp);
+    QVERIFY(clips.front().frames.back()->data == raw);
+}
+
+void DetectionTest::shadowMotionNeedsContinuousCoverage()
+{
+    auto settings = defaultDetectionSettings(Watch::MoonShadows);
+    settings.enhancedShadows = settings.stabilizeDetection = true;
+    settings.minNoiseAdu = 1;
+    FrameShift shift;
+    shift.mode = ShiftMode::Integer;
+    shift.state = StabilizationState::Locked;
+    const auto step = [&](FlashDetector& detector, Frame frame) {
+        const auto input = std::make_shared<Frame>(frame);
+        const bool triggered = detector.analyze(input, {}, shift);
+        detector.updateReference(*input);
+        return triggered;
+    };
+    FlashDetector first(settings);
+    step(first, flat(0));
+    Frame a = flat(1), b = flat(2), c = flat(3);
+    patch(a, 4, 20, 3, -9);
+    patch(b, 18, 20, 3, -9);
+    patch(c, 46, 20, 3, -9);
+    QVERIFY(!step(first, a));
+    FlashDetector two = first;
+    QVERIFY(!step(two, b));
+    FlashDetector test = two;
+    QVERIFY(step(test, c)); // Equal cadence, seven pixels from the middle.
+    test = two;
+    c.timestamp += std::chrono::milliseconds(33);
+    QVERIFY(step(test, c)); // Twice the interval and twice the distance.
+    test = two;
+    c.timestamp = b.timestamp;
+    QVERIFY(!step(test, c));
+    QVERIFY(test.summary().motionSkipped);
+    c.timestamp = flat(3).timestamp;
+    test = two;
+    test.rearm();
+    QVERIFY(!step(test, c));
+    test = two;
+    settings.sigma = 14;
+    test.setSettings(settings);
+    QVERIFY(!step(test, c));
+    test = two;
+    Frame gap = c;
+    gap.frameIndex++;
+    QVERIFY(!step(test, gap));
+    QVERIFY(test.summary().motionSkipped);
+    test = two;
+    gap = c;
+    gap.sourceDroppedFrames = 1;
+    QVERIFY(!step(test, gap));
+    test = first;
+    shift.state = StabilizationState::GraceHold;
+    QVERIFY(!step(test, b));
+    QVERIFY(test.summary().motionSkipped);
+    shift.state = StabilizationState::Locked;
+    QVERIFY(!step(test, c));
+    test = two;
+    Frame turn = flat(3);
+    patch(turn, 36, 36, 3, -9);
+    QVERIFY(!step(test, turn));
+    test = two;
+    Frame uneven = flat(3);
+    patch(uneven, 52, 20, 3, -9);
+    QVERIFY(!step(test, uneven)); // Ten pixels away despite a valid step ratio.
+
+    // A crowded weak search cannot prevent an independent standard trigger.
+    test = two;
+    Frame crowded = flat(3);
+    for (int y = 2; y < 32; y += 5)
+        for (int x = 2; x < 42; x += 5) patch(crowded, x, y, 3, -9);
+    patch(crowded, 53, 24, 5, -28);
+    QVERIFY(step(test, crowded));
+    QVERIFY(test.summary().motionSkipped);
+    QVERIFY(!test.summary().motionOnly);
+    QCOMPARE(test.candidates().size(), size_t{1});
+    QCOMPARE(test.candidates().front().peakX, 53);
+    QVERIFY(test.candidates().front().motionSkipped);
+
+    // Dense weak pixels can reach the limit even with no pixels at standard K.
+    const auto dense = [](int index, int depth) {
+        Frame frame = flat(index);
+        frame.width = 128;
+        frame.height = 96;
+        frame.data.assign(128 * 96, 100);
+        for (int y = 8; y < 72; ++y)
+            for (int x = 10; x < 80; ++x) frame.data[y * 128 + x] -= depth;
+        return frame;
+    };
+    FlashDetector pixels(settings);
+    step(pixels, dense(0, 0));
+    QVERIFY(!step(pixels, dense(1, 9)));
+    QVERIFY(pixels.summary().motionSkipped);
+    QVERIFY(!pixels.summary().patchSearchLimited);
+}
 
 void DetectionTest::enhancedFlashAdmissionAndCapture()
 {

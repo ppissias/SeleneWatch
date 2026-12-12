@@ -477,8 +477,14 @@ try {
     $targetCombo = Find-UiaElement -Root $mainWin -IdSuffix "targetChoice"
     Select-UiaComboItem -Combo $targetCombo -ItemText "Shadows / crossings (Moon, Sun, planets)" -ProcessId $proc.Id
     Start-Sleep -Milliseconds 300
+    $motion = Find-UiaElement -Root $mainWin -IdSuffix "enhancedShadows"
+    Set-UiaCheckBox $motion $true
+    $stabilize = Find-UiaElement -Root $mainWin -IdSuffix "stabilizeDetection"
+    $stabilizePattern = $stabilize.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    Assert-True ($stabilizePattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) "Enhanced shadows need stabilization"
     $null = Start-StreamUi "Start Moon shadows preview"
     Wait-DetectorAdapted "Moon shadows preview"
+    Save-WindowScreenshot $mainWin (Join-Path $ScreenshotDir "01c_enhanced_shadows.png")
     Start-MonitoringUi "Start Moon shadows monitoring"
     Start-Sleep -Milliseconds 300
     $shadowEventsDir = Join-Path (Get-ChildItem -LiteralPath (Join-Path $TempOut "events\moon") -Filter "session-*" -Directory |
@@ -497,6 +503,8 @@ try {
     $shadowWatch = Split-Path -Parent $shadowEventsDir
     Wait-Until { Test-Path -LiteralPath (Join-Path $shadowWatch 'report.html') } "Moon shadows report finalized"
     $reportLater = Find-UiaElement -Root $mainWin -IdSuffix "deferNightlyReport"
+    $shadowJournal = Get-Content -LiteralPath (Join-Path $shadowWatch 'candidates.txt') -Raw
+    Assert-True ($shadowJournal -match 'enhanced_shadows=yes' -and $shadowJournal -match 'shadow_method=standard') "Missing standard shadow with motion enabled"
     Invoke-UiaClick $reportLater "Dismiss finished Moon shadows report"
     $moonDirs = @(Get-ChildItem -Path $moonEventsDir -Directory) + @(Get-ChildItem -Path $shadowEventsDir -Directory)
     Assert-True ($moonDirs.Count -ge 2) "Expected >= 2 Moon event clips, found $($moonDirs.Count)"

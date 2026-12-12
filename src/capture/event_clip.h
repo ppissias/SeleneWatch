@@ -60,6 +60,8 @@ struct ClipTrigger
     bool fallbackTiming{false};
     std::chrono::nanoseconds intervalTime{};
     FlashEvidence flash;
+    bool motionOnly{}; // Three-frame shadow confirmation, with onset two source frames earlier.
+    bool motionSkipped{};
 };
 
 // A patch or large change in the clip that reached the release limit and

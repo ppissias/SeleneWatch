@@ -1,4 +1,5 @@
 #include "ui/detection_panel.h"
+#include "ui/shadow_option.h"
 #include "ui/widgets/collapsible_section.h"
 #include "ui/widgets/control_help.h"
 #include "ui/widgets/theme.h"
@@ -56,10 +57,11 @@ QString peakText(double peak, double threshold, double high, bool falls)
         .arg(falls ? "deepest" : "high").arg(high, 0, 'f', 1);
 }
 
-QString patchText(int pixels, int high, double boxRatio, const DetectionSettings& settings)
+QString patchText(int pixels, int high, double boxRatio, const DetectionSettings& settings, bool motion = false)
 {
     return QString("Patch %1 px (allowed %2–%3 px). Recent high %4.\nBox / patch %5. Maximum %6.")
-        .arg(pixels).arg(settings.minPixels).arg(settings.patchMaxPixels()).arg(high)
+        .arg(pixels).arg(motion ? DetectionSettings::kMotionMinPixels : settings.minPixels)
+        .arg(settings.patchMaxPixels()).arg(high)
         .arg(boxRatio, 0, 'f', 2).arg(settings.patchMaxBoxRatio(), 0, 'f', 2);
 }
 
@@ -75,6 +77,8 @@ QString decisionText(const DetectionSummary& summary, bool monitoring)
         return QString("Large %1, %2% of the frame at K — %3")
             .arg(summary.change == ChangeKind::LargeRise ? "brightening" : "darkening")
             .arg(100 * summary.share, 0, 'f', 1).arg(monitoring ? "capture ON" : "capture OFF");
+    if (summary.motionOnly)
+        return monitoring ? "Moving shadow · enhanced · capture ON" : "Moving shadow · enhanced · capture OFF";
     if (summary.firing && summary.change == ChangeKind::Fall)
         return monitoring ? "Darkening candidate — capture ON" : "Would trigger on darkening — capture OFF";
     if (summary.firing && summary.flash.width)
@@ -84,6 +88,7 @@ QString decisionText(const DetectionSummary& summary, bool monitoring)
     if (summary.firing) return monitoring ? "Candidate — capture ON" : "Would trigger — capture OFF";
     if (summary.passed) return "Passing patch (1 / 2 frames)";
     if (summary.patchSearchLimited) return "Too many pixels at K to measure individual patches";
+    if (summary.motionSkipped) return "Shadow motion check skipped · standard detection only";
     if (summary.flash.unsupported) return "Raw Bayer · standard detection only";
     if (summary.flash.limited) return "Enhanced search limited to 128 peaks";
     if (!summary.brightPixels) return "Below K";
@@ -113,7 +118,8 @@ QString stateText(const DetectionSummary& summary, const QString& decision)
         .arg(summary.settings.darkening ? "Deepest fall" : "Peak").arg(summary.peakX).arg(summary.peakY)
         .arg(decision).arg(summary.processingMs, 0, 'f', 2).arg(summary.activePatches).arg(summary.longestActiveSeconds, 0, 'f', 1)
         .arg(summary.protectedPixels)
-        .arg(summary.settings.oneFrame ? "One passing frame can trigger." : "Two consecutive passing frames required.");
+        .arg(summary.motionOnly ? "Motion confirmed across three aligned frames."
+            : summary.settings.oneFrame ? "One passing frame can trigger." : "Two consecutive passing frames required.");
 }
 
 QString noiseScaleText(double scale)
@@ -685,6 +691,8 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
         "before they can trigger a clip. Leave this off to save and label them for review.");
     layout->addWidget(filterLunarArtifacts_, 14, 0, 1, 2);
 
+    enhancedShadows_ = new QCheckBox("Enhanced shadow detection (experimental)", essentialGrid);
+    layout->addWidget(enhancedShadows_, 9, 0, 1, 2);
     enhancedFlashes_ = new QCheckBox("Enhanced flash detection (experimental)", essentialGrid);
     enhancedFlashes_->setObjectName("enhancedFlashes");
     enhancedFlashes_->setToolTip("Also check small patches with a pixel above K for a round flash. "
@@ -834,6 +842,8 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     });
     connect(flashScore_, &QDoubleSpinBox::valueChanged, this, [this] { controlsChanged(); });
     connect(oneFrame_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
+    linkShadowOption(enhancedShadows_, stabilize_);
+    connect(enhancedShadows_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(stabilize_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(filterLunarArtifacts_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(compensateStarDrift_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
@@ -976,6 +986,7 @@ DetectionSettings DetectionPanel::settings() const
     values.sigma = sigma_->value();
     values.minPixels = minimum_->value();
     values.oneFrame = oneFrame_->isChecked();
+    values.enhancedShadows = enhancedShadows_->isChecked();
     values.enhancedFlashes = enhancedFlashes_->isChecked();
     values.minFlashScore = flashScore_->value();
     values.stabilizeDetection = stabilize_->isChecked();
@@ -1155,6 +1166,8 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     // Feature-45: the maximum patch and box are those of the change looked for.
     sigma_->setValue(settings.sigma); minimum_->setValue(settings.minPixels); maximum_->setValue(settings.patchMaxPixels());
     oneFrame_->setChecked(settings.oneFrame);
+    enhancedShadows_->setVisible(watch_ == Watch::MoonShadows);
+    enhancedShadows_->setChecked(settings.enhancedShadows);
     enhancedFlashes_->setVisible(watch_ == Watch::MoonFlashes);
     enhancedFlashes_->setChecked(settings.enhancedFlashes);
     flashScore_->setValue(settings.minFlashScore);
@@ -1364,9 +1377,10 @@ void DetectionPanel::setView(const DetectionView& view)
     if (measuring)
     {
         // Feature-45: with darkening every measurement is of falls.
-        sigmaReading_->setText(peakText(summary.peakSigma, summary.settings.sigma, high, summary.settings.darkening));
+        const double threshold = summary.motionOnly ? DetectionSettings::kMotionSigma : summary.settings.sigma;
+        sigmaReading_->setText(peakText(summary.peakSigma, threshold, high, summary.settings.darkening));
         if (hasPatch)
-            sizeReading_->setText(patchText(patchPixels, big, compactness, summary.settings));
+            sizeReading_->setText(patchText(patchPixels, big, compactness, summary.settings, summary.motionOnly));
         else if (summary.patchSearchLimited)
             sizeReading_->setText(QString("%1 px %2 across the frame.").arg(summary.brightPixels).arg(atKText(summary.settings)));
         else

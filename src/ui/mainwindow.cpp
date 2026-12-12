@@ -4074,6 +4074,9 @@ void MainWindow::updateProcessingReadout()
     detail += QString("\nLimited searches since start · Patches %1 · Enhanced flash fits %2"
                       "\nProcessing excludes input decoding, display and background writes.")
         .arg(session_->limitedSearchFrames()).arg(session_->limitedFlashFrames());
+    if (session_->skippedShadowFrames())
+        detail += QString("\nShadow motion skipped on %1 frames (alignment, gap or search limit).")
+            .arg(session_->skippedShadowFrames());
     processingLabel_->setToolTip(detail);
 }
 

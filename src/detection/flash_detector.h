@@ -2,6 +2,7 @@
 
 #include "core/frame.h"
 #include "detection/detection_result.h"
+#include "detection/shadow_motion.h"
 
 #include <deque>
 #include <vector>
@@ -134,6 +135,7 @@ private:
     DetectionSummary summary_;
     DetectionSummary strongest_;
     MemoryBudget budget_;
+    ShadowMotion motion_;
     BudgetVector<float> mean_;
     BudgetVector<float> variance_;
     BudgetVector<float> grid_;

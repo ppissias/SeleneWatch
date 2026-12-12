@@ -121,6 +121,7 @@ QString detectorModelFields(const DetectionSettings& settings)
     // Feature-31: flashes on the earthlit side leave out the sunlit side.
     if (settings.ignoreAboveShare > 0) text += QString(" ignore_above_share=%1").arg(settings.ignoreAboveShare, 0, 'g', 17);
     // Feature-50: optional runtime sub-pixel shift stabilization.
+    if (settings.enhancedShadows) text += " enhanced_shadows=yes";
     if (settings.enhancedFlashes)
         text += QString(" enhanced_flashes=yes min_flash_score=%1").arg(settings.minFlashScore, 0, 'g', 17);
     if (settings.stabilizeDetection) text += " stabilize_detection=yes";
@@ -173,6 +174,14 @@ QString triggerFields(const ClipTrigger& trigger)
         if (trigger.settings.compensateStarDrift
             && (trigger.stabilizationState == StabilizationState::Locked || trigger.stabilizationState == StabilizationState::GraceHold))
             text += QString(" star_drift_px_s=%1").arg(trigger.starDriftSpeed, 0, 'f', 3);
+        if (trigger.settings.enhancedShadows)
+        {
+            if (trigger.motionOnly)
+                text += QString(" shadow_method=motion motion_k=%1 motion_min_pixels=%2")
+                    .arg(DetectionSettings::kMotionSigma).arg(DetectionSettings::kMotionMinPixels);
+            else text += " shadow_method=standard";
+            if (trigger.motionSkipped) text += " shadow_motion_skipped=yes";
+        }
         if (trigger.settings.enhancedFlashes)
         {
             text += QString(" flash_method=%1").arg(trigger.flash.method());
@@ -242,6 +251,7 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
         : QString("Unknown UTC (+%1 s)").arg(seconds(first.triggerTime.time_since_epoch()), 0, 'f', 2);
     QString heading = QString("%1 · frame %2 · %3 · %4 mode").arg(triggerWhen).arg(first.triggerFrameIndex)
         .arg(kind, targetLabel);
+    if (featured->motionOnly) heading += " · enhanced shadow (motion)";
     if (first.fallbackTiming) heading += " · timing estimated";
     if (clip.triggers.size() > 1) heading += QString(" · %1 triggers").arg(clip.triggers.size());
     if (first.continuesPreviousClip) heading += " · continues the previous clip";
@@ -258,7 +268,9 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
         lines << QString("Deepest fall %1 σ (%2 ADU) · %3 px in a %4 × %5 box at (%6, %7)%8 · K %9, dark patch %10 to %11 px")
             .arg(featured->peakSigma, 0, 'f', 1).arg(-featured->peakAdu, 0, 'f', 1).arg(featured->brightPixelCount)
             .arg(featured->boxWidth).arg(featured->boxHeight).arg(featured->peakX).arg(featured->peakY).arg(frameSuffix)
-            .arg(featured->settings.sigma, 0, 'g', 4).arg(featured->settings.minPixels).arg(featured->settings.maxDarkPixels);
+            .arg(featured->motionOnly ? DetectionSettings::kMotionSigma : featured->settings.sigma, 0, 'g', 4)
+            .arg(featured->motionOnly ? DetectionSettings::kMotionMinPixels : featured->settings.minPixels)
+            .arg(featured->settings.maxDarkPixels);
     else
         lines << QString("Peak %1 σ · %2 px in a %3 × %4 box at (%5, %6)%7 · K %8, patch %9 to %10 px")
             .arg(featured->peakSigma, 0, 'f', 1).arg(featured->brightPixelCount).arg(featured->boxWidth).arg(featured->boxHeight)

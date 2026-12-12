@@ -92,6 +92,7 @@ QVariantMap detectionFields(const DetectionSettings& settings, Watch watch)
     if (watch == Watch::MoonShadows)
     {
         fields.insert("oneFrameSinceFeature49", true);
+        fields.insert("enhancedShadows", settings.enhancedShadows);
         fields.insert("filterLunarArtifacts", settings.filterLunarArtifacts);
     }
     return fields;
@@ -119,7 +120,11 @@ DetectionSettings readDetectionFields(const QVariantMap& fields, Watch watch)
     whole("maxDarkPixels", settings.maxDarkPixels);
     real("maxDarkBoxRatio", settings.maxDarkBoxRatio);
     real("darkeningShare", settings.darkeningShare);
-    if (watch == Watch::MoonShadows) flag("filterLunarArtifacts", settings.filterLunarArtifacts);
+    if (watch == Watch::MoonShadows)
+    {
+        flag("enhancedShadows", settings.enhancedShadows);
+        flag("filterLunarArtifacts", settings.filterLunarArtifacts);
+    }
     real("ignoreAboveShare", settings.ignoreAboveShare);
     if (watchTarget(watch) != Target::Sky)
         flag("stabilizeDetection", settings.stabilizeDetection);

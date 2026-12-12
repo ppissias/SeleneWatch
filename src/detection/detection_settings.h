@@ -55,7 +55,10 @@ struct DetectionSettings
     bool stabilizeDetection{false};
     bool compensateStarDrift{false}; // Sky only. Align the detector's reference to the star field.
 
-    // Feature-76. Only Flashes uses this dimensionless matched-filter cutoff.
+    // Feature-76. Supplements are independent and specific to their watch.
+    static constexpr double kMotionSigma = 6;
+    static constexpr int kMotionMinPixels = 6;
+    bool enhancedShadows{false}; // Three-frame paths with alignment locked.
     bool enhancedFlashes{false};
     double minFlashScore{20.0};
 

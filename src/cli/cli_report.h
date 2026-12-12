@@ -27,6 +27,7 @@ struct CliCandidateRecord
     int pixels{0};
     double peakSigma{0.0};
     QString flashMethod;
+    QString shadowMethod;
     double flashScore{};
     int flashWidth{};
     double noiseFloorAdu{0.0};
@@ -82,6 +83,7 @@ struct CliRecordingResult
     bool scanOnly{false};
     int framesTotal{0};
     uint64_t framesProcessed{0};
+    uint64_t skippedShadowFrames{};
     uint64_t limitedFlashFrames{}, unsupportedFlashFrames{};
     uint64_t limitedFrames{0};
     double durationSeconds{0.0};

@@ -1,4 +1,5 @@
 #include "ui/batch_scan_dialog.h"
+#include "ui/shadow_option.h"
 
 #include "detection/target_defaults.h"
 #include "recording/metadata_text.h"
@@ -312,7 +313,9 @@ QWidget* BatchScanDialog::detectionPage()
     flashScore_ = number(form, "Minimum flash score", 0.01, 1000000);
     flashScore_->setToolTip("Lower scores admit more small spots and may add false triggers. K still applies.");
     connect(enhanced_, &QCheckBox::toggled, flashScore_, &QWidget::setEnabled);
+    enhancedShadows_ = option(form, "Enhanced shadow detection (experimental)");
     stabilize_ = option(form, "Stabilize detection");
+    linkShadowOption(enhancedShadows_, stabilize_);
     stabilize_->setToolTip("Aligns each frame to sub-pixel precision inside the detector before looking for events, "
         "following the Moon's disk or a crater patch. The recordings are not changed. Falls back to unstabilized "
         "detection if the lock is lost.");
@@ -441,6 +444,7 @@ void BatchScanDialog::applyWatchDefaults()
     flashScore_->setEnabled(settings.enhancedFlashes);
     flashScore_->setValue(settings.minFlashScore);
     stabilize_->setChecked(settings.stabilizeDetection);
+    enhancedShadows_->setChecked(settings.enhancedShadows);
     warmup_->setChecked(true);
     reference_->setValue(settings.referenceTimeConstantSeconds);
     minNoise_->setValue(settings.minNoiseAdu);
@@ -477,6 +481,7 @@ void BatchScanDialog::applyWatchDefaults()
         : "Trigger on a single passing frame. Off requires two consecutive passing frames; a shadow seen on one frame "
           "only can then be missed.");
     settingsForm_->setRowVisible(enhanced_, flashes);
+    settingsForm_->setRowVisible(enhancedShadows_, !flashes);
     settingsForm_->setRowVisible(flashScore_, flashes);
     settingsForm_->setRowVisible(brightnessCeiling_, flashes);
     settingsForm_->setRowVisible(darkening_, !flashes);
@@ -763,6 +768,7 @@ QStringList BatchScanDialog::detectionArguments() const
     else
     {
         args << "--darkening-share" << QString::number(darkening_->value() / 100);
+        if (enhancedShadows_->isChecked()) args << "--enhanced-shadows";
         if (filter_->isChecked()) args << "--filter-lunar-artifacts";
     }
     if (tune_->isChecked())

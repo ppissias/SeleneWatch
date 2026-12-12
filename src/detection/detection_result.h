@@ -137,6 +137,8 @@ struct DetectionSummary
     int stabilizationLockWidth{0};
     int stabilizationLockHeight{0};
     FlashEvidence flash;
+    bool motionOnly{}; // Triggered by three locked shadow patches. Pixel count uses K = 6.
+    bool motionSkipped{}; // Ready, but no usable alignment, continuity or search budget.
 };
 
 // A compact reading for the live history plot, on the source's interval clock.

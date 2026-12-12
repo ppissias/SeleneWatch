@@ -82,6 +82,7 @@ QJsonObject candidateToJson(const CliCandidateRecord& c)
         {QStringLiteral("change_kind"), c.changeKind},
         {QStringLiteral("pixels"), c.pixels},
         {QStringLiteral("peak_sigma"), c.peakSigma},
+        {QStringLiteral("shadow_method"), c.shadowMethod},
         {QStringLiteral("flash_method"), c.flashMethod},
         {QStringLiteral("flash_score"), c.flashWidth ? QJsonValue(c.flashScore) : QJsonValue::Null},
         {QStringLiteral("flash_fwhm_px"), c.flashWidth ? QJsonValue(c.flashWidth) : QJsonValue::Null},
@@ -112,6 +113,7 @@ CliCandidateRecord candidateFromJson(const QJsonObject& obj)
     c.timingEstimated = obj.value(QStringLiteral("timing_estimated")).toBool();
     c.changeKind = obj.value(QStringLiteral("change_kind")).toString();
     c.pixels = obj.value(QStringLiteral("pixels")).toInt(0);
+    c.shadowMethod = obj.value("shadow_method").toString();
     c.flashMethod = obj.value("flash_method").toString();
     c.flashScore = obj.value("flash_score").toDouble();
     c.flashWidth = obj.value("flash_fwhm_px").toInt();
@@ -209,6 +211,7 @@ QJsonObject recordingToJson(const CliRecordingResult& r)
         {QStringLiteral("frames_total"), r.framesTotal},
         {QStringLiteral("frames_processed"), static_cast<qint64>(r.framesProcessed)},
         {QStringLiteral("limited_frames"), static_cast<qint64>(r.limitedFrames)},
+        {"skipped_shadow_frames", static_cast<qint64>(r.skippedShadowFrames)},
         {"limited_flash_frames", static_cast<qint64>(r.limitedFlashFrames)},
         {"unsupported_flash_frames", static_cast<qint64>(r.unsupportedFlashFrames)},
         {QStringLiteral("duration_seconds"), r.durationSeconds},
@@ -246,6 +249,7 @@ CliRecordingResult recordingFromJson(const QJsonObject& obj)
     r.scanOnly = obj.value(QStringLiteral("scan_only")).toBool(false);
     r.framesTotal = obj.value(QStringLiteral("frames_total")).toInt(0);
     r.framesProcessed = static_cast<uint64_t>(obj.value(QStringLiteral("frames_processed")).toInteger(0));
+    r.skippedShadowFrames = obj.value("skipped_shadow_frames").toInteger();
     r.limitedFlashFrames = obj.value("limited_flash_frames").toInteger();
     r.unsupportedFlashFrames = obj.value("unsupported_flash_frames").toInteger();
     r.limitedFrames = static_cast<uint64_t>(obj.value(QStringLiteral("limited_frames")).toInteger(0));
@@ -278,7 +282,7 @@ QString buildSummaryCsv(const CliBatchReport& report)
     QTextStream out(&text);
     out << "relative_path,input_path,status,watch,scan_only,frames_total,frames_processed,duration_seconds,"
            "width,height,pixel_format,bits,used_k,auto_tuned,candidate_count,clips_saved,clips_not_saved,"
-           "watch_folder,report_path,auto_tune_note,error,elapsed_seconds,limited_frames,limited_flash_frames,unsupported_flash_frames\n";
+           "watch_folder,report_path,auto_tune_note,error,elapsed_seconds,limited_frames,limited_flash_frames,unsupported_flash_frames,skipped_shadow_frames\n";
     for (const CliRecordingResult& r : report.results)
     {
         const QStringList cols{
@@ -307,6 +311,7 @@ QString buildSummaryCsv(const CliBatchReport& report)
             QString::number(r.limitedFrames),
             QString::number(r.limitedFlashFrames),
             QString::number(r.unsupportedFlashFrames),
+            QString::number(r.skippedShadowFrames),
         };
         for (qsizetype i = 0; i < cols.size(); ++i)
         {
@@ -323,7 +328,7 @@ QString buildCandidatesCsv(const CliBatchReport& report)
     QString text;
     QTextStream out(&text);
     out << "relative_path,recording_path,onset_frame_index,trigger_frame_index,time_utc,change_kind,"
-           "pixels,peak_sigma,noise_floor_adu,peak_x,peak_y,box_x,box_y,box_width,box_height,share,fresh_reference,limb_motion,relative_s,timing_estimated,limb_unchecked,patch_search_limited,flash_method,flash_score,flash_fwhm_px\n";
+           "pixels,peak_sigma,noise_floor_adu,peak_x,peak_y,box_x,box_y,box_width,box_height,share,fresh_reference,limb_motion,relative_s,timing_estimated,limb_unchecked,patch_search_limited,flash_method,flash_score,flash_fwhm_px,shadow_method\n";
     for (const CliRecordingResult& r : report.results)
     {
         for (const CliCandidateRecord& c : r.candidates)
@@ -354,6 +359,7 @@ QString buildCandidatesCsv(const CliBatchReport& report)
                 c.flashMethod,
                 c.flashWidth ? QString::number(c.flashScore, 'g', 17) : QString(),
                 c.flashWidth ? QString::number(c.flashWidth) : QString(),
+                c.shadowMethod,
             };
             for (qsizetype i = 0; i < cols.size(); ++i)
             {
@@ -412,6 +418,7 @@ void writeCandidateRows(QTextStream& out, const CliRecordingResult& result)
     for (const CliCandidateRecord& c : result.candidates)
     {
         QStringList flags;
+        if (c.shadowMethod == "motion") flags << "Enhanced shadow (motion)";
         if (!c.flashMethod.isEmpty()) flags << c.flashMethod;
         if (c.flashWidth) flags << QString("score %1, FWHM %2 px").arg(c.flashScore, 0, 'f', 2).arg(c.flashWidth);
         if (c.freshReference) flags << "Newly exposed strip";
@@ -463,6 +470,7 @@ QString buildRecordingReportHtml(const CliBatchReport& report, const CliRecordin
         << (result.significantBits ? QString(" · %1 bits · %2 × %3").arg(result.significantBits).arg(result.width).arg(result.height) : QString()) << "</td></tr>"
         << "<tr><th>Span</th><td>" << QString::number(result.durationSeconds, 'f', 2) << " s</td></tr>"
         << "<tr><th>Frames processed</th><td>" << result.framesProcessed << " / " << result.framesTotal << "</td></tr>"
+        << "<tr><th>Shadow motion skipped (frames)</th><td>" << result.skippedShadowFrames << "</td></tr>"
         << "<tr><th>Limited flash fits / unsupported frames</th><td>" << result.limitedFlashFrames << " / " << result.unsupportedFlashFrames << "</td></tr>"
         << "<tr><th>Frames with limited patch search</th><td>" << result.limitedFrames << "</td></tr>"
         << "<tr><th>K</th><td>" << (result.usedK > 0 ? QString::number(result.usedK, 'g', 6) : QStringLiteral("&mdash;")) << "</td></tr>"
@@ -554,6 +562,8 @@ QString buildBatchReportHtml(const CliBatchReport& report)
         << "<tr><th>Reference time</th><td>" << QString::number(report.detection.referenceTimeConstantSeconds, 'g', 6) << " s</td></tr>"
         << "<tr><th>Minimum noise</th><td>" << QString::number(report.detection.minNoiseAdu, 'g', 6) << " ADU</td></tr>"
         << "<tr><th>Warmup (Feature-52)</th><td>" << (report.warmupEnabled ? "Enabled" : "Disabled (--no-warmup)") << "</td></tr>";
+    if (report.detection.enhancedShadows)
+        out << "<tr><th>Enhanced shadows (experimental)</th><td>Three-frame motion check</td></tr>";
     if (report.detection.enhancedFlashes)
         out << "<tr><th>Enhanced flashes (experimental)</th><td>Minimum score " << report.detection.minFlashScore << "</td></tr>";
     if (report.watch == Watch::MoonFlashes)
@@ -639,6 +649,8 @@ QString buildBatchReportHtml(const CliBatchReport& report)
                 out << reportFileLinkHtml(r.reportPath, QStringLiteral("Open evidence report"));
             out << "</div>";
         }
+        if (r.skippedShadowFrames)
+            out << "<div class='warn'>Shadow motion skipped on " << r.skippedShadowFrames << " frames</div>";
         if (!r.error.isEmpty())
             out << "<span class='warn'>" << h(r.error) << "</span> ";
         if (!r.autoTuneNote.isEmpty())
@@ -680,6 +692,8 @@ QString buildBatchReportHtml(const CliBatchReport& report)
 QJsonObject batchSettingsToJson(const CliBatchReport& report)
 {
     QJsonObject detJson = QJsonObject::fromVariantMap(detectionFields(report.detection, report.watch));
+    // Preserve the settings of existing checkpoints when motion is off.
+    if (!report.detection.enhancedShadows) detJson.remove("enhancedShadows");
     if (!report.detection.mask.empty())
         detJson.insert(QStringLiteral("mask"), QString::fromStdString(report.detection.mask.text()));
 

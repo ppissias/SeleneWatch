@@ -287,7 +287,7 @@ float median(BudgetVector<float>& values)
 } // namespace
 
 FlashDetector::FlashDetector(DetectionSettings settings, MemoryBudget budget)
-    : budget_(std::move(budget)), mean_(BudgetAllocator<float>(budget_)), variance_(BudgetAllocator<float>(budget_)),
+    : budget_(std::move(budget)), motion_(budget_), mean_(BudgetAllocator<float>(budget_)), variance_(BudgetAllocator<float>(budget_)),
       grid_(BudgetAllocator<float>(budget_)), thresholdPixels_(BudgetAllocator<size_t>(budget_)),
       thresholdSigma_(BudgetAllocator<float>(budget_)), visited_(BudgetAllocator<uint8_t>(budget_)),
       pending_(BudgetAllocator<size_t>(budget_)), protected_(BudgetAllocator<uint8_t>(budget_)),
@@ -302,6 +302,7 @@ void FlashDetector::setSettings(const DetectionSettings& settings)
     // Pending confirmation cannot combine different settings. Already firing
     // patches remain firing until absent, so an edit cannot duplicate them.
     // Feature-45: a patch of the other direction does not continue at all.
+    if (settings != settings_) motion_.reset(!settings.enhancedShadows);
     if (settings.darkening != settings_.darkening)
     {
         active_.clear();
@@ -314,6 +315,7 @@ void FlashDetector::setSettings(const DetectionSettings& settings)
 
 void FlashDetector::rearm()
 {
+    motion_.reset();
     active_.clear();
     largeChange_ = {};
     candidates_.clear();
@@ -321,6 +323,7 @@ void FlashDetector::rearm()
 
 void FlashDetector::reset(bool releaseBuffers)
 {
+    motion_.reset(releaseBuffers);
     previousFrame_.reset();
     referenceAge_.clear();
     trackSamples_ = false;
@@ -405,6 +408,9 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     candidates_.clear();
     protected_.assign(pixels, 0);
     frameInterval_ = previousTime_ ? std::chrono::duration<double>(frame.intervalTime() - *previousTime_).count() : 1.0 / 30;
+    const double motionInterval = frameInterval_; // Use source time before bounding the learning step.
+    const bool continuous = previousFrame && frame.frameIndex == previousFrame->frameIndex + 1
+        && previousFrame->sourceDroppedFrames == frame.sourceDroppedFrames && frameInterval_ > 0;
     if (!(frameInterval_ > 0) || !std::isfinite(frameInterval_)) frameInterval_ = 1.0/30;
     frameInterval_ = std::min(frameInterval_, 10.0);
 
@@ -579,6 +585,10 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         // darkening, a fall. A pixel's sigma below is its change in that
         // direction over its noise, so every measurement is of that direction.
         const bool falls = settings_.darkening;
+        const bool enhanced = falls && settings_.enhancedShadows;
+        const bool searchMotion = enhanced && continuous && settings_.stabilizeDetection
+            && shift.state == StabilizationState::Locked && view.mode != ShiftMode::Off && !shift.referenceReset;
+        if (searchMotion) motion_.begin(motionInterval);
         const double direction = falls ? -1.0 : 1.0;
         int left = width_, top = height_, right = -1, bottom = -1;
         thresholdPixels_.clear(); thresholdSigma_.clear();
@@ -631,6 +641,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     summary_.peakY = ny;
                 }
                 if (rx == probeRefX && ry == probeRefY) summary_.probeNoise = noise;
+                if (searchMotion && sigma >= DetectionSettings::kMotionSigma && !motion_.limited)
+                    motion_.collect(i, sigma);
                 if (sigma >= settings_.sigma)
                 {
                     ++summary_.brightPixels;
@@ -695,7 +707,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
             patch.limbMotion = followsLunarLimb(*previousFrame, frame, patch);
         };
         const auto searchPatches = [&](const BudgetVector<size_t>& threshold, const BudgetVector<float>& strength,
-            ChangeKind change, int maxPixels, double maxBoxRatio, const std::vector<Patch>& previous, std::vector<Patch>& current)
+            ChangeKind change, int maxPixels, double maxBoxRatio, const std::vector<Patch>& previous, std::vector<Patch>& current, bool motion = false)
         {
             visited_.assign(threshold.size(), 0);
             for (size_t seed = 0; seed < threshold.size(); ++seed)
@@ -732,7 +744,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 if (incomplete) continue;
                 const bool geometry = count <= maxPixels
                     && static_cast<double>(x1 - x0 + 1) * (y1 - y0 + 1) <= maxBoxRatio * count;
-                const bool standard = geometry && count >= settings_.minPixels;
+                const bool standard = geometry && count >= (motion ? DetectionSettings::kMotionMinPixels : settings_.minPixels);
                 const int peakRx = static_cast<int>(peakAt % static_cast<size_t>(width_));
                 const int peakRy = static_cast<int>(peakAt / static_cast<size_t>(width_));
                 const int nx0 = std::clamp(x0 + view.nativeDx, 0, width_ - 1);
@@ -761,6 +773,20 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 measured.peakX = std::clamp(peakRx + view.nativeDx, 0, width_ - 1);
                 measured.peakY = std::clamp(peakRy + view.nativeDy, 0, height_ - 1);
                 measured.peakAdu = view.sampleOne(peakRx, peakRy) - mean_[peakAt];
+                // The supplemental pass only borrows component measurements.
+                // Never let it change the standard patches, holds or limb budget.
+                if (motion)
+                {
+                    if (!passes || (!referenceAge_.empty() && referenceAge_[peakAt] < starWarmup)) continue;
+                    if (motion_.limbChecks == ShadowMotion::kLimbLimit)
+                    {
+                        motion_.limited = true;
+                        return;
+                    }
+                    ++motion_.limbChecks;
+                    if (!followsLunarLimb(*previousFrame, frame, measured)) motion_.consider(measured, x0, y0);
+                    continue;
+                }
                 if (passes && change == ChangeKind::Fall)
                 {
                     const bool agesAvailable = settings_.stabilizeDetection && !starsAligned
@@ -821,7 +847,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 if (priority > bestPriority || (priority == bestPriority && measured.peakSigma > best.peakSigma))
                 { best = measured; bestPriority = priority; }
             }
-            if (!settings_.filterLunarArtifacts && change == ChangeKind::Fall && bestPriority > 0
+            if (!motion && !settings_.filterLunarArtifacts && change == ChangeKind::Fall && bestPriority > 0
                 && !best.triggered && !best.limbMotion) checkLimb(best);
         };
         const double largeShare = falls ? settings_.darkeningShare : settings_.brighteningShare;
@@ -889,7 +915,6 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         }
         summary_ = bestPriority >= 0 ? best : whole;
         summary_.patchSearchLimited = limited;
-        summary_.limbChecks = limbChecks;
 
         // Feature-11, Feature-13 and Feature-45: a large brightening or, with
         // darkening, a large darkening, when a set share of the unmasked
@@ -918,15 +943,38 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
             if (measured.triggered) candidates_.push_back(measured);
             summary_ = measured;
             summary_.patchSearchLimited = limited;
-            summary_.limbChecks = limbChecks;
             holdAll_ = !released;
         }
         else largeChange_.active = false;
+        // Run after the standard pass has finished using visited_ and pending_.
+        if (searchMotion && !limited && !motion_.limited && !motion_.pixels.empty())
+            searchPatches(motion_.pixels, motion_.strengths, ChangeKind::Fall,
+                settings_.patchMaxPixels(), settings_.patchMaxBoxRatio(), active_, patches, true);
+        summary_.motionSkipped = enhanced && (!searchMotion || limited || motion_.limited);
+        if (searchMotion && !summary_.motionSkipped && !largeChange_.active)
+        {
+            for (auto& hit : motion_.confirmed)
+            {
+                // A standard trigger for this patch takes precedence. Keep
+                // simultaneous detections in other parts of the frame.
+                if (std::any_of(candidates_.begin(), candidates_.end(), [&](const DetectionSummary& other) {
+                    return hit.boxX < other.boxX + other.boxWidth && other.boxX < hit.boxX + hit.boxWidth
+                        && hit.boxY < other.boxY + other.boxHeight && other.boxY < hit.boxY + hit.boxHeight;
+                })) continue;
+                hit.triggered = hit.firing = hit.motionOnly = true;
+                hit.onsetFrameIndex = frame.frameIndex - 2;
+                candidates_.push_back(hit);
+                if (!summary_.triggered || (summary_.motionOnly && hit.peakSigma > summary_.peakSigma)) summary_ = hit;
+                if (!strongest_.passed || hit.peakSigma > strongest_.peakSigma) strongest_ = hit;
+            }
+        }
+        summary_.limbChecks = limbChecks;
         summary_.newlyReleased = newlyReleased;
         active_ = std::move(patches);
         map_ = std::move(map);
         }
     }
+    if (!summary_.ready || summary_.motionSkipped) motion_.reset();
     summary_.newCandidates = candidates_.size(); summary_.activePatches = active_.size();
     // A held brightening protects every pixel, so nothing learns this frame.
     if (holdAll_) summary_.protectedPixels = mean_.size();
@@ -937,6 +985,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     summary_.learningFrames = learnedFrames_;
     for (const auto& patch : active_) summary_.longestActiveSeconds = std::max(summary_.longestActiveSeconds, patch.seconds);
     const auto copyContext = [this](DetectionSummary& candidate) {
+        candidate.motionSkipped = summary_.motionSkipped;
         candidate.limbChecks = summary_.limbChecks;
         candidate.newCandidates = summary_.newCandidates; candidate.activePatches = summary_.activePatches;
         candidate.protectedPixels = summary_.protectedPixels; candidate.learningFrames = summary_.learningFrames;
@@ -1031,6 +1080,7 @@ void FlashDetector::updateReference(const Frame& frame)
 void FlashDetector::recenterReference(int stepX, int stepY, const Frame& frame, FrameShift newShift)
 {
     if (awaitingUpdate_) throw std::logic_error("cannot recenter reference while awaiting updateReference");
+    motion_.reset();
     if (learnedFrames_ == 0 || frame.width != width_ || frame.height != height_ || frame.format != format_
         || frame.significantBits != bits_ || frame.alignment != alignment_ || frame.bayer != bayer_)
         return;
@@ -1161,5 +1211,6 @@ size_t FlashDetector::workingBytes(size_t pixels, const DetectionSettings& setti
     const size_t sparse = std::max(size_t{4096}, static_cast<size_t>(settings.patchMaxPixels()) * 4);
     return pixels * (2 * sizeof(float) + 2 + static_cast<size_t>(settings.compensateStarDrift || !settings.mask.empty()
             || (settings.darkening && settings.stabilizeDetection)))
+        + (settings.enhancedShadows ? ShadowMotion::kPixelLimit * (sizeof(size_t) + sizeof(float)) : 0)
         + sparse * (sizeof(size_t) + sizeof(float) + 1 + sizeof(size_t)) + 4096 * sizeof(float);
 }

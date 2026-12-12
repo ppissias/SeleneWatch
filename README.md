@@ -141,6 +141,8 @@ Aircraft, the International Space Station and satellites pass in front of the su
 
 The feature lock and mount guiding keep the Moon in place. **Auto-tune** measures the sunlit Moon and suggests the exposure, the gain and the sensitivity. The session can end by itself: at a time, after a duration, or when the Moon sinks too low.
 
+For a faint crossing, try [**Enhanced shadow detection (experimental)**](MANUAL.md#enhanced-shadow-detection-experimental). It looks for a shadow moving steadily across three aligned frames. The usual one-frame check stays available for fast crossings.
+
 The report labels dark patches in newly exposed frame strips and those that follow the Moon's moving edge. Open **Frame comparisons** to see the adjacent frames and how their brightness changed. **Filter out lunar edge artifacts** drops these candidates before clip capture in the desktop app and CLI. If SeleneWatch cannot check the edge motion for a candidate, it keeps the candidate and labels it **Limb unchecked**.
 
 <p align="center">

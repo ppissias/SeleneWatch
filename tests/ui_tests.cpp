@@ -1512,6 +1512,9 @@ void UiTest::darkeningIsForTheMoonOnly()
     auto* share = panel.findChild<QDoubleSpinBox*>("darkeningShare");
     auto* ceiling = panel.findChild<QDoubleSpinBox*>("detectionIgnoreAbove");
     auto* lunarArtifacts = panel.findChild<QCheckBox*>("filterLunarArtifacts");
+    auto* motion = panel.findChild<QCheckBox*>("enhancedShadows");
+    auto* stabilize = panel.findChild<QCheckBox*>("stabilizeDetection");
+    QVERIFY(motion && stabilize);
     auto* enhanced = panel.findChild<QCheckBox*>("enhancedFlashes");
     auto* score = panel.findChild<QDoubleSpinBox*>("minFlashScore");
     QVERIFY(advToggle && share && ceiling && lunarArtifacts && enhanced && score);
@@ -1525,6 +1528,12 @@ void UiTest::darkeningIsForTheMoonOnly()
     QCOMPARE(panel.settings().sigma, 12.0);
     QCOMPARE(panel.settings().ignoreAboveShare, 0.0);
     QVERIFY(!enhanced->isVisibleTo(&panel) && !score->isVisibleTo(&panel));
+    QVERIFY(motion->isVisibleTo(&panel) && !motion->isChecked());
+    motion->click();
+    QVERIFY(stabilize->isChecked());
+    QVERIFY(panel.settings().enhancedShadows && panel.settings().stabilizeDetection);
+    stabilize->click();
+    QVERIFY(!motion->isChecked() && !panel.settings().enhancedShadows);
     QVERIFY(lunarArtifacts->isVisibleTo(&panel));
     QVERIFY(!lunarArtifacts->isChecked());
     lunarArtifacts->click();
@@ -1536,9 +1545,11 @@ void UiTest::darkeningIsForTheMoonOnly()
     old.darkening = true;
     old.darkeningShare = 0.05;
     old.filterLunarArtifacts = true;
+    old.enhancedShadows = true;
     panel.setSettings(old);
     QVERIFY(!share->isVisibleTo(&panel) && ceiling->isVisibleTo(&panel));
     QVERIFY(!panel.settings().darkening);
+    QVERIFY(!motion->isVisibleTo(&panel) && !panel.settings().enhancedShadows);
     QVERIFY(!lunarArtifacts->isVisibleTo(&panel));
     QVERIFY(!panel.settings().filterLunarArtifacts);
     QVERIFY(enhanced->isVisibleTo(&panel) && !score->isVisibleTo(&panel));
