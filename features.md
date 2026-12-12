@@ -14,7 +14,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep lunar and planetary targets centred on tracking alt-azimuth mounts despite field rotation and changing axis geometry | Draft |
 | [Feature-73 — Measure an area: a histogram for a box you draw, and the Moon's phase](#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase) | Read the earthshine, sunlit terrain or sky level on the area that matters, in every mode, without changing what the camera records | Proposed |
 | [Feature-75 — The clip overview reads the detector's own patches](#feature-75--the-clip-overview-reads-the-detectors-own-patches) | Take a clip's duration, motion and group from what the detector measured on each frame, instead of a second model learned from the clip alone | Proposed for the next release |
-| [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate enhanced flashes, then investigate remaining misses, Shadows and both Sky watches | Proposed experiments |
+| [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate flashes, test moving shadows and investigate both Sky watches | Flash and shadow comparisons recorded, field checks and Sky work open |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -700,6 +700,8 @@ The work below is proposed. Start with independent flash validation. Keep the pr
 - Measure false responses near the glare boundary, sharp lunar detail, single-pixel defects and imperfect registration. Check residuals around lock loss and reacquisition, including newly exposed terrain. Try local noise or alignment uncertainty estimates only where the measurements identify a failure. Keep the standard detector available when additional work reaches its limit.
 
 ### 3. Shadows — measure moving silhouettes
+
+**First comparison complete, 12 December 2026.** The [motion experiment](docs/shadow-motion.md) raised recovery from 77 to 121 of 180 injected crossings. It added no trigger frames in about 171 seconds of usable controls. The rule was adjusted after inspecting two recordings. It skipped the crowded NASA crossing, and the second detector roughly doubled processing time. Retain the single-frame path and current defaults. Next, evaluate reuse of the existing brightness differences and test the frozen rule on independent recordings, including real guide corrections and longer quiet periods.
 
 - Replace the [historical probe](docs/detector-baseline.md#shadows) comparison with paired controls using production alignment and injections into native frames before registration. Vary contrast, size, velocity, exposure blur and distance to the limb. Repeat the marginal frame 60 case and the [real ISS crossing](docs/detector-baseline.md#shadows-and-sensitivity-to-the-noise-estimate) at frames 583–594.
 - Compare the current dark-patch and limb tests with motion along a short path. Check real ingress and egress, seeing, guide corrections and exposed strips. Score whole transits recovered, first detection delay, missed single-frame crossings and false events per searched hour. Review unchecked limb cases separately.
