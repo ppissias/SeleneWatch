@@ -44,6 +44,15 @@ protected:
     ~FrameSourceListener() = default;
 };
 
+// Feature-77. Scheduling budget of the current delivery, source thread only.
+// Camera cadence is unknown unless specified. Fast replay has no deadline.
+struct FrameCadence
+{
+    enum class Kind { Camera, Synthetic, Playback, FastPlayback };
+    Kind kind{Kind::Camera};
+    double intervalMs{};
+};
+
 // Common frame source for the synthetic generator, recordings and live cameras.
 //
 // open() prepares the source and says what it will deliver. start() runs a
@@ -67,8 +76,11 @@ public:
     // Stops and joins the worker. Safe to call when it is not running.
     virtual void stop() = 0;
 
+    // Read only from onFrame, on the source thread.
+    [[nodiscard]] FrameCadence cadence() const { return cadence_; }
     // While stopped. Frame allocations from this source use the supplied budget.
     void setMemoryBudget(MemoryBudget budget) { pool_.setMemoryBudget(std::move(budget)); }
 protected:
     FramePool pool_;
+    FrameCadence cadence_;
 };

@@ -158,7 +158,8 @@ bool Session::openWatch(QString& error)
     writer_.setOutputRoot(watchFolder_, true);
     watchIntervalOpen_ = true;
     watchStart_ = std::chrono::steady_clock::now();
-    watchFrames_ = 0;
+    processing_.reset();
+    watchFrames_ = watchLimitedSearches_ = 0;
     watchLimitedFits_ = watchUnsupportedFits_ = 0;
     watchFrameGaps_ = 0;
     watchHasFrameIndex_ = false;
@@ -219,6 +220,14 @@ void Session::closeWatch(const QString& reason, bool resume)
                 .arg(watchLimitedFits_).arg(watchUnsupportedFits_);
         if (watchStabActiveFrames_ > 0 || watchStabFallbackFrames_ > 0)
             stopLine += QString(" stab_active=%1 stab_fallback=%2").arg(watchStabActiveFrames_).arg(watchStabFallbackFrames_);
+        if (watchLimitedSearches_) stopLine += QString(" limited_search_frames=%1").arg(watchLimitedSearches_);
+        const auto& p = processing_.totals();
+        if (p.frames)
+            stopLine += QString(" processing_frames=%1 processing_ms=%2 processing_paced_ms=%3"
+                                " processing_budget_ms=%4 processing_peak_pct=%5 processing_near_s=%6")
+                .arg(p.frames).arg(p.workMs, 0, 'f', 3).arg(p.pacedWorkMs, 0, 'f', 3)
+                .arg(p.budgetMs, 0, 'f', 3).arg(p.peakPercent, 0, 'f', 1).arg(p.nearSeconds, 0, 'f', 3);
+        clearProcessingWindow();
         // reason= must stay last because a reason contains spaces.
         stopLine += " reason=" + reason + "\n";
         writer_.logRecord(stopLine, watchFolder_, "session.txt");
@@ -721,6 +730,7 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
     const auto sourceInfo = source_->streamInfo();
     { std::lock_guard lock(requestMutex_); streamInfo_ = sourceInfo; }
     guider_.setLiveExposure(sourceInfo.liveExposureSeconds);
+    processing_.reset();
     acquiredFrames_.store(0, std::memory_order_relaxed);
     limitedSearchFrames_.store(0, std::memory_order_relaxed);
     limitedFlashFrames_.store(0, std::memory_order_relaxed);
@@ -865,6 +875,7 @@ bool Session::applyPreviewWatch()
         std::lock_guard lock(requestMutex_);
         if (!previewWatchRequest_) return true;
         const auto& next = *previewWatchRequest_;
+        clearProcessingWindow();
         capture_.reset();
         resetStabilizer();
         (void)previewSlot_.take();
@@ -1393,6 +1404,8 @@ void Session::prepareCaptureBudget(const Frame& frame)
 // writes it again. Test injection is the last write before publication.
 void Session::onFrame(std::shared_ptr<Frame> frame)
 {
+    const auto start = ProcessingMonitor::Clock::now();
+    FrameWork costs;
     const bool watchReady = applyPreviewWatch();
     applyModeRequest();
     acquiredFrames_.fetch_add(1, std::memory_order_relaxed);
@@ -1415,11 +1428,18 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
         }
         if (captureResetRequested_.exchange(false)) capture_.reset();
         const FramePtr published = std::move(frame);
+        bool detected = false;
         if (activeTl && activeTl->active())
         {
             if (transitFolder_.isEmpty()) openTransitWatch();
+            const auto before = ProcessingMonitor::Clock::now();
             const TimelapseWork work = activeTl->onFrame(published, capture_.collectingClip() || transitWrites_.load());
-            if (activeTl->active()) updateTransitWatch(published, work);
+            costs.timelapse = std::chrono::duration<double, std::milli>(ProcessingMonitor::Clock::now() - before).count();
+            if (activeTl->active())
+            {
+                detected = work == TimelapseWork::Idle && !transitFolder_.isEmpty();
+                updateTransitWatch(published, work);
+            }
             else closeTransitWatch("time-lapse capture ended");
             const GuiderStatus gs = guider_.status();
             activeTl->setGuidingStatus(gs, gs.guide.mode == GuideMode::Guiding);
@@ -1432,6 +1452,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
             lastPreviewTime_ = now;
             if (previewSlot_.put(published, nullptr)) post(notifications_.previewReady);
         }
+        finishFrame(start, *published, costs, detected);
         return;
     }
 
@@ -1531,7 +1552,10 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
         if (monitoring) ++watchUnsupportedFits_;
     }
     if (capture_.detectionSummary().patchSearchLimited)
+    {
         limitedSearchFrames_.fetch_add(1, std::memory_order_relaxed);
+        if (monitoring) ++watchLimitedSearches_;
+    }
     if (notifications_.candidatesDetected && !capture_.detectionCandidates().empty())
     {
         auto detected = capture_.detectionCandidates();
@@ -1567,12 +1591,43 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
         auto view = std::make_shared<const DetectionView>(std::move(snapshot));
         if (previewSlot_.put(published, std::move(view))) post(notifications_.previewReady);
     }
+    finishFrame(start, *published, costs, true);
+}
+
+void Session::finishFrame(ProcessingMonitor::Clock::time_point start, const Frame& frame, FrameWork costs, bool detected)
+{
+    if (detected)
+    {
+        const auto& summary = capture_.detectionSummary();
+        costs.alignment = summary.stabilizationMs;
+        costs.detector = summary.processingMs;
+        costs.fits = summary.flashFitMs;
+    }
+    const auto end = ProcessingMonitor::Clock::now();
+    costs.total = std::chrono::duration<double, std::milli>(end - start).count();
+    const bool wasNear = processing_.nearCapacity();
+    processing_.record(end, source_->cadence(), costs, frame.sourceDroppedFrames);
+    if (wasNear != processing_.nearCapacity()) logProcessingLimit(processing_.nearCapacity());
+}
+
+void Session::logProcessingLimit(bool nearLimit)
+{
+    if (!watchIntervalOpen_) return;
+    writer_.logRecord(utcText(std::chrono::system_clock::now())
+        + (nearLimit ? " processing_near_start\n" : " processing_near_end\n"), watchFolder_, "session.txt");
+}
+
+void Session::clearProcessingWindow()
+{
+    if (processing_.nearCapacity()) logProcessingLimit(false);
+    processing_.clearWindow();
 }
 
 // The next frame is not the sky a moment later (a loop starting again). The
 // jump would look like a sudden change, so the capture starts afresh.
 void Session::onDiscontinuity()
 {
+    clearProcessingWindow();
     applyManualSave();
     capture_.finishPartial("playback loop boundary");
     capture_.reset();
@@ -1594,6 +1649,7 @@ void Session::onSettingsChanged(const StreamInfo& info, std::chrono::duration<do
     blip_.reset();
     (void)previewSlot_.take();
     lastPreviewTime_ = {};
+    clearProcessingWindow();
     settlingUntil_ = std::chrono::steady_clock::now()
         + std::chrono::duration_cast<std::chrono::steady_clock::duration>(settling);
     { std::lock_guard lock(requestMutex_); streamInfo_ = info; cameraTuned_ = true; }

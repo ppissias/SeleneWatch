@@ -675,8 +675,12 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         if (settings_.enhancedFlashes && !falls && !settings_.compensateStarDrift && settings_.brighteningShare == 0)
         {
             whole.flash.unsupported = bayer_ != BayerPattern::None;
-            if (!limited && !whole.flash.unsupported)
+            if (!limited && !whole.flash.unsupported && !thresholdPixels_.empty())
+            {
+                const auto fitStart = std::chrono::steady_clock::now();
                 fits = fitFlashes(frame, settings_.minFlashScore, false);
+                whole.flashFitMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fitStart).count();
+            }
             whole.flash.limited = limited || fits.limited;
         }
         constexpr int kMaxLimbChecksPerFrame = 32;

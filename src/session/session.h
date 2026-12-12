@@ -2,6 +2,7 @@
 
 #include "autotune/auto_tune_watch.h"
 #include "session/blip_injector.h"
+#include "session/processing_monitor.h"
 #include "session/frame_stabilizer.h"
 #include "session/star_drift_tracker.h"
 #include "capture/event_capture.h"
@@ -252,6 +253,7 @@ public:
 
     // Safe from any thread.
     [[nodiscard]] uint64_t acquiredFrames() const;
+    [[nodiscard]] ProcessingReading processing() const { return processing_.reading(); }
     [[nodiscard]] uint64_t limitedFlashFrames() const { return limitedFlashFrames_.load(std::memory_order_relaxed); }
     [[nodiscard]] uint64_t unsupportedFlashFrames() const { return unsupportedFlashFrames_.load(std::memory_order_relaxed); }
     [[nodiscard]] uint64_t limitedSearchFrames() const { return limitedSearchFrames_.load(std::memory_order_relaxed); }
@@ -265,6 +267,9 @@ public:
 private:
     // Source thread.
     void onFrame(std::shared_ptr<Frame> frame) override;
+    void finishFrame(ProcessingMonitor::Clock::time_point start, const Frame& frame, FrameWork costs, bool detected);
+    void logProcessingLimit(bool nearLimit);
+    void clearProcessingWindow();
     void onDiscontinuity() override;
     void onSettingsChanged(const StreamInfo& info, std::chrono::duration<double> settling) override;
     void onIdle() override;
@@ -288,7 +293,7 @@ private:
     bool watchIntervalOpen_{false};
     std::chrono::steady_clock::time_point watchStart_{};
     // Source thread: per-monitoring-interval stream health and active detector config.
-    uint64_t watchFrames_{0};
+    uint64_t watchFrames_{0}, watchLimitedSearches_{0};
     uint64_t watchLimitedFits_{0}, watchUnsupportedFits_{0};
     uint64_t watchFrameGaps_{0};
     bool watchHasFrameIndex_{false};
@@ -358,6 +363,7 @@ private:
     bool cameraTuned_{false}; // protected by requestMutex_
     std::chrono::steady_clock::time_point settlingUntil_{};
     std::chrono::steady_clock::time_point lastPreviewTime_{};
+    ProcessingMonitor processing_;
     std::atomic<uint64_t> acquiredFrames_{0};
     std::atomic<uint64_t> limitedSearchFrames_{0};
     std::atomic<uint64_t> limitedFlashFrames_{0}, unsupportedFlashFrames_{0};

@@ -93,6 +93,8 @@ In the morning, a report lists the night's events. It groups them by what was me
 
 Frame your target in Preview and press **Record**. Set a frame count or record until you press **Stop**. SeleneWatch saves the original camera frames and their timestamps in a lossless SER video. [Recording controls](MANUAL.md#7-recording-every-frame)
 
+Watch **Processing** beside the status messages. **Near limit** means there is little time left to handle each frame. Hover over the reading for [timings and advice](MANUAL.md#processing-load). The camera's reported drops appear separately.
+
 ![SeleneWatch Preview showing a lunar close-up, the Record controls, and the histogram](docs/images/readme-capture-preview.jpg)
 
 *A Celestron C9.25 lunar recording playing in SeleneWatch’s Preview mode. The **Record** controls are above the image, and the histogram is at right.*
@@ -201,7 +203,7 @@ Draw a box around a crisp lunar crater, terminator detail, or a planet's disk (S
 
 Leaving the telescope running outside while you step indoors? Open **Session → Status on your phone…**, click **Start status page** (and optionally tick **Start automatically when SeleneWatch opens**), and scan the QR code to open a read-only status page on your local home network—no cloud account, no port forwarding, protected by a session key, and off by default.
 
-From your phone's browser you can check what SeleneWatch is doing (Monitoring, Preview, or Time-lapse), when the session is scheduled to end, whether the feature lock and guiding hold, live frame rate and free disk space, the latest saved clip's crops, and a live preview snapshot. An undated replay is still usable, with relative timing and capture UTC marked unknown.
+From your phone's browser you can check what SeleneWatch is doing (Monitoring, Preview, or Time-lapse), when the session is scheduled to end, whether the feature lock and guiding hold, live frame rate, processing load and free disk space, the latest saved clip's crops, and a live preview snapshot. An undated replay is still usable, with relative timing and capture UTC marked unknown.
 
 <p align="center">
   <img src="docs/images/phone-status.png" alt="SeleneWatch read-only status page on a phone showing live Monitoring status, session end time, event counts with the last clip's crops, guiding lock, camera and disk health, and a live preview snapshot" width="320">

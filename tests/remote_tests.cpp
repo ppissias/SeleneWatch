@@ -33,6 +33,8 @@ RemoteStatus example()
     s.state = "Monitoring";
     s.detail = "MONITORING";
     s.running = true;
+    s.processing = "Processing ~95%";
+    s.processingWarning = "Little time left between frames.";
     s.watch = "The sky: meteors, flashes and aircraft";
     s.since = QDateTime::fromString("2026-11-23T20:38:17.613Z", Qt::ISODateWithMs);
     s.candidates = 12;
@@ -63,6 +65,8 @@ void RemoteTest::theSnapshotBecomesJson()
 {
     const QJsonObject o = QJsonDocument::fromJson(statusJson(example())).object();
     QCOMPARE(o["state"].toString(), QString("Monitoring"));
+    QCOMPARE(o["processing"].toString(), example().processing);
+    QCOMPARE(o["processingWarning"].toString(), example().processingWarning);
     QCOMPARE(o["updated"].toString(), QString("2026-11-23T21:03:15.000Z"));
     QCOMPARE(o["since"].toString(), QString("2026-11-23T20:38:17.613Z"));
     QCOMPARE(o["candidates"].toInt(), 12);

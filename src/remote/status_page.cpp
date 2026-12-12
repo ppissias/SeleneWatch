@@ -81,7 +81,7 @@ function show(s){
   rows('guiding',[['Lock',s.lock,s.locked?'good':s.lock==='lost'?'bad':''],
     ['Drift',s.drift?'dx '+s.drift.dx.toFixed(1)+', dy '+s.drift.dy.toFixed(1)+' px':''],
     ['Guiding',s.guiding],['Mount',s.mount],['Last correction',ago(s.lastCorrection,now)],['Note',s.guideMessage]]);
-  rows('camera',[['Frame rate',s.running?s.fps.toFixed(1)+' fps':''],['Frames',s.running?s.frames.toLocaleString():''],
+  rows('camera',[['Processing',s.processing],['Warning',s.processingWarning],['Frame rate',s.running?s.fps.toFixed(1)+' fps':''],['Frames',s.running?s.frames.toLocaleString():''],
     ['Dropped',s.dropped==null?'':s.dropped,s.dropped?'warn':''],['Free on the output drive',size(s.freeBytes)]]);
   $('stack').hidden=!s.hasLastStack;
   if(s.hasLastStack&&s.stacks!==lastStack){$('stack').src='last-stack.png'+q+'&t='+s.stacks;lastStack=s.stacks;}
@@ -133,6 +133,8 @@ QByteArray statusJson(const RemoteStatus& s)
     o["since"] = timeValue(s.since);
     o["ends"] = s.ends;
     o["fps"] = s.fps;
+    o["processing"] = s.processing;
+    o["processingWarning"] = s.processingWarning;
     o["frames"] = static_cast<double>(s.frames);
     o["dropped"] = s.dropped ? QJsonValue(static_cast<double>(*s.dropped)) : QJsonValue();
     o["candidates"] = s.candidates;

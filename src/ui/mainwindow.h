@@ -391,6 +391,7 @@ private:
     void updateRecordButton();
     void updateBufferReadout();
     void updateStreamReadout();
+    void updateProcessingReadout();
     void updateCandidateReadout();
     void updateStatusLabel();
     void updateStabilizeReadout(const DetectionSummary& summary);
@@ -517,6 +518,7 @@ private:
     QProgressDialog* closingProgress_{nullptr};
     bool closeAfterTimeLapse_{false};
     double measuredFps_{30.0};
+    double currentFps_{};
     int lastFrameWidth_{640};
     int lastFrameHeight_{480};
     int lastFrameBpp_{1};
@@ -584,6 +586,7 @@ private:
     QTimer* messageTimer_{nullptr};
     QLabel* statusLabel_{nullptr};
     QLabel* fpsLabel_{nullptr};
+    QLabel *processingLabel_{}, *processingWarning_{};
     QLabel* framesLabel_{nullptr};
     QLabel* candidatesLabel_{nullptr};
     QLabel* bufferLabel_{nullptr};

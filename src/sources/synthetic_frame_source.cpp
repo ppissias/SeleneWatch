@@ -122,6 +122,7 @@ void SyntheticFrameSource::run(std::stop_token stopToken, FrameSourceListener& l
             // only owner until the listener takes it.
             std::shared_ptr<Frame> frame = pool_.acquire(pixelBytes);
             generateFrame(*frame, frameIndex++);
+            cadence_ = {FrameCadence::Kind::Synthetic, 1000.0 / fps};
             listener.onFrame(std::move(frame));
 
             nextFrameTime += frameInterval;

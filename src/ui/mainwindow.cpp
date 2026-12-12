@@ -3244,7 +3244,18 @@ void MainWindow::setupStatusBar()
     auto* rows = new QVBoxLayout(area);
     rows->setContentsMargins(4, 0, 0, 0);
     rows->setSpacing(1);
-    rows->addWidget(messageLabel_);
+    auto* messages = new QHBoxLayout;
+    messages->setSpacing(14);
+    processingLabel_ = new QLabel;
+    processingLabel_->setObjectName("processingReadout");
+    processingLabel_->hide();
+    processingWarning_ = new ElidedLabel;
+    processingWarning_->setObjectName("processingWarning");
+    processingWarning_->hide();
+    messages->addWidget(processingLabel_);
+    messages->addWidget(processingWarning_);
+    messages->addWidget(messageLabel_, 1);
+    rows->addLayout(messages);
     rows->addLayout(readouts);
     statusBar()->setStyleSheet("QStatusBar::item { border: none; }");
     statusBar()->addPermanentWidget(area, 1);
@@ -4003,8 +4014,72 @@ void MainWindow::updateBufferReadout()
     if (guidingPanel_) guidingPanel_->setLogFailed(writer.guidingWriteFailures > 0);
 }
 
+void MainWindow::updateProcessingReadout()
+{
+    using Level = ProcessingReading::Level;
+    const bool running = session_->isRunning();
+    processingLabel_->setVisible(running);
+    if (!running)
+    {
+        processingWarning_->hide();
+        processingWarning_->clear();
+        processingLabel_->clear();
+        return;
+    }
+    const auto r = session_->processing();
+    const bool estimated = r.kind == FrameCadence::Kind::Camera;
+    const bool nearLimit = r.level == Level::Near;
+    QString text = "Processing · Measuring";
+    if (r.level == Level::Unpaced)
+        text = QString("Processing %1 ms · Fast playback").arg(r.mean.total, 0, 'f', 2);
+    else if (r.level != Level::Measuring)
+    {
+        text = QString("Processing %1%2%").arg(estimated ? "~" : "").arg(r.loadPercent, 0, 'f', 0);
+        if (r.behind) text += " · Behind";
+        else if (nearLimit) text += " · Near limit";
+        else if (r.level == Level::High) text += " · High";
+    }
+    QString warning;
+    if (r.behind) warning = "Processing exceeds the target frame time.";
+    else if (nearLimit) warning = "Little time left between frames. Reduce the frame rate or capture area.";
+    if (r.recentDrops && r.level != Level::Unpaced)
+        warning += QString(" Camera reported %1 recent drops.").arg(r.recentDrops);
+
+    const bool night = currentUiTheme() == UiTheme::NightRed;
+    const bool dark = palette().color(QPalette::Window).lightness() < 128;
+    QString color;
+    if (nearLimit || r.recentDrops) color = night ? "#ff4444" : dark ? "#ff8585" : "#b02020";
+    else if (r.level == Level::High) color = night ? "#ef3030" : dark ? "#ffcc66" : "#925500";
+    else if (r.level == Level::Normal) color = night ? "#c82525" : dark ? "#8bd5ac" : "#216b42";
+    processingLabel_->setStyleSheet(color.isEmpty() ? QString{} : "color: " + color);
+    processingLabel_->setText(text);
+    processingWarning_->setText(warning.trimmed());
+    processingWarning_->setVisible(!warning.isEmpty());
+
+    QString detail = "Waiting for a sustained frame rate.";
+    if (r.fps > 0)
+    {
+        const auto& m = r.mean;
+        detail = QString("Recent frames · %1 fps · %2 ms average · %3 ms at the 95th percentile")
+            .arg(r.fps, 0, 'f', 1).arg(m.total, 0, 'f', 2).arg(r.p95Ms, 0, 'f', 2);
+        if (r.level != Level::Unpaced)
+            detail += QString("\n%1 frame interval · %2 ms")
+                .arg(estimated ? "Observed (load is estimated from delivered frames)" : "Target")
+                .arg(r.intervalMs, 0, 'f', 2);
+        detail += QString("\nMean ms per frame · Alignment %1 · Detection %2 · Flash fits %3 · Time-lapse %4 · Other %5")
+            .arg(m.alignment, 0, 'f', 2).arg(std::max(0.0, m.detector - m.fits), 0, 'f', 2)
+            .arg(m.fits, 0, 'f', 2).arg(m.timelapse, 0, 'f', 2)
+            .arg(std::max(0.0, m.total - m.alignment - m.detector - m.timelapse), 0, 'f', 2);
+    }
+    detail += QString("\nLimited searches since start · Patches %1 · Enhanced flash fits %2"
+                      "\nProcessing excludes input decoding, display and background writes.")
+        .arg(session_->limitedSearchFrames()).arg(session_->limitedFlashFrames());
+    processingLabel_->setToolTip(detail);
+}
+
 void MainWindow::updateStreamReadout()
 {
+    updateProcessingReadout();
     updateBufferReadout();
     updateBlipReadout();
     if (session_->recordingStatus().active) updateRecordButton();
@@ -4018,6 +4093,7 @@ void MainWindow::updateStreamReadout()
     if (elapsed > 0.0)
     {
         const double fps = static_cast<double>(acquired - lastAcquiredSample_) / elapsed;
+        currentFps_ = fps;
         if (fps > 0.1) measuredFps_ = fps;
         fpsLabel_->setText(QString("FPS: %1").arg(fps, 0, 'f', 1));
     }
@@ -4364,6 +4440,8 @@ void MainWindow::startStream(Session::Mode mode)
     clipsNotSaved_ = 0;
     clipsLimited_ = 0;
     lastAcquiredSample_ = 0;
+    currentFps_ = 0;
+    updateProcessingReadout();
     lastFpsSampleTime_ = std::chrono::steady_clock::now();
     framesLabel_->setText("Frames: 0");
     fpsLabel_->setText("FPS: --");

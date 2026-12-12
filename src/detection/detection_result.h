@@ -107,6 +107,7 @@ struct DetectionSummary
     double probeBackgroundShare{-1};
     bool probeAboveCeiling{false};
     double processingMs{0};
+    double flashFitMs{0}; // Included in processingMs.
     bool ready{false};
     bool warmingUp{false};
     double warmupTotalSeconds{0};

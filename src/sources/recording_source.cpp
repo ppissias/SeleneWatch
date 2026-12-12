@@ -257,13 +257,16 @@ void RecordingSource::run(std::stop_token stopToken, FrameSourceListener& listen
                 time = fileTime(position) + lapLength_ * lap;
             }
 
+            cadence_ = {FrameCadence::Kind::FastPlayback};
             if (speed_.load() == Speed::RealTime)
             {
+                cadence_ = {FrameCadence::Kind::Playback};
                 const steady_clock::time_point now = steady_clock::now();
                 if (paced)
                 {
                     const auto interval = std::clamp<system_clock::duration>(
                         time - previousTime, system_clock::duration::zero(), kMaxWait);
+                    cadence_.intervalMs = duration<double, std::milli>(interval).count();
                     due += duration_cast<steady_clock::duration>(interval);
                     // Fallen behind: carry on from now, without a burst to catch up.
                     due = std::max(due, now);

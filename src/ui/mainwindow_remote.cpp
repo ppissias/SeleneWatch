@@ -139,7 +139,9 @@ RemoteStatus MainWindow::remoteStatus() const
     if (sessionEndSummary_) s.ends = sessionEndSummary_->text();
     if (s.running)
     {
-        s.fps = measuredFps_;
+        s.fps = currentFps_;
+        s.processing = processingLabel_->text();
+        s.processingWarning = processingWarning_->text();
         s.frames = session_->acquiredFrames();
         if (activeCamera()) s.dropped = session_->droppedFrames();
     }

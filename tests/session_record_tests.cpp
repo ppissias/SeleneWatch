@@ -161,6 +161,8 @@ class SessionRecordTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void processingTracksFrameBudgetAndRecovery();
+    void processingSeparatesCameraLossAndUnpacedPlayback();
     void consecutiveRecordingsKeepTheirOwnWatch();
     void aScheduledRecordingTakesEveryFrameInItsSpan();
     void aStoppedScheduledRecordingStaysStopped_data();
@@ -181,6 +183,67 @@ private slots:
 };
 
 // Done-when items 1 and 2: by frame time, on a played file, with a clip in it.
+void SessionRecordTest::processingTracksFrameBudgetAndRecovery()
+{
+    using Level = ProcessingReading::Level;
+    ProcessingMonitor monitor;
+    auto now = ProcessingMonitor::Clock::time_point{};
+    auto feed = [&](int count, double work, int interval = 10) {
+        for (int i = 0; i < count; ++i)
+        {
+            now += milliseconds(interval);
+            monitor.record(now, {FrameCadence::Kind::Synthetic, 10}, {work, 1, 4, 1}, {});
+        }
+        return monitor.reading(now);
+    };
+    QCOMPARE(feed(60, 8).level, Level::Measuring);
+    QCOMPARE(feed(100, 8).level, Level::High);
+    const auto slow = feed(500, 11, 12);
+    QVERIFY(slow.behind);
+    QCOMPARE(slow.level, Level::Near);
+    QCOMPARE(slow.loadPercent, 110.0);
+    QCOMPARE(slow.p95Ms, 11.0);
+    QCOMPARE(slow.mean.fits, 1.0);
+    QCOMPARE(feed(550, 8.7).level, Level::Near);
+    QCOMPARE(feed(550, 8).level, Level::High);
+    QCOMPARE(feed(550, 3).level, Level::Normal);
+    QVERIFY(monitor.totals().nearSeconds > 5);
+    QCOMPARE(monitor.totals().peakPercent, 110.0);
+    QCOMPARE(monitor.reading(now + seconds(4)).level, Level::Measuring);
+    monitor.clearWindow();
+    QCOMPARE(monitor.reading(now).level, Level::Measuring);
+    QVERIFY(monitor.totals().frames > 0);
+    monitor.reset();
+    QCOMPARE(monitor.totals().frames, uint64_t{0});
+}
+
+void SessionRecordTest::processingSeparatesCameraLossAndUnpacedPlayback()
+{
+    using Level = ProcessingReading::Level;
+    ProcessingMonitor monitor;
+    auto now = ProcessingMonitor::Clock::time_point{};
+    for (uint64_t drops : {12, 14, 0, 1})
+    {
+        now += seconds(3);
+        monitor.record(now, {}, {2700}, drops);
+    }
+    const auto camera = monitor.reading(now);
+    QCOMPARE(camera.level, Level::Near);
+    QCOMPARE(camera.recentDrops, uint64_t{3});
+    QCOMPARE(camera.loadPercent, 90.0);
+    QVERIFY(!camera.behind);
+    const double budget = monitor.totals().budgetMs;
+    for (int i = 0; i < 10; ++i)
+    {
+        now += milliseconds(250);
+        monitor.record(now, {FrameCadence::Kind::FastPlayback}, {250}, {});
+    }
+    QCOMPARE(monitor.reading(now).level, Level::Unpaced);
+    QCOMPARE(monitor.reading(now).recentDrops, uint64_t{0});
+    QCOMPARE(monitor.totals().budgetMs, budget);
+    QCOMPARE(monitor.reading(now).mean.total, 250.0);
+}
+
 void SessionRecordTest::consecutiveRecordingsKeepTheirOwnWatch()
 {
     QTemporaryDir temp;
@@ -866,7 +929,10 @@ void SessionRecordTest::nightlyReportShowsSetupStreamHealthTimelapseAndMultiHour
             "2026-11-26T01:00:00.002Z timelapse_start interval_s=30 folder=timelapse\n"
             "2026-11-26T08:00:00.000Z timelapse_stop frames=840 skipped=2 video=timelapse/timelapse.mp4 reason=\"monitoring stopped\"\n"
             "2026-11-26T08:00:00.000Z monitoring_stop seconds=25200.000 frames=755990 fps=30.00 frame_gaps=10 source_drops=3 "
-            "stab_active=755000 stab_fallback=990 reason=monitoring stopped\n");
+            "stab_active=755000 stab_fallback=990 processing_frames=100 processing_ms=250 processing_paced_ms=230 "
+            "processing_budget_ms=500 processing_peak_pct=93.5 processing_near_s=12 limited_search_frames=7 reason=monitoring stopped\n"
+            "2026-11-26T02:31:00.000Z processing_near_start\n"
+            "2026-11-26T02:31:12.000Z processing_near_end\n");
     }
     {
         QFile tlVideo(QDir(watchDir).filePath("timelapse/timelapse.mp4"));
@@ -927,6 +993,13 @@ void SessionRecordTest::nightlyReportShowsSetupStreamHealthTimelapseAndMultiHour
     QVERIFY(html.contains("Frame gaps</th><td class='warn'>10</td>"));
     QVERIFY(html.contains("Camera drops</th><td class='warn'>3</td>"));
     QVERIFY(html.contains("Stabilizer lock"));
+    QVERIFY(html.contains("2.50 ms/frame"));
+    QVERIFY(html.contains("46.0%"));
+    QVERIFY(html.contains("93.5%"));
+    QVERIFY(html.contains("12.0 s near capacity"));
+    QVERIFY(html.contains("Frames with limited patch searches"));
+    QVERIFY(html.contains("Processing near capacity"));
+    QVERIFY(html.contains("Processing warning ended"));
 
     // Guiding config, stats, and multi-hour bounded SVG chart.
     QVERIFY(html.contains("ASCOM EQMod"));

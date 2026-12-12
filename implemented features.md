@@ -4410,3 +4410,17 @@ Add an opt-in matched-filter check for small lunar flashes, off by default. Keep
 The Flashes panel and desktop batch scanner expose the switch and a separate minimum score, initially 20. The watch and named profiles retain both. The CLI accepts `--enhanced-flashes`, `--no-enhanced-flashes` and `--min-flash-score`. Auto-tune leaves the score fixed. Record the method and qualifying fit score and FWHM with the trigger's peak sigma, and identify limited searches separately from source drops. Shadows and Sky retain their existing decisions.
 
 The initial offline comparison at 14 showed additional peaks on unmodified recordings. The maintainer chose to offer the more conservative score of 20 as an adjustable starting point, with the option explicitly experimental. Verify high-frame-rate cost, ordinary detections, shared confirmation, clip pixels and timestamps. See [measurements and limitations](docs/matched-flashes.md). Live false-alarm rates remain unverified.
+
+## Feature-77 — Processing load and frame rate
+
+While reviewing the cost of Feature-76 at high frame rates, the maintainer asked for a visible indication when SeleneWatch spends too much time processing frames to keep up with the input. Cover all watches, with and without alignment and enhanced fits. Preserve the original pixels, timestamps, drop counts and detection settings.
+
+Show **Processing** in the status bar alongside the existing messages. Keep received FPS and frame counts visible independently. A hover gives mean and 95th percentile frame times, alignment, detection, enhanced fits, time-lapse and remaining synchronous work, plus limited search counts. The local phone page carries the current reading and warning. Background saving, drawing the interface and decoding input are outside the measured frame callback.
+
+Compare work with the scheduled frame interval for synthetic input and real-time playback. Show **Behind** when processing exceeds that budget and the elapsed time exceeds schedule by more than 3%. For live cameras estimate how much of the observed interval is occupied, mark the estimate with **~**, and show increases of the camera drop counter separately. A slow connection, exposure changes or camera-side limits can affect delivery. Fast playback has no target rate and shows mean time only.
+
+Use five seconds of completed intervals, with a minimum of three for slow exposures and a cap of 8,192 samples. Wait for one second of measurements and at least three intervals. Indicate **High** at 75% and **Near limit** at 90%. Clear each level five percentage points lower to limit repeated warnings. Expire stale readouts and restart measurement at discontinuities and source changes. No detector thresholds are changed and no frames are skipped to reduce load.
+
+Write near-limit start and end times in host UTC in the monitoring session record. Include totals per monitoring interval so the nightly report can combine them by time and frame count, show the peak rolling load and time near capacity, and retain separate counts for frame gaps, reported camera drops and limited searches. Omit unavailable measurements in older reports.
+
+Check threshold crossings, recovery, slow exposures, stale data, camera counter resets, replay speed changes, the remote status snapshot, nightly report and synthetic desktop Preview. Compare accelerated replay against the existing busy-field result. Confirm sustained performance and actual SDK telemetry at the telescope separately.

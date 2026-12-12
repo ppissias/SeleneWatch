@@ -97,9 +97,20 @@ SeleneWatch is always in one of these modes:
 
 **Help on every control.** Point at a control for its explanation, or click the small **ⓘ** beside it. **Help → User Manual** (`F1`) opens this manual.
 
-**The status bar** at the bottom shows the latest message, and below it the mode, the frame rate and frames (and frames the camera dropped), the candidates, the memory in use, the frame's size and format, and the lock.
+**The status bar** at the bottom shows processing load and the latest message. Below them are the mode, frame rate, frame count, camera drops, candidates, memory in use, frame size and format, and lock.
 
 Spin boxes, sliders and closed lists ignore the mouse wheel, so scrolling a panel never changes a setting by accident. **New version … available** appears at the top right when a newer release is out; SeleneWatch checks once at startup and never installs anything itself.
+
+#### Processing load
+
+**FPS** counts frames received each second. **Processing** shows how much of the time between frames SeleneWatch spends handling them. At 100 fps there are 10 ms per frame. An average of 9 ms uses 90% of that time. The reading covers about five seconds, or at least three intervals for slow exposures.
+
+- **Measuring** appears at startup or while waiting for fresh frames. **High** starts at 75% and **Near limit** at 90%. The warning clears after load falls five percentage points below its threshold.
+- With a live camera, **~** marks an estimate based on the frames received. SeleneWatch cannot tell how fast the camera would have run with less processing. Check **SDK drops** too. Some cameras do not report them. A drop can also come from the connection.
+- Synthetic input and real-time playback have a target interval. **Behind** means processing takes longer than that interval and delivery is falling behind. **Fast playback** shows milliseconds per frame without a speed warning.
+- Hover over **Processing** for average time and the time within which 95% of recent frames finished. The breakdown separates alignment, detection, enhanced fits, time-lapse and other work. It excludes decoding, drawing the window and background writes. Limited searches mean the detector could only check part of the frame or some possible fits. The frame still arrived.
+
+If the load stays high, try a smaller capture area or a lower frame rate. In Flashes, compare the same scene with enhanced detection off and on. SeleneWatch leaves the settings unchanged. The phone page shows the current load and warning. After Monitoring, the nightly report shows processing times, load for paced input, and when the near-limit warning appeared and ended.
 
 ### 1.3 Where SeleneWatch saves
 
@@ -214,7 +225,7 @@ The phone must be on the same network as the computer, normally your home Wi-Fi.
 - **The mode:** **Monitoring**, **Time-lapse**, **Preview**, **Stopped**, or a failure in red. The top corner says when SeleneWatch last answered, and turns red after 20 seconds without an answer.
 - **The session:** the watch, the camera, when it started and when it ends; for a time-lapse, its stacks and the latest one.
 - **This session's events:** the candidates, the clips by group ([chapter 8](#8-the-report-and-the-saved-files)), any clip not saved, and the last clip with its picture.
-- **The camera and the disk:** the lock and guiding, the frame rate and dropped frames, and the free disk space.
+- **The camera and the disk:** the lock and guiding, frame rate, processing load and warnings, dropped frames, and free disk space.
 - **The live view and the last message:** the image as the screen shows it, every 15 seconds, and the status bar's last message.
 
 **Safety.** The page answers only devices on your local network, and only with the access key that is in the QR code. **New key…** makes a new key, so addresses saved with the old one stop working. The page shows nothing about where your site is.

@@ -379,6 +379,8 @@ try {
     Select-UiaComboItem -Combo $sourceCombo -ItemText "Synthetic" -ProcessId $proc.Id
     $null = Start-StreamUi "Start synthetic Moon preview"
     Wait-DetectorAdapted "Moon flashes preview"
+    $loadReadout = Find-UiaElement -Root $mainWin -IdSuffix "processingReadout"
+    Wait-Until { $loadReadout.Current.Name -like "Processing *%*" } "Processing load measured" -TimeoutMs 10000
 
     # Test Preview Zoom buttons: 100%, 200%, Fit.
     $zoom100 = Find-UiaElement -Root $mainWin -IdSuffix "previewZoom100"

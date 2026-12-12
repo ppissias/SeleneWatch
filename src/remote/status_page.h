@@ -44,6 +44,7 @@ struct RemoteStatus
     QString ends;
 
     double fps{0};
+    QString processing, processingWarning;
     uint64_t frames{0};
     std::optional<uint64_t> dropped;
 

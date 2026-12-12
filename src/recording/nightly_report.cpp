@@ -274,6 +274,8 @@ QString activity(const QString& line)
     QString description;
     if (action == "monitoring_start") description = "Monitoring began";
     else if (action == "monitoring_stop") description = "Monitoring ended (" + line.section(" reason=", 1) + ")";
+    else if (action == "processing_near_start") description = "Processing near capacity";
+    else if (action == "processing_near_end") description = "Processing warning ended";
     else if (action == "recording_start") description = "Continuous recording began (" + field(line,"started_by") + ")";
     else if (action == "recording_stop") description = "Continuous recording ended (" + field(line,"ended") + ")";
     // Feature-32: what the mount did when the session ended by itself.
@@ -850,7 +852,9 @@ QString writeNightlyReport(const QString& folder, QString& error)
     double seconds = 0;
     uint64_t totalFrames = 0, totalFrameGaps = 0, totalSourceDrops = 0;
     uint64_t totalStabActive = 0, totalStabFallback = 0;
-    uint64_t limitedFits = 0, unsupportedFits = 0;
+    uint64_t limitedFits = 0, unsupportedFits = 0, limitedSearches = 0, timedFrames = 0;
+    double processingMs = 0, pacedMs = 0, budgetMs = 0, peakLoad = 0, nearSeconds = 0;
+    QStringList processingChanges;
     bool hasFrames = false, hasSourceDrops = false;
     bool hasShadowsWatch = false, hasFlashWatch = false;
     QFile manifest(root.filePath("session.txt"));
@@ -885,11 +889,20 @@ QString writeNightlyReport(const QString& folder, QString& error)
                     hasSourceDrops = true;
                     totalSourceDrops += sd.toULongLong();
                 }
+                timedFrames += field(line, "processing_frames").toULongLong();
+                processingMs += field(line, "processing_ms").toDouble();
+                pacedMs += field(line, "processing_paced_ms").toDouble();
+                budgetMs += field(line, "processing_budget_ms").toDouble();
+                peakLoad = std::max(peakLoad, field(line, "processing_peak_pct").toDouble());
+                nearSeconds += field(line, "processing_near_s").toDouble();
+                limitedSearches += field(line, "limited_search_frames").toULongLong();
                 limitedFits += field(line, "limited_flash_frames").toULongLong();
                 unsupportedFits += field(line, "unsupported_flash_frames").toULongLong();
                 totalStabActive += field(line, "stab_active").toULongLong();
                 totalStabFallback += field(line, "stab_fallback").toULongLong();
             }
+            else if (line.endsWith(" processing_near_start") || line.endsWith(" processing_near_end"))
+                processingChanges << line;
             else if (line.endsWith(" transit_end")) transitEnded = true;
             else if (line.contains(" mount_at_end ")) boundaries << line;
             else if (line.contains(" detector_config "))
@@ -1112,6 +1125,14 @@ QString writeNightlyReport(const QString& folder, QString& error)
             kvRow(out, "Frame gaps", QString::number(totalFrameGaps), totalFrameGaps > 0 ? "warn" : nullptr);
             if (hasSourceDrops)
                 kvRow(out, "Camera drops", QString::number(totalSourceDrops), totalSourceDrops > 0 ? "warn" : nullptr);
+            if (timedFrames)
+                kvRow(out, "Mean processing time", QString("%1 ms/frame").arg(processingMs / timedFrames, 0, 'f', 2));
+            if (budgetMs > 0)
+                kvRow(out, "Mean processing load (paced)", QString("%1%").arg(100 * pacedMs / budgetMs, 0, 'f', 1));
+            if (peakLoad > 0)
+                kvRow(out, "Peak rolling load", QString("%1% · %2 s near capacity")
+                    .arg(peakLoad, 0, 'f', 1).arg(nearSeconds, 0, 'f', 1), nearSeconds > 0 ? "warn" : nullptr);
+            if (limitedSearches) kvRow(out, "Frames with limited patch searches", QString::number(limitedSearches), "warn");
             if (limitedFits) kvRow(out, "Frames with limited flash fits", QString::number(limitedFits), "warn");
             if (unsupportedFits) kvRow(out, "Raw Bayer frames with standard detection only", QString::number(unsupportedFits), "warn");
             if (totalStabActive + totalStabFallback > 0)
@@ -1137,7 +1158,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     coverageStrip(out, boundaries);
     if (boundaries.isEmpty()) for (const auto& s : j.starts)
         boundaries << s.section(' ',0,0) + " monitoring_start";
-    QStringList timeline = boundaries + j.changes;
+    QStringList timeline = boundaries + j.changes + processingChanges;
     timeline.sort();
     out << "<details open><summary>Monitoring and recording timeline · UTC</summary><ul>";
     for (const auto& line : timeline) out << "<li>" << activity(line) << "</li>";
