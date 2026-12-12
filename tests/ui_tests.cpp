@@ -2479,7 +2479,9 @@ void UiTest::theReleaseIsShown()
         && formatsText.contains("USGS Gazetteer of Planetary Nomenclature")
         && formatsText.contains("Yanagisawa & Kakinuma (2022)")
         && formatsText.contains("NELIOTA") && formatsText.contains("neliota.astro.noa.gr")
-        && formatsText.contains("Liakos et al. (2020)") && formatsText.contains("Thejll, Gleisner & Flynn (2016)"));
+        && formatsText.contains("The Lunar Impact Flashes Database was developed by the NELIOTA project")
+        && formatsText.contains("Horizon Europe") && !formatsText.contains("Liakos")
+        && formatsText.contains("Thejll, Gleisner & Flynn (2016)"));
     QVERIFY(AboutDialog::licenseText().contains("BSD 2-Clause"));
 }
 
