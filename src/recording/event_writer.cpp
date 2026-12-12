@@ -121,6 +121,8 @@ QString detectorModelFields(const DetectionSettings& settings)
     // Feature-31: flashes on the earthlit side leave out the sunlit side.
     if (settings.ignoreAboveShare > 0) text += QString(" ignore_above_share=%1").arg(settings.ignoreAboveShare, 0, 'g', 17);
     // Feature-50: optional runtime sub-pixel shift stabilization.
+    if (settings.enhancedFlashes)
+        text += QString(" enhanced_flashes=yes min_flash_score=%1").arg(settings.minFlashScore, 0, 'g', 17);
     if (settings.stabilizeDetection) text += " stabilize_detection=yes";
     if (settings.darkening) text += settings.filterLunarArtifacts ? " lunar_artifacts=filter" : " lunar_artifacts=keep";
     if (settings.compensateStarDrift) text += " compensate_star_drift=yes";
@@ -171,6 +173,14 @@ QString triggerFields(const ClipTrigger& trigger)
         if (trigger.settings.compensateStarDrift
             && (trigger.stabilizationState == StabilizationState::Locked || trigger.stabilizationState == StabilizationState::GraceHold))
             text += QString(" star_drift_px_s=%1").arg(trigger.starDriftSpeed, 0, 'f', 3);
+        if (trigger.settings.enhancedFlashes)
+        {
+            text += QString(" flash_method=%1").arg(trigger.flash.method());
+            if (trigger.flash.width)
+                text += QString(" flash_score=%1 flash_fwhm_px=%2").arg(trigger.flash.score, 0, 'g', 17).arg(trigger.flash.width);
+            if (trigger.flash.limited) text += " flash_fit_limited=yes";
+            if (trigger.flash.unsupported) text += " flash_fit_unsupported=yes";
+        }
         if (trigger.freshReference) text += " fresh_reference=yes";
         if (trigger.limbMotion) text += " limb_motion=yes";
         if (trigger.limbUnchecked) text += " limb_unchecked=yes";

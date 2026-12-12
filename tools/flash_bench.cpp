@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <numeric>
 #include <stdexcept>
 #include <vector>
 
@@ -199,7 +200,7 @@ struct Control
     std::vector<double> fitMilliseconds, combinedMilliseconds;
     QJsonArray fitPeaks;
     qint64 fitCount{}, evaluated{};
-    int fitLimited{};
+    int fitLimited{}, liveLimited{}, unsupported{};
     double bestScore{};
     QJsonArray peaks, resetPositions;
     int resets{}, firstSearched{-1}, lastSearched{-1};
@@ -240,6 +241,8 @@ struct Control
             if (firstSearched < 0) firstSearched = position;
             lastSearched = position;
         }
+        liveLimited += s.flash.limited;
+        unsupported += s.flash.unsupported;
         learning += !s.ready;
         limited += s.patchSearchLimited;
         firing += s.firing;
@@ -275,6 +278,9 @@ struct Control
             {"firingFrames", firing}, {"triggerFrames", triggered}, {"candidates", candidates}, {"peaks", peaks},
             {"candidatesPerSearchedHour", searched > 0 ? QJsonValue(3600.0 * candidates / searched) : QJsonValue::Null},
             {"p50Ms", percentile(0.50)}, {"p95Ms", percentile(0.95)}, {"p99Ms", percentile(0.99)}};
+        result["enhancedLimitedFrames"] = liveLimited;
+        result["enhancedUnsupportedFrames"] = unsupported;
+        result["meanMs"] = std::accumulate(milliseconds.begin(), milliseconds.end(), 0.0) / frames;
         if (!fitMilliseconds.empty())
         {
             std::sort(fitMilliseconds.begin(), fitMilliseconds.end());
@@ -288,10 +294,15 @@ struct Control
     }
 };
 
-QJsonObject measure(RecordingReader& reader, const QJsonObject& plan, double score)
+QJsonObject measure(RecordingReader& reader, const QJsonObject& plan, double score, double enhancedScore)
 {
     checkKeys(plan, {"fallbackFps", "stabilize", "warmup", "k", "minPixels", "ignoreAbove", "refTime", "windows"});
     auto settings = defaultDetectionSettings(Watch::MoonFlashes);
+    if (enhancedScore > 0)
+    {
+        settings.enhancedFlashes = true;
+        settings.minFlashScore = enhancedScore;
+    }
     settings.sigma = plan["k"].toDouble();
     settings.minPixels = plan["minPixels"].toInt();
     settings.ignoreAboveShare = plan["ignoreAbove"].toDouble(-1);
@@ -376,6 +387,7 @@ QJsonObject measure(RecordingReader& reader, const QJsonObject& plan, double sco
     QJsonObject report{{"software", SELENEWATCH_VERSION}, {"plan", plan}, {"defaults", defaults}, {"layout", layout},
         {"control", control.report()}, {"testFlashes", trials}, {"recovered", recovered},
         {"controlCoincidences", coincidences}, {"uncontaminatedTrials", trials.size() - coincidences}};
+    if (enhancedScore > 0) report["enhancedScore"] = enhancedScore;
     if (score > 0)
         report["matched"] = QJsonObject{{"minimumScore", score}, {"pairedTrials", paired},
             {"baselineRecovered", pairedBaseline}, {"additional", extra}, {"combinedRecovered", pairedBaseline + extra}};
@@ -387,10 +399,11 @@ QJsonObject measure(RecordingReader& reader, const QJsonObject& plan, double sco
 int runFlashBench(const QStringList& args)
 {
     const bool compare = args.size() == 7 && args[5] == "--matched";
-    const double score = compare ? args[6].toDouble() : 0;
-    if (args.size() != 5 && (!compare || !std::isfinite(score) || score <= 0))
+    const bool live = args.size() == 7 && args[5] == "--enhanced";
+    const double score = (compare || live) ? args[6].toDouble() : 0;
+    if (args.size() != 5 && ((!compare && !live) || !std::isfinite(score) || score <= 0))
     {
-        QTextStream(stderr) << "Usage: SeleneWatchProbe flash-bench INPUT OUTPUT.json PLAN.json [--matched SCORE]\n";
+        QTextStream(stderr) << "Usage: SeleneWatchProbe flash-bench INPUT OUTPUT.json PLAN.json [--matched SCORE | --enhanced SCORE]\n";
         return 2;
     }
     QFile config(args[4]);
@@ -405,7 +418,7 @@ int runFlashBench(const QStringList& args)
     std::string error;
     auto reader = openRecordingReader(std::filesystem::path(args[2].toStdWString()), fps, error);
     if (!reader) throw std::runtime_error(error);
-    auto report = measure(*reader, plan, score);
+    auto report = measure(*reader, plan, compare ? score : 0, live ? score : 0);
     report["inputSha256"] = QString::fromLatin1(hash.result().toHex());
     const auto json = QJsonDocument(report).toJson();
     QFile output(args[3]);

@@ -486,6 +486,23 @@ void CliTests::parseArgumentsAndWatchValidation()
     QVERIFY(!det.filterLunarArtifacts);
     QVERIFY(!parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--filter-lunar-artifacts=false"}, opts, error));
 
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "flashes",
+        "--enhanced-flashes", "--min-flash-score", "17.25"}, opts, error));
+    QVERIFY(resolveCliSettings(opts, det, cap, src, error));
+    QVERIFY(det.enhancedFlashes);
+    QCOMPARE(det.minFlashScore, 17.25);
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "flashes",
+        "--enhanced-flashes", "--no-enhanced-flashes"}, opts, error));
+    QVERIFY(resolveCliSettings(opts, det, cap, src, error));
+    QVERIFY(!det.enhancedFlashes);
+    QCOMPARE(det.minFlashScore, 20.0);
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "flashes",
+        "--min-flash-score", "0"}, opts, error));
+    QVERIFY(!resolveCliSettings(opts, det, cap, src, error));
+    QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "crossings",
+        "--enhanced-flashes"}, opts, error));
+    QVERIFY(!resolveCliSettings(opts, det, cap, src, error));
+
     // Reject watch-incompatible flags cleanly.
     CliOptions badOpts;
     QVERIFY(parseCliArguments({"SeleneWatchCli", "scan", "a.ser", "--watch", "crossings", "--ignore-above", "0.25"}, badOpts, error));

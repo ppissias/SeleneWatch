@@ -55,6 +55,10 @@ struct DetectionSettings
     bool stabilizeDetection{false};
     bool compensateStarDrift{false}; // Sky only. Align the detector's reference to the star field.
 
+    // Feature-76. Only Flashes uses this dimensionless matched-filter cutoff.
+    bool enhancedFlashes{false};
+    double minFlashScore{20.0};
+
     // Feature-45: the patch limits of the change the detector looks for, the
     // dark ones with darkening.
     [[nodiscard]] int patchMaxPixels() const { return darkening ? maxDarkPixels : maxPixels; }
@@ -65,6 +69,8 @@ struct DetectionSettings
     [[nodiscard]] const char* invalidSetting(bool checkPatchLimits = true) const
     {
         if (!std::isfinite(sigma) || sigma <= 0) return "sigma must be positive";
+        if (!std::isfinite(minFlashScore) || minFlashScore < 0.01 || minFlashScore > 1000000)
+            return "minFlashScore must be between 0.01 and 1000000";
         if (minPixels < 1) return "minPixels must be at least 1";
         if (maxPixels < 1) return "maxPixels must be at least 1";
         if (maxDarkPixels < 1) return "maxDarkPixels must be at least 1";

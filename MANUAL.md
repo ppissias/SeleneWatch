@@ -522,7 +522,9 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Watching** | **Flashes (Moon, earthlit side)** | — |
 | **Ignore brighter than** | Leaves out the sunlit side and its glare | 30% |
 | **Sensitivity K** | How far above its own noise a pixel must rise | 6 |
-| **Minimum / Maximum patch** | The size of a flash, in pixels | 8 to 400 |
+| **Minimum / Maximum patch** | Connected pixels above K for a standard trigger | 8 to 400 |
+| **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
+| **Minimum flash score** | Appears when enhanced detection is on. Lower values accept more spots and may add false triggers | 20 |
 | **Maximum box / patch** | How long and thin a patch may be | 4 times |
 | **Allow a one-frame trigger** | A flash on a single frame triggers | On |
 | **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for flashes (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the disk centroid or an automatic crater patch. Falls back cleanly to unstabilized detection if lock is lost | Off |
@@ -532,6 +534,16 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Profile** | Saves and loads named detection settings | — |
 | **Pre-event history / Quiet tail / Maximum after trigger** (Settings → Capture & storage…) | How much of the clip is kept before and after | 5 s, 3 s, 10 s |
 | **RAM ceiling / Disk reserve** (Settings → Capture & storage…) | Memory for frames, and free disk space always left | 2048 MiB, 10 GiB |
+
+### Enhanced flash detection (experimental)
+
+In **Flashes**, tick **Enhanced flash detection (experimental)** to try it in Preview or Monitoring. You can also use it in **Results → Batch scan recordings…**. Start with **Minimum flash score** at 20. The Flashes watch and named profiles remember both settings. Auto-tune can test K with your chosen score and leaves the score alone.
+
+**Sensitivity K** still determines which pixels are bright enough to investigate. The standard test looks for a connected patch. The extra test checks whether the light around a bright pixel fits a small round spot. A flash with only five pixels above K can then trigger even if **Minimum patch** is eight. The maximum size, shape limit, mask, brightness ceiling and one- or two-frame confirmation still apply. The score measures the fit of several pixels together. A score of 20 does not require any one pixel to reach 20 sigma.
+
+Compare the same recording with the option off and on. In the nightly report, expand the clip's triggers and measurements. **Enhanced** means the spot passed only the extra test on the trigger frame. **Standard + enhanced** means both passed and produced one trigger. **Standard** means the ordinary test passed without a qualifying fit. The report gives the score and fitted width in pixels for a qualifying fit. Review the saved frames before drawing conclusions about an impact.
+
+The extra check works on monochrome and RGB frames. Raw Bayer frames use standard detection only. The detector considers at most 128 above-K samples for fits per frame, and skips the fits if the ordinary patch search is limited. The report flags affected frames. At high frame rates, check the detector time and dropped frames with your usual camera settings. A busy field and extra recordings can increase the load.
 
 ---
 
@@ -912,6 +924,8 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--k <value>` (or `--sigma`) | Threshold `K` in noise units (also sets the centre `K` when `--auto-tune-k` is used). |
 | `--min-pixels <n>`, `--max-pixels <n>`, `--max-box-ratio <r>` | Object size and shape limits (`--max-pixels` and `--max-box-ratio` apply to dark patches when `--watch crossings` is selected). |
 | `--one-frame` / `--two-frame` | Require one passing frame or two consecutive passing frames to trigger. |
+| `--enhanced-flashes` / `--no-enhanced-flashes` | Enable or disable [enhanced flash detection](#enhanced-flash-detection-experimental) in Flashes. |
+| `--min-flash-score N` | Set the minimum fit score for Flashes, from 0.01 to 1000000. Defaults to 20. Setting the score alone leaves the switch unchanged. |
 | `--ref-time <sec>`, `--min-noise-adu <adu>` | Background learning time constant and minimum pixel noise floor. |
 | `--no-warmup` | Turn off the initial learning period (`min(ref-time, 15 s)`) for very short test clips. |
 | `--ignore-above <0..1>` | `flashes` only: ignore pixels whose background is brighter than this share of full scale (`0` turns the ceiling off). |

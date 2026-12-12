@@ -306,6 +306,12 @@ QWidget* BatchScanDialog::detectionPage()
     maxPixels_ = integer(form, "Maximum patch pixels", 1, std::numeric_limits<int>::max());
     box_ = number(form, "Maximum box / patch ratio", 1, 1000000);
     oneFrame_ = option(form, "Trigger on one frame");
+    enhanced_ = option(form, "Enhanced flash detection (experimental)");
+    enhanced_->setToolTip("Also check small patches with a pixel above K for a round flash. "
+        "May add false triggers and processing time. Raw Bayer frames use standard detection only.");
+    flashScore_ = number(form, "Minimum flash score", 0.01, 1000000);
+    flashScore_->setToolTip("Lower scores admit more small spots and may add false triggers. K still applies.");
+    connect(enhanced_, &QCheckBox::toggled, flashScore_, &QWidget::setEnabled);
     stabilize_ = option(form, "Stabilize detection");
     stabilize_->setToolTip("Aligns each frame to sub-pixel precision inside the detector before looking for events, "
         "following the Moon's disk or a crater patch. The recordings are not changed. Falls back to unstabilized "
@@ -431,6 +437,9 @@ void BatchScanDialog::applyWatchDefaults()
     maxPixels_->setValue(settings.patchMaxPixels());
     box_->setValue(settings.patchMaxBoxRatio());
     oneFrame_->setChecked(settings.oneFrame);
+    enhanced_->setChecked(settings.enhancedFlashes);
+    flashScore_->setEnabled(settings.enhancedFlashes);
+    flashScore_->setValue(settings.minFlashScore);
     stabilize_->setChecked(settings.stabilizeDetection);
     warmup_->setChecked(true);
     reference_->setValue(settings.referenceTimeConstantSeconds);
@@ -467,6 +476,8 @@ void BatchScanDialog::applyWatchDefaults()
           "then be missed."
         : "Trigger on a single passing frame. Off requires two consecutive passing frames; a shadow seen on one frame "
           "only can then be missed.");
+    settingsForm_->setRowVisible(enhanced_, flashes);
+    settingsForm_->setRowVisible(flashScore_, flashes);
     settingsForm_->setRowVisible(brightnessCeiling_, flashes);
     settingsForm_->setRowVisible(darkening_, !flashes);
     settingsForm_->setRowVisible(filter_, !flashes);
@@ -746,6 +757,8 @@ QStringList BatchScanDialog::detectionArguments() const
         "--fallback-fps", QString::number(fps_->value()), "--memory-mib", QString::number(memory_->value()),
         oneFrame_->isChecked() ? "--one-frame" : "--two-frame", stabilize_->isChecked() ? "--stabilize" : "--no-stabilize"};
     if (!warmup_->isChecked()) args << "--no-warmup";
+    if (flashes && enhanced_->isChecked())
+        args << "--enhanced-flashes" << "--min-flash-score" << QString::number(flashScore_->value(), 'f', 2);
     if (flashes) args << "--ignore-above" << QString::number(brightnessCeiling_->value() / 100);
     else
     {

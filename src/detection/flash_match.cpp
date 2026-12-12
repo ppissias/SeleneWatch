@@ -122,21 +122,38 @@ FlashFits FlashDetector::matchedFlashes(const Frame& frame, double minimumScore)
         || bayer_ != BayerPattern::None)
         throw std::invalid_argument("Flash fits require one-frame Flashes, non-Bayer pixels and a positive score.");
 
+    return fitFlashes(frame, minimumScore, true);
+}
+
+FlashFits FlashDetector::fitFlashes(const Frame& frame, double minimumScore, bool supplementalOnly) const
+{
     FlashFits result;
     if (!summary_.ready || summary_.patchSearchLimited || thresholdPixels_.empty()) return result;
     if (!std::isfinite(lastShift_.dx) || !std::isfinite(lastShift_.dy)) return result;
 
-    // Only inspect above-K samples outside already-admitted patches. Order
+    // The live pass runs before patch admission, the probe after it. Order
     // by significance, breaking ties in raster order, before spending work.
-    std::vector<size_t> seeds;
-    for (size_t i = 0; i < thresholdPixels_.size(); ++i)
-        if (!protected_[thresholdPixels_[i]]) seeds.push_back(i);
     const auto strongest = [&](size_t a, size_t b) {
         return thresholdSigma_[a] == thresholdSigma_[b] ? a < b : thresholdSigma_[a] > thresholdSigma_[b];
     };
-    result.limited = seeds.size() > maxFits;
-    std::partial_sort(seeds.begin(), seeds.begin() + std::min(maxFits, seeds.size()), seeds.end(), strongest);
-    if (result.limited) seeds.resize(maxFits);
+    // Keep only the best seeds even when the observer allows huge patches.
+    // The heap root is the weakest retained sample.
+    std::array<size_t, maxFits> seeds;
+    auto end = seeds.begin();
+    for (size_t i = 0; i < thresholdPixels_.size(); ++i)
+    {
+        if (protected_[thresholdPixels_[i]]) continue;
+        if (end == seeds.end())
+        {
+            result.limited = true;
+            if (!strongest(i, seeds.front())) continue;
+            std::pop_heap(seeds.begin(), end, strongest);
+            --end;
+        }
+        *end++ = i;
+        std::push_heap(seeds.begin(), end, strongest);
+    }
+    std::sort_heap(seeds.begin(), end, strongest);
 
     // Inverse mapping: interpolate only the learned background onto the
     // detector's native camera pixels. Never smooth the incoming evidence.
@@ -144,8 +161,9 @@ FlashFits FlashDetector::matchedFlashes(const Frame& frame, double minimumScore)
     const double dy = lastShift_.mode == ShiftMode::Subpixel ? nativeDy_ - lastShift_.dy : 0;
     const int sx = (dx > 0) - (dx < 0), sy = (dy > 0) - (dy < 0);
     const double ax = std::abs(dx), ay = std::abs(dy);
-    for (size_t seed : seeds)
+    for (auto next = seeds.begin(); next != end; ++next)
     {
+        const size_t seed = *next;
         const size_t at = thresholdPixels_[seed];
         const int cx = static_cast<int>(at % width_), cy = static_cast<int>(at / width_);
         if (cx - radius - 1 < left_ || cx + radius + 1 >= right_
@@ -154,7 +172,7 @@ FlashFits FlashDetector::matchedFlashes(const Frame& frame, double minimumScore)
         // Only supplement sparse neighbourhoods. Do not retry a rejected
         // patch with enough above-K pixels in this window to pass the area cut.
         int above = 0;
-        for (int row = -radius; row <= radius && above < settings_.minPixels; ++row)
+        for (int row = -radius; supplementalOnly && row <= radius && above < settings_.minPixels; ++row)
         {
             const size_t first = static_cast<size_t>(cy + row) * width_ + cx - radius;
             auto it = std::lower_bound(thresholdPixels_.begin(), thresholdPixels_.end(), first);

@@ -426,6 +426,13 @@ try {
     Invoke-UiaClick $toolDisplayBtn "Close floating Display tool"
     Start-Sleep -Milliseconds 250
 
+    # Feature-76. Enable the extra fits in Preview before saving this profile.
+    $enhanced = Find-UiaElement -Root $mainWin -IdSuffix "enhancedFlashes"
+    Set-UiaCheckBox $enhanced $true
+    $score = Find-UiaElement -Root $mainWin -IdSuffix "minFlashScore"
+    Assert-True $score.Current.IsEnabled "Missing enhanced flash score"
+    Save-WindowScreenshot $mainWin (Join-Path $ScreenshotDir "01b_enhanced_flashes.png")
+
     # Save a named Moon detection profile via the Save... dialog (async PostMessage click so modal exec doesn't block UIA Invoke).
     $saveProfBtn = Find-UiaElement -Root $mainWin -IdSuffix "detectionSaveProfile"
     Click-ElementAtFraction $saveProfBtn 0.5 0.5
@@ -459,6 +466,8 @@ try {
     $moonWatch = Split-Path -Parent $moonEventsDir
     Wait-Until { Test-Path -LiteralPath (Join-Path $moonWatch 'report.html') } "Moon flashes report finalized"
     $reportLater = Find-UiaElement -Root $mainWin -IdSuffix "deferNightlyReport"
+    $journal = Get-Content -LiteralPath (Join-Path $moonWatch 'candidates.txt') -Raw
+    Assert-True ($journal -match 'flash_method=' -and $journal -match 'min_flash_score=20\b') "Missing flash method or score setting"
     Invoke-UiaClick $reportLater "Dismiss finished Moon flashes report"
 
     # Feature-31: shadows on the sunlit side are their own watch. Switch to it,

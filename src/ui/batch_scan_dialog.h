@@ -82,9 +82,9 @@ private:
         *selectAll_{}, *selectNone_{}, *selectCandidates_{}, *selectAttention_{};
     QFormLayout* settingsForm_{};
     QComboBox* watch_{};
-    QCheckBox *tune_{}, *capK_{}, *fallbackK_{}, *reuseK_{}, *oneFrame_{}, *stabilize_{}, *filter_{}, *warmup_{},
+    QCheckBox *tune_{}, *capK_{}, *fallbackK_{}, *reuseK_{}, *oneFrame_{}, *enhanced_{}, *stabilize_{}, *filter_{}, *warmup_{},
         *saveClips_{}, *resume_{}, *lunarSolve_{}, *openReport_{};
     QSpinBox *minPixels_{}, *maxPixels_{}, *memory_{}, *reserve_{};
     QDoubleSpinBox *k_{}, *box_{}, *tuneSeconds_{}, *maxK_{}, *reference_{}, *minNoise_{},
-        *brightnessCeiling_{}, *darkening_{}, *fps_{}, *history_{}, *post_{}, *maxPost_{};
+        *brightnessCeiling_{}, *flashScore_{}, *darkening_{}, *fps_{}, *history_{}, *post_{}, *maxPost_{};
 };

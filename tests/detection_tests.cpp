@@ -101,6 +101,7 @@ private slots:
     void stabilizedDetectionRecoversShiftedFlashesShadowsAndBayer();
     void frameStabilizerHandlesOcclusionCloudsAndRecenter();
     void automaticTrackingKeepsTheShortFlashSearchable();
+    void enhancedFlashAdmissionAndCapture();
     void matchedFlashesSupplementOnlyCompactSignals();
     void matchedFlashesRespectCoverageAndBudget();
     void stabilizedSessionPreservesRawSerAndLogsMetadata();
@@ -113,6 +114,91 @@ private slots:
     void lunarLimbMotionLeavesAnUnexplainedShadow();
     void unfilteredLargeDarkeningSkipsPatchesAndKeepsLimbLabels();
 };
+
+void DetectionTest::enhancedFlashAdmissionAndCapture()
+{
+    DetectionSettings settings;
+    settings.minNoiseAdu = 2;
+    const auto spot = [](int i, int width = 2, int amplitude = 32) {
+        Frame f = flat(i);
+        BlipInjector injector;
+        injector.request({30, 20, static_cast<double>(width), static_cast<double>(amplitude), 1});
+        injector.apply(f);
+        return f;
+    };
+    FlashDetector learned(settings);
+    for (int i = 0; i < 10; ++i) observe(learned, flat(i));
+    FlashDetector standard = learned;
+    QVERIFY(!observe(standard, spot(10)));
+    QVERIFY(observe(standard, spot(11, 3, 60)));
+    settings.enhancedFlashes = true;
+    FlashDetector enhanced = learned;
+    enhanced.setSettings(settings);
+    QVERIFY(observe(enhanced, spot(10)));
+    QCOMPARE(enhanced.candidates().size(), size_t{1});
+    QVERIFY(enhanced.summary().flash.enhancedOnly);
+    QVERIFY(enhanced.summary().flash.score >= 20);
+    QCOMPARE(enhanced.summary().flash.width, 2);
+    QVERIFY(enhanced.summary().protectedPixels > 0);
+    QCOMPARE(enhanced.pixelNoise(20 * 64 + 30), 2.0);
+    // A widening flash remains one event, and a quiet frame rearms it.
+    QVERIFY(!observe(enhanced, spot(11, 3, 60)));
+    QVERIFY(enhanced.firing());
+    QVERIFY(!observe(enhanced, flat(12)));
+    Frame both = spot(13, 3, 60);
+    patch(both, 45, 25, 4, 40);
+    QVERIFY(observe(enhanced, both));
+    QCOMPARE(enhanced.candidates().size(), size_t{2});
+    const auto& agreement = enhanced.candidates().front();
+    QVERIFY(agreement.flash.score >= 20 && !agreement.flash.enhancedOnly);
+    QCOMPARE(agreement.flash.width, 3);
+    QCOMPARE(enhanced.candidates().back().flash.score, 0.0);
+
+    FlashDetector strict = learned;
+    settings.minFlashScore = 200;
+    strict.setSettings(settings);
+    QVERIFY(!observe(strict, spot(10)));
+    QVERIFY(observe(strict, spot(11, 3, 60)));
+    QVERIFY(!strict.summary().flash.enhancedOnly);
+
+    settings.minFlashScore = 20;
+    settings.oneFrame = false;
+    FlashDetector two = learned;
+    two.setSettings(settings);
+    QVERIFY(!observe(two, spot(10)));
+    QVERIFY(!observe(two, spot(12))); // Missing frame cannot confirm.
+    QVERIFY(observe(two, spot(13)));
+    QCOMPARE(two.summary().onsetFrameIndex, uint64_t{12});
+    QVERIFY(!observe(two, spot(14)));
+    two.rearm();
+    QVERIFY(!observe(two, spot(15)));
+    QVERIFY(observe(two, spot(16)));
+
+    settings.oneFrame = true;
+    FlashDetector bayer(settings);
+    for (int i = 0; i <= 10; ++i)
+    {
+        Frame frame = i == 10 ? spot(i, 3, 60) : flat(i);
+        frame.bayer = BayerPattern::RGGB;
+        observe(bayer, frame);
+    }
+    QVERIFY(bayer.summary().flash.unsupported);
+    QVERIFY(bayer.summary().triggered);
+
+    std::vector<EventClip> clips;
+    EventCapture capture({}, {}, [&](EventClip clip) { clips.push_back(std::move(clip)); }, settings);
+    for (int i = 0; i < 10; ++i) capture.onFrame(std::make_shared<Frame>(flat(i)));
+    capture.setMonitoring(true);
+    Frame input = spot(10);
+    capture.onFrame(std::make_shared<Frame>(input));
+    capture.setMonitoring(false);
+    QCOMPARE(clips.size(), size_t{1});
+    QCOMPARE(clips.front().triggers.size(), size_t{1});
+    const auto& trigger = clips.front().triggers.front();
+    QVERIFY(trigger.flash.enhancedOnly && trigger.flash.score >= 20);
+    QCOMPARE(trigger.triggerTime, input.timestamp);
+    QVERIFY(clips.front().frames.back()->data == input.data);
+}
 
 void DetectionTest::matchedFlashesSupplementOnlyCompactSignals()
 {
@@ -210,6 +296,20 @@ void DetectionTest::matchedFlashesRespectCoverageAndBudget()
     QVERIFY(fits.evaluated <= 128);
     QVERIFY(fits.peaks.empty());
     detector.updateReference(frame);
+
+    // The fit budget must not truncate the ordinary component search.
+    settings.enhancedFlashes = true;
+    FlashDetector busy(settings);
+    observe(busy, flat(0));
+    frame = flat(1);
+    for (int y = 1; y < 28; y += 3)
+        for (int x = 1; x < frame.width; x += 3) patch(frame, x, y, 1, 60);
+    patch(frame, 42, 37, 4, 20);
+    QVERIFY(observe(busy, frame));
+    QVERIFY(busy.summary().flash.limited);
+    QVERIFY(!busy.summary().patchSearchLimited);
+    QCOMPARE(busy.candidates().size(), size_t{1});
+    QCOMPARE(busy.candidates().front().brightPixels, 16);
 
     // A compact signal rejected by the upper area limit stays rejected.
     settings.mask = {};

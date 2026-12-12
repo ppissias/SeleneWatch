@@ -1512,7 +1512,9 @@ void UiTest::darkeningIsForTheMoonOnly()
     auto* share = panel.findChild<QDoubleSpinBox*>("darkeningShare");
     auto* ceiling = panel.findChild<QDoubleSpinBox*>("detectionIgnoreAbove");
     auto* lunarArtifacts = panel.findChild<QCheckBox*>("filterLunarArtifacts");
-    QVERIFY(advToggle && share && ceiling && lunarArtifacts);
+    auto* enhanced = panel.findChild<QCheckBox*>("enhancedFlashes");
+    auto* score = panel.findChild<QDoubleSpinBox*>("minFlashScore");
+    QVERIFY(advToggle && share && ceiling && lunarArtifacts && enhanced && score);
     QVERIFY(!panel.findChild<QCheckBox*>("darkeningTrigger")); // No longer a choice of its own.
     if (!advToggle->isChecked()) advToggle->click();
 
@@ -1522,6 +1524,7 @@ void UiTest::darkeningIsForTheMoonOnly()
     QVERIFY(panel.settings().darkening);
     QCOMPARE(panel.settings().sigma, 12.0);
     QCOMPARE(panel.settings().ignoreAboveShare, 0.0);
+    QVERIFY(!enhanced->isVisibleTo(&panel) && !score->isVisibleTo(&panel));
     QVERIFY(lunarArtifacts->isVisibleTo(&panel));
     QVERIFY(!lunarArtifacts->isChecked());
     lunarArtifacts->click();
@@ -1538,6 +1541,13 @@ void UiTest::darkeningIsForTheMoonOnly()
     QVERIFY(!panel.settings().darkening);
     QVERIFY(!lunarArtifacts->isVisibleTo(&panel));
     QVERIFY(!panel.settings().filterLunarArtifacts);
+    QVERIFY(enhanced->isVisibleTo(&panel) && !score->isVisibleTo(&panel));
+    QCOMPARE(panel.settings().minFlashScore, 20.0);
+    enhanced->click();
+    QVERIFY(score->isVisibleTo(&panel));
+    score->setValue(17.25);
+    QVERIFY(panel.settings().enhancedFlashes);
+    QCOMPARE(panel.settings().minFlashScore, 17.25);
     QCOMPARE(panel.settings().darkeningShare, 0.0);
     ceiling->setValue(40);
     QCOMPARE(panel.settings().ignoreAboveShare, 0.4);
@@ -1546,6 +1556,8 @@ void UiTest::darkeningIsForTheMoonOnly()
     DetectionSettings saved = defaultDetectionSettings(Target::Sky);
     saved.darkening = true;
     saved.darkeningShare = 0.05;
+    QVERIFY(!panel.settings().enhancedFlashes);
+    QVERIFY(!enhanced->isVisibleTo(&panel) && !score->isVisibleTo(&panel));
     panel.setSettings(saved);
     QVERIFY(!share->isVisibleTo(&panel) && !ceiling->isVisibleTo(&panel));
     QVERIFY(!panel.settings().darkening);

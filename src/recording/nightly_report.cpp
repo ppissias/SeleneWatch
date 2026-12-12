@@ -35,6 +35,12 @@ QString field(const QString& line, const QString& key)
 QStringList artifactLabels(const QString& trigger)
 {
     QStringList tags;
+    const auto method = field(trigger, "flash_method");
+    if (method == "enhanced") tags << "Enhanced";
+    if (method == "standard+enhanced") tags << "Standard + enhanced";
+    if (method == "standard") tags << "Standard";
+    if (field(trigger, "flash_fit_limited") == "yes") tags << "Limited flash fits";
+    if (field(trigger, "flash_fit_unsupported") == "yes") tags << "Raw Bayer";
     if (field(trigger, "fresh_reference") == "yes") tags << "Newly exposed strip";
     if (field(trigger, "limb_motion") == "yes") tags << "Limb motion";
     if (field(trigger, "limb_unchecked") == "yes") tags << "Limb unchecked";
@@ -711,6 +717,9 @@ void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool incl
         out << " · " << h(field(line,"kind"));
         if (!field(line,"peak_sigma").isEmpty()) out << " · " << field(line,"peak_sigma").toDouble() << " σ · "
             << h(field(line,"bright_pixel_count")) << " px at " << h(field(line,"peak"));
+        if (!field(line, "flash_score").isEmpty())
+            out << " · score " << QString::number(field(line, "flash_score").toDouble(), 'f', 2)
+                << " · FWHM " << h(field(line, "flash_fwhm_px")) << " px";
         for (const QString& tag : artifactLabels(line)) out << " · " << h(tag);
         out << "</li>";
     }
@@ -841,6 +850,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     double seconds = 0;
     uint64_t totalFrames = 0, totalFrameGaps = 0, totalSourceDrops = 0;
     uint64_t totalStabActive = 0, totalStabFallback = 0;
+    uint64_t limitedFits = 0, unsupportedFits = 0;
     bool hasFrames = false, hasSourceDrops = false;
     bool hasShadowsWatch = false, hasFlashWatch = false;
     QFile manifest(root.filePath("session.txt"));
@@ -875,6 +885,8 @@ QString writeNightlyReport(const QString& folder, QString& error)
                     hasSourceDrops = true;
                     totalSourceDrops += sd.toULongLong();
                 }
+                limitedFits += field(line, "limited_flash_frames").toULongLong();
+                unsupportedFits += field(line, "unsupported_flash_frames").toULongLong();
                 totalStabActive += field(line, "stab_active").toULongLong();
                 totalStabFallback += field(line, "stab_fallback").toULongLong();
             }
@@ -1039,6 +1051,8 @@ QString writeNightlyReport(const QString& folder, QString& error)
         const QString minPx = df("min_pixels", "detection_min_pixels");
         const QString maxPx = df("max_pixels", "detection_max_pixels");
         if (!minPx.isEmpty() && !maxPx.isEmpty()) kvRow(out, "Patch size", minPx + " – " + maxPx + " px");
+        if (df("enhanced_flashes") == "yes")
+            kvRow(out, "Enhanced flashes", "Minimum score " + df("min_flash_score"));
         const QString oneFrame = df("one_frame", "detection_one_frame");
         if (!oneFrame.isEmpty()) kvRow(out, "Confirmation", oneFrame == "yes" ? "1 frame" : "2 consecutive frames");
         const QString refS = df("ref_s", "reference_time_constant_seconds");
@@ -1098,6 +1112,8 @@ QString writeNightlyReport(const QString& folder, QString& error)
             kvRow(out, "Frame gaps", QString::number(totalFrameGaps), totalFrameGaps > 0 ? "warn" : nullptr);
             if (hasSourceDrops)
                 kvRow(out, "Camera drops", QString::number(totalSourceDrops), totalSourceDrops > 0 ? "warn" : nullptr);
+            if (limitedFits) kvRow(out, "Frames with limited flash fits", QString::number(limitedFits), "warn");
+            if (unsupportedFits) kvRow(out, "Raw Bayer frames with standard detection only", QString::number(unsupportedFits), "warn");
             if (totalStabActive + totalStabFallback > 0)
             {
                 const double pct = 100.0 * static_cast<double>(totalStabActive) / static_cast<double>(totalStabActive + totalStabFallback);

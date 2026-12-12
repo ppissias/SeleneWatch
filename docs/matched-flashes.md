@@ -1,6 +1,8 @@
-# Offline lunar flash fits, 12 December 2026
+# Lunar flash fits, 12 December 2026
 
-**Keep the live detector unchanged.** At a score of 20 the offline comparison recovered 149 of 304 injected spots, up from 121, with zero extra peaks in the controls tested. The largest gain was for spots two pixels wide, from 13 to 32 out of 58. The separate long NELIOTA recording gained only two recoveries, both at the highest amplitude. We still need independent observing nights to measure false alarms.
+[Feature-76](#feature-76-integrated-test) adds an experimental option for live monitoring and playback. It is off by default. The initial comparison below used a read-only probe.
+
+**Offline results.** At a score of 20 the offline comparison recovered 149 of 304 injected spots, up from 121, with zero extra peaks in the controls tested. The largest gain was for spots two pixels wide, from 13 to 32 out of 58. The separate long NELIOTA recording gained only two recoveries, both at the highest amplitude. We still need independent observing nights to measure false alarms.
 
 ## Reproduce the comparison
 
@@ -65,3 +67,44 @@ After choosing 20, a separate check used the same empty K = 8 plan on ten RGB lu
 At 20, the largest per-recording p95 fit time in these runs was 0.34 ms on Copernicus. Its combined p95 was 70.8 ms. The supplemental seed limit was reached on 13 Copernicus frames, one NASA frame at K = 6 and 19 RGB frames. Timing covers all control frames including learning, with other tests running concurrently. This gives no live throughput guarantee.
 
 Before changing capture, freeze the rule and test on longer, independent nights with labelled events and artifacts. Measure grouped false events per searched hour, skipped fits, subpixel and non-Gaussian signals, frame drops under load and how protecting new events changes later decisions.
+
+## Feature-76 integrated test
+
+The experimental switch is available in **Flashes**, off by default. For the live decision path use `--enhanced` in the benchmark. The earlier `--matched` option still runs the comparison above and leaves admission untouched. Neither benchmark writes event clips.
+
+```powershell
+SeleneWatchProbe flash-bench test_data/Moon_171311.ser out/standard.json tools/flash_bench/moon-drift.json
+SeleneWatchProbe flash-bench test_data/Moon_171311.ser out/enhanced.json tools/flash_bench/moon-drift.json --enhanced 20
+```
+
+The integrated version fits before connected patches are admitted. It uses a fixed heap of 128 above-K pixel indices, including pixels in ordinary passing patches, and tests local maxima only. A fit at the peak of an actual connected component can substitute for the minimum area. The component still has to meet the maximum area and box ratio. This replaces the offline proxy that counts above-K pixels in a square. If the ordinary search is limited, only that search runs. Raw Bayer frames also retain ordinary detection alone.
+
+One shared patch tracker confirms each event and holds its reference during the event. In two-frame mode consecutive observations can pass by different methods. A small enhanced flash that grows into a standard patch stays one firing event. The method records the trigger frame. A qualifying fit also records the fitted width and score, separately from the peak sigma. The earlier hold can change later measurements, so compare complete replays as well as single frames. The standard test still runs on every searchable frame.
+
+### Verify admission and evidence
+
+Use an isolated settings name and a fresh output directory for each CLI run. These example measurements use the stretched and retimed Earthshine sequence with warm-up disabled solely to inspect frame 10.
+
+```powershell
+SeleneWatchCli scan test_data/earthshine_crescent_glare.ser --watch flashes --stabilize --no-warmup --ref-time 2.05 --k 6.4 --min-pixels 3 --ignore-above 0.15 --enhanced-flashes --min-flash-score 12 --no-lunar-solve --output out/early-flash
+```
+
+At (180, 273) a single pixel crossed K. The enhanced fit scored 12.40 with a width of 2 px. Repeating at 20, turning the option off, restoring warm-up or using a copy with the spot removed each produced zero candidates. This observation does not establish a physical impact. The exported SER matched all 100 input pixel planes and timestamp entries. A separate 180-frame synthetic recording produced one enhanced trigger and two agreements with standard detection. In two-frame mode it confirmed the first two signals on their second frames and ignored the one-frame signal. The one-frame export matched all 180 input planes and timestamps.
+
+At score 20, rerunning all six injection plans using integrated admission reproduced 149/304 recoveries versus 121/304 with the option off. Every previously recovered trial still passed. Control candidate counts, frame positions and peak coordinates matched across the 14 paired replays. The ten additional RGB AVIs retained all 407 original candidate positions with no new ones. The integrated version reported 53 frames over the fit budget across the 14 plans and 82 across the RGB replays. Its budget also covers ordinary detections, so those counts differ from the offline comparison. These controls are short and include reused footage. They cannot establish a nightly false alarm rate.
+
+### Processing time
+
+Windows x64 Release, same workstation and files with the switch off and on. Each entry is the median of three runs of the corresponding percentile in milliseconds per frame, alternating order (off/on, on/off, off/on). Timings include learning, alignment when selected, detection and reference update. They exclude input decoding, drawing the interface, writing clips and trial injections. Other tests may run concurrently, so small differences can reflect scheduling noise.
+
+| Input | p95 off → on, ms | p99 off → on, ms |
+|---|---:|---:|
+| Synthetic 640 × 480, quiet | 1.128 → 1.135 | 1.161 → 1.185 |
+| Synthetic 640 × 480, many spikes | 1.185 → 1.455 | 1.230 → 1.490 |
+| Synthetic 1280 × 960, many spikes | 6.752 → 7.011 | 7.159 → 7.314 |
+| Earthshine, 512 × 512, aligned | 1.775 → 1.754 | 1.846 → 1.826 |
+| Drifting Moon, 1296 × 964, aligned | 10.450 → 10.585 | 11.181 → 11.378 |
+
+The synthetic Mono8 recordings use a flat field of 36 ADU at 120 fps, K = 6, 8 pixels, reference 0.25 s, warm-up enabled, no alignment or ceiling. Use empty injection windows. For the busy inputs add 65 ADU to isolated pixels on a grid from frame 41 onward. Start at (10 + floor(frame/13) mod 13, 10 + frame mod 13). Use spacing 28 within x < 610, y < 460 on the 900-frame small field and spacing 50 within x < 1250, y < 930 on the 480-frame large field. The quiet input is the same small field without spikes.
+
+The busy 640 × 480 CLI Monitoring replay processed all 900 frames without a source-index gap, reported 859 fit-limited frames and produced no candidate. In one accelerated CLI Monitoring pass per setting, the large field averaged 200.13 fps off and 190.23 fps on. Both processed all 480 frames without an index gap or a candidate. The enhanced pass reached its fit limit on 439 frames. The fit limit bounds extra work while allowing a real standard detection elsewhere in the frame. It can cost enhanced coverage. At 120 fps the entire acquisition and recording pipeline has 8.33 ms per frame on average. The aligned drifting Moon already exceeded this at p95 with standard detection alone. Check throughput and reported drops on the actual camera. Accelerated playback cannot demonstrate sustained live acquisition or account for extra writer load when more events are accepted.

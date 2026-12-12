@@ -54,6 +54,8 @@ struct CliOptions
     std::optional<int> maxPixels;
     std::optional<double> maxBoxRatio;
     std::optional<bool> oneFrame;
+    std::optional<bool> enhancedFlashes;
+    std::optional<double> minFlashScore;
     std::optional<double> refTimeSeconds;
     std::optional<double> minNoiseAdu;
     std::optional<double> ignoreAboveShare;

@@ -44,6 +44,11 @@ DetectionSettings distinctDetection(Watch watch, double sigma)
 {
     DetectionSettings settings = defaultDetectionSettings(watch);
     settings.sigma = sigma;
+    if (watch == Watch::MoonFlashes)
+    {
+        settings.enhancedFlashes = true;
+        settings.minFlashScore = 17.75;
+    }
     settings.minPixels = static_cast<int>(sigma);
     settings.referenceTimeConstantSeconds = sigma / 2;
     settings.mask = DetectionMask::fromText(std::to_string(static_cast<int>(sigma)) + ",10,40,30");

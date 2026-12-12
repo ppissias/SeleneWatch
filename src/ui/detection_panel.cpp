@@ -77,9 +77,15 @@ QString decisionText(const DetectionSummary& summary, bool monitoring)
             .arg(100 * summary.share, 0, 'f', 1).arg(monitoring ? "capture ON" : "capture OFF");
     if (summary.firing && summary.change == ChangeKind::Fall)
         return monitoring ? "Darkening candidate — capture ON" : "Would trigger on darkening — capture OFF";
+    if (summary.firing && summary.flash.width)
+        return QString("%1 · score %2 · capture %3")
+            .arg(summary.flash.enhancedOnly ? "Enhanced" : "Standard + enhanced")
+            .arg(summary.flash.score, 0, 'f', 1).arg(monitoring ? "ON" : "OFF");
     if (summary.firing) return monitoring ? "Candidate — capture ON" : "Would trigger — capture OFF";
     if (summary.passed) return "Passing patch (1 / 2 frames)";
     if (summary.patchSearchLimited) return "Too many pixels at K to measure individual patches";
+    if (summary.flash.unsupported) return "Raw Bayer · standard detection only";
+    if (summary.flash.limited) return "Enhanced search limited to 128 peaks";
     if (!summary.brightPixels) return "Below K";
     QStringList reasons;
     const int pixels = summary.brightPixels;
@@ -664,20 +670,35 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     overlay_->addItem("Sigma map", static_cast<int>(DetectionOverlay::Sigma));
     overlay_->addItem("Noise map", static_cast<int>(DetectionOverlay::Noise));
     overlay_->addItem("Excluded mask", static_cast<int>(DetectionOverlay::Mask));
-    layout->addWidget(named("Preview overlay", overlay_, essentialGrid), 9, 0);
-    layout->addWidget(overlay_, 9, 1);
+    layout->addWidget(named("Preview overlay", overlay_, essentialGrid), 11, 0);
+    layout->addWidget(overlay_, 11, 1);
     overlayLegend_ = new OverlayLegendBar(essentialGrid);
     overlayLegend_->setObjectName("detectionOverlayLegend");
-    layout->addWidget(overlayLegend_, 10, 0, 1, 2);
+    layout->addWidget(overlayLegend_, 12, 0, 1, 2);
     mapScale_ = new ReadoutLabel({noiseScaleText(9999.99), kOverlaySkipped,
         "Red hatch: brighter than 100% (100.0% excluded). Clear: watched (100.0%). Display only."}, essentialGrid);
     mapScale_->setText("Overlays affect the display only.");
-    layout->addWidget(mapScale_, 11, 0, 1, 2);
+    layout->addWidget(mapScale_, 13, 0, 1, 2);
     filterLunarArtifacts_ = new QCheckBox("Filter out lunar edge artifacts", essentialGrid);
     filterLunarArtifacts_->setObjectName("filterLunarArtifacts");
     filterLunarArtifacts_->setToolTip("Drop dark patches in newly exposed stabilized strips or explained by moving lunar limbs "
         "before they can trigger a clip. Leave this off to save and label them for review.");
-    layout->addWidget(filterLunarArtifacts_, 12, 0, 1, 2);
+    layout->addWidget(filterLunarArtifacts_, 14, 0, 1, 2);
+
+    enhancedFlashes_ = new QCheckBox("Enhanced flash detection (experimental)", essentialGrid);
+    enhancedFlashes_->setObjectName("enhancedFlashes");
+    enhancedFlashes_->setToolTip("Also check small patches with a pixel above K for a round flash. "
+        "May add false triggers and processing time. Raw Bayer frames use standard detection only.");
+    layout->addWidget(enhancedFlashes_, 9, 0, 1, 2);
+    flashScore_ = new QDoubleSpinBox(essentialGrid);
+    flashScore_->setObjectName("minFlashScore");
+    flashScore_->setRange(0.01, 1000000);
+    flashScore_->setValue(DetectionSettings{}.minFlashScore);
+    flashScore_->setToolTip("Minimum fit score for enhanced flashes. Lower scores accept fainter spots "
+        "and may add false triggers. K still applies to the brightest pixel.");
+    flashScoreLabel_ = named("Minimum flash score", flashScore_, essentialGrid);
+    layout->addWidget(flashScoreLabel_, 10, 0);
+    layout->addWidget(flashScore_, 10, 1);
 
     // Collapsible Advanced detection section (persists open/closed state).
     advancedSection_ = new CollapsibleSection("Advanced detection", "ui/sections/detectionAdvanced", false, content);
@@ -806,6 +827,12 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     connect(maximum_, &QSpinBox::valueChanged, this, [this] { controlsChanged(true); });
     for (auto* spin : {compactness_, referenceTime_, minimumNoise_})
         connect(spin, &QDoubleSpinBox::valueChanged, this, [this] { controlsChanged(); });
+    connect(enhancedFlashes_, &QCheckBox::toggled, this, [this](bool on) {
+        flashScoreLabel_->setVisible(on && watch_ == Watch::MoonFlashes);
+        flashScore_->setVisible(on && watch_ == Watch::MoonFlashes);
+        controlsChanged();
+    });
+    connect(flashScore_, &QDoubleSpinBox::valueChanged, this, [this] { controlsChanged(); });
     connect(oneFrame_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(stabilize_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(filterLunarArtifacts_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
@@ -872,7 +899,9 @@ void DetectionPanel::showWatchedChange()
         "last seconds: a mark beyond K would trigger.").arg(falls ? "deepest fall" : "highest peak", falls ? "deepest" : "highest"));
     minimum_->setToolTip(falls
         ? "The fewest connected darkened pixels that count as a shadow. Raise it to ignore noise and small seeing ripples."
-        : "The fewest connected firing pixels that count as an event. Raise it to ignore single hot pixels and noise.");
+        : watch_ == Watch::MoonFlashes
+            ? "Minimum connected pixels at K for a standard trigger. Enhanced flashes may pass with fewer pixels."
+            : "The fewest connected firing pixels that count as an event. Raise it to ignore single hot pixels and noise.");
     maximum_->setToolTip(falls
         ? "The most connected darkened pixels a shadow may have: a plane or the ISS covers many. Larger patches (a cloud "
           "edge) are ignored."
@@ -947,6 +976,8 @@ DetectionSettings DetectionPanel::settings() const
     values.sigma = sigma_->value();
     values.minPixels = minimum_->value();
     values.oneFrame = oneFrame_->isChecked();
+    values.enhancedFlashes = enhancedFlashes_->isChecked();
+    values.minFlashScore = flashScore_->value();
     values.stabilizeDetection = stabilize_->isChecked();
     values.compensateStarDrift = compensateStarDrift_->isChecked();
     values.referenceTimeConstantSeconds = referenceTime_->value();
@@ -1124,6 +1155,11 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     // Feature-45: the maximum patch and box are those of the change looked for.
     sigma_->setValue(settings.sigma); minimum_->setValue(settings.minPixels); maximum_->setValue(settings.patchMaxPixels());
     oneFrame_->setChecked(settings.oneFrame);
+    enhancedFlashes_->setVisible(watch_ == Watch::MoonFlashes);
+    enhancedFlashes_->setChecked(settings.enhancedFlashes);
+    flashScore_->setValue(settings.minFlashScore);
+    flashScoreLabel_->setVisible(settings.enhancedFlashes);
+    flashScore_->setVisible(settings.enhancedFlashes);
     stabilize_->setChecked(settings.stabilizeDetection);
     compensateStarDrift_->setChecked(settings.compensateStarDrift);
     const bool showStab = settings.stabilizeDetection || settings.compensateStarDrift;

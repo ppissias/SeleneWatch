@@ -283,7 +283,7 @@ void AutoTuneWatch::begin(const Frame& frame, const FlashDetector& live, const C
 void AutoTuneWatch::record(KRowResult& result, const FlashDetector& detector,
     const std::vector<DetectionSummary>& candidates)
 {
-    if (detector.summary().patchSearchLimited) ++result.limitedFrames;
+    if (detector.summary().patchSearchLimited || detector.summary().flash.limited) ++result.limitedFrames;
     for (const DetectionSummary& c : candidates)
     {
         ++result.events;

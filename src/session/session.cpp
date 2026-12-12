@@ -39,6 +39,8 @@ QString detectorConfigLine(const char* kind, const DetectionSettings& d, const C
     if (d.releaseSeconds > 0) line += QString(" release_s=%1").arg(d.releaseSeconds, 0, 'g', 6);
     if (d.ignoreAboveShare > 0) line += QString(" ignore_above_share=%1").arg(d.ignoreAboveShare, 0, 'g', 6);
     if (!d.mask.empty()) line += QString(" mask_shapes=%1").arg(d.mask.count());
+    if (d.enhancedFlashes)
+        line += QString(" enhanced_flashes=yes min_flash_score=%1").arg(d.minFlashScore, 0, 'g', 17);
     if (d.stabilizeDetection) line += " stabilize=yes";
     if (d.darkening) line += d.filterLunarArtifacts ? " lunar_artifacts=filter" : " lunar_artifacts=keep";
     if (d.compensateStarDrift) line += " star_drift=yes";
@@ -157,6 +159,7 @@ bool Session::openWatch(QString& error)
     watchIntervalOpen_ = true;
     watchStart_ = std::chrono::steady_clock::now();
     watchFrames_ = 0;
+    watchLimitedFits_ = watchUnsupportedFits_ = 0;
     watchFrameGaps_ = 0;
     watchHasFrameIndex_ = false;
     lastWatchFrameUtc_.reset();
@@ -211,6 +214,9 @@ void Session::closeWatch(const QString& reason, bool resume)
             + QString(" frames=%1 fps=%2 frame_gaps=%3").arg(watchFrames_).arg(fps, 0, 'f', 2).arg(watchFrameGaps_);
         if (watchSourceDropsStart_ && watchSourceDropsLast_ && *watchSourceDropsLast_ >= *watchSourceDropsStart_)
             stopLine += QString(" source_drops=%1").arg(*watchSourceDropsLast_ - *watchSourceDropsStart_);
+        if (watchLimitedFits_ || watchUnsupportedFits_)
+            stopLine += QString(" limited_flash_frames=%1 unsupported_flash_frames=%2")
+                .arg(watchLimitedFits_).arg(watchUnsupportedFits_);
         if (watchStabActiveFrames_ > 0 || watchStabFallbackFrames_ > 0)
             stopLine += QString(" stab_active=%1 stab_fallback=%2").arg(watchStabActiveFrames_).arg(watchStabFallbackFrames_);
         // reason= must stay last because a reason contains spaces.
@@ -717,6 +723,8 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
     guider_.setLiveExposure(sourceInfo.liveExposureSeconds);
     acquiredFrames_.store(0, std::memory_order_relaxed);
     limitedSearchFrames_.store(0, std::memory_order_relaxed);
+    limitedFlashFrames_.store(0, std::memory_order_relaxed);
+    unsupportedFlashFrames_.store(0, std::memory_order_relaxed);
     droppedFrames_.store(0); dropsKnown_.store(false);
     sourceFinished_.store(false);
     { std::lock_guard lock(requestMutex_); manualRequest_.reset(); monitoringRequest_.reset(); cameraTuned_ = false; }
@@ -1511,6 +1519,17 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
             ++watchStabFallbackFrames_;
     }
     capture_.onFrame(published, display, shift);
+    const auto& flash = capture_.detectionSummary().flash;
+    if (flash.limited)
+    {
+        limitedFlashFrames_.fetch_add(1, std::memory_order_relaxed);
+        if (monitoring) ++watchLimitedFits_;
+    }
+    if (flash.unsupported)
+    {
+        unsupportedFlashFrames_.fetch_add(1, std::memory_order_relaxed);
+        if (monitoring) ++watchUnsupportedFits_;
+    }
     if (capture_.detectionSummary().patchSearchLimited)
         limitedSearchFrames_.fetch_add(1, std::memory_order_relaxed);
     if (notifications_.candidatesDetected && !capture_.detectionCandidates().empty())

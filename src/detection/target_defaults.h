@@ -80,7 +80,12 @@
         settings.darkeningShare = 0;
         settings.filterLunarArtifacts = false;
     }
-    if (watch != Watch::MoonFlashes) settings.ignoreAboveShare = 0;
+    if (watch != Watch::MoonFlashes)
+    {
+        settings.ignoreAboveShare = 0;
+        settings.enhancedFlashes = false;
+        settings.minFlashScore = DetectionSettings{}.minFlashScore;
+    }
     if (watchTarget(watch) == Target::Sky)
     {
         // Sky uses its own star estimator and keeps the horizon mask camera-fixed.

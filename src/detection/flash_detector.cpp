@@ -669,6 +669,16 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         // direction's limits and its patches from the frame before.
         const bool limited = static_cast<size_t>(whole.brightPixels) > sparseLimit;
         whole.patchSearchLimited = limited;
+        // Feature-76. Compute optional fits once, before patch protection.
+        // Match by the component's peak so an agreement is one observation.
+        FlashFits fits;
+        if (settings_.enhancedFlashes && !falls && !settings_.compensateStarDrift && settings_.brighteningShare == 0)
+        {
+            whole.flash.unsupported = bayer_ != BayerPattern::None;
+            if (!limited && !whole.flash.unsupported)
+                fits = fitFlashes(frame, settings_.minFlashScore, false);
+            whole.flash.limited = limited || fits.limited;
+        }
         constexpr int kMaxLimbChecksPerFrame = 32;
         int limbChecks = 0;
         const auto checkLimb = [&](DetectionSummary& patch) {
@@ -716,8 +726,9 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 // A piece cut from a large disturbance must never become a
                 // compact candidate simply because its other pixels were omitted.
                 if (incomplete) continue;
-                const bool passes = count >= settings_.minPixels && count <= maxPixels
+                const bool geometry = count <= maxPixels
                     && static_cast<double>(x1 - x0 + 1) * (y1 - y0 + 1) <= maxBoxRatio * count;
+                const bool standard = geometry && count >= settings_.minPixels;
                 const int peakRx = static_cast<int>(peakAt % static_cast<size_t>(width_));
                 const int peakRy = static_cast<int>(peakAt / static_cast<size_t>(width_));
                 const int nx0 = std::clamp(x0 + view.nativeDx, 0, width_ - 1);
@@ -726,6 +737,18 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 const int ny1 = std::clamp(y1 + view.nativeDy, 0, height_ - 1);
                 DetectionSummary measured = whole;
                 measured.change = change;
+                if (geometry && !fits.peaks.empty())
+                {
+                    for (const auto& fit : fits.peaks)
+                    {
+                        if (fit.x != peakRx + nativeDx_ || fit.y != peakRy + nativeDy_) continue;
+                        measured.flash.score = fit.score;
+                        measured.flash.width = fit.width;
+                        measured.flash.enhancedOnly = !standard;
+                        break;
+                    }
+                }
+                const bool passes = standard || measured.flash.enhancedOnly;
                 measured.passed = passes;
                 measured.brightPixels = count;
                 measured.boxX = nx0; measured.boxY = ny0;

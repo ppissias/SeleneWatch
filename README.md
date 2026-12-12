@@ -169,6 +169,8 @@ Small meteoroids hit the Moon all the time. On the part of the Moon lit only fai
 
 SeleneWatch tests each pixel against its own noise, so a faint flash on the dark side is noticed, while the bright sunlit side and the glare beside it are left out. Auto-tune sets the camera for the faint earthshine and measures the faintest flash that would be caught, by adding a marked test flash to the real frames. Guiding and the automatic end of the session work as for shadows.
 
+For smaller spots, try [Enhanced flash detection (experimental)](MANUAL.md#enhanced-flash-detection-experimental). It checks whether the light around a bright pixel looks like a compact flash. It starts off. It can add false triggers, so compare a recording with it off and on before using it at the telescope.
+
 Open a flash in the nightly report to see the marked trigger frame, its native-sample light curve, an automatic offline lunar plate solve on the stacked earthshine frame against bundled NASA LRO/LOLA maps (with optional on-click SkySolver online fallback), measured provenance and CSV exports for another station or external calibration. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
 
 <p align="center">

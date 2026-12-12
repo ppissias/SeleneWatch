@@ -122,6 +122,9 @@ private:
     QDoubleSpinBox* referenceTime_;
     QDoubleSpinBox* minimumNoise_;
     QCheckBox* oneFrame_;
+    QCheckBox* enhancedFlashes_;
+    QLabel* flashScoreLabel_;
+    QDoubleSpinBox* flashScore_;
     QCheckBox* stabilize_;
     QCheckBox* filterLunarArtifacts_;
     QCheckBox* compensateStarDrift_;

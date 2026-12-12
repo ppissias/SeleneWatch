@@ -54,6 +54,22 @@ enum class StabilizationSource { None, IsolatedDisk, GuidingBox, AutoPatch };
     return "none";
 }
 
+// Feature-76. Evidence at the trigger frame. A zero score means no
+// qualifying fit. The width is the best template FWHM in camera pixels.
+struct FlashEvidence
+{
+    double score{};
+    int width{};
+    bool enhancedOnly{};
+    bool limited{};
+    bool unsupported{};
+    [[nodiscard]] const char* method() const
+    {
+        if (enhancedOnly) return "enhanced";
+        return score > 0 ? "standard+enhanced" : "standard";
+    }
+};
+
 // Measurements of one frame in native ADU and per-pixel noise units.
 struct DetectionSummary
 {
@@ -119,6 +135,7 @@ struct DetectionSummary
     int stabilizationLockY{0};
     int stabilizationLockWidth{0};
     int stabilizationLockHeight{0};
+    FlashEvidence flash;
 };
 
 // A compact reading for the live history plot, on the source's interval clock.

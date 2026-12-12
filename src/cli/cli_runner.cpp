@@ -313,6 +313,12 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
             c.changeKind = changeKindName(s.change);
             c.pixels = s.brightPixels;
             c.peakSigma = s.peakSigma;
+            if (watch == Watch::MoonFlashes)
+            {
+                c.flashMethod = s.flash.method();
+                c.flashScore = s.flash.score;
+                c.flashWidth = s.flash.width;
+            }
             c.noiseFloorAdu = s.noiseFloor;
             c.peakX = s.peakX;
             c.peakY = s.peakY;
@@ -393,6 +399,8 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
 
     result.framesProcessed = session.acquiredFrames();
     result.limitedFrames = session.limitedSearchFrames();
+    result.limitedFlashFrames = session.limitedFlashFrames();
+    result.unsupportedFlashFrames = session.unsupportedFlashFrames();
     session.stop(sourceError.isEmpty() ? "source ended" : "source failure");
     if (!opts.scanOnly)
     {
@@ -443,6 +451,7 @@ int runProfilesCommand(const CliOptions& opts, QTextStream& out)
                 << "  pixels=" << p.settings.minPixels << ".." << p.settings.patchMaxPixels()
                 << "  box_ratio=" << QString::number(p.settings.patchMaxBoxRatio(), 'g', 6)
                 << "  " << (p.settings.oneFrame ? "1-frame" : "2-frame");
+            if (p.settings.enhancedFlashes) out << "  min_flash_score=" << p.settings.minFlashScore;
             if (p.hasMask) out << "  mask=yes";
             out << "\n";
             ++total;

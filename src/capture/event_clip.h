@@ -59,6 +59,7 @@ struct ClipTrigger
     bool requestSourceTimeKnown{true};
     bool fallbackTiming{false};
     std::chrono::nanoseconds intervalTime{};
+    FlashEvidence flash;
 };
 
 // A patch or large change in the clip that reached the release limit and

@@ -34,7 +34,7 @@ struct FrameShift
     bool referenceReset{false};
 };
 
-// A diagnostic fit on native camera intensities (one per pixel). Width is the
+// A flash fit on native camera intensities (one per pixel). Width is the
 // Gaussian FWHM in pixels. The score is a fit statistic, not a probability.
 struct FlashFit
 {
@@ -42,8 +42,8 @@ struct FlashFit
     double score{};
 };
 
-// Supplemental one-frame peaks only. The offline probe counts these separately
-// from ordinary candidates and records any frames that exceeded the fit budget.
+// Fits on one frame and whether the peak budget limited the search.
+// The offline comparison omits already admitted patches.
 struct FlashFits
 {
     std::vector<FlashFit> peaks;
@@ -127,6 +127,7 @@ public:
     [[nodiscard]] static size_t workingBytes(size_t pixels, const DetectionSettings& settings);
 
 private:
+    [[nodiscard]] FlashFits fitFlashes(const Frame& frame, double minimumScore, bool supplementalOnly) const;
     bool analyzeFrame(const Frame& frame, DetectionDisplayRequest display, FrameShift shift, const Frame* previous);
     FramePtr previousFrame_;
     DetectionSettings settings_;

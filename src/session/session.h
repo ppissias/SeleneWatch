@@ -252,6 +252,8 @@ public:
 
     // Safe from any thread.
     [[nodiscard]] uint64_t acquiredFrames() const;
+    [[nodiscard]] uint64_t limitedFlashFrames() const { return limitedFlashFrames_.load(std::memory_order_relaxed); }
+    [[nodiscard]] uint64_t unsupportedFlashFrames() const { return unsupportedFlashFrames_.load(std::memory_order_relaxed); }
     [[nodiscard]] uint64_t limitedSearchFrames() const { return limitedSearchFrames_.load(std::memory_order_relaxed); }
     [[nodiscard]] std::optional<uint64_t> droppedFrames() const;
     [[nodiscard]] size_t bufferSize() const;
@@ -287,6 +289,7 @@ private:
     std::chrono::steady_clock::time_point watchStart_{};
     // Source thread: per-monitoring-interval stream health and active detector config.
     uint64_t watchFrames_{0};
+    uint64_t watchLimitedFits_{0}, watchUnsupportedFits_{0};
     uint64_t watchFrameGaps_{0};
     bool watchHasFrameIndex_{false};
     std::optional<std::chrono::system_clock::time_point> lastWatchFrameUtc_;
@@ -357,6 +360,7 @@ private:
     std::chrono::steady_clock::time_point lastPreviewTime_{};
     std::atomic<uint64_t> acquiredFrames_{0};
     std::atomic<uint64_t> limitedSearchFrames_{0};
+    std::atomic<uint64_t> limitedFlashFrames_{0}, unsupportedFlashFrames_{0};
     std::atomic<uint64_t> droppedFrames_{0};
     std::atomic<bool> dropsKnown_{false};
     std::atomic<bool> sourceFinished_{false};

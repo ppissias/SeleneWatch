@@ -119,6 +119,8 @@ bool loadJsonConfig(const QString& configPath, Watch watch, DetectionSettings& d
     alias("max_box_ratio", "maxPatchBoxRatio");
     alias("max_dark_box_ratio", "maxDarkBoxRatio");
     alias("one_frame", "oneFrame");
+    alias("enhanced_flashes", "enhancedFlashes");
+    alias("min_flash_score", "minFlashScore");
     alias("ref_time", "referenceTimeConstantSeconds");
     alias("min_noise_adu", "minNoiseAdu");
     alias("ignore_above", "ignoreAboveShare");
@@ -305,6 +307,8 @@ QString cliUsageText()
         "  --min-pixels <n>           Minimum connected patch area in pixels.\n"
         "  --max-pixels <n>           Maximum patch area (dark patch max for crossings).\n"
         "  --max-box-ratio <r>        Maximum bounding-box / pixel-count ratio.\n"
+        "  --enhanced-flashes / --no-enhanced-flashes  Experimental spatial fits (Flashes only).\n"
+        "  --min-flash-score N       Minimum fit score (default 20, independent of K).\n"
         "  --one-frame / --two-frame  Trigger on one passing frame or two consecutive frames.\n"
         "  --ref-time <sec>           Background reference learning time constant (seconds).\n"
         "  --min-noise-adu <adu>      Minimum per-pixel noise floor in ADU.\n"
@@ -619,6 +623,17 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
             if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
             out.maxBoxRatio = v;
         }
+        else if (flag == "--enhanced-flashes" || flag == "--no-enhanced-flashes")
+        {
+            if (!rejectInline()) return false;
+            out.enhancedFlashes = flag == "--enhanced-flashes";
+        }
+        else if (flag == "--min-flash-score")
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            out.minFlashScore = v;
+        }
         else if (flag == QStringLiteral("--one-frame"))
         {
             if (!rejectInline()) return false;
@@ -887,6 +902,11 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
         error = QStringLiteral("--darkening-share is only valid for --watch crossings.");
         return false;
     }
+    if ((opts.enhancedFlashes || opts.minFlashScore) && opts.watch != Watch::MoonFlashes)
+    {
+        error = QStringLiteral("Enhanced flash options are only valid for --watch flashes.");
+        return false;
+    }
     if (opts.filterLunarArtifacts && opts.watch != Watch::MoonShadows)
     {
         error = QStringLiteral("Lunar artifact filtering is only available for the crossings watch.");
@@ -918,6 +938,8 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
         else detection.maxPatchBoxRatio = *opts.maxBoxRatio;
     }
     if (opts.oneFrame) detection.oneFrame = *opts.oneFrame;
+    if (opts.enhancedFlashes) detection.enhancedFlashes = *opts.enhancedFlashes;
+    if (opts.minFlashScore) detection.minFlashScore = *opts.minFlashScore;
     if (opts.refTimeSeconds) detection.referenceTimeConstantSeconds = *opts.refTimeSeconds;
     if (opts.minNoiseAdu) detection.minNoiseAdu = *opts.minNoiseAdu;
     if (opts.ignoreAboveShare) detection.ignoreAboveShare = *opts.ignoreAboveShare;

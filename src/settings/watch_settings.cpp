@@ -82,6 +82,11 @@ QVariantMap detectionFields(const DetectionSettings& settings, Watch watch)
         fields.insert("brighteningShare", settings.brighteningShare);
         fields.insert("releaseSeconds", settings.releaseSeconds);
     }
+    if (watch == Watch::MoonFlashes)
+    {
+        fields.insert("enhancedFlashes", settings.enhancedFlashes);
+        fields.insert("minFlashScore", settings.minFlashScore);
+    }
     // Feature-49: this oneFrame was saved by a version whose shadows watch
     // starts with one-frame triggers, so it is the observer's own choice.
     if (watch == Watch::MoonShadows)
@@ -102,6 +107,11 @@ DetectionSettings readDetectionFields(const QVariantMap& fields, Watch watch)
     whole("minPixels", settings.minPixels);
     whole("maxPixels", settings.maxPixels);
     flag("oneFrame", settings.oneFrame);
+    if (watch == Watch::MoonFlashes)
+    {
+        flag("enhancedFlashes", settings.enhancedFlashes);
+        real("minFlashScore", settings.minFlashScore);
+    }
     real("maxPatchBoxRatio", settings.maxPatchBoxRatio);
     real("referenceTimeConstantSeconds", settings.referenceTimeConstantSeconds);
     real("minNoiseAdu", settings.minNoiseAdu);
