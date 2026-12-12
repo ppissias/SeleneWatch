@@ -105,11 +105,21 @@ struct Sky
     }
 };
 
-// A trail's frames and the box its light falls in.
+// The same three-pixel-wide segment is used for painting and scoring each step.
 struct Trail
 {
     int first{-1};
-    int left{0}, top{0}, right{0}, bottom{0};
+    int left{0}, top{0};
+
+    bool matches(const DetectionSummary& candidate, int position) const
+    {
+        const int step = position - first;
+        if (first < 0 || step < 0 || step >= kTrailFrames || candidate.change != ChangeKind::Rise)
+            return false;
+        const int row = candidate.peakY - top;
+        const int column = candidate.peakX - left - 20 * step - row;
+        return row >= 0 && row < 16 && column >= 0 && column < 3;
+    }
 };
 
 void drawTrail(Frame& frame, const Trail& trail, int step)
@@ -123,6 +133,8 @@ void drawTrail(Frame& frame, const Trail& trail, int step)
 struct Count
 {
     int falseCandidates{0};
+    int searched{}, limited{};
+    double detectorMs{};
     std::vector<bool> trails = std::vector<bool>(kTrailSeconds.size(), false);
     int locked{0};
 };
@@ -131,14 +143,16 @@ struct Count
 
 int runStarDriftProbe(const QStringList& args)
 {
-    if (args.size() < 4 || args.size() > 6)
-        throw std::invalid_argument("usage: SeleneWatchProbe star-drift INPUT OUTPUT.json [STARS_DRIFT [FRAME_LIMIT]]");
-    const bool stars = args.size() >= 5;
+    const bool slow = args.last() == "--slow";
+    const auto positional = args.size() - (slow ? 1 : 0);
+    if (positional < 4 || positional > 6)
+        throw std::invalid_argument("usage: SeleneWatchProbe star-drift INPUT OUTPUT.json [STARS_DRIFT [FRAME_LIMIT]] [--slow]");
+    const bool stars = positional >= 5;
     const double drift = stars ? args[4].toDouble() : 0;
     std::string error;
     auto reader = openRecordingReader(std::filesystem::path(args[2].toStdWString()), 30, error);
     if (!reader) throw std::runtime_error(error);
-    const int count = args.size() == 6 ? std::min(reader->frameCount(), args[5].toInt()) : reader->frameCount();
+    const int count = positional == 6 ? std::min(reader->frameCount(), args[5].toInt()) : reader->frameCount();
     if (count < 2) throw std::runtime_error("the recording needs at least two frames");
     QFile report(args[3]);
     if (!report.open(QIODevice::WriteOnly | QIODevice::NewOnly))
@@ -157,16 +171,14 @@ int runStarDriftProbe(const QStringList& args)
     {
         Trail trail;
         for (int i = 0; i < count; ++i)
-            if (secondsAt(i) >= kTrailSeconds[k]) { trail.first = i; break; }
+            if (secondsAt(i) >= kTrailSeconds[k] + (slow ? 10 : 0)) { trail.first = i; break; }
         if (trail.first < 0 || trail.first + kTrailFrames > count || !stars) trail.first = -1;
         trail.left = frame->width / 4 + static_cast<int>(k) * frame->width / 6;
         trail.top = frame->height / 4 + static_cast<int>(k) * frame->height / 6;
-        trail.right = trail.left + 20 * (kTrailFrames - 1) + 18;
-        trail.bottom = trail.top + 16;
         trails.push_back(trail);
     }
 
-    DetectionSettings settings = defaultDetectionSettings(Watch::Sky);
+    DetectionSettings settings = defaultDetectionSettings(slow ? Watch::SkySlow : Watch::Sky);
     FlashDetector ordinary(settings);
     settings.compensateStarDrift = true;
     FlashDetector compensated(settings);
@@ -208,18 +220,20 @@ int runStarDriftProbe(const QStringList& args)
             ++errorFrames;
         }
         const auto score = [&](FlashDetector& detector, const FrameShift& shift, Count& tally) {
+            const auto begin = std::chrono::steady_clock::now();
             detector.analyze(*frame, {}, shift);
+            detector.updateReference(*frame);
+            tally.detectorMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+            tally.searched += detector.summary().ready && !detector.summary().patchSearchLimited;
+            tally.limited += detector.summary().patchSearchLimited;
             for (const auto& candidate : detector.candidates())
             {
                 bool trail = false;
                 for (size_t k = 0; k < trails.size(); ++k)
-                    if (trails[k].first >= 0 && i >= trails[k].first && i <= trails[k].first + kTrailFrames
-                        && candidate.peakX >= trails[k].left - 10 && candidate.peakX <= trails[k].right + 10
-                        && candidate.peakY >= trails[k].top - 10 && candidate.peakY <= trails[k].bottom + 10)
+                    if (trails[k].matches(candidate, i))
                         trail = tally.trails[k] = true;
                 if (!trail && t >= kStartupSeconds) ++tally.falseCandidates;
             }
-            detector.updateReference(*frame);
         };
         score(ordinary, {}, before);
         score(compensated, step.shift, after);
@@ -240,9 +254,11 @@ int runStarDriftProbe(const QStringList& args)
         {"file", args[2]}, {"frames", count}, {"seconds", seconds},
         {"width", frame->width}, {"height", frame->height}, {"format", pixelFormatName(frame->format)},
         {"bayer", frame->bayer != BayerPattern::None}, {"syntheticStars", stars}, {"starDriftPxPerS", drift},
-        {"trailsPlaced", placed},
-        {"off", QJsonObject{{"falseCandidates", before.falseCandidates}, {"trailsFound", found(before)}}},
+        {"trailsPlaced", placed}, {"slow", slow},
+        {"off", QJsonObject{{"falseCandidates", before.falseCandidates}, {"trailsFound", found(before)},
+            {"searchedFrames", before.searched}, {"limitedFrames", before.limited}, {"detectorMsPerFrame", before.detectorMs / count}}},
         {"on", QJsonObject{{"falseCandidates", after.falseCandidates}, {"trailsFound", found(after)},
+            {"searchedFrames", after.searched}, {"limitedFrames", after.limited}, {"detectorMsPerFrame", after.detectorMs / count},
             {"lockedFrames", after.locked}, {"meanReportedSpeedPxPerS", after.locked ? speedSum / after.locked : 0.0},
             {"trackerMsPerFrame", trackerMs / count}}},
     };

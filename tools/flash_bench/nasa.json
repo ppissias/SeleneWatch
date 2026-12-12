@@ -1,0 +1,10 @@
+{
+  "fallbackFps": 30,
+  "k": 8,
+  "minPixels": 8,
+  "ignoreAbove": 0,
+  "refTime": 2,
+  "stabilize": true,
+  "warmup": true,
+  "windows": []
+}

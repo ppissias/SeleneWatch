@@ -1,0 +1,13 @@
+{
+  "fallbackFps": 49.26,
+  "k": 5,
+  "minPixels": 8,
+  "ignoreAbove": 0,
+  "refTime": 2,
+  "stabilize": true,
+  "warmup": true,
+  "windows": [
+    {"atFrame": 1010, "x": 106, "y": 139, "frames": 1, "fwhm": 3, "amplitudes": [1, 100]},
+    {"atFrame": 1011, "x": 60, "y": 90, "frames": 1, "fwhm": 3, "amplitudes": [1, 100]}
+  ]
+}

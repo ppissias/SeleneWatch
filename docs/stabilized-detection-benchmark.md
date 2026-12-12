@@ -1,5 +1,7 @@
 # Feature-50 Stage 1 Benchmark — Runtime Sub-Pixel Stabilized Detection
 
+**Historical scoring note, 12 December 2026.** The recording benchmark below credited any trigger on an injected frame and could credit the same injection twice. Use the [new baseline](detector-baseline.md) for comparisons. The revised recording probe requires a new peak on a pixel changed in the intended direction and counts each injection once.
+
 *Measured on 24 November 2026 on a Windows x64 Release build (`out/build/release/SeleneWatchProbe.exe stabilize-bench`), using the real `FlashDetector` (`src/detection/flash_detector.cpp`) with optional zero-copy shifted sampling (`ShiftMode::Off`, `Integer`, `Subpixel`) and `recenterReference`.*
 
 This benchmark evaluates both **detection benefit** (quietness, peak-sigma reduction, and event recovery) and **computational cost** (Release x64 ms/frame) before implementing Stage 2 (UI checkbox and `Session` wiring). It replaces the earlier 14 November 2026 integer-only prototype ([registration experiment](registration-experiment.md)), which ran on the older whole-frame-hold detector.

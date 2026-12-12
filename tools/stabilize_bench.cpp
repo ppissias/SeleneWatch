@@ -886,7 +886,7 @@ int runRecordingBench(const QStringList& args)
         std::vector<double> noiseFloors;
         std::vector<double> detMs;
         // Injection recovery tracking
-        int injectedCount{0};
+        int lastRecovered{-1};
         int recoveredCount{0};
     };
 
@@ -979,12 +979,14 @@ int runRecordingBench(const QStringList& args)
 
         // Apply optional synthetic injection at target-fixed coordinate (cx + dx, cy + dy).
         int activeInjIdx = -1;
+        std::optional<Frame> original;
         for (size_t idx = 0; idx < injections.size(); ++idx)
         {
             const auto& inj = injections[idx];
             if (i >= inj.startFrame && i < inj.startFrame + inj.duration)
             {
                 activeInjIdx = static_cast<int>(idx);
+                original = frame;
                 const double tx = std::clamp(inj.cx + st.dx, 8.0, frame.width - 9.0);
                 const double ty = std::clamp(inj.cy + st.dy, 8.0, frame.height - 9.0);
                 if (injectFlash) paintFlash(frame, tx, ty, 1.5, inj.amp);
@@ -1028,7 +1030,25 @@ int runRecordingBench(const QStringList& args)
                         ++rs.postSettlingTriggers;
                         if (rs.triggerFrames.size() < 30) rs.triggerFrames.push_back(i);
                     }
-                    if (activeInjIdx >= 0) ++rs.recoveredCount;
+                    // Credit each injection once, only for a new patch whose peak
+                    // actually changed in the intended direction on this frame.
+                    if (original && rs.lastRecovered != activeInjIdx)
+                    {
+                        for (const auto& candidate : rs.det->candidates())
+                        {
+                            if (candidate.onsetFrameIndex < static_cast<uint64_t>(injections[activeInjIdx].startFrame))
+                                continue;
+                            const float delta = readPixel(frame, candidate.peakX, candidate.peakY)
+                                - readPixel(*original, candidate.peakX, candidate.peakY);
+                            if (injectFlash ? candidate.change == ChangeKind::Rise && delta > 0
+                                            : candidate.change == ChangeKind::Fall && delta < 0)
+                            {
+                                rs.lastRecovered = activeInjIdx;
+                                ++rs.recoveredCount;
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
