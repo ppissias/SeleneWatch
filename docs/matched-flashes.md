@@ -27,7 +27,7 @@ The [fit](../src/detection/flash_match.cpp) runs between analysis and reference 
 
 Interpolate the learned reference onto native camera pixels. This avoids counting a hot pixel spread by alignment as several measurements. Weight by inverse pixel noise and project a constant, two slopes and two reference gradients out of the residual and each Gaussian template. Compare 2, 3 and 4 pixel full widths at half maximum (FWHM). A candidate needs a central residual of at least 3 noise units and four or more samples at 2.5 in the central 3 × 3, with support along both axes.
 
-A positive spot must explain at least 60% of the remaining energy and improve the fit more than a single-pixel impulse. The score divides the normalized template response by the larger of one and the residual RMS estimated with 75 degrees of freedom. Overlapping fits within the larger FWHM keep the strongest. The score is empirical. It has no calibrated false-alarm probability. A flash entirely below K still has no seed.
+A positive spot must explain at least 60% of the remaining energy and improve the fit more than a single-pixel impulse. The score divides the normalized template response by the larger of one and the residual RMS estimated with 75 degrees of freedom. Overlapping fits within the larger FWHM keep the strongest. The score is empirical. It has no calibrated false-alarm probability. A flash entirely below K still has no seed. The [below-K experiment](faint-flashes.md) tested a separate search for these spots.
 
 ## Injection results
 

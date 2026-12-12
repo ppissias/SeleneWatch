@@ -694,6 +694,8 @@ The work below is proposed. Start with independent flash validation. Keep the pr
 
 ### 2. Flashes — investigate remaining misses offline
 
+**First comparison complete, 12 December 2026.** The [below-K experiments](docs/faint-flashes.md) found 92 of 155 missed injections stayed below K. A second search at score 20 recovered none of those 92. A known-location check found no gain from increasing the search budget. Keep the current defaults. The next comparison should isolate fit rejection reasons and test evidence combined across exposures before individual frame cuts.
+
 - Separate misses with no pixel above K from those rejected by the fit, mask, ceiling, alignment or learning. The present fit requires an above-K seed. Compare a bounded search for fainter peaks against the current option at a matched false-event rate. Test different spot widths, subpixel centres and signals split across consecutive exposures. Keep one-frame flashes in the tests.
 - Measure false responses near the glare boundary, sharp lunar detail, single-pixel defects and imperfect registration. Check residuals around lock loss and reacquisition, including newly exposed terrain. Try local noise or alignment uncertainty estimates only where the measurements identify a failure. Keep the standard detector available when additional work reaches its limit.
 
