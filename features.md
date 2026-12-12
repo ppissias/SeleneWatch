@@ -14,6 +14,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep lunar and planetary targets centred on tracking alt-azimuth mounts despite field rotation and changing axis geometry | Draft |
 | [Feature-73 — Measure an area: a histogram for a box you draw, and the Moon's phase](#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase) | Read the earthshine, sunlit terrain or sky level on the area that matters, in every mode, without changing what the camera records | Proposed |
 | [Feature-75 — The clip overview reads the detector's own patches](#feature-75--the-clip-overview-reads-the-detectors-own-patches) | Take a clip's duration, motion and group from what the detector measured on each frame, instead of a second model learned from the clip alone | Proposed for the next release |
+| [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate enhanced flashes, then investigate remaining misses, Shadows and both Sky watches | Proposed experiments |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -679,6 +680,33 @@ Reasons 1 and 2 are about what is recorded, not about needing a second model. Th
 - **On real data:** the three clips of the 11 December session (`session-20261211-061527-733`) give Brief, at the blip, with the detector's σ in the caption. A real meteor or satellite clip from the archive keeps its Moving group and speed.
 
 ---
+## Feature-76 — Detector follow-up
+
+**Status on 12 December 2026.** The [baseline and alignment work](docs/detector-baseline.md#phase-2-comparison-12-december-2026) and [experimental flash option](docs/matched-flashes.md#feature-76-integrated-test) are complete. A second alignment patch recovered the missed candidate at frame 81 of `FDS_moon_2.avi` with warm-up enabled. Enhanced detection at score 20 recovered 149 of 304 injected spots against 121 with the switch off. The score was chosen after looking at controls. The number of independent observing hours is still too small to establish the false alarm rate.
+
+The work below is proposed. Start with independent flash validation. Keep the production defaults until the evidence for each watch has been reviewed separately.
+
+### 1. Flashes — validate the existing option
+
+- Freeze K, the area limits, score 20, alignment and confirmation before opening a held-out set of whole nights. Replay identical frames with the option off and on. Include different cameras, image scales, lunar phases, seeing, drift, hot pixels and glare. Keep the known positives as regression checks. Count independent events, group repeat triggers, and review additional and missed clips without showing which method found them. Keep unresolved events separate.
+- Compare false events per searched hour with uncertainty, the fraction of time actually searched, known events recovered, and injected recovery by brightness, width and duration. Record warm-up, lock losses, limited patch searches, fit limits and unsupported Bayer input. Repeated or ping-pong clips can exercise timing and injections but add no independent hours.
+- Run a live camera at representative frame rates and regions of interest with alignment and clip writing active. Compare Feature-77 load, frame time, delivered FPS, gaps, SDK drops and unsaved clips with the option off and on. Check pixels and timestamps. Require a reproducible recovery gain, no lost standard events and enough independent controls to rule out an unacceptable increase in false alarms before considering a default change. Agree the tolerable rate and required observing time before evaluating those controls.
+
+### 2. Flashes — investigate remaining misses offline
+
+- Separate misses with no pixel above K from those rejected by the fit, mask, ceiling, alignment or learning. The present fit requires an above-K seed. Compare a bounded search for fainter peaks against the current option at a matched false-event rate. Test different spot widths, subpixel centres and signals split across consecutive exposures. Keep one-frame flashes in the tests.
+- Measure false responses near the glare boundary, sharp lunar detail, single-pixel defects and imperfect registration. Check residuals around lock loss and reacquisition, including newly exposed terrain. Try local noise or alignment uncertainty estimates only where the measurements identify a failure. Keep the standard detector available when additional work reaches its limit.
+
+### 3. Shadows — measure moving silhouettes
+
+- Replace the [historical probe](docs/detector-baseline.md#shadows) comparison with paired controls using production alignment and injections into native frames before registration. Vary contrast, size, velocity, exposure blur and distance to the limb. Repeat the marginal frame 60 case and the [real ISS crossing](docs/detector-baseline.md#shadows-and-sensitivity-to-the-noise-estimate) at frames 583–594.
+- Compare the current dark-patch and limb tests with motion along a short path. Check real ingress and egress, seeing, guide corrections and exposed strips. Score whole transits recovered, first detection delay, missed single-frame crossings and false events per searched hour. Review unchecked limb cases separately.
+
+### 4. Fast and Slow Sky — validate each exposure regime
+
+- Extend the [synthetic drift comparison](docs/detector-baseline.md#fast-and-slow-sky) to real star fields with changing sky brightness, clouds, rotation, hot pixels and interrupted drift lock. Pair drift compensation off and on. Inject trails before alignment with realistic exposure blur, including trails crossing stars and frame boundaries.
+- For Fast Sky compare sensitivity to short faint streaks and isolated flashes. For Slow Sky test longer trails, slow changes, reference learning and rearming. Measure recovery by speed and brightness, duplicate triggers, lost coverage and false events per searched hour separately for each watch. Evaluate a line or motion test offline if the controls show a benefit.
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.

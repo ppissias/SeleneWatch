@@ -4,6 +4,8 @@
 
 **Offline results.** At a score of 20 the offline comparison recovered 149 of 304 injected spots, up from 121, with zero extra peaks in the controls tested. The largest gain was for spots two pixels wide, from 13 to 32 out of 58. The separate long NELIOTA recording gained only two recoveries, both at the highest amplitude. We still need independent observing nights to measure false alarms.
 
+See the [Feature-76 follow-up plan](../features.md#feature-76--detector-follow-up) for independent validation and the next detector experiments.
+
 ## Reproduce the comparison
 
 Use the Windows x64 Release probe from the repository root with a fresh report name. The underlying detection and alignment code is from `7c0863a`.

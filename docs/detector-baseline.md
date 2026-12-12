@@ -2,7 +2,9 @@
 
 Windows x64 Release, detector at `94e5636`. These measurements use the manual probes. The live detector, defaults, evidence writer and input files are unchanged.
 
-**First priority for the next comparison** is the flash at frame 81 of `FDS_moon_2.avi`. With alignment on, the detector searched only frame 61 of 93. Lock loss at 62 and reacquisition at 67 each restarted learning. The detector missed the flash during warm-up. With alignment off it searched 32 frames and triggered at 81. With alignment on and warm-up disabled for diagnosis it searched 90 and triggered at 81. Both detections were within two pixels per axis of (163, 946).
+The [Phase 2 results](#phase-2-comparison-12-december-2026) below resolve the first alignment issue. See [Feature-76 follow-up](../features.md#feature-76--detector-follow-up) for the open experiments across all watches.
+
+**First priority at baseline** is the flash at frame 81 of `FDS_moon_2.avi`. With alignment on, the detector searched only frame 61 of 93. Lock loss at 62 and reacquisition at 67 each restarted learning. The detector missed the flash during warm-up. With alignment off it searched 32 frames and triggered at 81. With alignment on and warm-up disabled for diagnosis it searched 90 and triggered at 81. Both detections were within two pixels per axis of (163, 946).
 
 The [stabilizer](../src/session/frame_stabilizer.cpp#L478) requests both resets. [Session](../src/session/session.cpp#L1340) applies them and the [detector](../src/detection/flash_detector.cpp#L317) clears its learned time. Compare a carefully validated transition back to a usable reference with the current restart. Keep the protection against firing on newly exposed terrain. This result gives no basis for globally disabling warm-up.
 
