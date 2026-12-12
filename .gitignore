@@ -28,8 +28,11 @@ CMakeLists.txt.user*
 Thumbs.db
 .DS_Store
 
-# Local real-recording test fixtures (copied from archive; never committed)
-test_data/
+# Local real-recording fixtures and generated recordings are not committed.
+test_data/*
+!test_data/extended/
+test_data/extended/*
+!test_data/extended/manifest.json
 
 # Workstation-specific setup notes
 /local environment.txt

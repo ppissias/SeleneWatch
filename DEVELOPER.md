@@ -275,6 +275,10 @@ Run `python tools/prepare_flash170201_replay.py` to prepare `test_data/Flash1702
 
 The `cli` suite checks each file when present. The original uses the short-recording fallback and disables warm-up to reach frames 50 and 51. The padded replay uses 12-second auto-tune and normal warm-up. It must choose K=5 and trigger on frames 1010 and 1011. Both scans set the 49.26 fps fallback rate and turn off the brightness ceiling for this crop. Each scan must save one clip and an evidence report in a temporary directory. The padded clip must carry the test-source mark. Missing fixtures are reported as skipped. The regression uses local files only.
 
+#### Extended NASA and NELIOTA detector recordings
+
+With the NASA impact SER and `neliota/FDS_moon_2.avi` present under `test_data/`, run `python tools/extend_detector_recordings.py`. It creates background and single-original-flash variants under `test_data/extended/`; `manifest.json` records source frames, event locations, cadence, synthetic timestamps, hashes and pixel-verification results. The generated SER files remain local and are not committed. The original short NELIOTA AVI remains untouched as a separate regression case. The generator refuses to replace existing outputs.
+
 #### Earthshine crescent with glare (Feature-74)
 
 The source is one image series from the earthshine telescope of the Danish Meteorological Institute at Mauna Loa: Peter Thejll, Hans Gleisner and Chris Flynn, *Lunar images using Earthshine telescopes*, Mendeley Data, version 1, 21 November 2016, [doi:10.17632/67tyxkj4sh.1](https://doi.org/10.17632/67tyxkj4sh.1), released under CC0 1.0. The file used is `2456045.7861532MOON_B_AIR.fits.gz`:

@@ -1,0 +1,234 @@
+{
+  "purpose": "Extended lossless TEST DATA for SeleneWatch detector development.",
+  "generated_by": "tools/extend_detector_recordings.py",
+  "regeneration_command": "python tools/extend_detector_recordings.py",
+  "original_recordings_modified": false,
+  "artificial_flashes_or_shadows_injected": false,
+  "synthetic_timestamps": {
+    "epoch_utc": "2000-01-01T00:00:00Z",
+    "rate": "100 ns SER ticks",
+    "formula": "Use the source's exact constant SER tick step when present; otherwise epoch_ticks + round(frame_index * 10,000,000 * fps_den / fps_num).",
+    "strictly_monotonic": true
+  },
+  "ping_pong_rule": "Each cycle visits start..end, then end-1..start+1; the terminal forward pass starts at start. Adjacent reversal frames are never duplicated.",
+  "sources": {
+    "nasa": {
+      "path": "test_data/nasa/nasa_msfc_lunar_impact_20130317.ser",
+      "sha256": "de4388833b8cf0d9bfb2bf4b4898e5d995a45a153b2ab8789e27b664039b6761",
+      "format": "SER, original has one per-frame timestamp trailer",
+      "dimensions": [
+        948,
+        602
+      ],
+      "pixel_format": "monochrome 8-bit",
+      "bayer_pattern": null,
+      "frame_count": 244,
+      "cadence_hz": "10000000/333333",
+      "cadence_basis": "The source trailer has a constant 333333-tick interval (100 ns ticks); the established detector fallback is nominal 30 fps.",
+      "documented_event_locations": {
+        "flash_onset_source_frame": 125,
+        "benchmark_candidate_frames": [
+          125,
+          127
+        ],
+        "evidence": "docs/detector-baseline.md"
+      }
+    },
+    "neliota": {
+      "path": "test_data/neliota/FDS_moon_2.avi",
+      "sha256": "42c777f9dead3b4139e2173d7cc4fea5dd1d5f6fbe08b9a5fb421828ef48a5aa",
+      "format": "AVI BI_RGB, uncompressed 8-bit grayscale with identity palette",
+      "dimensions": [
+        1080,
+        1280
+      ],
+      "pixel_format": "monochrome 8-bit",
+      "bayer_pattern": null,
+      "frame_count": 93,
+      "cadence_hz": "30/1",
+      "documented_event_locations": {
+        "flash_source_frame": 81,
+        "alignment_lock_loss_source_frame": 62,
+        "alignment_reacquisition_source_frame": 67,
+        "evidence": "docs/detector-baseline.md"
+      },
+      "regression_case": {
+        "path": "test_data/neliota/FDS_moon_2.avi",
+        "status": "Original short recording retained untouched as a separate regression case."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "path": "test_data/extended/nasa_impact_background_20s.ser",
+      "sha256": "49a89d0d28007142eed23f4e364fa89ee6dd733fcf60a392d456d43e47202042",
+      "container": "SER",
+      "marked_test_data": true,
+      "dimensions": [
+        948,
+        602
+      ],
+      "pixel_format": "monochrome 8-bit",
+      "bayer_pattern": null,
+      "frame_cadence_hz": "10000000/333333",
+      "frame_count": 621,
+      "recording_duration_seconds": 20.666646,
+      "synthetic_timestamp_epoch_utc": "2000-01-01T00:00:00Z",
+      "timestamp_unit": "100 ns SER ticks",
+      "timestamps_monotonic": true,
+      "background_learning_frames_before_event": null,
+      "background_learning_seconds_before_event": null,
+      "event_source_frame": null,
+      "event_output_frame": null,
+      "source_frame_recipe": {
+        "ping_pong_source_frames_inclusive": [
+          0,
+          124
+        ],
+        "complete_ping_pong_cycles": 2,
+        "terminal_forward_pass_inclusive": [
+          0,
+          124
+        ]
+      },
+      "source_frame_sequence_sha256": "7fda59b0c5cfc0f23b3bdbf759ed5473b896e227200d9382deea96ffd672026b",
+      "pixel_verification": {
+        "method": "Read back the generated SER and compare every pixel byte with its source frame.",
+        "pixel_for_pixel_equal": true,
+        "frames_checked": 621,
+        "pixel_bytes_checked": 354402216
+      }
+    },
+    {
+      "path": "test_data/extended/nasa_impact_flash_once_after_20s.ser",
+      "sha256": "caaefa3911324fb536aa898082e46e1f0d15aee8f3e1f4133dfbd345959dbca9",
+      "container": "SER",
+      "marked_test_data": true,
+      "dimensions": [
+        948,
+        602
+      ],
+      "pixel_format": "monochrome 8-bit",
+      "bayer_pattern": null,
+      "frame_cadence_hz": "10000000/333333",
+      "frame_count": 740,
+      "recording_duration_seconds": 24.6333087,
+      "synthetic_timestamp_epoch_utc": "2000-01-01T00:00:00Z",
+      "timestamp_unit": "100 ns SER ticks",
+      "timestamps_monotonic": true,
+      "background_learning_frames_before_event": 621,
+      "background_learning_seconds_before_event": 20.6999793,
+      "event_source_frame": 125,
+      "event_output_frame": 621,
+      "source_frame_recipe": {
+        "ping_pong_source_frames_inclusive": [
+          0,
+          124
+        ],
+        "complete_ping_pong_cycles": 2,
+        "terminal_forward_pass_inclusive": [
+          0,
+          124
+        ],
+        "original_source_suffix_inclusive": [
+          125,
+          243
+        ]
+      },
+      "source_frame_sequence_sha256": "484cc03f8f96f03293cbf0138d1711055f5749bf2821756dbe5980c513212c2c",
+      "pixel_verification": {
+        "method": "Read back the generated SER and compare every pixel byte with its source frame.",
+        "pixel_for_pixel_equal": true,
+        "frames_checked": 740,
+        "pixel_bytes_checked": 422315040
+      }
+    },
+    {
+      "path": "test_data/extended/neliota_fds_moon_2_background_20s.ser",
+      "sha256": "f228535f961a29b9b0ca4ea58ead1b64ae6f81fbfc799dbd1cfdf48c05e5386c",
+      "container": "SER",
+      "marked_test_data": true,
+      "dimensions": [
+        1080,
+        1280
+      ],
+      "pixel_format": "monochrome 8-bit",
+      "bayer_pattern": null,
+      "frame_cadence_hz": "30/1",
+      "frame_count": 612,
+      "recording_duration_seconds": 20.366666666666667,
+      "synthetic_timestamp_epoch_utc": "2000-01-01T00:00:00Z",
+      "timestamp_unit": "100 ns SER ticks",
+      "timestamps_monotonic": true,
+      "background_learning_frames_before_event": null,
+      "background_learning_seconds_before_event": null,
+      "event_source_frame": null,
+      "event_output_frame": null,
+      "source_frame_recipe": {
+        "ping_pong_source_frames_inclusive": [
+          67,
+          80
+        ],
+        "complete_ping_pong_cycles": 23,
+        "terminal_forward_pass_inclusive": [
+          67,
+          80
+        ],
+        "selection_note": "The final learning pass uses the post-reacquisition section; the documented lock loss at frame 62 is not adjacent to the flash."
+      },
+      "source_frame_sequence_sha256": "c3f23bb156dbe3fe132cee8fa9496c8013ce1d82fba724f1ab483d4af756e429",
+      "pixel_verification": {
+        "method": "Read back the generated SER and compare every pixel byte with its source frame.",
+        "pixel_for_pixel_equal": true,
+        "frames_checked": 612,
+        "pixel_bytes_checked": 846028800
+      }
+    },
+    {
+      "path": "test_data/extended/neliota_fds_moon_2_flash_once_after_20s.ser",
+      "sha256": "b0259580f50b2f4bd46aacf69526aa0d84349cffac7ece929ac3bfe2418545b1",
+      "container": "SER",
+      "marked_test_data": true,
+      "dimensions": [
+        1080,
+        1280
+      ],
+      "pixel_format": "monochrome 8-bit",
+      "bayer_pattern": null,
+      "frame_cadence_hz": "30/1",
+      "frame_count": 624,
+      "recording_duration_seconds": 20.766666666666666,
+      "synthetic_timestamp_epoch_utc": "2000-01-01T00:00:00Z",
+      "timestamp_unit": "100 ns SER ticks",
+      "timestamps_monotonic": true,
+      "background_learning_frames_before_event": 612,
+      "background_learning_seconds_before_event": 20.4,
+      "event_source_frame": 81,
+      "event_output_frame": 612,
+      "source_frame_recipe": {
+        "ping_pong_source_frames_inclusive": [
+          67,
+          80
+        ],
+        "complete_ping_pong_cycles": 23,
+        "terminal_forward_pass_inclusive": [
+          67,
+          80
+        ],
+        "original_source_suffix_inclusive": [
+          81,
+          92
+        ],
+        "selection_note": "The final learning pass uses the post-reacquisition section; the documented lock loss at frame 62 is not adjacent to the flash."
+      },
+      "source_frame_sequence_sha256": "b4dca82a833541b7a5f4551f43e58cdf0aa4da28f131a1ff7ccac9ed17a6358e",
+      "pixel_verification": {
+        "method": "Read back the generated SER and compare every pixel byte with its source frame.",
+        "pixel_for_pixel_equal": true,
+        "frames_checked": 624,
+        "pixel_bytes_checked": 862617600
+      }
+    }
+  ],
+  "source_hashes_unchanged_after_generation": true
+}
