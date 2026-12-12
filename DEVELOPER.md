@@ -279,7 +279,7 @@ The `cli` suite checks each file when present. The original uses the short-recor
 
 #### Extended NASA and NELIOTA detector recordings
 
-The NELIOTA recordings (`test_data/neliota/FDS_moon_1.avi` and `FDS_moon_2.avi`) come from the [NELIOTA project](https://neliota.astro.noa.gr/) of ESA and the National Observatory of Athens. Cite Xilouris et al. (2018), [A&A 619, A141](https://doi.org/10.1051/0004-6361/201833499), for the system and Liakos et al. (2020), [A&A 633, A112](https://doi.org/10.1051/0004-6361/201936709), for the methods, as in the README's Acknowledgements. The site's [terms and conditions](https://neliota.astro.noa.gr/TermsAndConditions) allow personal, non-commercial use with a direct reference to the site, and forbid redistributing the material or publishing works derived from it without prior written permission. Keep the videos and the extended SERs made from them local: do not commit them, and do not put their frames or overviews in the documentation or on the website unless NELIOTA has agreed in writing.
+The NELIOTA recordings (`test_data/neliota/FDS_moon_1.avi` and `FDS_moon_2.avi`) are credited in the README's Acknowledgements. NELIOTA's terms allow personal, non-commercial use with a direct reference to the site, and forbid redistributing the material or publishing works derived from it without prior written permission. Keep the videos and the extended SERs made from them local: do not commit them, and do not put their frames or overviews in the documentation or on the website unless NELIOTA has agreed in writing.
 
 The [detector baseline](docs/detector-baseline.md) describes the replay settings and the Phase 2 comparison. For the extended files use `tools/flash_bench/nasa.json` on all four SERs. Check the original short AVI separately because the extended NELIOTA lead-in omits the original lock interruption.
 
@@ -293,7 +293,7 @@ With the NASA impact SER and `neliota/FDS_moon_2.avi` present under `test_data/`
 
 #### Earthshine crescent with glare (Feature-74)
 
-The source is one image series from the earthshine telescope of the Danish Meteorological Institute at Mauna Loa: Peter Thejll, Hans Gleisner and Chris Flynn, *Lunar images using Earthshine telescopes*, Mendeley Data, version 1, 21 November 2016, [doi:10.17632/67tyxkj4sh.1](https://doi.org/10.17632/67tyxkj4sh.1), released under CC0 1.0. The file used is `2456045.7861532MOON_B_AIR.fits.gz`:
+The source is one image series from an earthshine telescope, credited in the README's Acknowledgements. The file used is `2456045.7861532MOON_B_AIR.fits.gz`:
 - 100 frames, 512 × 512, from an Andor DU897 camera, B filter;
 - exposures of 0.117 s, one every 0.42 s, starting 2012-04-27 20:50:22 UTC.
 
