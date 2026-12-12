@@ -2,6 +2,8 @@
 
 Offline comparison, 12 December 2026, Windows x64 Release at `ecc3659`. **Keep one-frame Shadows and investigate a supplementary motion check.** Of 180 four-frame injections, the aligned K = 12 detector recovered 77. Adding a three-frame path recovered 121. The 44 extra crossings appeared on the third or fourth frame. The stricter path added no trigger frames to the seven controls below, but had only 171 seconds of usable input. These data cannot establish a nightly false alarm rate.
 
+The [shared search follow-up](#sharing-the-standard-measurements) tested the same idea with one detector reference and 20 more recordings.
+
 ## What was compared
 
 The [older experiment](detector-baseline.md#shadows) painted the silhouette after registration. This scratch probe used the production [FrameStabilizer](../src/session/frame_stabilizer.cpp) and [detector](../src/detection/flash_detector.cpp) with automatic alignment, normal two-second learning and the shared-frame analysis call that retains the preceding image for limb checks. The unmodified replay ran continuously. Each trial copied the control's detector and alignment state immediately before the test window. The [ISS silhouette](../src/session/blip_injector.cpp) was painted onto a private copy of each native frame **before** alignment. No recording, time or application setting was changed.
@@ -56,7 +58,69 @@ A separate C++ timing pass shared one registration step between the two detector
 | ISS lunar transit 1080p | 12.00 / 20.54 | 24.01 / 39.88 |
 | NASA lunar ISS 2019 | 23.14 / 27.36 | 52.83 / 67.17 |
 
-At 30 fps the ISS recording has 33.3 ms per frame. The combined mean fits, but its 95th percentile exceeds the interval. This is a risk for live capture. No camera drops were measured. Test a bounded search that reuses the standard detector's residuals before considering a live option. Compare it to the independent references here because additional reference protection can change later measurements. Keep the standard path available on crowded frames and on single-frame crossings.
+At 30 fps the ISS recording has 33.3 ms per frame. The combined mean fits, but its 95th percentile exceeds the interval. This is a risk for live capture. No camera drops were measured. This motivated the shared search below. A second detector protects its own reference, so removing that reference could change later measurements.
+
+## Sharing the standard measurements
+
+**Phase 3 follow-up, 12 December 2026.** The offline prototype kept all 77 standard recoveries and added the same 44 crossings as the second detector. Longer replays revealed chance alignments of weak patches as a risk. Requiring stable alignment and a steadier path removed all eight additional trigger frames on 20 more recordings. The tighter check also missed one extra injected crossing on a new recording. Keep the live settings unchanged while testing more sessions.
+
+### How the shared search works
+
+The probe collects falling pixels at K = 6 during the standard detector's scan. Both paths use the same brightness differences, noise estimates, masks and reference. Only the standard path updates and protects that reference. The second search groups adjacent pixels, including diagonals, requires at least six pixels and excludes fresh strips and patches that follow the lunar limb. A patch overlapping one from the preceding frame in reference coordinates counts as a continuation. Only new patches can start or extend the motion path.
+
+The motion search skips the entire frame if it needs more than 4,096 pixels or 32 limb checks. It drops the path history at a gap in coverage, a reference reset or a recentering. The probe checked source frame numbers and increasing timestamps. The standard detector still runs on crowded frames, including all five frames of the NASA crossing.
+
+### What changed after the longer replays
+
+On the first eight additional recordings the [original path rule](#what-was-compared) added four trigger frames. Two involved a held alignment estimate during the eclipse recording. The other two passed with alignment locked, at frames 195 and 201 of `Moon_221154.avi`. Their middle positions missed the predicted positions by 20.4 and 13.3 pixels. The recordings have no ground truth for those candidates.
+
+We then required **three locked frames** and a **middle position within eight pixels** of the linearly interpolated position between the first and last box centres. Use the fraction of elapsed source time at the middle frame. Keep the original speed, turn and area checks. Four pixels lost one of the original 44 additional crossings. Eight retained all 44. We kept eight fixed for the follow-up clips.
+
+| Unmodified recordings | Frames | Standard seconds | Shared motion seconds | Locked motion seconds | Extra trigger frames before / after tightening |
+|---|---:|---:|---:|---:|---:|
+| Original seven | 2,857 | 177.65 | 171.44 | 171.44 | 0 / 0 |
+| First eight archive clips | 7,388 | 481.00 | 475.72 | 254.69 | 4 / 0 |
+| Three more archive clips | 1,916 | 198.97 | 197.43 | 197.43 | 1 / 0 |
+| Eight more clips from the two difficult sessions | 3,633 | 175.57 | 167.94 | 154.63 | 3 / 0 |
+| New injection background, unmodified | 403 | 19.92 | 19.81 | 19.81 | 0 / 0 |
+
+The first eight clips included the 2013 ISS session, Moon_200059, Moon_165104, the September 2019 recording, Moon_180548, Moon_221339, Moon_232825 and Moon_221154. The next three were older FireCapture, ALCCD5 and K3CCD recordings. The follow-up from the two difficult sessions used Moon_220119, 220434, 220839, 221111, 231705, 231850, 233129 and 233223.
+
+An extra trigger frame has a qualifying path and no standard trigger. On the 20 additional clips the original rule added five groups at the 0.5 s grouping interval. The tighter rule produced no paths at all there. The standard detector triggered on 50 frames. We cannot classify those as true or false. Of 875.45 seconds searched by standard detection, 626.56 seconds were eligible for locked motion. One 2013 recording never acquired lock, accounting for 210.43 seconds of the difference from shared motion. Across all 27 recordings, 66 frames exceeded the pixel budget and nine exceeded the limb budget.
+
+On the real 1080p ISS crossing, the standard detector still fired on frames 583–594. The tighter rule confirmed motion at 586, 589 and 592. The first confirmation moved from 585 to 586. Even a real transit can show uneven steps in recorded frames.
+
+### Recovery on a different background
+
+On the original 180 four-frame trials, all standard peaks and first motion confirmations matched the two-pass replay. The combined result kept 8 of 11 single-frame tests on drifting terrain and 2 of 16 at the stepped crop edges. A new test on `Moon_220949.avi` varied duration, speed, size and smear. No test site conflicted with a control patch or reached the search limits.
+
+| New crossings | Trials | Standard | With original path | With tighter path |
+|---|---:|---:|---:|---:|
+| Two frames | 20 | 1 | 1 | 1 |
+| Three frames | 20 | 3 | 4 | 4 |
+| Four frames, 8% smear | 20 | 2 | 5 | 5 |
+| Four frames, 25% smear | 20 | 3 | 7 | 6 |
+| **Total** | **80** | **9** | **17** | **16** |
+
+The lost crossing started at frame 345 with 75% depth. Its closest matching patches missed the predicted middle position by 13.21 pixels for frames 345–347 and 8.87 for frames 346–348. A nine-pixel tolerance would recover it on the fourth frame. The closest locked path in the additional unmodified recordings missed by 12.12 pixels. This comparison used the test results, so nine pixels is a hypothesis for new data. The figures above retain the original eight-pixel tolerance.
+
+To repeat, use starting positions and velocities (930, 400, 21, 15), (1150, 600, −73, −30), (1170, 380, −150, 60), (665, 570, 180, −50). For position j and table row k, both zero-based, start at frame 60 + 80j + 15k. Use length 24 and 8% smear for the first three rows, length 40 and 25% for the fourth. Use depths 15, 25, 35, 50 and 75%.
+
+### Cost of the shared search
+
+A Release probe timed two independent replay states on each input frame, alternating which ran first. Both included alignment, detection and reference updates. Only one collected weak pixels and applied the tighter path check. Timing excluded decoding, injection trials, drawing and recording. The baseline uses the same instrumented code with the extra search disabled. Across 12 paired replays, standard peaks, shifts and lock states agreed frame by frame. A separate calculation using the saved weak patches agreed with the C++ motion decisions on those controls and their injected trials.
+
+| Recording | Searched frames | Standard mean / p95, ms | Standard plus tighter motion mean / p95, ms |
+|---|---:|---:|---:|
+| Moon_171311 | 462 | 8.22 / 11.54 | 8.42 / 11.77 |
+| ISS lunar transit 1080p | 1,157 | 14.07 / 18.28 | 14.76 / 19.38 |
+| NASA lunar ISS 2019 | 64 | 26.63 / 40.31 | 27.03 / 41.89 |
+
+On the 30 fps ISS clip, one frame with motion enabled and none with it disabled exceeded 33.3 ms. In two separate runs the earlier two-pass prototype took 23.43 and 27.44 ms on average, with p95 of 30.54 and 40.27 ms. System load varied. These are replay measurements. They cannot establish a live frame rate or camera drop rate.
+
+### Next test
+
+Keep the tighter rule fixed. Test longer, independently recorded sessions with known guide corrections and real faint transits. Compare additional events per hour of eligible motion time, missed short crossings, time to first trigger and end-to-end frame losses. The later clips from the same two sessions share observing conditions. The injected silhouettes also follow straighter paths than some recorded transits. Both limit how far we can generalize from zero additional triggers.
 
 ## Repeating the comparison
 
