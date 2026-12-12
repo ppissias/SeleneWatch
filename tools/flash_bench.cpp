@@ -32,9 +32,12 @@ struct Replay
     FrameStabilizer stabilizer;
     FlashDetector detector;
     bool aligned;
+    double minimumScore{};
+    FlashFits fits;
+    double fitMs{};
 
-    Replay(const DetectionSettings& settings, bool warmup)
-        : detector(settings), aligned(settings.stabilizeDetection)
+    Replay(const DetectionSettings& settings, bool warmup, double score)
+        : detector(settings), aligned(settings.stabilizeDetection), minimumScore(score)
     {
         detector.setWarmupEnabled(warmup);
     }
@@ -53,6 +56,12 @@ struct Replay
                 detector.recenterReference(step.recenterStepX, step.recenterStepY, frame, shift);
         }
         detector.analyze(frame, probe, shift);
+        if (minimumScore > 0)
+        {
+            const auto start = std::chrono::steady_clock::now();
+            fits = detector.matchedFlashes(frame, minimumScore);
+            fitMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        }
         detector.updateReference(frame);
         return reset;
     }
@@ -105,7 +114,19 @@ struct Sample
     Frame frame;
     double interval{};
     bool competing{};
+    bool competingFit{};
 };
+
+bool nearFlash(const FlashFit& fit, const BlipSettings& flash)
+{
+    return std::hypot(fit.x - flash.x, fit.y - flash.y) <= std::max(1.0, flash.fwhm);
+}
+
+QJsonObject fitPeak(const Frame& frame, const FlashFit& fit)
+{
+    return {{"sourceIndex", static_cast<qint64>(frame.frameIndex)}, {"x", fit.x}, {"y", fit.y},
+        {"fwhm", fit.width}, {"support", fit.support}, {"score", fit.score}};
+}
 
 bool nearFlash(const DetectionSummary& candidate, const BlipSettings& flash)
 {
@@ -123,9 +144,9 @@ QJsonObject inject(Replay trial, const std::vector<Sample>& samples, BlipSetting
 {
     BlipInjector injector;
     if (!injector.request(flash)) throw std::runtime_error("Invalid test flash.");
-    QJsonObject match;
+    QJsonObject match, fitMatch;
     QJsonArray measurements;
-    bool competing = false;
+    bool competing = false, competingFit = false;
     for (const auto& sample : samples)
     {
         Frame changed = sample.frame;
@@ -133,10 +154,21 @@ QJsonObject inject(Replay trial, const std::vector<Sample>& samples, BlipSetting
         trial.observe(changed, sample.interval, {DetectionOverlay::None, flash.x, flash.y, false});
         const auto& s = trial.detector.summary();
         competing |= sample.competing;
+        competingFit |= sample.competingFit;
         const double added = frameIntensity(changed, flash.x, flash.y) - frameIntensity(sample.frame, flash.x, flash.y);
-        measurements.append(QJsonObject{{"addedCentreAdu", added}, {"noiseAdu", s.probeNoise},
+        QJsonObject measured{{"addedCentreAdu", added}, {"noiseAdu", s.probeNoise},
             {"ready", s.ready}, {"aboveCeiling", s.probeAboveCeiling}, {"limited", s.patchSearchLimited},
-            {"lock", stabilizationStateName(s.stabilizationState)}, {"candidates", static_cast<qint64>(s.newCandidates)}});
+            {"lock", stabilizationStateName(s.stabilizationState)}, {"candidates", static_cast<qint64>(s.newCandidates)}};
+        if (trial.minimumScore > 0)
+        {
+            measured["fitBudgetLimited"] = trial.fits.limited;
+            measured["fitPeaks"] = static_cast<qint64>(trial.fits.peaks.size());
+            for (const auto& fit : trial.fits.peaks)
+                if (fitMatch.empty() && nearFlash(fit, flash)
+                    && frameIntensity(changed, fit.x, fit.y) > frameIntensity(sample.frame, fit.x, fit.y))
+                    fitMatch = fitPeak(changed, fit);
+        }
+        measurements.append(measured);
         for (const auto& c : trial.detector.candidates())
         {
             if (match.empty() && nearFlash(c, flash) && c.onsetFrameIndex >= samples.front().frame.frameIndex
@@ -144,9 +176,16 @@ QJsonObject inject(Replay trial, const std::vector<Sample>& samples, BlipSetting
                 match = peak(c);
         }
     }
-    return {{"atFrame", position}, {"x", flash.x}, {"y", flash.y}, {"fwhm", flash.fwhm},
+    QJsonObject result{{"atFrame", position}, {"x", flash.x}, {"y", flash.y}, {"fwhm", flash.fwhm},
         {"amplitude", flash.amplitude}, {"frames", flash.frames}, {"measurements", measurements},
         {"controlCoincidence", competing}, {"match", match}, {"recovered", !competing && !match.empty()}};
+    if (trial.minimumScore > 0)
+    {
+        result["fitMatch"] = fitMatch;
+        result["fitControlCoincidence"] = competingFit;
+        result["additionalRecovery"] = !competing && !competingFit && match.empty() && !fitMatch.empty();
+    }
+    return result;
 }
 
 // Only the uninterrupted original replay contributes candidates, coverage and
@@ -157,6 +196,11 @@ struct Control
     qint64 candidates{}, missing{};
     double span{}, searched{};
     std::vector<double> milliseconds;
+    std::vector<double> fitMilliseconds, combinedMilliseconds;
+    QJsonArray fitPeaks;
+    qint64 fitCount{}, evaluated{};
+    int fitLimited{};
+    double bestScore{};
     QJsonArray peaks, resetPositions;
     int resets{}, firstSearched{-1}, lastSearched{-1};
 
@@ -164,7 +208,27 @@ struct Control
     {
         const auto start = std::chrono::steady_clock::now();
         const bool reset = replay.observe(sample.frame, sample.interval, {});
-        milliseconds.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        const double elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        milliseconds.push_back(elapsed - replay.fitMs);
+        if (replay.minimumScore > 0)
+        {
+            fitMilliseconds.push_back(replay.fitMs);
+            combinedMilliseconds.push_back(elapsed);
+            fitLimited += replay.fits.limited;
+            evaluated += replay.fits.evaluated;
+            bestScore = std::max(bestScore, replay.fits.bestScore);
+            for (const auto& fit : replay.fits.peaks)
+            {
+                ++fitCount;
+                if (fitPeaks.size() < 1000)
+                {
+                    auto p = fitPeak(sample.frame, fit);
+                    p["position"] = position;
+                    fitPeaks.append(p);
+                }
+                if (window && nearFlash(fit, window->flash)) sample.competingFit = true;
+            }
+        }
         const auto& s = replay.detector.summary();
         if (reset)
         {
@@ -203,7 +267,7 @@ struct Control
             return milliseconds[static_cast<size_t>(std::ceil(q * milliseconds.size())) - 1];
         };
         const int frames = static_cast<int>(milliseconds.size());
-        return {{"frames", frames}, {"sourceIndexGaps", missing}, {"spanSeconds", span},
+        QJsonObject result{{"frames", frames}, {"sourceIndexGaps", missing}, {"spanSeconds", span},
             {"resets", resets}, {"resetPositions", resetPositions},
             {"firstSearched", firstSearched}, {"lastSearched", lastSearched},
             {"learningFrames", learning}, {"limitedFrames", limited}, {"searchedFrames", frames - learning - limited},
@@ -211,10 +275,20 @@ struct Control
             {"firingFrames", firing}, {"triggerFrames", triggered}, {"candidates", candidates}, {"peaks", peaks},
             {"candidatesPerSearchedHour", searched > 0 ? QJsonValue(3600.0 * candidates / searched) : QJsonValue::Null},
             {"p50Ms", percentile(0.50)}, {"p95Ms", percentile(0.95)}, {"p99Ms", percentile(0.99)}};
+        if (!fitMilliseconds.empty())
+        {
+            std::sort(fitMilliseconds.begin(), fitMilliseconds.end());
+            std::sort(combinedMilliseconds.begin(), combinedMilliseconds.end());
+            const auto p95 = static_cast<size_t>(std::ceil(0.95 * frames)) - 1;
+            result["matched"] = QJsonObject{{"extraPeaks", fitCount}, {"peaks", fitPeaks}, {"bestScore", bestScore},
+                {"evaluated", evaluated}, {"budgetLimitedFrames", fitLimited}, {"p95Ms", fitMilliseconds[p95]},
+                {"maxMs", fitMilliseconds.back()}, {"combinedP95Ms", combinedMilliseconds[p95]}};
+        }
+        return result;
     }
 };
 
-QJsonObject measure(RecordingReader& reader, const QJsonObject& plan)
+QJsonObject measure(RecordingReader& reader, const QJsonObject& plan, double score)
 {
     checkKeys(plan, {"fallbackFps", "stabilize", "warmup", "k", "minPixels", "ignoreAbove", "refTime", "windows"});
     auto settings = defaultDetectionSettings(Watch::MoonFlashes);
@@ -228,11 +302,12 @@ QJsonObject measure(RecordingReader& reader, const QJsonObject& plan)
     const int count = reader.frameCount();
     if (count < 2) throw std::runtime_error("At least two frames are required.");
     const auto windows = schedule(plan["windows"].toArray(), count);
-    Replay replay(settings, plan["warmup"].toBool());
+    Replay replay(settings, plan["warmup"].toBool(), score);
     Control control;
     QJsonArray trials;
     QJsonObject layout;
     int recovered = 0, coincidences = 0;
+    int extra = 0, paired = 0, pairedBaseline = 0;
     for (int i = 0; i < count;)
     {
         const auto found = windows.find(i);
@@ -285,6 +360,12 @@ QJsonObject measure(RecordingReader& reader, const QJsonObject& plan)
                 auto result = inject(*checkpoint, samples, flash, i);
                 recovered += result["recovered"].toBool();
                 coincidences += result["controlCoincidence"].toBool();
+                if (score > 0 && !result["controlCoincidence"].toBool() && !result["fitControlCoincidence"].toBool())
+                {
+                    ++paired;
+                    pairedBaseline += result["recovered"].toBool();
+                    extra += result["additionalRecovery"].toBool();
+                }
                 trials.append(result);
             }
         }
@@ -292,18 +373,24 @@ QJsonObject measure(RecordingReader& reader, const QJsonObject& plan)
     }
     const QJsonObject defaults{{"maxPixels", settings.maxPixels}, {"maxPatchBoxRatio", settings.maxPatchBoxRatio},
         {"oneFrame", settings.oneFrame}, {"minNoiseAdu", settings.minNoiseAdu}};
-    return {{"software", SELENEWATCH_VERSION}, {"plan", plan}, {"defaults", defaults}, {"layout", layout},
+    QJsonObject report{{"software", SELENEWATCH_VERSION}, {"plan", plan}, {"defaults", defaults}, {"layout", layout},
         {"control", control.report()}, {"testFlashes", trials}, {"recovered", recovered},
         {"controlCoincidences", coincidences}, {"uncontaminatedTrials", trials.size() - coincidences}};
+    if (score > 0)
+        report["matched"] = QJsonObject{{"minimumScore", score}, {"pairedTrials", paired},
+            {"baselineRecovered", pairedBaseline}, {"additional", extra}, {"combinedRecovered", pairedBaseline + extra}};
+    return report;
 }
 
 } // namespace
 
 int runFlashBench(const QStringList& args)
 {
-    if (args.size() != 5)
+    const bool compare = args.size() == 7 && args[5] == "--matched";
+    const double score = compare ? args[6].toDouble() : 0;
+    if (args.size() != 5 && (!compare || !std::isfinite(score) || score <= 0))
     {
-        QTextStream(stderr) << "Usage: SeleneWatchProbe flash-bench INPUT OUTPUT.json PLAN.json\n";
+        QTextStream(stderr) << "Usage: SeleneWatchProbe flash-bench INPUT OUTPUT.json PLAN.json [--matched SCORE]\n";
         return 2;
     }
     QFile config(args[4]);
@@ -318,12 +405,19 @@ int runFlashBench(const QStringList& args)
     std::string error;
     auto reader = openRecordingReader(std::filesystem::path(args[2].toStdWString()), fps, error);
     if (!reader) throw std::runtime_error(error);
-    auto report = measure(*reader, plan);
+    auto report = measure(*reader, plan, score);
     report["inputSha256"] = QString::fromLatin1(hash.result().toHex());
     const auto json = QJsonDocument(report).toJson();
     QFile output(args[3]);
     if (!output.open(QIODevice::WriteOnly | QIODevice::NewOnly) || output.write(json) != json.size() || !output.flush())
         throw std::runtime_error("Cannot write benchmark report. Supply a new file in an existing directory.");
+    if (compare)
+    {
+        const auto m = report["matched"].toObject();
+        QTextStream(stdout) << "Paired " << m["baselineRecovered"].toInt() << " -> " << m["combinedRecovered"].toInt()
+            << "/" << m["pairedTrials"].toInt() << " extra control peaks "
+            << report["control"].toObject()["matched"].toObject()["extraPeaks"].toInteger() << '\n';
+    }
     QTextStream(stdout) << args[3] << " recovered " << report["recovered"].toInt() << "/"
         << report["uncontaminatedTrials"].toInteger() << " (excluded " << report["controlCoincidences"].toInt()
         << " coincident) control candidates "

@@ -34,6 +34,24 @@ struct FrameShift
     bool referenceReset{false};
 };
 
+// A diagnostic fit on native camera intensities (one per pixel). Width is the
+// Gaussian FWHM in pixels. The score is a fit statistic, not a probability.
+struct FlashFit
+{
+    int x{}, y{}, width{}, support{};
+    double score{};
+};
+
+// Supplemental one-frame peaks only. The offline probe counts these separately
+// from ordinary candidates and records any frames that exceeded the fit budget.
+struct FlashFits
+{
+    std::vector<FlashFit> peaks;
+    int evaluated{};
+    bool limited{};
+    double bestScore{};
+};
+
 // Feature-9: per-pixel running reference and variance, in native sample
 // units. A robust grid estimate supplies a noise floor. At least one compact
 // patch over K must satisfy the size limits. Spatially separate patches have
@@ -102,6 +120,9 @@ public:
     // Feature-26: the noise one pixel's test uses, in native ADU: its learned
     // spread, but never below the frame's noise floor. Zero before learning.
     [[nodiscard]] double pixelNoise(size_t pixel) const;
+    // Offline experiment between analyze and updateReference, read-only.
+    // No effect on thresholds, history, reference protection or clip admission.
+    [[nodiscard]] FlashFits matchedFlashes(const Frame& frame, double minimumScore) const;
     // Bytes a copy of this detector holds for a frame of this many pixels.
     [[nodiscard]] static size_t workingBytes(size_t pixels, const DetectionSettings& settings);
 

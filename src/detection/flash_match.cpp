@@ -1,0 +1,218 @@
+#include "detection/flash_detector.h"
+
+#include "core/frame_intensity.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numeric>
+#include <stdexcept>
+
+namespace {
+
+constexpr int radius = 4;
+constexpr int side = 2 * radius + 1;
+constexpr int count = side * side;
+constexpr int centre = count / 2;
+constexpr size_t maxFits = 128;
+using Samples = std::array<double, count>;
+
+double dot(const Samples& a, const Samples& b)
+{
+    return std::inner_product(a.begin(), a.end(), b.begin(), 0.0);
+}
+
+// Remove the part explained by one unit-length nuisance vector.
+void projectOut(Samples& values, const Samples& unit)
+{
+    const double scale = dot(values, unit);
+    for (int i = 0; i < count; ++i) values[i] -= scale * unit[i];
+}
+
+const auto spots = [] {
+    std::array<Samples, 3> templates{};
+    for (int w = 2; w <= 4; ++w)
+        for (int i = 0; i < count; ++i)
+        {
+            const int x = i % side - radius, y = i / side - radius;
+            templates[w - 2][i] = std::exp(-4 * std::log(2.0) * (x * x + y * y) / (w * w));
+        }
+    return templates;
+}();
+
+// Weighted least squares over one camera neighbourhood. A constant, a slope
+// in each axis and the two reference derivatives model local background and
+// first-order registration error. Project them out of BOTH data and templates.
+FlashFit fitSpot(Samples data, const Samples& background, const Samples& weight)
+{
+    std::array<Samples, 5> nuisance{};
+    for (int i = 0; i < count; ++i)
+    {
+        const int x = i % side - radius, y = i / side - radius;
+        const int left = i - (x > -radius), right = i + (x < radius);
+        const int top = i - side * (y > -radius), bottom = i + side * (y < radius);
+        nuisance[0][i] = weight[i];
+        nuisance[1][i] = weight[i] * x;
+        nuisance[2][i] = weight[i] * y;
+        nuisance[3][i] = weight[i] * (background[right] - background[left]) / (right - left);
+        nuisance[4][i] = weight[i] * (background[bottom] - background[top]) * side / (bottom - top);
+        data[i] *= weight[i];
+    }
+    for (size_t j = 0; j < nuisance.size(); ++j)
+    {
+        auto& term = nuisance[j];
+        for (size_t k = 0; k < j; ++k) projectOut(term, nuisance[k]);
+        const double norm = std::sqrt(dot(term, term));
+        if (norm < 1e-9) term.fill(0);
+        else for (double& value : term) value /= norm;
+        projectOut(data, term);
+    }
+
+    // Reject a lone spike and thin lines. Count distinct native pixels,
+    // including support off both axes, before accepting any interpolated peak.
+    int support = 0;
+    bool horizontal = false, vertical = false;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+        {
+            if (data[centre + y * side + x] < 2.5) continue;
+            ++support;
+            horizontal |= x != 0 && y == 0;
+            vertical |= y != 0 && x == 0;
+        }
+    if (support < 4 || !horizontal || !vertical || data[centre] < 3) return {};
+
+    const double energy = dot(data, data);
+    // Compare the improvement in chi-square with a single-pixel impulse
+    // fitted against the same nuisance terms.
+    double impulseNorm = 1;
+    for (const auto& term : nuisance) impulseNorm -= term[centre] * term[centre];
+    if (impulseNorm < 1e-6) return {};
+    const double impulseGain = data[centre] * data[centre] / impulseNorm;
+    FlashFit best;
+    for (int w = 2; w <= 4; ++w)
+    {
+        Samples model = spots[w - 2];
+        for (int i = 0; i < count; ++i) model[i] *= weight[i];
+        for (const auto& term : nuisance) projectOut(model, term);
+        const double norm2 = dot(model, model);
+        if (norm2 < 1e-12) continue;
+        const double response = dot(data, model) / std::sqrt(norm2);
+        const double gain = response * response;
+        if (response <= 0 || gain < 0.60 * energy || gain <= impulseGain) continue;
+        // Interpolation, seeing and compression can make the detector's
+        // per-pixel variance optimistic. Penalize excess local residuals.
+        const double score = response / std::sqrt(std::max(1.0, (energy - gain) / (count - 6)));
+        if (score > best.score) best = {0, 0, w, support, score};
+    }
+    return best;
+}
+
+} // namespace
+
+FlashFits FlashDetector::matchedFlashes(const Frame& frame, double minimumScore) const
+{
+    if (!awaitingUpdate_ || frame.frameIndex != summary_.frameIndex || frame.timestamp != summary_.time
+        || frame.width != width_ || frame.height != height_ || frame.format != format_
+        || frame.alignment != alignment_ || frame.significantBits != bits_ || frame.bayer != bayer_
+        || frame.data.size() != frameBytes(width_, height_, format_))
+        throw std::logic_error("Flash fits require the frame just analyzed.");
+    if (!std::isfinite(minimumScore) || minimumScore <= 0 || settings_.darkening || !settings_.oneFrame
+        || settings_.compensateStarDrift || settings_.brighteningShare > 0
+        || bayer_ != BayerPattern::None)
+        throw std::invalid_argument("Flash fits require one-frame Flashes, non-Bayer pixels and a positive score.");
+
+    FlashFits result;
+    if (!summary_.ready || summary_.patchSearchLimited || thresholdPixels_.empty()) return result;
+    if (!std::isfinite(lastShift_.dx) || !std::isfinite(lastShift_.dy)) return result;
+
+    // Only inspect above-K samples outside already-admitted patches. Order
+    // by significance, breaking ties in raster order, before spending work.
+    std::vector<size_t> seeds;
+    for (size_t i = 0; i < thresholdPixels_.size(); ++i)
+        if (!protected_[thresholdPixels_[i]]) seeds.push_back(i);
+    const auto strongest = [&](size_t a, size_t b) {
+        return thresholdSigma_[a] == thresholdSigma_[b] ? a < b : thresholdSigma_[a] > thresholdSigma_[b];
+    };
+    result.limited = seeds.size() > maxFits;
+    std::partial_sort(seeds.begin(), seeds.begin() + std::min(maxFits, seeds.size()), seeds.end(), strongest);
+    if (result.limited) seeds.resize(maxFits);
+
+    // Inverse mapping: interpolate only the learned background onto the
+    // detector's native camera pixels. Never smooth the incoming evidence.
+    const double dx = lastShift_.mode == ShiftMode::Subpixel ? nativeDx_ - lastShift_.dx : 0;
+    const double dy = lastShift_.mode == ShiftMode::Subpixel ? nativeDy_ - lastShift_.dy : 0;
+    const int sx = (dx > 0) - (dx < 0), sy = (dy > 0) - (dy < 0);
+    const double ax = std::abs(dx), ay = std::abs(dy);
+    for (size_t seed : seeds)
+    {
+        const size_t at = thresholdPixels_[seed];
+        const int cx = static_cast<int>(at % width_), cy = static_cast<int>(at / width_);
+        if (cx - radius - 1 < left_ || cx + radius + 1 >= right_
+            || cy - radius - 1 < top_ || cy + radius + 1 >= bottom_) continue;
+        const int nx = cx + nativeDx_, ny = cy + nativeDy_;
+        // Only supplement sparse neighbourhoods. Do not retry a rejected
+        // patch with enough above-K pixels in this window to pass the area cut.
+        int above = 0;
+        for (int row = -radius; row <= radius && above < settings_.minPixels; ++row)
+        {
+            const size_t first = static_cast<size_t>(cy + row) * width_ + cx - radius;
+            auto it = std::lower_bound(thresholdPixels_.begin(), thresholdPixels_.end(), first);
+            while (it != thresholdPixels_.end() && *it < first + side && above < settings_.minPixels)
+            {
+                ++above;
+                ++it;
+            }
+        }
+        if (above >= settings_.minPixels) continue;
+        Samples data{}, background{}, weight{};
+        bool valid = true;
+        for (int i = 0; i < count; ++i)
+        {
+            const int x = i % side - radius, y = i / side - radius;
+            const size_t a = static_cast<size_t>(cy + y) * width_ + cx + x;
+            const size_t b = a + sx, c = a + sy * width_, d = c + sx;
+            const size_t pixel = static_cast<size_t>(ny + y) * width_ + nx + x;
+            const double noise = pixelNoise(pixel);
+            const auto excluded = [&](size_t p) {
+                return protected_[p] || mean_[p] > ceiling_ || (trackSamples_ && referenceAge_[p] < kMinWarmupFrames);
+            };
+            if (noise <= 0 || excluded(a) || excluded(b) || excluded(c) || excluded(d)
+                || (!masked_.empty() && masked_[pixel]))
+            {
+                valid = false;
+                break;
+            }
+            background[i] = std::lerp(std::lerp(mean_[a], mean_[b], ax), std::lerp(mean_[c], mean_[d], ax), ay);
+            data[i] = frameIntensity(frame, nx + x, ny + y) - background[i];
+            weight[i] = 1.0 / noise;
+            if (i != centre && std::abs(x) <= 1 && std::abs(y) <= 1)
+            {
+                const auto it = std::lower_bound(thresholdPixels_.begin(), thresholdPixels_.end(), a);
+                if (it != thresholdPixels_.end() && *it == a && strongest(it - thresholdPixels_.begin(), seed))
+                {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        if (!valid) continue;
+        ++result.evaluated;
+        auto fit = fitSpot(data, background, weight);
+        result.bestScore = std::max(result.bestScore, fit.score);
+        if (fit.score < minimumScore) continue;
+        fit.x = nx;
+        fit.y = ny;
+        result.peaks.push_back(fit);
+    }
+    std::sort(result.peaks.begin(), result.peaks.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
+    std::vector<FlashFit> distinct;
+    for (const auto& hit : result.peaks)
+    {
+        if (std::none_of(distinct.begin(), distinct.end(), [&](const auto& other) {
+            return std::hypot(other.x - hit.x, other.y - hit.y) <= std::max(hit.width, other.width);
+        })) distinct.push_back(hit);
+    }
+    result.peaks = std::move(distinct);
+    return result;
+}

@@ -19,7 +19,9 @@
 #include <QtGui/QImage>
 #include <QtTest/QTest>
 
+#include <algorithm>
 #include <random>
+#include <stdexcept>
 
 namespace {
 
@@ -99,6 +101,8 @@ private slots:
     void stabilizedDetectionRecoversShiftedFlashesShadowsAndBayer();
     void frameStabilizerHandlesOcclusionCloudsAndRecenter();
     void automaticTrackingKeepsTheShortFlashSearchable();
+    void matchedFlashesSupplementOnlyCompactSignals();
+    void matchedFlashesRespectCoverageAndBudget();
     void stabilizedSessionPreservesRawSerAndLogsMetadata();
     void detectorLearningPeriodSuppressesStartupSpikesAndRearmPreservesState();
     void detectorLearningPeriodSlowRateFloorAndSessionFlow();
@@ -109,6 +113,117 @@ private slots:
     void lunarLimbMotionLeavesAnUnexplainedShadow();
     void unfilteredLargeDarkeningSkipsPatchesAndKeepsLimbLabels();
 };
+
+void DetectionTest::matchedFlashesSupplementOnlyCompactSignals()
+{
+    DetectionSettings settings;
+    settings.minNoiseAdu = 2;
+    settings.stabilizeDetection = true;
+    const FrameShift shift{ShiftMode::Subpixel, 0.35, -0.25, StabilizationState::Locked, StabilizationMethod::FeatureLock};
+    FlashDetector learned(settings);
+    for (uint64_t i = 0; i < 10; ++i) observe(learned, flat(i));
+
+    Frame flash = flat(10);
+    BlipInjector injector;
+    QVERIFY(injector.request({30, 20, 2, 22, 1}));
+    injector.apply(flash);
+    const auto pixels = flash.data;
+    FlashDetector experiment = learned;
+    QVERIFY(!experiment.analyze(flash, {}, shift));
+    const auto fits = experiment.matchedFlashes(flash, 14);
+    QCOMPARE(fits.peaks.size(), size_t{1});
+    QCOMPARE(fits.peaks.front().x, 30);
+    QCOMPARE(fits.peaks.front().y, 20);
+    QCOMPARE(fits.peaks.front().width, 2);
+    QVERIFY(fits.peaks.front().support >= 4);
+    QVERIFY(experiment.matchedFlashes(flash, fits.peaks.front().score + 1).peaks.empty());
+    QVERIFY(experiment.candidates().empty());
+    QVERIFY(flash.data == pixels);
+    experiment.updateReference(flash);
+    QVERIFY_THROWS_EXCEPTION(std::logic_error, (void)experiment.matchedFlashes(flash, 14));
+    FlashDetector control = learned;
+    control.analyze(flash, {}, shift);
+    control.updateReference(flash);
+    QCOMPARE(control.pixelNoise(20 * 64 + 30), experiment.pixelNoise(20 * 64 + 30));
+
+    // Some cameras store a monochrome recording in three identical channels.
+    // Treating the channels as independent measurements would inflate the score.
+    const auto rgb = [](Frame frame) {
+        const auto mono = frame.data;
+        frame.format = PixelFormat::RGB888;
+        frame.data.resize(3 * mono.size());
+        for (size_t i = 0; i < mono.size(); ++i)
+            std::fill_n(frame.data.begin() + 3 * i, 3, mono[i]);
+        return frame;
+    };
+    FlashDetector colour(settings);
+    for (uint64_t i = 0; i < 10; ++i) observe(colour, rgb(flat(i)));
+    const Frame encoded = rgb(flash);
+    colour.analyze(encoded, {}, shift);
+    const auto rgbFits = colour.matchedFlashes(encoded, 14);
+    QCOMPARE(rgbFits.peaks.size(), size_t{1});
+    QCOMPARE(rgbFits.peaks.front().score, fits.peaks.front().score);
+    colour.updateReference(encoded);
+
+    // Fractional alignment spreads a single raw spike over several samples.
+    // A long thin edge and an already admitted patch must also add no peak.
+    for (int kind = 0; kind < 3; ++kind)
+    {
+        FlashDetector detector = learned;
+        Frame frame = flat(10);
+        if (kind == 0) patch(frame, 30, 20, 1, 150);
+        if (kind == 1) for (int y = 16; y <= 22; ++y) patch(frame, 30, y, 1, 30);
+        if (kind == 2) patch(frame, 30, 20, 4, 50);
+        detector.analyze(frame, {}, shift);
+        if (kind == 2) QVERIFY(!detector.candidates().empty());
+        QVERIFY(detector.matchedFlashes(frame, 14).peaks.empty());
+        detector.updateReference(frame);
+    }
+}
+
+void DetectionTest::matchedFlashesRespectCoverageAndBudget()
+{
+    DetectionSettings settings;
+    settings.minNoiseAdu = 2;
+    settings.mask = DetectionMask{}.with(DetectionMask::rectangle(31, 18, 3, 5));
+    FlashDetector detector(settings);
+    detector.setWarmupEnabled(true);
+    Frame frame = flat(0);
+    detector.analyze(frame);
+    QVERIFY(detector.matchedFlashes(frame, 14).peaks.empty());
+    detector.updateReference(frame);
+    for (int i = 1; i < 75; ++i) observe(detector, flat(i));
+    frame = flat(75);
+    BlipInjector injector;
+    QVERIFY(injector.request({30, 20, 2, 22, 1}));
+    injector.apply(frame);
+    detector.analyze(frame);
+    QVERIFY(detector.summary().ready);
+    QVERIFY(detector.matchedFlashes(frame, 14).peaks.empty());
+    detector.updateReference(frame);
+    frame = flat(76);
+    for (int y = 1; y < frame.height; y += 3)
+        for (int x = 1; x < frame.width; x += 3) patch(frame, x, y, 1, 60);
+    detector.analyze(frame);
+    const auto fits = detector.matchedFlashes(frame, 14);
+    QVERIFY(fits.limited);
+    QVERIFY(fits.evaluated <= 128);
+    QVERIFY(fits.peaks.empty());
+    detector.updateReference(frame);
+
+    // A compact signal rejected by the upper area limit stays rejected.
+    settings.mask = {};
+    settings.minPixels = 2;
+    settings.maxPixels = 3;
+    FlashDetector restricted(settings);
+    for (int i = 0; i < 10; ++i) observe(restricted, flat(i));
+    frame = flat(10);
+    QVERIFY(injector.request({30, 20, 2, 50, 1}));
+    injector.apply(frame);
+    QVERIFY(!restricted.analyze(frame));
+    QVERIFY(restricted.matchedFlashes(frame, 14).peaks.empty());
+    restricted.updateReference(frame);
+}
 
 void DetectionTest::automaticTrackingKeepsTheShortFlashSearchable()
 {

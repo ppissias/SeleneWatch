@@ -8,6 +8,8 @@ The [stabilizer](../src/session/frame_stabilizer.cpp#L478) requests both resets.
 
 ## Flashes
 
+The [offline matched-filter comparison](matched-flashes.md) repeats these injection plans and checks an additional recording with intermediate spot widths.
+
 Each row compares alignment off and on with identical input, locations and thresholds. K = 6, minimum eight pixels, two-second reference, normal warm-up. The Earthshine run uses the 30% ceiling. The two other runs use the full field. Each of eight windows has one or two frames and a Gaussian width at half maximum of 2, 3 or 4 pixels. Each amplitude is a separate trial at that location. Trials at one site share the same background.
 
 | Recording | Searched frames and time in both runs | Recovered off → on | Control candidates off → on | Control trigger frames off → on | p95 ms off → on |
