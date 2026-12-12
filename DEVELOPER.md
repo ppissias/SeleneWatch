@@ -279,6 +279,8 @@ The `cli` suite checks each file when present. The original uses the short-recor
 
 #### Extended NASA and NELIOTA detector recordings
 
+The NELIOTA recordings (`test_data/neliota/FDS_moon_1.avi` and `FDS_moon_2.avi`) come from the [NELIOTA project](https://neliota.astro.noa.gr/) of ESA and the National Observatory of Athens. Cite Xilouris et al. (2018), [A&A 619, A141](https://doi.org/10.1051/0004-6361/201833499), for the system and Liakos et al. (2020), [A&A 633, A112](https://doi.org/10.1051/0004-6361/201936709), for the methods, as in the README's Acknowledgements. The site's [terms and conditions](https://neliota.astro.noa.gr/TermsAndConditions) allow personal, non-commercial use with a direct reference to the site, and forbid redistributing the material or publishing works derived from it without prior written permission. Keep the videos and the extended SERs made from them local: do not commit them, and do not put their frames or overviews in the documentation or on the website unless NELIOTA has agreed in writing.
+
 The [detector baseline](docs/detector-baseline.md) describes the replay settings and the Phase 2 comparison. For the extended files use `tools/flash_bench/nasa.json` on all four SERs. Check the original short AVI separately because the extended NELIOTA lead-in omits the original lock interruption.
 
 Automatic feature tracking keeps a second non-overlapping template from the same reference when available. It shares the anchor, recentering and refresh. Only a failed or implausible primary match prompts the second search. Both use the same quality and displacement limits. Explicit guiding boxes and disk tracking retain their existing paths.
