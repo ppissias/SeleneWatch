@@ -352,8 +352,6 @@ QString AcknowledgementsDialog::formatsStandardsHtml() const
         "      regression fixture (not shipped).</span></li>"
         "  <li><b>NELIOTA</b> (NEO Lunar Impacts and Optical TrAnsients), an ESA project run by the National Observatory "
         "      of Athens with the Kryoneri 1.2 m telescope (<a href='https://neliota.astro.noa.gr/'>neliota.astro.noa.gr</a>) &mdash; "
-        "      <b>Xilouris et al. (2018)</b>, <i>NELIOTA: The wide-field, high-cadence lunar monitoring system at the prime focus "
-        "      of the Kryoneri telescope</i>, <a href='https://doi.org/10.1051/0004-6361/201833499'>A&amp;A 619, A141</a>; "
         "      <b>Liakos et al. (2020)</b>, <i>NELIOTA: Methods, statistics and results for meteoroids impacting the Moon</i>, "
         "      <a href='https://doi.org/10.1051/0004-6361/201936709'>A&amp;A 633, A112</a>.<br>"
         "      <span class='muted'>Earthshine lunar impact flash videos used as local test recordings for the flashes watch "
