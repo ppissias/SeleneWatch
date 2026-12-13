@@ -16,6 +16,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-75 — The clip overview reads the detector's own patches](#feature-75--the-clip-overview-reads-the-detectors-own-patches) | Take a clip's duration, motion and group from what the detector measured on each frame, instead of a second model learned from the clip alone | Proposed for the next release |
 | [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate flashes, test moving shadows and investigate both Sky watches | Flash and shadow comparisons recorded, field checks and Sky work open |
 | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Phase 4 in progress. Tracking-aware feedback available. Automatic sequence tested with EQMOD Simulator and synthetic solves. Assistant integration, field trials and Moon pointing open |
+| [Feature-79 — Fewer false flash candidates on an earthlit crescent](#feature-79--fewer-false-flash-candidates-on-an-earthlit-crescent) | A margin around the area Ignore brighter than leaves out, a measured label for single-frame spots that look like sensor hits, a measured spot width, real tracks for Moving, and a clock warning | Proposed; scope decided 13 December 2026, spot-width method open |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -507,7 +508,7 @@ The flash detector itself and **Auto-tune** already account for this exposure re
 2. **Highlight-safe locking on mixed overexposed/Earthshine boxes** ([src/guiding/feature_lock.cpp](src/guiding/feature_lock.cpp), [src/guiding/lock_tracker.cpp](src/guiding/lock_tracker.cpp)):
    - Evaluate a soft highlight clamp or saturated-pixel exclusion (for example, capping/masking clipped pixels and their immediate blooming fringe in the structure check and ZNCC template when a region mixes saturated sunlit crust with faint Earthshine) so faint Earthshine detail and dark-limb geometry remain usable without degrading normal sunlit-Moon or planetary `DiskCentroid` tracking.
    - Verify template-refresh behaviour (`LockTracker`) on long Earthshine runs where the sunlit terminator slowly advances across craters.
-3. **Optional glare-halo margin on `Ignore brighter than`** ([src/detection/flash_detector.cpp](src/detection/flash_detector.cpp)):
+3. **Optional glare-halo margin on `Ignore brighter than`** ([src/detection/flash_detector.cpp](src/detection/flash_detector.cpp)). Taken over by [Feature-79](#feature-79--fewer-false-flash-candidates-on-an-earthlit-crescent) item 1 (13 December 2026):
    - Add a small spatial dilation (margin of a few pixels, configurable or automatic) around pixels excluded by `mean_[i] > ignoreAboveShare` so seeing-induced glare flicker at the `30%` boundary cannot trigger false flash candidates while keeping interior Earthshine sensitivity unchanged.
    - Reflect the dilated exclusion margin in the **Excluded mask** preview overlay so the observer sees the exact protected band around the sunlit limb and terminator.
 
@@ -907,6 +908,75 @@ The overall approach is sound. Three solves around the mechanical RA axis suit a
 8. **Minor boundary point.** `PolarTurn` and `pointingProblem` interpret mount readings and are used by MainWindow and the alignment dialog. They live in [polar_rehearsal_dialog.cpp](src/ui/polar_rehearsal_dialog.cpp). Under [DEVELOPER.md design rule 2](DEVELOPER.md#1-principles-and-design-rules) they belong beside [polar_alignment.cpp](src/sky/polar_alignment.cpp).
 
 Suggested tests: noise and slip injection for items 1 to 3 in `polar_alignment_tests.cpp`, with tolerances based on the reported uncertainty. The current fixtures have no noise.
+
+---
+
+## Feature-79 — Fewer false flash candidates on an earthlit crescent
+
+*Proposed on 13 December 2026, after a review of the impact-flash session of that evening (`session-20261213-162140-411`).*
+
+### What happened
+
+The observer watched the earthlit side of a four-day crescent for impact flashes: ZWO ASI120MM Mini, 33 ms, gain 82, RAW8, 30 fps, the whole Moon in the 1280 × 960 frame (about 1.4″ per pixel, estimated from the Moon's size), guiding with Feature Lock. The watch ran 16:21–17:30 UTC (69 minutes, 123,569 frames, no gaps or drops) with K 11.4–12.9, a 2-pixel minimum patch, one-frame triggers, enhanced flashes on and **Ignore brighter than** at 20% and then 15%. No detection mask was active (the session record has no `mask_shapes`). Two short watches before it (16:17–16:21 UTC) are included in the counts below where stated.
+
+The night produced 161 trigger records: 96 Brief, 33 Moving and 32 Other. Each trigger was measured again from the saved `event.ser` frames: the trigger frame against the median of the 10 frames before it, the share of the spot's light in its brightest pixel, its second-moment width and elongation, and the light at the same place one frame before and two frames after. The review found no credible impact flash:
+
+| What | Count | What was measured |
+|---|---|---|
+| Triggers at the two horns of the crescent | 82 of 161 records; 40 of the 96 Brief | Background 50–130 ADU, light before and after the trigger frame, the same two places all night. Nearly every trigger of the two short watches was there too. |
+| Single spots on the earthshine (Brief) | 56 | Every one on one frame only, with nothing one frame before or two after. 33 put 30–80% of their light in one pixel, while a point blurred to about 2 px puts about 20% there. 8 are elongated (2.1–2.9). About 12 frames held two separate spots at once, against about 0.01 expected by chance. Pixels (821,861) and (904,472) fired two and three times, at the same place on the sensor while guiding had moved the Moon. |
+| Real crossings | 2 | 16:34:39 and 16:47:15 UTC: bright, straight, steady (526 and 615 px/s), continuous over about 50 frames, each frame a trail as long as the motion in one exposure: a point of light, most likely a sunlit satellite. |
+| Moving events that are not crossings | 10 of 12 | Triggers linked over 0.4–52 s, mostly at the two opposite horns, for example "5 triggers on 3 frames over 37.3 s, along a straight line from (1148, 932) to (80, 46)". |
+
+A glare-edge margin and the labels below would have left 5 single-frame spots and the 2 crossings to inspect, instead of 161 records. Mount corrections did not separate real from false here: guiding sent 1,198 pulses in 69 minutes, and about half of all triggers, at the horns and on the disc alike, fell inside one. Raising the minimum patch from 2 to 3 px would have removed only 13 of the 79 triggers on the earthshine.
+
+### Decisions (made, 13 December 2026)
+
+The maintainer's words: "I think the most promising ideas are the dilation of the excluded areas by a configurable number of pixels that we can visually see using the mask overlay. We do not need that on the custom drawn mask. Only on the exclude brighter than." "We should label the single high energy frames that look like cosmic rays." "We should indeed also fix the moving grouping." "Also I agree with the clock."
+
+This resolves:
+- The margin applies to **Ignore brighter than** only, not to drawn mask shapes, and it is shown in the mask overlay. It takes over [Feature-69](#feature-69--earthshine-guiding-stabilisation-and-glare-edge-protection-with-an-overexposed-sunlit-limb) proposed work item 3.
+- Single-frame spots that look like sensor hits are **labelled**, not discarded: many faint real flashes last one frame at 30 fps, and the clip stays as evidence.
+
+### Proposed work
+
+1. **A margin around the area that Ignore brighter than leaves out** ([flash_detector.cpp](src/detection/flash_detector.cpp)).
+   - A setting beside **Ignore brighter than**: margin in pixels, 0 to a small maximum. 0 keeps today's behaviour.
+   - Grow the excluded area (learned brightness above the ceiling) by that many pixels before patches are tested. The area follows the Moon, because it comes from the learned reference, which a drawn mask would not.
+   - Show the grown area in the **Excluded mask** overlay, so the observer sees the band along the sunlit limb and the horns.
+   - Record the margin with the other detector settings (`detector_config`, `detector_change`, `event.txt`).
+   - Open: the default for Flashes, and whether auto-tune suggests one from the glare it measures.
+2. **A label for single-frame spots that look like sensor hits.** The label states what was measured, never a guess about what it was. Measured on the trigger frame and its neighbours:
+   - one frame, with nothing at that place on the frames before and after;
+   - a streak: elongated, although a flash does not move;
+   - two or more separate compact spots on the same frame;
+   - a pixel on the sensor that fired earlier in the night (in sensor coordinates, so a Moon that moved does not hide it);
+   - sharper than a point of light can be on this night (item 3). Until item 3 gives a width, this test is left out and the label says so.
+
+   The report lists unlabelled single-frame spots as candidates first and folds the labelled ones away. Nothing is removed from the clip folder, `candidates.txt` or `event.txt`. Open: the label's name (for example "Looks like a sensor hit"), and the thresholds, which tonight's one night cannot fix alone.
+3. **The width of a point of light, measured rather than assumed.** Today auto-tune does not measure the seeing: it takes the seeing typed in its panel (2.5″ by default) and divides it by the image scale from **Settings → Site and instrument**. Without a focal length, as on 13 December, it uses the **Test flash FWHM** setting and says the width is assumed ([mainwindow_autotune.cpp](src/ui/mainwindow_autotune.cpp#L934)). The enhanced flash fit uses fixed spot widths of 2, 3 and 4 px ([flash_match.cpp](src/detection/flash_match.cpp)), so it cannot show a spot narrower than 2 px. Ways to measure the width a flash would have (seeing, optics and focus together):
+   - **a. The edge of the Moon in the frames.** Fit the edge profile across the limb against the sky, along the arc and over many frames. The earthlit limb is always available during the watch, but its contrast is low: on 13 December (earthshine about 17–22 ADU, sky 10–12, noise about 3.7) single frames gave widths of 3.4–7.4 px for the 10–90% edge, and 30 frames together gave about 2 px for the PSF, with large scatter. Averaging over frames also adds image motion, so it overstates the width of one frame. The sunlit limb is saturated during the watch.
+   - **b. The sunlit limb at a short exposure, during auto-tune.** A few seconds with the crescent below saturation give a sharp, bright edge, and its width on single frames. It is measured before the watch, not during it, and it needs the exposure changed and restored, as auto-tune already does.
+   - **c. The optics' own limit.** With the aperture, focal length and pixel size entered, the diffraction width (about 1.03 λ/D) is a firm floor: nothing from the sky can be sharper. It needs no measurement and no change of settings, but it is a weak test when the seeing is much wider.
+   - **d. A star of similar height.** The most direct, but it means slewing away from the Moon.
+
+   **Open decision:** which of these to build. Proposed: c as the floor whenever the instrument is entered, and b during auto-tune, with a as a trend over the night in the session record. The sharpness test of item 2 then compares a spot with the narrower of the measured widths, so a real flash in good seeing is not labelled.
+4. **Moving groups that are real tracks** ([clip_groups.cpp](src/recording/clip_groups.cpp)).
+   - A straight track needs triggers on three frames, but not three separate places: two spots at the horns over three frames already make a line ([`fitStraightLine`](src/recording/clip_groups.cpp#L116)). Require at least three positions more than `kOnePlacePixels` apart, advancing along the line.
+   - Separate clips up to 60 s apart (`kMaxTrackGapSeconds`) join one event when one line fits both. Require the joined triggers to keep a consistent speed, with the gap no longer than the track's own spacing allows, instead of any line through both.
+   - Leave out of tracks the triggers that fall inside the glare margin of item 1.
+   - Both real crossings of 13 December were continuous over about 50 frames and must stay Moving. The relation to [Feature-75](#feature-75--the-clip-overview-reads-the-detectors-own-patches), which concerns one clip's own grouping, is to be checked.
+5. **The clock before a flash watch.** The clock check is recorded but not shown: on 13 December every clip says `windows_time="unavailable: … The service has not been started"` and `ntp=off`. A flash candidate is confirmed only by another observer at the same time, so:
+   - at Start of a flash watch, show a warning when the Windows Time service is not running, or when the NTP comparison is off or failed, with the way to fix it;
+   - show the clock state at the top of the nightly report;
+   - the warning never blocks Start.
+
+### Validation
+
+- **Replay 13 December.** Replay the session's clips with the margin and the labels, and compare the counts with the table above: the horn triggers and the false Moving events gone, the two crossings still Moving, and the labels on the same spots that the review found.
+- **No real flash labelled or hidden.** Injected test flashes on the earthshine near the glare edge and in the interior, at different widths, including the narrowest the measured width allows, and the NASA 17 March 2013 recording. None may fall in the margin unless it is inside the drawn band, and none may be labelled as a sensor hit.
+- **A capped-camera recording.** 30–60 minutes with the cap on, at the night's gain and exposure: the single-frame spots it gives are the camera's own rate, and the noisy pixels it finds. The labels should cover most of them.
+- **Settings and report.** The margin is saved, recorded on every trigger, and shown in the overlay. The clock warning appears without the Windows Time service, and not with it.
 
 ## Ideas not yet proposed
 
