@@ -261,6 +261,10 @@ Use three star fields to estimate where an equatorial mount's polar axis points.
 
 **If feedback goes stale**, stop adjusting. The assistant greys out the old estimate after a failed refresh or two minutes without a fresh measurement. Check tracking and repeat the three views if anything moved unexpectedly. A clock jump, changed image scale or inconsistent rotation can invalidate the sequence. If camera exposure restoration is unconfirmed, stop and restart Preview.
 
+**Local air** starts at 1010 hPa and 10 °C for each plan. Enter the pressure at your site and the outdoor temperature. Avoid weather reports corrected to sea level. Set pressure to zero to switch refraction off. The reference stays the geometric celestial pole.
+
+**How much to trust a correction.** The planner shows how much a 1′ error across the arc at view 2 could shift the result. Wider turns usually help. Model RMS estimates typical error for an assumed 1″ scatter in each coordinate of each solve. The assistant hides small directions within twice that estimate or 1′, whichever is larger, allowing for latitude in azimuth. Three views cannot measure systematic errors. Check again with different fields if you can.
+
 The estimates use the PC time when each frame arrived and the exposure duration. Camera delays, atmospheric refraction, tracking errors and solver errors can affect the result. The displayed rounding does not establish accuracy. Tests used simulated camera and mount geometry. A field test is still needed.
 
 ### 1.6 Seeing the image: stretch and histogram

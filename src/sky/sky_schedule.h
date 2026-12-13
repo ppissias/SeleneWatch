@@ -6,12 +6,22 @@
 // The Sun's and the Moon's altitude, for the end of a session (Feature-32):
 // at dawn, or when the Moon sinks below an altitude.
 
-// Local geometric direction in degrees, azimuth clockwise from true north.
+// Local direction in degrees, azimuth clockwise from true north.
 struct SkyDirection
 {
     double azimuth;
     double altitude;
 };
+
+// Local station conditions. Zero pressure disables refraction.
+struct Atmosphere
+{
+    double pressureHpa = 1010;
+    double temperatureC = 10;
+};
+
+// Apparent minus geometric altitude, degrees. For fields above the horizon.
+[[nodiscard]] double refractionDegrees(double altitude, Atmosphere air);
 
 // Approximate centres for a visibility chart, with the same site, time
 // and accuracy as the altitude functions below.

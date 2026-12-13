@@ -374,6 +374,24 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     form->addRow("", slider);
     form->addRow("Between solves", interval_);
     form->addRow("Adjust for", adjust_);
+    pressure_ = new QSpinBox;
+    pressure_->setObjectName("polarPressure");
+    pressure_->setRange(0,1100);
+    pressure_->setSuffix(" hPa");
+    pressure_->setSpecialValueText("Off");
+    pressure_->setValue(int(Atmosphere{}.pressureHpa));
+    pressure_->setToolTip("Use local station pressure, without sea-level correction. Zero disables atmospheric "
+        "refraction for this plan. The reference is the geometric celestial pole.");
+    temperature_ = new QSpinBox;
+    temperature_->setObjectName("polarTemperature");
+    temperature_->setRange(-60,60);
+    temperature_->setSuffix(" °C");
+    temperature_->setValue(int(Atmosphere{}.temperatureC));
+    temperature_->setToolTip("Outdoor air temperature for the refraction estimate. Conditions apply to this plan only.");
+    auto* air = new QHBoxLayout;
+    air->addWidget(pressure_);
+    air->addWidget(temperature_);
+    form->addRow("Local air", air);
     spacing_ = paragraph();
     form->addRow(spacing_);
     form->addRow(paragraph("For live measurements choose Now and point at view 1 yourself. Rehearsal uses a simulated mount."));
@@ -557,7 +575,8 @@ PolarPlan HorizonDialog::plan() const
 {
     return {*site_.latitudeDeg, *site_.longitudeDeg, {azimuth_->value(), altitude_->value()},
         step_->value() * (turn_->currentIndex() == 0 ? 1 : -1),
-        std::chrono::minutes(interval_->value()), std::chrono::minutes(adjust_->value()), *chart_->draft};
+        std::chrono::minutes(interval_->value()), std::chrono::minutes(adjust_->value()), *chart_->draft,
+        {double(pressure_->value()),double(temperature_->value())}};
 }
 
 void HorizonDialog::useMountPosition(SkyDirection field)
@@ -606,7 +625,8 @@ void HorizonDialog::preview()
         step, minutes(interval_->value()), minutes(adjust_->value()));
     const auto& trial = chart_->trial;
     spacing_->setText("Field centres are " + degrees(trial.spacing) + " apart."
-        + (trial.spacing < 5 ? " Try a larger turn or a field farther from the pole." : ""));
+        + (trial.spacing < 5 ? " Try a larger turn or a field farther from the pole."
+            : QString(" A 1′ slip across the arc at view 2 can shift the result by %1′.").arg(qRound(polarSensitivity(plan())))));
     const auto& horizon = *chart_->draft;
     QString html = "<table cellspacing='2' width='100%'><tr><th align='left'>View</th><th align='left'>Time</th>"
         "<th align='left'>Azimuth</th><th align='left'>Altitude</th><th align='left'>Sight line</th></tr>";

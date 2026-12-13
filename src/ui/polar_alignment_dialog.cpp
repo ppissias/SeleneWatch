@@ -11,6 +11,7 @@
 #include <QtWidgets/QVBoxLayout>
 
 #include <cmath>
+#include <numbers>
 
 namespace {
 using namespace std::chrono;
@@ -20,17 +21,22 @@ QString coordinates(SkyDirection v)
     return QString("Az %1°   Alt %2°").arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1);
 }
 
-QString correctionText(PolarCorrection error)
+QString correctionText(PolarCorrection error, const PolarPlan& plan)
 {
-    auto instruction = [](double amount, QString positive, QString negative) {
-        const int minutes = qRound(std::abs(amount));
-        return minutes ? QString("%1 %2′").arg(amount > 0 ? positive : negative).arg(minutes)
-                       : QString("Under 0.5′");
+    auto instruction = [](double amount, double rms, QString positive, QString negative) {
+        if (std::abs(amount) < std::max(1.,2*rms)) return QString("Within model tolerance");
+        const int unit = std::max(1,int(std::ceil(rms)));
+        return (amount > 0 ? positive : negative) + QString::number(unit*qRound(std::abs(amount)/unit))+"′";
     };
-    return QString("Estimated polar error   %1\nAltitude    %2\nAzimuth   %3")
-        .arg(error.total < 0.5 ? "Under 0.5′" : QString::number(qRound(error.total))+"′")
-        .arg(instruction(error.raise, "Raise the polar axis", "Lower the polar axis"),
-            instruction(error.east, "Turn the base east", "Turn the base west"));
+    const double azRms = error.modelRms/std::cos(plan.latitude*std::numbers::pi/180);
+    return QString("Estimated polar error   %1\nAltitude    %2\nAzimuth   %3\n"
+        "Model RMS %4′ for 1″ centre scatter · Systematic errors unknown\nGeometric pole · %5")
+        .arg(instruction(error.total,error.modelRms,{},{}),
+            instruction(error.raise,error.modelRms,"Raise the polar axis ","Lower the polar axis "),
+            instruction(error.east,azRms,"Turn the base east ","Turn the base west "))
+        .arg(error.modelRms,0,'f',1)
+        .arg(plan.air.pressureHpa == 0 ? "Refraction off"
+            : QString("%1 hPa, %2 °C").arg(plan.air.pressureHpa).arg(plan.air.temperatureC));
 }
 
 QString stamp(const PolarSample& sample)
@@ -318,7 +324,7 @@ void PolarAlignmentDialog::measure(bool settledTurn)
                 history_->setText(lines.join('\n'));
                 if (report.correction)
                 {
-                    QString feedback = correctionText(*report.correction);
+                    QString feedback = correctionText(*report.correction,plan_);
                     if (previousError_)
                         feedback += QString("\nPrevious estimate before repeat   %1′").arg(qRound(*previousError_));
                     feedback_->setText(feedback);

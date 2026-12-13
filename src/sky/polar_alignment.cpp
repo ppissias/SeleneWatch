@@ -79,7 +79,11 @@ Pose pose(const PolarPlan& plan, const PolarSample& sample)
     const Vector centre{std::cos(d)*std::cos(a), std::cos(d)*std::sin(a), std::sin(d)};
     const Vector east{-std::sin(a), std::cos(a), 0};
     const Vector up = cross(centre,east)*std::cos(p) + east*std::sin(p);
-    return {toLocal(centre, plan, midpoint(sample)), toLocal(up, plan, midpoint(sample))};
+    Pose result{toLocal(centre, plan, midpoint(sample)), toLocal(up, plan, midpoint(sample))};
+    const auto field = direction(result.centre);
+    const double lift = refractionDegrees(field.altitude,plan.air);
+    const Vector horizontal = local({field.azimuth+90,0});
+    return {rotate(result.centre,horizontal,lift), rotate(result.up,horizontal,lift)};
 }
 
 double drift(Time later, Time earlier)
@@ -127,6 +131,9 @@ Vector adjust(Vector v, Vector before, Vector after)
 StarPosition polarHint(const PolarPlan& plan, SkyDirection field, Time at)
 {
     // Transpose the same rotation used for the measurements.
+    const double apparent = field.altitude;
+    for (int i = 0; i < 5; ++i)
+        field.altitude = apparent - refractionDegrees(field.altitude,plan.air);
     const Vector v = local(field);
     const double x = dot(v,toLocal({1,0,0},plan,at));
     const double y = dot(v,toLocal({0,1,0},plan,at));
@@ -161,8 +168,17 @@ QString checkPolarTarget(const PolarPlan& plan, std::span<const PolarSample> sam
     return {};
 }
 
+double polarSensitivity(const PolarPlan& plan)
+{
+    const double angle = plan.step + drift(Time{}+plan.interval,Time{});
+    return 1/(1-std::cos(angle*rad));
+}
+
 QString checkPolarPlan(const PolarPlan& plan, Time start)
 {
+    if (!(plan.air.pressureHpa >= 0 && plan.air.pressureHpa <= 1100
+        && plan.air.temperatureC >= -60 && plan.air.temperatureC <= 60))
+        return "Check local pressure and temperature.";
     if (!(std::abs(plan.latitude) >= 1 && std::abs(plan.latitude) <= 85 && std::abs(plan.longitude) <= 180))
         return "Check the site. This estimate needs latitude between 1° and 85° north or south.";
     if (!(std::abs(plan.step) >= 10 && std::abs(plan.step) <= 45))
@@ -284,9 +300,18 @@ PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> sam
     if (area < 0.001) return fail("The measured arc is too short or flat. Increase the RA step.");
     axis = axis*((dot(axis,pole) < 0 ? -1 : 1)/area);
     if (separation(axis,pole) > 5) return fail("Check rough polar alignment and fixed declination. Axis is over 5° from the pole.");
+    // A transverse centre error tilts the chord plane about the opposite
+    // chord. Project that error onto the normal and divide by triangle height.
+    auto sensitivity = [&](Vector point, Vector opposite) {
+        return length(cross(point,axis))*length(opposite)/area;
+    };
+    const double middle = sensitivity(b,c-a);
+    double rms = std::hypot(sensitivity(a,c-b),middle,sensitivity(c,b-a))/60;
+    // Check the whole baseline too. Small slips can pass each half separately.
     for (int i = 1; i < 3; ++i)
+    for (int j = 0; j < i; ++j)
     {
-        const auto& previous = views[i-1];
+        const auto& previous = views[j];
         const auto& current = views[i];
         const double rotation = turn(previous.centre,current.centre,axis);
         if (separation(rotate(previous.up,axis,-rotation),current.up) > 0.15)
@@ -294,13 +319,25 @@ PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> sam
     }
     if (samples.size() == 4)
     {
-        // Tracking leaves the polar axis fixed in camera coordinates.
-        // Transfer its three components into the latest camera basis.
         const auto& before = views[2];
         const auto& after = views[3];
-        const Vector updated = after.centre*dot(axis,c) + after.up*dot(axis,before.up)
-            + cross(after.centre,after.up)*dot(axis,cross(c,before.up));
         const double spin = -drift(midpoint(samples[3]),midpoint(samples[2]));
+        // Invert adjust() from the two centre coordinates alone. In the
+        // base frame altitude rotation preserves x, then azimuth preserves z.
+        // Stay on the same side of the singularity at y = 0.
+        const auto old = direction(axis*hemisphere);
+        const Vector v = rotate(rotate(c,axis,spin),{0,0,1},old.azimuth);
+        const double z = after.centre.z;
+        const double yy = 1-v.x*v.x-z*z;
+        if (poorFinalView(v) || yy < 0.12*0.12)
+            return fail("Cannot separate altitude and azimuth here. Repeat with a different final view.");
+        const double y = std::copysign(std::sqrt(yy),v.y);
+        const double tilt = std::atan2(v.y*z-v.z*y,v.y*y+v.z*z)/rad;
+        const double az = direction(after.centre).azimuth - std::atan2(v.x,y)/rad;
+        const Vector updated = local({az,old.altitude+tilt})*hemisphere;
+        // Allow for two centre measurements amplified by the inverse
+        // geometry. This is a conservative scale, not a confidence interval.
+        rms = std::hypot(rms,2/(60*std::min(std::abs(y),std::abs(v.y))));
         const auto expected = [&](Vector v) {
             return adjust(rotate(v,axis,spin),axis*hemisphere,updated*hemisphere);
         };
@@ -311,6 +348,7 @@ PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> sam
     }
     const auto visible = direction(axis*hemisphere);
     const double eastOffset = hemisphere * std::remainder(visible.azimuth - (hemisphere > 0 ? 0 : 180),360);
-    report.correction = PolarCorrection{60*separation(axis,pole), 60*(std::abs(plan.latitude)-visible.altitude), -60*eastOffset};
+    report.correction = PolarCorrection{60*separation(axis,pole), 60*(std::abs(plan.latitude)-visible.altitude),
+        -60*eastOffset,rms,middle};
     return report;
 }

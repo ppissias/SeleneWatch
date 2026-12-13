@@ -18,6 +18,8 @@
 #include <QtWidgets/QSpinBox>
 
 #include <cmath>
+#include <numbers>
+#include <random>
 
 namespace {
 using namespace std::chrono;
@@ -33,6 +35,7 @@ PolarPlan balcony(bool south = false)
     PolarPlan plan{south ? -35. : 40., south ? -10. : 10., {south ? 290. : 110.,30},
         south ? -15. : 15., 2min,5min,{}};
     plan.horizon.lower[0] = 20;
+    plan.air.pressureHpa = 0; // ERFA fixtures are geometric directions.
     plan.horizon.upper[0] = 60;
     plan.horizon.fromAz = south ? 270 : 90;
     plan.horizon.toAz = south ? 340 : 160;
@@ -100,6 +103,87 @@ private slots:
             const auto final = measurePolar(plan,done);
             QVERIFY2(final.correction,qPrintable(final.problem));
             QVERIFY(final.correction->total < 0.01);
+        }
+    }
+
+    void noiseAndSlips()
+    {
+        std::mt19937 random(78);
+        std::normal_distribution<double> noise;
+        for (bool south : {false,true})
+        {
+            const auto plan = balcony(south);
+            auto data = observations(south);
+            data.erase(data.begin()+3);
+            const auto initial = measurePolar(plan,std::span(data).first(3));
+            QVERIFY(initial.correction);
+            const auto reference = *initial.correction;
+            QVERIFY(std::abs(reference.middleSensitivity-polarSensitivity(plan)) < 0.01);
+            for (double sign : {-1.,1.})
+            {
+                auto slip = data;
+                slip[1].solution.decDeg += sign/60;
+                QVERIFY(measurePolar(plan,slip).problem.contains("rotation"));
+                auto roll = data;
+                roll[2].solution.upAngleDeg -= sign/60;
+                roll[3].solution.upAngleDeg += sign/60;
+                const auto done = measurePolar(plan,roll);
+                QVERIFY2(done.correction,qPrintable(done.problem));
+                QVERIFY(done.correction->total < 0.01);
+            }
+            double sum = 0, refreshed = 0;
+            constexpr int trials = 1000;
+            for (int i = 0; i < trials; ++i)
+            {
+                auto noisy = data;
+                for (auto& sample : noisy)
+                {
+                    auto& s = sample.solution;
+                    s.raDeg += noise(random)/(3600*std::cos(s.decDeg*std::numbers::pi/180));
+                    s.decDeg += noise(random)/3600;
+                    s.upAngleDeg += noise(random)/60;
+                }
+                const auto fit = measurePolar(plan,std::span(noisy).first(3));
+                QVERIFY2(fit.correction,qPrintable(fit.problem));
+                const double up = fit.correction->raise-reference.raise;
+                const double east = (fit.correction->east-reference.east)*std::cos(plan.latitude*std::numbers::pi/180);
+                sum += up*up + east*east;
+                const auto result = measurePolar(plan,noisy);
+                QVERIFY2(result.correction,qPrintable(result.problem));
+                refreshed += result.correction->total*result.correction->total;
+            }
+            QVERIFY(std::abs(std::sqrt(sum/trials)/reference.modelRms-1) < 0.10);
+            QVERIFY(std::sqrt(refreshed/trials) < 1.15*reference.modelRms);
+        }
+    }
+
+    void refraction()
+    {
+        QVERIFY(std::abs(60*refractionDegrees(30,{})-1.746) < 0.002);
+        QCOMPARE(refractionDegrees(30,{0,10}),0.);
+        QCOMPARE(refractionDegrees(90,{}),0.);
+        for (bool south : {false,true})
+        {
+            auto plan = balcony(south);
+            auto shots = observations(south);
+            shots.resize(3);
+            const auto vacuum = plan;
+            plan.air = {1010,10};
+            for (size_t count = shots.size(); count > 0; --count)
+            {
+                auto& shot = shots[count-1];
+                const auto field = measurePolar(vacuum,std::span(shots).first(count));
+                QVERIFY2(field.problem.isEmpty(),qPrintable(field.problem));
+                const auto hint = polarHint(plan,field.field,shot.utc-seconds(int(shot.exposureSeconds/2)));
+                shot.solution.raDeg = hint.raDeg;
+                shot.solution.decDeg = hint.decDeg;
+            }
+            const auto corrected = measurePolar(plan,shots);
+            const auto uncorrected = measurePolar(vacuum,shots);
+            QVERIFY2(corrected.correction,qPrintable(corrected.problem));
+            QVERIFY(uncorrected.correction);
+            QVERIFY(std::abs(std::abs(corrected.correction->raise)-27) < 0.01);
+            QVERIFY(std::abs(uncorrected.correction->raise-corrected.correction->raise) > 1);
         }
     }
 
@@ -374,7 +458,7 @@ private slots:
         measure();
         QVERIFY(result->isEnabled() && result->text().contains("6′"));
         measure();
-        QVERIFY(result->text().contains("error   Under 0.5′"));
+        QVERIFY(result->text().contains("error   Within model tolerance"));
         time += 121s;
         steady += 121s;
         confirm->click();

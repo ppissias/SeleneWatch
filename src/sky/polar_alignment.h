@@ -14,6 +14,7 @@ struct PolarPlan
     double step;
     std::chrono::minutes interval, adjustment;
     Horizon horizon;
+    Atmosphere air{};
 };
 
 // One solved live frame. Host arrival times are retained as captured.
@@ -31,6 +32,10 @@ struct PolarSample
 struct PolarCorrection
 {
     double total, raise, east;
+    // Linearised axis RMS in arcminutes for independent 1″ centre scatter
+    // per tangent coordinate. Excludes systematic errors.
+    double modelRms;
+    double middleSensitivity; // arcminutes per arcminute across the arc
 };
 
 // A failed check never returns a correction. With one or two accepted
@@ -46,6 +51,8 @@ struct PolarReport
 // The first three samples define the axis. An optional fourth is a
 // fresh check after a base adjustment, always relative to view three.
 [[nodiscard]] PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> samples);
+// Approximate amplification of a transverse offset in the middle view.
+[[nodiscard]] double polarSensitivity(const PolarPlan& plan);
 [[nodiscard]] QString checkPolarPlan(const PolarPlan& plan, std::chrono::system_clock::time_point start);
 // Conservative sight-line check along an ideal mechanical RA turn and
 // sidereal drift, including a one-degree allowance. No driver path inference.

@@ -48,6 +48,7 @@ private:
     QComboBox *boundary_, *turn_;
     QDoubleSpinBox *margin_, *azimuth_, *altitude_, *step_;
     QSpinBox *delay_, *interval_, *adjust_, *fromAz_, *toAz_;
+    QSpinBox *pressure_, *temperature_;
     QLabel *time_, *message_, *summary_, *hint_, *spacing_;
     QDialogButtonBox* buttons_;
     QPushButton *manual_, *simulate_;

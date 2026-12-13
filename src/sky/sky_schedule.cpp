@@ -19,6 +19,15 @@ double azimuthDegrees(double latitude, double declination, double hourAngle)
 
 } // namespace
 
+double refractionDegrees(double altitude, Atmosphere air)
+{
+    // Saemundsson's approximation (NREL SPA, equation 42).
+    if (altitude < 0 || altitude >= 90 || air.pressureHpa == 0) return 0;
+    const double angle = altitude + 10.3/(altitude+5.11);
+    if (angle >= 90) return 0;
+    return (air.pressureHpa/1010)*(283/(273+air.temperatureC))*1.02/(60*std::tan(radians(angle)));
+}
+
 double sunAltitudeDegrees(double latitudeDeg, double longitudeDeg, std::chrono::system_clock::time_point utc)
 {
     return sunDirection(latitudeDeg, longitudeDeg, utc).altitude;
