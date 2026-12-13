@@ -72,12 +72,20 @@ struct MountPointing
     bool slewing;
 };
 
+// Borrowed on the guide thread during a setup test only. Coordinates are
+// degrees in the driver's own equatorial system. Abort needs confirmation.
+class SetupMotion
+{
+public:
+    virtual ~SetupMotion() = default;
+    [[nodiscard]] virtual PierSide destinationSide(double raDeg, double decDeg) = 0;
+    virtual void slewAsync(double raDeg, double decDeg) = 0;
+    virtual void abortSlew() = 0;
+};
+
 // A mount that can be connected, asked for its state, and sent guide pulses.
-// One more command, stopTracking, which a session sends when it ends by
-// itself and the observer chose it (Feature-32). Nothing else: no slew,
-// sync, park, tracking start, axis rate, or rate offset. A pulse ends by
-// itself and stopping tracking stops motion, so a crash or a lost connection
-// cannot leave the mount moving because of SeleneWatch.
+// The session can also stop tracking at an automatic end (Feature-32).
+// Physical drivers never expose the simulator-only setup capability.
 //
 // Two implementations: SimulatedMount for tests and the synthetic source,
 // and AscomMount for real drivers. All calls are made on the guide thread.
@@ -93,6 +101,7 @@ public:
     virtual void disconnect() = 0;
     [[nodiscard]] virtual MountState state() = 0;
     [[nodiscard]] virtual std::optional<MountPointing> pointing() { return {}; }
+    [[nodiscard]] virtual SetupMotion* setupMotion() { return nullptr; }
     // May return before the pulse ends; state().pulseGuiding tells when it has.
     virtual void pulseGuide(GuideDirection direction, int milliseconds) = 0;
     // Only when state().canSetTracking.

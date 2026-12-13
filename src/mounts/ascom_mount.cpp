@@ -1,6 +1,7 @@
 #include "mounts/ascom_mount.h"
 
 #include <format>
+#include <cmath>
 #include <stdexcept>
 
 #if defined(_WIN32) && defined(SELENEWATCH_WITH_ASCOM)
@@ -94,6 +95,7 @@ public:
         HRESULT result = CLSIDFromProgID(wide(progId).c_str(), &id);
         if (FAILED(result))
             throw std::runtime_error(std::format("{} '{}' is not registered on this computer ({}).", what, progId, hresultText(result)));
+        classId_ = id;
         result = CoCreateInstance(id, nullptr, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER, IID_IDispatch,
             reinterpret_cast<void**>(&object_));
         if (FAILED(result))
@@ -109,6 +111,12 @@ public:
     }
     Dispatch(const Dispatch&) = delete;
     Dispatch& operator=(const Dispatch&) = delete;
+
+    [[nodiscard]] bool isEqmodSimulator() const
+    {
+        constexpr CLSID simulator{0x10619dac,0x3698,0x46c3,{0x89,0xf6,0xd4,0x0a,0x9b,0xae,0xea,0x3c}};
+        return IsEqualCLSID(classId_,simulator);
+    }
 
     void get(const wchar_t* name, Variant& result)
     {
@@ -204,6 +212,7 @@ private:
     }
 
     IDispatch* object_{nullptr};
+    CLSID classId_{};
     std::map<std::wstring, DISPID> ids_;
 };
 
@@ -225,6 +234,20 @@ VARIANT intVariant(int value)
     return out;
 }
 
+VARIANT doubleVariant(double value)
+{
+    VARIANT out;
+    VariantInit(&out);
+    out.vt = VT_R8;
+    out.dblVal = value;
+    return out;
+}
+
+PierSide pierSide(int side)
+{
+    return side == 0 ? PierSide::East : side == 1 ? PierSide::West : PierSide::Unknown;
+}
+
 VARIANT stringVariant(const std::string& value)
 {
     VARIANT out;
@@ -236,7 +259,9 @@ VARIANT stringVariant(const std::string& value)
 
 } // namespace
 
-struct AscomMount::Driver
+// The existing COM object owns the optional setup commands. Only the
+// simulator factory can expose them, never a connection from the chooser.
+struct AscomMount::Driver final : SetupMotion
 {
     explicit Driver(const std::string& progId)
         : apartment(COINIT_MULTITHREADED)
@@ -249,6 +274,28 @@ struct AscomMount::Driver
     Dispatch telescope;
     // Read once at connect: a capability does not change while connected.
     bool canSetTracking{false};
+    bool simulatorSetup{false};
+
+    PierSide destinationSide(double raDeg, double decDeg) override
+    {
+        const int alignment = telescope.getInt(L"AlignmentMode");
+        if (alignment != 1 && alignment != 2)
+            throw std::runtime_error("Equatorial alignment mode required.");
+        Variant result;
+        telescope.call(L"DestinationSideOfPier",{doubleVariant(raDeg/15),doubleVariant(decDeg)},&result);
+        if (result.value.vt == VT_I2) return pierSide(result.value.iVal);
+        if (result.value.vt == VT_I4) return pierSide(result.value.lVal);
+        return PierSide::Unknown;
+    }
+
+    void slewAsync(double raDeg, double decDeg) override
+    {
+        if (!(raDeg >= 0 && raDeg < 360 && std::abs(decDeg) <= 90))
+            throw std::runtime_error("Invalid equatorial target.");
+        telescope.call(L"SlewToCoordinatesAsync",{doubleVariant(raDeg/15),doubleVariant(decDeg)});
+    }
+
+    void abortSlew() override { telescope.call(L"AbortSlew",{}); }
 };
 
 AscomMount::AscomMount(std::string progId)
@@ -258,6 +305,20 @@ AscomMount::AscomMount(std::string progId)
 }
 
 AscomMount::~AscomMount() = default;
+
+std::unique_ptr<AscomMount> AscomMount::setupSimulator()
+{
+    auto mount = std::make_unique<AscomMount>("EQMOD_SIM.Telescope");
+    if (!mount->driver_->telescope.isEqmodSimulator())
+        throw std::runtime_error("Unrecognised EQMOD simulator class. Setup disabled.");
+    mount->driver_->simulatorSetup = true;
+    return mount;
+}
+
+SetupMotion* AscomMount::setupMotion()
+{
+    return driver_->simulatorSetup ? driver_.get() : nullptr;
+}
 
 void AscomMount::connect()
 {
@@ -299,7 +360,7 @@ MountState AscomMount::state()
     try
     {
         const int side = telescope.getInt(L"SideOfPier");
-        state.pierSide = side == 0 ? PierSide::East : side == 1 ? PierSide::West : PierSide::Unknown;
+        state.pierSide = pierSide(side);
     }
     catch (const std::runtime_error&)
     {
@@ -399,6 +460,11 @@ AscomMount::AscomMount(std::string progId)
 
 AscomMount::~AscomMount() = default;
 void AscomMount::connect() {}
+std::unique_ptr<AscomMount> AscomMount::setupSimulator()
+{
+    throw std::runtime_error("This build has no ASCOM simulator support.");
+}
+SetupMotion* AscomMount::setupMotion() { return nullptr; }
 void AscomMount::disconnect() {}
 MountState AscomMount::state() { return {}; }
 std::optional<MountPointing> AscomMount::pointing() { return {}; }

@@ -465,6 +465,11 @@ selenewatch_compile_options(SeleneWatchGuidingTests)
 add_test(NAME guiding COMMAND SeleneWatchGuidingTests -o -,tap)
 set_tests_properties(guiding PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(SeleneWatchSetupTests tests/setup_turn_tests.cpp)
+target_link_libraries(SeleneWatchSetupTests PRIVATE selenewatch_core Qt6::Test)
+selenewatch_compile_options(SeleneWatchSetupTests)
+add_test(NAME setup_turn COMMAND SeleneWatchSetupTests -o -,tap)
+
 add_executable(SeleneWatchQhyTests tests/qhy_tests.cpp)
 target_link_libraries(SeleneWatchQhyTests PRIVATE selenewatch_core Qt6::Test)
 selenewatch_compile_options(SeleneWatchQhyTests)

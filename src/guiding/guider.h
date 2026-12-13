@@ -24,6 +24,16 @@
 
 class EventWriter;
 
+// Outcome of one simulator command. Stopped requires fresh standstill
+// readings after abort. Unknown blocks further turns until disconnection.
+struct SetupResult
+{
+    enum class State { Refused, Arrived, Stopped, Unknown };
+    State state;
+    std::string reason;
+    std::optional<MountPointing> position{};
+};
+
 enum class GuideMode
 {
     Idle,
@@ -43,6 +53,8 @@ struct GuideStatus
     std::string mountError;
     // A mount call has been running for longer than kMountCallLimitSeconds.
     bool mountNotResponding{false};
+    // Last fresh simulator position during a setup turn, cleared on exit.
+    std::optional<MountPointing> setupPosition;
 
     GuideMode mode{GuideMode::Idle};
     std::string calibrationProgress;
@@ -139,6 +151,10 @@ public:
     // One idle, read-only snapshot on the owning thread. Poll the future
     // without blocking the GUI. A failed driver read rethrows on get().
     [[nodiscard]] std::future<MountPointing> requestPointing();
+    // Simulator harness only. A single relative RA turn in degrees, west
+    // positive. No queue, no implicit retries. Poll the returned future.
+    [[nodiscard]] std::future<SetupResult> requestSetupTurn(MountPointing approved, double westDeg);
+    void abortSetupTurn();
     void requestCalibration();
     // Any thread. A physical polar adjustment invalidates the previous
     // guide calibration and lock. No command goes to the mount.
@@ -168,6 +184,15 @@ public:
     void shutdown();
 
 private:
+    // One approval passed to the guide thread with a monotonic expiry.
+    struct SetupRequest
+    {
+        MountPointing approved;
+        double westDeg;
+        std::chrono::steady_clock::time_point submitted;
+        std::promise<SetupResult> reply;
+    };
+
     struct Requests
     {
         std::optional<LockRegion> lock;
@@ -176,6 +201,7 @@ private:
         std::optional<MountFactory> connect;
         bool disconnect{false};
         std::optional<std::promise<MountPointing>> pointing;
+        std::optional<SetupRequest> setup;
         bool calibrate{false};
         bool discardCalibration{false};
         std::optional<bool> guide;
@@ -187,9 +213,13 @@ private:
         std::optional<double> lostAfter;
         bool stopTracking{false};
         bool watchSnapshot{false};
+
+        [[nodiscard]] bool conflictsWithSetup() const;
     };
 
     void run(std::stop_token stopToken);
+    [[nodiscard]] MountPointing readPointing(bool updateState = false);
+    [[nodiscard]] SetupResult performSetupTurn(const SetupRequest& request, std::stop_token shutdown);
     void handleMountRequests(Requests& requests, bool recording);
     // One step of calibration or guiding, and the idle state reads.
     bool stepMount(bool recording);
@@ -221,6 +251,10 @@ private:
     FramePtr pending_;
     bool recording_{false};
     Requests requests_;
+    bool setupBusy_ = false, setupCancelled_ = false, shuttingDown_ = false;
+    // offer() normally skips frames while unlocked. A monitoring frame
+    // must still veto setup without retaining its pixels or taking a lock.
+    std::atomic<bool> monitoring_{false};
     // A lock is held or requested, so frames are worth keeping.
     std::atomic<bool> wanted_{false};
 
@@ -235,6 +269,8 @@ private:
     LockTracker tracker_;
     std::optional<std::chrono::nanoseconds> lastLogTime_;
     std::unique_ptr<Mount> mount_;
+    std::optional<MountPointing> setupPosition_;
+    bool motionUnknown_ = false;
     MountState mountState_;
     std::string mountError_;
     std::chrono::steady_clock::time_point lastStateRead_{};
