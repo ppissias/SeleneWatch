@@ -722,6 +722,8 @@ The work below is proposed. Start with independent flash validation. Keep the pr
 
 ### Current state of Feature-78
 
+**4D.1 and 4D.2 · Simulator integration in progress, 13 December 2026.** The maintainer approved a setup-only command path for testing with the EQMOD simulator. Physical mount movement stays disabled. The rehearsal, live turn watch and upcoming simulator tests share [the same mount checks](src/mounts/polar_turn.cpp). The checks moved out of the rehearsal window without changing their thresholds. The isolated polar alignment and dependency tests passed.
+
 **13 December 2026 · Phase 4D is in progress.** SeleneWatch can measure polar error and update the corrections automatically. In a live session the observer still makes every slew. The assistant sends no slew or Sync commands.
 
 - **Live alignment today (4A–4C).** Plan three views or add two check views. Point to the first field and make the RA turns with the mount controller. SeleneWatch can watch each turn through the shared Guiding connection and start a solve after the mount settles. After the last planned solve, it repeats exposures and solves while the observer adjusts the base knobs. It shows tracking-aware corrections, projected star movement and confirmed overshoot. Repeat on the same or different fields to verify. On-sky accuracy remains unverified.

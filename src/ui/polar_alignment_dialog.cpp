@@ -1,6 +1,6 @@
 #include "ui/polar_alignment_dialog.h"
 #include "ui/polar_projection.h"
-#include "ui/polar_rehearsal_dialog.h"
+#include "mounts/polar_turn.h"
 #include "ui/widgets/control_help.h"
 
 #include <QtCore/QDateTime>

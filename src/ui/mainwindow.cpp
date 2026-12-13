@@ -36,7 +36,7 @@
 #include "ui/site_dialog.h"
 #include "ui/horizon_dialog.h"
 #include "ui/polar_alignment_dialog.h"
-#include "ui/polar_rehearsal_dialog.h"
+#include "mounts/polar_turn.h"
 #include "ui/plate_solve_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
 #include "detection/target_defaults.h"
