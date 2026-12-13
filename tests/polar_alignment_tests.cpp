@@ -256,6 +256,58 @@ private slots:
         QVERIFY(checkPolarPlan(wrong,shots[0].utc).contains("meridian"));
     }
 
+    void planningAndExtraChecks()
+    {
+        const auto start = sys_days{2026y/March/20};
+        for (bool south : {false,true})
+        {
+            auto plan = balcony(south);
+            auto previous = observations(south);
+            previous.resize(3);
+            const auto alternative = differentPolarFields(plan,previous,start+5min);
+            QVERIFY(alternative);
+            QVERIFY(checkPolarRoute(*alternative,start+5min).isEmpty());
+            QVERIFY(!differentPolarFields(plan,previous,start+12h));
+            const auto suggested = suggestedPolarStep(plan,start);
+            QVERIFY(suggested && std::abs(*suggested) >= 15);
+            plan.step = *suggested;
+            QVERIFY(checkPolarRoute(plan,start).isEmpty());
+            for (double step = std::abs(*suggested)+1; step <= 45; ++step)
+                for (int sign : {1,-1})
+                {
+                    plan.step = step*sign;
+                    QVERIFY(!checkPolarRoute(plan,start).isEmpty());
+                }
+            QVERIFY(!suggestedPolarStep(plan,start+12h));
+            plan = balcony(south);
+            plan.extraChecks = true;
+            plan.step /= 2;
+            plan.interval = 1min;
+            QCOMPARE(polarSensitivity(plan),polarSensitivity(balcony(south)));
+            std::vector<PolarSample> shots;
+            for (int i = 0; i <= 5; ++i)
+            {
+                const auto dt = i*plan.interval;
+                const auto field = trialField(plan.first,plan.latitude,std::min(i,4)*plan.step,dt);
+                const auto centre = polarHint(plan,field,start+dt);
+                shots.push_back({{centre.raDeg,centre.decDeg,1,0,false},start+dt+1s,
+                    steady_clock::time_point{}+dt+1s,2});
+                const auto report = measurePolar(plan,shots);
+                QVERIFY2(report.problem.isEmpty(),qPrintable(report.problem));
+                QCOMPARE(report.correction.has_value(),i >= 4);
+                if (report.correction) QVERIFY(report.correction->total < 0.01);
+            }
+            for (int i : {1,3})
+            {
+                auto bad = shots;
+                bad[i].solution.decDeg += 20./3600;
+                QVERIFY(measurePolar(plan,bad).problem.contains("10″"));
+            }
+            plan.interval = 7min;
+            QVERIFY(!checkPolarPlan(plan,start).isEmpty());
+        }
+    }
+
     void routeAndStop()
     {
         const auto start = observations()[0].utc;

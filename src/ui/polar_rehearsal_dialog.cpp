@@ -88,13 +88,14 @@ PolarRehearsalDialog::PolarRehearsalDialog(PolarPlan plan, system_clock::time_po
         return line;
     };
     label("Simulated equatorial mount  ·  Sidereal tracking on\n"
-          "The simulator starts at view 1. It solves, turns twice about RA and solves after each stop. "
+          "The simulator starts at view 1. It solves, turns about RA and solves after each stop. "
           "Time is accelerated. No camera or connected mount is used.");
-    label(QString("%1   ·   Latitude %2°   Longitude %3°\nTwo %4° turns %5   ·   Declination fixed")
+    label(QString("%1   ·   Latitude %2°   Longitude %3°\n%6 turns of %4° %5   ·   Declination fixed")
         .arg(stamp(start)).arg(plan_.latitude).arg(plan_.longitude).arg(std::abs(plan_.step))
-        .arg(plan_.step > 0 ? "west" : "east"));
-    const auto trial = visibilityTrial(plan_.latitude,plan_.longitude,start,plan_.first,plan_.step,plan_.interval,plan_.adjustment);
-    for (int i = 0; i < 3; ++i)
+        .arg(plan_.step > 0 ? "west" : "east").arg(plan_.views()-1));
+    const auto trial = visibilityTrial(plan_.latitude,plan_.longitude,start,plan_.first,plan_.step,
+        plan_.interval,plan_.adjustment,plan_.extraChecks);
+    for (size_t i = 0; i < plan_.views(); ++i)
         label(QString("View %1    +%2 min    Az %3°    Alt %4°").arg(i+1).arg(trial.times[i].count())
             .arg(trial.fields[i].azimuth,0,'f',1).arg(trial.fields[i].altitude,0,'f',1));
     label("Only the ideal RA arcs and tracking are checked. Inspect the real route, limits and cables yourself.");
@@ -110,7 +111,7 @@ PolarRehearsalDialog::PolarRehearsalDialog(PolarPlan plan, system_clock::time_po
     auto* run = new QPushButton("Start simulated moves");
     run->setObjectName("startRehearsal");
     run->setEnabled(issue.isEmpty());
-    stop_ = new QPushButton("Stop slew");
+    stop_ = new QPushButton("STOP simulation");
     stop_->setObjectName("stopRehearsal");
     stop_->setEnabled(false);
     auto* cancel = new QPushButton("Back to plan");
@@ -189,7 +190,7 @@ void PolarRehearsalDialog::advance()
     {
         timer_->stop();
         stop_->setEnabled(false);
-        record("Rehearsal complete. Three simulated solves. No real alignment measured.");
+        record(QString("Rehearsal complete. %1 simulated solves. No real alignment measured.").arg(plan_.views()));
         return;
     }
     const auto issue = checkPolarArc(plan_,report.field,plan_.step,start_+elapsed_,plan_.interval);
@@ -197,5 +198,5 @@ void PolarRehearsalDialog::advance()
     tick_ = 0;
     const auto departure = duration_cast<seconds>((index+1)*plan_.interval)-51s;
     turn_.emplace(simulated(plan_,start_,departure,index*plan_.step,false),plan_.step,steady_clock::time_point{}+departure);
-    record(QString("Starting simulated RA turn %1 of 2.").arg(index+1));
+    record(QString("Starting simulated RA turn %1 of %2.").arg(index+1).arg(plan_.views()-1));
 }

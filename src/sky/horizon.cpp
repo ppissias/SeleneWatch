@@ -237,16 +237,22 @@ SkyDirection trialField(SkyDirection first, double latitudeDeg, double turnDeg, 
 }
 
 VisibilityTrial visibilityTrial(double latitude, double longitude, std::chrono::system_clock::time_point start,
-    SkyDirection first, double step, std::chrono::minutes interval, std::chrono::minutes adjustment)
+    SkyDirection first, double step, std::chrono::minutes interval, std::chrono::minutes adjustment, bool extraChecks)
 {
     using namespace std::chrono;
     VisibilityTrial result;
     result.sun = sunDirection(latitude, longitude, start);
     result.moon = moonDirection(latitude, longitude, start);
-    result.times = {0min, interval, interval * 2, interval * 2 + adjustment};
-    result.fields = {first, trialField(first, latitude, step, interval),
-        trialField(first, latitude, step * 2, interval * 2),
-        trialField(first, latitude, step * 2, result.times.back())};
+    const int turns = extraChecks ? 4 : 2;
+    result.times.push_back(0min);
+    result.fields.push_back(first);
+    for (int i = 1; i <= turns; ++i)
+    {
+        result.times.push_back(interval*i);
+        result.fields.push_back(trialField(first,latitude,step*i,interval*i));
+    }
+    result.times.push_back(turns*interval+adjustment);
+    result.fields.push_back(trialField(first,latitude,step*turns,result.times.back()));
     result.daylight = std::any_of(result.times.begin(), result.times.end(), [&](minutes elapsed) {
         return sunAltitudeDegrees(latitude, longitude, start + elapsed) >= 0;
     });

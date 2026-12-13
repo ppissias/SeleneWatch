@@ -9,6 +9,7 @@
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QFileDialog>
@@ -175,7 +176,7 @@ public:
         };
         marker(trial.sun, "Sun", QColor("#ffcf66"));
         marker(trial.moon, "Moon", QColor("#ecf1ff"));
-        for (int i = 2; i >= 0; --i)
+        for (int i = int(trial.fields.size())-2; i >= 0; --i)
         {
             const auto field = trial.fields[i];
             const bool clear = draft->opening(field.azimuth, draft->margin).obstruction(field.altitude).isEmpty();
@@ -296,10 +297,9 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     auto* trial = new QWidget;
     auto* form = new QFormLayout(trial);
     tabs_->addTab(trial, "Plan polar alignment");
-    auto* intro = paragraph("1, 2 and 3 mark possible camera views for three polar alignment solves. "
-        "Click to place view 1. Two equal turns about the right ascension (RA) axis give views 2 and 3.");
-    intro->setToolTip("These are predicted field centres. Manual alignment uses the plan to guide three live "
-        "star solves with declination and camera attachment unchanged. You make both turns. No mount commands.");
+    auto* intro = paragraph("Click to place view 1. Numbers mark planned star fields. Make equal turns about the "
+        "right ascension (RA) axis between solves.");
+    intro->setToolTip("Keep declination and camera attachment unchanged. You make the turns. No mount commands.");
     addHelpLink(intro, intro);
     form->addRow(intro);
     auto angle = [](const char* name, double max, double value) {
@@ -321,13 +321,12 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     turn_->addItems({"West", "East"});
     azimuth_->setToolTip("Choose a clear, star-rich first view away from glare. The camera need not face the pole. "
         "Measure clockwise from true north through east (90°). Test a focused star field in Configure plate solving first.");
-    altitude_->setToolTip("Aim for 15° or higher in all three views when possible. Refraction matters more near the horizon. "
+    altitude_->setToolTip("Aim for 15° or higher in every view. Refraction matters more near the horizon. "
         "Leave room for the entire frame below any roof. The planner checks centres only.");
     turn_->setToolTip("Try both directions. Keep the two turns in the same direction with declination fixed. "
         "Choose a sequence on one side of the meridian and check mount limits, cables and the whole route yourself.");
-    step_->setToolTip("Start with 15° per turn. Two turns give 30° of RA rotation. Small separations make the axis harder "
-        "to measure. Near the pole even a large turn moves the field centre very little. Compare the spacing below "
-        "and keep all three views clear. The planner cannot validate alignment accuracy.");
+    step_->setToolTip("Use 10° to 45° with three views or 5° to 22.5° with five. Wide arcs help. "
+        "Near the pole even a large turn moves the field centre very little.");
     connect(turn_, &QComboBox::currentIndexChanged, this, &HorizonDialog::preview);
     useMount_ = new QPushButton("Use mount position");
     useMount_->setObjectName("useMountPosition");
@@ -342,7 +341,38 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     form->addRow("Azimuth", azimuthRow);
     form->addRow("Altitude", altitude_);
     form->addRow("RA direction", turn_);
-    form->addRow("Turn per step", step_);
+    auto* turnRow = new QHBoxLayout;
+    turnRow->addWidget(step_);
+    suggest_ = new QPushButton("Suggest turn");
+    suggest_->setObjectName("suggestPolarStep");
+    suggest_->setAutoDefault(false);
+    suggest_->setToolTip("Try the widest whole-degree half arc from view 1 in either direction, "
+        "preferring the selected direction in a tie. Check actual limits and clearance yourself.");
+    turnRow->addWidget(suggest_);
+    form->addRow("Turn per step", turnRow);
+    extra_ = new QCheckBox("Five views · check the arc");
+    extra_->setObjectName("polarExtraChecks");
+    extra_->setToolTip("Halve each turn and make four turns. Views 1, 3 and 5 give the axis. "
+        "Views 2 and 4 check the fit. Allow time for two extra solves.");
+    form->addRow(extra_);
+    connect(extra_,&QCheckBox::toggled,this,[this](bool on) {
+        step_->setValue(step_->value()*(on ? 0.5 : 2));
+        preview();
+    });
+    connect(suggest_,&QPushButton::clicked,this,[this] {
+        if (!chart_->draft) return;
+        const auto start = std::chrono::system_clock::now()+std::chrono::minutes(delay_->value());
+        const auto step = suggestedPolarStep(plan(),start);
+        if (!step)
+        {
+            QMessageBox::information(this,"Suggest turn",
+                "No clear turn found. Check start time, view 1, horizon and duration.");
+            return;
+        }
+        turn_->setCurrentIndex(*step > 0 ? 0 : 1);
+        step_->setValue(std::abs(*step));
+        preview();
+    });
     auto minutes = [this](int value, int max) {
         auto* box = new QSpinBox;
         box->setRange(0, max);
@@ -368,8 +398,8 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     interval_->setToolTip("Estimate the time between images, including the turn, settling, exposure and solving. "
         "The sky keeps moving as the mount tracks.");
     adjust_ = minutes(5, 60);
-    adjust_->setToolTip("Allow time for physical adjustments after view 3. For clearer correction feedback, avoid ending "
-        "directly overhead or exactly east or west. The table shows where tracking would put view 3 after this interval.");
+    adjust_->setToolTip("Allow time for physical adjustments after the final solve. For clearer correction feedback, avoid ending "
+        "directly overhead or exactly east or west. The table shows the last field after this interval.");
     form->addRow("Start in", delay_);
     form->addRow("", slider);
     form->addRow("Between solves", interval_);
@@ -398,11 +428,11 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     manual_ = new QPushButton("Manual polar alignment…");
     manual_->setObjectName("manualPolar");
     manual_->setAutoDefault(false);
-    manual_->setToolTip("Use these views and the current horizon edits for three live plate solves. You control the mount.");
+    manual_->setToolTip("Use these views and the current horizon edits for live plate solves. You control the mount.");
     simulate_ = new QPushButton("Rehearse moves…");
     simulate_->setObjectName("simulatePolar");
     simulate_->setAutoDefault(false);
-    simulate_->setToolTip("Check the predicted RA arcs and try both automatic turns with a simulated mount and solves. "
+    simulate_->setToolTip("Check the predicted RA arcs and try automatic turns with a simulated mount and solves. "
         "Uses the planned start time. No equipment is needed.");
     auto* actions = new QHBoxLayout;
     actions->addWidget(manual_);
@@ -576,7 +606,7 @@ PolarPlan HorizonDialog::plan() const
     return {*site_.latitudeDeg, *site_.longitudeDeg, {azimuth_->value(), altitude_->value()},
         step_->value() * (turn_->currentIndex() == 0 ? 1 : -1),
         std::chrono::minutes(interval_->value()), std::chrono::minutes(adjust_->value()), *chart_->draft,
-        {double(pressure_->value()),double(temperature_->value())}};
+        {double(pressure_->value()),double(temperature_->value())}, extra_->isChecked()};
 }
 
 void HorizonDialog::useMountPosition(SkyDirection field)
@@ -617,16 +647,18 @@ void HorizonDialog::preview()
     time_->setText("Start    " + utc.toLocalTime().toString(format) + " local     /     " + utc.toString(format) + " UTC");
     manual_->setEnabled(chart_->draft && !delay_->value() && fromAz_->value() != toAz_->value());
     simulate_->setEnabled(chart_->draft && fromAz_->value() != toAz_->value());
+    suggest_->setEnabled(simulate_->isEnabled());
     if (!chart_->draft) return;
     const auto at = system_clock::time_point{milliseconds(utc.toMSecsSinceEpoch())};
     const double lat = *site_.latitudeDeg, lon = *site_.longitudeDeg;
     const double step = step_->value() * (turn_->currentIndex() == 0 ? 1 : -1);
     chart_->trial = visibilityTrial(lat, lon, at, {azimuth_->value(), altitude_->value()},
-        step, minutes(interval_->value()), minutes(adjust_->value()));
+        step, minutes(interval_->value()), minutes(adjust_->value()), extra_->isChecked());
     const auto& trial = chart_->trial;
     spacing_->setText("Field centres are " + degrees(trial.spacing) + " apart."
         + (trial.spacing < 5 ? " Try a larger turn or a field farther from the pole."
-            : QString(" A 1′ slip across the arc at view 2 can shift the result by %1′.").arg(qRound(polarSensitivity(plan())))));
+            : QString(" A 1′ slip across the arc at view %1 can shift the result by %2′.")
+                .arg(plan().views()/2+1).arg(qRound(polarSensitivity(plan())))));
     const auto& horizon = *chart_->draft;
     QString html = "<table cellspacing='2' width='100%'><tr><th align='left'>View</th><th align='left'>Time</th>"
         "<th align='left'>Azimuth</th><th align='left'>Altitude</th><th align='left'>Sight line</th></tr>";
@@ -638,8 +670,8 @@ void HorizonDialog::preview()
                 limit.isEmpty() ? "In opening" : limit.toHtmlEscaped());
         return !limit.isEmpty();
     };
-    for (int i = 0; i < 4; ++i)
-        obstructed |= row(i == 3 ? "After adjustment" : QString("Field %1").arg(i + 1), trial.fields[i], trial.times[i]);
+    for (size_t i = 0; i < trial.fields.size(); ++i)
+        obstructed |= row(i+1 == trial.fields.size() ? "After adjustment" : QString("Field %1").arg(i + 1), trial.fields[i], trial.times[i]);
     row("Moon", trial.moon, 0min);
     row("Sun", trial.sun, 0min);
     summary_->setText(html + "</table>");
@@ -648,7 +680,7 @@ void HorizonDialog::preview()
         : obstructed ? "Try another first field, direction or spacing."
         : horizon.lower.empty() && horizon.upper.empty() && horizon.sectors.empty() && horizon.fromAz == 0 && horizon.toAz == 360
             ? "No obstructions entered. Check the actual view."
-            : "All four sample positions fit the opening.");
+            : "All sample positions fit the opening.");
     chart_->update();
 }
 

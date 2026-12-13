@@ -8,6 +8,7 @@
 #include <QtCore/QTimer>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QVBoxLayout>
@@ -135,8 +136,12 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
     solve_->setObjectName("measurePolar");
     reset_ = new QPushButton("Start over");
     reset_->setObjectName("resetPolar");
+    different_ = new QPushButton("Verify elsewhere…");
+    different_->setObjectName("verifyElsewhere");
+    different_->setToolTip("Look for different star fields to check for bias. You review the new plan and move the telescope.");
+    connect(different_,&QPushButton::clicked,this,&PolarAlignmentDialog::verifyElsewhere);
     auto* close = new QPushButton("Back to plan");
-    for (auto* button : {solve_,reset_,close})
+    for (auto* button : {solve_,reset_,different_,close})
     {
         button->setAutoDefault(false);
         actions->addWidget(button);
@@ -217,6 +222,37 @@ void PolarAlignmentDialog::showCorrection(PolarCorrection error)
     feedback_->setText(feedback);
 }
 
+void PolarAlignmentDialog::verifyElsewhere()
+{
+    if (busy_ || stale_ || !last_) return;
+    const auto now = input_.utc();
+    const auto next = differentPolarFields(plan_,samples_,now);
+    if (!next)
+    {
+        error_ = "No different fields found nearby. Return to the plan to try another turn.";
+        updateStep();
+        return;
+    }
+    refresh_->stop();
+    QStringList fields;
+    for (int i = 0; i < int(next->views()); ++i)
+        fields << QString("View %1   ·   %2").arg(i+1).arg(coordinates(
+            trialField(next->first,next->latitude,i*next->step,i*next->interval)));
+    const auto answer = QMessageBox::question(this,"Verify on other fields",
+        fields.join('\n')+QString("\n\nUse %1° turns %2 and start a new measurement? Check the entire route "
+            "including travel to view 1. You control the mount.").arg(std::abs(next->step)).arg(next->step > 0 ? "west" : "east"),
+        QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel);
+    updateStep();
+    if (answer != QMessageBox::Yes || stale_ || !last_)
+    {
+        if (continuous_) refresh_->start(0);
+        return;
+    }
+    previousError_ = last_->total;
+    plan_ = *next;
+    reset();
+}
+
 void PolarAlignmentDialog::reset()
 {
     pauseFeedback();
@@ -252,7 +288,7 @@ void PolarAlignmentDialog::updateStep()
     if (busy_) return;
     const auto now = input_.utc();
     const auto count = samples_.size();
-    const bool adjusting = count >= 3;
+    const bool adjusting = count >= plan_.views();
     const auto target = nextPolarField(plan_,samples_,now);
     QString reason = exposureUnknown_ ? "Exposure restoration unconfirmed. Stop and restart Preview." : input_.unavailable();
     if (reason.isEmpty()) reason = checkPolarTarget(plan_,samples_,now);
@@ -277,13 +313,14 @@ void PolarAlignmentDialog::updateStep()
         QTimeZone::UTC).toString("yyyy-MM-dd HH:mm:ss 'UTC'");
     target_->setText(QString("%1   ·   %2   ·   %3").arg(utc, adjusting ? "Tracking estimate" : "Planned", coordinates(target)));
     if (!count)
-        step_->setText("View 1 of 3   ·   Manually point the telescope at the planned azimuth and altitude. "
-            "Focus, wait for the mount to settle, tick the box and click Solve view 1.");
+        step_->setText(QString("View 1 of %1   ·   Manually point the telescope at the planned azimuth and altitude. "
+            "Focus, wait for the mount to settle, tick the box and click Solve view 1.").arg(plan_.views()));
     else if (!adjusting)
-        step_->setText(QString("View %1 of 3   ·   %5Turn the RA axis %2° %3 from view %4. Keep declination, "
+        step_->setText(QString("View %1 of %6   ·   %5Turn the RA axis %2° %3 from view %4. Keep declination, "
             "camera and pier side fixed. If already there, retry without another turn.")
             .arg(count+1).arg(std::abs(plan_.step)).arg(plan_.step > 0 ? "west" : "east").arg(count)
-            .arg(input_.pointing && error_.isEmpty() ? "For an automatic solve, click Watch my RA turn before moving. " : ""));
+            .arg(input_.pointing && error_.isEmpty() ? "For an automatic solve, click Watch my RA turn before moving. " : "")
+            .arg(plan_.views()));
     else
         step_->setText(restart_ ? "Stop adjusting. Repeat all views after checking the setup."
             : stale_ ? "Stale estimate · Waiting for a reliable measurement. Do not adjust."
@@ -291,13 +328,15 @@ void PolarAlignmentDialog::updateStep()
     solve_->setText(adjusting ? (continuous_ ? "Pause feedback" : "Resume feedback") : QString("Solve view %1").arg(count+1));
     reset_->setText(adjusting && !stale_ ? "Repeat to verify" : "Start over");
     reset_->setEnabled(count != 0);
+    different_->setVisible(adjusting && !stale_);
+    different_->setEnabled(!busy_);
     confirm_->setVisible(!adjusting);
     solve_->setEnabled(reason.isEmpty() && (adjusting ? !restart_ : confirm_->isChecked()));
     watch_->setVisible(input_.pointing && count && !adjusting && error_.isEmpty());
     watch_->setEnabled(reason.isEmpty());
     if (!reason.isEmpty())
     {
-        if (!adjusting) step_->setText(QString("View %1 of 3   ·   Wait before moving").arg(count+1));
+        if (!adjusting) step_->setText(QString("View %1 of %2   ·   Wait before moving").arg(count+1).arg(plan_.views()));
         if (confirm_->isChecked())
         {
             const QSignalBlocker block(confirm_);
@@ -320,7 +359,8 @@ void PolarAlignmentDialog::watchTurn()
     monitor.setWindowTitle("Watch my RA turn");
     monitor.setMinimumWidth(495);
     auto* layout = new QVBoxLayout(&monitor);
-    auto* title = new QLabel(QString("%1   ·   View %2 of 3   ·   Sidereal tracking").arg(input_.mountName).arg(samples_.size()+1));
+    auto* title = new QLabel(QString("%1   ·   View %2 of %3   ·   Sidereal tracking")
+        .arg(input_.mountName).arg(samples_.size()+1).arg(plan_.views()));
     title->setTextFormat(Qt::PlainText);
     layout->addWidget(title);
     auto* instructions = new QLabel("You control the mount. Check the entire route, limits and cables. "
@@ -407,10 +447,11 @@ void PolarAlignmentDialog::measure(bool settledTurn)
     const bool refresh = initial_.has_value();
     solve_->setEnabled(refresh);
     reset_->setEnabled(false);
+    different_->setEnabled(false);
     nearby_->setEnabled(false);
     if (samples_.empty()) input_.discardCalibration();
     PolarCapture capture;
-    capture.wantImage = samples_.size() >= 2;
+    capture.wantImage = samples_.size()+1 >= plan_.views();
     capture.unavailable = input_.unavailable;
     if (refresh) capture.progress = [this](const QString& progress) {
         status_->setText(continuous_ ? progress : "Pausing and restoring camera settings…");
@@ -442,7 +483,7 @@ void PolarAlignmentDialog::measure(bool settledTurn)
         else
         {
             auto proposed = samples_;
-            if (proposed.size() == 4) proposed.pop_back();
+            if (proposed.size() > plan_.views()) proposed.pop_back();
             proposed.push_back(shot);
             const auto report = measurePolar(plan_,proposed);
             error_ = report.problem;
@@ -452,10 +493,10 @@ void PolarAlignmentDialog::measure(bool settledTurn)
                 samples_ = std::move(proposed);
                 stale_ = false;
                 const auto row = QString("%1   ·   %2   ·   %3")
-                    .arg(samples_.size() == 4 ? "Refresh" : QString("View %1").arg(samples_.size()),
+                    .arg(samples_.size() > plan_.views() ? "Refresh" : QString("View %1").arg(samples_.size()),
                         stamp(shot),coordinates(report.field));
                 QStringList lines = history_->text().split('\n',Qt::SkipEmptyParts);
-                if (lines.size() == 4) lines.removeLast();
+                if (lines.size() > int(plan_.views())) lines.removeLast();
                 lines << row;
                 history_->setText(lines.join('\n'));
                 if (report.correction)

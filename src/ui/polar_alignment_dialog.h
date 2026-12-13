@@ -35,6 +35,7 @@ private:
     void measure(bool settledTurn);
     void watchTurn();
     void reset();
+    void verifyElsewhere();
     void pauseFeedback();
     void showCorrection(PolarCorrection error);
     PolarPlan plan_;
@@ -50,7 +51,7 @@ private:
     PolarProjection* projection_;
     QLabel *step_, *target_, *history_, *status_, *feedback_, *details_;
     QCheckBox *confirm_, *nearby_;
-    QPushButton *solve_, *reset_, *watch_;
+    QPushButton *solve_, *reset_, *watch_, *different_;
     bool busy_ = false, stale_ = false;
     bool continuous_ = false, closing_ = false, restart_ = false;
     bool exposureUnknown_ = false;

@@ -4,6 +4,7 @@
 #include <QtWidgets/QDialog>
 
 class HorizonChart;
+class QCheckBox;
 class QComboBox;
 class QDialogButtonBox;
 class QDoubleSpinBox;
@@ -46,6 +47,8 @@ private:
     QTabWidget* tabs_;
     QPlainTextEdit *lower_, *upper_, *blocked_;
     QComboBox *boundary_, *turn_;
+    QCheckBox* extra_;
+    QPushButton* suggest_;
     QDoubleSpinBox *margin_, *azimuth_, *altitude_, *step_;
     QSpinBox *delay_, *interval_, *adjust_, *fromAz_, *toAz_;
     QSpinBox *pressure_, *temperature_;

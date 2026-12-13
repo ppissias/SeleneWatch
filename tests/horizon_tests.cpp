@@ -9,6 +9,7 @@
 #include <QtTest/QTest>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QFileDialog>
@@ -166,6 +167,13 @@ private slots:
         slider->setValue(0);
         QCOMPARE(delay->value(), 0);
         QVERIFY(!dialog.findChild<QDoubleSpinBox*>("trialStep")->whatsThis().isEmpty());
+        auto* extra = dialog.findChild<QCheckBox*>("polarExtraChecks");
+        QVERIFY(extra && dialog.findChild<QPushButton*>("suggestPolarStep"));
+        extra->click();
+        QCOMPARE(dialog.findChild<QDoubleSpinBox*>("trialStep")->value(),7.5);
+        QVERIFY(dialog.findChild<QLabel*>("fieldSummary")->text().contains("Field 5"));
+        extra->click();
+        QCOMPARE(dialog.findChild<QDoubleSpinBox*>("trialStep")->value(),15.);
         QTest::mouseClick(chart, Qt::LeftButton, Qt::NoModifier, chart->rect().center());
         QVERIFY(dialog.findChild<QDoubleSpinBox*>("trialAzimuth")->value() > 150);
         tabs->setCurrentIndex(1);

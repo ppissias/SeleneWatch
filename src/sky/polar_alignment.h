@@ -15,6 +15,8 @@ struct PolarPlan
     std::chrono::minutes interval, adjustment;
     Horizon horizon;
     Atmosphere air{};
+    bool extraChecks = false;
+    [[nodiscard]] size_t views() const { return extraChecks ? 5 : 3; }
 };
 
 // One solved live frame. Host arrival times are retained as captured.
@@ -57,8 +59,8 @@ struct PolarPath
     const PolarCorrection& correction, QPointF star);
 
 // Pure geometry and validation. No mount, camera or clock access.
-// The first three samples define the axis. An optional fourth is a
-// fresh check after a base adjustment, always relative to view three.
+// First, middle and last define the axis. Optional intervening views
+// check that circle. One more solve refreshes relative to the final view.
 [[nodiscard]] PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> samples);
 // Approximate amplification of a transverse offset in the middle view.
 [[nodiscard]] double polarSensitivity(const PolarPlan& plan);
@@ -68,6 +70,11 @@ struct PolarPath
 [[nodiscard]] QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double turn,
     std::chrono::system_clock::time_point start, std::chrono::seconds duration);
 [[nodiscard]] QString checkPolarRoute(const PolarPlan& plan, std::chrono::system_clock::time_point start);
+[[nodiscard]] std::optional<double> suggestedPolarStep(PolarPlan plan, std::chrono::system_clock::time_point start);
+// Nearby alternative with the same turn size and clear ideal arcs. Each
+// predicted centre must be at least five degrees from every previous solve.
+[[nodiscard]] std::optional<PolarPlan> differentPolarFields(const PolarPlan& plan,
+    std::span<const PolarSample> previous, std::chrono::system_clock::time_point start);
 [[nodiscard]] SkyDirection nextPolarField(const PolarPlan& plan, std::span<const PolarSample> samples,
     std::chrono::system_clock::time_point at);
 [[nodiscard]] StarPosition polarHint(const PolarPlan& plan, SkyDirection field,

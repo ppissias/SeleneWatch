@@ -172,7 +172,7 @@ SkyDirection nextPolarField(const PolarPlan& plan, std::span<const PolarSample> 
     if (samples.empty()) return plan.first;
     const auto& shot = samples.back();
     const auto elapsed = duration_cast<seconds>(at - midpoint(shot));
-    return trialField(direction(pose(plan,shot).centre), plan.latitude, samples.size() < 3 ? plan.step : 0, elapsed);
+    return trialField(direction(pose(plan,shot).centre), plan.latitude, samples.size() < plan.views() ? plan.step : 0, elapsed);
 }
 
 static QString polarFieldProblem(const PolarPlan& plan, SkyDirection field, Time at)
@@ -189,14 +189,14 @@ QString checkPolarTarget(const PolarPlan& plan, std::span<const PolarSample> sam
     if (auto issue = polarFieldProblem(plan,target,at); !issue.isEmpty()) return issue;
     if (acrossMeridian(pose(plan,samples.back()).centre,local(target)))
         return "The predicted view crosses the meridian. Return to the plan.";
-    if (samples.size() >= 2 && poorFinalView(local(target)))
+    if (samples.size()+1 >= plan.views() && poorFinalView(local(target)))
         return "The final view is now too close to due east, due west or overhead. Replan.";
     return {};
 }
 
 double polarSensitivity(const PolarPlan& plan)
 {
-    const double angle = plan.step + drift(Time{}+plan.interval,Time{});
+    const double angle = (plan.step + drift(Time{}+plan.interval,Time{}))*(plan.extraChecks ? 2 : 1);
     return 1/(1-std::cos(angle*rad));
 }
 
@@ -207,20 +207,21 @@ QString checkPolarPlan(const PolarPlan& plan, Time start)
         return "Check local pressure and temperature.";
     if (!(std::abs(plan.latitude) >= 1 && std::abs(plan.latitude) <= 85 && std::abs(plan.longitude) <= 180))
         return "Check the site. This estimate needs latitude between 1° and 85° north or south.";
-    if (!(std::abs(plan.step) >= 10 && std::abs(plan.step) <= 45))
-        return "Choose a turn of 10° to 45° for the three measurements.";
-    if (2*plan.interval + plan.adjustment > 30min)
-        return "Allow up to 30 minutes total for both turns and adjustment.";
+    const double halfArc = std::abs(plan.step)*(plan.extraChecks ? 2 : 1);
+    if (!(halfArc >= 10 && halfArc <= 45))
+        return "Use 10° to 45° for three views or 5° to 22.5° for five.";
+    if (plan.interval < 1min || plan.adjustment < 0min || int(plan.views()-1)*plan.interval + plan.adjustment > 30min)
+        return "Allow at least one minute per turn and up to 30 minutes total including adjustment.";
     const auto trial = visibilityTrial(plan.latitude, plan.longitude, start, plan.first, plan.step,
-        plan.interval, plan.adjustment);
+        plan.interval, plan.adjustment, plan.extraChecks);
     if (trial.spacing < 5) return "Start farther from the pole or increase the angle between views.";
     for (size_t i = 0; i < trial.fields.size(); ++i)
     {
         const auto issue = polarFieldProblem(plan,trial.fields[i],start + trial.times[i]);
-        if (!issue.isEmpty()) return (i == 3 ? "After adjustment — " : QString("View %1 — ").arg(i+1)) + issue;
+        if (!issue.isEmpty()) return (i == plan.views() ? "After adjustment — " : QString("View %1 — ").arg(i+1)) + issue;
         const Vector v = local(trial.fields[i]);
         if (i && acrossMeridian(local(trial.fields[i-1]),v)) return "Choose views on one side of the meridian.";
-        if (i >= 2 && poorFinalView(v)) return "Finish farther from due east, due west or overhead.";
+        if (i+1 >= plan.views() && poorFinalView(v)) return "Finish farther from due east, due west or overhead.";
     }
     return {};
 }
@@ -267,12 +268,58 @@ QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double step, Tim
 QString checkPolarRoute(const PolarPlan& plan, Time start)
 {
     if (const auto issue = checkPolarPlan(plan,start); !issue.isEmpty()) return issue;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < int(plan.views()); ++i)
     {
         const auto field = trialField(plan.first,plan.latitude,i*plan.step,i*plan.interval);
-        const auto issue = checkPolarArc(plan,field,i < 2 ? plan.step : 0,start+i*plan.interval,
-            i < 2 ? plan.interval : plan.adjustment);
+        const bool last = i+1 == int(plan.views());
+        const auto issue = checkPolarArc(plan,field,last ? 0 : plan.step,start+i*plan.interval,
+            last ? plan.adjustment : plan.interval);
         if (!issue.isEmpty()) return QString("After view %1 — %2").arg(i+1).arg(issue);
+    }
+    return {};
+}
+
+std::optional<double> suggestedPolarStep(PolarPlan plan, Time start)
+{
+    const int preferred = plan.step > 0 ? 1 : -1;
+    for (int angle = 45; angle >= 10; --angle)
+        for (int sign : {preferred,-preferred})
+        {
+            plan.step = sign*angle/(plan.extraChecks ? 2. : 1.);
+            if (checkPolarRoute(plan,start).isEmpty()) return plan.step;
+        }
+    return {};
+}
+
+std::optional<PolarPlan> differentPolarFields(const PolarPlan& plan, std::span<const PolarSample> previous, Time start)
+{
+    if (previous.size() < plan.views()) return {};
+    PolarPlan candidate = plan;
+    for (double offset : {6.,12.,18.,24.,30.})
+    for (double height : {offset,-offset,0.})
+    for (double az : {0.,offset,-offset})
+    for (int direction : {-1,1})
+    {
+        candidate.first = {wrap(plan.first.azimuth+az),plan.first.altitude+height};
+        candidate.step = plan.step*direction;
+        if (candidate.first.altitude < 15 || candidate.first.altitude >= 90) continue;
+        bool different = true;
+        for (int i = 0; i < int(plan.views()) && different; ++i)
+        {
+            const auto dt = i*plan.interval;
+            const auto field = trialField(candidate.first,plan.latitude,i*candidate.step,dt);
+            const auto hint = polarHint(plan,field,start+dt);
+            for (const auto& shot : previous)
+            {
+                const auto& s = shot.solution;
+                if (separation(local({hint.raDeg,hint.decDeg}),local({s.raDeg,s.decDeg})) < 5)
+                {
+                    different = false;
+                    break;
+                }
+            }
+        }
+        if (different && checkPolarRoute(candidate,start).isEmpty()) return candidate;
     }
     return {};
 }
@@ -280,11 +327,12 @@ QString checkPolarRoute(const PolarPlan& plan, Time start)
 PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> samples)
 {
     auto fail = [](QString issue) { return PolarReport{issue, {}, {}}; };
-    if (samples.empty() || samples.size() > 4) return fail("Expected one to four live solves.");
+    const auto count = plan.views();
+    if (samples.empty() || samples.size() > count+1) return fail("Unexpected number of live solves.");
     if (const auto issue = checkPolarPlan(plan,samples[0].utc); !issue.isEmpty()) return fail(issue);
     const Vector pole = local({0,plan.latitude});
     const double hemisphere = plan.latitude > 0 ? 1 : -1;
-    std::array<Pose,4> views{};
+    std::array<Pose,6> views{};
     for (size_t i = 0; i < samples.size(); ++i)
     {
         const auto& shot = samples[i];
@@ -308,24 +356,29 @@ PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> sam
         const auto v = views[i].centre;
         if (auto issue = polarFieldProblem(plan,direction(v),midpoint(shot)); !issue.isEmpty()) return fail(issue);
         if (!i && separation(v,local(plan.first)) > 8) return fail("First view is over 8° from the plan. Check site, time and pointing.");
-        if (i && i < 3)
+        if (i && i < count)
         {
             const auto problem = checkSpacing(plan,views[i-1].centre,v,pole,drift(midpoint(shot),midpoint(samples[i-1])));
             if (!problem.isEmpty()) return fail(problem);
         }
-        if (i >= 2 && poorFinalView(v)) return fail("Choose a final view farther from due east, due west or overhead.");
+        if (i+1 >= count && poorFinalView(v)) return fail("Choose a final view farther from due east, due west or overhead.");
     }
     PolarReport report{{},direction(views[samples.size()-1].centre),{}};
-    if (samples.size() < 3) return report;
+    if (samples.size() < count) return report;
 
     // Fixed declination traces a small circle. Its chord plane is normal
     // to the RA axis. Resolve the sign toward the north celestial pole.
-    const Vector a = views[0].centre, b = views[1].centre, c = views[2].centre;
+    const Vector a = views[0].centre, b = views[count/2].centre, c = views[count-1].centre;
     Vector axis = cross(b-a,c-a);
     const double area = length(axis);
     if (area < 0.001) return fail("The measured arc is too short or flat. Increase the RA step.");
     axis = axis*((dot(axis,pole) < 0 ? -1 : 1)/area);
     if (separation(axis,pole) > 5) return fail("Check rough polar alignment and fixed declination. Axis is over 5° from the pole.");
+    // Held-out measurements must trace the same small circle. Do not
+    // tighten the model RMS just because two additional centres agree.
+    for (size_t i = 1; plan.extraChecks && i < count; i += 2)
+        if (std::abs(separation(views[i].centre,axis)-separation(a,axis))*3600 > 10)
+            return fail("Check views differ from the fitted arc by over 10″. Check declination or flexure and start over.");
     // A transverse centre error tilts the chord plane about the opposite
     // chord. Project that error onto the normal and divide by triangle height.
     auto sensitivity = [&](Vector point, Vector opposite) {
@@ -334,8 +387,8 @@ PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> sam
     const double middle = sensitivity(b,c-a);
     double rms = std::hypot(sensitivity(a,c-b),middle,sensitivity(c,b-a))/60;
     // Check the whole baseline too. Small slips can pass each half separately.
-    for (int i = 1; i < 3; ++i)
-    for (int j = 0; j < i; ++j)
+    for (size_t i = 1; i < count; ++i)
+    for (size_t j = 0; j < i; ++j)
     {
         const auto& previous = views[j];
         const auto& current = views[i];
@@ -343,11 +396,11 @@ PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> sam
         if (separation(rotate(previous.up,axis,-rotation),current.up) > 0.15)
             return fail("Image rotation does not fit an RA-only turn. Check declination, camera rotation and pier side.");
     }
-    if (samples.size() == 4)
+    if (samples.size() > count)
     {
-        const auto& before = views[2];
-        const auto& after = views[3];
-        const double spin = -drift(midpoint(samples[3]),midpoint(samples[2]));
+        const auto& before = views[count-1];
+        const auto& after = views[count];
+        const double spin = -drift(midpoint(samples[count]),midpoint(samples[count-1]));
         // Invert adjust() from the two centre coordinates alone. In the
         // base frame altitude rotation preserves x, then azimuth preserves z.
         // Stay on the same side of the singularity at y = 0.
@@ -369,7 +422,7 @@ PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> sam
         };
         if (acrossMeridian(c,after.centre) || separation(updated,pole) > 5
             || separation(expected(c),after.centre) > 0.15 || separation(expected(before.up),after.up) > 0.15)
-            return fail("Motion is inconsistent with tracking and base adjustment. Repeat the three measurements.");
+            return fail("Motion is inconsistent with tracking and base adjustment. Repeat all measurements.");
         axis = updated;
     }
     const auto visible = direction(axis*hemisphere);

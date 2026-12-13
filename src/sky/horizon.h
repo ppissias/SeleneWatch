@@ -55,17 +55,17 @@ struct Horizon
 [[nodiscard]] SkyDirection trialField(SkyDirection first, double latitudeDeg,
     double turnDeg, std::chrono::seconds elapsed);
 
-// Sight lines only, at the three solves and the end of the adjustment.
+// Sight lines only, at each solve and the end of the adjustment.
 // The spacing is between local field centres in degrees, including drift.
 struct VisibilityTrial
 {
     SkyDirection sun, moon;
-    std::array<SkyDirection, 4> fields;
-    std::array<std::chrono::minutes, 4> times;
+    std::vector<SkyDirection> fields;
+    std::vector<std::chrono::minutes> times;
     double spacing;
     bool daylight;
 };
 
 [[nodiscard]] VisibilityTrial visibilityTrial(double latitude, double longitude,
     std::chrono::system_clock::time_point start, SkyDirection first, double step,
-    std::chrono::minutes interval, std::chrono::minutes adjustment);
+    std::chrono::minutes interval, std::chrono::minutes adjustment, bool extraChecks = false);
