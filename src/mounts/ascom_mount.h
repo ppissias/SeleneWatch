@@ -13,7 +13,9 @@
 //
 // It reads Connected, CanPulseGuide, CanSetTracking, Tracking, Slewing,
 // AtPark, SideOfPier, AlignmentMode, GuideRateRightAscension,
-// GuideRateDeclination, and IsPulseGuiding. It writes Connected, writes
+// GuideRateDeclination, and IsPulseGuiding. For setup only, it can read
+// horizontal coordinates, site, UTC, tracking rate and CanSlewAsync.
+// It writes Connected, writes
 // Tracking only to stop it (Feature-32), and calls PulseGuide. Nothing else.
 //
 // Create, use, and destroy it on one thread: the guide thread. It joins the
@@ -33,6 +35,7 @@ public:
     void connect() override;
     void disconnect() override;
     [[nodiscard]] MountState state() override;
+    [[nodiscard]] std::optional<MountPointing> pointing() override;
     void pulseGuide(GuideDirection direction, int milliseconds) override;
     void stopTracking() override;
 

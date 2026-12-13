@@ -398,7 +398,7 @@ private slots:
         QTRY_VERIFY(!preview->imageRect().isEmpty());
         int attempts = 0;
         QString result,problem;
-        bool opened = false;
+        bool opened = false, equipment = false, success = false;
         QElapsedTimer elapsed;
         elapsed.start();
         QTimer poll;
@@ -408,7 +408,16 @@ private slots:
             if (elapsed.elapsed() > 15000) { dialog->reject(); return; }
             if (auto* planner = qobject_cast<HorizonDialog*>(dialog))
             {
-                if (opened) { planner->reject(); return; }
+                auto* solver = planner->findChild<QLabel*>("polarSolverStatus");
+                if (opened)
+                {
+                    success = solver && solver->text().contains("Solve passed");
+                    planner->reject();
+                    return;
+                }
+                equipment = solver && solver->text().contains("ASTAP") && solver->text().contains("Untested") &&
+                    planner->findChild<QLabel*>("polarMountStatus")->text().contains("Not connected") &&
+                    planner->findChild<QLabel*>("polarPreviewStatus")->text().contains("Live Preview");
                 opened = true;
                 planner->findChild<QDoubleSpinBox*>("trialAzimuth")->setValue(110);
                 planner->findChild<QDoubleSpinBox*>("trialAltitude")->setValue(30);
@@ -429,10 +438,13 @@ private slots:
             }
         });
         poll.start(40);
-        window.findChild<QAction*>("polarAlignmentAction")->trigger();
+        auto* button = window.findChild<QToolButton*>("toolPolarButton");
+        QVERIFY(button && button->isVisible() && !button->icon().isNull());
+        button->click();
         poll.stop();
         QVERIFY2(result.contains("Estimated polar error"),qPrintable(problem));
         QCOMPARE(attempts,3);
+        QVERIFY(equipment && success);
         auto* panel = window.findChild<CameraPanel*>();
         QCOMPARE(panel->profile().current.controls.at(ZwoControl::Exposure),1000);
         QCOMPARE(panel->profile().current.controls.at(ZwoControl::Gain),10);

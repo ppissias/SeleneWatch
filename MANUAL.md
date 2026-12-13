@@ -160,7 +160,7 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 
 The numbers **1, 2 and 3** mark the centres of three possible camera views for polar alignment. Each view needs a separate image of stars and a plate solve. The camera can face a clear part of the sky even when a wall hides the pole. You can plan without equipment connected. With **Start in** set to **Now**, **Manual polar alignment…** uses the current plan and horizon edits for [live measurements](#manual-polar-alignment).
 
-1. In **Settings → Site and instrument…**, tick **Position known** and save the name, latitude, longitude and height. Use a distinct site name for each observing spot. Open **Settings → Horizon and sky visibility…**. Check north or south, east or west, height, local time on the PC and UTC. **Last PC clock check…** shows the last available session check. It can be out of date.
+1. In **Settings → Site and instrument…**, tick **Position known** and save the name, latitude, longitude and height. Use a distinct site name for each observing spot. Click **Polar alignment** in the top **Tools** bar or choose **Session → Polar alignment…**. Check north or south, east or west, height, local time on the PC and UTC. **Last PC clock check…** shows the last available session check. It can be out of date.
 2. Select **Edit horizon**. Drag the two blue handles to the sides of your opening or type the limits in **Visible azimuth**. Read the opening clockwise from true north (0°) through east (90°), south (180°) and west (270°). For a view across north, try 315° to 45°. **All** resets just the two handles.
 3. Choose an edge. Altitude runs from the horizon (0°) to overhead (90°). Click the chart to add or replace a point at the nearest whole azimuth degree, or type two numbers in degrees per line. Use a decimal point. One point sets a flat edge. With several points, the line joins them across north as well.
 4. For an east-facing balcony, try 45° to 160° with `0 25` in **Lower edge** for a railing and `0 60` in **Upper edge** for a roof. In **Blocked sectors**, enter `130 140` for a pillar. Delete the line to remove it. Grey marks the obstructions. Amber adds the **Margin** in both azimuth and altitude. With a 2° margin, a field centre due east must be above 27° and below 58° in this example.
@@ -180,16 +180,30 @@ The numbers **1, 2 and 3** mark the centres of three possible camera views for p
 | **Visible azimuth** | 0° to 360° | Drag the handles or enter two different limits. Blocked sectors still apply. |
 | **Lower edge**, **Upper edge**, **Blocked sectors** | Empty | With no entries the chart assumes an open view from 0° to 90°. |
 | **Margin** | 2° | Allow extra room beside walls and above or below edges. |
-| **Azimuth**, **Altitude** | 90°, 45° | Choose the first field centre yourself. The planner has no live mount position. |
+| **Azimuth**, **Altitude** | 90°, 45° | Click the chart, type the first direction or press **Use mount position** to copy it once from the connected mount. |
 | **RA direction**, **Turn per step** | West, 15° | Change both turns together. The distance between field centres depends on where you start. |
 | **Start in** | Now | Drag the slider or enter minutes to preview up to 24 hours ahead of the PC clock. |
 | **Between solves**, **Adjust for** | 2 min, 5 min | Allow for each turn, settling and exposure, then time to adjust. |
 
 **Check the real view and keep away from the Sun.** The chart assumes an aligned mount tracking the stars. It checks field centres at four times only. It cannot verify the camera's full view, the route between points, a meridian flip, or clearance for the telescope, counterweights and cables. The site horizon is separate from the detector's camera mask and session end times.
 
+**Check the equipment above the chart.** You can plan and edit the horizon with all three items missing.
+
+| Checklist item | What to look for |
+|---|---|
+| **Plate solving** | **Configured** means SeleneWatch found the program and catalogue files. **Untested** means there is no result for these settings and this Preview. Click **Configure…** to check the paths or test a star field. **Solve passed** means a field matched. A later field can still fail. |
+| **Mount** | For automatic detection of turns, choose **ASCOM telescope** and your driver once in **Guiding**. If Guiding is hidden in Sky mode, use a lunar workspace for setup. Click **Connect** there or beside the selected driver in the checklist. Both use the same connection. Leave guiding and calibration off. For manual solves the mount connection is optional. |
+| **Camera** | Start Preview with a live camera. A recording or synthetic source can test a solver but cannot measure polar error. |
+
+**Rehearse moves…** uses the chosen start time, including a future start. Check the three destinations and press **Start simulated moves**. The simulated mount begins at view 1 with sidereal tracking on. Watch it turn, settle and solve twice more. **Stop slew** ends the simulation. The rehearsal checks the ideal arcs between views, including tracking drift, and allows extra room at the edges. It requires the Sun more than 6° below the horizon. It cannot predict a driver’s actual path or check physical clearance.
+
+![Simulated polar alignment rehearsal](docs/images/manual-polar-rehearsal.png)
+
+*Accelerated simulation at a fictitious site with two 15° westward turns. No camera or mount is connected for this example.*
+
 #### Plate solve a star field
 
-Click **ⓘ** beside a setting in **Configure plate solving…** or **Horizon and sky visibility…** for guidance. You can also point at the control to see the same explanation.
+Click **ⓘ** beside a setting in **Configure plate solving…** or **Polar alignment** for guidance. You can also point at the control to see the same explanation.
 
 Identify where the camera points by matching stars in one Preview frame with a catalogue on your computer. This works on a star field, including one in a recording. For a close-up of the Moon use Lunar Atlas. This test sends no commands to the mount.
 
@@ -222,15 +236,19 @@ Use three star fields to estimate where an equatorial mount's polar axis points.
 
 1. At night, roughly aim the polar axis at the celestial pole in your hemisphere. Set its altitude near your latitude in degrees, ignoring the sign. Start sidereal tracking on the mount. Check the site, PC date and UTC. Verify the entire route and the mount's limits. Keep clear of the Sun.
 2. Start **Preview** on a live camera and [test the solver](#plate-solve-a-star-field) on focused stars. Stop guiding, recording, schedules and auto-tune. Use an exposure of 30 seconds or less. Check your focal length and pixel size. A recording or synthetic source can test the solver but cannot measure alignment.
-3. Open **Session → Manual polar alignment…**. [Plan the views](#plan-three-views-from-your-site), set **Start in** to **Now**, then press **Manual polar alignment…**. The first view is the camera's starting direction. The numbered positions guide the search. Only the measured positions go into the estimate.
+3. Click **Polar alignment** on the main screen. [Plan the views](#plan-three-views-from-your-site). If you are already pointing at a clear star field, **Use mount position** copies the mount's reported azimuth and altitude into view 1 and resets **Start in** to **Now**. It checks the site and UTC first. Otherwise, choose view 1 on the chart and set **Start in** to **Now**. Check all three views, then press **Manual polar alignment…**.
 4. Point the camera at view 1. When the mount has settled, tick the confirmation and press **Solve view 1**. Starting clears any existing guide lock and calibration. The assistant waits for a new frame and uses the saved solver and exposure settings.
-5. Follow the prompt for view 2. Turn only the mechanical right ascension axis in the indicated direction. Keep declination, pier side and camera attachment unchanged. Wait for the mount to settle, confirm and press **Solve view 2**. Repeat the same turn for **Solve view 3**. If a solve fails, try again at that position without another turn.
+5. Follow the prompt for view 2. Turn only the mechanical right ascension axis in the indicated direction. Keep declination, pier side and camera attachment unchanged. Wait for the mount to settle, confirm and press **Solve view 2**. Repeat for **Solve view 3**. You can also have SeleneWatch watch each turn as described below. If a solve fails, retry at that position without another turn.
 6. Read the total error and the two physical corrections in arcminutes (60′ is 1°). Keep tracking. Use only the base's altitude and azimuth adjusters. East and west describe where to turn the polar end of the axis. After each adjustment, wait for the mount to settle, confirm and press **Refresh estimate**.
 7. Press **Repeat to verify** and return to the first view for three new solves. Compare the new error with the previous estimate. Use **Back to plan** to change the views. Calibrate guiding again before using it.
 
 ![Manual polar alignment window with simulated corrections](docs/images/manual-polar-alignment.png)
 
-*Simulated northern mount with the pole hidden. The known offset requires lowering the axis by 27′ and turning the base west by 42′. The total is the angle between the two axes. It is not the sum of the knob adjustments.*
+*Simulated northern mount with the pole hidden. The known offset requires lowering the axis by 27′ and turning the base west by 42′. The total is the angle between the two axes.*
+
+**To start the next solve automatically**, click **Watch my RA turn and solve…** before moving from view 1 or 2. Wait for the starting position check. Use your controller to make one turn and stop at the planned angle. The display can lag behind the mount. After three settled seconds SeleneWatch takes a new exposure. Select this option separately for each turn.
+
+**Cancel automatic solve** stops watching. It cannot stop your mount. Keep your controller in hand and watch the tube, counterweights and cables. If the mount does not report its position or pier side reliably, use the manual confirmation and solve buttons. If a check fails, the reason appears directly under the current step.
 
 | Control | Starting value | When to use it |
 |---|---|---|

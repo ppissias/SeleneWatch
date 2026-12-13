@@ -2446,12 +2446,12 @@ void UiTest::theReleaseIsShown()
     auto* settingsMenu = window.findChild<QMenu*>("settingsMenu");
     QVERIFY(sessionMenu && resultsMenu && settingsMenu);
     QCOMPARE(actionTexts(sessionMenu),
-        QStringList({"Manual polar alignment…", "Schedule a recording…", "Status on your phone…", "Exit"}));
+        QStringList({"Polar alignment…", "Schedule a recording…", "Status on your phone…", "Exit"}));
     QCOMPARE(actionTexts(resultsMenu),
         QStringList({"Open last nightly report", "Open output folder",
             "Process time-lapse…", "Batch scan recordings…"}));
     QCOMPARE(actionTexts(settingsMenu),
-        QStringList({"Site and instrument…", "Horizon and sky visibility…", "Configure plate solving…", "Output folder…",
+        QStringList({"Site and instrument…", "Configure plate solving…", "Output folder…",
             "Capture && storage…", "Camera support…"}));
     // Help → Acknowledgements opens the tabbed Credits & Acknowledgements dialog,
     // and Help → About embeds the BSD 2-Clause LICENSE text.

@@ -36,6 +36,7 @@
 #include "ui/site_dialog.h"
 #include "ui/horizon_dialog.h"
 #include "ui/polar_alignment_dialog.h"
+#include "ui/polar_rehearsal_dialog.h"
 #include "ui/plate_solve_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
 #include "detection/target_defaults.h"
@@ -133,6 +134,29 @@ QIcon recordMark(bool stop)
     if (stop) painter.drawRect(12, 12, 40, 40);
     else painter.drawEllipse(8, 8, 48, 48);
     return QIcon(pixmap);
+}
+
+// A polar scope reticle with the pole star offset from the centre.
+QIcon polarMark()
+{
+    QPixmap mark(64,64);
+    mark.fill(Qt::transparent);
+    QPainter pen(&mark);
+    pen.setRenderHint(QPainter::Antialiasing);
+    const bool red = currentUiTheme() == UiTheme::NightRed;
+    pen.setPen(QPen(QColor(red ? "#e45a50" : "#55bfcf"),5));
+    pen.drawEllipse(9,9,46,46);
+    for (int i = 0; i < 4; ++i)
+    {
+        pen.drawLine(32,0,32,21);
+        pen.translate(32,32);
+        pen.rotate(90);
+        pen.translate(-32,-32);
+    }
+    pen.setBrush(QColor(red ? "#ff8176" : "#ffbc57"));
+    pen.setPen(Qt::NoPen);
+    pen.drawEllipse(34,17,14,14);
+    return QIcon(mark);
 }
 
 // A recording's length on the Stop button: m:ss, or h:mm:ss from an hour on.
@@ -517,6 +541,11 @@ void MainWindow::arrangeTopControls()
         "Open or hide the floating Camera settings window for the selected camera (can also be docked by dragging).");
     toolGuidingButton_ = makeToolBtn("Guiding", "toolGuidingButton",
         "Open or hide the floating Feature lock & Guiding instrument window (Moon & planets; can also be docked by dragging).");
+    toolPolarButton_ = makeToolBtn("Polar alignment", "toolPolarButton",
+        "Check the camera, plate solver and mount. Edit the site horizon, plan three views or measure polar alignment.");
+    toolPolarButton_->setCheckable(false);
+    toolPolarButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    connect(toolPolarButton_,&QToolButton::clicked,this,&MainWindow::openPolarAlignment);
     toolDisplayButton_ = makeToolBtn("Display", "toolDisplayButton",
         "Open or hide the floating live Display stretch window (screen only; raw recordings and detection are unchanged).");
     toolCameraButton_->hide();
@@ -1461,6 +1490,8 @@ void MainWindow::refreshWorkspaceVisuals()
     }
     if (workspaceToolBar_)
         workspaceToolBar_->setStyleSheet(workspaceToolBarStyle(workspace_, theme));
+    if (toolPolarButton_) toolPolarButton_->setIcon(polarMark());
+    if (polarAction_) polarAction_->setIcon(polarMark());
     if (topModeBadge_)
     {
         topModeBadge_->setMode(workspace_);
@@ -2397,8 +2428,9 @@ void MainWindow::setupSessionMenu()
     }
 
     // During a session
-    auto* align = sessionMenu->addAction("Manual polar alignment…");
-    align->setObjectName("polarAlignmentAction");
+    polarAction_ = sessionMenu->addAction(polarMark(),"Polar alignment…");
+    polarAction_->setObjectName("polarAlignmentAction");
+    connect(polarAction_,&QAction::triggered,this,&MainWindow::openPolarAlignment);
     auto* schedule = sessionMenu->addAction("Schedule a recording…");
     schedule->setObjectName("scheduleAction");
     connect(schedule, &QAction::triggered, this, &MainWindow::onScheduleRecording);
@@ -2468,23 +2500,9 @@ void MainWindow::setupSessionMenu()
     auto* site = settingsMenu->addAction("Site and instrument…");
     site->setObjectName("siteAction");
     connect(site, &QAction::triggered, this, &MainWindow::onSiteAndInstrument);
-    auto* horizon = settingsMenu->addAction("Horizon and sky visibility…");
-    horizon->setObjectName("horizonAction");
-    connect(align, &QAction::triggered, horizon, &QAction::trigger);
-    connect(horizon, &QAction::triggered, this, [this] {
-        HorizonDialog dialog(savedSite(), QString::fromStdString(session_->clockRecord()), this);
-        connect(&dialog, &HorizonDialog::polarRequested, this,
-            [this, &dialog](const PolarPlan& plan) { manualPolarAlignment(plan, &dialog); });
-        dialog.exec();
-    });
     auto* solve = settingsMenu->addAction("Configure plate solving…");
     solve->setObjectName("plateSolveAction");
-    connect(solve, &QAction::triggered, this, [this] {
-        PlateSolveSettingsDialog dialog(this);
-        connect(&dialog, &PlateSolveSettingsDialog::testRequested, this,
-            [this, &dialog](const PlateSolveSettings& draft) { solvePreview(draft, &dialog); });
-        dialog.exec();
-    });
+    connect(solve, &QAction::triggered, this, [this] { configurePlateSolving(this); });
     auto* folder = settingsMenu->addAction("Output folder…");
     folder->setObjectName("outputFolderAction");
     connect(folder, &QAction::triggered, this, &MainWindow::onOutputFolder);
@@ -2698,6 +2716,130 @@ void MainWindow::saveSite(const ObservingSite& site, bool ntp, const QString& se
     saved.sync();
 }
 
+void MainWindow::configurePlateSolving(QWidget* parent)
+{
+    PlateSolveSettingsDialog dialog(parent);
+    connect(&dialog, &PlateSolveSettingsDialog::testRequested, this,
+        [this, &dialog](const PlateSolveSettings& draft) { solvePreview(draft, &dialog); });
+    dialog.exec();
+}
+
+void MainWindow::openPolarAlignment()
+{
+    bool reopen;
+    do
+    {
+        reopen = false;
+        HorizonDialog dialog(savedSite(), QString::fromStdString(session_->clockRecord()), this);
+        auto solver = [&] {
+            std::optional<bool> result;
+            if (testedSettings_ && *testedSettings_ == savedPlateSolveSettings() &&
+                testedRun_ == session_->runId() && session_->isRunning()) result = testPassed_;
+            dialog.updateSolver(result);
+        };
+        bool connecting = false;
+        auto equipment = [&] {
+            const auto g = session_->guider().status().guide;
+            const bool connected = g.mountConnected && g.mount.connected && !g.mountNotResponding && g.mountError.empty();
+            QString mount;
+            if (connected || !g.mountError.empty()) connecting = false;
+            const bool canConnect = !connecting && !g.mountConnected && !g.mountNotResponding &&
+                guidingPanel_->mountKind() == GuidingPanel::MountKind::Ascom && !ascomDriver_.isEmpty() &&
+                !session_->schedule() && !mountStartBlocked() && session_->finishingWork().isEmpty() &&
+                (session_->mode() == Session::Mode::Stopped || session_->cameraSettingsEditable());
+            if (!connected) mount = g.mountNotResponding || !g.mountError.empty() ? "Check connection in Guiding"
+                : connecting ? "Connecting to "+ascomDriver_+"…"
+                : canConnect ? "Not connected · "+ascomDriver_ : "Not connected · Choose ASCOM in Guiding";
+            else
+            {
+                mount = "Connected · "+QString::fromStdString(g.mountName);
+                if (g.mode != GuideMode::Idle) mount += " · Stop guiding";
+                else if (g.mount.altAzimuth) mount += " · Equatorial mount needed";
+                else if (g.mount.parked) mount += " · Parked";
+                else if (g.mount.slewing) mount += " · Slewing";
+                else if (!g.mount.tracking) mount += " · Tracking off";
+                else mount += " · Tracking";
+            }
+            const bool live = activeCamera() && session_->cameraSettingsEditable() && latestFrame_ &&
+                !latestFrame_->testSource && !latestFrame_->replayed && latestFrame_->timestampKnown &&
+                !latestFrame_->fallbackTiming && !session_->schedule() && !autoTuneMeasuring();
+            dialog.setEquipment(mount,connected,live,canConnect ? ascomDriver_ : QString{});
+        };
+        QTimer refresh;
+        connect(&refresh,&QTimer::timeout,&dialog,equipment);
+        refresh.start(1000);
+        equipment();
+        solver();
+        connect(&dialog,&HorizonDialog::connectMountRequested,this,[&] {
+            if (connecting || session_->guider().status().guide.mountConnected || mountStartBlocked() ||
+                session_->schedule() || !session_->finishingWork().isEmpty() ||
+                (session_->mode() != Session::Mode::Stopped && !session_->cameraSettingsEditable()) ||
+                guidingPanel_->mountKind() != GuidingPanel::MountKind::Ascom || ascomDriver_.isEmpty()) return;
+            connecting = true;
+            onConnectMount();
+            equipment();
+        });
+        connect(&dialog,&HorizonDialog::configureSolverRequested,this,[&] {
+            configurePlateSolving(&dialog);
+            solver();
+        });
+        connect(&dialog,&HorizonDialog::siteRequested,this,[&] {
+            onSiteAndInstrument();
+            reopen = true;
+            dialog.reject();
+        });
+        connect(&dialog, &HorizonDialog::mountPositionRequested, this, [&] { readMountPosition(dialog); });
+        connect(&dialog, &HorizonDialog::polarRequested, this, [&](const PolarPlan& plan) {
+            manualPolarAlignment(plan, &dialog);
+            solver();
+        });
+        dialog.exec();
+    } while (reopen);
+}
+
+void MainWindow::readMountPosition(HorizonDialog& planner)
+{
+    using namespace std::chrono;
+    auto& guider = session_->guider();
+    const auto guide = guider.status().guide;
+    auto explain = [&](QString message) {
+        QMessageBox::information(&planner, "Use mount position", message);
+    };
+    if (!guide.mountConnected)
+        return explain("Connect the ASCOM mount in Guiding first. You can also click view 1 on the chart.");
+    if (guide.mode != GuideMode::Idle || guide.pulseInFlight || session_->schedule() ||
+        (session_->mode() != Session::Mode::Stopped && !session_->cameraSettingsEditable()))
+        return explain("Stop guiding, recording and schedules before reading the mount.");
+    QProgressDialog wait("Reading position from " + QString::fromStdString(guide.mountName), "Cancel", 0, 0, &planner);
+    wait.setWindowTitle("Use mount position");
+    wait.setMinimumDuration(0);
+    const auto started = steady_clock::now();
+    auto result = guider.requestPointing();
+    QTimer poll;
+    connect(&poll, &QTimer::timeout, &wait, [&] {
+        if (result.wait_for(0s) == std::future_status::ready || steady_clock::now()-started > 3s)
+            wait.accept();
+    });
+    poll.start(50);
+    const int outcome = wait.exec();
+    poll.stop();
+    if (outcome != QDialog::Accepted || wait.wasCanceled()) return;
+    if (steady_clock::now()-started > 3s) return explain("Position read timed out. Check the mount connection.");
+    try
+    {
+        const auto position = result.get();
+        const auto site = savedSite();
+        const auto now = guider.status().guide;
+        if (position.slewing || !now.mountConnected || now.mountName != guide.mountName || now.mount.slewing || now.mountNotResponding)
+            return explain("Mount state changed. Wait for it to settle and read again.");
+        if (!site.hasPosition()) return explain("Set the observing site first.");
+        const auto issue = pointingProblem(position,*site.latitudeDeg,*site.longitudeDeg,system_clock::now());
+        if (!issue.isEmpty()) return explain(issue);
+        planner.useMountPosition({position.azimuth,position.altitude});
+    }
+    catch (const std::exception& e) { explain(QString::fromUtf8(e.what())); }
+}
+
 void MainWindow::manualPolarAlignment(const PolarPlan& plan, QWidget* parent)
 {
     if (polar_ || plateSolve_) return;
@@ -2708,10 +2850,13 @@ void MainWindow::manualPolarAlignment(const PolarPlan& plan, QWidget* parent)
     const auto site = savedSite();
     const auto size = latestFrame_ ? QSize(latestFrame_->width,latestFrame_->height) : QSize{};
     PolarAlignmentDialog::Input input;
-    input.unavailable = [this,run,camera,settings,guide,site,size,&plan]() -> QString {
-        if (!camera || session_->runId() != run || activeCamera() != camera || !session_->cameraSettingsEditable()
-            || !latestFrame_ || session_->schedule() || autoTuneMeasuring() || camera->controls()->liveEditPending())
-            return "Start idle live camera Preview first. Stop recording, scheduling and auto-tune.";
+    auto readiness = [this,run,camera,settings,guide,site,size,&plan](bool watching) -> QString {
+        if (!camera || !latestFrame_ || session_->runId() != run || activeCamera() != camera)
+            return "Go back, close the planner and start Preview with a live camera. Then reopen manual alignment.";
+        if (session_->schedule()) return "Cancel the scheduled recording before alignment.";
+        if (autoTuneMeasuring()) return "Wait for auto-tune to finish.";
+        if (!session_->cameraSettingsEditable()) return "Stop recording or monitoring and use live camera Preview.";
+        if (camera->controls()->liveEditPending()) return "Wait for the camera to confirm its settings.";
         if (latestFrame_->testSource || latestFrame_->replayed || !latestFrame_->timestampKnown
             || latestFrame_->fallbackTiming || latestFrame_->blip || session_->blipBusy())
             return "Use live Preview with UTC timestamps and no test flashes.";
@@ -2727,11 +2872,24 @@ void MainWindow::manualPolarAlignment(const PolarPlan& plan, QWidget* parent)
         if (current.mountConnected != guide.mountConnected || current.mountName != guide.mountName
             || current.mount.pierSide != guide.mount.pierSide)
             return "Mount connection or pier side changed. Close the planner and start again.";
-        if (current.mountConnected && (current.mount.altAzimuth || current.mount.parked || current.mount.slewing
-            || !current.mount.tracking || current.mount.pulseGuiding || !current.mountError.empty()))
-            return "Check the equatorial mount. It must be unparked, tracking and settled.";
+        if (current.mountConnected)
+        {
+            if (!current.mount.connected || !current.mountError.empty()) return "Check the mount connection and reopen alignment.";
+            if (current.mount.altAzimuth) return "Polar alignment needs an equatorial mount.";
+            if (current.mount.parked) return "The mount is parked. Check the surroundings before unparking at the controller.";
+            if (current.mount.pulseGuiding) return "Wait for the guide pulse to finish.";
+            if (current.mount.slewing) return watching ? QString{} : "Wait for the mount to stop moving and settle.";
+            if (!current.mount.tracking) return "Start sidereal tracking at the mount controller.";
+        }
         return {};
     };
+    input.unavailable = [readiness] { return readiness(false); };
+    if (guide.mountConnected)
+    {
+        input.mountName = QString::fromStdString(guide.mountName);
+        input.pointing = [this] { return session_->guider().requestPointing(); };
+        input.watchProblem = [readiness] { return readiness(true); };
+    }
     input.capture = [this,settings](PolarCapture& capture) { solvePreview(settings,polar_,&capture); };
     input.discardCalibration = [this] { session_->guider().discardForPolarAlignment(); };
     PolarAlignmentDialog dialog(plan,std::move(input),parent);
@@ -2783,6 +2941,13 @@ void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* paren
     plateSolve_ = &dialog;
     dialog.exec();
     plateSolve_ = nullptr;
+    const auto test = capture ? std::optional<bool>(capture->sample.has_value()) : dialog.lastTest();
+    if (test && run == session_->runId())
+    {
+        testedSettings_ = settings;
+        testedRun_ = run;
+        testPassed_ = *test;
+    }
 }
 
 void MainWindow::onSiteAndInstrument()

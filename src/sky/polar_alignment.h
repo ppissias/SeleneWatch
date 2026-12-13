@@ -47,6 +47,11 @@ struct PolarReport
 // fresh check after a base adjustment, always relative to view three.
 [[nodiscard]] PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> samples);
 [[nodiscard]] QString checkPolarPlan(const PolarPlan& plan, std::chrono::system_clock::time_point start);
+// Conservative sight-line check along an ideal mechanical RA turn and
+// sidereal drift, including a one-degree allowance. No driver path inference.
+[[nodiscard]] QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double turn,
+    std::chrono::system_clock::time_point start, std::chrono::seconds duration);
+[[nodiscard]] QString checkPolarRoute(const PolarPlan& plan, std::chrono::system_clock::time_point start);
 [[nodiscard]] SkyDirection nextPolarField(const PolarPlan& plan, std::span<const PolarSample> samples,
     std::chrono::system_clock::time_point at);
 [[nodiscard]] StarPosition polarHint(const PolarPlan& plan, SkyDirection field,

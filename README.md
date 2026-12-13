@@ -191,11 +191,11 @@ Open a flash in the nightly report to see the marked trigger frame, its native-s
 
 ## Surface-feature and planetary guiding
 
-Use **Settings → Horizon and sky visibility…** to [plan three views for polar alignment](MANUAL.md#plan-three-views-from-your-site). Drag the sides of a balcony opening and draw or import a railing and roof. Choose the first view and slide the start time to see whether all three would fit.
+Click **Polar alignment** in the top **Tools** bar or choose **Session → Polar alignment…** to [plan three views](MANUAL.md#plan-three-views-from-your-site). The checklist shows the solver, mount connection and live camera. Drag the sides of a balcony opening and draw or import a railing and roof. **Rehearse moves…** runs two automatic turns and three solves in simulation, without using equipment.
 
 In **Settings → Configure plate solving…**, choose ASTAP or Watney and optionally let the other solver try if the first fails. [Test a star field](MANUAL.md#plate-solve-a-star-field) in Preview to check where the camera points. SeleneWatch can try different exposures and restore the original one. Click **ⓘ** in either window for help.
 
-**Session → Manual polar alignment…** opens the same plan. In live Preview, [measure the polar error](MANUAL.md#manual-polar-alignment) from three star fields even if a wall hides the pole. You turn the right ascension axis twice. SeleneWatch estimates how far to raise or lower the axis and turn the base east or west. You can refresh after adjusting and repeat to check. Tested with simulated measurements. Accuracy with a real mount remains unverified.
+In live Preview, [measure polar error](MANUAL.md#manual-polar-alignment) even if a wall hides the pole. Point at the first star field yourself. With an ASCOM mount connected through Guiding, **Use mount position** fills in the first view and **Watch my RA turn and solve…** can start the next solve once your turn settles. You make both turns at the controller. SeleneWatch estimates the altitude and azimuth adjustments. Refresh after adjusting and repeat to check. Tested with simulated measurements and the EQMOD simulator. Real mount accuracy and automatic hardware slews remain open.
 
 Keeping a lunar region or a planet centred for hours usually fails with standard star guiders—there are no guide stars on the Moon, and the Moon moves at its own rate against the stars. SeleneWatch guides directly on the main camera's live stream instead.
 

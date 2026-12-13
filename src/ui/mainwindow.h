@@ -5,6 +5,7 @@
 #include "core/frame.h"
 #include "session/session_end.h"
 #include "sky/sky_exposure.h"
+#include "settings/plate_solve_settings.h"
 #include "sources/frame_source.h"
 #include "session/session.h"
 #include "remote/status_page.h"
@@ -37,7 +38,7 @@ class QButtonGroup;
 class QCheckBox;
 class QDialog;
 class PlateSolveDialog;
-struct PlateSolveSettings;
+class HorizonDialog;
 struct PolarCapture;
 struct PolarPlan;
 class QCloseEvent;
@@ -406,8 +407,14 @@ private:
     void showLatestFrame();
     void solvePreview(const PlateSolveSettings& settings, QWidget* parent, PolarCapture* capture = nullptr);
     void manualPolarAlignment(const PolarPlan& plan, QWidget* parent);
+    void readMountPosition(HorizonDialog& planner);
+    void openPolarAlignment();
+    void configurePlateSolving(QWidget* parent);
     QDialog* polar_ = nullptr;
     PlateSolveDialog* plateSolve_ = nullptr;
+    std::optional<PlateSolveSettings> testedSettings_;
+    uint64_t testedRun_ = 0;
+    bool testPassed_ = false;
     void onCandidateStarted();
     void onClipWritten(const ClipWriteResult& result);
     void onPlaybackEnded();
@@ -654,6 +661,8 @@ private:
     QToolButton* workspaceTimelapseButton_{nullptr};
     QToolButton* toolCameraButton_{nullptr};
     QToolButton* toolGuidingButton_{nullptr};
+    QToolButton* toolPolarButton_{nullptr};
+    QAction* polarAction_{nullptr};
     QToolButton* toolDisplayButton_{nullptr};
     QWidget* tlViewGroup_{nullptr};
     QToolButton* tlViewLiveButton_{nullptr};

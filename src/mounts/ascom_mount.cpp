@@ -328,6 +328,24 @@ MountState AscomMount::state()
     return state;
 }
 
+std::optional<MountPointing> AscomMount::pointing()
+{
+    using namespace std::chrono;
+    Dispatch& telescope = driver_->telescope;
+    Variant value;
+    telescope.get(L"UTCDate", value);
+    SYSTEMTIME date{};
+    if (value.value.vt != VT_DATE || !VariantTimeToSystemTime(value.value.date, &date))
+        throw std::runtime_error("Invalid ASCOM UTCDate.");
+    const auto utc = sys_days{year{date.wYear}/date.wMonth/date.wDay}
+        + hours(date.wHour) + minutes(date.wMinute) + seconds(date.wSecond);
+    return MountPointing{telescope.getDouble(L"Azimuth"), telescope.getDouble(L"Altitude"),
+        telescope.getDouble(L"SiteLatitude"), telescope.getDouble(L"SiteLongitude"), utc,
+        telescope.getInt(L"TrackingRate") == 0, telescope.getBool(L"CanSlewAsync"),
+        15*telescope.getDouble(L"RightAscension"), telescope.getDouble(L"Declination"),
+        telescope.getInt(L"EquatorialSystem"), PierSide::Unknown, false};
+}
+
 void AscomMount::pulseGuide(GuideDirection direction, int milliseconds)
 {
     driver_->telescope.call(L"PulseGuide", {intVariant(static_cast<int>(direction)), intVariant(milliseconds)});
@@ -383,6 +401,7 @@ AscomMount::~AscomMount() = default;
 void AscomMount::connect() {}
 void AscomMount::disconnect() {}
 MountState AscomMount::state() { return {}; }
+std::optional<MountPointing> AscomMount::pointing() { return {}; }
 void AscomMount::pulseGuide(GuideDirection, int) {}
 void AscomMount::stopTracking() {}
 

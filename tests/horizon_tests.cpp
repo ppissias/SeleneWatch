@@ -237,6 +237,17 @@ private slots:
         dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Close)->click();
         QVERIFY(!dialog.isVisible());
         HorizonDialog reopened(site, {});
+        reopened.findChild<QSpinBox*>("startDelay")->setValue(60);
+        auto* manual = reopened.findChild<QPushButton*>("manualPolar");
+        QVERIFY(!manual->isEnabled() && reopened.findChild<QPushButton*>("simulatePolar")->isEnabled());
+        reopened.setEquipment("Connected · Test driver",true,true);
+        QVERIFY(reopened.findChild<QLabel*>("polarMountStatus")->text().contains("Test driver"));
+        QVERIFY(reopened.findChild<QPushButton*>("connectPolarMount")->isHidden());
+        connect(&reopened,&HorizonDialog::mountPositionRequested,&reopened,[&] { reopened.useMountPosition({110,30}); });
+        reopened.findChild<QPushButton*>("useMountPosition")->click();
+        QVERIFY(manual->isEnabled());
+        QCOMPARE(reopened.findChild<QDoubleSpinBox*>("trialAzimuth")->value(),110.);
+        QCOMPARE(reopened.findChild<QDoubleSpinBox*>("trialAltitude")->value(),30.);
         QCOMPARE(reopened.findChild<QSpinBox*>("visibleFrom")->value(), 50);
         QCOMPARE(reopened.findChild<QSpinBox*>("visibleTo")->value(), 160);
         reopened.findChild<QPlainTextEdit*>("lowerEdge")->clear();

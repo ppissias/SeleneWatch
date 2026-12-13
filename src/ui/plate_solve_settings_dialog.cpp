@@ -41,22 +41,26 @@ bool watneyDatabase(const QDir& folder)
     return false;
 }
 
-QString installation(const QString& path, bool watney)
+}
+
+SolverInstallation inspectSolver(const QString& path, bool watney)
 {
-    if (path.isEmpty()) return watney ? "Choose watney-solve.exe to use Watney."
-                                      : "Choose astap_cli.exe or astap.exe to use ASTAP.";
+    if (path.isEmpty()) return {false,false,watney ? "Choose watney-solve.exe to use Watney."
+                                      : "Choose astap_cli.exe or astap.exe to use ASTAP."};
     QFileInfo file(path);
-    if (!file.isAbsolute() || !file.isFile() || !file.isExecutable()) return "Executable not found. Check the full path.";
+    if (!file.isAbsolute() || !file.isFile() || !file.isExecutable()) return {false,false,"Executable not found. Check the full path."};
     if (watney)
-        return watneyDatabase(file.absoluteDir()) ? "Executable and quad database files found."
-            : "Executable found. Check quadDbPath in watney-solve-config.yml.";
+        return watneyDatabase(file.absoluteDir()) ? SolverInstallation{true,true,"Executable and quad database files found."}
+            : SolverInstallation{true,false,"Executable found. Check quadDbPath in watney-solve-config.yml."};
     const QRegularExpression tile(R"(^[a-z]\d\d_\d{4}\.\w+$)", QRegularExpression::CaseInsensitiveOption);
     const auto files = file.absoluteDir().entryList({"???_????.*"}, QDir::Files, QDir::Unsorted);
     for (const QString& name : files)
-        if (tile.match(name).hasMatch()) return "Executable and " + name.left(3).toUpper() + " star database files found.";
-    return "Executable found. No star database detected beside it.";
+        if (tile.match(name).hasMatch()) return {true,true,"Executable and " + name.left(3).toUpper() + " star database files found."};
+    return {true,false,"Executable found. No star database detected beside it."};
 }
 
+namespace
+{
 QLineEdit* executableRow(QFormLayout* form, const QString& initial, bool watney)
 {
     auto* line = new QHBoxLayout;
@@ -80,7 +84,7 @@ QLineEdit* executableRow(QFormLayout* form, const QString& initial, bool watney)
     form->addRow("", status);
     auto* delay = new QTimer(edit);
     delay->setSingleShot(true);
-    auto check = [=] { status->setText(installation(edit->text().trimmed(), watney)); };
+    auto check = [=] { status->setText(inspectSolver(edit->text().trimmed(), watney).explanation); };
     QObject::connect(delay, &QTimer::timeout, edit, check);
     QObject::connect(edit, &QLineEdit::textChanged, edit, [=] {
         status->setText("Checking…");

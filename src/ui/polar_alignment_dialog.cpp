@@ -1,4 +1,5 @@
 #include "ui/polar_alignment_dialog.h"
+#include "ui/polar_rehearsal_dialog.h"
 #include "ui/widgets/control_help.h"
 
 #include <QtCore/QDateTime>
@@ -52,13 +53,17 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
         layout->addWidget(line);
         return line;
     };
-    label("You control the mount. Use an equatorial mount with sidereal tracking. Check the site, clock, "
-        "limits and cables. Avoid the Sun and meridian flips. No slew or Sync is sent.");
+    label("Manual mode · You point the telescope. Use sidereal tracking. Check limits and cables. "
+        "Avoid the Sun and meridian flips. No slew or Sync is sent.");
     step_ = label();
     auto font = step_->font();
     font.setBold(true);
     step_->setFont(font);
     step_->setObjectName("polarStep");
+    status_ = label();
+    status_->setObjectName("polarStatus");
+    status_->setFont(font);
+    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     target_ = label();
     history_ = label();
     history_->setObjectName("polarHistory");
@@ -68,8 +73,6 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
     details_ = label();
     details_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     details_->setObjectName("polarDetails");
-    status_ = label();
-    status_->setObjectName("polarStatus");
     nearby_ = new QCheckBox("Search within 3° of the predicted centre");
     nearby_->setChecked(true);
     nearby_->setToolTip("Use the plan for view 1, then the previous live solve and elapsed time. "
@@ -82,6 +85,13 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
     confirm_ = new QCheckBox("I checked the site, UTC, tracking and clear views. The mount has settled.");
     confirm_->setObjectName("polarConfirmed");
     layout->addWidget(confirm_);
+    watch_ = new QPushButton("Watch my RA turn and solve…");
+    watch_->setObjectName("watchPolarTurn");
+    watch_->setAutoDefault(false);
+    watch_->setToolTip("Before turning, ask SeleneWatch to follow your movement using the mount in Guiding. "
+        "You move the mount. A fresh solve starts automatically after the planned turn settles.");
+    connect(watch_, &QPushButton::clicked, this, &PolarAlignmentDialog::watchTurn);
+    layout->addWidget(watch_);
     label("Starting clears the guide lock and calibration. Calibrate guiding again after alignment.");
     auto* actions = new QHBoxLayout;
     solve_ = new QPushButton;
@@ -96,7 +106,7 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
     }
     layout->addLayout(actions);
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
-    connect(solve_, &QPushButton::clicked, this, &PolarAlignmentDialog::measure);
+    connect(solve_, &QPushButton::clicked, this, [this] { measure(false); });
     connect(reset_, &QPushButton::clicked, this, [this] {
         const auto report = measurePolar(plan_,samples_);
         if (report.correction && !stale_) previousError_ = report.correction->total;
@@ -135,23 +145,23 @@ void PolarAlignmentDialog::updateStep()
     if (reason.isEmpty()) reason = checkPolarTarget(plan_,samples_,now);
     if (count)
     {
-        const auto& last = samples_.back();
-        const auto elapsed = input_.steady() - last.steady;
-        if (abs((now-last.utc)-elapsed) > 500ms || now-samples_.front().utc > 30min)
+        const auto& shot = samples_.back();
+        const auto elapsed = input_.steady() - shot.steady;
+        if (abs((now-shot.utc)-elapsed) > 500ms || now-samples_.front().utc > 30min)
             reason = "Timing changed or the run exceeded 30 minutes. Start over.";
         if (adjusting && (elapsed > 120s || !reason.isEmpty())) stale_ = true;
     }
     const QString utc = QDateTime::fromMSecsSinceEpoch(duration_cast<milliseconds>(now.time_since_epoch()).count(),
         QTimeZone::UTC).toString("yyyy-MM-dd HH:mm:ss 'UTC'");
-    target_->setText(QString("%1   ·   %2   ·   %3").arg(utc, adjusting ? "Tracking estimate" : "Predicted", coordinates(target)));
-    if (!reason.isEmpty() && !adjusting)
-        step_->setText("Measurement unavailable. Check the message below before moving.");
-    else if (!count)
-        step_->setText("View 1 of 3   ·   Point the camera at the planned star field and focus.");
+    target_->setText(QString("%1   ·   %2   ·   %3").arg(utc, adjusting ? "Tracking estimate" : "Planned", coordinates(target)));
+    if (!count)
+        step_->setText("View 1 of 3   ·   Manually point the telescope at the planned azimuth and altitude. "
+            "Focus, wait for the mount to settle, tick the box and click Solve view 1.");
     else if (!adjusting)
-        step_->setText(QString("View %1 of 3   ·   Turn the RA axis %2° %3 from view %4. Keep declination, "
+        step_->setText(QString("View %1 of 3   ·   %5Turn the RA axis %2° %3 from view %4. Keep declination, "
             "camera and pier side fixed. If already there, retry without another turn.")
-            .arg(count+1).arg(std::abs(plan_.step)).arg(plan_.step > 0 ? "west" : "east").arg(count));
+            .arg(count+1).arg(std::abs(plan_.step)).arg(plan_.step > 0 ? "west" : "east").arg(count)
+            .arg(input_.pointing && error_.isEmpty() ? "For an automatic solve, click Watch my RA turn before moving. " : ""));
     else
         step_->setText(stale_ ? "Stale estimate   ·   Do not adjust from this result. Refresh or repeat the three views."
             : "Adjust only the base altitude and azimuth. Keep tracking. Refresh after each change, then repeat all three views to verify.");
@@ -159,15 +169,114 @@ void PolarAlignmentDialog::updateStep()
     reset_->setText(adjusting && !stale_ ? "Repeat to verify" : "Start over");
     reset_->setEnabled(count != 0);
     solve_->setEnabled(reason.isEmpty() && confirm_->isChecked());
-    status_->setText(!reason.isEmpty() ? reason : error_);
+    watch_->setVisible(input_.pointing && count && !adjusting && error_.isEmpty());
+    watch_->setEnabled(reason.isEmpty());
+    if (!reason.isEmpty())
+    {
+        if (!adjusting) step_->setText(QString("View %1 of 3   ·   Wait before moving").arg(count+1));
+        if (confirm_->isChecked())
+        {
+            const QSignalBlocker block(confirm_);
+            confirm_->setChecked(false);
+        }
+    }
+    confirm_->setEnabled(reason.isEmpty());
+    status_->setText(reason.isEmpty() ? error_ : reason);
     feedback_->setEnabled(!stale_);
     for (auto* item : {history_,feedback_,details_,status_}) item->setVisible(!item->text().isEmpty());
 }
 
-void PolarAlignmentDialog::measure()
+void PolarAlignmentDialog::watchTurn()
 {
     updateStep();
-    if (!solve_->isEnabled() || busy_) return;
+    if (busy_ || !watch_->isEnabled() || watch_->isHidden()) return;
+    busy_ = true;
+    QDialog monitor(this);
+    monitor.setWindowTitle("Watch my RA turn");
+    monitor.setMinimumWidth(495);
+    auto* layout = new QVBoxLayout(&monitor);
+    auto* title = new QLabel(QString("%1   ·   View %2 of 3   ·   Sidereal tracking").arg(input_.mountName).arg(samples_.size()+1));
+    title->setTextFormat(Qt::PlainText);
+    layout->addWidget(title);
+    auto* instructions = new QLabel("You control the mount. Check the entire route, limits and cables. "
+        "Keep the mount controller in reach. Cancelling here only stops the automatic solve.");
+    instructions->setWordWrap(true);
+    layout->addWidget(instructions);
+    auto* state = new QLabel("Wait while the starting position is checked.");
+    state->setObjectName("turnStatus");
+    state->setWordWrap(true);
+    layout->addWidget(state);
+    auto* cancel = new QPushButton("Cancel automatic solve");
+    cancel->setDefault(true);
+    layout->addWidget(cancel);
+    connect(cancel,&QPushButton::clicked,&monitor,&QDialog::reject);
+    std::future<MountPointing> read;
+    std::optional<PolarTurn> turn;
+    auto sent = input_.steady();
+    QTimer poll;
+    connect(&poll,&QTimer::timeout,&monitor,[&] {
+        const auto now = input_.steady();
+        const auto utc = input_.utc();
+        const auto& shot = samples_.back();
+        auto stop = [&](QString message) {
+            error_ = message + " Automatic solve cancelled. Check the mount at its controller.";
+            monitor.reject();
+        };
+        if (const auto issue = input_.watchProblem(); !issue.isEmpty()) return stop(issue);
+        if (now-sent > 3s || abs((utc-shot.utc)-(now-shot.steady)) > 500ms ||
+            utc-samples_.front().utc > 30min) return stop("Position timed out or clock changed.");
+        if (!read.valid())
+        {
+            sent = now;
+            read = input_.pointing();
+            return;
+        }
+        if (read.wait_for(0s) != std::future_status::ready) return;
+        MountPointing p{};
+        try { p = read.get(); }
+        catch (const std::exception& e) { return stop(QString::fromUtf8(e.what())); }
+        if (auto issue = pointingProblem(p,plan_.latitude,plan_.longitude,utc); !issue.isEmpty()) return stop(issue);
+        const SkyDirection field{p.azimuth,p.altitude};
+        if (!turn)
+        {
+            if (p.slewing || p.pier == PierSide::Unknown) return stop("Start stationary with a known pier side.");
+            const auto previous = measurePolar(plan_,samples_).field;
+            const auto expected = trialField(previous,plan_.latitude,0,duration_cast<seconds>(utc-shot.utc));
+            if (std::abs(std::remainder(expected.azimuth-p.azimuth,360.)) > 1 || std::abs(expected.altitude-p.altitude) > 1)
+                return stop("Mount and last solve disagree. If already at the next view, solve manually.");
+            if (auto issue = checkPolarArc(plan_,expected,plan_.step,utc,3min); !issue.isEmpty()) return stop(issue);
+            turn.emplace(p,plan_.step,now);
+        }
+        if (auto issue = checkPolarArc(plan_,field,0,utc,0s); !issue.isEmpty()) return stop(issue);
+        if (auto issue = turn->observe(p,now); !issue.isEmpty()) return stop(issue);
+        if (turn->progress() >= std::abs(plan_.step)-0.5)
+            state->setText("At the planned angle. Stop the turn at the controller. A solve starts after three settled seconds.");
+        else
+            state->setText(QString("Use the controller for one %1° RA turn %2. Keep declination fixed. "
+                "Measured %3° of %1°. Stop at the planned angle and wait for the automatic solve.")
+                .arg(std::abs(plan_.step)).arg(plan_.step > 0 ? "west" : "east").arg(turn->progress(),0,'f',1));
+        if (turn->settled()) monitor.accept();
+    });
+    poll.start(250);
+    const auto accepted = monitor.exec() == QDialog::Accepted;
+    poll.stop();
+    busy_ = false;
+    confirm_->setChecked(false);
+    if (accepted && turn && turn->settled())
+    {
+        measure(true);
+    }
+    else
+    {
+        if (error_.isEmpty()) error_ = "Automatic solve cancelled. Check position before continuing manually.";
+        updateStep();
+    }
+}
+
+void PolarAlignmentDialog::measure(bool settledTurn)
+{
+    updateStep();
+    if (busy_ || !(settledTurn ? watch_->isEnabled() : solve_->isEnabled())) return;
     busy_ = true;
     solve_->setEnabled(false);
     if (samples_.empty()) input_.discardCalibration();

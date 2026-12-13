@@ -137,9 +137,9 @@ StarPosition polarHint(const PolarPlan& plan, SkyDirection field, Time at)
 SkyDirection nextPolarField(const PolarPlan& plan, std::span<const PolarSample> samples, Time at)
 {
     if (samples.empty()) return plan.first;
-    const auto& last = samples.back();
-    const auto elapsed = duration_cast<seconds>(at - midpoint(last));
-    return trialField(direction(pose(plan,last).centre), plan.latitude, samples.size() < 3 ? plan.step : 0, elapsed);
+    const auto& shot = samples.back();
+    const auto elapsed = duration_cast<seconds>(at - midpoint(shot));
+    return trialField(direction(pose(plan,shot).centre), plan.latitude, samples.size() < 3 ? plan.step : 0, elapsed);
 }
 
 static QString polarFieldProblem(const PolarPlan& plan, SkyDirection field, Time at)
@@ -179,6 +179,58 @@ QString checkPolarPlan(const PolarPlan& plan, Time start)
         const Vector v = local(trial.fields[i]);
         if (i && acrossMeridian(local(trial.fields[i-1]),v)) return "Choose views on one side of the meridian.";
         if (i >= 2 && poorFinalView(v)) return "Finish farther from due east, due west or overhead.";
+    }
+    return {};
+}
+
+QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double step, Time start, seconds duration)
+{
+    if (!(std::abs(step) <= 45) || duration < 0s || duration > 30min)
+        return "Invalid turn or duration.";
+    // The Sun can climb by at most about 0.26 degrees per minute.
+    // Check each minute with an extra degree of twilight clearance.
+    for (auto elapsed = 0s; elapsed <= duration; elapsed += 1min)
+        if (sunAltitudeDegrees(plan.latitude,plan.longitude,start+elapsed) >= -6)
+            return "Wait until the Sun is more than 6° below the horizon.";
+
+    // The two rotations share an axis. Cover the whole interval of
+    // possible sums even if an eastward turn starts late or ends early.
+    const double lo = std::min(0.,step), hi = std::max(0.,step)+drift(start+duration,start);
+    const int segments = std::max(1, static_cast<int>(std::ceil((hi-lo)/0.2)));
+    const double radius = 1.0 + 0.1; // pointing allowance plus half a segment
+    const auto first = local(from);
+    for (int i = 0; i <= segments; ++i)
+    {
+        const auto v = trialField(from,plan.latitude,std::lerp(lo,hi,double(i)/segments),0s);
+        const auto centre = local(v);
+        QString issue;
+        if (acrossMeridian(first,centre) || std::abs(centre.x) <= std::sin(radius*rad))
+            issue = "Too close to the meridian";
+        else if (v.altitude < 15+radius || v.altitude >= 90-radius)
+            issue = "Too low or too close to overhead";
+        else
+        {
+            // A spherical cap spans more azimuth near the zenith. Inspect
+            // all horizon vertices and sectors in the enclosing rectangle.
+            const double halfWidth = std::asin(std::sin(radius*rad)/std::cos(v.altitude*rad))/rad;
+            issue = plan.horizon.opening(v.azimuth,plan.horizon.margin+halfWidth).obstruction(v.altitude);
+        }
+        if (!issue.isEmpty())
+            return QString("%1 near azimuth %2°, altitude %3°.").arg(issue)
+                .arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1);
+    }
+    return {};
+}
+
+QString checkPolarRoute(const PolarPlan& plan, Time start)
+{
+    if (const auto issue = checkPolarPlan(plan,start); !issue.isEmpty()) return issue;
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto field = trialField(plan.first,plan.latitude,i*plan.step,i*plan.interval);
+        const auto issue = checkPolarArc(plan,field,i < 2 ? plan.step : 0,start+i*plan.interval,
+            i < 2 ? plan.interval : plan.adjustment);
+        if (!issue.isEmpty()) return QString("After view %1 — %2").arg(i+1).arg(issue);
     }
     return {};
 }

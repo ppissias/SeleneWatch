@@ -1,4 +1,6 @@
 #include "ui/horizon_dialog.h"
+#include "ui/polar_rehearsal_dialog.h"
+#include "ui/plate_solve_settings_dialog.h"
 #include "ui/widgets/control_help.h"
 
 #include <QtCore/QDateTime>
@@ -204,13 +206,48 @@ private:
 HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent)
     : QDialog(parent), site_(site)
 {
-    setWindowTitle("Horizon and sky visibility");
+    setWindowTitle("Polar alignment · Horizon and sky visibility");
     auto* layout = new QVBoxLayout(this);
+    auto* checklist = new QGridLayout;
+    checklist->setVerticalSpacing(3);
+    auto status = [&](int row, QString caption, QString name) {
+        auto* heading = new QLabel(caption);
+        auto font = heading->font();
+        font.setBold(true);
+        heading->setFont(font);
+        checklist->addWidget(heading,row,0);
+        auto* line = paragraph();
+        line->setObjectName(name);
+        checklist->addWidget(line,row,1);
+        return line;
+    };
+    solverStatus_ = status(0,"Plate solving","polarSolverStatus");
+    mountStatus_ = status(1,"Mount","polarMountStatus");
+    previewStatus_ = status(2,"Camera","polarPreviewStatus");
+    auto* configure = new QPushButton("Configure…");
+    configure->setObjectName("configurePolarSolver");
+    configure->setAutoDefault(false);
+    configure->setToolTip("Configure plate solving or test a field with the current Preview.");
+    connect(configure,&QPushButton::clicked,this,&HorizonDialog::configureSolverRequested);
+    checklist->addWidget(configure,0,2);
+    connectMount_ = new QPushButton("Connect");
+    connectMount_->setObjectName("connectPolarMount");
+    connectMount_->setAutoDefault(false);
+    connect(connectMount_,&QPushButton::clicked,this,&HorizonDialog::connectMountRequested);
+    checklist->addWidget(connectMount_,1,2);
+    checklist->setColumnStretch(1,1);
+    updateSolver({});
+    setEquipment("Not connected · Choose ASCOM in Guiding",false,false);
     QString error;
     const auto saved = loadHorizon(site, error);
     if (!saved)
     {
+        setMinimumWidth(530);
+        layout->addLayout(checklist);
         layout->addWidget(paragraph(error));
+        auto* configureSite = new QPushButton("Site and instrument…");
+        connect(configureSite,&QPushButton::clicked,this,&HorizonDialog::siteRequested);
+        layout->addWidget(configureSite);
         auto* close = new QDialogButtonBox(QDialogButtonBox::Close);
         connect(close, &QDialogButtonBox::rejected, this, &QDialog::reject);
         layout->addWidget(close);
@@ -239,6 +276,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     layout->addLayout(columns, 1);
     auto* left = new QVBoxLayout;
     columns->addLayout(left, 1);
+    left->addLayout(checklist);
     chart_ = new HorizonChart;
     chart_->setObjectName("skyChart");
     chart_->setMinimumSize(470, 215);
@@ -291,7 +329,17 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         "to measure. Near the pole even a large turn moves the field centre very little. Compare the spacing below "
         "and keep all three views clear. The planner cannot validate alignment accuracy.");
     connect(turn_, &QComboBox::currentIndexChanged, this, &HorizonDialog::preview);
-    form->addRow("Azimuth", azimuth_);
+    useMount_ = new QPushButton("Use mount position");
+    useMount_->setObjectName("useMountPosition");
+    useMount_->setAutoDefault(false);
+    useMount_->setToolTip("Point at focused stars first. Read the connected ASCOM mount's current azimuth and altitude "
+        "for view 1. This resets Start in to Now. Nothing moves.");
+    connect(useMount_, &QPushButton::clicked, this, &HorizonDialog::mountPositionRequested);
+    useMount_->setEnabled(false);
+    auto* azimuthRow = new QHBoxLayout;
+    azimuthRow->addWidget(azimuth_);
+    azimuthRow->addWidget(useMount_);
+    form->addRow("Azimuth", azimuthRow);
     form->addRow("Altitude", altitude_);
     form->addRow("RA direction", turn_);
     form->addRow("Turn per step", step_);
@@ -328,18 +376,28 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     form->addRow("Adjust for", adjust_);
     spacing_ = paragraph();
     form->addRow(spacing_);
-    form->addRow(paragraph("Estimates assume polar alignment and sidereal tracking. Use Now and live Preview for manual measurements."));
+    form->addRow(paragraph("For live measurements choose Now and point at view 1 yourself. Rehearsal uses a simulated mount."));
     manual_ = new QPushButton("Manual polar alignment…");
     manual_->setObjectName("manualPolar");
     manual_->setAutoDefault(false);
     manual_->setToolTip("Use these views and the current horizon edits for three live plate solves. You control the mount.");
-    form->addRow(manual_);
+    simulate_ = new QPushButton("Rehearse moves…");
+    simulate_->setObjectName("simulatePolar");
+    simulate_->setAutoDefault(false);
+    simulate_->setToolTip("Check the predicted RA arcs and try both automatic turns with a simulated mount and solves. "
+        "Uses the planned start time. No equipment is needed.");
+    auto* actions = new QHBoxLayout;
+    actions->addWidget(manual_);
+    actions->addWidget(simulate_);
+    form->addRow(actions);
     connect(manual_, &QPushButton::clicked, this, [this] {
-        if (!chart_->draft || delay_->value()) return;
-        const PolarPlan plan{*site_.latitudeDeg, *site_.longitudeDeg, {azimuth_->value(), altitude_->value()},
-            step_->value() * (turn_->currentIndex() == 0 ? 1 : -1),
-            std::chrono::minutes(interval_->value()), std::chrono::minutes(adjust_->value()), *chart_->draft};
-        emit polarRequested(plan);
+        if (chart_->draft && !delay_->value()) emit polarRequested(plan());
+    });
+    connect(simulate_, &QPushButton::clicked, this, [this] {
+        if (!chart_->draft) return;
+        PolarRehearsalDialog rehearsal(plan(), std::chrono::system_clock::now() +
+            std::chrono::minutes(delay_->value()), this);
+        rehearsal.exec();
     });
 
     auto* edit = new QWidget;
@@ -464,6 +522,52 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     timer->start(1000);
 }
 
+void HorizonDialog::setEquipment(QString mount, bool connected, bool live, QString connectDriver)
+{
+    mountStatus_->setText((connected ? "✓  " : "○  ")+mount);
+    mountStatus_->setToolTip("Use the ASCOM driver selected in Guiding. A connection is optional for manual solves. "
+        "Leave guiding off during alignment.");
+    connectMount_->setVisible(!connectDriver.isEmpty());
+    connectMount_->setToolTip("Connect through Guiding to "+connectDriver+". This does not start guiding.");
+    previewStatus_->setText(live ? "✓  Live Preview" : "○  Start idle live camera Preview for measurements");
+    if (useMount_) useMount_->setEnabled(connected);
+}
+
+void HorizonDialog::updateSolver(std::optional<bool> lastTest)
+{
+    const auto settings = savedPlateSolveSettings();
+    bool configured = false;
+    auto describe = [&](bool watney) -> QString {
+        const auto files = inspectSolver(watney ? settings.watney : settings.astap,watney);
+        const QString name = watney ? "Watney" : "ASTAP";
+        if (!files.executable) return name+" missing";
+        configured |= files.database;
+        return name+(files.database ? " configured" : " · check database");
+    };
+    auto text = describe(settings.useWatney);
+    if (settings.fallback) text += " → "+describe(!settings.useWatney);
+    if (lastTest) text += *lastTest ? " · Solve passed" : " · Solve failed or cancelled";
+    else text += " · Untested";
+    solverStatus_->setText((lastTest.value_or(configured) ? "✓  " : "○  ")+text);
+    solverStatus_->setToolTip("Configuration checks the program and nearby catalogue files. A passed solve applies "
+        "only to these settings and this Preview. A test can use a position hint or a different exposure.");
+}
+
+PolarPlan HorizonDialog::plan() const
+{
+    return {*site_.latitudeDeg, *site_.longitudeDeg, {azimuth_->value(), altitude_->value()},
+        step_->value() * (turn_->currentIndex() == 0 ? 1 : -1),
+        std::chrono::minutes(interval_->value()), std::chrono::minutes(adjust_->value()), *chart_->draft};
+}
+
+void HorizonDialog::useMountPosition(SkyDirection field)
+{
+    delay_->setValue(0);
+    tabs_->setCurrentIndex(0);
+    azimuth_->setValue(field.azimuth);
+    altitude_->setValue(field.altitude);
+}
+
 void HorizonDialog::readDraft()
 {
     QString error;
@@ -493,6 +597,7 @@ void HorizonDialog::preview()
     const QString format = "ddd d MMM yyyy  HH:mm:ss";
     time_->setText("Start    " + utc.toLocalTime().toString(format) + " local     /     " + utc.toString(format) + " UTC");
     manual_->setEnabled(chart_->draft && !delay_->value() && fromAz_->value() != toAz_->value());
+    simulate_->setEnabled(chart_->draft && fromAz_->value() != toAz_->value());
     if (!chart_->draft) return;
     const auto at = system_clock::time_point{milliseconds(utc.toMSecsSinceEpoch())};
     const double lat = *site_.latitudeDeg, lon = *site_.longitudeDeg;

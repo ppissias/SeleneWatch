@@ -45,6 +45,7 @@ public:
     void readback(double seconds);
     void preview(const FramePtr& frame, bool settling);
     void reject() override;
+    [[nodiscard]] std::optional<bool> lastTest() const { return lastTest_; }
 
 private:
     void start();
@@ -68,5 +69,6 @@ private:
     PolarSample sample_{};
     std::chrono::steady_clock::time_point requested_{};
     bool solved_ = false;
+    std::optional<bool> lastTest_;
     bool changed_ = false, restoring_ = false, waitingReadback_ = false;
 };

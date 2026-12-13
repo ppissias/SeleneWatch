@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -135,6 +136,9 @@ public:
     // Any thread. The factory runs on the guide thread.
     void requestConnect(MountFactory factory);
     void requestDisconnect();
+    // One idle, read-only snapshot on the owning thread. Poll the future
+    // without blocking the GUI. A failed driver read rethrows on get().
+    [[nodiscard]] std::future<MountPointing> requestPointing();
     void requestCalibration();
     // Any thread. A physical polar adjustment invalidates the previous
     // guide calibration and lock. No command goes to the mount.
@@ -171,6 +175,7 @@ private:
         bool discontinuity{false};
         std::optional<MountFactory> connect;
         bool disconnect{false};
+        std::optional<std::promise<MountPointing>> pointing;
         bool calibrate{false};
         bool discardCalibration{false};
         std::optional<bool> guide;

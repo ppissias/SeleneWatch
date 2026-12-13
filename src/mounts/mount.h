@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <optional>
 #include <string>
 
@@ -58,6 +59,19 @@ struct MountState
     std::optional<double> guideRateRa, guideRateDec;
 };
 
+// One read-only setup snapshot. Angles in degrees, east longitude positive.
+// UTC is the driver's clock. Missing or unsupported reads give no snapshot.
+struct MountPointing
+{
+    double azimuth, altitude, latitude, longitude;
+    std::chrono::system_clock::time_point utc;
+    bool sidereal, canSlewAsync;
+    double raDeg, decDeg;
+    int equatorialSystem;
+    PierSide pier;
+    bool slewing;
+};
+
 // A mount that can be connected, asked for its state, and sent guide pulses.
 // One more command, stopTracking, which a session sends when it ends by
 // itself and the observer chose it (Feature-32). Nothing else: no slew,
@@ -78,6 +92,7 @@ public:
     virtual void connect() = 0;
     virtual void disconnect() = 0;
     [[nodiscard]] virtual MountState state() = 0;
+    [[nodiscard]] virtual std::optional<MountPointing> pointing() { return {}; }
     // May return before the pulse ends; state().pulseGuiding tells when it has.
     virtual void pulseGuide(GuideDirection direction, int milliseconds) = 0;
     // Only when state().canSetTracking.

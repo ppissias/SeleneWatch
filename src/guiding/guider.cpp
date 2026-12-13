@@ -154,6 +154,14 @@ void Guider::requestCalibration()
     wake_.notify_one();
 }
 
+std::future<MountPointing> Guider::requestPointing()
+{
+    std::lock_guard lock(mutex_);
+    auto result = requests_.pointing.emplace().get_future();
+    wake_.notify_one();
+    return result;
+}
+
 void Guider::discardForPolarAlignment()
 {
     {
@@ -481,6 +489,28 @@ void Guider::handleMountRequests(Requests& requests, bool recording)
     if (requests.stopTracking) stopTracking(recording);
     if (requests.disconnect) disconnectMount(recording);
     if (requests.connect) connectMount(*requests.connect, recording);
+    if (requests.pointing)
+    {
+        try
+        {
+            if (!mount_ || recording || mode_ != GuideMode::Idle || pulseInFlight_ || requests.connect ||
+                requests.disconnect || requests.calibrate || requests.guide || requests.stopTracking)
+                throw std::runtime_error("Connect an idle mount and stop guiding first.");
+            auto value = mountCall([&] { return mount_->pointing(); });
+            if (!value) throw std::runtime_error("This mount does not report a position.");
+            const auto state = mountCall([&] { return mount_->state(); });
+            if (!state.connected || state.parked || state.altAzimuth || state.pulseGuiding ||
+                (!state.tracking && !state.slewing) || !value->sidereal)
+                throw std::runtime_error("Use an unparked, settled equatorial mount with sidereal tracking.");
+            value->pier = state.pierSide;
+            value->slewing = state.slewing;
+            requests.pointing->set_value(*value);
+        }
+        catch (...)
+        {
+            requests.pointing->set_exception(std::current_exception());
+        }
+    }
     if (requests.tolerance)
     {
         tolerance_ = *requests.tolerance;
@@ -793,7 +823,7 @@ void Guider::run(std::stop_token stopToken)
                 return pending_ != nullptr || requests_.unlock || requests_.discontinuity || requests_.connect
                     || requests_.disconnect || requests_.calibrate || requests_.guide || requests_.tolerance
                     || requests_.giveUpTolerance || requests_.gain || requests_.maxPulseMs || requests_.end
-                    || requests_.lostAfter || requests_.stopTracking || requests_.watchSnapshot;
+                    || requests_.lostAfter || requests_.stopTracking || requests_.watchSnapshot || requests_.pointing;
             };
             // With a mount, the guider also wakes to follow pulses and read the mount's state.
             if (mount_) wake_.wait_for(lock, stopToken, std::chrono::milliseconds{100}, ready);
@@ -807,6 +837,7 @@ void Guider::run(std::stop_token stopToken)
             if (frame) requests.lock = std::exchange(requests_.lock, std::nullopt);
             requests.connect = std::exchange(requests_.connect, std::nullopt);
             requests.disconnect = std::exchange(requests_.disconnect, false);
+            requests.pointing = std::exchange(requests_.pointing, std::nullopt);
             requests.calibrate = std::exchange(requests_.calibrate, false);
             requests.discardCalibration = std::exchange(requests_.discardCalibration, false);
             requests.guide = std::exchange(requests_.guide, std::nullopt);

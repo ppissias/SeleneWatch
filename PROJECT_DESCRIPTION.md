@@ -177,6 +177,8 @@ Each piece of mutable state has one owner. `Session` touches `EventCapture` on t
 
 Feature-78 uses the site's visibility plan and three fresh Preview solves before observing. The observer makes two turns about the right ascension axis and adjusts the base. SeleneWatch estimates the polar axis from the measured sky directions and checks image rotation. A fresh solve can update the estimate while tracking. Starting a measurement clears the guide lock and calibration. This setup flow adds no mount commands. The estimated exposure midpoint is local to the calculation and leaves source timestamps, frame bytes and drop records intact.
 
+The polar alignment tool shares the Guiding connection. Optional read-only ASCOM snapshots can supply view 1 or detect a user-controlled turn and trigger a new solve. Only the guide thread talks to the driver. The offline rehearsal uses an ideal virtual mount and synthetic solutions without access to the driver or camera. Its stop button controls only the simulation. Neither path adds a motion command or changes evidence rule 9.
+
 ### Mount guiding
 
 The guider measures where a locked lunar feature is, and corrects the mount when it has drifted out of a tolerance box (Feature-8). Three things constrain it.

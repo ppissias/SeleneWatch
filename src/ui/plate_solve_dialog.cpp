@@ -159,6 +159,8 @@ PlateSolveDialog::~PlateSolveDialog()
 
 void PlateSolveDialog::start()
 {
+    solved_ = false;
+    lastTest_.reset();
     if (!input_.available())
     {
         result_->setText("Start idle Preview. Stop recording, guiding, schedules and auto-tune first.");
@@ -337,6 +339,7 @@ void PlateSolveDialog::ready()
         done(capture.sample ? QDialog::Accepted : QDialog::Rejected);
         return;
     }
+    lastTest_ = solved_ && !changed_ && !cancel_;
     progress_->setText(changed_ ? "Exposure restoration unconfirmed. Stop and restart Preview before observing."
         : restoring_ ? "Original exposure restored." : "Test finished.");
     solve_->setEnabled(!changed_);
