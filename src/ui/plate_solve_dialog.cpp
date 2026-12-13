@@ -1,7 +1,9 @@
 #include "ui/plate_solve_dialog.h"
 #include "settings/plate_solve_settings.h"
+#include "display/preview_image.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QEventLoop>
 #include <QtCore/QTimeZone>
 #include <QtCore/QTimer>
 #include <QtWidgets/QCheckBox>
@@ -157,6 +159,20 @@ PlateSolveDialog::~PlateSolveDialog()
     cancel_ = true;
 }
 
+void PlateSolveDialog::run()
+{
+    if (!input_.polar || !input_.polar->progress)
+    {
+        exec();
+        return;
+    }
+    // Keep the parent modal and responsive to Pause while using the same
+    // capture, cancellation and exposure restoration as a single solve.
+    QEventLoop loop;
+    connect(this,&QDialog::finished,&loop,&QEventLoop::quit);
+    loop.exec();
+}
+
 void PlateSolveDialog::start()
 {
     solved_ = false;
@@ -269,6 +285,12 @@ void PlateSolveDialog::preview(const FramePtr& frame, bool settling)
             return;
         }
         sample_ = {{},frame->timestamp,frame->steadyTimestamp,trial_.seconds};
+        if (input_.polar->wantImage)
+        {
+            input_.polar->native = QSize(frame->width,frame->height);
+            input_.polar->preview = frameToPreviewImage(*frame,{DisplayMode::Auto})
+                .scaled(800,600,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+        }
     }
     frameText_ = QString("Frame %1").arg(frame->frameIndex);
     if (frame->timestampKnown)
@@ -284,6 +306,11 @@ void PlateSolveDialog::preview(const FramePtr& frame, bool settling)
 
 void PlateSolveDialog::poll()
 {
+    if (input_.polar && input_.polar->progress && !input_.polar->progress(progress_->text()) && !cancel_)
+    {
+        reject();
+        if (!timer_->isActive()) return;
+    }
     if (!input_.available()) cancel_ = true;
     if (!work_.valid())
     {
@@ -308,6 +335,7 @@ void PlateSolveDialog::poll()
     {
         const auto& s = *attempt.solution;
         sample_.solution = s;
+        if (input_.polar) input_.polar->stars = std::move(attempt.field.candidates);
         solved_ = true;
         text += QString("\nJ2000   RA %1°   Dec %2°\n%3″/pixel · image up %4° east of north · %5")
             .arg(s.raDeg, 0, 'f', 5).arg(s.decDeg, 0, 'f', 5).arg(s.arcsecPerPixel, 0, 'f', 3)
@@ -334,6 +362,8 @@ void PlateSolveDialog::ready()
     if (input_.polar)
     {
         auto& capture = *input_.polar;
+        capture.restorationFailed = changed_;
+        capture.cancelled = cancel_ && !changed_;
         capture.message = changed_ ? "Exposure restoration unconfirmed. Stop and restart Preview." : result_->text();
         if (solved_ && !changed_ && !cancel_ && input_.available()) capture.sample = sample_;
         done(capture.sample ? QDialog::Accepted : QDialog::Rejected);

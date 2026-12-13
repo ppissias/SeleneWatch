@@ -128,6 +128,32 @@ Vector adjust(Vector v, Vector before, Vector after)
 }
 } // namespace
 
+std::optional<PolarPath> polarPath(const PolarPlan& plan, const PolarSample& shot,
+    const PolarCorrection& correction, QPointF star)
+{
+    const double sign = plan.latitude > 0 ? 1 : -1;
+    const double heading = sign > 0 ? 0 : 180;
+    const double altitude = std::abs(plan.latitude)-correction.raise/60;
+    const Vector base = local({heading-sign*correction.east/60,altitude});
+    const auto camera = pose(plan,shot);
+    const double scale = shot.solution.arcsecPerPixel*rad/3600;
+    const Vector right = cross(camera.centre,camera.up)*(shot.solution.mirrored ? -1 : 1);
+    const Vector ray = camera.centre + right*(star.x()*scale) - camera.up*(star.y()*scale);
+    // Inverse camera rotation puts the stationary star back in the
+    // original basis. Project onto its tangent plane, preserving parity.
+    auto project = [&](Vector axis, QPointF& point) {
+        const auto v = adjust(ray,axis,base);
+        const double depth = dot(v,camera.centre)*scale;
+        if (depth <= 0) return false;
+        point = {dot(v,right)/depth,-dot(v,camera.up)/depth};
+        return true;
+    };
+    PolarPath path;
+    if (!project(local({heading,altitude}),path.azimuth)
+        || !project(local({heading,std::abs(plan.latitude)}),path.target)) return {};
+    return path;
+}
+
 StarPosition polarHint(const PolarPlan& plan, SkyDirection field, Time at)
 {
     // Transpose the same rotation used for the measurements.

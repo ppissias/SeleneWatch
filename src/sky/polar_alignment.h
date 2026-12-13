@@ -47,6 +47,15 @@ struct PolarReport
     std::optional<PolarCorrection> correction;
 };
 
+// Predicted location of one fixed star after turning the base in azimuth,
+// then altitude. All coordinates in pixels from the frame centre, y down.
+struct PolarPath
+{
+    QPointF azimuth, target;
+};
+[[nodiscard]] std::optional<PolarPath> polarPath(const PolarPlan& plan, const PolarSample& shot,
+    const PolarCorrection& correction, QPointF star);
+
 // Pure geometry and validation. No mount, camera or clock access.
 // The first three samples define the axis. An optional fourth is a
 // fresh check after a base adjustment, always relative to view three.

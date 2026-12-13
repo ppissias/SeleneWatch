@@ -4,6 +4,7 @@
 
 #include <QtCore/QDeadlineTimer>
 #include <QtWidgets/QDialog>
+#include <QtGui/QImage>
 #include <functional>
 #include <future>
 
@@ -22,6 +23,14 @@ struct PolarCapture
     std::optional<PolarSample> sample;
     QString message;
     std::function<QString()> unavailable;
+    // Continuous feedback stays in the assistant. False requests cancellation.
+    std::function<bool(const QString&)> progress;
+    bool restorationFailed = false;
+    bool cancelled = false;
+    bool wantImage = false;
+    QImage preview;
+    QSize native;
+    std::vector<QPointF> stars;
 };
 
 // Modal Preview tool. Camera requests stay on the GUI thread. One async
@@ -42,6 +51,7 @@ public:
     };
     PlateSolveDialog(Input input, const PlateSolveSettings& settings, QWidget* parent);
     ~PlateSolveDialog() override;
+    void run();
     void readback(double seconds);
     void preview(const FramePtr& frame, bool settling);
     void reject() override;

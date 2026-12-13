@@ -5,9 +5,12 @@
 
 #include <vector>
 
+class QSpinBox;
+class PolarProjection;
+
 // One manual, desktop-only sequence. The owner checks the original Preview
-// and provides a blocking modal capture on the GUI thread. Only solved
-// numbers survive a capture. There is no mount command interface.
+// and provides one blocking capture on the GUI thread. The projection
+// keeps a reduced display copy. There is no mount command interface.
 class PolarAlignmentDialog final : public QDialog
 {
 public:
@@ -25,19 +28,31 @@ public:
         std::function<std::chrono::steady_clock::time_point()> steady = std::chrono::steady_clock::now;
     };
     PolarAlignmentDialog(PolarPlan plan, Input input, QWidget* parent);
+    void reject() override;
 
 private:
     void updateStep();
     void measure(bool settledTurn);
     void watchTurn();
     void reset();
+    void pauseFeedback();
+    void showCorrection(PolarCorrection error);
     PolarPlan plan_;
     Input input_;
     std::vector<PolarSample> samples_;
     std::optional<double> previousError_;
+    std::optional<PolarCorrection> initial_, last_;
+    double altitudeSign_ = 0, azimuthSign_ = 0;
+    int settled_ = 0;
+    QTimer* refresh_;
+    QSpinBox* tolerance_;
+    QLabel* age_;
+    PolarProjection* projection_;
     QLabel *step_, *target_, *history_, *status_, *feedback_, *details_;
     QCheckBox *confirm_, *nearby_;
     QPushButton *solve_, *reset_, *watch_;
     bool busy_ = false, stale_ = false;
+    bool continuous_ = false, closing_ = false, restart_ = false;
+    bool exposureUnknown_ = false;
     QString error_;
 };

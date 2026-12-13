@@ -3,6 +3,8 @@
 #include "core/frame.h"
 
 #include <QtCore/QString>
+#include <QtCore/QPointF>
+#include <vector>
 #include <atomic>
 #include <optional>
 
@@ -42,6 +44,7 @@ struct StarField
     int peaks = 0;
     double background = 0;
     double clipped = 0;
+    std::vector<QPointF> candidates{}; // unsaturated peak centres, native pixels from top left
 };
 
 // One worker result. A requested exposure means skip solving this frame

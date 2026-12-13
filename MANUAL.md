@@ -239,12 +239,16 @@ Use three star fields to estimate where an equatorial mount's polar axis points.
 3. Click **Polar alignment** on the main screen. [Plan the views](#plan-three-views-from-your-site). If you are already pointing at a clear star field, **Use mount position** copies the mount's reported azimuth and altitude into view 1 and resets **Start in** to **Now**. It checks the site and UTC first. Otherwise, choose view 1 on the chart and set **Start in** to **Now**. Check all three views, then press **Manual polar alignment…**.
 4. Point the camera at view 1. When the mount has settled, tick the confirmation and press **Solve view 1**. Starting clears any existing guide lock and calibration. The assistant waits for a new frame and uses the saved solver and exposure settings.
 5. Follow the prompt for view 2. Turn only the mechanical right ascension axis in the indicated direction. Keep declination, pier side and camera attachment unchanged. Wait for the mount to settle, confirm and press **Solve view 2**. Repeat for **Solve view 3**. You can also have SeleneWatch watch each turn as described below. If a solve fails, retry at that position without another turn.
-6. Read the total error and the two physical corrections in arcminutes (60′ is 1°). Keep tracking. Use only the base's altitude and azimuth adjusters. East and west describe where to turn the polar end of the axis. After each adjustment, wait for the mount to settle, confirm and press **Refresh estimate**.
+6. Read the total error and the two physical corrections in arcminutes (60′ is 1°). Keep tracking. Use only the base's altitude and azimuth adjusters. East and west describe where to turn the polar end of the axis. The assistant takes a new exposure automatically after each solve. Adjust one knob at a time and wait for an updated result before moving again.
 7. Press **Repeat to verify** and return to the first view for three new solves. Compare the new error with the previous estimate. Use **Back to plan** to change the views. Calibrate guiding again before using it.
 
 ![Manual polar alignment window with simulated corrections](docs/images/manual-polar-alignment.png)
 
-*Simulated northern mount with the pole hidden. The known offset requires lowering the axis by 27′ and turning the base west by 42′. The total is the angle between the two axes.*
+*Simulated northern mount with the pole hidden. The known offset requires lowering the axis by 27′ and turning the base west by 42′. The total is the angle between the two axes. In this simulated 420-pixel field the reference star would move 6.48 frame widths.*
+
+**Reading the arrows.** The left panel shows a reduced copy of the last solved image in camera orientation. Click near a star to choose the nearest detected peak. Each accepted solve picks a new peak near the centre. The amber line predicts azimuth movement first. The blue line then shows altitude movement to the target. An edge arrow points off screen. The overview keeps the entire path in view and outlines the camera frame. The dashed ring gives the angular scale of the model tolerance. If no suitable peak was detected, use the numbers.
+
+**Reading the changes.** Positive values mean up or east. Each change compares the signed correction still needed with the preceding solve. The assistant accounts for tracking at exposure time. It waits for two readings beyond the tolerance on the other side before recommending reversal. Stop turning if it says **Moving away** or **Possible overshoot**. The image is a prediction from one exposure and stays still between solves.
 
 **To start the next solve automatically**, click **Watch my RA turn and solve…** before moving from view 1 or 2. Wait for the starting position check. Use your controller to make one turn and stop at the planned angle. The display can lag behind the mount. After three settled seconds SeleneWatch takes a new exposure. Select this option separately for each turn.
 
@@ -253,13 +257,14 @@ Use three star fields to estimate where an equatorial mount's polar axis points.
 | Control | Starting value | When to use it |
 |---|---|---|
 | **Search within 3° of the predicted centre** | On | Uses the planned first direction, then the previous solve and elapsed time. Clear it to try a blind search. |
-| Confirmation | Off for each solve | Check that the view is clear, the clock and site are correct and tracking has settled. |
+| Confirmation | Off for each of the three views | Check the view, clock, site and tracking before each measurement. Adjustment feedback starts automatically after view 3. |
 | **Start over** | Available after the first solve | Discard an incomplete sequence. After a successful estimate the button becomes **Repeat to verify**. |
-| **Refresh estimate** | Available after three solves | Take one new image of the tracked third field to check a base adjustment. |
+| **Pause feedback** | Updates every solve | Stop capturing and hide directions. **Resume feedback** waits for a new image. Neither button changes tracking. |
+| **Goal** | 3′ | Choose a total error from 1′ to 30′. Three consecutive estimates must fit the goal including the model allowance. Repeat all views to verify. |
 
 **When to choose another plan.** This first version supports sites from 1° to 85° north or south, turns of 10° to 45°, centres at least 5° apart and at least 15° above the horizon. Keep to one side of the meridian and allow at most 30 minutes for the sequence. Start within 8° of the first planned view. A final view near due east, due west or overhead can make the adjustments hard to distinguish. If the measured axis is more than 5° from the pole, check your rough alignment and repeat.
 
-**If feedback goes stale**, stop adjusting. The assistant greys out the old estimate after a failed refresh or two minutes without a fresh measurement. Check tracking and repeat the three views if anything moved unexpectedly. A clock jump, changed image scale or inconsistent rotation can invalidate the sequence. If camera exposure restoration is unconfirmed, stop and restart Preview.
+**If feedback goes stale**, stop adjusting. The assistant shows the age of the last accepted solve and hides directions after a failed refresh or two minutes without a fresh measurement. Check tracking and repeat the three views if anything moved unexpectedly. A clock jump, changed image scale or inconsistent rotation can invalidate the sequence. If camera exposure restoration is unconfirmed, stop and restart Preview.
 
 **Local air** starts at 1010 hPa and 10 °C for each plan. Enter the pressure at your site and the outdoor temperature. Avoid weather reports corrected to sea level. Set pressure to zero to switch refraction off. The reference stays the geometric celestial pole.
 

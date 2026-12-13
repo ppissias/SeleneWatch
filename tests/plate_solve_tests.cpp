@@ -398,14 +398,14 @@ private slots:
         QTRY_VERIFY(!preview->imageRect().isEmpty());
         int attempts = 0;
         QString result,problem;
-        bool opened = false, equipment = false, success = false;
+        bool opened = false, equipment = false, success = false, refreshed = false, paused = false;
         QElapsedTimer elapsed;
         elapsed.start();
         QTimer poll;
         connect(&poll,&QTimer::timeout,&window,[&] {
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             if (!dialog) return;
-            if (elapsed.elapsed() > 15000) { dialog->reject(); return; }
+            if (elapsed.elapsed() > 25000) { dialog->reject(); return; }
             if (auto* planner = qobject_cast<HorizonDialog*>(dialog))
             {
                 auto* solver = planner->findChild<QLabel*>("polarSolverStatus");
@@ -428,7 +428,25 @@ private slots:
                 result = dialog->findChild<QLabel*>("polarCorrection")->text();
                 problem = dialog->findChild<QLabel*>("polarStatus")->text() + " "
                     + dialog->findChild<QLabel*>("polarDetails")->text();
-                if (attempts == 3 || !result.isEmpty()) { dialog->reject(); return; }
+                if (attempts == 3 || !result.isEmpty())
+                {
+                    if (dialog->findChild<QLabel*>("polarHistory")->text().contains("Refresh"))
+                    {
+                        auto* toggle = dialog->findChild<QPushButton*>("measurePolar");
+                        if (!refreshed)
+                        {
+                            refreshed = true;
+                            dialog->findChild<QTimer*>("polarRefresh")->start(0);
+                        }
+                        else if (!paused && !dialog->findChild<QPushButton*>("resetPolar")->isEnabled())
+                        {
+                            toggle->click();
+                            paused = true;
+                        }
+                        else if (paused && toggle->text() == "Resume feedback") dialog->reject();
+                    }
+                    return;
+                }
                 auto* confirm = dialog->findChild<QCheckBox*>("polarConfirmed");
                 confirm->setChecked(true);
                 auto* solve = dialog->findChild<QPushButton*>("measurePolar");
@@ -444,6 +462,7 @@ private slots:
         poll.stop();
         QVERIFY2(result.contains("Estimated polar error"),qPrintable(problem));
         QCOMPARE(attempts,3);
+        QVERIFY2(refreshed && paused,qPrintable(problem));
         QVERIFY(equipment && success);
         auto* panel = window.findChild<CameraPanel*>();
         QCOMPARE(panel->profile().current.controls.at(ZwoControl::Exposure),1000);

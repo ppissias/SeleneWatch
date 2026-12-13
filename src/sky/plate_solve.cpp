@@ -153,7 +153,11 @@ StarField measureStarField(const Frame& frame)
                     if (std::abs(i) == 2 || std::abs(j) == 2) outer += v < peak - 3*noise;
                     else wings += v > sky + 3*noise;
                 }
-            if (maximum && wings >= 3 && outer >= 12 && ++field.peaks == 500) return field;
+            if (maximum && wings >= 3 && outer >= 12)
+            {
+                if (peak < 0.98*full) field.candidates.emplace_back(x+0.5,y+0.5);
+                if (++field.peaks == 500) return field;
+            }
         }
     return field;
 }

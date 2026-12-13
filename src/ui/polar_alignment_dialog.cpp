@@ -1,4 +1,5 @@
 #include "ui/polar_alignment_dialog.h"
+#include "ui/polar_projection.h"
 #include "ui/polar_rehearsal_dialog.h"
 #include "ui/widgets/control_help.h"
 
@@ -8,6 +9,7 @@
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QSpinBox>
 #include <QtWidgets/QVBoxLayout>
 
 #include <cmath>
@@ -21,22 +23,33 @@ QString coordinates(SkyDirection v)
     return QString("Az %1°   Alt %2°").arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1);
 }
 
-QString correctionText(PolarCorrection error, const PolarPlan& plan)
+QString minutesText(double value, double rms)
 {
-    auto instruction = [](double amount, double rms, QString positive, QString negative) {
-        if (std::abs(amount) < std::max(1.,2*rms)) return QString("Within model tolerance");
-        const int unit = std::max(1,int(std::ceil(rms)));
-        return (amount > 0 ? positive : negative) + QString::number(unit*qRound(std::abs(amount)/unit))+"′";
-    };
-    const double azRms = error.modelRms/std::cos(plan.latitude*std::numbers::pi/180);
-    return QString("Estimated polar error   %1\nAltitude    %2\nAzimuth   %3\n"
-        "Model RMS %4′ for 1″ centre scatter · Systematic errors unknown\nGeometric pole · %5")
-        .arg(instruction(error.total,error.modelRms,{},{}),
-            instruction(error.raise,error.modelRms,"Raise the polar axis ","Lower the polar axis "),
-            instruction(error.east,azRms,"Turn the base east ","Turn the base west "))
-        .arg(error.modelRms,0,'f',1)
-        .arg(plan.air.pressureHpa == 0 ? "Refraction off"
-            : QString("%1 hPa, %2 °C").arg(plan.air.pressureHpa).arg(plan.air.temperatureC));
+    const int unit = std::max(1,int(std::ceil(rms)));
+    const int rounded = unit*qRound(value/unit);
+    return QString(rounded > 0 ? "+" : "") + QString::number(rounded)+"′";
+}
+
+// Require two independent solves on the new side before reversing guidance.
+QString axisText(double initial, double current, std::optional<double> previous, double& side,
+    double rms, QString positive, QString negative)
+{
+    const double band = std::max(1.,2*rms);
+    const auto text = [&](double value) { return minutesText(value,rms); };
+    QString line = QString("Start %1").arg(text(initial));
+    if (previous) line += QString("   Change %1").arg(text(current-*previous));
+    line += "   ·   ";
+    if (std::abs(current) <= band) return line+"Within model tolerance";
+    const bool reversed = side*current < 0;
+    if (reversed && (!previous || *previous*current <= 0 || std::abs(*previous) <= band))
+        return line+"Possible overshoot. Wait for confirmation.";
+    side = current;
+    const auto instruction = (current > 0 ? positive : negative) + " " + text(std::abs(current)).mid(1);
+    if (reversed) return line+"Overshot. Reverse → "+instruction;
+    if (previous && std::abs(current-*previous) <= band) return line+"No clear change yet · "+instruction;
+    if (previous && current*(*previous) > 0 && std::abs(current) > std::abs(*previous))
+        return line+"Moving away. Check direction → "+instruction;
+    return line+instruction;
 }
 
 QString stamp(const PolarSample& sample)
@@ -76,6 +89,11 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
     feedback_ = label();
     feedback_->setFont(font);
     feedback_->setObjectName("polarCorrection");
+    age_ = label();
+    age_->setObjectName("polarAge");
+    projection_ = new PolarProjection(plan_,this);
+    layout->addWidget(projection_);
+    projection_->hide();
     details_ = label();
     details_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     details_->setObjectName("polarDetails");
@@ -87,6 +105,19 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
     hint->addWidget(nearby_);
     hint->addWidget(makeHelpIcon(nearby_));
     hint->addStretch();
+    tolerance_ = new QSpinBox;
+    tolerance_->setRange(1,30);
+    tolerance_->setValue(3);
+    tolerance_->setPrefix("Goal ");
+    tolerance_->setSuffix("′");
+    tolerance_->setToolTip("Total error in arcminutes. Check three consecutive solves including the model allowance, "
+        "then verify with a fresh run. The model cannot rule out flexure.");
+    connect(tolerance_,&QSpinBox::valueChanged,this,[this] {
+        settled_ = 0;
+        if (initial_) feedback_->setText(feedback_->text().section('\n',0,4));
+    });
+    hint->addWidget(tolerance_);
+    hint->addWidget(makeHelpIcon(tolerance_));
     layout->addLayout(hint);
     confirm_ = new QCheckBox("I checked the site, UTC, tracking and clear views. The mount has settled.");
     confirm_->setObjectName("polarConfirmed");
@@ -111,8 +142,21 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
         actions->addWidget(button);
     }
     layout->addLayout(actions);
-    connect(close, &QPushButton::clicked, this, &QDialog::reject);
-    connect(solve_, &QPushButton::clicked, this, [this] { measure(false); });
+    refresh_ = new QTimer(this);
+    refresh_->setObjectName("polarRefresh");
+    refresh_->setSingleShot(true);
+    connect(refresh_,&QTimer::timeout,this,[this] { if (continuous_) measure(false); });
+    connect(close, &QPushButton::clicked, this, &PolarAlignmentDialog::reject);
+    connect(solve_, &QPushButton::clicked, this, [this] {
+        if (!initial_) return measure(false);
+        if (continuous_) pauseFeedback();
+        else if (!busy_ && !restart_)
+        {
+            continuous_ = true;
+            refresh_->start(0);
+        }
+        updateStep();
+    });
     connect(reset_, &QPushButton::clicked, this, [this] {
         const auto report = measurePolar(plan_,samples_);
         if (report.correction && !stale_) previousError_ = report.correction->total;
@@ -127,8 +171,58 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
     reset();
 }
 
+void PolarAlignmentDialog::reject()
+{
+    pauseFeedback();
+    if (busy_) closing_ = true;
+    else QDialog::reject();
+}
+
+void PolarAlignmentDialog::pauseFeedback()
+{
+    continuous_ = false;
+    refresh_->stop();
+    settled_ = 0;
+    last_.reset();
+    if (initial_) stale_ = true;
+    projection_->hide();
+    feedback_->hide();
+    if (busy_ && initial_) solve_->setEnabled(false);
+}
+
+void PolarAlignmentDialog::showCorrection(PolarCorrection error)
+{
+    if (!initial_) initial_ = error;
+    const double rms = error.modelRms;
+    const double azRms = rms/std::cos(plan_.latitude*std::numbers::pi/180);
+    const auto up = axisText(initial_->raise,error.raise,last_ ? std::optional(last_->raise) : std::nullopt,
+        altitudeSign_,rms,"Raise","Lower");
+    const auto east = axisText(initial_->east,error.east,last_ ? std::optional(last_->east) : std::nullopt,
+        azimuthSign_,azRms,"Turn east","Turn west");
+    last_ = error;
+    const auto total = [&](double value) {
+        return value <= std::max(1.,2*rms) ? QString("Within model tolerance") : minutesText(value,rms).mid(1);
+    };
+    if (error.total + std::max(1.,2*rms) <= tolerance_->value()) ++settled_;
+    else settled_ = 0;
+    QString feedback = QString("Estimated polar error   %1   ·   Initial %2   ·   Improvement %3\n"
+        "Altitude (+ up)      %4\nAzimuth (+ east)   %5\nModel RMS %6′ for 1″ centre scatter · Systematic errors unknown\n"
+        "Geometric pole · %7")
+        .arg(total(error.total),total(initial_->total),minutesText(initial_->total-error.total,rms),up,east)
+        .arg(rms,0,'f',1)
+        .arg(plan_.air.pressureHpa == 0 ? "Refraction off"
+            : QString("%1 hPa, %2 °C").arg(plan_.air.pressureHpa).arg(plan_.air.temperatureC));
+    if (previousError_) feedback += "\nBefore repeat   "+total(*previousError_);
+    if (settled_ >= 3) feedback += "\nThree solves within goal. Repeat to verify.";
+    feedback_->setText(feedback);
+}
+
 void PolarAlignmentDialog::reset()
 {
+    pauseFeedback();
+    initial_.reset();
+    altitudeSign_ = azimuthSign_ = 0;
+    restart_ = false;
     samples_.clear();
     history_->clear();
     feedback_->clear();
@@ -142,20 +236,42 @@ void PolarAlignmentDialog::reset()
 
 void PolarAlignmentDialog::updateStep()
 {
+    if (initial_)
+    {
+        const auto secondsOld = duration_cast<seconds>(input_.steady()-samples_.back().steady).count();
+        age_->setText(QString("Last accepted solve   %1   ·   %2 s ago").arg(stamp(samples_.back())).arg(secondsOld));
+        if (secondsOld > 120) stale_ = true;
+        if (stale_)
+        {
+            feedback_->hide();
+            projection_->hide();
+            if (busy_) step_->setText("Waiting for a reliable measurement. Do not adjust.");
+        }
+    }
+    age_->setVisible(initial_.has_value());
     if (busy_) return;
     const auto now = input_.utc();
     const auto count = samples_.size();
     const bool adjusting = count >= 3;
     const auto target = nextPolarField(plan_,samples_,now);
-    QString reason = input_.unavailable();
+    QString reason = exposureUnknown_ ? "Exposure restoration unconfirmed. Stop and restart Preview." : input_.unavailable();
     if (reason.isEmpty()) reason = checkPolarTarget(plan_,samples_,now);
     if (count)
     {
         const auto& shot = samples_.back();
         const auto elapsed = input_.steady() - shot.steady;
+        if (adjusting && elapsed > 120s)
+        {
+            last_.reset();
+            settled_ = 0;
+        }
         if (abs((now-shot.utc)-elapsed) > 500ms || now-samples_.front().utc > 30min)
             reason = "Timing changed or the run exceeded 30 minutes. Start over.";
-        if (adjusting && (elapsed > 120s || !reason.isEmpty())) stale_ = true;
+        if (adjusting && !reason.isEmpty())
+        {
+            pauseFeedback();
+            restart_ = true;
+        }
     }
     const QString utc = QDateTime::fromMSecsSinceEpoch(duration_cast<milliseconds>(now.time_since_epoch()).count(),
         QTimeZone::UTC).toString("yyyy-MM-dd HH:mm:ss 'UTC'");
@@ -169,12 +285,14 @@ void PolarAlignmentDialog::updateStep()
             .arg(count+1).arg(std::abs(plan_.step)).arg(plan_.step > 0 ? "west" : "east").arg(count)
             .arg(input_.pointing && error_.isEmpty() ? "For an automatic solve, click Watch my RA turn before moving. " : ""));
     else
-        step_->setText(stale_ ? "Stale estimate   ·   Do not adjust from this result. Refresh or repeat the three views."
-            : "Adjust only the base altitude and azimuth. Keep tracking. Refresh after each change, then repeat all three views to verify.");
-    solve_->setText(adjusting ? "Refresh estimate" : QString("Solve view %1").arg(count+1));
+        step_->setText(restart_ ? "Stop adjusting. Repeat all views after checking the setup."
+            : stale_ ? "Stale estimate · Waiting for a reliable measurement. Do not adjust."
+            : "Keep tracking. Adjust one base knob at a time. Wait for each new solve and repeat all views to verify.");
+    solve_->setText(adjusting ? (continuous_ ? "Pause feedback" : "Resume feedback") : QString("Solve view %1").arg(count+1));
     reset_->setText(adjusting && !stale_ ? "Repeat to verify" : "Start over");
     reset_->setEnabled(count != 0);
-    solve_->setEnabled(reason.isEmpty() && confirm_->isChecked());
+    confirm_->setVisible(!adjusting);
+    solve_->setEnabled(reason.isEmpty() && (adjusting ? !restart_ : confirm_->isChecked()));
     watch_->setVisible(input_.pointing && count && !adjusting && error_.isEmpty());
     watch_->setEnabled(reason.isEmpty());
     if (!reason.isEmpty())
@@ -189,7 +307,8 @@ void PolarAlignmentDialog::updateStep()
     confirm_->setEnabled(reason.isEmpty());
     status_->setText(reason.isEmpty() ? error_ : reason);
     feedback_->setEnabled(!stale_);
-    for (auto* item : {history_,feedback_,details_,status_}) item->setVisible(!item->text().isEmpty());
+    for (auto* item : {history_,details_,status_}) item->setVisible(!item->text().isEmpty());
+    feedback_->setVisible(!stale_ && !feedback_->text().isEmpty());
 }
 
 void PolarAlignmentDialog::watchTurn()
@@ -283,19 +402,35 @@ void PolarAlignmentDialog::measure(bool settledTurn)
 {
     updateStep();
     if (busy_ || !(settledTurn ? watch_->isEnabled() : solve_->isEnabled())) return;
+    if (initial_ && !continuous_) return;
     busy_ = true;
-    solve_->setEnabled(false);
+    const bool refresh = initial_.has_value();
+    solve_->setEnabled(refresh);
+    reset_->setEnabled(false);
+    nearby_->setEnabled(false);
     if (samples_.empty()) input_.discardCalibration();
     PolarCapture capture;
+    capture.wantImage = samples_.size() >= 2;
     capture.unavailable = input_.unavailable;
+    if (refresh) capture.progress = [this](const QString& progress) {
+        status_->setText(continuous_ ? progress : "Pausing and restoring camera settings…");
+        status_->show();
+        return continuous_ && input_.unavailable().isEmpty();
+    };
     const auto now = input_.utc();
     if (nearby_->isChecked()) capture.hint = polarHint(plan_, nextPolarField(plan_,samples_,now), now);
     input_.capture(capture);
     busy_ = false;
+    nearby_->setEnabled(true);
+    exposureUnknown_ = capture.restorationFailed;
+    if (closing_ && !exposureUnknown_) return QDialog::reject();
+    closing_ = false;
+    if (refresh && !continuous_) capture.sample.reset();
     confirm_->setChecked(false);
     stale_ = true;
     details_->setText(capture.message);
     error_ = input_.unavailable();
+    if (exposureUnknown_ || (refresh && !error_.isEmpty())) restart_ = true;
     if (!capture.sample && error_.isEmpty()) error_ = "No new measurement. Check the field and retry without turning again.";
     if (error_.isEmpty())
     {
@@ -311,6 +446,7 @@ void PolarAlignmentDialog::measure(bool settledTurn)
             proposed.push_back(shot);
             const auto report = measurePolar(plan_,proposed);
             error_ = report.problem;
+            if (refresh && !error_.isEmpty()) restart_ = true;
             if (error_.isEmpty())
             {
                 samples_ = std::move(proposed);
@@ -324,13 +460,22 @@ void PolarAlignmentDialog::measure(bool settledTurn)
                 history_->setText(lines.join('\n'));
                 if (report.correction)
                 {
-                    QString feedback = correctionText(*report.correction,plan_);
-                    if (previousError_)
-                        feedback += QString("\nPrevious estimate before repeat   %1′").arg(qRound(*previousError_));
-                    feedback_->setText(feedback);
+                    showCorrection(*report.correction);
+                    if (altitudeSign_*report.correction->raise < 0 || azimuthSign_*report.correction->east < 0)
+                        projection_->hide();
+                    else
+                        projection_->setField(capture,*report.correction);
+                    details_->clear();
+                    continuous_ = true;
+                    refresh_->start(2000);
                 }
             }
         }
+    }
+    if (refresh && !error_.isEmpty())
+    {
+        if (!continuous_ && !restart_) error_ = "Feedback paused.";
+        pauseFeedback();
     }
     updateStep();
     adjustSize();

@@ -1,4 +1,5 @@
 #include "ui/polar_alignment_dialog.h"
+#include "ui/polar_projection.h"
 #include "ui/polar_rehearsal_dialog.h"
 #include "ui/horizon_dialog.h"
 #include "guiding/guider.h"
@@ -104,6 +105,30 @@ private slots:
             QVERIFY2(final.correction,qPrintable(final.problem));
             QVERIFY(final.correction->total < 0.01);
         }
+    }
+
+    void projection()
+    {
+        const auto plan = balcony();
+        auto shots = observations();
+        shots.resize(3);
+        const auto result = measurePolar(plan,shots);
+        QVERIFY(result.correction);
+        auto& current = shots.back();
+        auto path = polarPath(plan,current,*result.correction,{});
+        QVERIFY(path);
+        QVERIFY(QLineF({},path->target).length() > 420);
+        current.solution.mirrored = true;
+        const auto mirror = polarPath(plan,current,*result.correction,{});
+        QVERIFY(mirror);
+        QVERIFY(std::abs(mirror->target.x()+path->target.x()) < 0.001);
+        QVERIFY(std::abs(mirror->target.y()-path->target.y()) < 0.001);
+        auto zero = *result.correction;
+        zero.east = zero.raise = 0;
+        const QPointF star{-12,33};
+        const auto still = polarPath(plan,current,zero,star);
+        QVERIFY(still);
+        QVERIFY(QLineF(star,still->target).length() < 0.001);
     }
 
     void noiseAndSlips()
@@ -395,7 +420,17 @@ private slots:
 
     void manualSequence()
     {
-        const auto shots = observations();
+        auto shots = observations();
+        auto overshoot = shots.back();
+        overshoot.solution.raDeg += 0.045;
+        overshoot.solution.decDeg += 0.068;
+        overshoot.solution.upAngleDeg -= 0.033;
+        for (int i = 0; i < 2; ++i)
+        {
+            overshoot.utc += 4s;
+            overshoot.steady += 4s;
+            shots.push_back(overshoot);
+        }
         int index = 0, discards = 0;
         bool failure = false;
         QString blocker;
@@ -411,6 +446,15 @@ private slots:
             if (failure) { capture.message = "No stars."; return; }
             capture.sample = shots.at(index++);
             capture.message = "Simulated star field";
+            capture.preview = QImage(420,300,QImage::Format_RGB32);
+            capture.preview.fill(QColor("#071120"));
+            capture.native = capture.preview.size();
+            for (int i = 0; i < 80; ++i)
+            {
+                const int x = (i*163)%420, y = (i*i*31+29)%300;
+                capture.stars.emplace_back(x+0.5,y+0.5);
+                capture.preview.setPixelColor(x,y,Qt::white);
+            }
             time = capture.sample->utc+1s;
             steady = capture.sample->steady+1s;
         };
@@ -446,22 +490,35 @@ private slots:
         QVERIFY(result->text().isEmpty());
         measure();
         QCOMPARE(discards,1);
+        auto* projection = dialog.findChild<QWidget*>("polarProjection");
+        QVERIFY(projection && projection->isVisible());
         QVERIFY2(result->text().contains("Lower") && result->text().contains("west"), qPrintable(status->text()));
         const auto folder = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
         if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder+"/adjust.png"));
         failure = true;
         const QString previous = result->text();
-        measure();
+        QCOMPARE(solve->text(),"Pause feedback");
+        QVERIFY(!confirm->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(solve->text(),"Resume feedback",4000);
         QCOMPARE(result->text(),previous);
-        QVERIFY(!result->isEnabled() && step->text().contains("Stale"));
+        QVERIFY(!result->isVisible() && step->text().contains("Stale"));
+        QVERIFY(!projection->isVisible());
         failure = false;
-        measure();
-        QVERIFY(result->isEnabled() && result->text().contains("6′"));
-        measure();
-        QVERIFY(result->text().contains("error   Within model tolerance"));
+        solve->click();
+        QTRY_VERIFY(result->isVisible() && result->text().contains("6′"));
+        QTRY_VERIFY(result->text().contains("error   Within model tolerance"));
+        auto* refresh = dialog.findChild<QTimer*>("polarRefresh");
+        refresh->start(0);
+        QTRY_VERIFY(result->text().contains("Possible overshoot"));
+        QVERIFY(!result->text().contains("Reverse"));
+        refresh->start(0);
+        QTRY_VERIFY(result->text().contains("Reverse"));
+        QVERIFY(result->text().contains("Turn east"));
+        solve->click();
+        QVERIFY(!result->isVisible());
         time += 121s;
         steady += 121s;
-        confirm->click();
+        QTest::qWait(1100);
         QVERIFY(!result->isEnabled());
         dialog.findChild<QPushButton*>("resetPolar")->click();
         QVERIFY(result->text().isEmpty() && step->text().contains("View 1"));

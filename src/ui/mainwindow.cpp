@@ -2939,8 +2939,10 @@ void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* paren
     }
     PlateSolveDialog dialog(std::move(input), settings, parent);
     plateSolve_ = &dialog;
-    dialog.exec();
+    dialog.run();
     plateSolve_ = nullptr;
+    // Cancelling a feedback exposure does not invalidate the last solver test.
+    if (capture && capture->progress && capture->cancelled) return;
     const auto test = capture ? std::optional<bool>(capture->sample.has_value()) : dialog.lastTest();
     if (test && run == session_->runId())
     {
