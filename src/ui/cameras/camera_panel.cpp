@@ -98,6 +98,11 @@ bool CameraPanel::readBack(std::string& error)
     showActual(source.actualProfile());
     return true;
 }
+void CameraPanel::requestExposure(double microseconds)
+{
+    if (!source_) throw std::logic_error("Camera unavailable");
+    source_->requestLiveControls({{ZwoControl::Exposure, static_cast<int64_t>(microseconds + 0.5)}});
+}
 void CameraPanel::requestLiveControls()
 {
     if (source_) source_->requestLiveControls(settings().controls);

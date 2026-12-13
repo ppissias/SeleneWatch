@@ -137,6 +137,11 @@ bool PlayerOneCameraPanel::readBack(std::string& error)
     return true;
 }
 
+void PlayerOneCameraPanel::requestExposure(double microseconds)
+{
+    if (!source_) throw std::logic_error("Camera unavailable");
+    source_->requestLiveControls({{PlayerOneControl::Exposure, static_cast<int64_t>(microseconds + 0.5)}});
+}
 void PlayerOneCameraPanel::requestLiveControls()
 {
     if (source_) source_->requestLiveControls(settings().controls);

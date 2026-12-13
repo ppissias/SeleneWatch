@@ -122,6 +122,14 @@ The session record stores elapsed work and budget sums on `monitoring_stop` so r
 
 **Export crop and MP4 quality (Feature-70).** The processing dialog maps a drawn crop to full FITS coordinates and records its dimensions in logical preview pixels. The exporter uses those dimensions even if the user later zooms or pans. If final overlap clips the selection, the exporter reduces the dimensions in proportion to the remaining area. It bases the tone and target mask on the full processing area, then crops and scales the tone-mapped float pixels for FFmpeg. GIF uses the requested dimensions, MP4 uses even dimensions, and SER uses its overlap setting. The run profile saves the crop and its size. The reader also accepts profiles with an earlier scale or fit width. Named profiles carry MP4 quality and applying one retains the current crop. Medium uses the existing OpenH264 settings. High and Very high use finer quantization and more frequent keyframes with the same H.264 output format.
 
+**Star-field solving (Feature-78, phase 1).** The desktop's modal [PlateSolveDialog](src/ui/plate_solve_dialog.cpp) accepts a fresh, settled Preview packet from one run. The ordinary sky exposure follower waits. Each family queues only exposure through its existing live request path, leaving the editor and saved settings intact. The dialog waits for camera readback after each change and requests the starting readback again on completion, failure or cancellation. The SDK settling estimate does not identify individual exposures. A camera disconnect can prevent verified restoration.
+
+[The worker](src/sky/plate_solve.cpp) measures candidate peaks above the median and median absolute deviation. For fewer than 30 it tries four times the exposure if the background is low. A background above 45% or over 1% near clipping takes priority and divides exposure by three. Stop on reversal, a limit or six changes. A private FITS file streams bottom row first in unsigned 16-bit native intensity. The solver runs as a separate process with a 90-second deadline. Check its exit, its own success flag and the new tangent-plane WCS including scale against any hint. ASTAP takes image height, Watney takes half the diagonal. No mount commands, online fallback, solver binaries or build options are involved.
+
+The `plate_solve` suite runs a fake solver subprocess, checks the FITS with CFITSIO and exercises automatic trials and restoration. To also run the installed program, set `SELENEWATCH_SOLVE_EXE` to its absolute path, `SELENEWATCH_SOLVE_FITS` to an unsigned monochrome FITS star field and `SELENEWATCH_SOLVE_HEIGHT` to the field height in degrees. Set `SELENEWATCH_SOLVE_WATNEY=1` for Watney only. Run `SeleneWatchPlateTests externalSolver -o -,tap` with the Qt environment below and compare the reported centre and scale to the reference.
+
+For a nearby search set `SELENEWATCH_SOLVE_RA` and `SELENEWATCH_SOLVE_DEC` in J2000 degrees. Set `SELENEWATCH_SOLVE_FULL=1` to prevent ASTAP downsampling. ASTAP takes hours and south pole distance, Watney takes degrees. Reject matches outside the requested 3° cone using the spherical separation, including across zero RA.
+
 ## 4. Working rules
 
 These apply to everyone, including coding agents.
@@ -376,7 +384,7 @@ All application code is under `src/`, one folder per job (Design-2). `src/` is t
 | `recording/` | SER/AVI readers, FireCapture `.txt` log reader, SER event & continuous writers, `output_paths`, `metadata_text`, `frame_timing`, `clip_overview`, `clip_groups` (a clip's measured group and events), the nightly report and its `report_links`, FFmpeg encoding (`ffmpeg_video`) | core, capture, detection, display |
 | `sources/` | `FrameSource` interface, `SyntheticFrameSource`, `RecordingSource` | core, recording |
 | `cameras/` | Per-vendor SDK wrappers (`*_sdk.cpp`), sources (`*_source.cpp`), `vendor_runtime` DLL discovery, and shared `raw_camera_layout.h` | core, sources |
-| `sky/` | Sun and Moon times at the site (`sky_schedule`), the exposure follower (`sky_exposure`), site presets | core, detection |
+| `sky/` | Sun and Moon times at the site (`sky_schedule`), the exposure follower (`sky_exposure`), site presets and local star-field solving (`plate_solve`) | core, detection |
 | `autotune/` | Auto-tune's decisions (`auto_tune`) and its measuring watches (`auto_tune_watch`) | core, detection, sky |
 | `mounts/` | The `Mount` boundary, `SimulatedMount`, `AscomMount` | core |
 | `guiding/` | `FeatureLock`, `LockTracker`, `Calibrator`, `Guider`, `GuideController` | core, mounts, recording |

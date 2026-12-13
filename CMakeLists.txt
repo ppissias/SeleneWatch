@@ -65,6 +65,7 @@ add_library(selenewatch_core STATIC
     src/recording/metadata_text.cpp src/recording/output_paths.cpp src/recording/nightly_report.cpp src/recording/ffmpeg_video.cpp
     src/recording/flash_photometry.cpp src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp
     src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/site_presets.cpp
+    src/sky/plate_solve.cpp
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp
     src/guiding/feature_lock.cpp src/guiding/lock_tracker.cpp src/guiding/guider.cpp
@@ -244,6 +245,7 @@ add_library(selenewatch_ui STATIC
     src/ui/lunar_atlas_client.h src/ui/lunar_atlas_client.cpp src/ui/lunar_atlas_panel.h src/ui/lunar_atlas_panel.cpp
     src/ui/preview_widget.h src/ui/preview_widget.cpp
     src/ui/session_end_dialog.h src/ui/session_end_dialog.cpp src/ui/site_dialog.h src/ui/site_dialog.cpp
+    src/ui/plate_solve_dialog.cpp src/ui/plate_solve_dialog.h
     src/ui/resharpen_dialog.h src/ui/resharpen_dialog.cpp src/ui/manual_dialog.h src/ui/manual_dialog.cpp
     src/ui/startup_tips.h src/ui/startup_tips.cpp src/ui/tips_dialog.h src/ui/tips_dialog.cpp
     src/ui/release_checker.h src/ui/release_checker.cpp
@@ -353,6 +355,13 @@ add_executable(SeleneWatchDetectionTests tests/detection_tests.cpp)
 target_link_libraries(SeleneWatchDetectionTests PRIVATE selenewatch_core Qt6::Test)
 selenewatch_compile_options(SeleneWatchDetectionTests)
 add_test(NAME detection COMMAND SeleneWatchDetectionTests -o -,tap)
+
+add_executable(SeleneWatchPlateTests tests/plate_solve_tests.cpp)
+target_link_libraries(SeleneWatchPlateTests PRIVATE selenewatch_ui Qt6::Test CFITSIO::cfitsio)
+target_include_directories(SeleneWatchPlateTests SYSTEM PRIVATE "${_cfitsio_root}/include")
+selenewatch_compile_options(SeleneWatchPlateTests)
+add_test(NAME plate_solve COMMAND SeleneWatchPlateTests -o -,tap)
+set_tests_properties(plate_solve PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(SeleneWatchUiTests tests/ui_tests.cpp)
 add_dependencies(SeleneWatchUiTests SeleneWatchCli)

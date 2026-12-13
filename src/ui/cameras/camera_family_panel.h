@@ -54,6 +54,8 @@ public:
     // Preview: hands the edited controls to the running source. Throws when
     // they are unavailable or out of range.
     virtual void requestLiveControls() = 0;
+    // Feature-78 changes only exposure, without editing the saved controls.
+    virtual void requestExposure(double microseconds) = 0;
     // The requested controls' form (Feature-15: exposure that follows the sky).
     [[nodiscard]] virtual CameraSettingsEditor* controls() const = 0;
     // Feature-30: the camera's pixel as imaged, in micrometres (the sensor's

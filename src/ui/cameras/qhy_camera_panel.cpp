@@ -120,6 +120,11 @@ bool QhyCameraPanel::readBack(std::string& error)
     showActual(source.actualProfile());
     return true;
 }
+void QhyCameraPanel::requestExposure(double microseconds)
+{
+    if (!source_) throw std::logic_error("Camera unavailable");
+    source_->requestLiveControls({{QhyControl::Exposure, microseconds}});
+}
 void QhyCameraPanel::requestLiveControls()
 {
     if (source_) source_->requestLiveControls(settings().controls);

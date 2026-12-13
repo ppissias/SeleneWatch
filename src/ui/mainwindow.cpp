@@ -34,6 +34,7 @@
 #include "ui/cameras/camera_settings_editor.h"
 #include "selenewatch_version.h"
 #include "ui/site_dialog.h"
+#include "ui/plate_solve_dialog.h"
 #include "detection/target_defaults.h"
 #include "settings/watch_settings.h"
 #include "sources/recording_source.h"
@@ -193,6 +194,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         CameraFamilyPanel* camera=activeCamera();
         if (!camera) return;
         camera->showSourceReadback(true);
+        if (plateSolve_) plateSolve_->readback(session_->streamInfo().liveExposureSeconds);
         showMessage("Camera controls read back. Preview is settling and relearning.",4000);
         onCameraReadbackForAutoTune();
     };
@@ -1251,10 +1253,10 @@ void MainWindow::checkSkyExposure(std::chrono::steady_clock::time_point now)
     }
     // Feature-26: auto-tune measures one settled configuration at a time, so
     // the follower waits, and its hold starts afresh when it resumes.
-    if (autoTuneMeasuring())
+    if (autoTuneMeasuring() || plateSolve_)
     {
         skyExposureState_ = {};
-        detectionPanel_->showFollow("Paused while auto-tune measures.");
+        detectionPanel_->showFollow(plateSolve_ ? "Paused during star-field setup." : "Paused while auto-tune measures.");
         return;
     }
     // Every camera family numbers Exposure 0 and Gain 1, in microseconds and their own units.
@@ -2229,6 +2231,12 @@ void MainWindow::onStopTimeLapse()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    if (plateSolve_)
+    {
+        event->ignore();
+        plateSolve_->reject();
+        return;
+    }
     const bool finalizing = session_->timeLapseFinalizing();
     const bool timeLapsing = session_->mode() == Session::Mode::TimeLapse && !finalizing;
     if (!finalizing && !timeLapsing)
@@ -2378,6 +2386,10 @@ void MainWindow::setupSessionMenu()
         menuBar()->addMenu(resultsMenu);
         menuBar()->addMenu(settingsMenu);
     }
+
+    auto* solve = sessionMenu->addAction("Plate solve a star field…");
+    solve->setObjectName("plateSolveAction");
+    connect(solve, &QAction::triggered, this, &MainWindow::testPlateSolve);
 
     // During a session
     auto* schedule = sessionMenu->addAction("Schedule a recording…");
@@ -2660,6 +2672,50 @@ void MainWindow::saveSite(const ObservingSite& site, bool ntp, const QString& se
     saved.setValue("time/ntp", ntp);
     saved.setValue("time/ntpServer", server);
     saved.sync();
+}
+
+void MainWindow::testPlateSolve()
+{
+    if (plateSolve_) return;
+    PlateSolveDialog::Input input;
+    auto* camera = activeCamera();
+    const auto run = session_->runId();
+    input.available = [this, camera, run] {
+        return session_->runId() == run && session_->cameraSettingsEditable()
+            && !session_->schedule() && !autoTuneMeasuring()
+            && session_->guider().status().guide.mode == GuideMode::Idle
+            && activeCamera() == camera && (!camera || !camera->controls()->liveEditPending());
+    };
+    auto site = savedSite();
+    if (camera && camera->pixelSizeUm() > 0) site.pixelSizeUm = camera->pixelSizeUm();
+    if (latestFrame_ && input.available())
+    {
+        const auto& frame = *latestFrame_;
+        input.heightDeg = site.arcsecPerPixel().value_or(0) * frame.height / 3600;
+        input.description = QString("%1 × %2 pixels · %3").arg(frame.width).arg(frame.height)
+            .arg(camera ? "Live camera" : "Playback or test source");
+        if (camera)
+        {
+            const auto range = camera->controls()->controlRange(0);
+            const double seconds = session_->streamInfo().liveExposureSeconds;
+            input.exposure.seconds = seconds;
+            if (range && camera->controls()->canChangeExposure() && seconds > 0 && seconds <= 30)
+            {
+                input.exposure.minimum = std::max(0.000001, range->first / 1e6);
+                input.exposure.maximum = range->second / 1e6;
+                input.requestExposure = [camera](double s) { camera->requestExposure(s * 1e6); };
+            }
+        }
+    }
+    else
+    {
+        input.description = "Configure the solver here. Start idle Preview before testing a star field.";
+        input.available = [] { return false; };
+    }
+    PlateSolveDialog dialog(std::move(input), this);
+    plateSolve_ = &dialog;
+    dialog.exec();
+    plateSolve_ = nullptr;
 }
 
 void MainWindow::onSiteAndInstrument()
@@ -4825,6 +4881,7 @@ void MainWindow::showLatestFrame()
         updateFrameLabel(*frame);
         const bool firstFrame = !latestFrame_;
         latestFrame_ = frame;
+        if (plateSolve_ && packet.detection) plateSolve_->preview(frame, packet.detection->settling);
         // Feature-26: auto-tune measures once the stream's first frame is in.
         if (firstFrame) updateAutoTune();
         if (const int side = std::min(frame->width, frame->height); side != frameShortSide_)

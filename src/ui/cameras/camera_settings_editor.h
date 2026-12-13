@@ -85,6 +85,8 @@ public:
     std::optional<double> controlValue(int id) const;
     std::optional<std::pair<double,double>> controlRange(int id) const;
     bool setControlValue(int id,double nativeValue);
+    [[nodiscard]] bool liveEditPending() const;
+    [[nodiscard]] bool canChangeExposure() const;
     // Selects the Exposure slider's preset range without changing the live value.
     void setExposureRange(ExposureRange range);
     [[nodiscard]] ExposureRange exposureRange() const { return exposureRange_; }

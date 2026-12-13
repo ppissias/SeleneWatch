@@ -191,6 +191,8 @@ Open a flash in the nightly report to see the marked trigger frame, its native-s
 
 ## Surface-feature and planetary guiding
 
+Before observing, [plate solve a star field](MANUAL.md#plate-solve-a-star-field) in Preview with a local copy of ASTAP or Watney. SeleneWatch can try different camera exposures, report where the image is centred and restore the original exposure. This check sends no mount commands.
+
 Keeping a lunar region or a planet centred for hours usually fails with standard star guiders—there are no guide stars on the Moon, and the Moon moves at its own rate against the stars. SeleneWatch guides directly on the main camera's live stream instead.
 
 Draw a box around a crisp lunar crater, terminator detail, or a planet's disk (SeleneWatch automatically uses **Feature Lock** for lunar surface detail and **Disk centroid** for full disks), and it tracks drift to sub-pixel precision in real time. Open **Tools → Guiding** to monitor **Match score**, **Drift speed**, and a live 2D **drift bullseye plot** inside your tolerance ring. Once calibrated against your [ASCOM](https://ascom-standards.org/) mount, it sends **guide pulses only** (never slews, parks, or unexpected tracking changes) to hold the feature steady through time-lapses, shadow-transit watches, impact-flash runs, or long continuous recordings. If clouds break the lock, guiding pauses and waits through a grace period before ending safely; you can also watch live drift speed along RA and Dec to refine polar alignment.

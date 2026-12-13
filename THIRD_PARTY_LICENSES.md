@@ -194,3 +194,9 @@ When proposing or introducing any new third-party dependency into SeleneWatch:
 
 - **Service:** [SkySolver](https://skysolver.app) (`https://skysolver.app/api/v1/solve/moon`).
 - **Integration & Distribution:** No third-party library or code is bundled. SeleneWatch contacts the anonymous HTTPS REST API only when the observer explicitly chooses **Local → SkySolver fallback** or **SkySolver (online)** in **Lunar Atlas**, or clicks **Solve with SkySolver** inside a saved `flash-<n>.html` report. The default **Local (offline)** solver operates completely without network access.
+
+### 13. Star-field solvers (optional, installed by the observer)
+
+- [ASTAP](https://www.hnsky.org/astap.htm) by Han Kleijn. Tested with the Windows CLI 2026.09.01 (MPL-2.0) and D50 star database.
+- [Watney Astrometry](https://github.com/Jusas/WatneyAstrometry/releases/tag/v2.0.1) by Jussi Saarivirta. Tested with the Windows x64 CLI 2.0.1 (Apache-2.0) and [Gaia2 quad database v3](https://github.com/Jusas/WatneyAstrometry/releases/tag/watneyqdb3), passes 00–07.
+- SeleneWatch runs the chosen executable as an independent local process. No solver code, binaries or catalogues are included. Install each program and its data under their own terms. Retain the supplied notices and Gaia data credits. Any future redistribution requires a separate review of the software, catalogue terms, notices and corresponding source obligations.

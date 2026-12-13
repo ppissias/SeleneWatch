@@ -156,6 +156,28 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 
 ![The camera panel beside the Detection panel](docs/images/manual-camera-settings.png)
 
+#### Plate solve a star field
+
+Identify where the camera points by matching stars in one Preview frame with a catalogue on your computer. This works on a star field, including one in a recording. For a close-up of the Moon use Lunar Atlas. This test sends no commands to the mount.
+
+1. Install [ASTAP](https://www.hnsky.org/astap.htm) with a suitable star database, or the [Watney command-line solver](https://github.com/Jusas/WatneyAstrometry/releases) with its [quad database](https://github.com/Jusas/WatneyAstrometry/wiki/Quad-database-downloads). For Watney set `quadDbPath` in `watney-solve-config.yml` to the full database folder path.
+2. Focus on stars and start Preview. Stop recording, scheduled recording, guiding and auto-tune first. For a narrow lunar crop, try **Full** before opening the dialog.
+3. Open **Session → Plate solve a star field…**. Choose the solver, check the program path and the height of the field. For a live camera you can tick **Find exposure automatically**.
+4. Press **Test solve**. SeleneWatch waits for a new frame and gives the local program a temporary monochrome FITS copy. The test does not upload the image. **Cancel** stops the test. Wait for any exposure change to finish before closing the dialog.
+
+| Control | Starting value | What it does |
+|---|---|---|
+| **Solver** and **Executable** | ASTAP, then the last choice | **Browse…** selects a trusted local program. Use `astap_cli.exe`, `astap.exe` or `watney-solve.exe`. The two paths are remembered separately. |
+| **Field height** | Estimate from the frame height, focal length and binned pixel size, if known | Check this value in degrees, especially for recordings. Set it to zero to let the solver search its default range. A narrow field can fall outside that range. |
+| **Use full resolution in ASTAP** | On for an estimated field height below 0.2°, otherwise off | Keep individual pixels for the solver. Try this if ASTAP groups too many pixels together in a narrow field. This setting leaves the camera's binning unchanged. |
+| **Search within 3° of a J2000 position** | Off | If you know roughly where the telescope points, enter **RA** and **Dec** in degrees. Multiply RA in hours by 15. Watney also needs the field height. Clear the tick for a blind search. |
+| **Find exposure automatically** | Off | On a camera with adjustable exposure and a current exposure of up to 30 seconds, try up to six changes. Increase exposure for too few star-like peaks or shorten it for a bright background or too many saturated pixels. Gain and crop stay fixed. |
+| **Longest trial** | 5 seconds | Upper limit for automatic trials, from 0.01 to 30 seconds, within the camera's range. Longer exposures take more time to settle and may show trails. |
+
+The result gives the frame number, time if known, estimated star count, background and fraction of samples near saturation. A successful match adds the centre in J2000 right ascension and declination in degrees, the scale in arcseconds per pixel, the direction of the top of the image and whether the view is mirrored. The star count is an estimate capped at 500. Only a catalogue match confirms a solution.
+
+If the test fails, check focus, exposure, field height and catalogue coverage. Watney accepts a field radius (half the diagonal) from 0.1° to 16°. For smaller fields try ASTAP at full resolution with an approximate centre. The solver has 90 seconds once started. After automatic trials check for **Original exposure restored**. If restoration is unconfirmed, stop the stream, check the camera controls and restart Preview before observing.
+
 ### 1.6 Seeing the image: stretch and histogram
 
 What you set in the **Display** window (**Tools → Display** or **View → Display**) and in the histogram changes **only what you see**. The detector and the saved clips always use the camera's samples as they arrived.

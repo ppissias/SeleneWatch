@@ -31,6 +31,7 @@ public:
     void showSourceReadback(bool live) override;
     bool readBack(std::string& error) override;
     void requestLiveControls() override;
+    void requestExposure(double microseconds) override;
     [[nodiscard]] CameraSettingsEditor* controls() const override { return editor_; }
     [[nodiscard]] double pixelSizeUm() const override
     {

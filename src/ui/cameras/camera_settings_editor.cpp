@@ -577,6 +577,15 @@ void CameraSettingsEditor::setLiveEditing(bool enabled)
         drawRoi_->setEnabled(enabled);
     }
 }
+bool CameraSettingsEditor::liveEditPending() const
+{
+    return liveTimer_->isActive();
+}
+bool CameraSettingsEditor::canChangeExposure() const
+{
+    const auto exposure = controls_.find(0);
+    return liveEditing_ && exposure != controls_.end() && exposure->second.widget->isEnabled();
+}
 std::map<int,double> CameraSettingsEditor::controlValues() const
 {
     std::map<int,double> result;
