@@ -400,11 +400,14 @@ std::optional<MountPointing> AscomMount::pointing()
         throw std::runtime_error("Invalid ASCOM UTCDate.");
     const auto utc = sys_days{year{date.wYear}/date.wMonth/date.wDay}
         + hours(date.wHour) + minutes(date.wMinute) + seconds(date.wSecond);
-    return MountPointing{telescope.getDouble(L"Azimuth"), telescope.getDouble(L"Altitude"),
+    MountPointing position{telescope.getDouble(L"Azimuth"), telescope.getDouble(L"Altitude"),
         telescope.getDouble(L"SiteLatitude"), telescope.getDouble(L"SiteLongitude"), utc,
         telescope.getInt(L"TrackingRate") == 0, telescope.getBool(L"CanSlewAsync"),
         15*telescope.getDouble(L"RightAscension"), telescope.getDouble(L"Declination"),
         telescope.getInt(L"EquatorialSystem"), PierSide::Unknown, false};
+    if (driver_->simulatorSetup)
+        position.hourAngleDeg = std::remainder(15*telescope.getDouble(L"SiderealTime")-position.raDeg,360.);
+    return position;
 }
 
 void AscomMount::pulseGuide(GuideDirection direction, int milliseconds)

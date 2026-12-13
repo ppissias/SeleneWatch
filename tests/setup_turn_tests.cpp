@@ -1,6 +1,7 @@
 #include "guiding/guider.h"
 #include "mounts/ascom_mount.h"
 #include "recording/event_writer.h"
+#include "session/polar_sequence.h"
 
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QTest>
@@ -10,6 +11,23 @@
 namespace {
 using namespace std::chrono;
 using State = SetupResult::State;
+using Phase = PolarSequence::State;
+
+PolarPlan sequencePlan(double longitude)
+{
+    // At 40 N, declination +50 culminates at altitude 80 due north.
+    return {40,longitude,trialField({0,80},40,-70,0s),15,1min,3min,{}, {0,10}};
+}
+
+// Use the measured horizontal field after each arrival. No camera, solver
+// installation, saved settings or real observation participates.
+PolarSample syntheticSolve(const PolarPlan& plan, const MountPointing& p)
+{
+    QTest::qWait(100);
+    const auto utc = system_clock::now();
+    const auto position = polarHint(plan,{p.azimuth,p.altitude},utc-40ms);
+    return {{position.raDeg,position.decDeg,1,0,false},utc,steady_clock::now(),0.08};
+}
 
 MountPointing origin()
 {
@@ -21,10 +39,13 @@ MountPointing origin()
 struct Script
 {
     enum Fault { None, NoAccess, Parked, NoAsync, Flip, Stale, Slip, Dropped, ThrowAfterSend,
-        StuckAbort, SlowCheck, Moving, LateReply, StartupDrift };
+        StuckAbort, SlowCheck, Moving, LateReply, StartupDrift, Sequence, LeavingHome };
     Fault fault = None;
     std::atomic<int> sent{}, aborted{}, disconnected{}, pulses{}, checking{};
     double target = 0;
+    // Choose local midnight so scripted tests work in daylight too.
+    double longitude = std::remainder(-duration<double>(system_clock::now().time_since_epoch()).count()/240,360.);
+    bool sequence() const { return fault == Sequence || fault == LeavingHome; }
 };
 
 // Scripted COM substitute. Only the guide thread may read or mutate its
@@ -47,7 +68,8 @@ public:
     }
     void slewAsync(double raDeg,double decDeg) override
     {
-        if (decDeg != 20) throw std::runtime_error("Unexpected declination.");
+        if (std::abs(decDeg-(script_.sequence() ? 50 : 20)) > 1e-6)
+            throw std::runtime_error("Unexpected declination.");
         script_.target = raDeg;
         ++script_.sent;
         if (script_.fault == Script::ThrowAfterSend) throw std::runtime_error("Command reply lost.");
@@ -66,12 +88,24 @@ public:
         s.parked = script_.fault == Script::Parked;
         s.pierSide = PierSide::East;
         s.slewing = script_.sent && !script_.aborted && (script_.fault == Script::Moving ||
-            script_.fault == Script::StuckAbort);
+            script_.fault == Script::StuckAbort || script_.fault == Script::LeavingHome);
         return s;
     }
     std::optional<MountPointing> pointing() override
     {
         auto p = origin();
+        if (script_.sequence())
+        {
+            p.latitude = 40;
+            p.longitude = script_.longitude;
+            p.raDeg = script_.sent ? script_.target : 5;
+            p.decDeg = script_.sent ? 50 : 90;
+            p.hourAngleDeg = -90+std::remainder(5-p.raDeg,360.);
+            const auto v = script_.sent ? trialField({0,80},40,*p.hourAngleDeg,0s) : SkyDirection{0,40};
+            p.azimuth = v.azimuth;
+            p.altitude = v.altitude;
+            return p;
+        }
         if (script_.fault == Script::StartupDrift && reads_++) p.raDeg += 0.3;
         if (script_.fault == Script::NoAsync) p.canSlewAsync = false;
         if (script_.sent)
@@ -207,6 +241,190 @@ private slots:
             QCOMPARE(f.script.aborted.load(),1);
             QCOMPARE(f.script.sent.load(),1);
         }
+    }
+
+    void homeRoute()
+    {
+        Fixture f;
+        f.start(Script::Sequence);
+        auto plan = sequencePlan(f.script.longitude);
+        const auto now = system_clock::now();
+        const auto leg = polarDeparture(plan,-90,now);
+        QVERIFY2(leg.problem.isEmpty(),qPrintable(leg.problem));
+        QVERIFY(std::abs(leg.westDeg-20) < 1e-6 && std::abs(leg.decDeg-50) < 1e-6);
+        QVERIFY(!polarDeparture(plan,90,now).problem.isEmpty());
+        QVERIFY(!polarDeparture(plan,-75,now).problem.isEmpty());
+        // A railing spike clears the ideal fixed-hour-angle rehearsal but
+        // blocks a simulator which moves in declination before changing RA.
+        auto railing = plan;
+        railing.horizon.lower = {{29.9,0},{30,38},{30.1,0}};
+        QVERIFY(checkRehearsalHome(railing,now+1min).isEmpty());
+        QVERIFY(polarDeparture(railing,-90,now).problem.contains("Home route blocked"));
+        auto south = plan;
+        south.latitude = -40;
+        south.first = trialField({180,80},-40,70,0s);
+        south.step = -15;
+        const auto mirrored = polarDeparture(south,90,now);
+        QVERIFY2(mirrored.problem.isEmpty(),qPrintable(mirrored.problem));
+        QVERIFY(std::abs(mirrored.westDeg+20) < 1e-6 && std::abs(mirrored.decDeg+50) < 1e-6);
+        auto p = f.guider.requestPointing().get();
+        p.decDeg = 80;
+        QCOMPARE(f.guider.requestSetupDeparture(p,20,50).get().state,State::Refused);
+        plan.horizon.sectors.push_back({15,15.1});
+        QVERIFY(checkPolarRoute(plan,now).isEmpty());
+        QVERIFY(plan.horizon.opening(0,plan.horizon.margin).obstruction(40).isEmpty());
+        PolarSequence blocked(f.guider,plan);
+        blocked.approve();
+        QTRY_VERIFY((blocked.poll(),blocked.state() == Phase::Failed));
+        QVERIFY2(blocked.message().contains("Home route blocked"),qPrintable(blocked.message()));
+        QCOMPARE(f.script.sent.load(),0);
+    }
+
+    void sequenceApprovals()
+    {
+        Fixture f;
+        f.start(Script::Sequence);
+        auto plan = sequencePlan(f.script.longitude);
+        PolarSequence run(f.guider,plan);
+        for (int i = 0; i < 3; ++i)
+        {
+            QCOMPARE(run.state(),Phase::Approval);
+            QCOMPARE(f.script.sent.load(),i);
+            run.approve();
+            QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve || run.state() == Phase::Failed),8000);
+            QVERIFY2(run.state() == Phase::Solve,qPrintable(run.message()));
+            if (i == 1)
+            {
+                const auto old = run.attempt();
+                run.solved(old,{});
+                QCOMPARE(run.state(),Phase::Retry);
+                run.retry();
+                QTRY_VERIFY((run.poll(),run.state() == Phase::Solve));
+                run.solved(old,run.samples().front());
+                QCOMPARE(run.state(),Phase::Solve);
+            }
+            run.solved(run.attempt(),syntheticSolve(plan,*run.field()));
+            QTRY_VERIFY((run.poll(),run.state() != Phase::Checking));
+            QVERIFY2(run.state() != Phase::Failed,qPrintable(run.message()));
+        }
+        QCOMPARE(run.state(),Phase::Complete);
+        QCOMPARE(f.script.sent.load(),3);
+        QCOMPARE(f.script.pulses.load(),0);
+        QVERIFY(run.report().correction);
+    }
+
+    void disconnectWhileWaiting()
+    {
+        Fixture f;
+        f.start(Script::Sequence);
+        auto plan = sequencePlan(f.script.longitude);
+        PolarSequence run(f.guider,plan);
+        run.approve();
+        QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve),8000);
+        run.solved(run.attempt(),syntheticSolve(plan,*run.field()));
+        QTRY_VERIFY((run.poll(),run.state() == Phase::Approval));
+        f.guider.requestDisconnect();
+        QTRY_VERIFY(!f.guider.status().guide.mountConnected);
+        f.start(Script::Sequence);
+        run.approve();
+        QTRY_VERIFY((run.poll(),run.state() == Phase::Failed));
+        QVERIFY2(run.message().contains("connection changed"),qPrintable(run.message()));
+        QCOMPARE(f.script.sent.load(),1);
+    }
+
+    void stopDeparture()
+    {
+        Fixture f;
+        f.start(Script::LeavingHome);
+        const auto plan = sequencePlan(f.script.longitude);
+        PolarSequence run(f.guider,plan,false);
+        run.approve();
+        QTRY_VERIFY((run.poll(),f.guider.status().guide.mount.slewing));
+        run.stop();
+        QCOMPARE(run.state(),Phase::Stopping);
+        QTRY_VERIFY((run.poll(),run.state() == Phase::Stopped));
+        QCOMPARE(f.script.sent.load(),1);
+        QCOMPARE(f.script.aborted.load(),1);
+        QCOMPARE(run.attempt(),0u);
+        QVERIFY(run.samples().empty());
+    }
+
+    void rejectOldExposure()
+    {
+        Fixture f;
+        f.start(Script::Sequence);
+        auto plan = sequencePlan(f.script.longitude);
+        PolarSequence run(f.guider,plan,false);
+        const auto old = syntheticSolve(plan,f.guider.requestPointing().get());
+        run.approve();
+        QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve),8000);
+        run.solved(run.attempt(),old);
+        QCOMPARE(run.state(),Phase::Failed);
+        QCOMPARE(f.script.sent.load(),1);
+        QVERIFY(run.samples().empty());
+    }
+
+    void eqmodSequence()
+    {
+        const auto mode = qEnvironmentVariable("SELENEWATCH_EQMOD_SEQUENCE_TEST");
+        if (mode != "1" && mode != "stop")
+            QSKIP("Optional isolated EQMOD sequence from simulator home");
+        Fixture f;
+        auto& guider = f.guider;
+        guider.requestConnect(&AscomMount::setupSimulator);
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected || !guider.status().guide.mountError.empty(),10000);
+        QVERIFY2(guider.status().guide.mountConnected,guider.status().guide.mountError.c_str());
+        const auto plan = sequencePlan(0);
+        PolarSequence run(guider,plan,false);
+        const auto start = steady_clock::now();
+        run.approve();
+        if (mode == "stop")
+        {
+            QTRY_VERIFY_WITH_TIMEOUT((run.poll(),guider.status().guide.mount.slewing ||
+                run.state() == Phase::Failed),10000);
+            QVERIFY2(run.state() == Phase::Moving,qPrintable(run.message()));
+            run.stop();
+            QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() != Phase::Stopping),10000);
+            QVERIFY2(run.state() == Phase::Stopped,qPrintable(run.message()));
+            QVERIFY(!guider.status().guide.mount.slewing);
+            QVERIFY(guider.status().guide.mount.tracking);
+            QCOMPARE(run.attempt(),0u);
+            qInfo() << "EQMOD departure cancelled" << run.message();
+            return;
+        }
+        int moves = 0;
+        bool retry = false;
+        while (true)
+        {
+            const auto prior = run.state();
+            run.poll();
+            if (prior != Phase::Moving && run.state() == Phase::Moving) ++moves;
+            if (run.state() == Phase::Solve)
+            {
+                QVERIFY(run.field() && !run.field()->slewing);
+                qInfo() << "EQMOD settled field" << run.samples().size()+1
+                        << duration_cast<milliseconds>(steady_clock::now()-start).count() << "ms";
+                if (!retry && run.samples().size() == 1)
+                {
+                    retry = true;
+                    run.solved(run.attempt(),{});
+                    QCOMPARE(run.state(),Phase::Retry);
+                    run.retry();
+                }
+                else run.solved(run.attempt(),syntheticSolve(plan,*run.field()));
+            }
+            if (run.state() != Phase::Moving && run.state() != Phase::Checking && run.state() != Phase::Stopping)
+                break;
+            if (steady_clock::now()-start > 120s) run.stop();
+            QTest::qWait(40);
+        }
+        QVERIFY2(run.state() == Phase::Complete,qPrintable(run.message()));
+        QCOMPARE(moves,3);
+        QCOMPARE(run.samples().size(),size_t(3));
+        QCOMPARE(run.attempt(),4u);
+        QVERIFY(run.report().correction);
+        QCOMPARE(guider.status().guide.pulses,0);
+        QVERIFY(guider.status().guide.mount.tracking);
     }
 
     void eqmod()

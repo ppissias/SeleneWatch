@@ -17,8 +17,8 @@ QString pointingProblem(const MountPointing& mount, double latitude, double long
     return {};
 }
 
-PolarTurn::PolarTurn(MountPointing origin, double step, Time start)
-    : origin_(origin), step_(step), start_(start), last_(start)
+PolarTurn::PolarTurn(MountPointing origin, double step, Time start, std::optional<double> departureDec)
+    : origin_(origin), step_(step), departureDec_(departureDec), start_(start), last_(start)
 {
 }
 
@@ -32,16 +32,27 @@ QString PolarTurn::observe(const MountPointing& current, Time now)
         return "Check tracking, pier side and coordinate system.";
     const double sign = step_ > 0 ? 1 : -1;
     const double amount = sign * std::remainder(origin_.raDeg-current.raDeg,360.);
-    if (!(std::abs(current.decDeg-origin_.decDeg) <= 0.1 && amount >= progress_-0.2 &&
+    if (departureDec_)
+    {
+        const double travel = (origin_.decDeg-current.decDeg)*(origin_.decDeg > 0 ? 1 : -1);
+        if (!(travel >= decProgress_-0.2 && travel <= std::abs(*departureDec_-origin_.decDeg)+0.5)
+            || now-start_ > 1min)
+            return "Departure reversed, overshot the field or took too long.";
+        decProgress_ = std::max(decProgress_,travel);
+    }
+    if (!((departureDec_ || std::abs(current.decDeg-origin_.decDeg) <= 0.1) && amount >= progress_-0.2 &&
         amount <= std::abs(step_)+0.5 && amount >= -0.2))
         return "Unexpected RA direction, overshoot or declination change. Check the mount.";
     progress_ = std::max(amount,progress_);
     settled_ = false;
-    if (current.slewing || std::abs(amount-std::abs(step_)) > 0.5) arrived_.reset();
-    else if (!arrived_ || std::abs(amount-arrivalAngle_) > 0.02)
+    if (current.slewing || std::abs(amount-std::abs(step_)) > 0.5 ||
+        (departureDec_ && std::abs(current.decDeg-*departureDec_) > 0.5)) arrived_.reset();
+    else if (!arrived_ || std::abs(amount-arrivalAngle_) > 0.02 ||
+        (departureDec_ && std::abs(current.decDeg-arrivalDec_) > 0.02))
     {
         arrived_ = now;
         arrivalAngle_ = amount;
+        arrivalDec_ = current.decDeg;
     }
     else settled_ = now-*arrived_ >= 3s;
     return {};

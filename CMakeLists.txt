@@ -74,7 +74,7 @@ add_library(selenewatch_core STATIC
     src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
     src/settings/plate_solve_settings.cpp
-    src/session/processing_monitor.cpp
+    src/session/processing_monitor.cpp src/session/polar_sequence.cpp
     src/session/session.cpp src/session/blip_injector.cpp src/session/clock_check.cpp src/session/session_end.cpp
     src/session/frame_stabilizer.cpp
     src/session/star_drift_tracker.cpp

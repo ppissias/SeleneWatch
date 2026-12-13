@@ -74,6 +74,16 @@ struct PolarPath
 // then moves in declination to view 1 over the preceding minute.
 [[nodiscard]] SkyDirection rehearsalHomeField(const PolarPlan& plan, double fraction);
 [[nodiscard]] QString checkRehearsalHome(const PolarPlan& plan, std::chrono::system_clock::time_point firstSolve);
+// Simulator approach from the visible pole. Angles in degrees, west positive.
+// No usable command when the plan or swept sight lines fail validation.
+struct PolarDeparture
+{
+    QString problem;
+    double westDeg = 0, decDeg = 0;
+};
+[[nodiscard]] PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg,
+    std::chrono::system_clock::time_point now);
+[[nodiscard]] double polarFieldDistance(SkyDirection a, SkyDirection b);
 [[nodiscard]] std::optional<double> suggestedPolarStep(PolarPlan plan, std::chrono::system_clock::time_point start);
 // Nearby alternative with the same turn size and clear ideal arcs. Each
 // predicted centre must be at least five degrees from every previous solve.

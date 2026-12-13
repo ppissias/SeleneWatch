@@ -179,7 +179,7 @@ Feature-78 uses the site's visibility plan and three or five fresh Preview solve
 
 The polar alignment tool shares the Guiding connection. Optional read-only ASCOM snapshots can supply view 1 or detect a user-controlled turn and trigger a new solve. Only the guide thread talks to the driver. The offline rehearsal uses an ideal virtual mount and synthetic solutions without access to the driver or camera. The first virtual move from the visible pole has its own sight-line check. Per-move approvals pause the simulation clock. Its stop button controls only the simulation. Neither path adds a motion command or changes evidence rule 9.
 
-Feature-78 permits a setup test to command a relative RA turn and abort it on the EQMOD simulator. The test reuses the Guiding thread and its existing ASCOM connection. Only the dedicated simulator factory exposes these commands after checking the simulator class. Connections selected by observers have no setup motion capability. Physical slews and Sync remain disabled. Any change to that boundary requires separate approval.
+Feature-78 permits a setup test to command the initial departure from pole home, relative RA turns and abort on the EQMOD simulator. [PolarSequence](src/session/polar_sequence.h) combines the sky plan with fresh position checks and one solve request per settled field. Only test fixtures supply synthetic solutions. The test reuses the Guiding thread and its existing ASCOM connection. Only the dedicated simulator factory exposes these commands after checking the simulator class. Connections selected by observers have no setup motion capability. Physical slews and Sync remain disabled. Any change to that boundary requires separate approval.
 
 ### Mount guiding
 

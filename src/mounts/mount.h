@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -70,6 +71,11 @@ struct MountPointing
     int equatorialSystem;
     PierSide pier;
     bool slewing;
+    // Simulator setup only. Local sidereal angle minus RA, in degrees.
+    std::optional<double> hourAngleDeg{};
+    // Set by the guide thread. A replacement connection invalidates a plan
+    // even if the simulator reports exactly the same coordinates.
+    std::uint64_t setupConnection = 0;
 };
 
 // Borrowed on the guide thread during a setup test only. Coordinates are

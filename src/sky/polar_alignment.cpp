@@ -270,6 +270,47 @@ QString checkRehearsalHome(const PolarPlan& plan, Time firstSolve)
     return {};
 }
 
+double polarFieldDistance(SkyDirection a, SkyDirection b)
+{
+    return separation(local(a),local(b));
+}
+
+PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time now)
+{
+    if (!(std::abs(std::abs(hourAngleDeg)-90) <= 1 && plan.first.azimuth >= 0 &&
+        plan.first.azimuth <= 360 && plan.first.altitude >= 15 && plan.first.altitude < 90))
+        return {"Check the simulator home hour angle and first field."};
+    if (auto issue = checkPolarRoute(plan,now); !issue.isEmpty()) return {issue};
+    if (auto issue = checkPolarRoute(plan,now+1min); !issue.isEmpty()) return {issue};
+    const auto target = local(plan.first);
+    const auto pole = local({0,plan.latitude});
+    const double dec = 90-separation(pole,target);
+    const double meridian = target.z*std::cos(plan.latitude*rad)-target.y*std::sin(plan.latitude*rad);
+    const double hour = std::atan2(-target.x,meridian)/rad;
+    const double step = hour-hourAngleDeg;
+    if (!(std::abs(dec) <= 85 && std::abs(step) <= 80 && step*hourAngleDeg <= 0))
+        return {"Choose a first field between simulator home and the meridian on the same pier side."};
+
+    // Both axes may move together or in either order. Cover all combinations
+    // of their progress plus a minute of tracking. A 0.14° grid puts every
+    // point within 0.1° of a sample, inside the fieldClearance allowance.
+    const double lo = std::min(0.,-step), hi = std::max(0.,-step)+drift(now+1min,now);
+    const int rows = int(std::ceil(std::abs(std::copysign(90.,plan.latitude)-dec)/0.14));
+    const int columns = int(std::ceil((hi-lo)/0.14));
+    for (int i = 0; i <= rows; ++i)
+    {
+        const auto field = rehearsalHomeField(plan,double(i)/rows);
+        for (int j = 0; j <= columns; ++j)
+        {
+            const auto v = trialField(field,plan.latitude,std::lerp(lo,hi,double(j)/columns),0s);
+            if (const auto issue = fieldClearance(plan,v); !issue.isEmpty())
+                return {QString("Home route blocked near azimuth %1°, altitude %2°. %3.")
+                    .arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1).arg(issue)};
+        }
+    }
+    return {{},step,dec};
+}
+
 QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double step, Time start, seconds duration)
 {
     if (!(std::abs(step) <= 45) || duration < 0s || duration > 30min)

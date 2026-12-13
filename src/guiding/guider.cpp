@@ -182,7 +182,16 @@ bool Guider::Requests::conflictsWithSetup() const
 
 std::future<SetupResult> Guider::requestSetupTurn(MountPointing approved, double westDeg)
 {
-    SetupRequest request{approved,westDeg,std::chrono::steady_clock::now(),{}};
+    return submitSetup({approved,westDeg,{},std::chrono::steady_clock::now(),{}});
+}
+
+std::future<SetupResult> Guider::requestSetupDeparture(MountPointing home, double westDeg, double targetDecDeg)
+{
+    return submitSetup({home,westDeg,targetDecDeg,std::chrono::steady_clock::now(),{}});
+}
+
+std::future<SetupResult> Guider::submitSetup(SetupRequest request)
+{
     auto reply = request.reply.get_future();
     std::lock_guard lock(mutex_);
     if (shuttingDown_ || setupBusy_ || requests_.conflictsWithSetup() || monitoring_.load())
@@ -440,6 +449,7 @@ void Guider::connectMount(const MountFactory& factory, bool recording)
         mountState_ = mountCall([&] { return mount->state(); });
         lastStateRead_ = std::chrono::steady_clock::now();
         mount_ = std::move(mount);
+        ++setupConnection_;
         motionUnknown_ = false;
         log(hostTime() + " guide_mount_connect name=" + quotedText(mount_->name()) + mountFields(mountState_)
                 + QString(" can_pulse_guide=%1 alt_azimuth=%2\n").arg(yesNo(mountState_.canPulseGuide), yesNo(mountState_.altAzimuth)),
@@ -531,6 +541,7 @@ MountPointing Guider::readPointing(bool updateState)
         throw std::runtime_error("Use an unparked, settled equatorial mount with sidereal tracking.");
     value->pier = state.pierSide;
     value->slewing = state.slewing;
+    if (value->hourAngleDeg) value->setupConnection = setupConnection_;
     if (updateState)
     {
         mountState_ = state;
@@ -549,8 +560,16 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
         return {State::Refused,"An idle setup simulator with known motion is required."};
     const auto& approved = request.approved;
     const auto step = request.westDeg;
-    if (!(std::abs(step) >= 5 && std::abs(step) <= 45) || approved.slewing || !approved.canSlewAsync ||
-        approved.pier == PierSide::Unknown || std::abs(approved.decDeg) > 85 ||
+    const auto departure = request.departureDec;
+    const auto validOrigin = [&](const MountPointing& p) {
+        if (!departure) return std::abs(p.decDeg) <= 85 && std::abs(step) >= 5 && std::abs(step) <= 45;
+        return p.hourAngleDeg && std::abs(std::abs(*p.hourAngleDeg)-90) <= 1 &&
+            std::abs(p.decDeg-std::copysign(90.,p.latitude)) <= 0.1 &&
+            std::abs(p.altitude-std::abs(p.latitude)) <= 0.5 &&
+            std::abs(*departure) <= 85 && std::abs(step) <= 80 && step*p.hourAngleDeg.value() <= 0;
+    };
+    if (!validOrigin(approved) || approved.slewing || !approved.canSlewAsync ||
+        approved.pier == PierSide::Unknown ||
         !pointingProblem(approved,approved.latitude,approved.longitude,system_clock::now()).isEmpty())
         return {State::Refused,"Invalid or expired setup approval."};
 
@@ -581,7 +600,8 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
     {
         if (interrupted(0ms)) return {State::Refused,"Cancelled before dispatch."};
         const auto atOrigin = [&](const MountPointing& p) {
-            return p.canSlewAsync && !p.slewing && mountState_.tracking &&
+            return p.setupConnection == approved.setupConnection && validOrigin(p) &&
+                p.canSlewAsync && !p.slewing && mountState_.tracking &&
                 std::abs(std::remainder(p.raDeg-approved.raDeg,360.)) <= 0.02 &&
                 std::abs(p.decDeg-approved.decDeg) <= 0.02;
         };
@@ -594,17 +614,18 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
         if (!atOrigin(origin) || origin.utc <= first.utc || interrupted(0ms))
             return {State::Refused,"Setup cancelled or starting position unstable."};
         const double target = std::fmod(origin.raDeg-step+360.,360.);
-        const auto side = mountCall([&] { return motion->destinationSide(target,origin.decDeg); });
+        const double targetDec = departure.value_or(origin.decDeg);
+        const auto side = mountCall([&] { return motion->destinationSide(target,targetDec); });
         if (side != origin.pier) return {State::Refused,"Unknown destination side or possible flip."};
         const auto start = steady_clock::now();
         if (start-request.submitted > 3s || interrupted(0ms) ||
             !pointingProblem(approved,approved.latitude,approved.longitude,system_clock::now()).isEmpty())
             return {State::Refused,"Cancelled or expired before dispatch."};
-        PolarTurn turn(origin,step,start);
+        PolarTurn turn(origin,step,start,departure);
         calibration_.reset();
         // An exception from the call does not prove the driver ignored it.
         issued = true;
-        mountCall([&] { motion->slewAsync(target,origin.decDeg); });
+        mountCall([&] { motion->slewAsync(target,targetDec); });
         while (!interrupted(100ms))
         {
             const auto current = position();
@@ -612,7 +633,8 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
             const auto problem = turn.observe(current,steady_clock::now());
             if (!problem.isEmpty()) throw std::runtime_error(problem.toStdString());
             if (turn.settled()) return {State::Arrived,"Target settled.",current};
-            if (steady_clock::now()-start > 5s && !current.slewing && turn.progress() < std::abs(step)-0.5)
+            if (steady_clock::now()-start > 5s && !current.slewing &&
+                (turn.progress() < std::abs(step)-0.5 || std::abs(current.decDeg-targetDec) > 0.5))
                 throw std::runtime_error("The simulator stopped short of the target.");
         }
         reason = "Setup cancelled.";

@@ -154,6 +154,9 @@ public:
     // Simulator harness only. A single relative RA turn in degrees, west
     // positive. No queue, no implicit retries. Poll the returned future.
     [[nodiscard]] std::future<SetupResult> requestSetupTurn(MountPointing approved, double westDeg);
+    // Only the first move from simulated pole home may change declination.
+    [[nodiscard]] std::future<SetupResult> requestSetupDeparture(MountPointing home,
+        double westDeg, double targetDecDeg);
     void abortSetupTurn();
     void requestCalibration();
     // Any thread. A physical polar adjustment invalidates the previous
@@ -189,6 +192,7 @@ private:
     {
         MountPointing approved;
         double westDeg;
+        std::optional<double> departureDec;
         std::chrono::steady_clock::time_point submitted;
         std::promise<SetupResult> reply;
     };
@@ -218,6 +222,7 @@ private:
     };
 
     void run(std::stop_token stopToken);
+    std::future<SetupResult> submitSetup(SetupRequest request);
     [[nodiscard]] MountPointing readPointing(bool updateState = false);
     [[nodiscard]] SetupResult performSetupTurn(const SetupRequest& request, std::stop_token shutdown);
     void handleMountRequests(Requests& requests, bool recording);
@@ -270,6 +275,7 @@ private:
     std::optional<std::chrono::nanoseconds> lastLogTime_;
     std::unique_ptr<Mount> mount_;
     std::optional<MountPointing> setupPosition_;
+    std::uint64_t setupConnection_ = 0;
     bool motionUnknown_ = false;
     MountState mountState_;
     std::string mountError_;
