@@ -1,4 +1,5 @@
 #include "ui/horizon_dialog.h"
+#include "ui/widgets/control_help.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QFile>
@@ -14,6 +15,7 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QSlider>
 #include <QtWidgets/QStackedWidget>
 #include <QtWidgets/QTabWidget>
 
@@ -50,15 +52,52 @@ public:
     std::optional<Horizon> draft;
     VisibilityTrial trial{};
     std::function<void(SkyDirection)> clicked;
+    std::function<void(bool, int)> changeLimit;
+    bool editing = false;
+    bool sectorMode = false;
 
     QRectF plot() const { return QRectF(rect()).adjusted(40, 16, -25, -33); }
+
+    // Offset the two grips vertically so each remains reachable even
+    // for a narrow opening or while dragging one past the other.
+    QRectF grip(bool from) const
+    {
+        const auto area = plot();
+        const int az = from ? draft->fromAz : draft->toAz;
+        const double x = area.left() + area.width() * az / 360;
+        const double y = area.top() + area.height() * (from ? 0.35 : 0.65);
+        return {x - 11, y - 15, 22, 30};
+    }
+
+    std::optional<bool> gripAt(QPointF pos) const
+    {
+        if (editing && draft)
+            for (bool from : {true, false})
+                if (grip(from).contains(pos)) return from;
+        return {};
+    }
 
     void mousePressEvent(QMouseEvent* event) override
     {
         const auto area = plot();
-        if (event->button() != Qt::LeftButton || !area.contains(event->position()) || !draft) return;
+        if (event->button() != Qt::LeftButton || !draft) return;
+        dragging_ = gripAt(event->position());
+        if (dragging_ || !area.contains(event->position())) return;
         clicked({360 * (event->position().x() - area.left()) / area.width(),
             90 * (area.bottom() - event->position().y()) / area.height()});
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (dragging_ && event->buttons().testFlag(Qt::LeftButton))
+            changeLimit(*dragging_, qRound(360 * (event->position().x() - plot().left()) / plot().width()));
+        setCursor(dragging_ || gripAt(event->position()) ? Qt::SizeHorCursor
+            : sectorMode ? Qt::ArrowCursor : Qt::CrossCursor);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton) dragging_.reset();
     }
 
     void paintEvent(QPaintEvent*) override
@@ -140,7 +179,26 @@ public:
             const bool clear = draft->opening(field.azimuth, draft->margin).obstruction(field.altitude).isEmpty();
             marker(field, QString::number(i + 1), QColor(clear ? "#78e4d6" : "#ff948f"));
         }
+        if (editing)
+        {
+            for (bool from : {true, false})
+            {
+                const QRectF box = grip(from);
+                const double line = box.center().x();
+                const QColor colour("#94caff");
+                p.setPen(QPen(colour, 2, Qt::DashLine));
+                p.drawLine(QPointF(line, area.top()), QPointF(line, area.bottom()));
+                p.setPen(Qt::NoPen);
+                p.setBrush(colour);
+                p.drawRoundedRect(box, 5, 5);
+                p.setPen(QPen(QColor("#102439"), 2));
+                for (int dx : {-3, 0, 3})
+                    p.drawLine(QPointF(line + dx, box.top() + 8), QPointF(line + dx, box.bottom() - 8));
+            }
+        }
     }
+private:
+    std::optional<bool> dragging_; // true for the start, false for the end
 };
 
 HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent)
@@ -158,7 +216,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         layout->addWidget(close);
         return;
     }
-    resize(940, 620);
+    resize(970, 655);
     const auto name = QString::fromStdString(site.site).trimmed();
     auto* location = paragraph(QString("%1   ·   %2   %3   ·   %4 m")
         .arg(name.isEmpty() ? "Unnamed site" : name, coordinate(*site.latitudeDeg, "N", "S"),
@@ -184,6 +242,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     chart_ = new HorizonChart;
     chart_->setObjectName("skyChart");
     chart_->setMinimumSize(470, 215);
+    chart_->setMouseTracking(true);
     chart_->setCursor(Qt::CrossCursor);
     chart_->clicked = [this](SkyDirection p) { chartClick(p); };
     left->addWidget(chart_, 1);
@@ -193,13 +252,19 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     left->addWidget(summary_);
     tabs_ = new QTabWidget;
     tabs_->setObjectName("horizonTabs");
-    tabs_->setMinimumWidth(295);
+    tabs_->setMinimumWidth(322);
     columns->addWidget(tabs_);
 
     auto* trial = new QWidget;
     auto* form = new QFormLayout(trial);
-    tabs_->addTab(trial, "Try fields");
-    form->addRow(paragraph("Click the chart to place field 1. Azimuth runs east from true north."));
+    tabs_->addTab(trial, "Plan polar alignment");
+    auto* intro = paragraph("1, 2 and 3 mark possible camera views for three polar alignment solves. "
+        "Click to place view 1. Two equal turns about the right ascension (RA) axis give views 2 and 3.");
+    intro->setToolTip("These are predicted field centres. This preview does not take images, select stars, "
+        "measure polar error or send a plan to the mount. A real alignment would need three successful "
+        "star solves with declination and camera angle unchanged.");
+    addHelpLink(intro, intro);
+    form->addRow(intro);
     auto angle = [](const char* name, double max, double value) {
         auto* box = new QDoubleSpinBox;
         box->setObjectName(name);
@@ -217,6 +282,15 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         connect(box, &QDoubleSpinBox::valueChanged, this, &HorizonDialog::preview);
     turn_ = new QComboBox;
     turn_->addItems({"West", "East"});
+    azimuth_->setToolTip("Choose a clear, star-rich first view away from glare. The camera need not face the pole. "
+        "Measure clockwise from true north through east (90°). Test a focused star field in Configure plate solving first.");
+    altitude_->setToolTip("Aim for 15° or higher in all three views when possible. Refraction matters more near the horizon. "
+        "Leave room for the entire frame below any roof. The planner checks centres only.");
+    turn_->setToolTip("Try both directions. Keep the two turns in the same direction with declination fixed. "
+        "Choose a sequence on one side of the meridian and check mount limits, cables and the whole route yourself.");
+    step_->setToolTip("Start with 15° per turn. Two turns give 30° of RA rotation. Small separations make the axis harder "
+        "to measure. Near the pole even a large turn moves the field centre very little. Compare the spacing below "
+        "and keep all three views clear. The planner cannot validate alignment accuracy.");
     connect(turn_, &QComboBox::currentIndexChanged, this, &HorizonDialog::preview);
     form->addRow("Azimuth", azimuth_);
     form->addRow("Altitude", altitude_);
@@ -231,23 +305,77 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         return box;
     };
     delay_ = minutes(0, 1440);
+    delay_->setObjectName("startDelay");
     delay_->setSpecialValueText("Now");
+    delay_->setToolTip("Preview a start up to 24 hours from now. The chart follows the PC clock. This does not schedule a session.");
+    auto* slider = new QSlider(Qt::Horizontal);
+    slider->setObjectName("startDelaySlider");
+    slider->setAccessibleName("Start in minutes");
+    slider->setRange(0, delay_->maximum());
+    slider->setPageStep(60);
+    slider->setToolTip(delay_->toolTip());
+    connect(slider, &QSlider::valueChanged, delay_, &QSpinBox::setValue);
+    connect(delay_, &QSpinBox::valueChanged, slider, &QSlider::setValue);
     interval_ = minutes(2, 30);
     interval_->setMinimum(1);
+    interval_->setToolTip("Estimate the time between images, including the turn, settling, exposure and solving. "
+        "The sky keeps moving as the mount tracks.");
     adjust_ = minutes(5, 60);
+    adjust_->setToolTip("Allow time for physical adjustments after view 3. For clearer correction feedback, avoid ending "
+        "directly overhead or exactly east or west. The table shows where tracking would put view 3 after this interval.");
     form->addRow("Start in", delay_);
+    form->addRow("", slider);
     form->addRow("Between solves", interval_);
     form->addRow("Adjust for", adjust_);
     spacing_ = paragraph();
     form->addRow(spacing_);
-    form->addRow(paragraph("Allow time for each turn, settling and exposure. Estimates assume sidereal tracking and a correctly aligned polar axis."));
+    form->addRow(paragraph("Preview only. Assumes polar alignment and sidereal tracking. No fields are saved or sent to an alignment assistant."));
 
     auto* edit = new QWidget;
     auto* editor = new QVBoxLayout(edit);
     tabs_->addTab(edit, "Edit horizon");
+    auto* limits = new QHBoxLayout;
+    auto* visible = new QLabel("Visible azimuth");
+    visible->setToolTip("Drag the two blue grips or enter the start and end of the opening clockwise from true north. "
+        "For a north-facing balcony, try 315° to 45°. All resets only these two limits. Blocked sectors still apply.");
+    addHelpLink(visible, visible);
+    limits->addWidget(visible);
+    auto azLimit = [&](const char* name, int min, int max, int value) {
+        auto* box = new QSpinBox;
+        box->setObjectName(name);
+        box->setRange(min, max);
+        box->setSuffix("°");
+        box->setValue(value);
+        box->setToolTip(visible->toolTip());
+        limits->addWidget(box);
+        connect(box, &QSpinBox::valueChanged, this, &HorizonDialog::readDraft);
+        return box;
+    };
+    fromAz_ = azLimit("visibleFrom", 0, 359, saved->fromAz);
+    fromAz_->setAccessibleName("Visible azimuth from");
+    limits->addWidget(new QLabel("to"));
+    toAz_ = azLimit("visibleTo", 1, 360, saved->toAz);
+    toAz_->setAccessibleName("Visible azimuth to");
+    auto* all = new QPushButton("All");
+    all->setObjectName("allAzimuths");
+    all->setToolTip("Reset the visible range to 0° through 360°. Keep both edges and any blocked sectors.");
+    connect(all, &QPushButton::clicked, this, [this] {
+        fromAz_->setValue(0);
+        toAz_->setValue(360);
+    });
+    limits->addWidget(all);
+    editor->addLayout(limits);
+    editor->addWidget(paragraph("Drag the blue handles to frame your view. The opening runs clockwise from the first value to the second."));
+    chart_->changeLimit = [this](bool from, int value) { (from ? fromAz_ : toAz_)->setValue(value); };
     boundary_ = new QComboBox;
+    boundary_->setObjectName("horizonBoundary");
     boundary_->addItems({"Lower edge", "Upper edge", "Blocked sectors"});
-    editor->addWidget(boundary_);
+    boundary_->setToolTip("Use the lower edge for a railing and the upper edge for a roof. "
+        "The chart joins points across north. A blocked sector hides every altitude, even within the visible azimuth range.");
+    auto* edgeRow = new QHBoxLayout;
+    edgeRow->addWidget(boundary_, 1);
+    edgeRow->addWidget(makeHelpIcon(boundary_));
+    editor->addLayout(edgeRow);
     hint_ = paragraph();
     editor->addWidget(hint_);
     auto* stack = new QStackedWidget;
@@ -264,15 +392,27 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     lower_ = page("lowerEdge", Horizon::pairs(saved->lower), "0 25\n90 30");
     upper_ = page("upperEdge", Horizon::pairs(saved->upper), "0 60");
     blocked_ = page("sectors", saved->sectorPairs(), "225 315\n350 10");
-    auto* importButton = new QPushButton("Import lower edge…");
-    editor->addWidget(importButton);
-    connect(importButton, &QPushButton::clicked, this, &HorizonDialog::importLower);
+    auto* importButton = new QPushButton;
+    importButton->setObjectName("importEdge");
+    importButton->setToolTip("Replace only the selected edge with a text file. Use at least two lines of azimuth and altitude "
+        "in degrees separated by spaces or tabs, as in a N.I.N.A. horizon. A roof file gives the highest visible altitude.");
+    auto* importRow = new QHBoxLayout;
+    importRow->addWidget(importButton, 1);
+    auto* importHelp = makeHelpIcon(importButton);
+    importRow->addWidget(importHelp);
+    editor->addLayout(importRow);
+    connect(importButton, &QPushButton::clicked, this, &HorizonDialog::importEdge);
     auto select = [=, this](int index) {
         stack->setCurrentIndex(index);
         hint_->setText(index == 2 ? "Enter start and end azimuth, clockwise. Use one pair per line, e.g. 350 10 across north."
             : "Click the chart or enter azimuth and altitude, one pair per line. One point sets a flat edge.");
-        importButton->setVisible(index == 0);
-        chart_->setCursor(index == 2 && tabs_->currentIndex() == 1 ? Qt::ArrowCursor : Qt::CrossCursor);
+        importButton->setText(index == 0 ? "Import lower edge…" : "Import upper edge…");
+        importButton->setVisible(index != 2);
+        importHelp->setVisible(index != 2);
+        chart_->editing = tabs_->currentIndex() == 1;
+        chart_->sectorMode = chart_->editing && index == 2;
+        chart_->setCursor(chart_->sectorMode ? Qt::ArrowCursor : Qt::CrossCursor);
+        chart_->update();
     };
     connect(boundary_, &QComboBox::currentIndexChanged, this, select);
     connect(tabs_, &QTabWidget::currentChanged, this, [=, this] { select(boundary_->currentIndex()); });
@@ -280,14 +420,24 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     auto* footer = new QHBoxLayout;
     margin_ = angle("skyMargin", 30, saved->margin);
     connect(margin_, &QDoubleSpinBox::valueChanged, this, &HorizonDialog::readDraft);
-    footer->addWidget(new QLabel("Margin"));
+    margin_->setToolTip("Leave this many degrees on both sides of walls and above or below the edges. "
+        "Allow for pointing uncertainty and the size of your frame. This cannot guarantee physical clearance.");
+    auto* marginLabel = new QLabel("Margin");
+    marginLabel->setBuddy(margin_);
+    footer->addWidget(marginLabel);
     footer->addWidget(margin_);
-    buttons_ = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-    buttons_->button(QDialogButtonBox::Save)->setText("Save horizon");
+    buttons_ = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Close);
+    auto* save = buttons_->button(QDialogButtonBox::Save);
+    save->setToolTip("Save the edges, visible azimuth, blocked sectors and margin for this site. Keep this window open.");
+    buttons_->button(QDialogButtonBox::Close)->setToolTip("Close and discard any edits since the last save.");
     connect(buttons_, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(buttons_, &QDialogButtonBox::accepted, this, [this] {
+    connect(buttons_, &QDialogButtonBox::accepted, this, [this, save] {
         if (!chart_->draft) return;
-        if (saveHorizon(site_, *chart_->draft)) accept();
+        if (saveHorizon(site_, *chart_->draft))
+        {
+            save->setText("Horizon saved");
+            save->setEnabled(false);
+        }
         else QMessageBox::warning(this, "Horizon", "Could not save this site's horizon.");
     });
     message_ = paragraph();
@@ -296,6 +446,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     footer->addWidget(buttons_);
     layout->addWidget(paragraph("Planning only. Check site and time. No mount data, motion, path or collision checks. Never point near the Sun."));
     layout->addLayout(footer);
+    installControlHelp(this);
     readDraft();
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &HorizonDialog::preview);
@@ -307,7 +458,14 @@ void HorizonDialog::readDraft()
     QString error;
     chart_->draft = parseHorizon(lower_->toPlainText(), upper_->toPlainText(), blocked_->toPlainText(),
         margin_->value(), error);
-    buttons_->button(QDialogButtonBox::Save)->setEnabled(chart_->draft.has_value());
+    if (chart_->draft)
+    {
+        chart_->draft->fromAz = fromAz_->value();
+        chart_->draft->toAz = toAz_->value();
+    }
+    auto* save = buttons_->button(QDialogButtonBox::Save);
+    save->setText("Save horizon");
+    save->setEnabled(chart_->draft && fromAz_->value() != toAz_->value());
     if (!chart_->draft)
     {
         message_->setText(error);
@@ -348,9 +506,10 @@ void HorizonDialog::preview()
     row("Moon", trial.moon, 0min);
     row("Sun", trial.sun, 0min);
     summary_->setText(html + "</table>");
-    message_->setText(trial.daylight ? "Sun above the horizon during this trial. Choose a later start."
+    message_->setText(horizon.fromAz == horizon.toAz ? "Separate the two azimuth limits or choose All."
+        : trial.daylight ? "Sun above the horizon during this trial. Choose a later start."
         : obstructed ? "Try another first field, direction or spacing."
-        : horizon.lower.empty() && horizon.upper.empty() && horizon.sectors.empty()
+        : horizon.lower.empty() && horizon.upper.empty() && horizon.sectors.empty() && horizon.fromAz == 0 && horizon.toAz == 360
             ? "No obstructions entered. Check the actual view."
             : "All four sample positions fit the opening.");
     chart_->update();
@@ -371,22 +530,23 @@ void HorizonDialog::chartClick(SkyDirection point)
     (lower ? lower_ : upper_)->setPlainText(Horizon::pairs(profile));
 }
 
-void HorizonDialog::importLower()
+void HorizonDialog::importEdge()
 {
-    const auto path = QFileDialog::getOpenFileName(this, "Replace lower edge with a N.I.N.A. horizon",
+    const bool lower = boundary_->currentIndex() == 0;
+    const auto path = QFileDialog::getOpenFileName(this, lower ? "Replace lower edge" : "Replace upper edge",
         {}, "Horizon (*.txt *.hrz);;All files (*)");
     if (path.isEmpty()) return;
     QFile file(path);
     QString error;
-    std::optional<Horizon> imported;
+    std::optional<Horizon::Profile> imported;
     if (!file.open(QIODevice::ReadOnly)) error = file.errorString();
     else
     {
         const auto bytes = file.read(256 * 1024 + 1);
         if (file.error() != QFile::NoError) error = file.errorString();
         else if (bytes.size() > 256 * 1024) error = "Choose a horizon file up to 256 KiB.";
-        else imported = parseHorizon(QString::fromUtf8(bytes), {}, {}, 0, error, true);
+        else imported = importHorizonEdge(QString::fromUtf8(bytes), error);
     }
-    if (!imported) QMessageBox::warning(this, "Import lower edge", error);
-    else lower_->setPlainText(Horizon::pairs(imported->lower));
+    if (!imported) QMessageBox::warning(this, "Import edge", error);
+    else (lower ? lower_ : upper_)->setPlainText(Horizon::pairs(*imported));
 }

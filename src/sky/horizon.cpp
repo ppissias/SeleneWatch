@@ -65,10 +65,13 @@ QString pairText(double a, double b)
 SkyOpening Horizon::opening(double az, double padding) const
 {
     az = wrap(az);
-    const bool blocked = std::any_of(sectors.begin(), sectors.end(), [=](BlockedSector sector) {
+    const auto inside = [=](BlockedSector sector) {
         const double span = sector.end < sector.start ? sector.end + 360 - sector.start : sector.end - sector.start;
         return wrap(az - sector.start) <= span + padding || wrap(sector.start - az) <= padding;
-    });
+    };
+    const bool limited = fromAz != 0 || toAz != 360;
+    const bool blocked = (limited && (fromAz == toAz || inside({double(toAz), double(fromAz)})))
+        || std::any_of(sectors.begin(), sectors.end(), inside);
     return {limit(lower, az, padding, true), limit(upper, az, padding, false), blocked};
 }
 
@@ -102,7 +105,7 @@ bool validHorizonSite(const ObservingSite& site)
         && std::isfinite(site.heightM.value_or(0));
 }
 
-std::optional<Horizon> parseHorizon(QString lower, QString upper, QString sectors,
+static std::optional<Horizon> parsePairs(QString lower, QString upper, QString sectors,
     double margin, QString& error, bool importing)
 {
     error.clear();
@@ -163,9 +166,21 @@ std::optional<Horizon> parseHorizon(QString lower, QString upper, QString sector
         }
         return true;
     };
-    if (!read(lower, "Lower", &draft.lower) || !read(upper, "Upper", &draft.upper)
+    if (!read(lower, importing ? "File" : "Lower", &draft.lower) || !read(upper, "Upper", &draft.upper)
         || !read(sectors, "Blocked", nullptr)) return {};
     return draft;
+}
+
+std::optional<Horizon> parseHorizon(QString lower, QString upper, QString sectors, double margin, QString& error)
+{
+    return parsePairs(lower, upper, sectors, margin, error, false);
+}
+
+std::optional<Horizon::Profile> importHorizonEdge(QString text, QString& error)
+{
+    auto parsed = parsePairs(text, {}, {}, 0, error, true);
+    if (!parsed) return {};
+    return std::move(parsed->lower);
 }
 
 std::optional<Horizon> loadHorizon(const ObservingSite& site, QString& error)
@@ -180,19 +195,26 @@ std::optional<Horizon> loadHorizon(const ObservingSite& site, QString& error)
     const auto value = saved.value(key(site));
     if (!value.isValid()) return Horizon{};
     const auto data = QJsonDocument::fromJson(value.toByteArray()).array();
-    if (data.size() != 4 || !data[0].isString() || !data[1].isString() || !data[2].isString())
+    const int from = data.size() == 4 ? 0 : data.at(4).toInt(-1);
+    const int to = data.size() == 4 ? 360 : data.at(5).toInt(-1);
+    if ((data.size() != 4 && data.size() != 6) || !data[0].isString() || !data[1].isString() || !data[2].isString()
+        || from < 0 || from > 359 || to < 1 || to > 360 || from == to)
     {
         error = "Cannot read this site's saved horizon.";
         return {};
     }
-    return parseHorizon(data[0].toString(), data[1].toString(), data[2].toString(), data[3].toDouble(-1), error);
+    auto horizon = parseHorizon(data[0].toString(), data[1].toString(), data[2].toString(), data[3].toDouble(-1), error);
+    if (!horizon) return {};
+    horizon->fromAz = from;
+    horizon->toAz = to;
+    return horizon;
 }
 
 bool saveHorizon(const ObservingSite& site, const Horizon& horizon)
 {
-    if (!validHorizonSite(site)) return false;
+    if (!validHorizonSite(site) || horizon.fromAz == horizon.toAz) return false;
     const QJsonArray data{Horizon::pairs(horizon.lower), Horizon::pairs(horizon.upper),
-        horizon.sectorPairs(), horizon.margin};
+        horizon.sectorPairs(), horizon.margin, horizon.fromAz, horizon.toAz};
     QSettings saved;
     saved.setValue(key(site), QJsonDocument(data).toJson(QJsonDocument::Compact));
     saved.sync();

@@ -158,32 +158,38 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 
 #### Plan three views from your site
 
-Before setting up on a balcony, try three views for a future polar alignment. The camera can face a clear part of the sky even when a wall hides the pole. You can try this with no equipment connected.
+The numbers **1, 2 and 3** mark the centres of three possible camera views for polar alignment. Each view would need a separate image of stars and a plate solve. The camera can face a clear part of the sky even when a wall hides the pole. You can plan without equipment connected. This preview does not capture images or pass the views to an alignment assistant.
 
 1. In **Settings → Site and instrument…**, tick **Position known** and save the name, latitude, longitude and height. Use a distinct site name for each observing spot. Open **Settings → Horizon and sky visibility…**. Check north or south, east or west, height, local time on the PC and UTC. **Last PC clock check…** shows the last available session check. It can be out of date.
-2. Select **Edit horizon**. Azimuth runs clockwise from true north (0°) through east (90°), south (180°) and west (270°). Altitude runs from the horizon (0°) to overhead (90°). Click the chart to add or replace a point at the nearest whole azimuth degree, or type two numbers in degrees per line. Use a decimal point. One point sets a flat edge. With several points, the line joins them across north as well.
-3. For a balcony, try `0 25` in **Lower edge** for a railing and `0 60` in **Upper edge** for a roof. In **Blocked sectors**, enter `225 315` for a wall across the west. Enter `350 10` on another line to block the north too. Delete a line to remove it. Grey marks the obstructions. Amber adds the **Margin** in both azimuth and altitude. With a 2° margin, a field centre due east must be above 27° and below 58° in this example.
-4. On **Try fields**, click the first view. The chart estimates where the camera would look after two equal turns about the right ascension (RA) axis. Try both directions. The table checks all three centres and where the third would be after time spent adjusting the mount. Red numbers mark obstructed views. If the centres are close together, try a field farther from the pole. The Sun and Moon positions are approximate at the chosen start. Bodies below the horizon appear only in the table.
-5. **Save horizon** keeps the three lists and margin together for that site name, position and height. Changing the instrument alone keeps the same horizon. **Cancel** discards edits. Trial fields and times reset each time you open the window.
+2. Select **Edit horizon**. Drag the two blue handles to the sides of your opening or type the limits in **Visible azimuth**. Read the opening clockwise from true north (0°) through east (90°), south (180°) and west (270°). For a view across north, try 315° to 45°. **All** resets just the two handles.
+3. Choose an edge. Altitude runs from the horizon (0°) to overhead (90°). Click the chart to add or replace a point at the nearest whole azimuth degree, or type two numbers in degrees per line. Use a decimal point. One point sets a flat edge. With several points, the line joins them across north as well.
+4. For an east-facing balcony, try 45° to 160° with `0 25` in **Lower edge** for a railing and `0 60` in **Upper edge** for a roof. In **Blocked sectors**, enter `130 140` for a pillar. Delete the line to remove it. Grey marks the obstructions. Amber adds the **Margin** in both azimuth and altitude. With a 2° margin, a field centre due east must be above 27° and below 58° in this example.
+5. On **Plan polar alignment**, click the first view. The chart estimates where the camera would look after two equal turns about the right ascension (RA) axis. Red numbers mark obstructed views. The table checks all three centres and where the third would be after time spent adjusting the mount. The Sun and Moon positions are approximate at the chosen start. Bodies below the horizon appear only in the table.
+6. **Save horizon** keeps the visible azimuth, the three lists and the margin for that site name, position and height. The window stays open so you can keep planning. **Close** discards edits since your last save. Changing the instrument alone keeps the same horizon. Trial fields and times reset each time you open the window.
+
+**Choosing the views.** Start on focused stars away from glare. Try a [test solve](#plate-solve-a-star-field) there. Aim for views at least 15° above the horizon when possible. Start with two 15° RA turns in the same direction, keeping declination fixed. Near the pole those turns can leave the centres too close together to measure the axis well. Try a field farther from the pole or a larger turn if the whole route is clear. Leave time to adjust without crossing the meridian. For the last view, avoid pointing straight up or exactly east or west. See the [three-point alignment guide](https://github.com/isbeorn/nina.plugin.polaralignment/blob/master/PolarAlignment/FAQ.md).
 
 ![Example balcony in the planner with the third field inside the roof margin](docs/images/manual-horizon.png)
 
-*Window test with a fictitious site and balcony. Here the margin is 3°. Field 3 at 58.1° would be below the 60° roof, but the margin requires a centre below 57°. Try a lower first field or a turn in the opposite direction.*
+*Window test with a fictitious site and balcony. The blue handles leave a view from 45° to 160°. With a 3° margin below a 60° roof, field 3 at 58.1° is too high. The Sun is below the horizon at the start but rises during the nine minutes shown.*
 
-**Import lower edge…** replaces the draft lower list from a [N.I.N.A. custom horizon](https://nighttime-imaging.eu/docs/develop/site/tabs/options/general.html). Use a text file up to 256 KiB with at least two rows of azimuth and altitude separated by spaces or tabs. Each list holds up to 4,096 pairs. Text after `#` is ignored. If you include both 0° and 360°, give them the same height. Review the chart before saving.
+**Import lower edge…** or **Import upper edge…** replaces only the selected draft list. Both use the [N.I.N.A. custom horizon format](https://nighttime-imaging.eu/docs/develop/site/tabs/options/general.html). For a roof, enter the highest visible altitude at each azimuth. Use a text file up to 256 KiB with at least two rows of azimuth and altitude separated by spaces or tabs. Each list holds up to 4,096 pairs. Text after `#` is ignored. If you include both 0° and 360°, give them the same height. Review the chart before saving.
 
 | Control | Starting value | What to try |
 |---|---|---|
+| **Visible azimuth** | 0° to 360° | Drag the handles or enter two different limits. Blocked sectors still apply. |
 | **Lower edge**, **Upper edge**, **Blocked sectors** | Empty | With no entries the chart assumes an open view from 0° to 90°. |
 | **Margin** | 2° | Allow extra room beside walls and above or below edges. |
 | **Azimuth**, **Altitude** | 90°, 45° | Choose the first field centre yourself. The planner has no live mount position. |
 | **RA direction**, **Turn per step** | West, 15° | Change both turns together. The distance between field centres depends on where you start. |
-| **Start in** | Now | Preview a later time, up to 24 hours ahead of the PC clock. |
+| **Start in** | Now | Drag the slider or enter minutes to preview up to 24 hours ahead of the PC clock. |
 | **Between solves**, **Adjust for** | 2 min, 5 min | Allow for each turn, settling and exposure, then time to adjust. |
 
 **Check the real view and keep away from the Sun.** This estimate assumes an aligned mount tracking the stars. It checks field centres at four times only. It cannot verify the camera's full view, the route between points, a meridian flip, or clearance for the telescope, counterweights and cables. It sends no mount commands, performs no alignment and has no effect on guiding, recording, session end times or the sky detector's camera mask.
 
 #### Plate solve a star field
+
+Click **ⓘ** beside a setting in **Configure plate solving…** or **Horizon and sky visibility…** for guidance. You can also point at the control to see the same explanation.
 
 Identify where the camera points by matching stars in one Preview frame with a catalogue on your computer. This works on a star field, including one in a recording. For a close-up of the Moon use Lunar Atlas. This test sends no commands to the mount.
 

@@ -111,6 +111,13 @@ private slots:
         QCOMPARE(original.timeoutSeconds, 90);
         PlateSolveSettingsDialog dialog(nullptr);
         dialog.show();
+        for (auto name : {"preferredSolver", "astapExecutable", "watneyExecutable", "solverFallback",
+                          "narrowFullResolution", "automaticStarExposure", "longestTrial", "solveTimeout", "testPlateSolving"})
+        {
+            const auto* control = dialog.findChild<QWidget*>(name);
+            QVERIFY2(control && !control->toolTip().isEmpty(), name);
+            QCOMPARE(control->whatsThis(), control->toolTip());
+        }
         QCOMPARE(dialog.findChild<QComboBox*>("preferredSolver")->currentIndex(), 1);
         QVERIFY(dialog.findChild<QLabel*>("astapStatus")->text().contains("D50"));
         QVERIFY(dialog.findChild<QLabel*>("watneyStatus")->text().contains("quad database files found"));
@@ -372,6 +379,7 @@ int main(int argc, char** argv)
         return fakeSolver(app.arguments());
     }
     QApplication app(argc, argv);
+    QFontDatabase::addApplicationFont("C:/Windows/Fonts/seguisym.ttf");
     const int font = QFontDatabase::addApplicationFont("C:/Windows/Fonts/segoeui.ttf");
     if (font >= 0) app.setFont(QFont(QFontDatabase::applicationFontFamilies(font).front(), 9));
     QTemporaryDir root;

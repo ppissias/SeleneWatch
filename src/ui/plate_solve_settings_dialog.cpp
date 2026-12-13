@@ -1,4 +1,5 @@
 #include "ui/plate_solve_settings_dialog.h"
+#include "ui/widgets/control_help.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -61,8 +62,14 @@ QLineEdit* executableRow(QFormLayout* form, const QString& initial, bool watney)
     auto* line = new QHBoxLayout;
     auto* edit = new QLineEdit(initial);
     edit->setObjectName(watney ? "watneyExecutable" : "astapExecutable");
+    edit->setToolTip(watney
+        ? "Choose watney-solve.exe from a trusted local installation. Check the quad database path in "
+          "watney-solve-config.yml. Watney needs an estimated field height and a field radius of at least 0.1°."
+        : "Choose astap_cli.exe or astap.exe from a trusted local installation. Install a star database suitable "
+          "for your field of view. Finding catalogue files does not guarantee a match.");
     edit->setClearButtonEnabled(true);
     auto* browse = new QPushButton("Browse…");
+    browse->setToolTip(edit->toolTip());
     line->addWidget(edit);
     line->addWidget(browse);
     form->addRow(watney ? "Watney" : "ASTAP", line);
@@ -102,13 +109,24 @@ PlateSolveSettingsDialog::PlateSolveSettingsDialog(QWidget* parent) : QDialog(pa
     preferred->setObjectName("preferredSolver");
     preferred->addItems({"ASTAP", "Watney"});
     preferred->setCurrentIndex(saved.useWatney ? 1 : 0);
+    preferred->setToolTip("A plate solver matches stars in an image to a catalogue to find where the camera points. "
+        "Choose which program to try first. Save keeps both executable paths independently.");
     form->addRow("Preferred solver", preferred);
     auto* astap = executableRow(form, saved.astap, false);
     auto* watney = executableRow(form, saved.watney, true);
     auto* fallback = new QCheckBox("Try the other solver if the preferred solver fails");
     fallback->setObjectName("solverFallback");
     fallback->setChecked(saved.fallback);
-    form->addRow(fallback);
+    fallback->setToolTip("After a failure or timeout, try the same frame once with the other local solver. "
+        "Missing or incompatible solvers are skipped. Cancel stops the test without another attempt.");
+    auto addOption = [](QFormLayout* formLayout, QCheckBox* option) {
+        auto* row = new QHBoxLayout;
+        row->addWidget(option);
+        row->addWidget(makeHelpIcon(option));
+        row->addStretch();
+        formLayout->addRow(row);
+    };
+    addOption(form, fallback);
 
     auto* defaults = new QGroupBox("Solving options");
     auto* options = new QFormLayout(defaults);
@@ -116,21 +134,29 @@ PlateSolveSettingsDialog::PlateSolveSettingsDialog(QWidget* parent) : QDialog(pa
     auto* full = new QCheckBox("Use full resolution in ASTAP for fields under 0.2° high");
     full->setObjectName("narrowFullResolution");
     full->setChecked(saved.fullResolutionForNarrow);
+    full->setToolTip("For small star fields, grouping pixels can hide stars needed for a match. "
+        "This preserves the input resolution in ASTAP and leaves the camera's binning unchanged.");
     auto* automatic = new QCheckBox("Find exposure automatically");
     automatic->setObjectName("automaticStarExposure");
     automatic->setChecked(saved.automaticExposure);
+    automatic->setToolTip("On a supported live camera, try up to six exposure changes to find more stars or reduce saturation. "
+        "Gain and crop stay fixed. SeleneWatch requests the original exposure again when the test ends.");
     auto* limit = new QDoubleSpinBox;
     limit->setObjectName("longestTrial");
     limit->setRange(0.01, 30);
     limit->setSuffix(" s");
     limit->setValue(saved.longestSeconds);
+    limit->setToolTip("Maximum exposure for automatic trials, within the camera's own limits. "
+        "Longer exposures can reveal fainter stars but also increase trailing and settling time.");
     auto* timeout = new QSpinBox;
     timeout->setObjectName("solveTimeout");
     timeout->setRange(1, 600);
     timeout->setSuffix(" s");
     timeout->setValue(saved.timeoutSeconds);
-    options->addRow(full);
-    options->addRow(automatic);
+    timeout->setToolTip("How long to wait for each solver. Fallback can take another full timeout. "
+        "Allow extra time for the camera to settle and expose.");
+    addOption(options, full);
+    addOption(options, automatic);
     options->addRow("Longest trial", limit);
     options->addRow("Timeout per solver", timeout);
 
@@ -138,10 +164,18 @@ PlateSolveSettingsDialog::PlateSolveSettingsDialog(QWidget* parent) : QDialog(pa
     note->setWordWrap(true);
     layout->addWidget(note);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-    auto* test = buttons->addButton("Test plate solving…", QDialogButtonBox::ActionRole);
+    auto* test = new QPushButton("Test plate solving…");
+    test->setToolTip("Start idle Preview on focused stars, then test these settings before saving. "
+        "Use Advanced in the test window for an approximate position. The test sends no mount commands.");
     test->setObjectName("testPlateSolving");
     buttons->button(QDialogButtonBox::Save)->setDefault(true);
-    layout->addWidget(buttons);
+    auto* footer = new QHBoxLayout;
+    footer->addWidget(test);
+    footer->addWidget(makeHelpIcon(test));
+    footer->addStretch();
+    footer->addWidget(buttons);
+    layout->addLayout(footer);
+    installControlHelp(this);
     const auto draft = [=] {
         PlateSolveSettings settings;
         settings.astap = astap->text().trimmed();

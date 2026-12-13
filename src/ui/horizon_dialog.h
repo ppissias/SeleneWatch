@@ -24,7 +24,7 @@ private:
     void readDraft();
     void preview();
     void chartClick(SkyDirection point);
-    void importLower();
+    void importEdge();
 
     ObservingSite site_;
     HorizonChart* chart_;
@@ -32,7 +32,7 @@ private:
     QPlainTextEdit *lower_, *upper_, *blocked_;
     QComboBox *boundary_, *turn_;
     QDoubleSpinBox *margin_, *azimuth_, *altitude_, *step_;
-    QSpinBox *delay_, *interval_, *adjust_;
+    QSpinBox *delay_, *interval_, *adjust_, *fromAz_, *toAz_;
     QLabel *time_, *message_, *summary_, *hint_, *spacing_;
     QDialogButtonBox* buttons_;
 };

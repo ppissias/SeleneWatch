@@ -191,9 +191,9 @@ Open a flash in the nightly report to see the marked trigger frame, its native-s
 
 ## Surface-feature and planetary guiding
 
-Use **Settings → Horizon and sky visibility…** to [plan three views from your site](MANUAL.md#plan-three-views-from-your-site). Draw a railing and roof, block a wall or import a N.I.N.A. horizon. Try a starting field and see whether the other views would fit. This preview does not move the mount or measure polar alignment.
+Use **Settings → Horizon and sky visibility…** to [plan three views for polar alignment](MANUAL.md#plan-three-views-from-your-site). Drag the sides of a balcony opening and draw or import a railing and roof. Choose the first view and slide the start time to see whether all three would fit. This preview does not move the mount or measure polar alignment.
 
-In **Settings → Configure plate solving…**, choose ASTAP or Watney and optionally let the other solver try if the first fails. [Test a star field](MANUAL.md#plate-solve-a-star-field) in Preview to check where the camera points. SeleneWatch can try different exposures and restore the original one. This check sends no mount commands.
+In **Settings → Configure plate solving…**, choose ASTAP or Watney and optionally let the other solver try if the first fails. [Test a star field](MANUAL.md#plate-solve-a-star-field) in Preview to check where the camera points. SeleneWatch can try different exposures and restore the original one. Click **ⓘ** in either window for help.
 
 Keeping a lunar region or a planet centred for hours usually fails with standard star guiders—there are no guide stars on the Moon, and the Moon moves at its own rate against the stars. SeleneWatch guides directly on the main camera's live stream instead.
 

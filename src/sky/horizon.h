@@ -31,6 +31,9 @@ struct Horizon
     Profile lower, upper;
     std::vector<BlockedSector> sectors;
     double margin = 2;
+    // Visible clockwise interval, in whole degrees. The default opens
+    // the full circle. Reversing the ends keeps the view across north.
+    int fromAz = 0, toAz = 360;
 
     [[nodiscard]] SkyOpening opening(double azimuth, double padding) const;
     [[nodiscard]] static QString pairs(const Profile& profile);
@@ -38,10 +41,12 @@ struct Horizon
 };
 
 [[nodiscard]] bool validHorizonSite(const ObservingSite& site);
-// One pair per line, with optional # comments. Import requires two rows.
+// One pair per line, with optional # comments.
 // An invalid draft has no usable horizon.
 [[nodiscard]] std::optional<Horizon> parseHorizon(QString lower, QString upper, QString sectors,
-    double margin, QString& error, bool importing = false);
+    double margin, QString& error);
+// The same two-column file can describe either edge. Require two rows.
+[[nodiscard]] std::optional<Horizon::Profile> importHorizonEdge(QString text, QString& error);
 [[nodiscard]] std::optional<Horizon> loadHorizon(const ObservingSite& site, QString& error);
 [[nodiscard]] bool saveHorizon(const ObservingSite& site, const Horizon& horizon);
 

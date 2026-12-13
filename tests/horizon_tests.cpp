@@ -1,15 +1,21 @@
 #include "ui/horizon_dialog.h"
 
 #include <QtCore/QSettings>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QTimer>
 #include <QtGui/QFontDatabase>
 #include <QtTest/QTest>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QDoubleSpinBox>
+#include <QtWidgets/QFileDialog>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QSlider>
 #include <QtWidgets/QTabWidget>
 
 #include <cmath>
@@ -26,7 +32,9 @@ private slots:
     void importAndInterpolate()
     {
         QString error;
-        auto h = parseHorizon("# Az Alt\r\n 0 14\n 5\t69 # wall\n350 20\n360 14\n", {}, {}, 0, error, true);
+        const auto edge = importHorizonEdge("# Az Alt\r\n 0 14\n 5\t69 # wall\n350 20\n360 14\n", error);
+        QVERIFY2(edge, qPrintable(error));
+        auto h = parseHorizon(Horizon::pairs(*edge), {}, {}, 0, error);
         QVERIFY2(h, qPrintable(error));
         QCOMPARE(h->lower.size(), size_t{3});
         QCOMPARE(h->opening(355, 0).lower, 17.);
@@ -35,7 +43,7 @@ private slots:
         for (auto bad : {"", "# empty", "5 10", "0 30\n360 40", "1 NaN\n2 3", "0 10\n1 2 3",
                          "-1 2\n0 3", "20 20\n361 0", "1 91\n3 40", "0 14\n4 3\ntruncated"})
         {
-            QVERIFY(!parseHorizon(bad, {}, {}, 2, error, true));
+            QVERIFY(!importHorizonEdge(bad, error));
             QVERIFY(!error.isEmpty());
         }
         QVERIFY(!parseHorizon({}, {}, "10 10", 2, error));
@@ -64,6 +72,18 @@ private slots:
         QCOMPARE(peak->opening(9, 2).obstruction(50), "No opening");
         const auto all = parseHorizon({}, {}, "0 360", 0, error);
         QVERIFY(all && all->opening(180, 0).blocked);
+        Horizon balcony;
+        balcony.fromAz = 315;
+        balcony.toAz = 45;
+        for (int az : {0, 360, 42, 318}) QVERIFY(!balcony.opening(az, 2).blocked);
+        for (int az : {43, 45, 180, 315, 317}) QVERIFY(balcony.opening(az, 2).blocked);
+        balcony.fromAz = 0;
+        QVERIFY(!balcony.opening(15, 2).blocked);
+        QVERIFY(balcony.opening(359, 2).blocked);
+        balcony.fromAz = 60;
+        balcony.toAz = 360;
+        QVERIFY(balcony.opening(1, 2).blocked);
+        QVERIFY(!balcony.opening(357, 2).blocked);
     }
 
     void localDirections()
@@ -94,6 +114,28 @@ private slots:
         QVERIFY(polar.spacing < .001);
     }
 
+    void earlierSiteSettings()
+    {
+        ObservingSite site;
+        site.latitudeDeg = -30;
+        site.longitudeDeg = 50;
+        QVERIFY(saveHorizon(site, {}));
+        QSettings settings;
+        const auto key = settings.allKeys().first();
+        const QJsonArray earlier{"0 25", "0 60", "225 315", 3};
+        settings.setValue(key, QJsonDocument(earlier).toJson());
+        QString error;
+        const auto h = loadHorizon(site, error);
+        QVERIFY(h && h->fromAz == 0 && h->toAz == 360);
+        QVERIFY(h->opening(270, 0).blocked);
+        QCOMPARE(h->opening(90, h->margin).lower, 28.);
+        auto bad = earlier;
+        bad.append(-1);
+        bad.append(180);
+        settings.setValue(key, QJsonDocument(bad).toJson());
+        QVERIFY(!loadHorizon(site, error));
+    }
+
     void editor()
     {
         ObservingSite site;
@@ -113,6 +155,17 @@ private slots:
         auto* lower = dialog.findChild<QPlainTextEdit*>("lowerEdge");
         auto* save = dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save);
         QVERIFY(chart && tabs && lower && save);
+        QVERIFY(tabs->tabText(0).contains("polar alignment"));
+        auto* delay = dialog.findChild<QSpinBox*>("startDelay");
+        auto* slider = dialog.findChild<QSlider*>("startDelaySlider");
+        QVERIFY(delay && slider);
+        slider->setValue(720);
+        QCOMPARE(delay->value(), 720);
+        delay->setValue(1440);
+        QCOMPARE(slider->value(), 1440);
+        slider->setValue(0);
+        QCOMPARE(delay->value(), 0);
+        QVERIFY(!dialog.findChild<QDoubleSpinBox*>("trialStep")->whatsThis().isEmpty());
         QTest::mouseClick(chart, Qt::LeftButton, Qt::NoModifier, chart->rect().center());
         QVERIFY(dialog.findChild<QDoubleSpinBox*>("trialAzimuth")->value() > 150);
         tabs->setCurrentIndex(1);
@@ -122,20 +175,70 @@ private slots:
         QVERIFY(!save->isEnabled());
         QVERIFY(dialog.findChild<QLabel*>("fieldSummary")->text().isEmpty());
         lower->setPlainText("0 25\n90 25\n115 42\n125 25\n220 25");
-        dialog.findChild<QPlainTextEdit*>("upperEdge")->setPlainText("0 60");
+        auto* upper = dialog.findChild<QPlainTextEdit*>("upperEdge");
+        auto* boundary = dialog.findChild<QComboBox*>("horizonBoundary");
+        auto* importButton = dialog.findChild<QPushButton*>("importEdge");
+        QVERIFY(upper && boundary && importButton);
+        boundary->setCurrentIndex(1);
+        QVERIFY(importButton->isVisible() && importButton->text().contains("upper"));
+        QTemporaryDir directory;
+        QFile file(directory.filePath("roof.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("0 60\n360 60\n");
+        file.close();
+        QTimer::singleShot(0, [&] {
+            auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if (!picker) return;
+            picker->selectFile(file.fileName());
+            static_cast<QDialog*>(picker)->accept();
+        });
+        importButton->click();
+        QCOMPARE(upper->toPlainText().trimmed(), "0 60");
+        QVERIFY(lower->toPlainText().contains("115 42"));
+        boundary->setCurrentIndex(2);
+        QVERIFY(importButton->isHidden());
         dialog.findChild<QPlainTextEdit*>("sectors")->setPlainText("225 315\n350 10");
         dialog.findChild<QDoubleSpinBox*>("skyMargin")->setValue(3);
+        auto* from = dialog.findChild<QSpinBox*>("visibleFrom");
+        auto* to = dialog.findChild<QSpinBox*>("visibleTo");
+        QVERIFY(from && to);
+        auto drag = [chart](bool start, int dx) {
+            const QPoint handle(start ? 40 : chart->width()-25, 16 + qRound((chart->height()-49) * (start ? 0.35 : 0.65)));
+            QTest::mousePress(chart, Qt::LeftButton, Qt::NoModifier, handle);
+            QTest::mouseMove(chart, handle + QPoint(dx, 0));
+            QTest::mouseRelease(chart, Qt::LeftButton, Qt::NoModifier, handle + QPoint(dx, 0));
+        };
+        drag(true, 90);
+        drag(false, -155);
+        QVERIFY(from->value() > 0 && to->value() < 360);
+        QCOMPARE(dialog.findChild<QPlainTextEdit*>("sectors")->toPlainText(), "225 315\n350 10");
+        to->setValue(from->value());
+        QVERIFY(!save->isEnabled());
+        dialog.findChild<QPushButton*>("allAzimuths")->click();
+        QCOMPARE(from->value(), 0);
+        QCOMPARE(to->value(), 360);
+        from->setValue(45);
+        to->setValue(160);
+        boundary->setCurrentIndex(0);
         QVERIFY(save->isEnabled());
+        dialog.findChild<QDoubleSpinBox*>("trialAzimuth")->setValue(90);
+        dialog.findChild<QDoubleSpinBox*>("trialAltitude")->setValue(35);
         const auto folder = qEnvironmentVariable("SELENEWATCH_HORIZON_SHOTS");
         if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder + "/edit.png"));
         tabs->setCurrentIndex(0);
-        dialog.findChild<QDoubleSpinBox*>("trialAzimuth")->setValue(90);
-        dialog.findChild<QDoubleSpinBox*>("trialAltitude")->setValue(35);
         if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder + "/plan.png"));
         QVERIFY(loadHorizon(site, error)->lower.empty());
         save->click();
-        QCOMPARE(dialog.result(), QDialog::Accepted);
+        QVERIFY(dialog.isVisible() && !save->isEnabled());
+        from->setValue(50);
+        QVERIFY(save->isEnabled());
+        save->click();
+        to->setValue(175);
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Close)->click();
+        QVERIFY(!dialog.isVisible());
         HorizonDialog reopened(site, {});
+        QCOMPARE(reopened.findChild<QSpinBox*>("visibleFrom")->value(), 50);
+        QCOMPARE(reopened.findChild<QSpinBox*>("visibleTo")->value(), 160);
         reopened.findChild<QPlainTextEdit*>("lowerEdge")->clear();
         reopened.reject();
         site.focalLengthMm = 1500;
@@ -157,6 +260,8 @@ private slots:
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
+    app.setAttribute(Qt::AA_DontUseNativeDialogs);
+    QFontDatabase::addApplicationFont("C:/Windows/Fonts/seguisym.ttf");
     const int font = QFontDatabase::addApplicationFont("C:/Windows/Fonts/segoeui.ttf");
     if (font >= 0) app.setFont(QFont(QFontDatabase::applicationFontFamilies(font).front(), 9));
     QTemporaryDir root;
