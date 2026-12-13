@@ -55,6 +55,8 @@ struct GuideStatus
     bool mountNotResponding{false};
     // Last fresh simulator position during a setup turn, cleared on exit.
     std::optional<MountPointing> setupPosition;
+    // Nonzero only for a connected setup simulator. Never a chosen driver.
+    std::uint64_t setupConnection = 0;
 
     GuideMode mode{GuideMode::Idle};
     std::string calibrationProgress;
@@ -148,10 +150,13 @@ public:
     // Any thread. The factory runs on the guide thread.
     void requestConnect(MountFactory factory);
     void requestDisconnect();
+    // An empty factory releases only the specified simulator connection.
+    // Opening never replaces another connection. An empty reply means success.
+    [[nodiscard]] std::future<QString> requestSimulatorLink(MountFactory open, std::uint64_t release = 0);
     // One idle, read-only snapshot on the owning thread. Poll the future
     // without blocking the GUI. A failed driver read rethrows on get().
     [[nodiscard]] std::future<MountPointing> requestPointing();
-    // Simulator harness only. A single relative RA turn in degrees, west
+    // Simulator only. A single relative RA turn in degrees, west
     // positive. No queue, no implicit retries. Poll the returned future.
     [[nodiscard]] std::future<SetupResult> requestSetupTurn(MountPointing approved, double westDeg);
     // Only the first move from simulated pole home may change declination.
@@ -166,7 +171,8 @@ public:
     void setTolerance(double pixels);
     void setGiveUpTolerance(double pixels);
     void setCorrectionTuning(double gain, int maxPulseMs);
-    // Any thread. Ends calibration or guiding with the reason (safety rules 1 and 8).
+    // At a stream boundary, before the next source can offer frames. Ends
+    // calibration or guiding and expires the previous stream's setup veto.
     void endGuiding(std::string reason);
     // Any thread. Feature-32: how long a lost lock is searched for before it
     // is given up, which ends guiding (and so a guided session).
@@ -197,6 +203,15 @@ private:
         std::promise<SetupResult> reply;
     };
 
+    // One asynchronous simulator connect or conditional disconnect on the
+    // guide thread. Opening and releasing are mutually exclusive.
+    struct SimulatorLink
+    {
+        MountFactory open;
+        std::uint64_t release;
+        std::promise<QString> reply;
+    };
+
     struct Requests
     {
         std::optional<LockRegion> lock;
@@ -206,6 +221,7 @@ private:
         bool disconnect{false};
         std::optional<std::promise<MountPointing>> pointing;
         std::optional<SetupRequest> setup;
+        std::optional<SimulatorLink> simulator;
         bool calibrate{false};
         bool discardCalibration{false};
         std::optional<bool> guide;

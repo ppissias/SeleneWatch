@@ -27,6 +27,7 @@ public:
 
 signals:
     void polarRequested(const PolarPlan& plan);
+    void simulatorRequested(const PolarPlan& plan);
     void mountPositionRequested();
     void connectMountRequested();
     void configureSolverRequested();
@@ -54,5 +55,5 @@ private:
     QSpinBox *pressure_, *temperature_;
     QLabel *time_, *message_, *summary_, *hint_, *spacing_;
     QDialogButtonBox* buttons_;
-    QPushButton *manual_, *simulate_;
+    QPushButton *manual_, *simulate_, *automatic_;
 };

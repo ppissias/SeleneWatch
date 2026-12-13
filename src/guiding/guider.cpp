@@ -82,6 +82,11 @@ void Guider::shutdown()
     {
         std::lock_guard lock(mutex_);
         shuttingDown_ = true;
+        if (requests_.simulator)
+        {
+            requests_.simulator->reply.set_value("Shutting down.");
+            requests_.simulator.reset();
+        }
         if (requests_.setup)
         {
             requests_.setup->reply.set_value({SetupResult::State::Refused,"Shutting down."});
@@ -176,8 +181,24 @@ std::future<MountPointing> Guider::requestPointing()
 
 bool Guider::Requests::conflictsWithSetup() const
 {
-    return connect || disconnect || calibrate || guide || lock || unlock || end || stopTracking ||
+    return connect || disconnect || simulator || calibrate || guide || lock || unlock || end || stopTracking ||
         watchSnapshot || discontinuity || discardCalibration || pointing;
+}
+
+std::future<QString> Guider::requestSimulatorLink(MountFactory open, std::uint64_t release)
+{
+    SimulatorLink request{std::move(open),release,{}};
+    auto reply = request.reply.get_future();
+    std::lock_guard lock(mutex_);
+    if (shuttingDown_ || setupBusy_ || requests_.simulator || bool(request.open) == bool(release) ||
+        (request.open && (requests_.conflictsWithSetup() || monitoring_.load())))
+        request.reply.set_value("Wait for Guiding and any pending mount requests to finish.");
+    else
+    {
+        requests_.simulator.emplace(std::move(request));
+        wake_.notify_one();
+    }
+    return reply;
 }
 
 std::future<SetupResult> Guider::requestSetupTurn(MountPointing approved, double westDeg)
@@ -288,6 +309,7 @@ void Guider::endGuiding(std::string reason)
 {
     {
         std::lock_guard lock(mutex_);
+        monitoring_ = false;
         requests_.end = std::move(reason);
         requests_.calibrate = false;
         requests_.guide.reset();
@@ -331,6 +353,7 @@ void Guider::publish()
         guide.mountConnected = mount_ != nullptr;
         guide.mount = mountState_;
         guide.setupPosition = setupPosition_;
+        guide.setupConnection = mount_ && mount_->setupMotion() ? setupConnection_ : 0;
         guide.mountError = mountError_;
         guide.mode = mode_;
         guide.calibrationProgress = calibrator_ ? calibrator_->progress() : std::string{};
@@ -679,6 +702,34 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
 
 void Guider::handleMountRequests(Requests& requests, bool recording)
 {
+    if (requests.simulator)
+    {
+        auto& link = *requests.simulator;
+        QString issue;
+        if (link.open)
+        {
+            if (mount_ || recording || monitoring_.load() || tracker_.active() || mode_ != GuideMode::Idle ||
+                requests.connect || requests.disconnect || requests.calibrate || requests.guide || requests.lock)
+                issue = "Stop guiding and disconnect the existing mount in Guiding before using the simulator.";
+            else
+            {
+                connectMount([&link]() -> std::unique_ptr<Mount> {
+                    auto simulator = link.open();
+                    if (!simulator || !simulator->setupMotion())
+                        throw std::runtime_error("Only the dedicated setup simulator can connect here.");
+                    return simulator;
+                },false);
+                if (!mount_) issue = QString::fromStdString(mountError_);
+            }
+        }
+        else if (mount_ && mount_->setupMotion() && link.release == setupConnection_)
+        {
+            disconnectMount(false);
+            if (!mountError_.empty()) issue = QString::fromStdString(mountError_);
+        }
+        publish();
+        link.reply.set_value(issue);
+    }
     if (requests.discardCalibration)
     {
         stopActivity("Polar alignment requires a fresh calibration.", recording);
@@ -1016,7 +1067,7 @@ void Guider::run(std::stop_token stopToken)
                     || requests_.disconnect || requests_.calibrate || requests_.guide || requests_.tolerance
                     || requests_.giveUpTolerance || requests_.gain || requests_.maxPulseMs || requests_.end
                     || requests_.lostAfter || requests_.stopTracking || requests_.watchSnapshot || requests_.pointing
-                    || requests_.setup;
+                    || requests_.setup || requests_.simulator;
             };
             // With a mount, the guider also wakes to follow pulses and read the mount's state.
             if (mount_) wake_.wait_for(lock, stopToken, std::chrono::milliseconds{100}, ready);
@@ -1032,6 +1083,7 @@ void Guider::run(std::stop_token stopToken)
             requests.disconnect = std::exchange(requests_.disconnect, false);
             requests.pointing = std::exchange(requests_.pointing, std::nullopt);
             requests.setup = std::exchange(requests_.setup, std::nullopt);
+            requests.simulator = std::exchange(requests_.simulator, std::nullopt);
             requests.calibrate = std::exchange(requests_.calibrate, false);
             requests.discardCalibration = std::exchange(requests_.discardCalibration, false);
             requests.guide = std::exchange(requests_.guide, std::nullopt);
@@ -1040,6 +1092,9 @@ void Guider::run(std::stop_token stopToken)
             requests.gain = std::exchange(requests_.gain, std::nullopt);
             requests.maxPulseMs = std::exchange(requests_.maxPulseMs, std::nullopt);
             requests.end = std::exchange(requests_.end, std::nullopt);
+            // Keep the copied recording flag for this final frame and end
+            // message. Later setup does not inherit a finished recording.
+            if (requests.end && !monitoring_.load()) recording_ = false;
             requests.lostAfter = std::exchange(requests_.lostAfter, std::nullopt);
             requests.stopTracking = std::exchange(requests_.stopTracking, false);
             requests.watchSnapshot = std::exchange(requests_.watchSnapshot, false);

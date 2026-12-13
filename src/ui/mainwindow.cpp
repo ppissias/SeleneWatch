@@ -36,6 +36,7 @@
 #include "ui/site_dialog.h"
 #include "ui/horizon_dialog.h"
 #include "ui/polar_alignment_dialog.h"
+#include "ui/polar_sequence_dialog.h"
 #include "mounts/polar_turn.h"
 #include "ui/plate_solve_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
@@ -2789,6 +2790,23 @@ void MainWindow::openPolarAlignment()
             dialog.reject();
         });
         connect(&dialog, &HorizonDialog::mountPositionRequested, this, [&] { readMountPosition(dialog); });
+        connect(&dialog, &HorizonDialog::simulatorRequested, this, [&](const PolarPlan& plan) {
+            if (polar_ || plateSolve_ || connecting) return;
+            const auto site = savedSite();
+            auto unavailable = [this,site]() -> QString {
+                if (site != savedSite()) return "Site changed. Close the planner and make a new plan.";
+                if (session_->schedule() || startWhenRead_ || session_->recordingStartPending() ||
+                    !session_->finishingWork().isEmpty() || mountStartBlocked() || autoTuneMeasuring() ||
+                    (session_->mode() != Session::Mode::Stopped && !session_->cameraSettingsEditable()))
+                    return "Finish observing, recording and scheduled work before using the simulator.";
+                return {};
+            };
+            PolarSequenceDialog run(plan,session_->guider(),&AscomMount::setupSimulator,unavailable,&dialog);
+            polar_ = &run;
+            run.exec();
+            polar_ = nullptr;
+            equipment();
+        });
         connect(&dialog, &HorizonDialog::polarRequested, this, [&](const PolarPlan& plan) {
             manualPolarAlignment(plan, &dialog);
             solver();

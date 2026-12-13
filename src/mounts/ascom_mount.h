@@ -26,7 +26,7 @@ class AscomMount final : public Mount
 {
 public:
     explicit AscomMount(std::string progId);
-    // Test harness only. Never accepts an observer-selected driver.
+    // Dedicated simulator runs only. Never accepts an observer-selected driver.
     [[nodiscard]] static std::unique_ptr<AscomMount> setupSimulator();
     ~AscomMount() override;
 

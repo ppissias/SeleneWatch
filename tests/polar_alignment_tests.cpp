@@ -1,6 +1,7 @@
 #include "ui/polar_alignment_dialog.h"
 #include "ui/polar_projection.h"
 #include "ui/polar_rehearsal_dialog.h"
+#include "ui/polar_sequence_dialog.h"
 #include "ui/horizon_dialog.h"
 #include "guiding/guider.h"
 #include "mounts/ascom_mount.h"
@@ -491,6 +492,108 @@ private slots:
         rejected([](auto& v) { v.equatorialSystem = 2; });
         rejected([](auto& v) { v.utc += 1h; });
         QVERIFY(!turn.observe(reading,instant+10s).isEmpty());
+    }
+
+    void automaticSetupBlocked()
+    {
+        QTemporaryDir directory;
+        QObject context;
+        EventWriter writer(&context,directory.path(),size_t{1} << 20,{});
+        Guider guider(writer,{});
+        int connections = 0;
+        auto unavailable = [] { return QString("Observing in progress."); };
+        auto factory = [&]() -> std::unique_ptr<Mount> {
+            ++connections;
+            throw std::runtime_error("No simulator installed.");
+        };
+        PolarSequenceDialog blocked(balcony(),guider,factory,unavailable);
+        auto* action = blocked.findChild<QPushButton*>("sequenceAction");
+        QVERIFY(action && !action->isEnabled());
+        action->click();
+        QCOMPARE(connections,0);
+        PolarSequenceDialog missing(balcony(),guider,factory,[] { return QString{}; });
+        missing.show();
+        auto* connectButton = missing.findChild<QPushButton*>("sequenceAction");
+        QVERIFY(!connectButton->isDefault() && connectButton->isEnabled());
+        QVERIFY(!missing.findChild<QPushButton*>("sequenceStop")->isEnabled());
+        connectButton->click();
+        QTRY_VERIFY(missing.findChild<QLabel*>("sequenceStatus")->text().contains("No simulator"));
+        QCOMPARE(connections,1);
+        QVERIFY(!guider.status().guide.mountConnected);
+        missing.reject();
+        QVERIFY(!missing.isVisible());
+    }
+
+    // Isolated, opt-in GUI test on the dedicated EQMOD simulator. A fixture
+    // sets tracking at home. No physical driver, camera or selected settings.
+    void eqmodAssistant()
+    {
+        const auto mode = qEnvironmentVariable("SELENEWATCH_EQMOD_ASSISTANT_TEST");
+        if (mode != "run" && mode != "stop" && mode != "close") QSKIP("Optional EQMOD simulator UI");
+        QTemporaryDir directory;
+        QObject context;
+        EventWriter writer(&context,directory.path(),size_t{1} << 20,{});
+        Guider guider(writer,{});
+        const PolarPlan plan{40,0,trialField({0,80},40,-70,0s),15,1min,3min,{}, {0,10}};
+        PolarSequenceDialog dialog(plan,guider,&AscomMount::setupSimulator,[] { return QString{}; });
+        dialog.show();
+        auto* action = dialog.findChild<QPushButton*>("sequenceAction");
+        auto* confirm = dialog.findChild<QCheckBox*>("sequenceConfirm");
+        auto* stop = dialog.findChild<QPushButton*>("sequenceStop");
+        auto* status = dialog.findChild<QLabel*>("sequenceStatus");
+        auto* log = dialog.findChild<QPlainTextEdit*>("sequenceLog");
+        auto* each = dialog.findChild<QCheckBox*>("sequenceAsk");
+        QVERIFY(each->isChecked() && !confirm->isChecked() && !stop->isEnabled());
+        action->click();
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.setupConnection,10000);
+        QTRY_VERIFY_WITH_TIMEOUT(confirm->isEnabled(),10000);
+        QVERIFY(!action->isEnabled());
+        if (mode != "run") each->click();
+        confirm->click();
+        QTRY_VERIFY(action->isEnabled());
+        action->click();
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mount.slewing,10000);
+        QVERIFY(stop->isEnabled());
+        QTRY_COMPARE(dialog.findChild<QLabel*>("sequenceView1")->text(),QString("Slewing"));
+        const auto folder = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
+        if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder+"/automatic-moving.png"));
+        if (mode == "close")
+        {
+            dialog.close();
+            QVERIFY(dialog.isVisible());
+        }
+        else if (mode == "stop")
+        {
+            stop->click();
+            QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Standstill confirmed"),10000);
+            QVERIFY(!guider.status().guide.mount.slewing);
+            QVERIFY(!log->toPlainText().contains("accepted"));
+            dialog.reject();
+        }
+        else
+        {
+            QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled() || !stop->isEnabled(),70000);
+            QVERIFY2(action->text().contains("view 2"),qPrintable(log->toPlainText()));
+            dialog.findChild<QCheckBox*>("sequenceMiss")->click();
+            action->click();
+            QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled() || !stop->isEnabled(),30000);
+            QVERIFY2(action->text().contains("Retry"),qPrintable(log->toPlainText()));
+            if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder+"/automatic-retry.png"));
+            action->click();
+            QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled() || !stop->isEnabled(),10000);
+            QVERIFY2(action->text().contains("view 3"),qPrintable(log->toPlainText()));
+            action->click();
+            QTRY_VERIFY_WITH_TIMEOUT(!stop->isEnabled(),30000);
+            QVERIFY2(status->text().contains("Simulation complete"),qPrintable(log->toPlainText()));
+            QVERIFY(action->isHidden());
+            if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder+"/automatic-complete.png"));
+            QCOMPARE(log->toPlainText().count("accepted"),3);
+            QCOMPARE(log->toPlainText().count("starting slew"),3);
+            QCOMPARE(guider.status().guide.pulses,0);
+            dialog.reject();
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog.isVisible(),12000);
+        QVERIFY(!guider.status().guide.mountConnected);
     }
 
     // Optional integration check. An external test controller owns the

@@ -299,7 +299,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     tabs_->addTab(trial, "Plan polar alignment");
     auto* intro = paragraph("Click to place view 1. Numbers mark planned star fields. Make equal turns about the "
         "right ascension (RA) axis between solves.");
-    intro->setToolTip("Keep declination and camera attachment unchanged. You make the turns. No mount commands.");
+    intro->setToolTip("Keep declination and camera attachment unchanged. Automatic moves are available only in the EQMOD simulator.");
     addHelpLink(intro, intro);
     form->addRow(intro);
     auto angle = [](const char* name, double max, double value) {
@@ -424,7 +424,16 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     form->addRow("Local air", air);
     spacing_ = paragraph();
     form->addRow(spacing_);
-    form->addRow(paragraph("For live measurements choose Now and point at view 1 yourself. Rehearsal uses a simulated mount."));
+    form->addRow(paragraph("Choose Now for live measurements or the EQMOD simulator. Rehearsal also works at a future time."));
+    automatic_ = new QPushButton("Automatic alignment · EQMOD simulator…");
+    automatic_->setObjectName("automaticPolar");
+    automatic_->setAutoDefault(false);
+    automatic_->setToolTip("Test automatic moves from home with the installed EQMOD simulator and simulated star fields. "
+        "Leave Guiding disconnected. No camera or physical telescope is used.");
+    form->addRow(automatic_);
+    connect(automatic_, &QPushButton::clicked, this, [this] {
+        if (chart_->draft && !delay_->value()) emit simulatorRequested(plan());
+    });
     manual_ = new QPushButton("Manual polar alignment…");
     manual_->setObjectName("manualPolar");
     manual_->setAutoDefault(false);
@@ -561,7 +570,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     message_->setObjectName("horizonMessage");
     footer->addWidget(message_, 1);
     footer->addWidget(buttons_);
-    layout->addWidget(paragraph("Check site and time. No automatic movement, path or collision checks. Never point near the Sun."));
+    layout->addWidget(paragraph("Check site, time and physical clearance. Only the simulator can move automatically. Never point near the Sun."));
     layout->addLayout(footer);
     installControlHelp(this);
     readDraft();
@@ -646,6 +655,7 @@ void HorizonDialog::preview()
     const QString format = "ddd d MMM yyyy  HH:mm:ss";
     time_->setText("Start    " + utc.toLocalTime().toString(format) + " local     /     " + utc.toString(format) + " UTC");
     manual_->setEnabled(chart_->draft && !delay_->value() && fromAz_->value() != toAz_->value());
+    automatic_->setEnabled(manual_->isEnabled());
     simulate_->setEnabled(chart_->draft && fromAz_->value() != toAz_->value());
     suggest_->setEnabled(simulate_->isEnabled());
     if (!chart_->draft) return;

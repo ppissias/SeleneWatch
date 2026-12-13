@@ -247,6 +247,8 @@ private slots:
         HorizonDialog reopened(site, {});
         reopened.findChild<QSpinBox*>("startDelay")->setValue(60);
         auto* manual = reopened.findChild<QPushButton*>("manualPolar");
+        auto* automatic = reopened.findChild<QPushButton*>("automaticPolar");
+        QVERIFY(automatic && !automatic->isEnabled());
         QVERIFY(!manual->isEnabled() && reopened.findChild<QPushButton*>("simulatePolar")->isEnabled());
         reopened.setEquipment("Connected · Test driver",true,true);
         QVERIFY(reopened.findChild<QLabel*>("polarMountStatus")->text().contains("Test driver"));
@@ -254,6 +256,16 @@ private slots:
         connect(&reopened,&HorizonDialog::mountPositionRequested,&reopened,[&] { reopened.useMountPosition({110,30}); });
         reopened.findChild<QPushButton*>("useMountPosition")->click();
         QVERIFY(manual->isEnabled());
+        QVERIFY(automatic->isEnabled());
+        bool requested = false;
+        connect(&reopened,&HorizonDialog::simulatorRequested,&reopened,[&](const PolarPlan& plan) {
+            requested = true;
+            QCOMPARE(plan.first.azimuth,110.);
+            QCOMPARE(plan.first.altitude,30.);
+            QCOMPARE(plan.horizon.fromAz,50);
+        });
+        automatic->click();
+        QVERIFY(requested);
         QCOMPARE(reopened.findChild<QDoubleSpinBox*>("trialAzimuth")->value(),110.);
         QCOMPARE(reopened.findChild<QDoubleSpinBox*>("trialAltitude")->value(),30.);
         QCOMPARE(reopened.findChild<QSpinBox*>("visibleFrom")->value(), 50);

@@ -243,6 +243,39 @@ private slots:
         }
     }
 
+    void simulatorConnection()
+    {
+        Fixture f;
+        auto create = [&f]{ return std::make_unique<TestMount>(f.script); };
+        f.script.fault = Script::Sequence;
+        f.guider.offer({},true);
+        QVERIFY(!f.guider.requestSimulatorLink(create).get().isEmpty());
+        f.guider.endGuiding("Stream stopped.");
+        // A read on the guide thread drains the stream-end request first.
+        f.guider.requestPointing().wait();
+        QVERIFY(f.guider.requestSimulatorLink(create).get().isEmpty());
+        const auto first = f.guider.status().guide.setupConnection;
+        QVERIFY(first);
+        QVERIFY(!f.guider.requestSimulatorLink(create).get().isEmpty());
+        QCOMPARE(f.script.disconnected.load(),0);
+        QVERIFY(f.guider.requestSimulatorLink({},first).get().isEmpty());
+        QCOMPARE(f.script.disconnected.load(),1);
+        QVERIFY(f.guider.requestSimulatorLink(create).get().isEmpty());
+        QVERIFY(f.guider.requestSimulatorLink({},first).get().isEmpty());
+        QCOMPARE(f.script.disconnected.load(),1);
+        const auto second = f.guider.status().guide.setupConnection;
+        QVERIFY(second && first != second);
+        QVERIFY(f.guider.requestSimulatorLink({},second).get().isEmpty());
+        f.script.fault = Script::NoAccess;
+        QVERIFY(!f.guider.requestSimulatorLink(create).get().isEmpty());
+        QVERIFY(!f.guider.status().guide.mountConnected);
+        f.start(Script::NoAccess);
+        QVERIFY(!f.guider.requestSimulatorLink(create).get().isEmpty());
+        QVERIFY(f.guider.status().guide.mountConnected);
+        QCOMPARE(f.script.disconnected.load(),2);
+        QCOMPARE(f.script.sent.load(),0);
+    }
+
     void homeRoute()
     {
         Fixture f;

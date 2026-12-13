@@ -171,7 +171,7 @@ By default the numbers **1, 2 and 3** mark the centres of three possible camera 
 
 ![Example balcony in the planner with the third field inside the roof margin](docs/images/manual-horizon.png)
 
-*Window test with a fictitious site and balcony. The blue handles leave a view from 45° to 160°. With a 3° margin below a 60° roof, field 3 at 58.1° is too high. The Sun is up, so live alignment is unavailable.*
+*Window test with a fictitious site and balcony. The blue handles leave a view from 45° to 160°. With a 3° margin below a 60° roof, field 3 at 58.1° is too high.*
 
 **Import lower edge…** or **Import upper edge…** replaces only the selected draft list. Both use the [N.I.N.A. custom horizon format](https://nighttime-imaging.eu/docs/develop/site/tabs/options/general.html). For a roof, enter the highest visible altitude at each azimuth. Use a text file up to 256 KiB with at least two rows of azimuth and altitude separated by spaces or tabs. Each list holds up to 4,096 pairs. Text after `#` is ignored. If you include both 0° and 360°, give them the same height. Review the chart before saving.
 
@@ -204,6 +204,21 @@ Check the destinations. Press **Start simulated moves** to approve the first ste
 ![Simulated polar alignment rehearsal](docs/images/manual-polar-rehearsal.png)
 
 *Simulated northern mount after travel from home and the first solve. The simulation is waiting for approval before the first of two 15° westward turns. No camera or mount is connected.*
+
+#### Try automatic alignment with EQMOD Simulator
+
+Use **Automatic alignment · EQMOD simulator…** to practise the sequence with the separately installed ASCOM driver **EQMOD_SIM.Telescope**. The assistant generates a star position from each settled simulator reading. It uses no camera, ASTAP or Watney. **Do not adjust a physical mount from the simulated result.**
+
+1. Finish any observing or scheduled work. Leave the mount disconnected in Guiding. Check that the simulator’s site matches **Site and instrument…** and that the PC clock is correct. The assistant never replaces an existing connection or changes your saved driver.
+2. Set **Start in** to **Now**. Pick a clear first field on the same side of the meridian as simulator home. Check that the horizon allows travel from the pole as well as the later turns. The simulator run requires the Sun to stay more than 6° below the horizon. For daytime practice or a balcony that hides home, use **Rehearse moves…** instead.
+3. Click **Automatic alignment · EQMOD simulator…**, then **Connect EQMOD simulator**. In the EQMOD Simulator window, unpark at home and turn on sidereal tracking. Home means counterweights down with the telescope pointing at the celestial pole. Check the site, UTC and planned centres. If the first approach is blocked, return to the plan and choose a different field.
+4. Tick the confirmation and press **Start polar alignment**. This approves the first slew. Leave **Ask before each slew** selected to review each subsequent move. Clear it before starting to approve the entire plan. The table shows progress at each view. The simulator clock keeps running while you wait.
+5. To practise a failed solve, tick **Simulate a failed solve** before the next measurement. Click **Retry solve** to take another simulated exposure at the same field. A changed connection or unexpected position requires a new plan.
+6. **STOP** cancels the sequence. During a slew the assistant asks the simulator to stop and checks for standstill. Tracking is shown separately. If motion is unknown, check EQMOD Simulator. **Back to plan** disconnects the simulator. Return it to home in EQMOD before another run.
+
+![EQMOD Simulator paused after a deliberately failed synthetic solve](docs/images/manual-polar-simulator.png)
+
+*The installed EQMOD simulator reached view 2. The test deliberately missed one simulated solve. Retry takes a new measurement without repeating the slew.*
 
 #### Plate solve a star field
 
