@@ -154,6 +154,19 @@ void Guider::requestCalibration()
     wake_.notify_one();
 }
 
+void Guider::discardForPolarAlignment()
+{
+    {
+        std::lock_guard lock(mutex_);
+        requests_.discardCalibration = true;
+        requests_.unlock = true;
+        requests_.lock.reset();
+        requests_.calibrate = false;
+        requests_.guide.reset();
+    }
+    wake_.notify_one();
+}
+
 void Guider::requestGuiding(bool on)
 {
     {
@@ -458,6 +471,11 @@ void Guider::stopTracking(bool recording)
 
 void Guider::handleMountRequests(Requests& requests, bool recording)
 {
+    if (requests.discardCalibration)
+    {
+        stopActivity("Polar alignment requires a fresh calibration.", recording);
+        calibration_.reset();
+    }
     if (requests.end) stopActivity(*requests.end, recording);
     if (requests.lostAfter) tracker_.setSearchSeconds(*requests.lostAfter);
     if (requests.stopTracking) stopTracking(recording);
@@ -790,6 +808,7 @@ void Guider::run(std::stop_token stopToken)
             requests.connect = std::exchange(requests_.connect, std::nullopt);
             requests.disconnect = std::exchange(requests_.disconnect, false);
             requests.calibrate = std::exchange(requests_.calibrate, false);
+            requests.discardCalibration = std::exchange(requests_.discardCalibration, false);
             requests.guide = std::exchange(requests_.guide, std::nullopt);
             requests.tolerance = std::exchange(requests_.tolerance, std::nullopt);
             requests.giveUpTolerance = std::exchange(requests_.giveUpTolerance, std::nullopt);
@@ -871,7 +890,7 @@ void Guider::run(std::stop_token stopToken)
             mountError_ = error.what();
             stopActivity(std::string("Guiding failed: ") + error.what(), recording, true);
         }
-        if (changed || requests.connect || requests.disconnect || requests.calibrate || requests.guide || requests.tolerance
+        if (changed || requests.connect || requests.disconnect || requests.calibrate || requests.discardCalibration || requests.guide || requests.tolerance
             || requests.end || requests.stopTracking)
             publish();
     }

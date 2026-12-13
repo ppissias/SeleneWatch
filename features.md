@@ -15,7 +15,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-73 — Measure an area: a histogram for a box you draw, and the Moon's phase](#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase) | Read the earthshine, sunlit terrain or sky level on the area that matters, in every mode, without changing what the camera records | Proposed |
 | [Feature-75 — The clip overview reads the detector's own patches](#feature-75--the-clip-overview-reads-the-detectors-own-patches) | Take a clip's duration, motion and group from what the detector measured on each frame, instead of a second model learned from the clip alone | Proposed for the next release |
 | [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate flashes, test moving shadows and investigate both Sky watches | Flash and shadow comparisons recorded, field checks and Sky work open |
-| [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Preview solving, shared solver settings and site visibility planner implemented. Field trials, alignment and pointing open |
+| [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Local solvers, horizon planner and manual three-point alignment implemented. Field trials, supervised motion and Moon pointing open |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -719,6 +719,10 @@ The work below is proposed. Start with independent flash validation. Keep the pr
 ## Feature-78 — Polar alignment and pointing to the Moon
 
 *Proposed on 13 December 2026. A supervised setup assistant for the desktop, before observing starts.*
+
+**Phase 3, 13 December 2026.** [Session → Manual polar alignment…](MANUAL.md#manual-polar-alignment) uses the three numbered views in the current plan. The observer confirms each settled field and makes the two RA turns. Three fresh solves in live Preview give a total polar error and separate altitude and azimuth adjustments. Refresh at the third view after moving the base. Repeat with three new solves to verify. Starting clears guide lock and calibration. The assistant checks visibility at sampled positions, timing, spacing, turns, image orientation and scale. Failed or stale results cannot guide a new adjustment. No new mount commands were added.
+
+Simulated northern and southern fields with the pole hidden recovered the expected adjustments, including opposite east and west directions. A fake camera and solver exercised the Session workflow and exposure restoration. Live accuracy, camera timing, refraction and mount behaviour still need field tests. Automatic motion and Sync remain subject to the decision below.
 
 **Phase 2 follow-up, 13 December 2026.** **Edit horizon** now accepts separate lower and upper imports. Two handles set the visible azimuth range independently of blocked sectors, including openings across north. **Save horizon** keeps the window open. **Plan polar alignment** explains the three proposed camera views and adds a start delay slider. The planner and solver settings have clickable help. The view selection remains a preview until the alignment workflow is built.
 

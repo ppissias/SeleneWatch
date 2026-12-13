@@ -38,6 +38,8 @@ class QCheckBox;
 class QDialog;
 class PlateSolveDialog;
 struct PlateSolveSettings;
+struct PolarCapture;
+struct PolarPlan;
 class QCloseEvent;
 class QShowEvent;
 class QProgressDialog;
@@ -402,7 +404,9 @@ private:
 
     // Session notifications, on the GUI thread.
     void showLatestFrame();
-    void testPlateSolve(const PlateSolveSettings& settings, QWidget* parent);
+    void solvePreview(const PlateSolveSettings& settings, QWidget* parent, PolarCapture* capture = nullptr);
+    void manualPolarAlignment(const PolarPlan& plan, QWidget* parent);
+    QDialog* polar_ = nullptr;
     PlateSolveDialog* plateSolve_ = nullptr;
     void onCandidateStarted();
     void onClipWritten(const ClipWriteResult& result);

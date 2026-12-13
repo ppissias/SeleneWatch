@@ -1,0 +1,56 @@
+#pragma once
+
+#include "sky/horizon.h"
+#include "sky/plate_solve.h"
+
+#include <span>
+
+// Immutable snapshot of a manual plan. Angles in degrees, east longitude
+// positive. A positive step is west about the mechanical RA axis.
+struct PolarPlan
+{
+    double latitude, longitude;
+    SkyDirection first;
+    double step;
+    std::chrono::minutes interval, adjustment;
+    Horizon horizon;
+};
+
+// One solved live frame. Host arrival times are retained as captured.
+// A separate midpoint estimate subtracts half the read-back exposure.
+struct PolarSample
+{
+    StarSolution solution;
+    std::chrono::system_clock::time_point utc;
+    std::chrono::steady_clock::time_point steady;
+    double exposureSeconds;
+};
+
+// Degrees of knob movement converted to arcminutes, positive up and east
+// at the visible pole. Total is the angular distance between the axes.
+struct PolarCorrection
+{
+    double total, raise, east;
+};
+
+// A failed check never returns a correction. With one or two accepted
+// views only the latest local centre is available.
+struct PolarReport
+{
+    QString problem;
+    SkyDirection field{};
+    std::optional<PolarCorrection> correction;
+};
+
+// Pure geometry and validation. No mount, camera or clock access.
+// The first three samples define the axis. An optional fourth is a
+// fresh check after a base adjustment, always relative to view three.
+[[nodiscard]] PolarReport measurePolar(const PolarPlan& plan, std::span<const PolarSample> samples);
+[[nodiscard]] QString checkPolarPlan(const PolarPlan& plan, std::chrono::system_clock::time_point start);
+[[nodiscard]] SkyDirection nextPolarField(const PolarPlan& plan, std::span<const PolarSample> samples,
+    std::chrono::system_clock::time_point at);
+[[nodiscard]] StarPosition polarHint(const PolarPlan& plan, SkyDirection field,
+    std::chrono::system_clock::time_point at);
+// Recheck the next move from the solved view, including tracking drift.
+[[nodiscard]] QString checkPolarTarget(const PolarPlan& plan, std::span<const PolarSample> samples,
+    std::chrono::system_clock::time_point at);

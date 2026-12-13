@@ -2446,7 +2446,7 @@ void UiTest::theReleaseIsShown()
     auto* settingsMenu = window.findChild<QMenu*>("settingsMenu");
     QVERIFY(sessionMenu && resultsMenu && settingsMenu);
     QCOMPARE(actionTexts(sessionMenu),
-        QStringList({"Schedule a recording…", "Status on your phone…", "Exit"}));
+        QStringList({"Manual polar alignment…", "Schedule a recording…", "Status on your phone…", "Exit"}));
     QCOMPARE(actionTexts(resultsMenu),
         QStringList({"Open last nightly report", "Open output folder",
             "Process time-lapse…", "Batch scan recordings…"}));

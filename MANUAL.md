@@ -158,7 +158,7 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 
 #### Plan three views from your site
 
-The numbers **1, 2 and 3** mark the centres of three possible camera views for polar alignment. Each view would need a separate image of stars and a plate solve. The camera can face a clear part of the sky even when a wall hides the pole. You can plan without equipment connected. This preview does not capture images or pass the views to an alignment assistant.
+The numbers **1, 2 and 3** mark the centres of three possible camera views for polar alignment. Each view needs a separate image of stars and a plate solve. The camera can face a clear part of the sky even when a wall hides the pole. You can plan without equipment connected. With **Start in** set to **Now**, **Manual polar alignment…** uses the current plan and horizon edits for [live measurements](#manual-polar-alignment).
 
 1. In **Settings → Site and instrument…**, tick **Position known** and save the name, latitude, longitude and height. Use a distinct site name for each observing spot. Open **Settings → Horizon and sky visibility…**. Check north or south, east or west, height, local time on the PC and UTC. **Last PC clock check…** shows the last available session check. It can be out of date.
 2. Select **Edit horizon**. Drag the two blue handles to the sides of your opening or type the limits in **Visible azimuth**. Read the opening clockwise from true north (0°) through east (90°), south (180°) and west (270°). For a view across north, try 315° to 45°. **All** resets just the two handles.
@@ -171,7 +171,7 @@ The numbers **1, 2 and 3** mark the centres of three possible camera views for p
 
 ![Example balcony in the planner with the third field inside the roof margin](docs/images/manual-horizon.png)
 
-*Window test with a fictitious site and balcony. The blue handles leave a view from 45° to 160°. With a 3° margin below a 60° roof, field 3 at 58.1° is too high. The Sun is below the horizon at the start but rises during the nine minutes shown.*
+*Window test with a fictitious site and balcony. The blue handles leave a view from 45° to 160°. With a 3° margin below a 60° roof, field 3 at 58.1° is too high. The Sun is up, so live alignment is unavailable.*
 
 **Import lower edge…** or **Import upper edge…** replaces only the selected draft list. Both use the [N.I.N.A. custom horizon format](https://nighttime-imaging.eu/docs/develop/site/tabs/options/general.html). For a roof, enter the highest visible altitude at each azimuth. Use a text file up to 256 KiB with at least two rows of azimuth and altitude separated by spaces or tabs. Each list holds up to 4,096 pairs. Text after `#` is ignored. If you include both 0° and 360°, give them the same height. Review the chart before saving.
 
@@ -185,7 +185,7 @@ The numbers **1, 2 and 3** mark the centres of three possible camera views for p
 | **Start in** | Now | Drag the slider or enter minutes to preview up to 24 hours ahead of the PC clock. |
 | **Between solves**, **Adjust for** | 2 min, 5 min | Allow for each turn, settling and exposure, then time to adjust. |
 
-**Check the real view and keep away from the Sun.** This estimate assumes an aligned mount tracking the stars. It checks field centres at four times only. It cannot verify the camera's full view, the route between points, a meridian flip, or clearance for the telescope, counterweights and cables. It sends no mount commands, performs no alignment and has no effect on guiding, recording, session end times or the sky detector's camera mask.
+**Check the real view and keep away from the Sun.** The chart assumes an aligned mount tracking the stars. It checks field centres at four times only. It cannot verify the camera's full view, the route between points, a meridian flip, or clearance for the telescope, counterweights and cables. The site horizon is separate from the detector's camera mask and session end times.
 
 #### Plate solve a star field
 
@@ -215,6 +215,35 @@ Identify where the camera points by matching stars in one Preview frame with a c
 The result gives the frame number, time if known, estimated star count, background and fraction of samples near saturation. A successful match adds the centre in J2000 right ascension and declination in degrees, the scale in arcseconds per pixel, the direction of the top of the image and whether the view is mirrored. The star count is an estimate capped at 500. Only a catalogue match confirms a solution.
 
 If the test fails, check the messages for each solver, focus, exposure, field height and catalogue coverage. Watney accepts a field radius (half the diagonal) from 0.1° to 16°. For smaller fields try ASTAP at full resolution with an approximate centre. After automatic trials check for **Original exposure restored**. If restoration is unconfirmed, stop the stream, check the camera controls and restart Preview before observing.
+
+#### Manual polar alignment
+
+Use three star fields to estimate where an equatorial mount's polar axis points. **You make every movement.** SeleneWatch does not slew, start tracking or Sync the mount. You can use the assistant without connecting the mount to SeleneWatch.
+
+1. At night, roughly aim the polar axis at the celestial pole in your hemisphere. Set its altitude near your latitude in degrees, ignoring the sign. Start sidereal tracking on the mount. Check the site, PC date and UTC. Verify the entire route and the mount's limits. Keep clear of the Sun.
+2. Start **Preview** on a live camera and [test the solver](#plate-solve-a-star-field) on focused stars. Stop guiding, recording, schedules and auto-tune. Use an exposure of 30 seconds or less. Check your focal length and pixel size. A recording or synthetic source can test the solver but cannot measure alignment.
+3. Open **Session → Manual polar alignment…**. [Plan the views](#plan-three-views-from-your-site), set **Start in** to **Now**, then press **Manual polar alignment…**. The first view is the camera's starting direction. The numbered positions guide the search. Only the measured positions go into the estimate.
+4. Point the camera at view 1. When the mount has settled, tick the confirmation and press **Solve view 1**. Starting clears any existing guide lock and calibration. The assistant waits for a new frame and uses the saved solver and exposure settings.
+5. Follow the prompt for view 2. Turn only the mechanical right ascension axis in the indicated direction. Keep declination, pier side and camera attachment unchanged. Wait for the mount to settle, confirm and press **Solve view 2**. Repeat the same turn for **Solve view 3**. If a solve fails, try again at that position without another turn.
+6. Read the total error and the two physical corrections in arcminutes (60′ is 1°). Keep tracking. Use only the base's altitude and azimuth adjusters. East and west describe where to turn the polar end of the axis. After each adjustment, wait for the mount to settle, confirm and press **Refresh estimate**.
+7. Press **Repeat to verify** and return to the first view for three new solves. Compare the new error with the previous estimate. Use **Back to plan** to change the views. Calibrate guiding again before using it.
+
+![Manual polar alignment window with simulated corrections](docs/images/manual-polar-alignment.png)
+
+*Simulated northern mount with the pole hidden. The known offset requires lowering the axis by 27′ and turning the base west by 42′. The total is the angle between the two axes. It is not the sum of the knob adjustments.*
+
+| Control | Starting value | When to use it |
+|---|---|---|
+| **Search within 3° of the predicted centre** | On | Uses the planned first direction, then the previous solve and elapsed time. Clear it to try a blind search. |
+| Confirmation | Off for each solve | Check that the view is clear, the clock and site are correct and tracking has settled. |
+| **Start over** | Available after the first solve | Discard an incomplete sequence. After a successful estimate the button becomes **Repeat to verify**. |
+| **Refresh estimate** | Available after three solves | Take one new image of the tracked third field to check a base adjustment. |
+
+**When to choose another plan.** This first version supports sites from 1° to 85° north or south, turns of 10° to 45°, centres at least 5° apart and at least 15° above the horizon. Keep to one side of the meridian and allow at most 30 minutes for the sequence. Start within 8° of the first planned view. A final view near due east, due west or overhead can make the adjustments hard to distinguish. If the measured axis is more than 5° from the pole, check your rough alignment and repeat.
+
+**If feedback goes stale**, stop adjusting. The assistant greys out the old estimate after a failed refresh or two minutes without a fresh measurement. Check tracking and repeat the three views if anything moved unexpectedly. A clock jump, changed image scale or inconsistent rotation can invalidate the sequence. If camera exposure restoration is unconfirmed, stop and restart Preview.
+
+The estimates use the PC time when each frame arrived and the exposure duration. Camera delays, atmospheric refraction, tracking errors and solver errors can affect the result. The displayed rounding does not establish accuracy. Tests used simulated camera and mount geometry. A field test is still needed.
 
 ### 1.6 Seeing the image: stretch and histogram
 

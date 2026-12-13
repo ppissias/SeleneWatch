@@ -260,9 +260,8 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     tabs_->addTab(trial, "Plan polar alignment");
     auto* intro = paragraph("1, 2 and 3 mark possible camera views for three polar alignment solves. "
         "Click to place view 1. Two equal turns about the right ascension (RA) axis give views 2 and 3.");
-    intro->setToolTip("These are predicted field centres. This preview does not take images, select stars, "
-        "measure polar error or send a plan to the mount. A real alignment would need three successful "
-        "star solves with declination and camera angle unchanged.");
+    intro->setToolTip("These are predicted field centres. Manual alignment uses the plan to guide three live "
+        "star solves with declination and camera attachment unchanged. You make both turns. No mount commands.");
     addHelpLink(intro, intro);
     form->addRow(intro);
     auto angle = [](const char* name, double max, double value) {
@@ -329,7 +328,19 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     form->addRow("Adjust for", adjust_);
     spacing_ = paragraph();
     form->addRow(spacing_);
-    form->addRow(paragraph("Preview only. Assumes polar alignment and sidereal tracking. No fields are saved or sent to an alignment assistant."));
+    form->addRow(paragraph("Estimates assume polar alignment and sidereal tracking. Use Now and live Preview for manual measurements."));
+    manual_ = new QPushButton("Manual polar alignment…");
+    manual_->setObjectName("manualPolar");
+    manual_->setAutoDefault(false);
+    manual_->setToolTip("Use these views and the current horizon edits for three live plate solves. You control the mount.");
+    form->addRow(manual_);
+    connect(manual_, &QPushButton::clicked, this, [this] {
+        if (!chart_->draft || delay_->value()) return;
+        const PolarPlan plan{*site_.latitudeDeg, *site_.longitudeDeg, {azimuth_->value(), altitude_->value()},
+            step_->value() * (turn_->currentIndex() == 0 ? 1 : -1),
+            std::chrono::minutes(interval_->value()), std::chrono::minutes(adjust_->value()), *chart_->draft};
+        emit polarRequested(plan);
+    });
 
     auto* edit = new QWidget;
     auto* editor = new QVBoxLayout(edit);
@@ -444,7 +455,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     message_->setObjectName("horizonMessage");
     footer->addWidget(message_, 1);
     footer->addWidget(buttons_);
-    layout->addWidget(paragraph("Planning only. Check site and time. No mount data, motion, path or collision checks. Never point near the Sun."));
+    layout->addWidget(paragraph("Check site and time. No automatic movement, path or collision checks. Never point near the Sun."));
     layout->addLayout(footer);
     installControlHelp(this);
     readDraft();
@@ -481,6 +492,7 @@ void HorizonDialog::preview()
     const auto utc = QDateTime::currentDateTimeUtc().addSecs(60 * delay_->value());
     const QString format = "ddd d MMM yyyy  HH:mm:ss";
     time_->setText("Start    " + utc.toLocalTime().toString(format) + " local     /     " + utc.toString(format) + " UTC");
+    manual_->setEnabled(chart_->draft && !delay_->value() && fromAz_->value() != toAz_->value());
     if (!chart_->draft) return;
     const auto at = system_clock::time_point{milliseconds(utc.toMSecsSinceEpoch())};
     const double lat = *site_.latitudeDeg, lon = *site_.longitudeDeg;

@@ -173,6 +173,10 @@ Each piece of mutable state has one owner. `Session` touches `EventCapture` on t
 - The writer's queue is bounded. A clip that does not fit is dropped and its candidates are logged as not saved. The source thread never waits for the writer.
 - One clip that fails to write is one failed clip, and the writer goes on. A writer that can no longer write the session's record is a session state the window keeps showing. Detection continues either way.
 
+### Manual polar alignment
+
+Feature-78 uses the site's visibility plan and three fresh Preview solves before observing. The observer makes two turns about the right ascension axis and adjusts the base. SeleneWatch estimates the polar axis from the measured sky directions and checks image rotation. A fresh solve can update the estimate while tracking. Starting a measurement clears the guide lock and calibration. This setup flow adds no mount commands. The estimated exposure midpoint is local to the calculation and leaves source timestamps, frame bytes and drop records intact.
+
 ### Mount guiding
 
 The guider measures where a locked lunar feature is, and corrects the mount when it has drifted out of a tolerance box (Feature-8). Three things constrain it.

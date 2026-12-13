@@ -1,6 +1,8 @@
 #include "sky/plate_solve.h"
 #include "ui/plate_solve_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
+#include "ui/horizon_dialog.h"
+#include "ui/polar_alignment_dialog.h"
 #include "ui/mainwindow.h"
 #include "ui/preview_widget.h"
 #include "ui/cameras/camera_panel.h"
@@ -53,8 +55,6 @@ int fakeSolver(const QStringList& args)
     auto value = [&](QString key) { return args.value(args.indexOf(key) + 1); };
     const QString path = value(watney ? "--image" : "-f");
     if (watney ? !args.contains("--wcs") : !args.contains("-wcs")) return 2;
-    if (args.contains("-ra") && (value("-ra").toDouble() != 0 || value("-spd").toDouble() != 70
-        || value("-r") != "3" || value("-z") != "1")) return 5;
     fitsfile* input = nullptr;
     int status = 0;
     fits_open_file(&input, QFile::encodeName(path).constData(), READONLY, &status);
@@ -65,6 +65,8 @@ int fakeSolver(const QStringList& args)
     fits_read_img(input, TUSHORT, 1 + (size[1]-1)*size[0], 1, nullptr, &pixel, nullptr, &status);
     fits_close_file(input, &status);
     if (status || !((pixel == 220 && size[1] == 96) || (pixel == 80 && size[1] == 64))) return 4;
+    if (args.contains("-ra") && size[1] == 96 && (value("-ra").toDouble() != 0 || value("-spd").toDouble() != 70
+        || value("-r") != "3" || value("-z") != "1")) return 5;
     if (size[0] == 130) QThread::sleep(5);
     const auto base = path.chopped(5);
     if (watney) save(value("--out"), R"({"success":true})");
@@ -74,6 +76,17 @@ int fakeSolver(const QStringList& args)
         "CRPIX1  = 64.5", "CRPIX2  = 48.5", "CRVAL1  = 359.999", "CRVAL2  = -20",
         "CD1_1   = -0.001", "CD1_2   = 0", "CD2_1   = 0", "CD2_2   = 0.001", "END"})
         header += line.leftJustified(80);
+    // The simulated camera follows the requested nearby centre exactly.
+    // Independent rotation and sign tests use fixed ERFA fixtures instead.
+    if (args.contains("-ra") && size[1] == 64)
+    {
+        auto card = [&](QByteArray key, double number) {
+            header.replace(header.indexOf(key),80,(key + "= " + QByteArray::number(number,'f',8)).leftJustified(80));
+        };
+        card("CRPIX2  ",32.5);
+        card("CRVAL1  ",value("-ra").toDouble()*15);
+        card("CRVAL2  ",value("-spd").toDouble()-90);
+    }
     if (size[0] == 129) header.replace("CD2_2", "WRONG");
     if (size[0] == 132) header.replace("0.001", "0e000");
     if (size[0] != 133 && !(size[0] == 135 && watney)) save(watney ? value("--wcs") : base + ".wcs", header);
@@ -333,6 +346,96 @@ private slots:
         QVERIFY2(trial && result.contains("J2000") && result.contains("4 ms"), qPrintable(result));
         QCOMPARE(panel->profile().current.controls.at(ZwoControl::Exposure), 1000);
         QCOMPARE(panel->profile().current.controls.at(ZwoControl::Gain), 10);
+        window.findChild<QPushButton*>("stopButton")->click();
+    }
+
+    void polarLiveOnly()
+    {
+        PlateSolveSettings settings;
+        settings.astap = QCoreApplication::applicationFilePath();
+        for (int kind = 0; kind < 4; ++kind)
+        {
+            PolarCapture capture;
+            PlateSolveDialog dialog({0.096,"Live camera",{0.001},[] { return true; },{},&capture},settings,nullptr);
+            QTimer::singleShot(10,&dialog,[&] {
+                auto f = testFrame();
+                f->timestamp = std::chrono::system_clock::now();
+                f->steadyTimestamp = std::chrono::steady_clock::now();
+                f->replayed = kind == 0;
+                f->testSource = kind == 1;
+                f->timestampKnown = kind != 2;
+                f->fallbackTiming = kind == 3;
+                dialog.preview(f,false);
+            });
+            QCOMPARE(dialog.exec(),int(QDialog::Rejected));
+            QVERIFY(!capture.sample && capture.message.contains("live camera"));
+        }
+    }
+
+    void manualAlignmentThroughPreview()
+    {
+        QTemporaryDir root;
+        auto api = std::make_shared<FakeZwoApi>();
+        // Model the live SDK flags for this isolated Preview only. The
+        // preceding test explicitly checks rejection of flagged TEST frames.
+        api->camera.testSource = false;
+        api->light = [](double exposure,double) { return exposure < 4000 ? 8.0 : 80.0; };
+        QSettings setup;
+        setup.setValue("site/latitude",40);
+        const auto utc = QDateTime::currentDateTimeUtc().time();
+        setup.setValue("site/longitude",std::remainder(-utc.msecsSinceStartOfDay()/240000.,360.));
+        setup.setValue("site/focalLength",214.8);
+        PlateSolveSettings settings;
+        settings.astap = QCoreApplication::applicationFilePath();
+        settings.automaticExposure = true;
+        QVERIFY(savePlateSolveSettings(settings));
+        MainWindow window(nullptr,root.path(),api);
+        window.show();
+        auto* source = window.findChild<QComboBox*>("sourceComboBox");
+        source->setCurrentIndex(source->findData("zwo"));
+        window.findChild<QPushButton*>("startButton")->click();
+        auto* preview = window.findChild<PreviewWidget*>();
+        QTRY_VERIFY(!preview->imageRect().isEmpty());
+        int attempts = 0;
+        QString result,problem;
+        bool opened = false;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QTimer poll;
+        connect(&poll,&QTimer::timeout,&window,[&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            if (elapsed.elapsed() > 15000) { dialog->reject(); return; }
+            if (auto* planner = qobject_cast<HorizonDialog*>(dialog))
+            {
+                if (opened) { planner->reject(); return; }
+                opened = true;
+                planner->findChild<QDoubleSpinBox*>("trialAzimuth")->setValue(110);
+                planner->findChild<QDoubleSpinBox*>("trialAltitude")->setValue(30);
+                QTimer::singleShot(0,planner->findChild<QPushButton*>("manualPolar"),&QPushButton::click);
+            }
+            else if (dynamic_cast<PolarAlignmentDialog*>(dialog))
+            {
+                result = dialog->findChild<QLabel*>("polarCorrection")->text();
+                problem = dialog->findChild<QLabel*>("polarStatus")->text() + " "
+                    + dialog->findChild<QLabel*>("polarDetails")->text();
+                if (attempts == 3 || !result.isEmpty()) { dialog->reject(); return; }
+                auto* confirm = dialog->findChild<QCheckBox*>("polarConfirmed");
+                confirm->setChecked(true);
+                auto* solve = dialog->findChild<QPushButton*>("measurePolar");
+                if (!solve->isEnabled()) { dialog->reject(); return; }
+                ++attempts;
+                QTimer::singleShot(0,solve,&QPushButton::click);
+            }
+        });
+        poll.start(40);
+        window.findChild<QAction*>("polarAlignmentAction")->trigger();
+        poll.stop();
+        QVERIFY2(result.contains("Estimated polar error"),qPrintable(problem));
+        QCOMPARE(attempts,3);
+        auto* panel = window.findChild<CameraPanel*>();
+        QCOMPARE(panel->profile().current.controls.at(ZwoControl::Exposure),1000);
+        QCOMPARE(panel->profile().current.controls.at(ZwoControl::Gain),10);
         window.findChild<QPushButton*>("stopButton")->click();
     }
 

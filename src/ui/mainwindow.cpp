@@ -35,6 +35,7 @@
 #include "selenewatch_version.h"
 #include "ui/site_dialog.h"
 #include "ui/horizon_dialog.h"
+#include "ui/polar_alignment_dialog.h"
 #include "ui/plate_solve_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
 #include "detection/target_defaults.h"
@@ -1255,10 +1256,10 @@ void MainWindow::checkSkyExposure(std::chrono::steady_clock::time_point now)
     }
     // Feature-26: auto-tune measures one settled configuration at a time, so
     // the follower waits, and its hold starts afresh when it resumes.
-    if (autoTuneMeasuring() || plateSolve_)
+    if (autoTuneMeasuring() || plateSolve_ || polar_)
     {
         skyExposureState_ = {};
-        detectionPanel_->showFollow(plateSolve_ ? "Paused during star-field setup." : "Paused while auto-tune measures.");
+        detectionPanel_->showFollow(plateSolve_ || polar_ ? "Paused during star-field setup." : "Paused while auto-tune measures.");
         return;
     }
     // Every camera family numbers Exposure 0 and Gain 1, in microseconds and their own units.
@@ -2239,6 +2240,12 @@ void MainWindow::closeEvent(QCloseEvent* event)
         plateSolve_->reject();
         return;
     }
+    if (polar_)
+    {
+        event->ignore();
+        polar_->reject();
+        return;
+    }
     const bool finalizing = session_->timeLapseFinalizing();
     const bool timeLapsing = session_->mode() == Session::Mode::TimeLapse && !finalizing;
     if (!finalizing && !timeLapsing)
@@ -2390,6 +2397,8 @@ void MainWindow::setupSessionMenu()
     }
 
     // During a session
+    auto* align = sessionMenu->addAction("Manual polar alignment…");
+    align->setObjectName("polarAlignmentAction");
     auto* schedule = sessionMenu->addAction("Schedule a recording…");
     schedule->setObjectName("scheduleAction");
     connect(schedule, &QAction::triggered, this, &MainWindow::onScheduleRecording);
@@ -2461,8 +2470,11 @@ void MainWindow::setupSessionMenu()
     connect(site, &QAction::triggered, this, &MainWindow::onSiteAndInstrument);
     auto* horizon = settingsMenu->addAction("Horizon and sky visibility…");
     horizon->setObjectName("horizonAction");
+    connect(align, &QAction::triggered, horizon, &QAction::trigger);
     connect(horizon, &QAction::triggered, this, [this] {
         HorizonDialog dialog(savedSite(), QString::fromStdString(session_->clockRecord()), this);
+        connect(&dialog, &HorizonDialog::polarRequested, this,
+            [this, &dialog](const PolarPlan& plan) { manualPolarAlignment(plan, &dialog); });
         dialog.exec();
     });
     auto* solve = settingsMenu->addAction("Configure plate solving…");
@@ -2470,7 +2482,7 @@ void MainWindow::setupSessionMenu()
     connect(solve, &QAction::triggered, this, [this] {
         PlateSolveSettingsDialog dialog(this);
         connect(&dialog, &PlateSolveSettingsDialog::testRequested, this,
-            [this, &dialog](const PlateSolveSettings& draft) { testPlateSolve(draft, &dialog); });
+            [this, &dialog](const PlateSolveSettings& draft) { solvePreview(draft, &dialog); });
         dialog.exec();
     });
     auto* folder = settingsMenu->addAction("Output folder…");
@@ -2686,10 +2698,53 @@ void MainWindow::saveSite(const ObservingSite& site, bool ntp, const QString& se
     saved.sync();
 }
 
-void MainWindow::testPlateSolve(const PlateSolveSettings& settings, QWidget* parent)
+void MainWindow::manualPolarAlignment(const PolarPlan& plan, QWidget* parent)
+{
+    if (polar_ || plateSolve_) return;
+    const auto run = session_->runId();
+    auto* camera = activeCamera();
+    const auto settings = savedPlateSolveSettings();
+    const auto guide = session_->guider().status().guide;
+    const auto site = savedSite();
+    const auto size = latestFrame_ ? QSize(latestFrame_->width,latestFrame_->height) : QSize{};
+    PolarAlignmentDialog::Input input;
+    input.unavailable = [this,run,camera,settings,guide,site,size,&plan]() -> QString {
+        if (!camera || session_->runId() != run || activeCamera() != camera || !session_->cameraSettingsEditable()
+            || !latestFrame_ || session_->schedule() || autoTuneMeasuring() || camera->controls()->liveEditPending())
+            return "Start idle live camera Preview first. Stop recording, scheduling and auto-tune.";
+        if (latestFrame_->testSource || latestFrame_->replayed || !latestFrame_->timestampKnown
+            || latestFrame_->fallbackTiming || latestFrame_->blip || session_->blipBusy())
+            return "Use live Preview with UTC timestamps and no test flashes.";
+        if (site != savedSite() || site.latitudeDeg != plan.latitude || site.longitudeDeg != plan.longitude
+            || QSize(latestFrame_->width,latestFrame_->height) != size)
+            return "Site or frame size changed. Close the planner and start again.";
+        if ((settings.useWatney ? settings.watney : settings.astap).isEmpty()
+            && (!settings.fallback || (settings.astap.isEmpty() && settings.watney.isEmpty())))
+            return "Choose a solver in Settings → Configure plate solving.";
+        const auto current = session_->guider().status().guide;
+        if (current.mode != GuideMode::Idle || current.pulseInFlight || current.mountNotResponding)
+            return "Wait for guiding, calibration and guide pulses to stop.";
+        if (current.mountConnected != guide.mountConnected || current.mountName != guide.mountName
+            || current.mount.pierSide != guide.mount.pierSide)
+            return "Mount connection or pier side changed. Close the planner and start again.";
+        if (current.mountConnected && (current.mount.altAzimuth || current.mount.parked || current.mount.slewing
+            || !current.mount.tracking || current.mount.pulseGuiding || !current.mountError.empty()))
+            return "Check the equatorial mount. It must be unparked, tracking and settled.";
+        return {};
+    };
+    input.capture = [this,settings](PolarCapture& capture) { solvePreview(settings,polar_,&capture); };
+    input.discardCalibration = [this] { session_->guider().discardForPolarAlignment(); };
+    PolarAlignmentDialog dialog(plan,std::move(input),parent);
+    polar_ = &dialog;
+    dialog.exec();
+    polar_ = nullptr;
+}
+
+void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* parent, PolarCapture* capture)
 {
     if (plateSolve_) return;
     PlateSolveDialog::Input input;
+    input.polar = capture;
     auto* camera = activeCamera();
     const auto run = session_->runId();
     input.available = [this, camera, run] {

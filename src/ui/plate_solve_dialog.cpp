@@ -132,6 +132,24 @@ PlateSolveDialog::PlateSolveDialog(Input input, const PlateSolveSettings& settin
         if (timer_->isActive()) reject();
         else start();
     });
+    if (input_.polar)
+    {
+        setWindowTitle("Polar alignment · Solving a live frame");
+        for (int i = 0; i < form->rowCount(); ++i) form->setRowVisible(i, false);
+        close->hide();
+        solve_->setDefault(false);
+        solve_->setAutoDefault(false);
+        solve_->setEnabled(false);
+        QTimer::singleShot(0, this, [this] {
+            start();
+            if (timer_->isActive()) solve_->setEnabled(true);
+            else
+            {
+                input_.polar->message = result_->text();
+                QDialog::reject();
+            }
+        });
+    }
 }
 
 PlateSolveDialog::~PlateSolveDialog()
@@ -150,6 +168,7 @@ void PlateSolveDialog::start()
     options_.fullResolution = full_->isChecked();
     options_.centre.reset();
     if (nearby_->isChecked()) options_.centre = StarPosition{ra_->value(), dec_->value()};
+    if (input_.polar) options_.centre = input_.polar->hint;
     trial_ = input_.exposure;
     trial_.maximum = automatic_->isChecked() ? std::min(limit_->value(), trial_.maximum) : 0;
     if (automatic_->isChecked() && trial_.maximum < trial_.minimum)
@@ -158,6 +177,7 @@ void PlateSolveDialog::start()
         return;
     }
     cancel_ = false;
+    requested_ = std::chrono::steady_clock::now();
     for (QWidget* w : std::initializer_list<QWidget*>{height_, automatic_, limit_, full_, nearby_, ra_, dec_})
         w->setEnabled(false);
     result_->clear();
@@ -207,6 +227,7 @@ void PlateSolveDialog::readback(double seconds)
     }
     if (std::abs(seconds - expected_) > (restoring_ ? 0.0000005 : std::max(0.000001, expected_ * 0.01))) return;
     waitingReadback_ = false;
+    requested_ = std::chrono::steady_clock::now();
     if (restoring_)
     {
         changed_ = false;
@@ -223,6 +244,30 @@ void PlateSolveDialog::readback(double seconds)
 void PlateSolveDialog::preview(const FramePtr& frame, bool settling)
 {
     if (!timer_->isActive() || work_.valid() || waitingReadback_ || settling || !input_.available()) return;
+    if (input_.polar)
+    {
+        using namespace std::chrono;
+        if (input_.polar->unavailable)
+        {
+            const auto issue = input_.polar->unavailable();
+            if (!issue.isEmpty()) { finish(issue); return; }
+        }
+        if (!frame->timestampKnown || frame->fallbackTiming || frame->testSource || frame->replayed || frame->blip
+            || frame->steadyTimestamp == steady_clock::time_point{} || !(trial_.seconds > 0 && trial_.seconds <= 30))
+        {
+            finish("Use an unmodified live camera frame with UTC and a known exposure up to 30 seconds.");
+            return;
+        }
+        // Skip the exposure already in progress when the observer confirmed
+        // standstill or the camera acknowledged a trial setting.
+        if (frame->steadyTimestamp <= requested_ + duration<double>(trial_.seconds)) return;
+        if (abs(system_clock::now()-frame->timestamp) > 2s || abs(steady_clock::now()-frame->steadyTimestamp) > 2s)
+        {
+            finish("The frame is stale. Check Preview and the PC clock.");
+            return;
+        }
+        sample_ = {{},frame->timestamp,frame->steadyTimestamp,trial_.seconds};
+    }
     frameText_ = QString("Frame %1").arg(frame->frameIndex);
     if (frame->timestampKnown)
     {
@@ -260,6 +305,8 @@ void PlateSolveDialog::poll()
     if (attempt.solution)
     {
         const auto& s = *attempt.solution;
+        sample_.solution = s;
+        solved_ = true;
         text += QString("\nJ2000   RA %1°   Dec %2°\n%3″/pixel · image up %4° east of north · %5")
             .arg(s.raDeg, 0, 'f', 5).arg(s.decDeg, 0, 'f', 5).arg(s.arcsecPerPixel, 0, 'f', 3)
             .arg(s.upAngleDeg, 0, 'f', 2).arg(s.mirrored ? "mirrored" : "normal parity");
@@ -282,6 +329,14 @@ void PlateSolveDialog::finish(QString text)
 void PlateSolveDialog::ready()
 {
     timer_->stop();
+    if (input_.polar)
+    {
+        auto& capture = *input_.polar;
+        capture.message = changed_ ? "Exposure restoration unconfirmed. Stop and restart Preview." : result_->text();
+        if (solved_ && !changed_ && !cancel_ && input_.available()) capture.sample = sample_;
+        done(capture.sample ? QDialog::Accepted : QDialog::Rejected);
+        return;
+    }
     progress_->setText(changed_ ? "Exposure restoration unconfirmed. Stop and restart Preview before observing."
         : restoring_ ? "Original exposure restored." : "Test finished.");
     solve_->setEnabled(!changed_);

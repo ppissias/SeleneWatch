@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sky/plate_solve.h"
+#include "sky/polar_alignment.h"
 
 #include <QtCore/QDeadlineTimer>
 #include <QtWidgets/QDialog>
@@ -13,6 +13,16 @@ class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
 class QTimer;
+
+// One automatic capture in the manual assistant. The result is published
+// only after any temporary exposure has been restored.
+struct PolarCapture
+{
+    std::optional<StarPosition> hint;
+    std::optional<PolarSample> sample;
+    QString message;
+    std::function<QString()> unavailable;
+};
 
 // Modal Preview tool. Camera requests stay on the GUI thread. One async
 // worker at a time holds a settled frame until its temporary FITS is ready.
@@ -28,6 +38,7 @@ public:
         ExposureTrial exposure;
         std::function<bool()> available;
         std::function<void(double)> requestExposure;
+        PolarCapture* polar = nullptr;
     };
     PlateSolveDialog(Input input, const PlateSolveSettings& settings, QWidget* parent);
     ~PlateSolveDialog() override;
@@ -54,5 +65,8 @@ private:
     std::atomic_bool cancel_{false};
     QDeadlineTimer deadline_;
     double expected_ = 0;
+    PolarSample sample_{};
+    std::chrono::steady_clock::time_point requested_{};
+    bool solved_ = false;
     bool changed_ = false, restoring_ = false, waitingReadback_ = false;
 };

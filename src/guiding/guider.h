@@ -136,6 +136,9 @@ public:
     void requestConnect(MountFactory factory);
     void requestDisconnect();
     void requestCalibration();
+    // Any thread. A physical polar adjustment invalidates the previous
+    // guide calibration and lock. No command goes to the mount.
+    void discardForPolarAlignment();
     void requestGuiding(bool on);
     void setTolerance(double pixels);
     void setGiveUpTolerance(double pixels);
@@ -169,6 +172,7 @@ private:
         std::optional<MountFactory> connect;
         bool disconnect{false};
         bool calibrate{false};
+        bool discardCalibration{false};
         std::optional<bool> guide;
         std::optional<double> tolerance;
         std::optional<double> giveUpTolerance;

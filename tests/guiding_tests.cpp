@@ -458,6 +458,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.framesStale && guider.status().guide.mode == GuideMode::Idle, 6000);
         QCOMPARE(guider.status().guide.pulses, 1);
         QVERIFY(guider.status().guide.message.find("stale") != std::string::npos);
+        guider.discardForPolarAlignment();
+        QTRY_COMPARE_WITH_TIMEOUT(guider.status().lock.state, LockState::Off, 3000);
+        QVERIFY(!guider.status().guide.calibration);
+        QCOMPARE(guider.status().guide.pulses, 1);
     }
 
     // Part B: the simulation itself.
