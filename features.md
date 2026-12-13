@@ -16,7 +16,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-75 — The clip overview reads the detector's own patches](#feature-75--the-clip-overview-reads-the-detectors-own-patches) | Take a clip's duration, motion and group from what the detector measured on each frame, instead of a second model learned from the clip alone | Proposed for the next release |
 | [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate flashes, test moving shadows and investigate both Sky watches | Flash and shadow comparisons recorded, field checks and Sky work open |
 | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Phase 4 in progress. Tracking-aware feedback available. Automatic simulator assistant available. Physical movement, field trials and Moon pointing open |
-| [Feature-79 — Fewer false flash candidates on an earthlit crescent](#feature-79--fewer-false-flash-candidates-on-an-earthlit-crescent) | A margin around the area Ignore brighter than leaves out, a measured label for single-frame spots that look like sensor hits, a measured spot width, real tracks for Moving, and a clock warning | Proposed; scope decided 13 December 2026, spot-width method open |
+| [Feature-79 — Fewer false flash candidates on an earthlit crescent](#feature-79--fewer-false-flash-candidates-on-an-earthlit-crescent) | A margin around the area Ignore brighter than leaves out, a measured label for single-frame spots that look like sensor hits, a measured spot width, real tracks for Moving, a clock warning, and a mark for flashes lasting more than one frame at one place | Proposed; scope decided 13 December 2026, spot-width method open |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -974,11 +974,19 @@ This resolves:
    - at Start of a flash watch, show a warning when the Windows Time service is not running, or when the NTP comparison is off or failed, with the way to fix it;
    - show the clock state at the top of the nightly report;
    - the warning never blocks Start.
+6. **A mark for the strongest candidates.** The maintainer's words (13 December 2026): "We can also mark high confidence candidates, where we have a flash more than 1 frame at the same spot for example." A sensor hit is read once and lasts one frame, so light at the same place on two or more consecutive frames is the strongest sign one camera can give. Marked when every condition is measured:
+   - light on two or more consecutive frames, at the same place on the Moon (in the detector's stabilized frame, within about one spot width), not advancing like a track;
+   - outside the glare margin of item 1. On 13 December the only Brief events on 2–6 frames were the three at the horns, all limb shimmer;
+   - not at a pixel on the sensor that fired before (a noisy pixel can also stay lit for several frames), and no second spot on the same frames;
+   - where item 3 gives a width, not sharper than a point of light can be.
+
+   Shown with the frames it lasted and its brightness frame by frame; a fall from frame to frame, as a cooling impact gives, is stated as measured, not required. The mark means that the camera checks passed, not that an impact is confirmed: a glint from a slowly moving satellite, for example a geostationary one, can also stay in one place for a few frames, so the report still names a second observer as the confirmation. On 13 December nothing would have been marked; the NASA 17 March 2013 flash (12 frames) must be.
 
 ### Validation
 
 - **Replay 13 December.** Replay the session's clips with the margin and the labels, and compare the counts with the table above: the horn triggers and the false Moving events gone, the two crossings still Moving, and the labels on the same spots that the review found.
 - **No real flash labelled or hidden.** Injected test flashes on the earthshine near the glare edge and in the interior, at different widths, including the narrowest the measured width allows, and the NASA 17 March 2013 recording. None may fall in the margin unless it is inside the drawn band, and none may be labelled as a sensor hit.
+- **The strong-candidate mark.** Marked on the NASA 2013 recording and on injected test flashes lasting two frames or more, in the interior of the earthshine. Not marked on the three horn events of 13 December, on a single-frame spot, or on a noisy pixel that stays lit.
 - **A capped-camera recording.** 30–60 minutes with the cap on, at the night's gain and exposure: the single-frame spots it gives are the camera's own rate, and the noisy pixels it finds. The labels should cover most of them.
 - **Settings and report.** The margin is saved, recorded on every trigger, and shown in the overlay. The clock warning appears without the Windows Time service, and not with it.
 
