@@ -191,7 +191,7 @@ Open a flash in the nightly report to see the marked trigger frame, its native-s
 
 ## Surface-feature and planetary guiding
 
-Click **Polar alignment** in the top **Tools** bar or choose **Session → Polar alignment…** to [plan three views](MANUAL.md#plan-three-views-from-your-site). The checklist shows the solver, mount connection and live camera. Drag the sides of a balcony opening and draw or import a railing and roof. **Suggest turn** checks the planned arcs. Choose five views for two extra checks. **Rehearse moves…** runs the planned turns and solves in simulation, without using equipment.
+Click **Polar alignment** in the top **Tools** bar or choose **Session → Polar alignment…** to [plan three views](MANUAL.md#plan-three-views-from-your-site). The checklist shows the solver, mount connection and live camera. Drag the sides of a balcony opening and draw or import a railing and roof. **Suggest turn** checks the planned arcs. Choose five views for two extra checks. **Rehearse moves…** simulates travel from home, asks before each move and lets you stop the rehearsal. It uses no equipment.
 
 In **Settings → Configure plate solving…**, choose ASTAP or Watney and optionally let the other solver try if the first fails. [Test a star field](MANUAL.md#plate-solve-a-star-field) in Preview to check where the camera points. SeleneWatch can try different exposures and restore the original one. Click **ⓘ** in either window for help.
 

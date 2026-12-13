@@ -70,6 +70,10 @@ struct PolarPath
 [[nodiscard]] QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double turn,
     std::chrono::system_clock::time_point start, std::chrono::seconds duration);
 [[nodiscard]] QString checkPolarRoute(const PolarPlan& plan, std::chrono::system_clock::time_point start);
+// Simulation only. The virtual mount sets its hour angle at the pole,
+// then moves in declination to view 1 over the preceding minute.
+[[nodiscard]] SkyDirection rehearsalHomeField(const PolarPlan& plan, double fraction);
+[[nodiscard]] QString checkRehearsalHome(const PolarPlan& plan, std::chrono::system_clock::time_point firstSolve);
 [[nodiscard]] std::optional<double> suggestedPolarStep(PolarPlan plan, std::chrono::system_clock::time_point start);
 // Nearby alternative with the same turn size and clear ideal arcs. Each
 // predicted centre must be at least five degrees from every previous solve.

@@ -182,6 +182,43 @@ private slots:
         }
     }
 
+    void untouchedBase()
+    {
+        // Rotate the fixture's third ray independently about its known
+        // mechanical axis, then use polarHint to express the centre in
+        // J2000. At 600 s inject +15″ RA drive error (8 minute sinusoid).
+        // At 900 s use pure sidereal tracking. Keep the reported roll
+        // unchanged to exercise the centre-only adjustment separately.
+        for (bool south : {false,true})
+        {
+            const auto plan = balcony(south);
+            auto shots = observations(south);
+            shots.resize(3);
+            const auto original = measurePolar(plan,shots);
+            QVERIFY(original.correction);
+            for (auto elapsed : {600s,900s})
+            {
+                auto fresh = shots.back();
+                fresh.utc += elapsed;
+                fresh.steady += elapsed;
+                const bool periodic = elapsed == 600s;
+                const StarPosition centre = periodic
+                    ? (south ? StarPosition{142.6555389712,-2.7484577726} : StarPosition{212.0798523418,5.6264589194})
+                    : (south ? StarPosition{142.6596558242,-2.7327355449} : StarPosition{212.0854081550,5.6338236089});
+                fresh.solution.raDeg = centre.raDeg;
+                fresh.solution.decDeg = centre.decDeg;
+                shots.push_back(fresh);
+                const auto report = measurePolar(plan,shots);
+                QVERIFY2(report.correction,qPrintable(report.problem));
+                const double limit = periodic ? report.correction->modelRms : 0.001;
+                QVERIFY(std::abs(report.correction->total-original.correction->total) < limit);
+                QVERIFY(std::abs(report.correction->raise-original.correction->raise) < limit);
+                QVERIFY(std::abs(report.correction->east-original.correction->east) < limit);
+                shots.pop_back();
+            }
+        }
+    }
+
     void refraction()
     {
         QVERIFY(std::abs(60*refractionDegrees(30,{})-1.746) < 0.002);
@@ -308,6 +345,73 @@ private slots:
         }
     }
 
+    void homeAndApprovals()
+    {
+        const auto start = observations()[0].utc;
+        for (bool south : {false,true})
+        {
+            auto plan = balcony(south);
+            QVERIFY(!checkRehearsalHome(plan,start).isEmpty());
+            plan.horizon = {};
+            QVERIFY2(checkRehearsalHome(plan,start).isEmpty(),qPrintable(checkRehearsalHome(plan,start)));
+            const auto midway = rehearsalHomeField(plan,0.5);
+            plan.horizon.sectors.push_back({midway.azimuth,midway.azimuth+0.01});
+            QVERIFY(checkPolarRoute(plan,start).isEmpty());
+            QVERIFY(checkRehearsalHome(plan,start).contains("blocked"));
+        }
+        for (int stopAt : {0,1,2,3,5})
+        {
+            auto plan = balcony();
+            plan.horizon = {};
+            if (stopAt == 5)
+            {
+                plan.extraChecks = true;
+                plan.step /= 2;
+                plan.interval = 1min;
+                plan.air = {};
+            }
+            PolarRehearsalDialog dialog(plan,start,nullptr);
+            dialog.show();
+            auto* run = dialog.findChild<QPushButton*>("startRehearsal");
+            auto* stop = dialog.findChild<QPushButton*>("stopRehearsal");
+            auto* log = dialog.findChild<QPlainTextEdit*>();
+            auto* timer = dialog.findChild<QTimer*>();
+            QVERIFY(dialog.findChild<QCheckBox*>("askEachSlew")->isChecked());
+            QVERIFY(dialog.findChild<QCheckBox*>("simulateHome")->isChecked());
+            QVERIFY(run->isEnabled());
+            run->click();
+            QVERIFY(stop->isEnabled() && !run->isEnabled());
+            auto advance = [&] {
+                for (int i = 0; i < 32 && timer->isActive(); ++i)
+                    QMetaObject::invokeMethod(timer,"timeout",Qt::DirectConnection);
+            };
+            for (int i = 1; i <= stopAt; ++i)
+            {
+                if (i > 1) run->click();
+                advance();
+                QVERIFY(log->toPlainText().contains(QString("solve %1 accepted").arg(i)));
+                QVERIFY(!timer->isActive());
+                QCOMPARE(run->isEnabled(),i < int(plan.views()));
+                const auto folder = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
+                if (!folder.isEmpty() && i == 1 && stopAt == 3)
+                {
+                    QApplication::processEvents();
+                    QVERIFY(dialog.grab().save(folder+"/home.png"));
+                }
+            }
+            if (stopAt < int(plan.views()))
+            {
+                stop->click();
+                QVERIFY(!run->isEnabled() && !stop->isEnabled());
+                advance();
+                QVERIFY(!log->toPlainText().contains(QString("solve %1 accepted").arg(stopAt+1)));
+                QVERIFY(log->toPlainText().contains("Simulation stopped"));
+            }
+            else
+                QVERIFY(log->toPlainText().contains("Rehearsal complete"));
+        }
+    }
+
     void routeAndStop()
     {
         const auto start = observations()[0].utc;
@@ -333,6 +437,9 @@ private slots:
             auto* run = dialog.findChild<QPushButton*>("startRehearsal");
             auto* stop = dialog.findChild<QPushButton*>("stopRehearsal");
             auto* log = dialog.findChild<QPlainTextEdit*>();
+            QVERIFY(!run->isEnabled());
+            dialog.findChild<QCheckBox*>("simulateHome")->click();
+            dialog.findChild<QCheckBox*>("askEachSlew")->click();
             QVERIFY(!run->isDefault() && !stop->isEnabled());
             run->click();
             QVERIFY(stop->isEnabled() && !run->isEnabled());
@@ -544,6 +651,7 @@ private slots:
         QCOMPARE(discards,1);
         auto* projection = dialog.findChild<QWidget*>("polarProjection");
         QVERIFY(projection && projection->isVisible());
+        QVERIFY(dialog.findChild<QSpinBox*>()->y() > projection->geometry().bottom());
         QVERIFY2(result->text().contains("Lower") && result->text().contains("west"), qPrintable(status->text()));
         const auto folder = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
         if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder+"/adjust.png"));

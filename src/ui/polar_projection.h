@@ -8,6 +8,7 @@ class PolarProjection final : public QWidget
 {
 public:
     PolarProjection(const PolarPlan& plan, QWidget* parent);
+    QSize sizeHint() const override { return {480,180}; }
     void setField(const PolarCapture& capture, PolarCorrection correction);
 protected:
     void paintEvent(QPaintEvent*) override;

@@ -226,6 +226,50 @@ QString checkPolarPlan(const PolarPlan& plan, Time start)
     return {};
 }
 
+namespace {
+QString fieldClearance(const PolarPlan& plan, SkyDirection field)
+{
+    constexpr double radius = 1.0 + 0.1; // pointing allowance plus half a segment
+    if (field.altitude < 15+radius || field.altitude >= 90-radius)
+        return "Too low or too close to overhead";
+    // A spherical cap spans more azimuth near the zenith. Inspect all
+    // horizon vertices and sectors in the enclosing rectangle.
+    const double halfWidth = std::asin(std::sin(radius*rad)/std::cos(field.altitude*rad))/rad;
+    return plan.horizon.opening(field.azimuth,plan.horizon.margin+halfWidth).obstruction(field.altitude);
+}
+} // namespace
+
+SkyDirection rehearsalHomeField(const PolarPlan& plan, double fraction)
+{
+    const Vector home = local({plan.latitude > 0 ? 0. : 180.,std::abs(plan.latitude)});
+    const Vector target = local(plan.first);
+    const auto normal = cross(home,target);
+    const double size = length(normal);
+    if (size < 1e-10) return direction(home);
+    return direction(rotate(home,normal*(1/size),fraction*separation(home,target)));
+}
+
+QString checkRehearsalHome(const PolarPlan& plan, Time firstSolve)
+{
+    if (const auto issue = checkPolarPlan(plan,firstSolve); !issue.isEmpty()) return issue;
+    if (sunAltitudeDegrees(plan.latitude,plan.longitude,firstSolve-1min) >= -6 ||
+        sunAltitudeDegrees(plan.latitude,plan.longitude,firstSolve) >= -6)
+        return "Wait until the Sun is more than 6° below the horizon.";
+    // The pole is on the meridian. The simulated fixed-hour-angle
+    // departure remains on the destination side, with no change of pier.
+    const auto home = local(rehearsalHomeField(plan,0));
+    const int steps = std::max(1,int(std::ceil(separation(home,local(plan.first))/0.2)));
+    for (int i = 0; i <= steps; ++i)
+    {
+        const auto v = rehearsalHomeField(plan,double(i)/steps);
+        const auto issue = fieldClearance(plan,v);
+        if (!issue.isEmpty())
+            return QString("Home to view 1 blocked near azimuth %1°, altitude %2°. %3.")
+                .arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1).arg(issue);
+    }
+    return {};
+}
+
 QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double step, Time start, seconds duration)
 {
     if (!(std::abs(step) <= 45) || duration < 0s || duration > 30min)
@@ -249,15 +293,7 @@ QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double step, Tim
         QString issue;
         if (acrossMeridian(first,centre) || std::abs(centre.x) <= std::sin(radius*rad))
             issue = "Too close to the meridian";
-        else if (v.altitude < 15+radius || v.altitude >= 90-radius)
-            issue = "Too low or too close to overhead";
-        else
-        {
-            // A spherical cap spans more azimuth near the zenith. Inspect
-            // all horizon vertices and sectors in the enclosing rectangle.
-            const double halfWidth = std::asin(std::sin(radius*rad)/std::cos(v.altitude*rad))/rad;
-            issue = plan.horizon.opening(v.azimuth,plan.horizon.margin+halfWidth).obstruction(v.altitude);
-        }
+        else issue = fieldClearance(plan,v);
         if (!issue.isEmpty())
             return QString("%1 near azimuth %2°, altitude %3°.").arg(issue)
                 .arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1);
@@ -271,9 +307,9 @@ QString checkPolarRoute(const PolarPlan& plan, Time start)
     for (int i = 0; i < int(plan.views()); ++i)
     {
         const auto field = trialField(plan.first,plan.latitude,i*plan.step,i*plan.interval);
-        const bool last = i+1 == int(plan.views());
-        const auto issue = checkPolarArc(plan,field,last ? 0 : plan.step,start+i*plan.interval,
-            last ? plan.adjustment : plan.interval);
+        const bool finalView = i+1 == int(plan.views());
+        const auto issue = checkPolarArc(plan,field,finalView ? 0 : plan.step,start+i*plan.interval,
+            finalView ? plan.adjustment : plan.interval);
         if (!issue.isEmpty()) return QString("After view %1 — %2").arg(i+1).arg(issue);
     }
     return {};

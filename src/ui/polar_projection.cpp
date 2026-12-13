@@ -10,7 +10,8 @@ PolarProjection::PolarProjection(const PolarPlan& plan, QWidget* parent)
     : QWidget(parent), plan_(plan)
 {
     setObjectName("polarProjection");
-    setFixedHeight(180);
+    setMinimumHeight(120);
+    setMaximumHeight(180);
     setCursor(Qt::CrossCursor);
     setToolTip("Click near a star in the solved image. The overview shows its projected motion "
         "if you correct azimuth first, then altitude. The ring shows the model tolerance scale. "

@@ -6,6 +6,7 @@
 #include <QtWidgets/QDialog>
 
 class QLabel;
+class QCheckBox;
 class QPlainTextEdit;
 class QPushButton;
 class QTimer;
@@ -41,6 +42,7 @@ public:
     void reject() override;
 private:
     void advance();
+    void startTurn();
     void stop();
     void record(const QString& message);
     PolarPlan plan_;
@@ -50,7 +52,9 @@ private:
     std::optional<PolarTurn> turn_;
     QPlainTextEdit* log_;
     QLabel* state_;
-    QPushButton* stop_;
+    QPushButton *stop_, *approve_;
+    QCheckBox *home_, *ask_;
     QTimer* timer_;
     int tick_ = 0;
+    bool leavingHome_ = false, waiting_ = false;
 };

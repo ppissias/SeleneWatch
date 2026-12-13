@@ -4,6 +4,7 @@
 #include <QtCore/QTimeZone>
 #include <QtCore/QTimer>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QVBoxLayout>
@@ -88,7 +89,7 @@ PolarRehearsalDialog::PolarRehearsalDialog(PolarPlan plan, system_clock::time_po
         return line;
     };
     label("Simulated equatorial mount  ·  Sidereal tracking on\n"
-          "The simulator starts at view 1. It solves, turns about RA and solves after each stop. "
+          "Home means counterweights down, telescope facing the pole. Focus on stars before a real run. "
           "Time is accelerated. No camera or connected mount is used.");
     label(QString("%1   ·   Latitude %2°   Longitude %3°\n%6 turns of %4° %5   ·   Declination fixed")
         .arg(stamp(start)).arg(plan_.latitude).arg(plan_.longitude).arg(std::abs(plan_.step))
@@ -98,9 +99,16 @@ PolarRehearsalDialog::PolarRehearsalDialog(PolarPlan plan, system_clock::time_po
     for (size_t i = 0; i < plan_.views(); ++i)
         label(QString("View %1    +%2 min    Az %3°    Alt %4°").arg(i+1).arg(trial.times[i].count())
             .arg(trial.fields[i].azimuth,0,'f',1).arg(trial.fields[i].altitude,0,'f',1));
-    label("Only the ideal RA arcs and tracking are checked. Inspect the real route, limits and cables yourself.");
-    const auto issue = checkPolarRoute(plan_,start);
-    state_ = label(issue.isEmpty() ? "Ready to rehearse. Real automatic slews are unavailable." : issue);
+    label("Only ideal paths are checked. A driver can take another route. Check limits, tube and cable clearance.");
+    home_ = new QCheckBox("Include the simulated minute from home to view 1");
+    home_->setObjectName("simulateHome");
+    home_->setChecked(true);
+    layout->addWidget(home_);
+    ask_ = new QCheckBox("Ask before each simulated slew");
+    ask_->setObjectName("askEachSlew");
+    ask_->setChecked(true);
+    layout->addWidget(ask_);
+    state_ = label({});
     state_->setObjectName("rehearsalState");
     log_ = new QPlainTextEdit;
     log_->setReadOnly(true);
@@ -108,27 +116,49 @@ PolarRehearsalDialog::PolarRehearsalDialog(PolarPlan plan, system_clock::time_po
     layout->addWidget(log_);
     auto* buttons = new QHBoxLayout;
     layout->addLayout(buttons);
-    auto* run = new QPushButton("Start simulated moves");
-    run->setObjectName("startRehearsal");
-    run->setEnabled(issue.isEmpty());
+    approve_ = new QPushButton("Start simulated moves");
+    approve_->setObjectName("startRehearsal");
+    const auto check = [this] {
+        auto issue = checkPolarRoute(plan_,start_);
+        if (issue.isEmpty() && home_->isChecked()) issue = checkRehearsalHome(plan_,start_);
+        state_->setText(issue.isEmpty() ? (home_->isChecked() ? "Ready at simulated home. Start approves travel to view 1."
+            : "Starting at view 1. Travel from home is excluded.") : issue);
+        approve_->setEnabled(issue.isEmpty());
+    };
+    connect(home_,&QCheckBox::toggled,this,check);
+    check();
     stop_ = new QPushButton("STOP simulation");
     stop_->setObjectName("stopRehearsal");
+    stop_->setMinimumHeight(38);
+    stop_->setStyleSheet("QPushButton:enabled { color: white; background: #b32628; font-weight: bold; }");
     stop_->setEnabled(false);
     auto* cancel = new QPushButton("Back to plan");
     cancel->setDefault(true);
-    for (auto* button : {run,stop_,cancel})
+    for (auto* button : {approve_,stop_,cancel})
     {
         button->setAutoDefault(false);
         buttons->addWidget(button);
     }
     timer_ = new QTimer(this);
     connect(timer_, &QTimer::timeout, this, &PolarRehearsalDialog::advance);
-    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(cancel, &QPushButton::clicked, this, &PolarRehearsalDialog::reject);
     connect(stop_, &QPushButton::clicked, this, &PolarRehearsalDialog::stop);
-    connect(run, &QPushButton::clicked, this, [this,run] {
-        run->setEnabled(false);
+    connect(approve_, &QPushButton::clicked, this, [this] {
+        approve_->setEnabled(false);
+        if (waiting_)
+        {
+            waiting_ = false;
+            record("Next simulated move approved.");
+            startTurn();
+            return;
+        }
+        home_->setEnabled(false);
+        ask_->setEnabled(false);
         stop_->setEnabled(true);
-        record("Simulation approved. Solving view 1.");
+        leavingHome_ = home_->isChecked();
+        if (leavingHome_) elapsed_ = -60s;
+        record(ask_->isChecked() ? "Simulation started. Ask before each move." : "All simulated moves approved.");
+        record(leavingHome_ ? "Leaving simulated home for view 1." : "Solving view 1.");
         timer_->start(100);
         advance();
     });
@@ -143,6 +173,8 @@ void PolarRehearsalDialog::record(const QString& message)
 void PolarRehearsalDialog::stop()
 {
     timer_->stop();
+    waiting_ = false;
+    approve_->setEnabled(false);
     turn_.reset();
     stop_->setEnabled(false);
     record("Simulation stopped. Slewing off. Tracking on. Return to the plan to restart.");
@@ -150,13 +182,25 @@ void PolarRehearsalDialog::stop()
 
 void PolarRehearsalDialog::reject()
 {
-    if (timer_->isActive()) stop();
+    if (stop_->isEnabled()) stop();
     QDialog::reject();
 }
 
 void PolarRehearsalDialog::advance()
 {
     if (!timer_->isActive()) return;
+    if (leavingHome_)
+    {
+        ++tick_;
+        elapsed_ = -60s+seconds(2*tick_);
+        const auto v = rehearsalHomeField(plan_,std::min(1.,tick_/28.));
+        state_->setText(QString("Simulation · %1 view 1   ·   Az %2°   Alt %3°")
+            .arg(tick_ < 28 ? "Moving to" : "Settling at")
+            .arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1));
+        if (tick_ < 30) return;
+        leavingHome_ = false;
+        record("Standstill at view 1. Tracking on. Taking a fresh simulated exposure.");
+    }
     const int index = static_cast<int>(samples_.size());
     const auto fail = [&](QString message) {
         stop();
@@ -193,8 +237,30 @@ void PolarRehearsalDialog::advance()
         record(QString("Rehearsal complete. %1 simulated solves. No real alignment measured.").arg(plan_.views()));
         return;
     }
-    const auto issue = checkPolarArc(plan_,report.field,plan_.step,start_+elapsed_,plan_.interval);
-    if (!issue.isEmpty()) return fail(issue);
+    if (ask_->isChecked())
+    {
+        timer_->stop();
+        waiting_ = true;
+        approve_->setText(QString("Approve move to view %1").arg(index+2));
+        approve_->setEnabled(true);
+        record(QString("Simulation paused before view %1. Approve or STOP.").arg(index+2));
+        return;
+    }
+    startTurn();
+}
+
+void PolarRehearsalDialog::startTurn()
+{
+    const int index = int(samples_.size())-1;
+    const auto field = trialField(plan_.first,plan_.latitude,index*plan_.step,elapsed_);
+    const auto issue = checkPolarArc(plan_,field,plan_.step,start_+elapsed_,plan_.interval);
+    if (!issue.isEmpty())
+    {
+        stop();
+        record(issue);
+        return;
+    }
+    timer_->start(100);
     tick_ = 0;
     const auto departure = duration_cast<seconds>((index+1)*plan_.interval)-51s;
     turn_.emplace(simulated(plan_,start_,departure,index*plan_.step,false),plan_.step,steady_clock::time_point{}+departure);

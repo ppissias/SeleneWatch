@@ -520,4 +520,7 @@ void PolarAlignmentDialog::measure(bool settledTurn)
     }
     updateStep();
     adjustSize();
+    // adjustSize caps a window at two thirds of the available screen.
+    // Reserve room for wrapped instructions above the projection as well.
+    if (initial_) resize(width(),std::max(height(),layout()->totalHeightForWidth(width())));
 }
