@@ -15,8 +15,8 @@ struct StarPosition
     double raDeg, decDeg;
 };
 
-// A single attempt on one immutable Preview frame. Zero field height asks
-// for a blind search with the solver's default range.
+// One immutable Preview frame. Zero field height asks for the solver's
+// default range. An engaged fallback names the other solver, tried once.
 struct SolveOptions
 {
     StarSolver solver = StarSolver::Astap;
@@ -25,6 +25,7 @@ struct SolveOptions
     int timeoutMs = 90000;
     std::optional<StarPosition> centre;
     bool fullResolution = false;
+    std::optional<QString> fallbackExecutable;
 };
 
 // Tangent-plane solution at the image centre, in degrees (J2000).

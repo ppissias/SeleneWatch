@@ -1,5 +1,6 @@
 #include "sky/plate_solve.h"
 #include "ui/plate_solve_dialog.h"
+#include "ui/plate_solve_settings_dialog.h"
 #include "ui/mainwindow.h"
 #include "ui/preview_widget.h"
 #include "ui/cameras/camera_panel.h"
@@ -16,6 +17,9 @@
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QDialogButtonBox>
+#include <QtWidgets/QDoubleSpinBox>
+#include <QtWidgets/QToolButton>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
@@ -72,7 +76,8 @@ int fakeSolver(const QStringList& args)
         header += line.leftJustified(80);
     if (size[0] == 129) header.replace("CD2_2", "WRONG");
     if (size[0] == 132) header.replace("0.001", "0e000");
-    if (size[0] != 133) save(watney ? value("--wcs") : base + ".wcs", header);
+    if (size[0] != 133 && !(size[0] == 135 && watney)) save(watney ? value("--wcs") : base + ".wcs", header);
+    if ((size[0] == 135 && !watney) || (size[0] == 136 && watney)) return 1;
     return size[0] == 134 ? 1 : 0;
 }
 }
@@ -81,6 +86,89 @@ class PlateSolveTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void init() { QSettings().clear(); }
+
+    void preferences()
+    {
+        QTemporaryDir root;
+        const auto exe = QCoreApplication::applicationFilePath();
+        const auto astap = root.filePath("astap.exe"), watney = root.filePath("watney.exe");
+        QVERIFY(QFile::copy(exe, astap));
+        QVERIFY(QFile::copy(exe, watney));
+        QVERIFY(save(root.filePath("d50_0101.1476"), "tile"));
+        QVERIFY(save(root.filePath("watney-solve-config.yml"), "quadDbPath: './catalogue files' # local\n"));
+        QVERIFY(QDir(root.path()).mkdir("catalogue files"));
+        QVERIFY(save(root.filePath("catalogue files/test.qdbindex"), "index"));
+        QVERIFY(save(root.filePath("catalogue files/test.qdb"), "tiles"));
+        QSettings old;
+        old.setValue("plateSolve/astap", astap);
+        old.setValue("plateSolve/watney", watney);
+        old.setValue("plateSolve/useWatney", true);
+        const auto original = savedPlateSolveSettings();
+        QVERIFY(original.useWatney && original.astap == astap && original.watney == watney);
+        QVERIFY(original.fullResolutionForNarrow && !original.fallback && !original.automaticExposure);
+        QCOMPARE(original.longestSeconds, 5);
+        QCOMPARE(original.timeoutSeconds, 90);
+        PlateSolveSettingsDialog dialog(nullptr);
+        dialog.show();
+        QCOMPARE(dialog.findChild<QComboBox*>("preferredSolver")->currentIndex(), 1);
+        QVERIFY(dialog.findChild<QLabel*>("astapStatus")->text().contains("D50"));
+        QVERIFY(dialog.findChild<QLabel*>("watneyStatus")->text().contains("quad database files found"));
+        dialog.findChild<QCheckBox*>("solverFallback")->setChecked(true);
+        dialog.findChild<QCheckBox*>("narrowFullResolution")->setChecked(false);
+        dialog.findChild<QCheckBox*>("automaticStarExposure")->setChecked(true);
+        dialog.findChild<QDoubleSpinBox*>("longestTrial")->setValue(8.25);
+        dialog.findChild<QSpinBox*>("solveTimeout")->setValue(42);
+        dialog.findChild<QComboBox*>("preferredSolver")->setCurrentIndex(0);
+        PlateSolveSettings draft;
+        connect(&dialog, &PlateSolveSettingsDialog::testRequested, &dialog,
+            [&](const PlateSolveSettings& settings) { draft = settings; });
+        dialog.findChild<QPushButton*>("testPlateSolving")->click();
+        QVERIFY(draft.fallback && !draft.useWatney && draft.automaticExposure && !draft.fullResolutionForNarrow);
+        QCOMPARE(draft.longestSeconds, 8.25);
+        QCOMPARE(draft.timeoutSeconds, 42);
+        QCOMPARE(draft.astap, astap);
+        QCOMPARE(draft.watney, watney);
+        QVERIFY(savedPlateSolveSettings() == original);
+        if (qEnvironmentVariableIsSet("SELENEWATCH_SETTINGS_SCREENSHOT"))
+            dialog.grab().save(qEnvironmentVariable("SELENEWATCH_SETTINGS_SCREENSHOT"));
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+        QVERIFY(savedPlateSolveSettings() == draft);
+        PlateSolveSettingsDialog reopened(nullptr);
+        reopened.findChild<QLineEdit*>("astapExecutable")->clear();
+        reopened.findChild<QLineEdit*>("watneyExecutable")->clear();
+        reopened.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();
+        QVERIFY(savedPlateSolveSettings() == draft);
+    }
+
+    void fallback()
+    {
+        std::atomic_bool cancel = false;
+        SolveOptions options{StarSolver::Astap, QCoreApplication::applicationFilePath()};
+        QVERIFY(!solveStarField(testFrame(131), options, {}, cancel).solution);
+        options.fallbackExecutable = options.executable;
+        auto result = solveStarField(testFrame(131), options, {}, cancel);
+        QVERIFY2(result.solution, qPrintable(result.message));
+        QVERIFY(result.message.contains("ASTAP failed") && result.message.contains("Watney solved"));
+        result = solveStarField(testFrame(), options, {}, cancel);
+        QVERIFY(result.solution && !result.message.contains("Watney"));
+        result = solveStarField(testFrame(135), options, {}, cancel);
+        QVERIFY(!result.solution && result.message.contains("Missing or inconsistent WCS"));
+        options.heightDeg = 0.096;
+        result = solveStarField(testFrame(131), options, {}, cancel);
+        QVERIFY(!result.solution && result.message.contains("Watney skipped"));
+        options.solver = StarSolver::Watney;
+        options.heightDeg = 0;
+        result = solveStarField(testFrame(136), options, {}, cancel);
+        QVERIFY(result.solution && result.message.contains("Watney failed") && result.message.contains("ASTAP solved"));
+        options.executable.clear();
+        result = solveStarField(testFrame(), options, {}, cancel);
+        QVERIFY(result.solution && result.message.contains("Watney skipped"));
+        cancel = true;
+        result = solveStarField(testFrame(), options, {}, cancel);
+        QVERIFY(!result.solution && result.message == "Cancelled.");
+    }
+
     void exposure()
     {
         auto f = testFrame();
@@ -150,12 +238,19 @@ private slots:
     {
         QFETCH(bool, cancel);
         QList<double> requests;
+        PlateSolveSettings settings;
+        settings.astap = QCoreApplication::applicationFilePath();
         PlateSolveDialog dialog({0.096, "Live camera", {0.01,0.001,0.04}, [] { return true; },
-            [&](double seconds) { requests << seconds; }}, nullptr);
-        dialog.findChild<QLineEdit*>("solverExecutable")->setText(QCoreApplication::applicationFilePath());
+            [&](double seconds) { requests << seconds; }}, settings, nullptr);
         auto* button = dialog.findChild<QPushButton*>("testSolve");
         dialog.findChild<QCheckBox*>("findStarExposure")->setChecked(true);
         dialog.show();
+        QVERIFY(dialog.findChild<QCheckBox*>("testFullResolution")->isChecked());
+        auto* advanced = dialog.findChild<QToolButton*>();
+        QVERIFY(advanced && !advanced->isChecked());
+        advanced->click();
+        QVERIFY(advanced->isChecked());
+        advanced->click();
         button->click();
         dialog.preview(testFrame(), false);
         QTRY_COMPARE(requests.size(), 1);
@@ -191,21 +286,29 @@ private slots:
         window.findChild<QPushButton*>("startButton")->click();
         auto* preview = window.findChild<PreviewWidget*>();
         QTRY_VERIFY(!preview->imageRect().isEmpty());
-        QSettings().setValue("plateSolve/astap", QCoreApplication::applicationFilePath());
+        const auto before = savedPlateSolveSettings();
         QString result;
-        bool started = false, trial = false;
+        bool opened = false, started = false, trial = false;
         QTimer poll;
         QElapsedTimer elapsed;
         elapsed.start();
         connect(&poll, &QTimer::timeout, &window, [&] {
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             if (!dialog) return;
+            if (auto* configure = qobject_cast<PlateSolveSettingsDialog*>(dialog))
+            {
+                if (opened) { configure->reject(); return; }
+                opened = true;
+                configure->findChild<QLineEdit*>("astapExecutable")->setText(QCoreApplication::applicationFilePath());
+                configure->findChild<QCheckBox*>("automaticStarExposure")->setChecked(true);
+                QTimer::singleShot(0, configure->findChild<QPushButton*>("testPlateSolving"), &QPushButton::click);
+                return;
+            }
             auto* button = dialog->findChild<QPushButton*>("testSolve");
             if (!button || elapsed.elapsed() > 10000) { dialog->reject(); return; }
             if (!started)
             {
                 started = true;
-                dialog->findChild<QCheckBox*>("findStarExposure")->click();
                 button->click();
                 return;
             }
@@ -219,6 +322,7 @@ private slots:
         poll.start(40);
         window.findChild<QAction*>("plateSolveAction")->trigger();
         poll.stop();
+        QVERIFY(savedPlateSolveSettings() == before);
         QVERIFY2(trial && result.contains("J2000") && result.contains("4 ms"), qPrintable(result));
         QCOMPARE(panel->profile().current.controls.at(ZwoControl::Exposure), 1000);
         QCOMPARE(panel->profile().current.controls.at(ZwoControl::Gain), 10);
@@ -251,9 +355,12 @@ private slots:
         if (qEnvironmentVariableIsSet("SELENEWATCH_SOLVE_RA"))
             options.centre = StarPosition{qgetenv("SELENEWATCH_SOLVE_RA").toDouble(), qgetenv("SELENEWATCH_SOLVE_DEC").toDouble()};
         options.fullResolution = qEnvironmentVariableIsSet("SELENEWATCH_SOLVE_FULL");
+        if (qEnvironmentVariableIsSet("SELENEWATCH_SOLVE_FALLBACK"))
+            options.fallbackExecutable = qEnvironmentVariable("SELENEWATCH_SOLVE_FALLBACK");
         const auto result = solveStarField(f, options, {}, std::atomic_bool{false});
         QVERIFY2(result.solution, qPrintable(result.message));
-        qInfo() << result.solution->raDeg << result.solution->decDeg << result.solution->arcsecPerPixel << result.field.peaks;
+        qInfo() << result.solution->raDeg << result.solution->decDeg << result.solution->arcsecPerPixel
+                << result.field.peaks << result.message;
     }
 };
 

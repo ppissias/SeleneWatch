@@ -8,10 +8,9 @@
 #include <future>
 
 class QCheckBox;
-class QComboBox;
+struct PlateSolveSettings;
 class QDoubleSpinBox;
 class QLabel;
-class QLineEdit;
 class QPushButton;
 class QTimer;
 
@@ -30,7 +29,7 @@ public:
         std::function<bool()> available;
         std::function<void(double)> requestExposure;
     };
-    PlateSolveDialog(Input input, QWidget* parent);
+    PlateSolveDialog(Input input, const PlateSolveSettings& settings, QWidget* parent);
     ~PlateSolveDialog() override;
     void readback(double seconds);
     void preview(const FramePtr& frame, bool settling);
@@ -42,18 +41,14 @@ private:
     void request(double seconds);
     void finish(QString text);
     void ready();
-    void saveOptions();
     Input input_;
     SolveOptions options_;
     ExposureTrial trial_;
-    QComboBox* solver_;
-    QLineEdit* path_;
     QDoubleSpinBox *height_, *limit_, *ra_, *dec_;
     QCheckBox *automatic_, *nearby_, *full_;
     QLabel *progress_, *result_;
-    QPushButton *solve_, *browse_;
+    QPushButton* solve_;
     QTimer* timer_;
-    QString paths_[2];
     QString frameText_;
     std::future<SolveResult> work_;
     std::atomic_bool cancel_{false};

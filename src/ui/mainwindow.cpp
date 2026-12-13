@@ -35,6 +35,7 @@
 #include "selenewatch_version.h"
 #include "ui/site_dialog.h"
 #include "ui/plate_solve_dialog.h"
+#include "ui/plate_solve_settings_dialog.h"
 #include "detection/target_defaults.h"
 #include "settings/watch_settings.h"
 #include "sources/recording_source.h"
@@ -2387,10 +2388,6 @@ void MainWindow::setupSessionMenu()
         menuBar()->addMenu(settingsMenu);
     }
 
-    auto* solve = sessionMenu->addAction("Plate solve a star field…");
-    solve->setObjectName("plateSolveAction");
-    connect(solve, &QAction::triggered, this, &MainWindow::testPlateSolve);
-
     // During a session
     auto* schedule = sessionMenu->addAction("Schedule a recording…");
     schedule->setObjectName("scheduleAction");
@@ -2461,6 +2458,14 @@ void MainWindow::setupSessionMenu()
     auto* site = settingsMenu->addAction("Site and instrument…");
     site->setObjectName("siteAction");
     connect(site, &QAction::triggered, this, &MainWindow::onSiteAndInstrument);
+    auto* solve = settingsMenu->addAction("Configure plate solving…");
+    solve->setObjectName("plateSolveAction");
+    connect(solve, &QAction::triggered, this, [this] {
+        PlateSolveSettingsDialog dialog(this);
+        connect(&dialog, &PlateSolveSettingsDialog::testRequested, this,
+            [this, &dialog](const PlateSolveSettings& draft) { testPlateSolve(draft, &dialog); });
+        dialog.exec();
+    });
     auto* folder = settingsMenu->addAction("Output folder…");
     folder->setObjectName("outputFolderAction");
     connect(folder, &QAction::triggered, this, &MainWindow::onOutputFolder);
@@ -2674,7 +2679,7 @@ void MainWindow::saveSite(const ObservingSite& site, bool ntp, const QString& se
     saved.sync();
 }
 
-void MainWindow::testPlateSolve()
+void MainWindow::testPlateSolve(const PlateSolveSettings& settings, QWidget* parent)
 {
     if (plateSolve_) return;
     PlateSolveDialog::Input input;
@@ -2709,10 +2714,10 @@ void MainWindow::testPlateSolve()
     }
     else
     {
-        input.description = "Configure the solver here. Start idle Preview before testing a star field.";
+        input.description = "Start idle Preview before testing a star field.";
         input.available = [] { return false; };
     }
-    PlateSolveDialog dialog(std::move(input), this);
+    PlateSolveDialog dialog(std::move(input), settings, parent);
     plateSolve_ = &dialog;
     dialog.exec();
     plateSolve_ = nullptr;

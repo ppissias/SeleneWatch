@@ -171,42 +171,37 @@ std::optional<double> nextStarExposure(StarField field, ExposureTrial trial)
     return next;
 }
 
-SolveResult solveStarField(FramePtr frame, SolveOptions options, ExposureTrial trial, const std::atomic_bool& cancel)
+namespace
+{
+QString unavailable(StarSolver solver, const QString& path, double height, double radius, bool nearby)
+{
+    const QFileInfo program(path);
+    if (!program.isAbsolute() || !program.isFile() || !program.isExecutable())
+        return "Choose the installed solver executable.";
+    if (solver == StarSolver::Watney)
+    {
+        if (nearby && !height) return "Enter the field height for a nearby Watney search.";
+        if (height && (radius < 0.1 || radius > 16)) return "Watney needs a field radius from 0.1° to 16°.";
+    }
+    return {};
+}
+
+SolveResult runSolver(const QTemporaryDir& directory, const SolveOptions& options, int width, int rows,
+                      double radius, const std::atomic_bool& cancel)
 {
     SolveResult result;
     auto fail = [&](QString message) {
         result.message = cancel ? "Cancelled." : message;
         return result;
     };
-    if (!frame || !validFrame(*frame)) return fail("No usable Preview frame.");
-    const QFileInfo program(options.executable);
-    if (!program.isAbsolute() || !program.isFile() || !program.isExecutable())
-        return fail("Choose the installed solver executable.");
     const double height = options.heightDeg;
-    const double radius = height * std::hypot(frame->width, frame->height) / (2.0 * frame->height);
     const bool astap = options.solver == StarSolver::Astap;
     const auto& centre = options.centre;
-    if (centre && (!std::isfinite(centre->raDeg) || !std::isfinite(centre->decDeg)
-        || centre->raDeg < 0 || centre->raDeg >= 360 || std::abs(centre->decDeg) > 90))
-        return fail("Check the J2000 centre in degrees.");
-    if (centre && !astap && !height) return fail("Enter the field height for a nearby Watney search.");
-    if (!std::isfinite(height) || height < 0 || height >= 180
-        || (!astap && height && (radius < 0.1 || radius > 16)))
-        return fail("Check the field height. Watney needs a field radius from 0.1° to 16°.");
-    if (cancel) return fail({});
-    result.field = measureStarField(*frame);
-    if (cancel) return fail({});
-    result.nextSeconds = nextStarExposure(result.field, trial);
-    if (result.nextSeconds) return result;
-
-    QTemporaryDir directory;
     const QString image = directory.filePath("field.fits");
-    const QString wcs = directory.filePath("field.wcs");
+    // ASTAP names its own file. Never accept the first solver's WCS as
+    // the second solver's output, even if the first left a valid header.
+    const QString wcs = directory.filePath(astap ? "field.wcs" : "watney.wcs");
     const QString json = directory.filePath("field.json");
-    if (!directory.isValid() || !writeImage(image, *frame, cancel))
-        return fail("Could not write the temporary FITS image.");
-    const int width = frame->width, rows = frame->height;
-    frame.reset();
     QStringList args;
     if (astap)
     {
@@ -228,7 +223,8 @@ SolveResult solveStarField(FramePtr frame, SolveOptions options, ExposureTrial t
     process.setWorkingDirectory(directory.path());
     process.setProcessChannelMode(QProcess::MergedChannels);
     QDeadlineTimer deadline(options.timeoutMs);
-    process.start(program.absoluteFilePath(), args, QIODevice::ReadOnly);
+    if (cancel) return fail({});
+    process.start(options.executable, args, QIODevice::ReadOnly);
     if (!process.waitForStarted(5000)) return fail("Cannot start solver. " + process.errorString());
     QByteArray diagnostic;
     while (process.state() != QProcess::NotRunning)
@@ -276,5 +272,64 @@ SolveResult solveStarField(FramePtr frame, SolveOptions options, ExposureTrial t
         }
     }
     result.message = warning.trimmed();
+    return result;
+}
+}
+
+SolveResult solveStarField(FramePtr frame, SolveOptions options, ExposureTrial trial, const std::atomic_bool& cancel)
+{
+    SolveResult result;
+    auto fail = [&](QString message) {
+        result.solution.reset();
+        result.message = cancel ? "Cancelled." : message;
+        return result;
+    };
+    if (cancel || !frame || !validFrame(*frame)) return fail("No usable Preview frame.");
+    const auto& centre = options.centre;
+    if (centre && (!std::isfinite(centre->raDeg) || !std::isfinite(centre->decDeg)
+        || centre->raDeg < 0 || centre->raDeg >= 360 || std::abs(centre->decDeg) > 90))
+        return fail("Check the J2000 centre in degrees.");
+    const int width = frame->width, rows = frame->height;
+    const double height = options.heightDeg;
+    if (!std::isfinite(height) || height < 0 || height >= 180) return fail("Check the field height.");
+    const double radius = height * std::hypot(width, rows) / (2.0 * rows);
+    QTemporaryDir directory;
+    if (!directory.isValid()) return fail("Cannot create a temporary folder.");
+    QStringList reports;
+    for (int attempt = 0; attempt < (options.fallbackExecutable ? 2 : 1); ++attempt)
+    {
+        if (cancel) return fail({});
+        if (attempt)
+        {
+            options.solver = options.solver == StarSolver::Astap ? StarSolver::Watney : StarSolver::Astap;
+            options.executable = *options.fallbackExecutable;
+        }
+        const QString name = options.solver == StarSolver::Astap ? "ASTAP" : "Watney";
+        const QString reason = unavailable(options.solver, options.executable, height, radius, centre.has_value());
+        if (!reason.isEmpty())
+        {
+            reports << name + " skipped. " + reason;
+            continue;
+        }
+        if (frame)
+        {
+            result.field = measureStarField(*frame);
+            if (cancel) return fail({});
+            result.nextSeconds = nextStarExposure(result.field, trial);
+            if (result.nextSeconds) return result;
+            if (!writeImage(directory.filePath("field.fits"), *frame, cancel))
+                return fail("Could not write the temporary FITS image.");
+            frame.reset();
+        }
+        auto run = runSolver(directory, options, width, rows, radius, cancel);
+        if (cancel) return fail({});
+        reports << (name + (run.solution ? " solved. " : " failed. ") + run.message).trimmed();
+        if (run.solution)
+        {
+            result.solution = run.solution;
+            break;
+        }
+    }
+    result.message = reports.join('\n');
     return result;
 }

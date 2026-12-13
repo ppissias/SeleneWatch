@@ -37,6 +37,7 @@ class QButtonGroup;
 class QCheckBox;
 class QDialog;
 class PlateSolveDialog;
+struct PlateSolveSettings;
 class QCloseEvent;
 class QShowEvent;
 class QProgressDialog;
@@ -401,7 +402,7 @@ private:
 
     // Session notifications, on the GUI thread.
     void showLatestFrame();
-    void testPlateSolve();
+    void testPlateSolve(const PlateSolveSettings& settings, QWidget* parent);
     PlateSolveDialog* plateSolve_ = nullptr;
     void onCandidateStarted();
     void onClipWritten(const ClipWriteResult& result);

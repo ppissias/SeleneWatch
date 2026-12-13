@@ -73,6 +73,7 @@ add_library(selenewatch_core STATIC
     src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_processor.cpp
     src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
+    src/settings/plate_solve_settings.cpp
     src/session/processing_monitor.cpp
     src/session/session.cpp src/session/blip_injector.cpp src/session/clock_check.cpp src/session/session_end.cpp
     src/session/frame_stabilizer.cpp
@@ -246,6 +247,7 @@ add_library(selenewatch_ui STATIC
     src/ui/preview_widget.h src/ui/preview_widget.cpp
     src/ui/session_end_dialog.h src/ui/session_end_dialog.cpp src/ui/site_dialog.h src/ui/site_dialog.cpp
     src/ui/plate_solve_dialog.cpp src/ui/plate_solve_dialog.h
+    src/ui/plate_solve_settings_dialog.cpp src/ui/plate_solve_settings_dialog.h
     src/ui/resharpen_dialog.h src/ui/resharpen_dialog.cpp src/ui/manual_dialog.h src/ui/manual_dialog.cpp
     src/ui/startup_tips.h src/ui/startup_tips.cpp src/ui/tips_dialog.h src/ui/tips_dialog.cpp
     src/ui/release_checker.h src/ui/release_checker.cpp
