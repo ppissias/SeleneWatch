@@ -1,6 +1,7 @@
 #pragma once
 
 #include "session/polar_sequence.h"
+#include "ui/polar_alignment_dialog.h"
 #include <QtWidgets/QDialog>
 
 class QCheckBox;
@@ -9,21 +10,26 @@ class QPlainTextEdit;
 class QPushButton;
 class QTimer;
 
-// One desktop run on a dedicated simulator connection. The owner keeps
-// the guider and availability check alive through exec(). All polling and
-// synthetic exposures run on the GUI thread. Driver calls stay in Guiding.
+// One desktop run on an existing live connection or a dedicated simulator.
+// The owner keeps the callbacks alive through exec(). The guide thread owns
+// the driver. Only the live capture path may return an adjustment result.
 class PolarSequenceDialog final : public QDialog
 {
 public:
     PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider::MountFactory simulator,
-        std::function<QString()> unavailable, QWidget* parent = nullptr);
+        std::function<QString()> unavailable, QWidget* parent = nullptr,
+        std::optional<PolarAlignmentDialog::Input> live = {});
     void reject() override;
+    [[nodiscard]] bool completed() const;
+    [[nodiscard]] const std::vector<PolarSample>& samples() const { return run_->samples(); }
+    [[nodiscard]] const PolarCapture& lastCapture() const { return capture_; }
 
 private:
     void advance();
     void poll();
     void preflight(const GuideStatus& guide);
     void updateRun(const GuideStatus& guide);
+    void captureLive();
     void stop();
     void finish(QString text, bool unknown = false);
     void release();
@@ -33,6 +39,10 @@ private:
     Guider& guider_;
     Guider::MountFactory simulator_;
     std::function<QString()> unavailable_;
+    std::optional<PolarAlignmentDialog::Input> live_;
+    PolarCapture capture_;
+    bool capturing_ = false, cancelCapture_ = false;
+    QString failure_;
     std::optional<PolarSequence> run_;
     std::optional<PolarSequence::State> last_;
     std::future<QString> link_;
@@ -45,5 +55,6 @@ private:
     QPlainTextEdit* log_;
     QPushButton *action_, *stop_, *back_;
     QCheckBox *confirm_, *each_, *miss_;
+    QCheckBox *atFirst_ = nullptr, *limits_ = nullptr, *focus_ = nullptr;
     QTimer* timer_;
 };

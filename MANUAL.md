@@ -205,13 +205,40 @@ Check the destinations. Press **Start simulated moves** to approve the first ste
 
 *Simulated northern mount after travel from home and the first solve. The simulation is waiting for approval before the first of two 15° westward turns. No camera or mount is connected.*
 
+#### Automatic polar alignment with your ASCOM mount
+
+**The telescope moves.** This assistant slews your equatorial mount through the three planned views. It solves each field with the camera and shows the corrections at the end. You approve every slew, and you can press **STOP** at any time. Stay at the mount and keep a way to stop it that does not depend on the computer: the hand controller or the power switch.
+
+It works with an ASCOM equatorial mount connected in **Guiding**: a German equatorial mount (such as an EQ6 on EQMOD) or a fork or wedge. The driver must support slewing while the program waits and sidereal tracking. A German mount must report its pier side and predict the pier side of each destination. The assistant refuses a move that would change sides, so plan all views on one side of the meridian.
+
+1. At night, roughly aim the polar axis at the pole and set its altitude near your latitude. Focus on stars, start **Preview** with a live camera and [test the solver](#plate-solve-a-star-field). Use an exposure of 30 seconds or less.
+2. In **Guiding**, choose **ASCOM telescope**, select your driver and click **Connect**. Leave guiding and calibration off. Unpark the mount and start sidereal tracking. Check the site, the PC date and UTC.
+3. Choose where to start. **Pole home** means the counterweight bar hangs straight down and the telescope points along the polar axis at the celestial pole. The assistant then makes the first slew from home to view 1. If your driver cannot report home, or a wall hides the pole, point at view 1 yourself, wait for the mount to settle and click **Use mount position** in the planner.
+4. Click **Polar alignment** on the main screen and [plan the views](#plan-three-views-from-your-site). Set **Start in** to **Now**. Check that the horizon leaves room for travel from the pole as well as the later turns. Press **Automatic alignment · Live ASCOM…**. Opening the window does not move the telescope.
+5. Read the table of views and the current mount position. If you started at view 1, tick **Already settled at the planned first field · skip the home slew**. The first confirmation unlocks once the position checks pass. Until then the window says what to fix. Tick the three confirmations once you have checked each one. At home, compare your mount with the picture: it shows pole home seen from the side, for your hemisphere.
+6. Press **Start polar alignment**. From home this approves the slew to view 1. From view 1 it approves an exposure only. Starting clears any guide lock and calibration.
+7. After each solve the window waits. Check that the tube, counterweights and cables have room, then press **Approve slew to view 2** (and then view 3). Each slew needs its own approval. If a solve fails, **Retry solve** takes a new exposure without moving.
+8. After the last solve the window shows the corrections. No more slews follow. Adjust the base as in [Manual polar alignment](#manual-polar-alignment), step 6. To measure again, go **Back to plan** and start a new run. Calibrate guiding again before you use it.
+
+**STOP** cancels the run. During a slew it asks the driver to stop and waits for fresh, unchanging positions. If the mount keeps moving, the driver stops answering or the connection drops, stop it at the mount at once. A reconnect in Guiding ends the run. Start a new plan after any stop.
+
+| Control | Starting value | What it does |
+|---|---|---|
+| **Already settled at the planned first field · skip the home slew** | Off | Start with an exposure at view 1 instead of a slew from home. View 1 must be within 1° of the mount's position. |
+| **I verified the site, UTC and full travel of both axes, including clearance to stop** | Off | Your check of the whole route. The horizon chart checks sight lines only. It cannot see cables, the tripod, the pier or how far the mount travels while stopping. |
+| **I tested the independent stop and verified active mount limits. I will supervise.** | Off | Your check that you can stop the mount without the computer, and that the driver's own limits are on. |
+| **My mount matches this picture and stars are in focus.** | Off | Your check of pole home by eye. Starting at view 1 changes it to confirm that the telescope has settled there. |
+| **STOP** | — | Cancels pending steps, or aborts a slew and waits for standstill. |
+
+The assistant also stops a run that takes longer than 30 minutes, a slew from home that takes more than a minute, or a settled field more than 1° from the plan. It sends no Sync and no slew back to home. **Tested** with a scripted mount in the automated tests and with EQMOD Simulator. **It has not yet been run on a physical mount.** Watch the first runs closely.
+
 #### Try automatic alignment with EQMOD Simulator
 
-Use **Automatic alignment · EQMOD simulator…** to practise the sequence with the separately installed ASCOM driver **EQMOD_SIM.Telescope**. The assistant generates a star position from each settled simulator reading. It uses no camera, ASTAP or Watney. **Do not adjust a physical mount from the simulated result.**
+Use **EQMOD simulator…** to practise the sequence with the separately installed ASCOM driver **EQMOD_SIM.Telescope**. The assistant generates a star position from each settled simulator reading. It uses no camera, ASTAP or Watney. **Do not adjust a physical mount from the simulated result.**
 
 1. Finish any observing or scheduled work. Leave the mount disconnected in Guiding. Check that the simulator’s site matches **Site and instrument…** and that the PC clock is correct. The assistant never replaces an existing connection or changes your saved driver.
 2. Set **Start in** to **Now**. Pick a clear first field on the same side of the meridian as simulator home. Check that the horizon allows travel from the pole as well as the later turns. The simulator run requires the Sun to stay more than 6° below the horizon. For daytime practice or a balcony that hides home, use **Rehearse moves…** instead.
-3. Click **Automatic alignment · EQMOD simulator…**, then **Connect EQMOD simulator**. In the EQMOD Simulator window, unpark at home and turn on sidereal tracking. Home means counterweights down with the telescope pointing at the celestial pole. Check the site, UTC and planned centres. If the first approach is blocked, return to the plan and choose a different field.
+3. Click **EQMOD simulator…**, then **Connect EQMOD simulator**. In the EQMOD Simulator window, unpark at home and turn on sidereal tracking. Home means counterweights down with the telescope pointing at the celestial pole. Check the site, UTC and planned centres. If the first approach is blocked, return to the plan and choose a different field.
 4. Tick the confirmation and press **Start polar alignment**. This approves the first slew. Leave **Ask before each slew** selected to review each subsequent move. Clear it before starting to approve the entire plan. The table shows progress at each view. The simulator clock keeps running while you wait.
 5. To practise a failed solve, tick **Simulate a failed solve** before the next measurement. Click **Retry solve** to take another simulated exposure at the same field. A changed connection or unexpected position requires a new plan.
 6. **STOP** cancels the sequence. During a slew the assistant asks the simulator to stop and checks for standstill. Tracking is shown separately. If motion is unknown, check EQMOD Simulator. **Back to plan** disconnects the simulator. Return it to home in EQMOD before another run.

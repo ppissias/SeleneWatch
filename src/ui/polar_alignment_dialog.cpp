@@ -74,7 +74,7 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
         return line;
     };
     label("Manual mode · You point the telescope. Use sidereal tracking. Check limits and cables. "
-        "Avoid the Sun and meridian flips. No slew or Sync is sent.");
+        "Avoid the Sun and meridian flips. No slew or Sync is sent.")->setObjectName("polarIntro");
     step_ = label();
     auto font = step_->font();
     font.setBold(true);
@@ -174,6 +174,23 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, QWidget*
     connect(timer, &QTimer::timeout, this, &PolarAlignmentDialog::updateStep);
     timer->start(1000);
     reset();
+}
+
+void PolarAlignmentDialog::beginAdjustment(const std::vector<PolarSample>& samples, const PolarCapture& last)
+{
+    const auto report = measurePolar(plan_,samples);
+    if (samples.size() != plan_.views() || !report.correction) return;
+    adjustmentOnly_ = true;
+    setWindowTitle("Polar alignment · Adjust the mount base");
+    findChild<QLabel*>("polarIntro")->setText("Measurement complete. No more slews. Sidereal tracking continues. "
+        "Watch clearance. Return to the plan for a new approved measurement.");
+    samples_ = samples;
+    reset_->hide();
+    showCorrection(*report.correction);
+    projection_->setField(last,*report.correction);
+    continuous_ = true;
+    updateStep();
+    if (continuous_) refresh_->start(2000);
 }
 
 void PolarAlignmentDialog::reject()
@@ -328,7 +345,7 @@ void PolarAlignmentDialog::updateStep()
     solve_->setText(adjusting ? (continuous_ ? "Pause feedback" : "Resume feedback") : QString("Solve view %1").arg(count+1));
     reset_->setText(adjusting && !stale_ ? "Repeat to verify" : "Start over");
     reset_->setEnabled(count != 0);
-    different_->setVisible(adjusting && !stale_);
+    different_->setVisible(!adjustmentOnly_ && adjusting && !stale_);
     different_->setEnabled(!busy_);
     confirm_->setVisible(!adjusting);
     solve_->setEnabled(reason.isEmpty() && (adjusting ? !restart_ : confirm_->isChecked()));

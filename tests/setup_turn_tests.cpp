@@ -46,6 +46,9 @@ struct Script
     // Choose local midnight so scripted tests work in daylight too.
     double longitude = std::remainder(-duration<double>(system_clock::now().time_since_epoch()).count()/240,360.);
     bool sequence() const { return fault == Sequence || fault == LeavingHome; }
+    // A physical driver chosen in Guiding: live setup access only. A polar
+    // (fork or wedge) mount reports no German pier side. Set before connect.
+    bool live = false, polarMount = false, atFirstField = false, noHourAngle = false;
 };
 
 // Scripted COM substitute. Only the guide thread may read or mutate its
@@ -59,11 +62,16 @@ public:
     void disconnect() override { ++script_.disconnected; }
     void pulseGuide(GuideDirection,int) override { ++script_.pulses; }
     void stopTracking() override { throw std::runtime_error("Unexpected tracking change."); }
-    SetupMotion* setupMotion() override { return script_.fault == Script::NoAccess ? nullptr : this; }
+    SetupMotion* setupMotion() override
+    {
+        return script_.live || script_.fault == Script::NoAccess ? nullptr : this;
+    }
+    SetupMotion* liveMotion() override { return script_.live ? this : nullptr; }
     PierSide destinationSide(double,double) override
     {
         ++script_.checking;
         if (script_.fault == Script::SlowCheck) std::this_thread::sleep_for(300ms);
+        if (script_.polarMount) return PierSide::NotApplicable;
         return script_.fault == Script::Flip ? PierSide::West : PierSide::East;
     }
     void slewAsync(double raDeg,double decDeg) override
@@ -86,7 +94,8 @@ public:
         s.connected = !(script_.fault == Script::Dropped && script_.sent);
         s.tracking = true;
         s.parked = script_.fault == Script::Parked;
-        s.pierSide = PierSide::East;
+        s.pierSide = script_.polarMount ? PierSide::Unknown : PierSide::East;
+        s.nonGermanEquatorial = script_.polarMount;
         s.slewing = script_.sent && !script_.aborted && (script_.fault == Script::Moving ||
             script_.fault == Script::StuckAbort || script_.fault == Script::LeavingHome);
         return s;
@@ -98,10 +107,13 @@ public:
         {
             p.latitude = 40;
             p.longitude = script_.longitude;
-            p.raDeg = script_.sent ? script_.target : 5;
-            p.decDeg = script_.sent ? 50 : 90;
-            p.hourAngleDeg = -90+std::remainder(5-p.raDeg,360.);
-            const auto v = script_.sent ? trialField({0,80},40,*p.hourAngleDeg,0s) : SkyDirection{0,40};
+            // Pole home at hour angle -90, or already at view 1 (-70).
+            const bool home = !script_.sent && !script_.atFirstField;
+            p.raDeg = script_.sent ? script_.target : home ? 5 : 345;
+            p.decDeg = home ? 90 : 50;
+            const double hourAngle = -90+std::remainder(5-p.raDeg,360.);
+            if (!script_.noHourAngle) p.hourAngleDeg = hourAngle;
+            const auto v = home ? SkyDirection{0,40} : trialField({0,80},40,hourAngle,0s);
             p.azimuth = v.azimuth;
             p.altitude = v.altitude;
             return p;
@@ -395,6 +407,96 @@ private slots:
         QCOMPARE(run.state(),Phase::Failed);
         QCOMPARE(f.script.sent.load(),1);
         QVERIFY(run.samples().empty());
+    }
+
+    // A driver chosen in Guiding exposes only the live capability. Every
+    // command must name the current live connection.
+    void liveConnection()
+    {
+        Fixture f;
+        f.script.live = true;
+        f.start(Script::None);
+        const auto guide = f.guider.status().guide;
+        QVERIFY(guide.liveConnection && !guide.setupConnection);
+        const auto p = f.guider.requestPointing().get();
+        QCOMPARE(p.setupConnection,guide.liveConnection);
+        QVERIFY(!p.hourAngleDeg); // A relative turn needs no hour angle.
+        QCOMPARE(f.guider.requestSetupTurn(p,15).get().state,State::Refused);
+        QCOMPARE(f.guider.requestSetupTurn(p,15,guide.liveConnection+1).get().state,State::Refused);
+        QCOMPARE(f.script.sent.load(),0);
+        const auto result = f.guider.requestSetupTurn(p,15,guide.liveConnection).get();
+        QVERIFY2(result.state == State::Arrived,result.reason.c_str());
+        QCOMPARE(result.position->raDeg,350.);
+        QCOMPARE(f.script.sent.load(),1);
+        QCOMPARE(f.script.pulses.load(),0);
+        // A reconnect invalidates the approval even at the same coordinates.
+        f.guider.requestDisconnect();
+        QTRY_VERIFY(!f.guider.status().guide.mountConnected);
+        f.start(Script::None);
+        const auto again = f.guider.status().guide.liveConnection;
+        QVERIFY(again && again != guide.liveConnection);
+        QCOMPARE(f.guider.requestSetupTurn(*result.position,15,guide.liveConnection).get().state,State::Refused);
+        QCOMPARE(f.script.sent.load(),1);
+        // A live approval cannot drive the simulator capability.
+        Fixture simulator;
+        simulator.start(Script::None);
+        QVERIFY(!simulator.guider.status().guide.liveConnection);
+        QCOMPARE(simulator.guider.requestSetupTurn(origin(),15,1).get().state,State::Refused);
+        QCOMPARE(simulator.script.sent.load(),0);
+    }
+
+    // Leaving pole home needs the driver's hour angle. A simulator-mode
+    // plan cannot command a live driver.
+    void liveHomeDeparture()
+    {
+        for (bool hourAngle : {true,false})
+        {
+            Fixture f;
+            f.script.live = true;
+            f.script.noHourAngle = !hourAngle;
+            f.start(Script::Sequence);
+            const auto plan = sequencePlan(f.script.longitude);
+            if (hourAngle)
+            {
+                PolarSequence simulatorPlan(f.guider,plan,false);
+                simulatorPlan.approve();
+                QTRY_VERIFY_WITH_TIMEOUT((simulatorPlan.poll(),simulatorPlan.state() == Phase::Failed),8000);
+                QCOMPARE(f.script.sent.load(),0);
+            }
+            PolarSequence run(f.guider,plan,false,f.guider.status().guide.liveConnection);
+            run.approve();
+            QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve || run.state() == Phase::Failed),8000);
+            QVERIFY2(run.state() == (hourAngle ? Phase::Solve : Phase::Failed),qPrintable(run.message()));
+            QCOMPARE(f.script.sent.load(),hourAngle ? 1 : 0);
+            if (!hourAngle) QVERIFY2(run.message().contains("Start at view 1"),qPrintable(run.message()));
+        }
+    }
+
+    // A fork or wedge mount without an hour angle starts at view 1. The
+    // first step solves in place. Every later slew needs its own approval.
+    void liveSequenceAtFirstField()
+    {
+        Fixture f;
+        f.script.live = f.script.polarMount = f.script.atFirstField = f.script.noHourAngle = true;
+        f.start(Script::Sequence);
+        const auto plan = sequencePlan(f.script.longitude);
+        PolarSequence run(f.guider,plan,false,f.guider.status().guide.liveConnection,true);
+        for (int i = 0; i < 3; ++i)
+        {
+            QCOMPARE(run.state(),Phase::Approval);
+            QCOMPARE(f.script.sent.load(),std::max(i-1,0));
+            run.approve();
+            QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve || run.state() == Phase::Failed),8000);
+            QVERIFY2(run.state() == Phase::Solve,qPrintable(run.message()));
+            QCOMPARE(run.field()->pier,PierSide::NotApplicable);
+            run.solved(run.attempt(),syntheticSolve(plan,*run.field()));
+            QTRY_VERIFY((run.poll(),run.state() != Phase::Checking));
+            QVERIFY2(run.state() != Phase::Failed,qPrintable(run.message()));
+        }
+        QCOMPARE(run.state(),Phase::Complete);
+        QCOMPARE(f.script.sent.load(),2);
+        QCOMPARE(f.script.pulses.load(),0);
+        QVERIFY(run.report().correction);
     }
 
     void eqmodSequence()

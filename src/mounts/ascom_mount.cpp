@@ -259,8 +259,8 @@ VARIANT stringVariant(const std::string& value)
 
 } // namespace
 
-// The existing COM object owns the optional setup commands. Only the
-// simulator factory can expose them, never a connection from the chooser.
+// The existing COM object owns the setup commands. Live setup needs a
+// reported equatorial alignment mode and a distinct connection approval.
 struct AscomMount::Driver final : SetupMotion
 {
     explicit Driver(const std::string& progId)
@@ -275,12 +275,14 @@ struct AscomMount::Driver final : SetupMotion
     // Read once at connect: a capability does not change while connected.
     bool canSetTracking{false};
     bool simulatorSetup{false};
+    int alignmentMode = -1;
 
     PierSide destinationSide(double raDeg, double decDeg) override
     {
         const int alignment = telescope.getInt(L"AlignmentMode");
-        if (alignment != 1 && alignment != 2)
+        if (alignment != alignmentMode || (alignment != 1 && alignment != 2))
             throw std::runtime_error("Equatorial alignment mode required.");
+        if (alignment == 1) return PierSide::NotApplicable;
         Variant result;
         telescope.call(L"DestinationSideOfPier",{doubleVariant(raDeg/15),doubleVariant(decDeg)},&result);
         if (result.value.vt == VT_I2) return pierSide(result.value.iVal);
@@ -318,6 +320,12 @@ std::unique_ptr<AscomMount> AscomMount::setupSimulator()
 SetupMotion* AscomMount::setupMotion()
 {
     return driver_->simulatorSetup ? driver_.get() : nullptr;
+}
+
+SetupMotion* AscomMount::liveMotion()
+{
+    return !driver_->simulatorSetup && (driver_->alignmentMode == 1 || driver_->alignmentMode == 2)
+        ? driver_.get() : nullptr;
 }
 
 void AscomMount::connect()
@@ -365,9 +373,12 @@ MountState AscomMount::state()
     catch (const std::runtime_error&)
     {
     }
+    driver_->alignmentMode = -1;
     try
     {
-        state.altAzimuth = telescope.getInt(L"AlignmentMode") == 0;
+        driver_->alignmentMode = telescope.getInt(L"AlignmentMode");
+        state.altAzimuth = driver_->alignmentMode == 0;
+        state.nonGermanEquatorial = driver_->alignmentMode == 1;
     }
     catch (const std::runtime_error&)
     {
@@ -405,8 +416,11 @@ std::optional<MountPointing> AscomMount::pointing()
         telescope.getInt(L"TrackingRate") == 0, telescope.getBool(L"CanSlewAsync"),
         15*telescope.getDouble(L"RightAscension"), telescope.getDouble(L"Declination"),
         telescope.getInt(L"EquatorialSystem"), PierSide::Unknown, false};
-    if (driver_->simulatorSetup)
-        position.hourAngleDeg = std::remainder(15*telescope.getDouble(L"SiderealTime")-position.raDeg,360.);
+    if (driver_->simulatorSetup || liveMotion())
+    {
+        try { position.hourAngleDeg = std::remainder(15*telescope.getDouble(L"SiderealTime")-position.raDeg,360.); }
+        catch (const std::runtime_error&) {} // A relative turn from view 1 needs no hour angle.
+    }
     return position;
 }
 
@@ -468,6 +482,7 @@ std::unique_ptr<AscomMount> AscomMount::setupSimulator()
     throw std::runtime_error("This build has no ASCOM simulator support.");
 }
 SetupMotion* AscomMount::setupMotion() { return nullptr; }
+SetupMotion* AscomMount::liveMotion() { return nullptr; }
 void AscomMount::disconnect() {}
 MountState AscomMount::state() { return {}; }
 std::optional<MountPointing> AscomMount::pointing() { return {}; }

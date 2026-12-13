@@ -524,6 +524,48 @@ private slots:
         QVERIFY(!missing.isVisible());
     }
 
+    // The live checklist shows pole home for the owner to confirm by eye.
+    // Without a live ASCOM connection nothing can start.
+    void liveChecklist()
+    {
+        QTemporaryDir directory;
+        QObject context;
+        EventWriter writer(&context,directory.path(),size_t{1} << 20,{});
+        Guider guider(writer,{});
+        int captures = 0;
+        PolarAlignmentDialog::Input input;
+        input.unavailable = [] { return QString{}; };
+        input.capture = [&](PolarCapture&) { ++captures; };
+        input.discardCalibration = [] {};
+        for (double latitude : {40.,-33.})
+        {
+            auto plan = balcony();
+            plan.latitude = latitude;
+            PolarSequenceDialog dialog(plan,guider,{},[] { return QString{}; },nullptr,input);
+            dialog.show();
+            QVERIFY(dialog.windowTitle().contains("Live ASCOM"));
+            auto* home = dialog.findChild<QWidget*>("sequenceHome");
+            auto* picture = dialog.findChild<QWidget*>("sequenceHomePicture");
+            auto* focus = dialog.findChild<QCheckBox*>("sequenceFocus");
+            QVERIFY(home && picture && focus && home->isVisible());
+            QVERIFY(picture->toolTip().contains(latitude > 0 ? "north" : "south"));
+            QVERIFY(focus->text().contains("picture"));
+            const auto folder = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
+            if (!folder.isEmpty())
+                QVERIFY(dialog.grab().save(folder+QString("/live-checklist-%1.png").arg(latitude > 0 ? "north" : "south")));
+            for (auto* check : dialog.findChildren<QCheckBox*>()) if (check->isEnabled()) check->setChecked(true);
+            auto* action = dialog.findChild<QPushButton*>("sequenceAction");
+            QVERIFY(!action->isEnabled());
+            action->click();
+            dialog.findChild<QCheckBox*>("sequenceAtFirst")->setChecked(false);
+            dialog.findChild<QCheckBox*>("sequenceAtFirst")->setChecked(true);
+            QVERIFY(home->isHidden() && !focus->isChecked() && focus->text().contains("view 1"));
+            dialog.reject();
+        }
+        QCOMPARE(captures,0);
+        QVERIFY(!guider.status().guide.mountConnected);
+    }
+
     // Isolated, opt-in GUI test on the dedicated EQMOD simulator. A fixture
     // sets tracking at home. No physical driver, camera or selected settings.
     void eqmodAssistant()

@@ -279,7 +279,7 @@ PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time n
 {
     if (!(std::abs(std::abs(hourAngleDeg)-90) <= 1 && plan.first.azimuth >= 0 &&
         plan.first.azimuth <= 360 && plan.first.altitude >= 15 && plan.first.altitude < 90))
-        return {"Check the simulator home hour angle and first field."};
+        return {"Check the home hour angle and first field. Start at counterweights down with the telescope facing the pole."};
     if (auto issue = checkPolarRoute(plan,now); !issue.isEmpty()) return {issue};
     if (auto issue = checkPolarRoute(plan,now+1min); !issue.isEmpty()) return {issue};
     const auto target = local(plan.first);
@@ -289,7 +289,7 @@ PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time n
     const double hour = std::atan2(-target.x,meridian)/rad;
     const double step = hour-hourAngleDeg;
     if (!(std::abs(dec) <= 85 && std::abs(step) <= 80 && step*hourAngleDeg <= 0))
-        return {"Choose a first field between simulator home and the meridian on the same pier side."};
+        return {"Choose a first field between home and the meridian on the same pier side."};
 
     // Both axes may move together or in either order. Cover all combinations
     // of their progress plus a minute of tracking. A 0.14° grid puts every

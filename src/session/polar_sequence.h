@@ -3,14 +3,15 @@
 #include "guiding/guider.h"
 #include "sky/polar_alignment.h"
 
-// One immutable simulator plan. The caller owns the Guider and polls on
+// One immutable polar plan. The caller owns the Guider and polls on
 // one thread. approve() starts one move or approves the whole remaining
 // plan. Supply one fresh exposure per solve request, in degrees and UTC.
 class PolarSequence
 {
 public:
     enum class State { Approval, Checking, Moving, Solve, Retry, Complete, Stopping, Stopped, Failed, Unknown };
-    PolarSequence(Guider& guider, PolarPlan plan, bool askEach = true);
+    PolarSequence(Guider& guider, PolarPlan plan, bool askEach = true, std::uint64_t liveConnection = 0,
+        bool atFirstField = false);
     ~PolarSequence();
     void approve();
     void poll();
@@ -33,6 +34,8 @@ private:
     Guider& guider_;
     const PolarPlan plan_;
     const bool askEach_;
+    const std::uint64_t liveConnection_;
+    const bool atFirstField_;
     State state_ = State::Approval;
     QString message_;
     std::future<MountPointing> reading_;

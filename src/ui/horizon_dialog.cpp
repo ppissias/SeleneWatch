@@ -299,7 +299,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     tabs_->addTab(trial, "Plan polar alignment");
     auto* intro = paragraph("Click to place view 1. Numbers mark planned star fields. Make equal turns about the "
         "right ascension (RA) axis between solves.");
-    intro->setToolTip("Keep declination and camera attachment unchanged. Automatic moves are available only in the EQMOD simulator.");
+    intro->setToolTip("Keep declination and camera attachment unchanged. Live automatic alignment moves your ASCOM mount after approval.");
     addHelpLink(intro, intro);
     form->addRow(intro);
     auto angle = [](const char* name, double max, double value) {
@@ -424,13 +424,21 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     form->addRow("Local air", air);
     spacing_ = paragraph();
     form->addRow(spacing_);
-    form->addRow(paragraph("Choose Now for live measurements or the EQMOD simulator. Rehearsal also works at a future time."));
-    automatic_ = new QPushButton("Automatic alignment · EQMOD simulator…");
+    form->addRow(paragraph("Choose Now for live alignment or EQMOD Simulator."));
+    live_ = new QPushButton("Automatic alignment · Live ASCOM…");
+    live_->setObjectName("livePolar");
+    live_->setAutoDefault(false);
+    live_->setToolTip("Use the equatorial mount in Guiding and fresh camera Preview solves. "
+        "Check the plan and approve each physical slew. Opening this window does not move the telescope.");
+    form->addRow(live_);
+    connect(live_,&QPushButton::clicked,this,[this] {
+        if (chart_->draft && !delay_->value()) emit liveSequenceRequested(plan());
+    });
+    automatic_ = new QPushButton("EQMOD simulator…");
     automatic_->setObjectName("automaticPolar");
     automatic_->setAutoDefault(false);
     automatic_->setToolTip("Test automatic moves from home with the installed EQMOD simulator and simulated star fields. "
         "Leave Guiding disconnected. No camera or physical telescope is used.");
-    form->addRow(automatic_);
     connect(automatic_, &QPushButton::clicked, this, [this] {
         if (chart_->draft && !delay_->value()) emit simulatorRequested(plan());
     });
@@ -444,7 +452,8 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     simulate_->setToolTip("Check the predicted RA arcs and try automatic turns with a simulated mount and solves. "
         "Uses the planned start time. No equipment is needed.");
     auto* actions = new QHBoxLayout;
-    actions->addWidget(manual_);
+    form->addRow(manual_);
+    actions->addWidget(automatic_);
     actions->addWidget(simulate_);
     form->addRow(actions);
     connect(manual_, &QPushButton::clicked, this, [this] {
@@ -570,7 +579,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     message_->setObjectName("horizonMessage");
     footer->addWidget(message_, 1);
     footer->addWidget(buttons_);
-    layout->addWidget(paragraph("Check site, time and physical clearance. Only the simulator can move automatically. Never point near the Sun."));
+    layout->addWidget(paragraph("Live ASCOM moves the telescope after approval. Check site, time and clearance. Never point near the Sun."));
     layout->addLayout(footer);
     installControlHelp(this);
     readDraft();
@@ -656,6 +665,7 @@ void HorizonDialog::preview()
     time_->setText("Start    " + utc.toLocalTime().toString(format) + " local     /     " + utc.toString(format) + " UTC");
     manual_->setEnabled(chart_->draft && !delay_->value() && fromAz_->value() != toAz_->value());
     automatic_->setEnabled(manual_->isEnabled());
+    live_->setEnabled(manual_->isEnabled());
     simulate_->setEnabled(chart_->draft && fromAz_->value() != toAz_->value());
     suggest_->setEnabled(simulate_->isEnabled());
     if (!chart_->draft) return;

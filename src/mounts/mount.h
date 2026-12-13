@@ -34,12 +34,14 @@ enum class PierSide
 {
     Unknown,
     East,
-    West
+    West,
+    NotApplicable // ASCOM algPolar, no German pier side
 };
 
 [[nodiscard]] constexpr const char* pierSideName(PierSide side)
 {
-    return side == PierSide::East ? "east" : side == PierSide::West ? "west" : "unknown";
+    return side == PierSide::East ? "east" : side == PierSide::West ? "west" :
+        side == PierSide::NotApplicable ? "n/a" : "unknown";
 }
 
 // What the mount reports. A value the driver does not provide stays empty.
@@ -58,6 +60,7 @@ struct MountState
     bool altAzimuth{false};
     // Degrees per second, as the driver reports them.
     std::optional<double> guideRateRa, guideRateDec;
+    bool nonGermanEquatorial = false;
 };
 
 // One read-only setup snapshot. Angles in degrees, east longitude positive.
@@ -71,14 +74,14 @@ struct MountPointing
     int equatorialSystem;
     PierSide pier;
     bool slewing;
-    // Simulator setup only. Local sidereal angle minus RA, in degrees.
+    // ASCOM setup only. Local sidereal angle minus RA, in degrees.
     std::optional<double> hourAngleDeg{};
     // Set by the guide thread. A replacement connection invalidates a plan
     // even if the simulator reports exactly the same coordinates.
     std::uint64_t setupConnection = 0;
 };
 
-// Borrowed on the guide thread during a setup test only. Coordinates are
+// Borrowed on the guide thread during polar setup only. Coordinates are
 // degrees in the driver's own equatorial system. Abort needs confirmation.
 class SetupMotion
 {
@@ -91,7 +94,7 @@ public:
 
 // A mount that can be connected, asked for its state, and sent guide pulses.
 // The session can also stop tracking at an automatic end (Feature-32).
-// Physical drivers never expose the simulator-only setup capability.
+// Simulator and physical setup commands are separate capabilities.
 //
 // Two implementations: SimulatedMount for tests and the synthetic source,
 // and AscomMount for real drivers. All calls are made on the guide thread.
@@ -108,6 +111,7 @@ public:
     [[nodiscard]] virtual MountState state() = 0;
     [[nodiscard]] virtual std::optional<MountPointing> pointing() { return {}; }
     [[nodiscard]] virtual SetupMotion* setupMotion() { return nullptr; }
+    [[nodiscard]] virtual SetupMotion* liveMotion() { return nullptr; }
     // May return before the pulse ends; state().pulseGuiding tells when it has.
     virtual void pulseGuide(GuideDirection direction, int milliseconds) = 0;
     // Only when state().canSetTracking.

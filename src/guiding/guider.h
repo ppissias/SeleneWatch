@@ -24,7 +24,7 @@
 
 class EventWriter;
 
-// Outcome of one simulator command. Stopped requires fresh standstill
+// Outcome of one setup command. Stopped requires fresh standstill
 // readings after abort. Unknown blocks further turns until disconnection.
 struct SetupResult
 {
@@ -53,10 +53,12 @@ struct GuideStatus
     std::string mountError;
     // A mount call has been running for longer than kMountCallLimitSeconds.
     bool mountNotResponding{false};
-    // Last fresh simulator position during a setup turn, cleared on exit.
+    // Last fresh position during a setup turn, cleared on exit.
     std::optional<MountPointing> setupPosition;
     // Nonzero only for a connected setup simulator. Never a chosen driver.
     std::uint64_t setupConnection = 0;
+    // Separate identity for live ASCOM approval, invalidated on reconnect.
+    std::uint64_t liveConnection = 0;
 
     GuideMode mode{GuideMode::Idle};
     std::string calibrationProgress;
@@ -156,12 +158,13 @@ public:
     // One idle, read-only snapshot on the owning thread. Poll the future
     // without blocking the GUI. A failed driver read rethrows on get().
     [[nodiscard]] std::future<MountPointing> requestPointing();
-    // Simulator only. A single relative RA turn in degrees, west
-    // positive. No queue, no implicit retries. Poll the returned future.
-    [[nodiscard]] std::future<SetupResult> requestSetupTurn(MountPointing approved, double westDeg);
-    // Only the first move from simulated pole home may change declination.
+    // One relative RA turn in degrees, west positive. A zero connection
+    // number can only command a simulator. No queue or implicit retry.
+    [[nodiscard]] std::future<SetupResult> requestSetupTurn(MountPointing approved, double westDeg,
+        std::uint64_t liveConnection = 0);
+    // Only the first move from pole home may change declination.
     [[nodiscard]] std::future<SetupResult> requestSetupDeparture(MountPointing home,
-        double westDeg, double targetDecDeg);
+        double westDeg, double targetDecDeg, std::uint64_t liveConnection = 0);
     void abortSetupTurn();
     void requestCalibration();
     // Any thread. A physical polar adjustment invalidates the previous
@@ -199,6 +202,7 @@ private:
         MountPointing approved;
         double westDeg;
         std::optional<double> departureDec;
+        std::uint64_t liveConnection;
         std::chrono::steady_clock::time_point submitted;
         std::promise<SetupResult> reply;
     };

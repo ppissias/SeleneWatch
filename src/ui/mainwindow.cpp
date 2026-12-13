@@ -2807,8 +2807,12 @@ void MainWindow::openPolarAlignment()
             polar_ = nullptr;
             equipment();
         });
+        connect(&dialog, &HorizonDialog::liveSequenceRequested, this, [&](const PolarPlan& plan) {
+            runPolarAlignment(plan,&dialog,true);
+            solver();
+        });
         connect(&dialog, &HorizonDialog::polarRequested, this, [&](const PolarPlan& plan) {
-            manualPolarAlignment(plan, &dialog);
+            runPolarAlignment(plan,&dialog,false);
             solver();
         });
         dialog.exec();
@@ -2858,7 +2862,7 @@ void MainWindow::readMountPosition(HorizonDialog& planner)
     catch (const std::exception& e) { explain(QString::fromUtf8(e.what())); }
 }
 
-void MainWindow::manualPolarAlignment(const PolarPlan& plan, QWidget* parent)
+void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent, bool automatic)
 {
     if (polar_ || plateSolve_) return;
     const auto run = session_->runId();
@@ -2868,9 +2872,12 @@ void MainWindow::manualPolarAlignment(const PolarPlan& plan, QWidget* parent)
     const auto site = savedSite();
     const auto size = latestFrame_ ? QSize(latestFrame_->width,latestFrame_->height) : QSize{};
     PolarAlignmentDialog::Input input;
-    auto readiness = [this,run,camera,settings,guide,site,size,&plan](bool watching) -> QString {
+    auto readiness = [this,run,camera,settings,guide,site,size,&plan,automatic](bool watching) -> QString {
         if (!camera || !latestFrame_ || session_->runId() != run || activeCamera() != camera)
-            return "Go back, close the planner and start Preview with a live camera. Then reopen manual alignment.";
+            return "Close the planner, start Preview with a live camera and reopen polar alignment.";
+        if (automatic && (startWhenRead_ || session_->recordingStartPending() || mountStartBlocked() ||
+            !session_->finishingWork().isEmpty() || settings != savedPlateSolveSettings()))
+            return "Check solver settings and finish pending session work before starting again.";
         if (session_->schedule()) return "Cancel the scheduled recording before alignment.";
         if (autoTuneMeasuring()) return "Wait for auto-tune to finish.";
         if (!session_->cameraSettingsEditable()) return "Stop recording or monitoring and use live camera Preview.";
@@ -2885,6 +2892,8 @@ void MainWindow::manualPolarAlignment(const PolarPlan& plan, QWidget* parent)
             && (!settings.fallback || (settings.astap.isEmpty() && settings.watney.isEmpty())))
             return "Choose a solver in Settings → Configure plate solving.";
         const auto current = session_->guider().status().guide;
+        if (automatic && (!guide.liveConnection || current.liveConnection != guide.liveConnection))
+            return "Connect an ASCOM equatorial mount in Guiding, then reopen live alignment.";
         if (current.mode != GuideMode::Idle || current.pulseInFlight || current.mountNotResponding)
             return "Wait for guiding, calibration and guide pulses to stop.";
         if (current.mountConnected != guide.mountConnected || current.mountName != guide.mountName
@@ -2910,6 +2919,31 @@ void MainWindow::manualPolarAlignment(const PolarPlan& plan, QWidget* parent)
     }
     input.capture = [this,settings](PolarCapture& capture) { solvePreview(settings,polar_,&capture); };
     input.discardCalibration = [this] { session_->guider().discardForPolarAlignment(); };
+    if (automatic)
+    {
+        const auto installed = [&](bool watney) {
+            const auto files = inspectSolver(watney ? settings.watney : settings.astap,watney);
+            return files.executable && (files.database || (testedSettings_ && *testedSettings_ == settings &&
+                testedRun_ == run && testPassed_));
+        };
+        const bool solverReady = installed(settings.useWatney) || (settings.fallback && installed(!settings.useWatney));
+        auto unavailable = [readiness,solverReady] {
+            const auto issue = readiness(true);
+            if (!issue.isEmpty() || solverReady) return issue;
+            return QString("Configure ASTAP or Watney and its catalogue, or pass a test solve in this Preview.");
+        };
+        PolarSequenceDialog sequence(plan,session_->guider(),{},unavailable,parent,input);
+        polar_ = &sequence;
+        const int result = sequence.exec();
+        polar_ = nullptr;
+        if (result != QDialog::Accepted || !sequence.completed()) return;
+        PolarAlignmentDialog adjustment(plan,std::move(input),parent);
+        polar_ = &adjustment;
+        adjustment.beginAdjustment(sequence.samples(),sequence.lastCapture());
+        adjustment.exec();
+        polar_ = nullptr;
+        return;
+    }
     PolarAlignmentDialog dialog(plan,std::move(input),parent);
     polar_ = &dialog;
     dialog.exec();

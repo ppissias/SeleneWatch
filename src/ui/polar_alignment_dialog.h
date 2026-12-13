@@ -8,7 +8,8 @@
 class QSpinBox;
 class PolarProjection;
 
-// One manual, desktop-only sequence. The owner checks the original Preview
+// Manual measurement or adjustment after a supervised live sequence.
+// The owner checks the original Preview
 // and provides one blocking capture on the GUI thread. The projection
 // keeps a reduced display copy. There is no mount command interface.
 class PolarAlignmentDialog final : public QDialog
@@ -28,6 +29,7 @@ public:
         std::function<std::chrono::steady_clock::time_point()> steady = std::chrono::steady_clock::now;
     };
     PolarAlignmentDialog(PolarPlan plan, Input input, QWidget* parent);
+    void beginAdjustment(const std::vector<PolarSample>& samples, const PolarCapture& last);
     void reject() override;
 
 private:
@@ -55,5 +57,6 @@ private:
     bool busy_ = false, stale_ = false;
     bool continuous_ = false, closing_ = false, restart_ = false;
     bool exposureUnknown_ = false;
+    bool adjustmentOnly_ = false;
     QString error_;
 };

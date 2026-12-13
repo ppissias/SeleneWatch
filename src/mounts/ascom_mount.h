@@ -16,7 +16,8 @@
 // GuideRateDeclination, and IsPulseGuiding. For setup only, it can read
 // horizontal coordinates, site, UTC, tracking rate and CanSlewAsync.
 // Ordinary connections write Connected, stop Tracking (Feature-32), and
-// call PulseGuide. Only the dedicated simulator factory enables setup turns.
+// call PulseGuide. Supervised ASCOM turns and simulator turns use distinct
+// interfaces. Neither can be used to command a different ASCOM driver.
 //
 // Create, use, and destroy it on one thread: the guide thread. It joins the
 // multithreaded COM apartment there. A 32-bit in-process driver cannot be
@@ -39,6 +40,7 @@ public:
     [[nodiscard]] MountState state() override;
     [[nodiscard]] std::optional<MountPointing> pointing() override;
     [[nodiscard]] SetupMotion* setupMotion() override;
+    [[nodiscard]] SetupMotion* liveMotion() override;
     void pulseGuide(GuideDirection direction, int milliseconds) override;
     void stopTracking() override;
 

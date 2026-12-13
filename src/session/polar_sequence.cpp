@@ -14,8 +14,10 @@ SkyDirection direction(const MountPointing& p)
 }
 } // namespace
 
-PolarSequence::PolarSequence(Guider& guider, PolarPlan plan, bool askEach)
-    : guider_(guider), plan_(std::move(plan)), askEach_(askEach)
+PolarSequence::PolarSequence(Guider& guider, PolarPlan plan, bool askEach, std::uint64_t liveConnection,
+    bool atFirstField)
+    : guider_(guider), plan_(std::move(plan)), askEach_(askEach || liveConnection),
+      liveConnection_(liveConnection), atFirstField_(atFirstField && liveConnection), connection_(liveConnection)
 {
 }
 
@@ -88,7 +90,7 @@ void PolarSequence::poll()
         {
             guider_.abortSetupTurn();
             state_ = State::Unknown;
-            message_ = "Motion unknown. Check the simulator.";
+            message_ = "Motion unknown — stop at the mount.";
         }
         else fail(QString::fromUtf8(e.what()));
     }
@@ -100,17 +102,17 @@ void PolarSequence::checked(const MountPointing& p)
     if (const auto issue = pointingProblem(p,plan_.latitude,plan_.longitude,now); !issue.isEmpty())
         return fail(issue);
     if (!p.setupConnection || (connection_ && p.setupConnection != connection_))
-        return fail("Simulator connection changed. Approve a new plan.");
+        return fail("Mount connection changed. Approve a new plan.");
     connection_ = p.setupConnection;
-    if (p.slewing || p.pier == PierSide::Unknown || !p.canSlewAsync || !p.hourAngleDeg ||
+    if (p.slewing || p.pier == PierSide::Unknown || !p.canSlewAsync ||
         steady_clock::now()-started_ > 30min)
-        return fail("Check simulator readiness, pier side and plan duration.");
+        return fail("Check mount readiness, pier side and plan duration.");
     if (field_)
     {
         if (p.pier != field_->pier || p.equatorialSystem != field_->equatorialSystem ||
             std::abs(std::remainder(p.raDeg-field_->raDeg,360.)) > 0.02 ||
             std::abs(p.decDeg-field_->decDeg) > 0.02)
-            return fail("The simulator moved after settling. Start a new plan.");
+            return fail("The mount moved after settling. Start a new plan.");
         if (auto issue = checkPolarArc(plan_,direction(p),0,now,0s); !issue.isEmpty()) return fail(issue);
         if (retrying_)
         {
@@ -129,7 +131,7 @@ void PolarSequence::checked(const MountPointing& p)
                 trialField(report.field,plan_.latitude,0,elapsed)) > 1)
             {
                 samples_.pop_back();
-                return fail(report.problem.isEmpty() ? "Solved field differs from the simulator." : report.problem);
+                return fail(report.problem.isEmpty() ? "Solved field differs from the reported position by more than 1°." : report.problem);
             }
             if (report.correction)
             {
@@ -151,18 +153,29 @@ void PolarSequence::checked(const MountPointing& p)
     destination_ = nextPolarField(plan_,samples_,now);
     if (samples_.empty())
     {
+        if (atFirstField_)
+        {
+            if (polarFieldDistance(plan_.first,direction(p)) > 1)
+                return fail("View 1 differs from the mount. Use mount position in the planner.");
+            if (auto issue = checkPolarRoute(plan_,now); !issue.isEmpty()) return fail(issue);
+            if (auto issue = checkPolarArc(plan_,direction(p),plan_.step,now,plan_.interval); !issue.isEmpty())
+                return fail(issue);
+            field_ = p;
+            return requestSolve();
+        }
+        if (!p.hourAngleDeg) return fail("Home hour angle unavailable. Start at view 1.");
         const auto home = rehearsalHomeField(plan_,0);
-        if (polarFieldDistance(home,direction(p)) > 0.5) return fail("Simulator is away from pole home.");
+        if (polarFieldDistance(home,direction(p)) > 0.5) return fail("Mount is away from pole home.");
         const auto approach = polarDeparture(plan_,*p.hourAngleDeg,now);
         if (!approach.problem.isEmpty()) return fail(approach.problem);
-        move_ = guider_.requestSetupDeparture(p,approach.westDeg,approach.decDeg);
+        move_ = guider_.requestSetupDeparture(p,approach.westDeg,approach.decDeg,liveConnection_);
     }
     else
     {
         if (auto issue = checkPolarTarget(plan_,samples_,now); !issue.isEmpty()) return fail(issue);
         if (auto issue = checkPolarArc(plan_,direction(p),plan_.step,now,plan_.interval); !issue.isEmpty())
             return fail(issue);
-        move_ = guider_.requestSetupTurn(p,plan_.step);
+        move_ = guider_.requestSetupTurn(p,plan_.step,liveConnection_);
     }
     approvedUtc_ = now;
     origin_ = p;
@@ -193,7 +206,7 @@ void PolarSequence::arrived(SetupResult result)
     if (p.setupConnection != connection_ || elapsed < 0s || elapsed > (samples_.empty() ? 1min : plan_.interval) ||
         p.slewing || p.pier != origin_->pier || p.equatorialSystem != origin_->equatorialSystem ||
         polarFieldDistance(direction(p),trialField(destination_,plan_.latitude,0,elapsed)) > 1)
-        return fail("The settled simulator field or arrival time differs from the approved plan.");
+        return fail("The settled field or arrival time differs from the approved plan.");
     if (auto issue = checkPolarArc(plan_,direction(p),0,now,0s); !issue.isEmpty()) return fail(issue);
     field_ = p;
     requestSolve();

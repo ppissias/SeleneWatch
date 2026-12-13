@@ -201,14 +201,15 @@ std::future<QString> Guider::requestSimulatorLink(MountFactory open, std::uint64
     return reply;
 }
 
-std::future<SetupResult> Guider::requestSetupTurn(MountPointing approved, double westDeg)
+std::future<SetupResult> Guider::requestSetupTurn(MountPointing approved, double westDeg, std::uint64_t liveConnection)
 {
-    return submitSetup({approved,westDeg,{},std::chrono::steady_clock::now(),{}});
+    return submitSetup({approved,westDeg,{},liveConnection,std::chrono::steady_clock::now(),{}});
 }
 
-std::future<SetupResult> Guider::requestSetupDeparture(MountPointing home, double westDeg, double targetDecDeg)
+std::future<SetupResult> Guider::requestSetupDeparture(MountPointing home, double westDeg, double targetDecDeg,
+    std::uint64_t liveConnection)
 {
-    return submitSetup({home,westDeg,targetDecDeg,std::chrono::steady_clock::now(),{}});
+    return submitSetup({home,westDeg,targetDecDeg,liveConnection,std::chrono::steady_clock::now(),{}});
 }
 
 std::future<SetupResult> Guider::submitSetup(SetupRequest request)
@@ -354,6 +355,7 @@ void Guider::publish()
         guide.mount = mountState_;
         guide.setupPosition = setupPosition_;
         guide.setupConnection = mount_ && mount_->setupMotion() ? setupConnection_ : 0;
+        guide.liveConnection = mount_ && mount_->liveMotion() ? setupConnection_ : 0;
         guide.mountError = mountError_;
         guide.mode = mode_;
         guide.calibrationProgress = calibrator_ ? calibrator_->progress() : std::string{};
@@ -562,9 +564,9 @@ MountPointing Guider::readPointing(bool updateState)
     if (!state.connected || state.parked || state.altAzimuth || state.pulseGuiding ||
         (!state.tracking && !state.slewing) || !value->sidereal)
         throw std::runtime_error("Use an unparked, settled equatorial mount with sidereal tracking.");
-    value->pier = state.pierSide;
+    value->pier = state.nonGermanEquatorial ? PierSide::NotApplicable : state.pierSide;
     value->slewing = state.slewing;
-    if (value->hourAngleDeg) value->setupConnection = setupConnection_;
+    if (value->hourAngleDeg || mount_->liveMotion()) value->setupConnection = setupConnection_;
     if (updateState)
     {
         mountState_ = state;
@@ -577,16 +579,21 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
 {
     using namespace std::chrono;
     using State = SetupResult::State;
-    auto* motion = mount_ ? mount_->setupMotion() : nullptr;
+    if (request.liveConnection && (request.liveConnection != setupConnection_ ||
+        request.liveConnection != request.approved.setupConnection))
+        return {State::Refused,"Live ASCOM connection changed. Review the plan again."};
+    auto* motion = !mount_ ? nullptr : request.liveConnection ? mount_->liveMotion() : mount_->setupMotion();
     if (!motion || motionUnknown_ || mode_ != GuideMode::Idle || pulseInFlight_ || tracker_.active()
         || !mountError_.empty() || steady_clock::now() < pulseSettledAt_)
-        return {State::Refused,"An idle setup simulator with known motion is required."};
+        return {State::Refused,"Check the mount, release any guide lock and stop guiding. Reconnect if motion was unknown."};
     const auto& approved = request.approved;
     const auto step = request.westDeg;
     const auto departure = request.departureDec;
     const auto validOrigin = [&](const MountPointing& p) {
+        if (request.liveConnection && (p.equatorialSystem < 0 || p.equatorialSystem > 4)) return false;
         if (!departure) return std::abs(p.decDeg) <= 85 && std::abs(step) >= 5 && std::abs(step) <= 45;
-        return p.hourAngleDeg && std::abs(std::abs(*p.hourAngleDeg)-90) <= 1 &&
+        return (p.equatorialSystem == 0 || p.equatorialSystem == 1) &&
+            p.hourAngleDeg && std::abs(std::abs(*p.hourAngleDeg)-90) <= 1 &&
             std::abs(p.decDeg-std::copysign(90.,p.latitude)) <= 0.1 &&
             std::abs(p.altitude-std::abs(p.latitude)) <= 0.5 &&
             std::abs(*departure) <= 85 && std::abs(step) <= 80 && step*p.hourAngleDeg.value() <= 0;
@@ -610,7 +617,8 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
         const auto p = readPointing(true);
         const auto issue = pointingProblem(p,approved.latitude,approved.longitude,system_clock::now());
         if (!issue.isEmpty()) throw std::runtime_error(issue.toStdString());
-        if (p.equatorialSystem != approved.equatorialSystem || p.pier != approved.pier)
+        if ((request.liveConnection && !mount_->liveMotion()) ||
+            p.equatorialSystem != approved.equatorialSystem || p.pier != approved.pier)
             throw std::runtime_error("Pier side or coordinate system changed.");
         setupPosition_ = p;
         publish();
@@ -658,7 +666,7 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
             if (turn.settled()) return {State::Arrived,"Target settled.",current};
             if (steady_clock::now()-start > 5s && !current.slewing &&
                 (turn.progress() < std::abs(step)-0.5 || std::abs(current.decDeg-targetDec) > 0.5))
-                throw std::runtime_error("The simulator stopped short of the target.");
+                throw std::runtime_error("The mount stopped short of the target.");
         }
         reason = "Setup cancelled.";
     }
