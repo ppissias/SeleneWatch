@@ -9,9 +9,22 @@ constexpr double kPi = 3.14159265358979323846;
 double radians(double degrees) { return degrees * kPi / 180; }
 double degrees(double radians) { return radians * 180 / kPi; }
 
+double azimuthDegrees(double latitude, double declination, double hourAngle)
+{
+    const double east = -std::cos(declination) * std::sin(hourAngle);
+    const double north = std::sin(declination) * std::cos(latitude)
+        - std::cos(declination) * std::cos(hourAngle) * std::sin(latitude);
+    return std::fmod(degrees(std::atan2(east, north)) + 360, 360);
+}
+
 } // namespace
 
 double sunAltitudeDegrees(double latitudeDeg, double longitudeDeg, std::chrono::system_clock::time_point utc)
+{
+    return sunDirection(latitudeDeg, longitudeDeg, utc).altitude;
+}
+
+SkyDirection sunDirection(double latitudeDeg, double longitudeDeg, std::chrono::system_clock::time_point utc)
 {
     const double unixSeconds = std::chrono::duration<double>(utc.time_since_epoch()).count();
     const double julianDay = unixSeconds / 86400.0 + 2440587.5;
@@ -44,7 +57,8 @@ double sunAltitudeDegrees(double latitudeDeg, double longitudeDeg, std::chrono::
     const double latitude = radians(latitudeDeg);
     const double cosZenith = std::sin(latitude) * std::sin(declination)
         + std::cos(latitude) * std::cos(declination) * std::cos(hourAngle);
-    return 90.0 - degrees(std::acos(std::clamp(cosZenith, -1.0, 1.0)));
+    return {azimuthDegrees(latitude, declination, hourAngle),
+        90.0 - degrees(std::acos(std::clamp(cosZenith, -1.0, 1.0)))};
 }
 
 namespace {
@@ -85,6 +99,11 @@ std::optional<std::chrono::system_clock::time_point> nextCrossing(Altitude altit
 
 double moonAltitudeDegrees(double latitudeDeg, double longitudeDeg, std::chrono::system_clock::time_point utc)
 {
+    return moonDirection(latitudeDeg, longitudeDeg, utc).altitude;
+}
+
+SkyDirection moonDirection(double latitudeDeg, double longitudeDeg, std::chrono::system_clock::time_point utc)
+{
     const double unixSeconds = std::chrono::duration<double>(utc.time_since_epoch()).count();
     const double days = unixSeconds / 86400.0 + 2440587.5 - 2451545.0;
     const double t = days / 36525.0;
@@ -117,7 +136,8 @@ double moonAltitudeDegrees(double latitudeDeg, double longitudeDeg, std::chrono:
         + std::cos(site) * std::cos(declination) * std::cos(hourAngle);
     const double geocentric = std::asin(std::clamp(sinAltitude, -1.0, 1.0));
     // Seen from the surface the Moon stands lower by up to its parallax, about a degree.
-    return degrees(geocentric - std::asin(std::sin(radians(parallax)) * std::cos(geocentric)));
+    return {azimuthDegrees(site, declination, hourAngle),
+        degrees(geocentric - std::asin(std::sin(radians(parallax)) * std::cos(geocentric)))};
 }
 
 std::optional<std::chrono::system_clock::time_point> nextSunCrossing(double latitudeDeg, double longitudeDeg,

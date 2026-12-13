@@ -6,6 +6,20 @@
 // The Sun's and the Moon's altitude, for the end of a session (Feature-32):
 // at dawn, or when the Moon sinks below an altitude.
 
+// Local geometric direction in degrees, azimuth clockwise from true north.
+struct SkyDirection
+{
+    double azimuth;
+    double altitude;
+};
+
+// Approximate centres for a visibility chart, with the same site, time
+// and accuracy as the altitude functions below.
+[[nodiscard]] SkyDirection sunDirection(double latitudeDeg, double longitudeDeg,
+    std::chrono::system_clock::time_point utc);
+[[nodiscard]] SkyDirection moonDirection(double latitudeDeg, double longitudeDeg,
+    std::chrono::system_clock::time_point utc);
+
 // The Sun's geometric altitude in degrees (no refraction), seen from a place
 // (degrees, north and east positive) at a UTC time. The NOAA solar
 // calculator's formulas; within a few hundredths of a degree for this century.

@@ -132,6 +132,10 @@ The `plate_solve` suite runs a fake solver subprocess, checks the FITS with CFIT
 
 For a nearby search set `SELENEWATCH_SOLVE_RA` and `SELENEWATCH_SOLVE_DEC` in J2000 degrees. Set `SELENEWATCH_SOLVE_FULL=1` to prevent ASTAP downsampling. ASTAP takes hours and south pole distance, Watney takes degrees. Reject matches outside the requested 3° cone using the spherical separation, including across zero RA. Set `SELENEWATCH_SOLVE_FALLBACK` to the other executable's absolute path to test both on the same exposure.
 
+**Horizon and sky visibility (Feature-78, phase 2).** [HorizonDialog](src/ui/horizon_dialog.cpp) is a modal draft for one saved site. It shows the last session clock record if available. [Horizon](src/sky/horizon.cpp) stores the two cyclic profiles, clockwise blocked sectors and margin as one JSON value under `site/horizons`. The key hashes the trimmed site name and location at the precision of SiteDialog (five decimal places and whole metres). It excludes instrument and observer. Import validates the whole lower list before replacing anything. Edge interpolation uses true azimuth. Test the extrema over the azimuth margin, including interior vertices, and apply the vertical margin. A point on a limit is excluded. Empty profiles default to 0° and 90°. This is independent of every camera mask.
+
+`visibilityTrial` projects an ideal polar axis onto the local sky. Positive turns increase hour angle. The elapsed time contributes 360° per sidereal day. For spacing below 5° the UI suggests another field as a planning hint. [Sky schedule](src/sky/sky_schedule.cpp) also supplies approximate azimuths using the existing geometric altitude calculations. The four samples, daylight indication and chart margin do not certify a path. There is no mount interface, solver or capture dependency here. The `horizon` suite covers interpolation, malformed imports, site isolation, timing, both hemispheres, sample azimuths against offline Astropy calculations and the editor. Set `SELENEWATCH_HORIZON_SHOTS` to an existing scratch directory to inspect the two example views.
+
 ## 4. Working rules
 
 These apply to everyone, including coding agents.
@@ -386,7 +390,7 @@ All application code is under `src/`, one folder per job (Design-2). `src/` is t
 | `recording/` | SER/AVI readers, FireCapture `.txt` log reader, SER event & continuous writers, `output_paths`, `metadata_text`, `frame_timing`, `clip_overview`, `clip_groups` (a clip's measured group and events), the nightly report and its `report_links`, FFmpeg encoding (`ffmpeg_video`) | core, capture, detection, display |
 | `sources/` | `FrameSource` interface, `SyntheticFrameSource`, `RecordingSource` | core, recording |
 | `cameras/` | Per-vendor SDK wrappers (`*_sdk.cpp`), sources (`*_source.cpp`), `vendor_runtime` DLL discovery, and shared `raw_camera_layout.h` | core, sources |
-| `sky/` | Sun and Moon times at the site (`sky_schedule`), the exposure follower (`sky_exposure`), site presets and local star-field solving (`plate_solve`) | core, detection |
+| `sky/` | Sun and Moon directions and times (`sky_schedule`), site visibility (`horizon`), the exposure follower (`sky_exposure`), site presets and local star-field solving (`plate_solve`) | core, detection |
 | `autotune/` | Auto-tune's decisions (`auto_tune`) and its measuring watches (`auto_tune_watch`) | core, detection, sky |
 | `mounts/` | The `Mount` boundary, `SimulatedMount`, `AscomMount` | core |
 | `guiding/` | `FeatureLock`, `LockTracker`, `Calibrator`, `Guider`, `GuideController` | core, mounts, recording |

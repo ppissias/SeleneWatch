@@ -34,6 +34,7 @@
 #include "ui/cameras/camera_settings_editor.h"
 #include "selenewatch_version.h"
 #include "ui/site_dialog.h"
+#include "ui/horizon_dialog.h"
 #include "ui/plate_solve_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
 #include "detection/target_defaults.h"
@@ -2458,6 +2459,12 @@ void MainWindow::setupSessionMenu()
     auto* site = settingsMenu->addAction("Site and instrument…");
     site->setObjectName("siteAction");
     connect(site, &QAction::triggered, this, &MainWindow::onSiteAndInstrument);
+    auto* horizon = settingsMenu->addAction("Horizon and sky visibility…");
+    horizon->setObjectName("horizonAction");
+    connect(horizon, &QAction::triggered, this, [this] {
+        HorizonDialog dialog(savedSite(), QString::fromStdString(session_->clockRecord()), this);
+        dialog.exec();
+    });
     auto* solve = settingsMenu->addAction("Configure plate solving…");
     solve->setObjectName("plateSolveAction");
     connect(solve, &QAction::triggered, this, [this] {
