@@ -720,6 +720,15 @@ The work below is proposed. Start with independent flash validation. Keep the pr
 
 *Proposed on 13 December 2026. A supervised setup assistant for the desktop, before observing starts.*
 
+### Current state of Feature-78
+
+**13 December 2026 · Phase 4D is in progress.** SeleneWatch can measure polar error and update the corrections automatically. In a live session the observer still makes every slew. The assistant sends no slew or Sync commands.
+
+- **Live alignment today (4A–4C).** Plan three views or add two check views. Point to the first field and make the RA turns with the mount controller. SeleneWatch can watch each turn through the shared Guiding connection and start a solve after the mount settles. After the last planned solve, it repeats exposures and solves while the observer adjusts the base knobs. It shows tracking-aware corrections, projected star movement and confirmed overshoot. Repeat on the same or different fields to verify. On-sky accuracy remains unverified.
+- **Offline rehearsal today (4D).** Only **Rehearse moves…** runs the automatic sequence from home. It uses a virtual mount and simulated solves, with optional approval before each move. **STOP simulation** stops only the rehearsal. Earlier EQMOD simulator moves came from a separate test controller.
+- **Planned transition.** Once supervised movement is approved and validated, remove the manual pointing and RA-turn steps from the main assistant. The observer starts with the mount at home and stars in focus. SeleneWatch will perform the approved slews, settle, capture and solve. The observer will still adjust the physical altitude and azimuth knobs. Keep **Rehearse moves…** as an optional way to practise without equipment. A live run will never require a rehearsal.
+- **Still open.** Complete the [motion and stopping checks](#supervised-motion-and-stopping) on the shared ASCOM connection, starting with the EQMOD simulator. Verify limits, stopping, clearance and accuracy under supervision on physical equipment (4E). Automatic Moon acquisition follows (5).
+
 ### Implementation order after review
 
 Agreed on 13 December 2026. This order supersedes the earlier sequencing and the proposal to learn a drift rate in the first version. Keep the existing observer-controlled connection and rehearsal available while automatic travel remains unverified.
@@ -727,7 +736,7 @@ Agreed on 13 December 2026. This order supersedes the earlier sequencing and the
 | Phase | Deliverable | Status |
 |---|---|---|
 | **4A · Measurement accuracy** | Model atmospheric refraction consistently. Estimate uncertainty and arc sensitivity. Compare centre-based adjustment measurements with the original rotation-based method. Inject noise, roll error and declination slips in both hemispheres. | Implemented and tested in simulation |
-| **4B · Adjustment feedback** | Repeat fresh solves automatically during base adjustment. Show signed progress, reliable reversals, a tolerance band, a projected star path and off-screen distances. Predict sidereal motion from the fitted axis. Defer learned residual rates and between-solve tracking. | Implemented in simulation, field checks pending |
+| **4B · Adjustment feedback** | Repeat fresh solves automatically during base adjustment. Show signed progress, reliable reversals, a tolerance band, a projected star path and off-screen distances. Predict sidereal motion from the fitted axis. Defer learned residual rates and between-solve tracking. | Implemented in live Preview and tested in simulation. Field checks pending |
 | **4C · Planning and verification** | Recommend better geometry within the available sky, support independent repeats and optional extra measurements for consistency checks. Evaluate a rigidly attached wider-field camera. | Planner, extra checks and alternate fields implemented. Camera trials pending |
 | **4D · Supervised movement** | Start at verified home, check the first route separately, approve moves, abort and verify stopping. Exercise the sequence and failure cases in simulation before hardware. Keep all mount access on the Guiding connection. | Home and approvals tested offline. Driver motion pending the decision below |
 | **4E · Hardware validation** | Demonstrate independent limits, stopping and clearance under supervision first. Measure accuracy, residual motion, solve reliability and repeatability against an independent check. | Requires physical equipment |
