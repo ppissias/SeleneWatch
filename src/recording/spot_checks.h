@@ -35,7 +35,7 @@ struct SpotCheck
     // The light (ADU summed over the box) on each lit frame, in order.
     std::vector<double> light;
     // How far the light's centre moved across the lit frames with at least
-    // half the peak light, in pixels.
+    // half the peak light (and the two brightest at least), in pixels.
     double drift{0};
     // The nearest pixel, within kGlareMarginPixels, whose background is
     // above the detector's ceiling (Ignore brighter than), when there is one.

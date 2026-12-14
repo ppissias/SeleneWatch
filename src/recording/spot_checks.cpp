@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 
 namespace {
 
@@ -120,14 +121,17 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
     check.peakShare = total > 0 ? peak / total : 0;
 
     // Where the light's centre is on each lit frame with at least half the
-    // peak light: a fading flash's faint tail wanders in the noise (about
-    // 2 px over the NASA flash's 25 frames), while a passing object moves
-    // while it is bright.
+    // peak light, and on the two brightest at least: a fading flash's faint
+    // tail wanders in the noise (about 2 px over the NASA flash's 25 frames),
+    // while a passing object moves while it is bright. On 13 December the
+    // object crossing at 16:47:16 gave 132 then 706 ADU.
     std::vector<std::pair<double, double>> centres;
-    const double brightest = *std::max_element(check.light.begin(), check.light.end());
+    std::vector<double> sorted = check.light;
+    std::sort(sorted.begin(), sorted.end(), std::greater<>());
+    const double least = std::min(sorted.front() / 2, sorted[std::min<size_t>(1, sorted.size() - 1)]);
     for (size_t j = first; j <= last; ++j)
     {
-        if (check.light[j - first] < brightest / 2) continue;
+        if (check.light[j - first] < least) continue;
         double w = 0, cx = 0, cy = 0;
         for (int dy = -r; dy <= r; ++dy)
             for (int dx = -r; dx <= r; ++dx)
