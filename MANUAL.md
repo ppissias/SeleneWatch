@@ -871,12 +871,12 @@ Every Moon or sky monitoring session gets a folder of its own as soon as Monitor
 
 ![The report of a night of sky watching](docs/images/sky-report.png)
 
-**Events and groups.** A long crossing is saved as several clips of at most 20 seconds; the report shows clips that belong together as one event. A later clip joins an event only when the event is already a straight track by itself and the light reaches the new clip at about the same speed, so separate spots that happen to line up stay separate events. Each event is in one of four groups, decided only by what was measured, never by what it might have been:
+**Events and groups.** A long crossing is saved as several clips of at most 20 seconds; the report shows clips that belong together as one event: in the sky, a later clip joins an event when its triggers continue the event's straight line. On the Moon the rule is stricter, because shimmer at the limb and at the horns of a crescent fires in a few places that can line up: the event must already be a straight track by itself, and the light must reach the new clip at about the same speed. Each event is in one of four groups, decided only by what was measured, never by what it might have been:
 
 | Group | What was measured | Usually |
 | --- | --- | --- |
 | **Brief** | Everything in one place, within a fifth of a second | A meteor, a glint, a cosmic-ray hit, a flash, one blink of a strobe |
-| **Moving** | Three or more triggers in at least three separate places along one straight line, advancing steadily in time (the speed may change a little), or one patch followed as it moved | An aircraft or a satellite; on the Moon, anything crossing it |
+| **Moving** | Three or more triggers along one straight line, advancing in time (the speed may change), or one patch followed as it moved. On the Moon, the triggers must be in at least three separate places and advance steadily | An aircraft or a satellite; on the Moon, anything crossing it |
 | **Wide** | A large share of the frame changed at once | Lightning, headlights or a torch, a cloud, a fireball's flare |
 | **Other** | Anything else, described: in one place for longer, or spread out and not along a line | Seeing, cloud, a flickering light |
 

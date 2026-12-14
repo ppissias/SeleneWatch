@@ -12,10 +12,10 @@
 // Feature-46: what a clip shows, in one of four groups decided only by what
 // was measured, never by what it might have been.
 //
-//  - Moving: three or more triggers, on three or more frames and in three
-//    or more separate places, advance steadily along a straight line
-//    (position against time stays close to a steady motion; Feature-79)
-//    (fitted against time, leaving out at most
+//  - Moving: three or more triggers, on three or more frames, advance
+//    steadily along a straight line (on the Moon, also in three or more
+//    separate places, with position against time close to a steady motion;
+//    Feature-79) (fitted against time, leaving out at most
 //    a fifth of them as strays, or a dominant straight track carrying at least
 //    two-thirds of the detected pixels and signal when smaller strays are
 //    present). With fewer triggers, the activity the overview followed around
@@ -33,12 +33,20 @@
 // with this same code, so clips saved by earlier versions are grouped the same
 // way, and it never opens a SER to do so. The report then puts consecutive
 // clips of one event together (clipsIntoEvents): a long aircraft crossing is
-// saved as several clips of at most 20 s each. A clip that was not cut joins
-// only an event that is a track by itself, and only at the track's speed.
+// saved as several clips of at most 20 s each. On the Moon, a clip that was
+// not cut joins only an event that is a track by itself, and only at the
+// track's speed.
 //
 // Times are the frames' source times. Positions are frame pixels.
 
 enum class ClipGroup { Brief, Moving, Wide, Other };
+
+// Which rules make a track. Sky: Feature-46's, which link a satellite or an
+// aircraft across clips. Moon: also Feature-79's, because shimmer at the
+// limb and the horns of a crescent fires in a few places that can line up:
+// three separate places, steady motion, and a later clip joins only an event
+// that is a track by itself, at about the same speed.
+enum class TrackRules { Sky, Moon };
 
 // One trigger, as event.txt records it.
 struct TriggerPoint
@@ -86,7 +94,8 @@ struct ClipDescription
 // The group of one clip from its triggers and, when the overview measured
 // it, the run around its peak. arcsecPerPixel adds speeds in degrees.
 [[nodiscard]] ClipDescription describeClip(const std::vector<TriggerPoint>& triggers,
-    const std::optional<ActivityRun>& run = {}, std::optional<double> arcsecPerPixel = {});
+    const std::optional<ActivityRun>& run = {}, std::optional<double> arcsecPerPixel = {},
+    TrackRules rules = TrackRules::Sky);
 
 // A clip as the report sees it when putting clips together.
 struct ClipSpan
@@ -96,6 +105,7 @@ struct ClipSpan
     bool cut{false};
     // The time of its last frame.
     std::optional<std::chrono::system_clock::time_point> end;
+    TrackRules rules{TrackRules::Sky};
 };
 
 // Puts consecutive clips, given in order of their first trigger, together

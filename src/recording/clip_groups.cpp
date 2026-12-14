@@ -32,7 +32,7 @@ constexpr double kOnePlacePixels = 10;
 constexpr double kContinuationSeconds = 1;
 // A clip joins an event's track when it starts this soon after its last trigger.
 constexpr double kMaxTrackGapSeconds = 60;
-// Feature-79: a track passes through at least this many separate places, and
+// Feature-79, on the Moon: a track passes through at least this many separate places, and
 // across a gap between clips it keeps its speed within this factor.
 constexpr size_t kMinTrackPlaces = 3;
 constexpr double kMaxSpeedChange = 2;
@@ -125,7 +125,7 @@ struct Track
 // and advance monotonically along it. On failure, sets worst to the index
 // inside points with the largest residual or backtrack.
 std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
-    const std::vector<size_t>& points, size_t of, size_t& worst)
+    const std::vector<size_t>& points, size_t of, size_t& worst, TrackRules rules)
 {
     Track track;
     const double n = static_cast<double>(points.size());
@@ -165,8 +165,8 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
     }
     const double length = high - low;
     track.tolerance = std::max(kTrackJitter, kTrackTolerance * length);
-    // Feature-79: two places seen on three frames (the two horns of a
-    // crescent) are not a track. Count separate places along the line, at
+    // Feature-79, on the Moon only: two places seen on three frames (the
+    // two horns of a crescent) are not a track. Count separate places along the line, at
     // least kOnePlacePixels apart, or a third of a shorter track's length.
     std::vector<double> stations;
     for (size_t i : points) stations.push_back(track.along(centreOf(triggers[i])));
@@ -206,7 +206,8 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
         if (score > worstScore) { worstScore = score; worst = k; }
         furthest = std::max(furthest, track.along(c));
     }
-    if (length >= kMinTrackPixels && places >= kMinTrackPlaces && steady && std::sqrt(squares / n) <= track.tolerance
+    const bool lunarRules = places >= kMinTrackPlaces && steady;
+    if (length >= kMinTrackPixels && (rules == TrackRules::Sky || lunarRules) && std::sqrt(squares / n) <= track.tolerance
         && back <= 2 * track.tolerance)
     {
         const QPointF first = centreOf(triggers[points.front()]), last = centreOf(triggers[points.back()]);
@@ -228,7 +229,7 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
 // three frames. If small stray triggers exceed kStrayShare by count, also
 // checks for a dominant straight track carrying at least kDominantShare of
 // total detected pixels and pixel*sigma signal.
-std::optional<Track> straightTrack(const std::vector<TriggerPoint>& triggers)
+std::optional<Track> straightTrack(const std::vector<TriggerPoint>& triggers, TrackRules rules)
 {
     std::vector<size_t> allPoints;
     for (size_t i = 0; i < triggers.size(); ++i)
@@ -247,7 +248,7 @@ std::optional<Track> straightTrack(const std::vector<TriggerPoint>& triggers)
     while (framesIn(points) >= 3)
     {
         size_t worst = 0;
-        if (auto track = fitStraightLine(triggers, points, of, worst)) return track;
+        if (auto track = fitStraightLine(triggers, points, of, worst, rules)) return track;
         if (strays == 0) break;
         points.erase(points.begin() + static_cast<std::ptrdiff_t>(worst));
         --strays;
@@ -294,7 +295,7 @@ std::optional<Track> straightTrack(const std::vector<TriggerPoint>& triggers)
             while (framesIn(inliers) >= 3)
             {
                 size_t worst = 0;
-                if (auto track = fitStraightLine(triggers, inliers, of, worst))
+                if (auto track = fitStraightLine(triggers, inliers, of, worst, rules))
                 {
                     double keptPixels = 0, keptSignal = 0;
                     for (size_t idx : inliers)
@@ -377,7 +378,7 @@ QString groupTitle(ClipGroup group)
 }
 
 ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const std::optional<ActivityRun>& run,
-    std::optional<double> arcsecPerPixel)
+    std::optional<double> arcsecPerPixel, TrackRules rules)
 {
     std::vector<const TriggerPoint*> automatic, patches;
     bool manual = false, wideRise = false, wideFall = false, allFalls = true;
@@ -410,7 +411,7 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
     if (patches.empty()) return describeRun(run, manual, arcsecPerPixel);
 
     const QString count = countText(patches, darkening);
-    if (const auto track = straightTrack(triggers))
+    if (const auto track = straightTrack(triggers, rules))
     {
         QString text = QString("%1, along a straight line from %2 to %3 at %4")
             .arg(count, pointText(track->from), pointText(track->to), speedText(track->speed(), arcsecPerPixel));
@@ -476,6 +477,8 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
     for (size_t i = 0; i < clips.size(); ++i)
     {
         const ClipSpan& clip = clips[i];
+        const TrackRules rules = clip.rules;
+        const bool lunar = rules == TrackRules::Moon;
         bool join = false;
         if (!events.empty() && !clip.triggers.empty() && !current.empty())
         {
@@ -484,25 +487,27 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
             const double sinceLast = secondsOf(start - latest(current));
             if (previous.cut && previous.end && std::abs(secondsOf(start - *previous.end)) <= kContinuationSeconds)
                 join = true;
-            // Feature-79: only an event that is a track by itself takes up
-            // a later clip; single spots elsewhere are not joined into one.
+            // Feature-79, on the Moon: only an event that is a track by
+            // itself takes up a later clip; single spots elsewhere are not
+            // joined into one.
             else if (sinceLast >= 0 && sinceLast <= kMaxTrackGapSeconds
-                && std::any_of(clip.triggers.begin(), clip.triggers.end(), isPatch) && straightTrack(current))
+                && std::any_of(clip.triggers.begin(), clip.triggers.end(), isPatch)
+                && (!lunar || straightTrack(current, rules)))
             {
                 // One line through both, which leaves out no trigger that
                 // the event or the clip keeps on a line of its own.
                 std::vector<TriggerPoint> both = current;
                 both.insert(both.end(), clip.triggers.begin(), clip.triggers.end());
-                if (const auto track = straightTrack(both))
+                if (const auto track = straightTrack(both, rules))
                 {
-                    const auto strays = [](const std::vector<TriggerPoint>& triggers) {
-                        const auto own = straightTrack(triggers);
+                    const auto strays = [rules](const std::vector<TriggerPoint>& triggers) {
+                        const auto own = straightTrack(triggers, rules);
                         return own ? own->of - own->used : size_t{0};
                     };
                     size_t eventLeft = 0, clipLeft = 0;
-                    // Feature-79: across the gap, from the event's last
-                    // trigger on the line to the clip's first, the light
-                    // keeps the speed of the whole track.
+                    // Feature-79, on the Moon: across the gap, from the
+                    // event's last trigger on the line to the clip's first,
+                    // the light keeps the speed of the whole track.
                     std::optional<size_t> before, after;
                     for (size_t t = 0; t < both.size(); ++t)
                     {
@@ -512,8 +517,8 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
                     }
                     for (size_t t = 0; t < both.size(); ++t)
                         if (isPatch(both[t]) && !track->kept[t]) ++(t < current.size() ? eventLeft : clipLeft);
-                    bool steady = before && after;
-                    if (steady)
+                    bool steady = !lunar || (before && after);
+                    if (lunar && steady)
                     {
                         const double gap = secondsOf(both[*after].time - both[*before].time);
                         const double across = gap > 0
@@ -546,7 +551,7 @@ ClipDescription describeEvent(const std::vector<ClipSpan>& clips, const std::vec
     if (members.size() == 1) return members.front();
     std::vector<TriggerPoint> all;
     for (const ClipSpan& clip : clips) all.insert(all.end(), clip.triggers.begin(), clip.triggers.end());
-    ClipDescription event = describeClip(all, {}, arcsecPerPixel);
+    ClipDescription event = describeClip(all, {}, arcsecPerPixel, clips.front().rules);
     const auto any = [&members](ClipGroup group) {
         return std::any_of(members.begin(), members.end(), [group](const ClipDescription& m) { return m.group == group; });
     };

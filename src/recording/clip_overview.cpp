@@ -648,7 +648,7 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         result.activity = QString("No activity at K %1 after the first %2 s, which the overview uses to learn.")
             .arg(k, 0, 'g', 4).arg(activity.learnedSeconds, 0, 'f', 1);
     }
-    result.description = describeClip(request.triggers, result.run, request.arcsecPerPixel);
+    result.description = describeClip(request.triggers, result.run, request.arcsecPerPixel, request.trackRules);
 
     // Layout: the main view, the strip, the caption.
     const OverviewLayout layout = overviewLayout(width, height);

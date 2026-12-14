@@ -206,6 +206,8 @@ ClipSpan spanOf(const Clip& clip)
     const QString end = clip.info.value("collection_end");
     span.cut = end == "maximum post-event interval" || end == "clip memory allowance";
     span.end = timePoint(clip.lastFrameTime);
+    // Feature-79's stricter tracks are for the Moon; the sky keeps Feature-46's.
+    span.rules = clip.info.value("mode") == "moon" ? TrackRules::Moon : TrackRules::Sky;
     return span;
 }
 
@@ -847,7 +849,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     for (const Clip& clip : clips)
     {
         spans.push_back(spanOf(clip));
-        described.push_back(describeClip(spans.back().triggers, runOf(clip), arcsecPerPixelOf(clip)));
+        described.push_back(describeClip(spans.back().triggers, runOf(clip), arcsecPerPixelOf(clip), spans.back().rules));
     }
     std::vector<Event> events;
     for (const std::vector<size_t>& members : clipsIntoEvents(spans))

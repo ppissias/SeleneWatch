@@ -62,6 +62,8 @@ struct OverviewRequest
     // The image scale, when the site and instrument give it (Feature-14):
     // speeds are then also given in degrees per second.
     std::optional<double> arcsecPerPixel;
+    // Which rules make a track: the Moon's or the sky's (Feature-79).
+    TrackRules trackRules{TrackRules::Sky};
     // Lines about the clip, printed above the lines the overview adds.
     QStringList caption;
 };

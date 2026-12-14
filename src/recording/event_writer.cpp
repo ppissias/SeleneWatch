@@ -1514,6 +1514,7 @@ QString EventWriter::writeOverview(const EventClip& clip, const QString& folder,
     }
     request.referenceTime = first.triggerTime;
     request.arcsecPerPixel = clip.site.arcsecPerPixel();
+    request.trackRules = clip.captureSettings.target == Target::Moon ? TrackRules::Moon : TrackRules::Sky;
     bool duringCorrection = false;
     for (const ClipTrigger& trigger : clip.triggers)
     {
@@ -1523,7 +1524,7 @@ QString EventWriter::writeOverview(const EventClip& clip, const QString& folder,
     request.mask = first.settings.mask;
     request.caption = overviewCaption(clip, duringCorrection);
     // Feature-46: without an overview the group comes from the triggers alone.
-    description = describeClip(request.triggers, {}, request.arcsecPerPixel);
+    description = describeClip(request.triggers, {}, request.arcsecPerPixel, request.trackRules);
     try
     {
         const ClipOverview overview = makeClipOverview(clip.frames, request, clip.frames.front()->data.get_allocator().budget);
