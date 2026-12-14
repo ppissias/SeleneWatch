@@ -291,7 +291,8 @@ FlashDetector::FlashDetector(DetectionSettings settings, MemoryBudget budget)
       grid_(BudgetAllocator<float>(budget_)), thresholdPixels_(BudgetAllocator<size_t>(budget_)),
       thresholdSigma_(BudgetAllocator<float>(budget_)), visited_(BudgetAllocator<uint8_t>(budget_)),
       pending_(BudgetAllocator<size_t>(budget_)), protected_(BudgetAllocator<uint8_t>(budget_)),
-      masked_(BudgetAllocator<uint8_t>(budget_)), referenceAge_(BudgetAllocator<uint8_t>(budget_))
+      masked_(BudgetAllocator<uint8_t>(budget_)), referenceAge_(BudgetAllocator<uint8_t>(budget_)),
+      glare_(BudgetAllocator<uint8_t>(budget_))
 {
     setSettings(settings);
 }
@@ -339,6 +340,7 @@ void FlashDetector::reset(bool releaseBuffers)
         pending_ = BudgetVector<size_t>(pending_.get_allocator());
         protected_ = BudgetVector<uint8_t>(protected_.get_allocator());
         masked_ = BudgetVector<uint8_t>(masked_.get_allocator());
+        glare_ = BudgetVector<uint8_t>(glare_.get_allocator());
         rowBuf_.clear();
         rowBuf_.shrink_to_fit();
     }
@@ -480,6 +482,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         const bool masking = syncMaskAndCeiling(ceiling);
         try
         {
+            buildGlare(ceiling);
             auto map = std::make_shared<DetectionMap>(budget_);
             map->width = width_; map->height = height_; map->kind = DetectionOverlay::Mask;
             map->values.assign(pixels, 0.5f);
@@ -493,7 +496,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     const size_t i = rowOff + rx;
                     const int nx = std::clamp(rx + view.nativeDx, 0, width_ - 1);
                     const bool excluded = masking && view.samplesMaskedPixel(rx, ry, masked_);
-                    map->values[mapRowOff + nx] = (excluded || mean_[i] > ceiling) ? 1.0f : 0.0f;
+                    map->values[mapRowOff + nx] = (excluded || aboveCeiling(i, ceiling)) ? 1.0f : 0.0f;
                 }
             }
             map_ = std::move(map);
@@ -562,9 +565,10 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         float ceiling = std::numeric_limits<float>::infinity();
         syncMaskAndCeiling(ceiling);
         ceiling_ = ceiling;
+        buildGlare(ceiling);
         const auto isMasked = [&](size_t i) {
             return (trackSamples_ && (protected_[i] != 0 || referenceAge_[i] < sampleWarmup))
-                || mean_[i] > ceiling;
+                || aboveCeiling(i, ceiling);
         };
 
         // Use only eligible samples, including when most of the view is masked.
@@ -631,7 +635,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 if (rx == probeRefX && ry == probeRefY)
                 {
                     summary_.probeBackgroundShare = mean_[i] / fullScale;
-                    summary_.probeAboveCeiling = mean_[i] > ceiling;
+                    summary_.probeAboveCeiling = aboveCeiling(i, ceiling);
                 }
                 if (isMasked(i)) continue;
                 if (sigma > summary_.peakSigma)
@@ -1182,6 +1186,58 @@ void FlashDetector::difference(const Frame& frame, BudgetVector<float>& values) 
     }
 }
 
+void FlashDetector::buildGlare(float ceiling)
+{
+    const int r = settings_.ignoreMarginPixels;
+    if (r <= 0 || !std::isfinite(ceiling) || width_ <= 0 || height_ <= 0)
+    {
+        glare_.clear();
+        return;
+    }
+    // A running distance along rows, then along columns, grows each pixel
+    // above the ceiling into a square of side 2r+1.
+    const size_t pixels = static_cast<size_t>(width_) * height_;
+    glare_.assign(pixels, 0);
+    for (int y = 0; y < height_; ++y)
+    {
+        const size_t row = static_cast<size_t>(y) * width_;
+        int last = -r - 1;
+        for (int x = 0; x < width_; ++x)
+        {
+            if (mean_[row + x] > ceiling) last = x;
+            if (x - last <= r) glare_[row + x] = 1;
+        }
+        last = width_ + r + 1;
+        for (int x = width_ - 1; x >= 0; --x)
+        {
+            if (mean_[row + x] > ceiling) last = x;
+            if (last - x <= r) glare_[row + x] = 1;
+        }
+    }
+    // Down the columns, then up. Bit 1 is the row pass's result, the only
+    // source; bit 2 marks growth, so neither pass feeds on its own marks.
+    std::vector<int> nearest(static_cast<size_t>(width_), -r - 1);
+    for (int y = 0; y < height_; ++y)
+    {
+        uint8_t* row = glare_.data() + static_cast<size_t>(y) * width_;
+        for (int x = 0; x < width_; ++x)
+        {
+            if (row[x] & 1) nearest[x] = y;
+            else if (y - nearest[x] <= r) row[x] = 2;
+        }
+    }
+    std::fill(nearest.begin(), nearest.end(), height_ + r + 1);
+    for (int y = height_ - 1; y >= 0; --y)
+    {
+        uint8_t* row = glare_.data() + static_cast<size_t>(y) * width_;
+        for (int x = 0; x < width_; ++x)
+        {
+            if (row[x] & 1) nearest[x] = y;
+            else if (nearest[x] - y <= r) row[x] |= 2;
+        }
+    }
+}
+
 double FlashDetector::pixelNoise(size_t pixel) const
 {
     if (pixel >= variance_.size() || !summary_.ready) return 0;
@@ -1190,7 +1246,7 @@ double FlashDetector::pixelNoise(size_t pixel) const
     if (x < left_ || x >= right_ || y < top_ || y >= bottom_) return 0;
     pixel = static_cast<size_t>(y) * width_ + x;
     const bool stars = lastShift_.method == StabilizationMethod::StarField && lastShift_.mode != ShiftMode::Off;
-    if (mean_[pixel] > ceiling_ || (protected_[pixel] & kNotLearning)) return 0;
+    if (aboveCeiling(pixel, ceiling_) || (protected_[pixel] & kNotLearning)) return 0;
     if (trackSamples_ && (pixel >= referenceAge_.size()
         || referenceAge_[pixel] < (stars ? referenceWarmupFrames() : kMinWarmupFrames))) return 0;
     const double floor = summary_.noiseFloor;

@@ -73,6 +73,7 @@ QVariantMap detectionFields(const DetectionSettings& settings, Watch watch)
         {"maxDarkBoxRatio", settings.maxDarkBoxRatio},
         {"darkeningShare", settings.darkeningShare},
         {"ignoreAboveShare", settings.ignoreAboveShare},
+        {"ignoreMarginPixels", settings.ignoreMarginPixels},
     };
     if (watchTarget(watch) != Target::Sky)
         fields.insert("stabilizeDetection", settings.stabilizeDetection);
@@ -126,6 +127,7 @@ DetectionSettings readDetectionFields(const QVariantMap& fields, Watch watch)
         flag("filterLunarArtifacts", settings.filterLunarArtifacts);
     }
     real("ignoreAboveShare", settings.ignoreAboveShare);
+    whole("ignoreMarginPixels", settings.ignoreMarginPixels);
     if (watchTarget(watch) != Target::Sky)
         flag("stabilizeDetection", settings.stabilizeDetection);
     if (watchTarget(watch) == Target::Sky)

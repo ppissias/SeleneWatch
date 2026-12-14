@@ -63,7 +63,7 @@ add_library(selenewatch_core STATIC
     src/recording/firecapture_log.cpp src/recording/recording_reader.cpp src/recording/ser_reader.cpp src/recording/ser_writer.cpp
     src/recording/avi_reader.cpp src/recording/event_writer.cpp src/recording/clip_overview.cpp src/recording/frame_comparison.cpp
     src/recording/metadata_text.cpp src/recording/output_paths.cpp src/recording/nightly_report.cpp src/recording/ffmpeg_video.cpp
-    src/recording/flash_photometry.cpp src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp
+    src/recording/flash_photometry.cpp src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp src/recording/spot_checks.cpp
     src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/site_presets.cpp
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp

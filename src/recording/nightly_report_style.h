@@ -131,10 +131,12 @@ if(filter){
       if(!c.hidden)shown++;
     }
     for(const g of document.querySelectorAll('.groupBlock'))g.hidden=![...g.querySelectorAll('article')].some(c=>!c.hidden);
+    for(const d of document.querySelectorAll('details.folded'))if(filter.value&&[...d.querySelectorAll('article')].some(c=>!c.hidden))d.open=true;
     document.querySelector('#count').textContent=shown+' of '+cards.length+' events';
     syncToggleAll();
   }
-  document.querySelectorAll('.ruler a').forEach(a=>a.onclick=()=>{filter.value='';update()});
+  document.querySelectorAll('.ruler a').forEach(a=>a.onclick=()=>{filter.value='';update();
+    const folded=document.querySelector(a.getAttribute('href'))?.closest('details.folded');if(folded)folded.open=true;});
   for(const b of document.querySelectorAll('.kindFilter')) b.onclick=()=>{filter.value=b.value;update();};
   for(const c of cards){
     const btn=c.querySelector('.gifToggle');

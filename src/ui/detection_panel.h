@@ -161,6 +161,7 @@ private:
     // Feature-31: the flashes' ceiling, shown only for the flashes.
     QWidget* flashControls_;
     QDoubleSpinBox* ignoreAbove_;
+    QSpinBox* ignoreMargin_; // Feature-79
     QCheckBox* showExcludedMask_;
     // The large darkening, shown only for the shadows (Feature-31).
     QWidget* darkControls_;

@@ -199,5 +199,13 @@ private:
     // Exact camera-to-reference mapping used by the last scoring pass.
     int nativeDx_{}, nativeDy_{}, left_{}, right_{}, top_{}, bottom_{};
     float ceiling_{};
+    // Feature-79: the reference pixels above the ceiling, grown by the
+    // margin. Empty when the margin or the ceiling is off.
+    BudgetVector<uint8_t> glare_;
+    void buildGlare(float ceiling);
+    [[nodiscard]] bool aboveCeiling(size_t i, float ceiling) const
+    {
+        return glare_.empty() ? mean_[i] > ceiling : glare_[i] != 0;
+    }
     std::vector<float> rowBuf_;
 };

@@ -8,6 +8,7 @@
 #include "recording/frame_timing.h"
 #include "recording/metadata_text.h"
 #include "recording/ser_writer.h"
+#include "recording/spot_checks.h"
 #include "selenewatch_version.h"
 #include "recording/ffmpeg_video.h"
 
@@ -120,6 +121,9 @@ QString detectorModelFields(const DetectionSettings& settings)
     if (settings.darkeningShare > 0) text += QString(" darkening_share=%1").arg(settings.darkeningShare, 0, 'g', 17);
     // Feature-31: flashes on the earthlit side leave out the sunlit side.
     if (settings.ignoreAboveShare > 0) text += QString(" ignore_above_share=%1").arg(settings.ignoreAboveShare, 0, 'g', 17);
+    // Feature-79: the margin grown around that area.
+    if (settings.ignoreAboveShare > 0 && settings.ignoreMarginPixels > 0)
+        text += QString(" ignore_margin_px=%1").arg(settings.ignoreMarginPixels);
     // Feature-50: optional runtime sub-pixel shift stabilization.
     if (settings.enhancedShadows) text += " enhanced_shadows=yes";
     if (settings.enhancedFlashes)
@@ -1048,6 +1052,7 @@ ClipWriteResult EventWriter::process(Job& job)
 
     if (job.sessionStart)
     {
+        firedPixels_.clear();
         result.recordFailed = !appendSessionStart(*job.sessionStart);
         return result;
     }
@@ -1145,6 +1150,12 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
             out << "during_recording: " << QString::fromStdString(clip.duringRecording) << "\n";
         writeTestSignalLines(out, clip);
         out << "triggers: " << clip.triggers.size() << "\n";
+        // Feature-79: a flash trigger's place on the frames around it.
+        const auto flashSpot = [&clip](const ClipTrigger& t) {
+            return clip.captureSettings.target == Target::Moon && t.kind == TriggerKind::Automatic
+                && t.change == ChangeKind::Rise && !t.settings.darkening && !t.continuesPreviousClip;
+        };
+        std::vector<std::pair<int, int>> firedHere;
         for (const ClipTrigger& trigger : clip.triggers)
         {
             out << "trigger: " << triggerFields(trigger)
@@ -1152,8 +1163,32 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
             if (!trigger.timestampKnown) out << " relative_s=" << sourceOffsetText(trigger.triggerTime);
             if (trigger.fallbackTiming) out << " timing_estimated=yes";
             if (trigger.timestampKnown && duringMountCorrection(trigger.triggerTime)) out << " during_mount_correction=yes";
+            if (flashSpot(trigger))
+            {
+                // Patches of one large flash lie close together; another
+                // spot on the frame counts only when it is further away.
+                const int spots = 1 + static_cast<int>(std::count_if(clip.triggers.begin(), clip.triggers.end(),
+                    [&](const ClipTrigger& o) {
+                        return flashSpot(o) && o.triggerFrameIndex == trigger.triggerFrameIndex
+                            && std::hypot(o.peakX - trigger.peakX, o.peakY - trigger.peakY) > kSeparateSpotPixels;
+                    }));
+                const int earlier = static_cast<int>(std::count_if(firedPixels_.begin(), firedPixels_.end(),
+                    [&](const auto& p) { return std::abs(p.first - trigger.peakX) <= 1 && std::abs(p.second - trigger.peakY) <= 1; }));
+                const SpotCheck check = checkSpot(clip.frames, trigger.triggerFrameIndex, trigger.peakX, trigger.peakY);
+                const SpotVerdict verdict = judgeSpot(check, spots, earlier);
+                out << " spot_label=" << spotLabelName(verdict.label);
+                if (check.measured)
+                    out << " spot_frames=" << check.framesLit << " spot_before=" << (check.litBefore ? "yes" : "no")
+                        << " spot_after=" << (check.litAfter ? "yes" : "no")
+                        << " spot_peak_share=" << QString::number(check.peakShare, 'f', 3)
+                        << " spot_elongation=" << QString::number(check.elongation, 'f', 2);
+                out << " spots_on_frame=" << spots << " pixel_fired_before=" << earlier
+                    << " spot_facts=\"" << QString(verdict.facts).replace('"', '\'') << "\"";
+                firedHere.emplace_back(trigger.peakX, trigger.peakY);
+            }
             out << "\n";
         }
+        if (firedPixels_.size() < 100000) firedPixels_.insert(firedPixels_.end(), firedHere.begin(), firedHere.end());
         writeGuidingLines(out, clip, pulses_, guideStates_);
         out << "detector: per-pixel sigma / compact patch\n";
         out << "reference_policy: update background outside passing patch boxes plus one pixel; clip collection does not hold learning\n";

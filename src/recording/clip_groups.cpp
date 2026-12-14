@@ -32,6 +32,14 @@ constexpr double kOnePlacePixels = 10;
 constexpr double kContinuationSeconds = 1;
 // A clip joins an event's track when it starts this soon after its last trigger.
 constexpr double kMaxTrackGapSeconds = 60;
+// Feature-79: a track passes through at least this many separate places, and
+// across a gap between clips it keeps its speed within this factor.
+constexpr size_t kMinTrackPlaces = 3;
+constexpr double kMaxSpeedChange = 2;
+// Position along the line against time stays within this share of the
+// track's length of a steady motion. An aircraft that halves its speed in
+// the frame strays by about 8 %; spots jumping between the horns by far more.
+constexpr double kMaxUnsteadyShare = 0.2;
 
 double secondsOf(Clock::duration duration) { return std::chrono::duration<double>(duration).count(); }
 
@@ -157,6 +165,34 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
     }
     const double length = high - low;
     track.tolerance = std::max(kTrackJitter, kTrackTolerance * length);
+    // Feature-79: two places seen on three frames (the two horns of a
+    // crescent) are not a track. Count separate places along the line, at
+    // least kOnePlacePixels apart, or a third of a shorter track's length.
+    std::vector<double> stations;
+    for (size_t i : points) stations.push_back(track.along(centreOf(triggers[i])));
+    std::sort(stations.begin(), stations.end());
+    const double apart = std::min(kOnePlacePixels, length / 3);
+    size_t places = stations.empty() ? 0 : 1;
+    for (size_t k = 1, last = 0; k < stations.size(); ++k)
+        if (stations[k] - stations[last] >= apart) { ++places; last = k; }
+    // Feature-79: and it advances steadily in time. Fit position along the
+    // line against time and measure how far the triggers stray from it.
+    double st = 0, ss = 0, stt = 0, sst = 0;
+    for (size_t i : points)
+    {
+        const double t = secondsOf(triggers[i].time - origin), a = track.along(centreOf(triggers[i]));
+        st += t; ss += a; stt += t * t; sst += t * a;
+    }
+    const double timeSpread = stt - st * st / n;
+    const double rate = timeSpread > 0 ? (sst - st * ss / n) / timeSpread : 0;
+    double unsteady = 0;
+    for (size_t i : points)
+    {
+        const double t = secondsOf(triggers[i].time - origin);
+        const double residual = track.along(centreOf(triggers[i])) - (ss / n + rate * (t - st / n));
+        unsteady += residual * residual;
+    }
+    const bool steady = std::sqrt(unsteady / n) <= std::max(track.tolerance, kMaxUnsteadyShare * length);
     // How far each trigger is off the line, or back from the furthest
     // point reached before it.
     double furthest = -std::numeric_limits<double>::max(), worstScore = -1, back = 0;
@@ -170,7 +206,8 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
         if (score > worstScore) { worstScore = score; worst = k; }
         furthest = std::max(furthest, track.along(c));
     }
-    if (length >= kMinTrackPixels && std::sqrt(squares / n) <= track.tolerance && back <= 2 * track.tolerance)
+    if (length >= kMinTrackPixels && places >= kMinTrackPlaces && steady && std::sqrt(squares / n) <= track.tolerance
+        && back <= 2 * track.tolerance)
     {
         const QPointF first = centreOf(triggers[points.front()]), last = centreOf(triggers[points.back()]);
         track.from = first;
@@ -447,8 +484,10 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
             const double sinceLast = secondsOf(start - latest(current));
             if (previous.cut && previous.end && std::abs(secondsOf(start - *previous.end)) <= kContinuationSeconds)
                 join = true;
+            // Feature-79: only an event that is a track by itself takes up
+            // a later clip; single spots elsewhere are not joined into one.
             else if (sinceLast >= 0 && sinceLast <= kMaxTrackGapSeconds
-                && std::any_of(clip.triggers.begin(), clip.triggers.end(), isPatch))
+                && std::any_of(clip.triggers.begin(), clip.triggers.end(), isPatch) && straightTrack(current))
             {
                 // One line through both, which leaves out no trigger that
                 // the event or the clip keeps on a line of its own.
@@ -461,9 +500,29 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
                         return own ? own->of - own->used : size_t{0};
                     };
                     size_t eventLeft = 0, clipLeft = 0;
+                    // Feature-79: across the gap, from the event's last
+                    // trigger on the line to the clip's first, the light
+                    // keeps the speed of the whole track.
+                    std::optional<size_t> before, after;
+                    for (size_t t = 0; t < both.size(); ++t)
+                    {
+                        if (!isPatch(both[t]) || !track->kept[t]) continue;
+                        if (t < current.size()) { if (!before || both[t].time > both[*before].time) before = t; }
+                        else if (!after || both[t].time < both[*after].time) after = t;
+                    }
                     for (size_t t = 0; t < both.size(); ++t)
                         if (isPatch(both[t]) && !track->kept[t]) ++(t < current.size() ? eventLeft : clipLeft);
-                    join = eventLeft <= strays(current) && clipLeft <= strays(clip.triggers);
+                    bool steady = before && after;
+                    if (steady)
+                    {
+                        const double gap = secondsOf(both[*after].time - both[*before].time);
+                        const double across = gap > 0
+                            ? (track->along(centreOf(both[*after])) - track->along(centreOf(both[*before]))) / gap : 0;
+                        const double speed = track->speed();
+                        steady = speed > 0 && across > 0 && across <= kMaxSpeedChange * speed
+                            && across * kMaxSpeedChange >= speed;
+                    }
+                    join = steady && eventLeft <= strays(current) && clipLeft <= strays(clip.triggers);
                 }
             }
         }

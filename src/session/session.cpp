@@ -38,6 +38,7 @@ QString detectorConfigLine(const char* kind, const DetectionSettings& d, const C
     if (d.darkeningShare > 0) line += QString(" darkening_share=%1").arg(d.darkeningShare, 0, 'g', 6);
     if (d.releaseSeconds > 0) line += QString(" release_s=%1").arg(d.releaseSeconds, 0, 'g', 6);
     if (d.ignoreAboveShare > 0) line += QString(" ignore_above_share=%1").arg(d.ignoreAboveShare, 0, 'g', 6);
+    if (d.ignoreAboveShare > 0 && d.ignoreMarginPixels > 0) line += QString(" ignore_margin_px=%1").arg(d.ignoreMarginPixels);
     if (!d.mask.empty()) line += QString(" mask_shapes=%1").arg(d.mask.count());
     if (d.enhancedShadows) line += " enhanced_shadows=yes";
     if (d.enhancedFlashes)

@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 // Text shared by the records the writers keep: a clip's event.txt, a
 // recording's recording.txt, and the candidate log. Writer threads only.
@@ -38,3 +39,12 @@ void writeSiteLines(QTextStream& out, const ObservingSite& site);
 // The free bytes on the drive that holds a folder, or of its nearest
 // existing parent before the folder is made. None when unknown.
 [[nodiscard]] std::optional<uint64_t> freeBytesAt(const QString& folder);
+
+// Feature-79: what is wrong with the clock, from a clock check's record (a
+// clip's clock_check line, or the session start's clock_check field, whose
+// inner quotes are single), in plain words with the way to fix it; empty
+// when nothing is: the Windows time service not running, no time-server
+// comparison, one that failed, or a PC clock more than kClockWarningMs from
+// the server. Advice only: it never blocks a watch.
+inline constexpr double kClockWarningMs = 100;
+[[nodiscard]] std::string clockWarning(const std::string& record);

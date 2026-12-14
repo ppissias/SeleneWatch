@@ -86,5 +86,5 @@ private:
         *saveClips_{}, *resume_{}, *lunarSolve_{}, *openReport_{};
     QSpinBox *minPixels_{}, *maxPixels_{}, *memory_{}, *reserve_{};
     QDoubleSpinBox *k_{}, *box_{}, *tuneSeconds_{}, *maxK_{}, *reference_{}, *minNoise_{},
-        *brightnessCeiling_{}, *flashScore_{}, *darkening_{}, *fps_{}, *history_{}, *post_{}, *maxPost_{};
+        *brightnessCeiling_{}, *ceilingMargin_{}, *flashScore_{}, *darkening_{}, *fps_{}, *history_{}, *post_{}, *maxPost_{};
 };

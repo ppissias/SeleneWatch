@@ -303,6 +303,9 @@ private:
     [[nodiscard]] bool mountForEnd() const;
     [[nodiscard]] bool mountStartBlocked() const { return pendingMount_.has_value() || !mountStopProblem_.isEmpty(); }
     void beginSessionRun(bool timeLapse);
+    // Feature-79: once the Start's clock check is in, a flash watch says
+    // what is wrong with the clock. Advice only; tries for about 15 s.
+    void warnAboutClock(int attempt = 0);
     // Feature-47: the status page for a phone (mainwindow_remote.cpp). The
     // server answers from snapshots of what the window shows.
     void setupRemoteStatus();

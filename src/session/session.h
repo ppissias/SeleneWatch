@@ -185,6 +185,8 @@ public:
     // goes into the clips and recordings that follow, and into session_start.
     void setClockCheck(bool enabled, std::string ntpServer);
     [[nodiscard]] std::string clockRecord() const;
+    // True while the clock check started at Start is still running.
+    [[nodiscard]] bool clockCheckBusy() const { return clockBusy_.load(); }
 
     // Feature-14 / Feature-17 manual continuous recording. Context thread.
     // Starts or stops one while Preview or Monitoring; maxFrames > 0 stops

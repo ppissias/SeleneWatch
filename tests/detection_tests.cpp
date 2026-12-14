@@ -98,6 +98,7 @@ private slots:
     void aNewWeakerCandidateDoesNotReplaceTheStrongestPeak();
     void aFullyProtectedFieldDoesNotAdvanceLearning();
     void theSunlitSideIsLeftOutForFlashes();
+    void theIgnoredAreaGrowsByTheMargin();
     void stabilizedDetectionRecoversShiftedFlashesShadowsAndBayer();
     void frameStabilizerHandlesOcclusionCloudsAndRecenter();
     void automaticTrackingKeepsTheShortFlashSearchable();
@@ -856,6 +857,53 @@ void DetectionTest::theSunlitSideIsLeftOutForFlashes()
     patch(later, 40, 20, 3, 20);
     QVERIFY(!observe(drifting, later));
     QCOMPARE(drifting.summary().settings.ignoreAboveShare, 0.30);
+}
+
+// Feature-79: the area above the ceiling grows by the margin, along rows,
+// columns and diagonals (a square), shown in the mask overlay. Drawn mask
+// shapes are not grown, and a flash beyond the margin still triggers.
+void DetectionTest::theIgnoredAreaGrowsByTheMargin()
+{
+    // A sunlit block x 0-19, y 0-15 at 200 (78 % of full scale), earthshine at 20.
+    const auto moon = [](uint64_t index) {
+        Frame frame = flat(index, 20);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 20; ++x) frame.data[static_cast<size_t>(y) * frame.width + x] = 200;
+        return frame;
+    };
+    DetectionSettings settings;
+    settings.ignoreAboveShare = 0.30;
+    settings.mask = DetectionMask{}.with(DetectionMask::rectangle(40, 10, 12, 12));
+    const std::pair<int, int> nearEdge[] = {{21, 5}, {5, 17}, {21, 17}};
+    for (const int margin : {0, 4})
+    {
+        settings.ignoreMarginPixels = margin;
+        for (const auto& [x, y] : nearEdge)
+        {
+            FlashDetector detector(settings);
+            for (uint64_t i = 0; i < 3; ++i) observe(detector, moon(i));
+            Frame frame = moon(3);
+            patch(frame, x, y, 3, 20);
+            QCOMPARE(observe(detector, frame), margin == 0);
+        }
+        FlashDetector beyond(settings);
+        for (uint64_t i = 0; i < 3; ++i) observe(beyond, moon(i));
+        Frame frame = moon(3);
+        patch(frame, 26, 30, 3, 20);
+        QVERIFY(observe(beyond, frame));
+    }
+    FlashDetector shown(settings);
+    for (uint64_t i = 0; i < 4; ++i) observe(shown, moon(i), {DetectionOverlay::Mask, -1, -1, true});
+    const auto map = shown.view().map;
+    QVERIFY(map);
+    const auto at = [&](int x, int y) { return map->values[static_cast<size_t>(y) * map->width + x]; };
+    QCOMPARE(at(23, 5), 1.0f);  // 4 px right of the block
+    QCOMPARE(at(24, 5), 0.0f);
+    QCOMPARE(at(5, 19), 1.0f);  // 4 px below
+    QCOMPARE(at(5, 20), 0.0f);
+    QCOMPARE(at(23, 19), 1.0f); // diagonal corner of the square
+    QCOMPARE(at(38, 14), 0.0f); // 2 px left of the drawn mask: not grown
+    QCOMPARE(at(44, 14), 1.0f);
 }
 
 void DetectionTest::aLaterPatchTriggersWhileAnotherStaysActive()

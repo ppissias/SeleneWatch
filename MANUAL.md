@@ -141,7 +141,7 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 - **Observer and site:** a name, the site, and its position (latitude, longitude and height). The position is needed to end a session at dawn or when the Moon sets ([1.8](#18-ending-a-session-by-itself)).
 - **Instrument:** the telescope, its aperture and focal length, and the camera's pixel size. From these SeleneWatch works out the image scale, in arcseconds per pixel, and gives speeds in degrees per second.
 - **Presets:** **Save as preset** keeps all of this under a name, such as *Home, 8-inch* and *Club field, refractor*; choosing it fills it back in.
-- **Time:** SeleneWatch records the state of Windows' clock service at every start. Tick **Compare the PC clock with an NTP server at each Start** to also measure how far the computer's clock is off, when you need accurate times to compare with other observers.
+- **Time:** SeleneWatch records the state of Windows' clock service at every start. Tick **Compare the PC clock with an NTP server at each Start** to also measure how far the computer's clock is off, when you need accurate times to compare with other observers. When a **Flashes** watch starts, the status line warns, without stopping the watch, if the Windows Time service is not running, if no comparison is made, if the server did not answer, or if the clock is more than 100 ms off. The nightly report says the same at its top. A flash is confirmed only by another observer seeing it at the same moment, so fix the clock before the night when you can.
 
 ### 1.5 Choosing a source and starting Preview
 
@@ -652,6 +652,8 @@ SeleneWatch learns, pixel by pixel, the earthshine's brightness and its noise, o
 
 The sunlit side and its glare are left out (**Ignore brighter than**, 30% of the camera's range): no flash can be seen there, and its shimmer would only trigger falsely. The excluded area follows the Moon as it drifts. Tick **Show mask** right beside **Ignore brighter than** (or choose **Preview overlay → Excluded mask**) to shade the ignored pixels in red hatch on screen so you can verify that the earthshine is clear and the sunlit glare is covered.
 
+On a thin crescent the edge of that area still shimmers: along the sunlit limb and at the two horns, seeing moves glare in and out of the watched pixels. The box beside the percentage, **+ px margin**, leaves out that many more pixels all round the ignored area. The margin follows the Moon too, and **Show mask** shades it. Shapes you draw yourself are not grown. On 13 December 2026, about half of one night's 161 triggers were at the two horns. Start with a few pixels, check with **Show mask** that the margin covers the horns but leaves the earthshine you want to watch, and increase it if triggers keep appearing along the edge.
+
 ### Step by step
 
 1. In Preview, frame the earthshine. Keep most of the bright sunlit crescent outside the frame, so its glare does not spread, and keep enough lunar detail nearby to lock on ([chapter 6](#6-feature-lock-and-guiding)).
@@ -705,6 +707,7 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | --- | --- | --- |
 | **Watching** | **Flashes (Moon, earthlit side)** | — |
 | **Ignore brighter than** | Leaves out the sunlit side and its glare | 30% |
+| **+ px margin** (beside it) | Also leaves out this many pixels all round that area, up to 30 | No margin |
 | **Sensitivity K** | How far above its own noise a pixel must rise | 6 |
 | **Minimum / Maximum patch** | Connected pixels above K for a standard trigger | 8 to 400 |
 | **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
@@ -866,16 +869,23 @@ Every Moon or sky monitoring session gets a folder of its own as soon as Monitor
 
 ![The report of a night of sky watching](docs/images/sky-report.png)
 
-**Events and groups.** A long crossing is saved as several clips of at most 20 seconds; the report shows clips that belong together as one event. Each event is in one of four groups, decided only by what was measured, never by what it might have been:
+**Events and groups.** A long crossing is saved as several clips of at most 20 seconds; the report shows clips that belong together as one event. A later clip joins an event only when the event is already a straight track by itself and the light reaches the new clip at about the same speed, so separate spots that happen to line up stay separate events. Each event is in one of four groups, decided only by what was measured, never by what it might have been:
 
 | Group | What was measured | Usually |
 | --- | --- | --- |
 | **Brief** | Everything in one place, within a fifth of a second | A meteor, a glint, a cosmic-ray hit, a flash, one blink of a strobe |
-| **Moving** | Three or more triggers along one straight line, advancing in time (the speed may change), or one patch followed as it moved | An aircraft or a satellite; on the Moon, anything crossing it |
+| **Moving** | Three or more triggers in at least three separate places along one straight line, advancing steadily in time (the speed may change a little), or one patch followed as it moved | An aircraft or a satellite; on the Moon, anything crossing it |
 | **Wide** | A large share of the frame changed at once | Lightning, headlights or a torch, a cloud, a fireball's flare |
 | **Other** | Anything else, described: in one place for longer, or spread out and not along a line | Seeing, cloud, a flickering light |
 
 At the top, the report says how many events of each group the session has. Each event says what was measured, with frame counts, for example *1 trigger, 21 px in a 6 × 12 box, active on 2 frames over 0.033 s*. Its picture is the row of crops around it (before, during, after, and the change), so its shape shows; click it for the whole overview. **▶ Play GIF** plays its animation on the card (**Play all GIFs** plays every one; brief events play by themselves when there are few). An event made of several clips lists them, each with its own files.
+
+**What the frames show at a flash (flash watch).** For each flash trigger, SeleneWatch measures the clip's own frames at that place on the sensor: how many frames in a row have light there, how much of the light is in its brightest pixel, and whether the light is drawn out into a streak. It also counts the other spots on the same frame (patches within 20 px of each other count as one spot, because a large flash can split into several) and whether the same sensor pixel fired earlier in the session. The trigger's line under **triggers & measurements** says what was found, for example *one frame, nothing at that place on the frames before and after; 28% of its light in one pixel*. Two marks follow from it, and only from it:
+
+- **strong candidate**: light at one place on two or more frames in a row, with no other spot on the frame, no streak, and a pixel that had not fired before. These events are shown first in their group. A real impact flash can last only one frame, so an unmarked event is not ruled out.
+- **looks like a sensor hit**: light on one frame only, with a streak, another spot on the same frame, or a pixel that fired before. Events whose every flash trigger has this mark are folded into **N events look like a sensor hit** at the end of their group. They are kept, as recorded; open the fold to review them.
+
+Sharpness is not tested yet: a point of light can be no sharper than the night's seeing, and until SeleneWatch knows the seeing width, the line says *sharpness not tested: no seeing width*. The measurements are only for mono cameras; a colour camera's triggers say *not measured*.
 
 **Opening the files.** **Open SER** opens the clip in the program Windows uses for SER files, such as SER Player, and **Show in folder** opens Explorer with the file selected. A browser cannot hand a file on your disk to another program itself, so these two links go through SeleneWatch: the browser asks once whether to open SeleneWatch, which opens the file and closes without a window. For safety they open only video, image and text files inside a monitoring session's folder.
 
@@ -914,7 +924,7 @@ At the top, the report says how many events of each group the session has. Each 
 | File | What it is |
 | --- | --- |
 | `event.ser` | The frames as the camera delivered them, untouched, each with its time. This is the evidence. |
-| `event.txt` | Everything known about the clip: the camera and its settings, the site and instrument, the clock check, each trigger and its measurements, the mask, guiding, each frame's time and any gap, whether it holds a test signal, and its group. |
+| `event.txt` | Everything known about the clip: the camera and its settings, the site and instrument, the clock check, each trigger and its measurements (for a flash, what the frames show at its place and the mark that follows), the mask, guiding, each frame's time and any gap, whether it holds a test signal, and its group. |
 | `00_overview.png` | The overview picture: what changed and where, the frames around it, and what was measured. For viewing only. |
 | `01_baseline.png`, `02_event_peak.png`, `03_diff_annotated.png` | The frame before, the strongest frame, and the difference. For viewing only. |
 | `04_event_preview.gif` | A short animation from just before to just after, at most 10 frames. For viewing only. |
@@ -1114,6 +1124,7 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--ref-time <sec>`, `--min-noise-adu <adu>` | Background learning time constant and minimum pixel noise floor. |
 | `--no-warmup` | Turn off the initial learning period (`min(ref-time, 15 s)`) for very short test clips. |
 | `--ignore-above <0..1>` | `flashes` only: ignore pixels whose background is brighter than this share of full scale (`0` turns the ceiling off). |
+| `--ignore-margin <px>` | `flashes` only: also ignore this many pixels all round that area, 0 to 30 (`0`, the default, adds no margin). |
 | `--darkening-share <0..1>` | `crossings` only: share of pixels falling at once to trigger a large darkening (`0` is off). |
 | `--stabilize` / `--no-stabilize` | Moon watches only: turn shift stabilization on or off. |
 | `--brightening-share`, `--release-seconds`, `--star-drift` | Sky watches only. |

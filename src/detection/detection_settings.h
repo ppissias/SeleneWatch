@@ -48,6 +48,12 @@ struct DetectionSettings
     // glare by the terminator) are not tested. No flash can be seen there,
     // and seeing on sunlit terrain only makes false triggers. Zero is off.
     double ignoreAboveShare{0};
+    // Feature-79: grow that left-out area by this many pixels (a square
+    // around each pixel, in the Moon-fixed reference) so the glare edge,
+    // the limb and the horns are not tested either. Drawn masks are not
+    // grown. Zero keeps the area as learned.
+    static constexpr int kMaxIgnoreMarginPixels = 30;
+    int ignoreMarginPixels{0};
 
     // Feature-50: opt-in sub-pixel shift stabilization inside the detector
     // (off by default; always off on fixed-camera Sky watches). Raw saved
@@ -91,6 +97,8 @@ struct DetectionSettings
             return "darkeningShare must be between 0 and 1";
         if (!std::isfinite(ignoreAboveShare) || ignoreAboveShare < 0 || ignoreAboveShare > 1)
             return "ignoreAboveShare must be between 0 and 1";
+        if (ignoreMarginPixels < 0 || ignoreMarginPixels > kMaxIgnoreMarginPixels)
+            return "ignoreMarginPixels must be between 0 and 30";
         if (!std::isfinite(releaseSeconds) || releaseSeconds < 0) return "releaseSeconds must be nonnegative";
         if (!mask.valid()) return "mask is invalid";
         return nullptr;

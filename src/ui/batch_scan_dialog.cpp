@@ -331,6 +331,9 @@ QWidget* BatchScanDialog::detectionPage()
     brightnessCeiling_->setToolTip("Pixels whose learned brightness is above this percentage of full scale are not "
         "tested: the sunlit side and the glare by the terminator, where no flash can be seen. Set to 0 to watch at "
         "every brightness.");
+    ceilingMargin_ = number(form, "Margin around it (px)", 0, DetectionSettings::kMaxIgnoreMarginPixels, 0);
+    ceilingMargin_->setToolTip("Also leave out this many pixels around that area: the glare edge along the sunlit "
+        "limb and the horns. Drawn mask shapes are not grown.");
     darkening_ = number(form, "Large-darkening frame share (%)", 0, 100);
     darkening_->setToolTip("A frame fires when this share of the pixels falls by K at once: a plane or bird filling "
         "the field. A cloud edge does the same. Set to 0 to use compact shadow patches only.");
@@ -449,6 +452,7 @@ void BatchScanDialog::applyWatchDefaults()
     reference_->setValue(settings.referenceTimeConstantSeconds);
     minNoise_->setValue(settings.minNoiseAdu);
     brightnessCeiling_->setValue(100 * settings.ignoreAboveShare);
+    ceilingMargin_->setValue(settings.ignoreMarginPixels);
     darkening_->setValue(100 * settings.darkeningShare);
     filter_->setChecked(settings.filterLunarArtifacts);
     // Feature-45: the patch controls' help names the change the watch looks for.
@@ -484,6 +488,7 @@ void BatchScanDialog::applyWatchDefaults()
     settingsForm_->setRowVisible(enhancedShadows_, !flashes);
     settingsForm_->setRowVisible(flashScore_, flashes);
     settingsForm_->setRowVisible(brightnessCeiling_, flashes);
+    settingsForm_->setRowVisible(ceilingMargin_, flashes);
     settingsForm_->setRowVisible(darkening_, !flashes);
     settingsForm_->setRowVisible(filter_, !flashes);
     updateControls();
@@ -764,7 +769,9 @@ QStringList BatchScanDialog::detectionArguments() const
     if (!warmup_->isChecked()) args << "--no-warmup";
     if (flashes && enhanced_->isChecked())
         args << "--enhanced-flashes" << "--min-flash-score" << QString::number(flashScore_->value(), 'f', 2);
-    if (flashes) args << "--ignore-above" << QString::number(brightnessCeiling_->value() / 100);
+    if (flashes)
+        args << "--ignore-above" << QString::number(brightnessCeiling_->value() / 100)
+             << "--ignore-margin" << QString::number(static_cast<int>(ceilingMargin_->value()));
     else
     {
         args << "--darkening-share" << QString::number(darkening_->value() / 100);

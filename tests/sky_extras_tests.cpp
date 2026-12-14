@@ -488,6 +488,25 @@ void SkyExtrasTest::consecutiveClipsOfOneCrossingAreOneEvent()
     // Not when the first clip ended by itself.
     cut.cut = false;
     QCOMPARE(clipsIntoEvents({cut, next}).size(), size_t{2});
+
+    // Feature-79: a clip on the line, but where the light would have to
+    // crawl across the gap at a tenth of its speed, is not the same crossing.
+    const ClipSpan early{strobe(0, 10, from, velocity), false, std::nullopt};
+    const QPointF beyond = from + velocity * 12;
+    const ClipSpan late{{at(40, beyond.x(), beyond.y()), at(40.2, beyond.x() - 2.4, beyond.y() + 1.06)}, false, std::nullopt};
+    QCOMPARE(clipsIntoEvents({early, late}).size(), size_t{2});
+    const QPointF onTime = from + velocity * 40;
+    const ClipSpan steady{{at(40, onTime.x(), onTime.y())}, false, std::nullopt};
+    QCOMPARE(clipsIntoEvents({early, steady}).size(), size_t{1});
+
+    // Feature-79, 13 December 2026: triggers at the two horns of a crescent,
+    // seconds apart, are two places, not a track, and not one event.
+    const ClipSpan hornA{{at(0, 1148, 932), at(0.5, 1149, 931), at(1.0, 1148, 933)}, false, std::nullopt};
+    const ClipSpan hornB{{at(37.3, 80, 46), at(37.8, 81, 46)}, false, std::nullopt};
+    QCOMPARE(clipsIntoEvents({hornA, hornB}).size(), size_t{2});
+    std::vector<TriggerPoint> horns = hornA.triggers;
+    horns.insert(horns.end(), hornB.triggers.begin(), hornB.triggers.end());
+    QVERIFY(describeClip(horns).group != ClipGroup::Moving);
 }
 
 // Done-when 4.

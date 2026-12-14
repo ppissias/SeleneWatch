@@ -125,6 +125,7 @@ bool loadJsonConfig(const QString& configPath, Watch watch, DetectionSettings& d
     alias("ref_time", "referenceTimeConstantSeconds");
     alias("min_noise_adu", "minNoiseAdu");
     alias("ignore_above", "ignoreAboveShare");
+    alias("ignore_margin", "ignoreMarginPixels");
     alias("darkening_share", "darkeningShare");
     alias("brightening_share", "brighteningShare");
     alias("release_seconds", "releaseSeconds");
@@ -315,6 +316,7 @@ QString cliUsageText()
         "  --ref-time <sec>           Background reference learning time constant (seconds).\n"
         "  --min-noise-adu <adu>      Minimum per-pixel noise floor in ADU.\n"
         "  --ignore-above <0..1>      Flashes only: ignore background brighter than this share.\n"
+        "  --ignore-margin <px>       Flashes only: also ignore this many pixels around it (0-30).\n"
         "  --darkening-share <0..1>   Crossings only: large-darkening frame share (0 = off).\n"
         "  --stabilize / --no-stabilize     Moon only: enable/disable shift stabilization.\n"
         "  --filter-lunar-artifacts / --keep-lunar-artifacts\n"
@@ -669,6 +671,12 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
             if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
             out.ignoreAboveShare = v;
         }
+        else if (flag == QStringLiteral("--ignore-margin"))
+        {
+            int v = 0;
+            if (!takeValue(val) || !parseIntArg(flag, val, v, error)) return false;
+            out.ignoreMarginPixels = v;
+        }
         else if (flag == QStringLiteral("--darkening-share"))
         {
             double v = 0;
@@ -904,6 +912,11 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
         error = QStringLiteral("--ignore-above is only valid for --watch flashes.");
         return false;
     }
+    if (opts.ignoreMarginPixels && opts.watch != Watch::MoonFlashes)
+    {
+        error = QStringLiteral("--ignore-margin is only valid for --watch flashes.");
+        return false;
+    }
     if (opts.darkeningShare && opts.watch != Watch::MoonShadows)
     {
         error = QStringLiteral("--darkening-share is only valid for --watch crossings.");
@@ -960,6 +973,7 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
     if (opts.refTimeSeconds) detection.referenceTimeConstantSeconds = *opts.refTimeSeconds;
     if (opts.minNoiseAdu) detection.minNoiseAdu = *opts.minNoiseAdu;
     if (opts.ignoreAboveShare) detection.ignoreAboveShare = *opts.ignoreAboveShare;
+    if (opts.ignoreMarginPixels) detection.ignoreMarginPixels = *opts.ignoreMarginPixels;
     if (opts.darkeningShare) detection.darkeningShare = *opts.darkeningShare;
     if (opts.stabilizeDetection) detection.stabilizeDetection = *opts.stabilizeDetection;
     if (opts.enhancedShadows) detection.enhancedShadows = *opts.enhancedShadows;

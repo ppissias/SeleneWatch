@@ -762,11 +762,20 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     ignoreAbove_->setToolTip("Pixels whose learned brightness is above this percentage of full scale are not tested: "
         "the sunlit side and the glare by the terminator, where no flash can be seen and seeing only makes false "
         "triggers. It follows the Moon's drift. Off tests every pixel.");
+    // Feature-79: grow the left-out area along the limb and the horns.
+    ignoreMargin_ = new QSpinBox(flashControls_);
+    ignoreMargin_->setObjectName("detectionIgnoreMargin");
+    ignoreMargin_->setRange(0, DetectionSettings::kMaxIgnoreMarginPixels);
+    ignoreMargin_->setPrefix("+ "); ignoreMargin_->setSuffix(" px"); ignoreMargin_->setSpecialValueText("No margin");
+    ignoreMargin_->setToolTip("Also leave out this many pixels around the area Ignore brighter than leaves out: "
+        "the glare edge along the sunlit limb and the horns, where seeing makes false triggers. "
+        "It follows the Moon. Drawn mask shapes are not grown. See it with Show mask.");
     showExcludedMask_ = new QCheckBox("Show mask", flashControls_);
     showExcludedMask_->setObjectName("detectionShowExcludedMask");
     showExcludedMask_->setToolTip("Shades pixels excluded by Ignore brighter than in red hatch directly on the preview. "
         "Clear pixels are actively watched. Available when Ignore brighter than is enabled. Display only.");
     ignoreRow->addWidget(ignoreAbove_, 1);
+    ignoreRow->addWidget(ignoreMargin_, 1);
     ignoreRow->addWidget(showExcludedMask_);
     flashForm->addRow("Ignore brighter than", ignoreRow);
     advancedSection_->contentLayout()->addWidget(flashControls_);
@@ -875,6 +884,7 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     });
     for (auto* spin : {brightening_, release_, darkShare_, ignoreAbove_})
         connect(spin, &QDoubleSpinBox::valueChanged, this, [this] { controlsChanged(); });
+    connect(ignoreMargin_, &QSpinBox::valueChanged, this, [this] { controlsChanged(); });
     connect(drawMask_, &QToolButton::toggled, this, [this](bool on) { emit maskDrawingChanged(on); });
     connect(follow_, &QCheckBox::toggled, this, [this](bool on) {
         followControls_->setVisible(on);
@@ -956,6 +966,7 @@ void DetectionPanel::updateExcludedMaskAvailability()
     if (showExcludedMask_)
     {
         showExcludedMask_->setEnabled(available);
+        ignoreMargin_->setEnabled(available);
         if (!available && showExcludedMask_->isChecked())
         {
             const QSignalBlocker blocked(showExcludedMask_);
@@ -1009,6 +1020,7 @@ DetectionSettings DetectionPanel::settings() const
     values.darkeningShare = darkShare_->value() / 100;
     values.filterLunarArtifacts = filterLunarArtifacts_->isChecked();
     values.ignoreAboveShare = ignoreAbove_->value() / 100;
+    values.ignoreMarginPixels = ignoreMargin_->value();
     values.brighteningShare = brightening_->value() / 100;
     values.releaseSeconds = release_->value();
     values.mask = mask_;
@@ -1161,6 +1173,7 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     mask_ = settings.mask;
     showMask();
     ignoreAbove_->setValue(100 * settings.ignoreAboveShare);
+    ignoreMargin_->setValue(settings.ignoreMarginPixels);
     darkShare_->setValue(100 * settings.darkeningShare);
     filterLunarArtifacts_->setChecked(settings.filterLunarArtifacts);
     // Feature-45: the maximum patch and box are those of the change looked for.

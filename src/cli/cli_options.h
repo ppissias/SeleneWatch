@@ -60,6 +60,7 @@ struct CliOptions
     std::optional<double> refTimeSeconds;
     std::optional<double> minNoiseAdu;
     std::optional<double> ignoreAboveShare;
+    std::optional<int> ignoreMarginPixels;
     std::optional<double> darkeningShare;
     std::optional<bool> stabilizeDetection;
     std::optional<bool> filterLunarArtifacts;

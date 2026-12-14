@@ -3,6 +3,7 @@
 
 #include "recording/clip_groups.h"
 #include "recording/clip_overview.h"
+#include "recording/metadata_text.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -702,8 +703,30 @@ QStringList tagsOf(const Clip& clip)
         tags.append(artifactLabels(" " + t));
         if (field(" " + t, "kind") == "manual") tags << "manual save";
         if (t.contains(" during_mount_correction=yes")) tags << "guide pulse";
+        // Feature-79: the label the frames gave the spot.
+        const QString label = field(" " + t, "spot_label");
+        if (label == "strong") tags << "strong candidate";
+        else if (label == "sensor_hit") tags << "looks like a sensor hit";
     }
     return tags;
+}
+
+// Feature-79: an event whose every labelled flash trigger looks like a sensor
+// hit is folded away; one with a strong candidate is shown first.
+enum class SpotRank { Strong, Plain, SensorHit };
+SpotRank rankOf(const QList<Clip>& clips, const std::vector<size_t>& members)
+{
+    bool any = false, allHits = true;
+    for (size_t c : members)
+        for (const QString& t : clips[static_cast<qsizetype>(c)].triggers)
+        {
+            const QString label = field(" " + t, "spot_label");
+            if (label.isEmpty()) continue;
+            if (label == "strong") return SpotRank::Strong;
+            any = true;
+            allHits = allHits && label == "sensor_hit";
+        }
+    return any && allHits ? SpotRank::SensorHit : SpotRank::Plain;
 }
 
 // One clip's triggers, preview and files.
@@ -725,6 +748,7 @@ void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool incl
             out << " · score " << QString::number(field(line, "flash_score").toDouble(), 'f', 2)
                 << " · FWHM " << h(field(line, "flash_fwhm_px")) << " px";
         for (const QString& tag : artifactLabels(line)) out << " · " << h(tag);
+        if (const QString facts = field(line, "spot_facts"); !facts.isEmpty()) out << "<br>" << h(facts);
         out << "</li>";
     }
     out << "</ul></details>";
@@ -981,6 +1005,15 @@ QString writeNightlyReport(const QString& folder, QString& error)
         out << "<p class='summary'>" << events.size() << (events.size() == 1 ? " event" : " events") << " in " << clips.size()
             << (clips.size() == 1 ? " clip" : " clips") << ": " << parts.join(" · ") << "</p>";
     }
+    // Feature-79: the clock at the top. A flash needs a second observer at
+    // the same moment, so an unchecked clock is said first, not buried.
+    if (const QString clock = field(firstStart, "clock_check"); !clock.isEmpty() && clock != "not made")
+    {
+        const auto warning = clockWarning(clock.toStdString());
+        out << "<p class='clock" << (warning.empty() ? "" : " warn") << "'>"
+            << h(warning.empty() ? QString("Clock: checked at Start, no problem found.") : QString::fromStdString(warning))
+            << "</p>";
+    }
     out << "</header><div class='stats'>";
     const auto metric = [&](const QString& value, const QString& name) {
         out << "<div><strong>" << h(value) << "</strong>" << h(name) << "</div>";
@@ -1209,9 +1242,26 @@ QString writeNightlyReport(const QString& folder, QString& error)
             out << "<div class='groupBlock' id='group-" << groupName(group) << "'><h3 class='groupTitle'>" << badge(group) << " "
                 << counts.value(group) << (counts.value(group) == 1 ? " event" : " events") << "</h3><p class='hint'>"
                 << h(groupMeaning(group)) << "</p><div class='grid'>";
-            for (size_t e = 0; e < events.size(); ++e)
-                if (events[e].description.group == group) card(out, root, clips, described, events[e], static_cast<int>(e));
-            out << "</div></div>";
+            // Feature-79: strong candidates first, then the rest, with the
+            // ones that look like sensor hits folded away but kept.
+            int folded = 0;
+            for (SpotRank rank : {SpotRank::Strong, SpotRank::Plain, SpotRank::SensorHit})
+            {
+                if (rank == SpotRank::SensorHit)
+                {
+                    for (const Event& ev : events)
+                        if (ev.description.group == group && rankOf(clips, ev.clips) == rank) ++folded;
+                    if (!folded) break;
+                    out << "</div><details class='folded'><summary>" << folded
+                        << (folded == 1 ? " event looks" : " events look") << " like a sensor hit</summary>"
+                        << "<p class='hint'>One frame only, with a streak, a second spot on the same frame, or a sensor "
+                           "pixel that fired before. Kept as recorded.</p><div class='grid'>";
+                }
+                for (size_t e = 0; e < events.size(); ++e)
+                    if (events[e].description.group == group && rankOf(clips, events[e].clips) == rank)
+                        card(out, root, clips, described, events[e], static_cast<int>(e));
+            }
+            out << "</div>" << (folded ? "</details>" : "") << "</div>";
         }
         out << QString::fromUtf8(reportOpenLinksHint);
     }

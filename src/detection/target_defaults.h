@@ -85,6 +85,7 @@
     if (watch != Watch::MoonFlashes)
     {
         settings.ignoreAboveShare = 0;
+        settings.ignoreMarginPixels = 0;
         settings.enhancedFlashes = false;
         settings.minFlashScore = DetectionSettings{}.minFlashScore;
     }

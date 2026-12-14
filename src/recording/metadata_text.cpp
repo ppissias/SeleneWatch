@@ -4,6 +4,10 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QStorageInfo>
 #include <QtCore/QTimeZone>
+#include <vector>
+#include <format>
+#include <cstdlib>
+#include <cmath>
 
 QDateTime utcDateTime(std::chrono::system_clock::time_point time)
 {
@@ -129,4 +133,42 @@ std::optional<uint64_t> freeBytesAt(const QString& folder)
     QStorageInfo storage(at);
     if (!storage.isValid() || !storage.isReady()) return std::nullopt;
     return static_cast<uint64_t>(storage.bytesAvailable());
+}
+
+std::string clockWarning(const std::string& record)
+{
+    if (record.empty()) return {};
+    // A quoted value, with either quote, as the records write it.
+    const auto value = [&record](const std::string& key) -> std::optional<std::string> {
+        const auto at = record.find(" " + key + "=");
+        const auto start = at == std::string::npos ? record.rfind(key + "=", 0) : at + 1;
+        if (start == std::string::npos) return std::nullopt;
+        const auto from = start + key.size() + 1;
+        if (from >= record.size()) return std::string{};
+        const char quote = record[from];
+        if (quote != '"' && quote != '\'') return record.substr(from, record.find(' ', from) - from);
+        const auto end = record.find(quote, from + 1);
+        return record.substr(from + 1, end == std::string::npos ? std::string::npos : end - from - 1);
+    };
+    std::vector<std::string> problems;
+    if (!value("windows_time").value_or("").starts_with("status:"))
+        problems.push_back("The Windows Time service is not running, so Windows is not keeping the PC clock to time. "
+            "Start it from an administrator command prompt (net start w32time).");
+    const auto ntp = value("ntp");
+    if (ntp && *ntp == "off")
+        problems.push_back("The PC clock is not compared with a time server. Turn on the comparison in "
+            "Settings → Site and instrument…");
+    else if (ntp)
+        problems.push_back("The time server did not answer, so the PC clock is unchecked.");
+    else if (const auto offset = value("server_minus_pc_ms"))
+    {
+        const double ms = std::strtod(offset->c_str(), nullptr);
+        if (std::abs(ms) > kClockWarningMs)
+            problems.push_back(std::format("The PC clock is {:.0f} ms {} the time server.", std::abs(ms),
+                ms > 0 ? "behind" : "ahead of"));
+    }
+    if (problems.empty()) return {};
+    std::string text = "Clock: ";
+    for (size_t i = 0; i < problems.size(); ++i) text += (i ? " " : "") + problems[i];
+    return text + " A flash is confirmed only by another observer at the same moment, so its time matters.";
 }

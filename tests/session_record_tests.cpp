@@ -1,6 +1,8 @@
 #include "watch_folders.h"
 #include <future>
 #include "session/clock_check.h"
+#include "recording/metadata_text.h"
+#include <algorithm>
 #include "recording/clip_overview.h"
 #include "recording/frame_timing.h"
 #include "recording/nightly_report.h"
@@ -8,6 +10,7 @@
 #include "recording/recording_writer.h"
 #include "recording/ser_reader.h"
 #include "recording/ser_writer.h"
+#include "recording/spot_checks.h"
 #include "session/session.h"
 #include "sources/recording_source.h"
 
@@ -23,6 +26,7 @@
 #include <filesystem>
 #include <random>
 #include <thread>
+#include <tuple>
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -174,6 +178,8 @@ private slots:
     void aRecordingCanBeReadBeforeItIsFinished();
     void frameIntervalsAreMeasured();
     void theClockIsComparedWithAnNtpServer();
+    void aFlashWatchIsWarnedAboutAnUncheckedClock();
+    void aSpotIsMeasuredOnTheFramesAroundIt();
     void theSiteIsRecordedEverywhere();
     void previewRecordingWithFrameLimitWritesExactFramesWithoutCandidates();
     void undatedReplayRecordingUsesCurrentUtcFolderAndLeavesSerUndated();
@@ -591,6 +597,111 @@ void SessionRecordTest::theClockIsComparedWithAnNtpServer()
 #else
     QSKIP("SNTP is built for Windows only");
 #endif
+}
+
+// Feature-79: the spot check measures the frames around a trigger, and the
+// label follows only from what it measured.
+void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
+{
+    std::mt19937 random(79);
+    std::normal_distribution<double> noise(0, 2);
+    // 30 frames of earthshine at 20 ADU with noise; each frame can add light.
+    using Spots = std::vector<std::tuple<int, int, int, double>>; // frame, x, y, ADU
+    const auto clip = [&](const Spots& spots, bool streak = false) {
+        std::vector<FramePtr> frames;
+        for (int i = 0; i < 30; ++i)
+        {
+            auto frame = std::make_shared<Frame>();
+            frame->width = 64; frame->height = 48; frame->frameIndex = 100 + static_cast<uint64_t>(i);
+            frame->data.resize(64 * 48);
+            for (auto& v : frame->data) v = static_cast<uint8_t>(std::clamp(20 + noise(random), 0.0, 255.0));
+            const auto add = [&](int x, int y, double value) {
+                auto& v = frame->data[static_cast<size_t>(y) * 64 + x];
+                v = static_cast<uint8_t>(std::clamp(v + value, 0.0, 255.0));
+            };
+            for (const auto& [at, x, y, adu] : spots)
+            {
+                if (at != i) continue;
+                if (streak) for (int d = -3; d <= 3; ++d) add(x + d, y + d, adu);
+                else // a point blurred to about 2 px
+                    for (int dy = -2; dy <= 2; ++dy)
+                        for (int dx = -2; dx <= 2; ++dx) add(x + dx, y + dy, adu * std::exp(-(dx * dx + dy * dy) / 1.44));
+            }
+            frames.push_back(frame);
+        }
+        return frames;
+    };
+    // A flash at frame 120 fading over three frames: strong.
+    auto frames = clip({{20, 30, 20, 120}, {21, 30, 20, 80}, {22, 30, 20, 40}});
+    SpotCheck check = checkSpot(frames, 120, 30, 20);
+    QVERIFY2(check.measured, qPrintable(check.unmeasured));
+    QCOMPARE(check.framesLit, 3);
+    QVERIFY(!check.litBefore && check.litAfter);
+    QVERIFY2(check.peakShare > 0.1 && check.peakShare < 0.35, qPrintable(QString::number(check.peakShare)));
+    QVERIFY(check.elongation < 1.5);
+    SpotVerdict verdict = judgeSpot(check, 1, 0);
+    QCOMPARE(verdict.label, SpotLabel::Strong);
+    QVERIFY2(verdict.facts.contains("3 consecutive frames") && verdict.facts.contains("fading"), qPrintable(verdict.facts));
+    QVERIFY(verdict.facts.contains("sharpness not tested"));
+    // The same, at a sensor pixel that fired before, is not marked strong.
+    QCOMPARE(judgeSpot(check, 1, 1).label, SpotLabel::None);
+
+    // One frame, a point of light: a candidate, with no label.
+    frames = clip({{20, 30, 20, 120}});
+    check = checkSpot(frames, 120, 30, 20);
+    QCOMPARE(check.framesLit, 1);
+    verdict = judgeSpot(check, 1, 0);
+    QCOMPARE(verdict.label, SpotLabel::None);
+    QVERIFY(verdict.facts.startsWith("one frame, nothing at that place"));
+    // ... labelled with a second spot on the frame, a repeat pixel, or once
+    // tonight's width says no point of light is that sharp.
+    QCOMPARE(judgeSpot(check, 2, 0).label, SpotLabel::SensorHit);
+    QCOMPARE(judgeSpot(check, 1, 2).label, SpotLabel::SensorHit);
+    QVERIFY(judgeSpot(check, 1, 2).facts.contains("fired 2 times earlier"));
+    QCOMPARE(judgeSpot(check, 1, 0, 0.5).label, SpotLabel::None);
+
+    // A single bright pixel: sharper than the blurred point.
+    frames = clip({});
+    std::const_pointer_cast<Frame>(frames[20])->data[20 * 64 + 30] = 200;
+    check = checkSpot(frames, 120, 30, 20);
+    QVERIFY2(check.peakShare > 0.6, qPrintable(QString::number(check.peakShare)));
+    QCOMPARE(judgeSpot(check, 1, 0, 0.35).label, SpotLabel::SensorHit);
+
+    // A streak on one frame.
+    frames = clip({{20, 30, 20, 90}}, true);
+    check = checkSpot(frames, 120, 30, 20);
+    QVERIFY2(check.elongation >= kStreakElongation, qPrintable(QString::number(check.elongation)));
+    QCOMPARE(judgeSpot(check, 1, 0).label, SpotLabel::SensorHit);
+
+    // Not measured: no frames before it, or too close to the edge.
+    QVERIFY(!checkSpot(frames, 101, 30, 20).measured);
+    QVERIFY(!checkSpot(frames, 120, 1, 20).measured);
+    QCOMPARE(judgeSpot(checkSpot(frames, 120, 1, 20), 3, 3).label, SpotLabel::None);
+}
+
+// Feature-79: the clock warning reads what a check recorded, in either
+// quoting, and says nothing when the clock was checked and close.
+void SessionRecordTest::aFlashWatchIsWarnedAboutAnUncheckedClock()
+{
+    // 13 December 2026, as a clip recorded it: no service, no comparison.
+    const std::string night = "at=2026-12-13T16:21:40.411Z windows_time=\"unavailable: The following error occurred: "
+        "The service has not been started. (0x80070426)\" ntp=off";
+    const std::string both = clockWarning(night);
+    QVERIFY(both.find("Windows Time service is not running") != std::string::npos);
+    QVERIFY(both.find("not compared with a time server") != std::string::npos);
+    // The session start's field, whose inner quotes are single.
+    std::string single = night;
+    std::replace(single.begin(), single.end(), '"', '\'');
+    QCOMPARE(clockWarning(single), both);
+    const std::string checked = "at=2026-12-14T01:00:00.000Z windows_time=\"status: Leap Indicator: 0(no warning)\" "
+        "ntp_server=pool.ntp.org server_minus_pc_ms=%1 round_trip_ms=30.0 (the true offset is within half the round trip)";
+    QVERIFY(clockWarning(QString::fromStdString(checked).arg("12.5").toStdString()).empty());
+    const std::string behind = clockWarning(QString::fromStdString(checked).arg("250.0").toStdString());
+    QVERIFY2(behind.find("250 ms behind the time server") != std::string::npos, behind.c_str());
+    QVERIFY(behind.find("Windows Time") == std::string::npos);
+    QVERIFY(clockWarning("at=2026-12-14T01:00:00.000Z windows_time=\"status: ok\" ntp_server=pool.ntp.org "
+        "ntp=\"no answer\"").find("did not answer") != std::string::npos);
+    QVERIFY(clockWarning({}).empty());
 }
 
 // Done-when item 8: the site on session_start, in event.txt, in

@@ -567,7 +567,9 @@ QString buildBatchReportHtml(const CliBatchReport& report)
     if (report.detection.enhancedFlashes)
         out << "<tr><th>Enhanced flashes (experimental)</th><td>Minimum score " << report.detection.minFlashScore << "</td></tr>";
     if (report.watch == Watch::MoonFlashes)
-        out << "<tr><th>Ignore above</th><td>" << QString::number(report.detection.ignoreAboveShare * 100.0, 'f', 1) << "%</td></tr>";
+        out << "<tr><th>Ignore above</th><td>" << QString::number(report.detection.ignoreAboveShare * 100.0, 'f', 1) << "%"
+            << (report.detection.ignoreAboveShare > 0 && report.detection.ignoreMarginPixels > 0
+                ? QString(" + %1 px margin").arg(report.detection.ignoreMarginPixels) : QString()) << "</td></tr>";
     if (report.watch == Watch::MoonShadows)
         out << "<tr><th>Lunar edge artifacts</th><td>" << (report.detection.filterLunarArtifacts ? "Discard" : "Keep and label")
             << "</td></tr><tr><th>Large darkening</th><td>" << report.detection.darkeningShare * 100 << "%</td></tr>";

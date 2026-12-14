@@ -12,8 +12,10 @@
 // Feature-46: what a clip shows, in one of four groups decided only by what
 // was measured, never by what it might have been.
 //
-//  - Moving: three or more triggers, on three or more frames, advance
-//    steadily along a straight line (fitted against time, leaving out at most
+//  - Moving: three or more triggers, on three or more frames and in three
+//    or more separate places, advance steadily along a straight line
+//    (position against time stays close to a steady motion; Feature-79)
+//    (fitted against time, leaving out at most
 //    a fifth of them as strays, or a dominant straight track carrying at least
 //    two-thirds of the detected pixels and signal when smaller strays are
 //    present). With fewer triggers, the activity the overview followed around
@@ -31,7 +33,8 @@
 // with this same code, so clips saved by earlier versions are grouped the same
 // way, and it never opens a SER to do so. The report then puts consecutive
 // clips of one event together (clipsIntoEvents): a long aircraft crossing is
-// saved as several clips of at most 20 s each.
+// saved as several clips of at most 20 s each. A clip that was not cut joins
+// only an event that is a track by itself, and only at the track's speed.
 //
 // Times are the frames' source times. Positions are frame pixels.
 

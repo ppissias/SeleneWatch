@@ -1,0 +1,194 @@
+#include "recording/spot_checks.h"
+
+#include <QtCore/QStringList>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace {
+
+constexpr int kBox = 2;          // 5 x 5 box for the light
+constexpr int kShape = 3;        // 7 x 7 window for the shape
+constexpr int kBackground = 10;  // frames for the background
+constexpr double kLitSigma = 5;  // the box sum's noise multiple that counts as lit
+constexpr double kShapeSigma = 2;
+
+double sample(const Frame& frame, int x, int y)
+{
+    const size_t i = static_cast<size_t>(y) * frame.width + x;
+    if (frame.format == PixelFormat::Mono8) return frame.data[i];
+    const uint16_t word = static_cast<uint16_t>(frame.data[2 * i] | (frame.data[2 * i + 1] << 8));
+    return frame.alignment == BitAlignment::High && frame.significantBits < 16
+        ? word >> (16 - frame.significantBits) : word;
+}
+
+double median(std::vector<double> values)
+{
+    const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
+    std::nth_element(values.begin(), middle, values.end());
+    return *middle;
+}
+
+} // namespace
+
+SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIndex, int x, int y)
+{
+    SpotCheck check;
+    const auto at = std::find_if(frames.begin(), frames.end(),
+        [triggerFrameIndex](const FramePtr& f) { return f && f->frameIndex == triggerFrameIndex; });
+    if (at == frames.end()) { check.unmeasured = "the trigger frame is not in the clip"; return check; }
+    const Frame& trigger = **at;
+    if ((trigger.format != PixelFormat::Mono8 && trigger.format != PixelFormat::Mono16) || trigger.bayer != BayerPattern::None)
+    {
+        check.unmeasured = "not a mono frame";
+        return check;
+    }
+    const int r = kShape;
+    if (x - r < 0 || y - r < 0 || x + r >= trigger.width || y + r >= trigger.height)
+    {
+        check.unmeasured = "too close to the frame's edge";
+        return check;
+    }
+    const auto k = static_cast<size_t>(at - frames.begin());
+    const auto sameLayout = [&](const Frame& f) {
+        return f.width == trigger.width && f.height == trigger.height && f.format == trigger.format;
+    };
+    // Consecutive frames only: a gap ends the run and the background.
+    const auto follows = [&](size_t later) { return frames[later]->frameIndex == frames[later - 1]->frameIndex + 1; };
+    std::vector<const Frame*> background;
+    // The frames before the one just before the trigger, which is itself
+    // tested, so a flash that began a frame early does not hide in it.
+    for (size_t j = k; j > 0 && background.size() < kBackground; --j)
+    {
+        if (!follows(j)) break;
+        if (j == k) continue;
+        if (!sameLayout(*frames[j - 1])) break;
+        background.push_back(frames[j - 1].get());
+    }
+    if (background.size() < 3)
+    {
+        check.unmeasured = "fewer than three frames before it";
+        return check;
+    }
+    const int side = 2 * r + 1;
+    std::vector<double> base(static_cast<size_t>(side * side)), deviations;
+    std::vector<double> column(background.size());
+    for (int dy = -r; dy <= r; ++dy)
+        for (int dx = -r; dx <= r; ++dx)
+        {
+            for (size_t b = 0; b < background.size(); ++b) column[b] = sample(*background[b], x + dx, y + dy);
+            const double m = median(column);
+            base[static_cast<size_t>((dy + r) * side + dx + r)] = m;
+            for (double v : column) deviations.push_back(std::abs(v - m));
+        }
+    const double sigma = std::max(0.5, 1.4826 * median(deviations));
+    const auto excess = [&](const Frame& f, int dx, int dy) {
+        return sample(f, x + dx, y + dy) - base[static_cast<size_t>((dy + r) * side + dx + r)];
+    };
+    const auto light = [&](const Frame& f) {
+        double sum = 0;
+        for (int dy = -kBox; dy <= kBox; ++dy)
+            for (int dx = -kBox; dx <= kBox; ++dx) sum += excess(f, dx, dy);
+        return sum;
+    };
+    const double boxNoise = sigma * (2 * kBox + 1);
+    const auto lit = [&](size_t j) { return sameLayout(*frames[j]) && light(*frames[j]) > kLitSigma * boxNoise; };
+
+    size_t first = k, last = k;
+    while (first > 0 && follows(first) && lit(first - 1)) --first;
+    while (last + 1 < frames.size() && follows(last + 1) && lit(last + 1)) ++last;
+    check.litBefore = first < k;
+    check.litAfter = last > k;
+    check.framesLit = static_cast<int>(last - first + 1);
+    for (size_t j = first; j <= last; ++j) check.light.push_back(light(*frames[j]));
+
+    // The shape on the trigger frame, from pixels clearly above the noise.
+    double total = 0, peak = 0, sx = 0, sy = 0;
+    std::vector<std::array<double, 3>> points;
+    for (int dy = -kBox; dy <= kBox; ++dy)
+        for (int dx = -kBox; dx <= kBox; ++dx)
+        {
+            const double e = excess(trigger, dx, dy);
+            if (e <= 0) continue;
+            total += e;
+            peak = std::max(peak, e);
+        }
+    for (int dy = -r; dy <= r; ++dy)
+        for (int dx = -r; dx <= r; ++dx)
+        {
+            const double e = excess(trigger, dx, dy);
+            if (e < kShapeSigma * sigma) continue;
+            points.push_back({static_cast<double>(dx), static_cast<double>(dy), e});
+            sx += e * dx; sy += e * dy;
+        }
+    check.peakShare = total > 0 ? peak / total : 0;
+    double weight = 0;
+    for (const auto& p : points) weight += p[2];
+    if (points.size() >= 3 && weight > 0)
+    {
+        const double mx = sx / weight, my = sy / weight;
+        double xx = 0, yy = 0, xy = 0;
+        for (const auto& p : points)
+        {
+            xx += p[2] * (p[0] - mx) * (p[0] - mx);
+            yy += p[2] * (p[1] - my) * (p[1] - my);
+            xy += p[2] * (p[0] - mx) * (p[1] - my);
+        }
+        xx /= weight; yy /= weight; xy /= weight;
+        const double mean = (xx + yy) / 2, spread = std::sqrt(std::max(0.0, (xx - yy) * (xx - yy) / 4 + xy * xy));
+        const double longAxis = mean + spread, shortAxis = std::max(mean - spread, 1.0 / 12);
+        check.elongation = std::sqrt(longAxis / shortAxis);
+    }
+    check.measured = true;
+    return check;
+}
+
+SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPixel, std::optional<double> sharpestShare)
+{
+    SpotVerdict verdict;
+    if (!check.measured)
+    {
+        verdict.facts = "not measured: " + check.unmeasured;
+        return verdict;
+    }
+    QStringList facts, hits;
+    if (check.framesLit == 1) facts << "one frame, nothing at that place on the frames before and after";
+    else
+    {
+        QStringList curve;
+        for (double v : check.light) curve << QString::number(std::lround(v));
+        facts << QString("light at that place on %1 consecutive frames (%2 ADU)").arg(check.framesLit).arg(curve.join(", "));
+        if (check.light.size() >= 2 && std::is_sorted(check.light.rbegin(), check.light.rend())
+            && check.light.back() < check.light.front())
+            facts << "fading from frame to frame";
+    }
+    facts << QString("%1% of its light in one pixel").arg(std::lround(100 * check.peakShare));
+    if (check.elongation >= kStreakElongation)
+        hits << QString("a streak, %1 times longer than wide").arg(check.elongation, 0, 'f', 1);
+    if (spotsOnFrame >= 2) hits << QString("%1 separate spots on the same frame").arg(spotsOnFrame);
+    if (earlierAtPixel >= 1)
+        hits << QString("the same sensor pixel fired %1 %2 earlier").arg(earlierAtPixel).arg(earlierAtPixel == 1 ? "time" : "times");
+    const bool sharp = sharpestShare && check.peakShare > *sharpestShare;
+    if (sharp) hits << QString("sharper than a point of light tonight (at most %1% in one pixel)")
+        .arg(std::lround(100 * *sharpestShare));
+    if (!sharpestShare) facts << "sharpness not tested: no seeing width";
+    facts << hits;
+    verdict.facts = facts.join("; ");
+    if (check.framesLit == 1 && !hits.isEmpty()) verdict.label = SpotLabel::SensorHit;
+    else if (check.framesLit >= 2 && spotsOnFrame <= 1 && earlierAtPixel == 0 && !sharp
+        && check.elongation < kStreakElongation)
+        verdict.label = SpotLabel::Strong;
+    return verdict;
+}
+
+QString spotLabelName(SpotLabel label)
+{
+    switch (label)
+    {
+    case SpotLabel::SensorHit: return "sensor_hit";
+    case SpotLabel::Strong: return "strong";
+    case SpotLabel::None: break;
+    }
+    return "none";
+}

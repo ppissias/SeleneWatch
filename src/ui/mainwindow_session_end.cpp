@@ -186,6 +186,19 @@ void MainWindow::beginSessionRun(bool timeLapse)
     remoteCounts_ = {};
     endNote_.clear();
     checkSessionEnd(run.start);
+    if (!timeLapse && watch_ == Watch::MoonFlashes) QTimer::singleShot(500, this, [this] { warnAboutClock(); });
+}
+
+void MainWindow::warnAboutClock(int attempt)
+{
+    if (!session_->isRunning() || session_->mode() != Session::Mode::Monitoring) return;
+    if (session_->clockCheckBusy() && attempt < 15)
+    {
+        QTimer::singleShot(1000, this, [this, attempt] { warnAboutClock(attempt + 1); });
+        return;
+    }
+    const auto warning = clockWarning(session_->clockRecord());
+    if (!warning.empty()) showMessage(QString::fromStdString(warning));
 }
 
 void MainWindow::checkSessionEnd(std::chrono::system_clock::time_point now)

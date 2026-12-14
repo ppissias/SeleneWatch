@@ -243,6 +243,9 @@ private:
     // Writer thread only: the guiding records of the last minutes.
     std::deque<GuidePulseRecord> pulses_;
     std::deque<GuideStateRecord> guideStates_;
+    // Writer thread only (Feature-79): the sensor pixels where flash
+    // triggers fired since the session started.
+    std::vector<std::pair<int, int>> firedPixels_;
 
     // Optional post-clip offline lunar solver thread so plate solving never delays evidence writing.
     void enqueueFlashSolve(PendingFlashSolve job);
