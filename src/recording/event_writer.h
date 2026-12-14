@@ -209,11 +209,12 @@ private:
     void deliverReport(std::function<void(QString, QString)> done, const QString& path, const QString& error);
 
     QString writeClip(EventClip& clip, QString& error, QString& group, QString& groupFacts);
+    OverviewRequest overviewRequest(const EventClip& clip) const;
     // Writer thread. Saves the clip's overview (Feature-12) in its folder and
     // returns its metadata line, or why it was not written. Gives the clip's
     // group (Feature-46), from its triggers alone when no overview was made.
-    QString writeOverview(const EventClip& clip, const QString& folder, ClipDescription& description,
-        ClipOverview* outOverview = nullptr) const;
+    QString writeOverview(const EventClip& clip, const QString& folder, const OverviewRequest& request,
+        ClipDescription& description, ClipOverview* outOverview = nullptr) const;
     // Writer thread. True, with the result filled in, when writing the clip
     // would go below its disk reserve.
     bool belowDiskReserve(const Job& job, ClipWriteResult& result) const;

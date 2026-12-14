@@ -78,6 +78,7 @@ struct Clip
     QString name, path;
     Fields info;
     QStringList triggers;
+    QStringList spotLabels; // One per trigger, after fitting the whole event.
     // Feature-75: the detector's patch lines, when the clip has them.
     QStringList patches;
     // The time on the frame ledger's last line.
@@ -737,9 +738,9 @@ QString picture(const QDir& root, const Clip& clip)
 }
 
 // Keep the event filter and each trigger's own badge in agreement.
-QString spotTitle(const QString& line)
+QString spotTitle(const QString& label)
 {
-    const QString label = field(line, "spot_label");
+    if (label == "moving_track") return "moving track";
     if (label == "strong") return "strong candidate";
     if (label == "sensor_hit") return "looks like a sensor hit";
     if (label == "none") return "unclassified";
@@ -757,9 +758,9 @@ QStringList tagsOf(const Clip& clip)
         tags.append(artifactLabels(" " + t));
         if (field(" " + t, "kind") == "manual") tags << "manual save";
         if (t.contains(" during_mount_correction=yes")) tags << "guide pulse";
-        // Feature-79: the label the frames gave the spot.
-        if (const auto label = spotTitle(" " + t); !label.isEmpty()) tags << label;
     }
+    for (const QString& spot : clip.spotLabels)
+        if (const auto label = spotTitle(spot); !label.isEmpty()) tags << label;
     return tags;
 }
 
@@ -770,9 +771,8 @@ SpotRank rankOf(const QList<Clip>& clips, const std::vector<size_t>& members)
 {
     bool any = false, allHits = true;
     for (size_t c : members)
-        for (const QString& t : clips[static_cast<qsizetype>(c)].triggers)
+        for (const QString& label : clips[static_cast<qsizetype>(c)].spotLabels)
         {
-            const QString label = field(" " + t, "spot_label");
             if (label.isEmpty()) continue;
             if (label == "strong") return SpotRank::Strong;
             any = true;
@@ -787,11 +787,11 @@ void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool incl
     const QString base = clip.path + "/";
     out << "<details><summary>" << clip.triggers.size() << (clip.triggers.size() == 1 ? " trigger" : " triggers")
         << " &amp; measurements</summary><ul>";
-    for (const QString& t : clip.triggers)
+    for (qsizetype i = 0; i < clip.triggers.size(); ++i)
     {
-        const QString line = " " + t;
+        const QString line = " " + clip.triggers[i];
         out << "<li>";
-        if (const auto label = spotTitle(line); !label.isEmpty())
+        if (const auto label = spotTitle(clip.spotLabels[i]); !label.isEmpty())
             out << "<b class='tag'>" << h(label) << "</b> ";
         out << h(field(line,"trigger_time"));
         if (const auto offset = field(line, "relative_s"); !offset.isEmpty()) out << h(" (+" + offset + " s)");
@@ -803,6 +803,7 @@ void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool incl
             out << " · score " << QString::number(field(line, "flash_score").toDouble(), 'f', 2)
                 << " · FWHM " << h(field(line, "flash_fwhm_px")) << " px";
         for (const QString& tag : artifactLabels(line)) out << " · " << h(tag);
+        if (clip.spotLabels[i] == "moving_track") out << "<br>Its position and time fit the moving track.";
         if (const QString facts = field(line, "spot_facts"); !facts.isEmpty()) out << "<br>" << h(facts);
         out << "</li>";
     }
@@ -922,6 +923,22 @@ QString writeNightlyReport(const QString& folder, QString& error)
         }
         if (strongest < 0) event.shown = members.front();
         event.description = describeEvent(memberSpans, memberDescriptions, arcsecPerPixelOf(clips[static_cast<qsizetype>(members.front())]));
+        // A crossing can span clips. Use the same trigger order as
+        // describeEvent and retain any match established within one clip.
+        size_t eventIndex = 0;
+        for (size_t c : members)
+        {
+            Clip& clip = clips[static_cast<qsizetype>(c)];
+            for (size_t i = 0; i < spans[c].triggers.size(); ++i, ++eventIndex)
+            {
+                const TriggerPoint& point = spans[c].triggers[i];
+                QString label = field(" " + clip.triggers[static_cast<qsizetype>(i)], "spot_label");
+                if (spans[c].rules == TrackRules::Moon && point.change == TriggerPoint::Change::Rise
+                    && !point.continuation && (described[c].onMovingTrack(i) || event.description.onMovingTrack(eventIndex)))
+                    label = "moving_track";
+                clip.spotLabels << label;
+            }
+        }
         events.push_back(std::move(event));
     }
     QMap<ClipGroup, int> counts;

@@ -1173,6 +1173,11 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         return {};
     }
 
+    // Fit the detector record before labelling individual flashes. Keep
+    // this description if the overview cannot be made.
+    const OverviewRequest overviewInput = overviewRequest(clip);
+    ClipDescription description = describeClip(overviewInput.triggers, {}, overviewInput.arcsecPerPixel,
+        overviewInput.trackRules, overviewInput.patches);
     {
         QTextStream out(&note);
         out << "software: SeleneWatch " << SELENEWATCH_VERSION << "\n";
@@ -1211,8 +1216,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                 && t.change == ChangeKind::Rise && !t.settings.darkening && !t.continuesPreviousClip;
         };
         std::vector<std::pair<int, int>> firedHere;
-        for (const ClipTrigger& trigger : clip.triggers)
+        for (size_t i = 0; i < clip.triggers.size(); ++i)
         {
+            const ClipTrigger& trigger = clip.triggers[i];
             out << "trigger: " << triggerFields(trigger)
                 << " trigger_time=" << captureUtcText(trigger.triggerTime, trigger.timestampKnown);
             if (!trigger.timestampKnown) out << " relative_s=" << sourceOffsetText(trigger.triggerTime);
@@ -1231,7 +1237,8 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                     [&](const auto& p) { return std::abs(p.first - trigger.peakX) <= 1 && std::abs(p.second - trigger.peakY) <= 1; }));
                 const SpotCheck check = checkSpot(clip.frames, trigger.triggerFrameIndex, trigger.peakX, trigger.peakY,
                     trigger.settings.ignoreAboveShare);
-                const SpotVerdict verdict = judgeSpot(check, spots, earlier, sharpness.share);
+                SpotVerdict verdict = judgeSpot(check, spots, earlier, sharpness.share);
+                if (description.onMovingTrack(i)) verdict.label = SpotLabel::MovingTrack;
                 out << " spot_label=" << spotLabelName(verdict.label);
                 if (check.measured)
                     out << " spot_frames=" << check.framesLit << " spot_before=" << (check.litBefore ? "yes" : "no")
@@ -1252,9 +1259,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         if (firedPixels_.size() < 100000) firedPixels_.insert(firedPixels_.end(), firedHere.begin(), firedHere.end());
         // Feature-75: what the detector followed, frame by frame. The report
         // groups the clip from these lines without opening the SER.
-        if (clip.patchesRecorded)
+        if (overviewInput.patches)
         {
-            const std::vector<PatchPoint> points = patchPointsOf(clip);
+            const auto& points = *overviewInput.patches;
             int omitted = 0;
             for (const FramePatches& entry : clip.patches) omitted += entry.omitted;
             out << "patch_records: frames=" << clip.patches.size() << " patches=" << points.size()
@@ -1383,10 +1390,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     // Feature-12: the overview needs every frame, so it is made before the
     // frames are released. A review aid must not cost the evidence: when it
     // cannot be made, the clip is still complete and says why.
-    ClipDescription description;
     ClipOverview overviewData;
     bool hasOverviewData = false;
-    const QString overviewNote = writeOverview(clip, folder, description, &overviewData);
+    const QString overviewNote = writeOverview(clip, folder, overviewInput, description, &overviewData);
     QString comparisonNote;
     try { comparisonNote = writeFrameComparisons(dir, clip); }
     catch (const std::exception&) { comparisonNote = "could not render all frame comparisons"; }
@@ -1563,8 +1569,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     return folder;
 }
 
-QString EventWriter::writeOverview(const EventClip& clip, const QString& folder, ClipDescription& description,
-    ClipOverview* outOverview) const
+OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const
 {
     const ClipTrigger& first = clip.triggers.front();
     OverviewRequest request;
@@ -1591,9 +1596,12 @@ QString EventWriter::writeOverview(const EventClip& clip, const QString& folder,
     request.mask = first.settings.mask;
     request.caption = overviewCaption(clip, duringCorrection);
     if (clip.patchesRecorded) request.patches = patchPointsOf(clip);
-    // Feature-46: without an overview the group comes from the triggers alone
-    // and, since Feature-75, what the detector followed.
-    description = describeClip(request.triggers, {}, request.arcsecPerPixel, request.trackRules, request.patches);
+    return request;
+}
+
+QString EventWriter::writeOverview(const EventClip& clip, const QString& folder, const OverviewRequest& request,
+    ClipDescription& description, ClipOverview* outOverview) const
+{
     try
     {
         const ClipOverview overview = makeClipOverview(clip.frames, request, clip.frames.front()->data.get_allocator().budget);

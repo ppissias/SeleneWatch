@@ -705,6 +705,22 @@ void SkyExtrasTest::whatTheDetectorFollowedDecidesTheGroup()
     QVERIFY2(std::abs(speedOf(d.facts) - std::hypot(180.0, 30.0)) <= 0.1 * std::hypot(180.0, 30.0), qPrintable(d.facts));
     QVERIFY2(d.facts.contains("the overview saw activity on 1 frame"), qPrintable(d.facts));
 
+    // Only the exact triggering patch belongs to this lunar track. Manual
+    // saves and independent spots must retain their original indices.
+    d = describeClip({at(1, 0, 0, TriggerPoint::Change::Manual), trigger, at(1, 15, 15)}, {}, {}, TrackRules::Moon, meteor);
+    QVERIFY(!d.onMovingTrack(0));
+    QVERIFY(d.onMovingTrack(1));
+    QVERIFY(!d.onMovingTrack(2));
+
+    // This extra point lies exactly on the line, but eight pixels ahead
+    // of the light at this instant. The overall fit still accepts the line.
+    d = describeClip({at(0, 20, 40), at(1, 40, 40), at(2, 60, 40), at(2, 68, 40),
+        at(3, 80, 40), at(4, 100, 40), at(5, 120, 40)}, {}, {}, TrackRules::Moon);
+    QCOMPARE(d.group, ClipGroup::Moving);
+    QVERIFY(d.onMovingTrack(2));
+    QVERIFY(!d.onMovingTrack(3));
+    QVERIFY(d.onMovingTrack(6));
+
     // Followed in one place for a second: Other, however short the overview's run.
     std::vector<PatchPoint> steady;
     for (uint64_t f = 30; f < 60; ++f) steady.push_back(patchAt(3, f, 60 + (f % 2), 40));
@@ -845,6 +861,24 @@ void SkyExtrasTest::theDetectorFollowsALightIntoTheClipAndTheReport()
     file.close();
     QVERIFY(!writeNightlyReport(directory.path(), error).isEmpty());
     QVERIFY(!textOf(report).contains("followed on 20 frames"));
+    QVERIFY(!text.contains("spot_label="));
+
+    // The identical sequence recorded in Moon mode is labelled at write
+    // time, even though only one frame triggered.
+    QTemporaryDir lunar;
+    clips.front().captureSettings.target = Target::Moon;
+    {
+        EventWriter writer(&context, lunar.path(), 256 * 1024 * 1024, [&](const auto& result) { results.push_back(result); });
+        writer.setFlashSolveEnabled(false);
+        writer.setOutputRoot(lunar.path(), true);
+        writer.submit(clips.front());
+        QTRY_COMPARE_WITH_TIMEOUT(results.size(), size_t{2}, 10000);
+    }
+    QVERIFY2(results[1].notSaved.isEmpty(), qPrintable(results[1].notSaved));
+    const auto metadata = textOf(QDir(results[1].folder).filePath("event.txt"));
+    QVERIFY(metadata.contains("spot_label=moving_track"));
+    QVERIFY(metadata.contains("spot_facts="));
+    QVERIFY(textOf(writeNightlyReport(lunar.path(), error)).contains("moving track</b>"));
 }
 
 int main(int argc, char** argv)

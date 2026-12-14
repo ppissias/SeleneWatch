@@ -274,6 +274,7 @@ QString spotLabelName(SpotLabel label)
     {
     case SpotLabel::SensorHit: return "sensor_hit";
     case SpotLabel::Strong: return "strong";
+    case SpotLabel::MovingTrack: return "moving_track";
     case SpotLabel::None: break;
     }
     return "none";

@@ -118,6 +118,9 @@ struct Track
     QPointF from, to;
     // Which of the triggers given lie on it; strays and wide changes do not.
     std::vector<bool> kept;
+    // A group fit allows scatter. An individual flash must also agree
+    // with the fitted position across and along the line at its own time.
+    std::vector<bool> matched;
     size_t used{0}, of{0};
 
     double along(QPointF p) const { const QPointF v = p - centre; return v.x() * direction.x() + v.y() * direction.y(); }
@@ -220,7 +223,19 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
         track.to = last;
         track.duration = secondsOf(triggers[points.back()].time - origin);
         track.kept.assign(triggers.size(), false);
-        for (size_t i : points) track.kept[i] = true;
+        if (rules == TrackRules::Moon) track.matched.assign(triggers.size(), false);
+        for (size_t i : points)
+        {
+            track.kept[i] = true;
+            if (rules == TrackRules::Moon)
+            {
+                const auto c = centreOf(triggers[i]);
+                const double t = secondsOf(triggers[i].time - origin);
+                const double expected = ss / n + rate * (t - st / n);
+                track.matched[i] = track.offset(c) <= track.tolerance
+                    && std::abs(track.along(c) - expected) <= track.tolerance;
+            }
+        }
         track.used = points.size();
         track.of = of;
         return track;
@@ -502,12 +517,15 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
     if (patches.empty()) return describeRun(run, manual, arcsecPerPixel);
 
     const QString count = countText(patches, darkening);
+    std::optional<ClipDescription> crossing;
     if (const auto track = straightTrack(triggers, rules))
     {
         QString text = QString("%1, along a straight line from %2 to %3 at %4")
             .arg(count, pointText(track->from), pointText(track->to), speedText(track->speed(), arcsecPerPixel));
         if (track->used < track->of) text += QString(" (%1 of the %2 triggers)").arg(track->used).arg(track->of);
-        return {ClipGroup::Moving, text + strongestText};
+        crossing = ClipDescription{ClipGroup::Moving, text + strongestText, track->matched};
+        if (!patchRecords || rules == TrackRules::Sky) return *crossing;
+        // A stray can belong to a different light followed by the detector.
     }
 
     // Feature-75: what the detector followed from each trigger decides
@@ -530,18 +548,34 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
     {
         std::optional<Track> best;
         const Followed* moved = nullptr;
-        for (const Followed& f : followed)
+        std::vector<bool> matches = crossing ? crossing->movingTriggers : std::vector<bool>(triggers.size(), false);
+        for (size_t i = 0; i < followed.size(); ++i)
         {
+            const Followed& f = followed[i];
             if (f.frames < 3) continue;
-            if (auto track = straightTrack(pointsOf(f), rules);
-                track && (!best || std::abs(track->along(track->to) - track->along(track->from))
-                    > std::abs(best->along(best->to) - best->along(best->from))))
-            { best = track; moved = &f; }
+            const auto& trigger = *patches[i];
+            const size_t index = static_cast<size_t>(&trigger - triggers.data());
+            if (matches[index]) continue;
+            auto track = straightTrack(pointsOf(f), rules);
+            if (!track) continue;
+            // A detector chain can split. Require the exact triggering
+            // patch to be an inlier, even when another branch moves.
+            for (size_t j = 0; j < track->matched.size(); ++j)
+                if (track->matched[j] && f.track[j].frameIndex == trigger.frameIndex && f.track[j].peak == trigger.peak)
+                    matches[index] = true;
+            if (!best || std::abs(track->along(track->to) - track->along(track->from))
+                    > std::abs(best->along(best->to) - best->along(best->from)))
+            { best = std::move(track); moved = &f; }
+        }
+        if (crossing)
+        {
+            crossing->movingTriggers = std::move(matches);
+            return *crossing;
         }
         if (best)
             return {ClipGroup::Moving, QString("%1, %2 along a straight line from %3 to %4 at %5")
                 .arg(count, followedText(*moved), pointText(best->from), pointText(best->to),
-                    speedText(best->speed(), arcsecPerPixel)) + opinion + strongestText};
+                    speedText(best->speed(), arcsecPerPixel)) + opinion + strongestText, std::move(matches)};
     }
     else if (patches.size() < 3 && run && run->movedPixels > 0)
         return {ClipGroup::Moving, count + "; " + describeRun(run, false, arcsecPerPixel).facts + strongestText};

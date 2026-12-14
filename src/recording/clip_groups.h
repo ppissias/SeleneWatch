@@ -120,6 +120,13 @@ struct ClipDescription
     ClipGroup group{ClipGroup::Other};
     // What was measured, as a phrase without the group's name.
     QString facts;
+    // Feature-79. One flag per input trigger in original order when a
+    // lunar track was fitted. A Moving group alone is insufficient.
+    std::vector<bool> movingTriggers{};
+    [[nodiscard]] bool onMovingTrack(size_t i) const
+    {
+        return i < movingTriggers.size() && movingTriggers[i];
+    }
 };
 
 // "brief", "moving", "wide" or "other".

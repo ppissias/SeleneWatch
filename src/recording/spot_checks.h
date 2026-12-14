@@ -54,7 +54,8 @@ struct SpotCheck
 // SensorHit: one frame with a sign of a sensor event. Strong: light on two or
 // more consecutive frames at one place, alone on the frame, at a fresh pixel,
 // away from the glare, not moving and not sharper than a point of light.
-enum class SpotLabel { None, SensorHit, Strong };
+// MovingTrack: the clip or event fit places this flash on a moving path.
+enum class SpotLabel { None, SensorHit, Strong, MovingTrack };
 
 // The label and the measurements behind it.
 struct SpotVerdict

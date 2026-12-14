@@ -172,6 +172,34 @@ private slots:
         QVERIFY(html.contains("unclassified</b> 2026-12-13T21:00:02.000Z"));
     }
 
+    void reportSeparatesAMovingTrackFromAnIndependentFlash()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.filePath("clips/mixed")));
+        QFile log(dir.filePath("candidates.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly));
+        log.close();
+        QFile metadata(dir.filePath("clips/mixed/event.txt"));
+        QVERIFY(metadata.open(QIODevice::WriteOnly));
+        metadata.write("mode: moon\ncomplete: yes\n"
+            "trigger: trigger_time=2026-12-13T21:00:00.000Z kind=automatic peak=(100,100) spot_label=strong\n"
+            "trigger: trigger_time=2026-12-13T21:00:01.000Z kind=automatic peak=(120,100) spot_label=sensor_hit\n"
+            "trigger: trigger_time=2026-12-13T21:00:02.000Z kind=automatic peak=(140,100)\n"
+            "trigger: trigger_time=2026-12-13T21:00:03.000Z kind=automatic peak=(160,100) spot_label=none\n"
+            "trigger: trigger_time=2026-12-13T21:00:04.000Z kind=automatic peak=(180,100) spot_label=strong\n"
+            "trigger: trigger_time=2026-12-13T21:00:04.100Z kind=automatic peak=(145,130) spot_label=strong\n");
+        metadata.close();
+        const QString original = read(metadata.fileName());
+        QString error;
+        const QString html = read(writeNightlyReport(dir.path(), error));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(html.contains("data-tags=\"moving|moving track|strong candidate\""));
+        QCOMPARE(html.count("moving track</b>"), 5);
+        QCOMPARE(html.count("strong candidate</b>"), 1);
+        QVERIFY(html.contains("strong candidate</b> 2026-12-13T21:00:04.100Z"));
+        QCOMPARE(read(metadata.fileName()), original);
+    }
+
     void flashWorksheetMeasuresTheNativeFrames()
     {
         QTemporaryDir dir;
