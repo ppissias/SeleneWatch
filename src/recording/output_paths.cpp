@@ -7,6 +7,9 @@
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTemporaryFile>
 
+#include <chrono>
+#include <thread>
+
 namespace {
 
 bool hasCloudSegment(const QString& cleanPath)
@@ -41,6 +44,33 @@ bool mountExistsFor(const QString& cleanPath)
 }
 
 } // namespace
+
+QString createUniqueOutputFolder(const QString& root, const QString& stamp, QString& error)
+{
+    // The clip writer may be making the same parent at the same moment, and
+    // QDir::mkpath can fail when another thread makes a folder of the path
+    // between its look and its make; a second try finds it made.
+    bool made = false;
+    for (int attempt = 0; attempt < 5 && !made; ++attempt)
+    {
+        made = QDir().mkpath(root) || QDir(root).exists();
+        if (!made) std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    if (!made)
+    {
+        error = QString("could not create %1").arg(root);
+        return {};
+    }
+    const QDir parent(root);
+    for (int attempt = 1; attempt <= 999; ++attempt)
+    {
+        const QString name = attempt == 1 ? stamp : QString("%1-%2").arg(stamp).arg(attempt);
+        if (parent.mkdir(name)) return parent.filePath(name);
+        if (!parent.exists(name)) break;
+    }
+    error = QString("could not create a folder for %1 in %2").arg(stamp, root);
+    return {};
+}
 
 QString eventsFolder(const QString& root, Target target)
 {

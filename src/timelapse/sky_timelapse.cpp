@@ -80,12 +80,13 @@ void SkyTimelapse::start(const QString& watchFolder, double intervalSeconds, uin
     status_.active = true;
     status_.folder = QDir(watchFolder).filePath("timelapse");
     status_.intervalSeconds = intervalSeconds;
-    keeping_ = QDir().mkpath(status_.folder);
-    if (!keeping_) status_.problem = "Could not create " + status_.folder;
+    keeping_ = true;
     finishQueued_ = false;
     nextDue_.reset();
     reserveBytes_ = diskReserveBytes;
     started_ = std::chrono::system_clock::now();
+    queue_.push_back(Prepare{status_.folder});
+    wake_.notify_all();
 }
 
 void SkyTimelapse::offer(const Frame& frame)
@@ -98,7 +99,9 @@ void SkyTimelapse::offer(const Frame& frame)
     const auto sourceTime = frame.intervalTime();
     if (nextDue_ && sourceTime < *nextDue_ && sourceTime + interval >= *nextDue_) return;
     nextDue_ = sourceTime + interval;
-    const auto waiting = std::count_if(queue_.begin(), queue_.end(), [](const Item& item) { return item.frame != nullptr; });
+    const auto waiting = std::count_if(queue_.begin(), queue_.end(), [](const Item& item) {
+        return std::holds_alternative<std::shared_ptr<Frame>>(item);
+    });
     if (waiting >= 2)
     {
         ++status_.skipped;
@@ -122,7 +125,7 @@ void SkyTimelapse::offer(const Frame& frame)
     copy->syntheticFlash = frame.syntheticFlash;
     copy->testSource = frame.testSource;
     copy->data.assign(frame.data.begin(), frame.data.end());
-    queue_.push_back({std::move(copy), std::nullopt});
+    queue_.push_back(std::move(copy));
     wake_.notify_all();
 }
 
@@ -132,7 +135,7 @@ void SkyTimelapse::finish(const QString& reason)
     if (!status_.active || finishQueued_) return;
     keeping_ = false;
     finishQueued_ = true;
-    queue_.push_back({nullptr, reason});
+    queue_.push_back(Finish{reason});
     wake_.notify_all();
 }
 
@@ -166,8 +169,20 @@ void SkyTimelapse::run(std::stop_token stop)
             queue_.pop_front();
             busy_ = true;
         }
-        if (item.frame) write(*item.frame);
-        else if (item.finish) close(*item.finish);
+        if (const auto* prepare = std::get_if<Prepare>(&item))
+        {
+            if (!QDir().mkpath(prepare->folder))
+            {
+                std::lock_guard lock(mutex_);
+                keeping_ = false;
+                status_.problem = "Could not create " + prepare->folder;
+                std::erase_if(queue_, [](const Item& job) {
+                    return std::holds_alternative<std::shared_ptr<Frame>>(job);
+                });
+            }
+        }
+        else if (const auto* frame = std::get_if<std::shared_ptr<Frame>>(&item)) write(**frame);
+        else close(std::get<Finish>(item).reason);
         {
             std::lock_guard lock(mutex_);
             busy_ = false;

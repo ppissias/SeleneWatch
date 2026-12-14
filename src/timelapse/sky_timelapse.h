@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <variant>
 
 // Feature-36: a time-lapse beside the slow sky watch (Feature-35).
 //
@@ -75,11 +76,11 @@ public:
     static constexpr int kVideoLongEdge = 1920;
 
 private:
-    struct Item
-    {
-        std::shared_ptr<Frame> frame;
-        std::optional<QString> finish;
-    };
+    // The writer creates the folder before processing the first offered frame.
+    struct Prepare { QString folder; };
+    // Finish stays queued even if folder preparation fails.
+    struct Finish { QString reason; };
+    using Item = std::variant<Prepare, std::shared_ptr<Frame>, Finish>;
     void run(std::stop_token stop);
     void write(const Frame& frame);
     void close(const QString& reason);

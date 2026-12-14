@@ -49,6 +49,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -279,6 +280,7 @@ private slots:
     void eventPreviewGifStopsFfmpegAtTimeLimit();
     void skyTimelapseKeepsAFrameEveryIntervalAndItsVideo();
     void skyTimelapseStopsAtTheDiskReserve();
+    void skyTimelapseReportsFolderFailureAndStillFinishes();
     void skyTimelapseReportsUnwritableFramesLogAndSummaryFailure();
     void atomicOverwritePreservesExistingFitsAndGifOnFailure();
     void qualityFilterModesAndManualOverrides();
@@ -310,6 +312,22 @@ Frame skyFrame(int index)
         frame.data[2 * static_cast<size_t>(i) + 1] = static_cast<uint8_t>(value >> 8);
     }
     return frame;
+}
+
+// Queue a whole watch while the writer is still in the previous callback.
+// The worker cannot process any of these jobs until the callback returns.
+SkyTimelapse::Status runWithDelayedWriter(const QString& firstFolder,
+    const std::function<void(SkyTimelapse&)>& queueWatch)
+{
+    std::function<void()> startNext;
+    SkyTimelapse timelapse([&](const SkyTimelapse::Status& status) {
+        if (status.endReason == "first watch") startNext();
+    });
+    startNext = [&] { queueWatch(timelapse); };
+    timelapse.start(firstFolder, 1, 0);
+    timelapse.finish("first watch");
+    timelapse.waitIdle();
+    return timelapse.status();
 }
 
 } // namespace
@@ -390,6 +408,25 @@ void TimelapseTests::skyTimelapseStopsAtTheDiskReserve()
     QVERIFY(QFileInfo::exists(QDir(tmp.path()).filePath("timelapse/timelapse.txt")));
 }
 
+void TimelapseTests::skyTimelapseReportsFolderFailureAndStillFinishes()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    bool blocked = false;
+    const auto ended = runWithDelayedWriter(tmp.filePath("first"), [&](SkyTimelapse& timelapse) {
+        timelapse.start(tmp.path(), 1, 0);
+        timelapse.offer(skyFrame(0));
+        timelapse.finish("monitoring stopped");
+        QFile blocker(tmp.filePath("timelapse"));
+        blocked = blocker.open(QIODevice::WriteOnly);
+    });
+    QVERIFY(blocked);
+    QVERIFY(!ended.active);
+    QCOMPARE(ended.endReason, QString("monitoring stopped"));
+    QCOMPARE(ended.frames, 0);
+    QVERIFY2(ended.problem.contains("Could not create"), qPrintable(ended.problem));
+}
+
 void TimelapseTests::skyTimelapseReportsUnwritableFramesLogAndSummaryFailure()
 {
     QTemporaryDir tmp;
@@ -398,6 +435,7 @@ void TimelapseTests::skyTimelapseReportsUnwritableFramesLogAndSummaryFailure()
     SkyTimelapse timelapse([&ended](const SkyTimelapse::Status& status) { ended = status; });
     timelapse.start(tmp.path(), 1, 0);
 
+    timelapse.waitIdle();
     // Block frames.txt by creating a directory at its path before the first frame writes.
     const QDir folder(QDir(tmp.path()).filePath("timelapse"));
     QVERIFY(folder.mkdir("frames.txt"));

@@ -135,29 +135,24 @@ Session::~Session()
     writer_.shutdown();
 }
 
-bool Session::openWatch(QString& error)
+QString Session::prepareWatchFolder(QString& error) const
+{
+    const QString root = eventsRoot();
+    const QString stamp = "session-" + utcStamp(std::chrono::system_clock::now());
+    const QString folder = createUniqueOutputFolder(root, stamp, error);
+    if (folder.isEmpty()) error = "Could not create a monitoring session under " + QDir(root).absolutePath();
+    return folder;
+}
+
+void Session::openWatch(QString preparedFolder)
 {
     const bool newFolder = watchFolder_.isEmpty();
-    if (watchFolder_.isEmpty())
+    if (newFolder)
     {
-        const QDir parent(eventsRoot());
-        const QString base = "session-" + utcStamp(std::chrono::system_clock::now());
-        if (QDir().mkpath(parent.path()))
-        {
-            for (int n = 1; n <= 999; ++n)
-            {
-                const QString name = n == 1 ? base : base + "-" + QString::number(n);
-                if (parent.mkdir(name)) { watchFolder_ = parent.filePath(name); break; }
-                if (!parent.exists(name)) break;
-            }
-        }
-        if (watchFolder_.isEmpty())
-        {
-            error = "Could not create a monitoring session under " + parent.absolutePath();
-            return false;
-        }
+        Q_ASSERT(!preparedFolder.isEmpty());
+        watchFolder_ = std::move(preparedFolder);
+        ++runId_;
     }
-    if (newFolder) ++runId_;
     writer_.setOutputRoot(watchFolder_, true);
     watchIntervalOpen_ = true;
     watchStart_ = std::chrono::steady_clock::now();
@@ -204,7 +199,6 @@ bool Session::openWatch(QString& error)
             + QString::number(timelapseSeconds, 'g', 6) + " folder=timelapse\n", watchFolder_, "session.txt");
     }
     recordingKnown_ = false;
-    return true;
 }
 
 void Session::closeWatch(const QString& reason, bool resume)
@@ -764,11 +758,21 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
     lastPreviewTime_ = {};
     (void)previewSlot_.take();
 
-    if (mode == Mode::Monitoring && !openWatch(error))
+    if (mode == Mode::Monitoring)
     {
-        source_->stop();
-        mode_.store(Mode::Stopped);
-        return false;
+        // A camera restart resumes the current watch, including its time-lapse.
+        QString folder;
+        if (watchFolder_.isEmpty())
+        {
+            folder = prepareWatchFolder(error);
+            if (folder.isEmpty())
+            {
+                source_->stop();
+                mode_.store(Mode::Stopped);
+                return false;
+            }
+        }
+        openWatch(std::move(folder));
     }
     startClockCheck();
     if (mode == Mode::Monitoring)
@@ -831,23 +835,48 @@ void Session::stop(std::string reason, bool resumeWatch)
     blip_.reset();
     running_ = false;
     mode_.store(Mode::Stopped);
+    QString unusedFolder;
     {
         std::lock_guard lock(requestMutex_);
+        if (monitoringRequest_) unusedFolder = std::move(monitoringRequest_->preparedFolder);
         monitoringRequest_.reset();
         previewWatchRequest_.reset();
         recordRequest_.reset();
         recordStarting_ = false;
     }
+    if (!unusedFolder.isEmpty()) QDir().rmdir(unusedFolder);
 }
 
 bool Session::requestMonitoring(bool monitoring)
 {
     if (monitoring && !finishingWork().isEmpty()) return false;
-    std::lock_guard lock(requestMutex_);
+    std::unique_lock lock(requestMutex_);
     if (!running_ || sourceFinished_.load() || monitoringRequest_ || previewWatchRequest_
         || mode_.load() == Mode::TimeLapse) return false;
     if (monitoring && (cameraTuned_ || recordStarting_ || recordRequest_.value_or(false) || recorder_.status().active)) return false;
-    monitoringRequest_ = monitoring;
+
+    QString folder;
+    if (monitoring && mode_.load() == Mode::Preview)
+    {
+        // Only the context can request a watch change. Keep Preview running
+        // while it prepares storage, without holding the frame-path lock.
+        lock.unlock();
+        QString error;
+        folder = prepareWatchFolder(error);
+        if (folder.isEmpty())
+        {
+            if (auto done = notifications_.reportReady) post([done, error] { done({}, error); });
+            return false;
+        }
+        lock.lock();
+        if (sourceFinished_.load() || cameraTuned_)
+        {
+            lock.unlock();
+            QDir().rmdir(folder);
+            return false;
+        }
+    }
+    monitoringRequest_ = MonitoringRequest{monitoring, std::move(folder)};
     return true;
 }
 
@@ -921,42 +950,35 @@ void Session::applyModeRequest()
 {
     // Keep the request pending until capture has crossed the boundary, so
     // the context cannot enable camera edits while an old clip is open.
-    std::optional<bool> request;
+    bool enable;
+    QString folder;
     {
         std::lock_guard lock(requestMutex_);
-        request = monitoringRequest_;
-        // A queued camera change can arrive after the context requests arming.
-        // Recheck at the actual frame boundary as well as at request time.
-        if (request && *request && cameraTuned_)
+        if (!monitoringRequest_) return;
+        enable = monitoringRequest_->enable;
+        folder = std::move(monitoringRequest_->preparedFolder);
+        // A live edit can arrive after arming was requested.
+        if (enable && cameraTuned_)
         {
             monitoringRequest_.reset();
+            if (!folder.isEmpty()) post([folder] { QDir().rmdir(folder); });
             post(notifications_.modeChanged);
             return;
         }
     }
-    if (!request) return;
-    if (*request && mode_.load() != Mode::Monitoring)
-    {
-        QString error;
-        if (!openWatch(error))
-        {
-            { std::lock_guard lock(requestMutex_); monitoringRequest_.reset(); }
-            if (auto done = notifications_.reportReady) post([done, error] { done({}, error); });
-            post(notifications_.modeChanged);
-            return;
-        }
-    }
+    const bool arming = enable && mode_.load() != Mode::Monitoring;
+    if (arming) openWatch(std::move(folder));
     if (recording_)
-        endRecording(*request ? "monitoring started" : "monitoring stopped");
+        endRecording(enable ? "monitoring started" : "monitoring stopped");
     applyManualSave();
-    capture_.setMonitoring(*request);
-    if (*request && mode_.load() != Mode::Monitoring)
+    capture_.setMonitoring(enable);
+    if (arming)
     {
         std::lock_guard lock(requestMutex_);
         writer_.logSessionStart(streamInfo_, site_, clockRecord_, testingTools_);
     }
-    if (!*request) closeWatch("monitoring stopped");
-    mode_.store(*request ? Mode::Monitoring : Mode::Preview);
+    if (!enable) closeWatch("monitoring stopped");
+    mode_.store(enable ? Mode::Monitoring : Mode::Preview);
     { std::lock_guard lock(requestMutex_); monitoringRequest_.reset(); }
     post(notifications_.modeChanged);
 }

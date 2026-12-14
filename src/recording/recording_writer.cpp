@@ -1,6 +1,7 @@
 #include "recording/recording_writer.h"
 
 #include "recording/frame_timing.h"
+#include "recording/output_paths.h"
 #include "recording/metadata_text.h"
 #include "recording/ser_writer.h"
 #include "selenewatch_version.h"
@@ -18,34 +19,6 @@ namespace {
 
 constexpr auto kUpdateInterval = std::chrono::seconds{1};
 constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
-
-// A new folder for one recording; a taken name gets -2, -3, ...
-QString createFolder(const QString& root, const QString& stamp, QString& error)
-{
-    // The clip writer may be making the same parent at the same moment, and
-    // QDir::mkpath can fail when another thread makes a folder of the path
-    // between its look and its make; a second try finds it made.
-    bool made = false;
-    for (int attempt = 0; attempt < 5 && !made; ++attempt)
-    {
-        made = QDir().mkpath(root) || QDir(root).exists();
-        if (!made) std::this_thread::sleep_for(std::chrono::milliseconds{10});
-    }
-    if (!made)
-    {
-        error = QString("could not create %1").arg(root);
-        return {};
-    }
-    const QDir parent(root);
-    for (int attempt = 1; attempt <= 999; ++attempt)
-    {
-        const QString name = attempt == 1 ? stamp : QString("%1-%2").arg(stamp).arg(attempt);
-        if (parent.mkdir(name)) return parent.filePath(name);
-        if (!parent.exists(name)) break;
-    }
-    error = QString("could not create a folder for %1 in %2").arg(stamp, root);
-    return {};
-}
 
 // Writes lunar_atlas_overlay.png, lunar_atlas.txt, and lunar_atlas.json into dir
 // atomically via QSaveFile. Returns true only when all three files succeed.
@@ -418,7 +391,7 @@ void RecordingWriter::run(std::stop_token stopToken)
                 ? open->start.startedAtUtc : std::chrono::system_clock::now();
             const auto folderTime = first.timestampKnown ? first.timestamp : recordedAt;
             QString error;
-            open->folder = createFolder(open->start.folder, utcStamp(folderTime), error);
+            open->folder = createUniqueOutputFolder(open->start.folder, utcStamp(folderTime), error);
             const QDir dir(open->folder);
             open->serFile.setFileName(dir.filePath("recording.ser"));
             open->framesFile.setFileName(dir.filePath("frames.txt"));

@@ -290,7 +290,8 @@ private:
     [[nodiscard]] bool canChangePreviewWatchLocked() const;
     bool applyPreviewWatch();
     void prepareCaptureBudget(const Frame& frame);
-    bool openWatch(QString& error);
+    QString prepareWatchFolder(QString& error) const;
+    void openWatch(QString preparedFolder);
     void retryReport(const QString& folder, const QString& error, int attemptsLeft);
     void closeWatch(const QString& reason, bool resume = false);
     // Owned by the source thread during acquisition, otherwise by its caller.
@@ -360,7 +361,14 @@ private:
     DetectionSettings detectionSettings_;
     DetectionDisplayRequest displayRequest_;
     std::optional<std::chrono::system_clock::time_point> manualRequest_;
-    std::optional<bool> monitoringRequest_;
+    // Context prepares the folder before publication. The source claims
+    // it at the frame boundary only if camera settings are still valid.
+    struct MonitoringRequest
+    {
+        bool enable;
+        QString preparedFolder;
+    };
+    std::optional<MonitoringRequest> monitoringRequest_;
     // Whole watch selection, copied at the next source-thread boundary.
     struct PreviewWatch
     {

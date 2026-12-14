@@ -523,6 +523,56 @@ private slots:
         checkOrigin();
         session.stop();
     }
+    void monitoringPreparesStorageBeforeArmingAndReusesItOnResume()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QObject context;
+        Session session(&context, dir.path(), {});
+        auto source = std::make_unique<ControlledSource>();
+        auto* controlled = source.get();
+        session.setSource(std::move(source));
+        QString error;
+        QVERIFY(session.start(error));
+        QFile blocker(dir.filePath("events"));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        QVERIFY(!session.requestMonitoring(true));
+        QVERIFY(!session.modeChangePending());
+        controlled->frame(0);
+        QCOMPARE(session.mode(), Session::Mode::Preview);
+        QVERIFY(blocker.remove());
+
+        QVERIFY(session.requestMonitoring(true));
+        const QString root = eventsFolder(dir.path(), Target::Moon);
+        const QString folder = latestWatch(root);
+        QVERIFY(QDir(folder).exists());
+        QVERIFY(!QFile::exists(QDir(folder).filePath("session.txt")));
+        QCOMPARE(session.mode(), Session::Mode::Preview);
+        controlled->frame(1);
+        QCOMPARE(session.mode(), Session::Mode::Monitoring);
+        session.stop("camera restart", true);
+        QVERIFY2(session.start(error, Session::Mode::Monitoring), qPrintable(error));
+        session.stop();
+        QCOMPARE(session.lastWatchFolder(), folder);
+        QCOMPARE(QDir(root).entryList({"session-*"}, QDir::Dirs).size(), 1);
+    }
+
+    void stoppingBeforeTheFirstFrameReleasesTheUnusedWatchFolder()
+    {
+        QTemporaryDir dir;
+        QObject context;
+        Session session(&context, dir.path(), {});
+        session.setSource(std::make_unique<ControlledSource>());
+        QString error;
+        QVERIFY(session.start(error));
+        QVERIFY(session.requestMonitoring(true));
+        const QString folder = latestWatch(eventsFolder(dir.path(), Target::Moon));
+        QVERIFY(QDir(folder).exists());
+        session.stop();
+        QVERIFY(!QDir(folder).exists());
+    }
+
     void liveCameraReadbacksInvalidatePreviewHistoryAndRequireAReopen()
     {
         QTemporaryDir dir; QObject context; Session session(&context,dir.path(),{});
@@ -530,11 +580,14 @@ private slots:
         session.setSource(std::move(source)); QString error; QVERIFY(session.start(error));
         controlled->frame(0); controlled->frame(1,true); QCOMPARE(session.bufferSize(),size_t{2});
         QVERIFY(session.requestMonitoring(true)); // A live edit can race with an already queued arm request.
+        const QString unused = latestWatch(eventsFolder(dir.path(), Target::Moon));
+        QVERIFY(QDir(unused).exists());
         controlled->settingsChanged(); QCOMPARE(session.bufferSize(),size_t{0});
         QCOMPARE(session.streamInfo().gain,std::string("42"));
         QVERIFY(!session.requestMonitoring(true)); // Buffered live data cannot acquire a fixed evidence snapshot.
         controlled->frame(2); QCOMPARE(session.bufferSize(),size_t{1});
         QCOMPARE(session.mode(),Session::Mode::Preview); QVERIFY(!session.modeChangePending());
+        QTRY_VERIFY(!QDir(unused).exists());
         session.stop(); QVERIFY(session.start(error,Session::Mode::Monitoring));
         controlled->frame(3); QVERIFY(session.requestManualSave()); session.stop();
     }
