@@ -61,8 +61,9 @@ bool isWide(const TriggerPoint& trigger)
 // the middle pixel of the box's first and last.
 QPointF centreOf(const TriggerPoint& trigger)
 {
-    if (!trigger.box.isValid()) return QPointF(trigger.peak);
-    return {trigger.box.x() + (trigger.box.width() - 1) / 2.0, trigger.box.y() + (trigger.box.height() - 1) / 2.0};
+    const QPointF sensor = trigger.box.isValid() ? QRectF(trigger.box).center() - QPointF(0.5, 0.5)
+                                                 : QPointF(trigger.peak);
+    return sensor - trigger.sensorOffset;
 }
 
 double distance(QPointF a, QPointF b) { return std::hypot(a.x() - b.x(), a.y() - b.y()); }
@@ -359,7 +360,7 @@ struct Followed
 Followed followedFrom(const TriggerPoint& trigger, const std::vector<PatchPoint>& patches)
 {
     Followed followed;
-    followed.track = followedTrack(patches, trigger.frameIndex, trigger.peak);
+    followed.track = followedTrack(patches, trigger.frameIndex, trigger.peak, trigger.track);
     if (followed.track.empty()) return followed;
     std::set<uint64_t> frames;
     for (const PatchPoint& patch : followed.track) frames.insert(patch.frameIndex);
@@ -447,15 +448,21 @@ QString groupTitle(ClipGroup group)
     return name;
 }
 
-std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches, uint64_t frameIndex, QPoint peak)
+std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches, uint64_t frameIndex, QPoint peak,
+    uint32_t trackId)
 {
-    const auto at = std::find_if(patches.begin(), patches.end(), [&](const PatchPoint& patch) {
-        return patch.frameIndex == frameIndex && patch.peak == peak;
-    });
+    // Older clips and the overview identify a patch by its sensor peak.
+    if (!trackId)
+    {
+        const auto at = std::find_if(patches.begin(), patches.end(), [&](const PatchPoint& patch) {
+            return patch.frameIndex == frameIndex && patch.peak == peak;
+        });
+        if (at == patches.end() || !at->track) return {};
+        trackId = at->track;
+    }
     std::vector<PatchPoint> track;
-    if (at == patches.end()) return track;
     std::copy_if(patches.begin(), patches.end(), std::back_inserter(track),
-        [&](const PatchPoint& patch) { return patch.track == at->track; });
+        [&](const PatchPoint& patch) { return patch.track == trackId; });
     std::stable_sort(track.begin(), track.end(),
         [](const PatchPoint& a, const PatchPoint& b) { return a.frameIndex < b.frameIndex; });
     return track;
@@ -507,12 +514,18 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
     // whether the light moved and how long it lasted. Without that record
     // (a clip saved before it) the overview's run decides, as before.
     std::vector<Followed> followed;
+    bool missingTrack = false;
     if (patchRecords)
-        for (const TriggerPoint* trigger : patches) followed.push_back(followedFrom(*trigger, *patchRecords));
+        for (const TriggerPoint* trigger : patches)
+        {
+            followed.push_back(followedFrom(*trigger, *patchRecords));
+            if ((trigger->track || trigger->continuation) && !followed.back().frames) missingTrack = true;
+        }
     const Followed* longest = nullptr;
     for (const Followed& f : followed)
         if (!longest || f.seconds > longest->seconds) longest = &f;
-    const QString opinion = patchRecords ? overviewText(run) : QString();
+    const QString opinion = (missingTrack ? QString("; detector track unavailable") : QString())
+        + (patchRecords ? overviewText(run) : QString());
     if (patchRecords)
     {
         std::optional<Track> best;
@@ -542,7 +555,7 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
     const double span = spanOf(patches);
     const bool briefRun = patchRecords ? (!longest || longest->seconds <= kBriefSeconds)
         : (!run || (run->seconds <= kBriefSeconds && run->movedPixels <= 0));
-    if (span <= kBriefSeconds && briefRun)
+    if (span <= kBriefSeconds && briefRun && !missingTrack)
     {
         QString text = count;
         if (patches.size() == 1) text += patchText(*patches.front());
@@ -697,5 +710,7 @@ ClipDescription describeEvent(const std::vector<ClipSpan>& clips, const std::vec
     // Each clip moved, but not along one line together: still a moving light.
     if ((event.group == ClipGroup::Other || event.group == ClipGroup::Brief) && any(ClipGroup::Moving))
         event.group = ClipGroup::Moving;
+    else if (event.group == ClipGroup::Brief && any(ClipGroup::Other))
+        event.group = ClipGroup::Other;
     return event;
 }

@@ -24,7 +24,10 @@ struct SpotCheck
 {
     bool measured{false};
     QString unmeasured; // Why not, when not measured.
-    // Consecutive frames with light at the place, the trigger frame included.
+    // Positive contributions and signed sum in the trigger's 5 x 5 box, in ADU.
+    double positiveAdu{0}, netAdu{0}, thresholdAdu{0};
+    bool adjacentFramesAvailable{false};
+    // Consecutive frames above threshold, zero if the trigger fails this independent check.
     int framesLit{0};
     bool litBefore{false}, litAfter{false};
     // The brightest pixel's share of the spot's excess light on the trigger

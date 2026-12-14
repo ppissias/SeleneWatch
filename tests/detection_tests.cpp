@@ -994,6 +994,20 @@ void DetectionTest::patchRecordsFollowEachLightInTheStabilizedFrame()
     QVERIFY2(std::abs(streak->length - 12) < 1e-9 && std::abs(streak->elongation - 12) < 1e-9,
         qPrintable(QString("%1 %2").arg(streak->length).arg(streak->elongation)));
     detector.updateReference(line);
+
+    // EventCapture can keep the earlier track in an open clip across a
+    // reference reset. Even the first patch after relearning needs a new id.
+    detector.reset(false);
+    for (int i = 19; i <= 31; ++i)
+    {
+        Frame f = flat(i);
+        if (i == 31) patch(f, 32, 20, 3, 60);
+        detector.analyze(f);
+        detector.updateReference(f);
+    }
+    QCOMPARE(detector.framePatches().size(), size_t{1});
+    QVERIFY(detector.framePatches().front().track != drifting);
+    QCOMPARE(detector.summary().track, detector.framePatches().front().track);
 }
 
 void DetectionTest::aClipTailDoesNotFreezeQuietBackgroundLearning()

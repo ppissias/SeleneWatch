@@ -70,6 +70,9 @@ struct TriggerPoint
     double sigma{0};
     // A wide change: the share of the unmasked frame that changed.
     double share{0};
+    uint32_t track{0};
+    QPoint sensorOffset; // Subtract for motion fits only. Peak and box stay on the sensor.
+    bool continuation{false};
 };
 
 // Feature-75: one patch the detector passed on one frame, as event.txt's
@@ -96,7 +99,7 @@ struct PatchPoint
 // through the patch that has this peak on this frame. Empty when no patch on
 // that frame has it.
 [[nodiscard]] std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches,
-    uint64_t frameIndex, QPoint peak);
+    uint64_t frameIndex, QPoint peak, uint32_t trackId = 0);
 
 // The run of activity the overview followed around the clip's strongest
 // frame (Feature-12): its frames, from first to last.

@@ -461,6 +461,32 @@ private slots:
         }
     }
 
+    void fullTurnWindow()
+    {
+        const auto start = observations()[0].utc;
+        auto plan = balcony();
+        // A low roof just beyond two minutes of drift at the target.
+        plan.horizon = {};
+        const auto atTwo = trialField(plan.first, plan.latitude, plan.step, 2min);
+        const auto atThree = trialField(plan.first, plan.latitude, plan.step, 3min);
+        QVERIFY(atThree.altitude > atTwo.altitude);
+        // At this altitude the margin and pointing allowance take about 3.45°.
+        plan.horizon.upper[0] = (atTwo.altitude + atThree.altitude) / 2 + 3.45;
+        QVERIFY(checkPolarArc(plan, atTwo, 0, start, 0s).isEmpty());
+        QVERIFY(!checkPolarArc(plan, atThree, 0, start, 0s).isEmpty());
+        QVERIFY(!checkPolarArc(plan, plan.first, plan.step, start, 2min).isEmpty());
+
+        const auto instant = steady_clock::time_point{};
+        MountPointing p{110,30,40,10,start,true,true,5,20,0,PierSide::East,false};
+        PolarTurn turn(p,15,instant,{},instant-2s);
+        p.slewing = true;
+        for (int i = 1; i <= 179; ++i)
+        {
+            p.utc = start+seconds(i);
+            QCOMPARE(turn.observe(p,instant+seconds(i)).isEmpty(), i <= 178);
+        }
+    }
+
     void positionAndTurnChecks()
     {
         const auto start = observations()[0].utc;

@@ -4,6 +4,7 @@
 #include "recording/clip_overview.h"
 #include "recording/event_writer.h"
 #include "recording/ser_reader.h"
+#include "recording/nightly_report.h"
 #include "sources/synthetic_scene.h"
 #include "detection/target_defaults.h"
 
@@ -159,11 +160,12 @@ QString contents(const QString& path)
 
 // Writes clips and waits for their results.
 std::vector<ClipWriteResult> write(const QString& folder, std::vector<EventClip> clips,
-    EventWriter::FreeSpace freeSpace = {})
+    EventWriter::FreeSpace freeSpace = {}, bool sessionLayout = false)
 {
     QObject context;
     std::vector<ClipWriteResult> results;
     EventWriter writer(&context, folder, 512 * 1024 * 1024, [&](const auto& result) { results.push_back(result); });
+    if (sessionLayout) writer.setOutputRoot(folder, true);
     if (freeSpace) writer.setFreeSpace(std::move(freeSpace));
     const size_t count = clips.size();
     for (auto& clip : clips) writer.submit(std::move(clip));
@@ -855,6 +857,23 @@ void SkyTest::linkedSkyClipsDoNotRepeatTheirHistory()
                 QCOMPARE(clip.frames.front()->frameIndex, previous.frames.back()->frameIndex + 1);
             else
                 QVERIFY(clip.frames.front()->frameIndex <= previous.frames.back()->frameIndex);
+        }
+        if (target == Target::Sky)
+        {
+            const auto& middle = watch.clips[1];
+            const auto& trigger = middle.triggers.front();
+            QVERIFY(trigger.track != 0 && trigger.triggerFrameIndex < middle.frames.front()->frameIndex);
+            QCOMPARE(trigger.track, middle.patches.front().patches.front().track);
+            QTemporaryDir directory;
+            const auto results = write(directory.path(), {middle}, {}, true);
+            QCOMPARE(results.size(), size_t{1});
+            const QString metadata = contents(QDir(results.front().folder).filePath("event.txt"));
+            QVERIFY(metadata.contains(QString("patch_track=%1").arg(trigger.track)));
+            QVERIFY(metadata.contains("group: other (1 trigger"));
+            QString error;
+            const QString report = writeNightlyReport(directory.path(), error);
+            QVERIFY2(!report.isEmpty(), qPrintable(error));
+            QVERIFY(contents(report).contains(QString("followed on %1 frames").arg(middle.patches.size())));
         }
     }
 }

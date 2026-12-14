@@ -1,4 +1,5 @@
 #include "ui/polar_alignment_dialog.h"
+#include "core/polar_timing.h"
 #include "ui/polar_projection.h"
 #include "mounts/polar_turn.h"
 #include "ui/widgets/control_help.h"
@@ -426,7 +427,7 @@ void PolarAlignmentDialog::watchTurn()
             const auto expected = trialField(previous,plan_.latitude,0,duration_cast<seconds>(utc-shot.utc));
             if (std::abs(std::remainder(expected.azimuth-p.azimuth,360.)) > 1 || std::abs(expected.altitude-p.altitude) > 1)
                 return stop("Mount and last solve disagree. If already at the next view, solve manually.");
-            if (auto issue = checkPolarArc(plan_,expected,plan_.step,utc,3min); !issue.isEmpty()) return stop(issue);
+            if (auto issue = checkPolarArc(plan_,expected,plan_.step,utc,kPolarTurnLimit); !issue.isEmpty()) return stop(issue);
             turn.emplace(p,plan_.step,now);
         }
         if (auto issue = checkPolarArc(plan_,field,0,utc,0s); !issue.isEmpty()) return stop(issue);

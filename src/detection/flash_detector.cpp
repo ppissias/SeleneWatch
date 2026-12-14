@@ -347,7 +347,8 @@ void FlashDetector::reset(bool releaseBuffers)
     maskBuiltFor_ = {}; maskWidth_ = maskHeight_ = 0; unmaskedPixels_ = 0;
     largeChange_ = {}; holdAll_ = false;
     active_.clear(); candidates_.clear(); awaitingUpdate_ = false;
-    framePatches_.clear(); framePatchesOmitted_ = 0; nextTrack_ = 1;
+    framePatches_.clear(); framePatchesOmitted_ = 0;
+    recenteredX_ = recenteredY_ = 0;
     lastShift_ = {};
     history_.clear(); map_.reset();
     learnedFrames_ = 0;
@@ -401,6 +402,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     summary_.stabilizationState = shift.state;
     summary_.stabilizationMethod = shift.method;
     summary_.stabilizationSource = shift.source;
+    summary_.sensorDx = view.nativeDx + recenteredX_;
+    summary_.sensorDy = view.nativeDy + recenteredY_;
     summary_.stabilizationDx = shift.dx;
     summary_.stabilizationDy = shift.dy;
     summary_.stabilizationMs = shift.estimatorMs;
@@ -839,7 +842,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                             || y0 > prior.refBoxY + prior.refBoxHeight || prior.refBoxY > y1 + 1) continue;
                         patch.consecutive = std::max(patch.consecutive, std::min(2, prior.consecutive + 1));
                         // Feature-75: it continues the oldest chain it touches.
-                        if (prior.track && (!patch.track || prior.track < patch.track)) patch.track = prior.track;
+                        if (p.track && (!patch.measured.track || p.track < patch.measured.track))
+                            patch.measured.track = p.track;
                         patch.measured.onsetFrameIndex = std::min(patch.measured.onsetFrameIndex, p.onsetFrameIndex);
                         patch.measured.firing = patch.measured.firing || p.firing;
                         patch.seconds = std::max(patch.seconds, prior.seconds + frameInterval_);
@@ -851,9 +855,10 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     // frame so a noisy frame cannot stall live acquisition.
                     if (!settings_.filterLunarArtifacts && change == ChangeKind::Fall && patch.measured.triggered)
                         checkLimb(patch.measured);
+                    if (!patch.measured.track) patch.measured.track = nextTrack_++;
                     measured = patch.measured;
-                    if (!patch.track) patch.track = nextTrack_++;
-                    framePatches_.push_back({patch.track, measured.peakX, measured.peakY, centreX, centreY,
+                    framePatches_.push_back({measured.track, measured.peakX, measured.peakY,
+                        centreX - recenteredX_, centreY - recenteredY_,
                         measured.boxX, measured.boxY, measured.boxWidth, measured.boxHeight, count, measured.peakSigma,
                         measured.patchLength, measured.patchElongation, measured.triggered});
                     // Strongest passing patch on this frame (rise or fall, matching the watch).
@@ -1127,6 +1132,8 @@ void FlashDetector::recenterReference(int stepX, int stepY, const Frame& frame, 
         stepY = 2 * (stepY / 2);
     }
     if (stepX == 0 && stepY == 0) return;
+    recenteredX_ += stepX;
+    recenteredY_ += stepY;
 
     if (referenceAge_.empty() && (!settings_.mask.empty() || (settings_.darkening && settings_.stabilizeDetection
         && newShift.method != StabilizationMethod::StarField)))

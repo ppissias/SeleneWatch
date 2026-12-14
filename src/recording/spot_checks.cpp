@@ -89,15 +89,22 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
         return sum;
     };
     const double boxNoise = sigma * (2 * kBox + 1);
-    const auto lit = [&](size_t j) { return sameLayout(*frames[j]) && light(*frames[j]) > kLitSigma * boxNoise; };
+    check.thresholdAdu = kLitSigma * boxNoise;
+    check.netAdu = light(trigger);
+    check.adjacentFramesAvailable = k > 0 && k + 1 < frames.size() && follows(k) && follows(k + 1)
+        && sameLayout(*frames[k - 1]) && sameLayout(*frames[k + 1]);
+    const auto lit = [&](size_t j) { return sameLayout(*frames[j]) && light(*frames[j]) > check.thresholdAdu; };
 
     size_t first = k, last = k;
-    while (first > 0 && follows(first) && lit(first - 1)) --first;
-    while (last + 1 < frames.size() && follows(last + 1) && lit(last + 1)) ++last;
-    check.litBefore = first < k;
-    check.litAfter = last > k;
-    check.framesLit = static_cast<int>(last - first + 1);
-    for (size_t j = first; j <= last; ++j) check.light.push_back(light(*frames[j]));
+    if (check.netAdu > check.thresholdAdu)
+    {
+        while (first > 0 && follows(first) && lit(first - 1)) --first;
+        while (last + 1 < frames.size() && follows(last + 1) && lit(last + 1)) ++last;
+        check.litBefore = first < k;
+        check.litAfter = last > k;
+        check.framesLit = static_cast<int>(last - first + 1);
+        for (size_t j = first; j <= last; ++j) check.light.push_back(light(*frames[j]));
+    }
 
     // The shape on the trigger frame, from pixels clearly above the noise.
     double total = 0, peak = 0, sx = 0, sy = 0;
@@ -118,6 +125,7 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
             points.push_back({static_cast<double>(dx), static_cast<double>(dy), e});
             sx += e * dx; sy += e * dy;
         }
+    check.positiveAdu = total;
     check.peakShare = total > 0 ? peak / total : 0;
 
     // Where the light's centre is on each lit frame with at least half the
@@ -128,8 +136,8 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
     std::vector<std::pair<double, double>> centres;
     std::vector<double> sorted = check.light;
     std::sort(sorted.begin(), sorted.end(), std::greater<>());
-    const double least = std::min(sorted.front() / 2, sorted[std::min<size_t>(1, sorted.size() - 1)]);
-    for (size_t j = first; j <= last; ++j)
+    const double least = sorted.empty() ? 0 : std::min(sorted.front() / 2, sorted[std::min<size_t>(1, sorted.size() - 1)]);
+    for (size_t j = first; !sorted.empty() && j <= last; ++j)
     {
         if (check.light[j - first] < least) continue;
         double w = 0, cx = 0, cy = 0;
@@ -190,7 +198,11 @@ SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPix
         return verdict;
     }
     QStringList facts, hits;
-    if (check.framesLit == 1) facts << "one frame, nothing at that place on the frames before and after";
+    if (!check.framesLit)
+        facts << "the detector triggered but the net light did not exceed the spot threshold";
+    else if (check.framesLit == 1)
+        facts << (check.adjacentFramesAvailable ? "one frame, nothing at that place on the frames before and after"
+                                                : "one measured frame, adjacent frame unavailable");
     else
     {
         QStringList curve;
@@ -200,6 +212,8 @@ SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPix
             && check.light.back() < check.light.front())
             facts << "fading from frame to frame";
     }
+    facts << QString("5 × 5 box on the trigger frame, positive excess %1 ADU, net %2 ADU, threshold %3 ADU")
+        .arg(check.positiveAdu).arg(check.netAdu).arg(check.thresholdAdu, 0, 'f', 1);
     facts << QString("%1% of its light in one pixel").arg(std::lround(100 * check.peakShare));
     if (check.elongation >= kStreakElongation)
         hits << QString("a streak, %1 times longer than wide").arg(check.elongation, 0, 'f', 1);
@@ -217,7 +231,7 @@ SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPix
         facts << QString("%1 px from glare above Ignore brighter than").arg(*check.glareDistance);
     facts << hits;
     verdict.facts = facts.join("; ");
-    if (check.framesLit == 1 && !hits.isEmpty()) verdict.label = SpotLabel::SensorHit;
+    if (check.framesLit == 1 && check.adjacentFramesAvailable && !hits.isEmpty()) verdict.label = SpotLabel::SensorHit;
     else if (check.framesLit >= 2 && spotsOnFrame <= 1 && earlierAtPixel == 0 && !sharp
         && check.elongation < kStreakElongation && !moved && !check.glareDistance)
         verdict.label = SpotLabel::Strong;

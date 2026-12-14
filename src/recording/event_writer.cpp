@@ -196,6 +196,9 @@ QString triggerFields(const ClipTrigger& trigger)
             if (trigger.flash.limited) text += " flash_fit_limited=yes";
             if (trigger.flash.unsupported) text += " flash_fit_unsupported=yes";
         }
+        if (trigger.track) text += QString(" patch_track=%1").arg(trigger.track);
+        if (trigger.sensorDx || trigger.sensorDy || trigger.settings.stabilizeDetection || trigger.settings.compensateStarDrift)
+            text += QString(" sensor_offset=(%1,%2)").arg(trigger.sensorDx).arg(trigger.sensorDy);
         if (trigger.freshReference) text += " fresh_reference=yes";
         if (trigger.limbMotion) text += " limb_motion=yes";
         if (trigger.limbUnchecked) text += " limb_unchecked=yes";
@@ -521,6 +524,9 @@ TriggerPoint triggerPointOf(const ClipTrigger& trigger)
         point.box = QRect(trigger.boxX, trigger.boxY, trigger.boxWidth, trigger.boxHeight);
     point.pixels = trigger.brightPixelCount;
     point.sigma = trigger.peakSigma;
+    point.track = trigger.track;
+    point.sensorOffset = QPoint(trigger.sensorDx, trigger.sensorDy);
+    point.continuation = trigger.continuesPreviousClip;
     point.share = trigger.share;
     return point;
 }
@@ -1230,6 +1236,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                 if (check.measured)
                     out << " spot_frames=" << check.framesLit << " spot_before=" << (check.litBefore ? "yes" : "no")
                         << " spot_after=" << (check.litAfter ? "yes" : "no")
+                        << " spot_positive_adu=" << check.positiveAdu << " spot_net_adu=" << check.netAdu
+                        << " spot_threshold_adu=" << check.thresholdAdu
+                        << " spot_neighbours_available=" << (check.adjacentFramesAvailable ? "yes" : "no")
                         << " spot_peak_share=" << QString::number(check.peakShare, 'f', 3)
                         << " spot_elongation=" << QString::number(check.elongation, 'f', 2)
                         << " spot_drift_px=" << QString::number(check.drift, 'f', 1)

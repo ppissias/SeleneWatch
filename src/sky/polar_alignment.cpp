@@ -1,4 +1,5 @@
 #include "sky/polar_alignment.h"
+#include "core/polar_timing.h"
 
 #include <algorithm>
 #include <cmath>
@@ -281,7 +282,7 @@ PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time n
         plan.first.azimuth <= 360 && plan.first.altitude >= 15 && plan.first.altitude < 90))
         return {"Check the home hour angle and first field. Start at counterweights down with the telescope facing the pole."};
     if (auto issue = checkPolarRoute(plan,now); !issue.isEmpty()) return {issue};
-    if (auto issue = checkPolarRoute(plan,now+1min); !issue.isEmpty()) return {issue};
+    if (auto issue = checkPolarRoute(plan,now+kPolarDepartureLimit); !issue.isEmpty()) return {issue};
     const auto target = local(plan.first);
     const auto pole = local({0,plan.latitude});
     const double dec = 90-separation(pole,target);
@@ -294,7 +295,7 @@ PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time n
     // Both axes may move together or in either order. Cover all combinations
     // of their progress plus a minute of tracking. A 0.14° grid puts every
     // point within 0.1° of a sample, inside the fieldClearance allowance.
-    const double lo = std::min(0.,-step), hi = std::max(0.,-step)+drift(now+1min,now);
+    const double lo = std::min(0.,-step), hi = std::max(0.,-step)+drift(now+kPolarDepartureLimit,now);
     const int rows = int(std::ceil(std::abs(std::copysign(90.,plan.latitude)-dec)/0.14));
     const int columns = int(std::ceil((hi-lo)/0.14));
     for (int i = 0; i <= rows; ++i)
@@ -315,6 +316,9 @@ QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double step, Tim
 {
     if (!(std::abs(step) <= 45) || duration < 0s || duration > 30min)
         return "Invalid turn or duration.";
+    // Between solves is an estimate. Check at least the full permitted
+    // turn, even when the observer expects a faster one.
+    if (step != 0) duration = std::max(duration, seconds(kPolarTurnLimit));
     // The Sun can climb by at most about 0.26 degrees per minute.
     // Check each minute with an extra degree of twilight clearance.
     for (auto elapsed = 0s; elapsed <= duration; elapsed += 1min)

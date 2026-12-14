@@ -1,6 +1,7 @@
 #include "session/polar_sequence.h"
 
 #include "mounts/polar_turn.h"
+#include "core/polar_timing.h"
 
 #include <cmath>
 #include <utility>
@@ -203,7 +204,7 @@ void PolarSequence::arrived(SetupResult result)
     const auto now = system_clock::now();
     const auto elapsed = duration_cast<seconds>(now-approvedUtc_);
     if (auto issue = pointingProblem(p,plan_.latitude,plan_.longitude,now); !issue.isEmpty()) return fail(issue);
-    if (p.setupConnection != connection_ || elapsed < 0s || elapsed > (samples_.empty() ? 1min : plan_.interval) ||
+    if (p.setupConnection != connection_ || elapsed < 0s || elapsed > (samples_.empty() ? kPolarDepartureLimit : kPolarTurnLimit) ||
         p.slewing || p.pier != origin_->pier || p.equatorialSystem != origin_->equatorialSystem ||
         polarFieldDistance(direction(p),trialField(destination_,plan_.latitude,0,elapsed)) > 1)
         return fail("The settled field or arrival time differs from the approved plan.");

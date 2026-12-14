@@ -94,6 +94,8 @@ struct DetectionSummary
     double noiseFloor{0.5};
     double peakSigma{0};
     double peakAdu{0};
+    uint32_t track{0}; // Passing patch, retained even on a clip boundary.
+    int sensorDx{0}, sensorDy{0}; // Sensor minus initial reference, including recentres.
     int peakX{0};
     int peakY{0};
     int brightPixels{0};

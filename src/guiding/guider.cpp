@@ -652,7 +652,7 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
         if (start-request.submitted > 3s || interrupted(0ms) ||
             !pointingProblem(approved,approved.latitude,approved.longitude,system_clock::now()).isEmpty())
             return {State::Refused,"Cancelled or expired before dispatch."};
-        PolarTurn turn(origin,step,start,departure);
+        PolarTurn turn(origin,step,start,departure,request.submitted);
         calibration_.reset();
         // An exception from the call does not prove the driver ignored it.
         issued = true;

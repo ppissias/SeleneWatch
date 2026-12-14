@@ -154,6 +154,16 @@ TriggerPoint pointOf(const QString& trigger)
     point.pixels = field(line, "bright_pixel_count").toInt();
     point.sigma = field(line, "peak_sigma").toDouble();
     point.share = field(line, "share").toDouble();
+    point.track = field(line, "patch_track").toUInt();
+    point.continuation = line.contains(" continues_previous_clip");
+    if (const auto offset = numbers(field(line, "sensor_offset")); offset.size() == 2)
+        point.sensorOffset = QPoint(offset[0], offset[1]);
+    else if (const auto state = field(line, "stabilization_state"); state == "locked" || state == "grace_hold")
+    {
+        // Older clips have only the local, fractional shift.
+        const auto shift = QString(field(line, "shift")).remove('(').remove(')').split(',');
+        if (shift.size() == 2) point.sensorOffset = QPointF(shift[0].toDouble(), shift[1].toDouble()).toPoint();
+    }
     return point;
 }
 
@@ -726,6 +736,16 @@ QString picture(const QDir& root, const Clip& clip)
     return "<a class='picture' href='" + url(image) + "' target='_blank' rel='noopener'><img loading='lazy' alt='Annotated clip overview' src='" + url(image) + "'></a>";
 }
 
+// Keep the event filter and each trigger's own badge in agreement.
+QString spotTitle(const QString& line)
+{
+    const QString label = field(line, "spot_label");
+    if (label == "strong") return "strong candidate";
+    if (label == "sensor_hit") return "looks like a sensor hit";
+    if (label == "none") return "unclassified";
+    return {};
+}
+
 QStringList tagsOf(const Clip& clip)
 {
     QStringList tags;
@@ -738,9 +758,7 @@ QStringList tagsOf(const Clip& clip)
         if (field(" " + t, "kind") == "manual") tags << "manual save";
         if (t.contains(" during_mount_correction=yes")) tags << "guide pulse";
         // Feature-79: the label the frames gave the spot.
-        const QString label = field(" " + t, "spot_label");
-        if (label == "strong") tags << "strong candidate";
-        else if (label == "sensor_hit") tags << "looks like a sensor hit";
+        if (const auto label = spotTitle(" " + t); !label.isEmpty()) tags << label;
     }
     return tags;
 }
@@ -772,7 +790,10 @@ void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool incl
     for (const QString& t : clip.triggers)
     {
         const QString line = " " + t;
-        out << "<li>" << h(field(line,"trigger_time"));
+        out << "<li>";
+        if (const auto label = spotTitle(line); !label.isEmpty())
+            out << "<b class='tag'>" << h(label) << "</b> ";
+        out << h(field(line,"trigger_time"));
         if (const auto offset = field(line, "relative_s"); !offset.isEmpty()) out << h(" (+" + offset + " s)");
         if (field(line, "timing_estimated") == "yes") out << " (estimated)";
         out << " · " << h(field(line,"kind"));

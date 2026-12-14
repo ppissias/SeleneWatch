@@ -149,6 +149,29 @@ class ManualCaptureTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void reportAssociatesEachLabelWithItsTrigger()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.filePath("clips/mixed")));
+        QFile log(dir.filePath("candidates.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly));
+        log.close();
+        QFile metadata(dir.filePath("clips/mixed/event.txt"));
+        QVERIFY(metadata.open(QIODevice::WriteOnly));
+        metadata.write("mode: moon\ncomplete: yes\n"
+            "trigger: trigger_time=2026-12-13T21:00:00.000Z peak=(100,100) peak_sigma=20 spot_label=strong\n"
+            "trigger: trigger_time=2026-12-13T21:00:01.000Z peak=(115,100) peak_sigma=18 spot_label=sensor_hit sensor_offset=(15,0)\n"
+            "trigger: trigger_time=2026-12-13T21:00:02.000Z peak=(130,100) peak_sigma=16 spot_label=none stabilization_state=locked shift=(30.0,0.0)\n");
+        metadata.close();
+        QString error;
+        const QString html = read(writeNightlyReport(dir.path(), error));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(html.contains("data-tags=\"other|strong candidate|looks like a sensor hit|unclassified\""));
+        QVERIFY(html.contains("strong candidate</b> 2026-12-13T21:00:00.000Z"));
+        QVERIFY(html.contains("looks like a sensor hit</b> 2026-12-13T21:00:01.000Z"));
+        QVERIFY(html.contains("unclassified</b> 2026-12-13T21:00:02.000Z"));
+    }
+
     void flashWorksheetMeasuresTheNativeFrames()
     {
         QTemporaryDir dir;

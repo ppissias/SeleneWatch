@@ -183,6 +183,7 @@ private slots:
     void theClockIsComparedWithAnNtpServer();
     void aFlashWatchIsWarnedAboutAnUncheckedClock();
     void aSpotIsMeasuredOnTheFramesAroundIt();
+    void uncertainFlashEvidenceStaysVisible();
     void injectedFlashesByTheGlareAreNeverSensorHits();
     void theSiteIsRecordedEverywhere();
     void previewRecordingWithFrameLimitWritesExactFramesWithoutCandidates();
@@ -605,6 +606,48 @@ void SessionRecordTest::theClockIsComparedWithAnNtpServer()
 
 // Feature-79: the spot check measures the frames around a trigger, and the
 // label follows only from what it measured.
+void SessionRecordTest::uncertainFlashEvidenceStaysVisible()
+{
+    FlashDetector detector(defaultDetectionSettings(Watch::MoonFlashes));
+    std::vector<FramePtr> frames;
+    for (uint64_t i = 0; i < 32; ++i)
+    {
+        auto f = std::make_shared<Frame>();
+        f->frameIndex = i;
+        f->timestamp += std::chrono::milliseconds(i * 33);
+        f->width = 64;
+        f->height = 48;
+        f->data.assign(64 * 48, 50);
+        for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 2; ++x)
+            {
+                const int radius = std::max(std::abs(x), std::abs(y));
+                auto& v = f->data[(20 + y) * 64 + 30 + x];
+                if (i == 30) v = radius == 0 ? 66 : radius == 1 ? 56 : 46;
+                if (i == 31 && radius <= 1) v = 62;
+            }
+        frames.push_back(f);
+        detector.analyze(*f);
+        if (i == 30)
+        {
+            QCOMPARE(detector.candidates().size(), size_t{1});
+            QCOMPARE(detector.candidates().front().peakAdu, 16.);
+        }
+        detector.updateReference(*f);
+    }
+    const auto cancelled = checkSpot(frames,30,30,20);
+    QCOMPARE(cancelled.positiveAdu, 64.);
+    QCOMPARE(cancelled.netAdu, 0.);
+    QCOMPARE(cancelled.framesLit, 0);
+    QCOMPARE(judgeSpot(cancelled,1,0).label, SpotLabel::None);
+    QCOMPARE(judgeSpot(cancelled,2,1).label, SpotLabel::None);
+    const auto finalFrame = checkSpot(frames,31,30,20);
+    QCOMPARE(finalFrame.framesLit, 1);
+    QVERIFY(!finalFrame.adjacentFramesAvailable);
+    QCOMPARE(judgeSpot(finalFrame,1,1).label, SpotLabel::None);
+    QVERIFY(judgeSpot(finalFrame,1,1).facts.contains("adjacent frame unavailable"));
+}
+
 void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
 {
     std::mt19937 random(79);

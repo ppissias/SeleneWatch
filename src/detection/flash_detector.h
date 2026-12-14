@@ -183,12 +183,13 @@ private:
         int refBoxX{0}, refBoxY{0}, refBoxWidth{0}, refBoxHeight{0};
         int consecutive{0};
         double seconds{0};
-        uint32_t track{0}; // Feature-75.
     };
     std::vector<Patch> active_;
     std::vector<PatchRecord> framePatches_;
     int framePatchesOmitted_{0};
+    // Never reuse a number while an earlier clip or its history can survive.
     uint32_t nextTrack_{1};
+    int recenteredX_{0}, recenteredY_{0};
     std::vector<DetectionSummary> candidates_;
     size_t learnedFrames_{0};
     double learnedSeconds_{0};

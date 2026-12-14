@@ -1,4 +1,5 @@
 #include "mounts/polar_turn.h"
+#include "core/polar_timing.h"
 
 #include <cmath>
 
@@ -17,14 +18,16 @@ QString pointingProblem(const MountPointing& mount, double latitude, double long
     return {};
 }
 
-PolarTurn::PolarTurn(MountPointing origin, double step, Time start, std::optional<double> departureDec)
-    : origin_(origin), step_(step), departureDec_(departureDec), start_(start), last_(start)
+PolarTurn::PolarTurn(MountPointing origin, double step, Time start, std::optional<double> departureDec,
+    std::optional<Time> submitted)
+    : origin_(origin), step_(step), departureDec_(departureDec), start_(start), last_(start),
+      deadline_(submitted.value_or(start) + (departureDec ? kPolarDepartureLimit : kPolarTurnLimit))
 {
 }
 
 QString PolarTurn::observe(const MountPointing& current, Time now)
 {
-    if (now < last_ || now-last_ > 3s || now-start_ > 3min || abs((current.utc-origin_.utc)-(now-start_)) > 2s)
+    if (now < last_ || now-last_ > 3s || now > deadline_ || abs((current.utc-origin_.utc)-(now-start_)) > 2s)
         return "Stale position, clock change or timeout. Check the mount.";
     last_ = now;
     if (origin_.pier == PierSide::Unknown || current.pier != origin_.pier || origin_.slewing ||
@@ -35,9 +38,8 @@ QString PolarTurn::observe(const MountPointing& current, Time now)
     if (departureDec_)
     {
         const double travel = (origin_.decDeg-current.decDeg)*(origin_.decDeg > 0 ? 1 : -1);
-        if (!(travel >= decProgress_-0.2 && travel <= std::abs(*departureDec_-origin_.decDeg)+0.5)
-            || now-start_ > 1min)
-            return "Departure reversed, overshot the field or took too long.";
+        if (!(travel >= decProgress_-0.2 && travel <= std::abs(*departureDec_-origin_.decDeg)+0.5))
+            return "Departure reversed or overshot the field.";
         decProgress_ = std::max(decProgress_,travel);
     }
     if (!((departureDec_ || std::abs(current.decDeg-origin_.decDeg) <= 0.1) && amount >= progress_-0.2 &&

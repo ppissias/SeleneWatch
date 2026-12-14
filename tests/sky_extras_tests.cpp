@@ -719,6 +719,26 @@ void SkyExtrasTest::whatTheDetectorFollowedDecidesTheGroup()
     drifting.front().peak = trigger.peak;
     QCOMPARE(describeClip({trigger}, {}, {}, TrackRules::Moon, drifting).group, ClipGroup::Other);
 
+    // Three separate firings at a fixed lunar position. Only the sensor moved.
+    auto fixed = std::vector<TriggerPoint>{at(0,100,100), at(1,115,100), at(2,130,100)};
+    QCOMPARE(describeClip(fixed, {}, {}, TrackRules::Moon).group, ClipGroup::Moving);
+    fixed[1].sensorOffset = QPoint(15,0);
+    fixed[2].sensorOffset = QPoint(30,0);
+    QCOMPARE(describeClip(fixed, {}, {}, TrackRules::Moon).group, ClipGroup::Other);
+    QCOMPARE(clipsIntoEvents({{{fixed[0], fixed[1]}}, {{fixed[2]}}}).size(), size_t{2});
+
+    // A split Sky clip starts after its original trigger. An omitted track
+    // must not masquerade as a short one.
+    auto continued = trigger;
+    continued.track = 2;
+    continued.continuation = true;
+    meteor.erase(meteor.begin());
+    QCOMPARE(describeClip({continued}, {}, {}, TrackRules::Sky, meteor).group, ClipGroup::Moving);
+    continued.track = 42;
+    d = describeClip({continued}, {}, {}, TrackRules::Sky, meteor);
+    QCOMPARE(d.group, ClipGroup::Other);
+    QVERIFY(d.facts.contains("track unavailable"));
+
     // A line of light on one frame is reported as a streak, a measurement
     // and not a name.
     PatchPoint streak = patchAt(4, 30, 60, 40);

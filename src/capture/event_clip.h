@@ -63,6 +63,8 @@ struct ClipTrigger
     FlashEvidence flash;
     bool motionOnly{}; // Three-frame shadow confirmation, with onset two source frames earlier.
     bool motionSkipped{};
+    uint32_t track{0}; // Links a continuation to its patches even without the preceding frame.
+    int sensorDx{0}, sensorDy{0};
 };
 
 // A patch or large change in the clip that reached the release limit and
