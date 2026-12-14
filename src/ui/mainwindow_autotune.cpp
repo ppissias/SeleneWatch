@@ -60,9 +60,10 @@ void MainWindow::setupAutoTune()
         autoTuneWindow_->restoreGeometry(geometry);
     connect(autoTuneWindow_, &QDialog::finished, this, [this] {
         QSettings().setValue("autotune/geometry", autoTuneWindow_->saveGeometry());
-        if (drawingEarthshineBox_) chooseDrawing(Drawing::None);
+        if (drawingEarthshineBox_ || drawingLimbBox_) chooseDrawing(Drawing::None);
         else autoTunePanel_->setDrawingBox(false);
         updateEarthshineArea();
+        updateLimbMarks();
     });
     tuneReadbackTimer_ = new QTimer(this);
     tuneReadbackTimer_->setSingleShot(true);
@@ -76,6 +77,25 @@ void MainWindow::setupAutoTune()
         updateAutoTune();
     });
     if (const QRect saved = QSettings().value("autotune/earthshineBox").toRect(); saved.isValid()) earthshineBox_ = saved;
+    if (const QRect saved = QSettings().value("autotune/limbBox").toRect(); saved.isValid()) limbBox_ = saved;
+    autoTunePanel_->setLimbBox(false, limbBox_.has_value());
+    connect(autoTunePanel_, &AutoTunePanel::drawLimbBoxToggled, this, [this](bool on) {
+        if (on)
+        {
+            drawingLimbBox_ = true;
+            chooseDrawing(Drawing::LimbBox);
+            showMessage("Drag a box on the preview over a stretch of the limb.", 6000);
+        }
+        else if (drawingLimbBox_) chooseDrawing(Drawing::None);
+    });
+    connect(autoTunePanel_, &AutoTunePanel::clearLimbBoxRequested, this, [this] {
+        limbBox_.reset();
+        QSettings().remove("autotune/limbBox");
+        if (drawingLimbBox_) chooseDrawing(Drawing::None);
+        autoTunePanel_->setLimbBox(false, false);
+        limbPlaces_.clear();
+        updateLimbMarks();
+    });
     // Feature-35: each sky watch's longest exposure.
     showAutoTuneLongestExposure();
     connect(autoTunePanel_, &AutoTunePanel::skyMaxExposureChanged, this, [this](double milliseconds) {
@@ -87,6 +107,7 @@ void MainWindow::setupAutoTune()
         autoTuneWindow_->raise();
         autoTuneWindow_->activateWindow();
         updateEarthshineArea();
+        updateLimbMarks();
         updateAutoTune();
     });
     connect(autoTunePanel_, &AutoTunePanel::drawBoxToggled, this, [this](bool on) {
@@ -993,12 +1014,21 @@ void MainWindow::updateLimbButton()
     autoTunePanel_->setLimbMeasurement(session_->isRunning() && latestFrame_, limbRun_.has_value(), limbResult_);
 }
 
+void MainWindow::updateLimbMarks()
+{
+    const bool shown = autoTuneWindow_ && autoTuneWindow_->isVisible();
+    ui_->previewWidget->setLimbMarks(shown ? limbBox_ : std::nullopt, shown ? limbPlaces_ : std::vector<QPointF>{});
+}
+
 void MainWindow::startLimbMeasurement()
 {
     if (limbRun_ || !session_->isRunning() || !latestFrame_) return;
     limbRun_.emplace();
     limbRun_->started = std::chrono::steady_clock::now();
-    limbResult_ = "Measuring the limb on the live image…";
+    limbRun_->box = limbBox_;
+    limbPlaces_.clear();
+    updateLimbMarks();
+    limbResult_ = limbBox_ ? "Measuring the limb in the box on the live image…" : "Measuring the limb on the live image…";
     updateLimbButton();
     stepLimbMeasurement();
 }
@@ -1021,6 +1051,8 @@ void MainWindow::stepLimbMeasurement()
         {
             run.widths.push_back(*width.fwhmPixels);
             run.edges += width.used;
+            limbPlaces_ = width.places;
+            updateLimbMarks();
         }
         else run.problems << width.problem;
     }
@@ -1031,7 +1063,9 @@ void MainWindow::stepLimbMeasurement()
     if (latestFrame_ && run.lastFrame != latestFrame_->frameIndex)
     {
         run.lastFrame = latestFrame_->frameIndex;
-        run.job = std::async(std::launch::async, [frame = latestFrame_] { return measureLimbWidth(*frame); });
+        run.job = std::async(std::launch::async, [frame = latestFrame_, box = run.box.value_or(QRect())] {
+            return measureLimbWidth(*frame, box);
+        });
     }
     QTimer::singleShot(50, this, [this] { stepLimbMeasurement(); });
 }
@@ -1042,20 +1076,26 @@ void MainWindow::finishLimbMeasurement()
     limbRun_.reset();
     const auto summary = summarizeWidths(run.widths);
     const QString at = QDateTime::currentDateTimeUtc().toString("HH:mm");
+    // Where it measured: the observer's box, or the whole frame.
+    const QString where = run.box ? QString("in the box %1 × %2 at (%3, %4)").arg(run.box->width()).arg(run.box->height())
+        .arg(run.box->x()).arg(run.box->y()) : QString("on the whole frame");
+    const QString region = run.box ? QString("%1,%2,%3,%4").arg(run.box->x()).arg(run.box->y()).arg(run.box->width())
+        .arg(run.box->height()) : QString("frame");
     if (summary)
     {
         const int edges = run.edges / static_cast<int>(run.widths.size());
         measuredWidth_ = PointWidth{summary->lowerQuartile, "limb",
-            QString("limb at %1 UTC, lower quartile of %2 frames, median %3 px, upper quartile %4 px, %5 stretches of "
+            QString("limb at %1 UTC %6, lower quartile of %2 frames, median %3 px, upper quartile %4 px, %5 stretches of "
                     "limb per frame").arg(at).arg(summary->frames).arg(summary->median, 0, 'f', 2)
-                .arg(summary->upperQuartile, 0, 'f', 2).arg(edges).toStdString()};
-        limbResult_ = QString("Measured on the limb at %1 UTC: a point of light is %2 px wide (the sharper quarter of %3 "
-                              "frames; median %4 px). Used for the flash width and the flash clips' sharpness test.")
-            .arg(at).arg(summary->lowerQuartile, 0, 'f', 1).arg(summary->frames).arg(summary->median, 0, 'f', 1);
+                .arg(summary->upperQuartile, 0, 'f', 2).arg(edges).arg(where).toStdString()};
+        limbResult_ = QString("Measured on the limb at %1 UTC, %5: a point of light is %2 px wide (the sharper quarter of %3 "
+                              "frames; median %4 px). Used for the flash width and the flash clips' sharpness test. "
+                              "Circles on the preview show the stretches of limb the last frame used.")
+            .arg(at).arg(summary->lowerQuartile, 0, 'f', 1).arg(summary->frames).arg(summary->median, 0, 'f', 1).arg(where);
         session_->logAutoTune(QString("%1 point_width source=limb fwhm_px=%2 median_px=%3 upper_quartile_px=%4 frames=%5 "
-                                      "tried=%6 stretches_per_frame=%7\n").arg(utcText(std::chrono::system_clock::now()))
+                                      "tried=%6 stretches_per_frame=%7 region=%8\n").arg(utcText(std::chrono::system_clock::now()))
             .arg(summary->lowerQuartile, 0, 'f', 2).arg(summary->median, 0, 'f', 2).arg(summary->upperQuartile, 0, 'f', 2)
-            .arg(summary->frames).arg(run.frames).arg(edges));
+            .arg(summary->frames).arg(run.frames).arg(edges).arg(region));
         updateFlashWidth();
     }
     else
@@ -1065,8 +1105,8 @@ void MainWindow::finishLimbMeasurement()
         int most = 0;
         for (const QString& problem : run.problems)
             if (const auto n = static_cast<int>(run.problems.count(problem)); n > most) { most = n; reason = problem; }
-        limbResult_ = QString("Not measured (%1 of %2 frames gave a width; %3 are needed). %4")
-            .arg(run.widths.size()).arg(run.frames).arg(kMinWidthFrames).arg(reason);
+        limbResult_ = QString("Not measured %5 (%1 of %2 frames gave a width; %3 are needed). %4")
+            .arg(run.widths.size()).arg(run.frames).arg(kMinWidthFrames).arg(reason, where);
     }
     showMessage(limbResult_, 8000);
     updateLimbButton();

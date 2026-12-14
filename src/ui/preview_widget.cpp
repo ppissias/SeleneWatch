@@ -266,6 +266,13 @@ void PreviewWidget::setTuneArea(QImage cells, int cellSize, std::optional<QRect>
     update();
 }
 
+void PreviewWidget::setLimbMarks(std::optional<QRect> box, std::vector<QPointF> places)
+{
+    limbBox_ = box;
+    limbPlaces_ = std::move(places);
+    update();
+}
+
 void PreviewWidget::setLunarAtlasOverlay(std::optional<LunarAtlasOverlay> overlay)
 {
     const bool active = overlay.has_value() && overlay->view.valid;
@@ -637,6 +644,27 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         }
         painter.restore();
     }
+    // Feature-79: where the limb is measured, and the stretches it used.
+    if (limbBox_ || !limbPlaces_.empty())
+    {
+        painter.save();
+        painter.setClipRect(visibleImage);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const QColor limb(kLimbColour);
+        if (limbBox_)
+        {
+            painter.setPen(QPen(limb, 1.5, Qt::DashLine));
+            painter.drawRect(toWidget(*limbBox_));
+            drawBoxLabel(painter, toWidget(*limbBox_), "Limb", limb);
+        }
+        painter.setPen(QPen(limb, 1.5));
+        painter.setBrush(Qt::NoBrush);
+        // A place is a pixel's centre, half a pixel from its corner.
+        for (const QPointF& place : limbPlaces_)
+            painter.drawEllipse(QPointF(display.x() + (place.x() + 0.5) * display.width() / static_cast<double>(image_.width()),
+                display.y() + (place.y() + 0.5) * display.height() / static_cast<double>(image_.height())), 4, 4);
+        painter.restore();
+    }
     const bool hasStabilizedBorders = !image_.isNull()
         && (std::abs(stabilizedBorderShift_.x()) > 0.5 || std::abs(stabilizedBorderShift_.y()) > 0.5);
     if (hasStabilizedBorders)
@@ -754,6 +782,9 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
             legend.push_back({QColor(kExportCropColour), SwatchKind::DashedBox, QString("Export crop")});
         if (tuneBox_)
             legend.push_back({QColor(kEarthshineColour), SwatchKind::DashedBox, QString("Earthshine area")});
+        if (limbBox_ || !limbPlaces_.empty())
+            legend.push_back({QColor(kLimbColour), SwatchKind::DashedBox,
+                limbPlaces_.empty() ? QString("Limb box") : QString("Limb measured (circles)")});
 
         if (!legend.empty())
         {

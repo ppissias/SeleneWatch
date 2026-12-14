@@ -357,6 +357,17 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
             applyCameraRoiChange(note);
             return;
         }
+        // Feature-79: the box the limb is measured in.
+        if (drawingLimbBox_)
+        {
+            limbBox_ = region;
+            QSettings().setValue("autotune/limbBox", region);
+            chooseDrawing(Drawing::None);
+            limbPlaces_.clear();
+            updateLimbMarks();
+            showMessage("Limb box set: Measure on the limb measures only there.", 4000);
+            return;
+        }
         // Feature-26: the box auto-tune grows the earthshine area from.
         if (drawingEarthshineBox_)
         {
@@ -1361,6 +1372,11 @@ void MainWindow::chooseDrawing(Drawing drawing)
         drawingEarthshineBox_ = false;
         if (autoTunePanel_) autoTunePanel_->setDrawingBox(false);
     }
+    if (drawing != Drawing::LimbBox && drawingLimbBox_)
+    {
+        drawingLimbBox_ = false;
+        if (autoTunePanel_) autoTunePanel_->setLimbBox(false, limbBox_.has_value());
+    }
     if (drawing != Drawing::LockBox && guidingPanel_) guidingPanel_->setDrawingLock(false);
     if (drawing != Drawing::Anchor && timelapsePanel_ && timelapsePanel_->selectingAnchor()) timelapsePanel_->cancelAnchorSelection();
     if (drawing != Drawing::Mask && detectionPanel_ && detectionPanel_->drawingMask()) detectionPanel_->setDrawingMask(false);
@@ -1379,6 +1395,7 @@ void MainWindow::chooseDrawing(Drawing drawing)
     case Drawing::Anchor: ui_->previewWidget->setDragColour(QColor("#ff99dd")); break;
     case Drawing::Mask: ui_->previewWidget->setDragColour(QColor(220, 70, 70)); break;
     case Drawing::CameraRoi: ui_->previewWidget->setDragColour(QColor(PreviewWidget::kCameraRoiColour)); break;
+    case Drawing::LimbBox: ui_->previewWidget->setDragColour(QColor(PreviewWidget::kLimbColour)); break;
     }
     updatePreviewHint(drawing);
     auto syncDrawBtn = [](QToolButton* btn, bool checked) {
@@ -1458,6 +1475,9 @@ void MainWindow::updatePreviewHint(Drawing drawing)
         break;
     case Drawing::CameraRoi:
         previewHintLabel_->setText("Drag: draw camera ROI · Right/middle-drag: pan");
+        break;
+    case Drawing::LimbBox:
+        previewHintLabel_->setText("Drag: draw a box over the limb · Right/middle-drag: pan");
         break;
     }
 }

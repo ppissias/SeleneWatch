@@ -22,7 +22,47 @@ private slots:
     void stabilizedDisplayShiftMovesRenderedPixelsAndMapsClicks();
     void atlasInspectModeClicksNeverPlaceCrosshairAndCanHideGuidingLock();
     void atlasHitTestingUsesStableIdentityAndDrawnGeometry();
+    void theLimbBoxAndItsStretchesAreDrawnWhereTheyAre();
 };
+
+// Feature-79: the limb box and the circles round the stretches of limb
+// measured are drawn at their frame pixels, and cleared again.
+void PreviewWidgetTest::theLimbBoxAndItsStretchesAreDrawnWhereTheyAre()
+{
+    QImage image(640, 480, QImage::Format_RGB888);
+    image.fill(Qt::black);
+    PreviewWidget preview;
+    preview.resize(642, 482); // 1:1 inside a 1 px border.
+    preview.setImage(image);
+    const auto green = [](const QImage& screen, QRect area) {
+        int count = 0;
+        for (int y = area.top(); y <= area.bottom(); ++y)
+            for (int x = area.left(); x <= area.right(); ++x)
+            {
+                const QColor c = screen.pixelColor(x, y);
+                if (c.green() > 100 && c.green() > c.red() + 40) ++count;
+            }
+        return count;
+    };
+    const auto rendered = [&] {
+        QImage screen(preview.size(), QImage::Format_RGB32);
+        preview.render(&screen);
+        return screen;
+    };
+    QCOMPARE(green(rendered(), preview.rect()), 0);
+    preview.setLimbMarks(QRect(200, 150, 100, 60), {QPointF(100, 100)});
+    QCOMPARE(preview.limbBox(), std::optional<QRect>(QRect(200, 150, 100, 60)));
+    const QImage screen = rendered();
+    // The circle of radius 4 round pixel (100, 100), at screen (101.5, 101.5):
+    // drawn on its ring, not at its centre.
+    QVERIFY(green(screen, QRect(96, 96, 12, 12)) >= 8);
+    QCOMPARE(green(screen, QRect(101, 101, 1, 1)), 0);
+    // The box's dashed top edge, along frame row 150.
+    QVERIFY(green(screen, QRect(205, 150, 90, 3)) >= 20);
+    preview.setLimbMarks({}, {});
+    QVERIFY(preview.limbPlaces().empty());
+    QCOMPARE(green(rendered(), QRect(96, 96, 12, 12)), 0);
+}
 
 void PreviewWidgetTest::mapsTheWholeImageIncludingItsLastPixel()
 {

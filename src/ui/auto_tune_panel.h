@@ -96,6 +96,9 @@ public:
     // Feature-79: whether the limb can be measured now, whether it is being
     // measured, and the last measurement's result or problem.
     void setLimbMeasurement(bool available, bool measuring, const QString& result);
+    // Feature-79: whether a limb box is being drawn, and whether one is set
+    // (otherwise the whole frame is searched for the limb).
+    void setLimbBox(bool drawing, bool haveBox);
     void setFootprintText(const QString& text);
     void setMinPatchResults(const TuneWatchStatus& status, std::optional<int> footprint);
     void clearMinPatch(const QString& why);
@@ -118,6 +121,8 @@ signals:
     void checkFlashRequested();
     void seeingChanged(double arcsec);
     void measureLimbRequested();
+    void drawLimbBoxToggled(bool on);
+    void clearLimbBoxRequested();
     void minPatchRequested();
     void applyMinPatchRequested();
     void cancelRequested();
@@ -162,6 +167,8 @@ private:
     QDoubleSpinBox* seeing_;
     QLabel* flashWidth_;
     QPushButton* measureLimb_;
+    QToolButton* drawLimbBox_;
+    QToolButton* clearLimbBox_;
     QLabel* limbResult_;
     QPushButton* minPatchWatch_;
     QLabel* footprint_;

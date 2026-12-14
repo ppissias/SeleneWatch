@@ -251,9 +251,22 @@ AutoTunePanel::AutoTunePanel(QWidget* parent) : QWidget(parent)
     measureLimb_->setToolTip("Measures how wide a point of light is tonight from the edge between the lit Moon and the "
         "sky, on about 30 frames of the live image, and uses it instead of the typed seeing. Put the limb in view, "
         "below full scale. Changes nothing on the camera or the mount; it also works while watching.");
+    drawLimbBox_ = new QToolButton(minBox);
+    drawLimbBox_->setObjectName("autoTuneLimbBox");
+    drawLimbBox_->setText("Box");
+    drawLimbBox_->setCheckable(true);
+    drawLimbBox_->setToolTip("While on, drag a box on the preview over a stretch of the limb, away from the horns and "
+        "the terminator, to measure only there. Without a box the whole frame is searched for the limb.");
+    clearLimbBox_ = new QToolButton(minBox);
+    clearLimbBox_->setObjectName("autoTuneLimbWholeFrame");
+    clearLimbBox_->setText("Whole frame");
+    clearLimbBox_->setToolTip("Forget the limb box and search the whole frame again.");
+    clearLimbBox_->setEnabled(false);
     auto* seeingRow = new QHBoxLayout;
     seeingRow->addWidget(seeing_);
     seeingRow->addWidget(measureLimb_);
+    seeingRow->addWidget(drawLimbBox_);
+    seeingRow->addWidget(clearLimbBox_);
     seeingForm->addRow("Typical seeing", seeingRow);
     minColumn->addLayout(seeingForm);
     limbResult_ = wrapped(minBox, "autoTuneLimbResult");
@@ -290,6 +303,8 @@ AutoTunePanel::AutoTunePanel(QWidget* parent) : QWidget(parent)
     column->addWidget(minBox);
     connect(seeing_, &QDoubleSpinBox::valueChanged, this, &AutoTunePanel::seeingChanged);
     connect(measureLimb_, &QPushButton::clicked, this, &AutoTunePanel::measureLimbRequested);
+    connect(drawLimbBox_, &QToolButton::toggled, this, &AutoTunePanel::drawLimbBoxToggled);
+    connect(clearLimbBox_, &QToolButton::clicked, this, &AutoTunePanel::clearLimbBoxRequested);
     connect(minPatchWatch_, &QPushButton::clicked, this, &AutoTunePanel::minPatchRequested);
     connect(applyMinPatch_, &QPushButton::clicked, this, &AutoTunePanel::applyMinPatchRequested);
     connect(watch_, &QPushButton::clicked, this, [this] { emit watchRequested(false); });
@@ -644,6 +659,12 @@ void AutoTunePanel::setLimbMeasurement(bool available, bool measuring, const QSt
     measureLimb_->setText(measuring ? "Measuring the limb…" : "Measure on the limb");
     limbResult_->setText(result);
     limbResult_->setVisible(!result.isEmpty());
+}
+void AutoTunePanel::setLimbBox(bool drawing, bool haveBox)
+{
+    const QSignalBlocker blocked(drawLimbBox_);
+    drawLimbBox_->setChecked(drawing);
+    clearLimbBox_->setEnabled(haveBox);
 }
 void AutoTunePanel::setFootprintText(const QString& text) { footprint_->setText(text); }
 

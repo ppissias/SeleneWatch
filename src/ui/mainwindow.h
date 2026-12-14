@@ -197,7 +197,7 @@ private:
     // Guiding, the preview's mask, and the drag on the preview follow the target.
     void applyTarget();
     // Feature-28: what the next drag on the preview draws. Only one at a time.
-    enum class Drawing { None, LockBox, EarthshineBox, Anchor, Mask, CameraRoi };
+    enum class Drawing { None, LockBox, EarthshineBox, Anchor, Mask, CameraRoi, LimbBox };
     void chooseDrawing(Drawing drawing);
     void updatePreviewHint(Drawing drawing);
     void applyCameraSettings(const QString& note);
@@ -271,6 +271,9 @@ private:
     void stepLimbMeasurement();
     void finishLimbMeasurement();
     void updateLimbButton();
+    // Feature-79: shows the limb box and the stretches the last measured
+    // frame used, while auto-tune is open.
+    void updateLimbMarks();
     [[nodiscard]] FlashWidth tuneFlashWidth() const;
     [[nodiscard]] std::optional<double> tuneImageScale(bool& pixelFromCamera) const;
     // Where a test flash goes: the clicked pixel, the earthshine box, or the measured area.
@@ -514,8 +517,14 @@ private:
         std::optional<uint64_t> lastFrame;
         std::chrono::steady_clock::time_point started;
         std::future<FrameWidth> job;
+        std::optional<QRect> box; // Where it measures; none for the whole frame.
     };
     std::optional<LimbRun> limbRun_;
+    // Feature-79: the box the observer drew over the limb, kept between runs.
+    std::optional<QRect> limbBox_;
+    bool drawingLimbBox_{false};
+    // The stretches of limb the last measured frame used, in frame pixels.
+    std::vector<QPointF> limbPlaces_;
     QString limbResult_;
     EarthshineArea earthshineArea_;
     bool drawingEarthshineBox_{false};

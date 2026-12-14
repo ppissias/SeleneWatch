@@ -2031,13 +2031,36 @@ void UiTest::theLimbIsMeasuredOnLiveFrames()
     QTRY_VERIFY_WITH_TIMEOUT(measure->isEnabled(), 5000);
     measure->click();
     QVERIFY(!measure->isEnabled());
-    QTRY_VERIFY2_WITH_TIMEOUT(result->text().startsWith("Not measured ("), qPrintable(result->text()), 40000);
+    QTRY_VERIFY2_WITH_TIMEOUT(result->text().startsWith("Not measured on the whole frame ("), qPrintable(result->text()), 40000);
     QVERIFY2(result->text().contains(" frames gave a width; 5 are needed). ")
         && (result->text().contains("No edge of the Moon") || result->text().contains("clear stretches of the limb")),
         qPrintable(result->text()));
     QVERIFY(measure->isEnabled());
     // The width stays the typed or assumed one.
     QVERIFY(!panel->findChild<QLabel*>("autoTuneFlashWidth")->text().contains("measured on the"));
+
+    // A box over the limb: drawn on the preview, shown while auto-tune is
+    // open, kept for the next run, and measured in; Whole frame forgets it.
+    auto* box = panel->findChild<QToolButton*>("autoTuneLimbBox");
+    auto* whole = panel->findChild<QToolButton*>("autoTuneLimbWholeFrame");
+    auto* preview = window.findChild<PreviewWidget*>("previewWidget");
+    QVERIFY(box && whole && preview);
+    QVERIFY(!whole->isEnabled());
+    box->click();
+    QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Region);
+    emit preview->regionSelected(QRect(10, 20, 120, 80));
+    QVERIFY(!box->isChecked());
+    QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Pan);
+    QVERIFY(whole->isEnabled());
+    QCOMPARE(preview->limbBox(), std::optional<QRect>(QRect(10, 20, 120, 80)));
+    QCOMPARE(QSettings().value("autotune/limbBox").toRect(), QRect(10, 20, 120, 80));
+    measure->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(result->text().startsWith("Not measured in the box 120 × 80 at (10, 20) ("),
+        qPrintable(result->text()), 40000);
+    whole->click();
+    QVERIFY(!preview->limbBox());
+    QVERIFY(!QSettings().contains("autotune/limbBox"));
+    QVERIFY(!whole->isEnabled());
     window.findChild<QPushButton*>("stopButton")->click();
 }
 
