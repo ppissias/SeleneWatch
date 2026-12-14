@@ -3,19 +3,23 @@
 #include "autotune/auto_tune.h"
 #include "autotune/auto_tune_watch.h"
 
+#include <QtCore/QRect>
 #include <QtWidgets/QWidget>
 
 #include <optional>
 #include <vector>
 
 class HistogramPlot;
+class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QGroupBox;
 class QLabel;
 class QListWidget;
 class QProgressBar;
 class QPushButton;
+class QRadioButton;
 class QTableWidget;
 class QToolButton;
 class QVBoxLayout;
@@ -25,11 +29,12 @@ class QVBoxLayout;
 //
 // Step 1 tunes the camera: once asked, the window sets exposure and gain live
 // until the brightness is in the aim (Feature-34), and the panel lists each
-// round. The later steps, K and the minimum patch, end in suggestions the
-// observer ticks and applies. The panel holds the latest suggestions and the
-// K results it shows, and which events the observer excluded; it measures
-// nothing itself. The window runs the measurements, applies what is asked,
-// and tells the panel what is allowed now.
+// round. Step 2 watches sensitivity (K) and suggests a quiet K. For Moon
+// flashes, Step 3 lets the observer choose tonight's point-source width
+// (measured on the Moon's limb, estimated from typical seeing and configured
+// optics, or off) for the nightly report's sharpness check, with instant
+// Minimum patch guidance. The panel measures nothing itself; the window runs
+// the measurements, applies what is asked, and tells the panel what is allowed.
 class AutoTunePanel final : public QWidget
 {
     Q_OBJECT
@@ -88,26 +93,32 @@ public:
     // The flash check's result.
     void setCheckResult(const QString& text, std::optional<bool> caught);
 
-    // Feature-30, step 3: the minimum patch, for flashes on the earthlit side.
+    // Step 3 (Moon flashes): how tonight's point-source width is supplied for
+    // the nightly report's sharpness check and instant Minimum patch guidance.
+    enum class PointWidthMode { Off, Limb, Seeing };
+
+    // Snapshot of Step 3's display and enablement state pushed by MainWindow.
+    struct SharpnessState
+    {
+        PointWidthMode mode{PointWidthMode::Off};
+        bool hasImageScale{false};   // Focal length and pixel size are known.
+        QString opticsSummary;       // Configured focal length, pixel size and image scale.
+        QString seeingPixelsText;    // Seeing converted to FWHM in pixels, or why unavailable.
+        bool monoStream{true};       // False once a live colour/Bayer frame is confirmed.
+        bool limbAvailable{false};   // Live mono stream running with frames.
+        bool limbMeasuring{false};
+        QString limbResult;          // Progress, measured result or failure reason.
+        std::optional<QRect> limbBox;
+        bool drawingLimbBox{false};
+        QString activeSummary;       // What the nightly report uses right now.
+        QString minPatchAdvice;      // Instant faint-flash footprint vs Minimum patch note.
+        bool minPatchWarning{false}; // Highlight in amber when Minimum patch exceeds footprint.
+    };
+
+    [[nodiscard]] PointWidthMode pointWidthMode() const;
     [[nodiscard]] double seeingArcsec() const;
     void setSeeingArcsec(double arcsec);
-    // How wide a flash is taken to be, and from what.
-    void setFlashWidthText(const QString& text);
-    // Feature-79: whether the limb can be measured now, whether it is being
-    // measured, and the last measurement's result or problem.
-    void setLimbMeasurement(bool available, bool measuring, const QString& result);
-    // Feature-79: whether a limb box is being drawn, and whether one is set
-    // (otherwise the whole frame is searched for the limb).
-    void setLimbBox(bool drawing, bool haveBox);
-    void setFootprintText(const QString& text);
-    void setMinPatchResults(const TuneWatchStatus& status, std::optional<int> footprint);
-    void clearMinPatch(const QString& why);
-    [[nodiscard]] std::optional<int> suggestedMinPatch() const;
-    // How long the minimum-patch watch runs: 60 s; the window test shortens it.
-    [[nodiscard]] double minPatchSeconds() const { return minPatchSeconds_; }
-    void setMinPatchSeconds(double seconds) { minPatchSeconds_ = seconds; }
-    // For the log line: the values tested and their counts.
-    [[nodiscard]] QString minPatchRecord() const;
+    void setSharpnessState(const SharpnessState& state);
 
 signals:
     void drawBoxToggled(bool on);
@@ -119,12 +130,12 @@ signals:
     void tryKRequested(double k);
     void applyKRequested();
     void checkFlashRequested();
+    void pointWidthModeChanged(AutoTunePanel::PointWidthMode mode);
     void seeingChanged(double arcsec);
+    void configureOpticsRequested();
     void measureLimbRequested();
     void drawLimbBoxToggled(bool on);
     void clearLimbBoxRequested();
-    void minPatchRequested();
-    void applyMinPatchRequested();
     void cancelRequested();
     void skyMaxExposureChanged(double milliseconds);
 
@@ -135,7 +146,7 @@ private:
     Situation situation_;
     QLabel* aim_;
     QLabel* twilight_;
-    QWidget* boxRow_;
+    QGroupBox* boxRow_;
     QToolButton* drawBox_;
     QCheckBox* boxOnly_;
     QLabel* area_;
@@ -163,18 +174,22 @@ private:
     QPushButton* applyK_;
     QPushButton* checkFlash_;
     QLabel* checkResult_;
-    QWidget* minPatchBox_;
-    QDoubleSpinBox* seeing_;
-    QLabel* flashWidth_;
+    QGroupBox* sharpnessBox_;
+    QButtonGroup* widthModeGroup_;
+    QRadioButton* modeLimb_;
+    QRadioButton* modeSeeing_;
+    QRadioButton* modeOff_;
     QPushButton* measureLimb_;
     QToolButton* drawLimbBox_;
     QToolButton* clearLimbBox_;
+    QLabel* limbArea_;
     QLabel* limbResult_;
-    QPushButton* minPatchWatch_;
-    QLabel* footprint_;
-    QTableWidget* minTable_;
-    QLabel* minVerdict_;
-    QPushButton* applyMinPatch_;
+    QLabel* opticsSummary_;
+    QPushButton* configureOptics_;
+    QDoubleSpinBox* seeing_;
+    QLabel* seeingPixels_;
+    QLabel* pointWidthStatus_;
+    QLabel* minPatchAdvice_;
     QLabel* status_;
     QProgressBar* progress_;
     QPushButton* cancel_;
@@ -190,10 +205,4 @@ private:
     std::vector<TuneEventGroup> groups_;
     std::vector<bool> excluded_;
     KChoice choice_;
-    // Step 3's results.
-    std::vector<KRowResult> minRows_;
-    double minWatchSeconds_{0};
-    std::optional<int> footprintPixels_;
-    MinPatchChoice minChoice_;
-    double minPatchSeconds_{60};
 };

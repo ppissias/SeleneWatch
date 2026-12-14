@@ -4,10 +4,12 @@
 #include "ui/histogram_plot.h"
 
 #include <QtCore/QSignalBlocker>
+#include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QFormLayout>
+#include <QtWidgets/QFrame>
 #include <QtWidgets/QGroupBox>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QHeaderView>
@@ -15,6 +17,7 @@
 #include <QtWidgets/QListWidget>
 #include <QtWidgets/QProgressBar>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QRadioButton>
 #include <QtWidgets/QTableWidget>
 #include <QtWidgets/QToolButton>
 #include <QtWidgets/QVBoxLayout>
@@ -65,10 +68,10 @@ AutoTunePanel::AutoTunePanel(QWidget* parent) : QWidget(parent)
     twilight_->hide();
     column->addWidget(twilight_);
 
-    // Moon flashes: the observer's box on the earthshine.
-    boxRow_ = new QWidget(this);
+    // Moon flashes: the observer's box on the earthshine, in its own group box.
+    boxRow_ = new QGroupBox("Earthshine area", this);
+    boxRow_->setObjectName("autoTuneEarthshineBox");
     auto* boxLayout = new QVBoxLayout(boxRow_);
-    boxLayout->setContentsMargins(0, 0, 0, 0);
     auto* boxButtons = new QHBoxLayout;
     drawBox_ = new QToolButton(boxRow_);
     drawBox_->setObjectName("autoTuneDrawBox");
@@ -231,82 +234,125 @@ AutoTunePanel::AutoTunePanel(QWidget* parent) : QWidget(parent)
     kColumn->addWidget(checkResult_);
     column->addWidget(kBox);
 
-    // Feature-30, step 3: the minimum patch, for flashes only.
-    auto* minBox = new QGroupBox("3. Minimum patch (flashes)", this);
-    minPatchBox_ = minBox;
-    auto* minColumn = new QVBoxLayout(minBox);
-    auto* seeingForm = new QFormLayout;
-    seeing_ = new QDoubleSpinBox(minBox);
+    // Step 3 (Moon flashes): point-source width for the nightly report's
+    // sharpness check, with instant Minimum patch guidance.
+    sharpnessBox_ = new QGroupBox("3. Flash sharpness & size (optional)", this);
+    sharpnessBox_->setObjectName("autoTuneSharpnessBox");
+    auto* sharpColumn = new QVBoxLayout(sharpnessBox_);
+    auto* sharpIntro = wrapped(sharpnessBox_, "autoTuneSharpnessIntro");
+    sharpIntro->setText("Sets how wide a real point of light is tonight, so the nightly report can flag sharper "
+        "single-pixel sensor hits and check whether Minimum patch fits a faint flash.");
+    sharpColumn->addWidget(sharpIntro);
+
+    widthModeGroup_ = new QButtonGroup(sharpnessBox_);
+    modeLimb_ = new QRadioButton("Measure on the Moon's limb (recommended)", sharpnessBox_);
+    modeLimb_->setObjectName("autoTuneModeLimb");
+    modeLimb_->setToolTip("Uses the point width measured directly from the blur of the Moon's edge against dark sky. "
+        "Captures seeing, optics and focus together, with no focal length or pixel size needed.");
+    modeSeeing_ = new QRadioButton("Estimate from typical seeing", sharpnessBox_);
+    modeSeeing_->setObjectName("autoTuneModeSeeing");
+    modeSeeing_->setToolTip("Works out the point width in pixels by dividing your typical seeing in arcseconds by your "
+        "telescope and camera's image scale (Settings → Site and instrument).");
+    modeOff_ = new QRadioButton("Off (skip sharpness check)", sharpnessBox_);
+    modeOff_->setObjectName("autoTuneModeOff");
+    modeOff_->setToolTip("Leaves tonight's point width unset. Flash clips are still captured normally, and the nightly "
+        "report skips the sharpness test.");
+    widthModeGroup_->addButton(modeLimb_, static_cast<int>(PointWidthMode::Limb));
+    widthModeGroup_->addButton(modeSeeing_, static_cast<int>(PointWidthMode::Seeing));
+    widthModeGroup_->addButton(modeOff_, static_cast<int>(PointWidthMode::Off));
+    modeOff_->setChecked(true);
+
+    // Method A: measure directly on the Moon's limb.
+    sharpColumn->addWidget(modeLimb_);
+    auto* limbDetails = new QWidget(sharpnessBox_);
+    auto* limbLayout = new QVBoxLayout(limbDetails);
+    limbLayout->setContentsMargins(20, 0, 0, 4);
+    auto* limbButtons = new QHBoxLayout;
+    measureLimb_ = new QPushButton("Measure on the limb", limbDetails);
+    measureLimb_->setObjectName("autoTuneMeasureLimb");
+    measureLimb_->setToolTip("Measures how wide a point of light is tonight from the edge between the lit Moon and the "
+        "sky, on about 30 mono frames of the live image. Put the limb in view, below full scale. Changes nothing on the "
+        "camera or the mount; it also works while watching.");
+    drawLimbBox_ = new QToolButton(limbDetails);
+    drawLimbBox_->setObjectName("autoTuneLimbBox");
+    drawLimbBox_->setText("Draw limb box");
+    drawLimbBox_->setCheckable(true);
+    drawLimbBox_->setToolTip("While on, drag a box on the preview across a clean stretch of the lit lunar edge against "
+        "dark sky, away from the horns and the terminator. Without a box, the whole frame is searched.");
+    clearLimbBox_ = new QToolButton(limbDetails);
+    clearLimbBox_->setObjectName("autoTuneLimbClearBox");
+    clearLimbBox_->setText("Clear limb box");
+    clearLimbBox_->setToolTip("Removes the limb box so Measure on the limb searches the whole frame again.");
+    clearLimbBox_->setEnabled(false);
+    limbButtons->addWidget(measureLimb_);
+    limbButtons->addWidget(drawLimbBox_);
+    limbButtons->addWidget(clearLimbBox_);
+    limbButtons->addStretch(1);
+    limbLayout->addLayout(limbButtons);
+    limbArea_ = wrapped(limbDetails, "autoTuneLimbArea");
+    limbLayout->addWidget(limbArea_);
+    limbResult_ = wrapped(limbDetails, "autoTuneLimbResult");
+    limbResult_->hide();
+    limbLayout->addWidget(limbResult_);
+    sharpColumn->addWidget(limbDetails);
+
+    // Method B: estimate from typical seeing + configured optics.
+    sharpColumn->addWidget(modeSeeing_);
+    auto* seeingDetails = new QWidget(sharpnessBox_);
+    auto* seeingLayout = new QVBoxLayout(seeingDetails);
+    seeingLayout->setContentsMargins(20, 0, 0, 4);
+    auto* opticsRow = new QHBoxLayout;
+    opticsSummary_ = wrapped(seeingDetails, "autoTuneOptics");
+    configureOptics_ = new QPushButton("Set up optics…", seeingDetails);
+    configureOptics_->setObjectName("autoTuneConfigureOptics");
+    configureOptics_->setToolTip("Opens Settings → Site and instrument to enter or change your telescope's focal length "
+        "and camera pixel size.");
+    opticsRow->addWidget(opticsSummary_, 1);
+    opticsRow->addWidget(configureOptics_);
+    seeingLayout->addLayout(opticsRow);
+    auto* seeingRow = new QHBoxLayout;
+    auto* seeingLabel = new QLabel("Typical seeing", seeingDetails);
+    seeing_ = new QDoubleSpinBox(seeingDetails);
     seeing_->setObjectName("autoTuneSeeing");
     seeing_->setRange(0.5, 10);
     seeing_->setDecimals(1);
     seeing_->setSingleStep(0.1);
     seeing_->setValue(2.5);
     seeing_->setSuffix(" ″");
-    seeing_->setToolTip("Your typical seeing (the FWHM of a star). A flash is a point source, as wide as a star: its "
-        "width in pixels is the seeing over the image scale (Settings → Site and instrument).");
-    // Feature-79: the width measured on the Moon's limb instead.
-    measureLimb_ = new QPushButton("Measure on the limb", minBox);
-    measureLimb_->setObjectName("autoTuneMeasureLimb");
-    measureLimb_->setToolTip("Measures how wide a point of light is tonight from the edge between the lit Moon and the "
-        "sky, on about 30 frames of the live image, and uses it instead of the typed seeing. Put the limb in view, "
-        "below full scale. Changes nothing on the camera or the mount; it also works while watching.");
-    drawLimbBox_ = new QToolButton(minBox);
-    drawLimbBox_->setObjectName("autoTuneLimbBox");
-    drawLimbBox_->setText("Box");
-    drawLimbBox_->setCheckable(true);
-    drawLimbBox_->setToolTip("While on, drag a box on the preview over a stretch of the limb, away from the horns and "
-        "the terminator, to measure only there. Without a box the whole frame is searched for the limb.");
-    clearLimbBox_ = new QToolButton(minBox);
-    clearLimbBox_->setObjectName("autoTuneLimbWholeFrame");
-    clearLimbBox_->setText("Whole frame");
-    clearLimbBox_->setToolTip("Forget the limb box and search the whole frame again.");
-    clearLimbBox_->setEnabled(false);
-    auto* seeingRow = new QHBoxLayout;
+    seeing_->setToolTip("Your typical atmospheric seeing (the FWHM of a star in arcseconds). Divided by the image scale "
+        "above (Settings → Site and instrument) to work out the flash width in pixels.");
+    seeingLabel->setBuddy(seeing_);
+    seeingPixels_ = wrapped(seeingDetails, "autoTuneSeeingPixels");
+    seeingRow->addWidget(seeingLabel);
     seeingRow->addWidget(seeing_);
-    seeingRow->addWidget(measureLimb_);
-    seeingRow->addWidget(drawLimbBox_);
-    seeingRow->addWidget(clearLimbBox_);
-    seeingForm->addRow("Typical seeing", seeingRow);
-    minColumn->addLayout(seeingForm);
-    limbResult_ = wrapped(minBox, "autoTuneLimbResult");
-    limbResult_->hide();
-    minColumn->addWidget(limbResult_);
-    flashWidth_ = wrapped(minBox, "autoTuneFlashWidth");
-    minColumn->addWidget(flashWidth_);
-    minPatchWatch_ = new QPushButton("Measure (about 70 s)", minBox);
-    minPatchWatch_->setObjectName("autoTuneMinPatchWatch");
-    minPatchWatch_->setToolTip("At the current K: injects one marked flash just above K, of the width above, and counts "
-        "the pixels it covers (the footprint); then watches for 60 s with the current minimum patch and about 2/3, 1/2 "
-        "and 1/3 of it. Suggests the smallest value with no events, no larger than the footprint.");
-    minColumn->addWidget(minPatchWatch_);
-    footprint_ = wrapped(minBox, "autoTuneFootprint");
-    minColumn->addWidget(footprint_);
-    minTable_ = new QTableWidget(0, 3, minBox);
-    minTable_->setObjectName("autoTuneMinPatchTable");
-    minTable_->setHorizontalHeaderLabels({"Minimum patch", "Events", "Measured"});
-    minTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    minTable_->horizontalHeader()->setStretchLastSection(true);
-    minTable_->verticalHeader()->hide();
-    minTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    minTable_->setSelectionMode(QAbstractItemView::NoSelection);
-    minTable_->setToolTip("What each minimum patch would have triggered at the current K during the watch.");
-    minTable_->setMaximumHeight(130);
-    minColumn->addWidget(minTable_);
-    minVerdict_ = wrapped(minBox, "autoTuneMinPatchVerdict");
-    minColumn->addWidget(minVerdict_);
-    applyMinPatch_ = new QPushButton("Apply minimum patch", minBox);
-    applyMinPatch_->setObjectName("autoTuneApplyMinPatch");
-    applyMinPatch_->setToolTip("Sets the suggested minimum patch in the Detection panel. Refused when a camera or "
-        "detection setting has changed since the watch.");
-    minColumn->addWidget(applyMinPatch_);
-    column->addWidget(minBox);
+    seeingRow->addWidget(seeingPixels_, 1);
+    seeingLayout->addLayout(seeingRow);
+    sharpColumn->addWidget(seeingDetails);
+
+    // Method C: off.
+    sharpColumn->addWidget(modeOff_);
+
+    // Active summary and instant Minimum patch advisory.
+    auto* divider = new QFrame(sharpnessBox_);
+    divider->setFrameShape(QFrame::HLine);
+    divider->setFrameShadow(QFrame::Sunken);
+    sharpColumn->addWidget(divider);
+    pointWidthStatus_ = wrapped(sharpnessBox_, "autoTunePointWidthStatus");
+    pointWidthStatus_->setStyleSheet("font-weight: 600;");
+    sharpColumn->addWidget(pointWidthStatus_);
+    minPatchAdvice_ = wrapped(sharpnessBox_, "autoTuneMinPatchAdvice");
+    minPatchAdvice_->hide();
+    sharpColumn->addWidget(minPatchAdvice_);
+    column->addWidget(sharpnessBox_);
+
+    connect(widthModeGroup_, &QButtonGroup::idClicked, this, [this](int id) {
+        emit pointWidthModeChanged(static_cast<PointWidthMode>(id));
+    });
     connect(seeing_, &QDoubleSpinBox::valueChanged, this, &AutoTunePanel::seeingChanged);
+    connect(configureOptics_, &QPushButton::clicked, this, &AutoTunePanel::configureOpticsRequested);
     connect(measureLimb_, &QPushButton::clicked, this, &AutoTunePanel::measureLimbRequested);
     connect(drawLimbBox_, &QToolButton::toggled, this, &AutoTunePanel::drawLimbBoxToggled);
     connect(clearLimbBox_, &QToolButton::clicked, this, &AutoTunePanel::clearLimbBoxRequested);
-    connect(minPatchWatch_, &QPushButton::clicked, this, &AutoTunePanel::minPatchRequested);
-    connect(applyMinPatch_, &QPushButton::clicked, this, &AutoTunePanel::applyMinPatchRequested);
     connect(watch_, &QPushButton::clicked, this, [this] { emit watchRequested(false); });
     connect(higher_, &QPushButton::clicked, this, [this] { emit watchRequested(true); });
     connect(tryButton_, &QPushButton::clicked, this, [this] { emit tryKRequested(tryK_->value()); });
@@ -341,7 +387,7 @@ AutoTunePanel::AutoTunePanel(QWidget* parent) : QWidget(parent)
 
     clearCamera({});
     clearK({});
-    clearMinPatch({});
+    setSharpnessState({});
     setSituation(situation_);
 }
 
@@ -354,13 +400,12 @@ void AutoTunePanel::setSituation(const Situation& situation)
     twilight_->setVisible(!situation.twilight.isEmpty());
     boxRow_->setVisible(situation.workflow == TuneWorkflow::MoonFlashes);
     skyMaxRow_->setVisible(situation.workflow == TuneWorkflow::Sky);
-    minPatchBox_->setVisible(situation.workflow == TuneWorkflow::MoonFlashes);
+    sharpnessBox_->setVisible(situation.workflow == TuneWorkflow::MoonFlashes);
     // A result for another target or workflow no longer applies.
     if (workflowChanged)
     {
         clearCamera(camera_ ? "The target changed: measure again." : QString());
         clearK(kRows_.empty() ? QString() : "The target changed: watch again.");
-        clearMinPatch(minRows_.empty() ? QString() : "The target changed: measure again.");
     }
     if (!camera_ && situation.preview && !situation.camera)
         cameraVerdict_->setText("Not a camera: only the sensitivity (K) can be tuned.");
@@ -383,8 +428,6 @@ void AutoTunePanel::updateButtons()
     higher_->setEnabled(detectorReady && !needBox && !kRows_.empty());
     tryButton_->setEnabled(detectorReady && !needBox);
     applyK_->setEnabled(!s.busy && choice_.k.has_value());
-    minPatchWatch_->setEnabled(detectorReady && !needBox && s.workflow == TuneWorkflow::MoonFlashes && !s.recording);
-    applyMinPatch_->setEnabled(!s.busy && minChoice_.minPixels.has_value());
     // Feature-45: the shadows' watch looks only for falls, so a test flash
     // there would always be missed.
     const bool flashes = s.testingTools && s.workflow != TuneWorkflow::MoonTransits;
@@ -643,6 +686,12 @@ void AutoTunePanel::setCheckResult(const QString& text, std::optional<bool> caug
     checkResult_->setVisible(!text.isEmpty());
 }
 
+AutoTunePanel::PointWidthMode AutoTunePanel::pointWidthMode() const
+{
+    const int id = widthModeGroup_->checkedId();
+    return id < 0 ? PointWidthMode::Off : static_cast<PointWidthMode>(id);
+}
+
 double AutoTunePanel::seeingArcsec() const { return seeing_->value(); }
 
 void AutoTunePanel::setSeeingArcsec(double arcsec)
@@ -651,71 +700,44 @@ void AutoTunePanel::setSeeingArcsec(double arcsec)
     seeing_->setValue(arcsec);
 }
 
-void AutoTunePanel::setFlashWidthText(const QString& text) { flashWidth_->setText(text); }
-
-void AutoTunePanel::setLimbMeasurement(bool available, bool measuring, const QString& result)
+void AutoTunePanel::setSharpnessState(const SharpnessState& state)
 {
-    measureLimb_->setEnabled(available && !measuring);
-    measureLimb_->setText(measuring ? "Measuring the limb…" : "Measure on the limb");
-    limbResult_->setText(result);
-    limbResult_->setVisible(!result.isEmpty());
-}
-void AutoTunePanel::setLimbBox(bool drawing, bool haveBox)
-{
-    const QSignalBlocker blocked(drawLimbBox_);
-    drawLimbBox_->setChecked(drawing);
-    clearLimbBox_->setEnabled(haveBox);
-}
-void AutoTunePanel::setFootprintText(const QString& text) { footprint_->setText(text); }
-
-void AutoTunePanel::setMinPatchResults(const TuneWatchStatus& status, std::optional<int> footprint)
-{
-    minRows_ = status.rows;
-    std::sort(minRows_.begin(), minRows_.end(), [](const KRowResult& a, const KRowResult& b) { return a.minPixels > b.minPixels; });
-    minWatchSeconds_ = status.requestedSeconds;
-    footprintPixels_ = footprint;
-    const auto groups = groupEvents(minRows_);
-    minChoice_ = chooseMinPatch(minRows_, groups, std::vector<bool>(groups.size(), false), minWatchSeconds_, footprint);
-    minTable_->setRowCount(static_cast<int>(minRows_.size()));
-    for (size_t i = 0; i < minRows_.size(); ++i)
     {
-        const KRowResult& row = minRows_[i];
-        QString measured = QString("%1 s").arg(row.seconds, 0, 'f', 1);
-        if (!row.stopped.empty()) measured = QString::fromStdString(row.stopped);
-        else if (row.limitedFrames) measured += QString(", search skipped on %1 frame(s)").arg(row.limitedFrames);
-        const bool chosen = minChoice_.minPixels && *minChoice_.minPixels == row.minPixels;
-        const QStringList cells{QString("%1 px%2").arg(row.minPixels).arg(chosen ? " ✓" : ""), QString::number(row.events), measured};
-        for (int c = 0; c < cells.size(); ++c) minTable_->setItem(static_cast<int>(i), c, new QTableWidgetItem(cells[c]));
+        const QSignalBlocker blocked(widthModeGroup_);
+        if (state.mode == PointWidthMode::Limb) modeLimb_->setChecked(true);
+        else if (state.mode == PointWidthMode::Seeing) modeSeeing_->setChecked(true);
+        else modeOff_->setChecked(true);
     }
-    QString verdict = minChoice_.minPixels
-        ? QString("Suggested minimum patch %1 px. %2").arg(*minChoice_.minPixels).arg(QString::fromStdString(minChoice_.reason))
-        : QString::fromStdString(minChoice_.reason);
-    if (!status.note.empty()) verdict += "\n" + QString::fromStdString(status.note);
-    minVerdict_->setText(verdict);
-    minVerdict_->setStyleSheet(minChoice_.noiseLimited ? "color: #b37900;" : QString());
-    updateButtons();
-}
+    modeLimb_->setEnabled(state.monoStream);
+    measureLimb_->setEnabled(state.monoStream && state.limbAvailable && !state.limbMeasuring);
+    measureLimb_->setText(state.limbMeasuring ? "Measuring the limb…" : "Measure on the limb");
+    {
+        const QSignalBlocker blocked(drawLimbBox_);
+        drawLimbBox_->setChecked(state.drawingLimbBox);
+        drawLimbBox_->setEnabled(state.monoStream && state.limbAvailable && !state.limbMeasuring);
+    }
+    clearLimbBox_->setEnabled(state.limbBox.has_value() && !state.limbMeasuring);
+    if (!state.monoStream)
+        limbArea_->setText("Limb measurement requires a mono camera (raw colour frames are not supported).");
+    else if (state.limbBox)
+        limbArea_->setText(QString("Search area: Limb box (%1 × %2 px at %3, %4), shown in green on the preview. "
+            "Click Clear limb box to search the whole frame instead.")
+            .arg(state.limbBox->width()).arg(state.limbBox->height()).arg(state.limbBox->x()).arg(state.limbBox->y()));
+    else
+        limbArea_->setText("Search area: Whole frame. For best results, click Draw limb box and drag across a clean "
+            "stretch of the lit lunar edge against dark sky, away from the horns and terminator. Keep the lit edge "
+            "below saturation (measure before Step 1, or briefly lower exposure and restore).");
+    limbResult_->setText(state.limbResult);
+    limbResult_->setVisible(!state.limbResult.isEmpty());
 
-void AutoTunePanel::clearMinPatch(const QString& why)
-{
-    minRows_.clear();
-    footprintPixels_.reset();
-    minChoice_ = {};
-    minTable_->setRowCount(0);
-    minVerdict_->setText(why);
-    minVerdict_->setStyleSheet({});
-    if (why.isEmpty()) footprint_->clear();
-    updateButtons();
-}
+    modeSeeing_->setEnabled(state.hasImageScale);
+    seeing_->setEnabled(state.hasImageScale);
+    opticsSummary_->setText(state.opticsSummary);
+    configureOptics_->setText(state.hasImageScale ? "Edit…" : "Set up optics…");
+    seeingPixels_->setText(state.seeingPixelsText);
 
-std::optional<int> AutoTunePanel::suggestedMinPatch() const { return minChoice_.minPixels; }
-
-QString AutoTunePanel::minPatchRecord() const
-{
-    QStringList rows;
-    for (const KRowResult& row : minRows_)
-        rows << QString("%1:%2:%3s:%4skipped").arg(row.minPixels).arg(row.events).arg(row.seconds, 0, 'f', 1).arg(row.limitedFrames);
-    return QString("min_patch_tested=\"%1\" footprint_px=%2 noise_limited=%3 watch_s=%4").arg(rows.join(' '))
-        .arg(footprintPixels_ ? QString::number(*footprintPixels_) : QString("unmeasured"))
-        .arg(minChoice_.noiseLimited ? "yes" : "no").arg(minWatchSeconds_, 0, 'f', 0);
+    pointWidthStatus_->setText(state.activeSummary);
+    minPatchAdvice_->setText(state.minPatchAdvice);
+    minPatchAdvice_->setStyleSheet(state.minPatchWarning ? "color: #b37900;" : QString());
+    minPatchAdvice_->setVisible(!state.minPatchAdvice.isEmpty());
 }

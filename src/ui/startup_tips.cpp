@@ -62,8 +62,9 @@ const std::vector<StartupTip>& allStartupTips()
         {
             "Auto-tune camera & detection",
             "Press <b>Tune camera &amp; detection&hellip;</b> in <b>Detection</b> during <b>Preview</b> to let "
-            "SeleneWatch measure your live scene and suggest exposure, gain, sensitivity <b>K</b>, and minimum patch. "
-            "For lunar impact flashes, it also measures the faintest flash it would catch using a marked test flash.",
+            "SeleneWatch measure your live scene and suggest exposure, gain, and sensitivity <b>K</b>. "
+            "For lunar impact flashes, Step 3 also measures tonight's sharpness on the Moon's limb for the nightly "
+            "report's sensor-hit check and checks whether <b>Minimum patch</b> fits a faint flash.",
             kSectionAutoTune
         },
         {

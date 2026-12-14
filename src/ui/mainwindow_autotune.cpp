@@ -55,7 +55,7 @@ void MainWindow::setupAutoTune()
     auto* windowLayout = new QVBoxLayout(autoTuneWindow_);
     windowLayout->setContentsMargins(0, 0, 0, 0);
     windowLayout->addWidget(scroll);
-    autoTuneWindow_->resize(480, 760);
+    autoTuneWindow_->resize(520, 760);
     if (const QByteArray geometry = QSettings().value("autotune/geometry").toByteArray(); !geometry.isEmpty())
         autoTuneWindow_->restoreGeometry(geometry);
     connect(autoTuneWindow_, &QDialog::finished, this, [this] {
@@ -78,13 +78,13 @@ void MainWindow::setupAutoTune()
     });
     if (const QRect saved = QSettings().value("autotune/earthshineBox").toRect(); saved.isValid()) earthshineBox_ = saved;
     if (const QRect saved = QSettings().value("autotune/limbBox").toRect(); saved.isValid()) limbBox_ = saved;
-    autoTunePanel_->setLimbBox(false, limbBox_.has_value());
     connect(autoTunePanel_, &AutoTunePanel::drawLimbBoxToggled, this, [this](bool on) {
         if (on)
         {
             drawingLimbBox_ = true;
             chooseDrawing(Drawing::LimbBox);
-            showMessage("Drag a box on the preview over a stretch of the limb.", 6000);
+            updateFlashWidth();
+            showMessage("Drag a box on the preview across a clean stretch of the lit lunar edge against dark sky.", 6000);
         }
         else if (drawingLimbBox_) chooseDrawing(Drawing::None);
     });
@@ -92,9 +92,9 @@ void MainWindow::setupAutoTune()
         limbBox_.reset();
         QSettings().remove("autotune/limbBox");
         if (drawingLimbBox_) chooseDrawing(Drawing::None);
-        autoTunePanel_->setLimbBox(false, false);
         limbPlaces_.clear();
         updateLimbMarks();
+        updateFlashWidth();
     });
     // Feature-35: each sky watch's longest exposure.
     showAutoTuneLongestExposure();
@@ -136,22 +136,22 @@ void MainWindow::setupAutoTune()
     connect(autoTunePanel_, &AutoTunePanel::tryKRequested, this, [this](double k) { startKWatch(false, k); });
     connect(autoTunePanel_, &AutoTunePanel::applyKRequested, this, &MainWindow::applyAutoTuneK);
     connect(autoTunePanel_, &AutoTunePanel::checkFlashRequested, this, &MainWindow::startFlashCheck);
-    // Feature-30: the minimum patch, and the seeing it assumes.
+    // Step 3: point-source width starts Off on every launch; the remembered
+    // seeing value stays ready if the observer chooses Estimate from seeing.
     autoTunePanel_->setSeeingArcsec(QSettings().value("autotune/seeing", 2.5).toDouble());
-    connect(autoTunePanel_, &AutoTunePanel::seeingChanged, this, [this](double arcsec) {
-        QSettings().setValue("autotune/seeing", arcsec);
-        // Feature-79: typing the seeing replaces a measured width.
-        if (measuredWidth_ && !limbRun_)
-        {
-            measuredWidth_.reset();
-            limbResult_ = "The typed seeing replaces the width measured on the limb.";
-            updateLimbButton();
-        }
+    connect(autoTunePanel_, &AutoTunePanel::pointWidthModeChanged, this, [this](AutoTunePanel::PointWidthMode mode) {
+        pointWidthMode_ = mode;
         updateFlashWidth();
     });
+    connect(autoTunePanel_, &AutoTunePanel::seeingChanged, this, [this](double arcsec) {
+        QSettings().setValue("autotune/seeing", arcsec);
+        bool pixelFromCamera = false;
+        if (seeingWidthPixels(arcsec, tuneImageScale(pixelFromCamera)))
+            pointWidthMode_ = AutoTunePanel::PointWidthMode::Seeing;
+        updateFlashWidth();
+    });
+    connect(autoTunePanel_, &AutoTunePanel::configureOpticsRequested, this, &MainWindow::onSiteAndInstrument);
     connect(autoTunePanel_, &AutoTunePanel::measureLimbRequested, this, &MainWindow::startLimbMeasurement);
-    connect(autoTunePanel_, &AutoTunePanel::minPatchRequested, this, &MainWindow::startMinPatch);
-    connect(autoTunePanel_, &AutoTunePanel::applyMinPatchRequested, this, &MainWindow::applyAutoTuneMinPatch);
     connect(autoTunePanel_, &AutoTunePanel::cancelRequested, this, [this] {
         tuneReadbackTimer_->stop();
         if (tunePhase_ == TunePhase::MeasuringCamera || tunePhase_ == TunePhase::WaitingForCamera) leaveRefining();
@@ -238,7 +238,6 @@ void MainWindow::updateAutoTune()
     situation.twilight = twilightAdvice();
     autoTunePanel_->setSituation(situation);
     updateFlashWidth();
-    updateLimbButton();
 }
 
 void MainWindow::setEarthshineBox(QRect box)
@@ -606,9 +605,7 @@ void MainWindow::setCameraLive(double exposureUs, double gain, const QString& re
     tunePhase_ = TunePhase::WaitingForCamera;
     tuneReadbackTimer_->start();
     autoTunePanel_->clearK("The camera settings changed: watch again with the new ones.");
-    autoTunePanel_->clearMinPatch("The camera settings changed: measure again.");
     tuneHasK_ = false;
-    tuneHasMinPatch_ = false;
     autoTunePanel_->setProgress("Waiting for the camera to report " + applied.join(", ") + "…", 0, true);
     updateAutoTune();
 }
@@ -650,9 +647,7 @@ void MainWindow::restoreAutoTuneCamera()
     autoTunePanel_->clearCameraRounds();
     autoTunePanel_->clearCamera("Restored: " + applied.join(", ") + ".");
     autoTunePanel_->clearK("The camera settings changed: watch again.");
-    autoTunePanel_->clearMinPatch("The camera settings changed: measure again.");
     tuneHasK_ = false;
-    tuneHasMinPatch_ = false;
     autoTunePanel_->setProgress({}, 0, false);
     showMessage("Auto-tune restored: " + applied.join(", "), 6000);
     updateAutoTune();
@@ -750,12 +745,10 @@ void MainWindow::onCameraReadbackForAutoTune()
         tuneHistory_.clear();
         tuneRestore_.reset();
     }
-    if (tuneHasK_ || tuneHasMinPatch_)
+    if (tuneHasK_)
     {
         autoTunePanel_->clearK("The camera settings changed: watch again.");
-        autoTunePanel_->clearMinPatch("The camera settings changed: measure again.");
         tuneHasK_ = false;
-        tuneHasMinPatch_ = false;
     }
     updateAutoTune();
 }
@@ -769,11 +762,6 @@ void MainWindow::onDetectionSettingsChangedForAutoTune()
     {
         autoTunePanel_->clearK("The detection settings changed after the watch: watch again.");
         tuneHasK_ = false;
-    }
-    if (tuneHasMinPatch_ && detectionPanel_->settings() != tuneBoundDetection_)
-    {
-        autoTunePanel_->clearMinPatch("The detection settings changed after the watch: measure again.");
-        tuneHasMinPatch_ = false;
     }
     updateEarthshineArea();
     updateAutoTune();
@@ -891,9 +879,6 @@ void MainWindow::onAutoTuneChanged()
         autoTunePanel_->setProgress(status.state == TuneWatchStatus::State::Waiting || status.note.empty()
             ? QString::fromStdString(status.note.empty() ? "Measuring…" : status.note)
             : QString::fromStdString(status.note), status.progress, true);
-        if (status.state == TuneWatchStatus::State::Measuring && tunePhase_ == TunePhase::WatchingMinPatch)
-            autoTunePanel_->setProgress(QString("Watching minimum patches: %1 of %2 s, %3 frames.").arg(status.seconds, 0, 'f', 0)
-                .arg(status.requestedSeconds, 0, 'f', 0).arg(status.frames), status.progress, true);
         if (status.state == TuneWatchStatus::State::Measuring && tunePhase_ == TunePhase::WatchingK)
             autoTunePanel_->setProgress(QString("Watching: %1 of %2 s, %3 frames.%4").arg(status.seconds, 0, 'f', 0)
                 .arg(status.requestedSeconds, 0, 'f', 0).arg(status.frames)
@@ -901,8 +886,6 @@ void MainWindow::onAutoTuneChanged()
         break;
     case TuneWatchStatus::State::Cancelled:
         if (tunePhase_ == TunePhase::CheckingFlash) autoTunePanel_->setCheckResult(QString::fromStdString(status.note), std::nullopt);
-        if (tunePhase_ == TunePhase::MeasuringFootprint || tunePhase_ == TunePhase::WatchingMinPatch)
-            autoTunePanel_->setFootprintText(QString::fromStdString(status.note));
         autoTunePanel_->setProgress(QString::fromStdString(status.note), 0, false);
         tunePhase_ = TunePhase::Idle;
         break;
@@ -918,21 +901,6 @@ void MainWindow::onAutoTuneChanged()
             autoTunePanel_->setProgress(QString("Watched %1 s of source time over %2 frames.").arg(status.seconds, 0, 'f', 1)
                 .arg(status.frames), 1, false);
         }
-        else if (phase == TunePhase::MeasuringFootprint)
-        {
-            // The footprint, found or not; the watch of minimum patches follows.
-            tuneFootprint_ = status.footprintPixels;
-            autoTunePanel_->setFootprintText(QString::fromStdString(status.checkText));
-            startMinPatchWatch();
-            return;
-        }
-        else if (phase == TunePhase::WatchingMinPatch)
-        {
-            autoTunePanel_->setMinPatchResults(status, tuneFootprint_);
-            tuneHasMinPatch_ = true;
-            autoTunePanel_->setProgress(QString("Watched %1 s of source time over %2 frames.").arg(status.seconds, 0, 'f', 1)
-                .arg(status.frames), 1, false);
-        }
         else if (phase == TunePhase::CheckingFlash)
         {
             autoTunePanel_->setCheckResult(QString::fromStdString(status.checkText), status.recovered);
@@ -944,8 +912,6 @@ void MainWindow::onAutoTuneChanged()
     updateAutoTune();
 }
 
-// Feature-30: a real flash is as wide as a star; without an image scale the
-// Test flash FWHM is the assumption.
 // The image scale: from Site and instrument, or its focal length with the
 // pixel size the camera reports when none was entered.
 std::optional<double> MainWindow::tuneImageScale(bool& pixelFromCamera) const
@@ -961,59 +927,123 @@ std::optional<double> MainWindow::tuneImageScale(bool& pixelFromCamera) const
     return site.arcsecPerPixel();
 }
 
-FlashWidth MainWindow::tuneFlashWidth() const
-{
-    // Feature-79: a width measured tonight is the flash's width.
-    if (measuredWidth_) return {measuredWidth_->fwhmPixels, true};
-    bool pixelFromCamera = false;
-    return flashWidth(autoTunePanel_->seeingArcsec(), tuneImageScale(pixelFromCamera), ui_->blipFwhmSpinBox->value());
-}
-
 void MainWindow::updateFlashWidth()
 {
     if (!autoTunePanel_) return;
-    const FlashWidth width = tuneFlashWidth();
+    const ObservingSite site = savedSite();
     bool pixelFromCamera = false;
     const auto scale = tuneImageScale(pixelFromCamera);
-    QString text;
-    if (measuredWidth_)
-        text = QString("A flash is about %1 px wide (measured on the %2%3).").arg(width.pixels, 0, 'f', 1)
-            .arg(QString::fromStdString(measuredWidth_->source) == "star" ? "stars" : "limb")
-            .arg(scale ? QString("; about %1″ at %2″ per pixel").arg(width.pixels * *scale, 0, 'f', 1).arg(*scale, 0, 'f', 2)
-                       : QString());
-    else if (width.fromSeeing)
-        text = QString("A flash is about %1 px wide (%2″ seeing at %3″ per pixel%4).").arg(width.pixels, 0, 'f', 1)
-            .arg(autoTunePanel_->seeingArcsec(), 0, 'f', 1).arg(*scale, 0, 'f', 2)
-            .arg(pixelFromCamera ? ", with the pixel size the camera reports" : "");
-    else if (savedSite().focalLengthMm > 0)
-        text = QString("A flash is assumed %1 px wide (the Test flash FWHM). Enter the pixel size in Settings → Site and "
-            "instrument, or connect the camera, for a width from your seeing.").arg(width.pixels, 0, 'f', 1);
+    const CameraFamilyPanel* camera = activeCamera() ? activeCamera() : selectedCamera();
+    const double pixelUm = site.pixelSizeUm > 0 ? site.pixelSizeUm
+        : (pixelFromCamera && camera ? camera->pixelSizeUm() : 0.0);
+
+    const bool monoStream = !latestFrame_
+        || ((latestFrame_->format == PixelFormat::Mono8 || latestFrame_->format == PixelFormat::Mono16)
+            && latestFrame_->bayer == BayerPattern::None);
+    const double seeing = autoTunePanel_->seeingArcsec();
+    const auto seeingPx = seeingWidthPixels(seeing, scale);
+
+    // Keep the active mode consistent with what is currently available.
+    if (pointWidthMode_ == AutoTunePanel::PointWidthMode::Seeing && !seeingPx)
+        pointWidthMode_ = AutoTunePanel::PointWidthMode::Off;
+    if (pointWidthMode_ == AutoTunePanel::PointWidthMode::Limb && !monoStream)
+        pointWidthMode_ = AutoTunePanel::PointWidthMode::Off;
+
+    const PointWidth active = currentPointWidth();
+    session_->setPointWidth(active);
+
+    AutoTunePanel::SharpnessState state;
+    state.mode = pointWidthMode_;
+    state.hasImageScale = scale.has_value();
+    state.monoStream = monoStream;
+    state.limbAvailable = session_->isRunning() && latestFrame_ && monoStream;
+    state.limbMeasuring = limbRun_.has_value();
+    state.limbResult = limbResult_;
+    state.limbBox = limbBox_;
+    state.drawingLimbBox = drawingLimbBox_;
+
+    if (scale)
+    {
+        state.opticsSummary = QString("Optics: %1 mm · %2 µm%3 → %4″/px")
+            .arg(site.focalLengthMm, 0, 'f', 0).arg(pixelUm, 0, 'f', 2)
+            .arg(pixelFromCamera ? " (from camera)" : "").arg(*scale, 0, 'f', 2);
+    }
+    else if (site.focalLengthMm > 0)
+        state.opticsSummary = QString("Optics: %1 mm · pixel size not set — image scale unknown").arg(site.focalLengthMm, 0, 'f', 0);
+    else if (pixelUm > 0)
+        state.opticsSummary = QString("Optics: Focal length not set · %1 µm%2 — image scale unknown")
+            .arg(pixelUm, 0, 'f', 2).arg(pixelFromCamera ? " (from camera)" : "");
     else
-        text = QString("A flash is assumed %1 px wide (the Test flash FWHM). Enter the focal length in Settings → Site and "
-            "instrument for a width from your seeing.").arg(width.pixels, 0, 'f', 1);
-    autoTunePanel_->setFlashWidthText(text);
-    session_->setPointWidth(currentPointWidth());
+        state.opticsSummary = "Optics: Focal length and pixel size not set — image scale unknown";
+
+    state.seeingPixelsText = seeingPx
+        ? QString("→ %1 px FWHM").arg(*seeingPx, 0, 'f', 1)
+        : QString("(needs focal length and pixel size)");
+
+    if (pointWidthMode_ == AutoTunePanel::PointWidthMode::Off)
+        state.activeSummary = "Active for nightly report: Off (sharpness / sensor-hit check skipped).";
+    else if (pointWidthMode_ == AutoTunePanel::PointWidthMode::Limb)
+    {
+        if (measuredWidth_)
+        {
+            const QString atText = measuredLimbAt_.isEmpty() ? QString() : QString(" at %1 UTC").arg(measuredLimbAt_);
+            const QString arcsecText = scale
+                ? QString("; about %1″ at %2″/px").arg(measuredWidth_->fwhmPixels * *scale, 0, 'f', 1).arg(*scale, 0, 'f', 2)
+                : QString();
+            state.activeSummary = QString("Active for nightly report: %1 px FWHM (measured on limb%2%3) — sharpness check ON.")
+                .arg(measuredWidth_->fwhmPixels, 0, 'f', 1).arg(atText, arcsecText);
+        }
+        else
+            state.activeSummary = "Active for nightly report: Not measured yet — click Measure on the limb above "
+                "(sharpness check skipped until measured).";
+    }
+    else if (seeingPx)
+    {
+        state.activeSummary = QString("Active for nightly report: %1 px FWHM (estimated from %2″ seeing at %3″/px%4) — "
+            "sharpness check ON.").arg(*seeingPx, 0, 'f', 1).arg(seeing, 0, 'f', 1).arg(*scale, 0, 'f', 2)
+            .arg(pixelFromCamera ? ", camera pixel size" : "");
+        if (!monoStream) state.activeSummary += " Note: sharpness check runs on mono streams only.";
+    }
+
+    if (active.known())
+    {
+        const int footprint = faintFlashFootprintPixels(active.fwhmPixels);
+        const DetectionSettings det = detectionPanel_->settings();
+        if (det.minPixels > footprint && !det.enhancedFlashes)
+        {
+            state.minPatchWarning = true;
+            state.minPatchAdvice = QString("At %1 px FWHM, a faint flash (~1.5 × K) covers about %2 px. Your current "
+                "Minimum patch is %3 px, which may miss faint flashes — consider lowering Minimum patch in Detection "
+                "(or enabling Enhanced flash detection) and re-running Step 2 (Watch).")
+                .arg(active.fwhmPixels, 0, 'f', 1).arg(footprint).arg(det.minPixels);
+        }
+        else if (det.minPixels > footprint && det.enhancedFlashes)
+        {
+            state.minPatchAdvice = QString("At %1 px FWHM, a faint flash (~1.5 × K) covers about %2 px. Current Minimum "
+                "patch is %3 px, with Enhanced flash detection on to catch smaller spots.")
+                .arg(active.fwhmPixels, 0, 'f', 1).arg(footprint).arg(det.minPixels);
+        }
+        else
+        {
+            state.minPatchAdvice = QString("At %1 px FWHM, a faint flash (~1.5 × K) covers about %2 px. Your current "
+                "Minimum patch (%3 px) fits.")
+                .arg(active.fwhmPixels, 0, 'f', 1).arg(footprint).arg(det.minPixels);
+        }
+    }
+    autoTunePanel_->setSharpnessState(state);
 }
 
 PointWidth MainWindow::currentPointWidth() const
 {
-    // A width measured tonight comes first. Otherwise the seeing the observer
-    // typed, once there is an image scale: the panel's default of 2.5" was
-    // neither typed nor measured, so it does not count.
-    if (measuredWidth_) return *measuredWidth_;
-    if (!autoTunePanel_ || !QSettings().contains("autotune/seeing")) return {};
-    const FlashWidth width = tuneFlashWidth();
-    if (!width.fromSeeing) return {};
+    if (!autoTunePanel_ || pointWidthMode_ == AutoTunePanel::PointWidthMode::Off) return {};
+    if (pointWidthMode_ == AutoTunePanel::PointWidthMode::Limb)
+        return measuredWidth_.value_or(PointWidth{});
     bool pixelFromCamera = false;
     const auto scale = tuneImageScale(pixelFromCamera);
-    return {width.pixels, "typed", QString("%1 arcsec seeing at %2 arcsec per pixel").arg(autoTunePanel_->seeingArcsec(), 0, 'f', 1)
+    const auto widthPx = seeingWidthPixels(autoTunePanel_->seeingArcsec(), scale);
+    if (!widthPx) return {};
+    return {*widthPx, "typed", QString("%1 arcsec seeing at %2 arcsec per pixel").arg(autoTunePanel_->seeingArcsec(), 0, 'f', 1)
         .arg(*scale, 0, 'f', 2).toStdString()};
-}
-
-void MainWindow::updateLimbButton()
-{
-    if (!autoTunePanel_) return;
-    autoTunePanel_->setLimbMeasurement(session_->isRunning() && latestFrame_, limbRun_.has_value(), limbResult_);
 }
 
 void MainWindow::updateLimbMarks()
@@ -1025,13 +1055,20 @@ void MainWindow::updateLimbMarks()
 void MainWindow::startLimbMeasurement()
 {
     if (limbRun_ || !session_->isRunning() || !latestFrame_) return;
+    if ((latestFrame_->format != PixelFormat::Mono8 && latestFrame_->format != PixelFormat::Mono16)
+        || latestFrame_->bayer != BayerPattern::None)
+    {
+        limbResult_ = "Limb measurement requires a mono camera (raw colour frames are not supported).";
+        updateFlashWidth();
+        return;
+    }
     limbRun_.emplace();
     limbRun_->started = std::chrono::steady_clock::now();
     limbRun_->box = limbBox_;
     limbPlaces_.clear();
     updateLimbMarks();
     limbResult_ = limbBox_ ? "Measuring the limb in the box on the live image…" : "Measuring the limb on the live image…";
-    updateLimbButton();
+    updateFlashWidth();
     stepLimbMeasurement();
 }
 
@@ -1094,25 +1131,25 @@ void MainWindow::finishLimbMeasurement()
             ? QString(" That is about %1″ of seeing (median %2″) at %3″ per pixel.").arg(summary->lowerQuartile * *scale, 0, 'f', 1)
                   .arg(summary->median * *scale, 0, 'f', 1).arg(*scale, 0, 'f', 2)
                   .replace("per pixel.", pixelFromCamera ? "per pixel, with the pixel size the camera reports." : "per pixel.")
-            : QString(" Enter the focal length and pixel size in Settings → Site and instrument to see it in arcseconds.");
+            : QString();
+        measuredLimbAt_ = at;
         measuredWidth_ = PointWidth{summary->lowerQuartile, "limb",
             QString("limb at %1 UTC %6, lower quartile of %2 frames, median %3 px, upper quartile %4 px, %5 stretches of "
                     "limb per frame%7").arg(at).arg(summary->frames).arg(summary->median, 0, 'f', 2)
                 .arg(summary->upperQuartile, 0, 'f', 2).arg(edges).arg(where)
                 .arg(scale ? QString(", about %1 arcsec at %2 arcsec per pixel").arg(summary->lowerQuartile * *scale, 0, 'f', 1)
                                  .arg(*scale, 0, 'f', 2) : QString()).toStdString()};
+        pointWidthMode_ = AutoTunePanel::PointWidthMode::Limb;
         limbResult_ = QString("Measured on the limb at %1 UTC, %5: a point of light is %2 px wide (the sharper quarter of %3 "
-                              "frames; median %4 px). Used for the flash width and the flash clips' sharpness test. "
-                              "Circles on the preview show the stretches of limb the last frame used.")
-            .arg(at).arg(summary->lowerQuartile, 0, 'f', 1).arg(summary->frames).arg(summary->median, 0, 'f', 1).arg(where);
-        limbResult_.insert(limbResult_.indexOf(" Used for the flash width"), seeing);
+                              "frames; median %4 px).%6 Circles on the preview show the stretches of limb the last frame used.")
+            .arg(at).arg(summary->lowerQuartile, 0, 'f', 1).arg(summary->frames).arg(summary->median, 0, 'f', 1)
+            .arg(where, seeing);
         session_->logAutoTune(QString("%1 point_width source=limb fwhm_px=%2 median_px=%3 upper_quartile_px=%4 frames=%5 "
                                       "tried=%6 stretches_per_frame=%7 region=%8%9\n").arg(utcText(std::chrono::system_clock::now()))
             .arg(summary->lowerQuartile, 0, 'f', 2).arg(summary->median, 0, 'f', 2).arg(summary->upperQuartile, 0, 'f', 2)
             .arg(summary->frames).arg(run.frames).arg(edges).arg(region)
             .arg(scale ? QString(" fwhm_arcsec=%1 arcsec_per_px=%2").arg(summary->lowerQuartile * *scale, 0, 'f', 2)
                              .arg(*scale, 0, 'f', 3) : QString()));
-        updateFlashWidth();
     }
     else
     {
@@ -1125,83 +1162,5 @@ void MainWindow::finishLimbMeasurement()
             .arg(run.widths.size()).arg(run.frames).arg(kMinWidthFrames).arg(reason, where);
     }
     showMessage(limbResult_, 8000);
-    updateLimbButton();
-}
-
-void MainWindow::startMinPatch()
-{
-    if (!latestFrame_ || autoTuneWorkflow() != TuneWorkflow::MoonFlashes || session_->recordingStatus().active) return;
-    updateEarthshineArea();
-    const QPoint at = tuneFlashPoint();
-    TuneWatchRequest request;
-    request.kind = TuneWatchRequest::Kind::Footprint;
-    request.settings = detectionPanel_->settings();
-    request.flash = BlipSettings{at.x(), at.y(), tuneFlashWidth().pixels, 0, 2, BlipKind::BrightFlash};
-    const uint64_t id = session_->startAutoTune(std::move(request));
-    if (!id)
-    {
-        autoTunePanel_->setProgress("The footprint flash needs Preview, no recording and no other test flash.", 0, false);
-        return;
-    }
-    tuneWatchId_ = id;
-    tunePhase_ = TunePhase::MeasuringFootprint;
-    tuneFootprint_.reset();
-    autoTunePanel_->clearMinPatch({});
-    autoTunePanel_->setFootprintText(QString("Measuring the footprint of a flash at (%1, %2)…").arg(at.x()).arg(at.y()));
-    autoTunePanel_->setProgress("Measuring the footprint…", 0, true);
-    updateAutoTune();
-}
-
-void MainWindow::startMinPatchWatch()
-{
-    const DetectionSettings settings = detectionPanel_->settings();
-    TuneWatchRequest request;
-    request.kind = TuneWatchRequest::Kind::Sensitivity;
-    request.seconds = autoTunePanel_->minPatchSeconds();
-    request.area = autoTuneArea();
-    request.settings = settings;
-    request.minPixelValues = minPatchValuesToTest(settings.minPixels);
-    const uint64_t id = session_->startAutoTune(std::move(request));
-    if (!id)
-    {
-        tunePhase_ = TunePhase::Idle;
-        autoTunePanel_->setProgress("Auto-tune watches only in Preview.", 0, false);
-        updateAutoTune();
-        return;
-    }
-    tuneWatchId_ = id;
-    tunePhase_ = TunePhase::WatchingMinPatch;
-    tuneBoundDetection_ = settings;
-    tuneBoundCamera_ = tuneCamera();
-    autoTunePanel_->setProgress("Watching minimum patches…", 0, true);
-    updateAutoTune();
-}
-
-void MainWindow::applyAutoTuneMinPatch()
-{
-    const auto minPixels = autoTunePanel_->suggestedMinPatch();
-    if (!minPixels || session_->mode() == Session::Mode::Monitoring) return;
-    if (detectionPanel_->settings() != tuneBoundDetection_ || tuneCamera() != tuneBoundCamera_)
-    {
-        autoTunePanel_->clearMinPatch("A camera or detection setting changed since the watch: measure again.");
-        tuneHasMinPatch_ = false;
-        return;
-    }
-    DetectionSettings settings = detectionPanel_->settings();
-    const int before = settings.minPixels;
-    const FlashWidth width = tuneFlashWidth();
-    session_->logAutoTune(QString("%1 autotune_min_patch target=moon k=%2 min_from=%3 min_to=%4 flash_width_px=%5 "
-        "flash_width_from=%6 %7\n").arg(utcText(std::chrono::system_clock::now())).arg(settings.sigma, 0, 'f', 1).arg(before)
-        .arg(*minPixels).arg(width.pixels, 0, 'f', 1)
-        .arg(measuredWidth_ ? QString::fromStdString(measuredWidth_->source) : width.fromSeeing ? "seeing" : "test_flash")
-        .arg(autoTunePanel_->minPatchRecord()));
-    settings.minPixels = *minPixels;
-    settings.maxPixels = std::max(settings.maxPixels, settings.minPixels);
-    detectionPanel_->setSettings(settings);
-    session_->setDetectionSettings(detectionPanel_->settings());
-    saveDetectionPanel();
-    autoTunePanel_->clearMinPatch(QString("Applied minimum patch %1 px (it was %2 px).").arg(*minPixels).arg(before));
-    tuneHasMinPatch_ = false;
-    showMessage(QString("Auto-tune applied minimum patch %1 px.").arg(*minPixels), 6000);
-    updateAutoTune();
+    updateFlashWidth();
 }

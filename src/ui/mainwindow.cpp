@@ -365,6 +365,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
             chooseDrawing(Drawing::None);
             limbPlaces_.clear();
             updateLimbMarks();
+            updateFlashWidth();
             showMessage("Limb box set: Measure on the limb measures only there.", 4000);
             return;
         }
@@ -1224,9 +1225,7 @@ void MainWindow::onWatchRequested(Watch watch)
     if (autoTunePanel_)
     {
         autoTunePanel_->clearK("The observing watch changed: watch again.");
-        autoTunePanel_->clearMinPatch("The observing watch changed: measure again.");
         tuneHasK_ = false;
-        tuneHasMinPatch_ = false;
         tuneRestore_.reset();
         tuneHistory_.clear();
         autoTunePanel_->clearCamera("The observing watch changed: tune again.");
@@ -1376,7 +1375,7 @@ void MainWindow::chooseDrawing(Drawing drawing)
     if (drawing != Drawing::LimbBox && drawingLimbBox_)
     {
         drawingLimbBox_ = false;
-        if (autoTunePanel_) autoTunePanel_->setLimbBox(false, limbBox_.has_value());
+        updateFlashWidth();
     }
     if (drawing != Drawing::LockBox && guidingPanel_) guidingPanel_->setDrawingLock(false);
     if (drawing != Drawing::Anchor && timelapsePanel_ && timelapsePanel_->selectingAnchor()) timelapsePanel_->cancelAnchorSelection();

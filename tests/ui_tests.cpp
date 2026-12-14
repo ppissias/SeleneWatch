@@ -179,7 +179,7 @@ private slots:
     void autoTuneTunesTheCameraLiveThenWatchesK();
     void autoTuneOutlinesTheEarthshineBox();
     void autoTuneOnARealCrescentShowsTheEarthshineHistogram();
-    void autoTuneSuggestsTheMinimumPatchForFlashes();
+    void autoTuneSharpnessStartsOffAndChecksOptics();
     void theLimbIsMeasuredOnLiveFrames();
     void theLimbWidthIsAlsoShownInArcseconds();
     void aDragDrawsOnlyWhatWasChosen();
@@ -2037,38 +2037,45 @@ void UiTest::theLimbIsMeasuredOnLiveFrames()
         && (result->text().contains("No edge of the Moon") || result->text().contains("clear stretches of the limb")),
         qPrintable(result->text()));
     QVERIFY(measure->isEnabled());
-    // The width stays the typed or assumed one.
-    QVERIFY(!panel->findChild<QLabel*>("autoTuneFlashWidth")->text().contains("measured on the"));
+    // A failed measurement leaves the sharpness check Off.
+    QVERIFY(panel->findChild<QRadioButton*>("autoTuneModeOff")->isChecked());
+    QVERIFY(panel->findChild<QLabel*>("autoTunePointWidthStatus")->text().contains("Off"));
 
     // A box over the limb: drawn on the preview, shown while auto-tune is
-    // open, kept for the next run, and measured in; Whole frame forgets it.
+    // open, kept for the next run, and measured in; Clear limb box forgets it.
     auto* box = panel->findChild<QToolButton*>("autoTuneLimbBox");
-    auto* whole = panel->findChild<QToolButton*>("autoTuneLimbWholeFrame");
+    auto* clearBox = panel->findChild<QToolButton*>("autoTuneLimbClearBox");
+    auto* limbArea = panel->findChild<QLabel*>("autoTuneLimbArea");
     auto* preview = window.findChild<PreviewWidget*>("previewWidget");
-    QVERIFY(box && whole && preview);
-    QVERIFY(!whole->isEnabled());
+    QVERIFY(box && clearBox && limbArea && preview);
+    QCOMPARE(box->text(), QString("Draw limb box"));
+    QCOMPARE(clearBox->text(), QString("Clear limb box"));
+    QVERIFY(!clearBox->isEnabled());
+    QVERIFY(limbArea->text().contains("Whole frame"));
     box->click();
     QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Region);
     emit preview->regionSelected(QRect(10, 20, 120, 80));
     QVERIFY(!box->isChecked());
     QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Pan);
-    QVERIFY(whole->isEnabled());
+    QVERIFY(clearBox->isEnabled());
+    QVERIFY2(limbArea->text().contains("Limb box (120 × 80 px at 10, 20)"), qPrintable(limbArea->text()));
     QCOMPARE(preview->limbBox(), std::optional<QRect>(QRect(10, 20, 120, 80)));
     QCOMPARE(QSettings().value("autotune/limbBox").toRect(), QRect(10, 20, 120, 80));
     measure->click();
     QTRY_VERIFY2_WITH_TIMEOUT(result->text().startsWith("Not measured in the box 120 × 80 at (10, 20) ("),
         qPrintable(result->text()), 40000);
-    whole->click();
+    clearBox->click();
     QVERIFY(!preview->limbBox());
     QVERIFY(!QSettings().contains("autotune/limbBox"));
-    QVERIFY(!whole->isEnabled());
+    QVERIFY(!clearBox->isEnabled());
+    QVERIFY(limbArea->text().contains("Whole frame"));
     window.findChild<QPushButton*>("stopButton")->click();
 }
 
 // Feature-79: a recorded limb blurred to a known width (a disk at 150 ADU
 // on sky at 10, its edge a Gaussian of 1.0 px sigma, 2.35 px FWHM) gives that
-// width; with an image scale it is also shown in arcseconds, for
-// information, in the result and the flash width.
+// width; with an image scale it is also shown in arcseconds, activates the
+// limb mode and updates the instant Minimum patch advisory.
 void UiTest::theLimbWidthIsAlsoShownInArcseconds()
 {
     QTemporaryDir dir;
@@ -2115,8 +2122,17 @@ void UiTest::theLimbWidthIsAlsoShownInArcseconds()
     window.applySite(site, false, "pool.ntp.org");
     window.findChild<QPushButton*>("autoTuneButton")->click();
     auto* panel = window.findChild<AutoTunePanel*>();
+    auto* modeLimb = panel->findChild<QRadioButton*>("autoTuneModeLimb");
+    auto* modeOff = panel->findChild<QRadioButton*>("autoTuneModeOff");
     auto* measure = panel->findChild<QPushButton*>("autoTuneMeasureLimb");
     auto* result = panel->findChild<QLabel*>("autoTuneLimbResult");
+    auto* status = panel->findChild<QLabel*>("autoTunePointWidthStatus");
+    auto* advice = panel->findChild<QLabel*>("autoTuneMinPatchAdvice");
+    QVERIFY(modeLimb && modeOff && measure && result && status && advice);
+    QVERIFY(modeOff->isChecked());
+    QVERIFY(!window.currentPointWidth().known());
+    QVERIFY(advice->isHidden());
+
     window.findChild<QPushButton*>("startButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(measure->isEnabled(), 5000);
     measure->click();
@@ -2131,17 +2147,27 @@ void UiTest::theLimbWidthIsAlsoShownInArcseconds()
     // rounded to 0.1).
     QVERIFY2(std::abs(inPixels.captured(1).toDouble() - 2.35) <= 0.2, qPrintable(result->text()));
     QVERIFY(std::abs(inArcsec.captured(1).toDouble() - 0.5 * inPixels.captured(1).toDouble()) <= 0.06);
-    QVERIFY2(result->text().contains(" Used for the flash width"), qPrintable(result->text()));
-    QVERIFY2(panel->findChild<QLabel*>("autoTuneFlashWidth")->text().contains("measured on the limb; about "),
-        qPrintable(panel->findChild<QLabel*>("autoTuneFlashWidth")->text()));
+    QVERIFY(modeLimb->isChecked());
+    QVERIFY(window.currentPointWidth().known());
+    QCOMPARE(QString::fromStdString(window.currentPointWidth().source), QString("limb"));
+    QVERIFY2(status->text().contains("measured on limb") && status->text().contains("sharpness check ON"),
+        qPrintable(status->text()));
+    QVERIFY(!advice->isHidden());
+    const int expectedFootprint = faintFlashFootprintPixels(window.currentPointWidth().fwhmPixels);
+    QVERIFY2(advice->text().contains(QString("covers about %1 px").arg(expectedFootprint))
+        && advice->text().contains("may miss faint flashes"), qPrintable(advice->text()));
+
+    // Switching to Off clears the active sharpness width and hides the advice.
+    modeOff->click();
+    QVERIFY(!window.currentPointWidth().known());
+    QVERIFY(advice->isHidden());
     if (auto* stop = window.findChild<QPushButton*>("stopButton"); stop->isEnabled()) stop->click();
 }
 
-// Feature-30: for flashes, auto-tune measures the footprint of a flash just
-// above K, of the width assumed from the seeing (or the Test flash FWHM
-// without an image scale), watches smaller minimum patches at the current K,
-// suggests the smallest quiet one within the footprint, applies it and logs it.
-void UiTest::autoTuneSuggestsTheMinimumPatchForFlashes()
+// Auto-tune Section 3 starts Off, shows the configured optics, disables
+// typical seeing without an image scale, activates seeing cleanly when chosen,
+// and shows live advisory Minimum patch guidance without a 70 s watch.
+void UiTest::autoTuneSharpnessStartsOffAndChecksOptics()
 {
     QTemporaryDir dir;
     QSettings().remove("autotune");
@@ -2150,58 +2176,86 @@ void UiTest::autoTuneSuggestsTheMinimumPatchForFlashes()
     window.show();
     chooseSource(window, "zwo");
     chooseWatch(window, Watch::MoonFlashes);
-    // The fake camera's frames are at 41 % of full scale: the ceiling is off.
-    window.findChild<QDoubleSpinBox*>("detectionIgnoreAbove")->setValue(0);
-    window.findChild<QDoubleSpinBox*>("detectionReferenceTime")->setValue(0.5);
     window.findChild<QPushButton*>("autoTuneButton")->click();
     auto* panel = window.findChild<AutoTunePanel*>();
-    panel->setMinPatchSeconds(1);
-    auto* width = panel->findChild<QLabel*>("autoTuneFlashWidth");
-    QVERIFY2(width->text().contains("assumed 3.0 px"), qPrintable(width->text())); // No image scale.
-    window.findChild<QPushButton*>("startButton")->click();
-    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("captureModeLabel")->text().contains("PREVIEW"), 5000);
-    window.setEarthshineBox(QRect(40, 20, 24, 16));
-    auto* measure = panel->findChild<QPushButton*>("autoTuneMinPatchWatch");
-    QTRY_VERIFY_WITH_TIMEOUT(measure->isEnabled(), 5000);
-    measure->click();
-    auto* verdict = panel->findChild<QLabel*>("autoTuneMinPatchVerdict");
-    QTRY_VERIFY2_WITH_TIMEOUT(verdict->text().startsWith("Suggested minimum patch"),
-        qPrintable(verdict->text() + " | " + panel->findChild<QLabel*>("autoTuneFootprint")->text()), 20000);
-    QVERIFY(panel->findChild<QLabel*>("autoTuneFootprint")->text().contains(" covers "));
-    QCOMPARE(panel->findChild<QTableWidget*>("autoTuneMinPatchTable")->rowCount(), 4);
-    // The fake camera has no noise: the smallest value, 3 px, is quiet and within the footprint.
-    QVERIFY2(verdict->text().startsWith("Suggested minimum patch 3 px"), qPrintable(verdict->text()));
-    auto* apply = panel->findChild<QPushButton*>("autoTuneApplyMinPatch");
-    QVERIFY(apply->isEnabled());
-    apply->click();
-    QCOMPARE(window.findChild<QSpinBox*>("detectionMinPixels")->value(), 3);
-    // No top-level .txt files in events/moon during Preview; flushed to <watch>/autotune.txt on Monitoring.
-    QVERIFY(QDir(eventsFolder(dir.path(), Target::Moon)).entryList({"*.txt"}, QDir::Files).isEmpty());
-    window.findChild<QPushButton*>("monitoringButton")->click();
-    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("captureModeLabel")->text().contains("MONITORING"), 5000);
-    const QString moonWatch = latestWatch(eventsFolder(dir.path(), Target::Moon));
-    QVERIFY(!moonWatch.isEmpty());
-    QTRY_VERIFY_WITH_TIMEOUT(text(moonWatch + "/autotune.txt").contains(
-        " autotune_min_patch target=moon k=6.0 min_from=8 min_to=3 "), 3000);
-    QVERIFY(QDir(eventsFolder(dir.path(), Target::Moon)).entryList({"*.txt"}, QDir::Files).isEmpty());
-    window.findChild<QPushButton*>("monitoringButton")->click();
-    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("captureModeLabel")->text().contains("PREVIEW"), 5000);
+    auto* earthshineBox = panel->findChild<QGroupBox*>("autoTuneEarthshineBox");
+    auto* sharpnessBox = panel->findChild<QGroupBox*>("autoTuneSharpnessBox");
+    auto* modeSeeing = panel->findChild<QRadioButton*>("autoTuneModeSeeing");
+    auto* modeOff = panel->findChild<QRadioButton*>("autoTuneModeOff");
+    auto* optics = panel->findChild<QLabel*>("autoTuneOptics");
+    auto* configBtn = panel->findChild<QPushButton*>("autoTuneConfigureOptics");
+    auto* seeingSpin = panel->findChild<QDoubleSpinBox*>("autoTuneSeeing");
+    auto* seeingPx = panel->findChild<QLabel*>("autoTuneSeeingPixels");
+    auto* status = panel->findChild<QLabel*>("autoTunePointWidthStatus");
+    auto* advice = panel->findChild<QLabel*>("autoTuneMinPatchAdvice");
+    QVERIFY(earthshineBox && sharpnessBox && modeSeeing && modeOff && optics && configBtn && seeingSpin && seeingPx && status && advice);
+    QCOMPARE(earthshineBox->title(), QString("Earthshine area"));
+    QVERIFY(!panel->findChild<QPushButton*>("autoTuneMinPatchWatch"));
+
+    // Starts Off, and without focal length, typical seeing is disabled.
+    QVERIFY(modeOff->isChecked());
+    QVERIFY(!modeSeeing->isEnabled());
+    QVERIFY(!seeingSpin->isEnabled());
+    QCOMPARE(configBtn->text(), QString("Set up optics…"));
+    QVERIFY2(optics->text().contains("Focal length not set") && optics->text().contains("3.75 µm (from camera)"),
+        qPrintable(optics->text()));
+    QVERIFY(seeingPx->text().contains("needs focal length and pixel size"));
+    QVERIFY(!window.currentPointWidth().known());
+    QVERIFY(advice->isHidden());
+
     // With only the focal length, the camera's pixel size gives the scale:
     // 3.75 µm at 1000 mm is 0.77″ per pixel, so 2.5″ seeing is 3.2 px.
     ObservingSite focalOnly;
     focalOnly.focalLengthMm = 1000;
     window.applySite(focalOnly, false, "pool.ntp.org");
-    window.findChild<QPushButton*>("autoTuneButton")->click();
-    QVERIFY2(width->text().contains("about 3.2 px wide (2.5″ seeing at 0.77″ per pixel, with the pixel size the camera reports)"),
-        qPrintable(width->text()));
-    // With an image scale the width comes from the seeing: 2.5″ at 0.5″ per pixel is 5 px.
+    QVERIFY(modeSeeing->isEnabled());
+    QVERIFY(seeingSpin->isEnabled());
+    QCOMPARE(configBtn->text(), QString("Edit…"));
+    QVERIFY2(optics->text().contains("1000 mm · 3.75 µm (from camera) → 0.77″/px"), qPrintable(optics->text()));
+    QVERIFY2(seeingPx->text().contains("→ 3.2 px FWHM"), qPrintable(seeingPx->text()));
+    // Still Off until explicitly selected by the observer.
+    QVERIFY(modeOff->isChecked());
+    QVERIFY(!window.currentPointWidth().known());
+
+    // Selecting Estimate from typical seeing immediately activates the width
+    // (including at the 2.5″ default) and shows the Minimum patch warning.
+    modeSeeing->click();
+    QVERIFY(window.currentPointWidth().known());
+    QCOMPARE(QString::fromStdString(window.currentPointWidth().source), QString("typed"));
+    QVERIFY(std::abs(window.currentPointWidth().fwhmPixels - 3.23) < 0.05);
+    QVERIFY2(status->text().contains("3.2 px FWHM") && status->text().contains("sharpness check ON"),
+        qPrintable(status->text()));
+    QVERIFY(!advice->isHidden());
+    QVERIFY2(advice->text().contains("covers about 5 px") && advice->text().contains("may miss faint flashes"),
+        qPrintable(advice->text()));
+
+    // Lowering Minimum patch in Detection updates the advisory live to "fits."
+    auto* minSpin = window.findChild<QSpinBox*>("detectionMinPixels");
+    auto* enhancedBox = window.findChild<QCheckBox*>("enhancedFlashes");
+    QVERIFY(minSpin && enhancedBox);
+    minSpin->setValue(4);
+    QVERIFY2(advice->text().contains("Minimum patch (4 px) fits."), qPrintable(advice->text()));
+    // With Minimum patch above footprint but Enhanced flashes on, no warning.
+    minSpin->setValue(8);
+    enhancedBox->setChecked(true);
+    QVERIFY2(advice->text().contains("Enhanced flash detection on"), qPrintable(advice->text()));
+
+    // Explicit site pixel size replaces "(from camera)", and editing seeing updates width.
     ObservingSite site;
     site.focalLengthMm = 1196;
-    site.pixelSizeUm = 2.9;
+    site.pixelSizeUm = 2.9; // 0.50″/px
     window.applySite(site, false, "pool.ntp.org");
-    window.findChild<QPushButton*>("autoTuneButton")->click();
-    QVERIFY2(width->text().contains("about 5.0 px wide (2.5″ seeing at 0.50″ per pixel)"), qPrintable(width->text()));
-    window.findChild<QPushButton*>("stopButton")->click();
+    QVERIFY2(optics->text() == "Optics: 1196 mm · 2.90 µm → 0.50″/px", qPrintable(optics->text()));
+    seeingSpin->setValue(3.0);
+    QVERIFY2(seeingPx->text().contains("→ 6.0 px FWHM"), qPrintable(seeingPx->text()));
+    QVERIFY(std::abs(window.currentPointWidth().fwhmPixels - 6.0) < 0.05);
+
+    // Clearing optics drops Estimate from typical seeing cleanly back to Off.
+    window.applySite(ObservingSite{}, false, "pool.ntp.org");
+    QVERIFY(modeOff->isChecked());
+    QVERIFY(!modeSeeing->isEnabled());
+    QVERIFY(!window.currentPointWidth().known());
+    QVERIFY(advice->isHidden());
 }
 // Feature-28: auto-tune opens in its own window, leaving the Detection dock as
 // it is. A drag on the preview draws only what the observer chose: a guiding

@@ -10,6 +10,7 @@
 #include "sources/frame_source.h"
 #include "session/session.h"
 #include "remote/status_page.h"
+#include "ui/auto_tune_panel.h"
 #include "ui/remote_status_dialog.h"
 #include "ui/widgets/theme.h"
 #include "ui/widgets/workspace_mode.h"
@@ -168,6 +169,8 @@ public:
     // Saves the site and the clock check and hands them to the session; the
     // dialog's OK, and the window test.
     void applySite(const ObservingSite& site, bool ntp, const QString& server);
+    // Feature-79: the width a flash clip's sharpness test currently uses.
+    [[nodiscard]] PointWidth currentPointWidth() const;
     // Saves the single remembered output folder (empty: the default) after
     // checking that it can be written; the dialog's OK, and the window test.
     bool applyOutputFolder(const QString& folder, QString& error);
@@ -257,24 +260,15 @@ private:
     void startKWatch(bool higher, std::optional<double> onlyK = {});
     void applyAutoTuneK();
     void startFlashCheck();
-    // Feature-30: the minimum patch for flashes: the footprint flash, then
-    // the 60 s watch of minimum patches at the current K.
-    void startMinPatch();
-    void startMinPatchWatch();
-    void applyAutoTuneMinPatch();
     void updateFlashWidth();
-    // Feature-79: the width a flash clip's sharpness test uses.
-    [[nodiscard]] PointWidth currentPointWidth() const;
     // Feature-79: measures the limb on live frames, one at a time on a worker,
     // so no more than one frame is held; read-only, also while watching.
     void startLimbMeasurement();
     void stepLimbMeasurement();
     void finishLimbMeasurement();
-    void updateLimbButton();
     // Feature-79: shows the limb box and the stretches the last measured
     // frame used, while auto-tune is open.
     void updateLimbMarks();
-    [[nodiscard]] FlashWidth tuneFlashWidth() const;
     [[nodiscard]] std::optional<double> tuneImageScale(bool& pixelFromCamera) const;
     // Where a test flash goes: the clicked pixel, the earthshine box, or the measured area.
     [[nodiscard]] QPoint tuneFlashPoint() const;
@@ -507,8 +501,12 @@ private:
     // Feature-28: auto-tune has its own window, opened from the Detection dock.
     QDialog* autoTuneWindow_{nullptr};
     std::optional<QRect> earthshineBox_;
-    // Feature-79: a width measured on the limb or a star since the program started.
+    // Feature-79: a width measured on the limb during this session, and which
+    // source (Off, Limb or Seeing) is active for the nightly report. Always
+    // starts Off on launch until measured or chosen.
     std::optional<PointWidth> measuredWidth_;
+    QString measuredLimbAt_;
+    AutoTunePanel::PointWidthMode pointWidthMode_{AutoTunePanel::PointWidthMode::Off};
     struct LimbRun
     {
         std::vector<double> widths;
@@ -528,8 +526,7 @@ private:
     QString limbResult_;
     EarthshineArea earthshineArea_;
     bool drawingEarthshineBox_{false};
-    enum class TunePhase { Idle, MeasuringCamera, WaitingForCamera, WatchingK, CheckingFlash,
-        MeasuringFootprint, WatchingMinPatch };
+    enum class TunePhase { Idle, MeasuringCamera, WaitingForCamera, WatchingK, CheckingFlash };
     TunePhase tunePhase_{TunePhase::Idle};
     uint64_t tuneWatchId_{0};
     TuneCamera tuneMeasuredCamera_;
@@ -549,8 +546,6 @@ private:
     int tuneRefineRounds_{0};
     QString tuneResult_;
     bool tuneHasK_{false};
-    bool tuneHasMinPatch_{false};
-    std::optional<int> tuneFootprint_;
     DetectionSettings tuneBoundDetection_;
     TuneCamera tuneBoundCamera_;
     QTimer* tuneReadbackTimer_{nullptr};
