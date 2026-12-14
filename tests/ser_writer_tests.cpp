@@ -33,6 +33,23 @@ protected:
     }
 };
 
+// Simulates a write failure at a specific byte offset (e.g. header Observer field).
+class OffsetFailBuffer : public QBuffer
+{
+public:
+    qint64 failOffset{-1};
+protected:
+    qint64 writeData(const char* bytes, qint64 count) override
+    {
+        if (failOffset >= 0 && pos() == failOffset)
+        {
+            setErrorString("simulated header write failure");
+            return -1;
+        }
+        return QBuffer::writeData(bytes, count);
+    }
+};
+
 } // namespace
 
 // Checks exact SER bytes and timestamps, test declarations and interrupted writes.
@@ -46,6 +63,7 @@ private slots:
     void changedLayoutIsRefused();
     void testMarkSurvivesWithoutSidecar();
     void aLaterTestFrameMarksTheWholeSource();
+    void updateCountWritesChangedObserverMarkBeforeFrameCount();
     void declarationsRejectContradictionsAndLegacyFilesStillInfer();
     void malformedAndTruncatedSerFilesFailGracefully();
     void undatedFramesAnchorTrailerAndPreserveSourceIntervals();
@@ -228,6 +246,95 @@ void SerWriterTest::aLaterTestFrameMarksTheWholeSource()
     first.data.resize(reader.frameBytes());
     QVERIFY(reader.readFrame(0, first, reason));
     QVERIFY(first.testSource);
+}
+
+void SerWriterTest::updateCountWritesChangedObserverMarkBeforeFrameCount()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = QDir(directory.path()).filePath("live-mid-blip.ser");
+    Frame frame;
+    frame.width = 2;
+    frame.height = 2;
+    frame.format = PixelFormat::Mono16;
+    frame.significantBits = 12;
+    frame.alignment = BitAlignment::High;
+    frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::seconds{1'790'000'000};
+    frame.data = {0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80};
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadWrite | QIODevice::Truncate));
+    SerWriter writer(file);
+    QString error;
+    QVERIFY2(writer.start(frame, "live camera", error), qPrintable(error));
+    QVERIFY2(writer.append(frame, error), qPrintable(error));
+    QVERIFY2(writer.updateCount(error), qPrintable(error));
+    QVERIFY(file.flush());
+
+    // Frame 1 introduces a mid-recording test blip; updateCount() must publish
+    // TEST DATA + layout before updating FrameCount, with no finish() yet.
+    Frame blip = frame;
+    blip.timestamp += std::chrono::milliseconds{40};
+    blip.syntheticFlash = true;
+    blip.data = {0x11, 0x21, 0x31, 0x41, 0x51, 0x61, 0x71, 0x81};
+    QVERIFY2(writer.append(blip, error), qPrintable(error));
+    QVERIFY2(writer.updateCount(error), qPrintable(error));
+    QVERIFY(file.flush());
+
+    // Reopen the flushed snapshot before finish(), simulating a crash after updateCount().
+    {
+        SerReader snapshot;
+        std::string reason;
+        QVERIFY2(snapshot.open(std::filesystem::path(path.toStdWString()), 30, reason), reason.c_str());
+        QCOMPARE(snapshot.frameCount(), 2);
+        Frame read;
+        read.data.resize(snapshot.frameBytes());
+        QVERIFY2(snapshot.readFrame(0, read, reason), reason.c_str());
+        QVERIFY(read.testSource);
+        QCOMPARE(read.significantBits, 12);
+        QCOMPARE(read.alignment, BitAlignment::High);
+        QCOMPARE(read.data, frame.data);
+        QVERIFY2(snapshot.readFrame(1, read, reason), reason.c_str());
+        QCOMPARE(read.data, blip.data);
+    }
+
+    // Verify the writer restored its append position and can append frame 2 then finish cleanly.
+    Frame after = frame;
+    after.timestamp += std::chrono::milliseconds{80};
+    after.data = {0x12, 0x22, 0x32, 0x42, 0x52, 0x62, 0x72, 0x82};
+    QVERIFY2(writer.append(after, error), qPrintable(error));
+    QVERIFY2(writer.finish(error), qPrintable(error));
+    QVERIFY(file.flush());
+    file.close();
+
+    {
+        SerReader finished;
+        std::string reason;
+        QVERIFY2(finished.open(std::filesystem::path(path.toStdWString()), 30, reason), reason.c_str());
+        QCOMPARE(finished.frameCount(), 3);
+        Frame read;
+        read.data.resize(finished.frameBytes());
+        QVERIFY2(finished.readFrame(2, read, reason), reason.c_str());
+        QVERIFY(read.testSource);
+        QCOMPARE(read.significantBits, 12);
+        QCOMPARE(read.alignment, BitAlignment::High);
+        QCOMPARE(read.data, after.data);
+    }
+
+    // If updating the Observer field at offset 42 fails, FrameCount at offset 38
+    // must NOT advance to include the unmarked test frame.
+    OffsetFailBuffer buf;
+    QVERIFY(buf.open(QIODevice::ReadWrite));
+    SerWriter failingWriter(buf);
+    QVERIFY2(failingWriter.start(frame, "live camera", error), qPrintable(error));
+    QVERIFY2(failingWriter.append(frame, error), qPrintable(error));
+    QVERIFY2(failingWriter.updateCount(error), qPrintable(error));
+    QCOMPARE(word(buf.data(), 38, 4), uint64_t{1});
+    QVERIFY2(failingWriter.append(blip, error), qPrintable(error));
+    buf.failOffset = 42;
+    QVERIFY(!failingWriter.updateCount(error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(word(buf.data(), 38, 4), uint64_t{1});
 }
 
 void SerWriterTest::declarationsRejectContradictionsAndLegacyFilesStillInfer()

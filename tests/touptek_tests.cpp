@@ -146,6 +146,48 @@ void ToupTekTest::sequenceNumbersCountLosses()
         QCOMPARE(frames[2]->frameIndex, uint64_t{2});
         QVERIFY(!frames[2]->sourceDroppedFrames);
     }
+    {
+        // Sequence telemetry absent mid-stream: indices stay strictly monotonic,
+        // loss is unknown while missing, and verified gaps resume once sequence returns.
+        auto api = std::make_shared<FakeToupTekApi>();
+        api->optionalSequences = {500u, 503u, std::nullopt, 505u};
+        api->frameLimit = 4;
+        const auto frames = stream(api, 4, failure);
+        QVERIFY2(failure.empty(), failure.c_str());
+        QCOMPARE(frames.size(), size_t{4});
+        QCOMPARE(frames[0]->frameIndex, uint64_t{0});
+        QCOMPARE(frames[1]->frameIndex, uint64_t{3});
+        QCOMPARE(frames[2]->frameIndex, uint64_t{4});
+        QCOMPARE(frames[3]->frameIndex, uint64_t{5});
+        QCOMPARE(frames[0]->sourceDroppedFrames.value_or(99), uint64_t{0});
+        QCOMPARE(frames[1]->sourceDroppedFrames.value_or(99), uint64_t{2});
+        QVERIFY(!frames[2]->sourceDroppedFrames.has_value());
+        QCOMPARE(frames[3]->sourceDroppedFrames.value_or(99), uint64_t{2});
+    }
+    {
+        // Missing first sequence reading: indices stay monotonic and cumulative
+        // losses remain unknown (no unsigned underflow).
+        auto api = std::make_shared<FakeToupTekApi>();
+        api->optionalSequences = {std::nullopt, 500u, 502u};
+        api->frameLimit = 3;
+        const auto frames = stream(api, 3, failure);
+        QVERIFY2(failure.empty(), failure.c_str());
+        QCOMPARE(frames.size(), size_t{3});
+        QCOMPARE(frames[0]->frameIndex, uint64_t{0});
+        QCOMPARE(frames[1]->frameIndex, uint64_t{1});
+        QCOMPARE(frames[2]->frameIndex, uint64_t{3});
+        QVERIFY(!frames[0]->sourceDroppedFrames.has_value());
+        QVERIFY(!frames[1]->sourceDroppedFrames.has_value());
+        QVERIFY(!frames[2]->sourceDroppedFrames.has_value());
+    }
+    {
+        // Sequence returning inconsistently small across an absent reading fails explicitly.
+        auto api = std::make_shared<FakeToupTekApi>();
+        api->optionalSequences = {500u, std::nullopt, 501u};
+        const auto frames = stream(api, 3, failure);
+        QVERIFY(failure.find("backwards") != std::string::npos);
+        QCOMPARE(frames.size(), size_t{2});
+    }
 }
 
 void ToupTekTest::invalidSettingsAndFailuresCloseTheCamera()

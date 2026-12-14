@@ -197,7 +197,9 @@ void ToupTekSource::run(std::stop_token stop, FrameSourceListener& listener)
         auto last = std::chrono::steady_clock::now();
         std::chrono::steady_clock::time_point controlDeadline{};
         uint64_t delivered = 0;
-        std::optional<uint32_t> previousSequence;
+        std::optional<uint32_t> lastSequence;
+        uint64_t deliveredAtLastSequence = 0;
+        bool missingBeforeAnchor = false;
         uint64_t index = 0;
         while (!stop.stop_requested())
         {
@@ -233,26 +235,34 @@ void ToupTekSource::run(std::stop_token stop, FrameSourceListener& listener)
             f->syntheticFlash = false;
             f->blip.reset();
             f->sourceDroppedFrames.reset();
+            // Advance once per delivery so indices stay strictly monotonic even
+            // when sequence telemetry is absent, then add only verified extra gaps.
+            if (delivered > 0) ++index;
             if (result.sequence)
             {
-                // Counted from the first frame, by the step from the frame
-                // before: unsigned arithmetic carries the 32-bit counter's
-                // wrap, and a step of zero or of more than half the counter
-                // is a repeat or a step back.
-                if (previousSequence)
+                if (lastSequence)
                 {
-                    const uint32_t step = *result.sequence - *previousSequence;
-                    if (step == 0 || step > 0x80000000u)
+                    // Unsigned 32-bit difference handles counter wrap; across any
+                    // absent readings, counter advance must be at least the number
+                    // of deliveries since the last valid sequence.
+                    const uint32_t step = *result.sequence - *lastSequence;
+                    const uint64_t deliveriesSince = delivered - deliveredAtLastSequence;
+                    if (step == 0 || step > 0x80000000u || step < deliveriesSince)
                         throw std::runtime_error("ToupTek frame sequence went backwards; loss attribution is unknown");
-                    index += step;
+                    index += static_cast<uint64_t>(step) - deliveriesSince;
                 }
-                previousSequence = result.sequence;
+                else if (delivered > 0)
+                {
+                    missingBeforeAnchor = true;
+                }
+                lastSequence = result.sequence;
+                deliveredAtLastSequence = delivered;
                 f->frameIndex = index;
-                f->sourceDroppedFrames = index - delivered;
+                if (!missingBeforeAnchor) f->sourceDroppedFrames = index - delivered;
             }
             else
             {
-                f->frameIndex = delivered;
+                f->frameIndex = index;
             }
             ++delivered;
             listener.onFrame(std::move(f));

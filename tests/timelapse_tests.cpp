@@ -22,6 +22,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <windows.h>
 #endif
 #include <fitsio.h>
 
@@ -278,6 +279,8 @@ private slots:
     void eventPreviewGifStopsFfmpegAtTimeLimit();
     void skyTimelapseKeepsAFrameEveryIntervalAndItsVideo();
     void skyTimelapseStopsAtTheDiskReserve();
+    void skyTimelapseReportsUnwritableFramesLogAndSummaryFailure();
+    void atomicOverwritePreservesExistingFitsAndGifOnFailure();
     void qualityFilterModesAndManualOverrides();
     void serTimelapseExportLinearAndStretchedWithTimestamps();
     void anUnclosedVideoStillPlays();
@@ -360,7 +363,8 @@ void TimelapseTests::skyTimelapseKeepsAFrameEveryIntervalAndItsVideo()
     QFile record(folder.filePath("timelapse.txt"));
     QVERIFY(record.open(QIODevice::ReadOnly | QIODevice::Text));
     const QString text = QString::fromUtf8(record.readAll());
-    QVERIFY2(text.contains("frames: 8") && text.contains("end_reason: monitoring stopped") && text.contains("interval_s: 30"),
+    QVERIFY2(text.contains("software: SeleneWatch ") && text.contains("frames: 8")
+        && text.contains("end_reason: monitoring stopped") && text.contains("interval_s: 30"),
         qPrintable(text));
     // A second finish changes nothing; a new start begins a new time-lapse.
     timelapse.finish("again");
@@ -384,6 +388,119 @@ void TimelapseTests::skyTimelapseStopsAtTheDiskReserve()
     timelapse.finish("monitoring stopped");
     timelapse.waitIdle();
     QVERIFY(QFileInfo::exists(QDir(tmp.path()).filePath("timelapse/timelapse.txt")));
+}
+
+void TimelapseTests::skyTimelapseReportsUnwritableFramesLogAndSummaryFailure()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    std::optional<SkyTimelapse::Status> ended;
+    SkyTimelapse timelapse([&ended](const SkyTimelapse::Status& status) { ended = status; });
+    timelapse.start(tmp.path(), 1, 0);
+
+    // Block frames.txt by creating a directory at its path before the first frame writes.
+    const QDir folder(QDir(tmp.path()).filePath("timelapse"));
+    QVERIFY(folder.mkdir("frames.txt"));
+    timelapse.offer(skyFrame(0));
+    timelapse.waitIdle();
+    const SkyTimelapse::Status mid = timelapse.status();
+    QCOMPARE(mid.frames, 0);
+    QVERIFY2(mid.problem.contains("frames.txt"), qPrintable(mid.problem));
+
+    // Also block timelapse.txt commit by creating a directory at its path before finish().
+    QVERIFY(folder.mkdir("timelapse.txt"));
+    timelapse.finish("monitoring stopped");
+    timelapse.waitIdle();
+    QVERIFY(ended.has_value());
+    QVERIFY2(ended->problem.contains("frames.txt") && ended->problem.contains("timelapse.txt"),
+        qPrintable(ended->problem));
+}
+
+void TimelapseTests::atomicOverwritePreservesExistingFitsAndGifOnFailure()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    // 1. FITS atomic overwrite via QSaveFile.
+    const QString fitsPath = tmp.filePath("target.fits");
+    FitsImage originalFits;
+    originalFits.width = 8;
+    originalFits.height = 6;
+    originalFits.channels = 1;
+    originalFits.pixels.assign(48, 0.25f);
+    QString err;
+    QVERIFY2(writeFitsFloat(fitsPath, originalFits, err), qPrintable(err));
+    QFile origFitsFile(fitsPath);
+    QVERIFY(origFitsFile.open(QIODevice::ReadOnly));
+    const QByteArray origFitsBytes = origFitsFile.readAll();
+    origFitsFile.close();
+    QVERIFY(!origFitsBytes.isEmpty());
+
+    FitsImage updatedFits = originalFits;
+    updatedFits.pixels.assign(48, 0.75f);
+
+    // 2. GIF atomic overwrite via moveTempFileIntoPlace.
+    const QString gifPath = tmp.filePath("target.gif");
+    std::vector<QImage> origFrames(2, QImage(64, 48, QImage::Format_RGB888));
+    origFrames[0].fill(QColor(20, 40, 60));
+    origFrames[1].fill(QColor(30, 50, 70));
+    EventPreviewGifOptions gifOptions;
+    gifOptions.timeoutMs = 30000;
+    QVERIFY2(encodeEventPreviewGif(origFrames, gifPath, gifOptions, err), qPrintable(err));
+    QFile origGifFile(gifPath);
+    QVERIFY(origGifFile.open(QIODevice::ReadOnly));
+    const QByteArray origGifBytes = origGifFile.readAll();
+    origGifFile.close();
+    QVERIFY(checkFileHasGifSignature(gifPath));
+
+    std::vector<QImage> updatedFrames(2, QImage(64, 48, QImage::Format_RGB888));
+    updatedFrames[0].fill(QColor(200, 120, 40));
+    updatedFrames[1].fill(QColor(210, 130, 50));
+
+#ifdef _WIN32
+    // Open each destination without FILE_SHARE_DELETE so atomic replace fails cleanly
+    // while leaving the existing bytes intact.
+    {
+        const std::wstring wFits = QDir::toNativeSeparators(fitsPath).toStdWString();
+        HANDLE lock = CreateFileW(wFits.c_str(), GENERIC_READ, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY(lock != INVALID_HANDLE_VALUE);
+        QVERIFY(!writeFitsFloat(fitsPath, updatedFits, err));
+        QVERIFY(!err.isEmpty());
+        CloseHandle(lock);
+
+        QFile after(fitsPath);
+        QVERIFY(after.open(QIODevice::ReadOnly));
+        QCOMPARE(after.readAll(), origFitsBytes);
+    }
+    {
+        const std::wstring wGif = QDir::toNativeSeparators(gifPath).toStdWString();
+        HANDLE lock = CreateFileW(wGif.c_str(), GENERIC_READ, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY(lock != INVALID_HANDLE_VALUE);
+        QVERIFY(!encodeEventPreviewGif(updatedFrames, gifPath, gifOptions, err));
+        QVERIFY(!err.isEmpty());
+        CloseHandle(lock);
+
+        QFile after(gifPath);
+        QVERIFY(after.open(QIODevice::ReadOnly));
+        QCOMPARE(after.readAll(), origGifBytes);
+        QVERIFY(QDir(tmp.path()).entryList({"*.tmp.gif"}, QDir::Files | QDir::Hidden).isEmpty());
+    }
+#endif
+
+    // Once unlocked, overwriting both targets in place succeeds cleanly.
+    QVERIFY2(writeFitsFloat(fitsPath, updatedFits, err), qPrintable(err));
+    FitsImage reread;
+    QVERIFY2(readFitsFloat(fitsPath, reread, err), qPrintable(err));
+    QCOMPARE(reread.pixels.front(), 0.75f);
+
+    QVERIFY2(encodeEventPreviewGif(updatedFrames, gifPath, gifOptions, err), qPrintable(err));
+    QVERIFY(checkFileHasGifSignature(gifPath));
+    QFile replacedGif(gifPath);
+    QVERIFY(replacedGif.open(QIODevice::ReadOnly));
+    QVERIFY(replacedGif.readAll() != origGifBytes);
+    QVERIFY(QDir(tmp.path()).entryList({"*.tmp.gif"}, QDir::Files | QDir::Hidden).isEmpty());
 }
 
 void TimelapseTests::fitsRoundTripMonoAndRgbAndExternal16Bit()

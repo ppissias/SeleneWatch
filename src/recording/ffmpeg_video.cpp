@@ -7,11 +7,23 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QProcess>
 #include <QtCore/QSize>
+#include <QtCore/QUuid>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <iterator>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -122,13 +134,35 @@ bool runFfmpegPipeStream(const QString& ffmpegExe, const QStringList& args,
     return true;
 }
 
+QString uniqueSiblingTempPath(const QString& targetPath, const QString& extension)
+{
+    const QFileInfo info(targetPath);
+    const QString token = QUuid::createUuid().toString(QUuid::Id128).left(12);
+    return info.absolutePath() + "/." + info.fileName() + "." + token + ".tmp" + extension;
+}
+
+// Atomically replaces targetPath with sibling tmpPath without pre-deleting
+// targetPath; on failure the previous target stays intact and tmpPath is removed.
 bool moveTempFileIntoPlace(const QString& tmpPath, const QString& targetPath, QString& error)
 {
-    QFile::remove(targetPath);
-    if (QFile::rename(tmpPath, targetPath)) return true;
-    error = QString("Could not move %1 into place").arg(targetPath);
+#ifdef _WIN32
+    const std::wstring src = QDir::toNativeSeparators(tmpPath).toStdWString();
+    const std::wstring dst = QDir::toNativeSeparators(targetPath).toStdWString();
+    if (MoveFileExW(src.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return true;
+    const DWORD winErr = GetLastError();
+    error = QString("Could not move %1 into place (Windows error %2)").arg(targetPath).arg(winErr);
     QFile::remove(tmpPath);
     return false;
+#else
+    std::error_code ec;
+    std::filesystem::rename(std::filesystem::path(tmpPath.toStdString()),
+        std::filesystem::path(targetPath.toStdString()), ec);
+    if (!ec) return true;
+    error = QString("Could not move %1 into place: %2").arg(targetPath, QString::fromStdString(ec.message()));
+    QFile::remove(tmpPath);
+    return false;
+#endif
 }
 
 // Computes even dimensions (minimum 2x2) fitting within maxLongEdge without upscaling.
@@ -174,8 +208,7 @@ bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
     {
         const QFileInfo info(mp4Path);
         QDir().mkpath(info.absolutePath());
-        const QString tmp = info.absolutePath() + "/." + info.fileName() + ".tmp.mp4";
-        QFile::remove(tmp);
+        const QString tmp = uniqueSiblingTempPath(mp4Path, QStringLiteral(".mp4"));
 
         const qint64 pixelsPerSec = static_cast<qint64>(evenW) * evenH * safeFps;
         const int targetKbps = static_cast<int>(std::clamp<qint64>(pixelsPerSec / 1800, 3000, 35000));
@@ -207,21 +240,15 @@ bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
             QFile::remove(tmp);
             return false;
         }
-        QFile::remove(mp4Path);
-        if (!QFile::rename(tmp, mp4Path))
-        {
-            error = QString("Could not move %1 into place").arg(mp4Path);
-            QFile::remove(tmp);
+        if (!moveTempFileIntoPlace(tmp, mp4Path, error))
             return false;
-        }
     }
 
     if (!gifPath.isEmpty())
     {
         const QFileInfo info(gifPath);
         QDir().mkpath(info.absolutePath());
-        const QString tmp = info.absolutePath() + "/." + info.fileName() + ".tmp.gif";
-        QFile::remove(tmp);
+        const QString tmp = uniqueSiblingTempPath(gifPath, QStringLiteral(".gif"));
 
         const QString statsMode = frameCount > 1 ? "diff" : "full";
         const int gifW = preserveGifSize ? srcW : evenW;
@@ -246,13 +273,8 @@ bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
             QFile::remove(tmp);
             return false;
         }
-        QFile::remove(gifPath);
-        if (!QFile::rename(tmp, gifPath))
-        {
-            error = QString("Could not move %1 into place").arg(gifPath);
-            QFile::remove(tmp);
+        if (!moveTempFileIntoPlace(tmp, gifPath, error))
             return false;
-        }
     }
 
     return true;
@@ -440,7 +462,7 @@ bool encodeEventPreviewGif(const std::vector<QImage>& frames,
     const QString ffmpegExe = findFfmpegExecutable();
     const QFileInfo info(gifPath);
     QDir().mkpath(info.absolutePath());
-    const QString tmp = info.absolutePath() + "/." + info.fileName() + ".tmp.gif";
+    const QString tmp = uniqueSiblingTempPath(gifPath, QStringLiteral(".gif"));
 
     const int srcW = std::max(2, frames.front().width());
     const int srcH = std::max(2, frames.front().height());

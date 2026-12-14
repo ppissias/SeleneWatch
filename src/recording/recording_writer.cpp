@@ -72,7 +72,7 @@ bool writeLunarAtlasFiles(const QDir& dir, const LunarAtlasRecordingSnapshot& sn
         captionParts << QStringLiteral("%1 (%2% lit)").arg(view.phaseName).arg(view.phaseFraction * 100.0, 0, 'f', 0);
     if (!capturedUtc.isEmpty())
         captionParts << capturedUtc;
-    captionParts << QStringLiteral("Solve: SkySolver · Catalog: IAU/USGS");
+    captionParts << QStringLiteral("Solve: %1 · Catalog: IAU/USGS").arg(view.solverShortName());
 
     const QImage rendered = renderLunarAtlasOverlayImage(snap.baseImage, snap.overlay,
         captionParts.join(QStringLiteral(" · ")));

@@ -15,6 +15,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QSaveFile>
 #include <QtCore/QTimeZone>
 
 #include <algorithm>
@@ -217,11 +218,10 @@ bool writeFitsFloat(const QString& path, const FitsImage& image, QString& error)
         error = QString("could not create directory for %1").arg(path);
         return false;
     }
-    const QString tmpPath = info.absolutePath() + "/" + info.fileName() + ".tmp";
-    QFile::remove(tmpPath);
 
-    // Format the FITS file in memory via CFITSIO and persist via Qt's Unicode-safe QFile,
-    // so non-ASCII Windows paths work regardless of the system ANSI code page.
+    // Format the FITS file in memory via CFITSIO and persist atomically via
+    // Qt's Unicode-safe QSaveFile, so non-ASCII Windows paths work and an
+    // existing target is never deleted before replacement succeeds.
     void* memBuf = nullptr;
     size_t memSize = 0;
     MallocGuard memGuard{&memBuf};
@@ -283,27 +283,17 @@ bool writeFitsFloat(const QString& path, const FitsImage& image, QString& error)
         return false;
     }
 
-    QFile outFile(tmpPath);
-    if (!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    QSaveFile outFile(path);
+    if (!outFile.open(QIODevice::WriteOnly))
     {
         error = QString("Could not create FITS file %1: %2").arg(path, outFile.errorString());
         return false;
     }
     const qint64 toWrite = static_cast<qint64>(memSize);
-    if (outFile.write(static_cast<const char*>(memBuf), toWrite) != toWrite || !outFile.flush())
+    if (outFile.write(static_cast<const char*>(memBuf), toWrite) != toWrite || !outFile.commit())
     {
         error = QString("Could not write FITS file %1: %2").arg(path, outFile.errorString());
-        outFile.close();
-        QFile::remove(tmpPath);
-        return false;
-    }
-    outFile.close();
-
-    QFile::remove(path);
-    if (!QFile::rename(tmpPath, path))
-    {
-        error = QString("could not finalize FITS file %1").arg(path);
-        QFile::remove(tmpPath);
+        outFile.cancelWriting();
         return false;
     }
     return true;

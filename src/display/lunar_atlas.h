@@ -121,6 +121,13 @@ struct LunarView
 
     // Checks fitted scaleKmPerPx against optional configured optics arcsec/pixel.
     [[nodiscard]] bool scaleConsistentWith(std::optional<double> arcsecPerPixel, QString* noteOut = nullptr) const;
+
+    // True when this solution came from the offline local NASA solver rather than SkySolver.
+    [[nodiscard]] bool isLocalSolve() const { return path.startsWith(QStringLiteral("local")); }
+    // Short solver label for UI readouts and image captions ("Local offline" or "SkySolver").
+    [[nodiscard]] QString solverShortName() const;
+    // Full solver attribution for text and JSON sidecars.
+    [[nodiscard]] QString solverAttribution() const;
 };
 
 // One catalog feature projected into live native frame coordinates for overlay drawing.

@@ -33,6 +33,7 @@ public:
     QString runtimeOverride;
     std::string failOperation;
     std::vector<uint32_t> sequences;
+    std::vector<std::optional<uint32_t>> optionalSequences;
     bool noSequence{false}, upsideDownOff{false};
     std::atomic<bool> connected{true}, notReady{false};
     std::atomic<int> delivered{0}, reads{0}, opened{0}, closed{0}, starts{0}, stops{0};
@@ -82,7 +83,14 @@ public:
         const int n = delivered++;
         ToupTekFrame frame{true, s.width, s.height, std::nullopt};
         // Past the given numbers, the camera keeps counting from the last one.
-        if (!noSequence && sequences.empty()) frame.sequence = 1000u + static_cast<uint32_t>(n);
+        if (!noSequence && !optionalSequences.empty())
+        {
+            if (static_cast<size_t>(n) < optionalSequences.size())
+                frame.sequence = optionalSequences[n];
+            else if (optionalSequences.back().has_value())
+                frame.sequence = *optionalSequences.back() + static_cast<uint32_t>(n + 1 - optionalSequences.size());
+        }
+        else if (!noSequence && sequences.empty()) frame.sequence = 1000u + static_cast<uint32_t>(n);
         else if (!noSequence && static_cast<size_t>(n) < sequences.size()) frame.sequence = sequences[n];
         else if (!noSequence) frame.sequence = sequences.back() + static_cast<uint32_t>(n + 1 - sequences.size());
         return frame;

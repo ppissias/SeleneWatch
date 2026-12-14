@@ -146,6 +146,8 @@ bool SerWriter::start(const Frame& layout, const std::string& camera, QString& e
     }
     const auto mark = observer(testSource_, undated_, bits_, alignment_);
     std::copy(mark.begin(), mark.end(), header.data() + 42);
+    writtenTestSource_ = testSource_;
+    writtenUndated_ = undated_;
     std::copy_n(camera.data(), std::min(camera.size(), size_t{40}), header.data() + 82);
     std::copy_n(telescope.data(), std::min(telescope.size(), size_t{40}), header.data() + 122);
     // Per the SER v3 specification, DateTime <= 0 at offset 162 signals "no
@@ -185,6 +187,36 @@ bool SerWriter::append(const Frame& frame, QString& error)
     return true;
 }
 
+bool SerWriter::writeHeaderState(QString& error, bool finalize)
+{
+    const qint64 end = output_.pos();
+    // Write any newly set Observer mark before publishing a frame count that
+    // includes those frames, so a crash never exposes unmarked test/undated data.
+    if (testSource_ != writtenTestSource_ || undated_ != writtenUndated_)
+    {
+        const auto mark = observer(testSource_, undated_, bits_, alignment_);
+        if (!output_.seek(42) || !write(mark.constData(), mark.size(), error))
+        {
+            failed_ = true;
+            if (error.isEmpty())
+                error = finalize ? "could not finalize the SER observer mark" : "could not update the SER observer mark";
+            return false;
+        }
+        writtenTestSource_ = testSource_;
+        writtenUndated_ = undated_;
+    }
+    QByteArray count(4, '\0');
+    put(count, 0, times_.size(), 4);
+    if (!output_.seek(38) || !write(count.constData(), count.size(), error) || !output_.seek(end))
+    {
+        failed_ = true;
+        if (error.isEmpty())
+            error = finalize ? "could not finalize the SER frame count" : "could not bring the SER frame count up to date";
+        return false;
+    }
+    return true;
+}
+
 bool SerWriter::updateCount(QString& error)
 {
     if (!started_ || failed_ || finished_)
@@ -192,16 +224,7 @@ bool SerWriter::updateCount(QString& error)
         error = "SER writer is not accepting frames";
         return false;
     }
-    const qint64 end = output_.pos();
-    QByteArray count(4, '\0');
-    put(count, 0, times_.size(), 4);
-    if (!output_.seek(38) || !write(count.constData(), count.size(), error) || !output_.seek(end))
-    {
-        failed_ = true;
-        if (error.isEmpty()) error = "could not bring the SER frame count up to date";
-        return false;
-    }
-    return true;
+    return writeHeaderState(error, false);
 }
 
 // Flush the UTC trailer before finalizing the observer marks and frame count.
@@ -218,22 +241,7 @@ bool SerWriter::finish(QString& error)
         put(trailer, static_cast<qsizetype>(i) * 8, static_cast<uint64_t>(times_[i]), 8);
     }
     if (!write(trailer.constData(), trailer.size(), error)) return false;
-    const qint64 end = output_.pos();
-    const auto mark = observer(testSource_, undated_, bits_, alignment_);
-    if ((testSource_ || undated_) && (!output_.seek(42) || !write(mark.constData(), mark.size(), error)))
-    {
-        failed_ = true;
-        if (error.isEmpty()) error = "could not finalize the SER observer mark";
-        return false;
-    }
-    QByteArray count(4, '\0');
-    put(count, 0, times_.size(), 4);
-    if (!output_.seek(38) || !write(count.constData(), count.size(), error) || !output_.seek(end))
-    {
-        failed_ = true;
-        if (error.isEmpty()) error = "could not finalize the SER frame count";
-        return false;
-    }
+    if (!writeHeaderState(error, true)) return false;
     finished_ = true;
     return true;
 }

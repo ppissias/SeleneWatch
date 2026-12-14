@@ -1690,6 +1690,18 @@ QImage renderLunarAtlasOverlayImage(const QImage& baseImage,
     return canvas;
 }
 
+QString LunarView::solverShortName() const
+{
+    return isLocalSolve() ? QStringLiteral("Local offline") : QStringLiteral("SkySolver");
+}
+
+QString LunarView::solverAttribution() const
+{
+    return isLocalSolve()
+        ? QStringLiteral("SeleneWatch Local Offline Solver (NASA LROC WAC / LOLA, public domain)")
+        : QStringLiteral("SkySolver (https://skysolver.app)");
+}
+
 QString formatLunarAtlasText(const LunarAtlasRecordingSnapshot& snapshot,
     const QString& softwareVersion, const QString& recordingFolderName, const QString& capturedUtc)
 {
@@ -1708,9 +1720,7 @@ QString formatLunarAtlasText(const LunarAtlasRecordingSnapshot& snapshot,
     if (!recordingFolderName.isEmpty())
         out << "recording_folder: " << recordingFolderName << "\n";
     out << "frame_size: " << exp.frameWidth << "x" << exp.frameHeight << "\n";
-    out << "solver: " << (view.path.startsWith(QStringLiteral("local"))
-        ? QStringLiteral("SeleneWatch Local Offline Solver (NASA LROC WAC / LOLA, public domain)")
-        : QStringLiteral("SkySolver (https://skysolver.app)")) << "\n";
+    out << "solver: " << view.solverAttribution() << "\n";
     out << "catalog: IAU / USGS Gazetteer of Planetary Nomenclature (public domain)\n";
     out << "verdict: " << view.verdict << "\n";
     out << "solve_path: " << view.path << "\n";
@@ -1811,9 +1821,7 @@ QByteArray formatLunarAtlasJson(const LunarAtlasRecordingSnapshot& snapshot,
         {QStringLiteral("height"), exp.frameHeight}
     });
     root.insert(QStringLiteral("attribution"), QJsonObject{
-        {QStringLiteral("solver"), view.path.startsWith(QStringLiteral("local"))
-            ? QStringLiteral("SeleneWatch Local Offline Solver (NASA LROC WAC / LOLA, public domain)")
-            : QStringLiteral("SkySolver (https://skysolver.app)")},
+        {QStringLiteral("solver"), view.solverAttribution()},
         {QStringLiteral("catalog"), QStringLiteral("IAU / USGS Gazetteer of Planetary Nomenclature (public domain)")}
     });
 

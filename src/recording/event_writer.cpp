@@ -1430,63 +1430,94 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     // needed for display previews, freeing the remaining payload promptly.
     clip.frames.clear();
     const MemoryBudget budget = peak->data.get_allocator().budget;
-    QImage baselineImage;
-    if (baseline)
+    QString baselinePreviewNote, peakPreviewNote, differencePreviewNote;
+    try
     {
-        baselineImage = frameToPreviewImage(*baseline);
+        QImage baselineImage;
+        if (baseline)
+        {
+            baselineImage = frameToPreviewImage(*baseline);
+        }
+        else
+        {
+            baselineImage = makeBudgetImage(peak->width, peak->height, QImage::Format_RGB32, budget);
+            baselineImage.fill(Qt::black);
+            QPainter painter(&baselineImage);
+            painter.setPen(Qt::yellow);
+            painter.drawText(baselineImage.rect(), Qt::AlignCenter, "No pre-onset baseline frame");
+        }
+        if (baselineImage.isNull() || !baselineImage.save(dir.filePath("01_baseline.png"), "PNG"))
+            baselinePreviewNote = "not written: could not write 01_baseline.png";
     }
-    else
+    catch (const MemoryLimitError&)
     {
-        baselineImage = makeBudgetImage(peak->width, peak->height, QImage::Format_RGB32, budget);
-        baselineImage.fill(Qt::black);
-        QPainter painter(&baselineImage);
-        painter.setPen(Qt::yellow);
-        painter.drawText(baselineImage.rect(), Qt::AlignCenter, "No pre-onset baseline frame");
+        baselinePreviewNote = "not written: RAM limit reached";
     }
-    if (!baselineImage.save(dir.filePath("01_baseline.png"), "PNG")
-        || !frameToPreviewImage(*peak).save(dir.filePath("02_event_peak.png"), "PNG"))
+    catch (const std::exception& ex)
     {
-        error = "could not write clip preview images";
-        return {};
+        baselinePreviewNote = QString("not written: %1").arg(ex.what());
     }
 
-    QImage difference = makeBudgetImage(peak->width, peak->height, QImage::Format_RGB32, budget);
-    difference.fill(Qt::black);
-    if (clip.peakDifference.size() == static_cast<size_t>(peak->width) * peak->height)
+    try
     {
-        const bool peakFall = clip.peak.change == ChangeKind::Fall;
-        float maximum = 0.001f;
-        for (float v : clip.peakDifference) maximum = std::max(maximum, peakFall ? -v : v);
-        for (int y = 0; y < peak->height; ++y)
+        const QImage peakImage = frameToPreviewImage(*peak);
+        if (peakImage.isNull() || !peakImage.save(dir.filePath("02_event_peak.png"), "PNG"))
+            peakPreviewNote = "not written: could not write 02_event_peak.png";
+    }
+    catch (const MemoryLimitError&)
+    {
+        peakPreviewNote = "not written: RAM limit reached";
+    }
+    catch (const std::exception& ex)
+    {
+        peakPreviewNote = QString("not written: %1").arg(ex.what());
+    }
+
+    try
+    {
+        QImage difference = makeBudgetImage(peak->width, peak->height, QImage::Format_RGB32, budget);
+        difference.fill(Qt::black);
+        if (clip.peakDifference.size() == static_cast<size_t>(peak->width) * peak->height)
         {
-            auto* row = reinterpret_cast<QRgb*>(difference.scanLine(y));
-            for (int x = 0; x < peak->width; ++x)
+            const bool peakFall = clip.peak.change == ChangeKind::Fall;
+            float maximum = 0.001f;
+            for (float v : clip.peakDifference) maximum = std::max(maximum, peakFall ? -v : v);
+            for (int y = 0; y < peak->height; ++y)
             {
-                const float signedDelta = clip.peakDifference[static_cast<size_t>(y) * peak->width + x];
-                const int value = static_cast<int>(std::clamp((peakFall ? -signedDelta : signedDelta)
-                    * 255.0f / maximum, 0.0f, 255.0f));
-                row[x] = qRgb(value, value, value);
+                auto* row = reinterpret_cast<QRgb*>(difference.scanLine(y));
+                for (int x = 0; x < peak->width; ++x)
+                {
+                    const float signedDelta = clip.peakDifference[static_cast<size_t>(y) * peak->width + x];
+                    const int value = static_cast<int>(std::clamp((peakFall ? -signedDelta : signedDelta)
+                        * 255.0f / maximum, 0.0f, 255.0f));
+                    row[x] = qRgb(value, value, value);
+                }
             }
+            QPainter painter(&difference);
+            painter.setPen(QPen(Qt::red, 1));
+            painter.drawRect(QRect(clip.peak.boxX, clip.peak.boxY, clip.peak.boxWidth, clip.peak.boxHeight));
+            painter.drawText(8, 18, QString(peakFall
+                ? "Pre-update reference fall; peak %1 sigma; display scaled"
+                : "Pre-update reference difference; peak %1 sigma; display scaled")
+                .arg(clip.peak.peakSigma, 0, 'f', 1));
         }
-        QPainter painter(&difference);
-        painter.setPen(QPen(Qt::red, 1));
-        painter.drawRect(QRect(clip.peak.boxX, clip.peak.boxY, clip.peak.boxWidth, clip.peak.boxHeight));
-        painter.drawText(8, 18, QString(peakFall
-            ? "Pre-update reference fall; peak %1 sigma; display scaled"
-            : "Pre-update reference difference; peak %1 sigma; display scaled")
-            .arg(clip.peak.peakSigma, 0, 'f', 1));
+        else
+        {
+            QPainter painter(&difference);
+            painter.setPen(Qt::yellow);
+            painter.drawText(difference.rect(), Qt::AlignCenter, clip.previewLimited
+                ? "Reference difference not retained: RAM limit" : "No measured reference difference available");
+        }
+        if (!difference.save(dir.filePath("03_diff_annotated.png"), "PNG"))
+            differencePreviewNote = "not written: could not write 03_diff_annotated.png";
     }
-    else
+    catch (const MemoryLimitError&)
     {
-        QPainter painter(&difference);
-        painter.setPen(Qt::yellow);
-        painter.drawText(difference.rect(), Qt::AlignCenter, clip.previewLimited
-            ? "Reference difference not retained: RAM limit" : "No measured reference difference available");
+        differencePreviewNote = "not written: RAM limit reached";
     }
-    if (!difference.save(dir.filePath("03_diff_annotated.png"), "PNG"))
+    catch (const std::exception& ex)
     {
-        error = "could not write annotated difference preview";
-        return {};
+        differencePreviewNote = QString("not written: %1").arg(ex.what());
     }
 
     if (previewGifNote.isEmpty())
@@ -1520,7 +1551,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     {
         QTextStream out(&note);
         out << "baseline_frame_index: " << (baseline ? QString::number(baseline->frameIndex) : "unavailable") << "\n";
+        if (!baselinePreviewNote.isEmpty()) out << "baseline_preview: " << baselinePreviewNote << "\n";
         out << "peak_preview_frame_index: " << peak->frameIndex << "\n";
+        if (!peakPreviewNote.isEmpty()) out << "peak_preview: " << peakPreviewNote << "\n";
         out << "peak_preview_role: " << (clip.peak.ready ? "selected automatic passing patch" : "capture request frame; no measured passing peak") << "\n";
         if (clip.peak.ready)
         {
@@ -1532,10 +1565,15 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                 << " min_pixels=" << clip.peak.settings.minPixels << " max_pixels=" << clip.peak.settings.maxPixels
                 << " one_frame=" << (clip.peak.settings.oneFrame ? "yes" : "no")
                 << detectorModelFields(clip.peak.settings) << "\n";
-            out << "difference_preview: " << (clip.previewLimited ? "unavailable: RAM limit"
+            out << "difference_preview: " << (!differencePreviewNote.isEmpty() ? differencePreviewNote
+                : clip.previewLimited ? QStringLiteral("unavailable: RAM limit")
                 : clip.peak.change == ChangeKind::Fall
-                    ? "negative native-ADU difference (fall magnitude) scaled to its maximum; annotations are display only"
-                    : "positive native-ADU difference scaled to its maximum; annotations are display only") << "\n";
+                    ? QStringLiteral("negative native-ADU difference (fall magnitude) scaled to its maximum; annotations are display only")
+                    : QStringLiteral("positive native-ADU difference scaled to its maximum; annotations are display only")) << "\n";
+        }
+        else if (!differencePreviewNote.isEmpty())
+        {
+            out << "difference_preview: " << differencePreviewNote << "\n";
         }
         out << "overview: " << overviewNote << "\n";
         if (!photometryNote.isEmpty()) out << "flash_photometry: " << photometryNote << "\n";

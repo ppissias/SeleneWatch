@@ -4,6 +4,7 @@
 #include "recording/metadata_text.h"
 #include <algorithm>
 #include "recording/clip_overview.h"
+#include "recording/event_writer.h"
 #include "recording/frame_timing.h"
 #include "recording/nightly_report.h"
 #include "recording/output_paths.h"
@@ -18,9 +19,12 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimeZone>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImage>
 #include <QtTest/QTest>
 
 #include <atomic>
@@ -191,6 +195,8 @@ private slots:
     void outputPathsAndValidationSeparateModesAndDetectIssues();
     void nightlyReportIncludesInlineAnimatedGifControls();
     void nightlyReportShowsSetupStreamHealthTimelapseAndMultiHourGuiding();
+    void eventWriterPreviewFailureStillSavesEvidenceAndMarksComplete();
+    void recordingWriterLocalLunarAtlasOverlayUsesLocalAttribution();
 };
 
 // Done-when items 1 and 2: by frame time, on a played file, with a clip in it.
@@ -1314,6 +1320,193 @@ void SessionRecordTest::nightlyReportShowsSetupStreamHealthTimelapseAndMultiHour
     session.logAutoTune("2026-11-26T00:50:00.000Z autotune_k target=sky k_from=10.0 k_to=9.0\n");
     session.logRecord("2026-11-26T00:51:00.000Z exposure_change exposure_ms=10 to 20 gain=1 to 1 reason=\"preview\"\n");
     QVERIFY(QDir(eventsFolder(rootOut, Target::Sky)).entryList({"*.txt"}, QDir::Files).isEmpty());
+}
+
+void SessionRecordTest::eventWriterPreviewFailureStillSavesEvidenceAndMarksComplete()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    // Budget holds the two 64x48 Mono8 frames (6,144 B) plus tiny overhead, but
+    // refuses any 64x48 Grayscale8 (3,072 B) or RGB32 (12,288 B) preview image.
+    MemoryBudget tightBudget(7000);
+    auto makeBudgetFrame = [&](uint64_t idx, uint8_t fill) {
+        auto f = std::make_shared<Frame>();
+        f->width = 64;
+        f->height = 48;
+        f->frameIndex = idx;
+        f->timestamp = timeOf(idx);
+        f->steadyTimestamp = steady_clock::time_point{} + milliseconds{static_cast<int64_t>(idx) * 33};
+        f->testSource = true;
+        f->data = BudgetVector<uint8_t>(BudgetAllocator<uint8_t>(tightBudget));
+        f->data.assign(64 * 48, fill);
+        return f;
+    };
+
+    QObject context;
+    std::vector<ClipWriteResult> results;
+    {
+        EventWriter writer(&context, dir.path(), 16 * 1024 * 1024,
+            [&](const ClipWriteResult& r) { results.push_back(r); });
+        writer.setFlashSolveEnabled(false);
+        writer.setFreeSpace([](const QString&) -> std::optional<uint64_t> { return kGiB; });
+
+        // 1. Display PNG allocation fails under RAM limit after event.ser is written:
+        // evidence must remain saved and complete, with preview notes in event.txt.
+        EventClip clip(tightBudget);
+        clip.stream.source = "TEST tight budget";
+        clip.stream.camera = "TEST camera";
+        clip.frames.push_back(makeBudgetFrame(10, 90));
+        clip.frames.push_back(makeBudgetFrame(11, 140));
+        ClipTrigger trigger;
+        trigger.onsetFrameIndex = 11;
+        trigger.triggerFrameIndex = 11;
+        trigger.triggerTime = timeOf(11);
+        trigger.peakSigma = 9.5;
+        trigger.peakAdu = 50.0;
+        trigger.brightPixelCount = 9;
+        trigger.peakX = 31;
+        trigger.peakY = 21;
+        trigger.boxX = 30;
+        trigger.boxY = 20;
+        trigger.boxWidth = 3;
+        trigger.boxHeight = 3;
+        clip.triggers.push_back(trigger);
+        clip.peak.ready = true;
+        clip.peak.frameIndex = 11;
+        clip.peak.peakSigma = 9.5;
+        clip.peak.peakAdu = 50.0;
+        clip.peak.brightPixels = 9;
+        clip.peak.peakX = 31;
+        clip.peak.peakY = 21;
+        clip.peak.boxX = 30;
+        clip.peak.boxY = 20;
+        clip.peak.boxWidth = 3;
+        clip.peak.boxHeight = 3;
+        writer.submit(std::move(clip));
+
+        // 2. Evidence write failure (mismatched layout inside event.ser) still logs not_saved=.
+        EventClip badClip;
+        badClip.stream.source = "TEST bad ser";
+        badClip.stream.camera = "TEST camera";
+        std::mt19937 rng(7);
+        badClip.frames.push_back(makeFrame(20, rng));
+        auto mismatched = std::make_shared<Frame>();
+        mismatched->width = 32;
+        mismatched->height = 32;
+        mismatched->frameIndex = 21;
+        mismatched->timestamp = timeOf(21);
+        mismatched->steadyTimestamp = steady_clock::time_point{} + milliseconds{21 * 33};
+        mismatched->testSource = true;
+        mismatched->data.assign(32 * 32, 100);
+        badClip.frames.push_back(std::move(mismatched));
+        ClipTrigger badTrigger;
+        badTrigger.onsetFrameIndex = 20;
+        badTrigger.triggerFrameIndex = 20;
+        badTrigger.triggerTime = timeOf(20);
+        badTrigger.peakSigma = 8.0;
+        badClip.triggers.push_back(badTrigger);
+        writer.submit(std::move(badClip));
+
+        QTRY_COMPARE_WITH_TIMEOUT(results.size(), size_t{2}, 5000);
+        writer.shutdown();
+    }
+
+    // Clip 1: saved and marked complete despite missing PNG previews.
+    QVERIFY2(!results[0].folder.isEmpty(), qPrintable(results[0].notSaved));
+    QVERIFY(results[0].notSaved.isEmpty());
+    QVERIFY(!QFileInfo::exists(QDir(results[0].folder).filePath("01_baseline.png")));
+    QVERIFY(!QFileInfo::exists(QDir(results[0].folder).filePath("02_event_peak.png")));
+    QVERIFY(!QFileInfo::exists(QDir(results[0].folder).filePath("03_diff_annotated.png")));
+    const QString eventNote = contents(QDir(results[0].folder).filePath("event.txt"));
+    QVERIFY2(eventNote.contains("complete: yes"), qPrintable(eventNote));
+    QVERIFY2(eventNote.contains("baseline_preview: not written: RAM limit reached"), qPrintable(eventNote));
+    QVERIFY2(eventNote.contains("peak_preview: not written: RAM limit reached"), qPrintable(eventNote));
+    QVERIFY2(eventNote.contains("difference_preview: not written: RAM limit reached"), qPrintable(eventNote));
+    SerReader reader;
+    std::string serErr;
+    QVERIFY2(reader.open(std::filesystem::path(QDir(results[0].folder).filePath("event.ser").toStdWString()), 30, serErr), serErr.c_str());
+    QCOMPARE(reader.frameCount(), 2);
+
+    // Clip 2: SER write failed -> not saved.
+    QVERIFY(results[1].folder.isEmpty());
+    QVERIFY(!results[1].notSaved.isEmpty());
+
+    const QString candidates = contents(QDir(dir.path()).filePath("candidates.txt"));
+    QVERIFY2(candidates.contains("saved="), qPrintable(candidates));
+    QVERIFY2(candidates.contains("not_saved="), qPrintable(candidates));
+}
+
+void SessionRecordTest::recordingWriterLocalLunarAtlasOverlayUsesLocalAttribution()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    LunarView localView;
+    localView.valid = true;
+    localView.solved = true;
+    localView.verdict = QStringLiteral("local_fit");
+    localView.path = QStringLiteral("local_full_disk");
+    localView.variant = QStringLiteral("as_is");
+    localView.confidence = 0.91;
+    localView.runnerUp = 0.42;
+    localView.cx = 160.0;
+    localView.cy = 120.0;
+    localView.radiusPx = 90.0;
+    localView.scaleKmPerPx = 2.5;
+    localView.phaseFraction = 0.65;
+    localView.phaseName = QStringLiteral("Waxing Gibbous");
+    QVERIFY(localView.isLocalSolve());
+    QCOMPARE(localView.solverShortName(), QStringLiteral("Local offline"));
+    QVERIFY(localView.solverAttribution().contains(QStringLiteral("NASA LROC WAC / LOLA")));
+
+    LunarView remoteView;
+    remoteView.path = QStringLiteral("remote_full_disk");
+    QVERIFY(!remoteView.isLocalSolve());
+    QCOMPARE(remoteView.solverShortName(), QStringLiteral("SkySolver"));
+    QCOMPARE(remoteView.solverAttribution(), QStringLiteral("SkySolver (https://skysolver.app)"));
+
+    LunarAtlasRecordingSnapshot snap;
+    snap.baseImage = QImage(320, 240, QImage::Format_RGB32);
+    snap.baseImage.fill(QColor(24, 24, 28));
+    snap.overlay.view = localView;
+
+    RecordingWriter::Status ended;
+    RecordingWriter writer([&](const RecordingWriter::Status& s) { ended = s; });
+    writer.setFreeSpace([](const QString&) -> std::optional<uint64_t> { return kGiB; });
+
+    std::mt19937 rng(19);
+    auto first = makeFrame(0, rng);
+    RecordingWriter::Start start;
+    start.folder = dir.path();
+    start.stream.source = "TEST local atlas";
+    start.stream.camera = "TEST camera";
+    start.startedBy = "test";
+    start.startedAtUtc = first->timestamp;
+    start.queueBytes = 4 * 1024 * 1024;
+    start.lunarAtlas = snap;
+
+    QVERIFY(writer.start(std::move(start), first));
+    QVERIFY(writer.stop("test complete"));
+    writer.waitIdle();
+
+    QVERIFY(ended.lunarAtlasSaved);
+    const QDir recDir(QDir(dir.path()).filePath(ended.name));
+    const QString atlasTxt = contents(recDir.filePath("lunar_atlas.txt"));
+    QVERIFY2(atlasTxt.contains("solver: SeleneWatch Local Offline Solver (NASA LROC WAC / LOLA, public domain)"),
+        qPrintable(atlasTxt));
+    QVERIFY2(atlasTxt.contains("catalog: IAU / USGS Gazetteer of Planetary Nomenclature (public domain)"),
+        qPrintable(atlasTxt));
+
+    const QJsonDocument doc = QJsonDocument::fromJson(contents(recDir.filePath("lunar_atlas.json")).toUtf8());
+    QVERIFY(doc.isObject());
+    const QJsonObject attr = doc.object().value("attribution").toObject();
+    QCOMPARE(attr.value("solver").toString(), localView.solverAttribution());
+    QCOMPARE(attr.value("catalog").toString(), QStringLiteral("IAU / USGS Gazetteer of Planetary Nomenclature (public domain)"));
+
+    const QImage overlayPng(recDir.filePath("lunar_atlas_overlay.png"));
+    QVERIFY(!overlayPng.isNull());
+    QVERIFY(overlayPng.width() >= 320 && overlayPng.height() >= 240);
 }
 
 int main(int argc, char** argv)

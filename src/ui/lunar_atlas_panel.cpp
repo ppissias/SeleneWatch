@@ -841,11 +841,8 @@ void LunarAtlasPanel::setSolution(const std::optional<LunarView>& view, std::opt
     QString scaleNote;
     const bool scaleOk = view->scaleConsistentWith(arcsecPerPixel, &scaleNote);
     lines << QString("Scale: %1 km/px (%2)").arg(view->scaleKmPerPx, 0, 'f', 3).arg(scaleNote);
-    const QString solverLabel = view->path.startsWith(QStringLiteral("local"))
-        ? QStringLiteral("Local offline")
-        : QStringLiteral("SkySolver");
     lines << QString("Solver: %1 · %2 (%3) · conf %4 vs %5 · %6")
-                 .arg(solverLabel, view->verdict, view->path)
+                 .arg(view->solverShortName(), view->verdict, view->path)
                  .arg(view->confidence, 0, 'f', 3)
                  .arg(view->runnerUp, 0, 'f', 3)
                  .arg(view->variant);

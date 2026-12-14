@@ -1,9 +1,11 @@
 #include "timelapse/sky_timelapse.h"
 
 #include "recording/metadata_text.h"
+#include "selenewatch_version.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QSaveFile>
 #include <QtCore/QStorageInfo>
 #include <QtCore/QTextStream>
 #include <QtGui/QImage>
@@ -50,7 +52,8 @@ bool appendLine(const QString& path, const QString& line)
 {
     QFile file(path);
     if (!file.open(QIODevice::Append | QIODevice::Text)) return false;
-    return file.write(line.toUtf8()) == line.toUtf8().size();
+    const QByteArray utf8 = line.toUtf8();
+    return file.write(utf8) == utf8.size() && file.flush();
 }
 
 } // namespace
@@ -210,18 +213,25 @@ void SkyTimelapse::write(const Frame& frame)
         return;
     }
     const QString log = QDir(folder).filePath("frames.txt");
-    if (number == 1)
-        appendLine(log, QString("# SeleneWatch sky time-lapse (Feature-36): one frame kept every %1 s of source time.\n"
+    if (number == 1 && !appendLine(log, QString("# SeleneWatch sky time-lapse (Feature-36): one frame kept every %1 s of source time.\n"
             "# The PNG samples are the camera's, unchanged: format=%2 significant_bits=%3 alignment=%4 bayer=%5.\n")
             .arg(interval, 0, 'g', 6).arg(pixelFormatName(frame.format)).arg(frame.significantBits)
-            .arg(alignmentName(frame.alignment)).arg(bayerName(frame.bayer)));
+            .arg(alignmentName(frame.alignment)).arg(bayerName(frame.bayer))))
+    {
+        stopKeeping("No more frames: frames.txt could not be written.");
+        return;
+    }
     const bool test = frame.blip.has_value() || frame.syntheticFlash || frame.testSource;
     const QString utcField = frame.timestampKnown ? utcText(frame.timestamp) : QStringLiteral("unknown");
     QString entry = QString("%1 utc=%2 frame=%3").arg(name, utcField).arg(frame.frameIndex);
     if (!frame.timestampKnown) entry += " relative_s=" + sourceOffsetText(frame.timestamp);
     if (frame.fallbackTiming) entry += " timing_estimated=yes";
     if (test) entry += " contains_test_signal=yes";
-    appendLine(log, entry + '\n');
+    if (!appendLine(log, entry + '\n'))
+    {
+        stopKeeping("No more frames: frames.txt could not be written.");
+        return;
+    }
 
     // The video: the preview's auto-stretch, its levels eased from frame to frame.
     if (!videoFailed_)
@@ -289,11 +299,17 @@ void SkyTimelapse::close(const QString& reason)
         ended = status_;
         started = started_;
     }
-    QFile record(QDir(ended.folder).filePath("timelapse.txt"));
-    if (record.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate))
+    QSaveFile record(QDir(ended.folder).filePath("timelapse.txt"));
+    QString recordError;
+    if (!record.open(QIODevice::WriteOnly | QIODevice::Text))
+    {
+        recordError = "Could not open timelapse.txt: " + record.errorString();
+    }
+    else
     {
         QTextStream out(&record);
-        out << "SeleneWatch sky time-lapse (Feature-36)\n"
+        out << "software: SeleneWatch " << QStringLiteral(SELENEWATCH_VERSION) << "\n"
+            << "kind: sky time-lapse (Feature-36)\n"
             << "started: " << utcText(started) << "\n"
             << "ended: " << utcText(std::chrono::system_clock::now()) << "\n"
             << "end_reason: " << reason << "\n"
@@ -305,6 +321,22 @@ void SkyTimelapse::close(const QString& reason)
                    : QString("timelapse.mp4, %1 fps, stretched for display like the preview's auto-stretch").arg(kVideoFps))
             << "\n";
         if (!ended.problem.isEmpty()) out << "problem: " << ended.problem << "\n";
+        out.flush();
+        if (out.status() != QTextStream::Ok)
+        {
+            record.cancelWriting();
+            recordError = "Could not write timelapse.txt.";
+        }
+        else if (!record.commit())
+        {
+            recordError = "Could not commit timelapse.txt: " + record.errorString();
+        }
+    }
+    if (!recordError.isEmpty())
+    {
+        ended.problem = ended.problem.isEmpty() ? recordError : ended.problem + " " + recordError;
+        std::lock_guard lock(mutex_);
+        status_.problem = ended.problem;
     }
     if (ended_) ended_(ended);
 }
