@@ -181,6 +181,7 @@ private slots:
     void autoTuneOnARealCrescentShowsTheEarthshineHistogram();
     void autoTuneSuggestsTheMinimumPatchForFlashes();
     void theLimbIsMeasuredOnLiveFrames();
+    void theLimbWidthIsAlsoShownInArcseconds();
     void aDragDrawsOnlyWhatWasChosen();
     void sitePresetsSaveLoadAndDelete();
     void siteAndRecordingControls();
@@ -2062,6 +2063,78 @@ void UiTest::theLimbIsMeasuredOnLiveFrames()
     QVERIFY(!QSettings().contains("autotune/limbBox"));
     QVERIFY(!whole->isEnabled());
     window.findChild<QPushButton*>("stopButton")->click();
+}
+
+// Feature-79: a recorded limb blurred to a known width (a disk at 150 ADU
+// on sky at 10, its edge a Gaussian of 1.0 px sigma, 2.35 px FWHM) gives that
+// width; with an image scale it is also shown in arcseconds, for
+// information, in the result and the flash width.
+void UiTest::theLimbWidthIsAlsoShownInArcseconds()
+{
+    QTemporaryDir dir;
+    QSettings().remove("autotune");
+    const QString recording = dir.filePath("limb.ser");
+    {
+        QFile file(recording);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        std::mt19937 random(79);
+        std::normal_distribution<double> noise(0, 1);
+        Frame frame;
+        frame.width = 160;
+        frame.height = 120;
+        frame.data.resize(160 * 120);
+        frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::seconds{1700000000};
+        QString error;
+        SerWriter writer(file);
+        for (int i = 0; i < 200; ++i)
+        {
+            for (int y = 0; y < 120; ++y)
+                for (int x = 0; x < 160; ++x)
+                {
+                    // Lit inside a radius of 45 px round (80, 60).
+                    const double d = 45 - std::hypot(x - 80, y - 60);
+                    const double lit = 0.5 * (1 + std::erf(d / std::sqrt(2.0)));
+                    frame.data[static_cast<size_t>(y) * 160 + x] =
+                        static_cast<uint8_t>(std::clamp(std::round(10 + 140 * lit + noise(random)), 0.0, 255.0));
+                }
+            if (i == 0) QVERIFY2(writer.start(frame, "TEST: drawn limb", error), qPrintable(error));
+            QVERIFY2(writer.append(frame, error), qPrintable(error));
+            frame.timestamp += std::chrono::milliseconds{33};
+            ++frame.frameIndex;
+        }
+        QVERIFY2(writer.finish(error), qPrintable(error));
+    }
+    MainWindow window(nullptr, dir.filePath("out"));
+    window.selectRecording(recording);
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("fileLabel")->text().contains("200 frames, "), 4000);
+    chooseWatch(window, Watch::MoonFlashes);
+    ObservingSite site;
+    site.focalLengthMm = 1196;
+    site.pixelSizeUm = 2.9; // 0.50″ per pixel
+    window.applySite(site, false, "pool.ntp.org");
+    window.findChild<QPushButton*>("autoTuneButton")->click();
+    auto* panel = window.findChild<AutoTunePanel*>();
+    auto* measure = panel->findChild<QPushButton*>("autoTuneMeasureLimb");
+    auto* result = panel->findChild<QLabel*>("autoTuneLimbResult");
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(measure->isEnabled(), 5000);
+    measure->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(result->text().startsWith("Measured on the limb at ") || result->text().startsWith("Not measured"),
+        qPrintable(result->text()), 40000);
+    QVERIFY2(result->text().startsWith("Measured on the limb at "), qPrintable(result->text()));
+    const QRegularExpression pixels("a point of light is ([0-9.]+) px wide"), arcsec("That is about ([0-9.]+)″ of seeing "
+        "\\(median [0-9.]+″\\) at 0\\.50″ per pixel\\.");
+    const auto inPixels = pixels.match(result->text()), inArcsec = arcsec.match(result->text());
+    QVERIFY2(inPixels.hasMatch() && inArcsec.hasMatch(), qPrintable(result->text()));
+    // The width drawn, and the arcseconds are the pixels at the scale (both
+    // rounded to 0.1).
+    QVERIFY2(std::abs(inPixels.captured(1).toDouble() - 2.35) <= 0.2, qPrintable(result->text()));
+    QVERIFY(std::abs(inArcsec.captured(1).toDouble() - 0.5 * inPixels.captured(1).toDouble()) <= 0.06);
+    QVERIFY2(result->text().contains(" Used for the flash width"), qPrintable(result->text()));
+    QVERIFY2(panel->findChild<QLabel*>("autoTuneFlashWidth")->text().contains("measured on the limb; about "),
+        qPrintable(panel->findChild<QLabel*>("autoTuneFlashWidth")->text()));
+    if (auto* stop = window.findChild<QPushButton*>("stopButton"); stop->isEnabled()) stop->click();
 }
 
 // Feature-30: for flashes, auto-tune measures the footprint of a flash just

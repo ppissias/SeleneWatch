@@ -977,8 +977,10 @@ void MainWindow::updateFlashWidth()
     const auto scale = tuneImageScale(pixelFromCamera);
     QString text;
     if (measuredWidth_)
-        text = QString("A flash is about %1 px wide (measured on the %2).").arg(width.pixels, 0, 'f', 1)
-            .arg(QString::fromStdString(measuredWidth_->source) == "star" ? "stars" : "limb");
+        text = QString("A flash is about %1 px wide (measured on the %2%3).").arg(width.pixels, 0, 'f', 1)
+            .arg(QString::fromStdString(measuredWidth_->source) == "star" ? "stars" : "limb")
+            .arg(scale ? QString("; about %1″ at %2″ per pixel").arg(width.pixels * *scale, 0, 'f', 1).arg(*scale, 0, 'f', 2)
+                       : QString());
     else if (width.fromSeeing)
         text = QString("A flash is about %1 px wide (%2″ seeing at %3″ per pixel%4).").arg(width.pixels, 0, 'f', 1)
             .arg(autoTunePanel_->seeingArcsec(), 0, 'f', 1).arg(*scale, 0, 'f', 2)
@@ -1081,21 +1083,35 @@ void MainWindow::finishLimbMeasurement()
         .arg(run.box->x()).arg(run.box->y()) : QString("on the whole frame");
     const QString region = run.box ? QString("%1,%2,%3,%4").arg(run.box->x()).arg(run.box->y()).arg(run.box->width())
         .arg(run.box->height()) : QString("frame");
+    // Feature-79, for information: the width in arcseconds, when the image
+    // scale is known (Settings → Site and instrument, or the camera's pixel).
+    bool pixelFromCamera = false;
+    const auto scale = tuneImageScale(pixelFromCamera);
     if (summary)
     {
         const int edges = run.edges / static_cast<int>(run.widths.size());
+        const QString seeing = scale
+            ? QString(" That is about %1″ of seeing (median %2″) at %3″ per pixel.").arg(summary->lowerQuartile * *scale, 0, 'f', 1)
+                  .arg(summary->median * *scale, 0, 'f', 1).arg(*scale, 0, 'f', 2)
+                  .replace("per pixel.", pixelFromCamera ? "per pixel, with the pixel size the camera reports." : "per pixel.")
+            : QString(" Enter the focal length and pixel size in Settings → Site and instrument to see it in arcseconds.");
         measuredWidth_ = PointWidth{summary->lowerQuartile, "limb",
             QString("limb at %1 UTC %6, lower quartile of %2 frames, median %3 px, upper quartile %4 px, %5 stretches of "
-                    "limb per frame").arg(at).arg(summary->frames).arg(summary->median, 0, 'f', 2)
-                .arg(summary->upperQuartile, 0, 'f', 2).arg(edges).arg(where).toStdString()};
+                    "limb per frame%7").arg(at).arg(summary->frames).arg(summary->median, 0, 'f', 2)
+                .arg(summary->upperQuartile, 0, 'f', 2).arg(edges).arg(where)
+                .arg(scale ? QString(", about %1 arcsec at %2 arcsec per pixel").arg(summary->lowerQuartile * *scale, 0, 'f', 1)
+                                 .arg(*scale, 0, 'f', 2) : QString()).toStdString()};
         limbResult_ = QString("Measured on the limb at %1 UTC, %5: a point of light is %2 px wide (the sharper quarter of %3 "
                               "frames; median %4 px). Used for the flash width and the flash clips' sharpness test. "
                               "Circles on the preview show the stretches of limb the last frame used.")
             .arg(at).arg(summary->lowerQuartile, 0, 'f', 1).arg(summary->frames).arg(summary->median, 0, 'f', 1).arg(where);
+        limbResult_.insert(limbResult_.indexOf(" Used for the flash width"), seeing);
         session_->logAutoTune(QString("%1 point_width source=limb fwhm_px=%2 median_px=%3 upper_quartile_px=%4 frames=%5 "
-                                      "tried=%6 stretches_per_frame=%7 region=%8\n").arg(utcText(std::chrono::system_clock::now()))
+                                      "tried=%6 stretches_per_frame=%7 region=%8%9\n").arg(utcText(std::chrono::system_clock::now()))
             .arg(summary->lowerQuartile, 0, 'f', 2).arg(summary->median, 0, 'f', 2).arg(summary->upperQuartile, 0, 'f', 2)
-            .arg(summary->frames).arg(run.frames).arg(edges).arg(region));
+            .arg(summary->frames).arg(run.frames).arg(edges).arg(region)
+            .arg(scale ? QString(" fwhm_arcsec=%1 arcsec_per_px=%2").arg(summary->lowerQuartile * *scale, 0, 'f', 2)
+                             .arg(*scale, 0, 'f', 3) : QString()));
         updateFlashWidth();
     }
     else
