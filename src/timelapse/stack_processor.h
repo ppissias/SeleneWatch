@@ -39,20 +39,6 @@ struct RawBurstFrame
     FramePtr rawFullFrame;
 };
 
-// Single frame extracted, optionally debayered/cropped, and scored for burst stacking.
-struct PreparedBurstFrame
-{
-    uint64_t frameIndex{0};
-    std::chrono::system_clock::time_point timestamp{};
-    int width{0};
-    int height{0};
-    int channels{1};
-    double rawMaxAdu{255.0};
-    std::vector<float> pixels; // Planar [W*H*channels], normalized [0, 1]
-    double sharpness{0};
-    double targetBrightness{0};
-};
-
 // Outcome of aligning and sigma-clipping one burst of frames into a linear
 // 32-bit float FITS stack, together with its valid overlap rectangle.
 struct BurstStackResult
@@ -91,19 +77,9 @@ struct SessionAlignResult
     const std::optional<QRect>& cropRoi = {},
     const std::optional<QRect>& qualityRoi = {});
 
-// Converts raw camera/file Frame into normalized linear float (debayering colour
-// sensors in v1), crops to cropRoi if set, and computes brightness-normalized
-// sharpness and target foreground brightness on qualityRoi.
-[[nodiscard]] PreparedBurstFrame prepareBurstFrame(const Frame& raw,
-    const std::optional<QRect>& cropRoi = {},
-    const std::optional<QRect>& qualityRoi = {});
-
 // Two-pass apodized subpixel phase-correlation alignment and sigma-clipped
 // floating-point averaging over kept burst frames (<= 200). Fixed camera
 // bursts average samples at their original coordinates.
-[[nodiscard]] BurstStackResult stackBurst(const std::vector<PreparedBurstFrame>& kept,
-    const std::optional<QRect>& alignRoi = {},
-    std::atomic<bool>* cancel = nullptr);
 [[nodiscard]] BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
     const std::optional<QRect>& alignRoi = {},
     std::atomic<bool>* cancel = nullptr,

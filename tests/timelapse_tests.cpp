@@ -755,7 +755,9 @@ void TimelapseTests::debayerBayerPatternsAndNormalizedSharpness()
         return f;
     };
 
-    const auto rggb = prepareBurstFrame(*makeBayerFrame(BayerPattern::RGGB, 220, 20, 45));
+    const auto red = stackBurst({captureRawBurstFrame(*makeBayerFrame(BayerPattern::RGGB, 220, 20, 45))}, {}, nullptr, false);
+    QVERIFY2(red.ok, qPrintable(red.error));
+    const auto& rggb = red.stack;
     QCOMPARE(rggb.channels, 3);
     const size_t plane = 32 * 32;
     const size_t mid = 16 * 32 + 16;
@@ -763,7 +765,9 @@ void TimelapseTests::debayerBayerPatternsAndNormalizedSharpness()
     QVERIFY(rggb.pixels[plane + mid] < 0.2f);      // G
     QVERIFY(rggb.pixels[2 * plane + mid] < 0.3f);  // B
 
-    const auto bggr = prepareBurstFrame(*makeBayerFrame(BayerPattern::BGGR, 40, 20, 220));
+    const auto blue = stackBurst({captureRawBurstFrame(*makeBayerFrame(BayerPattern::BGGR, 40, 20, 220))}, {}, nullptr, false);
+    QVERIFY2(blue.ok, qPrintable(blue.error));
+    const auto& bggr = blue.stack;
     QCOMPARE(bggr.channels, 3);
     QVERIFY(bggr.pixels[mid] < 0.3f);              // R
     QVERIFY(bggr.pixels[plane + mid] < 0.2f);      // G
@@ -773,9 +777,9 @@ void TimelapseTests::debayerBayerPatternsAndNormalizedSharpness()
     // while cleanly rejecting genuinely blurred seeing.
     const auto field = makeLunarCraterField(128, 128);
     const auto blurred = gaussianBlur3x3(field, 128, 128, 8);
-    const auto sharpRef = prepareBurstFrame(*makeMono16Frame(128, 128, field, 1, utcPoint(0), 1.0));
-    const auto sharpDim = prepareBurstFrame(*makeMono16Frame(128, 128, field, 2, utcPoint(0), 0.5));
-    const auto blurRef = prepareBurstFrame(*makeMono16Frame(128, 128, blurred, 3, utcPoint(0), 1.0));
+    const auto sharpRef = captureRawBurstFrame(*makeMono16Frame(128, 128, field, 1, utcPoint(0), 1.0));
+    const auto sharpDim = captureRawBurstFrame(*makeMono16Frame(128, 128, field, 2, utcPoint(0), 0.5));
+    const auto blurRef = captureRawBurstFrame(*makeMono16Frame(128, 128, blurred, 3, utcPoint(0), 1.0));
 
     QVERIFY(sharpRef.sharpness > 0.0);
     const double dimRatio = sharpDim.sharpness / sharpRef.sharpness;
@@ -788,7 +792,7 @@ void TimelapseTests::twoPassPhaseCorrelationAndSigmaClipping()
 {
     const int w = 128, h = 128;
     const auto refField = makeLunarCraterField(w, h);
-    std::vector<PreparedBurstFrame> kept;
+    std::vector<RawBurstFrame> kept;
     const std::vector<std::pair<double, double>> shifts{
         {0.0, 0.0}, {1.25, -0.75}, {-2.1, 1.4}, {0.8, 2.2}, {-1.6, -1.8},
         {2.4, 0.5}, {-0.9, 1.9}, {1.7, -2.1}, {-2.3, -0.4}, {0.4, -1.1}
@@ -808,7 +812,7 @@ void TimelapseTests::twoPassPhaseCorrelationAndSigmaClipping()
             warped[static_cast<size_t>(hy) * w + hx] = 1.0f;
         }
         auto f = makeMono16Frame(w, h, warped, i, utcPoint(static_cast<int>(i)));
-        kept.push_back(prepareBurstFrame(*f));
+        kept.push_back(captureRawBurstFrame(*f));
     }
 
     const BurstStackResult stacked = stackBurst(kept);
@@ -993,9 +997,9 @@ void TimelapseTests::fixedCameraPreservesSceneMovementAndBrightness()
     const auto files = stacks.entryList({"*.fits"}, QDir::Files, QDir::Name);
     QCOMPARE(files.size(), 2);
     QString error;
-    const auto a = prepareBurstFrame(*first);
-    const auto b = prepareBurstFrame(*second);
-    const auto c = prepareBurstFrame(*third);
+    const auto sample = [](const FramePtr& frame, size_t i) {
+        return (frame->data[2 * i] | (frame->data[2 * i + 1] << 8)) / 65535.0f;
+    };
     for (int i = 0; i < files.size(); ++i)
     {
         FitsImage stack;
@@ -1010,7 +1014,7 @@ void TimelapseTests::fixedCameraPreservesSceneMovementAndBrightness()
         QCOMPARE(stack.height, height);
         for (size_t pixel = 0; pixel < stack.pixels.size(); ++pixel)
         {
-            const float expected = i == 0 ? (a.pixels[pixel] + b.pixels[pixel]) * 0.5f : c.pixels[pixel];
+            const float expected = i == 0 ? (sample(first, pixel) + sample(second, pixel)) * 0.5f : sample(third, pixel);
             QVERIFY(std::abs(stack.pixels[pixel] - expected) < 1e-6f);
         }
     }
@@ -1043,7 +1047,7 @@ void TimelapseTests::fixedCameraPreservesSceneMovementAndBrightness()
     const size_t centre = static_cast<size_t>(height / 2) * width + width / 2;
     uint16_t code = 0;
     std::memcpy(&code, darker.data.data() + centre * sizeof(code), sizeof(code));
-    QVERIFY(std::abs(code / 65535.0 - c.pixels[centre]) < 2.0 / 65535.0);
+    QVERIFY(std::abs(code / 65535.0 - sample(third, centre)) < 2.0 / 65535.0);
 
     const QDir raw(output.filePath("raw"));
     const auto bursts = raw.entryList({"*.ser"}, QDir::Files, QDir::Name);
@@ -2112,6 +2116,22 @@ void TimelapseTests::bayerGrbgGbrgAnd12BitHighAlignedStacking()
 
     const size_t plane = 40 * 40;
     const size_t mid = 20 * 40 + 20;
+
+    // An odd crop must preserve the sensor's colour phase through padding.
+    {
+        const auto raw = captureRawBurstFrame(*makeBayer(BayerPattern::GRBG, 230, 30, 50), QRect(5, 7, 17, 15));
+        const auto result = stackBurst({raw}, {}, nullptr, false);
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(result.stack.width, 17);
+        QCOMPARE(result.stack.height, 15);
+        QCOMPARE(result.stack.channels, 3);
+        for (size_t i = 0; i < 17 * 15; ++i)
+        {
+            QVERIFY(result.stack.pixels[i] > 0.75f);
+            QVERIFY(result.stack.pixels[17 * 15 + i] < 0.2f);
+            QVERIFY(result.stack.pixels[2 * 17 * 15 + i] < 0.25f);
+        }
+    }
 
     // Verify GRBG through captureRawBurstFrame -> stackBurst (worker debayer path).
     {

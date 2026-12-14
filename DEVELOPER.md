@@ -311,6 +311,10 @@ See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the license analysis 
 
 With the ToupTek SDK enabled, the `touptek` suite loads a test-only DLL by explicit path to exercise orientation failure after a successful open. The next open checks that the real adapter closed the handle exactly once. The test DLL is excluded from installation.
 
+### Time-lapse capture and processing
+
+`RawBurstFrame` is the only burst input. The source scores a sampled region, using green sites on Bayer sensors. The stacker converts selected raw crops to linear floats, debayers with the original sensor phase and stacks at fixed or aligned coordinates.
+
 ### Monitoring folders and nightly reports
 
 Before arming Monitoring, the context thread reserves a watch directory with `createUniqueOutputFolder`, the same helper the recorder uses. It releases the request lock during disk access so Preview can continue. The source checks for a camera edit at the next frame or idle checkpoint before using the prepared path. A cancelled request releases only an empty directory. A camera restart within a watch reuses its folder. The sky time-lapse writer creates its subfolder as its first queued job. Failure there stops only the optional time-lapse output. A terminal frame or journal failure drains pending frames without writing them and keeps the finish request. If a PNG was saved before its journal entry failed, the problem record preserves the entry and the writer leaves the PNG in place.

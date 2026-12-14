@@ -8,7 +8,7 @@ When an item is completed, move its whole section, unchanged, to [Completed](#co
 
 ## Pending work
 
-**Implementation order approved by the maintainer (recorded 15 December 2026).** Design-4 was completed in `2d4d531`. Design-5 followed in two commits, separating folder preparation from the other four fixes. Next, migrate the burst tests in Design-9 before changing capture in Design-6 items 1–2. Follow with Design-8, Design-7, Design-6 item 3 and Design-10. The image-scale decision under Design-7 supersedes the earlier Site-first recommendation.
+**Implementation order approved by the maintainer (recorded 15 December 2026).** Design-4, Design-5 and Design-9 are complete. Continue with Design-6 items 1 and 2, Design-8, Design-7, Design-6 item 3 and Design-10.
 
 | ID | Change | Size |
 | --- | --- | --- |
@@ -16,7 +16,6 @@ When an item is completed, move its whole section, unchanged, to [Completed](#co
 | [Design-6](#design-6-zero-copy-frame-handoff-and-bounded-memory-in-time-lapse-and-resharpendialog) | Zero-copy frame handoff and bounded memory in time-lapse and `ResharpenDialog` | Medium–Large |
 | [Design-7](#design-7-single-owner-for-persisted-settings-theme-state-and-image-scale) | Single owner for persisted settings, theme state and image scale | Medium |
 | [Design-8](#design-8-one-implementation-for-sampling-frame-helpers-glare-margin-folders-batch-schema-and-unicode-map-loading) | One implementation for sampling, `Frame` helpers, glare margin, folders, batch schema and Unicode map loading | Medium |
-| [Design-9](#design-9-remove-duplicate-preparedburstframe-pipeline) | Remove duplicate `PreparedBurstFrame` pipeline and test the live `RawBurstFrame` path | Small–Medium |
 | [Design-10](#design-10-remove-verified-dead-code-and-fix-stale-header-comments) | Remove verified dead code and fix stale/contradictory header comments | Small |
 
 ### Design-3. One flow for the camera panels that load the observer's DLL
@@ -110,21 +109,6 @@ Six Principle-5 / Principle-4 duplications where concrete drift or platform bugs
 4. **Folders.** Design-5 moved the retry loop to [createUniqueOutputFolder](src/recording/output_paths.cpp) for recordings and watch folders. Extend it to the remaining callers. Separate ensuring an existing parent for journals from claiming a fresh child with `mkdir` for sessions, clips, recordings and exports. Preserve suffixes and retry only collisions for the child. Keep sleeps off the source thread as in Design-5.
 5. **Batch.** Keep `normalizePathKey` and one file identity and K-row reader/writer in `recording/`. Share those fields across the dialog, reports and `--k-from`. Leave full report and resume policy in the CLI. [The CLI accepts legacy rows without status](src/cli/cli_runner.cpp#L495-L525) while [the dialog expects success](src/ui/batch_scan_dialog.cpp#L692-L723). Preserve that distinction and test a dialog-written file, a legacy file and changed size or modification time.
 6. **Maps.** Read bytes with `QFile` and decode with `cv::imdecode`, checking for empty or corrupt input. Keep grayscale albedo and unchanged 16-bit DEM. [TIFF import](src/display/lunar_atlas.cpp#L606-L626) needs its own page checks. Compare map loading from ASCII and non-ASCII paths.
-
-### Design-9. Remove duplicate `PreparedBurstFrame` pipeline
-
-*Proposed on 14 December 2026 following the codebase audit (at commit `8438dc7`). Pending review.*
-
-[src/timelapse/stack_processor.h](src/timelapse/stack_processor.h#L43-L54), [L97-L106](src/timelapse/stack_processor.h#L97-L106) and [src/timelapse/stack_processor.cpp](src/timelapse/stack_processor.cpp#L22-L40), [L113-L127](src/timelapse/stack_processor.cpp#L113-L127), [L527-L638](src/timelapse/stack_processor.cpp#L527-L638), [L1270-L1285](src/timelapse/stack_processor.cpp#L1270-L1285) keep a ~150-line parallel pipeline (`PreparedBurstFrame`, `prepareBurstFrame`, `burstFrameToMat`, `stackBurst(PreparedBurstFrame)`, `maxCodeFor`/`shiftFor`) duplicating the live production pipeline (`RawBurstFrame`, `captureRawBurstFrame`, `rawBurstFrameToMat`, `stackBurst(RawBurstFrame)`, `maxCodeForRaw`/`shiftForRaw`). Zero production callers exist in `src/` or `tools/` — only `tests/timelapse_tests.cpp` calls it, so tests exercise a different code path than live captures (Principles 3 & 5).
-
-**Proposed change.** Migrate `tests/timelapse_tests.cpp` to `captureRawBurstFrame` / `stackBurst(RawBurstFrame)` and delete `PreparedBurstFrame`, `prepareBurstFrame`, `burstFrameToMat`, the `PreparedBurstFrame` `stackBurst` overload, and the duplicate `maxCodeFor`/`shiftFor` helpers.
-
-**Checks.** Full `timelapse` suite passing against the live `RawBurstFrame` path.
-
-**Review (14 December 2026). Adopt before the burst changes in Design-6, with a correction to the deletion list.** Keep `RawBurstFrame` as the sole input. [Both overloads](src/timelapse/stack_processor.cpp#L1270-L1304) already share the stacking algorithm. The divergence is in preparation, scoring and conversion. Live scoring samples the source while [the test path](src/timelapse/stack_processor.cpp#L608-L626) scores full-resolution luminance.
-
-- Migrate [colour, sharpness and clipping tests](tests/timelapse_tests.cpp#L570-L634) to raw capture and stacking. Check colour planes on the resulting stack. Extend the [existing raw tests](tests/timelapse_tests.cpp#L1928-L1973) with odd-origin Bayer crops. For the [fixed-camera average](tests/timelapse_tests.cpp#L808-L825), derive expected values directly from the known Mono16 inputs so a conversion bug cannot affect both sides.
-- **Deleting both frame helpers as proposed breaks the build.** Live capture calls [maxCodeFor](src/timelapse/stack_processor.cpp#L393) and [shiftFor](src/timelapse/stack_processor.cpp#L476). Keep the [field-based versions](src/timelapse/stack_processor.cpp#L32-L40) as the single implementation for capture and worker conversion, shared with Design-8. Switch those callers first, then delete the unused wrappers and prepared path.
 
 ### Design-10. Remove verified dead code and fix stale header comments
 
@@ -312,3 +296,22 @@ Five state-ownership, resource-leak and frame-path bugs (Principle 2 & PROJECT_D
 **Outcome.** The writer now stops accepting frames and removes queued frames on a terminal error. It records how many were left unwritten and retains the finish request. If `frames.txt` fails after a PNG save, the error includes the filename and the original frame entry, including timing and test markers. A later error closing the video or writing the summary preserves that information.
 
 **Checks.** [The regression test](tests/timelapse_tests.cpp) queued two different frames and blocked the journal. It failed on the saved samples before the fix. After the fix every row matched the first 16-bit frame, its details reached the summary, and all 47 offscreen Debug time-lapse checks passed.
+
+### Design-9. Remove duplicate `PreparedBurstFrame` pipeline
+
+*Proposed on 14 December 2026 following the codebase audit (at commit `8438dc7`). Pending review.*
+
+[src/timelapse/stack_processor.h](src/timelapse/stack_processor.h#L43-L54), [L97-L106](src/timelapse/stack_processor.h#L97-L106) and [src/timelapse/stack_processor.cpp](src/timelapse/stack_processor.cpp#L22-L40), [L113-L127](src/timelapse/stack_processor.cpp#L113-L127), [L527-L638](src/timelapse/stack_processor.cpp#L527-L638), [L1270-L1285](src/timelapse/stack_processor.cpp#L1270-L1285) keep a ~150-line parallel pipeline (`PreparedBurstFrame`, `prepareBurstFrame`, `burstFrameToMat`, `stackBurst(PreparedBurstFrame)`, `maxCodeFor`/`shiftFor`) duplicating the live production pipeline (`RawBurstFrame`, `captureRawBurstFrame`, `rawBurstFrameToMat`, `stackBurst(RawBurstFrame)`, `maxCodeForRaw`/`shiftForRaw`). Zero production callers exist in `src/` or `tools/` — only `tests/timelapse_tests.cpp` calls it, so tests exercise a different code path than live captures (Principles 3 & 5).
+
+**Proposed change.** Migrate `tests/timelapse_tests.cpp` to `captureRawBurstFrame` / `stackBurst(RawBurstFrame)` and delete `PreparedBurstFrame`, `prepareBurstFrame`, `burstFrameToMat`, the `PreparedBurstFrame` `stackBurst` overload, and the duplicate `maxCodeFor`/`shiftFor` helpers.
+
+**Checks.** Full `timelapse` suite passing against the live `RawBurstFrame` path.
+
+**Review (14 December 2026). Adopt before the burst changes in Design-6, with a correction to the deletion list.** Keep `RawBurstFrame` as the sole input. [Both overloads](src/timelapse/stack_processor.cpp#L1270-L1304) already share the stacking algorithm. The divergence is in preparation, scoring and conversion. Live scoring samples the source while [the test path](src/timelapse/stack_processor.cpp#L608-L626) scores full-resolution luminance.
+
+- Migrate [colour, sharpness and clipping tests](tests/timelapse_tests.cpp#L570-L634) to raw capture and stacking. Check colour planes on the resulting stack. Extend the [existing raw tests](tests/timelapse_tests.cpp#L1928-L1973) with odd-origin Bayer crops. For the [fixed-camera average](tests/timelapse_tests.cpp#L808-L825), derive expected values directly from the known Mono16 inputs so a conversion bug cannot affect both sides.
+- **Deleting both frame helpers as proposed breaks the build.** Live capture calls [maxCodeFor](src/timelapse/stack_processor.cpp#L393) and [shiftFor](src/timelapse/stack_processor.cpp#L476). Keep the [field-based versions](src/timelapse/stack_processor.cpp#L32-L40) as the single implementation for capture and worker conversion, shared with Design-8. Switch those callers first, then delete the unused wrappers and prepared path.
+
+**Outcome (15 December 2026).** Removed the separate float preparation path and callback-based adapter. Raw capture and worker conversion use the same bit-depth helpers. The fixed-camera expectations read original Mono16 samples directly.
+
+**Checks.** Release `timelapse` and `dependency_rules` passed, including all four Bayer phases, an odd-origin padded crop, high alignment, dimming, clipping and fixed-camera averaging.

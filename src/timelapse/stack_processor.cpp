@@ -19,16 +19,6 @@ namespace {
 
 constexpr int kLanczosRadius = 4;
 
-int maxCodeFor(const Frame& frame)
-{
-    return frame.format == PixelFormat::Mono16 ? (1 << std::clamp(frame.significantBits, 1, 16)) - 1 : 255;
-}
-
-int shiftFor(const Frame& frame)
-{
-    return frame.alignment == BitAlignment::High ? std::max(0, 16 - frame.significantBits) : 0;
-}
-
 int maxCodeForRaw(PixelFormat format, int significantBits)
 {
     return format == PixelFormat::Mono16 ? (1 << std::clamp(significantBits, 1, 16)) - 1 : 255;
@@ -107,23 +97,6 @@ FitsImage matToFits(const cv::Mat& m, const FitsMetadata& meta = {})
         }
     }
     return img;
-}
-
-// Read-only view for mono (zero-copy) or direct merge of non-owning plane wrappers for RGB.
-cv::Mat burstFrameToMat(const PreparedBurstFrame& bf)
-{
-    const size_t plane = static_cast<size_t>(bf.width) * bf.height;
-    if (bf.channels == 1)
-        return cv::Mat(bf.height, bf.width, CV_32FC1, const_cast<float*>(bf.pixels.data()));
-    std::vector<cv::Mat> ch(3);
-    for (int c = 0; c < 3; ++c)
-    {
-        ch[c] = cv::Mat(bf.height, bf.width, CV_32FC1,
-            const_cast<float*>(bf.pixels.data() + static_cast<size_t>(c) * plane));
-    }
-    cv::Mat merged;
-    cv::merge(ch, merged);
-    return merged;
 }
 
 // Converts a worker-side RawBurstFrame into normalized float CV_32FC1 or CV_32FC3
@@ -390,7 +363,7 @@ RawBurstFrame captureRawBurstFrame(const Frame& raw,
         return out;
     }
 
-    const int maxCode = maxCodeFor(raw);
+    const int maxCode = maxCodeForRaw(raw.format, raw.significantBits);
     const QRect fullRect(0, 0, raw.width, raw.height);
     const QRect crop = cropRoi ? clampRect(*cropRoi, raw.width, raw.height) : fullRect;
 
@@ -473,7 +446,7 @@ RawBurstFrame captureRawBurstFrame(const Frame& raw,
 
     cv::Mat qPatch(sh, sw, CV_32FC1);
     const float invMax = 1.0f / static_cast<float>(maxCode);
-    const int bitShift = shiftFor(raw);
+    const int bitShift = shiftForRaw(raw.alignment, raw.significantBits);
     if (raw.format == PixelFormat::RGB888)
     {
         for (int py = 0; py < sh; ++py)
@@ -524,134 +497,23 @@ RawBurstFrame captureRawBurstFrame(const Frame& raw,
     return out;
 }
 
-PreparedBurstFrame prepareBurstFrame(const Frame& raw,
-    const std::optional<QRect>& cropRoi,
-    const std::optional<QRect>& qualityRoi)
-{
-    PreparedBurstFrame out;
-    if (raw.width <= 0 || raw.height <= 0 || bytesPerPixel(raw.format) == 0
-        || raw.data.size() != frameBytes(raw.width, raw.height, raw.format))
-    {
-        return out;
-    }
-
-    const int maxCode = maxCodeFor(raw);
-    const QRect fullRect(0, 0, raw.width, raw.height);
-    const QRect crop = cropRoi ? clampRect(*cropRoi, raw.width, raw.height) : fullRect;
-
-    cv::Mat colorOrGray;
-    if (raw.format == PixelFormat::RGB888)
-    {
-        const cv::Mat full(raw.height, raw.width, CV_8UC3, const_cast<uint8_t*>(raw.data.data()));
-        const cv::Mat sub = full(cv::Rect(crop.x(), crop.y(), crop.width(), crop.height()));
-        sub.convertTo(colorOrGray, CV_32FC3, 1.0 / 255.0);
-    }
-    else if (raw.bayer != BayerPattern::None)
-    {
-        const int code = bayerToCvRgbCode(raw.bayer);
-        // Keep even top-left coordinates and a small margin before debayering so Bayer phase is preserved.
-        const int pad = 4;
-        const int ex0 = std::max(0, (crop.x() - pad) & ~1);
-        const int ey0 = std::max(0, (crop.y() - pad) & ~1);
-        const int ex1 = std::min(raw.width, (crop.x() + crop.width() + pad + 1) & ~1);
-        const int ey1 = std::min(raw.height, (crop.y() + crop.height() + pad + 1) & ~1);
-        const int ew = ex1 - ex0;
-        const int eh = ey1 - ey0;
-
-        cv::Mat debayered;
-        if (raw.format == PixelFormat::Mono8)
-        {
-            const cv::Mat full(raw.height, raw.width, CV_8UC1, const_cast<uint8_t*>(raw.data.data()));
-            const cv::Mat bayerSub = full(cv::Rect(ex0, ey0, ew, eh));
-            cv::demosaicing(bayerSub, debayered, code);
-            debayered.convertTo(debayered, CV_32FC3, 1.0 / maxCode);
-        }
-        else
-        {
-            const int bitShift = shiftFor(raw);
-            cv::Mat bayerSub(eh, ew, CV_16UC1);
-            const auto* src = reinterpret_cast<const uint16_t*>(raw.data.data());
-            for (int y = 0; y < eh; ++y)
-            {
-                uint16_t* dstRow = bayerSub.ptr<uint16_t>(y);
-                const uint16_t* srcRow = src + static_cast<size_t>(ey0 + y) * raw.width + ex0;
-                for (int x = 0; x < ew; ++x)
-                    dstRow[x] = static_cast<uint16_t>(srcRow[x] >> bitShift);
-            }
-            cv::demosaicing(bayerSub, debayered, code);
-            debayered.convertTo(debayered, CV_32FC3, 1.0 / maxCode);
-        }
-        const cv::Rect inner(crop.x() - ex0, crop.y() - ey0, crop.width(), crop.height());
-        colorOrGray = debayered(inner).clone();
-    }
-    else if (raw.format == PixelFormat::Mono8)
-    {
-        const cv::Mat full(raw.height, raw.width, CV_8UC1, const_cast<uint8_t*>(raw.data.data()));
-        const cv::Mat sub = full(cv::Rect(crop.x(), crop.y(), crop.width(), crop.height()));
-        sub.convertTo(colorOrGray, CV_32FC1, 1.0 / maxCode);
-    }
-    else
-    {
-        const int bitShift = shiftFor(raw);
-        colorOrGray = cv::Mat(crop.height(), crop.width(), CV_32FC1);
-        const auto* src = reinterpret_cast<const uint16_t*>(raw.data.data());
-        const float inv = 1.0f / static_cast<float>(maxCode);
-        for (int y = 0; y < crop.height(); ++y)
-        {
-            float* dstRow = colorOrGray.ptr<float>(y);
-            const uint16_t* srcRow = src + static_cast<size_t>(crop.y() + y) * raw.width + crop.x();
-            for (int x = 0; x < crop.width(); ++x)
-                dstRow[x] = static_cast<float>(srcRow[x] >> bitShift) * inv;
-        }
-    }
-
-    const cv::Mat lum = matLuminance(colorOrGray);
-    QRect qRoi(0, 0, crop.width(), crop.height());
-    if (qualityRoi)
-    {
-        const QRect shifted = qualityRoi->translated(-crop.x(), -crop.y());
-        qRoi = clampRect(shifted, crop.width(), crop.height());
-    }
-    const cv::Mat qPatch = lum(cv::Rect(qRoi.x(), qRoi.y(), qRoi.width(), qRoi.height()));
-    double targetBrightness = 0;
-    const cv::Mat fgMask = targetForegroundMask(qPatch, &targetBrightness);
-
-    cv::Mat smoothed, lap;
-    cv::GaussianBlur(qPatch, smoothed, cv::Size(5, 5), 1.0);
-    cv::Laplacian(smoothed, lap, CV_32F, 3);
-    cv::Mat lapSq = lap.mul(lap);
-    const double rawSharpness = cv::mean(lapSq, fgMask)[0];
-    constexpr double kSharpnessBrightnessFloorSq = 0.004;
-    const double normSharpness = rawSharpness / (targetBrightness * targetBrightness + kSharpnessBrightnessFloorSq);
-
-    const FitsImage packed = matToFits(colorOrGray);
-    out.frameIndex = raw.frameIndex;
-    out.timestamp = raw.timestamp;
-    out.width = packed.width;
-    out.height = packed.height;
-    out.channels = packed.channels;
-    out.rawMaxAdu = maxCode;
-    out.pixels = std::move(packed.pixels);
-    out.sharpness = normSharpness;
-    out.targetBrightness = targetBrightness;
-    return out;
-}
-
-namespace {
-
-BurstStackResult stackBurstImpl(size_t count, int w, int h, int ch, double rawMaxAdu,
-    const std::function<double(size_t)>& sharpnessOf,
-    const std::function<cv::Mat(size_t)>& matOf,
+BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
     const std::optional<QRect>& alignRoi,
     std::atomic<bool>* cancel,
     bool alignFrames)
 {
     BurstStackResult result;
+    const size_t count = kept.size();
     if (count == 0)
     {
         result.error = "no frames in burst";
         return result;
     }
+    const auto& first = kept.front();
+    const int w = first.width, h = first.height;
+    const int ch = (first.format == PixelFormat::RGB888 || first.bayer != BayerPattern::None) ? 3 : 1;
+    const double rawMaxAdu = first.rawMaxAdu;
+    const auto matOf = [&](size_t i) { return rawBurstFrameToMat(kept[i]); };
     if (w <= 0 || h <= 0)
     {
         result.error = "invalid burst frame size";
@@ -688,7 +550,7 @@ BurstStackResult stackBurstImpl(size_t count, int w, int h, int ch, double rawMa
         std::vector<size_t> order(count);
         std::iota(order.begin(), order.end(), 0);
         std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-            return sharpnessOf(a) > sharpnessOf(b);
+            return kept[a].sharpness > kept[b].sharpness;
         });
         const QRect roi = alignRoi ? clampRect(*alignRoi, w, h) : QRect(0, 0, w, h);
         cvRoi = cv::Rect(roi.x(), roi.y(), roi.width(), roi.height());
@@ -820,6 +682,8 @@ BurstStackResult stackBurstImpl(size_t count, int w, int h, int ch, double rawMa
     result.ok = true;
     return result;
 }
+
+namespace {
 
 // Marks pixels strictly outside border-connected exact-zero warp margins as valid (255).
 // Preserves interior dark shadows and leaves frames with >35% dark sky (e.g. planets or
@@ -1266,42 +1130,6 @@ SessionAlignResult alignMoonEcc(const cv::Mat& srcMat, const cv::Mat& refMat,
 }
 
 } // namespace
-
-BurstStackResult stackBurst(const std::vector<PreparedBurstFrame>& kept,
-    const std::optional<QRect>& alignRoi,
-    std::atomic<bool>* cancel)
-{
-    if (kept.empty())
-    {
-        BurstStackResult res;
-        res.error = "no frames in burst";
-        return res;
-    }
-    return stackBurstImpl(kept.size(), kept.front().width, kept.front().height,
-        kept.front().channels, kept.front().rawMaxAdu,
-        [&](size_t i) { return kept[i].sharpness; },
-        [&](size_t i) { return burstFrameToMat(kept[i]); },
-        alignRoi, cancel, true);
-}
-
-BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
-    const std::optional<QRect>& alignRoi,
-    std::atomic<bool>* cancel,
-    bool alignFrames)
-{
-    if (kept.empty())
-    {
-        BurstStackResult res;
-        res.error = "no frames in burst";
-        return res;
-    }
-    const int ch = (kept.front().format == PixelFormat::RGB888 || kept.front().bayer != BayerPattern::None) ? 3 : 1;
-    return stackBurstImpl(kept.size(), kept.front().width, kept.front().height,
-        ch, kept.front().rawMaxAdu,
-        [&](size_t i) { return kept[i].sharpness; },
-        [&](size_t i) { return rawBurstFrameToMat(kept[i]); },
-        alignRoi, cancel, alignFrames);
-}
 
 SessionAlignResult alignStackToReference(const FitsImage& stack,
     const FitsImage& reference,
