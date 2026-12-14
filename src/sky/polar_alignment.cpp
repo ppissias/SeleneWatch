@@ -240,7 +240,7 @@ QString fieldClearance(const PolarPlan& plan, SkyDirection field)
 }
 } // namespace
 
-SkyDirection rehearsalHomeField(const PolarPlan& plan, double fraction)
+SkyDirection poleHomeField(const PolarPlan& plan, double fraction)
 {
     const Vector home = local({plan.latitude > 0 ? 0. : 180.,std::abs(plan.latitude)});
     const Vector target = local(plan.first);
@@ -248,27 +248,6 @@ SkyDirection rehearsalHomeField(const PolarPlan& plan, double fraction)
     const double size = length(normal);
     if (size < 1e-10) return direction(home);
     return direction(rotate(home,normal*(1/size),fraction*separation(home,target)));
-}
-
-QString checkRehearsalHome(const PolarPlan& plan, Time firstSolve)
-{
-    if (const auto issue = checkPolarPlan(plan,firstSolve); !issue.isEmpty()) return issue;
-    if (sunAltitudeDegrees(plan.latitude,plan.longitude,firstSolve-1min) >= -6 ||
-        sunAltitudeDegrees(plan.latitude,plan.longitude,firstSolve) >= -6)
-        return "Wait until the Sun is more than 6° below the horizon.";
-    // The pole is on the meridian. The simulated fixed-hour-angle
-    // departure remains on the destination side, with no change of pier.
-    const auto home = local(rehearsalHomeField(plan,0));
-    const int steps = std::max(1,int(std::ceil(separation(home,local(plan.first))/0.2)));
-    for (int i = 0; i <= steps; ++i)
-    {
-        const auto v = rehearsalHomeField(plan,double(i)/steps);
-        const auto issue = fieldClearance(plan,v);
-        if (!issue.isEmpty())
-            return QString("Home to view 1 blocked near azimuth %1°, altitude %2°. %3.")
-                .arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1).arg(issue);
-    }
-    return {};
 }
 
 double polarFieldDistance(SkyDirection a, SkyDirection b)
@@ -300,7 +279,7 @@ PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time n
     const int columns = int(std::ceil((hi-lo)/0.14));
     for (int i = 0; i <= rows; ++i)
     {
-        const auto field = rehearsalHomeField(plan,double(i)/rows);
+        const auto field = poleHomeField(plan,double(i)/rows);
         for (int j = 0; j <= columns; ++j)
         {
             const auto v = trialField(field,plan.latitude,std::lerp(lo,hi,double(j)/columns),0s);
@@ -369,39 +348,6 @@ std::optional<double> suggestedPolarStep(PolarPlan plan, Time start)
             plan.step = sign*angle/(plan.extraChecks ? 2. : 1.);
             if (checkPolarRoute(plan,start).isEmpty()) return plan.step;
         }
-    return {};
-}
-
-std::optional<PolarPlan> differentPolarFields(const PolarPlan& plan, std::span<const PolarSample> previous, Time start)
-{
-    if (previous.size() < plan.views()) return {};
-    PolarPlan candidate = plan;
-    for (double offset : {6.,12.,18.,24.,30.})
-    for (double height : {offset,-offset,0.})
-    for (double az : {0.,offset,-offset})
-    for (int direction : {-1,1})
-    {
-        candidate.first = {wrap(plan.first.azimuth+az),plan.first.altitude+height};
-        candidate.step = plan.step*direction;
-        if (candidate.first.altitude < 15 || candidate.first.altitude >= 90) continue;
-        bool different = true;
-        for (int i = 0; i < int(plan.views()) && different; ++i)
-        {
-            const auto dt = i*plan.interval;
-            const auto field = trialField(candidate.first,plan.latitude,i*candidate.step,dt);
-            const auto hint = polarHint(plan,field,start+dt);
-            for (const auto& shot : previous)
-            {
-                const auto& s = shot.solution;
-                if (separation(local({hint.raDeg,hint.decDeg}),local({s.raDeg,s.decDeg})) < 5)
-                {
-                    different = false;
-                    break;
-                }
-            }
-        }
-        if (different && checkPolarRoute(candidate,start).isEmpty()) return candidate;
-    }
     return {};
 }
 

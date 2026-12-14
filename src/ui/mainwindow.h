@@ -421,7 +421,7 @@ private:
     // Session notifications, on the GUI thread.
     void showLatestFrame();
     void solvePreview(const PlateSolveSettings& settings, QWidget* parent, PolarCapture* capture = nullptr);
-    void runPolarAlignment(const PolarPlan& plan, QWidget* parent, bool automatic);
+    void runPolarAlignment(const PolarPlan& plan, QWidget* parent);
     void readMountPosition(HorizonDialog& planner);
     void openPolarAlignment();
     void configurePlateSolving(QWidget* parent);

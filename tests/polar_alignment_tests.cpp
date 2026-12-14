@@ -1,11 +1,13 @@
 #include "ui/polar_alignment_dialog.h"
 #include "ui/polar_projection.h"
-#include "ui/polar_rehearsal_dialog.h"
+#include "ui/polar_visuals.h"
 #include "ui/polar_sequence_dialog.h"
 #include "ui/horizon_dialog.h"
 #include "guiding/guider.h"
 #include "mounts/ascom_mount.h"
+#include "mounts/polar_turn.h"
 #include "recording/event_writer.h"
+#include "scripted_mount.h"
 
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
@@ -22,6 +24,7 @@
 #include <cmath>
 #include <numbers>
 #include <random>
+#include <set>
 
 namespace {
 using namespace std::chrono;
@@ -70,7 +73,7 @@ std::vector<PolarSample> observations(bool south = false)
 }
 } // namespace
 
-// Geometry, rejection and manual workflow against fixed independent solves.
+// Geometry, rejection and the run and adjustment windows against fixed independent solves.
 class PolarTest : public QObject
 {
     Q_OBJECT
@@ -300,12 +303,6 @@ private slots:
         for (bool south : {false,true})
         {
             auto plan = balcony(south);
-            auto previous = observations(south);
-            previous.resize(3);
-            const auto alternative = differentPolarFields(plan,previous,start+5min);
-            QVERIFY(alternative);
-            QVERIFY(checkPolarRoute(*alternative,start+5min).isEmpty());
-            QVERIFY(!differentPolarFields(plan,previous,start+12h));
             const auto suggested = suggestedPolarStep(plan,start);
             QVERIFY(suggested && std::abs(*suggested) >= 15);
             plan.step = *suggested;
@@ -346,74 +343,22 @@ private slots:
         }
     }
 
-    void homeAndApprovals()
+    // The run checks pole home and its route along this great circle.
+    void poleHomePath()
     {
-        const auto start = observations()[0].utc;
         for (bool south : {false,true})
         {
-            auto plan = balcony(south);
-            QVERIFY(!checkRehearsalHome(plan,start).isEmpty());
-            plan.horizon = {};
-            QVERIFY2(checkRehearsalHome(plan,start).isEmpty(),qPrintable(checkRehearsalHome(plan,start)));
-            const auto midway = rehearsalHomeField(plan,0.5);
-            plan.horizon.sectors.push_back({midway.azimuth,midway.azimuth+0.01});
-            QVERIFY(checkPolarRoute(plan,start).isEmpty());
-            QVERIFY(checkRehearsalHome(plan,start).contains("blocked"));
-        }
-        for (int stopAt : {0,1,2,3,5})
-        {
-            auto plan = balcony();
-            plan.horizon = {};
-            if (stopAt == 5)
-            {
-                plan.extraChecks = true;
-                plan.step /= 2;
-                plan.interval = 1min;
-                plan.air = {};
-            }
-            PolarRehearsalDialog dialog(plan,start,nullptr);
-            dialog.show();
-            auto* run = dialog.findChild<QPushButton*>("startRehearsal");
-            auto* stop = dialog.findChild<QPushButton*>("stopRehearsal");
-            auto* log = dialog.findChild<QPlainTextEdit*>();
-            auto* timer = dialog.findChild<QTimer*>();
-            QVERIFY(dialog.findChild<QCheckBox*>("askEachSlew")->isChecked());
-            QVERIFY(dialog.findChild<QCheckBox*>("simulateHome")->isChecked());
-            QVERIFY(run->isEnabled());
-            run->click();
-            QVERIFY(stop->isEnabled() && !run->isEnabled());
-            auto advance = [&] {
-                for (int i = 0; i < 32 && timer->isActive(); ++i)
-                    QMetaObject::invokeMethod(timer,"timeout",Qt::DirectConnection);
-            };
-            for (int i = 1; i <= stopAt; ++i)
-            {
-                if (i > 1) run->click();
-                advance();
-                QVERIFY(log->toPlainText().contains(QString("solve %1 accepted").arg(i)));
-                QVERIFY(!timer->isActive());
-                QCOMPARE(run->isEnabled(),i < int(plan.views()));
-                const auto folder = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
-                if (!folder.isEmpty() && i == 1 && stopAt == 3)
-                {
-                    QApplication::processEvents();
-                    QVERIFY(dialog.grab().save(folder+"/home.png"));
-                }
-            }
-            if (stopAt < int(plan.views()))
-            {
-                stop->click();
-                QVERIFY(!run->isEnabled() && !stop->isEnabled());
-                advance();
-                QVERIFY(!log->toPlainText().contains(QString("solve %1 accepted").arg(stopAt+1)));
-                QVERIFY(log->toPlainText().contains("Simulation stopped"));
-            }
-            else
-                QVERIFY(log->toPlainText().contains("Rehearsal complete"));
+            const auto plan = balcony(south);
+            const auto home = poleHomeField(plan,0);
+            QVERIFY(std::abs(std::remainder(home.azimuth-(south ? 180 : 0),360.)) < 1e-9);
+            QVERIFY(std::abs(home.altitude-std::abs(plan.latitude)) < 1e-9);
+            QVERIFY(polarFieldDistance(poleHomeField(plan,1),plan.first) < 1e-9);
+            const auto midway = poleHomeField(plan,0.5);
+            QVERIFY(std::abs(polarFieldDistance(home,midway)-polarFieldDistance(midway,plan.first)) < 1e-9);
         }
     }
 
-    void routeAndStop()
+    void routeChecks()
     {
         const auto start = observations()[0].utc;
         auto plan = balcony();
@@ -423,42 +368,12 @@ private slots:
         plan.horizon.sectors.push_back({116,116.01});
         QVERIFY(checkPolarPlan(plan,start).isEmpty());
         QVERIFY(checkPolarRoute(plan,start).contains("Blocked sector"));
-        PolarRehearsalDialog blocked(plan,start,nullptr);
-        QVERIFY(!blocked.findChild<QPushButton*>("startRehearsal")->isEnabled());
         plan.horizon.sectors.clear();
         plan.horizon.upper[116] = 28;
         plan.horizon.upper[115] = plan.horizon.upper[117] = 60;
         QVERIFY(checkPolarPlan(plan,start).isEmpty());
         QVERIFY(!checkPolarRoute(plan,start).isEmpty());
         QVERIFY(!checkPolarRoute(balcony(),start+12h).isEmpty());
-        for (bool cancel : {true,false})
-        {
-            PolarRehearsalDialog dialog(balcony(),start,nullptr);
-            dialog.show();
-            auto* run = dialog.findChild<QPushButton*>("startRehearsal");
-            auto* stop = dialog.findChild<QPushButton*>("stopRehearsal");
-            auto* log = dialog.findChild<QPlainTextEdit*>();
-            QVERIFY(!run->isEnabled());
-            dialog.findChild<QCheckBox*>("simulateHome")->click();
-            dialog.findChild<QCheckBox*>("askEachSlew")->click();
-            QVERIFY(!run->isDefault() && !stop->isEnabled());
-            run->click();
-            QVERIFY(stop->isEnabled() && !run->isEnabled());
-            if (cancel)
-            {
-                stop->click();
-                QTest::qWait(250);
-                QVERIFY(log->toPlainText().contains("Simulation stopped"));
-                QVERIFY(!log->toPlainText().contains("solve 2"));
-            }
-            else
-            {
-                QTRY_VERIFY_WITH_TIMEOUT(!stop->isEnabled(),8500);
-                QVERIFY2(log->toPlainText().contains("Rehearsal complete"),qPrintable(log->toPlainText()));
-                const auto folder = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
-                if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder+"/rehearsal.png"));
-            }
-        }
     }
 
     void fullTurnWindow()
@@ -569,7 +484,10 @@ private slots:
             plan.latitude = latitude;
             PolarSequenceDialog dialog(plan,guider,{},[] { return QString{}; },nullptr,input);
             dialog.show();
-            QVERIFY(dialog.windowTitle().contains("Live ASCOM"));
+            QVERIFY(dialog.windowTitle().contains("Live run"));
+            auto* banner = dialog.findChild<QLabel*>("sequenceBanner");
+            auto* steps = dialog.findChild<QLabel*>("sequenceSteps");
+            QVERIFY(banner && steps && steps->text().contains("▶ Home"));
             auto* home = dialog.findChild<QWidget*>("sequenceHome");
             auto* picture = dialog.findChild<QWidget*>("sequenceHomePicture");
             auto* focus = dialog.findChild<QCheckBox*>("sequenceFocus");
@@ -586,10 +504,70 @@ private slots:
             dialog.findChild<QCheckBox*>("sequenceAtFirst")->setChecked(false);
             dialog.findChild<QCheckBox*>("sequenceAtFirst")->setChecked(true);
             QVERIFY(home->isHidden() && !focus->isChecked() && focus->text().contains("view 1"));
+            QVERIFY(steps->text().contains("<s>Home</s>") && steps->text().contains("▶ View 1"));
             dialog.reject();
         }
         QCOMPARE(captures,0);
         QVERIFY(!guider.status().guide.mountConnected);
+    }
+
+    // The run window through a whole run with the scripted mount on the
+    // simulator path: the banner follows each stage, each view shows its
+    // solved centre and the strip ends at Adjust. Nothing physical moves.
+    void runWindow()
+    {
+        QTemporaryDir directory;
+        QObject context;
+        EventWriter writer(&context,directory.path(),size_t{1} << 20,{});
+        Guider guider(writer,{});
+        scripted::Script script;
+        script.fault = scripted::Script::Sequence;
+        const auto plan = scripted::sequencePlan(script.longitude);
+        PolarSequenceDialog dialog(plan,guider,[&script] { return std::make_unique<scripted::TestMount>(script); },
+            [] { return QString{}; });
+        dialog.show();
+        auto* banner = dialog.findChild<QLabel*>("sequenceBanner");
+        auto* steps = dialog.findChild<QLabel*>("sequenceSteps");
+        auto* action = dialog.findChild<QPushButton*>("sequenceAction");
+        auto* confirm = dialog.findChild<QCheckBox*>("sequenceConfirm");
+        auto* stop = dialog.findChild<QPushButton*>("sequenceStop");
+        auto* status = dialog.findChild<QLabel*>("sequenceStatus");
+        QVERIFY(banner && steps && action && confirm && stop && status);
+        QVERIFY(dialog.findChild<QWidget*>("sequenceDetails"));
+        const auto stage = [banner] { return PolarStage(banner->property("stage").toInt()); };
+        QVERIFY(steps->text().contains("▶ Home"));
+        std::set<PolarStage> seen;
+        QTimer watch;
+        connect(&watch,&QTimer::timeout,&dialog,[&] { seen.insert(stage()); });
+        watch.start(10);
+        action->click();
+        QTRY_VERIFY_WITH_TIMEOUT(confirm->isEnabled(),10000);
+        QCOMPARE(stage(),PolarStage::Waiting);
+        confirm->click();
+        QTRY_VERIFY(action->isEnabled());
+        for (int view = 1; view <= 3; ++view)
+        {
+            action->click();
+            QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled() || !stop->isEnabled(),20000);
+            const auto result = dialog.findChild<QLabel*>(QString("sequenceResult%1").arg(view))->text();
+            QVERIFY2(result.contains("RA") && result.contains("(simulated)"),qPrintable(status->text()));
+            if (view == 3) break;
+            QVERIFY2(action->text().contains(QString("view %1").arg(view+1)),qPrintable(status->text()));
+            QCOMPARE(stage(),PolarStage::Waiting);
+            QVERIFY(steps->text().contains(QString("✓ View %1").arg(view)));
+            QVERIFY(steps->text().contains(QString("▶ View %1").arg(view+1)));
+        }
+        QVERIFY2(status->text().contains("Simulation complete"),qPrintable(status->text()));
+        QCOMPARE(stage(),PolarStage::Measuring);
+        QVERIFY(steps->text().contains("▶ Adjust"));
+        QVERIFY(seen.count(PolarStage::Moving) && seen.count(PolarStage::Solving));
+        QVERIFY(!seen.count(PolarStage::Attention));
+        const auto folder = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
+        if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder+"/run-complete.png"));
+        dialog.reject();
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog.isVisible(),12000);
+        QCOMPARE(script.sent.load(),3);
+        QCOMPARE(script.pulses.load(),0);
     }
 
     // Isolated, opt-in GUI test on the dedicated EQMOD simulator. A fixture
@@ -702,53 +680,9 @@ private slots:
         QCOMPARE(guider.status().guide.pulses,0);
     }
 
-    void watchAndSolve()
-    {
-        const auto shots = observations();
-        int index = 0, polls = 0;
-        auto now = shots[0].utc;
-        PolarAlignmentDialog::Input input;
-        input.utc = [&] { return now; };
-        input.steady = [&] { return shots[0].steady+(now-shots[0].utc); };
-        input.unavailable = input.watchProblem = [] { return QString{}; };
-        input.discardCalibration = [] {};
-        input.capture = [&](PolarCapture& capture) {
-            capture.sample = shots.at(index++);
-            now = capture.sample->utc;
-        };
-        input.mountName = "Test mount";
-        input.pointing = [&] {
-            std::promise<MountPointing> reply;
-            const bool moving = polls++ > 0;
-            now += 1s;
-            reply.set_value({moving ? 123.8 : 110.,moving ? 40.6 : 30.,40,10,now,true,true,
-                moving ? 227. : 242.,5.5,0,PierSide::West,false});
-            return reply.get_future();
-        };
-        PolarAlignmentDialog dialog(balcony(),input,nullptr);
-        dialog.show();
-        auto* watch = dialog.findChild<QPushButton*>("watchPolarTurn");
-        QVERIFY(!watch->isVisible());
-        dialog.findChild<QCheckBox*>("polarConfirmed")->click();
-        dialog.findChild<QPushButton*>("measurePolar")->click();
-        QVERIFY(watch->isVisible());
-        QTimer timeout;
-        connect(&timeout,&QTimer::timeout,&dialog,[&] {
-            if (auto* monitor = qobject_cast<QDialog*>(QApplication::activeModalWidget())) monitor->reject();
-        });
-        timeout.start(6000);
-        watch->click();
-        QCOMPARE(index,2);
-        QVERIFY(!dialog.findChild<QCheckBox*>("polarConfirmed")->isChecked());
-        QTimer::singleShot(100,&dialog,[] {
-            if (auto* monitor = qobject_cast<QDialog*>(QApplication::activeModalWidget())) monitor->reject();
-        });
-        watch->click();
-        QCOMPARE(index,2);
-        QVERIFY(dialog.findChild<QLabel*>("polarStatus")->text().contains("cancelled"));
-    }
-
-    void manualSequence()
+    // The knob adjustment after a run: fresh solves of the last view, the
+    // large summary, pause and resume, overshoot and reversal.
+    void adjustmentFeedback()
     {
         auto shots = observations();
         auto overshoot = shots.back();
@@ -761,20 +695,12 @@ private slots:
             overshoot.steady += 4s;
             shots.push_back(overshoot);
         }
-        int index = 0, discards = 0;
+        const auto plan = balcony();
+        int index = int(plan.views());
         bool failure = false;
-        QString blocker;
-        auto time = shots[0].utc-1s;
-        auto steady = shots[0].steady-1s;
-        PolarAlignmentDialog::Input input;
-        input.utc = [&] { return time; };
-        input.steady = [&] { return steady; };
-        input.unavailable = [&] { return blocker; };
-        input.discardCalibration = [&] { ++discards; };
-        input.capture = [&](PolarCapture& capture) {
-            QVERIFY(capture.hint.has_value());
-            if (failure) { capture.message = "No stars."; return; }
-            capture.sample = shots.at(index++);
+        auto time = shots[index-1].utc+1s;
+        auto steady = shots[index-1].steady+1s;
+        auto starField = [](PolarCapture& capture) {
             capture.message = "Simulated star field";
             capture.preview = QImage(420,300,QImage::Format_RGB32);
             capture.preview.fill(QColor("#071120"));
@@ -785,74 +711,74 @@ private slots:
                 capture.stars.emplace_back(x+0.5,y+0.5);
                 capture.preview.setPixelColor(x,y,Qt::white);
             }
+        };
+        PolarAlignmentDialog::Input input;
+        input.utc = [&] { return time; };
+        input.steady = [&] { return steady; };
+        input.unavailable = [] { return QString{}; };
+        input.discardCalibration = [] {};
+        bool hinted = true;
+        input.capture = [&](PolarCapture& capture) {
+            hinted &= capture.hint.has_value();
+            if (failure) { capture.message = "No stars."; return; }
+            capture.sample = shots.at(index++);
+            starField(capture);
             time = capture.sample->utc+1s;
             steady = capture.sample->steady+1s;
         };
-        PolarAlignmentDialog dialog(balcony(),input,nullptr);
+        PolarCapture final;
+        final.sample = shots[index-1];
+        starField(final);
+        PolarAlignmentDialog dialog(plan,input,{shots.begin(),shots.begin()+index},final,nullptr);
         dialog.show();
-        auto* confirm = dialog.findChild<QCheckBox*>("polarConfirmed");
         auto* solve = dialog.findChild<QPushButton*>("measurePolar");
         auto* result = dialog.findChild<QLabel*>("polarCorrection");
         auto* step = dialog.findChild<QLabel*>("polarStep");
-        auto* status = dialog.findChild<QLabel*>("polarStatus");
-        QVERIFY(solve && result && confirm && step && status);
-        QVERIFY(!solve->isEnabled());
-        QVERIFY(step->text().contains("Manually point"));
-        blocker = "Stop guiding before starting alignment.";
-        confirm->click();
-        QVERIFY(!solve->isEnabled() && status->text() == blocker);
-        QVERIFY(!confirm->isChecked() && !confirm->isEnabled());
-        QVERIFY(!step->text().contains("below"));
-        QVERIFY(status->isVisible() && status->y() > step->y());
-        const auto output = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
-        if (!output.isEmpty()) QVERIFY(dialog.grab().save(output+"/blocked.png"));
-        blocker.clear();
-        QTRY_VERIFY(confirm->isEnabled());
-        auto measure = [&] {
-            confirm->click();
-            QVERIFY2(solve->isEnabled(),qPrintable(status->text()));
-            solve->click();
-            QVERIFY(!confirm->isChecked());
-        };
-        measure();
-        QVERIFY(step->text().contains("west"));
-        measure();
-        QVERIFY(result->text().isEmpty());
-        measure();
-        QCOMPARE(discards,1);
+        auto* banner = dialog.findChild<QLabel*>("polarBanner");
+        auto* total = dialog.findChild<QLabel*>("polarTotal");
+        auto* knobs = dialog.findChild<QLabel*>("polarKnobs");
+        auto* steps = dialog.findChild<QLabel*>("polarSteps");
+        QVERIFY(solve && result && step && banner && total && knobs && steps);
+        const auto stage = [banner] { return PolarStage(banner->property("stage").toInt()); };
+        QCOMPARE(stage(),PolarStage::Adjust);
+        QVERIFY(banner->text().contains("Adjust your knobs"));
+        QVERIFY(steps->text().contains("✓ View 3") && steps->text().contains("▶ Adjust"));
+        QVERIFY2(total->text().contains("Polar error") && total->isVisible(),qPrintable(total->text()));
+        QVERIFY2(knobs->text().contains("Lower") && knobs->text().contains("Turn west"),qPrintable(knobs->text()));
+        QVERIFY(result->text().contains("Lower") && result->text().contains("west"));
         auto* projection = dialog.findChild<QWidget*>("polarProjection");
         QVERIFY(projection && projection->isVisible());
         QVERIFY(dialog.findChild<QSpinBox*>()->y() > projection->geometry().bottom());
-        QVERIFY2(result->text().contains("Lower") && result->text().contains("west"), qPrintable(status->text()));
         const auto folder = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
         if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder+"/adjust.png"));
+        // A failed refresh pauses the feedback and hides the directions.
         failure = true;
         const QString previous = result->text();
         QCOMPARE(solve->text(),"Pause feedback");
-        QVERIFY(!confirm->isVisible());
         QTRY_COMPARE_WITH_TIMEOUT(solve->text(),"Resume feedback",4000);
         QCOMPARE(result->text(),previous);
         QVERIFY(!result->isVisible() && step->text().contains("Stale"));
-        QVERIFY(!projection->isVisible());
+        QVERIFY(!projection->isVisible() && !total->isVisible());
+        QCOMPARE(stage(),PolarStage::Waiting);
         failure = false;
         solve->click();
         QTRY_VERIFY(result->isVisible() && result->text().contains("6′"));
         QTRY_VERIFY(result->text().contains("error   Within model tolerance"));
+        QVERIFY2(total->text().contains("improving") && total->text().contains("Within goal"),qPrintable(total->text()));
         auto* refresh = dialog.findChild<QTimer*>("polarRefresh");
         refresh->start(0);
         QTRY_VERIFY(result->text().contains("Possible overshoot"));
         QVERIFY(!result->text().contains("Reverse"));
         refresh->start(0);
         QTRY_VERIFY(result->text().contains("Reverse"));
-        QVERIFY(result->text().contains("Turn east"));
+        QVERIFY(result->text().contains("Turn east") && knobs->text().contains("Turn east"));
+        QVERIFY(hinted);
         solve->click();
         QVERIFY(!result->isVisible());
         time += 121s;
         steady += 121s;
         QTest::qWait(1100);
         QVERIFY(!result->isEnabled());
-        dialog.findChild<QPushButton*>("resetPolar")->click();
-        QVERIFY(result->text().isEmpty() && step->text().contains("View 1"));
     }
 };
 

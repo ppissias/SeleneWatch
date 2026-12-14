@@ -2,7 +2,6 @@
 #include "ui/plate_solve_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
 #include "ui/horizon_dialog.h"
-#include "ui/polar_alignment_dialog.h"
 #include "ui/mainwindow.h"
 #include "ui/preview_widget.h"
 #include "ui/cameras/camera_panel.h"
@@ -372,7 +371,9 @@ private slots:
         }
     }
 
-    void manualAlignmentThroughPreview()
+    // The assistant reads the live Preview and the solver from the main
+    // window. Without a mount in Guiding nothing can start.
+    void polarAssistantWithPreview()
     {
         QTemporaryDir root;
         auto api = std::make_shared<FakeZwoApi>();
@@ -396,77 +397,29 @@ private slots:
         window.findChild<QPushButton*>("startButton")->click();
         auto* preview = window.findChild<PreviewWidget*>();
         QTRY_VERIFY(!preview->imageRect().isEmpty());
-        int attempts = 0;
-        QString result,problem;
-        bool opened = false, equipment = false, success = false, refreshed = false, paused = false;
-        QElapsedTimer elapsed;
-        elapsed.start();
+        bool opened = false, equipment = false, blocked = false;
+        QString reason;
         QTimer poll;
         connect(&poll,&QTimer::timeout,&window,[&] {
-            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            if (!dialog) return;
-            if (elapsed.elapsed() > 25000) { dialog->reject(); return; }
-            if (auto* planner = qobject_cast<HorizonDialog*>(dialog))
-            {
-                auto* solver = planner->findChild<QLabel*>("polarSolverStatus");
-                if (opened)
-                {
-                    success = solver && solver->text().contains("Solve passed");
-                    planner->reject();
-                    return;
-                }
-                equipment = solver && solver->text().contains("ASTAP") && solver->text().contains("Untested") &&
-                    planner->findChild<QLabel*>("polarMountStatus")->text().contains("Not connected") &&
-                    planner->findChild<QLabel*>("polarPreviewStatus")->text().contains("Live Preview");
-                opened = true;
-                planner->findChild<QDoubleSpinBox*>("trialAzimuth")->setValue(110);
-                planner->findChild<QDoubleSpinBox*>("trialAltitude")->setValue(30);
-                QTimer::singleShot(0,planner->findChild<QPushButton*>("manualPolar"),&QPushButton::click);
-            }
-            else if (dynamic_cast<PolarAlignmentDialog*>(dialog))
-            {
-                result = dialog->findChild<QLabel*>("polarCorrection")->text();
-                problem = dialog->findChild<QLabel*>("polarStatus")->text() + " "
-                    + dialog->findChild<QLabel*>("polarDetails")->text();
-                if (attempts == 3 || !result.isEmpty())
-                {
-                    if (dialog->findChild<QLabel*>("polarHistory")->text().contains("Refresh"))
-                    {
-                        auto* toggle = dialog->findChild<QPushButton*>("measurePolar");
-                        if (!refreshed)
-                        {
-                            refreshed = true;
-                            dialog->findChild<QTimer*>("polarRefresh")->start(0);
-                        }
-                        else if (!paused && !dialog->findChild<QPushButton*>("resetPolar")->isEnabled())
-                        {
-                            toggle->click();
-                            paused = true;
-                        }
-                        else if (paused && toggle->text() == "Resume feedback") dialog->reject();
-                    }
-                    return;
-                }
-                auto* confirm = dialog->findChild<QCheckBox*>("polarConfirmed");
-                confirm->setChecked(true);
-                auto* solve = dialog->findChild<QPushButton*>("measurePolar");
-                if (!solve->isEnabled()) { dialog->reject(); return; }
-                ++attempts;
-                QTimer::singleShot(0,solve,&QPushButton::click);
-            }
+            auto* planner = qobject_cast<HorizonDialog*>(QApplication::activeModalWidget());
+            if (!planner) return;
+            auto* solver = planner->findChild<QLabel*>("polarSolverStatus");
+            equipment = solver && solver->text().contains("ASTAP") && solver->text().contains("Untested") &&
+                planner->findChild<QLabel*>("polarMountStatus")->text().contains("Not connected") &&
+                planner->findChild<QLabel*>("polarPreviewStatus")->text().contains("Live Preview");
+            auto* start = planner->findChild<QPushButton*>("startPolar");
+            reason = planner->findChild<QLabel*>("startPolarReason")->text();
+            blocked = start && !start->isEnabled() && !reason.isEmpty();
+            opened = true;
+            planner->reject();
         });
         poll.start(40);
         auto* button = window.findChild<QToolButton*>("toolPolarButton");
         QVERIFY(button && button->isVisible() && !button->icon().isNull());
         button->click();
         poll.stop();
-        QVERIFY2(result.contains("Estimated polar error"),qPrintable(problem));
-        QCOMPARE(attempts,3);
-        QVERIFY2(refreshed && paused,qPrintable(problem));
-        QVERIFY(equipment && success);
-        auto* panel = window.findChild<CameraPanel*>();
-        QCOMPARE(panel->profile().current.controls.at(ZwoControl::Exposure),1000);
-        QCOMPARE(panel->profile().current.controls.at(ZwoControl::Gain),10);
+        QVERIFY(opened && equipment);
+        QVERIFY2(blocked,qPrintable(reason));
         window.findChild<QPushButton*>("stopButton")->click();
     }
 

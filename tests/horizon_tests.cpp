@@ -1,4 +1,5 @@
 #include "ui/horizon_dialog.h"
+#include "ui/polar_guide_dialog.h"
 
 #include <QtCore/QSettings>
 #include <QtCore/QJsonArray>
@@ -157,6 +158,21 @@ private slots:
         auto* save = dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save);
         QVERIFY(chart && tabs && lower && save);
         QVERIFY(tabs->tabText(0).contains("polar alignment"));
+        QCOMPARE(tabs->tabText(1), QString("Obstructions (walls, roofs, trees)"));
+        QCOMPARE(dialog.findChild<QLabel*>("polarTitle")->text(), QString("Polar alignment assistant"));
+        QVERIFY(dialog.findChild<QLabel*>("polarSubtitle")->text().contains("knob adjustments"));
+        QVERIFY(dialog.findChild<QLabel*>("skyChartTitle")->text().startsWith("Your sky tonight"));
+        QCOMPARE(dialog.findChild<QLabel*>("fieldSummaryTitle")->text(), QString("Where the telescope will point"));
+        auto* summary = dialog.findChild<QLabel*>("fieldSummary");
+        QVERIFY(summary->text().contains("View 1 (start)") && summary->text().contains("While you adjust the knobs"));
+        QVERIFY(dialog.findChild<QLabel*>("skyBodies")->text().contains("Moon: "));
+        QVERIFY(dialog.findChild<QLabel*>("turnAccuracy")->text().contains("1′ error in one image"));
+        QVERIFY(dialog.findChild<QLabel*>("obstructionsIntro")->text().contains("open sky"));
+        auto* start = dialog.findChild<QPushButton*>("startPolar");
+        QVERIFY(start && !start->isEnabled());
+        // The solver may be installed on this PC; the mount is never connected here.
+        const auto startReason = dialog.findChild<QLabel*>("startPolarReason")->text();
+        QVERIFY2(startReason.contains("plate solving") || startReason.contains("Connect the mount"), qPrintable(startReason));
         auto* delay = dialog.findChild<QSpinBox*>("startDelay");
         auto* slider = dialog.findChild<QSlider*>("startDelaySlider");
         QVERIFY(delay && slider);
@@ -171,7 +187,7 @@ private slots:
         QVERIFY(extra && dialog.findChild<QPushButton*>("suggestPolarStep"));
         extra->click();
         QCOMPARE(dialog.findChild<QDoubleSpinBox*>("trialStep")->value(),7.5);
-        QVERIFY(dialog.findChild<QLabel*>("fieldSummary")->text().contains("Field 5"));
+        QVERIFY(dialog.findChild<QLabel*>("fieldSummary")->text().contains("View 5"));
         extra->click();
         QCOMPARE(dialog.findChild<QDoubleSpinBox*>("trialStep")->value(),15.);
         QTest::mouseClick(chart, Qt::LeftButton, Qt::NoModifier, chart->rect().center());
@@ -246,26 +262,19 @@ private slots:
         QVERIFY(!dialog.isVisible());
         HorizonDialog reopened(site, {});
         reopened.findChild<QSpinBox*>("startDelay")->setValue(60);
-        auto* manual = reopened.findChild<QPushButton*>("manualPolar");
-        auto* automatic = reopened.findChild<QPushButton*>("automaticPolar");
-        QVERIFY(automatic && !automatic->isEnabled());
-        QVERIFY(!manual->isEnabled() && reopened.findChild<QPushButton*>("simulatePolar")->isEnabled());
-        reopened.setEquipment("Connected · Test driver",true,true);
+        auto* start2 = reopened.findChild<QPushButton*>("startPolar");
+        auto* reason = reopened.findChild<QLabel*>("startPolarReason");
+        reopened.updateSolver(true);
+        reopened.setEquipment("Connected · Test driver · Tracking",true,true,true);
+        QVERIFY(!start2->isEnabled() && reason->text().contains("Start in"));
         QVERIFY(reopened.findChild<QLabel*>("polarMountStatus")->text().contains("Test driver"));
         QVERIFY(reopened.findChild<QPushButton*>("connectPolarMount")->isHidden());
         connect(&reopened,&HorizonDialog::mountPositionRequested,&reopened,[&] { reopened.useMountPosition({110,30}); });
         reopened.findChild<QPushButton*>("useMountPosition")->click();
-        QVERIFY(manual->isEnabled());
-        QVERIFY(automatic->isEnabled());
-        bool requested = false;
-        connect(&reopened,&HorizonDialog::simulatorRequested,&reopened,[&](const PolarPlan& plan) {
-            requested = true;
-            QCOMPARE(plan.first.azimuth,110.);
-            QCOMPARE(plan.first.altitude,30.);
-            QCOMPARE(plan.horizon.fromAz,50);
-        });
-        automatic->click();
-        QVERIFY(requested);
+        // Now the only check left is this plan's route at the real time of day.
+        QVERIFY2(start2->isEnabled() || reason->text().startsWith("Route not clear"), qPrintable(reason->text()));
+        reopened.setEquipment("Connected · Test driver · Parked",true,false,true);
+        QVERIFY(!start2->isEnabled() && reason->text().contains("Connect the mount"));
         QCOMPARE(reopened.findChild<QDoubleSpinBox*>("trialAzimuth")->value(),110.);
         QCOMPARE(reopened.findChild<QDoubleSpinBox*>("trialAltitude")->value(),30.);
         QCOMPARE(reopened.findChild<QSpinBox*>("visibleFrom")->value(), 50);
@@ -285,6 +294,85 @@ private slots:
         site.longitudeDeg = -70;
         site.heightM = 33;
         QVERIFY(loadHorizon(site, error)->lower.empty());
+    }
+
+    // At local midnight the Sun is far below the horizon at 40° N all year,
+    // so the start depends only on the plan and the equipment.
+    void startAtNight()
+    {
+        ObservingSite site;
+        site.site = "Night balcony";
+        site.latitudeDeg = 40;
+        site.longitudeDeg = std::remainder(-duration<double>(system_clock::now().time_since_epoch()).count() / 240, 360.);
+        site.heightM = 10;
+        Horizon open;
+        open.fromAz = 50;
+        open.toAz = 175;
+        open.margin = 2;
+        QVERIFY(saveHorizon(site, open));
+        HorizonDialog dialog(site, {});
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        auto* start = dialog.findChild<QPushButton*>("startPolar");
+        auto* reason = dialog.findChild<QLabel*>("startPolarReason");
+        auto* step = dialog.findChild<QDoubleSpinBox*>("trialStep");
+        auto* note = dialog.findChild<QLabel*>("turnExplanation");
+        QVERIFY(start && reason && step && note && note->isHidden());
+        dialog.updateSolver(true);
+        dialog.setEquipment("Connected · Test driver · Tracking", true, true, true);
+        dialog.findChild<QPushButton*>("suggestPolarStep")->click();
+        QVERIFY2(note->isVisible() && note->text().contains("widest clear turn") && note->text().contains("At "),
+            qPrintable(note->text()));
+        QVERIFY(step->value() >= 10 && step->value() < 45);
+        QVERIFY2(start->isEnabled(), qPrintable(reason->text()));
+        QVERIFY(dialog.findChild<QLabel*>("turnAccuracy")->text().contains("1′ error in one image"));
+        QVERIFY(dialog.findChild<QLabel*>("skyBodies")->text().contains("below the horizon (safe)"));
+        const auto folder = qEnvironmentVariable("SELENEWATCH_HORIZON_SHOTS");
+        if (!folder.isEmpty()) QVERIFY(dialog.grab().save(folder + "/assistant.png"));
+        bool requested = false;
+        connect(&dialog, &HorizonDialog::startRequested, &dialog, [&](const PolarPlan& plan) {
+            requested = true;
+            QCOMPARE(plan.horizon.fromAz, 50);
+            QCOMPARE(std::abs(plan.step), step->value());
+        });
+        start->click();
+        QVERIFY(requested);
+        // Any change to the plan hides the explanation.
+        dialog.findChild<QDoubleSpinBox*>("trialAltitude")->setValue(dialog.findChild<QDoubleSpinBox*>("trialAltitude")->value() + 1);
+        QVERIFY(note->isHidden());
+
+        QString guideProblem;
+        bool guided = false;
+        QTimer::singleShot(0, &dialog, [&] {
+            auto* how = dynamic_cast<PolarGuideDialog*>(QApplication::activeModalWidget());
+            if (!how) return;
+            guided = true;
+            auto* heading = how->findChild<QLabel*>("polarGuideHeading");
+            auto* next = how->findChild<QPushButton*>("polarGuideNext");
+            auto* back = how->findChild<QPushButton*>("polarGuideBack");
+            auto* play = how->findChild<QPushButton*>("polarGuidePlay");
+            bool method = false;
+            for (auto* label : how->findChildren<QLabel*>())
+                method |= label->text().contains("plate solving") && label->text().contains("does not time star drift");
+            if (!method) guideProblem = "The method line is missing.";
+            if (!heading->text().startsWith("1 ·") || back->isEnabled()) guideProblem = "Step 1 is wrong.";
+            for (int i = 0; i < PolarGuideDialog::kSteps; ++i)
+            {
+                if (!folder.isEmpty()) how->grab().save(folder + QString("/how-%1.png").arg(i + 1));
+                if (i + 1 < PolarGuideDialog::kSteps) next->click();
+            }
+            if (!heading->text().contains("Within goal") || next->isEnabled() || !back->isEnabled())
+                guideProblem = "Step 5 is wrong: " + heading->text();
+            play->click();
+            if (how->step() != 0) guideProblem = "Play did not restart.";
+            if (!QTest::qWaitFor([how] { return how->step() == 1; }, 8000)) guideProblem = "Play did not advance.";
+            how->accept();
+        });
+        dialog.findChild<QPushButton*>("polarHowItWorks")->click();
+        QVERIFY(guided);
+        QVERIFY2(guideProblem.isEmpty(), qPrintable(guideProblem));
+
+        dialog.reject();
     }
 };
 

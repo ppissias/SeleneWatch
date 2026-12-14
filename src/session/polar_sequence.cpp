@@ -165,7 +165,7 @@ void PolarSequence::checked(const MountPointing& p)
             return requestSolve();
         }
         if (!p.hourAngleDeg) return fail("Home hour angle unavailable. Start at view 1.");
-        const auto home = rehearsalHomeField(plan_,0);
+        const auto home = poleHomeField(plan_,0);
         if (polarFieldDistance(home,direction(p)) > 0.5) return fail("Mount is away from pole home.");
         const auto approach = polarDeparture(plan_,*p.hourAngleDeg,now);
         if (!approach.problem.isEmpty()) return fail(approach.problem);

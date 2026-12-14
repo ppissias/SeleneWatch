@@ -2,6 +2,7 @@
 #include "mounts/ascom_mount.h"
 #include "recording/event_writer.h"
 #include "session/polar_sequence.h"
+#include "scripted_mount.h"
 
 #include <QtCore/QTemporaryDir>
 #include <QtTest/QTest>
@@ -12,12 +13,7 @@ namespace {
 using namespace std::chrono;
 using State = SetupResult::State;
 using Phase = PolarSequence::State;
-
-PolarPlan sequencePlan(double longitude)
-{
-    // At 40 N, declination +50 culminates at altitude 80 due north.
-    return {40,longitude,trialField({0,80},40,-70,0s),15,1min,3min,{}, {0,10}};
-}
+using namespace scripted;
 
 // Use the measured horizontal field after each arrival. No camera, solver
 // installation, saved settings or real observation participates.
@@ -28,110 +24,6 @@ PolarSample syntheticSolve(const PolarPlan& plan, const MountPointing& p)
     const auto position = polarHint(plan,{p.azimuth,p.altitude},utc-40ms);
     return {{position.raDeg,position.decDeg,1,0,false},utc,steady_clock::now(),0.08};
 }
-
-MountPointing origin()
-{
-    return {110,35,40,10,system_clock::now(),true,true,5,20,0,PierSide::East,false};
-}
-
-// Faults chosen before connection. The test only reads the atomic counters
-// until the guide thread finishes the command.
-struct Script
-{
-    enum Fault { None, NoAccess, Parked, NoAsync, Flip, Stale, Slip, Dropped, ThrowAfterSend,
-        StuckAbort, SlowCheck, Moving, LateReply, StartupDrift, Sequence, LeavingHome };
-    Fault fault = None;
-    std::atomic<int> sent{}, aborted{}, disconnected{}, pulses{}, checking{};
-    double target = 0;
-    // Choose local midnight so scripted tests work in daylight too.
-    double longitude = std::remainder(-duration<double>(system_clock::now().time_since_epoch()).count()/240,360.);
-    bool sequence() const { return fault == Sequence || fault == LeavingHome; }
-    // A physical driver chosen in Guiding: live setup access only. A polar
-    // (fork or wedge) mount reports no German pier side. Set before connect.
-    bool live = false, polarMount = false, atFirstField = false, noHourAngle = false;
-};
-
-// Scripted COM substitute. Only the guide thread may read or mutate its
-// local state. The test owns Script and outlives the guider.
-class TestMount final : public Mount, public SetupMotion
-{
-public:
-    explicit TestMount(Script& script) : script_(script) {}
-    std::string name() const override { return "Test setup mount"; }
-    void connect() override {}
-    void disconnect() override { ++script_.disconnected; }
-    void pulseGuide(GuideDirection,int) override { ++script_.pulses; }
-    void stopTracking() override { throw std::runtime_error("Unexpected tracking change."); }
-    SetupMotion* setupMotion() override
-    {
-        return script_.live || script_.fault == Script::NoAccess ? nullptr : this;
-    }
-    SetupMotion* liveMotion() override { return script_.live ? this : nullptr; }
-    PierSide destinationSide(double,double) override
-    {
-        ++script_.checking;
-        if (script_.fault == Script::SlowCheck) std::this_thread::sleep_for(300ms);
-        if (script_.polarMount) return PierSide::NotApplicable;
-        return script_.fault == Script::Flip ? PierSide::West : PierSide::East;
-    }
-    void slewAsync(double raDeg,double decDeg) override
-    {
-        if (std::abs(decDeg-(script_.sequence() ? 50 : 20)) > 1e-6)
-            throw std::runtime_error("Unexpected declination.");
-        script_.target = raDeg;
-        ++script_.sent;
-        if (script_.fault == Script::ThrowAfterSend) throw std::runtime_error("Command reply lost.");
-        if (script_.fault == Script::LateReply) std::this_thread::sleep_for(3200ms);
-    }
-    void abortSlew() override
-    {
-        ++script_.aborted;
-        if (script_.fault == Script::StuckAbort) throw std::runtime_error("Abort failed.");
-    }
-    MountState state() override
-    {
-        MountState s;
-        s.connected = !(script_.fault == Script::Dropped && script_.sent);
-        s.tracking = true;
-        s.parked = script_.fault == Script::Parked;
-        s.pierSide = script_.polarMount ? PierSide::Unknown : PierSide::East;
-        s.nonGermanEquatorial = script_.polarMount;
-        s.slewing = script_.sent && !script_.aborted && (script_.fault == Script::Moving ||
-            script_.fault == Script::StuckAbort || script_.fault == Script::LeavingHome);
-        return s;
-    }
-    std::optional<MountPointing> pointing() override
-    {
-        auto p = origin();
-        if (script_.sequence())
-        {
-            p.latitude = 40;
-            p.longitude = script_.longitude;
-            // Pole home at hour angle -90, or already at view 1 (-70).
-            const bool home = !script_.sent && !script_.atFirstField;
-            p.raDeg = script_.sent ? script_.target : home ? 5 : 345;
-            p.decDeg = home ? 90 : 50;
-            const double hourAngle = -90+std::remainder(5-p.raDeg,360.);
-            if (!script_.noHourAngle) p.hourAngleDeg = hourAngle;
-            const auto v = home ? SkyDirection{0,40} : trialField({0,80},40,hourAngle,0s);
-            p.azimuth = v.azimuth;
-            p.altitude = v.altitude;
-            return p;
-        }
-        if (script_.fault == Script::StartupDrift && reads_++) p.raDeg += 0.3;
-        if (script_.fault == Script::NoAsync) p.canSlewAsync = false;
-        if (script_.sent)
-        {
-            p.raDeg = script_.fault == Script::Moving ? 2 : script_.target;
-            if (script_.fault == Script::Slip) p.decDeg += 0.3;
-            if (script_.fault == Script::Stale && !script_.aborted) p.utc -= 15s;
-        }
-        return p;
-    }
-private:
-    Script& script_;
-    int reads_ = 0;
-};
 
 // Each case has a fresh guider and temporary writer. No camera, session,
 // settings or saved mount selection is consulted.
@@ -299,11 +191,11 @@ private slots:
         QVERIFY(std::abs(leg.westDeg-20) < 1e-6 && std::abs(leg.decDeg-50) < 1e-6);
         QVERIFY(!polarDeparture(plan,90,now).problem.isEmpty());
         QVERIFY(!polarDeparture(plan,-75,now).problem.isEmpty());
-        // A railing spike clears the ideal fixed-hour-angle rehearsal but
-        // blocks a simulator which moves in declination before changing RA.
+        // A railing spike leaves the planned views clear but blocks a mount
+        // which moves in declination before changing RA on its way from home.
         auto railing = plan;
         railing.horizon.lower = {{29.9,0},{30,38},{30.1,0}};
-        QVERIFY(checkRehearsalHome(railing,now+1min).isEmpty());
+        QVERIFY(checkPolarRoute(railing,now).isEmpty());
         QVERIFY(polarDeparture(railing,-90,now).problem.contains("Home route blocked"));
         auto south = plan;
         south.latitude = -40;

@@ -1,11 +1,12 @@
 #include "ui/polar_sequence_dialog.h"
 
 #include "mounts/polar_turn.h"
+#include "ui/polar_visuals.h"
+#include "ui/widgets/collapsible_section.h"
 #include "ui/widgets/control_help.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QTimer>
-#include <QtGui/QPainter>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QLabel>
@@ -30,66 +31,14 @@ QString utcText()
     return QDateTime::currentDateTimeUtc().toString("HH:mm:ss 'UTC'");
 }
 
-// Side view of pole home for the live checklist: counterweights down and the
-// tube parallel to the polar axis, raised by the site latitude toward the
-// visible celestial pole. A drawing only. It reads no mount state.
-class HomePicture final : public QWidget
+// Angular distance between two sky positions in arcminutes.
+double separationArcmin(double ra1, double dec1, double ra2, double dec2)
 {
-public:
-    explicit HomePicture(double latitude) : latitude_(latitude)
-    {
-        setObjectName("sequenceHomePicture");
-        setFixedSize(170,130);
-        setToolTip(QString("Pole home seen from the side. The polar axis rises %1° toward the %2 celestial pole. "
-            "The counterweight bar hangs down and the telescope points along the polar axis.")
-            .arg(std::abs(latitude_),0,'f',0).arg(latitude_ >= 0 ? "north" : "south"));
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const auto ink = palette().color(QPalette::WindowText);
-        const double angle = std::clamp(std::abs(latitude_),5.,85.)*std::numbers::pi/180;
-        // Screen y points down. u runs up the polar axis toward the pole;
-        // d is the perpendicular that hangs below it (the counterweight bar).
-        const QPointF u(std::cos(angle),-std::sin(angle)), d(std::sin(angle),std::cos(angle));
-        const double ground = height()-12;
-        const QPointF pivot(60,ground-36);
-        const auto head = pivot+u*20, saddle = head-d*12;
-        painter.setPen(QPen(ink,1.5));
-        painter.drawLine(QPointF(4,ground),QPointF(width()-4,ground));
-        for (double foot : {38.,60.,82.}) painter.drawLine(pivot+QPointF(0,4),QPointF(foot,ground));
-        painter.setPen(QPen(ink,7,Qt::SolidLine,Qt::RoundCap));
-        painter.drawLine(pivot-u*8,head);
-        painter.setPen(QPen(ink,2.5));
-        painter.drawLine(saddle,head+d*30);
-        painter.setBrush(palette().color(QPalette::Mid));
-        painter.drawEllipse(head+d*30,7,7);
-        const double reach = std::min((width()-12-saddle.x())/u.x(),(saddle.y()-12)/-u.y());
-        const auto pole = saddle+u*reach;
-        painter.setPen(QPen(ink,1,Qt::DashLine));
-        painter.drawLine(saddle+u*40,pole);
-        painter.save();
-        painter.translate(saddle);
-        painter.rotate(-angle*180/std::numbers::pi);
-        painter.setPen(QPen(ink,1.5));
-        painter.setBrush(palette().color(QPalette::Button));
-        painter.drawRoundedRect(QRectF(-30,-7,70,14),3,3);
-        painter.restore();
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor("#e6b422"));
-        painter.drawEllipse(pole,4,4);
-        painter.setPen(ink);
-        const bool north = latitude_ >= 0;
-        painter.drawText(QRectF(pole.x()-60,pole.y()-6,54,14),Qt::AlignRight|Qt::AlignVCenter,"Pole");
-        painter.drawText(QRectF(width()-30,ground-16,26,14),Qt::AlignRight,north ? "N" : "S");
-    }
-
-private:
-    double latitude_;
-};
+    const double k = std::numbers::pi/180;
+    const double a = std::sin((dec2-dec1)*k/2), b = std::sin((ra2-ra1)*k/2);
+    const double h = a*a+std::cos(dec1*k)*std::cos(dec2*k)*b*b;
+    return 2*std::asin(std::min(1.,std::sqrt(h)))/k*60;
+}
 } // namespace
 
 PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider::MountFactory simulator,
@@ -97,8 +46,8 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
     : QDialog(parent), plan_(std::move(plan)), guider_(guider), simulator_(std::move(simulator)),
       unavailable_(std::move(unavailable)), live_(std::move(live))
 {
-    setWindowTitle(live_ ? "Automatic polar alignment · Live ASCOM" : "Automatic polar alignment · EQMOD simulator");
-    setMinimumWidth(580);
+    setWindowTitle(live_ ? "Polar alignment · Live run" : "Polar alignment · EQMOD simulator");
+    setMinimumWidth(640);
     auto* layout = new QVBoxLayout(this);
     auto line = [&](const QString& text, const char* name) {
         auto* label = new QLabel(text);
@@ -122,12 +71,18 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
         "STOP requests an abort. If the driver or connection fails, stop at the mount immediately." :
         "This run moves the installed simulator through Guiding. It uses no camera or physical mount. "
          "For real measurements, focus until stars are distinct.","sequenceIntro");
+    banner_ = makePolarBanner("sequenceBanner");
+    layout->addWidget(banner_);
+    steps_ = new QLabel;
+    steps_->setObjectName("sequenceSteps");
+    steps_->setTextFormat(Qt::RichText);
+    layout->addWidget(steps_);
     clock_ = line({},"sequenceClock");
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(22);
-    grid->setVerticalSpacing(5);
+    grid->setVerticalSpacing(9);
     int column = 0;
-    for (auto heading : {"Field","Move","Planned centre","Progress"})
+    for (auto heading : {"Field","Move","Planned centre","Progress","","Result"})
     {
         auto* label = new QLabel(heading);
         label->setFont(font);
@@ -148,9 +103,21 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
         row->setObjectName(QString("sequenceView%1").arg(i+1));
         grid->addWidget(row,i+1,3);
         rows_.push_back(row);
+        auto* thumb = new QLabel;
+        thumb->setObjectName(QString("sequenceThumb%1").arg(i+1));
+        thumb->setFixedSize(72,54);
+        thumb->hide();
+        grid->addWidget(thumb,i+1,4);
+        thumbs_.push_back(thumb);
+        auto* result = new QLabel;
+        result->setObjectName(QString("sequenceResult%1").arg(i+1));
+        result->setWordWrap(true);
+        grid->addWidget(result,i+1,5);
+        results_.push_back(result);
     }
     grid->setColumnStretch(1,1);
     grid->setColumnStretch(2,2);
+    grid->setColumnStretch(5,3);
     grid->setColumnMinimumWidth(3,110);
     layout->addSpacing(4);
     tracking_ = line({},"sequenceTracking");
@@ -196,7 +163,9 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
         home->setObjectName("sequenceHome");
         auto* homeRow = new QHBoxLayout(home);
         homeRow->setContentsMargins(0,0,0,0);
-        homeRow->addWidget(new HomePicture(plan_.latitude));
+        auto* picture = new PoleHomePicture(plan_.latitude);
+        picture->setObjectName("sequenceHomePicture");
+        homeRow->addWidget(picture);
         auto* homeColumn = new QVBoxLayout;
         auto* caption = new QLabel(QString("Start at pole home: counterweight bar hanging down, telescope "
             "parallel to the polar axis and pointing at the %1 celestial pole. Check it at the mount.")
@@ -213,6 +182,7 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
             home->setVisible(!first);
             focus_->setText(first ? "Stars are in focus and the telescope has settled at view 1." : homeText);
             for (auto* check : {confirm_,limits_,focus_}) check->setChecked(false);
+            steps_->setText(polarProgressText(int(plan_.views()),first ? 1 : 0,!first));
             ready_ = false;
             nextRead_ = {};
             action_->setEnabled(false);
@@ -223,12 +193,15 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
     status_ = line({},"sequenceStatus");
     status_->setFont(font);
     status_->setMinimumHeight(status_->fontMetrics().lineSpacing()*3);
+    auto* details = new CollapsibleSection("Details");
+    details->setObjectName("sequenceDetails");
     log_ = new QPlainTextEdit;
     log_->setObjectName("sequenceLog");
     log_->setReadOnly(true);
     log_->setMaximumHeight(110);
     log_->setMaximumBlockCount(120);
-    layout->addWidget(log_);
+    details->contentLayout()->addWidget(log_);
+    layout->addWidget(details);
     auto* buttons = new QHBoxLayout;
     layout->addLayout(buttons);
     action_ = new QPushButton(live_ ? "Start polar alignment" : "Connect EQMOD simulator");
@@ -236,12 +209,16 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
     stop_ = new QPushButton("STOP");
     stop_->setObjectName("sequenceStop");
     stop_->setStyleSheet("QPushButton:enabled { background: #b32628; color: white; font-weight: bold; }");
-    stop_->setMinimumWidth(100);
+    stop_->setMinimumWidth(150);
+    auto stopFont = stop_->font();
+    stopFont.setPointSizeF(stopFont.pointSizeF()*1.4);
+    stopFont.setBold(true);
+    stop_->setFont(stopFont);
     stop_->setEnabled(false);
     back_ = new QPushButton("Back to plan");
     for (auto* button : {action_,stop_,back_})
     {
-        button->setMinimumHeight(38);
+        button->setMinimumHeight(46);
         button->setAutoDefault(false);
         buttons->addWidget(button);
     }
@@ -252,8 +229,25 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
     timer_ = new QTimer(this);
     connect(timer_,&QTimer::timeout,this,&PolarSequenceDialog::poll);
     timer_->start(100);
+    steps_->setText(polarProgressText(int(plan_.views()),0,true));
+    showPolarStage(banner_,PolarStage::Waiting,live_ ? "Checking the mount and the start position"
+        : "Connect the simulator to begin");
     installControlHelp(this);
     poll();
+}
+
+void PolarSequenceDialog::showResult(size_t index, const PolarSample& sample, StarPosition expected, const QImage& image)
+{
+    if (index >= results_.size()) return;
+    const auto& s = sample.solution;
+    results_[index]->setText(QString("RA %1°  Dec %2°\n%3′ from the mount%4")
+        .arg(s.raDeg,0,'f',2).arg(s.decDeg,0,'f',2)
+        .arg(separationArcmin(s.raDeg,s.decDeg,expected.raDeg,expected.decDeg),0,'f',1)
+        .arg(live_ ? "" : " (simulated)"));
+    if (image.isNull()) return;
+    thumbs_[index]->setPixmap(QPixmap::fromImage(image.scaled(thumbs_[index]->size(),Qt::KeepAspectRatio,
+        Qt::SmoothTransformation)));
+    thumbs_[index]->show();
 }
 
 void PolarSequenceDialog::record(const QString& text)
@@ -331,11 +325,13 @@ void PolarSequenceDialog::preflight(const GuideStatus& guide)
             {
                 if (!p.hourAngleDeg || (p.equatorialSystem != 0 && p.equatorialSystem != 1) ||
                     std::abs(p.decDeg-std::copysign(90.,plan_.latitude)) > 0.1 ||
-                    polarFieldDistance(rehearsalHomeField(plan_,0),{p.azimuth,p.altitude}) > 0.5)
+                    polarFieldDistance(poleHomeField(plan_,0),{p.azimuth,p.altitude}) > 0.5)
                     issue = "Pole home unavailable. Check home or start at the planned first field.";
                 else issue = polarDeparture(plan_,*p.hourAngleDeg,system_clock::now()).problem;
             }
             ready_ = issue.isEmpty();
+            showPolarStage(banner_,ready_ ? PolarStage::Waiting : PolarStage::Attention,
+                ready_ ? "Ready · Tick the checks, then Start" : "Needs your attention · Fix the start position");
             status_->setText(!ready_ ? issue : first ? "Start takes a live exposure here. Later moves need approval." :
                 live_ ? "Start will slew the telescope from home to view 1." :
                 "Ready at home. Start will move the simulator to view 1.");
@@ -347,6 +343,7 @@ void PolarSequenceDialog::preflight(const GuideStatus& guide)
         guide.mountNotResponding || !guide.mountError.empty())
     {
         ready_ = false;
+        showPolarStage(banner_,PolarStage::Attention,"Needs your attention · Check the mount");
         status_->setText(guide.mountNotResponding ? "Mount not responding. Check the controller."
             : !guide.mountError.empty() ? QString::fromStdString(guide.mountError)
             : "Check the mount is unparked, tracking at sidereal rate and settled.");
@@ -432,6 +429,8 @@ void PolarSequenceDialog::updateRun(const GuideStatus& guide)
             rows_[i]->setText("Solved");
             record(QString("View %1 accepted.").arg(i+1));
         }
+    const bool fromHome = !(live_ && atFirst_->isChecked());
+    steps_->setText(polarProgressText(int(plan_.views()),int(count)+1,fromHome));
     if (guide.setupPosition) describe(*guide.setupPosition);
     const bool changed = phase != last_;
     last_ = phase;
@@ -444,23 +443,28 @@ void PolarSequenceDialog::updateRun(const GuideStatus& guide)
     {
     case Phase::Approval:
         state("Waiting");
+        showPolarStage(banner_,PolarStage::Waiting,QString("Waiting for your approval · Slew to view %1").arg(count+1));
         action_->setText(QString("Approve slew to view %1").arg(count+1));
         status_->setText(view+"   ·   "+fieldText(nextPolarField(plan_,run_->samples(),system_clock::now()))+
             "   ·   Check clearance. Approve the slew or press STOP.");
         break;
     case Phase::Checking:
         state("Checking");
+        showPolarStage(banner_,PolarStage::Moving,QString("Checking the mount · View %1").arg(count+1));
         action_->setText("Run in progress");
         status_->setText("Checking the mount position and plan…");
         break;
     case Phase::Moving:
         if (changed) record(view+"   ·   Checking and starting slew.");
         state(guide.mount.slewing ? "Slewing" : "Checking");
+        showPolarStage(banner_,PolarStage::Moving,QString(guide.mount.slewing ? "Slewing to view %1" : "Settling at view %1")
+            .arg(count+1));
         status_->setText(view+(guide.mount.slewing ? "   ·   Moving to the field…" : "   ·   Checking position and standstill…"));
         break;
     case Phase::Solve:
         state("Solving");
         if (live_) return captureLive();
+        showPolarStage(banner_,PolarStage::Solving,QString("Plate solving · View %1 (simulated)").arg(count+1));
         if (changed)
         {
             exposure_ = steady_clock::now();
@@ -481,17 +485,21 @@ void PolarSequenceDialog::updateRun(const GuideStatus& guide)
                 const auto& p = *run_->field();
                 const auto utc = system_clock::now();
                 const auto hint = polarHint(plan_,{p.azimuth,p.altitude},utc-500ms);
-                run_->solved(run_->attempt(),PolarSample{{hint.raDeg,hint.decDeg,1,0,false},utc,steady_clock::now(),1});
+                const PolarSample sample{{hint.raDeg,hint.decDeg,1,0,false},utc,steady_clock::now(),1};
+                showResult(count,sample,hint,{});
+                run_->solved(run_->attempt(),sample);
             }
         }
         break;
     case Phase::Retry:
         state("Needs retry");
+        showPolarStage(banner_,PolarStage::Attention,QString("Needs your attention · No solve at view %1").arg(count+1));
         action_->setText("Retry solve");
         status_->setText(failure_.isEmpty() ? run_->message() : failure_.left(140)+"  ·  Retry here or STOP.");
         break;
     case Phase::Stopping:
         state("Stopping");
+        showPolarStage(banner_,PolarStage::Attention,"Stopping the mount · Watch it");
         stop_->setEnabled(false);
         status_->setText(guide.mountNotResponding ? "Driver not responding. Motion unknown — stop at the mount."
             : "Abort requested. Waiting for fresh readings. If motion continues, stop at the mount now.");
@@ -501,6 +509,7 @@ void PolarSequenceDialog::updateRun(const GuideStatus& guide)
         {
             done_ = true;
             timer_->stop();
+            showPolarStage(banner_,PolarStage::Measuring,"Measuring the axis");
             record("Measurement complete. No further slews.");
             return accept();
         }
@@ -535,11 +544,17 @@ void PolarSequenceDialog::captureLive()
     timer_->stop();
     capturing_ = true;
     capture_ = {};
-    capture_.wantImage = run_->samples().size()+1 == plan_.views();
+    capture_.wantImage = true;
+    const int view = int(run_->samples().size())+1;
+    showPolarStage(banner_,PolarStage::Imaging,QString("Taking image · View %1").arg(view));
     capture_.hint = polarHint(plan_,{p.azimuth,p.altitude},system_clock::now());
     capture_.unavailable = live_->unavailable;
-    capture_.progress = [this](const QString& progress) {
+    capture_.progress = [this,view](const QString& progress) {
         status_->setText(cancelCapture_ ? "Cancelling solve and restoring exposure…" : progress);
+        const bool solving = progress.contains("solving");
+        if (!cancelCapture_)
+            showPolarStage(banner_,solving ? PolarStage::Solving : PolarStage::Imaging,
+                QString(solving ? "Plate solving · View %1" : "Taking image · View %1").arg(view));
         const auto guide = guider_.status().guide;
         return !cancelCapture_ && guide.liveConnection == connection_ && !guide.mount.slewing &&
             guide.mount.tracking && !guide.mountNotResponding && guide.mountError.empty();
@@ -561,6 +576,7 @@ void PolarSequenceDialog::captureLive()
     }
     failure_ = capture_.sample ? QString{} : capture_.message;
     if (!failure_.isEmpty()) record(failure_);
+    else showResult(size_t(view-1),*capture_.sample,*capture_.hint,capture_.preview);
     run_->solved(run_->attempt(),capture_.sample);
 }
 
@@ -588,6 +604,10 @@ void PolarSequenceDialog::finish(QString text, bool unknown)
     each_->setEnabled(false);
     status_->setText(text);
     record(text);
+    const bool simulated = run_ && run_->state() == Phase::Complete;
+    showPolarStage(banner_,simulated ? PolarStage::Measuring : PolarStage::Attention,
+        simulated ? "Simulation complete · No real measurement" : unknown ? "Needs your attention · Check the mount now"
+        : "Needs your attention · Run ended");
     if (unknown)
     {
         closing_ = false;

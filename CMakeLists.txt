@@ -251,7 +251,8 @@ add_library(selenewatch_ui STATIC
     src/ui/polar_alignment_dialog.cpp src/ui/polar_alignment_dialog.h
     src/ui/polar_sequence_dialog.cpp src/ui/polar_sequence_dialog.h
     src/ui/polar_projection.cpp src/ui/polar_projection.h
-    src/ui/polar_rehearsal_dialog.cpp src/ui/polar_rehearsal_dialog.h
+    src/ui/polar_guide_dialog.cpp src/ui/polar_guide_dialog.h
+    src/ui/polar_visuals.cpp src/ui/polar_visuals.h
     src/ui/plate_solve_settings_dialog.cpp src/ui/plate_solve_settings_dialog.h
     src/ui/resharpen_dialog.h src/ui/resharpen_dialog.cpp src/ui/manual_dialog.h src/ui/manual_dialog.cpp
     src/ui/startup_tips.h src/ui/startup_tips.cpp src/ui/tips_dialog.h src/ui/tips_dialog.cpp

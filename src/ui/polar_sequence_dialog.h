@@ -10,9 +10,10 @@ class QPlainTextEdit;
 class QPushButton;
 class QTimer;
 
-// One desktop run on an existing live connection or a dedicated simulator.
-// The owner keeps the callbacks alive through exec(). The guide thread owns
-// the driver. Only the live capture path may return an adjustment result.
+// One run on the live connection in Guiding. The dedicated EQMOD simulator
+// path has no button: only the automated tests open it. The owner keeps the
+// callbacks alive through exec(). The guide thread owns the driver. Only
+// the live capture path may return an adjustment result.
 class PolarSequenceDialog final : public QDialog
 {
 public:
@@ -35,6 +36,8 @@ private:
     void release();
     void record(const QString& text);
     void describe(const MountPointing& p);
+    // The solved centre, its distance from where the mount pointed, and a thumbnail.
+    void showResult(size_t index, const PolarSample& sample, StarPosition expected, const QImage& image);
     const PolarPlan plan_;
     Guider& guider_;
     Guider::MountFactory simulator_;
@@ -50,8 +53,8 @@ private:
     std::uint64_t connection_ = 0;
     bool closing_ = false, releasing_ = false, ready_ = false, done_ = false;
     std::chrono::steady_clock::time_point nextRead_{}, exposure_{};
-    QLabel *status_, *position_, *tracking_, *clock_;
-    std::vector<QLabel*> rows_;
+    QLabel *status_, *position_, *tracking_, *clock_, *banner_, *steps_;
+    std::vector<QLabel*> rows_, thumbs_, results_;
     QPlainTextEdit* log_;
     QPushButton *action_, *stop_, *back_;
     QCheckBox *confirm_, *each_, *miss_;
