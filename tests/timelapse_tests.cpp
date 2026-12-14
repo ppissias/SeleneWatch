@@ -5,6 +5,7 @@
 #include "timelapse/timelapse_settings.h"
 #include "timelapse/video_exporter.h"
 #include "recording/ffmpeg_video.h"
+#include "recording/metadata_text.h"
 
 #include "cameras/zwo_source.h"
 #include "core/memory_budget.h"
@@ -281,6 +282,7 @@ private slots:
     void skyTimelapseKeepsAFrameEveryIntervalAndItsVideo();
     void skyTimelapseStopsAtTheDiskReserve();
     void skyTimelapseReportsFolderFailureAndStillFinishes();
+    void skyTimelapseKeepsFirstPngWhenJournalFailsWithQueuedFrames();
     void skyTimelapseReportsUnwritableFramesLogAndSummaryFailure();
     void atomicOverwritePreservesExistingFitsAndGifOnFailure();
     void qualityFilterModesAndManualOverrides();
@@ -425,6 +427,37 @@ void TimelapseTests::skyTimelapseReportsFolderFailureAndStillFinishes()
     QCOMPARE(ended.endReason, QString("monitoring stopped"));
     QCOMPARE(ended.frames, 0);
     QVERIFY2(ended.problem.contains("Could not create"), qPrintable(ended.problem));
+}
+
+void TimelapseTests::skyTimelapseKeepsFirstPngWhenJournalFailsWithQueuedFrames()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QDir folder(tmp.filePath("timelapse"));
+    QVERIFY(QDir().mkpath(folder.filePath("frames.txt")));
+    auto first = skyFrame(0);
+    first.testSource = true;
+    const auto ended = runWithDelayedWriter(tmp.filePath("first"), [&](SkyTimelapse& timelapse) {
+        timelapse.start(tmp.path(), 1, 0);
+        timelapse.offer(first);
+        timelapse.offer(skyFrame(5));
+        timelapse.finish("monitoring stopped");
+    });
+    QCOMPARE(ended.endReason, QString("monitoring stopped"));
+    QCOMPARE(ended.frames, 0);
+    const QImage saved(folder.filePath("frame_00001.png"));
+    QCOMPARE(saved.format(), QImage::Format_Grayscale16);
+    QCOMPARE(saved.size(), QSize(first.width, first.height));
+    for (int y = 0; y < first.height; ++y)
+        QCOMPARE(std::memcmp(saved.constScanLine(y), first.data.data() + y * first.width * 2,
+            static_cast<size_t>(first.width) * 2), 0);
+    QVERIFY(!folder.exists("frame_00002.png"));
+    QVERIFY(ended.problem.contains("frames.txt"));
+    QVERIFY(ended.problem.contains("frame_00001.png utc=" + utcText(first.timestamp) + " frame=0 contains_test_signal=yes"));
+    QVERIFY(ended.problem.contains("Unwritten queued frames = 1"));
+    QFile summary(folder.filePath("timelapse.txt"));
+    QVERIFY(summary.open(QIODevice::ReadOnly));
+    QVERIFY(summary.readAll().contains(ended.problem.toUtf8()));
 }
 
 void TimelapseTests::skyTimelapseReportsUnwritableFramesLogAndSummaryFailure()

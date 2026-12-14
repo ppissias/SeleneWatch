@@ -82,6 +82,7 @@ private:
     struct Finish { QString reason; };
     using Item = std::variant<Prepare, std::shared_ptr<Frame>, Finish>;
     void run(std::stop_token stop);
+    void stopKeeping(const QString& problem);
     void write(const Frame& frame);
     void close(const QString& reason);
 

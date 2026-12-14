@@ -171,15 +171,7 @@ void SkyTimelapse::run(std::stop_token stop)
         }
         if (const auto* prepare = std::get_if<Prepare>(&item))
         {
-            if (!QDir().mkpath(prepare->folder))
-            {
-                std::lock_guard lock(mutex_);
-                keeping_ = false;
-                status_.problem = "Could not create " + prepare->folder;
-                std::erase_if(queue_, [](const Item& job) {
-                    return std::holds_alternative<std::shared_ptr<Frame>>(job);
-                });
-            }
+            if (!QDir().mkpath(prepare->folder)) stopKeeping("Could not create " + prepare->folder);
         }
         else if (const auto* frame = std::get_if<std::shared_ptr<Frame>>(&item)) write(**frame);
         else close(std::get<Finish>(item).reason);
@@ -189,6 +181,19 @@ void SkyTimelapse::run(std::stop_token stop)
         }
         idle_.notify_all();
     }
+}
+
+void SkyTimelapse::stopKeeping(const QString& problem)
+{
+    std::lock_guard lock(mutex_);
+    keeping_ = false;
+    // A PNG may already exist without a matching journal entry. Queued
+    // frames would reuse its number. Keep Finish so the failure is recorded.
+    const auto discarded = std::erase_if(queue_, [](const Item& job) {
+        return std::holds_alternative<std::shared_ptr<Frame>>(job);
+    });
+    status_.problem = problem;
+    if (discarded) status_.problem += QString(" Unwritten queued frames = %1.").arg(discarded);
 }
 
 void SkyTimelapse::write(const Frame& frame)
@@ -204,11 +209,6 @@ void SkyTimelapse::write(const Frame& frame)
         reserve = reserveBytes_;
         interval = status_.intervalSeconds;
     }
-    const auto stopKeeping = [this](const QString& why) {
-        std::lock_guard lock(mutex_);
-        keeping_ = false;
-        status_.problem = why;
-    };
 
     // The disk reserve, as for clips and recordings.
     QStorageInfo storage(folder);
@@ -228,23 +228,21 @@ void SkyTimelapse::write(const Frame& frame)
         return;
     }
     const QString log = QDir(folder).filePath("frames.txt");
-    if (number == 1 && !appendLine(log, QString("# SeleneWatch sky time-lapse (Feature-36): one frame kept every %1 s of source time.\n"
+    QString header;
+    if (number == 1)
+        header = QString("# SeleneWatch sky time-lapse (Feature-36): one frame kept every %1 s of source time.\n"
             "# The PNG samples are the camera's, unchanged: format=%2 significant_bits=%3 alignment=%4 bayer=%5.\n")
             .arg(interval, 0, 'g', 6).arg(pixelFormatName(frame.format)).arg(frame.significantBits)
-            .arg(alignmentName(frame.alignment)).arg(bayerName(frame.bayer))))
-    {
-        stopKeeping("No more frames: frames.txt could not be written.");
-        return;
-    }
+            .arg(alignmentName(frame.alignment)).arg(bayerName(frame.bayer));
     const bool test = frame.blip.has_value() || frame.syntheticFlash || frame.testSource;
     const QString utcField = frame.timestampKnown ? utcText(frame.timestamp) : QStringLiteral("unknown");
     QString entry = QString("%1 utc=%2 frame=%3").arg(name, utcField).arg(frame.frameIndex);
     if (!frame.timestampKnown) entry += " relative_s=" + sourceOffsetText(frame.timestamp);
     if (frame.fallbackTiming) entry += " timing_estimated=yes";
     if (test) entry += " contains_test_signal=yes";
-    if (!appendLine(log, entry + '\n'))
+    if (!appendLine(log, header + entry + '\n'))
     {
-        stopKeeping("No more frames: frames.txt could not be written.");
+        stopKeeping("No more frames. Could not write frames.txt. Saved " + entry + ".");
         return;
     }
 
@@ -300,7 +298,9 @@ void SkyTimelapse::close(const QString& reason)
     if (hadVideo && !video_.close(error))
     {
         std::lock_guard lock(mutex_);
-        status_.problem = "The video may be incomplete: " + error + ".";
+        // A failed video close must leave any unjournalled PNG identifiable.
+        if (!status_.problem.isEmpty()) status_.problem += " ";
+        status_.problem += "The video may be incomplete: " + error + ".";
     }
     videoFailed_ = false;
     curve_.reset();

@@ -304,3 +304,11 @@ Five state-ownership, resource-leak and frame-path bugs (Principle 2 & PROJECT_D
 **Outcome (15 December 2026).** Items 1–3 and 5 landed in `cd69685`. For item 4 the context thread reserves a new watch directory before publishing an arm request. Preview continues during preparation. A failed reservation leaves Preview running, a cancelled request releases its empty directory, and a camera restart keeps the existing watch. The optional sky time-lapse writer creates its own subfolder ahead of queued frames. A failure there leaves Monitoring running.
 
 **Checks.** Controlled-source tests cover failure and retry, reservation before the first monitored frame, cancellation on stop or a camera edit, and reuse on resume. A delayed sky writer test blocks the subfolder with a file after queuing a frame and checks that the failure reaches the final status. The offscreen Debug suites `manual_capture`, `session_record` and `timelapse` passed all 95 checks.
+
+### Design-4 follow-up. Preserve a sky time-lapse PNG on journal failure
+
+**Implementation review (15 December 2026).** Reviewed all six changes in `2d4d531`. The outstanding issue was in [SkyTimelapse::write](src/timelapse/sky_timelapse.cpp). When a PNG had been written but the journal append failed, the writer stopped accepting offers while still processing queued frames. The count of journalled frames stayed unchanged, so the next frame used the same PNG name. The maintainer approved a separate fix. The SER header change in [writeHeaderState](src/recording/ser_writer.cpp) establishes write order. Power-loss durability was not tested.
+
+**Outcome.** The writer now stops accepting frames and removes queued frames on a terminal error. It records how many were left unwritten and retains the finish request. If `frames.txt` fails after a PNG save, the error includes the filename and the original frame entry, including timing and test markers. A later error closing the video or writing the summary preserves that information.
+
+**Checks.** [The regression test](tests/timelapse_tests.cpp) queued two different frames and blocked the journal. It failed on the saved samples before the fix. After the fix every row matched the first 16-bit frame, its details reached the summary, and all 47 offscreen Debug time-lapse checks passed.
