@@ -673,6 +673,32 @@ void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
     QVERIFY2(check.elongation >= kStreakElongation, qPrintable(QString::number(check.elongation)));
     QCOMPARE(judgeSpot(check, 1, 0).label, SpotLabel::SensorHit);
 
+    // With tonight's width: a point blurred to 2 px is a point of light; a
+    // single hot pixel is sharper than one can be.
+    QVERIFY(std::abs(sharpestShare(2.0) - 0.198) < 0.005);
+    QVERIFY(std::abs(sharpestShare(1.0) - 0.580) < 0.005);
+    ObservingSite site;
+    QVERIFY(!sharpnessLimit({}, site).share);
+    const SharpnessLimit typed = sharpnessLimit({2.0, "typed", "2.0 arcsec at 1.00 arcsec per pixel"}, site);
+    QVERIFY(typed.share && !typed.diffraction);
+    QCOMPARE(typed.fwhmPixels, kWidthAllowance * 2.0);
+    // 200 mm at 2000 mm with 2.9 um pixels: 0.30" per pixel, and diffraction
+    // (0.53") is 1.78 px, wider than 0.7 x 2 px.
+    site.apertureMm = 200; site.focalLengthMm = 2000; site.pixelSizeUm = 2.9;
+    QVERIFY(std::abs(*diffractionPixels(site) - 1.776) < 0.01);
+    const SharpnessLimit floor = sharpnessLimit({2.0, "typed", ""}, site);
+    QVERIFY(floor.diffraction && std::abs(floor.fwhmPixels - 1.776) < 0.01);
+    frames = clip({{20, 30, 20, 120}});
+    check = checkSpot(frames, 120, 30, 20);
+    verdict = judgeSpot(check, 1, 0, typed.share);
+    QCOMPARE(verdict.label, SpotLabel::None);
+    QVERIFY2(verdict.facts.contains("no sharper than a point of light tonight"), qPrintable(verdict.facts));
+    frames = clip({});
+    std::const_pointer_cast<Frame>(frames[20])->data[20 * 64 + 30] = 200;
+    verdict = judgeSpot(checkSpot(frames, 120, 30, 20), 1, 0, typed.share);
+    QCOMPARE(verdict.label, SpotLabel::SensorHit);
+    QVERIFY2(verdict.facts.contains("sharper than a point of light tonight (at most"), qPrintable(verdict.facts));
+
     // Not measured: no frames before it, or too close to the edge.
     QVERIFY(!checkSpot(frames, 101, 30, 20).measured);
     QVERIFY(!checkSpot(frames, 120, 1, 20).measured);

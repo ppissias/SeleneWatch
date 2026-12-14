@@ -180,6 +180,7 @@ private slots:
     void autoTuneOutlinesTheEarthshineBox();
     void autoTuneOnARealCrescentShowsTheEarthshineHistogram();
     void autoTuneSuggestsTheMinimumPatchForFlashes();
+    void theLimbIsMeasuredOnLiveFrames();
     void aDragDrawsOnlyWhatWasChosen();
     void sitePresetsSaveLoadAndDelete();
     void siteAndRecordingControls();
@@ -2009,6 +2010,37 @@ void UiTest::autoTuneOutlinesTheEarthshineBox()
     QVERIFY(panel->findChild<QLabel*>("autoTuneCameraVerdict")->text().contains("The earthshine is at"));
     window.findChild<QPushButton*>("stopButton")->click();
 }
+// Feature-79: Measure on the limb reads live frames one at a time and says
+// why it found no width; the fake camera's frames have no limb.
+void UiTest::theLimbIsMeasuredOnLiveFrames()
+{
+    QTemporaryDir dir;
+    QSettings().remove("autotune");
+    auto api = std::make_shared<FakeZwoApi>();
+    MainWindow window(nullptr, dir.path(), api);
+    window.show();
+    chooseSource(window, "zwo");
+    chooseWatch(window, Watch::MoonFlashes);
+    window.findChild<QPushButton*>("autoTuneButton")->click();
+    auto* panel = window.findChild<AutoTunePanel*>();
+    auto* measure = panel->findChild<QPushButton*>("autoTuneMeasureLimb");
+    auto* result = panel->findChild<QLabel*>("autoTuneLimbResult");
+    QVERIFY(measure && result);
+    QVERIFY(!measure->isEnabled()); // No live image yet.
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(measure->isEnabled(), 5000);
+    measure->click();
+    QVERIFY(!measure->isEnabled());
+    QTRY_VERIFY2_WITH_TIMEOUT(result->text().startsWith("Not measured ("), qPrintable(result->text()), 40000);
+    QVERIFY2(result->text().contains(" frames gave a width; 5 are needed). ")
+        && (result->text().contains("No edge of the Moon") || result->text().contains("clear stretches of the limb")),
+        qPrintable(result->text()));
+    QVERIFY(measure->isEnabled());
+    // The width stays the typed or assumed one.
+    QVERIFY(!panel->findChild<QLabel*>("autoTuneFlashWidth")->text().contains("measured on the"));
+    window.findChild<QPushButton*>("stopButton")->click();
+}
+
 // Feature-30: for flashes, auto-tune measures the footprint of a flash just
 // above K, of the width assumed from the seeing (or the Test flash FWHM
 // without an image scale), watches smaller minimum patches at the current K,

@@ -1,5 +1,7 @@
 #include "recording/spot_checks.h"
 
+#include "core/frame_intensity.h"
+
 #include <QtCore/QStringList>
 
 #include <algorithm>
@@ -14,14 +16,7 @@ constexpr int kBackground = 10;  // frames for the background
 constexpr double kLitSigma = 5;  // the box sum's noise multiple that counts as lit
 constexpr double kShapeSigma = 2;
 
-double sample(const Frame& frame, int x, int y)
-{
-    const size_t i = static_cast<size_t>(y) * frame.width + x;
-    if (frame.format == PixelFormat::Mono8) return frame.data[i];
-    const uint16_t word = static_cast<uint16_t>(frame.data[2 * i] | (frame.data[2 * i + 1] << 8));
-    return frame.alignment == BitAlignment::High && frame.significantBits < 16
-        ? word >> (16 - frame.significantBits) : word;
-}
+double sample(const Frame& frame, int x, int y) { return frameIntensity(frame, x, y); }
 
 double median(std::vector<double> values)
 {
@@ -173,6 +168,7 @@ SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPix
     if (sharp) hits << QString("sharper than a point of light tonight (at most %1% in one pixel)")
         .arg(std::lround(100 * *sharpestShare));
     if (!sharpestShare) facts << "sharpness not tested: no seeing width";
+    else if (!sharp) facts << "no sharper than a point of light tonight";
     facts << hits;
     verdict.facts = facts.join("; ");
     if (check.framesLit == 1 && !hits.isEmpty()) verdict.label = SpotLabel::SensorHit;
@@ -180,6 +176,36 @@ SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPix
         && check.elongation < kStreakElongation)
         verdict.label = SpotLabel::Strong;
     return verdict;
+}
+
+double sharpestShare(double fwhmPixels)
+{
+    const double sigma = std::max(fwhmPixels, 0.05) / 2.3548200450309493;
+    const auto inside = [sigma](double half) { return std::erf(half / (sigma * std::sqrt(2.0))); };
+    const double centre = inside(0.5), box = inside(kBox + 0.5);
+    return centre * centre / (box * box);
+}
+
+std::optional<double> diffractionPixels(const ObservingSite& site)
+{
+    const auto scale = site.arcsecPerPixel();
+    if (!scale || site.apertureMm <= 0) return std::nullopt;
+    const double arcsec = 1.03 * 500e-9 / (site.apertureMm * 1e-3) * 206264.806;
+    return arcsec / *scale;
+}
+
+SharpnessLimit sharpnessLimit(const PointWidth& width, const ObservingSite& site)
+{
+    SharpnessLimit limit;
+    if (!width.known()) return limit;
+    limit.fwhmPixels = kWidthAllowance * width.fwhmPixels;
+    if (const auto floor = diffractionPixels(site); floor && *floor > limit.fwhmPixels)
+    {
+        limit.fwhmPixels = *floor;
+        limit.diffraction = true;
+    }
+    limit.share = sharpestShare(limit.fwhmPixels);
+    return limit;
 }
 
 QString spotLabelName(SpotLabel label)

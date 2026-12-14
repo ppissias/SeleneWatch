@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/frame.h"
+#include "core/observing_site.h"
+#include "core/point_width.h"
 
 #include <QtCore/QString>
 
@@ -62,6 +64,33 @@ inline constexpr double kSeparateSpotPixels = 20;
 // can put in one pixel tonight (item 3); without it sharpness is not tested.
 [[nodiscard]] SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPixel,
     std::optional<double> sharpestShare = std::nullopt);
+
+// The largest share of its light a point of light can put in the brightest
+// pixel of the 5 x 5 box, centred on that pixel, for a Gaussian of this FWHM.
+[[nodiscard]] double sharpestShare(double fwhmPixels);
+
+// The optics' own limit, 1.03 lambda / D at 500 nm, in pixels: nothing from
+// the sky is sharper. Needs the aperture, focal length and pixel size.
+[[nodiscard]] std::optional<double> diffractionPixels(const ObservingSite& site);
+
+// A measured or typed width may be this much too large before a real flash
+// would look sharper than it: seeing changes through a night, and an edge
+// overstates it. The NASA recording of 17 March 2013 gave 5.2 px on its
+// earthlit limb, while the flash itself had 8-10% of its light in one pixel,
+// as a point about 3.6 px wide would; 0.7 would have called it too sharp.
+// A single hot pixel puts 60% or more in one pixel: sharper than the
+// limit for any width of 2 px or more, but not for a narrower one.
+inline constexpr double kWidthAllowance = 0.5;
+
+// The sharpness limit for judgeSpot: the share for kWidthAllowance times the
+// width, or the diffraction floor if wider. None without a width.
+struct SharpnessLimit
+{
+    std::optional<double> share;
+    double fwhmPixels{0};
+    bool diffraction{false}; // The floor set the limit.
+};
+[[nodiscard]] SharpnessLimit sharpnessLimit(const PointWidth& width, const ObservingSite& site);
 
 // "sensor_hit", "strong" or "none", as event.txt records it.
 [[nodiscard]] QString spotLabelName(SpotLabel label);

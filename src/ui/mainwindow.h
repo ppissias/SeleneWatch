@@ -4,6 +4,7 @@
 #include "recording/event_writer.h"
 #include "core/frame.h"
 #include "session/session_end.h"
+#include "sky/point_spread.h"
 #include "sky/sky_exposure.h"
 #include "settings/plate_solve_settings.h"
 #include "sources/frame_source.h"
@@ -262,6 +263,14 @@ private:
     void startMinPatchWatch();
     void applyAutoTuneMinPatch();
     void updateFlashWidth();
+    // Feature-79: the width a flash clip's sharpness test uses.
+    [[nodiscard]] PointWidth currentPointWidth() const;
+    // Feature-79: measures the limb on live frames, one at a time on a worker,
+    // so no more than one frame is held; read-only, also while watching.
+    void startLimbMeasurement();
+    void stepLimbMeasurement();
+    void finishLimbMeasurement();
+    void updateLimbButton();
     [[nodiscard]] FlashWidth tuneFlashWidth() const;
     [[nodiscard]] std::optional<double> tuneImageScale(bool& pixelFromCamera) const;
     // Where a test flash goes: the clicked pixel, the earthshine box, or the measured area.
@@ -495,6 +504,19 @@ private:
     // Feature-28: auto-tune has its own window, opened from the Detection dock.
     QDialog* autoTuneWindow_{nullptr};
     std::optional<QRect> earthshineBox_;
+    // Feature-79: a width measured on the limb or a star since the program started.
+    std::optional<PointWidth> measuredWidth_;
+    struct LimbRun
+    {
+        std::vector<double> widths;
+        QStringList problems;
+        int frames{0}, edges{0};
+        std::optional<uint64_t> lastFrame;
+        std::chrono::steady_clock::time_point started;
+        std::future<FrameWidth> job;
+    };
+    std::optional<LimbRun> limbRun_;
+    QString limbResult_;
     EarthshineArea earthshineArea_;
     bool drawingEarthshineBox_{false};
     enum class TunePhase { Idle, MeasuringCamera, WaitingForCamera, WatchingK, CheckingFlash,

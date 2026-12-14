@@ -175,6 +175,8 @@ SeleneWatch tests each pixel against its own noise, so a faint flash on the dark
 
 For smaller spots, try [Enhanced flash detection (experimental)](MANUAL.md#enhanced-flash-detection-experimental). It checks whether the light around a bright pixel looks like a compact flash. It starts off. It can add false triggers, so compare a recording with it off and on before using it at the telescope.
 
+The nightly report says what the frames show at each flash, as measured: how many frames in a row had light at that place, how sharp it was, and whether another spot or the same sensor pixel fired too. Light at one place on two or more frames is marked as a strong candidate and shown first; a one-frame spot with a sign of a sensor hit is folded away, but kept. A margin around the ignored glare keeps the shimmering horns of a crescent out, and the status line warns at Start when the PC clock is not checked. **Measure on the limb** in auto-tune measures how wide a point of light is tonight, for the sharpness test. [The nightly report](MANUAL.md#the-nightly-report)
+
 Open a flash in the nightly report to see the marked trigger frame, its native-sample light curve, an automatic offline lunar plate solve on the stacked earthshine frame against bundled NASA LRO/LOLA maps (with optional on-click SkySolver online fallback), measured provenance and CSV exports for another station or external calibration. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
 
 <p align="center">

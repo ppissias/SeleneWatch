@@ -8,6 +8,7 @@
 #include "capture/event_capture.h"
 #include "guiding/guider.h"
 #include "core/observing_site.h"
+#include "core/point_width.h"
 #include "recording/event_writer.h"
 #include "recording/recording_writer.h"
 #include "core/frame.h"
@@ -185,6 +186,10 @@ public:
     // goes into the clips and recordings that follow, and into session_start.
     void setClockCheck(bool enabled, std::string ntpServer);
     [[nodiscard]] std::string clockRecord() const;
+    // Feature-79: how wide a point of light is tonight, for the flash clips
+    // that follow. Any thread.
+    void setPointWidth(const PointWidth& width);
+    [[nodiscard]] PointWidth pointWidth() const;
     // True while the clock check started at Start is still running.
     [[nodiscard]] bool clockCheckBusy() const { return clockBusy_.load(); }
 
@@ -392,6 +397,7 @@ private:
     double watchTimelapseSeconds_{0};
     ObservingSite site_;
     std::string clockRecord_;
+    PointWidth pointWidth_;
     bool clockCheck_{false};
     std::string ntpServer_;
     std::atomic<bool> clockBusy_{false};

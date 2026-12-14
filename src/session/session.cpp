@@ -76,6 +76,7 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
                   std::lock_guard lock(requestMutex_);
                   clip.site = site_;
                   clip.clockRecord = clockRecord_;
+                  clip.pointWidth = pointWidth_;
               }
               // Feature-14: the clip names the recording its frames fell in.
               if (recordingKnown_ && !clip.frames.empty() && clip.frames.front()->frameIndex <= recordingLastIndex_
@@ -307,6 +308,18 @@ void Session::setSite(const ObservingSite& site)
 {
     std::lock_guard lock(requestMutex_);
     site_ = site;
+}
+
+void Session::setPointWidth(const PointWidth& width)
+{
+    std::lock_guard lock(requestMutex_);
+    pointWidth_ = width;
+}
+
+PointWidth Session::pointWidth() const
+{
+    std::lock_guard lock(requestMutex_);
+    return pointWidth_;
 }
 
 void Session::setTestingTools(bool on)

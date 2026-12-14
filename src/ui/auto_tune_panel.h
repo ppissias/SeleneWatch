@@ -93,6 +93,9 @@ public:
     void setSeeingArcsec(double arcsec);
     // How wide a flash is taken to be, and from what.
     void setFlashWidthText(const QString& text);
+    // Feature-79: whether the limb can be measured now, whether it is being
+    // measured, and the last measurement's result or problem.
+    void setLimbMeasurement(bool available, bool measuring, const QString& result);
     void setFootprintText(const QString& text);
     void setMinPatchResults(const TuneWatchStatus& status, std::optional<int> footprint);
     void clearMinPatch(const QString& why);
@@ -114,6 +117,7 @@ signals:
     void applyKRequested();
     void checkFlashRequested();
     void seeingChanged(double arcsec);
+    void measureLimbRequested();
     void minPatchRequested();
     void applyMinPatchRequested();
     void cancelRequested();
@@ -157,6 +161,8 @@ private:
     QWidget* minPatchBox_;
     QDoubleSpinBox* seeing_;
     QLabel* flashWidth_;
+    QPushButton* measureLimb_;
+    QLabel* limbResult_;
     QPushButton* minPatchWatch_;
     QLabel* footprint_;
     QTableWidget* minTable_;

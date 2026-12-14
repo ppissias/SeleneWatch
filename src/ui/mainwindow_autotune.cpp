@@ -119,8 +119,16 @@ void MainWindow::setupAutoTune()
     autoTunePanel_->setSeeingArcsec(QSettings().value("autotune/seeing", 2.5).toDouble());
     connect(autoTunePanel_, &AutoTunePanel::seeingChanged, this, [this](double arcsec) {
         QSettings().setValue("autotune/seeing", arcsec);
+        // Feature-79: typing the seeing replaces a measured width.
+        if (measuredWidth_ && !limbRun_)
+        {
+            measuredWidth_.reset();
+            limbResult_ = "The typed seeing replaces the width measured on the limb.";
+            updateLimbButton();
+        }
         updateFlashWidth();
     });
+    connect(autoTunePanel_, &AutoTunePanel::measureLimbRequested, this, &MainWindow::startLimbMeasurement);
     connect(autoTunePanel_, &AutoTunePanel::minPatchRequested, this, &MainWindow::startMinPatch);
     connect(autoTunePanel_, &AutoTunePanel::applyMinPatchRequested, this, &MainWindow::applyAutoTuneMinPatch);
     connect(autoTunePanel_, &AutoTunePanel::cancelRequested, this, [this] {
@@ -209,6 +217,7 @@ void MainWindow::updateAutoTune()
     situation.twilight = twilightAdvice();
     autoTunePanel_->setSituation(situation);
     updateFlashWidth();
+    updateLimbButton();
 }
 
 void MainWindow::setEarthshineBox(QRect box)
@@ -933,6 +942,8 @@ std::optional<double> MainWindow::tuneImageScale(bool& pixelFromCamera) const
 
 FlashWidth MainWindow::tuneFlashWidth() const
 {
+    // Feature-79: a width measured tonight is the flash's width.
+    if (measuredWidth_) return {measuredWidth_->fwhmPixels, true};
     bool pixelFromCamera = false;
     return flashWidth(autoTunePanel_->seeingArcsec(), tuneImageScale(pixelFromCamera), ui_->blipFwhmSpinBox->value());
 }
@@ -944,7 +955,10 @@ void MainWindow::updateFlashWidth()
     bool pixelFromCamera = false;
     const auto scale = tuneImageScale(pixelFromCamera);
     QString text;
-    if (width.fromSeeing)
+    if (measuredWidth_)
+        text = QString("A flash is about %1 px wide (measured on the %2).").arg(width.pixels, 0, 'f', 1)
+            .arg(QString::fromStdString(measuredWidth_->source) == "star" ? "stars" : "limb");
+    else if (width.fromSeeing)
         text = QString("A flash is about %1 px wide (%2″ seeing at %3″ per pixel%4).").arg(width.pixels, 0, 'f', 1)
             .arg(autoTunePanel_->seeingArcsec(), 0, 'f', 1).arg(*scale, 0, 'f', 2)
             .arg(pixelFromCamera ? ", with the pixel size the camera reports" : "");
@@ -955,6 +969,107 @@ void MainWindow::updateFlashWidth()
         text = QString("A flash is assumed %1 px wide (the Test flash FWHM). Enter the focal length in Settings → Site and "
             "instrument for a width from your seeing.").arg(width.pixels, 0, 'f', 1);
     autoTunePanel_->setFlashWidthText(text);
+    session_->setPointWidth(currentPointWidth());
+}
+
+PointWidth MainWindow::currentPointWidth() const
+{
+    // A width measured tonight comes first. Otherwise the seeing the observer
+    // typed, once there is an image scale: the panel's default of 2.5" was
+    // neither typed nor measured, so it does not count.
+    if (measuredWidth_) return *measuredWidth_;
+    if (!autoTunePanel_ || !QSettings().contains("autotune/seeing")) return {};
+    const FlashWidth width = tuneFlashWidth();
+    if (!width.fromSeeing) return {};
+    bool pixelFromCamera = false;
+    const auto scale = tuneImageScale(pixelFromCamera);
+    return {width.pixels, "typed", QString("%1 arcsec seeing at %2 arcsec per pixel").arg(autoTunePanel_->seeingArcsec(), 0, 'f', 1)
+        .arg(*scale, 0, 'f', 2).toStdString()};
+}
+
+void MainWindow::updateLimbButton()
+{
+    if (!autoTunePanel_) return;
+    autoTunePanel_->setLimbMeasurement(session_->isRunning() && latestFrame_, limbRun_.has_value(), limbResult_);
+}
+
+void MainWindow::startLimbMeasurement()
+{
+    if (limbRun_ || !session_->isRunning() || !latestFrame_) return;
+    limbRun_.emplace();
+    limbRun_->started = std::chrono::steady_clock::now();
+    limbResult_ = "Measuring the limb on the live image…";
+    updateLimbButton();
+    stepLimbMeasurement();
+}
+
+void MainWindow::stepLimbMeasurement()
+{
+    using namespace std::chrono_literals;
+    if (!limbRun_) return;
+    LimbRun& run = *limbRun_;
+    if (run.job.valid())
+    {
+        if (run.job.wait_for(0s) != std::future_status::ready)
+        {
+            QTimer::singleShot(50, this, [this] { stepLimbMeasurement(); });
+            return;
+        }
+        const FrameWidth width = run.job.get();
+        ++run.frames;
+        if (width.fwhmPixels)
+        {
+            run.widths.push_back(*width.fwhmPixels);
+            run.edges += width.used;
+        }
+        else run.problems << width.problem;
+    }
+    // About 30 frames with a width, or 60 tried, or 30 s.
+    if (run.widths.size() >= 30 || run.frames >= 60 || std::chrono::steady_clock::now() - run.started > 30s
+        || !session_->isRunning())
+        return finishLimbMeasurement();
+    if (latestFrame_ && run.lastFrame != latestFrame_->frameIndex)
+    {
+        run.lastFrame = latestFrame_->frameIndex;
+        run.job = std::async(std::launch::async, [frame = latestFrame_] { return measureLimbWidth(*frame); });
+    }
+    QTimer::singleShot(50, this, [this] { stepLimbMeasurement(); });
+}
+
+void MainWindow::finishLimbMeasurement()
+{
+    const LimbRun run = std::move(*limbRun_);
+    limbRun_.reset();
+    const auto summary = summarizeWidths(run.widths);
+    const QString at = QDateTime::currentDateTimeUtc().toString("HH:mm");
+    if (summary)
+    {
+        const int edges = run.edges / static_cast<int>(run.widths.size());
+        measuredWidth_ = PointWidth{summary->lowerQuartile, "limb",
+            QString("limb at %1 UTC, lower quartile of %2 frames, median %3 px, upper quartile %4 px, %5 stretches of "
+                    "limb per frame").arg(at).arg(summary->frames).arg(summary->median, 0, 'f', 2)
+                .arg(summary->upperQuartile, 0, 'f', 2).arg(edges).toStdString()};
+        limbResult_ = QString("Measured on the limb at %1 UTC: a point of light is %2 px wide (the sharper quarter of %3 "
+                              "frames; median %4 px). Used for the flash width and the flash clips' sharpness test.")
+            .arg(at).arg(summary->lowerQuartile, 0, 'f', 1).arg(summary->frames).arg(summary->median, 0, 'f', 1);
+        session_->logAutoTune(QString("%1 point_width source=limb fwhm_px=%2 median_px=%3 upper_quartile_px=%4 frames=%5 "
+                                      "tried=%6 stretches_per_frame=%7\n").arg(utcText(std::chrono::system_clock::now()))
+            .arg(summary->lowerQuartile, 0, 'f', 2).arg(summary->median, 0, 'f', 2).arg(summary->upperQuartile, 0, 'f', 2)
+            .arg(summary->frames).arg(run.frames).arg(edges));
+        updateFlashWidth();
+    }
+    else
+    {
+        // The reason most frames gave.
+        QString reason = run.frames == 0 ? "no frames arrived" : "";
+        int most = 0;
+        for (const QString& problem : run.problems)
+            if (const auto n = static_cast<int>(run.problems.count(problem)); n > most) { most = n; reason = problem; }
+        limbResult_ = QString("Not measured (%1 of %2 frames gave a width; %3 are needed). %4")
+            .arg(run.widths.size()).arg(run.frames).arg(kMinWidthFrames).arg(reason);
+    }
+    showMessage(limbResult_, 8000);
+    updateLimbButton();
 }
 
 void MainWindow::startMinPatch()
@@ -1021,7 +1136,8 @@ void MainWindow::applyAutoTuneMinPatch()
     const FlashWidth width = tuneFlashWidth();
     session_->logAutoTune(QString("%1 autotune_min_patch target=moon k=%2 min_from=%3 min_to=%4 flash_width_px=%5 "
         "flash_width_from=%6 %7\n").arg(utcText(std::chrono::system_clock::now())).arg(settings.sigma, 0, 'f', 1).arg(before)
-        .arg(*minPixels).arg(width.pixels, 0, 'f', 1).arg(width.fromSeeing ? "seeing" : "test_flash")
+        .arg(*minPixels).arg(width.pixels, 0, 'f', 1)
+        .arg(measuredWidth_ ? QString::fromStdString(measuredWidth_->source) : width.fromSeeing ? "seeing" : "test_flash")
         .arg(autoTunePanel_->minPatchRecord()));
     settings.minPixels = *minPixels;
     settings.maxPixels = std::max(settings.maxPixels, settings.minPixels);

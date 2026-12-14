@@ -1144,6 +1144,22 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         // the continuous recording this clip fell in.
         writeSiteLines(out, clip.site);
         out << "clock_check: " << (clip.clockRecord.empty() ? QString("not made") : QString::fromStdString(clip.clockRecord)) << "\n";
+        // Feature-79: the width a point of light has tonight, and the
+        // sharpness limit the flash triggers below were judged by.
+        const SharpnessLimit sharpness = sharpnessLimit(clip.pointWidth, clip.site);
+        if (clip.captureSettings.target == Target::Moon)
+        {
+            out << "point_width: ";
+            if (!clip.pointWidth.known()) out << "not known, sharpness not tested";
+            else
+                out << "fwhm_px=" << QString::number(clip.pointWidth.fwhmPixels, 'f', 2)
+                    << " source=" << QString::fromStdString(clip.pointWidth.source)
+                    << " detail=\"" << QString::fromStdString(clip.pointWidth.detail).replace('"', '\'') << "\""
+                    << " limit_fwhm_px=" << QString::number(sharpness.fwhmPixels, 'f', 2)
+                    << " limit_peak_share=" << QString::number(*sharpness.share, 'f', 3)
+                    << (sharpness.diffraction ? " limit=diffraction" : "");
+            out << "\n";
+        }
         out << "frame_intervals: " << timingText(measureFrameTiming(clip.frames, !clip.frames.empty() && !clip.frames.front()->replayed &&
             clip.frames.front()->steadyTimestamp != std::chrono::steady_clock::time_point{})) << "\n";
         if (!clip.duringRecording.empty())
@@ -1175,7 +1191,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                 const int earlier = static_cast<int>(std::count_if(firedPixels_.begin(), firedPixels_.end(),
                     [&](const auto& p) { return std::abs(p.first - trigger.peakX) <= 1 && std::abs(p.second - trigger.peakY) <= 1; }));
                 const SpotCheck check = checkSpot(clip.frames, trigger.triggerFrameIndex, trigger.peakX, trigger.peakY);
-                const SpotVerdict verdict = judgeSpot(check, spots, earlier);
+                const SpotVerdict verdict = judgeSpot(check, spots, earlier, sharpness.share);
                 out << " spot_label=" << spotLabelName(verdict.label);
                 if (check.measured)
                     out << " spot_frames=" << check.framesLit << " spot_before=" << (check.litBefore ? "yes" : "no")

@@ -245,8 +245,20 @@ AutoTunePanel::AutoTunePanel(QWidget* parent) : QWidget(parent)
     seeing_->setSuffix(" ″");
     seeing_->setToolTip("Your typical seeing (the FWHM of a star). A flash is a point source, as wide as a star: its "
         "width in pixels is the seeing over the image scale (Settings → Site and instrument).");
-    seeingForm->addRow("Typical seeing", seeing_);
+    // Feature-79: the width measured on the Moon's limb instead.
+    measureLimb_ = new QPushButton("Measure on the limb", minBox);
+    measureLimb_->setObjectName("autoTuneMeasureLimb");
+    measureLimb_->setToolTip("Measures how wide a point of light is tonight from the edge between the lit Moon and the "
+        "sky, on about 30 frames of the live image, and uses it instead of the typed seeing. Put the limb in view, "
+        "below full scale. Changes nothing on the camera or the mount; it also works while watching.");
+    auto* seeingRow = new QHBoxLayout;
+    seeingRow->addWidget(seeing_);
+    seeingRow->addWidget(measureLimb_);
+    seeingForm->addRow("Typical seeing", seeingRow);
     minColumn->addLayout(seeingForm);
+    limbResult_ = wrapped(minBox, "autoTuneLimbResult");
+    limbResult_->hide();
+    minColumn->addWidget(limbResult_);
     flashWidth_ = wrapped(minBox, "autoTuneFlashWidth");
     minColumn->addWidget(flashWidth_);
     minPatchWatch_ = new QPushButton("Measure (about 70 s)", minBox);
@@ -277,6 +289,7 @@ AutoTunePanel::AutoTunePanel(QWidget* parent) : QWidget(parent)
     minColumn->addWidget(applyMinPatch_);
     column->addWidget(minBox);
     connect(seeing_, &QDoubleSpinBox::valueChanged, this, &AutoTunePanel::seeingChanged);
+    connect(measureLimb_, &QPushButton::clicked, this, &AutoTunePanel::measureLimbRequested);
     connect(minPatchWatch_, &QPushButton::clicked, this, &AutoTunePanel::minPatchRequested);
     connect(applyMinPatch_, &QPushButton::clicked, this, &AutoTunePanel::applyMinPatchRequested);
     connect(watch_, &QPushButton::clicked, this, [this] { emit watchRequested(false); });
@@ -624,6 +637,14 @@ void AutoTunePanel::setSeeingArcsec(double arcsec)
 }
 
 void AutoTunePanel::setFlashWidthText(const QString& text) { flashWidth_->setText(text); }
+
+void AutoTunePanel::setLimbMeasurement(bool available, bool measuring, const QString& result)
+{
+    measureLimb_->setEnabled(available && !measuring);
+    measureLimb_->setText(measuring ? "Measuring the limb…" : "Measure on the limb");
+    limbResult_->setText(result);
+    limbResult_->setVisible(!result.isEmpty());
+}
 void AutoTunePanel::setFootprintText(const QString& text) { footprint_->setText(text); }
 
 void AutoTunePanel::setMinPatchResults(const TuneWatchStatus& status, std::optional<int> footprint)

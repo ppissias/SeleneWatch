@@ -1,5 +1,6 @@
 #include "detector_observation.h"
 #include "recording/clip_overview.h"
+#include "sky/point_spread.h"
 #include "sky/sky_exposure.h"
 #include "session/session_end.h"
 #include "sky/sky_schedule.h"
@@ -82,6 +83,7 @@ class SkyExtrasTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void theLimbAndStarsGiveTheWidthOfAPoint();
     void theSunsAltitudeMatchesPublishedValues();
     void theMoonsAltitudeMatchesJplHorizons();
     void aSessionEndsAtTheFirstConditionMet();
@@ -540,6 +542,93 @@ void SkyExtrasTest::aPolygonMaskIsFilledSavedAndObeyed()
     for (uint64_t i = 0; i < 40; ++i) observe(detector, *frame(i, random));
     QVERIFY(!observe(detector, *frame(40, random, [](int x, int y) { return inSquare(x, y, 64, 80) ? 80.0 : 0.0; })));
     QVERIFY(observe(detector, *frame(41, random, [](int x, int y) { return inSquare(x, y, 64, 20) ? 80.0 : 0.0; })));
+}
+
+namespace {
+
+// A mono 16-bit frame (12 bits used) drawn by the integral of a Gaussian of
+// this sigma over each pixel, sampled 4 x 4, plus noise.
+FramePtr drawnFrame(int width, int height, const std::function<double(double, double)>& value, double noise, uint32_t seed)
+{
+    auto frame = std::make_shared<Frame>();
+    frame->width = width; frame->height = height; frame->format = PixelFormat::Mono16; frame->significantBits = 12;
+    frame->data.resize(static_cast<size_t>(width) * height * 2);
+    std::mt19937 random(seed);
+    std::normal_distribution<double> gauss(0, noise);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+        {
+            double sum = 0;
+            for (int j = 0; j < 4; ++j)
+                for (int i = 0; i < 4; ++i) sum += value(x - 0.375 + 0.25 * i, y - 0.375 + 0.25 * j);
+            const auto v = static_cast<uint16_t>(std::clamp(sum / 16 + gauss(random), 0.0, 4095.0));
+            const size_t k = 2 * (static_cast<size_t>(y) * width + x);
+            frame->data[k] = static_cast<uint8_t>(v & 0xff);
+            frame->data[k + 1] = static_cast<uint8_t>(v >> 8);
+        }
+    return frame;
+}
+
+} // namespace
+
+// Feature-79: the width of a point of light from the Moon's limb and from
+// stars, on frames whose blur is known.
+void SkyExtrasTest::theLimbAndStarsGiveTheWidthOfAPoint()
+{
+    for (const double sigma : {0.7, 1.2, 2.0})
+    {
+        // A disk of radius 400 px centred off the frame, 2000 ADU over a sky of 100.
+        const auto limb = [sigma](double x, double y) {
+            const double r = std::hypot(x + 250, y - 120);
+            return 100 + 2000 * 0.5 * (1 + std::erf((400 - r) / (sigma * std::sqrt(2.0))));
+        };
+        const FramePtr frame = drawnFrame(320, 240, limb, 4, 7);
+        const FrameWidth width = measureLimbWidth(*frame);
+        QVERIFY2(width.fwhmPixels, qPrintable(width.problem));
+        // Drawing integrates each pixel, which the measurement takes out:
+        // it must give the drawn sigma, not sigma with the pixel.
+        const double expected = 2.3548 * std::sqrt(sigma * sigma + 1.0 / 12);
+        QVERIFY2(std::abs(*width.fwhmPixels - 2.3548 * sigma) < 0.08 * 2.3548 * sigma,
+            qPrintable(QString("sigma %1: measured %2 px, drawn %3 px (with the pixel %4), %5 edges")
+                .arg(sigma).arg(*width.fwhmPixels).arg(2.3548 * sigma).arg(expected).arg(width.used)));
+        QVERIFY(width.used >= 5);
+        // A box with no edge in it gives no width, and says why.
+        const FrameWidth none = measureLimbWidth(*frame, QRect(220, 150, 80, 80));
+        QVERIFY(!none.fwhmPixels && !none.problem.isEmpty());
+    }
+
+    // A limb drawn above full scale is saturated, and says so.
+    const auto bright = [](double x, double y) {
+        return 100 + 9000 * 0.5 * (1 + std::erf((400 - std::hypot(x + 250, y - 120)) / 1.4));
+    };
+    const FrameWidth saturated = measureLimbWidth(*drawnFrame(320, 240, bright, 4, 8));
+    QVERIFY(!saturated.fwhmPixels);
+    QVERIFY2(saturated.problem.contains("saturated"), qPrintable(saturated.problem));
+
+    // Stars of one width, off pixel centres, one pair too close to measure.
+    const double sigma = 1.1;
+    const std::vector<QPointF> stars{{40.3, 50.6}, {120.7, 60.2}, {200.5, 150.5}, {80.1, 180.9}, {260.6, 90.3},
+        {265.0, 96.0}};
+    const auto field = [&](double x, double y) {
+        double v = 200;
+        for (const QPointF& s : stars)
+            v += 1500 * std::exp(-((x - s.x()) * (x - s.x()) + (y - s.y()) * (y - s.y())) / (2 * sigma * sigma));
+        return v;
+    };
+    const FramePtr sky = drawnFrame(320, 240, field, 5, 9);
+    const FrameWidth starWidth = measureStarWidth(*sky, stars);
+    QVERIFY2(starWidth.fwhmPixels, qPrintable(starWidth.problem));
+    QCOMPARE(starWidth.used, 4);
+    QVERIFY2(std::abs(*starWidth.fwhmPixels - 2.3548 * sigma) < 0.1 * 2.3548 * sigma,
+        qPrintable(QString("stars: measured %1 px, drawn %2 px").arg(*starWidth.fwhmPixels).arg(2.3548 * sigma)));
+
+    // The night's width is the lower quartile of the frames, from five or more.
+    QVERIFY(!summarizeWidths({2, 3, 4, 5}));
+    const auto summary = summarizeWidths({3, 2, 4, 2.5, 3.5, 0});
+    QVERIFY(summary);
+    QCOMPARE(summary->frames, 5);
+    QCOMPARE(summary->lowerQuartile, 2.5);
+    QCOMPARE(summary->median, 3.0);
 }
 
 int main(int argc, char** argv)

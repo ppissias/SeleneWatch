@@ -2,6 +2,7 @@
 
 #include "core/frame.h"
 #include "core/observing_site.h"
+#include "core/point_width.h"
 #include "core/stream_info.h"
 #include "detection/detection_result.h"
 #include "core/capture_settings.h"
@@ -113,5 +114,7 @@ struct EventClip
     // the last clock check, and the continuous recording the clip fell in.
     ObservingSite site;
     std::string clockRecord;
+    // Feature-79: how wide a point of light is tonight, when known.
+    PointWidth pointWidth;
     std::string duringRecording;
 };

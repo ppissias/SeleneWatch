@@ -427,10 +427,10 @@ All application code is under `src/`, one folder per job (Design-2). `src/` is t
 | `display/` | Frames to images for the screen and the clip overviews (`preview_image`, `display_settings`) | core |
 | `detection/` | `FlashDetector`, its settings, results and mask, each watch's defaults (`target_defaults.h`) | core |
 | `capture/` | `FrameRingBuffer`, clip assembly (`EventCapture`), the clip (`event_clip.h`) | core, detection |
-| `recording/` | SER/AVI readers, FireCapture `.txt` log reader, SER event & continuous writers, `output_paths`, `metadata_text`, `frame_timing`, `clip_overview`, `clip_groups` (a clip's measured group and events), the nightly report and its `report_links`, FFmpeg encoding (`ffmpeg_video`) | core, capture, detection, display |
+| `recording/` | SER/AVI readers, FireCapture `.txt` log reader, SER event & continuous writers, `output_paths`, `metadata_text`, `frame_timing`, `clip_overview`, `clip_groups` (a clip's measured group and events), `spot_checks` (what a flash clip's frames show at each trigger, Feature-79), the nightly report and its `report_links`, FFmpeg encoding (`ffmpeg_video`) | core, capture, detection, display |
 | `sources/` | `FrameSource` interface, `SyntheticFrameSource`, `RecordingSource` | core, recording |
 | `cameras/` | Per-vendor SDK wrappers (`*_sdk.cpp`), sources (`*_source.cpp`), `vendor_runtime` DLL discovery, and shared `raw_camera_layout.h` | core, sources |
-| `sky/` | Sun and Moon directions and times (`sky_schedule`), site visibility (`horizon`), the exposure follower (`sky_exposure`), site presets, local star-field solving (`plate_solve`) and manual alignment geometry (`polar_alignment`) | core, detection |
+| `sky/` | Sun and Moon directions and times (`sky_schedule`), site visibility (`horizon`), the exposure follower (`sky_exposure`), site presets, local star-field solving (`plate_solve`), manual alignment geometry (`polar_alignment`) and the width of a point of light from the limb or stars (`point_spread`, Feature-79) | core, detection |
 | `autotune/` | Auto-tune's decisions (`auto_tune`) and its measuring watches (`auto_tune_watch`) | core, detection, sky |
 | `mounts/` | The `Mount` boundary, `SimulatedMount`, `AscomMount` | core |
 | `guiding/` | `FeatureLock`, `LockTracker`, `Calibrator`, `Guider`, `GuideController` | core, mounts, recording |

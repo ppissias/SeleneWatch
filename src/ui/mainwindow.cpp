@@ -3020,6 +3020,7 @@ void MainWindow::applySite(const ObservingSite& site, bool ntp, const QString& s
     session_->setSite(site);
     session_->setClockCheck(true, ntp && !server.isEmpty() ? server.toStdString() : std::string());
     showMessage("Site and instrument saved; they are recorded from the next clip on.", 4000);
+    updateFlashWidth();
     // Feature-32: dawn and the Moon's altitude follow the site's position.
     updateSessionEndRow(std::chrono::system_clock::now());
 }
