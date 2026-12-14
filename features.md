@@ -990,6 +990,8 @@ This resolves:
    | 16 | 0 | 0 | 1 | 70 | 84 | about 16 % |
 
    No live trigger lay 9–12 px from the glare. The replay finds fewer live triggers than the night did, because each clip learns from only its own few seconds. The candidate totals include triggers from that learning, which happen in every row. "Area lost" is the share of pixels brighter than the sky but below the ceiling that the margin removes, on three frames of the night (1280 × 960, ceiling 51 ADU). Part of that area is the glare's halo rather than earthshine, so the figures are upper bounds. Result: 8 px removes every trigger within 8 px of the glare and keeps those further away. Wider margins gain nothing on this night and cost more of the disk.
+
+   **Decided (14 December 2026).** The maintainer approved 8 px as the Flashes default, for new settings and in the command-line scanner. A watch or profile saved before the margin existed keeps no margin, the behaviour it was saved with, until the observer sets one. Whether auto-tune suggests a margin from the glare it measures stays open.
 2. **A label for single-frame spots that look like sensor hits.** The label states what was measured, never a guess about what it was. Measured on the trigger frame and its neighbours:
    - one frame, with nothing at that place on the frames before and after;
    - a streak: elongated, although a flash does not move;

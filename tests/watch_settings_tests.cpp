@@ -209,6 +209,18 @@ void WatchSettingsTest::theKeysEarlierVersionsWroteAreRead()
     saveDetectionSettings(Watch::MoonShadows, unticked);
     QVERIFY(!savedDetectionSettings(Watch::MoonShadows).oneFrame);
     QVERIFY(defaultDetectionSettings(Watch::MoonShadows).oneFrame);
+
+    // Feature-79: Flashes start with an 8 px glare margin, but settings saved
+    // before the margin existed keep none; one saved since keeps its value.
+    QCOMPARE(defaultDetectionSettings(Watch::MoonFlashes).ignoreMarginPixels, 8);
+    QCOMPARE(defaultDetectionSettings(Watch::Sky).ignoreMarginPixels, 0);
+    QCOMPARE(savedDetectionSettings(Watch::MoonFlashes).ignoreMarginPixels, 0);
+    DetectionSettings flashes = savedDetectionSettings(Watch::MoonFlashes);
+    flashes.ignoreMarginPixels = 12;
+    saveDetectionSettings(Watch::MoonFlashes, flashes);
+    QCOMPARE(savedDetectionSettings(Watch::MoonFlashes).ignoreMarginPixels, 12);
+    QSettings().remove("detection");
+    QCOMPARE(savedDetectionSettings(Watch::MoonFlashes).ignoreMarginPixels, 8);
 }
 
 // A named profile stores the same fields as the watch's settings, and reads back as it was saved.

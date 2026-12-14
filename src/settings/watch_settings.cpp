@@ -146,7 +146,11 @@ DetectionSettings readDetectionFields(const QVariantMap& fields, Watch watch)
 DetectionSettings detectionFromFields(const QVariantMap& fields, Watch watch)
 {
     // Feature-31: whatever an older version saved, darkening is the shadows'.
-    const DetectionSettings settings = settingsForWatch(readDetectionFields(fields, watch), watch);
+    DetectionSettings settings = settingsForWatch(readDetectionFields(fields, watch), watch);
+    // Feature-79: a watch or profile saved before the glare margin existed
+    // keeps the behaviour it was saved with; only new settings start at the
+    // default margin.
+    if (!fields.isEmpty() && !fields.contains("ignoreMarginPixels")) settings.ignoreMarginPixels = 0;
     return settings.valid() ? settings : defaultDetectionSettings(watch);
 }
 

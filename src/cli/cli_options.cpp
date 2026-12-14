@@ -316,7 +316,7 @@ QString cliUsageText()
         "  --ref-time <sec>           Background reference learning time constant (seconds).\n"
         "  --min-noise-adu <adu>      Minimum per-pixel noise floor in ADU.\n"
         "  --ignore-above <0..1>      Flashes only: ignore background brighter than this share.\n"
-        "  --ignore-margin <px>       Flashes only: also ignore this many pixels around it (0-30).\n"
+        "  --ignore-margin <px>       Flashes only: also ignore this many pixels around it (0-30, default 8).\n"
         "  --darkening-share <0..1>   Crossings only: large-darkening frame share (0 = off).\n"
         "  --stabilize / --no-stabilize     Moon only: enable/disable shift stabilization.\n"
         "  --filter-lunar-artifacts / --keep-lunar-artifacts\n"

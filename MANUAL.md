@@ -654,7 +654,7 @@ SeleneWatch learns, pixel by pixel, the earthshine's brightness and its noise, o
 
 The sunlit side and its glare are left out (**Ignore brighter than**, 30% of the camera's range): no flash can be seen there, and its shimmer would only trigger falsely. The excluded area follows the Moon as it drifts. Tick **Show mask** right beside **Ignore brighter than** (or choose **Preview overlay → Excluded mask**) to shade the ignored pixels in red hatch on screen so you can verify that the earthshine is clear and the sunlit glare is covered.
 
-On a thin crescent the edge of that area still shimmers: along the sunlit limb and at the two horns, seeing moves glare in and out of the watched pixels. The box beside the percentage, **+ px margin**, leaves out that many more pixels all round the ignored area. The margin follows the Moon too, and **Show mask** shades it. Shapes you draw yourself are not grown. On 13 December 2026, about half of one night's 161 triggers were at the two horns. Start with a few pixels, check with **Show mask** that the margin covers the horns but leaves the earthshine you want to watch, and increase it if triggers keep appearing along the edge.
+On a thin crescent the edge of that area still shimmers: along the sunlit limb and at the two horns, seeing moves glare in and out of the watched pixels. The box beside the percentage, **+ px margin**, leaves out that many more pixels all round the ignored area. The margin follows the Moon too, and **Show mask** shades it. Shapes you draw yourself are not grown. On 13 December 2026, about half of one night's 161 triggers were at the two horns. The Flashes watch starts with 8 px: replayed on that night's clips, 8 px left out every trigger within 8 px of the glare and kept every one further away, at the cost of about 9% of the earthlit area. Wider margins left out nothing more that night. Check with **Show mask** that the margin covers the horns but leaves the earthshine you want to watch; lower it on a wide phase with little glare, and raise it if triggers keep appearing along the edge. Settings saved before the margin existed keep no margin until you set one.
 
 ### Step by step
 
@@ -709,7 +709,7 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | --- | --- | --- |
 | **Watching** | **Flashes (Moon, earthlit side)** | — |
 | **Ignore brighter than** | Leaves out the sunlit side and its glare | 30% |
-| **+ px margin** (beside it) | Also leaves out this many pixels all round that area, up to 30 | No margin |
+| **+ px margin** (beside it) | Also leaves out this many pixels all round that area, up to 30 | 8 px |
 | **Sensitivity K** | How far above its own noise a pixel must rise | 6 |
 | **Minimum / Maximum patch** | Connected pixels above K for a standard trigger | 8 to 400 |
 | **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
@@ -1126,7 +1126,7 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--ref-time <sec>`, `--min-noise-adu <adu>` | Background learning time constant and minimum pixel noise floor. |
 | `--no-warmup` | Turn off the initial learning period (`min(ref-time, 15 s)`) for very short test clips. |
 | `--ignore-above <0..1>` | `flashes` only: ignore pixels whose background is brighter than this share of full scale (`0` turns the ceiling off). |
-| `--ignore-margin <px>` | `flashes` only: also ignore this many pixels all round that area, 0 to 30 (`0`, the default, adds no margin). |
+| `--ignore-margin <px>` | `flashes` only: also ignore this many pixels all round that area, 0 to 30 (default 8; `0` adds no margin). |
 | `--darkening-share <0..1>` | `crossings` only: share of pixels falling at once to trigger a large darkening (`0` is off). |
 | `--stabilize` / `--no-stabilize` | Moon watches only: turn shift stabilization on or off. |
 | `--brightening-share`, `--release-seconds`, `--star-drift` | Sky watches only. |

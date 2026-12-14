@@ -2763,6 +2763,9 @@ void UiTest::livePanelInjectionEvidenceAndSavedSettings()
         // Feature-31: the flash goes on the all-sunlit synthetic Moon, so the
         // flashes' ceiling is off (chosen has it at 0).
         panel->findChild<QDoubleSpinBox*>("detectionIgnoreAbove")->setValue(chosen.ignoreAboveShare);
+        // Feature-79: the Flashes watch starts with an 8 px margin; chosen has none.
+        QCOMPARE(panel->settings().ignoreMarginPixels, 8);
+        panel->findChild<QSpinBox*>("detectionIgnoreMargin")->setValue(chosen.ignoreMarginPixels);
         start->click();
         window.findChild<QPushButton*>("monitoringButton")->click();
         QVERIFY(stop->isEnabled());
