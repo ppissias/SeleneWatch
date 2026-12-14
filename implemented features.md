@@ -4528,7 +4528,7 @@ This resolves:
    - A straight track needs triggers on three frames, but not three separate places: two spots at the horns over three frames already make a line ([`fitStraightLine`](src/recording/clip_groups.cpp#L116)). Require at least three positions more than `kOnePlacePixels` apart, advancing along the line.
    - Separate clips up to 60 s apart (`kMaxTrackGapSeconds`) join one event when one line fits both. Require the joined triggers to keep a consistent speed, with the gap no longer than the track's own spacing allows, instead of any line through both.
    - Leave out of tracks the triggers that fall inside the glare margin of item 1.
-   - Both real crossings of 13 December were continuous over about 50 frames and must stay Moving. The relation to [Feature-75](features.md#feature-75--the-clip-overview-reads-the-detectors-own-patches), which concerns one clip's own grouping, is to be checked.
+   - Both real crossings of 13 December were continuous over about 50 frames and must stay Moving. The relation to [Feature-75](#feature-75--the-clip-overview-reads-the-detectors-own-patches), which concerns one clip's own grouping, is to be checked.
 
    **Checked (14 December 2026).** The two touch different inputs. This item decides when the detector's triggers form a track, within a clip and across clips. Feature-75 concerns the overview's activity run (`ActivityRun`), which `describeClip` uses when a clip has fewer than three triggers: such a clip is Moving when the overview saw its activity move. Three of the four false Moving events left on 13 December are of that kind. The overview's model learns from the clip alone and applies neither **Ignore brighter than** nor the margin, so it follows shimmer at the horns that the detector leaves out. Feature-75's proposal, to take the run from the detector's own patches, would remove them; nothing in this item does. So the two do not conflict, and this item leaves those three to Feature-75.
 5. **The clock before a flash watch.** The clock check is recorded but not shown: on 13 December every clip says `windows_time="unavailable: … The service has not been started"` and `ntp=off`. A flash candidate is confirmed only by another observer at the same time, so:
@@ -4552,3 +4552,89 @@ This resolves:
 - **The strong-candidate mark.** Marked on the NASA 2013 recording and on injected test flashes lasting two frames or more, in the interior of the earthshine. Not marked on the three horn events of 13 December, on a single-frame spot, or on a noisy pixel that stays lit.
 - ~~**A capped-camera recording.**~~ Not needed: the maintainer decided on 14 December 2026 that no cap-on recording will be made. (It was: 30–60 minutes with the cap on, at the night's gain and exposure: the single-frame spots it gives are the camera's own rate, and the noisy pixels it finds. The labels should cover most of them.)
 - **Settings and report.** The margin is saved, recorded on every trigger, and shown in the overlay. The clock warning appears without the Windows Time service, and not with it.
+
+## Feature-75 — The clip overview reads the detector's own patches
+
+*Implemented, and moved here from `features.md` on 14 December 2026, when the maintainer confirmed it complete: items 1 to 6 of the decision are built, tested and checked on the 13–14 December sky and Moon clips. The text below is the section as it stood in `features.md`.*
+
+*Proposed on 11 December 2026, after a test-blip session on an earthshine replay, for the release after 2026.12-02. Decided and implemented on 14 December 2026: see [Decision and implementation](#decision-and-implementation-14-december-2026).*
+
+### What happened
+
+The maintainer injected three test blips into a replay of the DMI earthshine frames (see [DEVELOPER.md](DEVELOPER.md#earthshine-crescent-with-glare-feature-74)), with **Stabilize detection** on. The detector caught all three, at 8.1–8.7 σ on the blip's pixel (232, 173), and the frame comparisons were right. The overview picture and the report were not:
+- the first clip in the report (**Brief**) showed before/after frames 0.43–0.50 s after the trigger;
+- the other two were grouped **Moving** ("moved 91 px over 2.0 s", "moved 60 px over 0.833 s"), with crops 165–170 px wide showing the Moon's edge instead of the blip.
+
+The cause: the overview re-measures every clip with its own per-pixel model (Feature-12), learned from the clip alone. That model learns for one second, does not follow the drift the detector's stabilization follows, and does not apply **Ignore brighter than**. It put each blip at or under K (5.6–7.4 σ, one pixel, against K 5.8 and a two-pixel minimum). The run around the peak was then seeded from the nearest active frame anywhere in the frame: noise in the dark sky 140 px and more away, where the test file's stretch had left most pixels at 0.
+
+Commit `b79bbfd` (on `main`, not in 2026.12-02) keeps the run on the detector's peak frame and pixel, so these clips now come out **Brief** with the strip on the blip. That stops a faint flash from being replaced by other activity. It does not remove the cause: two models still judge one clip, and the weaker one decides how long an event lasted and whether it moved.
+
+### Why the overview has its own model
+
+Feature-12 decided that the overview is "made from the clip's own frames … it does not depend on what the detector held in memory", because:
+1. the detector records triggers, not events: a meteor gives one trigger, and the frames after it continue the same patch, so its duration and path are not kept;
+2. some clips have no trigger: **Save now**, a clip that continues a long event, and the history before a trigger, which the detector analysed live but did not keep;
+3. the picture can be remade from the saved clip.
+
+Reasons 1 and 2 are about what is recorded, not about needing a second model. The detector analyses every frame, including the history before a trigger and the frames of a manual save during Monitoring or Preview.
+
+### Proposal
+
+1. **The detector's patches, frame by frame.** For each analysed frame, the detector reports its passing patches: box, peak pixel, pixel count, peak σ, and the patch it continues from the previous frame. It already computes these (`FlashDetector::active_`), in its stabilized frame, with its mask, ceiling and long-learned noise. The record is small: a few patches a frame.
+2. **Kept with the frames.** The capture keeps each frame's record beside the frame in its history ring, and the clip carries the records of all its frames (`EventClip`), within the memory budget.
+3. **The overview reads them.** Duration, motion, speed, the strip's frames and crop centres, and the group (Brief, Moving, Wide) come from the chain of patches linked to the detector's peak patch. The overview's own model remains only for what the detector does not provide:
+   - the colour overlay of everything that changed in the clip;
+   - a clip with no detector records (an imported or older clip).
+4. **One rule for linking.** The chain follows the detector's own patch continuation, so "moved" means the detector followed one patch, not that two models agreed by chance.
+5. **The caption says where each value came from:** "detector" for the run, or "overview, learned from the clip" when there were no records.
+
+### Open questions for the maintainer
+
+- **Evidence or display?** Should the per-frame patch records also be written to `event.txt` beside each frame line? They are measurements made at capture and would let the command-line tools and a later report rebuild the run without the live detector. That makes them part of the clip's record ([Evidence Rules](PROJECT_DESCRIPTION.md#4-evidence-rules)).
+- **Frames before the first trigger.** The history ring holds frames from before the detector found anything. Their records exist (the detector analysed them), but a patch there may have been below the minimum size. Keep only passing patches, or also the strongest sub-threshold change near the later trigger?
+- **Manual saves in Preview.** The detector runs in Preview, so records exist there too. Should a Save now clip use them, or keep the overview's own model to show everything that changed?
+
+### Validation
+
+- **Overview tests:** the existing `overview` suite passes unchanged where it has no detector records. New cases:
+  - a faint flash under the overview model's K, with activity elsewhere: one frame, Brief, strip on the flash (`aFaintFlashKeepsItsPlaceBesideOtherActivity` already covers the stopgap);
+  - a moving point that the detector follows as one patch: Moving, with its speed within 10 %;
+  - a drifting scene with **Stabilize detection** on: the crescent edge's apparent motion is not reported as movement.
+- **Capture tests:** records are kept for the history frames and every clip frame, are charged to the memory budget, and are dropped with the frames.
+- **On real data:** the three clips of the 11 December session (`session-20261211-061527-733`) give Brief, at the blip, with the detector's σ in the caption. A real meteor or satellite clip from the archive keeps its Moving group and speed.
+
+### What the report did before, by group (14 December 2026)
+
+Before deciding, the groups of two real nights were traced to the measurement that decided each clip: the Geminids sky session of 13–14 December (ASI120MM Mini, 1280 × 960, 30 ms, gain 100; 293 clips) and the Moon session of 13 December (100 clips).
+
+| Decided by | Sky | Moon |
+|---|---|---|
+| Moving: the detector's triggers lie along a line | 39 | 4 |
+| Moving: the overview's run moved (fewer than three triggers) | 5 | 4 |
+| Brief: triggers within 0.2 s, overview run short and still | 237 | 79 |
+| Other: triggers spread out | 12 | 12 |
+| Other: overview run longer than brief | 0 | 1 |
+
+- All five sky clips that the overview's run made Moving were meteors the detector triggered on once or twice and then followed without triggering again, for example the bright Geminid at 01:39:04 (2 triggers; 34 frames, 528 px in 1.1 s). The triggers alone could not have made them Moving.
+- Of the four Moon clips that the run made Moving, one was a real crossing (16:34:39; 1 trigger; 51 frames, 880 px). The other three were shimmer at the crescent's horns: the run linked the trigger to activity nearby that the detector never followed.
+- Eight sky clips grouped Brief had a trigger patch at least 15 px long on one frame, for example a 6 × 30 px line at 00:06:17. Nothing said so.
+
+### Decision and implementation, 14 December 2026
+
+The maintainer chose to keep the best of both: what the detector followed decides; the overview's picture stays, and its own measurement is reported beside the detector's but does not decide.
+
+1. **The detector's patches, frame by frame.** For each analysed frame `FlashDetector` lists its passing patches (`PatchRecord`): peak and box on the sensor, the centre of the patch's pixels in its reference coordinates (fixed to the Moon when detection is stabilized, to the stars when their drift is followed), pixel count, peak σ, length along the long axis and how many times longer than wide, whether it triggered, and a track number. A patch that continues one on the frame before, by the detector's own adjacency rule, takes that patch's track. The strongest 16 a frame are kept and the rest counted. Only passing patches are recorded: the patches the ceiling, the margin or the mask leave out never appear.
+2. **Kept with the frames.** `EventCapture` keeps each frame's patches while the ring holds the frame, and a clip takes those of all its frames (`EventClip::patches`), the history before a trigger included. The records are small (at most 16 a frame) and are not charged to the memory budget.
+3. **Written to `event.txt`.** A `patch_records:` line, then one `patch:` line per patch with `frame_index`, `after_s` (seconds from the first trigger), `track`, `peak`, `centre`, `box`, `pixels`, `peak_sigma`, `length_px`, `elongation` and `triggered`. They are measurements made at capture, so the report and the command-line tools group the clip again without the live detector and without opening the SER.
+4. **The group.** For each patch trigger the light the detector followed is the track of the patch at the trigger's peak. A clip is **Moving** when its triggers lie along a line, as before, or when a followed light was seen on three or more frames and its centres pass the same line fit (`straightTrack`, with the Moon's stricter rules on the Moon). **Brief** needs every trigger within 0.2 s and no followed light lasting longer. The facts say *followed on N frames over T*, the line and the speed, and *a streak L px long on one frame* for a light on one frame at least 10 px long and three times longer than wide.
+5. **The overview.** The strip's first, peak and last frames and its crop centres follow the light the detector followed through the clip's strongest patch, so the strip always shows what triggered; the animation uses the same frames. The colour map of everything that changed is unchanged. The overview's own run is still measured and written on the `overview:` line, and the facts add *the overview saw activity on N frames over T, moving D px*.
+6. **Older clips.** A clip without a `patch_records:` line (saved before this change) is grouped exactly as before, from its triggers and the overview's run.
+
+Answers to the open questions: the records are written to `event.txt` (yes, as measurements); only passing patches are kept; a **Save now** clip during Monitoring has records like any other clip (Save now is not available in Preview).
+
+### Validation, 14 December 2026
+
+- **Tests.** `sky_extras`: `whatTheDetectorFollowedDecidesTheGroup` (a trigger the overview's run grew from stays Brief, and the same clip without records is Moving as before; one trigger followed for ten frames is Moving at its speed within 10 %; a light followed in one place for a second is Other; on the stabilized Moon a light that drifts on the sensor with the Moon but keeps its centre is not Moving; a one-frame line is a streak, a round spot is not; a 3 px creep is no track under either rules) and `theDetectorFollowsALightIntoTheClipAndTheReport` (a light at 2 px a frame triggers once; its 20 frames are recorded under one track, only for the clip's frames; `event.txt` has 20 `patch:` lines and *followed on 20 frames over 0.633 s along a straight line … at 60 px/s*; the nightly report regenerated from the text says the same; with the patch lines removed it falls back to the overview's run).
+- **Real data, rescanned with the command-line scanner into scratch output** (the observing folders were only read). 84 sky clips (every non-Brief clip, those with a patch of 15 px or more, and 20 Brief at random) gave 91 clips; 42 Moon clips at their own K gave 63. Each clip was grouped by a report regenerated from its `event.txt`, with and without its `patch:` lines:
+  - **sky:** 90 of 91 clips kept their group. All five meteors stayed Moving, now from the detector, with speeds within 1 % of the overview's (for example the 01:39:04 Geminid: *followed on 33 frames over 1.1 s along a straight line … at 480 px/s*). One continuation clip at the end of a 20 s satellite crossing went from Moving (the run moved 7 px) to Brief (followed on 2 frames). All 8 long one-frame patches now say *a streak 14–31 px long on one frame*.
+  - **Moon** (the live settings: no glare margin, ceiling 0.15): 59 of 63 clips kept their group. The 16:34:39 crossing is Moving (*followed on 50 frames over 1.6 s along a straight line … at 525 px/s*); without the records this rescan made it Other, because its three triggers do not lie on a line. None of the three horn clips is Moving; in this rescan, which triggered differently from the live run, the old rules did not make them Moving either. One horn trigger elsewhere went from Moving (the run moved 21 px over 4 frames) to Brief (the detector saw one frame). One clip of 6 triggers within 0.134 s went from Other (the run moved 6 px) to Brief (followed on 2 frames). One went from Brief to Other: the detector followed a patch near its two triggers for 9 frames (0.267 s), which the overview saw on 1 frame.
