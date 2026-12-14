@@ -11,6 +11,8 @@
 #include "recording/ser_reader.h"
 #include "recording/ser_writer.h"
 #include "recording/spot_checks.h"
+#include "detection/target_defaults.h"
+#include "detector_observation.h"
 #include "session/session.h"
 #include "sources/recording_source.h"
 
@@ -24,6 +26,7 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <numbers>
 #include <random>
 #include <thread>
 #include <tuple>
@@ -180,6 +183,7 @@ private slots:
     void theClockIsComparedWithAnNtpServer();
     void aFlashWatchIsWarnedAboutAnUncheckedClock();
     void aSpotIsMeasuredOnTheFramesAroundIt();
+    void injectedFlashesByTheGlareAreNeverSensorHits();
     void theSiteIsRecordedEverywhere();
     void previewRecordingWithFrameLimitWritesExactFramesWithoutCandidates();
     void undatedReplayRecordingUsesCurrentUtcFolderAndLeavesSerUndated();
@@ -723,6 +727,85 @@ void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
     QVERIFY(!checkSpot(frames, 101, 30, 20).measured);
     QVERIFY(!checkSpot(frames, 120, 1, 20).measured);
     QCOMPARE(judgeSpot(checkSpot(frames, 120, 1, 20), 3, 3).label, SpotLabel::None);
+}
+
+// Feature-79, validation: flashes of several widths and durations, injected
+// at several distances from a crescent's glare and in the earthshine, run
+// through the detector and the spot checks. A flash beyond the margin always
+// triggers; none is ever called a sensor hit; one that lasts is strong once it
+// is away from the glare, and a one-frame flash carries no label.
+void SessionRecordTest::injectedFlashesByTheGlareAreNeverSensorHits()
+{
+    constexpr int kWidth = 96, kHeight = 64, kSunlitTo = 30;
+    std::mt19937 random(1279);
+    std::normal_distribution<double> noise(0, 2);
+    // The sunlit crescent at 220 up to x = 29, its glare falling off into
+    // earthshine at 20. Above 51 ADU (0.2 of full scale) up to x = 31.
+    const auto background = [](int x) {
+        return x < kSunlitTo ? 220.0 : 20 + 200 * std::exp(-(x - kSunlitTo + 1) / 1.5);
+    };
+    int glareTo = 0;
+    while (background(glareTo + 1) > 0.2 * 255) ++glareTo;
+    QCOMPARE(glareTo, 31);
+    struct Flash { double fwhm; int frames; int distance; };
+    // A point of 400 ADU in all, spread by the seeing (a peak of 157 ADU at
+    // 1.5 px, 22 ADU at 4 px), on the first frame; fading by a third.
+    const auto clip = [&](const Flash& flash) {
+        std::vector<FramePtr> frames;
+        const double s = flash.fwhm / 2.3548200450309493;
+        const int cx = glareTo + flash.distance, cy = kHeight / 2;
+        for (int i = 0; i < 160; ++i)
+        {
+            auto frame = std::make_shared<Frame>();
+            frame->width = kWidth; frame->height = kHeight;
+            frame->frameIndex = 1000 + static_cast<uint64_t>(i);
+            frame->timestamp = std::chrono::system_clock::time_point{} + std::chrono::milliseconds{33 * i};
+            frame->testSource = true;
+            frame->data.resize(static_cast<size_t>(kWidth) * kHeight);
+            const int lit = i - 120;
+            const double peak = lit >= 0 && lit < flash.frames ? 400.0 / (2 * std::numbers::pi * s * s) * (3 - lit) / 3 : 0;
+            for (int y = 0; y < kHeight; ++y)
+                for (int x = 0; x < kWidth; ++x)
+                {
+                    const double r2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                    const double value = background(x) + noise(random) + peak * std::exp(-r2 / (2 * s * s));
+                    frame->data[static_cast<size_t>(y) * kWidth + x] = static_cast<uint8_t>(std::clamp(std::round(value), 0.0, 255.0));
+                }
+            frames.push_back(frame);
+        }
+        return frames;
+    };
+    for (const double fwhm : {1.5, 2.5, 4.0})
+        for (const int lit : {1, 3})
+            for (const int distance : {3, 6, 12, 20})
+                for (const int margin : {0, 8})
+                {
+                    const Flash flash{fwhm, lit, distance};
+                    const QString what = QString("FWHM %1 px, %2 frames, %3 px from the glare, margin %4")
+                        .arg(fwhm).arg(lit).arg(distance).arg(margin);
+                    const auto frames = clip(flash);
+                    DetectionSettings settings = defaultDetectionSettings(Watch::MoonFlashes);
+                    settings.sigma = 8;
+                    settings.minPixels = 2;
+                    settings.ignoreAboveShare = 0.2;
+                    settings.ignoreMarginPixels = margin;
+                    FlashDetector detector(settings);
+                    std::optional<DetectionSummary> trigger;
+                    for (const FramePtr& frame : frames)
+                        if (observe(detector, *frame) && !trigger) trigger = detector.summary();
+                    // Beyond the margin it always triggers; inside, never.
+                    QVERIFY2(trigger.has_value() == (distance > margin), qPrintable(what));
+                    if (!trigger) continue;
+                    QVERIFY2(trigger->frameIndex == 1120, qPrintable(what));
+                    QVERIFY2(std::abs(trigger->peakX - (glareTo + distance)) <= 1, qPrintable(what));
+                    // Measured as the event writer does, with tonight's width.
+                    const SpotCheck check = checkSpot(frames, trigger->frameIndex, trigger->peakX, trigger->peakY, 0.2);
+                    QVERIFY2(check.measured, qPrintable(what + ": " + check.unmeasured));
+                    const SpotVerdict verdict = judgeSpot(check, 1, 0, sharpestShare(kWidthAllowance * fwhm));
+                    QVERIFY2(verdict.label != SpotLabel::SensorHit, qPrintable(what + ": " + verdict.facts));
+                    const bool strong = lit >= 2 && distance > kGlareMarginPixels;
+                    QVERIFY2((verdict.label == SpotLabel::Strong) == strong, qPrintable(what + ": " + verdict.facts));
+                }
 }
 
 // Feature-79: the clock warning reads what a check recorded, in either

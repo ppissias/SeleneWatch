@@ -3196,7 +3196,10 @@ void EventWriterTest::writesMetadataAndCandidateLog()
     const QString text = readText(QDir(results[0].folder).filePath("event.txt"));
     QVERIFY(text.contains("triggers: 1\n"));
     QVERIFY(text.contains("trigger: onset_frame_index=4 trigger_frame_index=5 bright_pixel_count=200 "));
-    QVERIFY(text.contains("trigger_time=" + utcText(triggerTime) + "\n"));
+    // Feature-79: a Moon flash trigger carries its spot checks; with one
+    // frame before it, too few to measure.
+    QVERIFY2(text.contains("trigger_time=" + utcText(triggerTime) + " spot_label=none spots_on_frame=1 "
+        "pixel_fired_before=0 spot_facts=\"not measured: "), qPrintable(text));
     QVERIFY(text.contains("detector: per-pixel sigma / compact patch\n"));
     QVERIFY(text.contains("min_pixels=8 max_pixels=400"));
     QVERIFY(text.contains("frames_before: 1\n"));
