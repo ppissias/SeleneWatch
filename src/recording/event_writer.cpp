@@ -1190,14 +1190,17 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                     }));
                 const int earlier = static_cast<int>(std::count_if(firedPixels_.begin(), firedPixels_.end(),
                     [&](const auto& p) { return std::abs(p.first - trigger.peakX) <= 1 && std::abs(p.second - trigger.peakY) <= 1; }));
-                const SpotCheck check = checkSpot(clip.frames, trigger.triggerFrameIndex, trigger.peakX, trigger.peakY);
+                const SpotCheck check = checkSpot(clip.frames, trigger.triggerFrameIndex, trigger.peakX, trigger.peakY,
+                    trigger.settings.ignoreAboveShare);
                 const SpotVerdict verdict = judgeSpot(check, spots, earlier, sharpness.share);
                 out << " spot_label=" << spotLabelName(verdict.label);
                 if (check.measured)
                     out << " spot_frames=" << check.framesLit << " spot_before=" << (check.litBefore ? "yes" : "no")
                         << " spot_after=" << (check.litAfter ? "yes" : "no")
                         << " spot_peak_share=" << QString::number(check.peakShare, 'f', 3)
-                        << " spot_elongation=" << QString::number(check.elongation, 'f', 2);
+                        << " spot_elongation=" << QString::number(check.elongation, 'f', 2)
+                        << " spot_drift_px=" << QString::number(check.drift, 'f', 1)
+                        << (check.glareDistance ? QString(" spot_glare_px=%1").arg(*check.glareDistance) : QString());
                 out << " spots_on_frame=" << spots << " pixel_fired_before=" << earlier
                     << " spot_facts=\"" << QString(verdict.facts).replace('"', '\'') << "\"";
                 firedHere.emplace_back(trigger.peakX, trigger.peakY);

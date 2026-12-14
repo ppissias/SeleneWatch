@@ -34,14 +34,23 @@ struct SpotCheck
     double elongation{1};
     // The light (ADU summed over the box) on each lit frame, in order.
     std::vector<double> light;
+    // How far the light's centre moved across the lit frames with at least
+    // half the peak light, in pixels.
+    double drift{0};
+    // The nearest pixel, within kGlareMarginPixels, whose background is
+    // above the detector's ceiling (Ignore brighter than), when there is one.
+    std::optional<int> glareDistance;
 };
 
 // frames are the clip's, oldest first. x and y are the trigger's brightest
-// pixel on the sensor.
-[[nodiscard]] SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIndex, int x, int y);
+// pixel on the sensor. ceilingShare is the detector's Ignore brighter than,
+// as a share of full scale; zero for none.
+[[nodiscard]] SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIndex, int x, int y,
+    double ceilingShare = 0);
 
 // SensorHit: one frame with a sign of a sensor event. Strong: light on two or
-// more consecutive frames at one place, alone on the frame, at a fresh pixel.
+// more consecutive frames at one place, alone on the frame, at a fresh pixel,
+// away from the glare, not moving and not sharper than a point of light.
 enum class SpotLabel { None, SensorHit, Strong };
 
 // The label and the measurements behind it.
@@ -57,6 +66,12 @@ inline constexpr double kStreakElongation = 2.0;
 // Patches closer than this on one frame are one spot: a large flash can
 // split into several (the NASA flash of 17 March 2013 into four within 15 px).
 inline constexpr double kSeparateSpotPixels = 20;
+// A strong candidate stays in one place, and away from the glare: on
+// 13 December 2026, with no margin set, 14 triggers at the horns lit two to
+// eight frames in a row within 0-6 px of pixels above the ceiling, and one
+// on a passing object moved across the box.
+inline constexpr double kMaxDriftPixels = 1.5;
+inline constexpr int kGlareMarginPixels = 8;
 
 // spotsOnFrame: separate spots on the trigger's frame, this one included.
 // earlierAtPixel: triggers within a pixel of it on the sensor earlier in the

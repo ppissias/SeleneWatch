@@ -637,6 +637,7 @@ void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
     QVERIFY2(check.measured, qPrintable(check.unmeasured));
     QCOMPARE(check.framesLit, 3);
     QVERIFY(!check.litBefore && check.litAfter);
+    QVERIFY2(check.drift < 0.5, qPrintable(QString::number(check.drift)));
     QVERIFY2(check.peakShare > 0.1 && check.peakShare < 0.35, qPrintable(QString::number(check.peakShare)));
     QVERIFY(check.elongation < 1.5);
     SpotVerdict verdict = judgeSpot(check, 1, 0);
@@ -698,6 +699,25 @@ void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
     verdict = judgeSpot(checkSpot(frames, 120, 30, 20), 1, 0, typed.share);
     QCOMPARE(verdict.label, SpotLabel::SensorHit);
     QVERIFY2(verdict.facts.contains("sharper than a point of light tonight (at most"), qPrintable(verdict.facts));
+
+    // Next to glare above the ceiling: measured, and not marked strong.
+    frames = clip({{20, 30, 20, 120}, {21, 30, 20, 80}, {22, 30, 20, 40}});
+    for (auto& f : frames)
+        for (int y = 0; y < 48; ++y)
+            for (int x = 36; x < 64; ++x) std::const_pointer_cast<Frame>(f)->data[static_cast<size_t>(y) * 64 + x] = 240;
+    check = checkSpot(frames, 120, 30, 20, 0.2);
+    QVERIFY(check.glareDistance && *check.glareDistance == 6);
+    verdict = judgeSpot(check, 1, 0);
+    QCOMPARE(verdict.label, SpotLabel::None);
+    QVERIFY2(verdict.facts.contains("6 px from glare above Ignore brighter than"), qPrintable(verdict.facts));
+    QVERIFY(!checkSpot(frames, 120, 30, 20, 0).glareDistance); // No ceiling, no test.
+    // Light that moves across the box, as a passing object's does.
+    frames = clip({{20, 28, 20, 120}, {21, 30, 20, 120}, {22, 32, 20, 120}});
+    check = checkSpot(frames, 120, 28, 20);
+    QVERIFY2(check.framesLit >= 2 && check.drift > kMaxDriftPixels, qPrintable(QString::number(check.drift)));
+    verdict = judgeSpot(check, 1, 0);
+    QCOMPARE(verdict.label, SpotLabel::None);
+    QVERIFY2(verdict.facts.contains("the light moved"), qPrintable(verdict.facts));
 
     // Not measured: no frames before it, or too close to the edge.
     QVERIFY(!checkSpot(frames, 101, 30, 20).measured);

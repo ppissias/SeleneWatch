@@ -27,7 +27,7 @@ double median(std::vector<double> values)
 
 } // namespace
 
-SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIndex, int x, int y)
+SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIndex, int x, int y, double ceilingShare)
 {
     SpotCheck check;
     const auto at = std::find_if(frames.begin(), frames.end(),
@@ -118,6 +118,44 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
             sx += e * dx; sy += e * dy;
         }
     check.peakShare = total > 0 ? peak / total : 0;
+
+    // Where the light's centre is on each lit frame with at least half the
+    // peak light: a fading flash's faint tail wanders in the noise (about
+    // 2 px over the NASA flash's 25 frames), while a passing object moves
+    // while it is bright.
+    std::vector<std::pair<double, double>> centres;
+    const double brightest = *std::max_element(check.light.begin(), check.light.end());
+    for (size_t j = first; j <= last; ++j)
+    {
+        if (check.light[j - first] < brightest / 2) continue;
+        double w = 0, cx = 0, cy = 0;
+        for (int dy = -r; dy <= r; ++dy)
+            for (int dx = -r; dx <= r; ++dx)
+                if (const double e = excess(*frames[j], dx, dy); e >= kShapeSigma * sigma)
+                {
+                    w += e; cx += e * dx; cy += e * dy;
+                }
+        if (w > 0) centres.emplace_back(cx / w, cy / w);
+    }
+    for (const auto& a : centres)
+        for (const auto& b : centres) check.drift = std::max(check.drift, std::hypot(a.first - b.first, a.second - b.second));
+
+    // The glare: background pixels above the ceiling nearby.
+    if (ceilingShare > 0)
+    {
+        const double full = trigger.format == PixelFormat::Mono8 ? 255.0 : std::ldexp(1.0, trigger.significantBits) - 1;
+        const double ceiling = ceilingShare * full;
+        std::vector<double> values(background.size());
+        for (int dy = -kGlareMarginPixels; dy <= kGlareMarginPixels; ++dy)
+            for (int dx = -kGlareMarginPixels; dx <= kGlareMarginPixels; ++dx)
+            {
+                const int px = x + dx, py = y + dy, distance = std::max(std::abs(dx), std::abs(dy));
+                if (px < 0 || py < 0 || px >= trigger.width || py >= trigger.height) continue;
+                if (check.glareDistance && *check.glareDistance <= distance) continue;
+                for (size_t b = 0; b < background.size(); ++b) values[b] = sample(*background[b], px, py);
+                if (median(values) > ceiling) check.glareDistance = distance;
+            }
+    }
     double weight = 0;
     for (const auto& p : points) weight += p[2];
     if (points.size() >= 3 && weight > 0)
@@ -169,11 +207,15 @@ SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPix
         .arg(std::lround(100 * *sharpestShare));
     if (!sharpestShare) facts << "sharpness not tested: no seeing width";
     else if (!sharp) facts << "no sharper than a point of light tonight";
+    const bool moved = check.framesLit >= 2 && check.drift > kMaxDriftPixels;
+    if (moved) facts << QString("the light moved %1 px across its frames").arg(check.drift, 0, 'f', 1);
+    if (check.glareDistance)
+        facts << QString("%1 px from glare above Ignore brighter than").arg(*check.glareDistance);
     facts << hits;
     verdict.facts = facts.join("; ");
     if (check.framesLit == 1 && !hits.isEmpty()) verdict.label = SpotLabel::SensorHit;
     else if (check.framesLit >= 2 && spotsOnFrame <= 1 && earlierAtPixel == 0 && !sharp
-        && check.elongation < kStreakElongation)
+        && check.elongation < kStreakElongation && !moved && !check.glareDistance)
         verdict.label = SpotLabel::Strong;
     return verdict;
 }
