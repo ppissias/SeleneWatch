@@ -68,6 +68,31 @@ class DetectionTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void glareEstimateMatchesTheAdditionalAllocation()
+    {
+        const auto charged = [](DetectionSettings settings) {
+            MemoryBudget budget(8 * 1024 * 1024);
+            FlashDetector detector(settings, budget);
+            for (int i = 0; i < 2; ++i)
+            {
+                const auto frame = flat(i, 30);
+                detector.analyze(frame);
+                detector.updateReference(frame);
+            }
+            return budget.usage().used;
+        };
+        auto masked = defaultDetectionSettings(Watch::MoonFlashes);
+        masked.mask = DetectionMask{}.with(DetectionMask::rectangle(20, 10, 4, 6));
+        auto plain = masked;
+        plain.ignoreMarginPixels = 0;
+        constexpr size_t pixels = 64 * 48;
+        const auto bytes = [](const DetectionSettings& s) { return FlashDetector::workingBytes(pixels, s); };
+        QCOMPARE(bytes(masked) - bytes(plain), pixels);
+        QCOMPARE(charged(masked) - charged(plain), pixels);
+        masked.ignoreAboveShare = 0;
+        QCOMPARE(bytes(masked), bytes(plain));
+        QCOMPARE(charged(masked), charged(plain));
+    }
     void oneFrameAndExactThreshold();
     void rejectsHotPixelsLargeAndScatteredChanges();
     void anIsolatedPixelCannotVetoACompactFlash();

@@ -491,6 +491,14 @@ selenewatch_compile_options(SeleneWatchPlayerOneTests)
 add_test(NAME playerone COMMAND SeleneWatchPlayerOneTests -o -,tap)
 
 add_executable(SeleneWatchToupTekTests tests/touptek_tests.cpp)
+if(SELENEWATCH_TOUPTEK_SDK_DIR)
+    # Exercise the real adapter's failed-open cleanup without a camera or vendor DLL.
+    add_library(TestToupTekRuntime MODULE tests/touptek_runtime.cpp tests/touptek_runtime.def)
+    set_target_properties(TestToupTekRuntime PROPERTIES AUTOMOC OFF AUTOUIC OFF)
+    add_dependencies(SeleneWatchToupTekTests TestToupTekRuntime)
+    target_compile_definitions(SeleneWatchToupTekTests PRIVATE
+        TEST_TOUPTEK_RUNTIME="$<TARGET_FILE:TestToupTekRuntime>")
+endif()
 target_link_libraries(SeleneWatchToupTekTests PRIVATE selenewatch_core Qt6::Test)
 selenewatch_compile_options(SeleneWatchToupTekTests)
 add_test(NAME touptek COMMAND SeleneWatchToupTekTests -o -,tap)

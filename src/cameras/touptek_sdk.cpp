@@ -138,8 +138,16 @@ public:
         const std::wstring wide = QString::fromStdString(id).toStdWString();
         handle_ = functions().Toupcam_Open(wide.c_str());
         if (!handle_) throw std::runtime_error("Opening ToupTek camera failed");
-        id_ = id;
-        check(functions().Toupcam_put_Option(handle_, TOUPCAM_OPTION_UPSIDE_DOWN, 0), "Turning the ToupTek image the right way up");
+        try
+        {
+            id_ = id;
+            check(functions().Toupcam_put_Option(handle_, TOUPCAM_OPTION_UPSIDE_DOWN, 0), "Turning the ToupTek image the right way up");
+        }
+        catch (...)
+        {
+            close();
+            throw;
+        }
     }
     ToupTekProfile profile() override
     {

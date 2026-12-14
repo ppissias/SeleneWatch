@@ -303,6 +303,14 @@ See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the license analysis 
 
 ## 9. Running tests and manual probes
 
+### Capture state and cancellation
+
+`Session::resetCapture` clears capture history together with the lunar stabilizer, star tracker and registration clock. Use it at stream, camera, watch and time-lapse boundaries. Detector-only changes during tracking keep their own reset path.
+
+`AutoTuneWatch` records the active request ID under the same lock as the pending request and published status. Cancellation before the first frame clears busy immediately. Only the source thread releases an active measurement. Progress, completion and flash requests must still belong to the current ID. The sensitivity comparison includes the glare map in each detector's memory allowance when the ceiling and margin are both enabled.
+
+With the ToupTek SDK enabled, the `touptek` suite loads a test-only DLL by explicit path to exercise orientation failure after a successful open. The next open checks that the real adapter closed the handle exactly once. The test DLL is excluded from installation.
+
 ### Monitoring folders and nightly reports
 
 The Session allocates a unique watch directory on arming. The event writer puts journals at its root and clip folders under the clips directory. The recorder uses the watch's recordings directory during Monitoring and the output root's recordings directory during Preview. Report finalization follows both writers' queued work. Monitoring boundaries in session.txt use host UTC, with elapsed time measured on the steady clock. Candidate timestamps use source UTC, including during replay. Undated trigger and frame records use `unknown` with `relative_s`, and `timing_estimated=yes` when the fallback rate was used. `Frame::intervalTime()` selects live monotonic time or replay cadence for elapsed work. Monitoring records `utc_clock_step` when consecutive live UTC readings differ from monotonic elapsed time by at least 100 ms.

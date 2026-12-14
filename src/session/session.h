@@ -329,6 +329,7 @@ private:
     // Source thread: computes optional sub-pixel shift and handles reset/recenter/logging.
     FrameShift stepStabilizer(const Frame& frame, bool enabled, const QString& logFolder,
         const DetectionMask* skyMask = nullptr);
+    void resetCapture(bool releaseDetectorBuffers = true);
     void resetStabilizer();
 
     QObject* context_;

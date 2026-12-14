@@ -58,6 +58,7 @@ private slots:
     void openConfiguresRawAndReadsBack();
     void sequenceNumbersCountLosses();
     void invalidSettingsAndFailuresCloseTheCamera();
+    void sdkClosesAfterOrientationFailure();
     void notReadyAndDisconnectAreExplicit();
     void liveControlsChangeOnTheSameConnection();
     void sessionKeepsNativeEvidence();
@@ -188,6 +189,28 @@ void ToupTekTest::sequenceNumbersCountLosses()
         QVERIFY(failure.find("backwards") != std::string::npos);
         QCOMPARE(frames.size(), size_t{2});
     }
+}
+
+void ToupTekTest::sdkClosesAfterOrientationFailure()
+{
+#ifdef TEST_TOUPTEK_RUNTIME
+    const auto api = makeToupTekApi();
+    QVERIFY(api);
+    api->setRuntimeOverride(QString::fromUtf8(TEST_TOUPTEK_RUNTIME));
+    try
+    {
+        api->open("test");
+        QFAIL("Expected the first orientation request to fail");
+    }
+    catch (const std::runtime_error& error)
+    {
+        QVERIFY2(QString::fromUtf8(error.what()).contains("right way up"), error.what());
+    }
+    QVERIFY_THROWS_NO_EXCEPTION(api->open("test"));
+    api->close();
+#else
+    QSKIP("ToupTek adapter disabled");
+#endif
 }
 
 void ToupTekTest::invalidSettingsAndFailuresCloseTheCamera()

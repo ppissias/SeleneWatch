@@ -1304,7 +1304,8 @@ size_t FlashDetector::workingBytes(size_t pixels, const DetectionSettings& setti
     // Reference and variance, the protected and mask maps, and the bounded
     // sparse search for the patches of the one direction looked for.
     const size_t sparse = std::max(size_t{4096}, static_cast<size_t>(settings.patchMaxPixels()) * 4);
-    return pixels * (2 * sizeof(float) + 2 + static_cast<size_t>(settings.compensateStarDrift || !settings.mask.empty()
+    const size_t glareBytes = settings.ignoreAboveShare > 0 && settings.ignoreMarginPixels > 0 ? pixels : 0;
+    return glareBytes + pixels * (2 * sizeof(float) + 2 + static_cast<size_t>(settings.compensateStarDrift || !settings.mask.empty()
             || (settings.darkening && settings.stabilizeDetection)))
         + (settings.enhancedShadows ? ShadowMotion::kPixelLimit * (sizeof(size_t) + sizeof(float)) : 0)
         + sparse * (sizeof(size_t) + sizeof(float) + 1 + sizeof(size_t)) + 4096 * sizeof(float);

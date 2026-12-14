@@ -314,6 +314,7 @@ private slots:
     void eachKRowCountsWhatThatKAloneWould();
     void aSkippedSearchIsNeverAQuietK();
     void excludingAnEventLeavesOthersCounted();
+    void cancellationBeforeAFrameAndRapidRestart();
     void theWatchWaitsForTheDetectorAndStopsOnAChange();
     void lunarRowsUseTheLiveShiftAndRejectAnInterruptedWatch();
     void aLoopEndsTheWatchWithItsCoverage();
@@ -1043,6 +1044,35 @@ void AutoTuneTest::excludingAnEventLeavesOthersCounted()
     QCOMPARE(*choice.k, 8.0);
     // Without the exclusion, both K values had events.
     QVERIFY(!chooseK(rows, groups, std::vector<bool>(groups.size(), false), 15).k);
+}
+
+void AutoTuneTest::cancellationBeforeAFrameAndRapidRestart()
+{
+    const auto settings = quickSettings();
+    Replay replay(settings);
+    auto& watch = replay.watch;
+    const auto request = sensitivity(settings, {6}, 1.0);
+    const auto first = watch.start(request);
+    watch.cancel("before first frame");
+    QVERIFY(!watch.busy());
+    QCOMPARE(watch.status().id, first);
+    QCOMPARE(watch.status().state, TuneWatchStatus::State::Cancelled);
+
+    watch.start(request);
+    replay.run(1);
+    watch.cancel("in progress");
+    QVERIFY(watch.busy()); // The source still owns this request.
+    const auto next = watch.start(request);
+    watch.sourceInterrupted("old stream ended");
+    QCOMPARE(watch.status().id, next);
+    QCOMPARE(watch.status().state, TuneWatchStatus::State::Waiting);
+    QVERIFY(watch.busy());
+    replay.run(1);
+    watch.cancel("last request");
+    replay.run(1);
+    QVERIFY(!watch.busy());
+    QCOMPARE(watch.status().id, next);
+    QCOMPARE(watch.status().note, std::string("last request"));
 }
 
 void AutoTuneTest::theWatchWaitsForTheDetectorAndStopsOnAChange()

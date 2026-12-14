@@ -128,12 +128,14 @@ private:
     void measure(const Frame& frame, const FlashDetector& live, const std::vector<DetectionSummary>& liveCandidates,
         const Context& context);
     void finish(TuneWatchStatus::State state, const std::string& note);
+    [[nodiscard]] bool currentRequestLocked() const;
     void publish();
     static void record(KRowResult& result, const FlashDetector& detector, const std::vector<DetectionSummary>& candidates);
 
     mutable std::mutex mutex_;
     std::optional<TuneWatchRequest> pending_;
-    std::optional<std::string> cancelRequest_;
+    // Visible to cancel() without reading the source thread's request_.
+    std::optional<uint64_t> activeId_;
     TuneWatchStatus published_;
     uint64_t nextId_{1};
     std::atomic<bool> busy_{false};

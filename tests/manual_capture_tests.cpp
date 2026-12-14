@@ -97,6 +97,16 @@ public:
         publish(n, false, dark, true);
     }
     void idle() { command([this] { listener_->onIdle(); }); }
+    void disk(uint64_t n, int cx)
+    {
+        command([this, n, cx] {
+            auto f = std::make_shared<Frame>(*sample(n));
+            for (int y = 0; y < f->height; ++y)
+                for (int x = 0; x < f->width; ++x)
+                    f->data[y * f->width + x] = (x-cx)*(x-cx) + (y-24)*(y-24) <= 100 ? 200 : 10;
+            listener_->onFrame(std::move(f));
+        });
+    }
     void settingsChanged()
     {
         command([this] { auto info=streamInfo(); info.gain="42"; listener_->onSettingsChanged(info,std::chrono::duration<double>{0}); });
@@ -475,6 +485,43 @@ private slots:
         capture.setMonitoring(false);
         QCOMPARE(clips.size(),size_t{1}); QCOMPARE(clips[0].triggers[0].onsetFrameIndex,uint64_t{3});
         QCOMPARE(clips[0].triggers[0].triggerFrameIndex,uint64_t{4}); QCOMPARE(clips[0].frames.size(),size_t{5});
+    }
+    void settingsAndTimeLapseResetTheRegistrationOrigin()
+    {
+        QTemporaryDir dir;
+        QObject context;
+        Session session(&context, dir.path(), {});
+        auto source = std::make_unique<ControlledSource>();
+        auto* controlled = source.get();
+        session.setSource(std::move(source));
+        DetectionSettings settings;
+        settings.stabilizeDetection = true;
+        session.setDetectionSettings(settings);
+        QString error;
+        QVERIFY2(session.start(error), qPrintable(error));
+        const auto checkOrigin = [&] {
+            const auto view = session.takePreview().detection;
+            QVERIFY(view);
+            QCOMPARE(view->summary.stabilizationState, StabilizationState::Locked);
+            QCOMPARE(view->summary.stabilizationDx, 0.0);
+        };
+        controlled->disk(0, 27);
+        checkOrigin();
+        controlled->settingsChanged(); // Zero settling time.
+        controlled->disk(1, 30);
+        checkOrigin();
+
+        TimelapseSettings lapse;
+        lapse.watchTransits = false;
+        QVERIFY2(session.startTimeLapse(lapse, error), qPrintable(error));
+        controlled->disk(2, 33);
+        session.stopTimeLapse();
+        controlled->idle();
+        QTRY_COMPARE(session.mode(), Session::Mode::Preview);
+        QTest::qWait(60); // The next preview packet is due after 50 ms.
+        controlled->disk(3, 35);
+        checkOrigin();
+        session.stop();
     }
     void liveCameraReadbacksInvalidatePreviewHistoryAndRequireAReopen()
     {

@@ -52,6 +52,8 @@ Five state-ownership, resource-leak and frame-path bugs (Principle 2 & PROJECT_D
 
 **Follow-up review (15 December 2026).** I agree with immediate cancellation of a pending request. Waiting for the next frame to finish [cancellation](src/autotune/auto_tune_watch.cpp#L50-L62) can delay feedback by [up to two seconds of exposure](MANUAL.md#L427). Under `mutex_`, record the active request ID when [the source claims the work](src/autotune/auto_tune_watch.cpp#L73-L96). An empty ID also serves as the proposed `activeOnSource_` flag. If cancellation leaves no active work, clear `busy_` immediately. Otherwise let the source finish cancellation. Check the ID before publishing progress or completion so a late result cannot replace a newer request. Test cancellation without delivering another frame and a restart while the old request finishes.
 
+**Progress (15 December 2026).** Items 1–3 and 5 implemented. Tests cover immediate cancellation and restart, a failed SDK orientation call and retry, registration after a zero-settling edit and a non-transit time-lapse, and the extra bytes charged for a glare map. Item 4 follows separately.
+
 ### Design-6. Zero-copy frame handoff and bounded memory in time-lapse and `ResharpenDialog`
 
 *Proposed on 14 December 2026 following the codebase audit (at commit `8438dc7`). Pending review.*

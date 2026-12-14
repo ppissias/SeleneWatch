@@ -728,7 +728,7 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
         return false;
     }
 
-    capture_.reset();
+    resetCapture();
     (void)previewSlot_.take();
     source_->setMemoryBudget(memory_);
     if (!memory_.setLimit(captureSettings_.memoryBytes))
@@ -756,8 +756,6 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
     droppedFrames_.store(0); dropsKnown_.store(false);
     sourceFinished_.store(false);
     { std::lock_guard lock(requestMutex_); manualRequest_.reset(); monitoringRequest_.reset(); cameraTuned_ = false; }
-    capture_.reset();
-    resetStabilizer();
     captureResetRequested_.store(false);
     capture_.setMonitoring(mode == Mode::Monitoring);
     mode_.store(mode);
@@ -894,8 +892,7 @@ bool Session::applyPreviewWatch()
         if (!previewWatchRequest_) return true;
         const auto& next = *previewWatchRequest_;
         clearProcessingWindow();
-        capture_.reset();
-        resetStabilizer();
+        resetCapture();
         (void)previewSlot_.take();
         // An older evidence job may still own buffers. Leave the change queued
         // until those readers drain if the observer chose a lower ceiling.
@@ -1131,7 +1128,7 @@ bool Session::startTimeLapse(const TimelapseSettings& settings, QString& error,
     if (gStatus.lock.state == LockState::Locked)
         cfg.lockRegion = gStatus.lock.region;
     cfg.freeSpace = std::move(freeSpace);
-    if (settings.watchTransits) cfg.beforeBurst = [this] { capture_.reset(); resetStabilizer(); };
+    if (settings.watchTransits) cfg.beforeBurst = [this] { resetCapture(); };
     cfg.statusChanged = [this](TimelapseStatus status) {
         status.transitWatch = transitState_.load();
         if (notifications_.timeLapseChanged) notifications_.timeLapseChanged(status);
@@ -1234,8 +1231,7 @@ void Session::openTransitWatch()
     if (!transitDetection_ || !transitFolder_.isEmpty()) return;
     const auto& run = timelapse_ ? timelapse_ : finishingTimelapses_.back().second;
     transitFolder_ = QDir(run->sessionDir()).filePath("transits");
-    capture_.reset();
-    resetStabilizer();
+    resetCapture();
     capture_.setDetectionSettings(*transitDetection_);
     capture_.setMonitoring(true);
     writer_.setOutputRoot(transitFolder_, true);
@@ -1319,8 +1315,7 @@ void Session::closeTransitWatch(const std::string& reason)
     {
         capture_.finishPartial(reason);
         capture_.setMonitoring(false);
-        capture_.reset();
-        resetStabilizer();
+        resetCapture();
         const bool noSourceFrame = transitState_.load() == TransitWatchState::Off;
         setTransitState(TransitWatchState::Finished, noSourceFrame ? std::chrono::system_clock::now() : transitFrameUtc_,
             noSourceFrame || transitFrameUtcKnown_);
@@ -1346,6 +1341,13 @@ void Session::closeTransitWatch(const std::string& reason)
             if (pending) finishTimeLapse(pending->first, std::move(pending->second));
         }, Qt::QueuedConnection);
     });
+}
+
+// The registration template and its clock belong to the same history as the detector.
+void Session::resetCapture(bool releaseDetectorBuffers)
+{
+    capture_.reset(releaseDetectorBuffers);
+    resetStabilizer();
 }
 
 void Session::resetStabilizer()
@@ -1450,7 +1452,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
             tuneWatch_.stopped("a time-lapse started");
             post(notifications_.autoTuneChanged);
         }
-        if (captureResetRequested_.exchange(false)) capture_.reset();
+        if (captureResetRequested_.exchange(false)) resetCapture();
         const FramePtr published = std::move(frame);
         bool detected = false;
         if (activeTl && activeTl->active())
@@ -1482,8 +1484,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
 
     if (captureResetRequested_.exchange(false))
     {
-        capture_.reset();
-        resetStabilizer();
+        resetCapture();
     }
 
     // Feature-26: a flash check's test flash never goes into a recording,
@@ -1514,7 +1515,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     const bool settling = now < settlingUntil_;
     // Analyse every delivered tuning frame, but do not let a delayed SDK
     // brightness step hold a patch reference through the settling interval.
-    if (settling) { capture_.reset(false); resetStabilizer(); }
+    if (settling) resetCapture(false);
     const bool previewDue = now - lastPreviewTime_ >= std::chrono::milliseconds{50};
     display.makeMap = previewDue;
     capture_.setDetectionSettings(settings);
@@ -1659,8 +1660,7 @@ void Session::onDiscontinuity()
     clearProcessingWindow();
     applyManualSave();
     capture_.finishPartial("playback loop boundary");
-    capture_.reset();
-    resetStabilizer();
+    resetCapture();
     guider_.discontinuity();
     // Feature-26: a repeated clip is not a longer observation.
     if (tuneWatch_.busy())
@@ -1674,7 +1674,7 @@ void Session::onSettingsChanged(const StreamInfo& info, std::chrono::duration<do
 {
     if (mode_.load() != Mode::Preview)
         throw std::logic_error("camera settings changed outside Preview; stopping to preserve clip metadata");
-    capture_.reset();
+    resetCapture();
     blip_.reset();
     (void)previewSlot_.take();
     lastPreviewTime_ = {};

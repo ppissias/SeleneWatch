@@ -42,7 +42,6 @@ uint64_t AutoTuneWatch::start(TuneWatchRequest request)
     published_.requestedSeconds = request.seconds;
     published_.note = "Starting…";
     pending_ = std::move(request);
-    cancelRequest_.reset();
     busy_.store(true);
     return id;
 }
@@ -52,8 +51,8 @@ void AutoTuneWatch::cancel(const std::string& reason)
     std::lock_guard lock(mutex_);
     if (!busy_.load()) return;
     pending_.reset();
-    cancelRequest_ = reason;
-    // Shown at once; the source thread drops its work at the next frame.
+    // Before the first frame there is no source work to drain.
+    busy_.store(activeId_.has_value());
     if (published_.state == TuneWatchStatus::State::Waiting || published_.state == TuneWatchStatus::State::Measuring)
     {
         published_.state = TuneWatchStatus::State::Cancelled;
@@ -78,6 +77,7 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
             request_ = std::move(*pending_);
             pending_.reset();
             working_ = published_;
+            activeId_ = working_.id;
             rows_.clear();
             levels_.clear(); atZero_.clear(); atMax_.clear();
             noise_ = {};
@@ -88,11 +88,8 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
             flashFirst_.reset(); flashLast_.reset();
             changed_ = true;
         }
-        if (cancelRequest_)
-        {
-            cancelled = cancelRequest_;
-            cancelRequest_.reset();
-        }
+        if (activeId_ && published_.state == TuneWatchStatus::State::Cancelled)
+            cancelled = published_.note;
     }
     if (cancelled)
     {
@@ -167,6 +164,8 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
         if (!request_) return std::nullopt;
         if (request_->kind == TuneWatchRequest::Kind::FlashCheck)
         {
+            std::lock_guard lock(mutex_);
+            if (!currentRequestLocked()) return std::nullopt;
             injecting_ = true;
             flashAsked_ = frame.intervalTime();
             return request_->flash;
@@ -374,8 +373,15 @@ void AutoTuneWatch::finish(TuneWatchStatus::State state, const std::string& note
     injecting_ = false;
     changed_ = true;
     std::lock_guard lock(mutex_);
-    published_ = working_;
+    if (currentRequestLocked()) published_ = working_;
+    activeId_.reset();
     busy_.store(pending_.has_value());
+}
+
+// A cancel or a restart can arrive while a frame is being measured.
+bool AutoTuneWatch::currentRequestLocked() const
+{
+    return activeId_ == published_.id && published_.state != TuneWatchStatus::State::Cancelled;
 }
 
 void AutoTuneWatch::publish()
@@ -383,9 +389,7 @@ void AutoTuneWatch::publish()
     working_.rows.clear();
     for (const Row& row : rows_) working_.rows.push_back(row.result);
     std::lock_guard lock(mutex_);
-    // A cancel shown by the window is not overwritten by progress.
-    if (cancelRequest_ || pending_) return;
-    published_ = working_;
+    if (currentRequestLocked()) published_ = working_;
 }
 
 bool AutoTuneWatch::takeChanged(std::chrono::steady_clock::time_point now)
@@ -412,7 +416,6 @@ void AutoTuneWatch::stopped(const std::string& reason)
     {
         std::lock_guard lock(mutex_);
         pending_.reset();
-        cancelRequest_.reset();
     }
     if (request_) finish(TuneWatchStatus::State::Cancelled, "Stopped: " + reason + ".");
     std::lock_guard lock(mutex_);
