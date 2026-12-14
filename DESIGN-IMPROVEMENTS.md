@@ -42,6 +42,15 @@ Six correctness and evidence-provenance gaps where a display aid, crash, or rewr
 
 **Checks.** New targeted unit tests in `ser`, `session_record`, `timelapse`, `touptek`, and `sky_extras` covering mid-recording blip + `updateCount()`, PNG `MemoryLimitError` after `event.ser` close, local-solve overlay caption, `SkyTimelapse` `software:` line, atomic FITS/FFmpeg overwrite, and ToupTek missing-sequence monotonicity.
 
+**Review (14 December 2026). Fix all six.** Start with 2, 6, 1 and 5. They can mislabel test data, corrupt gap counts, report a saved clip as lost or destroy a previous export.
+
+1. **Clip previews.** Handle exceptions and false returns from `save()` locally for each PNG. Release each image before making the next. Record any missing aid and its reason, then keep the [metadata flush and final marker](src/recording/event_writer.cpp#L1546-L1569) mandatory. Test both outcomes in the candidate log. A failed preview still leaves a saved clip. A failed SER or metadata write still leaves a partial one.
+2. **SER.** Have `updateCount()` and `finish()` use one header update routine. Write the changed 40-byte [Observer field](src/recording/ser_writer.cpp#L14-L24) **before** publishing a count that includes the blip, preserve layout and undated flags, then restore the append position. Fail the update if any step fails. Reopen a flushed snapshot before `finish()` with [SerReader](src/recording/ser_reader.cpp#L138-L153), then verify the writer can append another frame.
+3. **Atlas.** Put the local/remote decision on `LunarView`. Use the [panel's short labels](src/ui/lunar_atlas_panel.cpp#L844-L847) for the caption and panel, and one full attribution for text and JSON. Keep the catalogue credit separate.
+4. **Sky summary.** Use `QSaveFile`, add the version and report open, stream or commit errors through the end status. Also check both [ignored journal writes](src/timelapse/sky_timelapse.cpp#L212-L224). A PNG can otherwise lose its only timestamp and test mark. Keep that journal append-only.
+5. **Replacement.** Use `QSaveFile` for the [in-memory FITS bytes](src/timelapse/fits_io.cpp#L223-L232) and summary. FFmpeg needs a path. Give each export a unique sibling temporary file with the right extension and route all three finalizations through `moveTempFileIntoPlace` using one same-volume replace operation. Never pre-delete the destination. Force a failed replacement and compare the old bytes. Keep live fragmented `Mp4Stream` incremental for crash recovery.
+6. **ToupTek.** Simply clearing `previousSequence` leaves [the next numbered frame](src/cameras/touptek_source.cpp#L236-L257) reusing the last index. Missing telemetry at startup can even make unsigned `index - delivered` wrap. Start at zero, advance once per delivery and add only verified extra gaps. Across missing readings, compare the wrap-aware counter delta with deliveries since the last valid reading. Report unknown loss while missing and never guess where a loss occurred. Extend the [sequence tests](tests/touptek_tests.cpp#L111-L149) with `500, 503, absent, 505` → indices `0, 3, 4, 5`, plus a missing first reading and an inconsistent return.
+
 ### Design-5. State lifecycle, stabilizer resets and frame-path non-blocking fixes
 
 *Proposed on 14 December 2026 following the codebase audit (at commit `8438dc7`). Pending review.*
@@ -58,6 +67,14 @@ Five state-ownership, resource-leak and frame-path bugs (Principle 2 & PROJECT_D
 
 **Checks.** New unit tests in `auto_tune`, `touptek`, `registration`/`session_record`, and `detection` (`workingBytes` vs. actual `MemoryBudget` charge on a masked MoonFlashes detector); full CTest suite.
 
+**Review (14 December 2026). Fix 1–3 and 5 now. Give 4 its own change.**
+
+1. **Cancellation.** Keep `request_` [on the source thread](src/autotune/auto_tune_watch.h#L134-L143). Reading it in UI-side `cancel()` would race with [the reset before the lock](src/autotune/auto_tune_watch.cpp#L373-L378). Consume cancellation in `onFrame()` and clear `busy_` under the same lock when there is no active or pending work. Guard publication by request ID so an older completion cannot overwrite a restart. Test start → cancel → frame and start → cancel → restart before the frame.
+2. **Camera handle.** Make `ToupTekSdk::open` responsible for cleanup from acquisition through the last option check. Reuse [close()](src/cameras/touptek_sdk.cpp#L272-L276) on failure and rethrow. A fake that simply throws from `open()` bypasses the bug. Exercise option failure after a successful SDK open and verify one close and a successful retry.
+3. **Stabilization.** Pair full capture and tracker resets in one source-thread helper, including both listed transitions. [resetStabilizer()](src/session/session.cpp#L1351-L1357) also clears star drift and the interval clock. Preserve detector-only resets during tracking. Test return to Preview with stabilization still enabled and a settings change with no intervening settling frame.
+4. **Arming.** Prepare the folder off the source thread before [enabling capture](src/session/session.cpp#L940-L963). Recheck cancellation and camera changes at the frame boundary, preserve the folder on resume and stay in Preview on failure. Let the sky writer create its own subfolder. Its failure should disable just that optional output. Test with slow and failing storage.
+5. **RAM estimate.** Add one byte per pixel when both glare controls are positive, independent of the user mask. The [allocator already charges glare](src/detection/flash_detector.cpp#L295). The error affects how many K rows get attempted. Compare the change in estimated and charged bytes on fresh detectors with the margin on and off.
+
 ### Design-6. Zero-copy frame handoff and bounded memory in time-lapse and `ResharpenDialog`
 
 *Proposed on 14 December 2026 following the codebase audit (at commit `8438dc7`). Pending review.*
@@ -72,6 +89,12 @@ Three violations of DEVELOPER.md §1 ("Avoid: copying pixel buffers to hand fram
 
 **Checks.** `sky_extras`, `timelapse`, and `ui` (`ResharpenDialog`) suites plus memory-budget regression test for burst rejection and `SkyTimelapse` handoff.
 
+**Review (14 December 2026). Prioritize the two capture paths. Tackle processing separately.**
+
+1. **Sky.** Use the published `FramePtr` in both `offer` and [the queue item](src/timelapse/sky_timelapse.h#L78-L82). Test two waiting frames plus one being written under a tight pool budget. There is a new failure path here. [Video rendering](src/timelapse/sky_timelapse.cpp#L245-L258) will inherit the [source budget](src/display/preview_image.cpp#L122-L128), and [run()](src/timelapse/sky_timelapse.cpp#L154-L172) has no exception handler. Catch allocation failures, report video loss and keep saving native PNGs. Passing the pointer preserves drop telemetry in memory. [frames.txt](src/timelapse/sky_timelapse.cpp#L218-L224) still needs an explicit decision to record it.
+2. **Bursts.** Do Design-9 first. Compute [padded Bayer geometry](src/timelapse/stack_processor.cpp#L393-L426), score and byte count once from the source. Keep counting valid captures and use the existing strict greater-than test for ties. Reject before copying. Reserve before allocating, including temporary overlap during replacement, or reuse an equal-sized buffer after all fallible work succeeds. On refusal retain the old heap entry and release any reservation. Keep the [budgeted whole-frame copy](src/timelapse/timelapse_session.cpp#L186-L215) for optional raw SER so a long burst cannot tie up the camera pool. Verify the SER contains exactly the selected frames.
+3. **Processing.** Share immutable FITS data when best, current and reference identify the same file. Load sharpened data on demand and release invalidated results. Measure peak usage on load and Apply All. Seven fields alone do not establish peak RAM. The [dialog stride](src/ui/resharpen_dialog.cpp#L1551-L1580) probes all 239 files for a 239-file folder. Use one cancellable, one-image-at-a-time contrast probe in `timelapse/` and the existing `selectClearReferenceStack`. Run the dialog scan off the GUI thread and ignore stale results after a folder switch. Preserve sampled preview and [exhaustive export over kept files](src/timelapse/video_exporter.cpp#L308-L324), each with its own crop. A strict 120-file limit could change the chosen reference.
+
 ### Design-7. Single owner for persisted settings, theme state and image scale
 
 *Proposed on 14 December 2026 following the codebase audit (at commit `8438dc7`). Pending review.*
@@ -85,6 +108,12 @@ Three single-owner / explicit-wiring gaps (Principles 2, 4 and 5):
 **Proposed change.** Introduce one `effectiveObservingSite()` / `effectiveImageScale()` helper in `MainWindow` with one documented precedence rule; move `ObservingSite` / NTP / site-preset / horizon / output-folder / timelapse-profile `QSettings` key ownership into `src/settings/` (keeping every existing key backward-compatible) and cache `site_` / `plateSolveSettings_` in `MainWindow` so 250 ms and 1 s timers never re-open `QSettings`; move `gOriginalPalette` and active theme storage onto a `QApplication` dynamic property (or explicit `ThemeState` passed from `MainWindow` / destroyed on `QCoreApplication::aboutToQuit`) so no Qt GUI object lives at static storage duration.
 
 **Checks.** `watch_settings`, `horizon`, `plate_solve`, `ui`, and new `site_settings` round-trip tests preserving all existing registry/`.ini` keys.
+
+**Review (14 December 2026). Decide the scale rule first. Consolidate shared settings incrementally and defer theme cleanup.**
+
+1. **Scale.** I recommend a positive Site pixel size as an explicit effective-pixel override, then the active camera's reported size, otherwise unknown. This matches [the Auto-tune instructions](MANUAL.md#L361) and changes Plate Solve when both values exist, so it needs approval. Explain that an override must match the current binning. [CameraFamilyPanel](src/ui/cameras/camera_family_panel.h#L61-L63) already includes binning. Never multiply it twice or borrow a selected camera for replay. Preserve the [still-image exception](src/ui/mainwindow_atlas.cpp#L683-L684) and explicit solver hints. Resolve a copy of the site once per source/configuration, retain which value won and use `ObservingSite::arcsecPerPixel()` for the math. Pass the same copy to [Session](src/session/session.cpp#L307-L310) so [recorded scales](src/recording/metadata_text.cpp#L98-L110) agree. Never persist camera fallback as an override.
+2. **Settings.** Share one site field reader/writer in `settings/`. Map active `site/name` and [preset `site`](src/sky/site_presets.cpp#L29-L45) explicitly because preset `name` labels the preset. Test missing coordinates and both stores. Give NTP, output and limb-box keys one owner each. Keep already self-contained horizon and profile persistence in place. [Dependency rules](tests/dependency_rules_tests.cpp) prevent `settings/` from importing `sky/` or `timelapse/`. Refresh in-memory values after accepted edits. Preserve [polar readiness checks](src/ui/mainwindow.cpp#L2880-L2895) against the run snapshot, including after reconfiguration. A stale cache could incorrectly allow a changed setup.
+3. **Theme.** Give the application one theme state created after `QApplication` and destroyed before it. Capture the original palette and style once. [Startup](src/app/main.cpp#L90) and [window construction](src/ui/mainwindow.cpp#L186) both apply the theme today. Use one initialization point and pass the theme to styling functions. Verify Night Red → System restores the original palette across window recreation.
 
 ### Design-8. One implementation for sampling, `Frame` helpers, glare margin, folders, batch schema and Unicode map loading
 
@@ -106,6 +135,26 @@ Six Principle-5 / Principle-4 duplications where concrete drift or platform bugs
 
 **Checks.** `auto_tune`, `overview`, `detection`, `session_record`, `lunar_atlas`, `cli`, `ui`, plus regression tests for Bayer `sampleArea` parity with `skyLevel`, `flash_match` glare-margin exclusion under sub-pixel shift, `spot_checks` layout mismatch rejection, and non-ASCII map directory loading.
 
+**Review (14 December 2026). Fix sampling, layout validation, glare and map loading first.** Review detection changes on recorded data separately from mechanical cleanup. Use the same input to compare candidate indices, changed decisions and frame processing time.
+
+1. **Sampling.** Use `sampleGrid` for all three. For example, on a full 1024 × 1024 frame the brightness stride is 64 and misses every odd column. Use the area or mask as the acceptance predicate, preserve small regions and reuse the first frame's coordinates for temporal noise. Grid order can vary within a row of cells, so replace [the assumption that the last index is largest](src/autotune/auto_tune.cpp#L232-L244) with a geometry check. Follow [the detector's empty-grid rule](src/detection/flash_detector.cpp#L580-L592) in the overview. Never sample through a mask. Test phase coverage and known levels. Different sample counts and percentiles need not give identical values.
+2. **Frame and numeric helpers.** I would draw these boundaries.
+
+   | Behaviour | Implementation to keep |
+   | --- | --- |
+   | Layout and storage | Move [the overview's seven-field comparison](src/recording/clip_overview.cpp#L66-L70) to `core/frame.h` as `sameFrameLayout`. Separately validate expected bytes with `frameBytes` before sampling the trigger and neighbours. Two equally short buffers can compare equal. Retain SER-specific format checks. |
+   | Scalar intensity | Use `frameIntensity` or `frameIntensitySample` with precomputed shift. Share max code, bit shift and raw Bayer detection in core. [The detector](src/detection/flash_detector.cpp#L147-L204) already shares scalar reads. Keep its optimized rows with parity tests. Preserve fractional RGB and check high-aligned input. [Star drift](src/session/star_drift_tracker.cpp#L34-L86) uses relative weights, so a constant scale factor alone does not establish a centroid error. Test equivalent high/low-aligned tracks before changing it. |
+   | Different measurements | Keep [atlas luminance](src/display/lunar_atlas.cpp#L50-L53), [per-band photometry](src/recording/flash_photometry.cpp#L124-L136), colour rendering and [green-site sharpness](src/timelapse/stack_processor.cpp#L457-L487) distinct. Averaging RGB or all Bayer phases changes those results. Share sample unpacking where the units agree. |
+   | Names, times and test data | Use `bayerPatternName`, `captureUtcText` and one `isTestFrame` covering source, synthetic flash and blip. Preserve relative offsets and individual test flags in journals. |
+   | Display | Share [midtones](src/display/preview_image.cpp#L79-L84) in `display/` and [boundedEvenSize](src/recording/ffmpeg_video.cpp#L135-L147) for paths requiring even sizes. Preserve exact GIF sizes where requested. |
+   | Angles | [separationArcmin](src/ui/polar_sequence_dialog.cpp#L35-L41) already uses the haversine formula. The audit's `acos` concern does not apply. For consistency, share the [atan2 calculation](src/sky/polar_alignment.cpp#L26) behind `polarFieldDistance`, with explicit equatorial and horizontal inputs. Convert degrees to arcminutes only in the UI. Low priority. |
+   | Statistics | Share the in-place upper median for matching callers. Keep [Auto-tune's capped floor of p × n](src/autotune/auto_tune.cpp#L46-L52) distinct from [floor of p × (n − 1)](src/guiding/feature_lock.cpp#L78-L85). At p = 0.5 with four sorted values these return the third and second respectively. Test even counts, endpoints and empty inputs before merging callers. |
+
+3. **Glare.** Use `aboveCeiling` for all four fit samples. [pixelNoise](src/detection/flash_detector.cpp#L1280-L1292) already checks the base pixel. Test a fractional shift with just one contributing neighbour inside the margin, plus an outside-margin control that must still pass.
+4. **Folders.** Move [RecordingWriter's retry loop](src/recording/recording_writer.cpp#L23-L48) into `recording/output_paths`. Separate ensuring an existing parent for journals from claiming a fresh child with `mkdir` for sessions, clips, recordings and exports. Preserve suffixes and retry only collisions for the child. Keep sleeps off the source thread as in Design-5.
+5. **Batch.** Keep `normalizePathKey` and one file identity and K-row reader/writer in `recording/`. Share those fields across the dialog, reports and `--k-from`. Leave full report and resume policy in the CLI. [The CLI accepts legacy rows without status](src/cli/cli_runner.cpp#L495-L525) while [the dialog expects success](src/ui/batch_scan_dialog.cpp#L692-L723). Preserve that distinction and test a dialog-written file, a legacy file and changed size or modification time.
+6. **Maps.** Read bytes with `QFile` and decode with `cv::imdecode`, checking for empty or corrupt input. Keep grayscale albedo and unchanged 16-bit DEM. [TIFF import](src/display/lunar_atlas.cpp#L606-L626) needs its own page checks. Compare map loading from ASCII and non-ASCII paths.
+
 ### Design-9. Remove duplicate `PreparedBurstFrame` pipeline
 
 *Proposed on 14 December 2026 following the codebase audit (at commit `8438dc7`). Pending review.*
@@ -115,6 +164,11 @@ Six Principle-5 / Principle-4 duplications where concrete drift or platform bugs
 **Proposed change.** Migrate `tests/timelapse_tests.cpp` to `captureRawBurstFrame` / `stackBurst(RawBurstFrame)` and delete `PreparedBurstFrame`, `prepareBurstFrame`, `burstFrameToMat`, the `PreparedBurstFrame` `stackBurst` overload, and the duplicate `maxCodeFor`/`shiftFor` helpers.
 
 **Checks.** Full `timelapse` suite passing against the live `RawBurstFrame` path.
+
+**Review (14 December 2026). Adopt before the burst changes in Design-6, with a correction to the deletion list.** Keep `RawBurstFrame` as the sole input. [Both overloads](src/timelapse/stack_processor.cpp#L1270-L1304) already share the stacking algorithm. The divergence is in preparation, scoring and conversion. Live scoring samples the source while [the test path](src/timelapse/stack_processor.cpp#L608-L626) scores full-resolution luminance.
+
+- Migrate [colour, sharpness and clipping tests](tests/timelapse_tests.cpp#L570-L634) to raw capture and stacking. Check colour planes on the resulting stack. Extend the [existing raw tests](tests/timelapse_tests.cpp#L1928-L1973) with odd-origin Bayer crops. For the [fixed-camera average](tests/timelapse_tests.cpp#L808-L825), derive expected values directly from the known Mono16 inputs so a conversion bug cannot affect both sides.
+- **Deleting both frame helpers as proposed breaks the build.** Live capture calls [maxCodeFor](src/timelapse/stack_processor.cpp#L393) and [shiftFor](src/timelapse/stack_processor.cpp#L476). Keep the [field-based versions](src/timelapse/stack_processor.cpp#L32-L40) as the single implementation for capture and worker conversion, shared with Design-8. Switch those callers first, then delete the unused wrappers and prepared path.
 
 ### Design-10. Remove verified dead code and fix stale header comments
 
@@ -144,6 +198,11 @@ Pure cleanup of verified unused machinery (Principle 3) and contradicted header 
    - [src/timelapse/timelapse_session.h](src/timelapse/timelapse_session.h#L248) (`consecutiveSkips_` listed under *"Worker-only session state"* while read/mutated on both source and worker threads under `mutex_`).
 
 **Checks.** Debug & Release builds with `/W4`, `dependency_rules`, and full CTest suite.
+
+**Review (14 December 2026). Correct the comments now. Remove unused code in a separate, low-priority cleanup.**
+
+1. **Removals.** I support removing the listed unused entry points, fields, dimming branch and include after checking both build configurations. Move [lunarSurfaceDistanceKm](src/display/lunar_atlas.cpp#L978-L1030) into file scope with internal linkage because the catalogue lookup still calls it. In [the report parser](src/recording/nightly_report.cpp#L453-L461), keep excluding calibration pulses from guiding counts and duration when deleting the unused counter. Test a mixed log. Replace detector test accessors with [summary().brightPixels and summary().onsetFrameIndex](src/detection/flash_detector.cpp#L1196-L1198) and retain their assertions. Remove `measureStarWidth` and only [its star-specific test block](tests/sky_extras_tests.cpp#L652-L667). Keep the adjacent limb, saturation and width-summary tests.
+2. **Comments.** Describe the overview's per-pixel hold, the one-second continuation rule, `analyze()`, `moving_track` and the current polar workflow. The [simulator remains a test path](DEVELOPER.md#L167). Document the standalone raw copy and move `consecutiveSkips_` beside mutex-protected shared state. [The source increments it](src/timelapse/timelapse_session.cpp#L368-L378) and [the worker reads it](src/timelapse/timelapse_session.cpp#L988-L999). The misleading ownership comment alone is no reason to change locking.
 
 ## Completed
 
