@@ -49,6 +49,7 @@ SeleneWatchProbe flash-bench test_data/Moon_171311.ser out/moon-on.json tools/fl
 | impact-background.json, nasa.json | nasa/nasa_msfc_lunar_impact_20130317.ser | de4388833b8c |
 | nasa.json | neliota/FDS_moon_2.avi | 42c777f9dead |
 | flash170201.json, coincidence.json | Flash170201_replay_20s.ser | 3c15977e94b1 |
+| moon-20261213.json | moon-20261213/20261213-162403-924.ser, 171211-010, 170418-097 | 8a6fa49cef0e, f4b073cd8d68, e8c02eab8012 |
 
 - Copy the plan and set `stabilize` to false for the off runs. For the other comparisons change only `minPixels` to 3 or only `warmup` to false. Empty windows give a control replay. The SHA-256 covers the input file. Keep any timing sidecars with it.
 - `atFrame` is a zero-based recording position. Use ordered, non-overlapping windows and camera pixel coordinates. `fallbackFps` supplies missing cadence. Each trial copies the detector and automatic stabilizer state just before its window, then injects into a private copy before registration. A two-frame spot stays at the same camera coordinates. No guide lock, mask, auto-tune, clip writing or frame drops from live load are simulated.

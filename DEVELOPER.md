@@ -345,6 +345,12 @@ Run `python tools/prepare_flash170201_replay.py` to prepare `test_data/Flash1702
 
 The `cli` suite checks each file when present. The original uses the short-recording fallback and disables warm-up to reach frames 50 and 51. The padded replay uses 12-second auto-tune and normal warm-up. It must choose K=5 and trigger on frames 1010 and 1011. Both scans set the 49.26 fps fallback rate and turn off the brightness ceiling for this crop. Each scan must save one clip and an evidence report in a temporary directory. The padded clip must carry the test-source mark. Missing fixtures are reported as skipped. The regression uses local files only.
 
+#### Moon watch replay of 13 December 2026
+
+Nine clips from the maintainer's own Moon watch, under `test_data/moon-20261213/` with each clip's `event.txt`: two satellite crossings, a strong dark-side point, two quiet dark-side backgrounds and four clips of shimmer at the crescent's edge and horns. The [fixture notes](docs/moon-replay-20261213.md) list them with their settings and SHA-256 prefixes. They are local only: `event.txt` names the observer and the site.
+
+`CliTests::moon20261213Replay` scans each clip in full mode with the K and ceiling live when it was recorded and checks the candidate count, the Moving group and speed of the crossings, the position of the dark-side point and that shimmer is never Moving and never labelled strong. The horn clip is a known exception, marked as an expected failure. Replay the clips as recorded: 5 s of lead covers the 2.05 s warm-up, and a looped lead adds false triggers when it contains a guide pulse. The test takes about 3.5 minutes in Debug and skips clips that are absent. `tools/flash_bench/moon-20261213.json` injects dark-side spots into the background clips.
+
 #### Extended NASA and NELIOTA detector recordings
 
 The NELIOTA recordings (`test_data/neliota/FDS_moon_1.avi` and `FDS_moon_2.avi`) are credited in the README's Acknowledgements. NELIOTA's terms allow personal, non-commercial use with a direct reference to the site, and forbid redistributing the material or publishing works derived from it without prior written permission. Keep the videos and the extended SERs made from them local: do not commit them, and do not put their frames or overviews in the documentation or on the website unless NELIOTA has agreed in writing.

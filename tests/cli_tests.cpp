@@ -15,6 +15,8 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QPoint>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QSettings>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTextStream>
@@ -284,6 +286,8 @@ private slots:
     void autoTuneKQuietAndNeedsManualK();
     void flash170201Replay_data();
     void flash170201Replay();
+    void moon20261213Replay_data();
+    void moon20261213Replay();
     void recursiveBatchResumeAndCorruptFileResilience();
     void resumeRejectsDifferentSettingsAndRescansReplacedInput();
     void resumeReusesTuneOnceCalibration();
@@ -358,6 +362,117 @@ void CliTests::flash170201Replay()
     QFile metadata(clips.filePath(clipFolders.at(0) + "/event.txt"));
     QVERIFY(metadata.open(QIODevice::ReadOnly));
     QCOMPARE(metadata.readAll().contains(" test_source"), !useFallbackK);
+}
+
+// Real clips from the Moon watch of 13 December 2026 (ZWO ASI120MM Mini,
+// 1280 x 960 Mono8, about 30 fps), each replayed with the detector settings
+// live when it was recorded. The expected results are those of the first
+// replay with the current detector, not of the live run: the live detector
+// had learned for longer, so some live triggers at the limb do not recur.
+void CliTests::moon20261213Replay_data()
+{
+    QTest::addColumn<QString>("clip");
+    QTest::addColumn<QString>("k");
+    QTest::addColumn<QString>("ignoreAbove");
+    QTest::addColumn<int>("candidates");
+    QTest::addColumn<double>("movingPxPerSecond"); // 0: no clip may be Moving
+    QTest::addColumn<QPoint>("flashPeak");         // (-1, -1): no single flash to check
+    // Two satellites crossing the earthshine: Moving at their measured speed.
+    QTest::newRow("crossing-1634") << "20261213-163439-934" << "12.9" << "0.15" << 1 << 523.0 << QPoint(-1, -1);
+    QTest::newRow("crossing-1647") << "20261213-164715-452" << "12.9" << "0.15" << 14 << 619.0 << QPoint(-1, -1);
+    // A one-frame 107-sigma point on the dark side, guide pulses in the clip.
+    QTest::newRow("dark-flash-1704") << "20261213-170418-097" << "12.9" << "0.15" << 1 << 0.0 << QPoint(704, 30);
+    // Dark-side backgrounds whose weak live triggers do not recur: stay quiet.
+    QTest::newRow("background-1624") << "20261213-162403-924" << "12.2" << "0.2" << 0 << 0.0 << QPoint(-1, -1);
+    QTest::newRow("background-1712") << "20261213-171211-010" << "12.9" << "0.15" << 0 << 0.0 << QPoint(-1, -1);
+    // Shimmer at the crescent's edge and horns: never Moving, never strong.
+    QTest::newRow("limb-quiet-1620") << "20261213-162046-472" << "11.4" << "0.2" << 0 << 0.0 << QPoint(-1, -1);
+    QTest::newRow("limb-1618") << "20261213-161820-195" << "9.6" << "0.2" << 3 << 0.0 << QPoint(-1, -1);
+    QTest::newRow("limb-1619") << "20261213-161919-029" << "9.6" << "0.2" << 4 << 0.0 << QPoint(-1, -1);
+    QTest::newRow("limb-horns-1619") << "20261213-161908-366" << "9.6" << "0.2" << 6 << 0.0 << QPoint(-1, -1);
+}
+
+void CliTests::moon20261213Replay()
+{
+    QFETCH(QString, clip);
+    QFETCH(QString, k);
+    QFETCH(QString, ignoreAbove);
+    QFETCH(int, candidates);
+    QFETCH(double, movingPxPerSecond);
+    QFETCH(QPoint, flashPeak);
+    const QDir fixtures(QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/moon-20261213"));
+    const auto recording = fixtures.filePath(clip + ".ser");
+    if (!QFileInfo::exists(recording))
+        QSKIP(qPrintable(QString("Optional fixture moon-20261213/%1.ser is missing. See DEVELOPER.md.").arg(clip)));
+
+    QTemporaryDir output;
+    QVERIFY(output.isValid());
+    const QStringList args{"SeleneWatchCli", "scan", recording, "--watch", "flashes", "--k", k, "--min-pixels", "2",
+        "--max-pixels", "920", "--one-frame", "--ref-time", "2.05", "--min-noise-adu", "0.5", "--max-box-ratio", "30.34",
+        "--ignore-above", ignoreAbove, "--enhanced-flashes", "--min-flash-score", "20", "--stabilize",
+        "--no-lunar-solve", "--disk-reserve-gib", "0", "--output", output.path()};
+    QString progress, errors;
+    QTextStream out(&progress), err(&errors);
+    const int status = runCli(args, out, err);
+    out.flush();
+    err.flush();
+    QVERIFY2(status == CliExitCode::Ok, qPrintable(progress + errors));
+
+    const QDir resultDir(output.path());
+    const auto results = readJsonFile(resultDir.filePath("batch_summary.json")).value("recordings").toArray();
+    QCOMPARE(results.size(), 1);
+    const auto result = results.at(0).toObject();
+    const auto found = result.value("candidates").toArray();
+    QCOMPARE(found.size(), candidates);
+    if (flashPeak.x() >= 0)
+    {
+        const auto flash = found.at(0).toObject();
+        QCOMPARE(flash.value("trigger_frame_index").toInteger(), qint64{149});
+        QVERIFY(std::abs(flash.value("peak_x").toInt() - flashPeak.x()) <= 2);
+        QVERIFY(std::abs(flash.value("peak_y").toInt() - flashPeak.y()) <= 2);
+    }
+    if (candidates == 0) return;
+
+    // Each clip's group line and the label of each trigger, as the report reads them.
+    const QFileInfo evidenceReport(resultDir.filePath(result.value("report_path").toString()));
+    QVERIFY(evidenceReport.isFile());
+    const QDir clips(evidenceReport.dir().filePath("clips"));
+    QStringList groups, labels;
+    for (const auto& folder : clips.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+    {
+        QFile metadata(clips.filePath(folder + "/event.txt"));
+        QVERIFY(metadata.open(QIODevice::ReadOnly | QIODevice::Text));
+        const auto text = QString::fromUtf8(metadata.readAll());
+        static const QRegularExpression group("^group: (.*)$", QRegularExpression::MultilineOption);
+        static const QRegularExpression label("spot_label=(\\w+)");
+        if (const auto m = group.match(text); m.hasMatch()) groups << m.captured(1);
+        for (auto it = label.globalMatch(text); it.hasNext();) labels << it.next().captured(1);
+    }
+    QVERIFY(!groups.isEmpty());
+    const auto moving = groups.filter(QRegularExpression("^moving "));
+
+    if (movingPxPerSecond > 0)
+    {
+        // The light is followed along one line at its own speed, and every
+        // trigger on it is labelled as part of a moving track.
+        QCOMPARE(moving.size(), 1);
+        static const QRegularExpression speed("at (\\d+) px/s");
+        const auto m = speed.match(moving.first());
+        QVERIFY2(m.hasMatch(), qPrintable(moving.first()));
+        QVERIFY2(std::abs(m.captured(1).toDouble() - movingPxPerSecond) <= 0.05 * movingPxPerSecond,
+            qPrintable(moving.first()));
+        QCOMPARE(labels.count("moving_track"), labels.size());
+        return;
+    }
+
+    // Known problem, 14 December 2026: triggers at the two horns lie on a
+    // straight line, so this shimmer is grouped Moving, and one of them
+    // passes the spot test as a strong flash.
+    const bool hornIssue = QString(QTest::currentDataTag()) == "limb-horns-1619";
+    if (hornIssue) QEXPECT_FAIL("limb-horns-1619", "horn shimmer fits a straight line (Moving)", Continue);
+    QVERIFY2(moving.isEmpty(), qPrintable(moving.join("\n")));
+    if (hornIssue) QEXPECT_FAIL("limb-horns-1619", "a horn trigger passes the spot test as strong", Continue);
+    QCOMPARE(labels.count("strong"), 0);
 }
 
 void CliTests::inspectSelectedRecordingsStopAndResumeWithReports()
