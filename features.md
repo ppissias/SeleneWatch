@@ -978,6 +978,18 @@ This resolves:
    - Show the grown area in the **Excluded mask** overlay, so the observer sees the band along the sunlit limb and the horns.
    - Record the margin with the other detector settings (`detector_config`, `detector_change`, `event.txt`).
    - Open: the default for Flashes, and whether auto-tune suggests one from the glare it measures.
+
+   **Replay for the default (14 December 2026).** The 100 clips of 13 December were scanned again with that night's settings (their own K, two pixels minimum, ceiling 0.2, stabilization, enhanced flashes at score 20, no warm-up) at margins 0, 4, 8, 12 and 16 px. Each of the night's 161 live triggers was then looked for among the replayed candidates, within 6 px and 0.1 s. Its distance from the glare was measured on the clip's first 20 frames, as the distance to the nearest pixel above the ceiling.
+
+   | Margin | Live triggers found, 0–4 px from the glare (69) | 5–8 px (10) | 13–16 px (1) | 17 px or more (81) | Replayed candidates in all | Area lost |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | 0 | 25 | 4 | 1 | 70 | 678 | — |
+   | 4 | 6 | 2 | 1 | 70 | 108 | about 5–6 % |
+   | 8 | 0 | 0 | 1 | 71 | 88 | about 9 % |
+   | 12 | 0 | 0 | 1 | 71 | 88 | about 12–13 % |
+   | 16 | 0 | 0 | 1 | 70 | 84 | about 16 % |
+
+   No live trigger lay 9–12 px from the glare. The replay finds fewer live triggers than the night did, because each clip learns from only its own few seconds. The candidate totals include triggers from that learning, which happen in every row. "Area lost" is the share of pixels brighter than the sky but below the ceiling that the margin removes, on three frames of the night (1280 × 960, ceiling 51 ADU). Part of that area is the glare's halo rather than earthshine, so the figures are upper bounds. Result: 8 px removes every trigger within 8 px of the glare and keeps those further away. Wider margins gain nothing on this night and cost more of the disk.
 2. **A label for single-frame spots that look like sensor hits.** The label states what was measured, never a guess about what it was. Measured on the trigger frame and its neighbours:
    - one frame, with nothing at that place on the frames before and after;
    - a streak: elongated, although a flash does not move;
