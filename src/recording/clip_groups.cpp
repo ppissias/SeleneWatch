@@ -40,6 +40,10 @@ constexpr double kMaxSpeedChange = 2;
 // track's length of a steady motion. An aircraft that halves its speed in
 // the frame strays by about 8 %; spots jumping between the horns by far more.
 constexpr double kMaxUnsteadyShare = 0.2;
+// Feature-75: a patch on one frame at least this long, and this many times
+// longer than wide, is reported as a streak.
+constexpr double kStreakPixels = 10;
+constexpr double kStreakElongation = 3;
 
 double secondsOf(Clock::duration duration) { return std::chrono::duration<double>(duration).count(); }
 
@@ -343,6 +347,72 @@ QString runText(const ActivityRun& run)
     return QString("active on %1 frames over %2").arg(run.frames).arg(timeText(run.seconds));
 }
 
+// Feature-75: what the detector followed from one trigger.
+struct Followed
+{
+    std::vector<PatchPoint> track;
+    size_t frames{0};
+    double seconds{0};
+    double movedPixels{0}; // From its first centre to its last.
+};
+
+Followed followedFrom(const TriggerPoint& trigger, const std::vector<PatchPoint>& patches)
+{
+    Followed followed;
+    followed.track = followedTrack(patches, trigger.frameIndex, trigger.peak);
+    if (followed.track.empty()) return followed;
+    std::set<uint64_t> frames;
+    for (const PatchPoint& patch : followed.track) frames.insert(patch.frameIndex);
+    followed.frames = frames.size();
+    followed.seconds = secondsOf(followed.track.back().time - followed.track.front().time);
+    followed.movedPixels = distance(followed.track.front().centre, followed.track.back().centre);
+    return followed;
+}
+
+// The track's patches as triggers, so that the same line fit decides it.
+std::vector<TriggerPoint> pointsOf(const Followed& followed)
+{
+    std::vector<TriggerPoint> points;
+    for (const PatchPoint& patch : followed.track)
+    {
+        TriggerPoint point;
+        point.time = patch.time;
+        point.frameIndex = patch.frameIndex;
+        point.peak = QPoint(static_cast<int>(std::lround(patch.centre.x())), static_cast<int>(std::lround(patch.centre.y())));
+        point.pixels = patch.pixels;
+        point.sigma = patch.sigma;
+        points.push_back(point);
+    }
+    return points;
+}
+
+QString followedText(const Followed& followed)
+{
+    if (followed.frames <= 1) return "followed on 1 frame";
+    return QString("followed on %1 frames over %2").arg(followed.frames).arg(timeText(followed.seconds));
+}
+
+// The patch on the trigger's own frame, when it is a streak.
+QString streakText(const TriggerPoint& trigger, const Followed& followed)
+{
+    if (followed.frames != 1) return {};
+    for (const PatchPoint& patch : followed.track)
+        if (patch.frameIndex == trigger.frameIndex && patch.peak == trigger.peak
+            && patch.length >= kStreakPixels && patch.elongation >= kStreakElongation)
+            return QString(", a streak %1 px long on one frame").arg(std::lround(patch.length));
+    return {};
+}
+
+// Feature-75: the overview's run, reported beside what the detector followed.
+QString overviewText(const std::optional<ActivityRun>& run)
+{
+    if (!run) return {};
+    QString text = QString("; the overview saw activity on %1 %2").arg(run->frames).arg(run->frames == 1 ? "frame" : "frames");
+    if (run->frames > 1) text += " over " + timeText(run->seconds);
+    if (run->movedPixels > 0) text += QString(", moving %1 px").arg(std::lround(run->movedPixels));
+    return text;
+}
+
 // The run alone: a manual save, or a picture made without triggers.
 ClipDescription describeRun(const std::optional<ActivityRun>& run, bool manual, std::optional<double> arcsecPerPixel)
 {
@@ -377,8 +447,22 @@ QString groupTitle(ClipGroup group)
     return name;
 }
 
+std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches, uint64_t frameIndex, QPoint peak)
+{
+    const auto at = std::find_if(patches.begin(), patches.end(), [&](const PatchPoint& patch) {
+        return patch.frameIndex == frameIndex && patch.peak == peak;
+    });
+    std::vector<PatchPoint> track;
+    if (at == patches.end()) return track;
+    std::copy_if(patches.begin(), patches.end(), std::back_inserter(track),
+        [&](const PatchPoint& patch) { return patch.track == at->track; });
+    std::stable_sort(track.begin(), track.end(),
+        [](const PatchPoint& a, const PatchPoint& b) { return a.frameIndex < b.frameIndex; });
+    return track;
+}
+
 ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const std::optional<ActivityRun>& run,
-    std::optional<double> arcsecPerPixel, TrackRules rules)
+    std::optional<double> arcsecPerPixel, TrackRules rules, const std::optional<std::vector<PatchPoint>>& patchRecords)
 {
     std::vector<const TriggerPoint*> automatic, patches;
     bool manual = false, wideRise = false, wideFall = false, allFalls = true;
@@ -418,11 +502,47 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
         if (track->used < track->of) text += QString(" (%1 of the %2 triggers)").arg(track->used).arg(track->of);
         return {ClipGroup::Moving, text + strongestText};
     }
-    if (patches.size() < 3 && run && run->movedPixels > 0)
+
+    // Feature-75: what the detector followed from each trigger decides
+    // whether the light moved and how long it lasted. Without that record
+    // (a clip saved before it) the overview's run decides, as before.
+    std::vector<Followed> followed;
+    if (patchRecords)
+        for (const TriggerPoint* trigger : patches) followed.push_back(followedFrom(*trigger, *patchRecords));
+    const Followed* longest = nullptr;
+    for (const Followed& f : followed)
+        if (!longest || f.seconds > longest->seconds) longest = &f;
+    const QString opinion = patchRecords ? overviewText(run) : QString();
+    if (patchRecords)
+    {
+        std::optional<Track> best;
+        const Followed* moved = nullptr;
+        for (const Followed& f : followed)
+        {
+            if (f.frames < 3) continue;
+            if (auto track = straightTrack(pointsOf(f), rules);
+                track && (!best || std::abs(track->along(track->to) - track->along(track->from))
+                    > std::abs(best->along(best->to) - best->along(best->from))))
+            { best = track; moved = &f; }
+        }
+        if (best)
+            return {ClipGroup::Moving, QString("%1, %2 along a straight line from %3 to %4 at %5")
+                .arg(count, followedText(*moved), pointText(best->from), pointText(best->to),
+                    speedText(best->speed(), arcsecPerPixel)) + opinion + strongestText};
+    }
+    else if (patches.size() < 3 && run && run->movedPixels > 0)
         return {ClipGroup::Moving, count + "; " + describeRun(run, false, arcsecPerPixel).facts + strongestText};
 
+    const auto strongestTrigger = [&]() -> size_t {
+        size_t at = 0;
+        for (size_t i = 1; i < patches.size(); ++i)
+            if (patches[i]->sigma > patches[at]->sigma) at = i;
+        return at;
+    };
     const double span = spanOf(patches);
-    if (span <= kBriefSeconds && (!run || (run->seconds <= kBriefSeconds && run->movedPixels <= 0)))
+    const bool briefRun = patchRecords ? (!longest || longest->seconds <= kBriefSeconds)
+        : (!run || (run->seconds <= kBriefSeconds && run->movedPixels <= 0));
+    if (span <= kBriefSeconds && briefRun)
     {
         QString text = count;
         if (patches.size() == 1) text += patchText(*patches.front());
@@ -433,7 +553,14 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
                 for (const TriggerPoint* b : patches) apart = std::max(apart, distance(centreOf(*a), centreOf(*b)));
             text += apart < kOnePlacePixels ? QString(" in one place") : QString(", up to %1 px apart").arg(std::lround(apart));
         }
-        if (run) text += ", " + runText(*run);
+        if (patchRecords)
+        {
+            if (longest && longest->frames > 0) text += ", " + followedText(*longest);
+            const size_t at = strongestTrigger();
+            text += streakText(*patches[at], followed[at]);
+            text += opinion;
+        }
+        else if (run) text += ", " + runText(*run);
         return {ClipGroup::Brief, text + strongestText};
     }
 
@@ -441,7 +568,17 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
     if (patches.size() == 1)
     {
         text += patchText(*patches.front());
-        if (run) text += QString(", active in one place for %1").arg(timeText(run->seconds));
+        if (patchRecords)
+        {
+            if (longest && longest->frames > 0)
+            {
+                text += ", " + followedText(*longest);
+                text += longest->movedPixels < kOnePlacePixels ? QString(" in one place")
+                    : QString(", ending %1 px from where it started").arg(std::lround(longest->movedPixels));
+            }
+            text += opinion;
+        }
+        else if (run) text += QString(", active in one place for %1").arg(timeText(run->seconds));
     }
     else
     {
@@ -458,6 +595,8 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
             text += QString(", spread over %1 × %2 px").arg(std::lround(right - left)).arg(std::lround(bottom - top));
             if (framesOf(patches) >= 3) text += ", not along a straight line";
         }
+        if (longest && longest->frames > 1) text += "; the longest " + followedText(*longest);
+        text += opinion;
     }
     return {ClipGroup::Other, text + strongestText};
 }

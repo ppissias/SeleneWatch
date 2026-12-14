@@ -5,6 +5,7 @@
 #include "core/frame.h"
 #include "capture/frame_ring_buffer.h"
 
+#include <deque>
 #include <functional>
 #include <optional>
 
@@ -93,4 +94,8 @@ private:
     std::optional<ClipTrigger> manualTail_;
 
     std::chrono::nanoseconds lastFiringTime_{};
+    // Feature-75: the detector's patches on the frames still in the ring.
+    std::deque<FramePatches> patchHistory_;
+    void rememberPatches(const Frame& frame);
+    void addClipPatches(uint64_t frameIndex);
 };

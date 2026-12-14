@@ -21,6 +21,7 @@ void EventCapture::configure(CaptureSettings capture, size_t clipBytes, size_t h
 void EventCapture::reset(bool releaseDetectorBuffers)
 {
     ring_.clear(); detector_.reset(releaseDetectorBuffers); collecting_ = false; lastFiringTime_ = {};
+    patchHistory_.clear();
     clip_ = {};
     manualTail_.reset();
 }
@@ -58,10 +59,27 @@ void EventCapture::rememberPeak(const Frame& frame)
     }
 }
 
+// Feature-75: the frame's patches join the history, which keeps only the
+// frames the ring still holds.
+void EventCapture::rememberPatches(const Frame& frame)
+{
+    if (!detector_.framePatches().empty())
+        patchHistory_.push_back({frame.frameIndex, detector_.framePatches(), detector_.framePatchesOmitted()});
+    const auto oldest = ring_.oldestFrameIndex();
+    while (!patchHistory_.empty() && (!oldest || patchHistory_.front().frameIndex < *oldest)) patchHistory_.pop_front();
+}
+
+// A frame added to the clip brings its patches, when it had any.
+void EventCapture::addClipPatches(uint64_t frameIndex)
+{
+    if (!patchHistory_.empty() && patchHistory_.back().frameIndex == frameIndex) clip_.patches.push_back(patchHistory_.back());
+}
+
 void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest display, FrameShift shift)
 {
     ring_.push(frame);
     detector_.analyze(frame, display, shift);
+    rememberPatches(*frame);
     if (!monitoring_)
     {
         detector_.updateReference(*frame);
@@ -76,6 +94,7 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
         {
             clip_.frames.push_back(frame); ++clip_.framesAfter;
             clip_.payloadBytes += frame->data.capacity();
+            addClipPatches(frame->frameIndex);
         }
         else beginClip(currentTrigger(detector_.candidates().front(), *frame, false));
         for (size_t i=0;i<detector_.candidates().size();++i)
@@ -90,6 +109,7 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
     {
         clip_.frames.push_back(frame); ++clip_.framesAfter;
         clip_.payloadBytes += frame->data.capacity();
+        addClipPatches(frame->frameIndex);
     }
     if (collecting_)
     {
@@ -179,6 +199,13 @@ void EventCapture::beginClip(const ClipTrigger& trigger, bool withHistory)
     clip_.availableHistorySeconds = withHistory ? ring_.usage().seconds : 0;
     if (withHistory) clip_.frames = ring_.stored();
     for (const auto& frame : clip_.frames) clip_.payloadBytes += frame->data.capacity();
+    // Feature-75: the detector ran on every frame of the clip, so its
+    // patches go with them.
+    clip_.patchesRecorded = true;
+    if (!clip_.frames.empty())
+        for (const FramePatches& entry : patchHistory_)
+            if (entry.frameIndex >= clip_.frames.front()->frameIndex && entry.frameIndex <= clip_.frames.back()->frameIndex)
+                clip_.patches.push_back(entry);
     clip_.triggers.push_back(trigger);
     clip_.framesBefore = clip_.frames.empty() ? 0 : static_cast<int>(clip_.frames.size()) - 1;
     lastFiringTime_ = trigger.intervalTime;

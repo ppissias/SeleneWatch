@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 
 namespace {
@@ -570,43 +571,71 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
     std::vector<Cell> cells;
     const bool anchored = request.peakFrameIndex && request.peakPoint && activity.frames[main].index == *request.peakFrameIndex;
     const std::vector<size_t> run = runAround(activity, main, request.minPixels, anchored);
-    int crop = 0;
-    if (!run.empty())
+
+    // Feature-75: the light the detector followed through the peak, by its
+    // positions in the clip and the middle of its box on each.
+    std::vector<size_t> followed;
+    std::map<size_t, QPoint> followedCentres;
+    double followedExtent = 0;
+    if (request.patches && request.peakFrameIndex && request.peakPoint)
     {
-        const size_t firstActive = run.front(), lastActive = run.back();
+        std::map<uint64_t, size_t> positions;
+        for (size_t p = 0; p < activity.frames.size(); ++p) positions[activity.frames[p].index] = p;
+        for (const PatchPoint& patch : followedTrack(*request.patches, *request.peakFrameIndex, *request.peakPoint))
+        {
+            const auto at = positions.find(patch.frameIndex);
+            if (at == positions.end() || followedCentres.count(at->second)) continue;
+            followed.push_back(at->second);
+            followedCentres[at->second] = patch.box.isValid() ? patch.box.center() : patch.peak;
+            followedExtent = std::max(followedExtent, static_cast<double>(std::max(patch.box.width(), patch.box.height()) + 16));
+        }
+    }
+    const std::vector<size_t>& shown = followed.empty() ? run : followed;
+    int crop = 0;
+    if (!shown.empty())
+    {
+        const size_t firstActive = shown.front(), lastActive = shown.back();
         result.hasActiveRun = true;
         result.firstActivePosition = firstActive;
         result.lastActivePosition = lastActive;
-        const bool mainInRun = std::find(run.begin(), run.end(), main) != run.end();
+        const bool mainInRun = std::find(shown.begin(), shown.end(), main) != shown.end();
         if (firstActive > 0) cells.push_back({firstActive - 1, "before"});
         cells.push_back({firstActive, firstActive == main ? "peak" : "first"});
         if (mainInRun && main != firstActive && main != lastActive) cells.push_back({main, "peak"});
         if (lastActive != firstActive) cells.push_back({lastActive, lastActive == main ? "peak" : "last"});
         if (lastActive + 1 < activity.frames.size()) cells.push_back({lastActive + 1, "after"});
 
-        double extent = 0;
-        for (size_t p : run) extent = std::max(extent, 4 * activity.frames[p].spread + 16);
-        const FrameActivity& centreFrame = activity.frames[mainInRun ? main : firstActive];
-        for (const QRect& mark : marks)
-            if (std::abs(mark.center().x() - centreFrame.centreX) <= kWindowRadius
-                && std::abs(mark.center().y() - centreFrame.centreY) <= kWindowRadius)
-                extent = std::max(extent, static_cast<double>(std::max(mark.width(), mark.height()) + 16));
-        crop = std::clamp(static_cast<int>(std::ceil(extent)), std::min(kMinCrop, std::min(width, height)), std::min(width, height));
-
         // A cell outside the run takes its crop from the run frame nearest to it.
-        const auto nearestInRun = [&run](size_t position) {
-            size_t best = run.front();
-            for (size_t p : run)
+        const auto nearestInRun = [&shown](size_t position) {
+            size_t best = shown.front();
+            for (size_t p : shown)
                 if ((p > position ? p - position : position - p) < (best > position ? best - position : position - best)) best = p;
             return best;
         };
+        const auto centreAt = [&](size_t position) {
+            if (!followed.empty()) return followedCentres.at(position);
+            const FrameActivity& at = activity.frames[position];
+            return QPoint(static_cast<int>(std::lround(at.centreX)), static_cast<int>(std::lround(at.centreY)));
+        };
+
+        double extent = followedExtent;
+        if (followed.empty())
+            for (size_t p : run) extent = std::max(extent, 4 * activity.frames[p].spread + 16);
+        const QPoint centre = centreAt(mainInRun ? main : firstActive);
+        for (const QRect& mark : marks)
+            if (std::abs(mark.center().x() - centre.x()) <= kWindowRadius && std::abs(mark.center().y() - centre.y()) <= kWindowRadius)
+                extent = std::max(extent, static_cast<double>(std::max(mark.width(), mark.height()) + 16));
+        crop = std::clamp(static_cast<int>(std::ceil(extent)), std::min(kMinCrop, std::min(width, height)), std::min(width, height));
+
         for (const Cell& cell : cells)
         {
-            const FrameActivity& at = activity.frames[nearestInRun(cell.position)];
             result.stripFrames.push_back(activity.frames[cell.position].index);
-            result.stripCentres.push_back(QPoint(static_cast<int>(std::lround(at.centreX)), static_cast<int>(std::lround(at.centreY))));
+            result.stripCentres.push_back(centreAt(nearestInRun(cell.position)));
         }
-
+    }
+    if (!run.empty())
+    {
+        const size_t firstActive = run.front(), lastActive = run.back();
         const FrameActivity& start = activity.frames[firstActive];
         const FrameActivity& end = activity.frames[lastActive];
         const double duration = seconds(end.time - start.time);
@@ -648,7 +677,7 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         result.activity = QString("No activity at K %1 after the first %2 s, which the overview uses to learn.")
             .arg(k, 0, 'g', 4).arg(activity.learnedSeconds, 0, 'f', 1);
     }
-    result.description = describeClip(request.triggers, result.run, request.arcsecPerPixel, request.trackRules);
+    result.description = describeClip(request.triggers, result.run, request.arcsecPerPixel, request.trackRules, request.patches);
 
     // Layout: the main view, the strip, the caption.
     const OverviewLayout layout = overviewLayout(width, height);

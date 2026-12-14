@@ -347,6 +347,7 @@ void FlashDetector::reset(bool releaseBuffers)
     maskBuiltFor_ = {}; maskWidth_ = maskHeight_ = 0; unmaskedPixels_ = 0;
     largeChange_ = {}; holdAll_ = false;
     active_.clear(); candidates_.clear(); awaitingUpdate_ = false;
+    framePatches_.clear(); framePatchesOmitted_ = 0; nextTrack_ = 1;
     lastShift_ = {};
     history_.clear(); map_.reset();
     learnedFrames_ = 0;
@@ -389,6 +390,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
 
     summary_ = {};
     strongest_ = {};
+    framePatches_.clear();
+    framePatchesOmitted_ = 0;
     summary_.settings = settings_;
     summary_.frameIndex = frame.frameIndex;
     summary_.time = frame.timestamp;
@@ -719,6 +722,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 if (visited_[seed]) continue;
                 pending_.clear(); pending_.push_back(seed); visited_[seed] = 1;
                 int count = 0, x0 = width_, y0 = height_, x1 = -1, y1 = -1;
+                double sumX = 0, sumY = 0, sumXX = 0, sumYY = 0, sumXY = 0;
                 bool incomplete = false;
                 double peak = 0; size_t peakAt = 0;
                 // Keep the component's indices so a rejected patch can also
@@ -730,6 +734,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     const int x = static_cast<int>(pixel % static_cast<size_t>(width_));
                     const int y = static_cast<int>(pixel / static_cast<size_t>(width_));
                     ++count;
+                    sumX += x; sumY += y; sumXX += static_cast<double>(x) * x; sumYY += static_cast<double>(y) * y;
+                    sumXY += static_cast<double>(x) * y;
                     x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y);
                     if (strength[item] > peak) { peak = strength[item]; peakAt = pixel; }
                     for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx)
@@ -777,6 +783,18 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 measured.peakX = std::clamp(peakRx + view.nativeDx, 0, width_ - 1);
                 measured.peakY = std::clamp(peakRy + view.nativeDy, 0, height_ - 1);
                 measured.peakAdu = view.sampleOne(peakRx, peakRy) - mean_[peakAt];
+                // Feature-75: the shape, from the spread of the pixels, each a
+                // square of its own (1/12 px^2 across any axis).
+                const double centreX = sumX / count, centreY = sumY / count;
+                {
+                    const double xx = sumXX / count - centreX * centreX + 1.0 / 12;
+                    const double yy = sumYY / count - centreY * centreY + 1.0 / 12;
+                    const double xy = sumXY / count - centreX * centreY;
+                    const double mid = (xx + yy) / 2, spread = std::sqrt(std::max(0.0, (xx - yy) * (xx - yy) / 4 + xy * xy));
+                    const double longAxis = mid + spread, shortAxis = std::max(mid - spread, 1.0 / 12);
+                    measured.patchLength = std::sqrt(12 * longAxis);
+                    measured.patchElongation = std::sqrt(longAxis / shortAxis);
+                }
                 // The supplemental pass only borrows component measurements.
                 // Never let it change the standard patches, holds or limb budget.
                 if (motion)
@@ -820,6 +838,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                         if (x0 > prior.refBoxX + prior.refBoxWidth || prior.refBoxX > x1 + 1
                             || y0 > prior.refBoxY + prior.refBoxHeight || prior.refBoxY > y1 + 1) continue;
                         patch.consecutive = std::max(patch.consecutive, std::min(2, prior.consecutive + 1));
+                        // Feature-75: it continues the oldest chain it touches.
+                        if (prior.track && (!patch.track || prior.track < patch.track)) patch.track = prior.track;
                         patch.measured.onsetFrameIndex = std::min(patch.measured.onsetFrameIndex, p.onsetFrameIndex);
                         patch.measured.firing = patch.measured.firing || p.firing;
                         patch.seconds = std::max(patch.seconds, prior.seconds + frameInterval_);
@@ -832,6 +852,10 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     if (!settings_.filterLunarArtifacts && change == ChangeKind::Fall && patch.measured.triggered)
                         checkLimb(patch.measured);
                     measured = patch.measured;
+                    if (!patch.track) patch.track = nextTrack_++;
+                    framePatches_.push_back({patch.track, measured.peakX, measured.peakY, centreX, centreY,
+                        measured.boxX, measured.boxY, measured.boxWidth, measured.boxHeight, count, measured.peakSigma,
+                        measured.patchLength, measured.patchElongation, measured.triggered});
                     // Strongest passing patch on this frame (rise or fall, matching the watch).
                     if (!strongest_.passed || measured.peakSigma > strongest_.peakSigma) strongest_ = measured;
                     if (measured.triggered) candidates_.push_back(measured);
@@ -975,6 +999,14 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         summary_.limbChecks = limbChecks;
         summary_.newlyReleased = newlyReleased;
         active_ = std::move(patches);
+        // Feature-75: keep the strongest, and say how many more there were.
+        if (framePatches_.size() > kMaxRecordedPatches)
+        {
+            std::partial_sort(framePatches_.begin(), framePatches_.begin() + kMaxRecordedPatches, framePatches_.end(),
+                [](const PatchRecord& a, const PatchRecord& b) { return a.peakSigma > b.peakSigma; });
+            framePatchesOmitted_ = static_cast<int>(framePatches_.size() - kMaxRecordedPatches);
+            framePatches_.resize(kMaxRecordedPatches);
+        }
         map_ = std::move(map);
         }
     }

@@ -74,6 +74,14 @@ struct ReleaseRecord
     bool timestampKnown{true};
 };
 
+// Feature-75: the detector's passing patches on one frame of a clip.
+struct FramePatches
+{
+    uint64_t frameIndex{0};
+    std::vector<PatchRecord> patches;
+    int omitted{0}; // More patches on that frame than were kept.
+};
+
 // Frames kept around one or more candidates, oldest first.
 // The frames are shared with the ring and with any overlapping clip.
 struct EventClip
@@ -101,6 +109,11 @@ struct EventClip
     int framesAfter{0};
 
     std::vector<ReleaseRecord> releases;
+    // Feature-75: what the detector saw on the clip's frames, for the frames
+    // with passing patches, oldest first. Empty when it saw nothing; a clip
+    // without the detector running has none either.
+    std::vector<FramePatches> patches;
+    bool patchesRecorded{false};
     // When this clip continues a long event: the first trigger time of the
     // clip before, which names that clip's folder.
     std::optional<std::chrono::system_clock::time_point> continuesClipTriggeredAt;

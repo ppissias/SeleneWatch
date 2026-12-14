@@ -60,3 +60,10 @@ std::vector<FramePtr> FrameRingBuffer::stored() const
     std::lock_guard lock(mutex_);
     return {frames_.begin(), frames_.end()};
 }
+
+std::optional<uint64_t> FrameRingBuffer::oldestFrameIndex() const
+{
+    std::lock_guard lock(mutex_);
+    if (frames_.empty()) return std::nullopt;
+    return frames_.front()->frameIndex;
+}

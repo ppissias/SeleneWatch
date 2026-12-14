@@ -4,6 +4,7 @@
 #include "recording/frame_comparison.h"
 #include "display/local_lunar_solver.h"
 #include "display/preview_image.h"
+#include "detection/flash_detector.h"
 #include "recording/clip_overview.h"
 #include "recording/frame_timing.h"
 #include "recording/metadata_text.h"
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <map>
 #include <utility>
 
 namespace {
@@ -466,6 +468,37 @@ std::vector<QImage> preparePreviewGifFrames(const EventClip& clip, const ClipOve
 
 // A trigger as the clip's group sees it (Feature-46): what triggerFields
 // writes into event.txt, which the nightly report reads back.
+// Feature-75: the detector's patches on the clip's frames, at the frames'
+// own times. A patch whose frame is not in the clip is left out.
+std::vector<PatchPoint> patchPointsOf(const EventClip& clip)
+{
+    std::map<uint64_t, std::chrono::system_clock::time_point> times;
+    for (const FramePtr& frame : clip.frames) times[frame->frameIndex] = frame->timestamp;
+    std::vector<PatchPoint> points;
+    for (const FramePatches& entry : clip.patches)
+    {
+        const auto time = times.find(entry.frameIndex);
+        if (time == times.end()) continue;
+        for (const PatchRecord& record : entry.patches)
+        {
+            PatchPoint point;
+            point.frameIndex = entry.frameIndex;
+            point.time = time->second;
+            point.track = record.track;
+            point.peak = QPoint(record.peakX, record.peakY);
+            point.centre = QPointF(record.centreX, record.centreY);
+            point.box = QRect(record.boxX, record.boxY, record.boxWidth, record.boxHeight);
+            point.pixels = record.pixels;
+            point.sigma = record.peakSigma;
+            point.length = record.length;
+            point.elongation = record.elongation;
+            point.triggered = record.triggered;
+            points.push_back(point);
+        }
+    }
+    return points;
+}
+
 TriggerPoint triggerPointOf(const ClipTrigger& trigger)
 {
     TriggerPoint point;
@@ -1208,6 +1241,31 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
             out << "\n";
         }
         if (firedPixels_.size() < 100000) firedPixels_.insert(firedPixels_.end(), firedHere.begin(), firedHere.end());
+        // Feature-75: what the detector followed, frame by frame. The report
+        // groups the clip from these lines without opening the SER.
+        if (clip.patchesRecorded)
+        {
+            const std::vector<PatchPoint> points = patchPointsOf(clip);
+            int omitted = 0;
+            for (const FramePatches& entry : clip.patches) omitted += entry.omitted;
+            out << "patch_records: frames=" << clip.patches.size() << " patches=" << points.size()
+                << " omitted=" << omitted << "; the detector's passing patches, the strongest "
+                << FlashDetector::kMaxRecordedPatches << " a frame; after_s counts from the first trigger;"
+                   " centre in the detector's reference coordinates\n";
+            const auto origin = clip.triggers.front().triggerTime;
+            for (const PatchPoint& point : points)
+                out << "patch: frame_index=" << point.frameIndex
+                    << " after_s=" << QString::number(std::chrono::duration<double>(point.time - origin).count(), 'f', 6)
+                    << " track=" << point.track
+                    << " peak=(" << point.peak.x() << "," << point.peak.y() << ")"
+                    << " centre=(" << QString::number(point.centre.x(), 'f', 2) << "," << QString::number(point.centre.y(), 'f', 2) << ")"
+                    << " box=(" << point.box.x() << "," << point.box.y() << "," << point.box.width() << "," << point.box.height() << ")"
+                    << " pixels=" << point.pixels
+                    << " peak_sigma=" << QString::number(point.sigma, 'f', 2)
+                    << " length_px=" << QString::number(point.length, 'f', 1)
+                    << " elongation=" << QString::number(point.elongation, 'f', 2)
+                    << " triggered=" << (point.triggered ? "yes" : "no") << "\n";
+        }
         writeGuidingLines(out, clip, pulses_, guideStates_);
         out << "detector: per-pixel sigma / compact patch\n";
         out << "reference_policy: update background outside passing patch boxes plus one pixel; clip collection does not hold learning\n";
@@ -1523,8 +1581,10 @@ QString EventWriter::writeOverview(const EventClip& clip, const QString& folder,
     }
     request.mask = first.settings.mask;
     request.caption = overviewCaption(clip, duringCorrection);
-    // Feature-46: without an overview the group comes from the triggers alone.
-    description = describeClip(request.triggers, {}, request.arcsecPerPixel, request.trackRules);
+    if (clip.patchesRecorded) request.patches = patchPointsOf(clip);
+    // Feature-46: without an overview the group comes from the triggers alone
+    // and, since Feature-75, what the detector followed.
+    description = describeClip(request.triggers, {}, request.arcsecPerPixel, request.trackRules, request.patches);
     try
     {
         const ClipOverview overview = makeClipOverview(clip.frames, request, clip.frames.front()->data.get_allocator().budget);

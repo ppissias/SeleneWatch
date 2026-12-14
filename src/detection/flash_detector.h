@@ -109,6 +109,11 @@ public:
     void recenterReference(int stepX, int stepY, const Frame& frame, FrameShift newShift);
     [[nodiscard]] const std::vector<DetectionSummary>& candidates() const;
     [[nodiscard]] const DetectionSummary& strongestPatch() const;
+    // Feature-75: the passing patches of the last analysed frame, at most
+    // kMaxRecordedPatches of the strongest, and how many more there were.
+    static constexpr size_t kMaxRecordedPatches = 16;
+    [[nodiscard]] const std::vector<PatchRecord>& framePatches() const { return framePatches_; }
+    [[nodiscard]] int framePatchesOmitted() const { return framePatchesOmitted_; }
 
     [[nodiscard]] bool firing() const;
     [[nodiscard]] int lastBrightCount() const;
@@ -178,8 +183,12 @@ private:
         int refBoxX{0}, refBoxY{0}, refBoxWidth{0}, refBoxHeight{0};
         int consecutive{0};
         double seconds{0};
+        uint32_t track{0}; // Feature-75.
     };
     std::vector<Patch> active_;
+    std::vector<PatchRecord> framePatches_;
+    int framePatchesOmitted_{0};
+    uint32_t nextTrack_{1};
     std::vector<DetectionSummary> candidates_;
     size_t learnedFrames_{0};
     double learnedSeconds_{0};

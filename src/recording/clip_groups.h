@@ -18,12 +18,19 @@
 //    Feature-79) (fitted against time, leaving out at most
 //    a fifth of them as strays, or a dominant straight track carrying at least
 //    two-thirds of the detected pixels and signal when smaller strays are
-//    present). With fewer triggers, the activity the overview followed around
-//    the peak moved. Usually an aircraft or a satellite; on the Moon a bird,
-//    an aircraft or a satellite crossing.
-//  - Brief: every trigger within 0.2 s, and no activity around the peak
-//    lasting longer. A meteor, a glint, a cosmic-ray hit, one blink of a
+//    present). Or the light the detector followed from a trigger, frame by
+//    frame, went along such a line (Feature-75). Usually an aircraft, a
+//    satellite or a meteor; on the Moon a bird, an aircraft or a satellite
+//    crossing.
+//  - Brief: every trigger within 0.2 s, and the detector followed none of
+//    them for longer. A meteor, a glint, a cosmic-ray hit, one blink of a
 //    strobe, a flash.
+//
+// Clips saved before Feature-75 have no record of what the detector
+// followed. For them the run the overview followed around the peak takes
+// its place, as before: with fewer than three triggers, a run that moved is
+// Moving, and a Brief clip's run is brief and still. With the record the run
+// is only reported, beside what the detector followed.
 //  - Wide: a large share of the frame brightened or darkened at once.
 //    Lightning, headlights or a torch, a cloud, a fireball's flare.
 //  - Other: the rest, described by what was measured.
@@ -65,6 +72,32 @@ struct TriggerPoint
     double share{0};
 };
 
+// Feature-75: one patch the detector passed on one frame, as event.txt's
+// patch lines record it. Patches with the same track continue one another.
+// The centre is in the detector's reference coordinates: fixed to the Moon
+// when detection is stabilized, to the stars when their drift is followed,
+// otherwise the frame's. The peak and the box are on the sensor.
+struct PatchPoint
+{
+    uint64_t frameIndex{0};
+    std::chrono::system_clock::time_point time;
+    uint32_t track{0};
+    QPoint peak;
+    QPointF centre;
+    QRect box;
+    int pixels{0};
+    double sigma{0};
+    // Along its long axis, in pixels, and how many times longer than wide.
+    double length{1}, elongation{1};
+    bool triggered{false};
+};
+
+// The patches of one track, in frame order: the light the detector followed
+// through the patch that has this peak on this frame. Empty when no patch on
+// that frame has it.
+[[nodiscard]] std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches,
+    uint64_t frameIndex, QPoint peak);
+
 // The run of activity the overview followed around the clip's strongest
 // frame (Feature-12): its frames, from first to last.
 struct ActivityRun
@@ -93,9 +126,11 @@ struct ClipDescription
 
 // The group of one clip from its triggers and, when the overview measured
 // it, the run around its peak. arcsecPerPixel adds speeds in degrees.
+// patches: what the detector followed (Feature-75); none for a clip saved
+// before it, which is then grouped with the run.
 [[nodiscard]] ClipDescription describeClip(const std::vector<TriggerPoint>& triggers,
     const std::optional<ActivityRun>& run = {}, std::optional<double> arcsecPerPixel = {},
-    TrackRules rules = TrackRules::Sky);
+    TrackRules rules = TrackRules::Sky, const std::optional<std::vector<PatchPoint>>& patches = std::nullopt);
 
 // A clip as the report sees it when putting clips together.
 struct ClipSpan

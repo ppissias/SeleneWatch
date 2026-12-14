@@ -28,7 +28,9 @@
 // The picture is a display image, never evidence. It has a main view (the
 // stretched peak frame, rises orange and falls blue over it, each trigger
 // marked), a strip of enlarged crops that follows the activity, and a
-// caption.
+// caption. With the detector's record of the patches it followed
+// (Feature-75), the strip follows that light instead, so it always shows
+// what triggered.
 
 // What the caller knows about the clip beyond its frames.
 struct OverviewRequest
@@ -64,6 +66,10 @@ struct OverviewRequest
     std::optional<double> arcsecPerPixel;
     // Which rules make a track: the Moon's or the sky's (Feature-79).
     TrackRules trackRules{TrackRules::Sky};
+    // Feature-75: the detector's patches on the clip's frames. When given,
+    // they decide the group and the strip follows the light the detector
+    // followed through the peak; the overview's own run is only reported.
+    std::optional<std::vector<PatchPoint>> patches;
     // Lines about the clip, printed above the lines the overview adds.
     QStringList caption;
 };

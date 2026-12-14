@@ -1,16 +1,25 @@
 #include "detector_observation.h"
+#include "capture/event_capture.h"
 #include "recording/clip_overview.h"
+#include "recording/event_writer.h"
+#include "recording/nightly_report.h"
 #include "sky/point_spread.h"
 #include "sky/sky_exposure.h"
 #include "session/session_end.h"
 #include "sky/sky_schedule.h"
 
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QObject>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QTemporaryDir>
 #include <QtGui/QGuiApplication>
 #include <QtTest/QTest>
 
 #include <cmath>
 #include <functional>
 #include <random>
+#include <set>
 
 namespace {
 
@@ -76,6 +85,29 @@ std::vector<TriggerPoint> strobe(double start, double end, QPointF from, QPointF
     return triggers;
 }
 
+// Feature-75: a patch the detector passed, on frame `frame` of a 30 fps clip
+// that starts with at(0, ...): its peak, centre and a 3 x 3 box there.
+PatchPoint patchAt(uint32_t track, uint64_t frame, double x, double y)
+{
+    PatchPoint point;
+    point.frameIndex = frame;
+    point.time = utc(2026, 11, 20, 22, 11, 58) + duration_cast<system_clock::duration>(duration<double>(static_cast<double>(frame) / 30));
+    point.track = track;
+    point.peak = QPoint(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)));
+    point.centre = QPointF(x, y);
+    point.box = QRect(point.peak.x() - 1, point.peak.y() - 1, 3, 3);
+    point.pixels = 9;
+    point.sigma = 30;
+    point.triggered = true;
+    return point;
+}
+
+QString textOf(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(file.readAll()) : QString();
+}
+
 } // namespace
 
 // Feature-15: sky extras.
@@ -92,6 +124,8 @@ private slots:
     void eachClipGetsAGroup();
     void clipGroupsComeFromWhatWasMeasured();
     void consecutiveClipsOfOneCrossingAreOneEvent();
+    void whatTheDetectorFollowedDecidesTheGroup();
+    void theDetectorFollowsALightIntoTheClipAndTheReport();
     void aPolygonMaskIsFilledSavedAndObeyed();
 };
 
@@ -639,6 +673,158 @@ void SkyExtrasTest::theLimbAndStarsGiveTheWidthOfAPoint()
     QCOMPARE(summary->frames, 5);
     QCOMPARE(summary->lowerQuartile, 2.5);
     QCOMPARE(summary->median, 3.0);
+}
+
+// Feature-75: with the detector's record of what it followed, that record
+// decides Moving and how long the light lasted; the overview's run is only
+// reported. A clip saved before Feature-75 has no record and keeps the run.
+void SkyExtrasTest::whatTheDetectorFollowedDecidesTheGroup()
+{
+    const TriggerPoint trigger = at(1.0, 60, 40);
+    const auto speedOf = [](const QString& facts) {
+        const auto match = QRegularExpression(R"(at (\d+) px/s)").match(facts);
+        return match.hasMatch() ? match.captured(1).toDouble() : -1.0;
+    };
+
+    // The overview's run grew into activity nearby and moved; the detector
+    // saw the light on one frame. Brief, with the run reported beside it.
+    const ActivityRun grown{12, 0.4, 40};
+    ClipDescription d = describeClip({trigger}, grown, {}, TrackRules::Sky, std::vector<PatchPoint>{patchAt(1, 30, 60, 40)});
+    QCOMPARE(d.group, ClipGroup::Brief);
+    QVERIFY2(d.facts.contains("followed on 1 frame; the overview saw activity on 12 frames over 0.400 s, moving 40 px"), qPrintable(d.facts));
+    // The same clip saved before Feature-75: the run decides, as before.
+    QCOMPARE(describeClip({trigger}, grown).group, ClipGroup::Moving);
+
+    // One trigger, then followed for ten frames at 6 px a frame: Moving at
+    // 180 px/s, though there was only the one trigger.
+    std::vector<PatchPoint> meteor;
+    for (uint64_t f = 30; f < 40; ++f) meteor.push_back(patchAt(2, f, 60 + 6.0 * static_cast<double>(f - 30), 40 + 1.0 * static_cast<double>(f - 30)));
+    d = describeClip({trigger}, ActivityRun{1, 0, 0}, {}, TrackRules::Sky, meteor);
+    QCOMPARE(d.group, ClipGroup::Moving);
+    QVERIFY2(d.facts.contains("1 trigger, followed on 10 frames over 0.300 s along a straight line from (60, 40) to (114, 49)"), qPrintable(d.facts));
+    QVERIFY2(std::abs(speedOf(d.facts) - std::hypot(180.0, 30.0)) <= 0.1 * std::hypot(180.0, 30.0), qPrintable(d.facts));
+    QVERIFY2(d.facts.contains("the overview saw activity on 1 frame"), qPrintable(d.facts));
+
+    // Followed in one place for a second: Other, however short the overview's run.
+    std::vector<PatchPoint> steady;
+    for (uint64_t f = 30; f < 60; ++f) steady.push_back(patchAt(3, f, 60 + (f % 2), 40));
+    d = describeClip({trigger}, ActivityRun{1, 0, 0}, {}, TrackRules::Sky, steady);
+    QCOMPARE(d.group, ClipGroup::Other);
+    QVERIFY2(d.facts.contains("followed on 30 frames over 0.967 s in one place"), qPrintable(d.facts));
+
+    // On the stabilized Moon the light drifts on the sensor with the Moon
+    // and stays in one place on it: the centres decide, not the peaks.
+    std::vector<PatchPoint> drifting = steady;
+    for (size_t i = 0; i < drifting.size(); ++i) drifting[i].peak += QPoint(2 * static_cast<int>(i), 0);
+    drifting.front().peak = trigger.peak;
+    QCOMPARE(describeClip({trigger}, {}, {}, TrackRules::Moon, drifting).group, ClipGroup::Other);
+
+    // A line of light on one frame is reported as a streak, a measurement
+    // and not a name.
+    PatchPoint streak = patchAt(4, 30, 60, 40);
+    streak.length = 30.2;
+    streak.elongation = 10;
+    d = describeClip({trigger}, {}, {}, TrackRules::Sky, std::vector<PatchPoint>{streak});
+    QCOMPARE(d.group, ClipGroup::Brief);
+    QVERIFY2(d.facts.contains("followed on 1 frame, a streak 30 px long on one frame"), qPrintable(d.facts));
+    streak.elongation = 2;
+    QVERIFY(!describeClip({trigger}, {}, {}, TrackRules::Sky, std::vector<PatchPoint>{streak}).facts.contains("streak"));
+
+    // A short creep of 3 px is no track, under either rules.
+    std::vector<PatchPoint> creep;
+    for (uint64_t f = 30; f < 34; ++f) creep.push_back(patchAt(5, f, 60 + static_cast<double>(f - 30), 40));
+    for (const TrackRules rules : {TrackRules::Sky, TrackRules::Moon})
+    {
+        d = describeClip({trigger}, {}, {}, rules, creep);
+        QCOMPARE(d.group, ClipGroup::Brief);
+        QVERIFY2(d.facts.contains("followed on 4 frames over 0.100 s"), qPrintable(d.facts));
+    }
+
+    // No patch at the trigger: the trigger alone, as for a shadow confirmed
+    // by its motion.
+    d = describeClip({trigger}, {}, {}, TrackRules::Sky, std::vector<PatchPoint>{patchAt(6, 30, 10, 10)});
+    QCOMPARE(d.group, ClipGroup::Brief);
+}
+
+// Feature-75 end to end: the detector's patches travel with the frames into
+// the clip, are written to event.txt, and the nightly report groups the clip
+// from them as it was grouped when saved.
+void SkyExtrasTest::theDetectorFollowsALightIntoTheClipAndTheReport()
+{
+    std::mt19937 random(75);
+    DetectionSettings settings;
+    settings.oneFrame = true;
+    CaptureSettings capture;
+    capture.target = Target::Sky;
+    capture.historySeconds = 1;
+    capture.postSeconds = 1;
+    std::vector<EventClip> clips;
+    EventCapture events(capture, {}, [&](EventClip clip) { clips.push_back(std::move(clip)); }, settings);
+    // A light crossing at 2 px a frame (60 px/s) for 20 frames. Each patch
+    // touches the one before, so the detector triggers once and follows it.
+    for (uint64_t i = 0; i < 150; ++i)
+        events.onFrame(frame(i, random, [i](int x, int y) {
+            return i >= 90 && i < 110 && inSquare(x, y, 20 + 2.0 * static_cast<double>(i - 90), 40) ? 80.0 : 0.0;
+        }));
+    events.finishPartial();
+    QCOMPARE(clips.size(), size_t{1});
+    const EventClip& clip = clips.front();
+    QCOMPARE(clip.triggers.size(), size_t{1});
+    QCOMPARE(clip.triggers.front().triggerFrameIndex, uint64_t{90});
+    QVERIFY(clip.patchesRecorded);
+    // Only the clip's own frames, each once, and the light under one track.
+    std::set<uint64_t> recorded;
+    uint32_t track = 0;
+    int followed = 0;
+    for (const FramePatches& entry : clip.patches)
+    {
+        QVERIFY(entry.frameIndex >= clip.frames.front()->frameIndex && entry.frameIndex <= clip.frames.back()->frameIndex);
+        QVERIFY(recorded.insert(entry.frameIndex).second);
+        for (const PatchRecord& patch : entry.patches)
+        {
+            if (entry.frameIndex == 90 && patch.triggered) track = patch.track;
+            if (track && patch.track == track) ++followed;
+        }
+    }
+    QVERIFY(track != 0);
+    QCOMPARE(followed, 20);
+
+    QTemporaryDir directory;
+    QObject context;
+    std::vector<ClipWriteResult> results;
+    {
+        EventWriter writer(&context, directory.path(), 256 * 1024 * 1024, [&](const auto& result) { results.push_back(result); });
+        writer.setOutputRoot(directory.path(), true);
+        writer.submit(clips.front());
+        QTRY_COMPARE_WITH_TIMEOUT(results.size(), size_t{1}, 10000);
+    }
+    QVERIFY2(results[0].notSaved.isEmpty(), qPrintable(results[0].notSaved));
+    const QString text = textOf(QDir(results[0].folder).filePath("event.txt"));
+    QVERIFY2(text.contains("\npatch_records: frames="), qPrintable(text));
+    QCOMPARE(text.count(QString(" track=%1 ").arg(track)), qsizetype{20});
+    const auto group = QRegularExpression(R"(\ngroup: moving \((.*)\); measured)").match(text);
+    QVERIFY2(group.hasMatch(), qPrintable(text));
+    const QString facts = group.captured(1);
+    QVERIFY2(facts.startsWith("1 trigger, followed on 20 frames over 0.633 s along a straight line from (20, 40) to (58, 40) at 60 px/s"),
+        qPrintable(facts));
+
+    QString error;
+    const QString report = writeNightlyReport(directory.path(), error);
+    QVERIFY2(!report.isEmpty(), qPrintable(error));
+    const QString html = textOf(report);
+    QVERIFY2(html.contains(facts.section(';', 0, 0)), qPrintable(facts));
+
+    // Without its patch lines, as saved before Feature-75, the report falls
+    // back to the overview's run, which also saw this light move.
+    QFile file(QDir(results[0].folder).filePath("event.txt"));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate));
+    QStringList kept;
+    for (const QString& line : text.split('\n'))
+        if (!line.startsWith("patch")) kept << line;
+    file.write(kept.join('\n').toUtf8());
+    file.close();
+    QVERIFY(!writeNightlyReport(directory.path(), error).isEmpty());
+    QVERIFY(!textOf(report).contains("followed on 20 frames"));
 }
 
 int main(int argc, char** argv)

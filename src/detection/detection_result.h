@@ -98,6 +98,10 @@ struct DetectionSummary
     int peakY{0};
     int brightPixels{0};
     int boxX{0}, boxY{0}, boxWidth{0}, boxHeight{0};
+    // Feature-75: the patch's shape from its pixels' spread: its length
+    // along its long axis and how many times longer than wide it is, in
+    // pixels. One pixel is 1 long and 1 wide.
+    double patchLength{1}, patchElongation{1};
     double probeNoise{0};
     int probeX{-1}, probeY{-1};
     // The probe pixel's learned background, a share of full scale (negative
@@ -139,6 +143,24 @@ struct DetectionSummary
     FlashEvidence flash;
     bool motionOnly{}; // Triggered by three locked shadow patches. Pixel count uses K = 6.
     bool motionSkipped{}; // Ready, but no usable alignment, continuity or search budget.
+};
+
+// Feature-75: one passing patch on one analysed frame, as the detector saw
+// it. Patches that continue one another from frame to frame share a track:
+// the number of the first patch of the chain, unique within a detector run.
+// The centre is the mean of the patch's pixels in the detector's reference
+// coordinates, which follow the Moon when detection is stabilized and the
+// stars when star drift is compensated; elsewhere they are the frame's.
+struct PatchRecord
+{
+    uint32_t track{0};
+    int peakX{0}, peakY{0}; // The strongest pixel, on the sensor.
+    double centreX{0}, centreY{0};
+    int boxX{0}, boxY{0}, boxWidth{0}, boxHeight{0}; // On the sensor.
+    int pixels{0};
+    double peakSigma{0};
+    double length{1}, elongation{1};
+    bool triggered{false};
 };
 
 // A compact reading for the live history plot, on the source's interval clock.

@@ -78,6 +78,8 @@ struct Clip
     QString name, path;
     Fields info;
     QStringList triggers;
+    // Feature-75: the detector's patch lines, when the clip has them.
+    QStringList patches;
     // The time on the frame ledger's last line.
     QString lastFrameTime;
 };
@@ -105,6 +107,7 @@ Clip inspect(const QDir& root, const QString& path, const QString& metadata)
         if (colon < 1 || colon > 48 || !line[0].isLetter()) continue;
         const QString key = line.left(colon), value = line.mid(colon + 2);
         if (key == "trigger") clip.triggers << value;
+        else if (key == "patch") clip.patches << value;
         else clip.info.insert(key, value);
     }
     return clip;
@@ -197,6 +200,35 @@ std::optional<ActivityRun> runOf(const Clip& clip)
     const QString frames = overviewField(clip, "run_frames");
     if (frames.isEmpty()) return legacyRunOf(clip);
     return ActivityRun{frames.toInt(), overviewField(clip, "run_seconds").toDouble(), overviewField(clip, "run_moved_px").toDouble()};
+}
+
+// Feature-75: what the detector followed, from the patch lines. None for a
+// clip saved before them, which is then grouped with the overview's run.
+std::optional<std::vector<PatchPoint>> patchesOf(const Clip& clip, const ClipSpan& span)
+{
+    if (!clip.info.contains("patch_records") || span.triggers.empty()) return std::nullopt;
+    const Clock::time_point origin = span.triggers.front().time;
+    std::vector<PatchPoint> points;
+    for (const QString& text : clip.patches)
+    {
+        const QString line = " " + text;
+        PatchPoint point;
+        point.frameIndex = field(line, "frame_index").toULongLong();
+        point.time = origin + std::chrono::duration_cast<Clock::duration>(
+            std::chrono::duration<double>(field(line, "after_s").toDouble()));
+        point.track = field(line, "track").toUInt();
+        if (const QList<int> peak = numbers(field(line, "peak")); peak.size() == 2) point.peak = QPoint(peak[0], peak[1]);
+        const QStringList centre = QString(field(line, "centre")).remove('(').remove(')').split(',');
+        if (centre.size() == 2) point.centre = QPointF(centre[0].toDouble(), centre[1].toDouble());
+        if (const QList<int> box = numbers(field(line, "box")); box.size() == 4) point.box = QRect(box[0], box[1], box[2], box[3]);
+        point.pixels = field(line, "pixels").toInt();
+        point.sigma = field(line, "peak_sigma").toDouble();
+        point.length = field(line, "length_px").toDouble();
+        point.elongation = field(line, "elongation").toDouble();
+        point.triggered = field(line, "triggered") == "yes";
+        points.push_back(point);
+    }
+    return points;
 }
 
 ClipSpan spanOf(const Clip& clip)
@@ -849,7 +881,8 @@ QString writeNightlyReport(const QString& folder, QString& error)
     for (const Clip& clip : clips)
     {
         spans.push_back(spanOf(clip));
-        described.push_back(describeClip(spans.back().triggers, runOf(clip), arcsecPerPixelOf(clip), spans.back().rules));
+        described.push_back(describeClip(spans.back().triggers, runOf(clip), arcsecPerPixelOf(clip), spans.back().rules,
+            patchesOf(clip, spans.back())));
     }
     std::vector<Event> events;
     for (const std::vector<size_t>& members : clipsIntoEvents(spans))

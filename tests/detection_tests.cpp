@@ -89,6 +89,7 @@ private slots:
     void aLoopFlushesTheClipAtItsBoundary();
     void aLaterPatchTriggersWhileAnotherStaysActive();
     void unrelatedPatchesCannotConfirmEachOther();
+    void patchRecordsFollowEachLightInTheStabilizedFrame();
     void aClipTailDoesNotFreezeQuietBackgroundLearning();
     void repeatedFlashesRemainIndependentDuringSixMinutesOfActivity();
     void simultaneousCandidatesAreAllRetained();
@@ -930,6 +931,69 @@ void DetectionTest::unrelatedPatchesCannotConfirmEachOther()
     next.frameIndex=3;
     QVERIFY(observe(detector,next));
     QCOMPARE(detector.onsetFrameIndex(),uint64_t{2});
+}
+
+// Feature-75: the detector lists each frame's passing patches. A patch that
+// continues one on the frame before keeps its track; a separate one has its
+// own. With stabilization the centre is in the reference frame, so a light
+// fixed to the scene keeps its centre while it drifts on the sensor.
+void DetectionTest::patchRecordsFollowEachLightInTheStabilizedFrame()
+{
+    DetectionSettings settings;
+    settings.oneFrame = true;
+    settings.stabilizeDetection = true;
+    FlashDetector detector(settings);
+    const auto shiftFor = [](uint64_t i) {
+        FrameShift shift;
+        shift.mode = ShiftMode::Integer;
+        shift.dx = static_cast<double>(i % 20);
+        shift.state = StabilizationState::Locked;
+        shift.method = StabilizationMethod::DiskCentroid;
+        return shift;
+    };
+    for (uint64_t i = 0; i < 12; ++i)
+    {
+        const Frame frame = flat(i);
+        detector.analyze(frame, {}, shiftFor(i));
+        detector.updateReference(frame);
+        QVERIFY(detector.framePatches().empty());
+    }
+    uint32_t drifting = 0;
+    for (uint64_t i = 12; i < 18; ++i)
+    {
+        // Fixed to the scene at reference x 10..12, so on the sensor at 10 + dx.
+        Frame frame = flat(i);
+        patch(frame, 10 + static_cast<int>(i % 20), 20, 3, 60);
+        // A second light, far away, on two frames only.
+        if (i == 14 || i == 15) patch(frame, 50, 40, 3, 60);
+        detector.analyze(frame, {}, shiftFor(i));
+        const auto& records = detector.framePatches();
+        QCOMPARE(records.size(), size_t{i == 14 || i == 15 ? 2u : 1u});
+        const auto light = std::find_if(records.begin(), records.end(), [](const PatchRecord& r) { return r.boxY == 20; });
+        QVERIFY(light != records.end());
+        QCOMPARE(light->boxX, 10 + static_cast<int>(i % 20));
+        QCOMPARE(light->centreX, 11.0);
+        QCOMPARE(light->centreY, 21.0);
+        QCOMPARE(light->pixels, 9);
+        QVERIFY(std::abs(light->length - 3) < 1e-9 && std::abs(light->elongation - 1) < 1e-9);
+        QCOMPARE(light->triggered, i == 12);
+        if (i == 12) drifting = light->track;
+        QCOMPARE(light->track, drifting);
+        for (const PatchRecord& other : records)
+            if (other.boxY != 20) QVERIFY(other.track != drifting);
+        detector.updateReference(frame);
+    }
+
+    // A line of light on one frame: 12 px long, one wide.
+    Frame line = flat(18);
+    for (int x = 20; x < 32; ++x) line.data[static_cast<size_t>(5) * line.width + x + 18] += 60;
+    detector.analyze(line, {}, shiftFor(18));
+    const auto& records = detector.framePatches();
+    const auto streak = std::find_if(records.begin(), records.end(), [](const PatchRecord& r) { return r.boxY == 5; });
+    QVERIFY(streak != records.end());
+    QVERIFY2(std::abs(streak->length - 12) < 1e-9 && std::abs(streak->elongation - 12) < 1e-9,
+        qPrintable(QString("%1 %2").arg(streak->length).arg(streak->elongation)));
+    detector.updateReference(line);
 }
 
 void DetectionTest::aClipTailDoesNotFreezeQuietBackgroundLearning()

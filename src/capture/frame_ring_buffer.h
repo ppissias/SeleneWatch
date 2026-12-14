@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <mutex>
+#include <optional>
 #include <vector>
 #include <deque>
 
@@ -44,6 +45,8 @@ public:
 
     // The stored frames, oldest first. Copies pointers under the lock, not pixels.
     [[nodiscard]] std::vector<FramePtr> stored() const;
+    // The oldest stored frame's index, when there is one.
+    [[nodiscard]] std::optional<uint64_t> oldestFrameIndex() const;
 
 private:
     mutable std::mutex mutex_;
