@@ -15,6 +15,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-73 — Measure an area: a histogram for a box you draw, and the Moon's phase](#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase) | Read the earthshine, sunlit terrain or sky level on the area that matters, in every mode, without changing what the camera records | Proposed |
 | [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate flashes, test moving shadows and investigate both Sky watches | Flash and shadow comparisons recorded, field checks and Sky work open |
 | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Phase 4 in progress. Tracking-aware feedback available. Automatic simulator assistant available. Physical movement, field trials and Moon pointing open |
+| [Feature-82 — Polar alignment start and site mismatch diagnostics](#feature-82--polar-alignment-start-and-site-mismatch-diagnostics) | Make the live start unambiguous and show the exact mount and saved-site coordinates when they differ | Proposed |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -873,6 +874,33 @@ The overall approach is sound. Three solves around the mechanical RA axis suit a
 8. **Minor boundary point.** `PolarTurn` and `pointingProblem` interpret mount readings and are used by MainWindow and the alignment dialog. They live in [polar_rehearsal_dialog.cpp](src/ui/polar_rehearsal_dialog.cpp). Under [DEVELOPER.md design rule 2](DEVELOPER.md#1-principles-and-design-rules) they belong beside [polar_alignment.cpp](src/sky/polar_alignment.cpp).
 
 Suggested tests: noise and slip injection for items 1 to 3 in `polar_alignment_tests.cpp`, with tolerances based on the reported uncertainty. The current fixtures have no noise.
+
+## Feature-82 — Polar alignment start and site mismatch diagnostics
+
+*Proposed on 15 December 2026 after a live polar-alignment setup walkthrough.*
+
+The live run's **Already settled at the planned first field · skip the home slew** checkbox creates a second start mode that is easy to confuse with confirming pole home. The site-mismatch warning also gives no coordinates, so the observer cannot see which values differ. Make the live start unambiguous and make a site mismatch actionable.
+
+### Start live runs from pole home only
+
+- Remove **Already settled at the planned first field · skip the home slew** and the live start-at-View-1 path that bypasses departure from pole home.
+- Remove the planner's **Use mount position** action and its associated help text; that action exists to set up the removed start-at-View-1 path. Keep choosing View 1 from the plan.
+- A live run can proceed only after the mount is at pole home and the observer confirms it against the existing picture. Keep the connection, tracking, site, UTC, route, independent-stop, mount-limit and per-slew approval checks. The first approved move is always from home to planned View 1.
+- If the mount is not at pole home, or the driver cannot provide the readings needed to check it, block the run and say to put the mount at home or resolve the driver-readout problem. Do not silently fall back to starting at View 1.
+- Leave the simulator workflow unchanged.
+
+### Explain a site mismatch
+
+- When the mount's ASCOM-reported site differs from the saved site, identify the problem as a site-coordinate mismatch and show both latitude/longitude pairs: **Saved site** and **Mount (ASCOM)**.
+- Show north/south and east/west explicitly, use east-positive longitude, display enough decimal precision to make the comparison clear, and include each coordinate's absolute difference and the 0.05° tolerance. State which coordinate exceeded it.
+- Distinguish a real mismatch from unavailable or invalid mount coordinates; do not present invalid values as a normal site difference. Keep the separate clock warning separate.
+- Use the same diagnostic in live readiness checks and during the run, so the user sees the actual values wherever the comparison fails.
+
+### Acceptance
+
+- The live dialog has no start-at-View-1 checkbox or bypass path. Starting from confirmed pole home always performs the planned home-to-View-1 departure with the existing approval and stop protections.
+- The planner no longer offers **Use mount position** for the removed start mode; the manual and architecture description explain the home-only live start.
+- Tests cover a matching site, a difference at and beyond the 0.05° boundary on each axis, longitude sign errors, and invalid or unavailable mount coordinates. The mismatch diagnostic names the failing coordinate and includes the saved and mount values, deltas and tolerance.
 
 ## Ideas not yet proposed
 
