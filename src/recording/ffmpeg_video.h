@@ -72,14 +72,6 @@ bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
     bool preserveGifSize = false,
     Mp4Quality mp4Quality = Mp4Quality::Medium);
 
-// The same for frames already in memory.
-bool encodeImagesWithFfmpeg(const std::vector<QImage>& frames,
-    const QString& mp4Path,
-    const QString& gifPath,
-    int fps,
-    QString& error,
-    std::atomic<bool>* cancel = nullptr);
-
 // Size, frame-rate, and timeout limits for compact looping event preview GIFs
 // encoded on the EventWriter thread.
 struct EventPreviewGifOptions

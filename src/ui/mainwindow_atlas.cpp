@@ -383,7 +383,6 @@ void MainWindow::clearLunarAtlas(bool keepOverlay)
     lunarAtlasDriftDy_ = 0.0;
     lunarAtlasRenderedDriftDx_ = 0.0;
     lunarAtlasRenderedDriftDy_ = 0.0;
-    lunarAtlasDimmed_ = false;
     lunarAtlasOverlayHidden_ = false;
     if (!keepOverlay)
     {
@@ -427,7 +426,6 @@ void MainWindow::onLunarAtlasFrame(const FramePtr& frame)
     const AtlasTrackUpdate upd = lunarAtlasTracker_.onFrame(frame, now);
     const bool wasHidden = lunarAtlasOverlayHidden_;
     const bool hasValidView = lunarAtlasView_ && lunarAtlasView_->valid;
-    lunarAtlasDimmed_ = false;
     lunarAtlasOverlayHidden_ = hasValidView && !upd.overlayVisible;
 
     // Only keep Lunar Atlas recording annotations when the telescope stays settled/locked
@@ -862,7 +860,6 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
     lunarAtlasView_ = view;
     lunarAtlasDriftDx_ = match.driftDx;
     lunarAtlasDriftDy_ = match.driftDy;
-    lunarAtlasDimmed_ = false;
     lunarAtlasOverlayHidden_ = false;
     lunarAtlasHoveredIndex_ = -1;
     lunarAtlasSelectedIndex_ = -1;
@@ -964,7 +961,6 @@ void MainWindow::updateLunarAtlasOverlay(bool rebuildFeatureList)
     overlay.view = *lunarAtlasView_;
     overlay.shiftDx = lunarAtlasDriftDx_;
     overlay.shiftDy = lunarAtlasDriftDy_;
-    overlay.dimmed = lunarAtlasDimmed_;
     overlay.filter = filter;
     overlay.features = lunarAtlasFeatures_;
     overlay.hoveredIndex = lunarAtlasHoveredIndex_;
@@ -1138,7 +1134,6 @@ std::optional<LunarAtlasRecordingSnapshot> MainWindow::currentLunarAtlasRecordin
     snap.overlay.view = *lunarAtlasView_;
     snap.overlay.shiftDx = lunarAtlasDriftDx_;
     snap.overlay.shiftDy = lunarAtlasDriftDy_;
-    snap.overlay.dimmed = false;
     snap.overlay.filter = filter;
     snap.overlay.features = projectVisibleLunarFeatures(
         *lunarAtlasView_, base.width(), base.height(), filter,

@@ -111,5 +111,5 @@ struct SharpnessLimit
 };
 [[nodiscard]] SharpnessLimit sharpnessLimit(const PointWidth& width, const ObservingSite& site);
 
-// "sensor_hit", "strong" or "none", as event.txt records it.
+// "sensor_hit", "moving_track", "strong" or "none", as event.txt records it.
 [[nodiscard]] QString spotLabelName(SpotLabel label);

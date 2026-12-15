@@ -109,7 +109,6 @@ public:
     // (e.g. when the telescope slewed or moved during capture) and records reason.
     void clearLunarAtlas(std::string reason);
     [[nodiscard]] Status status() const;
-    [[nodiscard]] bool active() const;
 
     // Tests: the drive query, and a pause per frame for a slow disk.
     void setFreeSpace(FreeSpace freeSpace);

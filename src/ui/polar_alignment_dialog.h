@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ui/plate_solve_dialog.h"
-#include "mounts/mount.h"
 
 #include <vector>
 

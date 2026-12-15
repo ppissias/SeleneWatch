@@ -65,7 +65,6 @@ public:
     [[nodiscard]] StabilizationState state() const { return state_; }
     [[nodiscard]] StabilizationMethod method() const { return method_; }
     [[nodiscard]] StabilizationSource source() const { return source_; }
-    [[nodiscard]] LockRegion activeLockRegion() const { return lock_ ? lock_->region() : LockRegion{}; }
 
     // Tunable limits (defaults match Stage 1 verified parameters; exposed for tests).
     double maxStepPx{kDefaultMaxStepPx};

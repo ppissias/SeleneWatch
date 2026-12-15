@@ -2038,16 +2038,6 @@ BrightnessMatch computePlanetTargetMatchMats(const cv::Mat& curLum, const cv::Ma
 
 } // namespace
 
-double measureTargetBrightness(const FitsImage& image)
-{
-    if (!image.valid()) return 0.0;
-    const cv::Mat m = fitsToMat(image);
-    const cv::Mat lum = matLuminance(m);
-    double targetMean = 0;
-    (void)targetForegroundMask(lum, &targetMean);
-    return targetMean;
-}
-
 StackBrightnessStats measureStackBrightnessStats(const FitsImage& image, const QRect& crop)
 {
     StackBrightnessStats stats;

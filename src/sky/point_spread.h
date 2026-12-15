@@ -21,22 +21,17 @@
 // inside the disk do not; nor does an edge whose fit does not hold
 // (saturated, faint, or not a sharp step, such as the terminator).
 // The frame's width is the median of its edges.
-//
-// On stars: a Gaussian integrated over each pixel is fitted to each
-// unsaturated star, and the frame's width is the median of its stars.
 struct FrameWidth
 {
     std::optional<double> fwhmPixels;
-    int used{0};      // Edges or stars that passed.
-    int saturated{0}; // Edges or stars left out because they reached full scale.
+    int used{0};      // Edges that passed.
+    int saturated{0}; // Edges left out because they reached full scale.
     QString problem;  // Why there is no width.
-    std::vector<QPointF> places; // Where the edges or stars that passed are, in frame pixels.
+    std::vector<QPointF> places; // Where the edges that passed are, in frame pixels.
 };
 
 // region is in frame pixels; an empty region means the whole frame.
 [[nodiscard]] FrameWidth measureLimbWidth(const Frame& frame, const QRect& region = {});
-// stars are centres in frame pixels, for example measureStarField's candidates.
-[[nodiscard]] FrameWidth measureStarWidth(const Frame& frame, const std::vector<QPointF>& stars);
 
 // The widths of several frames. Seeing changes from frame to frame, and a
 // flash may fall on a sharp one, so the night's width is the lower quartile.

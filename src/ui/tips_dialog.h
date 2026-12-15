@@ -31,7 +31,6 @@ public:
     void showTip(int requestedIndex);
 
     [[nodiscard]] int currentIndex() const { return index_; }
-    [[nodiscard]] int tipCount() const { return static_cast<int>(tips_.size()); }
 
     [[nodiscard]] static bool wantedAtStartup();
     static void setWantedAtStartup(bool show);

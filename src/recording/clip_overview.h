@@ -22,8 +22,9 @@
 // per-pixel model: a running mean and variance with the detector's time
 // constant, and a noise floor from a robust scale of each frame's
 // difference. A pixel is active on a frame when it rises or falls by at
-// least K times its noise. Unlike the detector, nothing is held from
-// learning; the picture only has to show the change.
+// least K times its noise. Like the detector, an active pixel is held from
+// learning while it stays active so a slow light does not raise its own noise
+// and fade from the picture.
 //
 // The picture is a display image, never evidence. It has a main view (the
 // stretched peak frame, rises orange and falls blue over it, each trigger

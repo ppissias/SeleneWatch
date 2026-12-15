@@ -649,23 +649,6 @@ void SkyExtrasTest::theLimbAndStarsGiveTheWidthOfAPoint()
     QVERIFY(!saturated.fwhmPixels);
     QVERIFY2(saturated.problem.contains("saturated"), qPrintable(saturated.problem));
 
-    // Stars of one width, off pixel centres, one pair too close to measure.
-    const double sigma = 1.1;
-    const std::vector<QPointF> stars{{40.3, 50.6}, {120.7, 60.2}, {200.5, 150.5}, {80.1, 180.9}, {260.6, 90.3},
-        {265.0, 96.0}};
-    const auto field = [&](double x, double y) {
-        double v = 200;
-        for (const QPointF& s : stars)
-            v += 1500 * std::exp(-((x - s.x()) * (x - s.x()) + (y - s.y()) * (y - s.y())) / (2 * sigma * sigma));
-        return v;
-    };
-    const FramePtr sky = drawnFrame(320, 240, field, 5, 9);
-    const FrameWidth starWidth = measureStarWidth(*sky, stars);
-    QVERIFY2(starWidth.fwhmPixels, qPrintable(starWidth.problem));
-    QCOMPARE(starWidth.used, 4);
-    QVERIFY2(std::abs(*starWidth.fwhmPixels - 2.3548 * sigma) < 0.1 * 2.3548 * sigma,
-        qPrintable(QString("stars: measured %1 px, drawn %2 px").arg(*starWidth.fwhmPixels).arg(2.3548 * sigma)));
-
     // The night's width is the lower quartile of the frames, from five or more.
     QVERIFY(!summarizeWidths({2, 3, 4, 5}));
     const auto summary = summarizeWidths({3, 2, 4, 2.5, 3.5, 0});

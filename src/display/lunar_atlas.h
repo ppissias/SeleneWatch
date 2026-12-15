@@ -161,7 +161,6 @@ struct LunarAtlasOverlay
     LunarView view;
     double shiftDx{0.0};
     double shiftDy{0.0};
-    bool dimmed{false};  // True while slewing / moving so stale labels fade cleanly
     LunarAtlasFilter filter;
     std::vector<ProjectedLunarFeature> features;
     int hoveredIndex{-1};
@@ -315,9 +314,6 @@ struct AtlasAnchorMatch
     return best;
 }
 
-// Spherical surface distance in km between two selenographic positions.
-[[nodiscard]] double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg);
-
 // One neighboring catalog feature relative to a queried lunar position.
 struct NearbyLunarFeature
 {
@@ -360,7 +356,6 @@ struct LunarFeatureSurfaceData
     double centerSlopeDeg{0.0};    // Local surface slope in degrees at center
     double profileSpanKm{0.0};     // West-to-East cross-section span in km
     std::vector<double> profileKm; // Sampled W->E elevation profile (km relative to mean sphere)
-    double imageSpanKm{0.0};       // Ground width/height covered by referenceImage in km
     bool usedLiveSun{false};       // True when shaded using the solved view's live Sun vector
     QImage referenceImage;         // North-up shaded NASA LRO/LOLA close-up image
 };
@@ -417,7 +412,6 @@ public:
     // Returns a snapshot of the recent buffered frames (and anchor reference)
     // for off-thread stacking and plate solving.
     [[nodiscard]] std::vector<FramePtr> bufferedFrames() const;
-    [[nodiscard]] FramePtr latestFrame() const;
 
     // Anchors drift tracking to the reference frame used for a successful solve.
     // When currentLiveFrame is provided, correlates the solve reference against it
@@ -425,9 +419,6 @@ public:
     // (or refuses to lock if the telescope slewed away while solving).
     AtlasAnchorMatch anchorToSolvedFrame(const FramePtr& solvedRefFrame,
         const FramePtr& currentLiveFrame = {});
-
-    // Clears the solved lock (e.g. when a solve fails or user clears overlay).
-    void clearLock();
 
     // Marks the current settled view as already attempted by auto-identify so
     // a failing static scene (e.g. clouds or glare) is not retried until the

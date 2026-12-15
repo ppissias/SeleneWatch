@@ -8,52 +8,17 @@ When an item is completed, move its whole section, unchanged, to [Completed](#co
 
 ## Pending work
 
-**Implementation order approved by the maintainer (recorded 15 December 2026).** Design-4, Design-5, Design-9, Design-8, Design-7 and Design-6 are complete. Continue with Design-10.
+**Implementation order approved by the maintainer (recorded 15 December 2026).** Design-4, Design-5, Design-9, Design-8, Design-7, Design-6 and Design-10 are complete. Only deferred Design-3 remains pending.
 
 | ID | Change | Size |
 | --- | --- | --- |
 | [Design-3](#design-3-one-flow-for-the-camera-panels-that-load-the-observers-dll) | One flow for the camera panels that load the observer's DLL | Medium; deferred until a fourth such camera family |
-| [Design-10](#design-10-remove-verified-dead-code-and-fix-stale-header-comments) | Remove verified dead code and fix stale/contradictory header comments | Small |
 
 ### Design-3. One flow for the camera panels that load the observer's DLL
 
 **Deferred by the maintainer (2026-11-22): not now; revisit when a fourth camera family that loads the observer's DLL is added.** `QhyCameraPanel`, `PlayerOneCameraPanel` and `ToupTekCameraPanel` (170–210 lines each) build the same widgets and run the same refresh, inspect, read-back and enable flow; Player One and ToupTek differ in about 50 lines once the names are swapped. A change to that flow must be made three times (principle 5).
 
 **Possible change.** A base panel for families whose DLL the observer installs, holding the widgets and the flow, with each family supplying its listing, inspection, settings and read-back text (the template method pattern, which DEVELOPER.md does not list yet). **Against it:** the three families' profile and settings types differ, so the base needs either per-family hooks for nearly every step or a template; the ZWO panel would stay outside it; and the window tests check each panel's controls by name. Worth deciding when a fourth family that loads its DLL is added, or when the flow next changes.
-
-### Design-10. Remove verified dead code and fix stale header comments
-
-*Proposed on 14 December 2026 following the codebase audit (at commit `8438dc7`). Pending review.*
-
-Pure cleanup of verified unused machinery (Principle 3) and contradicted header comments (Principle 1):
-
-1. **Dead functions, methods and write-only fields (zero production callers/readers across `src/` and `tools/`):**
-   - `measureStarWidth` ([src/sky/point_spread.h](src/sky/point_spread.h#L39), [src/sky/point_spread.cpp](src/sky/point_spread.cpp#L233-L320); test-only after Feature-79 dropped star mode — confirm whether to remove its test too)
-   - `encodeImagesWithFfmpeg` ([src/recording/ffmpeg_video.h](src/recording/ffmpeg_video.h#L73-L78), [src/recording/ffmpeg_video.cpp](src/recording/ffmpeg_video.cpp#L400-L418))
-   - `measureTargetBrightness` ([src/timelapse/stack_processor.h](src/timelapse/stack_processor.h#L172), [src/timelapse/stack_processor.cpp](src/timelapse/stack_processor.cpp#L2224-L2232))
-   - `AutoTuneWatch::settledOnce_` ([src/autotune/auto_tune_watch.h](src/autotune/auto_tune_watch.h#L153))
-   - `TimelapseSession::postStatus()` ([src/timelapse/timelapse_session.h](src/timelapse/timelapse_session.h#L184), [src/timelapse/timelapse_session.cpp](src/timelapse/timelapse_session.cpp#L615-L624))
-   - `RecordingWriter::active()` ([src/recording/recording_writer.h](src/recording/recording_writer.h#L112), [src/recording/recording_writer.cpp](src/recording/recording_writer.cpp#L251-L255))
-   - `LunarFeatureSurfaceData::imageSpanKm` ([src/display/lunar_atlas.h](src/display/lunar_atlas.h#L356)), `LunarAtlasTracker::latestFrame()` & `clearLock()` ([L413-L423](src/display/lunar_atlas.h#L413-L423)), `Impl::prevScale` ([src/display/lunar_atlas.cpp](src/display/lunar_atlas.cpp#L1202)), internal-only header export `lunarSurfaceDistanceKm` ([src/display/lunar_atlas.h](src/display/lunar_atlas.h#L312))
-   - Always-false `MainWindow::lunarAtlasDimmed_` and dead `if (atlas.dimmed)` branch ([src/ui/mainwindow.h](src/ui/mainwindow.h#L732), [src/ui/mainwindow_atlas.cpp](src/ui/mainwindow_atlas.cpp#L386-L962), [src/display/lunar_atlas_painter.h](src/display/lunar_atlas_painter.h#L71))
-   - Write-only `GuidingSummary::speedPxPerFrame` and `calibrationPulses` ([src/recording/nightly_report.cpp](src/recording/nightly_report.cpp#L384-L455))
-   - Redundant test-only wrappers `FlashDetector::lastBrightCount()` and `onsetFrameIndex()` ([src/detection/flash_detector.h](src/detection/flash_detector.h#L119-L120))
-   - Unused public accessors & post-`a5a2787` leftovers: `FrameStabilizer::activeLockRegion()` ([src/session/frame_stabilizer.h](src/session/frame_stabilizer.h#L68)), `AutoTunePanel::pointWidthMode()` ([src/ui/auto_tune_panel.h](src/ui/auto_tune_panel.h#L118)), `CameraSettingsEditor::roiConstraints()` ([src/ui/cameras/camera_settings_editor.h](src/ui/cameras/camera_settings_editor.h#L65)), `PreviewWidget::pixelSelectionEnabled()` ([src/ui/preview_widget.h](src/ui/preview_widget.h#L49)), `TipsDialog::tipCount()` ([src/ui/tips_dialog.h](src/ui/tips_dialog.h#L34)), unused `#include "mounts/mount.h"` in [src/ui/polar_alignment_dialog.h](src/ui/polar_alignment_dialog.h#L4).
-2. **Stale or contradictory header comments:**
-   - [src/recording/clip_overview.h](src/recording/clip_overview.h#L25-L26) (*"nothing is held from learning"* vs. `hold = true` in `clip_overview.cpp:220-238`)
-   - [src/recording/clip_groups.h](src/recording/clip_groups.h#L157) (*"within 2 s"* vs. `kContinuationSeconds = 1` in `clip_groups.cpp:32`)
-   - [src/detection/flash_detector.h](src/detection/flash_detector.h#L17) (`FlashDetector::observe()` → `analyze()`)
-   - [src/recording/spot_checks.h](src/recording/spot_checks.h#L114) (missing `"moving_track"`)
-   - [src/sky/polar_alignment.h](src/sky/polar_alignment.h#L8), [L77](src/sky/polar_alignment.h#L77) and [src/ui/plate_solve_dialog.h](src/ui/plate_solve_dialog.h#L18) (references to manual/simulator-only polar modes removed in `a5a2787`)
-   - [src/timelapse/timelapse_session.cpp](src/timelapse/timelapse_session.cpp#L335-L336) (evicted `rawFullFrame` pool comment vs. `copyRawFrame()` standalone allocation)
-   - [src/timelapse/timelapse_session.h](src/timelapse/timelapse_session.h#L248) (`consecutiveSkips_` listed under *"Worker-only session state"* while read/mutated on both source and worker threads under `mutex_`).
-
-**Checks.** Debug & Release builds with `/W4`, `dependency_rules`, and full CTest suite.
-
-**Review (14 December 2026). Correct the comments now. Remove unused code in a separate, low-priority cleanup.**
-
-1. **Removals.** I support removing the listed unused entry points, fields, dimming branch and include after checking both build configurations. Move [lunarSurfaceDistanceKm](src/display/lunar_atlas.cpp#L978-L1030) into file scope with internal linkage because the catalogue lookup still calls it. In [the report parser](src/recording/nightly_report.cpp#L453-L461), keep excluding calibration pulses from guiding counts and duration when deleting the unused counter. Test a mixed log. Replace detector test accessors with [summary().brightPixels and summary().onsetFrameIndex](src/detection/flash_detector.cpp#L1196-L1198) and retain their assertions. Remove `measureStarWidth` and only [its star-specific test block](tests/sky_extras_tests.cpp#L652-L667). Keep the adjacent limb, saturation and width-summary tests.
-2. **Comments.** Describe the overview's per-pixel hold, the one-second continuation rule, `analyze()`, `moving_track` and the current polar workflow. The [simulator remains a test path](DEVELOPER.md#L167). Document the standalone raw copy and move `consecutiveSkips_` beside mutex-protected shared state. [The source increments it](src/timelapse/timelapse_session.cpp#L368-L378) and [the worker reads it](src/timelapse/timelapse_session.cpp#L988-L999). The misleading ownership comment alone is no reason to change locking.
 
 ## Completed
 
@@ -336,3 +301,43 @@ Three violations of DEVELOPER.md §1 ("Avoid: copying pixel buffers to hand fram
 - **Bounded `ResharpenDialog` RAM (`src/ui/resharpen_dialog.{h,cpp}`):** Replaced `std::optional<FitsImage>` copies in `loadedRaw_`, `loadedSharpened_`, `bestRaw_`, `bestSharpened_`, and `realignRefRaw_` with `std::shared_ptr<const FitsImage>` so identical stacks share one immutable buffer; deferred sharpened FITS loading strictly to `rebuildVideoOnly_` mode and freed them when unchecked or when re-aligning; cleared `cachedAlignedResult_` inside `invalidateRealignCache()`; released transient preview caches (`cachedBestApplied_`, `cachedAlignedResult_`, `cachedBeforeImg_`, `realignRefRaw_`, sharpened FITS, and non-shared `bestRaw_`) at the start of `onApplyAll()`; and ran multi-file clear-reference probing on a cancellable background `std::jthread` with generation guarding so folder switches and dialog close cancel and ignore stale results. Measured retained `FitsImage` count stays at 1 distinct image on session load (even with `sharpened/` present) and drops to at most 1 image during `onApplyAll()`.
 
 **Checks run.** Debug build (`--parallel 4`) and headless tests (`QT_QPA_PLATFORM=offscreen`): `dependency_rules`, full `timelapse` suite (including new `clearReferenceProbeSamplingExhaustiveAndCancel` covering exhaustive vs. ceiling-stride sampled probing, crop isolation, cancellation, and strict/lenient read errors), and `UiTest` (`timelapsePanelAndResharpenWorkflow`, `resharpenWaveletsAsinhAndDualRegionControls`, and new `resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread` measuring retained FITS count/bytes on load, on-demand sharpened toggle, re-align invalidation, Apply All release, and rapid folder-switch cancellation) — all passed. **Not run:** Release build and real-window E2E test deferred while a live observing watch is active.
+
+### Design-10. Remove verified dead code and fix stale header comments
+
+*Proposed on 14 December 2026 following the codebase audit (at commit `8438dc7`). Pending review.*
+
+Pure cleanup of verified unused machinery (Principle 3) and contradicted header comments (Principle 1):
+
+1. **Dead functions, methods and write-only fields (zero production callers/readers across `src/` and `tools/`):**
+   - `measureStarWidth` ([src/sky/point_spread.h](src/sky/point_spread.h#L39), [src/sky/point_spread.cpp](src/sky/point_spread.cpp#L233-L320); test-only after Feature-79 dropped star mode — confirm whether to remove its test too)
+   - `encodeImagesWithFfmpeg` ([src/recording/ffmpeg_video.h](src/recording/ffmpeg_video.h#L73-L78), [src/recording/ffmpeg_video.cpp](src/recording/ffmpeg_video.cpp#L400-L418))
+   - `measureTargetBrightness` ([src/timelapse/stack_processor.h](src/timelapse/stack_processor.h#L172), [src/timelapse/stack_processor.cpp](src/timelapse/stack_processor.cpp#L2224-L2232))
+   - `AutoTuneWatch::settledOnce_` ([src/autotune/auto_tune_watch.h](src/autotune/auto_tune_watch.h#L153))
+   - `TimelapseSession::postStatus()` ([src/timelapse/timelapse_session.h](src/timelapse/timelapse_session.h#L184), [src/timelapse/timelapse_session.cpp](src/timelapse/timelapse_session.cpp#L615-L624))
+   - `RecordingWriter::active()` ([src/recording/recording_writer.h](src/recording/recording_writer.h#L112), [src/recording/recording_writer.cpp](src/recording/recording_writer.cpp#L251-L255))
+   - `LunarFeatureSurfaceData::imageSpanKm` ([src/display/lunar_atlas.h](src/display/lunar_atlas.h#L356)), `LunarAtlasTracker::latestFrame()` & `clearLock()` ([L413-L423](src/display/lunar_atlas.h#L413-L423)), `Impl::prevScale` ([src/display/lunar_atlas.cpp](src/display/lunar_atlas.cpp#L1202)), internal-only header export `lunarSurfaceDistanceKm` ([src/display/lunar_atlas.h](src/display/lunar_atlas.h#L312))
+   - Always-false `MainWindow::lunarAtlasDimmed_` and dead `if (atlas.dimmed)` branch ([src/ui/mainwindow.h](src/ui/mainwindow.h#L732), [src/ui/mainwindow_atlas.cpp](src/ui/mainwindow_atlas.cpp#L386-L962), [src/display/lunar_atlas_painter.h](src/display/lunar_atlas_painter.h#L71))
+   - Write-only `GuidingSummary::speedPxPerFrame` and `calibrationPulses` ([src/recording/nightly_report.cpp](src/recording/nightly_report.cpp#L384-L455))
+   - Redundant test-only wrappers `FlashDetector::lastBrightCount()` and `onsetFrameIndex()` ([src/detection/flash_detector.h](src/detection/flash_detector.h#L119-L120))
+   - Unused public accessors & post-`a5a2787` leftovers: `FrameStabilizer::activeLockRegion()` ([src/session/frame_stabilizer.h](src/session/frame_stabilizer.h#L68)), `AutoTunePanel::pointWidthMode()` ([src/ui/auto_tune_panel.h](src/ui/auto_tune_panel.h#L118)), `CameraSettingsEditor::roiConstraints()` ([src/ui/cameras/camera_settings_editor.h](src/ui/cameras/camera_settings_editor.h#L65)), `PreviewWidget::pixelSelectionEnabled()` ([src/ui/preview_widget.h](src/ui/preview_widget.h#L49)), `TipsDialog::tipCount()` ([src/ui/tips_dialog.h](src/ui/tips_dialog.h#L34)), unused `#include "mounts/mount.h"` in [src/ui/polar_alignment_dialog.h](src/ui/polar_alignment_dialog.h#L4).
+2. **Stale or contradictory header comments:**
+   - [src/recording/clip_overview.h](src/recording/clip_overview.h#L25-L26) (*"nothing is held from learning"* vs. `hold = true` in `clip_overview.cpp:220-238`)
+   - [src/recording/clip_groups.h](src/recording/clip_groups.h#L157) (*"within 2 s"* vs. `kContinuationSeconds = 1` in `clip_groups.cpp:32`)
+   - [src/detection/flash_detector.h](src/detection/flash_detector.h#L17) (`FlashDetector::observe()` → `analyze()`)
+   - [src/recording/spot_checks.h](src/recording/spot_checks.h#L114) (missing `"moving_track"`)
+   - [src/sky/polar_alignment.h](src/sky/polar_alignment.h#L8), [L77](src/sky/polar_alignment.h#L77) and [src/ui/plate_solve_dialog.h](src/ui/plate_solve_dialog.h#L18) (references to manual/simulator-only polar modes removed in `a5a2787`)
+   - [src/timelapse/timelapse_session.cpp](src/timelapse/timelapse_session.cpp#L335-L336) (evicted `rawFullFrame` pool comment vs. `copyRawFrame()` standalone allocation)
+   - [src/timelapse/timelapse_session.h](src/timelapse/timelapse_session.h#L248) (`consecutiveSkips_` listed under *"Worker-only session state"* while read/mutated on both source and worker threads under `mutex_`).
+
+**Checks.** Debug & Release builds with `/W4`, `dependency_rules`, and full CTest suite.
+
+**Review (14 December 2026). Correct the comments now. Remove unused code in a separate, low-priority cleanup.**
+
+1. **Removals.** I support removing the listed unused entry points, fields, dimming branch and include after checking both build configurations. Move [lunarSurfaceDistanceKm](src/display/lunar_atlas.cpp#L978-L1030) into file scope with internal linkage because the catalogue lookup still calls it. In [the report parser](src/recording/nightly_report.cpp#L453-L461), keep excluding calibration pulses from guiding counts and duration when deleting the unused counter. Test a mixed log. Replace detector test accessors with [summary().brightPixels and summary().onsetFrameIndex](src/detection/flash_detector.cpp#L1196-L1198) and retain their assertions. Remove `measureStarWidth` and only [its star-specific test block](tests/sky_extras_tests.cpp#L652-L667). Keep the adjacent limb, saturation and width-summary tests.
+2. **Comments.** Describe the overview's per-pixel hold, the one-second continuation rule, `analyze()`, `moving_track` and the current polar workflow. The [simulator remains a test path](DEVELOPER.md#L167). Document the standalone raw copy and move `consecutiveSkips_` beside mutex-protected shared state. [The source increments it](src/timelapse/timelapse_session.cpp#L368-L378) and [the worker reads it](src/timelapse/timelapse_session.cpp#L988-L999). The misleading ownership comment alone is no reason to change locking.
+
+**Outcome (15 December 2026).** Both parts completed following the review notes:
+- **Stale comments & thread-ownership placement:** Updated header comments in `recording/clip_overview.h` (per-pixel hold), `recording/clip_groups.h` (1 s continuation rule), `detection/flash_detector.h` (`analyze()`), `recording/spot_checks.h` (`"moving_track"`), `sky/polar_alignment.h` and `ui/plate_solve_dialog.h` (current polar workflow, keeping the simulator test path noted), and `DEVELOPER.md` (`sky/` folder table); verified `timelapse/timelapse_session.cpp` already documents the standalone raw copy from Design-6 item 2; moved `consecutiveSkips_` and `skippedLogs_` in `timelapse/timelapse_session.h` beside mutex-protected shared state without changing locking.
+- **Verified dead code removed:** Removed `measureStarWidth` (`sky/point_spread.{h,cpp}`) and only its star-specific test block in `tests/sky_extras_tests.cpp` (retaining limb, saturation, and `summarizeWidths` tests); removed `encodeImagesWithFfmpeg`, `measureTargetBrightness`, `AutoTuneWatch::settledOnce_`, `TimelapseSession::postStatus()`, `RecordingWriter::active()`, `LunarFeatureSurfaceData::imageSpanKm`, `LunarAtlasTracker::latestFrame()` & `clearLock()`, `Impl::prevScale`, `LunarAtlasOverlay::dimmed` / `MainWindow::lunarAtlasDimmed_` / `if (atlas.dimmed)`, write-only `GuidingSummary::speedPxPerFrame` and `calibrationPulses` (keeping `if (purpose == "calibration") continue;` and adding a mixed-log test in `tests/session_record_tests.cpp`), `FlashDetector::lastBrightCount()` and `onsetFrameIndex()` (migrating `tests/core_tests.cpp` and `tests/detection_tests.cpp` to `summary().brightPixels` and `summary().onsetFrameIndex`), unused accessors (`FrameStabilizer::activeLockRegion()`, `AutoTunePanel::pointWidthMode()`, `CameraSettingsEditor::roiConstraints()`, `PreviewWidget::pixelSelectionEnabled()`, `TipsDialog::tipCount()`), and unused `#include "mounts/mount.h"` in `ui/polar_alignment_dialog.h`; moved `lunarSurfaceDistanceKm` into internal linkage in `display/lunar_atlas.cpp`.
+
+**Checks run.** Full Debug build (`--parallel 4`, all 181 targets) and full Release-x64 build (`--parallel 4`, all 238 targets) compiled cleanly with `/W4` and zero new warnings; entire headless Debug CTest suite (`QT_QPA_PLATFORM=offscreen`) passed **32/32** (including `dependency_rules`, `core`, `detection`, `sky_extras`, `session_record` with the new mixed calibration/guiding log assertion, `timelapse`, `lunar_atlas`, `cli`, and `ui`). **Not run:** Real-window desktop E2E test (`tests\gui_e2e_test.ps1`) deferred while a live observing watch is active.

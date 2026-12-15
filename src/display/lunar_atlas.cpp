@@ -973,6 +973,8 @@ const std::vector<LunarFeature>& lunarCatalog()
     return kCatalog;
 }
 
+namespace
+{
 double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg)
 {
     const double lat1 = lat1Deg * kDegToRad, lon1 = lon1Deg * kDegToRad;
@@ -985,8 +987,6 @@ double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, do
     return ang * kMoonRadiusKm;
 }
 
-namespace
-{
 double sphericalBearingDeg(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg)
 {
     const double lat1 = lat1Deg * kDegToRad;
@@ -1197,7 +1197,6 @@ struct LunarAtlasTracker::Impl
     std::deque<TrackSample> history; // Recent ~0.8 s samples for seeing-tolerant windowed speed
     cv::Mat prevSmall;
     cv::Mat hann;
-    double prevScale{1.0};
     int frameW{0}, frameH{0};
     std::chrono::steady_clock::time_point prevTime{};
     std::chrono::steady_clock::time_point steadySince{};
@@ -1240,20 +1239,6 @@ void LunarAtlasTracker::reset()
     impl_->goodAnchorSamples = 0;
     impl_->lastDriftDx = impl_->lastDriftDy = 0.0;
     state_ = AtlasTrackState::Idle;
-    canIdentify_ = false;
-}
-
-void LunarAtlasTracker::clearLock()
-{
-    impl_->anchorSmall.release();
-    impl_->hasAnchor = false;
-    impl_->autoSolveAttempted = false;
-    impl_->badAnchorSamples = 0;
-    impl_->goodAnchorSamples = 0;
-    impl_->lastDriftDx = impl_->lastDriftDy = 0.0;
-    if (state_ == AtlasTrackState::Locked)
-        state_ = AtlasTrackState::Settling;
-    impl_->hasSteadyStart = false;
     canIdentify_ = false;
 }
 
@@ -1339,11 +1324,6 @@ std::vector<FramePtr> LunarAtlasTracker::bufferedFrames() const
     return {impl_->buffer.begin(), impl_->buffer.end()};
 }
 
-FramePtr LunarAtlasTracker::latestFrame() const
-{
-    return impl_->buffer.empty() ? FramePtr{} : impl_->buffer.back();
-}
-
 AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::steady_clock::time_point now)
 {
     AtlasTrackUpdate upd;
@@ -1396,7 +1376,6 @@ AtlasTrackUpdate LunarAtlasTracker::onFrame(const FramePtr& frame, std::chrono::
     }
 
     impl_->prevSmall = curSmall;
-    impl_->prevScale = scale;
     impl_->prevTime = now;
     impl_->hasPrev = true;
     impl_->history.push_back({curSmall, now});
@@ -1661,9 +1640,8 @@ QImage renderLunarAtlasOverlayImage(const QImage& baseImage,
     QPainter painter(&canvas);
     painter.drawImage(0, 0, baseImage);
 
-    // Draw a crisp, non-dimmed copy of the live overlay without transient hover/selection highlights.
+    // Draw a crisp copy of the live overlay without transient hover/selection highlights.
     LunarAtlasOverlay clean = overlay;
-    clean.dimmed = false;
     clean.hoveredIndex = -1;
     clean.selectedIndex = -1;
     paintLunarAtlasOverlay(painter, QRectF(0.0, 0.0, static_cast<double>(w), static_cast<double>(h)),

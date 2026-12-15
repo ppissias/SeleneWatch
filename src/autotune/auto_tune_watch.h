@@ -152,7 +152,6 @@ private:
     uint64_t lastIndex_{0};
     bool haveLast_{false};
     double interval_{0};
-    bool settledOnce_{false};
     bool changed_{false};
     std::chrono::steady_clock::time_point lastNotice_{};
     // FlashCheck.

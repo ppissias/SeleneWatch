@@ -1278,6 +1278,11 @@ void SessionRecordTest::nightlyReportShowsSetupStreamHealthTimelapseAndMultiHour
         out << "2026-11-26T01:00:00.000Z guide_config mount=\"ASCOM EQMod\" calibrated=yes "
                "west_px_per_s=12.500,-0.400 north_px_per_s=0.300,12.200 tolerance_px=8.0 give_up_px=30.0 "
                "gain=0.7 max_pulse_ms=1000 settle_s=0.5\n";
+        // Mixed log: calibration pulses must stay excluded from guide pulse count and duration.
+        out << "2026-11-26T00:59:10.000Z guide_pulse purpose=calibration direction=West ms=500 estimate=+0.00,+0.00 found=+6.25,-0.20\n";
+        out << "2026-11-26T00:59:20.000Z guide_pulse purpose=calibration direction=East ms=500 estimate=+0.00,+0.00 found=-6.25,+0.20\n";
+        out << "2026-11-26T00:59:30.000Z guide_pulse purpose=calibration direction=North ms=500 estimate=+0.00,+0.00 found=+0.15,+6.10\n";
+        out << "2026-11-26T00:59:40.000Z guide_pulse purpose=calibration direction=South ms=500 estimate=+0.00,+0.00 found=-0.15,-6.10\n";
         const qint64 baseMs = QDateTime::fromString("2026-11-26T01:00:00.000Z", Qt::ISODateWithMs).toMSecsSinceEpoch();
         for (int s = 0; s < 25200; ++s)
         {
@@ -1326,10 +1331,11 @@ void SessionRecordTest::nightlyReportShowsSetupStreamHealthTimelapseAndMultiHour
     QVERIFY(html.contains("Processing near capacity"));
     QVERIFY(html.contains("Processing warning ended"));
 
-    // Guiding config, stats, and multi-hour bounded SVG chart.
+    // Guiding config, stats (excluding calibration pulses), and multi-hour bounded SVG chart.
     QVERIFY(html.contains("ASCOM EQMod"));
     QVERIFY(html.contains("8.0 px (give up 30.0 px)"));
     QVERIFY(html.contains("25140 locked, 60 lost"));
+    QVERIFY(html.contains("83 (9960 ms total)"));
     QVERIFY(html.contains("Lock losses</th><td class='warn'>1</td>"));
     QVERIFY(html.contains("<div class='guideChart'><svg"));
     const qsizetype svgStart = html.indexOf("<div class='guideChart'><svg");

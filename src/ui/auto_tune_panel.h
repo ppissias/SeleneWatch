@@ -115,7 +115,6 @@ public:
         bool minPatchWarning{false}; // Highlight in amber when Minimum patch exceeds footprint.
     };
 
-    [[nodiscard]] PointWidthMode pointWidthMode() const;
     [[nodiscard]] double seeingArcsec() const;
     void setSeeingArcsec(double arcsec);
     void setSharpnessState(const SharpnessState& state);

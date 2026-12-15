@@ -1187,8 +1187,6 @@ const std::vector<DetectionSummary>& FlashDetector::candidates() const { return 
 const DetectionSummary& FlashDetector::strongestPatch() const { return strongest_; }
 
 bool FlashDetector::firing() const { return summary_.firing; }
-int FlashDetector::lastBrightCount() const { return summary_.brightPixels; }
-uint64_t FlashDetector::onsetFrameIndex() const { return summary_.onsetFrameIndex; }
 const DetectionSummary& FlashDetector::summary() const { return summary_; }
 DetectionView FlashDetector::view() const
 {

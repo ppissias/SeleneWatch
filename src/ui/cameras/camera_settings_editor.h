@@ -62,7 +62,6 @@ public:
     CameraSettingsEditor(int widthStep,int heightStep,QWidget* parent);
     CameraSettingsEditor(RoiConstraints constraints,QWidget* parent);
     void setRoiConstraints(const RoiConstraints& constraints);
-    [[nodiscard]] RoiConstraints roiConstraints() const { return constraints_; }
     void showGeometry(int sensorWidth,int sensorHeight,const std::vector<PixelFormat>& formats,
         const std::vector<int>& bins,const CameraGeometry& geometry);
     CameraGeometry requestedGeometry() const;

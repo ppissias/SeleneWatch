@@ -221,12 +221,6 @@ RecordingWriter::Status RecordingWriter::status() const
     return status_;
 }
 
-bool RecordingWriter::active() const
-{
-    std::lock_guard lock(mutex_);
-    return accepting_;
-}
-
 void RecordingWriter::setFreeSpace(FreeSpace freeSpace)
 {
     std::lock_guard lock(mutex_);

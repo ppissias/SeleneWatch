@@ -154,7 +154,7 @@ struct ClipSpan
 };
 
 // Puts consecutive clips, given in order of their first trigger, together
-// when they show one event: a clip that starts within 2 s of the end of a
+// when they show one event: a clip that starts within 1 s of the end of a
 // clip that was cut continues it; and a clip that starts within 60 s of the
 // event's last trigger joins it when all their triggers advance along one
 // straight line and none of the new clip's leave it. Each event is the

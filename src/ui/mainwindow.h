@@ -744,7 +744,6 @@ private:
     double lunarAtlasDriftDy_{0.0};
     double lunarAtlasRenderedDriftDx_{0.0};
     double lunarAtlasRenderedDriftDy_{0.0};
-    bool lunarAtlasDimmed_{false};
     bool lunarAtlasOverlayHidden_{false};
     int lunarAtlasHoveredIndex_{-1};
     int lunarAtlasSelectedIndex_{-1};

@@ -68,8 +68,6 @@ inline void paintLunarAtlasOverlay(QPainter& painter, const QRectF& displayRect,
     painter.save();
     painter.setClipRect(clipRect);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    if (atlas.dimmed)
-        painter.setOpacity(0.28);
 
     // 1. Optional 15-degree selenographic lat/lon grid.
     if (atlas.filter.showGrid)

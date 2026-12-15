@@ -621,7 +621,7 @@ void DetectionTest::rearmingStartsANewWideEpisode()
         QVERIFY(!observe(detector, flat(2, value)));
         detector.rearm();
         QVERIFY(observe(detector, flat(3, value)));
-        QCOMPARE(detector.onsetFrameIndex(), uint64_t{3});
+        QCOMPARE(detector.summary().onsetFrameIndex, uint64_t{3});
         QVERIFY(!observe(detector, flat(4, value)));
     }
 }
@@ -962,7 +962,7 @@ void DetectionTest::aLaterPatchTriggersWhileAnotherStaysActive()
     Frame later=flat(2); patch(later,5,5,3,50); patch(later,40,25,3,20);
     QVERIFY(observe(detector,later));
     QCOMPARE(detector.summary().peakX,40);
-    QCOMPARE(detector.onsetFrameIndex(),uint64_t{2});
+    QCOMPARE(detector.summary().onsetFrameIndex,uint64_t{2});
     QVERIFY(!observe(detector,later));
 }
 
@@ -976,7 +976,7 @@ void DetectionTest::unrelatedPatchesCannotConfirmEachOther()
     QVERIFY(!observe(detector,next));
     next.frameIndex=3;
     QVERIFY(observe(detector,next));
-    QCOMPARE(detector.onsetFrameIndex(),uint64_t{2});
+    QCOMPARE(detector.summary().onsetFrameIndex,uint64_t{2});
 }
 
 // Feature-75: the detector lists each frame's passing patches. A patch that
@@ -1141,7 +1141,7 @@ void DetectionTest::aDroppedFrameBreaksPendingConfirmation()
     Frame f=flat(1); patch(f,5,5,3,20); QVERIFY(!observe(detector,f));
     f.frameIndex=3; QVERIFY(!observe(detector,f));
     f.frameIndex=4; QVERIFY(observe(detector,f));
-    QCOMPARE(detector.onsetFrameIndex(),uint64_t{3});
+    QCOMPARE(detector.summary().onsetFrameIndex,uint64_t{3});
 }
 
 void DetectionTest::aNewWeakerCandidateDoesNotReplaceTheStrongestPeak()
@@ -1322,7 +1322,7 @@ void DetectionTest::settingsAffectTheNextFrame()
     QVERIFY(!observe(persistent,flash));
     flash.frameIndex = 3;
     QVERIFY(observe(persistent,flash));
-    QCOMPARE(persistent.onsetFrameIndex(), uint64_t{2});
+    QCOMPARE(persistent.summary().onsetFrameIndex, uint64_t{2});
     persistent.setSettings({4, 8, 400, true});
     flash.frameIndex = 4;
     QVERIFY(!observe(persistent,flash));

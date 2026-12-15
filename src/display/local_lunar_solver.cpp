@@ -1513,7 +1513,6 @@ try
 
     // Render tangent-plane North-up shaded NASA LRO/LOLA close-up thumbnail.
     const double spanKm = std::clamp(diameterKm > 0.0 ? diameterKm * 2.2 : 80.0, 60.0, 420.0);
-    out.imageSpanKm = spanKm;
 
     const float awScale = static_cast<float>((data->albedo.cols - 1) / (kNearsideLonMax - kNearsideLonMin));
     const float ahScale = static_cast<float>((data->albedo.rows - 1) / 180.0);

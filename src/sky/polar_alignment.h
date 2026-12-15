@@ -5,8 +5,8 @@
 
 #include <span>
 
-// Immutable snapshot of a manual plan. Angles in degrees, east longitude
-// positive. A positive step is west about the mechanical RA axis.
+// Immutable snapshot of a polar-alignment plan. Angles in degrees, east
+// longitude positive. A positive step is west about the mechanical RA axis.
 struct PolarPlan
 {
     double latitude, longitude;
@@ -74,8 +74,9 @@ struct PolarPath
 // A point on the great circle from pole home (fraction 0) to view 1
 // (fraction 1). The run checks the home position and its route with it.
 [[nodiscard]] SkyDirection poleHomeField(const PolarPlan& plan, double fraction);
-// Simulator approach from the visible pole. Angles in degrees, west positive.
-// No usable command when the plan or swept sight lines fail validation.
+// Approach from the visible pole (used by the mount sequence and simulator
+// test path). Angles in degrees, west positive. No usable command when the
+// plan or swept sight lines fail validation.
 struct PolarDeparture
 {
     QString problem;

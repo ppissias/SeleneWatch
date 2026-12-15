@@ -686,12 +686,6 @@ void AutoTunePanel::setCheckResult(const QString& text, std::optional<bool> caug
     checkResult_->setVisible(!text.isEmpty());
 }
 
-AutoTunePanel::PointWidthMode AutoTunePanel::pointWidthMode() const
-{
-    const int id = widthModeGroup_->checkedId();
-    return id < 0 ? PointWidthMode::Off : static_cast<PointWidthMode>(id);
-}
-
 double AutoTunePanel::seeingArcsec() const { return seeing_->value(); }
 
 void AutoTunePanel::setSeeingArcsec(double arcsec)

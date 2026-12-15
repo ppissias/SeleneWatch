@@ -46,7 +46,6 @@ public:
     void setDragMode(DragMode mode);
     [[nodiscard]] DragMode dragMode() const { return dragMode_; }
     void setPixelSelectionEnabled(bool enabled);
-    [[nodiscard]] bool pixelSelectionEnabled() const { return pixelSelectionEnabled_; }
     // Lunar Atlas inspect mode: left-clicks inspect features (markers, rings, or
     // label pills) via atlasInspectClicked without leaving a test-flash crosshair.
     void setAtlasInspectMode(bool enabled);

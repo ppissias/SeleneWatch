@@ -14,7 +14,7 @@
 enum class ShiftMode { Off, Integer, Subpixel };
 
 // Per-frame stabilization shift, estimator state, and visual lock bounds passed
-// from FrameStabilizer into FlashDetector::observe() without altering raw pixels.
+// from FrameStabilizer into FlashDetector::analyze() without altering raw pixels.
 struct FrameShift
 {
     ShiftMode mode{ShiftMode::Off};
@@ -116,8 +116,6 @@ public:
     [[nodiscard]] int framePatchesOmitted() const { return framePatchesOmitted_; }
 
     [[nodiscard]] bool firing() const;
-    [[nodiscard]] int lastBrightCount() const;
-    [[nodiscard]] uint64_t onsetFrameIndex() const;
     [[nodiscard]] const DetectionSummary& summary() const;
     [[nodiscard]] DetectionView view() const;
     // Before updateReference: reuses the caller's charged buffer for this

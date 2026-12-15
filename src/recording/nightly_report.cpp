@@ -381,13 +381,12 @@ struct GuidingSummary
     double gain{0};
     int maxPulseMs{0};
     double settleS{0};
-    double speedPxPerFrame{0};
 
     qint64 firstOffsetMs{0}, lastOffsetMs{0};
     uint64_t validSamples{0}, lostSamples{0};
     double sumDx2{0}, sumDy2{0}, sumR2{0};
     double maxAbsDx{0}, maxAbsDy{0}, maxR{0};
-    uint64_t guidePulses{0}, calibrationPulses{0};
+    uint64_t guidePulses{0};
     uint64_t totalGuidePulseMs{0};
     uint64_t lockLosses{0};
 
@@ -442,7 +441,6 @@ GuidingSummary inspectGuiding(const QString& filePath)
                 if (const QString v = field(line, "gain"); !v.isEmpty()) g.gain = v.toDouble();
                 if (const QString v = field(line, "max_pulse_ms"); !v.isEmpty()) g.maxPulseMs = v.toInt();
                 if (const QString v = field(line, "settle_s"); !v.isEmpty()) g.settleS = v.toDouble();
-                if (const QString v = field(line, "speed_px_per_frame"); !v.isEmpty()) g.speedPxPerFrame = v.toDouble();
             }
             else if (kind == "guide_calibration")
             {
@@ -452,12 +450,9 @@ GuidingSummary inspectGuiding(const QString& filePath)
             }
             else if (kind == "guide_pulse")
             {
-                if (field(line, "purpose") == "calibration") ++g.calibrationPulses;
-                else
-                {
-                    ++g.guidePulses;
-                    g.totalGuidePulseMs += static_cast<uint64_t>(std::max(0, field(line, "ms").toInt()));
-                }
+                if (field(line, "purpose") == "calibration") continue;
+                ++g.guidePulses;
+                g.totalGuidePulseMs += static_cast<uint64_t>(std::max(0, field(line, "ms").toInt()));
             }
             else if (kind == "guide_state")
             {

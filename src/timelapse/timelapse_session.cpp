@@ -586,17 +586,6 @@ TimelapseStatus TimelapseSession::status() const
     return status_;
 }
 
-void TimelapseSession::postStatus()
-{
-    if (!config_.statusChanged || !context_) return;
-    TimelapseStatus snap;
-    {
-        std::lock_guard lock(mutex_);
-        snap = status_;
-    }
-    postStatusSnapshot(std::move(snap));
-}
-
 void TimelapseSession::postStatusSnapshot(TimelapseStatus snap) const
 {
     if (!config_.statusChanged || !context_) return;

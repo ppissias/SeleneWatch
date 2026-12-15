@@ -419,26 +419,6 @@ QString findFfmpegExecutable()
     return "ffmpeg";
 }
 
-bool encodeImagesWithFfmpeg(const std::vector<QImage>& frames,
-    const QString& mp4Path,
-    const QString& gifPath,
-    int fps,
-    QString& error,
-    std::atomic<bool>* cancel)
-{
-    if (frames.empty())
-    {
-        error = "no frames to encode";
-        return false;
-    }
-    return encodeStreamWithFfmpeg(
-        static_cast<int>(frames.size()),
-        [&frames](int i, QString&) -> QImage { return frames[static_cast<size_t>(i)]; },
-        frames.front().width(),
-        frames.front().height(),
-        mp4Path, gifPath, fps, error, cancel);
-}
-
 bool encodeEventPreviewGif(const std::vector<QImage>& frames,
     const QString& gifPath,
     const EventPreviewGifOptions& options,

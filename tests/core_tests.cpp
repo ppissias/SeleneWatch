@@ -1219,7 +1219,7 @@ void FlashDetectorTest::markerAloneNeverFires()
     {
         QVERIFY(!observe(detector,*painted(index, false)));
         QVERIFY(!detector.firing());
-        maxRising = std::max(maxRising, detector.lastBrightCount());
+        maxRising = std::max(maxRising, detector.summary().brightPixels);
     }
     QVERIFY(maxRising < DetectionSettings{}.minPixels);
 }
@@ -1234,12 +1234,12 @@ void FlashDetectorTest::runFiresOnceOnItsSecondFrame()
 
     QVERIFY(!observe(detector,*painted(4, true)));
     QVERIFY(!detector.firing());
-    QVERIFY(detector.lastBrightCount() >= DetectionSettings{}.minPixels);
-    QCOMPARE(detector.onsetFrameIndex(), static_cast<uint64_t>(4));
+    QVERIFY(detector.summary().brightPixels >= DetectionSettings{}.minPixels);
+    QCOMPARE(detector.summary().onsetFrameIndex, static_cast<uint64_t>(4));
 
     QVERIFY(observe(detector,*painted(5, true)));
     QVERIFY(detector.firing());
-    QCOMPARE(detector.onsetFrameIndex(), static_cast<uint64_t>(4));
+    QCOMPARE(detector.summary().onsetFrameIndex, static_cast<uint64_t>(4));
 
     // Later frames of the same run are the same candidate.
     QVERIFY(!observe(detector,*painted(6, true)));
@@ -1252,7 +1252,7 @@ void FlashDetectorTest::runFiresOnceOnItsSecondFrame()
     QVERIFY(!detector.firing());
     QVERIFY(!observe(detector,*painted(9, true)));
     QVERIFY(observe(detector,*painted(10, true)));
-    QCOMPARE(detector.onsetFrameIndex(), static_cast<uint64_t>(9));
+    QCOMPARE(detector.summary().onsetFrameIndex, static_cast<uint64_t>(9));
 }
 
 void FlashDetectorTest::oneFrameSpotDoesNotFire()
@@ -1264,7 +1264,7 @@ void FlashDetectorTest::oneFrameSpotDoesNotFire()
     }
 
     QVERIFY(!observe(detector,*painted(2, true)));
-    QVERIFY(detector.lastBrightCount() >= DetectionSettings{}.minPixels);
+    QVERIFY(detector.summary().brightPixels >= DetectionSettings{}.minPixels);
 
     QVERIFY(!observe(detector,*painted(3, false)));
     QVERIFY(!detector.firing());
@@ -1286,12 +1286,12 @@ void FlashDetectorTest::mono16FramesFireLikeMono8()
 
         QVERIFY(!observe(mono8,*painted(4, true)));
         QVERIFY(!observe(mono16,*paintedMono16(4, true, alignment)));
-        QCOMPARE(mono16.lastBrightCount(), mono8.lastBrightCount());
-        QVERIFY(mono16.lastBrightCount() >= DetectionSettings{}.minPixels);
+        QCOMPARE(mono16.summary().brightPixels, mono8.summary().brightPixels);
+        QVERIFY(mono16.summary().brightPixels >= DetectionSettings{}.minPixels);
 
         QVERIFY(observe(mono16,*paintedMono16(5, true, alignment)));
         QVERIFY(mono16.firing());
-        QCOMPARE(mono16.onsetFrameIndex(), static_cast<uint64_t>(4));
+        QCOMPARE(mono16.summary().onsetFrameIndex, static_cast<uint64_t>(4));
     }
 }
 
@@ -1307,7 +1307,7 @@ void FlashDetectorTest::rgbFramesFireLikeMono8()
     }
     QVERIFY(!observe(mono8,*painted(4, true)));
     QVERIFY(!observe(rgb,*paintedRgb(4, true)));
-    QCOMPARE(rgb.lastBrightCount(), mono8.lastBrightCount());
+    QCOMPARE(rgb.summary().brightPixels, mono8.summary().brightPixels);
     QVERIFY(observe(rgb,*paintedRgb(5, true)));
 }
 

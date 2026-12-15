@@ -181,7 +181,6 @@ private:
     bool writeRawSer(BurstJob& job, QString& error);
     void finalizeSession(const std::string& reason);
     [[nodiscard]] bool writeMetadataLog(const QString& reason, const std::vector<QString>& skippedLogs) const;
-    void postStatus();
     void postStatusSnapshot(TimelapseStatus snap) const;
     void refreshWarningTextLocked();
     [[nodiscard]] bool budgetHasRoomFor(size_t bytes) const;
@@ -223,7 +222,7 @@ private:
     std::vector<RawBurstFrame> currentHeap_; // Min-heap by sharpness
     size_t currentBurstBytes_{0};
 
-    // Shared queue (depth-1 pending slot) and status.
+    // Shared queue (depth-1 pending slot), status, and skip tracking (protected by mutex_).
     mutable std::mutex mutex_;
     std::condition_variable_any cv_;
     std::condition_variable doneCv_;
@@ -238,6 +237,8 @@ private:
     std::string stopReason_;
     std::chrono::milliseconds stackDelay_{0};
     std::function<void(int)> beforeStackForTests_;
+    int consecutiveSkips_{0};           // Protected by mutex_ (source increments, worker reads/clears)
+    std::vector<QString> skippedLogs_;  // Protected by mutex_ (collector also appends)
 
     // Worker-only session state.
     QString sessionDir_;
@@ -246,9 +247,7 @@ private:
     QRect commonOverlap_;
     double baselineQuality_{0};
     std::vector<double> qualityHistory_;
-    int consecutiveSkips_{0};
     std::vector<StackLogEntry> stackLogs_;
-    std::vector<QString> skippedLogs_;  // Protected by mutex_ (collector also appends)
     std::vector<QString> problemLogs_;  // Worker-only: raw SER failures, discarded bursts, errors
 
     // Warning detail messages protected by mutex_.

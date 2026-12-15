@@ -145,8 +145,7 @@ struct BrightnessMatch
     double offset{0.0};
 };
 
-// Measures foreground target brightness, contrast span, and auto-stretch black/white quantiles.
-[[nodiscard]] double measureTargetBrightness(const FitsImage& image);
+// Measures contrast span, clear reference selection, brightness matching, and auto-stretch black/white quantiles.
 [[nodiscard]] StackBrightnessStats measureStackBrightnessStats(const FitsImage& image,
     const QRect& crop = {});
 [[nodiscard]] int selectClearReferenceStack(const std::vector<double>& qualityScores,

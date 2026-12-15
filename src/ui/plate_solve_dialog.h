@@ -15,8 +15,8 @@ class QLabel;
 class QPushButton;
 class QTimer;
 
-// One automatic capture in the manual assistant. The result is published
-// only after any temporary exposure has been restored.
+// One automatic capture in the polar-alignment assistant. The result is
+// published only after any temporary exposure has been restored.
 struct PolarCapture
 {
     std::optional<StarPosition> hint;
