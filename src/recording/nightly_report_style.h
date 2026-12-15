@@ -82,6 +82,11 @@ footer{border-top:1px solid var(--line);padding-top:10px;font-size:.86rem}[hidde
 
 // Nightly-report-only styles layered on top of reportBaseCss.
 constexpr auto reportNightlyCss = R"CSS(
+.flashFilters{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 12px}
+.flashFilters button{cursor:pointer;padding:7px 12px;border-radius:8px}
+.flashFilters b{margin-left:6px;font-variant-numeric:tabular-nums}
+.flashFilters button:hover{border-color:var(--accent)}
+.flashFilters button[aria-pressed=true]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
 .ruler{position:relative;background:var(--line);height:16px;margin:14px 6px 6px;border-radius:3px}
 .ruler a{position:absolute;top:-3px;bottom:-3px;width:4px;background:var(--accent);transform:translateX(-50%)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px;align-items:start}article{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;scroll-margin:12px}
@@ -104,10 +109,13 @@ ol.clips{padding-left:20px;margin:6px 0}ol.clips>li{margin:10px 0;padding-top:8p
 constexpr auto reportNightlyScriptBody = R"JS(
 const cards=[...document.querySelectorAll('article')];
 const filter=document.querySelector('#filter');
-if(filter){
-  const tags=new Set(cards.flatMap(c=>c.dataset.tags.split('|').filter(Boolean)));
-  const confidence=document.querySelector('#confidence');
-  for(const tag of [...tags].sort()) if(!confidence||tag!=='high-confidence candidate') filter.add(new Option(tag,tag));
+const views=[...document.querySelectorAll('.flashFilters button')];
+if(filter||views.length){
+  if(filter){
+    const tags=new Set(cards.flatMap(c=>c.dataset.tags.split('|').filter(Boolean)));
+    for(const tag of [...tags].sort()) filter.add(new Option(tag,tag));
+  }
+  let selected='';
   const toggleAll=document.querySelector('#toggleAllGifs');
   function setCardGif(c,show){
     const box=c.querySelector('.cardGif'),btn=c.querySelector('.gifToggle');
@@ -125,22 +133,27 @@ if(filter){
     toggleAll.setAttribute('aria-pressed',String(allOpen));
     toggleAll.textContent=allOpen?'Hide all GIFs':'Play all GIFs';
   }
-  function update(){
+  function update(value){
+    selected=value;
+    if(filter)filter.value=value;
+    for(const b of views)b.setAttribute('aria-pressed',String(b.value===value));
     let shown=0;
     for(const c of cards){
-      const cardTags=c.dataset.tags.split('|');
-      c.hidden=confidence && confidence.checked ? !cardTags.includes('high-confidence candidate') :
-        !!filter.value&&!cardTags.includes(filter.value);
+      const categories=filter?c.dataset.tags.split('|'):c.dataset.views.split(' ');
+      c.hidden=!!value&&!categories.includes(value);
       if(!c.hidden)shown++;
     }
     for(const g of document.querySelectorAll('.groupBlock'))g.hidden=![...g.querySelectorAll('article')].some(c=>!c.hidden);
-    for(const d of document.querySelectorAll('details.folded'))if(filter.value&&[...d.querySelectorAll('article')].some(c=>!c.hidden))d.open=true;
+    for(const d of document.querySelectorAll('details.folded')){
+      d.hidden=![...d.querySelectorAll('article')].some(c=>!c.hidden);
+      if(value&&!d.hidden)d.open=true;
+    }
     document.querySelector('#count').textContent=shown+' of '+cards.length+' events';
     syncToggleAll();
   }
-  document.querySelectorAll('.ruler a').forEach(a=>a.onclick=()=>{filter.value='';if(confidence)confidence.checked=false;update();
+  document.querySelectorAll('.ruler a').forEach(a=>a.onclick=()=>{update('');
     const folded=document.querySelector(a.getAttribute('href'))?.closest('details.folded');if(folded)folded.open=true;});
-  for(const b of document.querySelectorAll('.kindFilter')) b.onclick=()=>{filter.value=b.value;if(confidence)confidence.checked=false;update();};
+  for(const b of [...views,...document.querySelectorAll('.kindFilter')])b.onclick=()=>update(b.value);
   for(const c of cards){
     const btn=c.querySelector('.gifToggle');
     if(btn)btn.onclick=()=>{setCardGif(c,c.querySelector('.cardGif').hidden);syncToggleAll();};
@@ -151,8 +164,30 @@ if(filter){
     vis.forEach(c=>setCardGif(c,openNext));
     syncToggleAll();
   };
-  if(confidence) confidence.onchange=()=>{filter.value='';update();};
-  filter.onchange=()=>{if(confidence)confidence.checked=false;update();};update();
+  if(filter){
+    filter.onchange=()=>update(filter.value);
+    // On Back the browser can restore the select after scripts have run.
+    window.addEventListener('pageshow',()=>setTimeout(()=>update(filter.value),0));
+  }else{
+    // Keep the view on this history entry only. A second tab or another
+    // night should start with its own selection. Local files work offline.
+    const details=[...document.querySelectorAll('details')];
+    function remember(){
+      const open=details.flatMap((d,i)=>d.open?[i]:[]);
+      history.replaceState({view:selected,open,y:window.scrollY},'');
+    }
+    document.addEventListener('click',e=>{if(e.target.closest('a[href]'))remember();});
+    window.addEventListener('pagehide',remember);
+    window.addEventListener('pageshow',()=>{
+      const saved=history.state;
+      if(!saved||!views.some(b=>b.value===saved.view))return;
+      update(saved.view);
+      const open=new Set(saved.open);
+      details.forEach((d,i)=>d.open=open.has(i));
+      setTimeout(()=>window.scrollTo({top:saved.y,behavior:'instant'}),0);
+    });
+  }
+  update(filter?filter.value:'');
   const briefGifs=cards.filter(c=>c.dataset.tags.split('|').includes('brief')&&c.querySelector('.cardGif'));
   if(briefGifs.length>0&&briefGifs.length<=20){briefGifs.forEach(c=>setCardGif(c,true));syncToggleAll();}
 }

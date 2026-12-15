@@ -539,6 +539,8 @@ struct Event
 {
     std::vector<size_t> clips;
     ClipDescription description;
+    QStringList tags;
+    QStringList flashViews; // Multiple matches share a single card.
     // The clip whose trigger was strongest, for the picture.
     size_t shown{0};
 };
@@ -635,6 +637,38 @@ QStringList tagsOf(const Clip& clip)
     return tags;
 }
 
+// Feature-83. A moving event and a trigger on a fitted track are different
+// measurements of a crossing. Independent flashes can share that event.
+QStringList flashViewsOf(const Event& event)
+{
+    QStringList views;
+    if (event.tags.contains("high-confidence candidate")) views << "high";
+    if (event.tags.contains("review neighbouring light")) views << "review";
+    if (event.description.group == ClipGroup::Moving || event.tags.contains("moving track")) views << "moving";
+    if (views.isEmpty()) views << "other";
+    return views;
+}
+
+void flashFilters(QTextStream& out, const std::vector<Event>& events)
+{
+    out << "<p class='hint'>An event can include a crossing and a separate flash. "
+           "A trigger marks the start of a detection. A light followed across many frames can have one trigger.</p>"
+           "<div class='flashFilters' role='group' aria-label='Filter lunar events'>";
+    const auto button = [&](const QString& key, const QString& title, const QString& hint) {
+        const auto count = std::count_if(events.begin(), events.end(), [&](const Event& ev) {
+            return key.isEmpty() || ev.flashViews.contains(key);
+        });
+        out << "<button type='button' value='" << key << "' aria-pressed='" << (key.isEmpty() ? "true" : "false")
+            << "' title='" << h(hint) << "'>" << title << " <b>" << count << "</b></button>";
+    };
+    button({}, "All events", "Every event, counted once.");
+    button("high", "High confidence", "A strong candidate with at least 4σ in a Moon-aligned neighbour. Independent confirmation is still needed.");
+    button("review", "Review neighbouring light", "Inspect fainter or uncertain light before or after a hit. Check the sensor warnings too.");
+    button("moving", "Moving objects", "Motion measured across the event or a trigger on a fitted track.");
+    button("other", "Other events", "Events outside the three selections above, including those with limited evidence.");
+    out << "</div>";
+}
+
 // Feature-79: an event whose every labelled flash trigger looks like a sensor
 // hit is folded away; one with a strong candidate is shown first.
 enum class SpotRank { Strong, Plain, SensorHit };
@@ -724,20 +758,24 @@ void card(QTextStream& out, const QDir& root, const QList<Clip>& clips, const st
     const Clip& shown = clips[static_cast<qsizetype>(event.shown)];
     const QString gifPath = shown.path + "/04_event_preview.gif";
     const bool hasGif = QFileInfo::exists(root.filePath(gifPath));
-    QStringList tags{groupName(event.description.group)};
-    for (size_t c : event.clips) tags << tagsOf(clips[static_cast<qsizetype>(c)]);
-    tags.removeDuplicates();
-    out << "<article id='event-" << index << "' data-tags=\"" << h(tags.join('|')) << "\">"
-        << picture(root, shown);
+    out << "<article id='event-" << index << "' data-tags=\"" << h(event.tags.join('|')) << "\"";
+    if (!event.flashViews.isEmpty()) out << " data-views='" << event.flashViews.join(' ') << "'";
+    out << ">" << picture(root, shown);
     if (hasGif)
         out << "<div class='cardGif' hidden><img alt='Animated event preview' data-src='" << url(gifPath) << "'></div>";
     out << "<div class='body'><div class='row'><h3>" << h(timeOf(first).isEmpty() ? first.name : readableTime(timeOf(first)))
         << "</h3>";
     if (hasGif)
         out << "<div class='actions'><button class='gifToggle' type='button' aria-pressed='false' title='Play or hide animated event preview'>▶ Play GIF</button></div>";
-    out << "</div>"
-        << "<p class='facts'>" << badge(event.description.group) << h(event.description.facts) << "</p>";
-    for (const auto& tag : tags.mid(1)) out << "<span class='tag'>" << h(tag) << "</span> ";
+    out << "</div><p class='facts'>";
+    if (event.flashViews.isEmpty()) out << badge(event.description.group);
+    else if (event.flashViews.contains("moving")) out << "<span class='badge moving'>Moving object</span>";
+    out << h(event.description.facts) << "</p>";
+    for (const auto& tag : event.tags.mid(1))
+    {
+        if (!event.flashViews.isEmpty() && tag == "moving track") continue;
+        out << "<span class='tag'>" << h(tag) << "</span> ";
+    }
     if (event.clips.size() == 1)
     {
         clipDetails(out, root, first, false);
@@ -841,6 +879,9 @@ QString writeNightlyReport(const QString& folder, QString& error)
                 clip.spotLabels << label;
             }
         }
+        event.tags << groupName(event.description.group);
+        for (size_t c : members) event.tags << tagsOf(clips[static_cast<qsizetype>(c)]);
+        event.tags.removeDuplicates();
         events.push_back(std::move(event));
     }
     QMap<ClipGroup, int> counts;
@@ -958,6 +999,10 @@ QString writeNightlyReport(const QString& folder, QString& error)
     QDir parent = root;
     parent.cdUp();
     const QString targetName = parent.dirName();
+    const bool flashReport = !shadowsOnly && (hasFlashWatch || targetName.compare("moon", Qt::CaseInsensitive) == 0
+        || std::any_of(clips.begin(), clips.end(), [](const Clip& clip) { return clip.info.value("mode") == "moon"; }));
+    if (flashReport)
+        for (Event& event : events) event.flashViews = flashViewsOf(event);
     const QString first = j.starts.isEmpty() ? root.dirName() : j.starts.front().section(' ',0,0);
     const QString label = betweenBursts ? "Time-lapse transit" : targetName.compare("sky", Qt::CaseInsensitive) == 0 ? "Sky" :
         targetName.compare("moon", Qt::CaseInsensitive) == 0
@@ -985,7 +1030,10 @@ QString writeNightlyReport(const QString& folder, QString& error)
             if (counts.value(group))
                 parts << "<a href='#group-" + groupName(group) + "'>" + QString::number(counts.value(group)) + " " + groupName(group) + "</a>";
         out << "<p class='summary'>" << events.size() << (events.size() == 1 ? " event" : " events") << " in " << clips.size()
-            << (clips.size() == 1 ? " clip" : " clips") << ": " << parts.join(" · ") << "</p>";
+            << (clips.size() == 1 ? " clip" : " clips");
+        if (flashReport) out << " · <a href='#findings'>Browse events</a>";
+        else out << ": " << parts.join(" · ");
+        out << "</p>";
     }
     // Feature-79: the clock at the top. A flash needs a second observer at
     // the same moment, so an unchecked clock is said first, not buried.
@@ -1206,53 +1254,61 @@ QString writeNightlyReport(const QString& folder, QString& error)
     if (clips.isEmpty()) out << "<p>No saved clips for this watch.</p>";
     else
     {
-        out << "<p class='hint'>Each clip is grouped by what was measured, not by what the object was. Consecutive clips "
-               "of one crossing, or of activity that went on past a clip's length, are shown as one event.</p><p class='kinds'>";
-        for (ClipGroup group : kGroupOrder)
-            if (counts.value(group))
-                out << "<button class='kindFilter' value='" << groupName(group) << "'>" << groupTitle(group) << " <b>"
-                    << counts.value(group) << "</b></button> ";
+        if (flashReport)
+        {
+            flashFilters(out, events);
+            out << "<div class='tools'>";
+        }
+        else
+        {
+            out << "<p class='hint'>Each clip is grouped by what was measured, not by what the object was. Consecutive clips "
+                   "of one crossing, or of activity that went on past a clip's length, are shown as one event.</p><p class='kinds'>";
+            for (ClipGroup group : kGroupOrder)
+                if (counts.value(group))
+                    out << "<button class='kindFilter' value='" << groupName(group) << "'>" << groupTitle(group) << " <b>"
+                        << counts.value(group) << "</b></button> ";
+            out << "</p><div class='tools'><label>Show <select id='filter'><option value=''>All events</option></select></label>";
+        }
         const bool anyGif = std::any_of(events.begin(), events.end(), [&](const Event& ev) {
             return QFileInfo::exists(root.filePath(clips[static_cast<qsizetype>(ev.shown)].path + "/04_event_preview.gif"));
         });
-        out << "</p><div class='tools'><label>Show <select id='filter'><option value=''>All events</option></select></label>";
-        if (std::any_of(clips.begin(), clips.end(), [](const Clip& c) {
-                return std::any_of(c.info.keyBegin(), c.info.keyEnd(), [](const QString& key) {
-                    return key.startsWith("flash_support_");
-                });
-            }))
-            out << "<label title='Requires a strong stationary spot and at least 4σ in a Moon-aligned neighbour. "
-                   "Hides other events without deleting them. A single-frame flash may still be real.'>"
-                   "<input type='checkbox' id='confidence'> High-confidence candidates only</label>";
         if (anyGif) out << "<button id='toggleAllGifs' type='button' aria-pressed='false'>Play all GIFs</button>";
         out << "<span id='count' aria-live='polite'></span></div>";
-        for (ClipGroup group : kGroupOrder)
-        {
-            if (!counts.value(group)) continue;
-            out << "<div class='groupBlock' id='group-" << groupName(group) << "'><h3 class='groupTitle'>" << badge(group) << " "
-                << counts.value(group) << (counts.value(group) == 1 ? " event" : " events") << "</h3><p class='hint'>"
-                << h(groupMeaning(group)) << "</p><div class='grid'>";
-            // Feature-79: strong candidates first, then the rest, with the
-            // ones that look like sensor hits folded away but kept.
-            int folded = 0;
-            for (SpotRank rank : {SpotRank::Strong, SpotRank::Plain, SpotRank::SensorHit})
+        // The flash watch has one gallery, so a crossing found in a trigger
+        // never appears under a contradictory "Other" group heading.
+        const auto gallery = [&](std::optional<ClipGroup> group) {
+            if (group)
+                out << "<div class='groupBlock' id='group-" << groupName(*group) << "'><h3 class='groupTitle'>" << badge(*group) << " "
+                    << counts.value(*group) << (counts.value(*group) == 1 ? " event" : " events") << "</h3><p class='hint'>"
+                    << h(groupMeaning(*group)) << "</p>";
+            out << "<div class='grid'>";
+            std::vector<size_t> folded;
+            for (const SpotRank rank : {SpotRank::Strong, SpotRank::Plain, SpotRank::SensorHit})
             {
-                if (rank == SpotRank::SensorHit)
-                {
-                    for (const Event& ev : events)
-                        if (ev.description.group == group && rankOf(clips, ev.clips) == rank) ++folded;
-                    if (!folded) break;
-                    out << "</div><details class='folded'><summary>" << folded
-                        << (folded == 1 ? " event looks" : " events look") << " like a sensor hit</summary>"
-                        << "<p class='hint'>One frame only, with a streak, a second spot on the same frame, or a sensor "
-                           "pixel that fired before. Kept as recorded.</p><div class='grid'>";
-                }
                 for (size_t e = 0; e < events.size(); ++e)
-                    if (events[e].description.group == group && rankOf(clips, events[e].clips) == rank)
-                        card(out, root, clips, described, events[e], static_cast<int>(e));
+                {
+                    const Event& ev = events[e];
+                    if ((group && ev.description.group != *group) || rankOf(clips, ev.clips) != rank) continue;
+                    if (rank == SpotRank::SensorHit && (group || ev.flashViews.contains("other")))
+                        folded.push_back(e);
+                    else
+                        card(out, root, clips, described, ev, static_cast<int>(e));
+                }
             }
-            out << "</div>" << (folded ? "</details>" : "") << "</div>";
-        }
+            out << "</div>";
+            if (!folded.empty())
+            {
+                out << "<details class='folded'><summary>" << folded.size()
+                    << (folded.size() == 1 ? " event looks" : " events look") << " like a sensor hit</summary>"
+                    << "<p class='hint'>The trigger measurements explain each sensor warning. All recordings are kept.</p><div class='grid'>";
+                for (size_t e : folded) card(out, root, clips, described, events[e], static_cast<int>(e));
+                out << "</div></details>";
+            }
+            if (group) out << "</div>";
+        };
+        if (flashReport) gallery(std::nullopt);
+        else for (ClipGroup group : kGroupOrder)
+            if (counts.value(group)) gallery(group);
         out << QString::fromUtf8(reportOpenLinksHint);
     }
     if (!j.exceptions.isEmpty())

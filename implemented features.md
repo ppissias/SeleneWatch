@@ -4682,3 +4682,11 @@ Approved 15 December 2026 after a second pass of a crescent watch. The observer 
 - New flash worksheets show three frames on either side, local noise readings, the expected position, two aligned averages excluding the trigger and ordinary and high background examples. Report a rise or decay without requiring a precursor. Keep the earlier checks for optical shape, repeated pixels, simultaneous spots, motion and glare.
 - The nightly report can isolate high-confidence events. Match both checks on the same trigger. A bright neighbour alone cannot establish an impact. Stronger independent confirmation would require a second observation.
 - In the 13 December replay, 56 available clips held 87 triggers. Four were too near the frame edge for the new measurement. The three weak cases identified in the earlier investigation were found again. One had a rise and fade. None qualified as high confidence. The remaining footage was unavailable except for one additional edge trigger seen in an overlapping clip. The thresholds remain provisional.
+
+## Feature-83 — Lunar flash report filters and browser Back
+
+Approved 15 December 2026. After following Flash evidence and going Back, the browser could show the selected category while the report displayed every event. Restore the selected view, its results, expanded measurements and page position together.
+
+- Replace the lunar flash category list and confidence checkbox with five counted buttons. Start with **All events**. Offer **High confidence**, **Review neighbouring light**, **Moving objects** and **Other events**. Preserve the individual assessments and warnings in the report.
+- Show a crossing once whether motion was measured for the event, fitted to a trigger or both. Preserve a separate flash in the same event in the relevant flash selection. Keep events with neighbouring light visible even if a sensor warning would otherwise fold them away.
+- A trigger marks the start of a detection. A light followed across many frames can have just one trigger. This change affects report presentation only and retains all original evidence.

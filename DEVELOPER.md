@@ -444,6 +444,10 @@ Take up to 75 frames per side, stopping at an index gap or a layout change. Rese
 
 Only committed sheets contribute `flash_support_<n>` to `event.txt`, using the one-based worksheet number. The report joins that support to the same trigger's verdict after the event track fit. High confidence requires a strong verdict and +4σ aligned support on a complete non-test clip. The +2σ review threshold preserves sensor warnings. The report does not reread SERs. The `session_record` and `manual_capture` suites check alignment, stacking, gaps, unreliable measurements and mixed events.
 
+Feature-83 uses `flashViewsOf` in `nightly_report.cpp` to assign each lunar flash event to one or more views. Both the button counts and the single card per event use that list. Motion includes the event group and any trigger on a fitted track. An independent flash can qualify separately. Only events outside all three selections go into Other events. Keep per-trigger verdicts in the details. Sky and shadow reports keep the group controls.
+
+The offline report saves the selected view, open details and scroll position on its browser history entry. After changing the report script, open Flash evidence from a filtered result and use Back. Check the highlighted button, visible cards, count, expanded details and scroll position. The `manual_capture` suite covers overlapping views, track sources and sensor warnings.
+
 ### Meteor review
 
 Use the Release desktop executable from PowerShell with a watch folder and a **new HTML file outside that watch**. The gallery links to the local previews, event metadata and original SER files. Keep it private with the recordings.

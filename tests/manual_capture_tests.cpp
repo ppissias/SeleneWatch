@@ -178,12 +178,49 @@ private slots:
             return read(writeNightlyReport(dir.path(), error));
         };
         const auto weak = report("weak", "no");
-        QVERIFY(weak.contains("High-confidence candidates only"));
+        QVERIFY(weak.contains("High confidence <b>0</b>"));
+        QVERIFY(weak.contains("Review neighbouring light <b>1</b>"));
+        QVERIFY(weak.contains("Other events <b>0</b>"));
+        QVERIFY(!weak.contains("<select id='filter'"));
+        QVERIFY(!weak.contains("id='confidence'"));
+        QVERIFY(weak.contains("data-views='review'"));
         QVERIFY(weak.contains("review neighbouring light</b>"));
         QVERIFY(!weak.contains("high-confidence candidate</b>"));
-        QCOMPARE(report("bright", "no").count("high-confidence candidate</b>"), 1);
+        const auto mixed = report("bright", "no");
+        QCOMPARE(mixed.count("high-confidence candidate</b>"), 1);
+        QVERIFY(mixed.contains("data-views='high review'"));
+        QVERIFY(mixed.contains("All events <b>1</b>"));
         QVERIFY(!report("bright", "yes").contains("high-confidence candidate</b>"));
         QVERIFY(report("unregistered", "no").contains("limited flash evidence</b>"));
+    }
+
+    void flashViewsUniteTracksAndMovingEvents()
+    {
+        QTemporaryDir dir;
+        QFile log(dir.filePath("candidates.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly));
+        log.close();
+        const auto clip = [&](int minute, QByteArray label, QByteArray extra) {
+            const QString folder = dir.filePath("clips/" + QString::number(minute));
+            QVERIFY(QDir().mkpath(folder));
+            QFile meta(folder + "/event.txt");
+            QVERIFY(meta.open(QIODevice::WriteOnly));
+            meta.write("mode: moon\ncomplete: yes\ntrigger: trigger_time=2026-12-13T21:0" + QByteArray::number(minute)
+                + ":00.000Z kind=automatic peak=(60,187) spot_label=" + label + "\n" + extra);
+        };
+        clip(1, "none", "overview: 00_overview.png main_frame_index=149 sigma=77.4 active_frames=51 changed_pixels=153 run_frames=51 run_seconds=1.67 run_moved_px=880\n");
+        clip(2, "moving_track", "");
+        clip(3, "sensor_hit", "flash_support_1: weak\n");
+        clip(4, "none", "flash_support_1: low\n");
+        QString error;
+        const auto html = read(writeNightlyReport(dir.path(), error));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(html.contains("All events <b>4</b>"));
+        QVERIFY(html.contains("Moving objects <b>2</b>"));
+        QCOMPARE(html.count("data-views='moving'"), 2);
+        QVERIFY(html.contains("Review neighbouring light <b>1</b>"));
+        QVERIFY(html.contains("Other events <b>1</b>"));
+        QVERIFY(!html.contains("<details class='folded'>"));
     }
 
     void reportAssociatesEachLabelWithItsTrigger()
@@ -224,13 +261,18 @@ private slots:
             "trigger: trigger_time=2026-12-13T21:00:02.000Z kind=automatic peak=(140,100)\n"
             "trigger: trigger_time=2026-12-13T21:00:03.000Z kind=automatic peak=(160,100) spot_label=none\n"
             "trigger: trigger_time=2026-12-13T21:00:04.000Z kind=automatic peak=(180,100) spot_label=strong\n"
-            "trigger: trigger_time=2026-12-13T21:00:04.100Z kind=automatic peak=(145,130) spot_label=strong\n");
+            "trigger: trigger_time=2026-12-13T21:00:04.100Z kind=automatic peak=(145,130) spot_label=strong\n"
+            "contains_test_signal: no\nflash_support_1: bright\nflash_support_6: bright\n");
         metadata.close();
         const QString original = read(metadata.fileName());
         QString error;
         const QString html = read(writeNightlyReport(dir.path(), error));
         QVERIFY2(error.isEmpty(), qPrintable(error));
-        QVERIFY(html.contains("data-tags=\"moving|moving track|strong candidate\""));
+        QVERIFY(html.contains("data-views='high moving'"));
+        QCOMPARE(html.count("<article id="), 1);
+        QVERIFY(html.contains("Moving objects <b>1</b>"));
+        QVERIFY(html.contains("High confidence <b>1</b>"));
+        QCOMPARE(html.count("high-confidence candidate</b>"), 1);
         QCOMPARE(html.count("moving track</b>"), 5);
         QCOMPARE(html.count("strong candidate</b>"), 1);
         QVERIFY(html.contains("strong candidate</b> 2026-12-13T21:00:04.100Z"));
