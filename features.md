@@ -15,7 +15,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-73 — Measure an area: a histogram for a box you draw, and the Moon's phase](#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase) | Read the earthshine, sunlit terrain or sky level on the area that matters, in every mode, without changing what the camera records | Proposed |
 | [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate flashes, test moving shadows and investigate both Sky watches | Flash and shadow comparisons recorded, field checks and Sky work open |
 | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Phase 4 in progress. Tracking-aware feedback available. Automatic simulator assistant available. Physical movement, field trials and Moon pointing open |
-| [Feature-82 — Polar alignment start and site mismatch diagnostics](#feature-82--polar-alignment-start-and-site-mismatch-diagnostics) | Make the live start unambiguous and show the exact mount and saved-site coordinates when they differ | Proposed |
+| [Feature-82 — Polar alignment start and site mismatch diagnostics](#feature-82--polar-alignment-start-and-site-mismatch-diagnostics) | Start from home even when the pole is hidden, distinguish visible fields from mount travel and explain failed checks | Proposed |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -889,6 +889,21 @@ The live run's **Already settled at the planned first field · skip the home sle
 - If the mount is not at pole home, or the driver cannot provide the readings needed to check it, block the run and say to put the mount at home or resolve the driver-readout problem. Do not silently fall back to starting at View 1.
 - Leave the simulator workflow unchanged.
 
+### Separate the observing window from mount travel
+
+*Observer feedback, 15 December 2026.* A balcony can have an excellent view of three star fields while a building hides the pole. The observer uses the excluded zones to choose fields. At present [polarDeparture](src/sky/polar_alignment.cpp) checks the saved sky opening from the pole onwards, including possible combinations of axis movements. [PolarSequence::poll](src/session/polar_sequence.cpp) can also stop a slew on the same grounds. Removing the alternative start at View 1 alone would leave this observer unable to start.
+
+- Use the **observing window** (azimuth range, lower and upper edges, blocked sectors and margin) to choose and check the fields used for exposures. Check the planned views, each actual settled field before a solve or retry, and the final field through the adjustment period. Use the same rule for suggested turns and live checks.
+- Pole home is a starting position. No star image is needed there. Allow home outside the observing window and allow passage through hidden sky between views. An optical obstruction alone should neither prevent departure nor stop a move in progress.
+- Keep independent motion checks throughout each move, including the home departure. Preserve the Sun, altitude, meridian, pier side, tracking, driver, time and stop protections. Keep the observer's confirmation of physical clearance, mount limits and approval for each slew. A sky map cannot establish clearance for the telescope or its cables.
+- Keep any explicit no-travel restriction binding for the whole route. Existing profiles have a single obstruction map. Before changing how an existing map is used, explain the difference and let the observer confirm its entries describe visibility only. Retain the current route restrictions for unconfirmed maps. Never silently discard a restriction the observer relied on for travel.
+
+### Guide the observer through one start sequence
+
+1. **Choose views.** Show the three or five numbered targets on the chart. Label home separately. If the pole is hidden, show a neutral note, *Home is outside the observing window. The first exposure is at View 1.* If a target is hidden, name it and offer an action such as *View 2 is behind a blocked sector. Try another first view or turn direction.*
+2. **Check readiness.** Show separate results for the planned views, mount at home, site and clock, equipment and motion checks. Give the next action beside the failing check. Reserve *Fix the start position* for a position problem. Keep the readings available under **Details**. Show the observer what still needs visual confirmation, including the home picture, without implying they must see stars at home.
+3. **Approve the move.** Name the action **Slew from home to View 1**. After arrival show *Settling*, *Taking exposure* and *Solving View 1* as they happen. Keep **STOP** visible and name the next destination on each approval.
+
 ### Explain home-start checks
 
 - Replace the combined **Check the home hour angle and first field** warning with a specific diagnosis. If the home hour angle fails, show the mount's LST and RA, the computed wrapped hour angle, and the expected ±90° with its 1° tolerance; identify the acceptable range that was missed.
@@ -906,6 +921,8 @@ The live run's **Already settled at the planned first field · skip the home sle
 
 - The live dialog has no start-at-View-1 checkbox or bypass path. Starting from confirmed pole home always performs the planned home-to-View-1 departure with the existing approval and stop protections.
 - The planner no longer offers **Use mount position** for the removed start mode; the manual and architecture description explain the home-only live start.
+- With a scripted mount and a visibility-only map, cover a hidden pole with all views visible, a narrow hidden sector crossed only in transit, a blocked target and a final field that drifts behind an edge. Verify that a confirmed visible target can be reached from hidden home and that a hidden settled field never starts an exposure.
+- Extend the existing [home route tests](tests/setup_turn_tests.cpp) to distinguish visibility-only maps from unconfirmed maps and explicit travel restrictions. Verify that a prohibited route sends no command, and that a stop request or driver failure during motion still stops the sequence. Check that the planner and the live assistant agree and explain the actual blocker.
 - A failed home hour-angle or View 1 bounds check reports the actual reading, the expected range, and which check failed. Tests cover hour angles inside/outside the ±90° ±1° acceptance range and View 1 at/beyond its altitude bounds.
 - Tests cover a matching site, a difference at and beyond the 0.05° boundary on each axis, longitude sign errors, and invalid or unavailable mount coordinates. The mismatch diagnostic names the failing coordinate and includes the saved and mount values, deltas and tolerance.
 
