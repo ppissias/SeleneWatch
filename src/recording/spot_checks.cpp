@@ -200,7 +200,7 @@ SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPix
     if (!check.framesLit)
         facts << "the detector triggered but the net light did not exceed the spot threshold";
     else if (check.framesLit == 1)
-        facts << (check.adjacentFramesAvailable ? "one frame, nothing at that place on the frames before and after"
+        facts << (check.adjacentFramesAvailable ? "one frame above the box threshold, both neighbours below or at it"
                                                 : "one measured frame, adjacent frame unavailable");
     else
     {

@@ -1403,7 +1403,8 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     try { comparisonNote = writeFrameComparisons(dir, clip); }
     catch (const std::exception&) { comparisonNote = "could not render all frame comparisons"; }
     PendingFlashSolve pendingFlashSolve;
-    const QString photometryNote = writeFlashPhotometry(dir, clip, nullptr, &pendingFlashSolve);
+    QStringList flashSupport;
+    const QString photometryNote = writeFlashPhotometry(dir, clip, nullptr, &pendingFlashSolve, &flashSupport);
     if (!pendingFlashSolve.htmlPaths.isEmpty())
     {
         if (flashSolveEnabled_.load(std::memory_order_acquire))
@@ -1583,6 +1584,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         }
         out << "overview: " << overviewNote << "\n";
         if (!photometryNote.isEmpty()) out << "flash_photometry: " << photometryNote << "\n";
+        for (qsizetype i = 0; i < flashSupport.size(); ++i)
+            if (!flashSupport[i].isEmpty())
+                out << "flash_support_" << i + 1 << ": " << flashSupport[i] << "\n";
         if (!comparisonNote.isEmpty()) out << "frame_comparisons: " << comparisonNote << "\n";
         out << "preview_gif: " << previewGifNote << "\n";
         // Feature-46: measured, from the triggers and the run around the peak.

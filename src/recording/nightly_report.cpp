@@ -597,6 +597,24 @@ QString spotTitle(const QString& label)
     return {};
 }
 
+// Combine two measurements only for the same trigger, after the whole
+// event's track fit. Older clips have just the original spot verdict.
+QString flashTag(const Clip& clip, qsizetype i)
+{
+    const auto& spot = clip.spotLabels[i];
+    if (spot.isEmpty() || spot == "moving_track") return {};
+    const QString support = clip.info.value(QString("flash_support_%1").arg(i + 1));
+    if (support.isEmpty()) return {};
+    if (support == "unregistered" || support == "unavailable") return "limited flash evidence";
+    if (!field(" " + clip.triggers[i], "spot_glare_px").isEmpty()) return "near glare";
+    if (support == "bright" && spot == "strong" && clip.info.value("complete") == "yes"
+        && clip.info.value("contains_test_signal") == "no")
+        return "high-confidence candidate";
+    if (support == "weak" || support == "bright") return "review neighbouring light";
+    if (support == "low") return "no clear neighbouring light";
+    return {};
+}
+
 QStringList tagsOf(const Clip& clip)
 {
     QStringList tags;
@@ -609,8 +627,11 @@ QStringList tagsOf(const Clip& clip)
         if (field(" " + t, "kind") == "manual") tags << "manual save";
         if (t.contains(" during_mount_correction=yes")) tags << "guide pulse";
     }
-    for (const QString& spot : clip.spotLabels)
-        if (const auto label = spotTitle(spot); !label.isEmpty()) tags << label;
+    for (qsizetype i = 0; i < clip.spotLabels.size(); ++i)
+    {
+        if (const auto label = spotTitle(clip.spotLabels[i]); !label.isEmpty()) tags << label;
+        if (const auto tag = flashTag(clip, i); !tag.isEmpty()) tags << tag;
+    }
     return tags;
 }
 
@@ -657,6 +678,7 @@ void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool incl
         for (const QString& tag : artifactLabels(line)) out << " · " << h(tag);
         if (clip.spotLabels[i] == "moving_track") out << "<br>Its position and time fit the moving track.";
         if (const QString facts = field(line, "spot_facts"); !facts.isEmpty()) out << "<br>" << h(facts);
+        if (const auto tag = flashTag(clip, i); !tag.isEmpty()) out << "<br><b>" << h(tag) << "</b>";
         out << "</li>";
     }
     out << "</ul></details>";
@@ -679,7 +701,13 @@ void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool incl
         return a.section('-', 1).section('.', 0, 0).toInt() < b.section('-', 1).section('.', 0, 0).toInt();
     });
     for (const QString& sheet : sheets)
-        out << "<p>" << link(root, base + sheet, "Flash candidate and light curve · trigger " + sheet.section('-',1).section('.',0,0)) << "</p>";
+    {
+        const auto number = sheet.section('-',1).section('.',0,0);
+        out << "<p>" << link(root, base + sheet, "Flash candidate and light curve · trigger " + number);
+        if (clip.info.contains("flash_support_" + number))
+            out << " · <a href='" << url(base + sheet) << "#evidence'>Flash evidence</a>";
+        out << "</p>";
+    }
     if (includeInlineGif && QFileInfo::exists(root.filePath(base + "04_event_preview.gif")))
         out << "<details class='animation'><summary>Play preview</summary><img alt='Animated event preview' data-src='"
             << url(base + "04_event_preview.gif") << "'></details>";
@@ -1188,6 +1216,14 @@ QString writeNightlyReport(const QString& folder, QString& error)
             return QFileInfo::exists(root.filePath(clips[static_cast<qsizetype>(ev.shown)].path + "/04_event_preview.gif"));
         });
         out << "</p><div class='tools'><label>Show <select id='filter'><option value=''>All events</option></select></label>";
+        if (std::any_of(clips.begin(), clips.end(), [](const Clip& c) {
+                return std::any_of(c.info.keyBegin(), c.info.keyEnd(), [](const QString& key) {
+                    return key.startsWith("flash_support_");
+                });
+            }))
+            out << "<label title='Requires a strong stationary spot and at least 4σ in a Moon-aligned neighbour. "
+                   "Hides other events without deleting them. A single-frame flash may still be real.'>"
+                   "<input type='checkbox' id='confidence'> High-confidence candidates only</label>";
         if (anyGif) out << "<button id='toggleAllGifs' type='button' aria-pressed='false'>Play all GIFs</button>";
         out << "<span id='count' aria-live='polite'></span></div>";
         for (ClipGroup group : kGroupOrder)

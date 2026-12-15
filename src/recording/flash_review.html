@@ -20,6 +20,14 @@ canvas{width:100%;height:auto;background:#091018;border-radius:6px;display:block
 #solveCanvas{width:auto;max-width:100%;max-height:34rem;margin:auto;cursor:crosshair;background:#080d11;touch-action:none}
 output{display:block;min-height:1.5em;margin:10px 0 4px;font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.88rem;color:var(--ink)}
 .note{font-size:.86rem}
+#evidence{padding:16px;margin:20px 0}
+#evidence summary{cursor:pointer;font-size:1.2rem;font-weight:600;color:var(--accent)}
+.flashStrip{display:grid;grid-template-columns:repeat(7,minmax(78px,1fr));gap:8px;overflow:auto}
+.flashStrip figure{margin:0;text-align:center;font: .88rem/1.6 Consolas,monospace}
+.flashStrip canvas{border-radius:4px}
+.flashStrip .peak{color:#ffc579}
+#flashExtras{grid-template-columns:repeat(4,minmax(110px,1fr));max-width:740px}
+#flashPlot{max-width:600px;margin:14px auto}
 code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
 </style>
 <body><main>
@@ -32,6 +40,7 @@ code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
 <nav>
   <div class="navGroup">
     <a href="#trigger">Trigger frame</a>
+    <a href="#evidence">Flash evidence</a>
     <a href="#lightcurve">Light curve</a>
     <a id="navSolve" href="#location">Lunar position</a>
     <a href="#summarySection">Measured summary</a>
@@ -51,6 +60,20 @@ code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
   @@OPEN_LINKS_HINT@@
 </section>
 
+<details class="mediaCard" id="evidence">
+  <summary>Flash evidence</summary>
+  <p id="flashReading"></p>
+  <div id="flashBody" hidden>
+    <canvas id="flashPlot" width="1000" height="240" aria-label="Brightness either side of the trigger in noise units"></canvas>
+    <label><input id="flashRing" type="checkbox" checked> Mark the expected position</label>
+    <div class="flashStrip" id="flashStrip"></div>
+    <h3>Compare with the background</h3>
+    <div class="flashStrip" id="flashExtras"></div>
+    <p class="note" id="flashScale"></p>
+    <p class="note" id="flashControls"></p>
+    <p class="note">A rise or fade can occur by chance. Check the spot shape, nearby glare and moving tracks in the nightly report. A flash may fit in one exposure.</p>
+  </div>
+</details>
 <section id="lightcurve">
   <h2>Light curve</h2>
   <div class="tools">
@@ -110,6 +133,74 @@ code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
 "use strict";
 const byId=id=>document.getElementById(id);
 const data=JSON.parse(byId("data").textContent);
+function showNeighbours(n){
+  const section=byId('evidence');
+  const openEvidence=()=>{if(location.hash==='#evidence')section.open=true;};
+  window.addEventListener('hashchange',openEvidence);
+  openEvidence();
+  if(n.reason){byId('flashReading').textContent=n.reason;return;}
+  byId('flashBody').hidden=false;
+  const frames=n.sequence;
+  const sigma=z=>(z>0?'+':'')+z.toFixed(2)+'σ';
+  const offsets=['−3','−2','−1','Trigger','+1','+2','+3'];
+  const notes=[n.aligned?'Aligned to the Moon.':'Alignment unavailable. Fixed sensor positions only.'];
+  if(n.bump)notes.push('Light rises over the two preceding frames and falls over the next two.');
+  if(n.fading)notes.push('All three following frames stay above baseline and fade in order.');
+  if(n.support==='low')notes.push('Neither immediate neighbour reaches +2σ.');
+  byId('flashReading').textContent=notes.join(' ');
+  const range=Math.max(1,7*n.noise);
+  const triggerRange=Math.max(range,...frames[3].tile);
+  function panel(row,label,values,limit,caption){
+    const fig=document.createElement('figure'),canvas=document.createElement('canvas');
+    canvas.width=canvas.height=170;
+    const ctx=canvas.getContext('2d');
+    values.forEach((v,i)=>{
+      const g=Math.round(255*Math.max(0,Math.min(1,(v+range)/(limit+range))));
+      ctx.fillStyle='rgb('+g+','+g+','+g+')';
+      ctx.fillRect(i%17*10,Math.floor(i/17)*10,10,10);
+    });
+    if(byId('flashRing').checked){
+      ctx.strokeStyle='#ffbc58';ctx.lineWidth=1.5;ctx.beginPath();
+      ctx.arc(85+n.cx*10,85+n.cy*10,n.width*5,0,Math.PI*2);ctx.stroke();
+    }
+    if(label==='Trigger')fig.className='peak';
+    fig.append(label,canvas,caption);byId(row).append(fig);
+  }
+  function draw(){
+    byId('flashStrip').replaceChildren();byId('flashExtras').replaceChildren();
+    frames.forEach((f,i)=>panel('flashStrip',offsets[i],f.tile,i===3?triggerRange:range,sigma(f.sigma)));
+    if(n.aligned){
+      panel('flashExtras','Mean before',n.before,range,'−3 to −1');
+      panel('flashExtras','Mean after',n.after,range,'+1 to +3');
+    }
+    n.examples.forEach((f,i)=>panel('flashExtras',i?'Highest control':'Typical control',f.tile,range,
+      '#'+f.frame+' · '+sigma(f.sigma)));
+  }
+  byId('flashRing').onchange=draw;
+  draw();
+  const ctx=byId('flashPlot').getContext('2d');
+  const scale=Math.max(3,...frames.map((f,i)=>i===3?0:Math.abs(f.sigma)));
+  ctx.font='23px sans-serif';ctx.textAlign='center';
+  ctx.fillStyle='#a7c0d0';ctx.fillText('0σ',30,111);
+  ctx.fillRect(60,102,910,1);
+  frames.forEach((f,i)=>{
+    const x=100+135*i,y=102-80*f.sigma/scale;
+    ctx.fillStyle=i===3?'#ffc579':'#79e5dd';ctx.fillText(offsets[i],x,223);
+    if(i===3)return;
+    if(i!==0&&i!==4){
+      ctx.beginPath();ctx.moveTo(x-135,102-80*frames[i-1].sigma/scale);
+      ctx.lineTo(x,y);ctx.lineWidth=3;ctx.strokeStyle=ctx.fillStyle;ctx.stroke();
+    }
+    ctx.beginPath();ctx.arc(x,y,7,0,Math.PI*2);ctx.fill();
+  });
+  byId('flashScale').textContent='17 × 17 pixels with background removed. All tiles span ±'+range.toFixed(1)+
+    ' camera counts except the trigger, which reaches '+triggerRange.toFixed(1)+
+    '. The plot and both averages exclude the trigger.';
+  byId('flashControls').textContent='A '+n.width+' px wide point fit gives 1σ = '+n.noise.toFixed(2)+
+    ' camera counts. At the same sensor position, '+n.exceed+' of '+n.controls+
+    ' background frames equalled or exceeded the brighter immediate neighbour. These counts describe the local noise only.';
+}
+showNeighbours(data.neighbours);
 const solveImages=(()=>{try{return JSON.parse(byId("solve_images").textContent);}catch{return {};}})();
 const frames=data.frames;
 const channel=byId("channel");

@@ -19,9 +19,12 @@ struct PendingFlashSolve
 // When pendingSolveOut is non-null, writes the worksheets immediately and populates
 // *pendingSolveOut so a low-priority worker can solve and atomically update the HTML
 // without delaying EventWriter. Otherwise solves synchronously using localSolver (if given).
+// The optional support list is indexed like clip.triggers. Only committed
+// worksheets contribute a measurement to the session report.
 // The returned note describes any failure independently of the immutable SER evidence.
 QString writeFlashPhotometry(const QDir& folder, const EventClip& clip,
-    LocalLunarSolver* localSolver = nullptr, PendingFlashSolve* pendingSolveOut = nullptr);
+    LocalLunarSolver* localSolver = nullptr, PendingFlashSolve* pendingSolveOut = nullptr,
+    QStringList* support = nullptr);
 
 // Runs the offline solver on a PendingFlashSolve job and atomically updates each
 // worksheet HTML file via QSaveFile with the solved result or outcome status

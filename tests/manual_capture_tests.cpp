@@ -159,6 +159,33 @@ class ManualCaptureTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void confidenceRequiresBothChecksOnTheSameTrigger()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.filePath("clips/mixed")));
+        QFile log(dir.filePath("candidates.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly));
+        log.close();
+        QFile metadata(dir.filePath("clips/mixed/event.txt"));
+        const auto report = [&](QByteArray support, QByteArray test) -> QString {
+            if (!metadata.open(QIODevice::WriteOnly)) return {};
+            metadata.write("mode: moon\ncomplete: yes\ncontains_test_signal: " + test + "\n"
+                "trigger: trigger_time=2026-12-13T21:00:00.000Z peak=(100,100) spot_label=strong\n"
+                "trigger: trigger_time=2026-12-13T21:00:01.000Z peak=(180,100) spot_label=none\n"
+                "flash_support_1: " + support + "\nflash_support_2: bright\n");
+            metadata.close();
+            QString error;
+            return read(writeNightlyReport(dir.path(), error));
+        };
+        const auto weak = report("weak", "no");
+        QVERIFY(weak.contains("High-confidence candidates only"));
+        QVERIFY(weak.contains("review neighbouring light</b>"));
+        QVERIFY(!weak.contains("high-confidence candidate</b>"));
+        QCOMPARE(report("bright", "no").count("high-confidence candidate</b>"), 1);
+        QVERIFY(!report("bright", "yes").contains("high-confidence candidate</b>"));
+        QVERIFY(report("unregistered", "no").contains("limited flash evidence</b>"));
+    }
+
     void reportAssociatesEachLabelWithItsTrigger()
     {
         QTemporaryDir dir;
@@ -241,6 +268,8 @@ private slots:
         const QString htmlText = read(dir.filePath("flash-1.html"));
         QVERIFY(!htmlText.contains("<form"));
         QVERIFY(htmlText.contains("Download candidate CSV"));
+        QVERIFY(htmlText.contains("Flash evidence"));
+        QCOMPARE(data["neighbours"].toObject()["support"].toString(), QString("unavailable"));
         QVERIFY(htmlText.contains("Download light curve CSV"));
         QVERIFY(htmlText.contains("Solve lunar position (SkySolver)"));
         QVERIFY(htmlText.contains("skysolver.app/api/v1/solve/moon"));

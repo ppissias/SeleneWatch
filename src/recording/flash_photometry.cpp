@@ -1,5 +1,6 @@
 #include "core/frame_intensity.h"
 #include "recording/flash_photometry.h"
+#include "recording/flash_neighbours.h"
 
 #include "display/local_lunar_solver.h"
 #include "display/lunar_atlas.h"
@@ -217,9 +218,10 @@ QJsonObject localSolveToJson(const LunarView& lv, const MoonSolveStack& solveSta
 } // namespace
 
 QString writeFlashPhotometry(const QDir& folder, const EventClip& clip,
-    LocalLunarSolver* localSolver, PendingFlashSolve* pendingSolveOut)
+    LocalLunarSolver* localSolver, PendingFlashSolve* pendingSolveOut, QStringList* support)
 try
 {
+    if (support) support->clear();
     if (pendingSolveOut)
         *pendingSolveOut = {};
     if (clip.captureSettings.target != Target::Moon || clip.frames.empty())
@@ -397,6 +399,8 @@ try
         if (const auto scale = clip.site.arcsecPerPixel())
             data["arcsec_per_pixel"] = *scale;
         data["baseline_before_frame"] = QString::number(std::min(clip.triggers.front().onsetFrameIndex, t.onsetFrameIndex));
+        const auto neighbours = flashNeighbours(clip.frames, t);
+        data["neighbours"] = neighbours;
         data["test_data"] = std::any_of(clip.frames.begin(), clip.frames.end(), [](const FramePtr& f) {
             return isTestFrame(*f);
         });
@@ -459,6 +463,11 @@ try
         if (!output.commit())
             return "could not write flash review: " + output.errorString();
         writtenHtmlPaths.push_back(outPath);
+        if (support && !t.continuesPreviousClip)
+        {
+            support->resize(static_cast<qsizetype>(i + 1));
+            support->last() = neighbours.value("support").toString();
+        }
         ++written;
     }
     if (pendingSolveOut && eligibleForOfflineSolve && !writtenHtmlPaths.isEmpty())

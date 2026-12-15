@@ -436,6 +436,14 @@ These targets are built alongside the application and are never executed by CTes
 
 ---
 
+### Lunar flash evidence
+
+Feature-81 runs in `writeFlashPhotometry` after closing the SER. The earlier `checkSpot` still tests consecutive light in a fixed sensor box, shape, drift and glare. The second check in `flash_neighbours.cpp` estimates faint companions using a 3 px FWHM Gaussian at the trigger core. It fits native mono samples at offsets from `measureFrameShiftToReference`. Only the displayed 17 × 17 residual tiles are interpolated. The trigger never enters the two three-frame averages. Any unreliable shift or displacement over 4 px switches the whole sequence to sensor coordinates without stacks or a confidence rating.
+
+Take up to 75 frames per side, stopping at an index gap or a layout change. Reserve offsets −6 through +6. Use at least 24 other samples for each pixel's median and subtract the local median residual in a 7–11 px ring. Estimate noise at the fixed sensor position from the larger of scaled MAD and clipped sample deviation. The background count is a local comparison, not a significance test across a night.
+
+Only committed sheets contribute `flash_support_<n>` to `event.txt`, using the one-based worksheet number. The report joins that support to the same trigger's verdict after the event track fit. High confidence requires a strong verdict and +4σ aligned support on a complete non-test clip. The +2σ review threshold preserves sensor warnings. The report does not reread SERs. The `session_record` and `manual_capture` suites check alignment, stacking, gaps, unreliable measurements and mixed events.
+
 ### Meteor review
 
 Use the Release desktop executable from PowerShell with a watch folder and a **new HTML file outside that watch**. The gallery links to the local previews, event metadata and original SER files. Keep it private with the recordings.

@@ -6,6 +6,8 @@
 #include "recording/clip_overview.h"
 #include "recording/event_writer.h"
 #include "recording/frame_timing.h"
+#include "recording/flash_neighbours.h"
+#include <QtCore/QJsonArray>
 #include "recording/nightly_report.h"
 #include "recording/output_paths.h"
 #include "recording/recording_writer.h"
@@ -172,6 +174,61 @@ class SessionRecordTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void flashNeighboursFollowTheMoonAndExcludeTheTrigger()
+    {
+        std::mt19937 random(431);
+        std::vector<FramePtr> frames;
+        // A textured field translates one pixel to the right for the tail.
+        // The trigger is much brighter than the companion.
+        const std::array<int, 7> light{0, 7, 16, 110, 30, 15, 7};
+        for (int d = -40; d <= 40; ++d)
+        {
+            auto f = std::make_shared<Frame>(*makeFrame(100 + d, random));
+            const int dx = d >= 1 && d <= 3 ? 1 : 0;
+            for (int y = 0; y < 48; ++y)
+                for (int x = 0; x < 64; ++x)
+                {
+                    auto& sample = f->data[static_cast<size_t>(64 * y + x)];
+                    const int u = x - dx - 31, v = y - 23;
+                    if (std::abs(u) > 13 || std::abs(v) > 13)
+                        sample += static_cast<uint8_t>(((x - dx + 65) * (y + 17) * 47) % 103);
+                    if (std::abs(d) <= 3)
+                        sample += static_cast<uint8_t>(light[d + 3] * std::exp(-0.31 * (u*u + v*v)));
+                }
+            frames.push_back(f);
+        }
+        ClipTrigger trigger;
+        trigger.triggerFrameIndex = 100;
+        trigger.peakX = 31;
+        trigger.peakY = 23;
+        const auto result = flashNeighbours(frames, trigger);
+        QCOMPARE(result["support"].toString(), QString("bright"));
+        QVERIFY(result["bump"].toBool());
+        QVERIFY(result["fading"].toBool());
+        QCOMPARE(result["controls"].toInt(), 68);
+        const auto sequence = result["sequence"].toArray();
+        QCOMPARE(sequence.size(), 7);
+        QCOMPARE(sequence[4].toObject()["frame"].toString(), QString("101"));
+        QVERIFY(std::abs(sequence[4].toObject()["dx"].toDouble() - 1) < 0.6);
+        for (int side : {-1, 1})
+        {
+            const auto stack = result[side < 0 ? "before" : "after"].toArray();
+            QCOMPARE(stack.size(), 289);
+            for (int p = 0; p < stack.size(); ++p)
+            {
+                double mean = 0;
+                for (int k = 1; k <= 3; ++k)
+                    mean += sequence[3 + k * side].toObject()["tile"].toArray()[p].toDouble() / 3;
+                QVERIFY(std::abs(stack[p].toDouble() - mean) < 0.101);
+            }
+        }
+        trigger.peakX = 1;
+        QCOMPARE(flashNeighbours(frames, trigger)["support"].toString(), QString("unavailable"));
+        trigger.peakX = 31;
+        frames.erase(frames.begin() + 42);
+        QCOMPARE(flashNeighbours(frames, trigger)["support"].toString(), QString("unavailable"));
+    }
+
     void processingTracksFrameBudgetAndRecovery();
     void processingSeparatesCameraLossAndUnpacedPlayback();
     void consecutiveRecordingsKeepTheirOwnWatch();
@@ -720,7 +777,7 @@ void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
     QCOMPARE(check.framesLit, 1);
     verdict = judgeSpot(check, 1, 0);
     QCOMPARE(verdict.label, SpotLabel::None);
-    QVERIFY(verdict.facts.startsWith("one frame, nothing at that place"));
+    QVERIFY(verdict.facts.startsWith("one frame above the box threshold"));
     // ... labelled with a second spot on the frame, a repeat pixel, or once
     // tonight's width says no point of light is that sharp.
     QCOMPARE(judgeSpot(check, 2, 0).label, SpotLabel::SensorHit);
