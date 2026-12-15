@@ -339,7 +339,8 @@ bool TimelapseSession::stackingOrQueued() const
     return stacking_ || pendingJob_.has_value();
 }
 
-void TimelapseSession::skipPeriod(int period, std::chrono::system_clock::time_point utc, bool timestampKnown, const QString& reason)
+void TimelapseSession::skipPeriod(int period, std::chrono::system_clock::time_point utc, bool timestampKnown,
+    const QString& reason, uint64_t ramRefused)
 {
     currentPeriodIndex_ = period;
     TimelapseStatus snap;
@@ -351,6 +352,7 @@ void TimelapseSession::skipPeriod(int period, std::chrono::system_clock::time_po
         overloadWarningText_ = QString("Stack skipped (%1 skipped; %2).").arg(status_.periodsSkipped).arg(reason);
         skippedLogs_.push_back(QString("skip period=%1 %2 reason=\"%3\"")
             .arg(period).arg(captureTimeFields(utc, timestampKnown), reason));
+        if (ramRefused > 0) skippedLogs_.back() += QString(" ram_refused=%1").arg(ramRefused);
         refreshWarningTextLocked();
         snap = status_;
     }
@@ -451,6 +453,9 @@ void TimelapseSession::finishCurrentWindowLocked(bool allowAfterStop)
     collecting_ = false;
     if (currentCaptured_ == 0 || currentHeap_.empty())
     {
+        // A window can start below the memory cutoff yet have no room for even one frame.
+        if (currentRamRefused_ > 0)
+            skipPeriod(currentPeriodIndex_, windowStartUtc_, windowTimestampKnown_, "memory limit", currentRamRefused_);
         discardCurrentBurstLocked();
         return;
     }

@@ -284,6 +284,8 @@ private slots:
     void realArchiveRecordingsIfPresent();
     void rawSerCopiesFramesWithinRamHeadroom();
     void rejectedBurstReplacementPreservesOldFrame();
+    void memoryRefusedBurstsAreLogged_data();
+    void memoryRefusedBurstsAreLogged();
     void stackCountTargetDiscardsQueuedBurst();
     void stackingErrorsSkipOrStopTheSessionOnly();
     void closingCaptureSavesStacksAndLog();
@@ -2796,6 +2798,52 @@ TimelapseSettings quickSettings()
 }
 
 } // namespace
+
+void TimelapseTests::memoryRefusedBurstsAreLogged_data()
+{
+    QTest::addColumn<int>("reserved");
+    QTest::addColumn<bool>("rawSer");
+    // A 48x48 crop costs 2,304 bytes. Optional raw SER needs a second copy.
+    QTest::newRow("crop refused") << 88000 << false;
+    QTest::newRow("raw copy refused") << 87000 << true;
+    QTest::newRow("skipped before capture") << 90000 << false;
+}
+
+void TimelapseTests::memoryRefusedBurstsAreLogged()
+{
+    QFETCH(int, reserved);
+    QFETCH(bool, rawSer);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QObject ctx;
+    TimelapseSession::Config cfg;
+    cfg.timelapsesRoot = tmp.path();
+    cfg.settings = quickSettings();
+    cfg.settings.saveRawSer = rawSer;
+    cfg.stream.playback = "memory.ser";
+    cfg.memory = MemoryBudget(100000);
+    QVERIFY(cfg.memory.acquire(reserved));
+    TimelapseSession session(&ctx, cfg);
+    const auto scene = makeLunarCraterField(48, 48);
+    for (int i = 0; i < 3; ++i)
+    {
+        session.onFrame(makeMono8Frame(48, 48, scene, 2 * i, utcPoint(2 * i)));
+        session.onFrame(makeMono8Frame(48, 48, scene, 2 * i + 1, utcPoint(2 * i, 100)));
+    }
+    session.stop("done"); // Flush the last open window as well.
+    session.waitFinished();
+    QCOMPARE(cfg.memory.usage().used, static_cast<size_t>(reserved));
+    cfg.memory.release(reserved);
+    const auto st = session.status();
+    QCOMPARE(st.stacksCompleted, 0);
+    QCOMPARE(st.periodsSkipped, 3);
+    QVERIFY(st.overloadWarning);
+    const auto log = readTextFile(QDir(st.sessionDir).filePath("timelapse.txt"));
+    for (int i = 0; i < 3; ++i)
+        QCOMPARE(log.count(QString("skip period=%1 ").arg(i)), 1);
+    QCOMPARE(log.count("reason=\"memory limit\""), 3);
+    QCOMPARE(log.count("ram_refused=2"), reserved == 90000 ? 0 : 3);
+}
 
 void TimelapseTests::rejectedBurstReplacementPreservesOldFrame()
 {

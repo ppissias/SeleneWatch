@@ -505,6 +505,7 @@ For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Targe
 ### How it works
 
 - **Bursts at a fixed interval.** Every **Interval** (for example 60 seconds), SeleneWatch collects frames for the **Capture window** (for example 15 seconds), scores the sharpness of each, and keeps the sharpest (**Keep best**, at most **Max frames/period**).
+  - If memory runs short and no frame fits, SeleneWatch warns you and records the skipped period in `timelapse.txt`. The `ram_refused` count shows how many frames it could not keep during the burst.
 - **Stacked.** The Moon and Planet presets align the frames of each burst before stacking, then align the stacks across the run.
   - **The Moon** is aligned by shift and rotation, inside the **lunar anchor** you choose: a steady, sunlit area. Without an anchor the whole frame is used, sky included, and a passing cloud can turn a stack wrongly. The panel warns in amber until you set one.
   - **A planet** is never rotated: each stack is shifted so the planet's disk stays where it was. Bright moons beside Jupiter count towards its centre, so the disk may wander by a pixel or two as they move.
