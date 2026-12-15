@@ -264,6 +264,11 @@ private slots:
         QCoreApplication::setApplicationName("SeleneWatchStillAtlasTest");
         QSettings().clear();
         QSettings().setValue("testing/tools", true);
+        // Deliberately configure a wrong Site optics scale (0.10″/px vs ~1.1″/px
+        // on the 2560 px synthetic full disk): Design-7 treats Site as a hint only
+        // for still images so blind search must still recover without mismatch warning.
+        QSettings().setValue("site/focalLength", 4000.0);
+        QSettings().setValue("site/pixelSize", 2.0);
         MainWindow win(nullptr, tmp.path());
         auto* atlas = win.findChild<QToolButton*>("workspaceAtlasButton");
         auto* preview = win.findChild<PreviewWidget*>("previewWidget");

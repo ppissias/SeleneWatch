@@ -704,7 +704,8 @@ void Session::setCaptureSettings(CaptureSettings settings)
     writer_.setOutputRoot(::eventsFolder(outputRoot_, captureSettings_.target));
 }
 
-bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> initialAutoTune)
+bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> initialAutoTune,
+    const std::function<void()>& afterOpen)
 {
     if (mode == Mode::Stopped) throw std::invalid_argument("start in Preview or Monitoring");
     if (running_)
@@ -740,6 +741,7 @@ bool Session::start(QString& error, Mode mode, std::optional<TuneWatchRequest> i
 
     const auto sourceInfo = source_->streamInfo();
     { std::lock_guard lock(requestMutex_); streamInfo_ = sourceInfo; }
+    if (afterOpen) afterOpen();
     guider_.setLiveExposure(sourceInfo.liveExposureSeconds);
     processing_.reset();
     acquiredFrames_.store(0, std::memory_order_relaxed);

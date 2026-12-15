@@ -1,6 +1,6 @@
 #include "ui/site_dialog.h"
 
-#include "sky/site_presets.h"
+#include "settings/site_settings.h"
 
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>

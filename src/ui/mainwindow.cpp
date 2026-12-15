@@ -41,6 +41,7 @@
 #include "ui/plate_solve_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
 #include "detection/target_defaults.h"
+#include "settings/site_settings.h"
 #include "settings/watch_settings.h"
 #include "sources/recording_source.h"
 #include "sources/synthetic_frame_source.h"
@@ -183,7 +184,8 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     ui_->verticalLayout->setContentsMargins(6, 4, 6, 4);
     ui_->verticalLayout->setSpacing(4);
     setWindowTitle(QString("SeleneWatch %1 — Sky, Moon & Planetary Monitor").arg(SELENEWATCH_RELEASE));
-    applyUiTheme(loadUiTheme());
+    site_ = savedObservingSite();
+    plateSolveSettings_ = savedPlateSolveSettings();
 
     // Prevent accidental mouse-wheel changes on spin boxes, sliders, and closed combo boxes.
     wheelGuard_ = new WheelGuard(this);
@@ -196,7 +198,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     customOutputRoot_ = !outputRoot.isEmpty();
     if (!customOutputRoot_)
     {
-        const QString savedFolder = QSettings().value("output/folder").toString().trimmed();
+        const QString savedFolder = savedOutputFolder();
         if (savedFolder.isEmpty())
         {
             outputRoot = defaultOutputFolder();
@@ -222,6 +224,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         CameraFamilyPanel* camera=activeCamera();
         if (!camera) return;
         camera->showSourceReadback(true);
+        syncEffectiveSite();
         if (plateSolve_) plateSolve_->readback(session_->streamInfo().liveExposureSeconds);
         showMessage("Camera controls read back. Preview is settling and relearning.",4000);
         onCameraReadbackForAutoTune();
@@ -361,7 +364,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         if (drawingLimbBox_)
         {
             limbBox_ = region;
-            QSettings().setValue("autotune/limbBox", region);
+            saveLimbBox(region);
             chooseDrawing(Drawing::None);
             limbPlaces_.clear();
             updateLimbMarks();
@@ -2577,10 +2580,10 @@ void MainWindow::setupSessionMenu()
     ui_->controlsLayout->insertWidget(saveIdx + 2, recordFramesSpinBox_);
     connect(recordButton_, &QPushButton::clicked, this, &MainWindow::onRecordClicked);
 
-    session_->setSite(savedSite());
-    const QSettings saved;
-    session_->setClockCheck(true, saved.value("time/ntp", false).toBool()
-        ? saved.value("time/ntpServer", "pool.ntp.org").toString().toStdString() : std::string());
+    syncEffectiveSite();
+    const ClockCheckSettings clockCheck = savedClockCheckSettings();
+    session_->setClockCheck(true, clockCheck.ntpEnabled && !clockCheck.ntpServer.isEmpty()
+        ? clockCheck.ntpServer.toStdString() : std::string());
 }
 
 void MainWindow::setupHelpMenu()
@@ -2694,47 +2697,40 @@ QString MainWindow::aboutText()
 
 ObservingSite MainWindow::savedSite()
 {
-    const QSettings saved;
-    ObservingSite site;
-    site.observer = saved.value("site/observer").toString().toStdString();
-    site.site = saved.value("site/name").toString().toStdString();
-    if (saved.contains("site/latitude") && saved.contains("site/longitude"))
-    {
-        site.latitudeDeg = saved.value("site/latitude").toDouble();
-        site.longitudeDeg = saved.value("site/longitude").toDouble();
-        site.heightM = saved.value("site/height", 0).toDouble();
-    }
-    site.telescope = saved.value("site/telescope").toString().toStdString();
-    site.apertureMm = saved.value("site/aperture", 0).toDouble();
-    site.focalLengthMm = saved.value("site/focalLength", 0).toDouble();
-    site.pixelSizeUm = saved.value("site/pixelSize", 0).toDouble();
-    return site;
+    return savedObservingSite();
 }
 
 void MainWindow::saveSite(const ObservingSite& site, bool ntp, const QString& server)
 {
-    QSettings saved;
-    saved.setValue("site/observer", QString::fromStdString(site.observer));
-    saved.setValue("site/name", QString::fromStdString(site.site));
-    if (site.hasPosition())
+    saveObservingSite(site);
+    saveClockCheckSettings({ntp, server});
+}
+
+MainWindow::ResolvedSite MainWindow::resolvedObservingSite(bool forStillImage) const
+{
+    ResolvedSite resolved;
+    resolved.site = site_;
+    if (forStillImage) return resolved;
+    // Option B (trust the camera SDK): live active camera while running;
+    // selected camera only while stopped. Never borrow a camera for replay.
+    const CameraFamilyPanel* camera = session_->isRunning() ? activeCamera() : selectedCamera();
+    if (camera && camera->pixelSizeUm() > 0)
     {
-        saved.setValue("site/latitude", *site.latitudeDeg);
-        saved.setValue("site/longitude", *site.longitudeDeg);
-        saved.setValue("site/height", site.heightM.value_or(0));
+        resolved.site.pixelSizeUm = camera->pixelSizeUm();
+        resolved.pixelFromCamera = true;
     }
-    else
-    {
-        saved.remove("site/latitude");
-        saved.remove("site/longitude");
-        saved.remove("site/height");
-    }
-    saved.setValue("site/telescope", QString::fromStdString(site.telescope));
-    saved.setValue("site/aperture", site.apertureMm);
-    saved.setValue("site/focalLength", site.focalLengthMm);
-    saved.setValue("site/pixelSize", site.pixelSizeUm);
-    saved.setValue("time/ntp", ntp);
-    saved.setValue("time/ntpServer", server);
-    saved.sync();
+    return resolved;
+}
+
+ObservingSite MainWindow::effectiveObservingSite(bool forStillImage) const
+{
+    return resolvedObservingSite(forStillImage).site;
+}
+
+void MainWindow::syncEffectiveSite()
+{
+    if (session_) session_->setSite(resolvedObservingSite().site);
+    updateFlashWidth();
 }
 
 void MainWindow::configurePlateSolving(QWidget* parent)
@@ -2743,6 +2739,7 @@ void MainWindow::configurePlateSolving(QWidget* parent)
     connect(&dialog, &PlateSolveSettingsDialog::testRequested, this,
         [this, &dialog](const PlateSolveSettings& draft) { solvePreview(draft, &dialog); });
     dialog.exec();
+    plateSolveSettings_ = savedPlateSolveSettings();
 }
 
 void MainWindow::openPolarAlignment()
@@ -2751,10 +2748,10 @@ void MainWindow::openPolarAlignment()
     do
     {
         reopen = false;
-        HorizonDialog dialog(savedSite(), QString::fromStdString(session_->clockRecord()), this);
+        HorizonDialog dialog(site_, QString::fromStdString(session_->clockRecord()), this);
         auto solver = [&] {
             std::optional<bool> result;
-            if (testedSettings_ && *testedSettings_ == savedPlateSolveSettings() &&
+            if (testedSettings_ && *testedSettings_ == plateSolveSettings_ &&
                 testedRun_ == session_->runId() && session_->isRunning()) result = testPassed_;
             dialog.updateSolver(result);
         };
@@ -2855,7 +2852,7 @@ void MainWindow::readMountPosition(HorizonDialog& planner)
     try
     {
         const auto position = result.get();
-        const auto site = savedSite();
+        const auto site = site_;
         const auto now = guider.status().guide;
         if (position.slewing || !now.mountConnected || now.mountName != guide.mountName || now.mount.slewing || now.mountNotResponding)
             return explain("Mount state changed. Wait for it to settle and read again.");
@@ -2872,16 +2869,16 @@ void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent)
     if (polar_ || plateSolve_) return;
     const auto run = session_->runId();
     auto* camera = activeCamera();
-    const auto settings = savedPlateSolveSettings();
+    const auto settings = plateSolveSettings_;
     const auto guide = session_->guider().status().guide;
-    const auto site = savedSite();
+    const auto site = site_;
     const auto size = latestFrame_ ? QSize(latestFrame_->width,latestFrame_->height) : QSize{};
     PolarAlignmentDialog::Input input;
     auto readiness = [this,run,camera,settings,guide,site,size,&plan](bool moving) -> QString {
         if (!camera || !latestFrame_ || session_->runId() != run || activeCamera() != camera)
             return "Close the planner, start Preview with a live camera and reopen polar alignment.";
         if ((startWhenRead_ || session_->recordingStartPending() || mountStartBlocked() ||
-            !session_->finishingWork().isEmpty() || settings != savedPlateSolveSettings()))
+            !session_->finishingWork().isEmpty() || settings != plateSolveSettings_))
             return "Check solver settings and finish pending session work before starting again.";
         if (session_->schedule()) return "Cancel the scheduled recording before alignment.";
         if (autoTuneMeasuring()) return "Wait for auto-tune to finish.";
@@ -2890,7 +2887,7 @@ void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent)
         if (latestFrame_->testSource || latestFrame_->replayed || !latestFrame_->timestampKnown
             || latestFrame_->fallbackTiming || latestFrame_->blip || session_->blipBusy())
             return "Use live Preview with UTC timestamps and no test flashes.";
-        if (site != savedSite() || site.latitudeDeg != plan.latitude || site.longitudeDeg != plan.longitude
+        if (site != site_ || site.latitudeDeg != plan.latitude || site.longitudeDeg != plan.longitude
             || QSize(latestFrame_->width,latestFrame_->height) != size)
             return "Site or frame size changed. Close the planner and start again.";
         if ((settings.useWatney ? settings.watney : settings.astap).isEmpty()
@@ -2953,12 +2950,11 @@ void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* paren
             && session_->guider().status().guide.mode == GuideMode::Idle
             && activeCamera() == camera && (!camera || !camera->controls()->liveEditPending());
     };
-    auto site = savedSite();
-    if (camera && camera->pixelSizeUm() > 0) site.pixelSizeUm = camera->pixelSizeUm();
+    const auto resolved = resolvedObservingSite();
     if (latestFrame_ && input.available())
     {
         const auto& frame = *latestFrame_;
-        input.heightDeg = site.arcsecPerPixel().value_or(0) * frame.height / 3600;
+        input.heightDeg = resolved.arcsecPerPixel().value_or(0) * frame.height / 3600;
         input.description = QString("%1 × %2 pixels · %3").arg(frame.width).arg(frame.height)
             .arg(camera ? "Live camera" : "Playback or test source");
         if (camera)
@@ -2997,9 +2993,9 @@ void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* paren
 void MainWindow::onSiteAndInstrument()
 {
     SiteDialog dialog(this);
-    dialog.setSite(savedSite());
-    const QSettings saved;
-    dialog.setClockCheck(saved.value("time/ntp", false).toBool(), saved.value("time/ntpServer", "pool.ntp.org").toString());
+    dialog.setSite(site_);
+    const ClockCheckSettings clockCheck = savedClockCheckSettings();
+    dialog.setClockCheck(clockCheck.ntpEnabled, clockCheck.ntpServer);
     if (dialog.exec() != QDialog::Accepted) return;
     applySite(dialog.site(), dialog.ntpCheck(), dialog.ntpServer());
 }
@@ -3007,10 +3003,10 @@ void MainWindow::onSiteAndInstrument()
 void MainWindow::applySite(const ObservingSite& site, bool ntp, const QString& server)
 {
     saveSite(site, ntp, server);
-    session_->setSite(site);
+    site_ = site;
+    syncEffectiveSite();
     session_->setClockCheck(true, ntp && !server.isEmpty() ? server.toStdString() : std::string());
     showMessage("Site and instrument saved; they are recorded from the next clip on.", 4000);
-    updateFlashWidth();
     // Feature-32: dawn and the Moon's altitude follow the site's position.
     updateSessionEndRow(std::chrono::system_clock::now());
 }
@@ -3160,10 +3156,7 @@ bool MainWindow::applyOutputFolder(const QString& folder, QString& error)
     if (!customOutputRoot_)
     {
         const QString stored = target.compare(def, Qt::CaseInsensitive) == 0 ? QString() : target;
-        QSettings saved;
-        saved.setValue("output/folder", stored);
-        saved.setValue("settingsVersion", kCurrentSettingsVersion);
-        saved.sync();
+        saveOutputFolder(stored);
     }
     session_->setOutputRoot(target);
     QString msg = QString("Output folder set to %1 (for new output).").arg(QDir::toNativeSeparators(target));
@@ -3260,20 +3253,19 @@ void MainWindow::checkLegacyEventsNotice()
     {
         return;
     }
-    QSettings saved;
-    if (saved.value("output/legacyNoticeShown", false).toBool()) return;
+    if (legacyOutputNoticeShown()) return;
     const QString legacyEvents = QDir::cleanPath(QDir(QCoreApplication::applicationDirPath()).filePath("events"));
     const QDir legacyDir(legacyEvents);
     const bool hasLegacyEvents = legacyDir.exists()
         && !legacyDir.entryList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot).isEmpty()
         && legacyEvents.compare(QDir::cleanPath(session_->outputRoot()), Qt::CaseInsensitive) != 0;
-    const QString legacyRec = saved.value("output/legacyRecordingFolder").toString();
+    const QString legacyRec = savedLegacyRecordingFolder();
     if (!hasLegacyEvents && legacyRec.isEmpty())
     {
-        saved.setValue("output/legacyNoticeShown", true);
+        markLegacyOutputNoticeShown();
         return;
     }
-    saved.setValue("output/legacyNoticeShown", true);
+    markLegacyOutputNoticeShown();
     QString text = QString("New SeleneWatch output is now saved in %1.")
         .arg(QDir::toNativeSeparators(session_->outputRoot()));
     if (hasLegacyEvents)
@@ -3971,7 +3963,7 @@ void MainWindow::onBlipKindChanged()
         break;
     case BlipKind::IssSilhouette:
     {
-        const std::optional<double> scale = savedSite().arcsecPerPixel();
+        const std::optional<double> scale = resolvedObservingSite().arcsecPerPixel();
         ui_->blipFwhmSpinBox->setValue(scale && *scale > 0 ? std::clamp(41.0 / *scale, 4.0, 1000.0) : 120.0);
         ui_->blipAmplitudeSpinBox->setValue(95.0);
         ui_->blipFramesSpinBox->setValue(4);
@@ -4019,7 +4011,10 @@ void MainWindow::addCameraFamily(CameraFamilyPanel* panel,const QString& dockTit
     connect(dock, &QDockWidget::visibilityChanged, this, [this](bool) { syncToolButtons(); });
     connect(panel,&CameraFamilyPanel::applyRequested,this,&MainWindow::onApplyCamera);
     connect(panel,&CameraFamilyPanel::liveControlsRequested,this,&MainWindow::onApplyLiveCamera);
-    connect(panel,&CameraFamilyPanel::availabilityChanged,this,&MainWindow::updateControls);
+    connect(panel,&CameraFamilyPanel::availabilityChanged,this,[this] {
+        syncEffectiveSite();
+        updateControls();
+    });
     if (CameraSettingsEditor* controls = panel->controls())
     {
         controls->setExposureRange(watch_ == Watch::MoonShadows ? ExposureRange::Planetary
@@ -4751,16 +4746,21 @@ void MainWindow::startStream(Session::Mode mode)
     session_->setCaptureSettings(captureStorageDialog_->captureSettings());
     session_->setWatch(watch_);
     session_->setDetectionSettings(detectionPanel_->settings());
+    syncEffectiveSite();
     latestDetection_ = {};
     updateDetectionDisplay();
     updateBlipReadout();
 
     QString error;
-    if (!session_->start(error,mode))
+    if (!session_->start(error, mode, std::nullopt, [this] {
+            if (CameraFamilyPanel* camera = activeCamera()) camera->showSourceReadback(false);
+            syncEffectiveSite();
+        }))
     {
         synthetic_ = nullptr;
         recording_ = nullptr;
         for (const auto& family : cameraFamilies_) family.panel->forgetSource();
+        syncEffectiveSite();
         showMessage(QString("Cannot start: %1").arg(error));
         updateControls();
         updateStatusLabel();
@@ -4768,7 +4768,6 @@ void MainWindow::startStream(Session::Mode mode)
     }
 
     sourceFailed_ = false;
-    if (CameraFamilyPanel* camera = activeCamera()) camera->showSourceReadback(false);
     recordFailed_ = false;
     playbackEnded_ = false;
     candidates_ = 0;
@@ -4857,6 +4856,7 @@ void MainWindow::finishStream(const std::string& reason)
 
     updateStreamReadout();
     fpsLabel_->setText("FPS: --");
+    syncEffectiveSite();
     updateControls();
     updateStatusLabel();
     updateBufferReadout();
@@ -4990,6 +4990,7 @@ void MainWindow::onSourceKindChanged()
         ui_->fileLabel->clear();
         ui_->fileLabel->setToolTip({});
     }
+    syncEffectiveSite();
     updateControls();
 }
 
@@ -5039,7 +5040,10 @@ void MainWindow::applyCameraSettings(const QString& note)
     {
         std::string error;
         if (camera->readBack(error))
+        {
+            syncEffectiveSite();
             showMessage(finalNote.isEmpty() ? "Camera settings read back; ready to Start" : finalNote, 5000);
+        }
         else
             showMessage(QString::fromStdString(error));
     }

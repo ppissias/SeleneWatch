@@ -77,7 +77,7 @@ void MainWindow::setupAutoTune()
         updateAutoTune();
     });
     if (const QRect saved = QSettings().value("autotune/earthshineBox").toRect(); saved.isValid()) earthshineBox_ = saved;
-    if (const QRect saved = QSettings().value("autotune/limbBox").toRect(); saved.isValid()) limbBox_ = saved;
+    if (const auto saved = savedLimbBox()) limbBox_ = saved;
     connect(autoTunePanel_, &AutoTunePanel::drawLimbBoxToggled, this, [this](bool on) {
         if (on)
         {
@@ -90,7 +90,7 @@ void MainWindow::setupAutoTune()
     });
     connect(autoTunePanel_, &AutoTunePanel::clearLimbBoxRequested, this, [this] {
         limbBox_.reset();
-        QSettings().remove("autotune/limbBox");
+        saveLimbBox(std::nullopt);
         if (drawingLimbBox_) chooseDrawing(Drawing::None);
         limbPlaces_.clear();
         updateLimbMarks();
@@ -205,7 +205,7 @@ TuneCamera MainWindow::tuneCamera() const
 QString MainWindow::twilightAdvice() const
 {
     const TuneWorkflow workflow = autoTuneWorkflow();
-    const ObservingSite site = savedSite();
+    const ObservingSite& site = site_;
     if (!site.hasPosition())
         return workflow == TuneWorkflow::Sky ? "Auto-tune is best run in full darkness, not at dusk or dawn: the sky "
             "keeps changing then. (With the site's position, Settings → Site and instrument, the Sun's altitude is shown.)"
@@ -912,30 +912,23 @@ void MainWindow::onAutoTuneChanged()
     updateAutoTune();
 }
 
-// The image scale: from Site and instrument, or its focal length with the
-// pixel size the camera reports when none was entered.
+// The image scale (Design-7 Option B): trust the live camera SDK's reported
+// pixel size (with binning) first, falling back to Site and instrument.
 std::optional<double> MainWindow::tuneImageScale(bool& pixelFromCamera) const
 {
-    ObservingSite site = savedSite();
-    pixelFromCamera = false;
-    const CameraFamilyPanel* camera = activeCamera() ? activeCamera() : selectedCamera();
-    if (site.pixelSizeUm <= 0 && camera && camera->pixelSizeUm() > 0)
-    {
-        site.pixelSizeUm = camera->pixelSizeUm();
-        pixelFromCamera = true;
-    }
-    return site.arcsecPerPixel();
+    const ResolvedSite resolved = resolvedObservingSite();
+    pixelFromCamera = resolved.pixelFromCamera;
+    return resolved.arcsecPerPixel();
 }
 
 void MainWindow::updateFlashWidth()
 {
     if (!autoTunePanel_) return;
-    const ObservingSite site = savedSite();
-    bool pixelFromCamera = false;
-    const auto scale = tuneImageScale(pixelFromCamera);
-    const CameraFamilyPanel* camera = activeCamera() ? activeCamera() : selectedCamera();
-    const double pixelUm = site.pixelSizeUm > 0 ? site.pixelSizeUm
-        : (pixelFromCamera && camera ? camera->pixelSizeUm() : 0.0);
+    const ResolvedSite resolved = resolvedObservingSite();
+    const ObservingSite& site = resolved.site;
+    const bool pixelFromCamera = resolved.pixelFromCamera;
+    const auto scale = resolved.arcsecPerPixel();
+    const double pixelUm = site.pixelSizeUm;
 
     const bool monoStream = !latestFrame_
         || ((latestFrame_->format == PixelFormat::Mono8 || latestFrame_->format == PixelFormat::Mono16)

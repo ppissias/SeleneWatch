@@ -100,9 +100,12 @@ public:
     // Opens the source and starts Preview by default. Diagnostic tools may
     // explicitly start Monitoring. An optional initialAutoTune is armed before
     // the source thread starts, avoiding any startup race under fast replay.
+    // An optional afterOpen callback runs on the context thread right after
+    // source_->open() succeeds and before Monitoring logs session_start.
     // False, with the reason, when the source cannot be opened; nothing runs then.
     bool start(QString& error, Mode mode = Mode::Preview,
-        std::optional<TuneWatchRequest> initialAutoTune = std::nullopt);
+        std::optional<TuneWatchRequest> initialAutoTune = std::nullopt,
+        const std::function<void()>& afterOpen = {});
 
     // Context thread. Applied before the next delivered frame, or at a camera
     // wait checkpoint when no frame is ready. Disarming ends the available

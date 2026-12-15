@@ -268,6 +268,19 @@ void saveLongestExposureMs(Watch watch, double milliseconds)
     if (watchTarget(watch) == Target::Sky) QSettings().setValue(longestExposureKey(watch), milliseconds);
 }
 
+std::optional<QRect> savedLimbBox()
+{
+    const QRect rect = QSettings().value(QStringLiteral("autotune/limbBox")).toRect();
+    return rect.isValid() ? std::optional<QRect>(rect) : std::nullopt;
+}
+
+void saveLimbBox(const std::optional<QRect>& box)
+{
+    QSettings saved;
+    if (box && box->isValid()) saved.setValue(QStringLiteral("autotune/limbBox"), *box);
+    else saved.remove(QStringLiteral("autotune/limbBox"));
+}
+
 // Feature-31: the flashes keep the Moon's group, so profiles saved before the
 // Moon had two watches are the flashes' profiles.
 QString detectionProfilesGroup(Watch watch)

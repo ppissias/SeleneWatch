@@ -301,7 +301,7 @@ SeleneWatch/
 │   ├── guiding/     # Feature lock, guider, calibration
 │   ├── mounts/      # One adapter per mount family, and the simulated mount
 │   ├── autotune/    # Auto-tune's decisions and measuring watches
-│   ├── sky/         # Sun and Moon times, the exposure follower, site presets
+│   ├── sky/         # Sun and Moon times, the exposure follower, plate solving, polar alignment
 │   ├── cameras/     # One adapter per camera family, each optional at build time
 │   ├── sources/     # Synthetic and recording sources
 │   ├── recording/   # SER and metadata writing, continuous recording, session logs, FFmpeg

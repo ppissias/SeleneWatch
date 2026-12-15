@@ -3,8 +3,11 @@
 #include "core/capture_settings.h"
 #include "detection/detection_settings.h"
 
+#include <QtCore/QRect>
 #include <QtCore/QString>
 #include <QtCore/QVariantMap>
+
+#include <optional>
 
 // Feature-15: a sky watch's exposure follower. The window acts on it; the
 // Detection panel shows and edits it.
@@ -61,6 +64,10 @@ void saveWatchTimelapse(const WatchTimelapse& timelapse);
 // Auto-tune's longest exposure for a sky watch; a Moon watch always has its default.
 [[nodiscard]] double savedLongestExposureMs(Watch watch);
 void saveLongestExposureMs(Watch watch, double milliseconds);
+
+// Auto-tune's optional lunar limb measurement box (autotune/limbBox).
+[[nodiscard]] std::optional<QRect> savedLimbBox();
+void saveLimbBox(const std::optional<QRect>& box);
 
 // The QSettings group of a watch's named detection profiles (detection_profiles.h).
 [[nodiscard]] QString detectionProfilesGroup(Watch watch);

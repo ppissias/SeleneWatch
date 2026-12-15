@@ -57,3 +57,10 @@ using FreeSpaceQuery = std::function<std::optional<uint64_t>(const QString& fold
 // Migrates QSettings keys to kCurrentSettingsVersion (e.g., removing legacy
 // Feature-14 recording/folder overrides).
 void migrateOutputSettings();
+
+// Single owner for output/* QSettings keys (Design-7).
+[[nodiscard]] QString savedOutputFolder();
+void saveOutputFolder(const QString& folder);
+[[nodiscard]] bool legacyOutputNoticeShown();
+void markLegacyOutputNoticeShown();
+[[nodiscard]] QString savedLegacyRecordingFolder();

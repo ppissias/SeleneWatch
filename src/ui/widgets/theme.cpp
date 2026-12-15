@@ -9,17 +9,33 @@
 
 namespace {
 
-UiTheme gCurrentTheme = UiTheme::System;
-bool gSavedOriginal = false;
-QString gOriginalStyleName;
-QPalette gOriginalPalette;
+constexpr char kThemeStateName[] = "seleneWatchUiThemeState";
 
-void captureOriginalIfNeeded()
+// Per-QApplication theme state, parented to qApp so the captured original
+// QPalette and style name are created after QApplication starts and destroyed
+// before QApplication tears down (Design-7).
+class UiThemeState final : public QObject
 {
-    if (gSavedOriginal || !qApp) return;
-    gSavedOriginal = true;
-    if (QStyle* style = qApp->style()) gOriginalStyleName = style->objectName();
-    gOriginalPalette = qApp->palette();
+public:
+    explicit UiThemeState(QApplication* app) : QObject(app)
+    {
+        setObjectName(QString::fromLatin1(kThemeStateName));
+        if (QStyle* style = app->style()) originalStyleName = style->objectName();
+        originalPalette = app->palette();
+    }
+
+    UiTheme current{UiTheme::System};
+    bool applied{false};
+    QString originalStyleName;
+    QPalette originalPalette;
+};
+
+UiThemeState* ensureThemeState()
+{
+    if (!qApp) return nullptr;
+    if (auto* existing = qApp->findChild<QObject*>(QString::fromLatin1(kThemeStateName), Qt::FindDirectChildrenOnly))
+        return static_cast<UiThemeState*>(existing);
+    return new UiThemeState(qApp);
 }
 
 QPalette makeDarkPalette()
@@ -183,18 +199,20 @@ void saveUiTheme(UiTheme theme)
 
 void applyUiTheme(UiTheme theme)
 {
-    gCurrentTheme = theme;
-    if (!qApp) return;
-    captureOriginalIfNeeded();
+    UiThemeState* state = ensureThemeState();
+    if (!state) return;
+    if (state->applied && state->current == theme) return;
+    state->current = theme;
+    state->applied = true;
 
     if (theme == UiTheme::System)
     {
-        if (!gOriginalStyleName.isEmpty())
+        if (!state->originalStyleName.isEmpty())
         {
-            if (QStyle* style = QStyleFactory::create(gOriginalStyleName))
+            if (QStyle* style = QStyleFactory::create(state->originalStyleName))
                 qApp->setStyle(style);
         }
-        qApp->setPalette(gOriginalPalette);
+        qApp->setPalette(state->originalPalette);
         qApp->setStyleSheet(QStringLiteral(
             "QToolBar { border: none; border-bottom: 1px solid palette(mid); padding: 2px 4px; }"
             "QToolButton { border: 1px solid palette(mid); border-radius: 3px; padding: 2px 7px; }"
@@ -222,7 +240,10 @@ void applyUiTheme(UiTheme theme)
 
 UiTheme currentUiTheme()
 {
-    return gCurrentTheme;
+    const auto* existing = qApp
+        ? qApp->findChild<QObject*>(QString::fromLatin1(kThemeStateName), Qt::FindDirectChildrenOnly)
+        : nullptr;
+    return existing ? static_cast<const UiThemeState*>(existing)->current : UiTheme::System;
 }
 
 QString modePillStyle(bool monitoring, bool timeLapsing, bool running, UiTheme theme)

@@ -64,7 +64,7 @@ add_library(selenewatch_core STATIC
     src/recording/avi_reader.cpp src/recording/event_writer.cpp src/recording/clip_overview.cpp src/recording/frame_comparison.cpp
     src/recording/metadata_text.cpp src/recording/output_paths.cpp src/recording/batch_summary.cpp src/recording/nightly_report.cpp src/recording/ffmpeg_video.cpp
     src/recording/flash_photometry.cpp src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp src/recording/spot_checks.cpp
-    src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp src/sky/site_presets.cpp
+    src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp src/sky/point_spread.cpp
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp
@@ -73,7 +73,7 @@ add_library(selenewatch_core STATIC
     src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_processor.cpp
     src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
-    src/settings/plate_solve_settings.cpp
+    src/settings/plate_solve_settings.cpp src/settings/site_settings.cpp
     src/session/processing_monitor.cpp src/session/polar_sequence.cpp
     src/session/session.cpp src/session/blip_injector.cpp src/session/clock_check.cpp src/session/session_end.cpp
     src/session/frame_stabilizer.cpp

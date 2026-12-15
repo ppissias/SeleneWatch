@@ -28,7 +28,7 @@
 #include "ui/preview_widget.h"
 #include "ui/remote_status_dialog.h"
 #include "ui/site_dialog.h"
-#include "sky/site_presets.h"
+#include "settings/site_settings.h"
 #include "ui/startup_tips.h"
 #include "ui/tips_dialog.h"
 #include "detection/target_defaults.h"
@@ -2172,7 +2172,11 @@ void UiTest::autoTuneSharpnessStartsOffAndChecksOptics()
     QTemporaryDir dir;
     QSettings().remove("autotune");
     auto api = std::make_shared<FakeZwoApi>();
-    MainWindow window(nullptr, dir.path(), api);
+    api->camera.bayer = BayerPattern::None;
+    api->camera.bins = {1, 2};
+    auto touptekNoPixel = std::make_shared<FakeToupTekApi>();
+    touptekNoPixel->state.camera.pixelSizeUm = 0.0;
+    MainWindow window(nullptr, dir.path(), api, {}, {}, touptekNoPixel);
     window.show();
     chooseSource(window, "zwo");
     chooseWatch(window, Watch::MoonFlashes);
@@ -2240,15 +2244,49 @@ void UiTest::autoTuneSharpnessStartsOffAndChecksOptics()
     enhancedBox->setChecked(true);
     QVERIFY2(advice->text().contains("Enhanced flash detection on"), qPrintable(advice->text()));
 
-    // Explicit site pixel size replaces "(from camera)", and editing seeing updates width.
+    // Design-7 Option B: trust the camera SDK when it reports a positive pixel size,
+    // even when Site also stores a fallback pixel size (the fallback stays untouched).
     ObservingSite site;
     site.focalLengthMm = 1196;
-    site.pixelSizeUm = 2.9; // 0.50″/px
+    site.pixelSizeUm = 2.9; // 0.50″/px fallback when camera SDK pixel size is unavailable
     window.applySite(site, false, "pool.ntp.org");
+    QCOMPARE(savedObservingSite().pixelSizeUm, 2.9);
+    QVERIFY2(optics->text() == "Optics: 1196 mm · 3.75 µm (from camera) → 0.65″/px", qPrintable(optics->text()));
+    QCOMPARE(window.effectiveObservingSite().pixelSizeUm, 3.75);
+    // Still images never borrow the selected camera's pixel size.
+    QCOMPARE(window.effectiveObservingSite(/*forStillImage=*/true).pixelSizeUm, 2.9);
+
+    // Changing binning from 1 to 2 updates effective pixel size (3.75 * 2 = 7.50 µm)
+    // without editing Site.
+    auto* zwoPanel = window.findChild<CameraPanel*>();
+    QVERIFY(zwoPanel && zwoPanel->controls());
+    auto* binCombo = zwoPanel->controls()->findChild<QComboBox*>("cameraBin");
+    QVERIFY(binCombo);
+    const int bin2Idx = binCombo->findData(2);
+    QVERIFY(bin2Idx >= 0);
+    binCombo->setCurrentIndex(bin2Idx);
+    auto* applyCam = zwoPanel->findChild<QPushButton*>("applyCamera");
+    QVERIFY(applyCam);
+    applyCam->click();
+    QCOMPARE(window.effectiveObservingSite().pixelSizeUm, 7.5);
+    QCOMPARE(savedObservingSite().pixelSizeUm, 2.9);
+    QVERIFY2(optics->text() == "Optics: 1196 mm · 7.50 µm (from camera) → 1.29″/px", qPrintable(optics->text()));
+
+    // Switching to a camera whose SDK reports no pixel size falls back to Site (2.90 µm).
+    chooseSource(window, "touptek");
+    QCOMPARE(window.effectiveObservingSite().pixelSizeUm, 2.9);
     QVERIFY2(optics->text() == "Optics: 1196 mm · 2.90 µm → 0.50″/px", qPrintable(optics->text()));
     seeingSpin->setValue(3.0);
     QVERIFY2(seeingPx->text().contains("→ 6.0 px FWHM"), qPrintable(seeingPx->text()));
     QVERIFY(std::abs(window.currentPointWidth().fwhmPixels - 6.0) < 0.05);
+
+    // Starting a non-camera source (synthetic/recording) never borrows a camera's pixel size.
+    useSynthetic(window);
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("stopButton")->isVisible(), 3000);
+    QCOMPARE(window.effectiveObservingSite().pixelSizeUm, 2.9);
+    QVERIFY2(optics->text() == "Optics: 1196 mm · 2.90 µm → 0.50″/px", qPrintable(optics->text()));
+    window.findChild<QPushButton*>("stopButton")->click();
 
     // Clearing optics drops Estimate from typical seeing cleanly back to Off.
     window.applySite(ObservingSite{}, false, "pool.ntp.org");
@@ -4792,6 +4830,7 @@ void UiTest::guiLayoutThemesFocusViewAndPersistence()
 {
     QTemporaryDir dir;
     auto api = std::make_shared<FakeZwoApi>();
+    QPalette systemPalette;
     {
         MainWindow window(nullptr, dir.path(), api);
         window.resize(1280, 760);
@@ -4888,21 +4927,25 @@ void UiTest::guiLayoutThemesFocusViewAndPersistence()
         QVERIFY(!detectionDock->isHidden());
         QVERIFY(!histogramDock->isHidden());
 
-        // Item 1: Theme switching (Dark -> Red night vision -> System) persists via QSettings.
+        // Item 1: Theme switching (System -> Night Red -> reopen -> System)
+        // persists via QSettings and restores the original captured QPalette.
         auto* nightRed = window.findChild<QAction*>("themeNightRedAction");
         auto* darkAct = window.findChild<QAction*>("themeDarkAction");
         auto* sysAct = window.findChild<QAction*>("themeSystemAction");
         QVERIFY(nightRed && darkAct && sysAct);
+        sysAct->trigger();
+        systemPalette = qApp->palette();
         nightRed->trigger();
         QCOMPARE(currentUiTheme(), UiTheme::NightRed);
         QCOMPARE(loadUiTheme(), UiTheme::NightRed);
+        QVERIFY(qApp->palette().color(QPalette::Window) != systemPalette.color(QPalette::Window));
 
         // Item 4: closing saves geometry and dock state; Reset layout restores defaults.
         window.resize(1320, 780);
         window.close();
     }
 
-    // Reopen: theme and window layout persist, then Reset window layout restores default state.
+    // Reopen: theme and window layout persist, Night Red -> System restores original palette.
     {
         MainWindow reopened(nullptr, dir.path(), api);
         reopened.show();
@@ -4910,6 +4953,11 @@ void UiTest::guiLayoutThemesFocusViewAndPersistence()
         QCOMPARE(currentUiTheme(), UiTheme::NightRed);
         QVERIFY(reopened.findChild<QAction*>("themeNightRedAction")->isChecked());
         QVERIFY(!QSettings().value("ui/windowState").toByteArray().isEmpty());
+
+        reopened.findChild<QAction*>("themeSystemAction")->trigger();
+        QCOMPARE(currentUiTheme(), UiTheme::System);
+        QCOMPARE(qApp->palette().color(QPalette::Window), systemPalette.color(QPalette::Window));
+        QCOMPARE(qApp->palette().color(QPalette::WindowText), systemPalette.color(QPalette::WindowText));
 
         reopened.findChild<QAction*>("resetLayoutAction")->trigger();
         QVERIFY(QSettings().value("ui/windowState").toByteArray().isEmpty());

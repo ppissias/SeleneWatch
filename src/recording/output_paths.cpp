@@ -214,3 +214,31 @@ void migrateOutputSettings()
     saved.setValue("settingsVersion", kCurrentSettingsVersion);
     saved.sync();
 }
+
+QString savedOutputFolder()
+{
+    return QSettings().value(QStringLiteral("output/folder")).toString().trimmed();
+}
+
+void saveOutputFolder(const QString& folder)
+{
+    QSettings saved;
+    saved.setValue(QStringLiteral("output/folder"), folder);
+    saved.setValue(QStringLiteral("settingsVersion"), kCurrentSettingsVersion);
+    saved.sync();
+}
+
+bool legacyOutputNoticeShown()
+{
+    return QSettings().value(QStringLiteral("output/legacyNoticeShown"), false).toBool();
+}
+
+void markLegacyOutputNoticeShown()
+{
+    QSettings().setValue(QStringLiteral("output/legacyNoticeShown"), true);
+}
+
+QString savedLegacyRecordingFolder()
+{
+    return QSettings().value(QStringLiteral("output/legacyRecordingFolder")).toString();
+}

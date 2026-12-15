@@ -398,7 +398,7 @@ void MainWindow::clearLunarAtlas(bool keepOverlay)
         if (lunarAtlasPanel_)
         {
             lunarAtlasPanel_->setStatus(lunarAtlasImage_ ? "Image ready" : "Open a Moon image or start preview.");
-            lunarAtlasPanel_->setSolution(std::nullopt, savedSite().arcsecPerPixel());
+            lunarAtlasPanel_->setSolution(std::nullopt, resolvedObservingSite().arcsecPerPixel());
             lunarAtlasPanel_->setVisibleFeatures({}, nullptr);
             lunarAtlasPanel_->setSelectedFeatureDetails(std::nullopt);
             lunarAtlasPanel_->setTopographyNote({});
@@ -680,8 +680,13 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
         ? lunarAtlasPanel_->solverMode()
         : LunarAtlasSolverMode::LocalOffline;
     const bool tryLocal = (mode != LunarAtlasSolverMode::SkySolverOnline);
-    const ObservingSite site = savedSite();
-    const std::optional<double> scale = still ? std::nullopt : site.arcsecPerPixel();
+    const ResolvedSite resolved = resolvedObservingSite(/*forStillImage=*/still.has_value());
+    const ObservingSite site = resolved.site;
+    // Still images pass the saved Site scale only as an optional local-solver
+    // hint (blind multi-scale search still recovers if the photo has a different
+    // scale), while omitting strict scale checks for online fallback/display.
+    const std::optional<double> localScaleHint = resolved.arcsecPerPixel();
+    const std::optional<double> scale = still ? std::nullopt : localScaleHint;
 
     FramePtr ref = still ? FramePtr{} : burst.back();
     lunarAtlasPendingRef_ = ref;
@@ -707,7 +712,7 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
     // during Preview: incrementing lunarAtlasSolveGen_ cancels any active work and
     // overwriting lunarAtlasPendingJob_ supersedes any queued work immediately.
     std::shared_ptr<LocalLunarSolver> localSolver = lunarAtlasLocalSolver_;
-    queueLunarAtlasJob([this, gen, mode, tryLocal, site, scale, localSolver, still,
+    queueLunarAtlasJob([this, gen, mode, tryLocal, site, localScaleHint, scale, localSolver, still,
                          burst = std::move(burst), ref = std::move(ref)] {
         MoonSolveStack stack;
         std::optional<LunarView> localResult;
@@ -725,7 +730,7 @@ void MainWindow::onLunarAtlasIdentifyRequested(bool automatic)
                 && lunarAtlasSolveGen_.load(std::memory_order_acquire) == gen)
             {
                 LocalLunarSolveOptions opts;
-                opts.arcsecPerPixel = scale;
+                opts.arcsecPerPixel = localScaleHint;
                 if (still)
                 {
                     opts.timestampReliable = still->captureUtc.isValid();
@@ -805,7 +810,7 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
         return;
 
     const bool still = lunarAtlasImage_.has_value();
-    const std::optional<double> arcsecPerPx = still ? std::nullopt : savedSite().arcsecPerPixel();
+    const std::optional<double> arcsecPerPx = still ? std::nullopt : resolvedObservingSite().arcsecPerPixel();
     if (!view.valid)
     {
         if (lunarAtlasPanel_)
@@ -1138,7 +1143,7 @@ std::optional<LunarAtlasRecordingSnapshot> MainWindow::currentLunarAtlasRecordin
     snap.overlay.features = projectVisibleLunarFeatures(
         *lunarAtlasView_, base.width(), base.height(), filter,
         lunarAtlasDriftDx_, lunarAtlasDriftDy_, 42);
-    snap.arcsecPerPixel = savedSite().arcsecPerPixel();
+    snap.arcsecPerPixel = resolvedObservingSite().arcsecPerPixel();
     if (latestFrame_ && latestFrame_->timestampKnown) snap.capturedAt = latestFrame_->timestamp;
     else if (latestFrame_) snap.relativeSeconds = sourceOffsetText(latestFrame_->timestamp);
     return snap;

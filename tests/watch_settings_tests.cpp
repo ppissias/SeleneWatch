@@ -1,4 +1,6 @@
+#include "recording/output_paths.h"
 #include "settings/detection_profiles.h"
+#include "settings/site_settings.h"
 #include "settings/watch_settings.h"
 #include "detection/target_defaults.h"
 
@@ -28,6 +30,8 @@ private slots:
     void namedProfilesSaveTheSameFields();
     void invalidValuesReadAsTheWatchsDefaults_data() { formats(); }
     void invalidValuesReadAsTheWatchsDefaults();
+    void siteClockOutputAndLimbBoxRoundTrip_data() { formats(); }
+    void siteClockOutputAndLimbBoxRoundTrip();
 
 private:
     static void formats();
@@ -272,6 +276,83 @@ void WatchSettingsTest::invalidValuesReadAsTheWatchsDefaults()
     QSettings().setValue("skySlow/detection/stabilizeDetection", true);
     QVERIFY(!savedDetectionSettings(Watch::Sky).stabilizeDetection);
     QVERIFY(!savedDetectionSettings(Watch::SkySlow).stabilizeDetection);
+}
+
+void WatchSettingsTest::siteClockOutputAndLimbBoxRoundTrip()
+{
+    // Active site with full position round-trips and maps site label to site/name.
+    ObservingSite active;
+    active.observer = "Observer One";
+    active.site = "Mount Parnon";
+    active.latitudeDeg = 37.28;
+    active.longitudeDeg = 22.62;
+    active.heightM = 1420.0;
+    active.telescope = "C11";
+    active.apertureMm = 279.0;
+    active.focalLengthMm = 2800.0;
+    active.pixelSizeUm = 2.9;
+    saveObservingSite(active);
+    QCOMPARE(QSettings().value("site/name").toString(), QString("Mount Parnon"));
+    const ObservingSite readActive = savedObservingSite();
+    QCOMPARE(readActive, active);
+
+    // Clearing coordinates removes site/latitude, site/longitude, and site/height.
+    ObservingSite noCoords = active;
+    noCoords.latitudeDeg.reset();
+    noCoords.longitudeDeg.reset();
+    noCoords.heightM.reset();
+    saveObservingSite(noCoords);
+    QVERIFY(!QSettings().contains("site/latitude"));
+    QVERIFY(!QSettings().contains("site/longitude"));
+    QVERIFY(!QSettings().contains("site/height"));
+    const ObservingSite readNoCoords = savedObservingSite();
+    QVERIFY(!readNoCoords.hasPosition());
+    QCOMPARE(readNoCoords.focalLengthMm, 2800.0);
+    QCOMPARE(readNoCoords.pixelSizeUm, 2.9);
+
+    // Named site presets share the same field schema while mapping preset label to
+    // "name" and site label to "site", including missing coordinates.
+    saveSitePreset({QStringLiteral("Home Roof"), active});
+    saveSitePreset({QStringLiteral("Dark Travel"), noCoords});
+    const auto presets = loadSitePresets();
+    QCOMPARE(presets.size(), size_t{2});
+    QCOMPARE(presets[0].name, QStringLiteral("Dark Travel"));
+    QVERIFY(!presets[0].site.hasPosition());
+    QCOMPARE(presets[0].site.site, std::string("Mount Parnon"));
+    QCOMPARE(presets[1].name, QStringLiteral("Home Roof"));
+    QCOMPARE(presets[1].site, active);
+    QCOMPARE(QSettings().value("site/presets/Home_Roof/name").toString(), QString("Home Roof"));
+    QCOMPARE(QSettings().value("site/presets/Home_Roof/site").toString(), QString("Mount Parnon"));
+    removeSitePreset(QStringLiteral("Home Roof"));
+    QCOMPARE(loadSitePresets().size(), size_t{1});
+
+    // NTP clock check defaults and round-trip.
+    const ClockCheckSettings defaultClock = savedClockCheckSettings();
+    QVERIFY(!defaultClock.ntpEnabled);
+    QCOMPARE(defaultClock.ntpServer, QStringLiteral("pool.ntp.org"));
+    saveClockCheckSettings({true, QStringLiteral("time.nist.gov")});
+    QCOMPARE(savedClockCheckSettings(), (ClockCheckSettings{true, QStringLiteral("time.nist.gov")}));
+    QCOMPARE(QSettings().value("time/ntp").toBool(), true);
+    QCOMPARE(QSettings().value("time/ntpServer").toString(), QString("time.nist.gov"));
+
+    // Output folder & legacy notice keys preserve exact QSettings key names.
+    QVERIFY(savedOutputFolder().isEmpty());
+    saveOutputFolder(QStringLiteral("D:/AstroOutput"));
+    QCOMPARE(savedOutputFolder(), QStringLiteral("D:/AstroOutput"));
+    QCOMPARE(QSettings().value("settingsVersion").toInt(), kCurrentSettingsVersion);
+    QVERIFY(!legacyOutputNoticeShown());
+    markLegacyOutputNoticeShown();
+    QVERIFY(legacyOutputNoticeShown());
+    QSettings().setValue("output/legacyRecordingFolder", "C:/OldRecs");
+    QCOMPARE(savedLegacyRecordingFolder(), QStringLiteral("C:/OldRecs"));
+
+    // Limb box round-trip and removal.
+    QVERIFY(!savedLimbBox().has_value());
+    saveLimbBox(QRect(12, 34, 56, 78));
+    QCOMPARE(savedLimbBox(), std::optional<QRect>(QRect(12, 34, 56, 78)));
+    saveLimbBox(std::nullopt);
+    QVERIFY(!savedLimbBox().has_value());
+    QVERIFY(!QSettings().contains("autotune/limbBox"));
 }
 
 int main(int argc, char** argv)

@@ -169,6 +169,10 @@ public:
     // Saves the site and the clock check and hands them to the session; the
     // dialog's OK, and the window test.
     void applySite(const ObservingSite& site, bool ntp, const QString& server);
+    // Design-7 (Option B): effective site for the active/selected source,
+    // trusting a live camera SDK's positive pixel size (with binning) first
+    // and falling back to the saved Site pixel size otherwise.
+    [[nodiscard]] ObservingSite effectiveObservingSite(bool forStillImage = false) const;
     // Feature-79: the width a flash clip's sharpness test currently uses.
     [[nodiscard]] PointWidth currentPointWidth() const;
     // Saves the single remembered output folder (empty: the default) after
@@ -269,6 +273,15 @@ private:
     // Feature-79: shows the limb box and the stretches the last measured
     // frame used, while auto-tune is open.
     void updateLimbMarks();
+    // Resolved site and whether pixel size came from a live camera SDK (Option B).
+    struct ResolvedSite
+    {
+        ObservingSite site;
+        bool pixelFromCamera{false};
+        [[nodiscard]] std::optional<double> arcsecPerPixel() const { return site.arcsecPerPixel(); }
+    };
+    [[nodiscard]] ResolvedSite resolvedObservingSite(bool forStillImage = false) const;
+    void syncEffectiveSite();
     [[nodiscard]] std::optional<double> tuneImageScale(bool& pixelFromCamera) const;
     // Where a test flash goes: the clicked pixel, the earthshine box, or the measured area.
     [[nodiscard]] QPoint tuneFlashPoint() const;
@@ -419,6 +432,8 @@ private:
     void readMountPosition(HorizonDialog& planner);
     void openPolarAlignment();
     void configurePlateSolving(QWidget* parent);
+    ObservingSite site_;
+    PlateSolveSettings plateSolveSettings_;
     QDialog* polar_ = nullptr;
     PlateSolveDialog* plateSolve_ = nullptr;
     std::optional<PlateSolveSettings> testedSettings_;

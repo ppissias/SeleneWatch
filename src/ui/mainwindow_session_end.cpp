@@ -138,7 +138,7 @@ void MainWindow::onChangeSessionEnd()
 {
     const GuideStatus guide = session_->guider().status().guide;
     SessionEndDialog::Context context;
-    context.site = savedSite();
+    context.site = site_;
     context.moon = moonEnds();
     context.mountConnected = mountForEnd();
     context.canSetTracking = !guide.mountConnected || guide.mount.canSetTracking;
@@ -214,7 +214,7 @@ void MainWindow::checkSessionEnd(std::chrono::system_clock::time_point now)
         if (still)
         {
             sessionRunGone_ = 0;
-            const auto end = plannedEnd(sessionEnd_, sessionRun_->start, savedSite(), moonEnds(), QTimeZone::systemTimeZone());
+            const auto end = plannedEnd(sessionEnd_, sessionRun_->start, site_, moonEnds(), QTimeZone::systemTimeZone());
             if (end && now >= end->time) endSession(endCauseText(sessionEnd_, end->cause));
         }
         else if (++sessionRunGone_ >= 3)
@@ -235,7 +235,7 @@ void MainWindow::updateSessionEndRow(std::chrono::system_clock::time_point now)
 {
     if (!sessionEndSummary_) return;
     const QTimeZone zone = QTimeZone::systemTimeZone();
-    const ObservingSite site = savedSite();
+    const ObservingSite& site = site_;
     const bool moon = moonEnds();
     const auto start = sessionRun_ ? sessionRun_->start : now;
     const auto end = plannedEnd(sessionEnd_, start, site, moon, zone);
