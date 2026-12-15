@@ -244,6 +244,9 @@ private slots:
     void excludedMaskAvailabilityNoiseLegendAndLockControls();
     void resharpenWaveletsAsinhAndDualRegionControls();
     void resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread();
+    void resharpenAutoReferenceAtApply_data();
+    void resharpenAutoReferenceAtApply();
+    void resharpenCancelWhileChoosingReference();
 };
 
 // No source at start; View → Testing tools offers the synthetic source and the
@@ -6415,15 +6418,16 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     QTRY_VERIFY_WITH_TIMEOUT(statusLbl->text().startsWith("Done:"), 20000);
 }
 
-void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
-{
-    QTemporaryDir tmp;
-    QVERIFY(tmp.isValid());
+namespace {
+constexpr int probeWidth = 128;
+constexpr int probeHeight = 96;
+constexpr int probeChannels = 3;
 
-    constexpr int w = 128;
-    constexpr int h = 96;
-    constexpr int ch = 3;
-    constexpr size_t oneImageBytes = static_cast<size_t>(w) * h * ch * sizeof(float);
+void writeProbeSessions(const QString& sessionA, const QString& sessionB = {})
+{
+    constexpr int w = probeWidth;
+    constexpr int h = probeHeight;
+    constexpr int ch = probeChannels;
 
     auto makeStack = [&](double quality, bool clearScene, int shiftX) {
         FitsImage img;
@@ -6441,8 +6445,10 @@ void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
                 for (int x = 24; x < 104; ++x)
                 {
                     const int sx = std::clamp(x + shiftX, 0, w - 1);
-                    const double r = std::hypot(sx - 64.0, y - 48.0);
-                    const float v = (r < 28.0) ? static_cast<float>(0.85 - 0.015 * r) : 0.12f;
+                    // Shift the textured disc by writing the source pixel at sx.
+                    const double r = std::hypot(x - 64.0, y - 48.0);
+                    const float v = (r < 28.0) ? static_cast<float>(0.85 - 0.015 * r
+                        + 0.06 * std::sin(x * 0.52 + y * 0.19) + 0.05 * std::cos(y * 0.53 - x * 0.37)) : 0.12f;
                     const size_t idx = static_cast<size_t>(y) * w + static_cast<size_t>(sx);
                     img.pixels[idx] = v;
                     img.pixels[plane + idx] = v * 0.95f;
@@ -6457,7 +6463,6 @@ void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
     //  - stack 0: cloudy (quality 9.0, flat contrast)
     //  - stack 1: clear (quality 5.0)
     //  - stack 2: clearest sharp reference (quality 8.0, high contrast)
-    const QString sessionA = tmp.filePath("session_A");
     QVERIFY(QDir().mkpath(QDir(sessionA).filePath("stacks")));
     QVERIFY(QDir().mkpath(QDir(sessionA).filePath("sharpened")));
     const std::array<double, 3> qualsA{9.0, 5.0, 8.0};
@@ -6474,7 +6479,7 @@ void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
     }
 
     // Session B: 2 clear stacks, index 0 is highest quality.
-    const QString sessionB = tmp.filePath("session_B");
+    if (sessionB.isEmpty()) return;
     QVERIFY(QDir().mkpath(QDir(sessionB).filePath("stacks")));
     for (int i = 0; i < 2; ++i)
     {
@@ -6483,7 +6488,89 @@ void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
         QString err;
         QVERIFY2(writeFitsFloat(QDir(sessionB).filePath("stacks/" + name), raw, err), qPrintable(err));
     }
+}
+} // namespace
 
+void UiTest::resharpenAutoReferenceAtApply_data()
+{
+    QTest::addColumn<bool>("waitForProbe");
+    QTest::addColumn<bool>("manual");
+    QTest::newRow("immediate") << false << false;
+    QTest::newRow("after scan") << true << false;
+    QTest::newRow("manual reference") << false << true;
+}
+
+void UiTest::resharpenAutoReferenceAtApply()
+{
+    QFETCH(bool, waitForProbe);
+    QFETCH(bool, manual);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QDir session(tmp.filePath("session"));
+    writeProbeSessions(session.path());
+    ResharpenDialog dlg(tmp.path(), session.path());
+    auto* mode = dlg.findChild<QComboBox*>("resharpenRealignMode");
+    auto* save = dlg.findChild<QCheckBox*>("resharpenSaveAlignedStacks");
+    auto* apply = dlg.findChild<QPushButton*>("resharpenApply");
+    auto* status = dlg.findChild<QLabel*>("resharpenStatus");
+    QVERIFY(mode && save && apply && status);
+    mode->setCurrentIndex(mode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
+    save->setChecked(true);
+    if (manual)
+    {
+        auto* combo = dlg.findChild<QComboBox*>("resharpenStackCombo");
+        auto* setRef = dlg.findChild<QToolButton*>("resharpenSetRealignRef");
+        QVERIFY(combo && setRef);
+        combo->setCurrentIndex(1);
+        QVERIFY(setRef->isEnabled());
+        setRef->click();
+    }
+    if (waitForProbe)
+        QTRY_VERIFY_WITH_TIMEOUT(!dlg.isReferenceProbeRunning(), 5000);
+    else
+        QVERIFY(dlg.isReferenceProbeRunning()); // No events delivered since opening.
+    apply->click();
+    QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Done:"), 15000);
+    const auto runs = session.entryList({"realigned_*"}, QDir::Dirs);
+    QCOMPARE(runs.size(), 1);
+    FitsImage aligned;
+    QString error;
+    // Stack 2 is four pixels to the right of stack 3. A cloudy reference gives no correction.
+    const QString file = manual ? "0003_stack.fits" : "0002_stack.fits";
+    QVERIFY2(readFitsFloat(session.filePath(runs.first() + "/stacks/" + file), aligned, error), qPrintable(error));
+    const double expected = manual ? 4.0 : -4.0;
+    QVERIFY2(std::abs(aligned.meta.shiftX - expected) < 0.2, qPrintable(QString::number(aligned.meta.shiftX)));
+}
+
+void UiTest::resharpenCancelWhileChoosingReference()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QDir session(tmp.filePath("session"));
+    writeProbeSessions(session.path());
+    ResharpenDialog dlg(tmp.path(), session.path());
+    auto* mode = dlg.findChild<QComboBox*>("resharpenRealignMode");
+    auto* apply = dlg.findChild<QPushButton*>("resharpenApply");
+    auto* cancel = dlg.findChild<QPushButton*>("resharpenCancel");
+    QVERIFY(mode && apply && cancel);
+    mode->setCurrentIndex(mode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
+    apply->click();
+    QVERIFY(dlg.isReferenceProbeRunning());
+    QVERIFY(!apply->isEnabled() && cancel->isEnabled());
+    cancel->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!dlg.isReferenceProbeRunning(), 5000);
+    QVERIFY(apply->isEnabled() && !cancel->isEnabled());
+    QVERIFY(session.entryList({"realigned_*"}, QDir::Dirs).isEmpty());
+}
+
+void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString sessionA = tmp.filePath("session_A");
+    const QString sessionB = tmp.filePath("session_B");
+    writeProbeSessions(sessionA, sessionB);
+    constexpr size_t oneImageBytes = probeWidth * probeHeight * probeChannels * sizeof(float);
     ResharpenDialog dlg(tmp.path(), sessionA);
     auto* stackCombo = dlg.findChild<QComboBox*>("resharpenStackCombo");
     auto* rebuildOnly = dlg.findChild<QCheckBox*>("resharpenRebuildOnly");

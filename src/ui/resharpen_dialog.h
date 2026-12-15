@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -68,6 +69,7 @@ private:
     [[nodiscard]] VideoToneSettings currentTone() const;
     void setControlsFromSettings(const SharpeningSettings& sharp, const VideoToneSettings& tone);
     void onApplyAll();
+    void cancelPendingExport();
     void setBusy(bool busy);
     void syncPreviewView(PreviewWidget* target, bool fitToWindow, double zoom, QPointF pan);
     void updateZoomControls(double effectiveZoom, bool fitToWindow);
@@ -282,6 +284,8 @@ private:
 
     uint64_t probeGeneration_{0};
     bool probeRunning_{false};
+    // GUI thread only. Keep the requested settings until the current scan selects a reference.
+    std::function<void()> pendingAutoExport_;
     bool userChangedStackSinceOpen_{false};
     bool userChangedRealignRefSinceOpen_{false};
     std::shared_ptr<std::atomic<bool>> probeCancel_;

@@ -46,6 +46,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace {
 
@@ -1365,7 +1366,11 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     });
 
     connect(applyBtn_, &QPushButton::clicked, this, &ResharpenDialog::onApplyAll);
-    connect(cancelBtn_, &QPushButton::clicked, this, [this] { cancelFlag_.store(true); });
+    connect(cancelBtn_, &QPushButton::clicked, this, [this] {
+        cancelFlag_.store(true);
+        cancelPendingExport();
+    });
+    connect(this, &QDialog::finished, this, &ResharpenDialog::cancelPendingExport);
     connect(openDirBtn_, &QPushButton::clicked, this, [this] {
         const QString target = lastOutputDir_.isEmpty() ? sessionDir_ : lastOutputDir_;
         if (!target.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(target));
@@ -1491,6 +1496,14 @@ void ResharpenDialog::releaseTransientPreviewBuffers()
         bestRaw_.reset();
 }
 
+void ResharpenDialog::cancelPendingExport()
+{
+    if (!pendingAutoExport_) return;
+    pendingAutoExport_ = {};
+    setBusy(false);
+    statusLabel_->setText("Processing cancelled.");
+}
+
 void ResharpenDialog::cancelReferenceProbe()
 {
     ++probeGeneration_;
@@ -1531,10 +1544,14 @@ void ResharpenDialog::startReferenceProbe(const QRect& statsCrop)
         QMetaObject::invokeMethod(this, [this, gen, res]() {
             if (gen != probeGeneration_) return;
             probeRunning_ = false;
+            auto pending = std::exchange(pendingAutoExport_, {});
+            if (pending) setBusy(false);
             if (res.cancelled || !res.ok || res.referenceIndex < 0
                 || res.referenceIndex >= static_cast<int>(stackFiles_.size()))
             {
-                if (!exportBusy_ && !stackFiles_.empty())
+                if (pending)
+                    statusLabel_->setText("Could not select an alignment reference. Choose a reference stack and try again.");
+                else if (!exportBusy_ && !stackFiles_.empty())
                     statusLabel_->setText(QString("Loaded %1 stacks.").arg(stackFiles_.size()));
                 return;
             }
@@ -1570,7 +1587,9 @@ void ResharpenDialog::startReferenceProbe(const QRect& statsCrop)
                     updatePreview();
                 }
             }
-            if (!exportBusy_)
+            if (pending)
+                pending();
+            else if (!exportBusy_)
             {
                 statusLabel_->setText(
                     QString("Loaded %1 stacks (defaulting preview to sharpest clear stack).").arg(stackFiles_.size()));
@@ -1667,6 +1686,7 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
 
 void ResharpenDialog::openSession(const QString& sessionDir)
 {
+    cancelPendingExport();
     cancelReferenceProbe();
     userChangedStackSinceOpen_ = false;
     userChangedRealignRefSinceOpen_ = false;
@@ -2906,29 +2926,15 @@ void ResharpenDialog::onApplyAll()
         return;
     }
     if (worker_.joinable()) worker_.join();
-    cancelReferenceProbe();
-
     cancelFlag_.store(false);
-    setBusy(true);
-    releaseTransientPreviewBuffers();
     progressBar_->setValue(0);
-    statusLabel_->setText("Starting…");
 
     const QString dir = sessionDir_;
     const SharpeningSettings sharp = currentSharpening();
     const VideoToneSettings tone = preTone;
     const bool rebuildOnly = rebuildVideoOnly_->isChecked() && mode == StackRealignMode::Off;
     const std::map<QString, bool> overrides = currentStackOverrides();
-    RealignOptions realign;
-    realign.mode = mode;
-    realign.allowRotation = correctRotation_->isChecked();
-    realign.featureBox = realignBox_;
-    realign.saveAlignedStacks = saveAlignedStacks_->isChecked();
-    const int refIdx = effectiveRealignRefIndex();
-    if (refIdx >= 0 && refIdx < static_cast<int>(stackFiles_.size()))
-        realign.referenceFileName = QFileInfo(stackFiles_[static_cast<size_t>(refIdx)]).fileName();
-
-    worker_ = std::jthread([this, dir, sharp, tone, rebuildOnly, overrides, realign] {
+    auto process = [this, dir, sharp, tone, rebuildOnly, overrides](const RealignOptions& realign) {
         QString outDir;
         TimelapseExportResult res;
         // This thread's exception boundary: a failure ends this run with a
@@ -2990,5 +2996,29 @@ void ResharpenDialog::onApplyAll()
                 statusLabel_->setText(QString("Failed: %1").arg(res.error));
             }
         }, Qt::QueuedConnection);
-    });
+    };
+
+    RealignOptions realign;
+    realign.mode = mode;
+    realign.allowRotation = correctRotation_->isChecked();
+    realign.featureBox = realignBox_;
+    realign.saveAlignedStacks = saveAlignedStacks_->isChecked();
+    auto startExport = [this, process = std::move(process), realign]() mutable {
+        const int refIdx = effectiveRealignRefIndex();
+        if (refIdx >= 0 && refIdx < static_cast<int>(stackFiles_.size()))
+            realign.referenceFileName = QFileInfo(stackFiles_[static_cast<size_t>(refIdx)]).fileName();
+        setBusy(true);
+        releaseTransientPreviewBuffers();
+        statusLabel_->setText("Starting…");
+        worker_ = std::jthread(std::move(process), std::move(realign));
+    };
+    if (probeRunning_ && mode == StackRealignMode::AutoMultiPoint && !userChangedRealignRefSinceOpen_)
+    {
+        pendingAutoExport_ = std::move(startExport);
+        setBusy(true);
+        statusLabel_->setText("Checking for the clearest alignment reference…");
+        return;
+    }
+    cancelReferenceProbe();
+    startExport();
 }
