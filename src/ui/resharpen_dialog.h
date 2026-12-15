@@ -7,7 +7,9 @@
 #include <QtWidgets/QDialog>
 
 #include <atomic>
+#include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -46,10 +48,18 @@ public:
 
     void openSession(const QString& sessionDir);
 
+    // Distinct FITS float pixel bytes and unique FitsImage buffers currently
+    // retained in memory by this dialog (shared pointers counted once).
+    [[nodiscard]] size_t retainedFitsBytes() const;
+    [[nodiscard]] int retainedFitsImageCount() const;
+    [[nodiscard]] bool isReferenceProbeRunning() const { return probeRunning_; }
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
+    using SharedFits = std::shared_ptr<const FitsImage>;
+
     void loadSelectedStack();
     void updatePreview();
     void schedulePreviewUpdate();
@@ -71,7 +81,13 @@ private:
     [[nodiscard]] StackRealignMode currentRealignMode() const;
     [[nodiscard]] bool isRealignActive() const;
     [[nodiscard]] int effectiveRealignRefIndex() const;
+    [[nodiscard]] const FitsImage* ensureBestRawLoaded();
+    [[nodiscard]] const FitsImage* ensureLoadedSharpened(int idx);
+    [[nodiscard]] const FitsImage* ensureBestSharpened();
     [[nodiscard]] const FitsImage* ensureRealignReferenceLoaded(int refIdx);
+    void releaseTransientPreviewBuffers();
+    void cancelReferenceProbe();
+    void startReferenceProbe(const QRect& statsCrop);
     void updateRealignControls();
     void invalidateRealignCache();
     void handleManualRegionDrawn(QRect region);
@@ -95,10 +111,13 @@ private:
     std::vector<StackFilterDecision> filterDecisions_;
     int bestStackIndex_{-1};
     std::optional<QRect> sessionOverlap_;
-    std::optional<FitsImage> loadedRaw_;
-    std::optional<FitsImage> loadedSharpened_;
-    std::optional<FitsImage> bestRaw_;
-    std::optional<FitsImage> bestSharpened_;
+    SharedFits loadedRaw_;
+    int loadedRawIdx_{-1};
+    SharedFits loadedSharpened_;
+    int loadedSharpenedIdx_{-1};
+    SharedFits bestRaw_;
+    SharedFits bestSharpened_;
+    int bestSharpenedIdx_{-1};
     std::optional<FitsImage> cachedBestApplied_;
     SharpeningSettings cachedBestSharpSettings_;
     VideoToneSettings cachedBestMaskTone_;
@@ -121,7 +140,7 @@ private:
     std::optional<QRect> realignBox_;
     int realignRefIndex_{-1};
     int realignRefRawIdx_{-1};
-    std::optional<FitsImage> realignRefRaw_;
+    SharedFits realignRefRaw_;
     bool cachedAlignedValid_{false};
     int cachedAlignedStackIdx_{-1};
     int cachedAlignedRefIdx_{-1};
@@ -260,6 +279,13 @@ private:
     QPushButton* applyBtn_{nullptr};
     QPushButton* cancelBtn_{nullptr};
     QPushButton* openDirBtn_{nullptr};
+
+    uint64_t probeGeneration_{0};
+    bool probeRunning_{false};
+    bool userChangedStackSinceOpen_{false};
+    bool userChangedRealignRefSinceOpen_{false};
+    std::shared_ptr<std::atomic<bool>> probeCancel_;
+    std::jthread probeWorker_;
 
     std::atomic<bool> cancelFlag_{false};
     std::jthread worker_;

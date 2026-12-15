@@ -301,6 +301,7 @@ private slots:
     void realignStacksFeatureBoxAndAutoMultiPoint();
     void realignUnderHeavyCloudReopenAndCorruptProfile();
     void smallPlanetAutoStretchZeroBorderAndSeamlessDualBlend();
+    void clearReferenceProbeSamplingExhaustiveAndCancel();
 };
 
 namespace {
@@ -4158,6 +4159,89 @@ void TimelapseTests::smallPlanetAutoStretchZeroBorderAndSeamlessDualBlend()
     VideoToneSettings vp2;
     QVERIFY2(loadProfileJson(pFile, sp2, vp2, pErr), qPrintable(pErr));
     QCOMPARE(vp2.brightnessMode, BrightnessLevellingMode::PlanetTarget);
+}
+
+void TimelapseTests::clearReferenceProbeSamplingExhaustiveAndCancel()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    auto writeStack = [&](const QString& name, double quality, float baseVal,
+                          float insideHigh, float outsideHigh) -> QString {
+        FitsImage img;
+        img.width = 64;
+        img.height = 48;
+        img.channels = 1;
+        img.meta.qualityScore = quality;
+        img.pixels.assign(static_cast<size_t>(img.width) * img.height, baseVal);
+        // Inside crop [16..48, 12..36]: bright feature.
+        for (int y = 16; y < 32; ++y)
+            for (int x = 24; x < 40; ++x)
+                img.pixels[static_cast<size_t>(y) * img.width + x] = insideHigh;
+        // Outside crop (left edge [0..12, 0..48]): bright glare strip.
+        for (int y = 0; y < img.height; ++y)
+            for (int x = 0; x < 12; ++x)
+                img.pixels[static_cast<size_t>(y) * img.width + x] = outsideHigh;
+        const QString path = tmp.filePath(name);
+        QString err;
+        if (!writeFitsFloat(path, img, err)) return {};
+        return path;
+    };
+
+    // 7 stacks:
+    //  - 0: cloudy (high quality 10.0, low contrast inside crop, bright glare outside crop)
+    //  - 1..6: clear stacks; index 3 (odd!) has the highest clear quality (9.0),
+    //          while index 4 (even) has second-highest clear quality (7.5).
+    std::vector<QString> paths;
+    std::vector<double> qualities{10.0, 4.0, 5.0, 9.0, 7.5, 3.0, 6.0};
+    for (int i = 0; i < 7; ++i)
+    {
+        const float inside = (i == 0) ? 0.12f : 0.85f;
+        const float outside = (i == 0) ? 0.95f : 0.10f;
+        const QString p = writeStack(QString("stack_%1.fits").arg(i), qualities[static_cast<size_t>(i)],
+            0.10f, inside, outside);
+        QVERIFY(!p.isEmpty());
+        paths.push_back(p);
+    }
+    const QRect innerCrop(16, 12, 32, 24);
+
+    // 1. Exhaustive scan (maxSamples = 0): probes all 7 files and respects crop,
+    //    ignoring cloudy stack 0's glare outside innerCrop and picking stack 3.
+    const auto exhaustive = probeClearReferenceStack(paths, qualities, innerCrop, /*maxSamples=*/0);
+    QVERIFY2(exhaustive.ok, qPrintable(exhaustive.error));
+    QVERIFY(!exhaustive.cancelled);
+    QCOMPARE(exhaustive.probedCount, 7);
+    QCOMPARE(exhaustive.referenceIndex, 3);
+
+    // Without innerCrop, stack 0's outside glare gives it a high full-frame span so stack 0 wins.
+    const auto fullFrame = probeClearReferenceStack(paths, qualities, QRect{}, /*maxSamples=*/0);
+    QVERIFY(fullFrame.ok);
+    QCOMPARE(fullFrame.referenceIndex, 0);
+
+    // 2. Sampled preview (maxSamples = 4 on 7 files): ceiling stride = 2 probes
+    //    indices {0, 2, 4, 6} -> strictly <= maxSamples (unlike floor division 7/4=1 which probed all 7).
+    const auto sampled = probeClearReferenceStack(paths, qualities, innerCrop, /*maxSamples=*/4);
+    QVERIFY(sampled.ok);
+    QCOMPARE(sampled.probedCount, 4);
+    QCOMPARE(sampled.referenceIndex, 4);
+
+    // 3. Cancellation stops immediately before reading any FITS file.
+    std::atomic<bool> cancel{true};
+    const auto cancelled = probeClearReferenceStack(paths, qualities, innerCrop, /*maxSamples=*/0, true, &cancel);
+    QVERIFY(!cancelled.ok);
+    QVERIFY(cancelled.cancelled);
+    QCOMPARE(cancelled.probedCount, 0);
+
+    // 4. Unreadable file: failOnReadError=true aborts; failOnReadError=false skips it.
+    std::vector<QString> withMissing = paths;
+    withMissing[1] = tmp.filePath("does_not_exist.fits");
+    const auto strictFail = probeClearReferenceStack(withMissing, qualities, innerCrop, 0, /*failOnReadError=*/true);
+    QVERIFY(!strictFail.ok);
+    QVERIFY(!strictFail.cancelled);
+    const auto lenient = probeClearReferenceStack(withMissing, qualities, innerCrop, 0, /*failOnReadError=*/false);
+    QVERIFY(lenient.ok);
+    QCOMPARE(lenient.probedCount, 6);
+    QCOMPARE(lenient.referenceIndex, 3);
 }
 
 QTEST_MAIN(TimelapseTests)

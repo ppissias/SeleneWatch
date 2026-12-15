@@ -44,6 +44,7 @@
 #include <QtWidgets/QVBoxLayout>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace {
@@ -1086,11 +1087,26 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         const QString chosen = QFileDialog::getExistingDirectory(this, "Open time-lapse session folder", start);
         if (!chosen.isEmpty()) openSession(chosen);
     });
-    connect(stackCombo_, &QComboBox::currentIndexChanged, this, [this] { loadSelectedStack(); });
+    connect(stackCombo_, &QComboBox::currentIndexChanged, this, [this] {
+        userChangedStackSinceOpen_ = true;
+        loadSelectedStack();
+    });
 
     connect(realignMode_, &QComboBox::currentIndexChanged, this, [this] {
         if (updating_) return;
         invalidateRealignCache();
+        if (currentRealignMode() == StackRealignMode::Off)
+        {
+            realignRefRaw_.reset();
+            realignRefRawIdx_ = -1;
+        }
+        else
+        {
+            loadedSharpened_.reset();
+            loadedSharpenedIdx_ = -1;
+            bestSharpened_.reset();
+            bestSharpenedIdx_ = -1;
+        }
         if (currentRealignMode() == StackRealignMode::AutoMultiPoint && realignRefIndex_ < 0)
             realignRefIndex_ = bestStackIndex_;
         updateRealignControls();
@@ -1141,9 +1157,18 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         const int cur = stackCombo_->currentIndex();
         if (cur >= 0 && cur < static_cast<int>(stackFiles_.size()))
         {
+            userChangedRealignRefSinceOpen_ = true;
             realignRefIndex_ = cur;
-            realignRefRaw_.reset();
-            realignRefRawIdx_ = -1;
+            if (loadedRaw_ && loadedRawIdx_ == cur)
+            {
+                realignRefRaw_ = loadedRaw_;
+                realignRefRawIdx_ = cur;
+            }
+            else
+            {
+                realignRefRaw_.reset();
+                realignRefRawIdx_ = -1;
+            }
             invalidateRealignCache();
             updateRealignControls();
             updatePreview();
@@ -1164,6 +1189,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         if (!drawFeatureBoxBtn_->isChecked() || !loadedRaw_) return;
         const QRect clamped = region.intersected(QRect(0, 0, loadedRaw_->width, loadedRaw_->height));
         if (clamped.width() < 16 || clamped.height() < 16) return;
+        userChangedRealignRefSinceOpen_ = true;
         realignBox_ = clamped;
         realignRefIndex_ = stackCombo_->currentIndex();
         realignRefRaw_ = loadedRaw_;
@@ -1248,7 +1274,19 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         if (!updating_) updatePreview();
     });
     connect(neutralizeBg_, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
-    connect(rebuildVideoOnly_, &QCheckBox::toggled, this, [this](bool) {
+    connect(rebuildVideoOnly_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!on)
+        {
+            loadedSharpened_.reset();
+            loadedSharpenedIdx_ = -1;
+            bestSharpened_.reset();
+            bestSharpenedIdx_ = -1;
+        }
+        else
+        {
+            cachedBestApplied_.reset();
+            cachedBestAppliedValid_ = false;
+        }
         updateSharpeningControls();
         if (!updating_) updatePreview();
     });
@@ -1373,14 +1411,172 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
 
 ResharpenDialog::~ResharpenDialog()
 {
+    cancelReferenceProbe();
     cancelFlag_.store(true);
     if (worker_.joinable()) worker_.join();
 }
 
 void ResharpenDialog::closeEvent(QCloseEvent* event)
 {
+    ++probeGeneration_;
+    if (probeCancel_) probeCancel_->store(true, std::memory_order_relaxed);
     cancelFlag_.store(true);
     QDialog::closeEvent(event);
+}
+
+size_t ResharpenDialog::retainedFitsBytes() const
+{
+    const std::array<const FitsImage*, 7> candidates{
+        loadedRaw_.get(),
+        loadedSharpened_.get(),
+        bestRaw_.get(),
+        bestSharpened_.get(),
+        realignRefRaw_.get(),
+        cachedBestApplied_ ? &*cachedBestApplied_ : nullptr,
+        cachedAlignedResult_.aligned.valid() ? &cachedAlignedResult_.aligned : nullptr,
+    };
+    std::array<const FitsImage*, 7> unique{};
+    size_t count = 0;
+    size_t bytes = 0;
+    for (const FitsImage* img : candidates)
+    {
+        if (!img || !img->valid()) continue;
+        if (std::find(unique.begin(), unique.begin() + static_cast<ptrdiff_t>(count), img)
+            != unique.begin() + static_cast<ptrdiff_t>(count))
+            continue;
+        unique[count++] = img;
+        bytes += img->pixels.size() * sizeof(float);
+    }
+    return bytes;
+}
+
+int ResharpenDialog::retainedFitsImageCount() const
+{
+    const std::array<const FitsImage*, 7> candidates{
+        loadedRaw_.get(),
+        loadedSharpened_.get(),
+        bestRaw_.get(),
+        bestSharpened_.get(),
+        realignRefRaw_.get(),
+        cachedBestApplied_ ? &*cachedBestApplied_ : nullptr,
+        cachedAlignedResult_.aligned.valid() ? &cachedAlignedResult_.aligned : nullptr,
+    };
+    std::array<const FitsImage*, 7> unique{};
+    size_t count = 0;
+    for (const FitsImage* img : candidates)
+    {
+        if (!img || !img->valid()) continue;
+        if (std::find(unique.begin(), unique.begin() + static_cast<ptrdiff_t>(count), img)
+            != unique.begin() + static_cast<ptrdiff_t>(count))
+            continue;
+        unique[count++] = img;
+    }
+    return static_cast<int>(count);
+}
+
+void ResharpenDialog::releaseTransientPreviewBuffers()
+{
+    if (previewTimer_ && previewTimer_->isActive()) previewTimer_->stop();
+    cachedBestApplied_.reset();
+    cachedBestAppliedValid_ = false;
+    invalidateRealignCache();
+    cachedBeforeImg_ = {};
+    realignRefRaw_.reset();
+    realignRefRawIdx_ = -1;
+    loadedSharpened_.reset();
+    loadedSharpenedIdx_ = -1;
+    bestSharpened_.reset();
+    bestSharpenedIdx_ = -1;
+    if (bestRaw_ && bestRaw_.get() != loadedRaw_.get())
+        bestRaw_.reset();
+}
+
+void ResharpenDialog::cancelReferenceProbe()
+{
+    ++probeGeneration_;
+    probeRunning_ = false;
+    if (probeCancel_)
+    {
+        probeCancel_->store(true, std::memory_order_relaxed);
+        probeCancel_.reset();
+    }
+    if (probeWorker_.joinable()) probeWorker_.join();
+}
+
+void ResharpenDialog::startReferenceProbe(const QRect& statsCrop)
+{
+    cancelReferenceProbe();
+    if (stackFiles_.size() <= 1) return;
+
+    const uint64_t gen = ++probeGeneration_;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    probeCancel_ = cancel;
+    probeRunning_ = true;
+
+    std::vector<QString> paths = stackFiles_;
+    std::vector<double> qualities = stackQualities_;
+    probeWorker_ = std::jthread([this, gen, paths = std::move(paths), qualities = std::move(qualities),
+                                 statsCrop, cancel]() {
+        ClearReferenceProbeResult res;
+        try
+        {
+            res = probeClearReferenceStack(
+                paths, qualities, statsCrop, /*maxSamples=*/120, /*failOnReadError=*/false, cancel.get());
+        }
+        catch (...)
+        {
+            res = {};
+        }
+
+        QMetaObject::invokeMethod(this, [this, gen, res]() {
+            if (gen != probeGeneration_) return;
+            probeRunning_ = false;
+            if (res.cancelled || !res.ok || res.referenceIndex < 0
+                || res.referenceIndex >= static_cast<int>(stackFiles_.size()))
+            {
+                if (!exportBusy_ && !stackFiles_.empty())
+                    statusLabel_->setText(QString("Loaded %1 stacks.").arg(stackFiles_.size()));
+                return;
+            }
+
+            if (res.referenceIndex != bestStackIndex_)
+            {
+                bestStackIndex_ = res.referenceIndex;
+                bestRaw_.reset();
+                bestSharpened_.reset();
+                bestSharpenedIdx_ = -1;
+                cachedBestApplied_.reset();
+                cachedBestAppliedValid_ = false;
+                if (loadedRaw_ && loadedRawIdx_ == bestStackIndex_)
+                    bestRaw_ = loadedRaw_;
+                if (!userChangedRealignRefSinceOpen_ && !realignBox_.has_value())
+                {
+                    realignRefIndex_ = bestStackIndex_;
+                    realignRefRaw_.reset();
+                    realignRefRawIdx_ = -1;
+                    invalidateRealignCache();
+                }
+                if (!userChangedStackSinceOpen_ && !exportBusy_)
+                {
+                    {
+                        const QSignalBlocker b(stackCombo_);
+                        stackCombo_->setCurrentIndex(bestStackIndex_);
+                    }
+                    loadSelectedStack();
+                }
+                else if (!exportBusy_)
+                {
+                    updateRealignControls();
+                    updatePreview();
+                }
+            }
+            if (!exportBusy_)
+            {
+                statusLabel_->setText(
+                    QString("Loaded %1 stacks (defaulting preview to sharpest clear stack).").arg(stackFiles_.size()));
+            }
+        }, Qt::QueuedConnection);
+    });
 }
 
 void ResharpenDialog::refreshSavedProfiles()
@@ -1471,6 +1667,10 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
 
 void ResharpenDialog::openSession(const QString& sessionDir)
 {
+    cancelReferenceProbe();
+    userChangedStackSinceOpen_ = false;
+    userChangedRealignRefSinceOpen_ = false;
+
     sessionDir_ = QDir::cleanPath(sessionDir);
     lastOutputDir_ = sessionDir_;
     sessionLabel_->setText(QDir::toNativeSeparators(sessionDir_));
@@ -1502,10 +1702,16 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     stackManualOverrides_.clear();
     filterDecisions_.clear();
     bestStackIndex_ = -1;
+    loadedRaw_.reset();
+    loadedRawIdx_ = -1;
+    loadedSharpened_.reset();
+    loadedSharpenedIdx_ = -1;
     bestRaw_.reset();
     bestSharpened_.reset();
+    bestSharpenedIdx_ = -1;
     cachedBestApplied_.reset();
     cachedBestAppliedValid_ = false;
+    cachedBeforeImg_ = {};
     realignBox_.reset();
     realignRefIndex_ = -1;
     realignRefRaw_.reset();
@@ -1545,10 +1751,7 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         rebuildVideoOnly_->setChecked(!hasOriginalStacks_ && hasSharpenedStacks_);
     }
     std::vector<double> qualities;
-    std::vector<double> spans;
     qualities.reserve(names.size());
-    spans.reserve(names.size());
-    const int sampleStride = std::max(1, static_cast<int>(names.size()) / 120);
     const QRect statsCrop = (sessionOverlap_ && sessionOverlap_->isValid() && !sessionOverlap_->isEmpty())
         ? *sessionOverlap_ : QRect{};
     for (int i = 0; i < names.size(); ++i)
@@ -1561,15 +1764,6 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         double q = 0.0;
         if (readFitsMetadata(full, meta, w, h, ch, err)) q = meta.qualityScore;
         qualities.push_back(q);
-        double span = 0.0;
-        if (i % sampleStride == 0)
-        {
-            FitsImage probe;
-            QString pErr;
-            if (readFitsFloat(full, probe, pErr))
-                span = measureStackBrightnessStats(probe, statsCrop).contrastSpan();
-        }
-        spans.push_back(span);
         stackCombo_->addItem(QString("%1 (Q=%2)").arg(names[i]).arg(q, 0, 'g', 3));
     }
     stackQualities_ = qualities;
@@ -1577,19 +1771,14 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     refreshQualityFilter();
     if (!stackFiles_.empty())
     {
-        const int bestIndex = std::max(0, selectClearReferenceStack(qualities, spans));
+        // Show the sharpest-by-header stack immediately on the GUI thread and
+        // run the multi-file contrast probe asynchronously off the GUI thread.
+        const int bestIndex = std::max(0, selectClearReferenceStack(qualities, {}));
         bestStackIndex_ = bestIndex;
-        FitsImage bestImg;
+        auto bestImg = std::make_shared<FitsImage>();
         QString bestErr;
-        if (readFitsFloat(stackFiles_[static_cast<size_t>(bestIndex)], bestImg, bestErr))
+        if (readFitsFloat(stackFiles_[static_cast<size_t>(bestIndex)], *bestImg, bestErr))
             bestRaw_ = std::move(bestImg);
-        const QString bestSharpPath = sharpenedDir.filePath(names[bestIndex]);
-        if (hasOriginalStacks_ && hasSharpenedStacks_)
-        {
-            FitsImage bs;
-            QString bsErr;
-            if (readFitsFloat(bestSharpPath, bs, bsErr)) bestSharpened_ = std::move(bs);
-        }
 
         stackCombo_->setCurrentIndex(bestIndex);
         realignRefIndex_ = bestIndex;
@@ -1619,12 +1808,24 @@ void ResharpenDialog::openSession(const QString& sessionDir)
             correctRotation_->setChecked(detected == TimelapsePreset::Moon);
         }
         loadSelectedStack();
-        statusLabel_->setText(QString("Loaded %1 stacks (defaulting preview to sharpest clear stack).").arg(stackFiles_.size()));
+        if (stackFiles_.size() > 1)
+        {
+            statusLabel_->setText(
+                QString("Loaded %1 stacks (checking for clearest reference stack…)").arg(stackFiles_.size()));
+            startReferenceProbe(statsCrop);
+        }
+        else
+        {
+            statusLabel_->setText(
+                QString("Loaded %1 stacks (defaulting preview to sharpest clear stack).").arg(stackFiles_.size()));
+        }
     }
     else
     {
         loadedRaw_.reset();
+        loadedRawIdx_ = -1;
         loadedSharpened_.reset();
+        loadedSharpenedIdx_ = -1;
         beforeView_->clear();
         afterView_->clear();
         updateRealignControls();
@@ -1646,35 +1847,32 @@ void ResharpenDialog::loadSelectedStack()
     {
         loadedRaw_ = bestRaw_;
     }
-    else
+    else if (idx == realignRefRawIdx_ && realignRefRaw_)
     {
-        FitsImage img;
+        loadedRaw_ = realignRefRaw_;
+    }
+    else if (idx != loadedRawIdx_ || !loadedRaw_)
+    {
+        auto img = std::make_shared<FitsImage>();
         QString err;
-        if (!readFitsFloat(path, img, err))
+        if (!readFitsFloat(path, *img, err))
         {
             statusLabel_->setText(err);
             return;
         }
         loadedRaw_ = std::move(img);
     }
+    loadedRawIdx_ = idx;
+    if (idx == bestStackIndex_ && !bestRaw_)
+        bestRaw_ = loadedRaw_;
 
-    loadedSharpened_.reset();
-    if (idx == bestStackIndex_ && bestSharpened_)
+    if (loadedSharpenedIdx_ != idx)
     {
-        loadedSharpened_ = bestSharpened_;
+        loadedSharpened_.reset();
+        loadedSharpenedIdx_ = -1;
     }
-    else if (hasOriginalStacks_ && hasSharpenedStacks_)
-    {
-        const QString sharpPath = QDir(QDir(sessionDir_).filePath("sharpened"))
-            .filePath(QFileInfo(path).fileName());
-        if (QFileInfo::exists(sharpPath))
-        {
-            FitsImage sImg;
-            QString sErr;
-            if (readFitsFloat(sharpPath, sImg, sErr))
-                loadedSharpened_ = std::move(sImg);
-        }
-    }
+    if (cachedAlignedValid_ && cachedAlignedStackIdx_ != idx)
+        invalidateRealignCache();
 
     cachedBeforeImg_ = {};
     if (stackTable_ && idx < stackTable_->rowCount())
@@ -1791,7 +1989,7 @@ void ResharpenDialog::updatePreview()
 
     // Optional live stack re-alignment for After preview (cached per stack/options
     // so sharpening/tone sliders stay instant).
-    const FitsImage* baseForAfter = &*loadedRaw_;
+    const FitsImage* baseForAfter = loadedRaw_.get();
     const int curIdx = stackCombo_->currentIndex();
     const int refIdx = effectiveRealignRefIndex();
     if (realignActive && refIdx >= 0 && refIdx < static_cast<int>(stackFiles_.size()))
@@ -1799,6 +1997,8 @@ void ResharpenDialog::updatePreview()
         const QString refName = QFileInfo(stackFiles_[static_cast<size_t>(refIdx)]).fileName();
         if (curIdx == refIdx)
         {
+            if (cachedAlignedValid_ || cachedAlignedResult_.aligned.valid())
+                invalidateRealignCache();
             if (realignMode == StackRealignMode::FeatureBox && realignBox_)
             {
                 realignStatus_->setText(QString("Reference: %1 · Box %2×%3 at (%4,%5). Switch Preview stack to check alignment.")
@@ -1861,18 +2061,24 @@ void ResharpenDialog::updatePreview()
             }
         }
     }
-    else if (realignMode == StackRealignMode::FeatureBox)
+    else
     {
-        realignStatus_->setText("Pick a reference stack above, then click Draw feature box and drag on Before.");
+        if (cachedAlignedValid_ || cachedAlignedResult_.aligned.valid())
+            invalidateRealignCache();
+        if (realignMode == StackRealignMode::FeatureBox)
+            realignStatus_->setText("Pick a reference stack above, then click Draw feature box and drag on Before.");
     }
 
-    // Build the exact linear After stack (reusing sharpened/ when Rebuild video only is checked).
+    // Build the exact linear After stack (loading sharpened/ on demand only when Rebuild video only is checked).
     lastPreviewCrop_ = crop;
     FitsImage computedAfter;
     const FitsImage* afterFits = nullptr;
     if (rebuildOnly)
     {
-        afterFits = loadedSharpened_ ? &*loadedSharpened_ : &*loadedRaw_;
+        const FitsImage* sharpLoaded = ensureLoadedSharpened(curIdx);
+        afterFits = sharpLoaded ? sharpLoaded : loadedRaw_.get();
+        cachedBestApplied_.reset();
+        cachedBestAppliedValid_ = false;
     }
     else
     {
@@ -1890,7 +2096,7 @@ void ResharpenDialog::updatePreview()
 
     // Use the sharpened highest-quality stack (or re-align reference) for auto-stretch
     // and brightness levelling, matching exportTimelapseFromFits.
-    const bool viewingBest = (curIdx == bestStackIndex_) || !bestRaw_;
+    const bool viewingBest = (curIdx == bestStackIndex_) || (bestStackIndex_ < 0);
     const FitsImage* refFits = afterFits;
     FitsImage customRefSharp;
     if (realignActive && curIdx != refIdx && refIdx != bestStackIndex_)
@@ -1905,14 +2111,17 @@ void ResharpenDialog::updatePreview()
     {
         if (rebuildOnly)
         {
-            refFits = bestSharpened_ ? &*bestSharpened_ : &*bestRaw_;
+            if (const FitsImage* bestSharp = ensureBestSharpened())
+                refFits = bestSharp;
+            else if (const FitsImage* best = ensureBestRawLoaded())
+                refFits = best;
         }
-        else
+        else if (const FitsImage* best = ensureBestRawLoaded())
         {
             const bool maskChanged = sharp.sharpenRegionOnly && !sameMaskSettings(cachedBestMaskTone_, tone);
             if (!cachedBestAppliedValid_ || cachedBestSharpSettings_ != sharp || maskChanged)
             {
-                cachedBestApplied_ = applyLinearSharpening(*bestRaw_, sharp, &tone);
+                cachedBestApplied_ = applyLinearSharpening(*best, sharp, &tone);
                 cachedBestSharpSettings_ = sharp;
                 cachedBestMaskTone_ = tone;
                 cachedBestAppliedValid_ = true;
@@ -2270,23 +2479,101 @@ int ResharpenDialog::effectiveRealignRefIndex() const
     return bestStackIndex_;
 }
 
+const FitsImage* ResharpenDialog::ensureBestRawLoaded()
+{
+    if (bestStackIndex_ < 0 || bestStackIndex_ >= static_cast<int>(stackFiles_.size())) return nullptr;
+    if (bestRaw_) return bestRaw_.get();
+    if (loadedRaw_ && loadedRawIdx_ == bestStackIndex_)
+    {
+        bestRaw_ = loadedRaw_;
+        return bestRaw_.get();
+    }
+    if (realignRefRaw_ && realignRefRawIdx_ == bestStackIndex_)
+    {
+        bestRaw_ = realignRefRaw_;
+        return bestRaw_.get();
+    }
+    auto img = std::make_shared<FitsImage>();
+    QString err;
+    if (!readFitsFloat(stackFiles_[static_cast<size_t>(bestStackIndex_)], *img, err)) return nullptr;
+    bestRaw_ = std::move(img);
+    return bestRaw_.get();
+}
+
+const FitsImage* ResharpenDialog::ensureLoadedSharpened(int idx)
+{
+    if (!hasOriginalStacks_ || !hasSharpenedStacks_) return nullptr;
+    if (idx < 0 || idx >= static_cast<int>(stackFiles_.size())) return nullptr;
+    if (loadedSharpened_ && loadedSharpenedIdx_ == idx) return loadedSharpened_.get();
+    if (idx == bestStackIndex_ && bestSharpened_ && bestSharpenedIdx_ == idx)
+    {
+        loadedSharpened_ = bestSharpened_;
+        loadedSharpenedIdx_ = idx;
+        return loadedSharpened_.get();
+    }
+    const QString sharpPath = QDir(QDir(sessionDir_).filePath("sharpened"))
+        .filePath(QFileInfo(stackFiles_[static_cast<size_t>(idx)]).fileName());
+    if (!QFileInfo::exists(sharpPath)) return nullptr;
+    auto img = std::make_shared<FitsImage>();
+    QString err;
+    if (!readFitsFloat(sharpPath, *img, err)) return nullptr;
+    loadedSharpened_ = std::move(img);
+    loadedSharpenedIdx_ = idx;
+    if (idx == bestStackIndex_)
+    {
+        bestSharpened_ = loadedSharpened_;
+        bestSharpenedIdx_ = idx;
+    }
+    return loadedSharpened_.get();
+}
+
+const FitsImage* ResharpenDialog::ensureBestSharpened()
+{
+    if (!hasOriginalStacks_ || !hasSharpenedStacks_) return nullptr;
+    if (bestStackIndex_ < 0 || bestStackIndex_ >= static_cast<int>(stackFiles_.size())) return nullptr;
+    if (bestSharpened_ && bestSharpenedIdx_ == bestStackIndex_) return bestSharpened_.get();
+    if (loadedSharpened_ && loadedSharpenedIdx_ == bestStackIndex_)
+    {
+        bestSharpened_ = loadedSharpened_;
+        bestSharpenedIdx_ = bestStackIndex_;
+        return bestSharpened_.get();
+    }
+    const QString sharpPath = QDir(QDir(sessionDir_).filePath("sharpened"))
+        .filePath(QFileInfo(stackFiles_[static_cast<size_t>(bestStackIndex_)]).fileName());
+    if (!QFileInfo::exists(sharpPath)) return nullptr;
+    auto img = std::make_shared<FitsImage>();
+    QString err;
+    if (!readFitsFloat(sharpPath, *img, err)) return nullptr;
+    bestSharpened_ = std::move(img);
+    bestSharpenedIdx_ = bestStackIndex_;
+    return bestSharpened_.get();
+}
+
 const FitsImage* ResharpenDialog::ensureRealignReferenceLoaded(int refIdx)
 {
     if (refIdx < 0 || refIdx >= static_cast<int>(stackFiles_.size())) return nullptr;
-    if (refIdx == bestStackIndex_ && bestRaw_) return &*bestRaw_;
-    if (realignRefRaw_ && realignRefRawIdx_ == refIdx) return &*realignRefRaw_;
-    FitsImage img;
+    if (refIdx == bestStackIndex_ && bestRaw_) return bestRaw_.get();
+    if (refIdx == loadedRawIdx_ && loadedRaw_)
+    {
+        realignRefRaw_ = loadedRaw_;
+        realignRefRawIdx_ = refIdx;
+        return realignRefRaw_.get();
+    }
+    if (realignRefRaw_ && realignRefRawIdx_ == refIdx) return realignRefRaw_.get();
+    auto img = std::make_shared<FitsImage>();
     QString err;
-    if (!readFitsFloat(stackFiles_[static_cast<size_t>(refIdx)], img, err)) return nullptr;
+    if (!readFitsFloat(stackFiles_[static_cast<size_t>(refIdx)], *img, err)) return nullptr;
     realignRefRaw_ = std::move(img);
     realignRefRawIdx_ = refIdx;
-    return &*realignRefRaw_;
+    return realignRefRaw_.get();
 }
 
 void ResharpenDialog::invalidateRealignCache()
 {
     cachedAlignedValid_ = false;
     cachedAlignedStackIdx_ = -1;
+    cachedAlignedRefIdx_ = -1;
+    cachedAlignedResult_ = {};
 }
 
 void ResharpenDialog::updateRealignControls()
@@ -2619,9 +2906,11 @@ void ResharpenDialog::onApplyAll()
         return;
     }
     if (worker_.joinable()) worker_.join();
+    cancelReferenceProbe();
 
     cancelFlag_.store(false);
     setBusy(true);
+    releaseTransientPreviewBuffers();
     progressBar_->setValue(0);
     statusLabel_->setText("Starting…");
 

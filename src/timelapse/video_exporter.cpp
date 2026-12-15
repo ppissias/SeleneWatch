@@ -203,6 +203,89 @@ bool checkCropBeforeWriting(const VideoToneSettings& tone, const QString& firstS
 
 } // namespace
 
+ClearReferenceProbeResult probeClearReferenceStack(
+    const std::vector<QString>& paths,
+    const std::vector<double>& qualities,
+    const QRect& crop,
+    int maxSamples,
+    bool failOnReadError,
+    std::atomic<bool>* cancel)
+{
+    ClearReferenceProbeResult out;
+    if (paths.size() != qualities.size())
+    {
+        out.error = "quality count mismatch";
+        return out;
+    }
+    if (paths.empty())
+    {
+        out.ok = true;
+        return out;
+    }
+    if (paths.size() == 1)
+    {
+        out.ok = true;
+        out.referenceIndex = 0;
+        return out;
+    }
+
+    const int n = static_cast<int>(paths.size());
+    const int stride = (maxSamples > 0 && n > maxSamples)
+        ? ((n + maxSamples - 1) / maxSamples)
+        : 1;
+    const size_t expectedSamples = static_cast<size_t>((n + stride - 1) / stride);
+
+    std::vector<int> sampledIndices;
+    std::vector<double> sampledQualities;
+    std::vector<double> sampledSpans;
+    sampledIndices.reserve(expectedSamples);
+    sampledQualities.reserve(expectedSamples);
+    sampledSpans.reserve(expectedSamples);
+
+    for (int i = 0; i < n; i += stride)
+    {
+        if (cancel && cancel->load(std::memory_order_relaxed))
+        {
+            out.cancelled = true;
+            out.error = "cancelled";
+            return out;
+        }
+        double span = 0.0;
+        {
+            FitsImage probe;
+            QString readErr;
+            if (!readFitsFloat(paths[static_cast<size_t>(i)], probe, readErr))
+            {
+                if (failOnReadError)
+                {
+                    out.error = readErr;
+                    return out;
+                }
+            }
+            else
+            {
+                span = measureStackBrightnessStats(probe, crop).contrastSpan();
+                ++out.probedCount;
+            }
+        }
+        sampledIndices.push_back(i);
+        sampledQualities.push_back(qualities[static_cast<size_t>(i)]);
+        sampledSpans.push_back(span);
+    }
+
+    if (cancel && cancel->load(std::memory_order_relaxed))
+    {
+        out.cancelled = true;
+        out.error = "cancelled";
+        return out;
+    }
+
+    const int picked = std::max(0, selectClearReferenceStack(sampledQualities, sampledSpans));
+    out.referenceIndex = sampledIndices[static_cast<size_t>(picked)];
+    out.ok = true;
+    return out;
+}
+
 TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     const QString& outputDir,
     const VideoToneSettings& tone,
@@ -300,16 +383,14 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     int refIdx = 0;
     if (keptPaths.size() > 1)
     {
-        std::vector<double> keptSpans;
-        keptSpans.reserve(keptPaths.size());
-        for (const QString& p : keptPaths)
+        const ClearReferenceProbeResult probe = probeClearReferenceStack(
+            keptPaths, keptQualities, crop, /*maxSamples=*/0, /*failOnReadError=*/true, cancel);
+        if (!probe.ok)
         {
-            if (cancel && cancel->load()) { res.error = "cancelled"; return res; }
-            FitsImage probe;
-            if (!readFitsFloat(p, probe, res.error)) return res;
-            keptSpans.push_back(measureStackBrightnessStats(probe, crop).contrastSpan());
+            res.error = probe.error;
+            return res;
         }
-        refIdx = std::max(0, selectClearReferenceStack(keptQualities, keptSpans));
+        refIdx = std::max(0, probe.referenceIndex);
     }
 
     FitsImage refImg;

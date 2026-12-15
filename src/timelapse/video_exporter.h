@@ -68,6 +68,31 @@ struct CroppedVideoExports
 
 [[nodiscard]] CroppedVideoExports croppedVideoExports(const VideoToneSettings& tone, const QRect& processingArea);
 
+// Outcome of probing FITS stacks one at a time to choose the sharpest clear
+// reference stack via selectClearReferenceStack().
+struct ClearReferenceProbeResult
+{
+    bool ok{false};
+    bool cancelled{false};
+    int referenceIndex{-1};
+    int probedCount{0};
+    QString error;
+};
+
+// Probes contrast span strictly inside crop, keeping at most one FitsImage in
+// memory at a time, and chooses the sharpest clear stack via
+// selectClearReferenceStack(). When maxSamples > 0 and paths.size() exceeds
+// maxSamples, samples evenly with ceiling stride so at most maxSamples files
+// are read; pass maxSamples <= 0 for an exhaustive scan over every path.
+// When failOnReadError is true, aborts on the first unreadable FITS file.
+[[nodiscard]] ClearReferenceProbeResult probeClearReferenceStack(
+    const std::vector<QString>& paths,
+    const std::vector<double>& qualities,
+    const QRect& crop,
+    int maxSamples = 0,
+    bool failOnReadError = true,
+    std::atomic<bool>* cancel = nullptr);
+
 // Reads sorted *.fits stacks from fitsDir, applies quality filtering, overlap
 // cropping, clear-reference selection, robust affine (or optional patchy-cloud)
 // brightness levelling, and session-wide stretch/gamma (for video export only),

@@ -243,6 +243,7 @@ private slots:
     void histogramKeepsCompactDefaultAndPerModeResizedHeight();
     void excludedMaskAvailabilityNoiseLegendAndLockControls();
     void resharpenWaveletsAsinhAndDualRegionControls();
+    void resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread();
 };
 
 // No source at start; View → Testing tools offers the synthetic source and the
@@ -6412,6 +6413,145 @@ void UiTest::resharpenWaveletsAsinhAndDualRegionControls()
     dlg.findChild<QCheckBox*>("resharpenWriteMp4")->setChecked(true);
     applyBtn->click();
     QTRY_VERIFY_WITH_TIMEOUT(statusLbl->text().startsWith("Done:"), 20000);
+}
+
+void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    constexpr int w = 128;
+    constexpr int h = 96;
+    constexpr int ch = 3;
+    constexpr size_t oneImageBytes = static_cast<size_t>(w) * h * ch * sizeof(float);
+
+    auto makeStack = [&](double quality, bool clearScene, int shiftX) {
+        FitsImage img;
+        img.width = w;
+        img.height = h;
+        img.channels = ch;
+        img.meta.qualityScore = quality;
+        img.meta.targetPreset = "moon";
+        img.pixels.assign(static_cast<size_t>(w) * h * ch, clearScene ? 0.05f : 0.20f);
+        const size_t plane = static_cast<size_t>(w) * h;
+        if (clearScene)
+        {
+            for (int y = 20; y < 76; ++y)
+            {
+                for (int x = 24; x < 104; ++x)
+                {
+                    const int sx = std::clamp(x + shiftX, 0, w - 1);
+                    const double r = std::hypot(sx - 64.0, y - 48.0);
+                    const float v = (r < 28.0) ? static_cast<float>(0.85 - 0.015 * r) : 0.12f;
+                    const size_t idx = static_cast<size_t>(y) * w + static_cast<size_t>(sx);
+                    img.pixels[idx] = v;
+                    img.pixels[plane + idx] = v * 0.95f;
+                    img.pixels[2 * plane + idx] = v * 0.90f;
+                }
+            }
+        }
+        return img;
+    };
+
+    // Session A: 3 stacks + matching sharpened/ directory.
+    //  - stack 0: cloudy (quality 9.0, flat contrast)
+    //  - stack 1: clear (quality 5.0)
+    //  - stack 2: clearest sharp reference (quality 8.0, high contrast)
+    const QString sessionA = tmp.filePath("session_A");
+    QVERIFY(QDir().mkpath(QDir(sessionA).filePath("stacks")));
+    QVERIFY(QDir().mkpath(QDir(sessionA).filePath("sharpened")));
+    const std::array<double, 3> qualsA{9.0, 5.0, 8.0};
+    const std::array<bool, 3> clearA{false, true, true};
+    const std::array<int, 3> shiftA{0, 4, 0};
+    for (int i = 0; i < 3; ++i)
+    {
+        const FitsImage raw = makeStack(qualsA[static_cast<size_t>(i)], clearA[static_cast<size_t>(i)],
+            shiftA[static_cast<size_t>(i)]);
+        const QString name = QString("000%1_stack.fits").arg(i + 1);
+        QString err;
+        QVERIFY2(writeFitsFloat(QDir(sessionA).filePath("stacks/" + name), raw, err), qPrintable(err));
+        QVERIFY2(writeFitsFloat(QDir(sessionA).filePath("sharpened/" + name), raw, err), qPrintable(err));
+    }
+
+    // Session B: 2 clear stacks, index 0 is highest quality.
+    const QString sessionB = tmp.filePath("session_B");
+    QVERIFY(QDir().mkpath(QDir(sessionB).filePath("stacks")));
+    for (int i = 0; i < 2; ++i)
+    {
+        const FitsImage raw = makeStack(i == 0 ? 10.0 : 3.0, true, 0);
+        const QString name = QString("000%1_b.fits").arg(i + 1);
+        QString err;
+        QVERIFY2(writeFitsFloat(QDir(sessionB).filePath("stacks/" + name), raw, err), qPrintable(err));
+    }
+
+    ResharpenDialog dlg(tmp.path(), sessionA);
+    auto* stackCombo = dlg.findChild<QComboBox*>("resharpenStackCombo");
+    auto* rebuildOnly = dlg.findChild<QCheckBox*>("resharpenRebuildOnly");
+    auto* realignMode = dlg.findChild<QComboBox*>("resharpenRealignMode");
+    auto* beforeView = dlg.findChild<PreviewWidget*>("resharpenBefore");
+    auto* afterView = dlg.findChild<PreviewWidget*>("resharpenAfter");
+    auto* applyBtn = dlg.findChild<QPushButton*>("resharpenApply");
+    auto* statusLbl = dlg.findChild<QLabel*>("resharpenStatus");
+    QVERIFY(stackCombo && rebuildOnly && realignMode && beforeView && afterView && applyBtn && statusLbl);
+
+    // 1. Immediate load: preview is ready synchronously with only 1 distinct FitsImage
+    //    in memory (loadedRaw_ shares bestRaw_, and sharpened/ is not eagerly loaded).
+    QVERIFY(!beforeView->image().isNull());
+    QVERIFY(!afterView->image().isNull());
+    QCOMPARE(dlg.retainedFitsImageCount(), 1);
+    QCOMPARE(dlg.retainedFitsBytes(), oneImageBytes);
+
+    // 2. Off-GUI-thread reference probe finishes and promotes clear stack 2 over cloudy stack 0,
+    //    still sharing a single immutable FitsImage between bestRaw_ and loadedRaw_.
+    QTRY_VERIFY_WITH_TIMEOUT(!dlg.isReferenceProbeRunning(), 5000);
+    QCOMPARE(stackCombo->currentIndex(), 2);
+    QCOMPARE(dlg.retainedFitsImageCount(), 1);
+    QCOMPARE(dlg.retainedFitsBytes(), oneImageBytes);
+
+    // 3. Sharpened FITS loads strictly on demand when Rebuild video only is checked,
+    //    and releases immediately when unchecked.
+    QVERIFY(rebuildOnly->isEnabled());
+    rebuildOnly->setChecked(true);
+    QCoreApplication::processEvents();
+    QCOMPARE(dlg.retainedFitsImageCount(), 2);
+    QCOMPARE(dlg.retainedFitsBytes(), 2 * oneImageBytes);
+    rebuildOnly->setChecked(false);
+    QCoreApplication::processEvents();
+    QCOMPARE(dlg.retainedFitsImageCount(), 1);
+    QCOMPARE(dlg.retainedFitsBytes(), oneImageBytes);
+
+    // 4. Re-align caches aligned result when viewing another stack and releases it on invalidation/Off.
+    stackCombo->setCurrentIndex(1);
+    QCoreApplication::processEvents();
+    const int beforeRealignCount = dlg.retainedFitsImageCount();
+    QVERIFY(beforeRealignCount >= 2);
+    const int autoRealignIdx = realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint));
+    QVERIFY(autoRealignIdx >= 0);
+    realignMode->setCurrentIndex(autoRealignIdx);
+    QCoreApplication::processEvents();
+    const int withRealignCount = dlg.retainedFitsImageCount();
+    QVERIFY2(withRealignCount > beforeRealignCount,
+        qPrintable(QString("before=%1 withRealign=%2").arg(beforeRealignCount).arg(withRealignCount)));
+    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::Off)));
+    QCoreApplication::processEvents();
+    QCOMPARE(dlg.retainedFitsImageCount(), beforeRealignCount);
+
+    // 5. Apply All releases transient preview caches before launching the worker,
+    //    keeping at most 1 retained FitsImage while exporting.
+    applyBtn->click();
+    QVERIFY2(dlg.retainedFitsImageCount() <= 1,
+        qPrintable(QString("retained during Apply All: %1").arg(dlg.retainedFitsImageCount())));
+    QVERIFY(dlg.retainedFitsBytes() <= oneImageBytes);
+    QTRY_VERIFY_WITH_TIMEOUT(statusLbl->text().startsWith("Done:"), 15000);
+
+    // 6. Rapid folder switch cancels/ignores stale probe results from session A.
+    dlg.openSession(sessionA);
+    dlg.openSession(sessionB);
+    QTRY_VERIFY_WITH_TIMEOUT(!dlg.isReferenceProbeRunning(), 5000);
+    QCoreApplication::processEvents();
+    QCOMPARE(stackCombo->count(), 2);
+    QCOMPARE(stackCombo->currentIndex(), 0);
+    QCOMPARE(dlg.retainedFitsImageCount(), 1);
 }
 
 int main(int argc, char** argv)
