@@ -686,6 +686,20 @@ void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
     };
     // A flash at frame 120 fading over three frames: strong.
     auto frames = clip({{20, 30, 20, 120}, {21, 30, 20, 80}, {22, 30, 20, 40}});
+    auto altered = frames;
+    auto wrong = std::make_shared<Frame>(*frames[18]);
+    wrong->alignment = BitAlignment::High;
+    altered[18] = wrong;
+    QVERIFY(!checkSpot(altered, 120, 30, 20).measured);
+    wrong->alignment = frames[18]->alignment;
+    wrong->data.pop_back();
+    QVERIFY(!checkSpot(altered, 120, 30, 20).measured);
+    altered[18].reset();
+    QVERIFY(!checkSpot(altered, 120, 30, 20).measured);
+    auto shortTrigger = std::make_shared<Frame>(*frames[20]);
+    shortTrigger->data.clear();
+    altered[20] = shortTrigger;
+    QVERIFY(!checkSpot(altered, 120, 30, 20).measured);
     SpotCheck check = checkSpot(frames, 120, 30, 20);
     QVERIFY2(check.measured, qPrintable(check.unmeasured));
     QCOMPARE(check.framesLit, 3);

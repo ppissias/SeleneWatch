@@ -1,3 +1,4 @@
+#include <QtCore/QFile>
 #include "display/local_lunar_solver.h"
 
 #include <QtCore/QCoreApplication>
@@ -688,8 +689,16 @@ try
 
     const QString albPath = QDir(dir).filePath(QStringLiteral("lunar_albedo.jpg"));
     const QString demPath = QDir(dir).filePath(QStringLiteral("lunar_dem.png"));
-    cv::Mat alb = cv::imread(albPath.toStdString(), cv::IMREAD_GRAYSCALE);
-    cv::Mat demU16 = cv::imread(demPath.toStdString(), cv::IMREAD_UNCHANGED);
+    const auto readMap = [](const QString& path, int mode) -> cv::Mat {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) return {};
+        QByteArray bytes = file.readAll();
+        if (bytes.isEmpty() || file.error() != QFile::NoError || bytes.size() > std::numeric_limits<int>::max()) return {};
+        try { return cv::imdecode(cv::Mat(1, static_cast<int>(bytes.size()), CV_8U, bytes.data()), mode); }
+        catch (const cv::Exception&) { return {}; }
+    };
+    cv::Mat alb = readMap(albPath, cv::IMREAD_GRAYSCALE);
+    cv::Mat demU16 = readMap(demPath, cv::IMREAD_UNCHANGED);
     if (alb.empty() || demU16.empty() || demU16.type() != CV_16UC1)
     {
         if (errorOut)

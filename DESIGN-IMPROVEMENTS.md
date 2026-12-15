@@ -112,6 +112,8 @@ Six Principle-5 / Principle-4 duplications where concrete drift or platform bugs
 5. **Batch.** Keep `normalizePathKey` and one file identity and K-row reader/writer in `recording/`. Share those fields across the dialog, reports and `--k-from`. Leave full report and resume policy in the CLI. [The CLI accepts legacy rows without status](src/cli/cli_runner.cpp#L495-L525) while [the dialog expects success](src/ui/batch_scan_dialog.cpp#L692-L723). Preserve that distinction and test a dialog-written file, a legacy file and changed size or modification time.
 6. **Maps.** Read bytes with `QFile` and decode with `cv::imdecode`, checking for empty or corrupt input. Keep grayscale albedo and unchanged 16-bit DEM. [TIFF import](src/display/lunar_atlas.cpp#L606-L626) needs its own page checks. Compare map loading from ASCII and non-ASCII paths.
 
+**Progress (15 December 2026).** Items 1, 3 and 6 plus layout checks implemented. Before and after the change, full Release scans of the nine Moon clips processed 2,492 frames and returned identical candidate rows, including all 29 trigger indices. The sums of per-recording elapsed times were 62.709 s and 59.562 s respectively. These include output work and are single runs.
+
 ### Design-10. Remove verified dead code and fix stale header comments
 
 *Proposed on 14 December 2026 following the codebase audit (at commit `8438dc7`). Pending review.*

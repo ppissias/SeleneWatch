@@ -193,7 +193,7 @@ FlashFits FlashDetector::fitFlashes(const Frame& frame, double minimumScore, boo
             const size_t pixel = static_cast<size_t>(ny + y) * width_ + nx + x;
             const double noise = pixelNoise(pixel);
             const auto excluded = [&](size_t p) {
-                return protected_[p] || mean_[p] > ceiling_ || (trackSamples_ && referenceAge_[p] < kMinWarmupFrames);
+                return protected_[p] || aboveCeiling(p, ceiling_) || (trackSamples_ && referenceAge_[p] < kMinWarmupFrames);
             };
             if (noise <= 0 || excluded(a) || excluded(b) || excluded(c) || excluded(d)
                 || (!masked_.empty() && masked_[pixel]))

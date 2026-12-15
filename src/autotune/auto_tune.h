@@ -85,6 +85,7 @@ public:
     [[nodiscard]] std::optional<double> median() const;
 
 private:
+    int width_{0}, height_{0};
     std::vector<size_t> pixels_;
     std::vector<double> mean_, m2_;
     double maxCode_{255};

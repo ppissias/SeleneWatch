@@ -125,6 +125,18 @@ using FramePtr = std::shared_ptr<const Frame>;
         * static_cast<size_t>(bytesPerPixel(format));
 }
 
+[[nodiscard]] inline bool frameIsWhole(const Frame& frame)
+{
+    return frame.width > 0 && frame.height > 0 && bytesPerPixel(frame.format) > 0
+        && frame.data.size() == frameBytes(frame.width, frame.height, frame.format);
+}
+
+[[nodiscard]] inline bool sameFrameLayout(const Frame& a, const Frame& b)
+{
+    return a.width == b.width && a.height == b.height && a.format == b.format && a.significantBits == b.significantBits
+        && a.alignment == b.alignment && a.bayer == b.bayer && a.data.size() == b.data.size();
+}
+
 [[nodiscard]] constexpr const char* pixelFormatName(PixelFormat format)
 {
     switch (format)

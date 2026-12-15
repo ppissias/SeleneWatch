@@ -209,6 +209,28 @@ class LunarAtlasTest : public QObject
     Q_OBJECT
 
 private slots:
+    void referenceMapsLoadFromUnicodePaths()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QDir source(defaultLunarMapDirectory());
+        const QDir copy(tmp.filePath(QStringLiteral("Σελήνη-月")));
+        QVERIFY(QDir().mkpath(copy.path()));
+        QString error;
+        LocalLunarSolver solver;
+        QVERIFY(!solver.loadMaps(copy.path(), &error));
+        for (const QString& name : {QString("lunar_albedo.jpg"), QString("lunar_dem.png")})
+            QVERIFY(QFile::copy(source.filePath(name), copy.filePath(name)));
+        QVERIFY2(solver.loadMaps(copy.path(), &error), qPrintable(error));
+        QVERIFY(solver.isReady());
+        LocalLunarSolver corrupt;
+        QFile dem(copy.filePath("lunar_dem.png"));
+        QVERIFY(dem.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        dem.write("invalid");
+        dem.close();
+        QVERIFY(!corrupt.loadMaps(copy.path(), &error));
+    }
+
     void stillImageOpensSolvesAndYieldsToPreview()
     {
         QTemporaryDir tmp;

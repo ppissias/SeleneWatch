@@ -1,3 +1,4 @@
+#include "core/sample_grid.h"
 #include "recording/clip_overview.h"
 
 #include "display/preview_image.h"
@@ -61,12 +62,6 @@ float sampleAt(const Frame& frame, size_t i, int shift)
 int shiftOf(const Frame& frame)
 {
     return frame.format == PixelFormat::Mono16 && frame.alignment == BitAlignment::High ? 16 - frame.significantBits : 0;
-}
-
-bool sameLayout(const Frame& a, const Frame& b)
-{
-    return a.width == b.width && a.height == b.height && a.format == b.format && a.significantBits == b.significantBits
-        && a.alignment == b.alignment && a.bayer == b.bayer && a.data.size() == b.data.size();
 }
 
 // A value for the strip. A Bayer mosaic is averaged over its 2x2 cell, so
@@ -170,7 +165,7 @@ Activity measure(const std::vector<FramePtr>& frames, const OverviewRequest& req
     {
         const Frame& frame = *frames[n];
         FrameActivity record{frame.frameIndex, frame.intervalTime()};
-        if (!sameLayout(frame, first))
+        if (!sameFrameLayout(frame, first))
         {
             activity.frames.push_back(record);
             continue;
@@ -190,14 +185,15 @@ Activity measure(const std::vector<FramePtr>& frames, const OverviewRequest& req
         // The detector's noise floor: a robust scale of the difference on a
         // bounded grid, with the median difference removed.
         grid.clear();
-        const size_t step = std::max(size_t{1}, (pixels + 4095) / 4096);
-        for (size_t i = 0; i < pixels; i += step)
-            if (!isMasked(i)) grid.push_back(sampleAt(frame, i, shift) - mean[i]);
-        if (grid.empty())
-            for (size_t i = 0; i < pixels; i += step) grid.push_back(sampleAt(frame, i, shift) - mean[i]);
-        const float centre = median(grid);
+        sampleGrid(frame.width, frame.height, 4096, [&](int x, int y) {
+            const size_t i = static_cast<size_t>(y) * frame.width + x;
+            if (isMasked(i)) return false;
+            grid.push_back(sampleAt(frame, i, shift) - mean[i]);
+            return true;
+        });
+        const float centre = grid.empty() ? 0.0f : median(grid);
         for (float& value : grid) value = std::abs(value - centre);
-        const double floor = std::max(request.minNoiseAdu, 1.4826 * median(grid));
+        const double floor = std::max(request.minNoiseAdu, grid.empty() ? 0.0 : 1.4826 * median(grid));
         const float floorVariance = static_cast<float>(floor * floor);
         // The detector's learning rate.
         const float alpha = static_cast<float>(std::max(1.0 / static_cast<double>(learned + 1),

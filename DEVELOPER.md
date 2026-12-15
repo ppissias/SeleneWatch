@@ -317,6 +317,10 @@ With the ToupTek SDK enabled, the `touptek` suite loads a test-only DLL by expli
 
 The burst collector scores and plans the padded region before allocating crop storage. It reserves the full replacement while the old entry is still charged. Optional raw SER copies own their pixels and leave camera buffers available. The sky time-lapse holds up to two queued source references and one in progress. A video allocation failure leaves PNGs and their journal active.
 
+### Sampling and frame measurements
+
+Auto-tune, temporal noise, clip overviews and detection use `sampleGrid` to cover Bayer phases. A masked pick can be replaced inside the same cell. A small selected area keeps every eligible pixel. The overview uses its configured floor for an empty grid. A fractional flash fit rejects any contributing reference pixel in the glare margin. Spot checks require a complete trigger frame and stop at a layout change or gap.
+
 ### Monitoring folders and nightly reports
 
 Before arming Monitoring, the context thread reserves a watch directory with `createUniqueOutputFolder`, the same helper the recorder uses. It releases the request lock during disk access so Preview can continue. The source checks for a camera edit at the next frame or idle checkpoint before using the prepared path. A cancelled request releases only an empty directory. A camera restart within a watch reuses its folder. The sky time-lapse writer creates its subfolder as its first queued job. Failure there stops only the optional time-lapse output. A terminal frame or journal failure drains pending frames without writing them and keeps the finish request. If a PNG was saved before its journal entry failed, the problem record preserves the entry and the writer leaves the PNG in place.

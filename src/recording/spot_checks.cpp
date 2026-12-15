@@ -35,6 +35,11 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
         [triggerFrameIndex](const FramePtr& f) { return f && f->frameIndex == triggerFrameIndex; });
     if (at == frames.end()) { check.unmeasured = "the trigger frame is not in the clip"; return check; }
     const Frame& trigger = **at;
+    if (!frameIsWhole(trigger))
+    {
+        check.unmeasured = "the trigger frame is incomplete";
+        return check;
+    }
     if ((trigger.format != PixelFormat::Mono8 && trigger.format != PixelFormat::Mono16) || trigger.bayer != BayerPattern::None)
     {
         check.unmeasured = "not a mono frame";
@@ -47,11 +52,14 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
         return check;
     }
     const auto k = static_cast<size_t>(at - frames.begin());
-    const auto sameLayout = [&](const Frame& f) {
-        return f.width == trigger.width && f.height == trigger.height && f.format == trigger.format;
+    // A validated trigger fixes both layout and expected byte count.
+    // Stop at a missing frame, layout change or gap in the sequence.
+    const auto follows = [&](size_t later) {
+        const auto& a = frames[later - 1];
+        const auto& b = frames[later];
+        return a && b && sameFrameLayout(*a, trigger) && sameFrameLayout(*b, trigger)
+            && b->frameIndex == a->frameIndex + 1;
     };
-    // Consecutive frames only: a gap ends the run and the background.
-    const auto follows = [&](size_t later) { return frames[later]->frameIndex == frames[later - 1]->frameIndex + 1; };
     std::vector<const Frame*> background;
     // The frames before the one just before the trigger, which is itself
     // tested, so a flash that began a frame early does not hide in it.
@@ -59,7 +67,6 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
     {
         if (!follows(j)) break;
         if (j == k) continue;
-        if (!sameLayout(*frames[j - 1])) break;
         background.push_back(frames[j - 1].get());
     }
     if (background.size() < 3)
@@ -91,9 +98,8 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
     const double boxNoise = sigma * (2 * kBox + 1);
     check.thresholdAdu = kLitSigma * boxNoise;
     check.netAdu = light(trigger);
-    check.adjacentFramesAvailable = k > 0 && k + 1 < frames.size() && follows(k) && follows(k + 1)
-        && sameLayout(*frames[k - 1]) && sameLayout(*frames[k + 1]);
-    const auto lit = [&](size_t j) { return sameLayout(*frames[j]) && light(*frames[j]) > check.thresholdAdu; };
+    check.adjacentFramesAvailable = k > 0 && k + 1 < frames.size() && follows(k) && follows(k + 1);
+    const auto lit = [&](size_t j) { return light(*frames[j]) > check.thresholdAdu; };
 
     size_t first = k, last = k;
     if (check.netAdu > check.thresholdAdu)

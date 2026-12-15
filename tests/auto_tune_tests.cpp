@@ -1,4 +1,5 @@
 #include "autotune/auto_tune.h"
+#include "sky/sky_exposure.h"
 #include "autotune/auto_tune_watch.h"
 #include "session/blip_injector.h"
 #include "detection/flash_detector.h"
@@ -289,6 +290,7 @@ class AutoTuneTest : public QObject
     Q_OBJECT
 private slots:
     void brightnessIsMeasuredOverTheArea();
+    void areaGridCoversBayerPhasesAndResetsNoiseGeometry();
     void theEarthshineAreaGrowsFromTheBox();
     void theEarthshineAreaLeavesTheGlareHaloOut();
     void aRealCrescentsGlareHaloIsLeftOut();
@@ -340,6 +342,39 @@ void AutoTuneTest::seeingWidthAndFaintFlashFootprint()
     QCOMPARE(faintFlashFootprintPixels(3.0), 4);
     QCOMPARE(faintFlashFootprintPixels(4.0), 7);
     QCOMPARE(faintFlashFootprintPixels(6.0), 17);
+}
+
+void AutoTuneTest::areaGridCoversBayerPhasesAndResetsNoiseGeometry()
+{
+    Frame frame;
+    frame.width = frame.height = 1024;
+    frame.bayer = BayerPattern::RGGB;
+    frame.data.resize(1024 * 1024);
+    for (int y = 0; y < 1024; ++y)
+        for (int x = 0; x < 1024; ++x)
+            frame.data[y * 1024 + x] = static_cast<uint8_t>(20 + (x % 2 + 2 * (y % 2)) * 30);
+    const auto histogram = areaHistogram(frame, {}, 1, 256);
+    QVERIFY(histogram);
+    QCOMPARE(histogram->samples, size_t{16384});
+    for (int value : {20, 50, 80, 110}) QCOMPARE(histogram->bins[value], 4096);
+    const auto sky = skyLevel(frame, {});
+    QVERIFY(sky);
+    QCOMPARE(histogram->median, *sky);
+    TuneArea tiny;
+    tiny.width = tiny.height = 1024;
+    tiny.inside.assign(frame.data.size(), 0);
+    tiny.inside.back() = 1;
+    const auto measured = measureBrightness(frame, tiny, false);
+    QVERIFY(measured);
+    QCOMPARE(measured->samples, size_t{1});
+    QCOMPARE(measured->level, 110.0 / 255);
+    TemporalNoise noise;
+    for (int i = 0; i < 3; ++i) noise.add(frame, {});
+    QVERIFY(noise.median());
+    frame.width = 512;
+    frame.height = 2048;
+    noise.add(frame, {});
+    QVERIFY(!noise.median());
 }
 
 void AutoTuneTest::brightnessIsMeasuredOverTheArea()

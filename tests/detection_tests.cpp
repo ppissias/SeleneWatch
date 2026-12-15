@@ -407,6 +407,27 @@ void DetectionTest::matchedFlashesSupplementOnlyCompactSignals()
     QVERIFY(injector.request({30, 20, 2, 22, 1}));
     injector.apply(flash);
     const auto pixels = flash.data;
+    // The 9x9 fit starts at x=26. Its fractional shift also reads x=25,
+    // where only the margin of the bright pixel at x=24 reaches the fit.
+    const auto fitsNearGlare = [&](int brightX) {
+        auto masked = settings;
+        masked.ignoreAboveShare = 0.8;
+        masked.ignoreMarginPixels = 1;
+        FlashDetector detector(masked);
+        for (int i = 0; i < 10; ++i)
+        {
+            auto f = flat(i);
+            f.data[20 * 64 + brightX] = 255;
+            observe(detector, f);
+        }
+        auto input = flash;
+        input.data[20 * 64 + brightX] = 255;
+        detector.analyze(input, {}, shift);
+        return detector.matchedFlashes(input, 14).peaks.size();
+    };
+    QCOMPARE(fitsNearGlare(23), size_t{1});
+    QCOMPARE(fitsNearGlare(24), size_t{0});
+
     FlashDetector experiment = learned;
     QVERIFY(!experiment.analyze(flash, {}, shift));
     const auto fits = experiment.matchedFlashes(flash, 14);

@@ -1,6 +1,7 @@
 #include "autotune/auto_tune.h"
 
 #include "sky/sky_exposure.h"
+#include "core/sample_grid.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,12 +37,6 @@ struct Samples
         return 0;
     }
 };
-
-bool frameIsWhole(const Frame& frame)
-{
-    return frame.width > 0 && frame.height > 0
-        && frame.data.size() == frameBytes(frame.width, frame.height, frame.format);
-}
 
 double percentile(std::vector<double>& values, double share)
 {
@@ -131,7 +126,8 @@ TuneAim tuneAim(TuneWorkflow workflow, double skyMaxExposureUs)
 
 bool TuneArea::fits(const Frame& frame) const
 {
-    return inside.empty() || (width == frame.width && height == frame.height);
+    return inside.empty() || (width == frame.width && height == frame.height
+        && inside.size() == static_cast<size_t>(width) * height);
 }
 
 TuneArea skyArea(const DetectionMask& mask, int width, int height)
@@ -149,8 +145,30 @@ TuneArea skyArea(const DetectionMask& mask, int width, int height)
 
 namespace {
 
-// The samples an area's brightness is measured from: at most about 16384,
-// spread evenly over the area.
+// Keep every pixel of a small region, even on a large sensor. Otherwise
+// choose a representative Bayer phase in each cell and replace masked picks.
+template<class Take>
+void sampleTuneArea(const Frame& frame, const TuneArea& area, int limit, Take take)
+{
+    if (!area.wholeFrame())
+    {
+        const auto inside = std::count_if(area.inside.begin(), area.inside.end(), [](uint8_t v) { return v != 0; });
+        if (inside <= limit)
+        {
+            for (size_t i = 0; i < area.inside.size(); ++i)
+                if (area.inside[i]) take(i);
+            return;
+        }
+    }
+    sampleGrid(frame.width, frame.height, limit, [&](int x, int y) {
+        const size_t i = static_cast<size_t>(y) * frame.width + x;
+        if (!area.wholeFrame() && !area.inside[i]) return false;
+        take(i);
+        return true;
+    });
+}
+
+// Brightness distribution and clipping counts for the selected region.
 struct AreaSamples
 {
     std::vector<double> values;
@@ -162,24 +180,16 @@ std::optional<AreaSamples> sampleArea(const Frame& frame, const TuneArea& area)
 {
     if (!frameIsWhole(frame) || !area.fits(frame)) return std::nullopt;
     const Samples samples(frame);
-    const size_t pixels = static_cast<size_t>(frame.width) * frame.height;
-    const size_t inside = area.wholeFrame() ? pixels
-        : static_cast<size_t>(std::count_if(area.inside.begin(), area.inside.end(), [](uint8_t v) { return v != 0; }));
-    if (inside == 0) return std::nullopt;
-    const size_t step = std::max(size_t{1}, inside / 16384);
     AreaSamples out;
     out.maxCode = samples.maxCode;
-    out.values.reserve(std::min(inside, size_t{16384}) + 1);
-    size_t seen = 0;
-    for (size_t i = 0; i < pixels; ++i)
-    {
-        if (!area.wholeFrame() && !area.inside[i]) continue;
-        if (seen++ % step) continue;
+    out.values.reserve(std::min(size_t{16384}, static_cast<size_t>(frame.width) * frame.height));
+    sampleTuneArea(frame, area, 16384, [&](size_t i) {
         const double value = samples.at(i);
         out.values.push_back(value);
         if (value <= 0) ++out.atZero;
         if (value >= samples.maxCode) ++out.atMax;
-    }
+    });
+    if (out.values.empty()) return std::nullopt;
     return out;
 }
 
@@ -228,20 +238,12 @@ void TemporalNoise::add(const Frame& frame, const TuneArea& area)
 {
     if (!frameIsWhole(frame) || !area.fits(frame)) return;
     const Samples samples(frame);
-    const size_t count = static_cast<size_t>(frame.width) * frame.height;
-    if (pixels_.empty() || pixels_.back() >= count)
+    if (pixels_.empty() || width_ != frame.width || height_ != frame.height)
     {
-        // The sampled pixels, chosen on the first frame.
+        width_ = frame.width;
+        height_ = frame.height;
         pixels_.clear();
-        const size_t inside = area.wholeFrame() ? count
-            : static_cast<size_t>(std::count_if(area.inside.begin(), area.inside.end(), [](uint8_t v) { return v != 0; }));
-        const size_t step = std::max(size_t{1}, inside / 4096);
-        size_t seen = 0;
-        for (size_t i = 0; i < count; ++i)
-        {
-            if (!area.wholeFrame() && !area.inside[i]) continue;
-            if (seen++ % step == 0) pixels_.push_back(i);
-        }
+        sampleTuneArea(frame, area, 4096, [&](size_t i) { pixels_.push_back(i); });
         mean_.assign(pixels_.size(), 0);
         m2_.assign(pixels_.size(), 0);
         maxCode_ = samples.maxCode;
