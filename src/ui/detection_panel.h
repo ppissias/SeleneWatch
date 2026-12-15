@@ -85,6 +85,7 @@ public:
     bool deleteProfile(const QString& name);
 
 signals:
+    void meteorOnlyChanged(bool enabled);
     void skyExtrasChanged();
     void watchTimelapseChanged();
     void settingsChanged();
@@ -147,6 +148,8 @@ private:
     QToolButton* clearMask_;
     DetectionMask mask_;
     // Feature-15: the exposure follower.
+    QWidget* meteorRow_;
+    QCheckBox* meteorOnly_;
     QCheckBox* follow_;
     QWidget* followControls_;
     QDoubleSpinBox* minExposure_;

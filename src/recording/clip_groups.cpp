@@ -386,10 +386,10 @@ Followed followedFrom(const TriggerPoint& trigger, const std::vector<PatchPoint>
 }
 
 // The track's patches as triggers, so that the same line fit decides it.
-std::vector<TriggerPoint> pointsOf(const Followed& followed)
+std::vector<TriggerPoint> pointsOf(const std::vector<PatchPoint>& patches)
 {
     std::vector<TriggerPoint> points;
-    for (const PatchPoint& patch : followed.track)
+    for (const PatchPoint& patch : patches)
     {
         TriggerPoint point;
         point.time = patch.time;
@@ -483,6 +483,18 @@ std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches, ui
     return track;
 }
 
+std::optional<SkyMotion> skyMotion(const std::vector<TriggerPoint>& points)
+{
+    const auto fit = straightTrack(points, TrackRules::Sky);
+    if (!fit) return std::nullopt;
+    return SkyMotion{fit->speed(), fit->duration, fit->kept};
+}
+
+std::optional<SkyMotion> skyMotion(const std::vector<PatchPoint>& patches)
+{
+    return skyMotion(pointsOf(patches));
+}
+
 ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const std::optional<ActivityRun>& run,
     std::optional<double> arcsecPerPixel, TrackRules rules, const std::optional<std::vector<PatchPoint>>& patchRecords)
 {
@@ -556,7 +568,7 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
             const auto& trigger = *patches[i];
             const size_t index = static_cast<size_t>(&trigger - triggers.data());
             if (matches[index]) continue;
-            auto track = straightTrack(pointsOf(f), rules);
+            auto track = straightTrack(pointsOf(f.track), rules);
             if (!track) continue;
             // A detector chain can split. Require the exact triggering
             // patch to be an inlier, even when another branch moves.

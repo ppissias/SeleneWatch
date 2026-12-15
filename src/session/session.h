@@ -168,6 +168,7 @@ public:
     void setTestingTools(bool on);
     // Feature-35: which watch, recorded on monitoring_start. Context thread.
     void setWatch(Watch watch);
+    void setMeteorOnly(bool enabled) { meteorOnlyRequested_.store(enabled); }
     // Feature-36: while Monitoring, keep a frame every this many seconds of
     // source time for a time-lapse in the watch folder; 0 is off. Context
     // thread; taken when a watch folder opens.
@@ -303,6 +304,8 @@ private:
     mutable std::mutex lastWatchMutex_;
     QString lastWatchFolder_;
     bool watchIntervalOpen_{false};
+    std::atomic<bool> meteorOnlyRequested_{false};
+    bool meteorOnlyActive_{false};
     std::chrono::steady_clock::time_point watchStart_{};
     // Source thread: per-monitoring-interval stream health and active detector config.
     uint64_t watchFrames_{0}, watchLimitedSearches_{0};

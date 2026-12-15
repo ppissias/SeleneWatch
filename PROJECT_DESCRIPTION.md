@@ -70,6 +70,8 @@ These rules protect the scientific value of what SeleneWatch records. Every feat
 
 **Feature-64 decision.** The observer can opt in to rejecting compact crossing patches in newly exposed stabilized strips or patches explained by lunar-limb motion. Rejected patches never become Monitoring candidates and therefore do not create a journal entry or initiate a clip. Frames saved for other candidates or continuous recording remain original evidence.
 
+**Feature-80 decision, 15 December 2026.** The observer may explicitly opt into automatic retention decisions for new Fast sky clips. Evidence rules 5 and 7 still require uninterrupted capture, a complete candidate journal and immutable clip contents. After the writer closes a complete clip and records its outcome, a separate worker can commit a review in `meteor.txt` and then remove only that clip's `event.ser` on a confident rejection. This is a whole-file retention decision. No pixels, frame times, gaps, trigger entries or existing metadata are rewritten. Keep previews and the decision for audit. Preserve uncertain cases, manual saves, test signals and continuous recordings. No offline replay removes evidence.
+
 ## 5. Time Model
 
 A candidate impact flash is only useful if its time can be compared with someone else's. Timing therefore needs a written meaning, not just a number.

@@ -444,10 +444,21 @@ What both share:
 4. Set up the night:
    - **Change…** beside **Ends**: tick **At dawn**.
    - Tick **Follow the sky's brightness** and set its exposure and gain limits, or let auto-tune set them.
+   - For a meteor watch, consider **Only keep meteors**. Read [what the filter removes](#only-keep-meteors) before switching it on.
    - **Auto-tune**, in full darkness ([1.7](#17-auto-tune)), suggests the exposure, gain and K. Camera tuning and the brightness follower both measure the sky outside the exclusion mask.
    - **Time-lapse while monitoring** (slow and faint watch only): keeps one frame every 30 seconds (or what you choose) as a lossless image, and builds a video of the night as it goes, ready when Monitoring stops.
 5. Press **Start monitoring**. It runs until dawn, then stops by itself.
-6. In the morning, choose **Results → Open last nightly report** ([chapter 8](#8-the-report-and-the-saved-files)). Start with the **brief** events: meteors are among them.
+6. In the morning, choose **Results → Open last nightly report** ([chapter 8](#8-the-report-and-the-saved-files)). Check both **Moving** and **Brief** for possible meteors.
+
+### Only keep meteors
+
+**Leave this off if you want every recording.** In **Fast sky events**, tick **Only keep meteors** before you start monitoring. The choice stays fixed while monitoring. It resets when you switch to another watch or restart SeleneWatch.
+
+SeleneWatch saves the clip first. It checks for rapid motion in at least two consecutive frames. A meteor can trigger the detector just once. For an isolated hit it also checks the raw frames immediately before and after, looking for faint light along the streak in either direction.
+
+**The filter permanently removes the clip's original SER video** if it finds an isolated single-frame hit or a consistent slow crossing. The nightly report lists these clips and the reasons under **Filtered clips and reasons**. You still have the previews, measurements and candidate log. The previews cannot restore the original video.
+
+Uncertain clips stay on disk, including those with missing frames or insufficient surrounding sky. Manual saves, marked tests and continuous recordings are protected. A fast object can be an insect or aircraft. A real meteor that appears in only one frame or moves slowly across your view can be lost. Try [a read-only replay](DEVELOPER.md#meteor-review) on a past night to see how the filter handles your camera.
 
 ### What it looks like
 
@@ -484,6 +495,7 @@ What both share:
 | Control | What it does | Starting value |
 | --- | --- | --- |
 | **Watching** | The fast or the slow sky watch | — |
+| **Only keep meteors** | Fast sky only. Remove the SER for rejected clips after checking their motion | Off |
 | **Sensitivity K** | How far above its own noise a pixel must rise | 6 |
 | **Minimum / Maximum patch**, **Maximum box / patch** | How large a group of pixels may be, and how long and thin | 8 to 3000 pixels, 30 times |
 | **Large brightening** | The share of the sky that, brightening at once, triggers | 2% |

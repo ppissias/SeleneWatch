@@ -525,6 +525,8 @@ try {
     Start-Sleep -Milliseconds 300
 
     $null = Start-StreamUi "Start synthetic Sky preview"
+    $meteorOnly = Find-UiaElement -Root $mainWin -IdSuffix "onlyKeepMeteors"
+    Set-UiaCheckBox $meteorOnly $true
     $starDriftCheck = Find-UiaElement -Root $mainWin -IdSuffix "compensateStarDrift"
     Set-UiaCheckBox $starDriftCheck $true
     $starDriftStatus = Find-UiaElement -Root $mainWin -IdSuffix "stabilizeStatus"
@@ -560,6 +562,7 @@ try {
 
     Start-MonitoringUi "Start Sky monitoring"
     Start-Sleep -Milliseconds 800
+    Assert-True (-not $meteorOnly.Current.IsEnabled) "Meteor retention must stay fixed during monitoring"
 
     $skyWatchDir = (Get-ChildItem (Join-Path $TempOut "events\sky") -Filter "session-*" -Directory | Select-Object -Last 1).FullName
     if ($appliedAutoTuneK) {
@@ -593,6 +596,8 @@ try {
         Wait-Until { Test-Path (Join-Path $d.FullName "04_event_preview.gif") } "Sky preview GIF written" -TimeoutMs 10000
         $evTxt = Get-Content (Join-Path $d.FullName "event.txt") -Raw
         Assert-True ($evTxt -match "mode: sky") "Sky clip missing mode: sky"
+        Assert-True ($evTxt -match "meteor_only: yes") "Sky clip missing the meteor filter setting"
+        Assert-True (Test-Path (Join-Path $d.FullName "event.ser")) "Meteor filtering removed a marked test clip"
         if ($evTxt -match "moving_streak|group: moving") {
             Assert-True ($evTxt -match "star_drift_px_s=") "Sky meteor clip missing star drift speed"
             $sawSkyMeteor = $true

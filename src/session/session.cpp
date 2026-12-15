@@ -72,6 +72,7 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
           [this](EventClip clip) {
               clip.stream = streamInfo_;
               clip.runId = runId_.load();
+              clip.meteorOnly = watchIntervalOpen_ && meteorOnlyActive_;
               {
                   std::lock_guard lock(requestMutex_);
                   clip.site = site_;
@@ -185,8 +186,10 @@ void Session::openWatch(QString preparedFolder)
     }
     watchLoggedDetection_ = initialDetection;
     watchDetectionLogged_ = true;
+    meteorOnlyActive_ = watch == Watch::Sky && meteorOnlyRequested_.load();
     writer_.logRecord(utcText(std::chrono::system_clock::now()) + " monitoring_start target="
-        + targetName(captureSettings_.target) + " watch=" + watchName(watch) + "\n", watchFolder_, "session.txt");
+        + targetName(captureSettings_.target) + " watch=" + watchName(watch)
+        + (meteorOnlyActive_ ? " meteor_only=yes" : "") + "\n", watchFolder_, "session.txt");
     writer_.logRecord(detectorConfigLine("detector_config", initialDetection, &captureSettings_), watchFolder_, "session.txt");
     if (!pendingAutoTune.isEmpty())
         writer_.logRecord(pendingAutoTune, watchFolder_, "autotune.txt");

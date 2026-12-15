@@ -62,6 +62,7 @@ add_library(selenewatch_core STATIC
     src/capture/frame_ring_buffer.cpp src/capture/event_capture.cpp
     src/recording/firecapture_log.cpp src/recording/recording_reader.cpp src/recording/ser_reader.cpp src/recording/ser_writer.cpp
     src/recording/avi_reader.cpp src/recording/event_writer.cpp src/recording/clip_overview.cpp src/recording/frame_comparison.cpp
+    src/recording/event_metadata.cpp src/recording/meteor_filter.cpp
     src/recording/metadata_text.cpp src/recording/output_paths.cpp src/recording/batch_summary.cpp src/recording/nightly_report.cpp src/recording/ffmpeg_video.cpp
     src/recording/flash_photometry.cpp src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp src/recording/spot_checks.cpp
     src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp
@@ -431,6 +432,7 @@ selenewatch_compile_options(SeleneWatchAutoTuneTests)
 add_test(NAME auto_tune COMMAND SeleneWatchAutoTuneTests -o -,tap)
 
 add_executable(SeleneWatchSkyExtrasTests tests/sky_extras_tests.cpp)
+target_compile_definitions(SeleneWatchSkyExtrasTests PRIVATE SELENEWATCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(SeleneWatchSkyExtrasTests PRIVATE selenewatch_core Qt6::Test)
 selenewatch_compile_options(SeleneWatchSkyExtrasTests)
 add_test(NAME sky_extras COMMAND SeleneWatchSkyExtrasTests -o -,tap)

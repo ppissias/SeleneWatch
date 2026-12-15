@@ -101,6 +101,7 @@ struct EventClip
     BudgetVector<float> peakDifference;
     bool previewLimited{false};
     CaptureSettings captureSettings;
+    bool meteorOnly{false}; // Snapshot of the fast sky watch's opt-in retention policy.
     std::string endReason;
     size_t payloadBytes{0};
     size_t historyByteLimit{0}, collectionByteLimit{0}, writerByteLimit{0};

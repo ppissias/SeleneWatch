@@ -1,4 +1,5 @@
 #include "nightly_report.h"
+#include "recording/event_metadata.h"
 #include "nightly_report_style.h"
 
 #include "recording/clip_groups.h"
@@ -20,18 +21,7 @@
 #include <limits>
 
 namespace {
-using Fields = QMap<QString, QString>;
-using Clock = std::chrono::system_clock;
-
-QString field(const QString& line, const QString& key)
-{
-    const QString token = " " + key + "=";
-    const auto pos = line.indexOf(token);
-    if (pos < 0) return {};
-    const auto start = pos + token.size();
-    if (line.mid(start, 1) == "\"") return line.mid(start + 1).section('"', 0, 0);
-    return line.mid(start).section(' ', 0, 0);
-}
+using namespace EventMetadata;
 
 QStringList artifactLabels(const QString& trigger)
 {
@@ -66,54 +56,6 @@ QString openLink(const QDir& root, const QString& file, const QString& action, c
     return reportOpenLinkHtml(file, action, title);
 }
 
-std::optional<Clock::time_point> timePoint(const QString& iso)
-{
-    const QDateTime date = QDateTime::fromString(iso, Qt::ISODateWithMs);
-    if (!date.isValid()) return std::nullopt;
-    return Clock::time_point(std::chrono::milliseconds(date.toMSecsSinceEpoch()));
-}
-
-struct Clip
-{
-    QString name, path;
-    Fields info;
-    QStringList triggers;
-    QStringList spotLabels; // One per trigger, after fitting the whole event.
-    // Feature-75: the detector's patch lines, when the clip has them.
-    QStringList patches;
-    // The time on the frame ledger's last line.
-    QString lastFrameTime;
-};
-
-// Event metadata can contain a long per-frame ledger. Keep only named fields,
-// trigger rows and the last frame's time; generating a report never opens a
-// raw image or SER.
-Clip inspect(const QDir& root, const QString& path, const QString& metadata)
-{
-    Clip clip;
-    clip.name = QFileInfo(path).fileName();
-    clip.path = path;
-    QFile file(root.filePath(path + "/" + metadata));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return clip;
-    QTextStream in(&file);
-    while (!in.atEnd())
-    {
-        const QString line = in.readLine();
-        if (!line.isEmpty() && line[0].isDigit())
-        {
-            clip.lastFrameTime = line.section(' ', 2, 2);
-            continue;
-        }
-        const auto colon = line.indexOf(": ");
-        if (colon < 1 || colon > 48 || !line[0].isLetter()) continue;
-        const QString key = line.left(colon), value = line.mid(colon + 2);
-        if (key == "trigger") clip.triggers << value;
-        else if (key == "patch") clip.patches << value;
-        else clip.info.insert(key, value);
-    }
-    return clip;
-}
-
 QString timeOf(const Clip& clip)
 {
     if (!clip.triggers.isEmpty()) return field(" " + clip.triggers.front(), "trigger_time");
@@ -127,58 +69,10 @@ QString duration(double seconds)
 }
 
 // "(291,2)" or "(290,0,7,8)" as numbers.
-QList<int> numbers(const QString& text)
-{
-    QList<int> values;
-    for (const QString& part : QString(text).remove('(').remove(')').split(',', Qt::SkipEmptyParts)) values << part.toInt();
-    return values;
-}
-
-// A trigger line of event.txt, as the clip's group sees it: the fields that
-// event_writer's triggerFields writes.
-TriggerPoint pointOf(const QString& trigger)
-{
-    const QString line = " " + trigger;
-    TriggerPoint point;
-    if (const auto utc = timePoint(field(line, "trigger_time"))) point.time = *utc;
-    else point.time = Clock::time_point{} + std::chrono::duration_cast<Clock::duration>(
-        std::chrono::duration<double>(field(line, "relative_s").toDouble()));
-    point.frameIndex = field(line, "trigger_frame_index").toULongLong();
-    const QString kind = field(line, "kind");
-    if (kind == "manual") point.change = TriggerPoint::Change::Manual;
-    else if (kind == "darkening") point.change = TriggerPoint::Change::Fall;
-    else if (kind == "brightening") point.change = TriggerPoint::Change::WideRise;
-    else if (kind == "large_darkening") point.change = TriggerPoint::Change::WideFall;
-    if (const QList<int> peak = numbers(field(line, "peak")); peak.size() == 2) point.peak = QPoint(peak[0], peak[1]);
-    if (const QList<int> box = numbers(field(line, "box")); box.size() == 4 && box[2] > 0 && box[3] > 0)
-        point.box = QRect(box[0], box[1], box[2], box[3]);
-    point.pixels = field(line, "bright_pixel_count").toInt();
-    point.sigma = field(line, "peak_sigma").toDouble();
-    point.share = field(line, "share").toDouble();
-    point.track = field(line, "patch_track").toUInt();
-    point.continuation = line.contains(" continues_previous_clip");
-    if (const auto offset = numbers(field(line, "sensor_offset")); offset.size() == 2)
-        point.sensorOffset = QPoint(offset[0], offset[1]);
-    else if (const auto state = field(line, "stabilization_state"); state == "locked" || state == "grace_hold")
-    {
-        // Older clips have only the local, fractional shift.
-        const auto shift = QString(field(line, "shift")).remove('(').remove(')').split(',');
-        if (shift.size() == 2) point.sensorOffset = QPointF(shift[0].toDouble(), shift[1].toDouble()).toPoint();
-    }
-    return point;
-}
-
 // The overview line's values, without its closing remark.
 QString overviewField(const Clip& clip, const QString& key)
 {
     return field(" " + clip.info.value("overview").section(';', 0, 0), key);
-}
-
-std::optional<double> arcsecPerPixelOf(const Clip& clip)
-{
-    bool ok = false;
-    const double value = clip.info.value("image_scale_arcsec_per_pixel").toDouble(&ok);
-    return ok && value > 0 ? std::optional<double>(value) : std::nullopt;
 }
 
 // Clips saved before Feature-46 give the run around the peak only in the
@@ -215,45 +109,6 @@ std::optional<ActivityRun> runOf(const Clip& clip)
 
 // Feature-75: what the detector followed, from the patch lines. None for a
 // clip saved before them, which is then grouped with the overview's run.
-std::optional<std::vector<PatchPoint>> patchesOf(const Clip& clip, const ClipSpan& span)
-{
-    if (!clip.info.contains("patch_records") || span.triggers.empty()) return std::nullopt;
-    const Clock::time_point origin = span.triggers.front().time;
-    std::vector<PatchPoint> points;
-    for (const QString& text : clip.patches)
-    {
-        const QString line = " " + text;
-        PatchPoint point;
-        point.frameIndex = field(line, "frame_index").toULongLong();
-        point.time = origin + std::chrono::duration_cast<Clock::duration>(
-            std::chrono::duration<double>(field(line, "after_s").toDouble()));
-        point.track = field(line, "track").toUInt();
-        if (const QList<int> peak = numbers(field(line, "peak")); peak.size() == 2) point.peak = QPoint(peak[0], peak[1]);
-        const QStringList centre = QString(field(line, "centre")).remove('(').remove(')').split(',');
-        if (centre.size() == 2) point.centre = QPointF(centre[0].toDouble(), centre[1].toDouble());
-        if (const QList<int> box = numbers(field(line, "box")); box.size() == 4) point.box = QRect(box[0], box[1], box[2], box[3]);
-        point.pixels = field(line, "pixels").toInt();
-        point.sigma = field(line, "peak_sigma").toDouble();
-        point.length = field(line, "length_px").toDouble();
-        point.elongation = field(line, "elongation").toDouble();
-        point.triggered = field(line, "triggered") == "yes";
-        points.push_back(point);
-    }
-    return points;
-}
-
-ClipSpan spanOf(const Clip& clip)
-{
-    ClipSpan span;
-    for (const QString& trigger : clip.triggers) span.triggers.push_back(pointOf(trigger));
-    const QString end = clip.info.value("collection_end");
-    span.cut = end == "maximum post-event interval" || end == "clip memory allowance";
-    span.end = timePoint(clip.lastFrameTime);
-    // Feature-79's stricter tracks are for the Moon; the sky keeps Feature-46's.
-    span.rules = clip.info.value("mode") == "moon" ? TrackRules::Moon : TrackRules::Sky;
-    return span;
-}
-
 struct Journal
 {
     QStringList starts, changes, exceptions, pending;
@@ -780,6 +635,8 @@ SpotRank rankOf(const QList<Clip>& clips, const std::vector<size_t>& members)
 void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool includeInlineGif = true)
 {
     const QString base = clip.path + "/";
+    if (clip.info.contains("meteor_result"))
+        out << "<p>" << h(clip.info.value("meteor_result")) << "</p>";
     out << "<details><summary>" << clip.triggers.size() << (clip.triggers.size() == 1 ? " trigger" : " triggers")
         << " &amp; measurements</summary><ul>";
     for (qsizetype i = 0; i < clip.triggers.size(); ++i)
@@ -886,8 +743,30 @@ QString writeNightlyReport(const QString& folder, QString& error)
     }
     Journal j = journal(log);
     QList<Clip> clips, recordings;
+    QStringList filtered;
+    int likely = 0, review = 0;
     for (const QString& name : QDir(root.filePath("clips")).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
-        clips << inspect(root, "clips/" + name, "event.txt");
+    {
+        Clip clip = inspect(root, "clips/" + name, "event.txt");
+        if (clip.info.value("meteor_only") == "yes")
+        {
+            const auto note = inspect(root, clip.path, "meteor.txt").info;
+            const QString decision = note.value("decision");
+            const QString reason = note.value("reason");
+            if (decision == "Reject" && !QFileInfo::exists(root.filePath(clip.path + "/event.ser")))
+            {
+                filtered << "<li>" + link(root, clip.path + "/event.txt", h(name)) + " · " + h(reason)
+                    + " " + link(root, clip.path + "/00_overview.png", "Overview") + "</li>";
+                continue;
+            }
+            if (decision == "Likely meteor") ++likely;
+            else ++review;
+            clip.info["meteor_result"] = decision.isEmpty() ? "Kept without automatic filtering"
+                : decision == "Reject" ? "Kept because the recording could not be removed"
+                : decision + " · " + reason;
+        }
+        clips << std::move(clip);
+    }
     for (const QString& name : QDir(root.filePath("recordings")).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
         recordings << inspect(root, "recordings/" + name, "recording.txt");
 
@@ -1064,6 +943,13 @@ QString writeNightlyReport(const QString& folder, QString& error)
         << QString::fromUtf8(reportBaseCss) << QString::fromUtf8(reportNightlyCss) << "</style>"
         << "<main><header><div class='brand'>SELENEWATCH &nbsp; / &nbsp; OBSERVING REPORT</div><h1>" << label << " watch</h1>"
         << "<p>" << h(readableTime(first)) << " &nbsp;·&nbsp; UTC</p>";
+    if (likely || review || !filtered.isEmpty())
+    {
+        out << "<p>Meteor filter · " << likely << " likely · " << review << " kept for review · "
+            << filtered.size() << " recordings removed</p>";
+        if (!filtered.isEmpty())
+            out << "<details><summary>Filtered clips and reasons</summary><ul>" << filtered.join("") << "</ul></details>";
+    }
     if (!clips.isEmpty())
     {
         QStringList parts;

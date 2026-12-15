@@ -1100,6 +1100,11 @@ void UiTest::eachTargetKeepsItsOwnSettings()
 
     chooseWatch(window, Watch::Sky);
     QVERIFY(!panel->settings().darkening);
+    auto* meteor = panel->findChild<QCheckBox*>("onlyKeepMeteors");
+    QVERIFY(meteor && meteor->isVisibleTo(panel) && !meteor->isChecked());
+    QVERIFY(!meteor->icon().isNull() && meteor->toolTip().contains("Permanently remove"));
+    meteor->click();
+    QVERIFY(meteor->isChecked());
     QCOMPARE(panel->target(), Target::Sky);
     QVERIFY(panel->findChild<QWidget*>("skySettings")->isVisibleTo(panel));
     QCOMPARE(panel->settings().sigma, 6.0);
@@ -1154,6 +1159,7 @@ void UiTest::eachTargetKeepsItsOwnSettings()
     // settings, and the sky's mask is its own too.
     chooseWatch(window, Watch::SkySlow);
     QCOMPARE(panel->watch(), Watch::SkySlow);
+    QVERIFY(!meteor->isVisibleTo(panel) && !meteor->isChecked());
     QCOMPARE(panel->target(), Target::Sky);
     QVERIFY(panel->findChild<QWidget*>("skySettings")->isVisibleTo(panel));
     QCOMPARE(panel->settings().sigma, 6.0);

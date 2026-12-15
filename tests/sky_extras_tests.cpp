@@ -3,6 +3,7 @@
 #include "recording/clip_overview.h"
 #include "recording/event_writer.h"
 #include "recording/nightly_report.h"
+#include "recording/meteor_filter.h"
 #include "sky/point_spread.h"
 #include "sky/sky_exposure.h"
 #include "session/session_end.h"
@@ -115,6 +116,10 @@ class SkyExtrasTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void geminidReplay_data();
+    void geminidReplay();
+    void meteorRetention_data();
+    void meteorRetention();
     void theLimbAndStarsGiveTheWidthOfAPoint();
     void theSunsAltitudeMatchesPublishedValues();
     void theMoonsAltitudeMatchesJplHorizons();
@@ -862,6 +867,113 @@ void SkyExtrasTest::theDetectorFollowsALightIntoTheClipAndTheReport()
     QVERIFY(metadata.contains("spot_label=moving_track"));
     QVERIFY(metadata.contains("spot_facts="));
     QVERIFY(textOf(writeNightlyReport(lunar.path(), error)).contains("moving track</b>"));
+}
+
+void SkyExtrasTest::geminidReplay_data()
+{
+    QTest::addColumn<QString>("id");
+    QTest::addColumn<bool>("keep");
+    QTest::addColumn<bool>("video");
+    QTest::newRow("long") << QString("20261214-204735-132") << true << false;
+    QTest::newRow("one trigger") << QString("20261214-211203-144") << true << false;
+    QTest::newRow("short") << QString("20261214-221636-775") << true << false;
+    QTest::newRow("two tracks") << QString("20261215-034139-536") << true << false;
+    QTest::newRow("faint before and after") << QString("20261214-235610-517") << true << true;
+    QTest::newRow("faint continuation") << QString("20261215-034258-127") << true << true;
+    QTest::newRow("isolated") << QString("20261214-223438-087") << false << true;
+    QTest::newRow("slow") << QString("20261214-194122-588") << false << false;
+}
+
+void SkyExtrasTest::geminidReplay()
+{
+    QFETCH(QString, id);
+    QFETCH(bool, keep);
+    QFETCH(bool, video);
+    const QDir root(QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/sky-20261214"));
+    if (!root.exists(id)) QSKIP("Optional local December sky clip");
+    const auto result = reviewMeteorClip(root.filePath(id));
+    const auto expected = keep ? MeteorReview::Decision::Likely : MeteorReview::Decision::Reject;
+    QVERIFY2(result.decision == expected, qPrintable(result.reason));
+    QCOMPARE(result.examinedFrames, video);
+    QVERIFY(root.exists(id + "/event.ser"));
+}
+
+void SkyExtrasTest::meteorRetention_data()
+{
+    QTest::addColumn<QString>("scenario");
+    for (const QString name : {"off", "isolated", "faint", "manual", "test", "gap", "partial", "mixed"})
+        QTest::newRow(qPrintable(name)) << name;
+}
+
+void SkyExtrasTest::meteorRetention()
+{
+    QFETCH(QString, scenario);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    std::mt19937 random(80);
+    DetectionSettings detection;
+    detection.sigma = 12;
+    detection.minPixels = 4;
+    detection.oneFrame = true;
+    CaptureSettings capture;
+    capture.target = Target::Sky;
+    capture.historySeconds = 0.4;
+    capture.postSeconds = 0.4;
+    std::vector<EventClip> clips;
+    EventCapture events(capture, {}, [&](EventClip clip) { clips.push_back(std::move(clip)); }, detection);
+    for (int i = 0; i < 120; ++i)
+    {
+        auto f = std::make_shared<Frame>();
+        f->width = 180;
+        f->height = 160;
+        f->frameIndex = i + (scenario == "gap" && i > 90 ? 1 : 0);
+        f->timestamp = utc(2026, 12, 14, 21, 0, 0) + microseconds{i * 33333};
+        f->testSource = scenario == "test";
+        std::normal_distribution<double> noise(0, 2);
+        for (int y = 0; y < f->height; ++y)
+            for (int x = 0; x < f->width; ++x)
+            {
+                double signal = 0;
+                if (i == 90 && x >= 84 && x <= 96 && std::abs(y - 80) <= 1) signal = 100;
+                if (scenario == "faint" && i == 91 && x >= 99 && x <= 111 && std::abs(y - 80) <= 1)
+                    signal = 10; // Below the trigger threshold along the same line.
+                if (scenario == "mixed" && i == 94 && inSquare(x, y, 150, 40)) signal = 100;
+                f->data.push_back(static_cast<uint8_t>(std::lround(60 + signal + noise(random))));
+            }
+        events.onFrame(f);
+    }
+    events.finishPartial();
+    QCOMPARE(clips.size(), size_t{1});
+    auto& clip = clips.front();
+    clip.meteorOnly = scenario != "off";
+    if (scenario == "manual") clip.triggers.front().kind = TriggerKind::Manual;
+    if (scenario == "partial") clip.endReason = "source stopped";
+    if (scenario == "faint") QCOMPARE(clip.triggers.size(), size_t{1});
+    QObject context;
+    std::vector<ClipWriteResult> results;
+    QString report;
+    {
+        EventWriter writer(&context, tmp.path(), 256 * 1024 * 1024, [&](const auto& result) { results.push_back(result); });
+        writer.setOutputRoot(tmp.path(), true);
+        writer.submit(std::move(clip));
+        writer.finishReport(tmp.path(), [&](QString path, QString) { report = path; });
+        QTRY_VERIFY_WITH_TIMEOUT(!report.isEmpty(), 10000);
+    }
+    QCOMPARE(results.size(), size_t{1});
+    QVERIFY(!results.front().folder.isEmpty());
+    const QDir dir(results.front().folder);
+    QVERIFY(textOf(dir.filePath("event.txt")).contains("complete: yes"));
+    QVERIFY(textOf(tmp.filePath("candidates.txt")).contains("clip=clips/"));
+    const auto note = textOf(dir.filePath("meteor.txt"));
+    QVERIFY2(dir.exists("event.ser") == (scenario != "isolated"), qPrintable(note));
+    if (scenario == "isolated")
+    {
+        QVERIFY(note.contains("decision: Reject"));
+        QVERIFY(textOf(report).contains("Isolated single-frame hit"));
+    }
+    else if (scenario == "faint") QVERIFY2(note.contains("decision: Likely meteor"), qPrintable(note));
+    else if (scenario == "off" || scenario == "manual" || scenario == "test") QVERIFY(!dir.exists("meteor.txt"));
+    else QVERIFY2(note.contains("decision: Review"), qPrintable(note));
 }
 
 int main(int argc, char** argv)

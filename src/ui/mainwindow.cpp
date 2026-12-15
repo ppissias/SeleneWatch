@@ -1149,6 +1149,8 @@ void MainWindow::setupDetectionPanel()
         applyWatchTimelapse();
     });
     applyWatchTimelapse();
+    connect(detectionPanel_, &DetectionPanel::meteorOnlyChanged, this,
+        [this](bool on) { session_->setMeteorOnly(on); });
     connect(detectionPanel_, &DetectionPanel::skyExtrasChanged, this, [this] {
         saveSkyExtrasPanel();
         skyExposureState_ = {};

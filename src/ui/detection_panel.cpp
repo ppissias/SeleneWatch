@@ -507,6 +507,33 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     auto* skyForm = new QFormLayout(sky_);
     skyForm->setContentsMargins(0, 0, 0, 0);
 
+    meteorRow_ = new QWidget(sky_);
+    auto* meteorLayout = new QHBoxLayout(meteorRow_);
+    meteorLayout->setContentsMargins(0, 0, 0, 0);
+    meteorOnly_ = new QCheckBox("Only keep meteors", meteorRow_);
+    meteorOnly_->setObjectName("onlyKeepMeteors");
+    QPixmap meteor(20, 20);
+    meteor.fill(Qt::transparent);
+    {
+        QPainter p(&meteor);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor("#e59b36"), 1.8, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(4, 11, 12, 3);
+        p.drawLine(6, 14, 18, 2);
+        p.drawLine(9, 16, 16, 9);
+        p.setBrush(QColor("#ffdc8a"));
+        p.drawEllipse(QPoint(5, 15), 3, 3);
+    }
+    meteorOnly_->setIcon(QIcon(meteor));
+    meteorOnly_->setToolTip("After saving each automatic clip, look for fast motion in at least two consecutive "
+        "frames, including faint streaks beside the trigger. Permanently remove the clip's SER for an isolated "
+        "hit or a slow crossing. Keep uncertain events, manual saves, previews and logs. Some meteors may be missed.");
+    meteorLayout->addWidget(meteorOnly_);
+    meteorLayout->addWidget(makeHelpIcon(meteorOnly_, meteorRow_));
+    meteorLayout->addStretch();
+    skyForm->addRow(meteorRow_);
+    connect(meteorOnly_, &QCheckBox::toggled, this, &DetectionPanel::meteorOnlyChanged);
+
     // Feature-15: the exposure follower.
     follow_ = new QCheckBox("Follow the sky's brightness", sky_);
     follow_->setObjectName("followSky");
@@ -1059,6 +1086,8 @@ void DetectionPanel::setWatch(Watch watch)
         modeHeader_->setMode(ws);
     }
     sky_->setVisible(isSky);
+    meteorRow_->setVisible(watch == Watch::Sky);
+    if (watch != Watch::Sky) meteorOnly_->setChecked(false);
     skyAdvanced_->setVisible(isSky);
     timelapseRow_->setVisible(watch == Watch::SkySlow);
     flashControls_->setVisible(watch == Watch::MoonFlashes);
@@ -1082,6 +1111,7 @@ void DetectionPanel::setWatch(Watch watch)
 void DetectionPanel::setTargetEditable(bool editable)
 {
     target_->setEnabled(editable);
+    meteorOnly_->setEnabled(editable);
 }
 
 bool DetectionPanel::addMaskShape(const MaskShape& shape)

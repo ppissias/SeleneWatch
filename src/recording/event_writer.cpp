@@ -1,6 +1,8 @@
 #include "recording/event_writer.h"
 #include "recording/output_paths.h"
 #include "recording/nightly_report.h"
+#include "recording/meteor_filter.h"
+#include <QtCore/QSaveFile>
 #include "recording/flash_photometry.h"
 #include "recording/frame_comparison.h"
 #include "display/local_lunar_solver.h"
@@ -43,6 +45,28 @@ bool containsTestSignal(const EventClip& clip)
     return std::any_of(clip.frames.begin(), clip.frames.end(), [](const FramePtr& frame) {
         return isTestFrame(*frame);
     });
+}
+
+// Only called for a newly completed, journalled clip in an opted-in watch.
+// The sidecar is the decision. Absence of the SER confirms actual removal.
+// A crash or failure before the decision is committed leaves the SER intact.
+void filterNewSkyClip(const QFileInfo& saved, MemoryBudget budget)
+{
+    const QDir folder = saved.dir();
+    const QString note = folder.filePath("meteor.txt");
+    if (QFileInfo::exists(note) || saved.isSymLink() || !saved.isFile()) return;
+    const auto result = reviewMeteorClip(folder.absolutePath(), budget);
+    QSaveFile decision(note);
+    if (!decision.open(QIODevice::WriteOnly)) return;
+    const auto text = QString("decision: %1\nreason: %2\nanalysis: %3\n")
+        .arg(result.label(), result.reason, result.examinedFrames ? "video" : "metadata").toUtf8();
+    if (decision.write(text) != text.size() || !decision.commit()) return;
+    if (result.decision != MeteorReview::Decision::Reject) return;
+    const QFileInfo current(saved.absoluteFilePath());
+    if (current.isFile() && !current.isSymLink() && current.size() == saved.size()
+        && current.lastModified() == saved.lastModified()
+        && current.canonicalFilePath() == saved.canonicalFilePath())
+        QFile::remove(current.absoluteFilePath());
 }
 
 // Per-injection settings and per-frame marks live beside the evidence. A
@@ -496,6 +520,7 @@ EventWriter::EventWriter(QObject* context, QString outputRoot, size_t maxQueuedB
     , finished_(std::move(finished))
     , freeSpace_(freeBytesAt)
 {
+    meteorWorker_.setMaxThreadCount(1);
     thread_ = std::jthread([this](std::stop_token stopToken) {
         run(stopToken);
     });
@@ -858,6 +883,7 @@ void EventWriter::shutdown()
         ready_.notify_all();
         thread_.join();
     }
+    meteorWorker_.waitForDone();
     std::deque<PendingFlashSolve> cancelledJobs;
     {
         std::lock_guard<std::mutex> lock(flashSolveMutex_);
@@ -974,6 +1000,7 @@ void EventWriter::writeQueuedJobs(std::stop_token stopToken)
             QString error;
             try
             {
+                meteorWorker_.waitForDone();
                 path = writeNightlyReport(job.folder, error);
             }
             catch (const std::exception& ex)
@@ -1104,6 +1131,26 @@ ClipWriteResult EventWriter::process(Job& job)
     {
         result.recordFailed = true;
     }
+    if (sessionLayout_ && job.clip.meteorOnly && job.clip.captureSettings.target == Target::Sky
+        && !result.folder.isEmpty() && !result.recordFailed && !job.containsTestSignal
+        && std::none_of(job.clip.triggers.begin(), job.clip.triggers.end(),
+            [](const ClipTrigger& t) { return t.kind == TriggerKind::Manual; }))
+    {
+        try
+        {
+            const QFileInfo saved(QDir(result.folder).filePath("event.ser"));
+            if (saved.isFile() && saved.size() > 0)
+            {
+                // A busy worker means keep this clip without review.
+                const auto budget = job.clip.peakDifference.get_allocator().budget;
+                meteorWorker_.tryStart([saved, budget] {
+                    try { filterNewSkyClip(saved, budget); }
+                    catch (...) { /* A review failure must not stop acquisition. */ }
+                });
+            }
+        }
+        catch (...) { /* The clip and its journal entry are already complete. */ }
+    }
     return result;
 }
 
@@ -1140,6 +1187,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         QTextStream out(&note);
         out << "software: SeleneWatch " << SELENEWATCH_VERSION << "\n";
         out << "mode: " << targetName(clip.captureSettings.target) << "\n";
+        if (clip.meteorOnly) out << "meteor_only: yes\n";
         out << "written_at_utc: " << utcText(writtenAt) << "\n";
         writeStreamLines(out, clip.stream, clip.frames.empty() ? nullptr : clip.frames.front().get());
         // Feature-14: where and with what, how far to trust the times, and
@@ -1653,6 +1701,7 @@ bool EventWriter::appendCandidates(const Job& job, const ClipWriteResult& result
         if (trigger.fallbackTiming) out << " timing_estimated=yes";
         if (!pending && !result.group.isEmpty())
             out << " group=" << result.group;
+        if (clip.meteorOnly) out << " meteor_only=yes";
         if (!pending) out << " " << outcome;
         out << "\n";
     }

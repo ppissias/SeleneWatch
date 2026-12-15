@@ -5,6 +5,7 @@
 #include "recording/flash_photometry.h"
 
 #include <QtCore/QObject>
+#include <QtCore/QThreadPool>
 #include <QtCore/QString>
 
 #include <atomic>
@@ -261,5 +262,7 @@ private:
     bool flashSolveEnded_{false};
     std::jthread flashSolveThread_;
 
+    // At most one completed clip under review. Never queue pixel buffers.
+    QThreadPool meteorWorker_;
     std::jthread thread_;
 };

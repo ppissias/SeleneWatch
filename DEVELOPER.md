@@ -436,6 +436,18 @@ These targets are built alongside the application and are never executed by CTes
 
 ---
 
+### Meteor review
+
+Use the Release desktop executable from PowerShell with a watch folder and a **new HTML file outside that watch**. The gallery links to the local previews, event metadata and original SER files. Keep it private with the recordings.
+
+```powershell
+& .\out\build\release\SeleneWatch.exe --meteor-review "$HOME\SeleneWatch\events\sky\session-20261214-183035-729" "$PWD\out\meteor-night.html"
+```
+
+Feature-80 uses the same [read-only classifier](src/recording/meteor_filter.cpp) offline and after a new capture. The report and classifier share [event metadata parsing](src/recording/event_metadata.cpp) and the [sky track fit](src/recording/clip_groups.cpp). The live policy is sampled when the Fast sky watch opens. Only the writer can request removal, for a completed clip with successful pending and final journal entries. One worker reads from disk, with no pending queue. If busy, keep the clip. Report generation waits for that worker. The report distinguishes a committed rejection from actual removal by checking the SER. A retained clip without a review remains visible.
+
+Run `ctest --test-dir out/build/release -R sky_extras --output-on-failure` for the synthetic retention cases and the optional [local Geminid replay](docs/sky-replay-20261214.md). The desktop E2E test opts in for the synthetic sky watch and checks that marked recordings survive.
+
 ## 10. Code organization and extension boundaries
 
 ### Build targets and directories

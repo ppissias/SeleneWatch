@@ -1,5 +1,6 @@
 #include "ui/mainwindow.h"
 #include "recording/nightly_report.h"
+#include "recording/meteor_filter.h"
 #include <QtCore/QDebug>
 #include "recording/output_paths.h"
 #include "recording/report_links.h"
@@ -50,6 +51,12 @@ int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
     const QStringList args = app.arguments();
+    if (args.size() == 4 && args[1] == "--meteor-review")
+    {
+        QString error;
+        if (!writeMeteorReview(args[2], args[3], error)) { qCritical().noquote() << error; return 1; }
+        return 0;
+    }
     if (args.size() == 3 && args[1] == "--nightly-report")
     {
         QString error;

@@ -101,6 +101,17 @@ struct PatchPoint
 [[nodiscard]] std::vector<PatchPoint> followedTrack(const std::vector<PatchPoint>& patches,
     uint64_t frameIndex, QPoint peak, uint32_t trackId = 0);
 
+// The existing sky line fit, in source pixels and seconds. Inliers have
+// the same order as the input trigger or patch measurements.
+struct SkyMotion
+{
+    double pixelsPerSecond;
+    double seconds;
+    std::vector<bool> inliers;
+};
+[[nodiscard]] std::optional<SkyMotion> skyMotion(const std::vector<TriggerPoint>& points);
+[[nodiscard]] std::optional<SkyMotion> skyMotion(const std::vector<PatchPoint>& patches);
+
 // The run of activity the overview followed around the clip's strongest
 // frame (Feature-12): its frames, from first to last.
 struct ActivityRun
