@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 using namespace std::chrono;
 using Phase = PolarSequence::State;
@@ -31,14 +30,6 @@ QString utcText()
     return QDateTime::currentDateTimeUtc().toString("HH:mm:ss 'UTC'");
 }
 
-// Angular distance between two sky positions in arcminutes.
-double separationArcmin(double ra1, double dec1, double ra2, double dec2)
-{
-    const double k = std::numbers::pi/180;
-    const double a = std::sin((dec2-dec1)*k/2), b = std::sin((ra2-ra1)*k/2);
-    const double h = a*a+std::cos(dec1*k)*std::cos(dec2*k)*b*b;
-    return 2*std::asin(std::min(1.,std::sqrt(h)))/k*60;
-}
 } // namespace
 
 PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider::MountFactory simulator,
@@ -242,7 +233,7 @@ void PolarSequenceDialog::showResult(size_t index, const PolarSample& sample, St
     const auto& s = sample.solution;
     results_[index]->setText(QString("RA %1°  Dec %2°\n%3′ from the mount%4")
         .arg(s.raDeg,0,'f',2).arg(s.decDeg,0,'f',2)
-        .arg(separationArcmin(s.raDeg,s.decDeg,expected.raDeg,expected.decDeg),0,'f',1)
+        .arg(60 * equatorialFieldDistance({s.raDeg, s.decDeg}, expected),0,'f',1)
         .arg(live_ ? "" : " (simulated)"));
     if (image.isNull()) return;
     thumbs_[index]->setPixmap(QPixmap::fromImage(image.scaled(thumbs_[index]->size(),Qt::KeepAspectRatio,

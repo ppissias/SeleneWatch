@@ -1,4 +1,5 @@
 #include "sky/plate_solve.h"
+#include "core/statistics.h"
 
 #include "core/frame_intensity.h"
 #include "core/sample_grid.h"
@@ -18,12 +19,6 @@
 
 namespace
 {
-double median(std::vector<double>& values)
-{
-    const auto middle = values.begin() + values.size() / 2;
-    std::nth_element(values.begin(), middle, values.end());
-    return *middle;
-}
 
 bool validFrame(const Frame& f)
 {
@@ -130,10 +125,10 @@ StarField measureStarField(const Frame& frame)
         return true;
     });
     field.clipped /= samples.size();
-    const double sky = median(samples);
+    const double sky = upperMedian(samples);
     field.background = sky / full;
     for (double& value : samples) value = std::abs(value - sky);
-    const double noise = std::max(1.0, 1.4826 * median(samples));
+    const double noise = std::max(1.0, 1.4826 * upperMedian(samples));
 
     // Count isolated maxima with neighbouring signal. Single hot pixels,
     // flat bright surfaces and long edges are poor reasons to stop exposing.

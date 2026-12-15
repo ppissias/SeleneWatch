@@ -2,6 +2,7 @@
 
 #include "core/capture_settings.h"
 #include "detection/detection_settings.h"
+#include "recording/batch_summary.h"
 
 #include <QtCore/QString>
 #include <QtCore/QStringList>
@@ -87,15 +88,12 @@ struct CliOptions
 };
 
 // File facts recorded with a result so a replacement at the same path is scanned again.
-struct CliFileIdentity
-{
-    QString canonicalKey;
-    qint64 sizeBytes{-1};
-    qint64 modifiedUtcMs{0};
-    bool operator==(const CliFileIdentity&) const = default;
-};
+using CliFileIdentity = BatchFileIdentity;
 
-[[nodiscard]] CliFileIdentity cliFileIdentity(const QString& path);
+[[nodiscard]] inline CliFileIdentity cliFileIdentity(const QString& path)
+{
+    return batchFileIdentity(path);
+}
 
 // One discovered .ser or .avi recording ready for CLI processing.
 struct DiscoveredRecording

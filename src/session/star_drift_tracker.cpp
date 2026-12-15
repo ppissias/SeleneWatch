@@ -1,4 +1,5 @@
 #include "session/star_drift_tracker.h"
+#include "core/frame_intensity.h"
 
 #include <algorithm>
 #include <array>
@@ -26,21 +27,13 @@ constexpr double kMaxStarSeconds = 6.0;
 constexpr int kCalibrationFrames = 2;
 constexpr double kCalibrationSeconds = 0.5;
 
-bool isMosaic(const Frame& frame)
-{
-    return frame.bayer != BayerPattern::None && frame.format != PixelFormat::RGB888;
-}
-
+// The integer peak ranking uses summed RGB channels, including the integer
+// hot-pixel threshold. Mono and raw Bayer use native, right-aligned ADU.
 int brightness(const Frame& frame, int x, int y)
 {
-    const size_t i = static_cast<size_t>(y) * frame.width + x;
-    switch (frame.format)
-    {
-    case PixelFormat::Mono8: return frame.data[i];
-    case PixelFormat::Mono16: return frame.data[2 * i] | (frame.data[2 * i + 1] << 8);
-    case PixelFormat::RGB888: return frame.data[3 * i] + frame.data[3 * i + 1] + frame.data[3 * i + 2];
-    }
-    return 0;
+    if (frame.format != PixelFormat::RGB888) return static_cast<int>(frameIntensity(frame, x, y));
+    const auto* rgb = frame.data.data() + (static_cast<size_t>(y) * frame.width + x) * 3;
+    return rgb[0] + rgb[1] + rgb[2];
 }
 
 struct StarPosition
@@ -157,7 +150,7 @@ void StarDriftTracker::addAnchors(const Frame& frame, bool asReference)
     // searched by whole colour cells.
     constexpr int kTiles = 3;
     constexpr size_t kCandidates = 3;
-    const int cell = isMosaic(frame) ? 2 : 1;
+    const int cell = isRawBayer(frame) ? 2 : 1;
     const int box = cell == 2 ? kMosaicBox : kBox;
     const int margin = box / 2 + kSearch + 2;
     const auto aligned = [cell](int value) { return (value + cell - 1) / cell * cell; };
@@ -314,7 +307,7 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
     // A site with long exposures can have tens of pixels of drift between
     // frames before the speed has settled. Keep the search bounded.
     const int radius = kSearch + std::min(32, static_cast<int>(16 * sinceMeasured));
-    const int cell = isMosaic(frame) ? 2 : 1;
+    const int cell = isRawBayer(frame) ? 2 : 1;
     std::array<double, kMaxStars> x{}, y{};
     size_t matches = 0;
     for (Anchor& anchor : anchors_)
@@ -434,7 +427,7 @@ FrameStabilizer::StepResult StarDriftTracker::step(const Frame& frame, const Det
     }
     if (state_ == StabilizationState::Locked)
     {
-        const int bin = isMosaic(frame) ? 2 : 1;
+        const int bin = isRawBayer(frame) ? 2 : 1;
         const auto recenter = [bin](double shift) {
             return std::abs(shift) >= FrameStabilizer::kDefaultRecenterMarginPx ? bin * static_cast<int>(shift / bin) : 0;
         };

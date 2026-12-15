@@ -55,20 +55,6 @@ bool writeTextAtomic(const QString& path, const QByteArray& bytes, QString& erro
 
 constexpr int kCheckpointVersion = 1;
 
-void addFileIdentity(QJsonObject& json, const CliFileIdentity& identity)
-{
-    json.insert(QStringLiteral("canonical_key"), identity.canonicalKey);
-    json.insert(QStringLiteral("file_size_bytes"), identity.sizeBytes);
-    json.insert(QStringLiteral("file_modified_utc_ms"), identity.modifiedUtcMs);
-}
-
-CliFileIdentity fileIdentityFromJson(const QJsonObject& json)
-{
-    return {json.value(QStringLiteral("canonical_key")).toString(),
-        json.value(QStringLiteral("file_size_bytes")).toInteger(-1),
-        json.value(QStringLiteral("file_modified_utc_ms")).toInteger()};
-}
-
 QJsonObject candidateToJson(const CliCandidateRecord& c)
 {
     return QJsonObject{
@@ -181,7 +167,7 @@ QJsonObject calibrationToJson(const CliSharedCalibration& calibration)
     };
     if (calibration.measurement.recommendedK)
         json.insert(QStringLiteral("chosen_k"), *calibration.measurement.recommendedK);
-    addFileIdentity(json, calibration.identity);
+    writeBatchFileIdentity(json, calibration.identity);
     return json;
 }
 
@@ -189,7 +175,7 @@ CliSharedCalibration calibrationFromJson(const QJsonObject& json)
 {
     CliSharedCalibration calibration;
     calibration.referencePath = json.value(QStringLiteral("reference_path")).toString();
-    calibration.identity = fileIdentityFromJson(json);
+    calibration.identity = readBatchFileIdentity(json);
     const QJsonValue chosenK = json.value(QStringLiteral("chosen_k"));
     if (!chosenK.isUndefined()) calibration.measurement.recommendedK = chosenK.toDouble();
     calibration.measurement.note = json.value(QStringLiteral("note")).toString();
@@ -234,7 +220,7 @@ QJsonObject recordingToJson(const CliRecordingResult& r)
         {QStringLiteral("elapsed_seconds"), r.elapsedSeconds},
         {QStringLiteral("candidates"), candidates},
     };
-    addFileIdentity(json, r.identity);
+    writeBatchFileIdentity(json, r.identity);
     return json;
 }
 
@@ -243,7 +229,7 @@ CliRecordingResult recordingFromJson(const QJsonObject& obj)
     CliRecordingResult r;
     r.inputPath = obj.value(QStringLiteral("input_path")).toString();
     r.relativePath = obj.value(QStringLiteral("relative_path")).toString();
-    r.identity = fileIdentityFromJson(obj);
+    r.identity = readBatchFileIdentity(obj);
     r.status = obj.value(QStringLiteral("status")).toString();
     r.watch = obj.value(QStringLiteral("watch")).toString();
     r.scanOnly = obj.value(QStringLiteral("scan_only")).toBool(false);

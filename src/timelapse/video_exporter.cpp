@@ -1,4 +1,5 @@
 #include "timelapse/video_exporter.h"
+#include "recording/output_paths.h"
 #include "recording/ffmpeg_video.h"
 #include "recording/metadata_text.h"
 #include "recording/ser_writer.h"
@@ -31,18 +32,6 @@ QStringList sortedFitsFiles(const QString& dirPath)
     return files;
 }
 
-QString createUniqueChildDir(const QString& parentPath, const QString& baseName)
-{
-    if (!QDir().mkpath(parentPath)) return {};
-    const QDir parent(parentPath);
-    for (int attempt = 1; attempt <= 999; ++attempt)
-    {
-        const QString name = attempt == 1 ? baseName : QString("%1-%2").arg(baseName).arg(attempt);
-        if (parent.mkdir(name)) return parent.filePath(name);
-        if (!parent.exists(name)) break;
-    }
-    return {};
-}
 } // namespace
 
 std::vector<StackFilterDecision> evaluateStackQualityFilter(
@@ -471,7 +460,7 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
             ? sessionDir
             : QFileInfo(fitsDir).absolutePath();
         const QString stamp = utcStamp(std::chrono::system_clock::now());
-        outTargetDir = createUniqueChildDir(parentBase, QString("video_%1").arg(stamp));
+        outTargetDir = createUniqueOutputFolder(parentBase, QString("video_%1").arg(stamp), res.error);
         if (outTargetDir.isEmpty())
         {
             res.error = QString("Could not create video rebuild folder under %1").arg(parentBase);
@@ -558,7 +547,7 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
     const QString stamp = utcStamp(std::chrono::system_clock::now());
     const QString prof = sanitizeProfileName(sharpening.profileName);
     const QString prefix = doRealign ? QString("realigned") : QString("sharpened");
-    outTargetDir = createUniqueChildDir(sessionDir, QString("%1_%2_%3").arg(prefix, prof, stamp));
+    outTargetDir = createUniqueOutputFolder(sessionDir, QString("%1_%2_%3").arg(prefix, prof, stamp), res.error);
     if (outTargetDir.isEmpty())
     {
         res.error = QString("Could not create output folder under %1").arg(sessionDir);

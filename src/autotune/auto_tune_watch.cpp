@@ -1,4 +1,5 @@
 #include "autotune/auto_tune_watch.h"
+#include "core/statistics.h"
 #include "core/sample_grid.h"
 
 #include <algorithm>
@@ -7,13 +8,6 @@
 
 namespace {
 
-double median(std::vector<double> values)
-{
-    if (values.empty()) return 0;
-    const auto middle = values.begin() + static_cast<ptrdiff_t>(values.size() / 2);
-    std::nth_element(values.begin(), middle, values.end());
-    return *middle;
-}
 // The median noise the detector uses for the area's pixels, in native ADU.
 double areaNoise(const FlashDetector& detector, const TuneArea& area, const Frame& frame)
 {
@@ -26,7 +20,7 @@ double areaNoise(const FlashDetector& detector, const TuneArea& area, const Fram
         noise.push_back(n);
         return true;
     });
-    return median(std::move(noise));
+    return upperMedian(noise);
 }
 
 } // namespace
@@ -363,7 +357,7 @@ void AutoTuneWatch::finish(TuneWatchStatus::State state, const std::string& note
     working_.state = state;
     working_.note = note;
     if (!levels_.empty())
-        working_.brightness = BrightnessSample{median(levels_), median(atZero_), median(atMax_), levels_.size(),
+        working_.brightness = BrightnessSample{upperMedian(levels_), upperMedian(atZero_), upperMedian(atMax_), levels_.size(),
             noise_.median().value_or(0)};
 
     working_.rows.clear();

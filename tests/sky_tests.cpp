@@ -192,6 +192,7 @@ private slots:
     void starDriftHoldsRegistrationForMinutes_data();
     void starDriftHoldsRegistrationForMinutes();
     void starDriftCoastsThroughABriefLoss();
+    void starDriftMatchesHighAndLowAlignedMono16();
     void shiftedSkyKeepsTheMaskAtCameraCoordinates();
     void aSkyPixelLearnsBeforeItMayTrigger();
     void aMovingPointKeepsFiringPastTheReleaseLimit();
@@ -947,6 +948,73 @@ void SkyTest::syntheticSkySceneAndExtendedBlips()
     bright.frameIndex = 1;
     darkInj.apply(bright);
     QCOMPARE(bright.data[50 * 100 + 62], uint8_t{80});
+}
+
+void SkyTest::starDriftMatchesHighAndLowAlignedMono16()
+{
+    // Two equivalent 12-bit drifting star streams differing only in bit alignment
+    // (Low vs High << 4) must produce identical StarDriftTracker shifts.
+    const int w = 240, h = 180;
+    const std::vector<std::pair<double, double>> stars{
+        {45.0, 40.0}, {120.0, 35.0}, {190.0, 45.0},
+        {50.0, 90.0}, {125.0, 95.0}, {195.0, 88.0},
+        {48.0, 138.0}, {122.0, 142.0}, {188.0, 135.0},
+    };
+    auto buildStream = [&](BitAlignment align) {
+        StarDriftTracker tracker;
+        DetectionMask mask;
+        std::vector<FrameShift> shifts;
+        for (int n = 0; n < 15; ++n)
+        {
+            Frame f;
+            f.width = w;
+            f.height = h;
+            f.format = PixelFormat::Mono16;
+            f.significantBits = 12;
+            f.alignment = align;
+            f.frameIndex = static_cast<uint64_t>(n);
+            f.timestamp = timeOf(static_cast<uint64_t>(n), 10);
+            f.steadyTimestamp = std::chrono::steady_clock::time_point{} + std::chrono::milliseconds{n * 100};
+            f.data.resize(static_cast<size_t>(w) * h * 2);
+            const double dx = 0.6 * n;
+            const double dy = -0.35 * n;
+            const int shiftBits = align == BitAlignment::High ? 4 : 0;
+            for (int y = 0; y < h; ++y)
+            {
+                for (int x = 0; x < w; ++x)
+                {
+                    double adu = 80.0;
+                    for (const auto& [sx, sy] : stars)
+                    {
+                        const double rx = x - (sx + dx);
+                        const double ry = y - (sy + dy);
+                        const double r2 = rx * rx + ry * ry;
+                        if (r2 < 36.0) adu += 1800.0 * std::exp(-r2 / (2.0 * 1.6 * 1.6));
+                    }
+                    const uint16_t raw = static_cast<uint16_t>(std::clamp(std::lround(adu), 0L, 4095L) << shiftBits);
+                    const size_t pos = (static_cast<size_t>(y) * w + x) * 2;
+                    f.data[pos] = static_cast<uint8_t>(raw & 0xFF);
+                    f.data[pos + 1] = static_cast<uint8_t>(raw >> 8);
+                }
+            }
+            shifts.push_back(tracker.step(f, mask).shift);
+        }
+        return shifts;
+    };
+
+    const auto lowShifts = buildStream(BitAlignment::Low);
+    const auto highShifts = buildStream(BitAlignment::High);
+    QCOMPARE(lowShifts.size(), highShifts.size());
+    QCOMPARE(lowShifts.back().state, StabilizationState::Locked);
+    QCOMPARE(highShifts.back().state, StabilizationState::Locked);
+    for (size_t i = 0; i < lowShifts.size(); ++i)
+    {
+        QCOMPARE(highShifts[i].state, lowShifts[i].state);
+        QVERIFY2(std::abs(highShifts[i].dx - lowShifts[i].dx) < 1e-6
+            && std::abs(highShifts[i].dy - lowShifts[i].dy) < 1e-6,
+            qPrintable(QString("frame %1: low=(%2,%3) high=(%4,%5)")
+                .arg(i).arg(lowShifts[i].dx).arg(lowShifts[i].dy).arg(highShifts[i].dx).arg(highShifts[i].dy)));
+    }
 }
 
 int main(int argc, char** argv)

@@ -1,3 +1,4 @@
+#include "core/frame_intensity.h"
 #include "autotune/auto_tune.h"
 
 #include "sky/sky_exposure.h"
@@ -15,26 +16,12 @@ namespace {
 struct Samples
 {
     const Frame& frame;
-    int shift{0};
-    double maxCode{255};
-    explicit Samples(const Frame& f) : frame(f)
-    {
-        if (f.format == PixelFormat::Mono16)
-        {
-            shift = f.alignment == BitAlignment::High ? 16 - f.significantBits : 0;
-            maxCode = (1 << f.significantBits) - 1;
-        }
-    }
+    const int shift;
+    const int maxCode;
+    explicit Samples(const Frame& f) : frame(f), shift(frameBitShift(f)), maxCode(frameMaxCode(f)) {}
     [[nodiscard]] double at(size_t i) const
     {
-        const uint8_t* data = frame.data.data();
-        switch (frame.format)
-        {
-        case PixelFormat::Mono8: return data[i];
-        case PixelFormat::Mono16: return (data[2 * i] | (data[2 * i + 1] << 8)) >> shift;
-        case PixelFormat::RGB888: return (data[3 * i] + data[3 * i + 1] + data[3 * i + 2]) / 3.0;
-        }
-        return 0;
+        return frameIntensitySample(frame.data.data(), frame.format, shift, i);
     }
 };
 

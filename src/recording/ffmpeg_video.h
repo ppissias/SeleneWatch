@@ -11,6 +11,9 @@
 
 class QProcess;
 
+// Scale to the requested bound, rounding down to even dimensions for encoding.
+[[nodiscard]] QSize boundedEvenSize(int srcW, int srcH, int maxLongEdge);
+
 // Video and animation through the FFmpeg program SeleneWatch ships beside
 // itself (LGPL, THIRD_PARTY_LICENSES.md): the event preview GIF, the sky
 // time-lapse built while it is taken, and the lunar time-lapse's video. Frames

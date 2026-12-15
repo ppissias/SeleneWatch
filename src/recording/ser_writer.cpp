@@ -132,7 +132,7 @@ bool SerWriter::start(const Frame& layout, const std::string& camera, QString& e
     const int depth = format_ != PixelFormat::Mono16 ? 8
         : (alignment_ == BitAlignment::Low && bits_ >= 9 ? bits_ : 16);
     put(header, 34, static_cast<uint32_t>(depth), 4);
-    testSource_ = testSource || layout.testSource || layout.syntheticFlash || layout.blip.has_value();
+    testSource_ = testSource || isTestFrame(layout);
     undated_ = !layout.timestampKnown;
     if (undated_)
     {
@@ -178,7 +178,7 @@ bool SerWriter::append(const Frame& frame, QString& error)
     }
     if (!frame.timestampKnown) undated_ = true;
     const int64_t time = timeToSerTicks(frame.timestamp + timeOffset_);
-    testSource_ = testSource_ || frame.testSource || frame.syntheticFlash || frame.blip.has_value();
+    testSource_ = testSource_ || isTestFrame(frame);
     if (!write(reinterpret_cast<const char*>(frame.data.data()), static_cast<qint64>(frame.data.size()), error))
     {
         return false;

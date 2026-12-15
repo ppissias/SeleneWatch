@@ -466,69 +466,9 @@ int runProfilesCommand(const CliOptions& opts, QTextStream& out)
 }
 
 // Cached per-recording K value and file identity loaded from --k-from.
-struct PriorKEntry
-{
-    double k{0.0};
-    qint64 sizeBytes{-1};
-    qint64 modifiedUtcMs{0};
-};
-
-bool loadPriorKMap(const QString& path, std::map<QString, PriorKEntry>& mapOut, QString& hashOut, QString& error)
-{
-    mapOut.clear();
-    hashOut.clear();
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        error = QString("Could not read --k-from file %1: %2").arg(path, file.errorString());
-        return false;
-    }
-    const QByteArray bytes = file.readAll();
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject()
-        || !doc.object().value(QStringLiteral("recordings")).isArray())
-    {
-        error = QString("--k-from file %1 must be a batch summary JSON with a 'recordings' array.").arg(path);
-        return false;
-    }
-    hashOut = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
-    for (const QJsonValue& value : doc.object().value(QStringLiteral("recordings")).toArray())
-    {
-        const QJsonObject row = value.toObject();
-        const QString status = row.value(QStringLiteral("status")).toString();
-        if (!status.isEmpty() && status != QStringLiteral("ok")) continue;
-        const double usedK = row.value(QStringLiteral("used_k")).toDouble(0.0);
-        if (!std::isfinite(usedK) || usedK <= 0.0) continue;
-        QString key = row.value(QStringLiteral("canonical_key")).toString();
-        if (key.isEmpty())
-        {
-            const QString inputPath = row.value(QStringLiteral("input_path")).toString();
-            if (!inputPath.isEmpty()) key = cliFileIdentity(inputPath).canonicalKey;
-        }
-        if (key.isEmpty()) continue;
-        mapOut[key] = PriorKEntry{
-            usedK,
-            row.value(QStringLiteral("file_size_bytes")).toInteger(-1),
-            row.value(QStringLiteral("file_modified_utc_ms")).toInteger(0),
-        };
-    }
-    return true;
-}
-
-std::optional<double> lookupReusedK(const std::map<QString, PriorKEntry>& priorKs, const CliFileIdentity& identity)
-{
-    const auto it = priorKs.find(identity.canonicalKey);
-    if (it == priorKs.end()) return std::nullopt;
-    const PriorKEntry& entry = it->second;
-    if (entry.sizeBytes >= 0 && (entry.sizeBytes != identity.sizeBytes || entry.modifiedUtcMs != identity.modifiedUtcMs))
-        return std::nullopt;
-    return entry.k;
-}
-
 CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFileIdentity& identity,
     const CliOptions& opts, const QString& outputDir, const std::shared_ptr<LocalLunarSolver>& solver,
-    const std::map<QString, PriorKEntry>& priorKs, CliBatchReport& batch)
+    const std::map<QString, BatchKRow>& priorKs, CliBatchReport& batch)
 {
     CliRecordingResult result;
     result.inputPath = rec.absolutePath;
@@ -547,7 +487,7 @@ CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFil
     DetectionSettings effectiveDetection = batch.detection;
     QString autoTuneLogText;
     const double minimumSpan = minimumTuneCoverage(opts.autoTuneSeconds);
-    if (const auto reusedK = lookupReusedK(priorKs, identity))
+    if (const auto reusedK = matchBatchKRow(priorKs, identity))
     {
         effectiveDetection.sigma = *reusedK;
         result.reusedK = true;
@@ -738,12 +678,12 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
         }
     }
 
-    std::map<QString, PriorKEntry> priorKs;
+    std::map<QString, BatchKRow> priorKs;
     QString priorKHash;
     if (!opts.kFromPath.isEmpty())
     {
         QString kErr;
-        if (!loadPriorKMap(opts.kFromPath, priorKs, priorKHash, kErr))
+        if (!readBatchKRows(opts.kFromPath, priorKs, &priorKHash, kErr, /*allowMissingStatus=*/true))
         {
             err << "Error: " << kErr << "\n";
             return CliExitCode::Error;

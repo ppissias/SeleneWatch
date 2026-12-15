@@ -250,6 +250,15 @@ SkyDirection poleHomeField(const PolarPlan& plan, double fraction)
     return direction(rotate(home,normal*(1/size),fraction*separation(home,target)));
 }
 
+double equatorialFieldDistance(StarPosition a, StarPosition b)
+{
+    const auto directionOf = [](StarPosition star) -> Vector {
+        const double ra = star.raDeg * rad, dec = star.decDeg * rad;
+        return {std::cos(dec) * std::cos(ra), std::cos(dec) * std::sin(ra), std::sin(dec)};
+    };
+    return separation(directionOf(a), directionOf(b));
+}
+
 double polarFieldDistance(SkyDirection a, SkyDirection b)
 {
     return separation(local(a),local(b));

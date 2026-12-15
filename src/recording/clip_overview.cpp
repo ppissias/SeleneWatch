@@ -1,3 +1,5 @@
+#include "core/frame_intensity.h"
+#include "core/statistics.h"
 #include "core/sample_grid.h"
 #include "recording/clip_overview.h"
 
@@ -45,57 +47,24 @@ const QColor kBackground(20, 20, 24);
 const QColor kText(230, 230, 230);
 const QColor kDimText(160, 160, 170);
 
-// One value per pixel, as the detector reads it: Mono16 at its significant
-// bits, RGB as the mean of its channels, a Bayer mosaic as it is.
-float sampleAt(const Frame& frame, size_t i, int shift)
-{
-    const uint8_t* data = frame.data.data();
-    switch (frame.format)
-    {
-    case PixelFormat::Mono8: return data[i];
-    case PixelFormat::Mono16: return static_cast<float>((data[2 * i] | (data[2 * i + 1] << 8)) >> shift);
-    case PixelFormat::RGB888: return (data[3 * i] + data[3 * i + 1] + data[3 * i + 2]) / 3.0f;
-    }
-    return 0;
-}
-
-int shiftOf(const Frame& frame)
-{
-    return frame.format == PixelFormat::Mono16 && frame.alignment == BitAlignment::High ? 16 - frame.significantBits : 0;
-}
-
 // A value for the strip. A Bayer mosaic is averaged over its 2x2 cell, so
 // the filter pattern does not show when the crop is enlarged.
 float displaySample(const Frame& frame, int x, int y, int shift)
 {
-    if (frame.bayer == BayerPattern::None || frame.format == PixelFormat::RGB888)
-        return sampleAt(frame, static_cast<size_t>(y) * frame.width + x, shift);
+    if (!isRawBayer(frame))
+        return frameIntensitySample(frame.data.data(), frame.format, shift, static_cast<size_t>(y) * frame.width + x);
     const int x0 = std::min(x & ~1, frame.width - 2), y0 = std::min(y & ~1, frame.height - 2);
-    if (x0 < 0 || y0 < 0) return sampleAt(frame, static_cast<size_t>(y) * frame.width + x, shift);
+    if (x0 < 0 || y0 < 0) return frameIntensitySample(frame.data.data(), frame.format, shift, static_cast<size_t>(y) * frame.width + x);
     float sum = 0;
     for (int dy = 0; dy < 2; ++dy)
-        for (int dx = 0; dx < 2; ++dx) sum += sampleAt(frame, static_cast<size_t>(y0 + dy) * frame.width + x0 + dx, shift);
+        for (int dx = 0; dx < 2; ++dx) sum += frameIntensitySample(frame.data.data(), frame.format, shift, static_cast<size_t>(y0 + dy) * frame.width + x0 + dx);
     return sum / 4;
 }
 
-float median(BudgetVector<float>& values)
-{
-    const auto middle = values.begin() + static_cast<ptrdiff_t>(values.size() / 2);
-    std::nth_element(values.begin(), middle, values.end());
-    return *middle;
-}
 
 double seconds(auto duration)
 {
     return std::chrono::duration<double>(duration).count();
-}
-
-// The display's midtones transfer: m = 0.5 is linear.
-double midtones(double m, double value)
-{
-    if (value <= 0) return 0;
-    if (value >= 1) return 1;
-    return (m - 1) * value / ((2 * m - 1) * value - m);
 }
 
 // What one frame showed.
@@ -131,7 +100,7 @@ Activity measure(const std::vector<FramePtr>& frames, const OverviewRequest& req
 {
     const Frame& first = *frames.front();
     const size_t pixels = static_cast<size_t>(first.width) * first.height;
-    const int shift = shiftOf(first);
+    const int shift = frameBitShift(first);
     Activity activity{first.width, first.height,
         BudgetVector<float>(BudgetAllocator<float>(budget)), BudgetVector<float>(BudgetAllocator<float>(budget)), {}, 0};
     activity.rise.assign(pixels, 0.0f);
@@ -152,7 +121,7 @@ Activity measure(const std::vector<FramePtr>& frames, const OverviewRequest& req
     }
     const auto isMasked = [&masked](size_t i) { return !masked.empty() && masked[i]; };
 
-    for (size_t i = 0; i < pixels; ++i) mean[i] = sampleAt(first, i, shift);
+    for (size_t i = 0; i < pixels; ++i) mean[i] = frameIntensitySample(first.data.data(), first.format, shift, i);
     size_t learned = 1;
     const auto learningEnd = first.intervalTime()
         + std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(kLearningSeconds));
@@ -188,12 +157,12 @@ Activity measure(const std::vector<FramePtr>& frames, const OverviewRequest& req
         sampleGrid(frame.width, frame.height, 4096, [&](int x, int y) {
             const size_t i = static_cast<size_t>(y) * frame.width + x;
             if (isMasked(i)) return false;
-            grid.push_back(sampleAt(frame, i, shift) - mean[i]);
+            grid.push_back(frameIntensitySample(frame.data.data(), frame.format, shift, i) - mean[i]);
             return true;
         });
-        const float centre = grid.empty() ? 0.0f : median(grid);
+        const float centre = upperMedian(grid);
         for (float& value : grid) value = std::abs(value - centre);
-        const double floor = std::max(request.minNoiseAdu, grid.empty() ? 0.0 : 1.4826 * median(grid));
+        const double floor = std::max(request.minNoiseAdu, 1.4826 * upperMedian(grid));
         const float floorVariance = static_cast<float>(floor * floor);
         // The detector's learning rate.
         const float alpha = static_cast<float>(std::max(1.0 / static_cast<double>(learned + 1),
@@ -204,7 +173,7 @@ Activity measure(const std::vector<FramePtr>& frames, const OverviewRequest& req
         float strongest = 0;
         for (size_t i = 0; i < pixels; ++i)
         {
-            const float delta = sampleAt(frame, i, shift) - mean[i];
+            const float delta = frameIntensitySample(frame.data.data(), frame.format, shift, i) - mean[i];
             bool hold = false;
             if (!record.learning && !isMasked(i))
             {
@@ -531,13 +500,12 @@ OverviewLayout overviewLayout(int width, int height)
 
 ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const OverviewRequest& request, MemoryBudget budget)
 {
-    if (frames.empty() || !frames.front() || frames.front()->width <= 0 || frames.front()->height <= 0
-        || frames.front()->data.size() != frameBytes(frames.front()->width, frames.front()->height, frames.front()->format))
+    if (frames.empty() || !frames.front() || !frameIsWhole(*frames.front()))
         throw std::invalid_argument("an overview needs frames");
     const Activity activity = measure(frames, request, budget);
     const Frame& first = *frames.front();
     const int width = first.width, height = first.height;
-    const int shift = shiftOf(first);
+    const int shift = frameBitShift(first);
     const double k = request.sigma;
     const std::vector<QRect> marks = marksOf(request);
     ClipOverview result;

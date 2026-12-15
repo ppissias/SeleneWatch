@@ -1,3 +1,4 @@
+#include "core/frame_intensity.h"
 #include "recording/flash_photometry.h"
 
 #include "display/local_lunar_solver.h"
@@ -113,7 +114,7 @@ QJsonArray measure(const Frame& f, int cx, int cy, int radius, int inner, int ou
     const bool rgb = f.format == PixelFormat::RGB888;
     const bool mosaic = f.bayer != BayerPattern::None && !rgb;
     const char* cell = bayerPatternName(f.bayer);
-    const int ceiling = (1 << f.significantBits) - 1;
+    const int ceiling = frameMaxCode(f);
     for (int y = std::max(0, cy - outer); y <= std::min(f.height - 1, cy + outer); ++y)
     {
         for (int x = std::max(0, cx - outer); x <= std::min(f.width - 1, cx + outer); ++x)
@@ -126,13 +127,8 @@ QJsonArray measure(const Frame& f, int cx, int cy, int radius, int inner, int ou
             {
                 const char filter = mosaic ? cell[(y % 2) * 2 + x % 2] : 'R';
                 auto& a = bands[mosaic ? (filter == 'R' ? 0 : filter == 'G' ? 1 : 2) : c];
-                int sample = f.data[pos + c];
-                if (f.format == PixelFormat::Mono16)
-                {
-                    sample |= int(f.data[pos + 1]) << 8;
-                    if (f.alignment == BitAlignment::High)
-                        sample >>= 16 - f.significantBits;
-                }
+                const int sample = f.format == PixelFormat::Mono16
+                    ? mono16Sample(f.data.data() + pos, frameBitShift(f)) : f.data[pos + c];
                 if (r2 <= radius * radius)
                 {
                     a.apertureCeiling |= sample >= ceiling;
@@ -383,7 +379,7 @@ try
                          {"bayer", bayerPatternName(first.bayer)},
                          {"significant_bits", first.significantBits},
                          {"bit_alignment", first.alignment == BitAlignment::High ? "high" : "low"},
-                         {"code_ceiling", (1 << first.significantBits) - 1},
+                         {"code_ceiling", frameMaxCode(first)},
                          {"sensor_adc_bits", string(clip.stream.sensorBits)},
                          {"sample_layout_policy", string(clip.stream.sampleLayout)},
                          {"stabilization", stabilizationStateName(t.stabilizationState)},
@@ -402,7 +398,7 @@ try
             data["arcsec_per_pixel"] = *scale;
         data["baseline_before_frame"] = QString::number(std::min(clip.triggers.front().onsetFrameIndex, t.onsetFrameIndex));
         data["test_data"] = std::any_of(clip.frames.begin(), clip.frames.end(), [](const FramePtr& f) {
-            return f->testSource || f->syntheticFlash || f->blip.has_value();
+            return isTestFrame(*f);
         });
         const bool hasSer = QFileInfo(folder.filePath("event.ser")).isFile();
         const QString showTarget = hasSer ? QStringLiteral("event.ser")
@@ -445,7 +441,7 @@ try
         bool firstRow = true;
         for (const auto& frame : clip.frames)
         {
-            const bool marked = frame->testSource || frame->syntheticFlash || frame->blip.has_value();
+            const bool marked = isTestFrame(*frame);
             QJsonObject row{{"frame", QString::number(frame->frameIndex)},
                             {"utc", frame->timestampKnown ? utcText(frame->timestamp) : QStringLiteral("unknown")},
                             {"ser_utc_ticks", frame->timestampKnown ? QString::number(timeToSerTicks(frame->timestamp)) : QString()},

@@ -1,3 +1,5 @@
+#include "core/frame_intensity.h"
+#include "core/statistics.h"
 #include "guiding/feature_lock.h"
 
 #include <algorithm>
@@ -6,42 +8,6 @@
 #include <format>
 
 namespace {
-
-// The native value of one pixel: ADU for mono and raw Bayer data, the mean
-// of the three channels for RGB.
-float sample(const Frame& frame, int x, int y)
-{
-    const size_t index = static_cast<size_t>(y) * static_cast<size_t>(frame.width) + static_cast<size_t>(x);
-    switch (frame.format)
-    {
-    case PixelFormat::Mono8:
-        return frame.data[index];
-    case PixelFormat::Mono16:
-    {
-        uint16_t word = 0;
-        std::memcpy(&word, frame.data.data() + index * 2, sizeof(word));
-        if (frame.alignment == BitAlignment::High && frame.significantBits < 16)
-            word = static_cast<uint16_t>(word >> (16 - frame.significantBits));
-        return word;
-    }
-    case PixelFormat::RGB888:
-    {
-        const uint8_t* pixel = frame.data.data() + index * 3;
-        return (static_cast<float>(pixel[0]) + pixel[1] + pixel[2]) / 3.0f;
-    }
-    }
-    return 0;
-}
-
-double highestCode(const Frame& frame)
-{
-    return frame.format == PixelFormat::Mono16 ? std::ldexp(1.0, frame.significantBits) - 1.0 : 255.0;
-}
-
-bool isMosaic(const Frame& frame)
-{
-    return frame.bayer != BayerPattern::None && frame.format != PixelFormat::RGB888;
-}
 
 // The mean of each binning x binning block. Block (c, r) starts at native
 // pixel (x0 + c * binning, y0 + r * binning).
@@ -58,7 +24,7 @@ std::vector<float> binnedBlock(const Frame& frame, int x0, int y0, int columns, 
             {
                 for (int i = 0; i < binning; ++i)
                 {
-                    sum += sample(frame, x0 + c * binning + i, y0 + r * binning + j);
+                    sum += frameIntensity(frame, x0 + c * binning + i, y0 + r * binning + j);
                 }
             }
             out[static_cast<size_t>(r) * columns + c] = sum * scale;
@@ -67,13 +33,6 @@ std::vector<float> binnedBlock(const Frame& frame, int x0, int y0, int columns, 
     return out;
 }
 
-double median(std::vector<double> values)
-{
-    if (values.empty()) return 0;
-    const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
-    std::nth_element(values.begin(), middle, values.end());
-    return *middle;
-}
 
 double percentile(std::vector<double> values, double p)
 {
@@ -104,7 +63,7 @@ double pixelNoise(const std::vector<float>& values, int columns, int rows)
             responses.push_back(std::abs(response));
         }
     }
-    return 1.4826 * median(std::move(responses)) / 6.0;
+    return 1.4826 * upperMedian(responses) / 6.0;
 }
 
 int floorDiv(int a, int b)
@@ -150,21 +109,21 @@ bool FeatureLock::isIsolatedDisk(const Frame& frame, LockRegion region)
         for (int x = x0; x < x1; x += 2)
         {
             if (x < x0 + ring || x >= x1 - ring || y < y0 + ring || y >= y1 - ring)
-                border.push_back(sample(frame, x, y));
+                border.push_back(frameIntensity(frame, x, y));
         }
     }
     std::vector<double> interior;
     const int step = std::max(2, std::min(rw, rh) / 64);
     for (int y = y0 + ring; y < y1 - ring; y += step)
         for (int x = x0 + ring; x < x1 - ring; x += step)
-            interior.push_back(sample(frame, x, y));
+            interior.push_back(frameIntensity(frame, x, y));
     if (border.empty() || interior.empty()) return false;
 
     const double bg = percentile(border, 0.50);
     const double borderP95 = percentile(border, 0.95);
     const double borderP99 = percentile(border, 0.99);
     const double bodyP995 = percentile(interior, 0.995);
-    const double highest = highestCode(frame);
+    const double highest = frameMaxCode(frame);
     if (bodyP995 - bg < std::max(12.0, 0.04 * highest)) return false;
     const double thresh = bg + 0.25 * (bodyP995 - bg);
     if (borderP95 > thresh || borderP99 > thresh) return false;
@@ -182,7 +141,7 @@ bool FeatureLock::isIsolatedDisk(const Frame& frame, LockRegion region)
         int gx = 0;
         for (int x = x0 + ring; x < x1 - ring; x += step, ++gx)
         {
-            if (sample(frame, x, y) > thresh)
+            if (frameIntensity(frame, x, y) > thresh)
             {
                 ++bright;
                 if (gx < minGx) minGx = gx;
@@ -220,7 +179,7 @@ DiskCentroidSample FeatureLock::measureDiskCentroid(const Frame& frame, LockRegi
         return out;
     }
 
-    const bool mosaic = isMosaic(frame);
+    const bool mosaic = isRawBayer(frame);
     const int stride = (rw > 640 || rh > 640 || mosaic) ? 2 : 1;
 
     std::vector<double> border;
@@ -228,13 +187,13 @@ DiskCentroidSample FeatureLock::measureDiskCentroid(const Frame& frame, LockRegi
     const int ring = std::min(4, std::min(rw, rh) / 8);
     for (int x = x0; x < x1; x += stride * 2)
     {
-        border.push_back(sample(frame, x, y0));
-        border.push_back(sample(frame, x, y1 - 1));
+        border.push_back(frameIntensity(frame, x, y0));
+        border.push_back(frameIntensity(frame, x, y1 - 1));
     }
     for (int y = y0 + ring; y < y1 - ring; y += stride * 2)
     {
-        border.push_back(sample(frame, x0, y));
-        border.push_back(sample(frame, x1 - 1, y));
+        border.push_back(frameIntensity(frame, x0, y));
+        border.push_back(frameIntensity(frame, x1 - 1, y));
     }
     const double bg = percentile(border, 0.50);
 
@@ -243,9 +202,9 @@ DiskCentroidSample FeatureLock::measureDiskCentroid(const Frame& frame, LockRegi
     grid.reserve(2500);
     for (int y = y0; y < y1; y += gStep)
         for (int x = x0; x < x1; x += gStep)
-            grid.push_back(sample(frame, x, y));
+            grid.push_back(frameIntensity(frame, x, y));
     const double hi = percentile(grid, 0.995);
-    const double highest = highestCode(frame);
+    const double highest = frameMaxCode(frame);
     if (hi - bg < std::max(12.0, 0.04 * highest))
     {
         out.reason = "disk contrast too low";
@@ -259,13 +218,13 @@ DiskCentroidSample FeatureLock::measureDiskCentroid(const Frame& frame, LockRegi
     size_t borderChecked = 0, borderBright = 0;
     for (int x = x0; x < x1; x += stride)
     {
-        ++borderChecked; if (sample(frame, x, y0) > thresh) ++borderBright;
-        ++borderChecked; if (sample(frame, x, y1 - 1) > thresh) ++borderBright;
+        ++borderChecked; if (frameIntensity(frame, x, y0) > thresh) ++borderBright;
+        ++borderChecked; if (frameIntensity(frame, x, y1 - 1) > thresh) ++borderBright;
     }
     for (int y = y0 + stride; y < y1 - stride; y += stride)
     {
-        ++borderChecked; if (sample(frame, x0, y) > thresh) ++borderBright;
-        ++borderChecked; if (sample(frame, x1 - 1, y) > thresh) ++borderBright;
+        ++borderChecked; if (frameIntensity(frame, x0, y) > thresh) ++borderBright;
+        ++borderChecked; if (frameIntensity(frame, x1 - 1, y) > thresh) ++borderBright;
     }
     if (borderChecked > 0 && static_cast<double>(borderBright) / static_cast<double>(borderChecked) > 0.05)
     {
@@ -282,7 +241,7 @@ DiskCentroidSample FeatureLock::measureDiskCentroid(const Frame& frame, LockRegi
     {
         for (int x = x0; x < x1; x += stride)
         {
-            const double v = sample(frame, x, y);
+            const double v = frameIntensity(frame, x, y);
             if (v <= thresh) continue;
             const double w = std::min(1.0, (v - thresh) * invRamp);
             sumW += w;
@@ -331,14 +290,14 @@ std::optional<FeatureLock> FeatureLock::take(const Frame& frame, LockRegion regi
         const DiskCentroidSample centroid = measureDiskCentroid(frame, clamped);
         if (centroid.valid)
         {
-            const double highest = highestCode(frame);
+            const double highest = frameMaxCode(frame);
             size_t saturated = 0;
             double sum = 0.0, sumSq = 0.0;
             const size_t total = static_cast<size_t>(clamped.width) * clamped.height;
             for (int y = y0; y < y1; ++y)
                 for (int x = x0; x < x1; ++x)
                 {
-                    const double v = sample(frame, x, y);
+                    const double v = frameIntensity(frame, x, y);
                     sum += v; sumSq += v * v;
                     if (v >= highest - 0.5) ++saturated;
                 }
@@ -367,7 +326,7 @@ std::optional<FeatureLock> FeatureLock::take(const Frame& frame, LockRegion regi
         }
     }
 
-    const bool mosaic = isMosaic(frame);
+    const bool mosaic = isRawBayer(frame);
     int binning = (std::max(x1 - x0, y1 - y0) + kMaxTemplateSide - 1) / kMaxTemplateSide;
     if (mosaic) binning = std::max(2, binning + binning % 2);
     const int columns = (x1 - x0) / binning;
@@ -390,11 +349,11 @@ std::optional<FeatureLock> FeatureLock::take(const Frame& frame, LockRegion regi
     lock.bayer_ = frame.bayer;
     LockQuality& quality = lock.quality_;
 
-    const double highest = highestCode(frame);
+    const double highest = frameMaxCode(frame);
     size_t saturated = 0;
     for (int y = y0; y < y0 + rows * binning; ++y)
         for (int x = x0; x < x0 + columns * binning; ++x)
-            if (sample(frame, x, y) >= highest - 0.5) ++saturated;
+            if (frameIntensity(frame, x, y) >= highest - 0.5) ++saturated;
     quality.saturatedFraction = static_cast<double>(saturated) / (static_cast<double>(columns) * rows * binning * binning);
     if (quality.saturatedFraction > kMaxSaturatedFraction)
     {

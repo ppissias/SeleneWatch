@@ -1,6 +1,7 @@
 #include "timelapse/sky_timelapse.h"
 
 #include "recording/metadata_text.h"
+#include "recording/output_paths.h"
 #include "selenewatch_version.h"
 
 #include <QtCore/QDir>
@@ -33,19 +34,6 @@ QImage samplesImage(const Frame& frame)
 const char* alignmentName(BitAlignment alignment)
 {
     return alignment == BitAlignment::High ? "high" : "low";
-}
-
-const char* bayerName(BayerPattern bayer)
-{
-    switch (bayer)
-    {
-    case BayerPattern::None: return "none";
-    case BayerPattern::RGGB: return "RGGB";
-    case BayerPattern::GRBG: return "GRBG";
-    case BayerPattern::GBRG: return "GBRG";
-    case BayerPattern::BGGR: return "BGGR";
-    }
-    return "none";
 }
 
 bool appendLine(const QString& path, const QString& line)
@@ -153,7 +141,7 @@ void SkyTimelapse::run(std::stop_token stop)
         }
         if (const auto* prepare = std::get_if<Prepare>(&item))
         {
-            if (!QDir().mkpath(prepare->folder)) stopKeeping("Could not create " + prepare->folder);
+            if (!ensureOutputFolder(prepare->folder)) stopKeeping("Could not create " + prepare->folder);
         }
         else if (auto* frame = std::get_if<FramePtr>(&item))
         {
@@ -220,9 +208,9 @@ void SkyTimelapse::write(const Frame& frame)
         header = QString("# SeleneWatch sky time-lapse (Feature-36): one frame kept every %1 s of source time.\n"
             "# The PNG samples are the camera's, unchanged: format=%2 significant_bits=%3 alignment=%4 bayer=%5.\n")
             .arg(interval, 0, 'g', 6).arg(pixelFormatName(frame.format)).arg(frame.significantBits)
-            .arg(alignmentName(frame.alignment)).arg(bayerName(frame.bayer));
-    const bool test = frame.blip.has_value() || frame.syntheticFlash || frame.testSource;
-    const QString utcField = frame.timestampKnown ? utcText(frame.timestamp) : QStringLiteral("unknown");
+            .arg(alignmentName(frame.alignment)).arg(bayerPatternName(frame.bayer));
+    const bool test = isTestFrame(frame);
+    const QString utcField = captureUtcText(frame.timestamp, frame.timestampKnown);
     QString entry = QString("%1 utc=%2 frame=%3").arg(name, utcField).arg(frame.frameIndex);
     if (!frame.timestampKnown) entry += " relative_s=" + sourceOffsetText(frame.timestamp);
     if (frame.fallbackTiming) entry += " timing_estimated=yes";

@@ -1,3 +1,4 @@
+#include "core/frame_intensity.h"
 #include "session/frame_stabilizer.h"
 
 #include <algorithm>
@@ -7,29 +8,6 @@
 #include <vector>
 
 namespace {
-
-inline float readPixel(const Frame& frame, int x, int y)
-{
-    const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(frame.width) + static_cast<size_t>(x);
-    switch (frame.format)
-    {
-    case PixelFormat::Mono8: return frame.data[idx];
-    case PixelFormat::Mono16:
-    {
-        uint16_t v = 0;
-        std::memcpy(&v, frame.data.data() + 2 * idx, sizeof(v));
-        if (frame.alignment == BitAlignment::High && frame.significantBits < 16)
-            v = static_cast<uint16_t>(v >> (16 - frame.significantBits));
-        return static_cast<float>(v);
-    }
-    case PixelFormat::RGB888:
-    {
-        const uint8_t* p = frame.data.data() + 3 * idx;
-        return (static_cast<float>(p[0]) + p[1] + p[2]) / 3.0f;
-    }
-    }
-    return 0.0f;
-}
 
 std::string sanitizeReason(const std::string& raw)
 {
@@ -115,7 +93,7 @@ bool FrameStabilizer::initFeatureLock(const Frame& frame, std::optional<LockRegi
     const int spanY = frame.height - 2 * margin - box;
     const int nx = std::max(1, std::min(7, spanX / (box / 2) + 1));
     const int ny = std::max(1, std::min(7, spanY / (box / 2) + 1));
-    const double maxCode = frame.format == PixelFormat::Mono16 ? ((1 << frame.significantBits) - 1) : 255.0;
+    const double maxCode = frameMaxCode(frame);
 
     for (int gy = 0; gy < ny; ++gy)
     {
@@ -131,7 +109,7 @@ bool FrameStabilizer::initFeatureLock(const Frame& frame, std::optional<LockRegi
             {
                 for (int x = rx; x < rx + box; x += 4)
                 {
-                    const double v = readPixel(frame, x, y);
+                    const double v = frameIntensity(frame, x, y);
                     sum += v; sumSq += v * v; ++count;
                     if (v >= maxCode - 1.0) ++saturated;
                 }

@@ -4,10 +4,14 @@
 #include "session/blip_injector.h"
 #include "recording/event_writer.h"
 #include "detection/flash_detector.h"
+#include "core/frame_intensity.h"
 #include "core/frame_pool.h"
+#include "core/statistics.h"
 #include "capture/frame_ring_buffer.h"
 #include "recording/avi_reader.h"
+#include "recording/ffmpeg_video.h"
 #include "recording/output_paths.h"
+#include "sky/polar_alignment.h"
 #include "sources/frame_source.h"
 #include "session/latest_frame_slot.h"
 #include "display/preview_image.h"
@@ -822,6 +826,7 @@ class PreviewImageTest : public QObject
 
 private slots:
     void twelveBitsAreVisibleAtTopAndBottom();
+    void sharedFrameAndStatisticsHelpers();
 };
 
 // Checks Gaussian shape, native sample handling and per-frame test marks.
@@ -1344,6 +1349,55 @@ void PreviewImageTest::twelveBitsAreVisibleAtTopAndBottom()
         // The preview works on a copy. The stored samples are unchanged.
         QCOMPARE(frame.data, stored);
     }
+}
+
+void PreviewImageTest::sharedFrameAndStatisticsHelpers()
+{
+    // upperMedian: empty -> 0, single -> element, odd -> middle, even -> upper middle.
+    std::vector<double> empty;
+    QCOMPARE(upperMedian(empty), 0.0);
+    std::vector<double> single{7.5};
+    QCOMPARE(upperMedian(single), 7.5);
+    std::vector<double> odd{9.0, 1.0, 4.0};
+    QCOMPARE(upperMedian(odd), 4.0);
+    std::vector<double> even{40.0, 10.0, 30.0, 20.0};
+    QCOMPARE(upperMedian(even), 30.0);
+
+    // Frame helpers: bit shift, max code, raw Bayer, test marks, scalar intensity.
+    Frame f12h;
+    f12h.width = 2; f12h.height = 1;
+    f12h.format = PixelFormat::Mono16;
+    f12h.significantBits = 12;
+    f12h.alignment = BitAlignment::High;
+    f12h.bayer = BayerPattern::RGGB;
+    f12h.data = littleEndianSamples({0x1230, 0xFFF0});
+    QCOMPARE(frameMaxCode(f12h), 4095);
+    QCOMPARE(frameBitShift(f12h), 4);
+    QVERIFY(isRawBayer(f12h));
+    QVERIFY(!isTestFrame(f12h));
+    QCOMPARE(frameIntensity(f12h, 0, 0), static_cast<float>(0x123));
+    QCOMPARE(frameIntensity(f12h, 1, 0), 4095.0f);
+    f12h.syntheticFlash = true;
+    QVERIFY(isTestFrame(f12h));
+
+    Frame rgb;
+    rgb.width = 1; rgb.height = 1;
+    rgb.format = PixelFormat::RGB888;
+    rgb.bayer = BayerPattern::RGGB; // RGB888 is already debayered, not raw Bayer.
+    rgb.data = {10, 20, 31};
+    QCOMPARE(frameMaxCode(rgb), 255);
+    QCOMPARE(frameBitShift(rgb), 0);
+    QVERIFY(!isRawBayer(rgb));
+    QVERIFY(std::abs(frameIntensity(rgb, 0, 0) - (61.0f / 3.0f)) < 1e-5f);
+
+    // Display midtones transfer, even-bounded video sizing, and equatorial separation.
+    QCOMPARE(midtones(0.5, 0.0), 0.0);
+    QCOMPARE(midtones(0.5, 1.0), 1.0);
+    QVERIFY(std::abs(midtones(0.5, 0.37) - 0.37) < 1e-12);
+    QCOMPARE(boundedEvenSize(1921, 1081, 1280), QSize(1280, 720));
+    QCOMPARE(boundedEvenSize(3, 3, 512), QSize(2, 2));
+    QVERIFY(std::abs(equatorialFieldDistance({10.0, 20.0}, {10.0, 21.0}) - 1.0) < 1e-9);
+    QVERIFY(std::abs(equatorialFieldDistance({359.5, 0.0}, {0.5, 0.0}) - 1.0) < 1e-9);
 }
 
 // ------------------------------------------------------------ BlipInjector

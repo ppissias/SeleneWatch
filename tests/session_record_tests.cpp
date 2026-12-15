@@ -1104,6 +1104,28 @@ void SessionRecordTest::outputPathsAndValidationSeparateModesAndDetectIssues()
     const OutputFolderCheck created = checkOutputFolder(root, 0, true);
     QVERIFY(created.ok && !created.belowReserve);
 
+    // ensureOutputFolder and createUniqueOutputFolder preserve suffixes and retry collisions.
+    const QString nested = QDir(root).filePath("nested/journals");
+    QVERIFY(ensureOutputFolder(nested));
+    QVERIFY(ensureOutputFolder(nested)); // Existing parent succeeds cleanly.
+    QString folderErr;
+    const QString first = createUniqueOutputFolder(nested, "run_v1", folderErr);
+    const QString second = createUniqueOutputFolder(nested, "run_v1", folderErr);
+    const QString third = createUniqueOutputFolder(nested, "run_v1", folderErr);
+    QCOMPARE(QFileInfo(first).fileName(), QStringLiteral("run_v1"));
+    QCOMPARE(QFileInfo(second).fileName(), QStringLiteral("run_v1-2"));
+    QCOMPARE(QFileInfo(third).fileName(), QStringLiteral("run_v1-3"));
+
+    // A regular file blocking the parent causes both helpers to fail cleanly.
+    const QString blockingFile = QDir(root).filePath("not-a-dir");
+    QFile parentBlocker(blockingFile);
+    QVERIFY(parentBlocker.open(QIODevice::WriteOnly));
+    parentBlocker.write("file");
+    parentBlocker.close();
+    QVERIFY(!ensureOutputFolder(blockingFile));
+    QVERIFY(createUniqueOutputFolder(blockingFile, "child", folderErr).isEmpty());
+    QVERIFY(!folderErr.isEmpty());
+
     const OutputFolderCheck lowSpace = checkOutputFolder(root, 10 * kGiB, false,
         [](const QString&) { return std::optional<uint64_t>{kGiB}; });
     QVERIFY(lowSpace.ok && lowSpace.belowReserve);

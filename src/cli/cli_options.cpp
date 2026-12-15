@@ -22,17 +22,6 @@ namespace {
 constexpr uint64_t kMiB = uint64_t{1024} * 1024;
 constexpr uint64_t kGiB = uint64_t{1024} * 1024 * 1024;
 
-QString normalizePathKey(const QString& path)
-{
-    const QFileInfo info(path);
-    const QString canonical = info.canonicalFilePath();
-    QString resolved = canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : QDir::cleanPath(canonical);
-#ifdef Q_OS_WIN
-    resolved = resolved.toLower();
-#endif
-    return resolved;
-}
-
 bool isSameOrSubpath(const QString& candidateKey, const QString& rootKey)
 {
     if (rootKey.isEmpty()) return false;
@@ -1024,14 +1013,6 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
         return false;
     }
     return true;
-}
-
-CliFileIdentity cliFileIdentity(const QString& path)
-{
-    const QFileInfo info(path);
-    const QDateTime modified = info.lastModified();
-    if (!info.isFile() || !modified.isValid()) return {normalizePathKey(path)};
-    return {normalizePathKey(path), info.size(), modified.toMSecsSinceEpoch()};
 }
 
 bool discoverRecordings(const QStringList& inputs, bool recursive, const QString& excludeOutputDir,

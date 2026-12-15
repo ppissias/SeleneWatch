@@ -16,6 +16,9 @@
 //   <root>/timelapses/
 inline constexpr int kCurrentSettingsVersion = 1;
 
+// Ensures a shared journal or parent directory exists. May wait for competing writers.
+[[nodiscard]] bool ensureOutputFolder(const QString& root);
+
 // Claims a fresh directory, retrying collisions as name-2, name-3, ...
 // May wait for a concurrent parent creation. Never call on the source thread.
 [[nodiscard]] QString createUniqueOutputFolder(const QString& root, const QString& stamp, QString& error);

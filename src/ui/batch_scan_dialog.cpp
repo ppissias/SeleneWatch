@@ -75,17 +75,6 @@ QString pathText(const QLineEdit* edit)
     return QDir::fromNativeSeparators(edit->text().trimmed());
 }
 
-QString canonicalKeyFor(const QString& path)
-{
-    const QFileInfo info(path);
-    const QString canonical = info.canonicalFilePath();
-    QString resolved = canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : QDir::cleanPath(canonical);
-#ifdef Q_OS_WIN
-    resolved = resolved.toLower();
-#endif
-    return resolved;
-}
-
 QString mainReport(const QString& folder)
 {
     return QDir(folder).filePath(QStringLiteral("batch_report.html"));
@@ -652,23 +641,9 @@ void BatchScanDialog::selectPreset(SelectionPreset preset)
 
 void BatchScanDialog::applyBatchSummary(const QString& summaryPath)
 {
-    QFile file(summaryPath);
-    if (!file.open(QIODevice::ReadOnly)) return;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject() || !doc.object().value(QStringLiteral("recordings")).isArray()) return;
-
-    QHash<QString, QJsonObject> byKey;
-    for (const QJsonValue& entry : doc.object().value(QStringLiteral("recordings")).toArray())
-    {
-        const QJsonObject row = entry.toObject();
-        QString key = row.value(QStringLiteral("canonical_key")).toString();
-        if (key.isEmpty())
-        {
-            const QString inputPath = row.value(QStringLiteral("input_path")).toString();
-            if (!inputPath.isEmpty()) key = canonicalKeyFor(inputPath);
-        }
-        if (!key.isEmpty()) byKey.insert(key, row);
-    }
+    std::map<QString, BatchSummaryRow> byKey;
+    QString readError;
+    if (!readBatchSummaryRows(summaryPath, byKey, readError)) return;
 
     if (measuredKWatch_ != runningWatch_)
     {
@@ -685,54 +660,47 @@ void BatchScanDialog::applyBatchSummary(const QString& summaryPath)
             auto* item = folder->child(j);
             const QString path = item->data(0, kPathRole).toString();
             if (path.isEmpty()) continue;
-            const QString key = canonicalKeyFor(path);
-            const auto found = byKey.constFind(key);
-            if (found == byKey.constEnd()) continue;
+            const QString key = normalizePathKey(path);
+            const auto found = byKey.find(key);
+            if (found == byKey.end()) continue;
 
-            const QJsonObject& row = found.value();
-            const QString rowStatus = row.value(QStringLiteral("status")).toString();
-            const int candidates = row.value(QStringLiteral("candidate_count")).toInt(0);
-            const int clips = row.value(QStringLiteral("clips_saved")).toInt(0);
-            const double usedK = row.value(QStringLiteral("used_k")).toDouble(0.0);
-            const bool reused = row.value(QStringLiteral("reused_k")).toBool(false);
-            const QString note = row.value(QStringLiteral("auto_tune_note")).toString();
-            const QString err = row.value(QStringLiteral("error")).toString();
-
-            item->setData(0, kStatusRole, rowStatus);
-            item->setData(0, kCandidatesRole, candidates);
+            const BatchSummaryRow& row = found->second;
+            item->setData(0, kStatusRole, row.status);
+            item->setData(0, kCandidatesRole, row.candidateCount);
 
             QString statusText;
             QString tip;
-            if (rowStatus == QStringLiteral("ok"))
+            if (row.status == QStringLiteral("ok"))
             {
                 QStringList parts;
-                parts << QString("%1 %2").arg(candidates).arg(candidates == 1 ? QStringLiteral("candidate") : QStringLiteral("candidates"));
-                if (clips > 0)
-                    parts << QString("%1 %2").arg(clips).arg(clips == 1 ? QStringLiteral("clip") : QStringLiteral("clips"));
-                if (usedK > 0.0)
-                    parts << QString("K=%1%2").arg(QString::number(usedK, 'g', 6), reused ? QStringLiteral(" (reused)") : QString());
+                parts << QString("%1 %2").arg(row.candidateCount)
+                    .arg(row.candidateCount == 1 ? QStringLiteral("candidate") : QStringLiteral("candidates"));
+                if (row.clipsSaved > 0)
+                    parts << QString("%1 %2").arg(row.clipsSaved)
+                        .arg(row.clipsSaved == 1 ? QStringLiteral("clip") : QStringLiteral("clips"));
+                if (row.usedK > 0.0)
+                    parts << QString("K=%1%2").arg(QString::number(row.usedK, 'g', 6),
+                        row.reusedK ? QStringLiteral(" (reused)") : QString());
                 statusText = parts.join(QStringLiteral(" · "));
-                tip = note.isEmpty() ? statusText : note;
-                if (usedK > 0.0)
+                tip = row.autoTuneNote.isEmpty() ? statusText : row.autoTuneNote;
+                if (row.usedK > 0.0)
                 {
-                    measuredKs_.insert(key, MeasuredK{
-                        row.value(QStringLiteral("input_path")).toString(path),
-                        key,
-                        row.value(QStringLiteral("file_size_bytes")).toInteger(-1),
-                        row.value(QStringLiteral("file_modified_utc_ms")).toInteger(0),
-                        usedK,
+                    measuredKs_.insert(key, BatchKRow{
+                        row.inputPath.isEmpty() ? path : row.inputPath,
+                        row.identity,
+                        row.usedK,
                     });
                 }
             }
-            else if (rowStatus == QStringLiteral("needs_manual_k"))
+            else if (row.status == QStringLiteral("needs_manual_k"))
             {
                 statusText = QStringLiteral("Needs manual K");
-                tip = note;
+                tip = row.autoTuneNote;
             }
             else
             {
-                statusText = err.isEmpty() ? QStringLiteral("Error") : QString("Error: %1").arg(err);
-                tip = err;
+                statusText = row.error.isEmpty() ? QStringLiteral("Error") : QString("Error: %1").arg(row.error);
+                tip = row.error;
             }
             item->setText(5, statusText);
             item->setToolTip(5, tip);
@@ -885,24 +853,11 @@ void BatchScanDialog::startScan()
         }
         else
         {
-            QStringList keys = measuredKs_.keys();
-            keys.sort(Qt::CaseSensitive);
-            QJsonArray rows;
-            for (const QString& key : keys)
-            {
-                const auto& entry = measuredKs_.value(key);
-                rows.append(QJsonObject{
-                    {QStringLiteral("input_path"), entry.inputPath},
-                    {QStringLiteral("canonical_key"), entry.canonicalKey},
-                    {QStringLiteral("file_size_bytes"), entry.sizeBytes},
-                    {QStringLiteral("file_modified_utc_ms"), entry.modifiedUtcMs},
-                    {QStringLiteral("status"), QStringLiteral("ok")},
-                    {QStringLiteral("used_k"), entry.k},
-                });
-            }
-            QSaveFile file(kFromPath);
-            const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("recordings"), rows}}).toJson(QJsonDocument::Indented);
-            if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+            std::vector<BatchKRow> rows;
+            rows.reserve(static_cast<size_t>(measuredKs_.size()));
+            for (const BatchKRow& entry : std::as_const(measuredKs_)) rows.push_back(entry);
+            QString saveError;
+            if (!writeBatchKRows(kFromPath, rows, saveError))
             {
                 status_->setText("Could not save the reused K list in the output folder.");
                 return;

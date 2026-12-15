@@ -1,4 +1,5 @@
 #include "recording/spot_checks.h"
+#include "core/statistics.h"
 
 #include "core/frame_intensity.h"
 
@@ -17,14 +18,6 @@ constexpr int kBackground = 10;  // frames for the background
 constexpr double kLitSigma = 5;  // the box sum's noise multiple that counts as lit
 constexpr double kShapeSigma = 2;
 
-double sample(const Frame& frame, int x, int y) { return frameIntensity(frame, x, y); }
-
-double median(std::vector<double> values)
-{
-    const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
-    std::nth_element(values.begin(), middle, values.end());
-    return *middle;
-}
 
 } // namespace
 
@@ -80,14 +73,14 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
     for (int dy = -r; dy <= r; ++dy)
         for (int dx = -r; dx <= r; ++dx)
         {
-            for (size_t b = 0; b < background.size(); ++b) column[b] = sample(*background[b], x + dx, y + dy);
-            const double m = median(column);
+            for (size_t b = 0; b < background.size(); ++b) column[b] = frameIntensity(*background[b], x + dx, y + dy);
+            const double m = upperMedian(column);
             base[static_cast<size_t>((dy + r) * side + dx + r)] = m;
             for (double v : column) deviations.push_back(std::abs(v - m));
         }
-    const double sigma = std::max(0.5, 1.4826 * median(deviations));
+    const double sigma = std::max(0.5, 1.4826 * upperMedian(deviations));
     const auto excess = [&](const Frame& f, int dx, int dy) {
-        return sample(f, x + dx, y + dy) - base[static_cast<size_t>((dy + r) * side + dx + r)];
+        return frameIntensity(f, x + dx, y + dy) - base[static_cast<size_t>((dy + r) * side + dx + r)];
     };
     const auto light = [&](const Frame& f) {
         double sum = 0;
@@ -161,7 +154,7 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
     // The glare: background pixels above the ceiling nearby.
     if (ceilingShare > 0)
     {
-        const double full = trigger.format == PixelFormat::Mono8 ? 255.0 : std::ldexp(1.0, trigger.significantBits) - 1;
+        const double full = frameMaxCode(trigger);
         const double ceiling = ceilingShare * full;
         std::vector<double> values(background.size());
         for (int dy = -kGlareMarginPixels; dy <= kGlareMarginPixels; ++dy)
@@ -170,8 +163,8 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
                 const int px = x + dx, py = y + dy, distance = std::max(std::abs(dx), std::abs(dy));
                 if (px < 0 || py < 0 || px >= trigger.width || py >= trigger.height) continue;
                 if (check.glareDistance && *check.glareDistance <= distance) continue;
-                for (size_t b = 0; b < background.size(); ++b) values[b] = sample(*background[b], px, py);
-                if (median(values) > ceiling) check.glareDistance = distance;
+                for (size_t b = 0; b < background.size(); ++b) values[b] = frameIntensity(*background[b], px, py);
+                if (upperMedian(values) > ceiling) check.glareDistance = distance;
             }
     }
     double weight = 0;

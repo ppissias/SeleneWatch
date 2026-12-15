@@ -292,6 +292,7 @@ private slots:
     void resumeRejectsDifferentSettingsAndRescansReplacedInput();
     void resumeReusesTuneOnceCalibration();
     void batchReportLinksSourceFilesAndKFromReusesPriorK();
+    void batchSummarySharedRowsPreserveStatusAndIdentityRules();
 
 private:
     QString settingsAppName_;
@@ -1382,6 +1383,75 @@ void CliTests::batchReportLinksSourceFilesAndKFromReusesPriorK()
     QCOMPARE(runCli({"SeleneWatchCli", "tune", serPath, "--k-from", pass1Summary}, out, err), CliExitCode::Usage);
     QCOMPARE(runCli({"SeleneWatchCli", "scan", serPath, "--scan-only", "--k-from", temp.filePath("missing.json"),
         "--output", temp.filePath("pass3")}, out, err), CliExitCode::Error);
+}
+
+void CliTests::batchSummarySharedRowsPreserveStatusAndIdentityRules()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString recPath = temp.filePath("sample.ser");
+    QFile recFile(recPath);
+    QVERIFY(recFile.open(QIODevice::WriteOnly));
+    recFile.write("0123456789abcdef");
+    recFile.close();
+
+    const BatchFileIdentity id = batchFileIdentity(recPath);
+    QCOMPARE(id.canonicalKey, normalizePathKey(recPath));
+    QCOMPARE(id.sizeBytes, qint64{16});
+
+    // 1. Dialog-written batch-k-from.json round-trips cleanly and checks size/mtime.
+    const QString dialogJson = temp.filePath("batch-k-from.json");
+    QString err;
+    QVERIFY2(writeBatchKRows(dialogJson, {BatchKRow{recPath, id, 8.25}}, err), qPrintable(err));
+
+    std::map<QString, BatchKRow> loaded;
+    QString sha;
+    QVERIFY2(readBatchKRows(dialogJson, loaded, &sha, err, false), qPrintable(err));
+    QVERIFY(!sha.isEmpty());
+    QCOMPARE(matchBatchKRow(loaded, id).value_or(0.0), 8.25);
+
+    BatchFileIdentity changedSize = id;
+    changedSize.sizeBytes += 1;
+    QVERIFY(!matchBatchKRow(loaded, changedSize).has_value());
+
+    BatchFileIdentity changedMtime = id;
+    changedMtime.modifiedUtcMs += 1000;
+    QVERIFY(!matchBatchKRow(loaded, changedMtime).has_value());
+
+    // 2. Legacy row without a status field: CLI (--k-from, allowMissingStatus=true) accepts it,
+    // while strict/dialog status=="ok" reading (allowMissingStatus=false) rejects it.
+    const QString legacyJson = temp.filePath("legacy-k.json");
+    {
+        QFile f(legacyJson);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        const QJsonObject payload{{QStringLiteral("recordings"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("input_path"), recPath},
+                {QStringLiteral("used_k"), 6.75},
+            },
+            QJsonObject{
+                {QStringLiteral("input_path"), temp.filePath("failed.ser")},
+                {QStringLiteral("status"), QStringLiteral("needs_manual_k")},
+                {QStringLiteral("used_k"), 9.5},
+            },
+        }}};
+        f.write(QJsonDocument(payload).toJson(QJsonDocument::Indented));
+    }
+    std::map<QString, BatchKRow> cliLegacy;
+    QVERIFY2(readBatchKRows(legacyJson, cliLegacy, nullptr, err, /*allowMissingStatus=*/true), qPrintable(err));
+    QCOMPARE(cliLegacy.size(), size_t{1});
+    QCOMPARE(matchBatchKRow(cliLegacy, id).value_or(0.0), 6.75); // sizeBytes==-1 legacy row still matches by key.
+
+    std::map<QString, BatchKRow> strictLegacy;
+    QVERIFY2(readBatchKRows(legacyJson, strictLegacy, nullptr, err, /*allowMissingStatus=*/false), qPrintable(err));
+    QVERIFY(strictLegacy.empty());
+
+    // readBatchSummaryRows preserves the raw status string so BatchScanDialog only caches status=="ok".
+    std::map<QString, BatchSummaryRow> summaryRows;
+    QVERIFY2(readBatchSummaryRows(legacyJson, summaryRows, err), qPrintable(err));
+    QCOMPARE(summaryRows.size(), size_t{2});
+    QVERIFY(summaryRows.at(id.canonicalKey).status.isEmpty());
+    QCOMPARE(summaryRows.at(normalizePathKey(temp.filePath("failed.ser"))).status, QStringLiteral("needs_manual_k"));
 }
 
 QTEST_MAIN(CliTests)

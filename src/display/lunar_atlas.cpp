@@ -1,3 +1,4 @@
+#include "core/frame_intensity.h"
 #include "display/lunar_atlas.h"
 #include "display/lunar_atlas_painter.h"
 
@@ -27,9 +28,7 @@ constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
 cv::Mat frameToFloatGray(const Frame& f)
 {
     cv::Mat out(f.height, f.width, CV_32FC1);
-    const int shift = (f.format == PixelFormat::Mono16 && f.alignment == BitAlignment::High)
-                          ? (16 - f.significantBits)
-                          : 0;
+    const int shift = frameBitShift(f);
     for (int y = 0; y < f.height; ++y)
     {
         float* dst = out.ptr<float>(y);
@@ -43,8 +42,7 @@ cv::Mat frameToFloatGray(const Frame& f)
         {
             for (int x = 0; x < f.width; ++x)
             {
-                const int raw = int(row[2 * x]) | (int(row[2 * x + 1]) << 8);
-                dst[x] = static_cast<float>(raw >> shift);
+                dst[x] = static_cast<float>(mono16Sample(row + 2 * x, shift));
             }
         }
         else // RGB888

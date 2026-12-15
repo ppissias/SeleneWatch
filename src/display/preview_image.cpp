@@ -1,3 +1,4 @@
+#include "core/frame_intensity.h"
 #include "display/preview_image.h"
 
 #include <algorithm>
@@ -19,6 +20,13 @@ QImage makeBudgetImage(int width, int height, QImage::Format format, MemoryBudge
     return result;
 }
 
+double midtones(double m, double value)
+{
+    if (value <= 0) return 0;
+    if (value >= 1) return 1;
+    return (m - 1) * value / ((2 * m - 1) * value - m);
+}
+
 namespace {
 
 bool hasPreviewSamples(const Frame& frame)
@@ -26,21 +34,6 @@ bool hasPreviewSamples(const Frame& frame)
     return frame.width > 0 && frame.height > 0 && bytesPerPixel(frame.format) != 0
         && frame.data.size() == frameBytes(frame.width, frame.height, frame.format)
         && frame.significantBits >= 1 && frame.significantBits <= 16;
-}
-
-int maximumCode(const Frame& frame)
-{
-    return frame.format == PixelFormat::Mono16 ? (1 << frame.significantBits) - 1 : 255;
-}
-
-int mono16Shift(const Frame& frame)
-{
-    return frame.alignment == BitAlignment::High ? 16 - frame.significantBits : 0;
-}
-
-int mono16Sample(const uint8_t* data, int shift)
-{
-    return (data[0] | (data[1] << 8)) >> shift;
 }
 
 // R=0, G=1, B=2 in each top-left 2x2 filter cell.
@@ -52,13 +45,8 @@ int channelAt(BayerPattern pattern, int x, int y)
 
 double sampleAt(const Frame& frame, size_t index, int channel = -1)
 {
-    if (frame.format == PixelFormat::Mono8) return frame.data[index];
-    if (frame.format == PixelFormat::RGB888)
-    {
-        if (channel >= 0) return frame.data[3 * index + channel];
-        return (frame.data[3 * index] + frame.data[3 * index + 1] + frame.data[3 * index + 2]) / 3.0;
-    }
-    return mono16Sample(frame.data.data() + 2 * index, mono16Shift(frame));
+    if (frame.format == PixelFormat::RGB888 && channel >= 0) return frame.data[3 * index + channel];
+    return frameIntensitySample(frame.data.data(), frame.format, frameBitShift(frame), index);
 }
 
 double colourAt(const Frame& frame, int x, int y, int channel)
@@ -76,17 +64,10 @@ double colourAt(const Frame& frame, int x, int y, int channel)
     return count ? sum / count : sampleAt(frame, static_cast<size_t>(y) * frame.width + x);
 }
 
-double midtones(double m, double value)
-{
-    if (value <= 0) return 0;
-    if (value >= 1) return 1;
-    return (m - 1) * value / ((2 * m - 1) * value - m);
-}
-
 AutoStretchCurve autoStretchFromFrame(const Frame& frame, double* outMedian = nullptr)
 {
     const MemoryBudget budget = frame.data.get_allocator().budget;
-    const int maximum = maximumCode(frame);
+    const int maximum = frameMaxCode(frame);
     AutoStretchCurve curve{0.0, static_cast<double>(maximum), 0.5};
     BudgetVector<double> grid{BudgetAllocator<double>(budget)};
     const size_t count = static_cast<size_t>(frame.width) * frame.height;
@@ -121,7 +102,7 @@ QImage renderSamples(const Frame& frame, bool linear, double black, double white
 {
     const MemoryBudget budget = frame.data.get_allocator().budget;
     const double span = std::max(1.0, white - black);
-    const bool bayer = debayer && frame.bayer != BayerPattern::None && frame.format != PixelFormat::RGB888;
+    const bool bayer = debayer && isRawBayer(frame);
     const bool colour = bayer || frame.format == PixelFormat::RGB888;
     QImage image = makeBudgetImage(frame.width, frame.height,
         colour ? QImage::Format_RGB888 : QImage::Format_Grayscale8, budget);
@@ -171,7 +152,7 @@ QImage frameToPreviewImage(const Frame& frame, DisplaySettings settings, Display
 {
     if (!hasPreviewSamples(frame) || !settings.valid()
         || static_cast<int>(frame.bayer) < 0 || static_cast<int>(frame.bayer) > 4) return {};
-    const int maximum = maximumCode(frame);
+    const int maximum = frameMaxCode(frame);
     double black = settings.mode == DisplayMode::Window ? settings.black * maximum : 0;
     double white = settings.mode == DisplayMode::Window ? settings.white * maximum : maximum;
     double median = 0, m = 0.5;
@@ -192,13 +173,13 @@ PreviewHistogram frameToPreviewHistogram(const Frame& frame, bool fitRange)
     PreviewHistogram result;
     if (!hasPreviewSamples(frame)) return result;
 
-    result.maximumCode = maximumCode(frame);
+    result.maximumCode = frameMaxCode(frame);
     result.rangeMaximum = result.maximumCode;
     result.observedMinimum = 65535;
     const auto visitSamples = [&frame](const auto& visit) {
         if (frame.format == PixelFormat::Mono16)
         {
-            const int shift = mono16Shift(frame);
+            const int shift = frameBitShift(frame);
             const auto* bytes = frame.data.data();
             for (size_t i = 0; i < frame.data.size(); i += 2) visit(mono16Sample(bytes + i, shift));
         }

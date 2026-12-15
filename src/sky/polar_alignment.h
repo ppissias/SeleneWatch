@@ -83,6 +83,8 @@ struct PolarDeparture
 };
 [[nodiscard]] PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg,
     std::chrono::system_clock::time_point now);
+// Angular distance in degrees between equatorial positions.
+[[nodiscard]] double equatorialFieldDistance(StarPosition a, StarPosition b);
 [[nodiscard]] double polarFieldDistance(SkyDirection a, SkyDirection b);
 [[nodiscard]] std::optional<double> suggestedPolarStep(PolarPlan plan, std::chrono::system_clock::time_point start);
 [[nodiscard]] SkyDirection nextPolarField(const PolarPlan& plan, std::span<const PolarSample> samples,

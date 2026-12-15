@@ -1,5 +1,7 @@
 #pragma once
 
+#include "recording/batch_summary.h"
+
 #include <QtCore/QHash>
 #include <QtCore/QProcess>
 #include <QtCore/QTemporaryDir>
@@ -34,15 +36,6 @@ private:
     enum class Job { Idle, Inspect, Scan };
     // Quick selection presets for re-running all or part of the recording list.
     enum class SelectionPreset { All, None, WithCandidates, NeedsAttention };
-    // Measured K and file identity kept across runs for the current root and watch.
-    struct MeasuredK
-    {
-        QString inputPath;
-        QString canonicalKey;
-        qint64 sizeBytes{-1};
-        qint64 modifiedUtcMs{0};
-        double k{0.0};
-    };
 
     QWidget* recordingPage();
     QWidget* detectionPage();
@@ -69,7 +62,7 @@ private:
     QByteArray inspection_, diagnostics_, pendingLine_;
     QString outputRoot_, autoOutputPath_, inspectedRoot_, runningOutput_, stopPath_;
     int runningWatch_{-1}, measuredKWatch_{-1};
-    QHash<QString, MeasuredK> measuredKs_;
+    QHash<QString, BatchKRow> measuredKs_;
     bool stopRequested_{false};
 
     QTabWidget* tabs_{};

@@ -1,4 +1,5 @@
 #include "sky/sky_exposure.h"
+#include "core/statistics.h"
 #include "core/frame_intensity.h"
 #include "core/sample_grid.h"
 
@@ -60,8 +61,8 @@ std::optional<double> skyLevel(const Frame& frame, const DetectionMask& mask)
         masked.assign(pixels, 0);
         mask.fill(frame.width, frame.height, masked.data());
     }
-    const int shift = frame.format == PixelFormat::Mono16 && frame.alignment == BitAlignment::High ? 16 - frame.significantBits : 0;
-    const double fullScale = frame.format == PixelFormat::Mono16 ? (1 << frame.significantBits) - 1 : 255;
+    const int shift = frameBitShift(frame);
+    const double fullScale = frameMaxCode(frame);
     std::vector<double> samples;
     samples.reserve(8192);
     sampleGrid(frame.width, frame.height, 8192, [&](int x, int y) {
@@ -71,7 +72,5 @@ std::optional<double> skyLevel(const Frame& frame, const DetectionMask& mask)
         return true;
     });
     if (samples.empty()) return std::nullopt;
-    const auto middle = samples.begin() + static_cast<ptrdiff_t>(samples.size() / 2);
-    std::nth_element(samples.begin(), middle, samples.end());
-    return *middle / fullScale;
+    return upperMedian(samples) / fullScale;
 }

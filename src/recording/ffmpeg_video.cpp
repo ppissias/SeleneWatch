@@ -165,6 +165,8 @@ bool moveTempFileIntoPlace(const QString& tmpPath, const QString& targetPath, QS
 #endif
 }
 
+} // namespace
+
 // Computes even dimensions (minimum 2x2) fitting within maxLongEdge without upscaling.
 QSize boundedEvenSize(int srcW, int srcH, int maxLongEdge)
 {
@@ -179,8 +181,6 @@ QSize boundedEvenSize(int srcW, int srcH, int maxLongEdge)
     }
     return QSize(std::max(2, w & ~1), std::max(2, h & ~1));
 }
-
-} // namespace
 
 bool encodeStreamWithFfmpeg(int frameCount, const FrameProducer& produceFrame,
     int srcW, int srcH,

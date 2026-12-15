@@ -47,3 +47,6 @@ struct AutoStretchCurve
 [[nodiscard]] AutoStretchCurve computeAutoStretchCurve(const Frame& frame);
 [[nodiscard]] QImage renderAutoStretchedFrame(const Frame& frame, const AutoStretchCurve& curve,
     bool invert = false, bool debayer = true);
+
+// Display midtones transfer with 0.5 as the linear midpoint.
+[[nodiscard]] double midtones(double m, double value);

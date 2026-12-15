@@ -1,4 +1,5 @@
 #include "detection/flash_detector.h"
+#include "core/statistics.h"
 
 #include "core/frame_intensity.h"
 #include "core/sample_grid.h"
@@ -68,8 +69,7 @@ struct ShiftedView
 
     ShiftedView(const Frame& frame, FrameShift shift)
         : data(frame.data.data()), width(frame.width), height(frame.height), format(frame.format),
-          bitShift(frame.format == PixelFormat::Mono16 && frame.alignment == BitAlignment::High
-              ? 16 - frame.significantBits : 0)
+          bitShift(frameBitShift(frame))
     {
         if (shift.mode == ShiftMode::Off || !std::isfinite(shift.dx) || !std::isfinite(shift.dy))
         {
@@ -277,12 +277,6 @@ struct ShiftedView
     }
 };
 
-float median(BudgetVector<float>& values)
-{
-    const auto middle = values.begin() + static_cast<ptrdiff_t>(values.size() / 2);
-    std::nth_element(values.begin(), middle, values.end());
-    return *middle;
-}
 
 } // namespace
 
@@ -432,7 +426,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
             maskBuiltFor_ = settings_.mask; maskWidth_ = width_; maskHeight_ = height_;
         }
         outCeiling = settings_.ignoreAboveShare > 0
-            ? static_cast<float>(settings_.ignoreAboveShare * (format_ == PixelFormat::Mono16 ? (1 << bits_) - 1 : 255))
+            ? static_cast<float>(settings_.ignoreAboveShare * (frameMaxCode(format_, bits_)))
             : std::numeric_limits<float>::infinity();
         return !masked_.empty();
     };
@@ -587,9 +581,9 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
             grid_.push_back(view.sampleOne(rx, ry) - mean_[i]);
             return true;
         });
-        const float centre = grid_.empty() ? 0.0f : median(grid_);
+        const float centre = upperMedian(grid_);
         for (float& value : grid_) value = std::abs(value - centre);
-        summary_.noiseFloor = std::max(settings_.minNoiseAdu, grid_.empty() ? 0.0 : 1.4826 * median(grid_));
+        summary_.noiseFloor = std::max(settings_.minNoiseAdu, 1.4826 * upperMedian(grid_));
 
         // Feature-45: one direction of change is looked for, a rise or, with
         // darkening, a fall. A pixel's sigma below is its change in that
@@ -616,7 +610,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
             }
             catch (const MemoryLimitError&) { map.reset(); summary_.overlaySkipped = true; }
         }
-        const double fullScale = format_ == PixelFormat::Mono16 ? (1 << bits_) - 1 : 255;
+        const double fullScale = frameMaxCode(format_, bits_);
         const int probeRefX = display.probeX >= 0 ? display.probeX - view.nativeDx : -1;
         const int probeRefY = display.probeY >= 0 ? display.probeY - view.nativeDy : -1;
         for (int ry = view.ryMin; ry < view.ryMax; ++ry)

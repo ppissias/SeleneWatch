@@ -20,16 +20,6 @@ namespace {
 
 constexpr int kLanczosRadius = 4;
 
-int maxCodeForRaw(PixelFormat format, int significantBits)
-{
-    return format == PixelFormat::Mono16 ? (1 << std::clamp(significantBits, 1, 16)) - 1 : 255;
-}
-
-int shiftForRaw(BitAlignment alignment, int significantBits)
-{
-    return alignment == BitAlignment::High ? std::max(0, 16 - significantBits) : 0;
-}
-
 int bayerToCvRgbCode(BayerPattern pattern)
 {
     // SeleneWatch names patterns by top-left 2x2 cell; OpenCV names by (1,1)-offset cell.
@@ -104,8 +94,8 @@ FitsImage matToFits(const cv::Mat& m, const FitsMetadata& meta = {})
 // (running edge-aware Bayer debayering on the worker thread instead of acquisition).
 cv::Mat rawBurstFrameToMat(const RawBurstFrame& raw)
 {
-    const int maxCode = maxCodeForRaw(raw.format, raw.significantBits);
-    const int bitShift = shiftForRaw(raw.alignment, raw.significantBits);
+    const int maxCode = frameMaxCode(raw.format, raw.significantBits);
+    const int bitShift = frameBitShift(raw.format, raw.alignment, raw.significantBits);
 
     if (raw.format == PixelFormat::RGB888)
     {
@@ -379,7 +369,7 @@ RawBurstFrame scoreRawBurstFrame(const Frame& raw,
         return out;
     }
 
-    const int maxCode = maxCodeForRaw(raw.format, raw.significantBits);
+    const int maxCode = frameMaxCode(raw.format, raw.significantBits);
     const QRect fullRect(0, 0, raw.width, raw.height);
     const QRect crop = cropRoi ? clampRect(*cropRoi, raw.width, raw.height) : fullRect;
 
@@ -387,7 +377,7 @@ RawBurstFrame scoreRawBurstFrame(const Frame& raw,
     int ey0 = crop.y();
     int ew = crop.width();
     int eh = crop.height();
-    if (raw.bayer != BayerPattern::None && raw.format != PixelFormat::RGB888)
+    if (isRawBayer(raw))
     {
         // Keep even top-left coordinates and a 4 px margin so Bayer phase and
         // edge-aware demosaicing on the worker match full-frame debayering.
@@ -421,7 +411,7 @@ RawBurstFrame scoreRawBurstFrame(const Frame& raw,
         qRoi = clampRect(shifted, crop.width(), crop.height());
     }
 
-    const bool isBayer = (raw.bayer != BayerPattern::None && raw.format != PixelFormat::RGB888);
+    const bool isBayer = (isRawBayer(raw));
     const int longSide = std::max(qRoi.width(), qRoi.height());
     int step = std::max(1, longSide / 320);
     if (isBayer) step = std::max(2, (step + 1) & ~1);
@@ -445,7 +435,7 @@ RawBurstFrame scoreRawBurstFrame(const Frame& raw,
 
     cv::Mat qPatch(sh, sw, CV_32FC1);
     const float invMax = 1.0f / static_cast<float>(maxCode);
-    const int bitShift = shiftForRaw(raw.alignment, raw.significantBits);
+    const int bitShift = frameBitShift(raw.format, raw.alignment, raw.significantBits);
     if (raw.format == PixelFormat::RGB888)
     {
         for (int py = 0; py < sh; ++py)

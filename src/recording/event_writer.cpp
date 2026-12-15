@@ -1,4 +1,5 @@
 #include "recording/event_writer.h"
+#include "recording/output_paths.h"
 #include "recording/nightly_report.h"
 #include "recording/flash_photometry.h"
 #include "recording/frame_comparison.h"
@@ -37,39 +38,10 @@ QString frameFileName(size_t index)
     return QString("%1").arg(static_cast<int>(index), 4, 10, QChar('0'));
 }
 
-// Makes a new folder for one clip. A folder is never reused: when the name
-// is taken, -2, -3, ... is added.
-QString createClipFolder(const QString& outputRoot, const QString& stamp, QString& error)
-{
-    // The recording writer may be making the same folder at the same moment.
-    if (!QDir().mkpath(outputRoot) && !QDir(outputRoot).exists())
-    {
-        error = QString("could not create %1").arg(outputRoot);
-        return {};
-    }
-
-    const QDir root(outputRoot);
-    for (int attempt = 1; attempt <= 999; ++attempt)
-    {
-        const QString name = attempt == 1 ? stamp : QString("%1-%2").arg(stamp).arg(attempt);
-        if (root.mkdir(name))
-        {
-            return root.filePath(name);
-        }
-        if (!root.exists(name))
-        {
-            break;
-        }
-    }
-
-    error = QString("could not create a folder for %1 in %2").arg(stamp, outputRoot);
-    return {};
-}
-
 bool containsTestSignal(const EventClip& clip)
 {
     return std::any_of(clip.frames.begin(), clip.frames.end(), [](const FramePtr& frame) {
-        return frame->blip.has_value() || frame->syntheticFlash || frame->testSource;
+        return isTestFrame(*frame);
     });
 }
 
@@ -345,12 +317,6 @@ void writeGuidingLines(QTextStream& out, const EventClip& clip, const std::deque
     }
 }
 
-bool samePreviewLayout(const Frame& a, const Frame& b)
-{
-    return a.width == b.width && a.height == b.height && a.format == b.format
-        && a.significantBits == b.significantBits && a.alignment == b.alignment && a.bayer == b.bayer;
-}
-
 std::vector<QImage> preparePreviewGifFrames(const EventClip& clip, const ClipOverview* overview,
     int maxLongEdge, QString& failureNote)
 {
@@ -418,23 +384,15 @@ std::vector<QImage> preparePreviewGifFrames(const EventClip& clip, const ClipOve
         const Frame& refFrame = *frames[refPos];
         const AutoStretchCurve curve = computeAutoStretchCurve(refFrame);
 
-        const int longSide = std::max(refFrame.width, refFrame.height);
-        int outW = refFrame.width;
-        int outH = refFrame.height;
-        if (maxLongEdge > 0 && longSide > maxLongEdge)
-        {
-            const double scale = static_cast<double>(maxLongEdge) / static_cast<double>(longSide);
-            outW = static_cast<int>(std::lround(refFrame.width * scale));
-            outH = static_cast<int>(std::lround(refFrame.height * scale));
-        }
-        outW = std::max(2, outW & ~1);
-        outH = std::max(2, outH & ~1);
+        const QSize size = boundedEvenSize(refFrame.width, refFrame.height, maxLongEdge);
+        const int outW = size.width();
+        const int outH = size.height();
 
         out.reserve(positions.size());
         for (size_t pos : positions)
         {
             const Frame& f = *frames[pos];
-            if (!samePreviewLayout(f, refFrame)) continue;
+            if (!sameFrameLayout(f, refFrame)) continue;
             QImage rendered = renderAutoStretchedFrame(f, curve, false, true);
             if (rendered.isNull())
             {
@@ -1159,7 +1117,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
 
     const auto writtenAt = std::chrono::system_clock::now();
     const auto folderTime = clip.triggers.front().timestampKnown ? clip.triggers.front().triggerTime : writtenAt;
-    const QString folder = createClipFolder(sessionLayout_ ? QDir(outputRoot_).filePath("clips") : outputRoot_, utcStamp(folderTime), error);
+    const QString folder = createUniqueOutputFolder(sessionLayout_ ? QDir(outputRoot_).filePath("clips") : outputRoot_, utcStamp(folderTime), error);
     if (folder.isEmpty())
     {
         return {};
@@ -1738,7 +1696,7 @@ bool EventWriter::appendSessionStart(const SessionStart& start) const
 bool EventWriter::appendLog(const QString& lines, const QString& fileName, const QString& folder) const
 {
     const QDir location(folder.isEmpty() ? outputRoot_ : folder);
-    if (!QDir().mkpath(location.path()))
+    if (!ensureOutputFolder(location.path()))
     {
         return false;
     }

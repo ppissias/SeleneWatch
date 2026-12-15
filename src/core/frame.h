@@ -3,6 +3,7 @@
 #include "core/blip.h"
 #include "core/memory_budget.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -123,6 +124,36 @@ using FramePtr = std::shared_ptr<const Frame>;
 {
     return static_cast<size_t>(width) * static_cast<size_t>(height)
         * static_cast<size_t>(bytesPerPixel(format));
+}
+
+[[nodiscard]] inline bool isRawBayer(const Frame& frame)
+{
+    return frame.format != PixelFormat::RGB888 && frame.bayer != BayerPattern::None;
+}
+
+[[nodiscard]] inline bool isTestFrame(const Frame& frame)
+{
+    return frame.testSource || frame.syntheticFlash || frame.blip.has_value();
+}
+
+[[nodiscard]] constexpr int frameMaxCode(PixelFormat format, int bits)
+{
+    return format == PixelFormat::Mono16 ? (1 << std::clamp(bits, 1, 16)) - 1 : 255;
+}
+
+[[nodiscard]] inline int frameMaxCode(const Frame& frame)
+{
+    return frameMaxCode(frame.format, frame.significantBits);
+}
+
+[[nodiscard]] constexpr int frameBitShift(PixelFormat format, BitAlignment alignment, int bits)
+{
+    return format == PixelFormat::Mono16 && alignment == BitAlignment::High ? 16 - std::clamp(bits, 1, 16) : 0;
+}
+
+[[nodiscard]] inline int frameBitShift(const Frame& frame)
+{
+    return frameBitShift(frame.format, frame.alignment, frame.significantBits);
 }
 
 [[nodiscard]] inline bool frameIsWhole(const Frame& frame)

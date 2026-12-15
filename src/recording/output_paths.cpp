@@ -45,7 +45,7 @@ bool mountExistsFor(const QString& cleanPath)
 
 } // namespace
 
-QString createUniqueOutputFolder(const QString& root, const QString& stamp, QString& error)
+bool ensureOutputFolder(const QString& root)
 {
     // The clip writer may be making the same parent at the same moment, and
     // QDir::mkpath can fail when another thread makes a folder of the path
@@ -54,9 +54,14 @@ QString createUniqueOutputFolder(const QString& root, const QString& stamp, QStr
     for (int attempt = 0; attempt < 5 && !made; ++attempt)
     {
         made = QDir().mkpath(root) || QDir(root).exists();
-        if (!made) std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        if (!made && attempt < 4) std::this_thread::sleep_for(std::chrono::milliseconds{10});
     }
-    if (!made)
+    return made;
+}
+
+QString createUniqueOutputFolder(const QString& root, const QString& stamp, QString& error)
+{
+    if (!ensureOutputFolder(root))
     {
         error = QString("could not create %1").arg(root);
         return {};

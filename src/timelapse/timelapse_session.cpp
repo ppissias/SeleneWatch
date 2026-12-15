@@ -1,4 +1,5 @@
 #include "timelapse/timelapse_session.h"
+#include "recording/output_paths.h"
 
 #include "recording/metadata_text.h"
 #include "recording/ser_writer.h"
@@ -29,19 +30,6 @@ QString captureTimeFields(std::chrono::system_clock::time_point time, bool known
 {
     const QString utc = "utc=" + captureUtcText(time, known);
     return known ? utc : utc + " relative_s=" + sourceOffsetText(time);
-}
-
-QString createUniqueSessionDir(const QString& root, const QString& stamp)
-{
-    if (!QDir().mkpath(root)) return {};
-    const QDir parent(root);
-    for (int attempt = 1; attempt <= 999; ++attempt)
-    {
-        const QString name = attempt == 1 ? stamp : QString("%1-%2").arg(stamp).arg(attempt);
-        if (parent.mkdir(name)) return parent.filePath(name);
-        if (!parent.exists(name)) break;
-    }
-    return {};
 }
 
 std::optional<double> parseOptionalDouble(const std::string& text)
@@ -125,7 +113,7 @@ TimelapseSession::TimelapseSession(QObject* context, Config config)
     }
 
     const QString stamp = utcStamp(std::chrono::system_clock::now());
-    sessionDir_ = createUniqueSessionDir(config_.timelapsesRoot, stamp);
+    sessionDir_ = createUniqueOutputFolder(config_.timelapsesRoot, stamp, initError_);
     bool dirsOk = !sessionDir_.isEmpty()
         && QDir(sessionDir_).mkdir("stacks")
         && (!config_.settings.saveRawSer || QDir(sessionDir_).mkdir("raw"));
@@ -1139,8 +1127,8 @@ bool TimelapseSession::writeMetadataLog(const QString& reason, const std::vector
     {
         out << "stack: index=" << e.index
             << " file=" << e.fileName
-            << " start=" << (e.timestampKnown ? utcText(e.dateObs) : QStringLiteral("unknown"))
-            << " end=" << (e.timestampKnown ? utcText(e.dateEnd) : QStringLiteral("unknown"))
+            << " start=" << captureUtcText(e.dateObs, e.timestampKnown)
+            << " end=" << captureUtcText(e.dateEnd, e.timestampKnown)
             << " captured=" << e.captured
             << " kept=" << e.kept
             << " quality=" << QString::number(e.quality, 'g', 6)
