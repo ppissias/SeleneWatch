@@ -879,7 +879,7 @@ Suggested tests: noise and slip injection for items 1 to 3 in `polar_alignment_t
 
 *Proposed on 15 December 2026 after a live polar-alignment setup walkthrough.*
 
-The live run's **Already settled at the planned first field · skip the home slew** checkbox creates a second start mode that is easy to confuse with confirming pole home. The site-mismatch warning also gives no coordinates, so the observer cannot see which values differ. Make the live start unambiguous and make a site mismatch actionable.
+The live run's **Already settled at the planned first field · skip the home slew** checkbox creates a second start mode that is easy to confuse with confirming pole home. The home-start preflight groups the hour-angle and first-field checks into one vague warning, and the site-mismatch warning gives no coordinates. Make the live start unambiguous and show the actual and expected values for failed checks.
 
 ### Start live runs from pole home only
 
@@ -888,6 +888,12 @@ The live run's **Already settled at the planned first field · skip the home sle
 - A live run can proceed only after the mount is at pole home and the observer confirms it against the existing picture. Keep the connection, tracking, site, UTC, route, independent-stop, mount-limit and per-slew approval checks. The first approved move is always from home to planned View 1.
 - If the mount is not at pole home, or the driver cannot provide the readings needed to check it, block the run and say to put the mount at home or resolve the driver-readout problem. Do not silently fall back to starting at View 1.
 - Leave the simulator workflow unchanged.
+
+### Explain home-start checks
+
+- Replace the combined **Check the home hour angle and first field** warning with a specific diagnosis. If the home hour angle fails, show the mount's LST and RA, the computed wrapped hour angle, and the expected ±90° with its 1° tolerance; identify the acceptable range that was missed.
+- If View 1 fails its bounds, show its planned azimuth and altitude beside the allowed values: azimuth 0–360°, altitude at least 15° and below 90°. Identify the failed value; report both failures if both apply.
+- Keep other home-position checks distinct rather than reporting them as an hour-angle or first-field failure.
 
 ### Explain a site mismatch
 
@@ -900,6 +906,7 @@ The live run's **Already settled at the planned first field · skip the home sle
 
 - The live dialog has no start-at-View-1 checkbox or bypass path. Starting from confirmed pole home always performs the planned home-to-View-1 departure with the existing approval and stop protections.
 - The planner no longer offers **Use mount position** for the removed start mode; the manual and architecture description explain the home-only live start.
+- A failed home hour-angle or View 1 bounds check reports the actual reading, the expected range, and which check failed. Tests cover hour angles inside/outside the ±90° ±1° acceptance range and View 1 at/beyond its altitude bounds.
 - Tests cover a matching site, a difference at and beyond the 0.05° boundary on each axis, longitude sign errors, and invalid or unavailable mount coordinates. The mismatch diagnostic names the failing coordinate and includes the saved and mount values, deltas and tolerance.
 
 ## Ideas not yet proposed
