@@ -185,6 +185,7 @@ private:
     void postStatusSnapshot(TimelapseStatus snap) const;
     void refreshWarningTextLocked();
     [[nodiscard]] bool budgetHasRoomFor(size_t bytes) const;
+    bool keepBurstFrame(const Frame& source, RawBurstFrame& candidate, size_t cap);
     bool tryReserveBurstMemory(size_t bytes);
     [[nodiscard]] FramePtr copyRawFrame(const Frame& frame) const;
     void releaseBurstMemory(size_t bytes);

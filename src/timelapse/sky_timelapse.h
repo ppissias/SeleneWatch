@@ -28,8 +28,8 @@
 // The video is written as the frames come (Mp4Stream), so it is complete as
 // soon as Monitoring stops, and a crash leaves it playable.
 //
-// The source thread offers frames and never waits: a kept frame is copied
-// into a queue of at most two, and this writer's own thread writes it. A
+// The source thread offers frames and never waits: at most two immutable frames
+// wait behind the one being written. Each keeps its source allocation charged. A
 // frame due while two wait is skipped and counted. When the free space falls
 // below the disk reserve, no more frames are kept and the reason is recorded.
 // One time-lapse per watch folder: it spans the watch's automatic restarts
@@ -63,7 +63,7 @@ public:
     // Any thread. Ignored while one is active.
     void start(const QString& watchFolder, double intervalSeconds, uint64_t diskReserveBytes);
     // Source thread. Keeps the frame when one is due; never waits.
-    void offer(const Frame& frame);
+    void offer(const FramePtr& frame);
     // Any thread. No more frames; the writer writes what waits, closes the
     // video and records the end.
     void finish(const QString& reason);
@@ -80,10 +80,11 @@ private:
     struct Prepare { QString folder; };
     // Finish stays queued even if folder preparation fails.
     struct Finish { QString reason; };
-    using Item = std::variant<Prepare, std::shared_ptr<Frame>, Finish>;
+    using Item = std::variant<Prepare, FramePtr, Finish>;
     void run(std::stop_token stop);
     void stopKeeping(const QString& problem);
     void write(const Frame& frame);
+    void writeVideo(const Frame& frame, const QString& folder);
     void close(const QString& reason);
 
     Ended ended_;

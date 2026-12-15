@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <functional>
 #include <numeric>
 
@@ -108,7 +109,7 @@ cv::Mat rawBurstFrameToMat(const RawBurstFrame& raw)
 
     if (raw.format == PixelFormat::RGB888)
     {
-        const cv::Mat full(raw.rawHeight, raw.rawWidth, CV_8UC3, const_cast<uint8_t*>(raw.data.data()));
+        const cv::Mat full(raw.rawRegion.height(), raw.rawRegion.width(), CV_8UC3, const_cast<uint8_t*>(raw.data.data()));
         cv::Mat out;
         full(cv::Rect(raw.innerOffsetX, raw.innerOffsetY, raw.width, raw.height))
             .convertTo(out, CV_32FC3, 1.0 / 255.0);
@@ -120,15 +121,15 @@ cv::Mat rawBurstFrameToMat(const RawBurstFrame& raw)
         cv::Mat debayered;
         if (raw.format == PixelFormat::Mono8)
         {
-            const cv::Mat bayerSub(raw.rawHeight, raw.rawWidth, CV_8UC1, const_cast<uint8_t*>(raw.data.data()));
+            const cv::Mat bayerSub(raw.rawRegion.height(), raw.rawRegion.width(), CV_8UC1, const_cast<uint8_t*>(raw.data.data()));
             cv::demosaicing(bayerSub, debayered, code);
             debayered.convertTo(debayered, CV_32FC3, 1.0 / maxCode);
         }
         else
         {
-            cv::Mat bayerSub(raw.rawHeight, raw.rawWidth, CV_16UC1);
+            cv::Mat bayerSub(raw.rawRegion.height(), raw.rawRegion.width(), CV_16UC1);
             const auto* src = reinterpret_cast<const uint16_t*>(raw.data.data());
-            const size_t n = static_cast<size_t>(raw.rawWidth) * raw.rawHeight;
+            const size_t n = static_cast<size_t>(raw.rawRegion.width()) * raw.rawRegion.height();
             uint16_t* dst = bayerSub.ptr<uint16_t>(0);
             if (bitShift == 0)
             {
@@ -146,7 +147,7 @@ cv::Mat rawBurstFrameToMat(const RawBurstFrame& raw)
     }
     if (raw.format == PixelFormat::Mono8)
     {
-        const cv::Mat full(raw.rawHeight, raw.rawWidth, CV_8UC1, const_cast<uint8_t*>(raw.data.data()));
+        const cv::Mat full(raw.rawRegion.height(), raw.rawRegion.width(), CV_8UC1, const_cast<uint8_t*>(raw.data.data()));
         cv::Mat out;
         full(cv::Rect(raw.innerOffsetX, raw.innerOffsetY, raw.width, raw.height))
             .convertTo(out, CV_32FC1, 1.0 / maxCode);
@@ -158,7 +159,7 @@ cv::Mat rawBurstFrameToMat(const RawBurstFrame& raw)
     for (int y = 0; y < raw.height; ++y)
     {
         float* dstRow = out.ptr<float>(y);
-        const uint16_t* srcRow = src + static_cast<size_t>(raw.innerOffsetY + y) * raw.rawWidth + raw.innerOffsetX;
+        const uint16_t* srcRow = src + static_cast<size_t>(raw.innerOffsetY + y) * raw.rawRegion.width() + raw.innerOffsetX;
         for (int x = 0; x < raw.width; ++x)
             dstRow[x] = static_cast<float>(srcRow[x] >> bitShift) * inv;
     }
@@ -351,7 +352,22 @@ cv::Point2d estimateShiftPhase(const cv::Mat& refLum, const cv::Mat& movLum, con
 
 } // namespace
 
-RawBurstFrame captureRawBurstFrame(const Frame& raw,
+void RawBurstFrame::copyPixels(const Frame& source)
+{
+    if (source.format != format || !QRect(0, 0, source.width, source.height).contains(rawRegion)
+        || source.data.size() != frameBytes(source.width, source.height, format))
+        throw std::invalid_argument("invalid burst source region");
+    const size_t bpp = bytesPerPixel(format);
+    const size_t stride = source.width * bpp;
+    const size_t row = rawRegion.width() * bpp;
+    const auto* start = source.data.data() + rawRegion.y() * stride + rawRegion.x() * bpp;
+    data.resize(storageBytes());
+    if (stride == row) std::memcpy(data.data(), start, data.size());
+    else for (int y = 0; y < rawRegion.height(); ++y)
+        std::memcpy(data.data() + y * row, start + y * stride, row);
+}
+
+RawBurstFrame scoreRawBurstFrame(const Frame& raw,
     const std::optional<QRect>& cropRoi,
     const std::optional<QRect>& qualityRoi)
 {
@@ -388,8 +404,7 @@ RawBurstFrame captureRawBurstFrame(const Frame& raw,
     out.timestamp = raw.timestamp;
     out.width = crop.width();
     out.height = crop.height();
-    out.rawWidth = ew;
-    out.rawHeight = eh;
+    out.rawRegion = QRect(ex0, ey0, ew, eh);
     out.innerOffsetX = crop.x() - ex0;
     out.innerOffsetY = crop.y() - ey0;
     out.format = raw.format;
@@ -397,22 +412,6 @@ RawBurstFrame captureRawBurstFrame(const Frame& raw,
     out.alignment = raw.alignment;
     out.bayer = raw.bayer;
     out.rawMaxAdu = maxCode;
-
-    // Copy only the raw bytes for the cropped region (4x-12x smaller than float32 RGB).
-    out.data.resize(static_cast<size_t>(ew) * eh * bpp);
-    const size_t srcStride = static_cast<size_t>(raw.width) * bpp;
-    const size_t dstStride = static_cast<size_t>(ew) * bpp;
-    const uint8_t* srcBase = raw.data.data() + static_cast<size_t>(ey0) * srcStride + static_cast<size_t>(ex0) * bpp;
-    if (ew == raw.width && ex0 == 0)
-    {
-        std::memcpy(out.data.data(), srcBase, out.data.size());
-    }
-    else
-    {
-        for (int y = 0; y < eh; ++y)
-            std::memcpy(out.data.data() + static_cast<size_t>(y) * dstStride,
-                srcBase + static_cast<size_t>(y) * srcStride, dstStride);
-    }
 
     // Fast sharpness scoring on the quality ROI without debayering or full-frame float copy.
     QRect qRoi(0, 0, crop.width(), crop.height());

@@ -21,8 +21,10 @@ struct RawBurstFrame
     std::chrono::system_clock::time_point timestamp{};
     int width{0};
     int height{0};
-    int rawWidth{0};
-    int rawHeight{0};
+    QRect rawRegion; // Padded source coordinates. The inner offsets locate the requested crop.
+    [[nodiscard]] size_t storageBytes() const { return frameBytes(rawRegion.width(), rawRegion.height(), format); }
+    // Call once, only after admission, with the frame that was scored.
+    void copyPixels(const Frame& source);
     int innerOffsetX{0};
     int innerOffsetY{0};
     PixelFormat format{PixelFormat::Mono8};
@@ -70,10 +72,9 @@ struct SessionAlignResult
     int totalPoints{0};
 };
 
-// Fast source-thread capture: copies cropped raw bytes (preserving Bayer phase
-// with a small margin) and computes brightness-normalized sharpness without
-// debayering or full-frame float conversion.
-[[nodiscard]] RawBurstFrame captureRawBurstFrame(const Frame& raw,
+// Scores the source samples and calculates the padded region without retaining
+// pixels. Call copyPixels on the same frame only if the burst accepts this score.
+[[nodiscard]] RawBurstFrame scoreRawBurstFrame(const Frame& raw,
     const std::optional<QRect>& cropRoi = {},
     const std::optional<QRect>& qualityRoi = {});
 

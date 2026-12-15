@@ -1524,7 +1524,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     blip_.apply(*frame);
     const FramePtr published = std::move(frame);
     updateRecording(published);
-    if (mode_.load() == Mode::Monitoring) skyTimelapse_.offer(*published);
+    if (mode_.load() == Mode::Monitoring) skyTimelapse_.offer(published);
 
     DetectionSettings settings;
     DetectionDisplayRequest display;

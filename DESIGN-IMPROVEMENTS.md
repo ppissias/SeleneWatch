@@ -8,7 +8,7 @@ When an item is completed, move its whole section, unchanged, to [Completed](#co
 
 ## Pending work
 
-**Implementation order approved by the maintainer (recorded 15 December 2026).** Design-4, Design-5 and Design-9 are complete. Continue with Design-6 items 1 and 2, Design-8, Design-7, Design-6 item 3 and Design-10.
+**Implementation order approved by the maintainer (recorded 15 December 2026).** Design-4, Design-5 and Design-9 are complete. Design-6 items 1 and 2 are complete. Continue with Design-8, Design-7, Design-6 item 3 and Design-10.
 
 | ID | Change | Size |
 | --- | --- | --- |
@@ -43,6 +43,8 @@ Three violations of DEVELOPER.md §1 ("Avoid: copying pixel buffers to hand fram
 1. **Sky.** Use the published `FramePtr` in both `offer` and [the queue item](src/timelapse/sky_timelapse.h#L78-L82). Test two waiting frames plus one being written under a tight pool budget. There is a new failure path here. [Video rendering](src/timelapse/sky_timelapse.cpp#L245-L258) will inherit the [source budget](src/display/preview_image.cpp#L122-L128), and [run()](src/timelapse/sky_timelapse.cpp#L154-L172) has no exception handler. Catch allocation failures, report video loss and keep saving native PNGs. Passing the pointer preserves drop telemetry in memory. [frames.txt](src/timelapse/sky_timelapse.cpp#L218-L224) still needs an explicit decision to record it.
 2. **Bursts.** Do Design-9 first. Compute [padded Bayer geometry](src/timelapse/stack_processor.cpp#L393-L426), score and byte count once from the source. Keep counting valid captures and use the existing strict greater-than test for ties. Reject before copying. Reserve before allocating, including temporary overlap during replacement, or reuse an equal-sized buffer after all fallible work succeeds. On refusal retain the old heap entry and release any reservation. Keep the [budgeted whole-frame copy](src/timelapse/timelapse_session.cpp#L186-L215) for optional raw SER so a long burst cannot tie up the camera pool. Verify the SER contains exactly the selected frames.
 3. **Processing.** Share immutable FITS data when best, current and reference identify the same file. Load sharpened data on demand and release invalidated results. Measure peak usage on load and Apply All. Seven fields alone do not establish peak RAM. The [dialog stride](src/ui/resharpen_dialog.cpp#L1551-L1580) probes all 239 files for a 239-file folder. Use one cancellable, one-image-at-a-time contrast probe in `timelapse/` and the existing `selectClearReferenceStack`. Run the dialog scan off the GUI thread and ignore stale results after a folder switch. Preserve sampled preview and [exhaustive export over kept files](src/timelapse/video_exporter.cpp#L308-L324), each with its own crop. A strict 120-file limit could change the chosen reference.
+
+**Progress (15 December 2026).** Items 1 and 2 completed. The sky queue shares immutable frames, and video memory refusal leaves native PNG output running. Bursts score before either copy, reserve the full overlap and leave the old entry in place on refusal. Release tests cover queued references, the RAM ceiling, tied scores, replacement refusal, the exact selected SER times and uncharged score results. Item 3 follows Design-7.
 
 ### Design-7. Single owner for persisted settings, theme state and image scale
 

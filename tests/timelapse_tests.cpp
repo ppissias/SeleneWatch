@@ -105,6 +105,14 @@ std::vector<float> makeLunarCraterField(int w, int h)
     return out;
 }
 
+// Tests that bypass the session admit every frame.
+RawBurstFrame captureRawBurstFrame(const Frame& source, const std::optional<QRect>& crop = {})
+{
+    auto frame = scoreRawBurstFrame(source, crop);
+    frame.copyPixels(source);
+    return frame;
+}
+
 FramePtr makeMono16Frame(int w, int h, const std::vector<float>& normPixels, uint64_t index,
     std::chrono::system_clock::time_point utc, double scale = 1.0)
 {
@@ -275,11 +283,13 @@ private slots:
     void cloudBrightnessEqualizationAndClearReferenceSelection();
     void realArchiveRecordingsIfPresent();
     void rawSerCopiesFramesWithinRamHeadroom();
+    void rejectedBurstReplacementPreservesOldFrame();
     void stackCountTargetDiscardsQueuedBurst();
     void stackingErrorsSkipOrStopTheSessionOnly();
     void closingCaptureSavesStacksAndLog();
     void eventPreviewGifStopsFfmpegAtTimeLimit();
     void skyTimelapseKeepsAFrameEveryIntervalAndItsVideo();
+    void skyTimelapseSharesFramesAndKeepsPngsAtRamLimit();
     void skyTimelapseStopsAtTheDiskReserve();
     void skyTimelapseReportsFolderFailureAndStillFinishes();
     void skyTimelapseKeepsFirstPngWhenJournalFailsWithQueuedFrames();
@@ -297,21 +307,21 @@ namespace {
 
 // Feature-36: a 12-bit frame in 16-bit words whose samples are all different,
 // at a second of source time per index.
-Frame skyFrame(int index)
+std::shared_ptr<Frame> skyFrame(int index, MemoryBudget budget = {})
 {
-    Frame frame;
-    frame.width = 64;
-    frame.height = 48;
-    frame.format = PixelFormat::Mono16;
-    frame.significantBits = 12;
-    frame.frameIndex = static_cast<uint64_t>(index);
-    frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::seconds{1'790'000'000 + index};
-    frame.data.resize(static_cast<size_t>(frame.width) * frame.height * 2);
-    for (int i = 0; i < frame.width * frame.height; ++i)
+    auto frame = std::make_shared<Frame>(budget);
+    frame->width = 64;
+    frame->height = 48;
+    frame->format = PixelFormat::Mono16;
+    frame->significantBits = 12;
+    frame->frameIndex = static_cast<uint64_t>(index);
+    frame->timestamp = std::chrono::system_clock::time_point{} + std::chrono::seconds{1'790'000'000 + index};
+    frame->data.resize(static_cast<size_t>(frame->width) * frame->height * 2);
+    for (int i = 0; i < frame->width * frame->height; ++i)
     {
         const uint16_t value = static_cast<uint16_t>((200 + index * 3 + i) % 4096);
-        frame.data[2 * static_cast<size_t>(i)] = static_cast<uint8_t>(value & 255);
-        frame.data[2 * static_cast<size_t>(i) + 1] = static_cast<uint8_t>(value >> 8);
+        frame->data[2 * static_cast<size_t>(i)] = static_cast<uint8_t>(value & 255);
+        frame->data[2 * static_cast<size_t>(i) + 1] = static_cast<uint8_t>(value >> 8);
     }
     return frame;
 }
@@ -365,12 +375,12 @@ void TimelapseTests::skyTimelapseKeepsAFrameEveryIntervalAndItsVideo()
     QImage third(folder.filePath("frame_00003.png"));
     QCOMPARE(third.format(), QImage::Format_Grayscale16);
     QCOMPARE(third.size(), QSize(64, 48));
-    const Frame expected = skyFrame(60);
+    const auto expected = skyFrame(60);
     for (int y = 0; y < 48; y += 7)
         for (int x = 0; x < 64; x += 5)
         {
             const size_t i = static_cast<size_t>(y) * 64 + x;
-            const uint16_t word = static_cast<uint16_t>(expected.data[2 * i] | (expected.data[2 * i + 1] << 8));
+            const uint16_t word = static_cast<uint16_t>(expected->data[2 * i] | (expected->data[2 * i + 1] << 8));
             QCOMPARE(reinterpret_cast<const uint16_t*>(third.constScanLine(y))[x], word);
         }
     QFile frames(folder.filePath("frames.txt"));
@@ -390,6 +400,37 @@ void TimelapseTests::skyTimelapseKeepsAFrameEveryIntervalAndItsVideo()
     timelapse.finish("again");
     timelapse.waitIdle();
     QCOMPARE(ended->endReason, QString("monitoring stopped"));
+}
+
+void TimelapseTests::skyTimelapseSharesFramesAndKeepsPngsAtRamLimit()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    constexpr size_t bytes = 64 * 48 * 2;
+    MemoryBudget budget(3 * bytes);
+    auto a = skyFrame(0, budget);
+    auto b = skyFrame(1, budget);
+    auto c = skyFrame(2, budget);
+    a->sourceDroppedFrames = 7;
+    bool shared = false;
+    const auto ended = runWithDelayedWriter(tmp.filePath("first"), [&](SkyTimelapse& writer) {
+        writer.start(tmp.path(), 1, 0);
+        writer.offer(a);
+        writer.offer(b);
+        writer.offer(c);
+        shared = a.use_count() == 2 && b.use_count() == 2 && c.use_count() == 1;
+        writer.finish("done");
+    });
+    QVERIFY(shared);
+    QCOMPARE(ended.skipped, 1);
+    QCOMPARE(ended.frames, 2);
+    QVERIFY2(ended.problem.contains("RAM limit"), qPrintable(ended.problem));
+    QVERIFY(ended.videoPath.isEmpty());
+    QVERIFY(QFile::exists(tmp.filePath("timelapse/frame_00002.png")));
+    a.reset();
+    b.reset();
+    c.reset();
+    QCOMPARE(budget.usage().used, size_t{0});
 }
 
 void TimelapseTests::skyTimelapseStopsAtTheDiskReserve()
@@ -436,7 +477,7 @@ void TimelapseTests::skyTimelapseKeepsFirstPngWhenJournalFailsWithQueuedFrames()
     const QDir folder(tmp.filePath("timelapse"));
     QVERIFY(QDir().mkpath(folder.filePath("frames.txt")));
     auto first = skyFrame(0);
-    first.testSource = true;
+    first->testSource = true;
     const auto ended = runWithDelayedWriter(tmp.filePath("first"), [&](SkyTimelapse& timelapse) {
         timelapse.start(tmp.path(), 1, 0);
         timelapse.offer(first);
@@ -447,13 +488,13 @@ void TimelapseTests::skyTimelapseKeepsFirstPngWhenJournalFailsWithQueuedFrames()
     QCOMPARE(ended.frames, 0);
     const QImage saved(folder.filePath("frame_00001.png"));
     QCOMPARE(saved.format(), QImage::Format_Grayscale16);
-    QCOMPARE(saved.size(), QSize(first.width, first.height));
-    for (int y = 0; y < first.height; ++y)
-        QCOMPARE(std::memcmp(saved.constScanLine(y), first.data.data() + y * first.width * 2,
-            static_cast<size_t>(first.width) * 2), 0);
+    QCOMPARE(saved.size(), QSize(first->width, first->height));
+    for (int y = 0; y < first->height; ++y)
+        QCOMPARE(std::memcmp(saved.constScanLine(y), first->data.data() + y * first->width * 2,
+            static_cast<size_t>(first->width) * 2), 0);
     QVERIFY(!folder.exists("frame_00002.png"));
     QVERIFY(ended.problem.contains("frames.txt"));
-    QVERIFY(ended.problem.contains("frame_00001.png utc=" + utcText(first.timestamp) + " frame=0 contains_test_signal=yes"));
+    QVERIFY(ended.problem.contains("frame_00001.png utc=" + utcText(first->timestamp) + " frame=0 contains_test_signal=yes"));
     QVERIFY(ended.problem.contains("Unwritten queued frames = 1"));
     QFile summary(folder.filePath("timelapse.txt"));
     QVERIFY(summary.open(QIODevice::ReadOnly));
@@ -1874,8 +1915,8 @@ void TimelapseTests::rawSerRetainsOnlyKeptFramesAndWorkerDebayers()
     auto reader = openRecordingReader(std::filesystem::path(rawDir.filePath(serFiles.first()).toStdWString()), 10.0, serErr);
     QVERIFY2(reader != nullptr, serErr.c_str());
     QCOMPARE(reader->frameCount(), 5);
-    for (int i = 1; i < reader->frameCount(); ++i)
-        QVERIFY(reader->frameTime(i) >= reader->frameTime(i - 1));
+    for (int i = 0; i < reader->frameCount(); ++i)
+        QCOMPARE(reader->frameTime(i), utcPoint(0, (10 + i) * 20));
 }
 
 void TimelapseTests::rotatedMoonInscribedOverlapHasNoBlackCorners()
@@ -2754,6 +2795,47 @@ TimelapseSettings quickSettings()
 }
 
 } // namespace
+
+void TimelapseTests::rejectedBurstReplacementPreservesOldFrame()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QObject ctx;
+    TimelapseSession::Config cfg;
+    cfg.timelapsesRoot = tmp.path();
+    cfg.settings = quickSettings();
+    cfg.settings.maxFramesPerPeriod = 1;
+    cfg.settings.saveRawSer = true;
+    cfg.stream.playback = "replacement.ser";
+    // Room for the original pair and a new crop, but no second full copy.
+    cfg.memory = MemoryBudget(8000);
+    const auto scene = makeLunarCraterField(48, 48);
+    const auto blurred = gaussianBlur3x3(scene, 48, 48, 6);
+    auto first = makeMono8Frame(48, 48, blurred, 0, utcPoint(0));
+    auto sharp = makeMono8Frame(48, 48, scene, 2, utcPoint(0, 200));
+    const auto candidate = scoreRawBurstFrame(*sharp);
+    QVERIFY(candidate.data.empty());
+    QCOMPARE(candidate.storageBytes(), size_t{2304});
+    QVERIFY(candidate.sharpness > scoreRawBurstFrame(*first).sharpness);
+    TimelapseSession session(&ctx, cfg);
+    session.onFrame(first);
+    session.onFrame(makeMono8Frame(48, 48, blurred, 1, utcPoint(0, 100))); // Tie.
+    session.onFrame(sharp);
+    QCOMPARE(cfg.memory.usage().used, size_t{4608});
+    session.stop("done");
+    session.waitFinished();
+    QCOMPARE(cfg.memory.usage().used, size_t{0});
+    const QDir output(session.sessionDir());
+    const QDir raw(output.filePath("raw"));
+    const auto files = raw.entryList({"*.ser"}, QDir::Files);
+    QCOMPARE(files.size(), 1);
+    std::string error;
+    auto reader = openRecordingReader(std::filesystem::path(raw.filePath(files.first()).toStdWString()), 10.0, error);
+    QVERIFY2(reader != nullptr, error.c_str());
+    QCOMPARE(reader->frameCount(), 1);
+    QCOMPARE(reader->frameTime(0), first->timestamp);
+    QVERIFY(readTextFile(output.filePath("timelapse.txt")).contains("ram_refused=1"));
+}
 
 // Issue 1: raw SER keeps its own budgeted copies (the camera's frame goes back
 // at once), and a burst stops admitting frames at the RAM headroom instead of

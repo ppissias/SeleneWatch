@@ -215,6 +215,46 @@ FramePtr TimelapseSession::copyRawFrame(const Frame& frame) const
     catch (const std::bad_alloc&) { return {}; }
 }
 
+bool TimelapseSession::keepBurstFrame(const Frame& source, RawBurstFrame& candidate, size_t cap)
+{
+    const size_t bytes = candidate.storageBytes();
+    // The old entry remains intact and charged until both copies succeed.
+    if (!tryReserveBurstMemory(bytes)) return false;
+    const auto minCmp = [](const RawBurstFrame& a, const RawBurstFrame& b) {
+        return a.sharpness > b.sharpness;
+    };
+    try
+    {
+        if (config_.settings.saveRawSer)
+        {
+            candidate.rawFullFrame = copyRawFrame(source);
+            if (!candidate.rawFullFrame)
+            {
+                releaseBurstMemory(bytes);
+                return false;
+            }
+        }
+        candidate.copyPixels(source);
+        if (currentHeap_.size() < cap) currentHeap_.push_back(std::move(candidate));
+        else
+        {
+            std::pop_heap(currentHeap_.begin(), currentHeap_.end(), minCmp);
+            const size_t oldBytes = currentHeap_.back().data.size();
+            currentHeap_.back() = std::move(candidate);
+            currentBurstBytes_ -= oldBytes;
+            releaseBurstMemory(oldBytes);
+        }
+    }
+    catch (const std::bad_alloc&)
+    {
+        releaseBurstMemory(bytes);
+        return false;
+    }
+    currentBurstBytes_ += bytes;
+    std::push_heap(currentHeap_.begin(), currentHeap_.end(), minCmp);
+    return true;
+}
+
 void TimelapseSession::releaseBurstMemory(size_t bytes)
 {
     if (bytes > 0) config_.memory.release(bytes);
@@ -270,7 +310,7 @@ TimelapseWork TimelapseSession::onFrame(const FramePtr& frame, bool transitClipB
             RawBurstFrame captured;
             try
             {
-                captured = captureRawBurstFrame(*frame, effectiveCropRoi_, qualityRoi);
+                captured = scoreRawBurstFrame(*frame, effectiveCropRoi_, qualityRoi);
             }
             catch (...)
             {
@@ -285,63 +325,9 @@ TimelapseWork TimelapseSession::onFrame(const FramePtr& frame, bool transitClipB
                 windowEndUtc_ = frame->timestamp;
                 const size_t cap = static_cast<size_t>(
                     std::clamp(config_.settings.maxFramesPerPeriod, 1, TimelapseSettings::kMaxFramesCap));
-                const size_t frameMem = captured.data.size();
-
-                auto minCmp = [](const RawBurstFrame& a, const RawBurstFrame& b) {
-                    return a.sharpness > b.sharpness; // std::push_heap puts smallest sharpness at front
-                };
-                const bool heapHasRoom = currentHeap_.size() < cap;
-                const bool beatsWorst = !heapHasRoom && !currentHeap_.empty()
-                    && captured.sharpness > currentHeap_.front().sharpness;
-                // Copy the full raw frame only for a frame that will enter the burst.
-                // Without the copy the frame is not admitted, so the SER always holds
-                // exactly the frames that were stacked.
-                bool admissible = heapHasRoom || beatsWorst;
-                if (admissible && config_.settings.saveRawSer)
+                if (currentHeap_.size() < cap || captured.sharpness > currentHeap_.front().sharpness)
                 {
-                    captured.rawFullFrame = copyRawFrame(*frame);
-                    if (!captured.rawFullFrame)
-                    {
-                        admissible = false;
-                        ++currentRamRefused_;
-                    }
-                }
-
-                if (admissible && heapHasRoom)
-                {
-                    if (tryReserveBurstMemory(frameMem))
-                    {
-                        currentBurstBytes_ += frameMem;
-                        currentHeap_.push_back(std::move(captured));
-                        std::push_heap(currentHeap_.begin(), currentHeap_.end(), minCmp);
-                    }
-                    else
-                    {
-                        ++currentRamRefused_;
-                    }
-                }
-                else if (admissible)
-                {
-                    std::pop_heap(currentHeap_.begin(), currentHeap_.end(), minCmp);
-                    const size_t oldBytes = currentHeap_.back().data.size();
-                    if (frameMem <= oldBytes || tryReserveBurstMemory(frameMem - oldBytes))
-                    {
-                        if (frameMem > oldBytes) currentBurstBytes_ += (frameMem - oldBytes);
-                        else if (oldBytes > frameMem)
-                        {
-                            releaseBurstMemory(oldBytes - frameMem);
-                            currentBurstBytes_ -= (oldBytes - frameMem);
-                        }
-                        // Assigning replaces the evicted entry, immediately dropping any
-                        // evicted rawFullFrame FramePtr back to the FramePool.
-                        currentHeap_.back() = std::move(captured);
-                        std::push_heap(currentHeap_.begin(), currentHeap_.end(), minCmp);
-                    }
-                    else
-                    {
-                        ++currentRamRefused_;
-                        std::push_heap(currentHeap_.begin(), currentHeap_.end(), minCmp);
-                    }
+                    if (!keepBurstFrame(*frame, captured, cap)) ++currentRamRefused_;
                 }
             }
         }

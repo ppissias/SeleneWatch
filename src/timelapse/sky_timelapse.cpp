@@ -89,43 +89,25 @@ void SkyTimelapse::start(const QString& watchFolder, double intervalSeconds, uin
     wake_.notify_all();
 }
 
-void SkyTimelapse::offer(const Frame& frame)
+void SkyTimelapse::offer(const FramePtr& frame)
 {
     std::lock_guard lock(mutex_);
-    if (!keeping_) return;
+    if (!keeping_ || !frame) return;
     const auto interval = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::duration<double>(status_.intervalSeconds));
     // Not yet due, unless the source time jumped back (a recording that loops).
-    const auto sourceTime = frame.intervalTime();
+    const auto sourceTime = frame->intervalTime();
     if (nextDue_ && sourceTime < *nextDue_ && sourceTime + interval >= *nextDue_) return;
     nextDue_ = sourceTime + interval;
     const auto waiting = std::count_if(queue_.begin(), queue_.end(), [](const Item& item) {
-        return std::holds_alternative<std::shared_ptr<Frame>>(item);
+        return std::holds_alternative<FramePtr>(item);
     });
     if (waiting >= 2)
     {
         ++status_.skipped;
         return;
     }
-    // A copy with its own memory: the camera's frame goes back to its pool.
-    auto copy = std::make_shared<Frame>();
-    copy->width = frame.width;
-    copy->height = frame.height;
-    copy->format = frame.format;
-    copy->significantBits = frame.significantBits;
-    copy->alignment = frame.alignment;
-    copy->bayer = frame.bayer;
-    copy->frameIndex = frame.frameIndex;
-    copy->timestamp = frame.timestamp;
-    copy->timestampKnown = frame.timestampKnown;
-    copy->steadyTimestamp = frame.steadyTimestamp;
-    copy->replayed = frame.replayed;
-    copy->fallbackTiming = frame.fallbackTiming;
-    copy->blip = frame.blip;
-    copy->syntheticFlash = frame.syntheticFlash;
-    copy->testSource = frame.testSource;
-    copy->data.assign(frame.data.begin(), frame.data.end());
-    queue_.push_back(std::move(copy));
+    queue_.push_back(frame);
     wake_.notify_all();
 }
 
@@ -173,7 +155,12 @@ void SkyTimelapse::run(std::stop_token stop)
         {
             if (!QDir().mkpath(prepare->folder)) stopKeeping("Could not create " + prepare->folder);
         }
-        else if (const auto* frame = std::get_if<std::shared_ptr<Frame>>(&item)) write(**frame);
+        else if (auto* frame = std::get_if<FramePtr>(&item))
+        {
+            try { write(**frame); }
+            catch (const std::bad_alloc&) { stopKeeping("Not enough memory to save the sky frame."); }
+            frame->reset(); // Return the source buffer before signalling idle.
+        }
         else close(std::get<Finish>(item).reason);
         {
             std::lock_guard lock(mutex_);
@@ -190,7 +177,7 @@ void SkyTimelapse::stopKeeping(const QString& problem)
     // A PNG may already exist without a matching journal entry. Queued
     // frames would reuse its number. Keep Finish so the failure is recorded.
     const auto discarded = std::erase_if(queue_, [](const Item& job) {
-        return std::holds_alternative<std::shared_ptr<Frame>>(job);
+        return std::holds_alternative<FramePtr>(job);
     });
     status_.problem = problem;
     if (discarded) status_.problem += QString(" Unwritten queued frames = %1.").arg(discarded);
@@ -246,10 +233,18 @@ void SkyTimelapse::write(const Frame& frame)
         return;
     }
 
-    // The video: the preview's auto-stretch, its levels eased from frame to frame.
-    if (!videoFailed_)
     {
-        QString error;
+        std::lock_guard lock(mutex_);
+        status_.frames = number;
+    }
+    if (!videoFailed_) writeVideo(frame, folder);
+}
+
+void SkyTimelapse::writeVideo(const Frame& frame, const QString& folder)
+{
+    QString error;
+    try
+    {
         if (!video_.isOpen())
         {
             const int longest = std::max(frame.width, frame.height);
@@ -280,15 +275,23 @@ void SkyTimelapse::write(const Frame& frame)
                 if (error.isEmpty()) error = "a frame could not be stretched for display";
             }
         }
-        if (videoFailed_)
-        {
-            std::lock_guard lock(mutex_);
-            status_.problem = "No video: " + error + ". The frames are kept as PNG.";
-            status_.videoPath.clear();
-        }
     }
-    std::lock_guard lock(mutex_);
-    status_.frames = number;
+    catch (const MemoryLimitError&)
+    {
+        videoFailed_ = true;
+        error = "RAM limit reached";
+    }
+    catch (const std::bad_alloc&)
+    {
+        videoFailed_ = true;
+        error = "not enough memory";
+    }
+    if (videoFailed_)
+    {
+        std::lock_guard lock(mutex_);
+        status_.problem = "No video: " + error + ". The frames are kept as PNG.";
+        status_.videoPath.clear();
+    }
 }
 
 void SkyTimelapse::close(const QString& reason)
