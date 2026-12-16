@@ -54,6 +54,8 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
       <b><a href="https://youtu.be/46wMeEYT3oE">Live Lunar Plate Solving &amp; Interactive Lunar Atlas</a></b><br>
       Lunar Atlas identifies the Moon offline, labels the craters in view, and opens a crater's details.
     </td>
+  </tr>
+  <tr>
     <td width="33%" valign="top">
       <a href="https://youtu.be/CpH4f08rm_M"><img src="docs/images/youtube-tutorial.jpg" alt="SeleneWatch Tutorial on YouTube — Real-time sky, lunar and planetary monitoring" width="300"></a><br>
       <b><a href="https://youtu.be/CpH4f08rm_M">SeleneWatch Tutorial</a></b><br>
