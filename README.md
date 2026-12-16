@@ -40,8 +40,8 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
 <table>
   <tr>
     <td width="33%" valign="top">
-      <a href="https://youtu.be/5YS5VyAqeIQ"><img src="docs/images/youtube-geminids-2026.jpg" alt="Geminids 2026 on YouTube — 42 captured meteors from 14–15 December 2026" width="300"></a><br>
-      <b><a href="https://youtu.be/5YS5VyAqeIQ">Geminids 2026: 42 captured meteors</a></b><br>
+      <a href="https://youtu.be/G2mTuq71twY"><img src="docs/images/youtube-geminids-2026.jpg" alt="Geminids 2026 on YouTube — 42 captured meteors from 14–15 December 2026" width="300"></a><br>
+      <b><a href="https://youtu.be/G2mTuq71twY">Geminids 2026: 42 captured meteors</a></b><br>
       Forty-two captured Geminids meteors from 14–15 December 2026 shown on video.
     </td>
     <td width="33%" valign="top">
@@ -271,7 +271,7 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 
 | Document | For | What it covers |
 | --- | --- | --- |
-| [Geminids 2026 video](https://youtu.be/5YS5VyAqeIQ) | Observers | YouTube video of 42 captured Geminids meteors from 14–15 December 2026 |
+| [Geminids 2026 video](https://youtu.be/G2mTuq71twY) | Observers | YouTube video of 42 captured Geminids meteors from 14–15 December 2026 |
 | [Lunar impact flash video](https://youtu.be/gW-bCJMfgOw) | Observers | YouTube walkthrough of watching the earthshine for lunar impact flashes |
 | [Lunar Atlas video](https://youtu.be/46wMeEYT3oE) | Observers | YouTube walkthrough of live lunar plate solving and the interactive Lunar Atlas |
 | [Video tutorial](https://youtu.be/CpH4f08rm_M) | Observers | YouTube walkthrough of sky monitoring, transits, lunar impact flashes, and time-lapses |
