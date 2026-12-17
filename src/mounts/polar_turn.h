@@ -26,6 +26,10 @@ private:
     bool settled_ = false;
 };
 
+// RA is supplied in degrees. Home uses the driver's signed hour angle.
+[[nodiscard]] QString polarRa(double degrees);
+[[nodiscard]] QString poleHomeProblem(const MountPointing& mount);
+
 // Validate site and UTC before trusting a read-only mount snapshot.
 [[nodiscard]] QString pointingProblem(const MountPointing& mount, double latitude,
     double longitude, std::chrono::system_clock::time_point utc);

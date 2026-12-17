@@ -15,10 +15,25 @@ SkyDirection direction(const MountPointing& p)
 }
 } // namespace
 
-PolarSequence::PolarSequence(Guider& guider, PolarPlan plan, bool askEach, std::uint64_t liveConnection,
-    bool atFirstField)
+PolarDeparture checkedPolarDeparture(const PolarPlan& plan, const MountPointing& p, system_clock::time_point now)
+{
+    if (auto issue = pointingProblem(p,plan.latitude,plan.longitude,now); !issue.isEmpty()) return {issue};
+    if (auto issue = poleHomeProblem(p); !issue.isEmpty()) return {issue};
+    const double distance = polarFieldDistance(poleHomeField(plan,0),direction(p));
+    if (distance > 0.5)
+        return {QString("Mount is %1° from pole home. Expected within 0.5°. Check home at the controller.")
+            .arg(distance,0,'f',3)};
+    return polarDeparture(plan,*p.hourAngleDeg,now);
+}
+
+SetupPrediction polarPrediction(const PolarPlan& plan, const MountPointing& p, const PolarDeparture& departure)
+{
+    return {p.setupConnection,*p.hourAngleDeg+departure.westDeg,departure.decDeg,plan.step,int(plan.views())};
+}
+
+PolarSequence::PolarSequence(Guider& guider, PolarPlan plan, bool askEach, std::uint64_t liveConnection)
     : guider_(guider), plan_(std::move(plan)), askEach_(askEach || liveConnection),
-      liveConnection_(liveConnection), atFirstField_(atFirstField && liveConnection), connection_(liveConnection)
+      liveConnection_(liveConnection), connection_(liveConnection)
 {
 }
 
@@ -77,7 +92,7 @@ void PolarSequence::poll()
             if (state_ == State::Stopping) return;
             const auto status = guider_.status().guide;
             if (status.mountNotResponding || steady_clock::now()-started_ > 30min ||
-                (status.setupPosition && !plan_.horizon.opening(status.setupPosition->azimuth,
+                (status.setupPosition && !plan_.horizon.visibilityOnly && !plan_.horizon.opening(status.setupPosition->azimuth,
                     plan_.horizon.margin).obstruction(status.setupPosition->altitude).isEmpty()))
             {
                 message_ = "Driver timeout, expired plan or blocked sight line.";
@@ -154,20 +169,7 @@ void PolarSequence::checked(const MountPointing& p)
     destination_ = nextPolarField(plan_,samples_,now);
     if (samples_.empty())
     {
-        if (atFirstField_)
-        {
-            if (polarFieldDistance(plan_.first,direction(p)) > 1)
-                return fail("View 1 differs from the mount. Use mount position in the planner.");
-            if (auto issue = checkPolarRoute(plan_,now); !issue.isEmpty()) return fail(issue);
-            if (auto issue = checkPolarArc(plan_,direction(p),plan_.step,now,plan_.interval); !issue.isEmpty())
-                return fail(issue);
-            field_ = p;
-            return requestSolve();
-        }
-        if (!p.hourAngleDeg) return fail("Home hour angle unavailable. Start at view 1.");
-        const auto home = poleHomeField(plan_,0);
-        if (polarFieldDistance(home,direction(p)) > 0.5) return fail("Mount is away from pole home.");
-        const auto approach = polarDeparture(plan_,*p.hourAngleDeg,now);
+        const auto approach = checkedPolarDeparture(plan_,p,now);
         if (!approach.problem.isEmpty()) return fail(approach.problem);
         move_ = guider_.requestSetupDeparture(p,approach.westDeg,approach.decDeg,liveConnection_);
     }
@@ -215,6 +217,10 @@ void PolarSequence::arrived(SetupResult result)
 
 void PolarSequence::requestSolve()
 {
+    // The setup thread has checked arrival. Recheck the actual field
+    // through the longest supported solve exposure, including retries.
+    if (const auto issue = checkPolarArc(plan_,direction(*field_),0,system_clock::now(),30s); !issue.isEmpty())
+        return fail(issue);
     ++attempt_;
     exposureAfter_ = steady_clock::now();
     state_ = State::Solve;

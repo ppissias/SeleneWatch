@@ -3,6 +3,13 @@
 #include "guiding/guider.h"
 #include "sky/polar_alignment.h"
 
+// Validate a fresh home reading and the full departure. On success the
+// returned angles may also be used for a read-only driver prediction.
+[[nodiscard]] PolarDeparture checkedPolarDeparture(const PolarPlan& plan, const MountPointing& home,
+    std::chrono::system_clock::time_point now);
+[[nodiscard]] SetupPrediction polarPrediction(const PolarPlan& plan, const MountPointing& home,
+    const PolarDeparture& departure);
+
 // One immutable polar plan. The caller owns the Guider and polls on
 // one thread. approve() starts one move or approves the whole remaining
 // plan. Supply one fresh exposure per solve request, in degrees and UTC.
@@ -10,8 +17,7 @@ class PolarSequence
 {
 public:
     enum class State { Approval, Checking, Moving, Solve, Retry, Complete, Stopping, Stopped, Failed, Unknown };
-    PolarSequence(Guider& guider, PolarPlan plan, bool askEach = true, std::uint64_t liveConnection = 0,
-        bool atFirstField = false);
+    PolarSequence(Guider& guider, PolarPlan plan, bool askEach = true, std::uint64_t liveConnection = 0);
     ~PolarSequence();
     void approve();
     void poll();
@@ -35,7 +41,6 @@ private:
     const PolarPlan plan_;
     const bool askEach_;
     const std::uint64_t liveConnection_;
-    const bool atFirstField_;
     State state_ = State::Approval;
     QString message_;
     std::future<MountPointing> reading_;

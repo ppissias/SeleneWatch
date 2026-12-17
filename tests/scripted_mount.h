@@ -34,6 +34,7 @@ struct Script
         StuckAbort, SlowCheck, Moving, LateReply, StartupDrift, Sequence, LeavingHome };
     Fault fault = None;
     std::atomic<int> sent{}, aborted{}, disconnected{}, pulses{}, checking{};
+    std::atomic<int> flipAt{}, unknownAt{};
     double target = 0;
     // Choose local midnight so scripted tests work in daylight too.
     double longitude = std::remainder(-duration<double>(system_clock::now().time_since_epoch()).count()/240,360.);
@@ -61,7 +62,9 @@ public:
     SetupMotion* liveMotion() override { return script_.live ? this : nullptr; }
     PierSide destinationSide(double,double) override
     {
-        ++script_.checking;
+        const int check = ++script_.checking;
+        if (check == script_.flipAt) return PierSide::West;
+        if (check == script_.unknownAt) return PierSide::Unknown;
         if (script_.fault == Script::SlowCheck) std::this_thread::sleep_for(300ms);
         if (script_.polarMount) return PierSide::NotApplicable;
         return script_.fault == Script::Flip ? PierSide::West : PierSide::East;

@@ -2750,7 +2750,7 @@ void MainWindow::openPolarAlignment()
     do
     {
         reopen = false;
-        HorizonDialog dialog(site_, QString::fromStdString(session_->clockRecord()), this);
+        HorizonDialog dialog(site_, QString::fromStdString(session_->clockRecord()), this, &session_->guider());
         auto solver = [&] {
             std::optional<bool> result;
             if (testedSettings_ && *testedSettings_ == plateSolveSettings_ &&
@@ -2814,56 +2814,12 @@ void MainWindow::openPolarAlignment()
             reopen = true;
             dialog.reject();
         });
-        connect(&dialog, &HorizonDialog::mountPositionRequested, this, [&] { readMountPosition(dialog); });
         connect(&dialog, &HorizonDialog::startRequested, this, [&](const PolarPlan& plan) {
             runPolarAlignment(plan,&dialog);
             solver();
         });
         dialog.exec();
     } while (reopen);
-}
-
-void MainWindow::readMountPosition(HorizonDialog& planner)
-{
-    using namespace std::chrono;
-    auto& guider = session_->guider();
-    const auto guide = guider.status().guide;
-    auto explain = [&](QString message) {
-        QMessageBox::information(&planner, "Use mount position", message);
-    };
-    if (!guide.mountConnected)
-        return explain("Connect the ASCOM mount in Guiding first. You can also click view 1 on the chart.");
-    if (guide.mode != GuideMode::Idle || guide.pulseInFlight || session_->schedule() ||
-        (session_->mode() != Session::Mode::Stopped && !session_->cameraSettingsEditable()))
-        return explain("Stop guiding, recording and schedules before reading the mount.");
-    QProgressDialog wait("Reading position from " + QString::fromStdString(guide.mountName), "Cancel", 0, 0, &planner);
-    wait.setWindowTitle("Use mount position");
-    wait.setMinimumDuration(0);
-    const auto started = steady_clock::now();
-    auto result = guider.requestPointing();
-    QTimer poll;
-    connect(&poll, &QTimer::timeout, &wait, [&] {
-        if (result.wait_for(0s) == std::future_status::ready || steady_clock::now()-started > 3s)
-            wait.accept();
-    });
-    poll.start(50);
-    const int outcome = wait.exec();
-    poll.stop();
-    if (outcome != QDialog::Accepted || wait.wasCanceled()) return;
-    if (steady_clock::now()-started > 3s) return explain("Position read timed out. Check the mount connection.");
-    try
-    {
-        const auto position = result.get();
-        const auto site = site_;
-        const auto now = guider.status().guide;
-        if (position.slewing || !now.mountConnected || now.mountName != guide.mountName || now.mount.slewing || now.mountNotResponding)
-            return explain("Mount state changed. Wait for it to settle and read again.");
-        if (!site.hasPosition()) return explain("Set the observing site first.");
-        const auto issue = pointingProblem(position,*site.latitudeDeg,*site.longitudeDeg,system_clock::now());
-        if (!issue.isEmpty()) return explain(issue);
-        planner.useMountPosition({position.azimuth,position.altitude});
-    }
-    catch (const std::exception& e) { explain(QString::fromUtf8(e.what())); }
 }
 
 void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent)

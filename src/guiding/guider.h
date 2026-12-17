@@ -19,10 +19,27 @@
 #include <mutex>
 #include <optional>
 #include <stop_token>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
 class EventWriter;
+
+// Read-only driver query for a series of fields, in degrees. The first
+// hour angle stays fixed as the sidereal clock advances before departure.
+struct SetupPrediction
+{
+    std::uint64_t connection;
+    double firstHour, declination, westStep;
+    int views;
+};
+
+// A different plan may work. Missing predictions and driver errors must
+// instead be resolved before suggesting a live plan.
+struct PredictedFlip : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
 
 // Outcome of one setup command. Stopped requires fresh standstill
 // readings after abort. Unknown blocks further turns until disconnection.
@@ -157,7 +174,7 @@ public:
     [[nodiscard]] std::future<QString> requestSimulatorLink(MountFactory open, std::uint64_t release = 0);
     // One idle, read-only snapshot on the owning thread. Poll the future
     // without blocking the GUI. A failed driver read rethrows on get().
-    [[nodiscard]] std::future<MountPointing> requestPointing();
+    [[nodiscard]] std::future<MountPointing> requestPointing(std::optional<SetupPrediction> prediction = {});
     // One relative RA turn in degrees, west positive. A zero connection
     // number can only command a simulator. No queue or implicit retry.
     [[nodiscard]] std::future<SetupResult> requestSetupTurn(MountPointing approved, double westDeg,
@@ -224,6 +241,7 @@ private:
         std::optional<MountFactory> connect;
         bool disconnect{false};
         std::optional<std::promise<MountPointing>> pointing;
+        std::optional<SetupPrediction> prediction;
         std::optional<SetupRequest> setup;
         std::optional<SimulatorLink> simulator;
         bool calibrate{false};

@@ -87,6 +87,21 @@ struct PolarDeparture
 // Angular distance in degrees between equatorial positions.
 [[nodiscard]] double equatorialFieldDistance(StarPosition a, StarPosition b);
 [[nodiscard]] double polarFieldDistance(SkyDirection a, SkyDirection b);
+// Ranked alternatives for the same site, weather and observing window.
+// The separation is the smallest predicted distance from the meridian, in degrees.
+struct PolarChoice
+{
+    SkyDirection first;
+    double step, meridianDistance;
+};
+struct PolarChoices
+{
+    std::vector<PolarChoice> views;
+    QString problem;
+};
+[[nodiscard]] PolarChoices recommendedPolarViews(PolarPlan plan, std::chrono::system_clock::time_point start,
+    std::optional<double> homeHour = {});
+
 [[nodiscard]] std::optional<double> suggestedPolarStep(PolarPlan plan, std::chrono::system_clock::time_point start);
 [[nodiscard]] SkyDirection nextPolarField(const PolarPlan& plan, std::span<const PolarSample> samples,
     std::chrono::system_clock::time_point at);

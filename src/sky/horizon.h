@@ -34,6 +34,7 @@ struct Horizon
     // Visible clockwise interval, in whole degrees. The default opens
     // the full circle. Reversing the ends keeps the view across north.
     int fromAz = 0, toAz = 360;
+    bool visibilityOnly = false; // Existing maps constrain travel until explicitly confirmed.
 
     [[nodiscard]] SkyOpening opening(double azimuth, double padding) const;
     [[nodiscard]] static QString pairs(const Profile& profile);

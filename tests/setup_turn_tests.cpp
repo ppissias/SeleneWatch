@@ -360,23 +360,47 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve || run.state() == Phase::Failed),8000);
             QVERIFY2(run.state() == (hourAngle ? Phase::Solve : Phase::Failed),qPrintable(run.message()));
             QCOMPARE(f.script.sent.load(),hourAngle ? 1 : 0);
-            if (!hourAngle) QVERIFY2(run.message().contains("Start at view 1"),qPrintable(run.message()));
+            if (!hourAngle) QVERIFY2(run.message().contains("hour angle unavailable"),qPrintable(run.message()));
         }
     }
 
-    // A fork or wedge mount without an hour angle starts at view 1. The
-    // first step solves in place. Every later slew needs its own approval.
-    void liveSequenceAtFirstField()
+    void previewNeverMoves()
     {
         Fixture f;
-        f.script.live = f.script.polarMount = f.script.atFirstField = f.script.noHourAngle = true;
+        f.script.live = true;
         f.start(Script::Sequence);
         const auto plan = sequencePlan(f.script.longitude);
-        PolarSequence run(f.guider,plan,false,f.guider.status().guide.liveConnection,true);
+        const auto p = f.guider.requestPointing().get();
+        const auto departure = checkedPolarDeparture(plan,p,system_clock::now());
+        QVERIFY2(departure.problem.isEmpty(),qPrintable(departure.problem));
+        const auto query = polarPrediction(plan,p,departure);
+        f.script.flipAt = 2;
+        QVERIFY_THROWS_EXCEPTION(PredictedFlip,f.guider.requestPointing(query).get());
+        f.script.unknownAt = 3;
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,f.guider.requestPointing(query).get());
+        QCOMPARE(f.guider.requestPointing(query).get().setupConnection,p.setupConnection);
+        QCOMPARE(f.script.checking.load(),6);
+        QCOMPARE(f.script.sent.load(),0);
+        f.script.flipAt = 7; // Prediction changed after the plan was reviewed.
+        const auto blocked = f.guider.requestSetupDeparture(p,departure.westDeg,departure.decDeg,p.setupConnection).get();
+        QCOMPARE(blocked.state,State::Refused);
+        QCOMPARE(f.script.sent.load(),0);
+    }
+
+    void liveSequenceHiddenHome()
+    {
+        Fixture f;
+        f.script.live = f.script.polarMount = true;
+        f.start(Script::Sequence);
+        auto plan = sequencePlan(f.script.longitude);
+        plan.horizon.sectors.push_back({355,5});
+        QVERIFY(!polarDeparture(plan,-90,system_clock::now()).problem.isEmpty());
+        plan.horizon.visibilityOnly = true;
+        PolarSequence run(f.guider,plan,false,f.guider.status().guide.liveConnection);
         for (int i = 0; i < 3; ++i)
         {
             QCOMPARE(run.state(),Phase::Approval);
-            QCOMPARE(f.script.sent.load(),std::max(i-1,0));
+            QCOMPARE(f.script.sent.load(),i);
             run.approve();
             QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve || run.state() == Phase::Failed),8000);
             QVERIFY2(run.state() == Phase::Solve,qPrintable(run.message()));
@@ -386,7 +410,7 @@ private slots:
             QVERIFY2(run.state() != Phase::Failed,qPrintable(run.message()));
         }
         QCOMPARE(run.state(),Phase::Complete);
-        QCOMPARE(f.script.sent.load(),2);
+        QCOMPARE(f.script.sent.load(),3);
         QCOMPARE(f.script.pulses.load(),0);
         QVERIFY(run.report().correction);
     }

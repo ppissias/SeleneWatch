@@ -1,8 +1,12 @@
 #pragma once
 
 #include "sky/polar_alignment.h"
+#include "mounts/mount.h"
+#include <future>
 #include <QtWidgets/QDialog>
 
+class Guider;
+class CollapsibleSection;
 class HorizonChart;
 class QCheckBox;
 class QComboBox;
@@ -22,8 +26,7 @@ class HorizonDialog final : public QDialog
 {
     Q_OBJECT
 public:
-    HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent = nullptr);
-    void useMountPosition(SkyDirection field);
+    HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent = nullptr, Guider* guider = nullptr);
     // mountReady: connected, equatorial, unparked, tracking and not guiding.
     // live: an idle Preview from a live camera that can measure.
     void setEquipment(QString mount, bool connected, bool mountReady, bool live, QString connectDriver = {});
@@ -31,7 +34,6 @@ public:
 
 signals:
     void startRequested(const PolarPlan& plan);
-    void mountPositionRequested();
     void connectMountRequested();
     void configureSolverRequested();
     void siteRequested();
@@ -40,6 +42,10 @@ private:
     void readDraft();
     void preview();
     void widestTurn();
+    void schedulePlan();
+    void pollPlan();
+    void checkChoice();
+    void editViews();
     [[nodiscard]] QString planKey() const;
     [[nodiscard]] PolarPlan plan() const;
     void chartClick(SkyDirection point);
@@ -48,7 +54,19 @@ private:
     ObservingSite site_;
     QLabel *solverStatus_, *mountStatus_, *previewStatus_;
     bool solverReady_ = false, mountReady_ = false, cameraReady_ = false;
-    QPushButton* useMount_ = nullptr;
+    Guider* guider_;
+    QTimer* debounce_ = nullptr;
+    CollapsibleSection* manual_;
+    QCheckBox* visibilityOnly_;
+    QPushButton* recommend_;
+    QLabel* recommendation_;
+    std::future<PolarChoices> search_;
+    std::future<MountPointing> reading_;
+    std::optional<MountPointing> home_;
+    PolarChoices choices_;
+    size_t index_ = 0;
+    bool automatic_ = true, checking_ = false, running_ = false;
+    QString planIssue_;
     QPushButton* connectMount_;
     HorizonChart* chart_;
     QTabWidget* tabs_;

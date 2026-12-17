@@ -1,4 +1,7 @@
 #include "ui/horizon_dialog.h"
+#include "session/polar_sequence.h"
+#include "mounts/polar_turn.h"
+#include <QtCore/QThreadPool>
 #include "ui/polar_guide_dialog.h"
 #include "ui/plate_solve_settings_dialog.h"
 #include "ui/widgets/collapsible_section.h"
@@ -233,8 +236,8 @@ private:
     std::optional<bool> dragging_; // true for the start, false for the end
 };
 
-HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent)
-    : QDialog(parent), site_(site)
+HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockRecord, QWidget* parent, Guider* guider)
+    : QDialog(parent), site_(site), guider_(guider)
 {
     setWindowTitle("Polar alignment assistant");
     auto* layout = new QVBoxLayout(this);
@@ -371,12 +374,32 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     auto* form = new QFormLayout;
     planLayout->addLayout(form);
     tabs_->addTab(trial, "Plan polar alignment");
-    auto* intro = paragraph("Click the sky chart to choose view 1: a clear, star-rich field. The mount then turns "
-        "only its RA axis, by the same angle, to the next views.");
-    intro->setToolTip("Keep declination and camera attachment unchanged. The automatic alignment moves your ASCOM "
-        "mount after each approval.");
-    addHelpLink(intro, intro);
-    form->addRow(intro);
+    recommend_ = new QPushButton("Find another plan");
+    recommend_->setObjectName("recommendViews");
+    recommend_->setAutoDefault(false);
+    recommend_->setToolTip("Choose the first field and equal RA turns together. No telescope movement.");
+    form->addRow("Recommended views",recommend_);
+    recommendation_ = paragraph();
+    recommendation_->setObjectName("recommendedPlan");
+    form->addRow(recommendation_);
+    manual_ = new CollapsibleSection("Adjust views");
+    auto* manualFields = new QWidget;
+    auto* fields = new QFormLayout(manualFields);
+    fields->setContentsMargins(0,0,0,0);
+    manual_->contentLayout()->addWidget(manualFields);
+    form->addRow(manual_);
+    connect(recommend_,&QPushButton::clicked,this,[this] {
+        if (automatic_ && index_+1 < choices_.views.size() && !checking_)
+        {
+            ++index_;
+            checkChoice();
+        }
+        else
+        {
+            automatic_ = true;
+            schedulePlan();
+        }
+    });
     auto angle = [](const char* name, double max, double value) {
         auto* box = new QDoubleSpinBox;
         box->setObjectName(name);
@@ -391,7 +414,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     step_ = angle("trialStep", 45, 15);
     step_->setMinimum(1);
     for (auto* box : {azimuth_, altitude_, step_})
-        connect(box, &QDoubleSpinBox::valueChanged, this, &HorizonDialog::preview);
+        connect(box, &QDoubleSpinBox::valueChanged, this, &HorizonDialog::editViews);
     turn_ = new QComboBox;
     turn_->addItems({"West", "East"});
     azimuth_->setToolTip("Choose a clear, star-rich first view away from glare. The camera need not face the pole. "
@@ -402,30 +425,19 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         "Choose a sequence on one side of the meridian and check mount limits, cables and the whole route yourself.");
     step_->setToolTip("Use 10° to 45° with three views or 5° to 22.5° with five. Wider turns measure the axis more "
         "accurately. Near the pole even a large turn moves the field centre very little.");
-    connect(turn_, &QComboBox::currentIndexChanged, this, &HorizonDialog::preview);
-    useMount_ = new QPushButton("Use mount position");
-    useMount_->setObjectName("useMountPosition");
-    useMount_->setAutoDefault(false);
-    useMount_->setToolTip("Point at focused stars first. Read the connected ASCOM mount's current azimuth and altitude "
-        "for view 1. This resets Start in to Now. Nothing moves.");
-    connect(useMount_, &QPushButton::clicked, this, &HorizonDialog::mountPositionRequested);
-    useMount_->setEnabled(false);
-    auto* azimuthRow = new QHBoxLayout;
-    azimuthRow->addWidget(azimuth_);
-    azimuthRow->addWidget(useMount_);
-    form->addRow("View 1 azimuth", azimuthRow);
-    form->addRow("View 1 altitude", altitude_);
-    form->addRow("RA direction", turn_);
+    connect(turn_, &QComboBox::currentIndexChanged, this, &HorizonDialog::editViews);
+    fields->addRow("View 1 azimuth", azimuth_);
+    fields->addRow("View 1 altitude", altitude_);
+    fields->addRow("RA direction", turn_);
     auto* turnRow = new QHBoxLayout;
     turnRow->addWidget(step_);
     suggest_ = new QPushButton("Widest clear turn");
     suggest_->setObjectName("suggestPolarStep");
     suggest_->setAutoDefault(false);
     suggest_->setToolTip("Wider turns measure the axis more accurately. This tries 45° down to 10° in both directions, "
-        "your chosen direction first, and keeps the widest turn whose whole route, including the time to adjust, stays "
-        "in open sky on one side of the meridian. The answer changes with view 1, the start time and the obstructions.");
+        "your chosen direction first, and keeps the widest turn that meets the chart and meridian checks. The answer changes with view 1, the start time and the obstructions.");
     turnRow->addWidget(suggest_);
-    form->addRow("Turn per step", turnRow);
+    fields->addRow("Turn per step", turnRow);
     accuracy_ = new QLabel;
     accuracy_->setObjectName("turnAccuracy");
     accuracy_->setWordWrap(true);
@@ -449,7 +461,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         box->setRange(0, max);
         box->setSuffix(" min");
         box->setValue(value);
-        connect(box, &QSpinBox::valueChanged, this, &HorizonDialog::preview);
+        connect(box, &QSpinBox::valueChanged, this, [this] { schedulePlan(); preview(); });
         return box;
     };
     delay_ = minutes(0, 1440);
@@ -500,11 +512,13 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         "Views 2 and 4 check the fit. Allow time for two extra solves.");
     extraForm->addRow(extra_);
     connect(extra_,&QCheckBox::toggled,this,[this](bool on) {
+        const QSignalBlocker block(step_);
         step_->setValue(step_->value()*(on ? 0.5 : 2));
+        schedulePlan();
         preview();
     });
     planLayout->addStretch();
-    start_ = new QPushButton("Start polar alignment");
+    start_ = new QPushButton("Check home and review slews");
     start_->setObjectName("startPolar");
     start_->setAutoDefault(false);
     start_->setMinimumHeight(48);
@@ -517,7 +531,11 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         "You check the start position and approve each slew. Opening it does not move the telescope.");
     planLayout->addWidget(start_);
     connect(start_,&QPushButton::clicked,this,[this] {
-        if (chart_->draft && !delay_->value()) emit startRequested(plan());
+        if (!chart_->draft || delay_->value() || checking_) return;
+        running_ = true;
+        emit startRequested(plan());
+        running_ = false;
+        schedulePlan();
     });
     startReason_ = paragraph();
     startReason_->setObjectName("startPolarReason");
@@ -532,6 +550,13 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         "Polar alignment only uses star fields in the open sky.");
     explain->setObjectName("obstructionsIntro");
     editor->addWidget(explain);
+    visibilityOnly_ = new QCheckBox("This map describes visibility only");
+    visibilityOnly_->setObjectName("visibilityOnly");
+    visibilityOnly_->setChecked(saved->visibilityOnly);
+    editor->addWidget(visibilityOnly_);
+    editor->addWidget(paragraph("Check only if the telescope may travel through hidden sky, including home. "
+        "Leave unchecked if any entry restricts travel. Always verify physical clearance."));
+    connect(visibilityOnly_,&QCheckBox::toggled,this,&HorizonDialog::readDraft);
     editor->addWidget(paragraph("Drag the two blue handles on the chart to the edges of your open view. Then choose "
         "Lower edge and click the chart along a railing or wall top, Upper edge along a roof, or Blocked sectors for "
         "a tree or building that hides everything at those azimuths."));
@@ -648,6 +673,9 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     footer->addWidget(buttons_);
     layout->addLayout(footer);
     installControlHelp(this);
+    debounce_ = new QTimer(this);
+    debounce_->setSingleShot(true);
+    connect(debounce_,&QTimer::timeout,this,&HorizonDialog::pollPlan);
     readDraft();
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &HorizonDialog::preview);
@@ -656,6 +684,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
 
 void HorizonDialog::setEquipment(QString mount, bool connected, bool mountReady, bool live, QString connectDriver)
 {
+    const bool changed = mountReady_ != mountReady;
     mountReady_ = mountReady;
     cameraReady_ = live;
     mountStatus_->setText(statusLight(mountReady,mount));
@@ -664,7 +693,7 @@ void HorizonDialog::setEquipment(QString mount, bool connected, bool mountReady,
     connectMount_->setVisible(!connectDriver.isEmpty());
     connectMount_->setToolTip("Connect through Guiding to "+connectDriver+". This does not start guiding.");
     previewStatus_->setText(statusLight(live,live ? "Live Preview" : "Start idle live camera Preview for measurements"));
-    if (useMount_) useMount_->setEnabled(connected);
+    if (changed && guider_) schedulePlan();
     if (start_) preview();
 }
 
@@ -698,12 +727,129 @@ PolarPlan HorizonDialog::plan() const
         {double(pressure_->value()),double(temperature_->value())}, extra_->isChecked()};
 }
 
-void HorizonDialog::useMountPosition(SkyDirection field)
+void HorizonDialog::editViews()
 {
-    delay_->setValue(0);
-    tabs_->setCurrentIndex(0);
-    azimuth_->setValue(field.azimuth);
-    altitude_->setValue(field.altitude);
+    automatic_ = false;
+    schedulePlan();
+    preview();
+}
+
+void HorizonDialog::schedulePlan()
+{
+    if (!debounce_ || running_) return;
+    // The background task owns only a copy of the draft. Dropping its
+    // future invalidates a stale result without waiting for the worker.
+    debounce_->stop();
+    reading_ = {};
+    search_ = {};
+    home_.reset();
+    choices_ = {};
+    index_ = 0;
+    planIssue_.clear();
+    checking_ = chart_->draft && fromAz_->value() != toAz_->value();
+    recommend_->setText(automatic_ ? "Find another plan" : "Recommend views");
+    recommendation_->setText(checking_ ? "Checking the observing window…" : "Correct the map first.");
+    if (checking_) debounce_->start(220);
+    preview();
+}
+
+void HorizonDialog::pollPlan()
+{
+    using namespace std::chrono;
+    if (!checking_ || running_) return;
+    const auto fail = [this](const QString& issue) {
+        checking_ = false;
+        planIssue_ = issue;
+        recommendation_->setText(issue);
+        preview();
+    };
+    try
+    {
+        if (reading_.valid())
+        {
+            if (reading_.wait_for(0s) != std::future_status::ready) return debounce_->start(50);
+            const auto p = reading_.get();
+            if (!p.setupConnection || p.setupConnection != guider_->status().guide.liveConnection || p.slewing)
+                return fail("Mount connection changed or the mount is moving. Recheck the plan.");
+            if (auto issue = pointingProblem(p,*site_.latitudeDeg,*site_.longitudeDeg,system_clock::now()); !issue.isEmpty())
+                return fail(issue);
+            if (auto issue = poleHomeProblem(p); !issue.isEmpty()) return fail(issue);
+            if (home_)
+            {
+                if (home_->setupConnection != p.setupConnection || home_->pier != p.pier)
+                    return fail("Mount or pointing state changed. Recheck the plan.");
+                checking_ = false;
+                recommendation_->setText(recommendation_->text()+" Driver check passed.");
+                preview();
+                return;
+            }
+            home_ = p;
+        }
+        if (search_.valid())
+        {
+            if (search_.wait_for(0s) != std::future_status::ready) return debounce_->start(50);
+            choices_ = search_.get();
+            if (choices_.views.empty()) return fail(choices_.problem);
+            return checkChoice();
+        }
+        if (guider_ && mountReady_ && !delay_->value() && !home_)
+        {
+            reading_ = guider_->requestPointing();
+            return debounce_->start(50);
+        }
+        if (!automatic_) return checkChoice();
+        const auto start = system_clock::now()+minutes(delay_->value());
+        std::packaged_task<PolarChoices()> task([draft=plan(),start,hour=home_ ? home_->hourAngleDeg : std::nullopt] {
+            return recommendedPolarViews(draft,start,hour);
+        });
+        search_ = task.get_future();
+        QThreadPool::globalInstance()->start([job=std::move(task)]() mutable { job(); });
+        debounce_->start(50);
+    }
+    catch (const PredictedFlip& e)
+    {
+        if (automatic_ && ++index_ < choices_.views.size()) return checkChoice();
+        fail(QString::fromUtf8(e.what()));
+    }
+    catch (const std::exception& e) { fail(QString::fromUtf8(e.what())); }
+}
+
+void HorizonDialog::checkChoice()
+{
+    checking_ = false;
+    planIssue_.clear();
+    QString summary = "Manual views.";
+    if (automatic_)
+    {
+        const auto choice = choices_.views.at(index_);
+        const QSignalBlocker az(azimuth_), alt(altitude_), step(step_), turn(turn_);
+        azimuth_->setValue(choice.first.azimuth);
+        altitude_->setValue(choice.first.altitude);
+        step_->setValue(std::abs(choice.step));
+        turn_->setCurrentIndex(choice.step > 0 ? 0 : 1);
+        summary = QString("%1 views · %2° %3 per turn. Nearest planned field is %4° from the meridian.")
+            .arg(plan().views()).arg(std::abs(choice.step)).arg(choice.step > 0 ? "west" : "east")
+            .arg(choice.meridianDistance,0,'f',1);
+    }
+    recommendation_->setText(summary);
+    if (home_)
+    {
+        const auto draft = plan();
+        const auto departure = checkedPolarDeparture(draft,*home_,std::chrono::system_clock::now());
+        if (!departure.problem.isEmpty())
+        {
+            planIssue_ = departure.problem;
+            recommendation_->setText(planIssue_);
+        }
+        else
+        {
+            checking_ = true;
+            reading_ = guider_->requestPointing(polarPrediction(draft,*home_,departure));
+            debounce_->start(50);
+        }
+    }
+    else recommendation_->setText(summary+" Provisional until checked with the mount.");
+    preview();
 }
 
 void HorizonDialog::readDraft()
@@ -715,6 +861,7 @@ void HorizonDialog::readDraft()
     {
         chart_->draft->fromAz = fromAz_->value();
         chart_->draft->toAz = toAz_->value();
+        chart_->draft->visibilityOnly = visibilityOnly_->isChecked();
     }
     auto* save = buttons_->button(QDialogButtonBox::Save);
     save->setText("Save obstructions");
@@ -726,6 +873,7 @@ void HorizonDialog::readDraft()
         bodies_->clear();
         chart_->update();
     }
+    schedulePlan();
     preview();
 }
 
@@ -738,6 +886,7 @@ QString HorizonDialog::planKey() const
 void HorizonDialog::widestTurn()
 {
     if (!chart_->draft) return;
+    editViews();
     const auto start = std::chrono::system_clock::now()+std::chrono::minutes(delay_->value());
     auto trial = plan();
     const double divisor = trial.extraChecks ? 2 : 1;
@@ -758,7 +907,7 @@ void HorizonDialog::widestTurn()
         step_->setValue(std::abs(*found));
         const int angle = qRound(std::abs(*found)*divisor);
         if (angle >= 45)
-            note = name(*found)+" is the widest turn SeleneWatch plans, and the whole route stays in open sky.";
+            note = name(*found)+" is the widest turn SeleneWatch plans, and passes the chart checks.";
         else
         {
             trial.step = std::copysign((angle+1)/divisor,*found);
@@ -780,6 +929,7 @@ void HorizonDialog::preview()
     time_->setText("Start    " + utc.toLocalTime().toString(format) + " local     /     " + utc.toString(format) + " UTC");
     const bool usable = chart_->draft && fromAz_->value() != toAz_->value();
     suggest_->setEnabled(usable);
+    recommend_->setEnabled(usable && !checking_);
     if (!noted_.isEmpty() && noted_ != planKey())
     {
         noted_.clear();
@@ -791,7 +941,7 @@ void HorizonDialog::preview()
         : !solverReady_ ? "Configure plate solving first."
         : !mountReady_ ? "Connect the mount in Guiding, unparked and tracking."
         : !cameraReady_ ? "Start live camera Preview."
-        : QString{};
+        : checking_ ? "Checking the plan…" : planIssue_;
     if (!chart_->draft)
     {
         start_->setEnabled(false);
@@ -841,9 +991,11 @@ void HorizonDialog::preview()
     bodies_->setText("Moon: "+moon.toHtmlEscaped()+" · Sun: "+sun);
     message_->setText(horizon.fromAz == horizon.toAz ? "Separate the two azimuth limits or choose All."
         : trial.daylight ? "Sun above the horizon during this plan. Choose a later start."
-        : obstructed ? "Try another view 1, RA direction or Widest clear turn."
+        : obstructed ? "Try Find another plan or adjust the views."
         : horizon.lower.empty() && horizon.upper.empty() && horizon.sectors.empty() && horizon.fromAz == 0 && horizon.toAz == 360
             ? "No obstructions entered. Check the actual view."
+        : horizon.visibilityOnly && !blockedReason(horizon,poleHomeField(plan(),0)).isEmpty()
+            ? "Home is outside the observing window. The first exposure is at View 1."
             : "Every planned view is in open sky.");
     if (reason.isEmpty())
     {
@@ -860,6 +1012,7 @@ void HorizonDialog::chartClick(SkyDirection point)
 {
     if (!tabs_->currentIndex())
     {
+        manual_->setExpanded(true);
         azimuth_->setValue(point.azimuth);
         altitude_->setValue(point.altitude);
         return;

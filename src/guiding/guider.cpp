@@ -171,9 +171,10 @@ void Guider::requestCalibration()
     wake_.notify_one();
 }
 
-std::future<MountPointing> Guider::requestPointing()
+std::future<MountPointing> Guider::requestPointing(std::optional<SetupPrediction> prediction)
 {
     std::lock_guard lock(mutex_);
+    requests_.prediction = prediction;
     auto result = requests_.pointing.emplace().get_future();
     wake_.notify_one();
     return result;
@@ -647,7 +648,8 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
         const double target = std::fmod(origin.raDeg-step+360.,360.);
         const double targetDec = departure.value_or(origin.decDeg);
         const auto side = mountCall([&] { return motion->destinationSide(target,targetDec); });
-        if (side != origin.pier) return {State::Refused,"Unknown destination side or possible flip."};
+        if (side == PierSide::Unknown) return {State::Refused,"Destination pier prediction unavailable. Check the driver."};
+        if (side != origin.pier) return {State::Refused,"Driver predicts a meridian flip. Review the plan again."};
         const auto start = steady_clock::now();
         if (start-request.submitted > 3s || interrupted(0ms) ||
             !pointingProblem(approved,approved.latitude,approved.longitude,system_clock::now()).isEmpty())
@@ -755,7 +757,28 @@ void Guider::handleMountRequests(Requests& requests, bool recording)
             if (!mount_ || recording || mode_ != GuideMode::Idle || pulseInFlight_ || requests.connect ||
                 requests.disconnect || requests.calibrate || requests.guide || requests.stopTracking)
                 throw std::runtime_error("Connect an idle mount and stop guiding first.");
-            requests.pointing->set_value(readPointing());
+            const auto p = readPointing();
+            if (requests.prediction)
+            {
+                const auto& query = *requests.prediction;
+                auto* motion = mount_->liveMotion();
+                if (!motion || !query.connection || query.connection != p.setupConnection || p.slewing ||
+                    motionUnknown_ || p.pier == PierSide::Unknown || !p.hourAngleDeg)
+                    throw std::runtime_error("Cannot predict the move. Check the live connection and home readings.");
+                if (p.pier != PierSide::NotApplicable)
+                {
+                    for (int i = 0; i < query.views; ++i)
+                    {
+                        const double target = std::fmod(p.raDeg+*p.hourAngleDeg-query.firstHour-i*query.westStep+720.,360.);
+                        const auto side = mountCall([&] { return motion->destinationSide(target,query.declination); });
+                        const auto view = "View "+std::to_string(i+1);
+                        if (side == PierSide::Unknown)
+                            throw std::runtime_error(view+" has no ASCOM pier prediction. Check the driver.");
+                        if (side != p.pier) throw PredictedFlip(view+" would cause a meridian flip. Choose another plan.");
+                    }
+                }
+            }
+            requests.pointing->set_value(p);
         }
         catch (...)
         {
@@ -1090,6 +1113,7 @@ void Guider::run(std::stop_token stopToken)
             requests.connect = std::exchange(requests_.connect, std::nullopt);
             requests.disconnect = std::exchange(requests_.disconnect, false);
             requests.pointing = std::exchange(requests_.pointing, std::nullopt);
+            requests.prediction = std::exchange(requests_.prediction, std::nullopt);
             requests.setup = std::exchange(requests_.setup, std::nullopt);
             requests.simulator = std::exchange(requests_.simulator, std::nullopt);
             requests.calibrate = std::exchange(requests_.calibrate, false);

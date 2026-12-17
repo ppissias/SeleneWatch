@@ -50,6 +50,9 @@ private:
     std::optional<PolarSequence::State> last_;
     std::future<QString> link_;
     std::future<MountPointing> reading_;
+    std::optional<SetupPrediction> prediction_;
+    std::optional<MountPointing> goodHome_;
+    bool discardReading_ = false, loggedHome_ = false;
     std::uint64_t connection_ = 0;
     bool closing_ = false, releasing_ = false, ready_ = false, done_ = false;
     std::chrono::steady_clock::time_point nextRead_{}, exposure_{};
@@ -58,6 +61,7 @@ private:
     QPlainTextEdit* log_;
     QPushButton *action_, *stop_, *back_;
     QCheckBox *confirm_, *each_, *miss_;
-    QCheckBox *atFirst_ = nullptr, *limits_ = nullptr, *focus_ = nullptr;
+    QPushButton* recheck_ = nullptr;
+    QCheckBox *limits_ = nullptr, *focus_ = nullptr;
     QTimer* timer_;
 };

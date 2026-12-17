@@ -40,7 +40,6 @@ class QButtonGroup;
 class QCheckBox;
 class QDialog;
 class PlateSolveDialog;
-class HorizonDialog;
 struct PolarCapture;
 struct PolarPlan;
 class QCloseEvent;
@@ -429,7 +428,6 @@ private:
     void showLatestFrame();
     void solvePreview(const PlateSolveSettings& settings, QWidget* parent, PolarCapture* capture = nullptr);
     void runPolarAlignment(const PolarPlan& plan, QWidget* parent);
-    void readMountPosition(HorizonDialog& planner);
     void openPolarAlignment();
     void configurePlateSolving(QWidget* parent);
     ObservingSite site_;
