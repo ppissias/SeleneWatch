@@ -15,6 +15,8 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-73 — Measure an area: a histogram for a box you draw, and the Moon's phase](#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase) | Read the earthshine, sunlit terrain or sky level on the area that matters, in every mode, without changing what the camera records | Proposed |
 | [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate flashes, test moving shadows and investigate both Sky watches | Flash and shadow comparisons recorded, field checks and Sky work open |
 | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Phase 4 in progress. Tracking-aware feedback and the automatic planner and live assistant (Feature-82) available. Physical movement, field trials and Moon pointing open |
+| [Feature-85 — Moon / Sun shadows watch: frame-edge artifacts, the weak motion pass and two report fixes](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Stop frame-border and newly exposed strip false triggers, rein in the experimental weak motion pass, and fix the guiding lock statistics in nightly reports | Proposed |
+| [Feature-86 — Reports: one top-level report, every finding one click from its evidence](#feature-86--reports-one-top-level-report-every-finding-one-click-from-its-evidence) | Simplify report navigation: one top-level report per run, an overview and thumbnails on every finding, every deeper item one click away in a new tab | Proposed |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -875,6 +877,135 @@ The overall approach is sound. Three solves around the mechanical RA axis suit a
 8. **Minor boundary point.** `PolarTurn` and `pointingProblem` interpret mount readings and are used by MainWindow and the alignment dialog. They live in [polar_rehearsal_dialog.cpp](src/ui/polar_rehearsal_dialog.cpp). Under [DEVELOPER.md design rule 2](DEVELOPER.md#1-principles-and-design-rules) they belong beside [polar_alignment.cpp](src/sky/polar_alignment.cpp).
 
 Suggested tests: noise and slip injection for items 1 to 3 in `polar_alignment_tests.cpp`, with tolerances based on the reported uncertainty. The current fixtures have no noise.
+
+## Feature-85 — Moon / Sun shadows watch: frame-edge artifacts, the weak motion pass and two report fixes
+
+*Proposed on 17 December 2026 after reviewing the 16 December 2026 time-lapse transit watch report (`captures/timelapses/20261216-184356-436/transits/`) and all 49 saved clips frame by frame. No code has been changed.*
+
+### What the night showed
+
+The **Moon (or Sun) shadows** watch ran inside a Moon time-lapse from Glyfada on 16 December 2026, 18:43:56–20:37:22 UTC: ZWO ASI120MM Mini, 3000 µs, gain 9, 1280 × 960, 1.289″/px. Monitoring covered 81.6 min in 114 intervals of about 43 s, with the ~15 s time-lapse burst pausing the watch each minute. The settings were K = 11.9 σ, minimum 8 px, one-frame confirmation, 2 s reference, stabilization on, **Enhanced shadows on** and **lunar artifacts kept**. The report showed 49 events in 49 clips (35 brief, 12 other, 2 moving), 186 triggers, all darkenings.
+
+Checking all 49 clips (11,779 frames, about 6.6 min of footage) against the trigger journal, the event metadata and the guiding log found no crossing, flash or other real event. The 186 triggers are two kinds of false positive:
+
+| Trigger | Count | Events | Where |
+| --- | ---: | ---: | --- |
+| Newly exposed strip (`fresh_reference=yes`) | 87 | 2 | outer 20–30 px band of the right and top edge, 20:27:44.603 and 20:28:48.151 |
+| Frame-border row or column, not flagged fresh | 53 | 14 | 1-px-thick boxes on row y=0–1, column x=1279 or x=0 (one at x=1277), 11–54 σ |
+| Lunar surface: single-frame crater-shadow flicker | 46 | 35 | interior; 42 from the Enhanced shadows motion pass, 4 from the standard pass |
+
+Of the 49 events, 33 hold only lunar-surface flickers, 12 only border triggers, 2 a mix of border and flicker (18:54:20.882 and 19:21:18.898), and 2 the newly exposed strips.
+
+What the frames show:
+
+- **Lunar-surface triggers (46).** Every one is a one-frame darkening on a crater shadow. The peak pixel lies at the 98th–99th percentile of the local brightness gradient; the box mean dips 5–25 ADU for one frame and recovers the next (18:46:33.382: 107 → 83 → 95 ADU); the terrain moved 1.9 px (median; up to 5.4 px) between the trigger frame and its neighbours. No object moves across the surface.
+- **Frame-edge triggers (140).** Raw frames show ordinary terrain up to the edge. The trigger frames coincide with a change of the stabilizer's sub-pixel shift; the signed difference is the whole frame resampling. The 87 fresh ones are already tagged "Newly exposed strip" and are rejected when lunar artifact filtering is on. The 53 border ones carry no tag and `followsLunarLimb()` does not look for the frame edge, so the lunar filter would not remove them either.
+- **The two moving events are chains of unrelated seeing flickers.** At 19:18:54.921 three triggers at (219,323), (830,133) and (915,92): 638.5 px in 1.136 s (562 px/s, −17°) then 93.5 px in 0.067 s (1395 px/s, −26°). At 19:21:18.898 the first two triggers, (400,0) and (720,1), lie on the top frame row (35 and 11 σ) and the third, (977,47), is a shadow dip; the frame-to-frame shift at that moment was 0.0 px. Both chains pass `fitStraightLine`'s Moon rules with three points: the steady-motion tolerance is 20% of the line length (21.7 px of 146 allowed, 15.5 px of 116), and the motion pass allows the second step to be 0.4–2.5× the first.
+- **Guiding.** 984 guide pulses of 3 s in 81.6 min; the pulse-and-settle window covered 52% of monitored time, and 157 of 186 triggers (84%) fell inside one. The guide offset ranged dx −82.9…−14.6 px (median −40.4) and dy −53.0…+19.6 px (median −10.5); the raw frame drifted about 0.15 px per frame (≈ 4.5 px/s) in the clips measured.
+- **Independent scan.** A frame-by-frame scan of all 49 clips for bright and dark transients, including the dark sky and terminator, found only recurring shimmer on fixed terrain (bright crater rims near (500,247) and (1030,555), terminator edges near (1025,557) and (496,328)). A lunar flash would be a brightening and is not a candidate of this watch; none was found either.
+
+### 1. Frame-border patches must not become candidates
+
+**Problem.** `ShiftedView` in [flash_detector.cpp](src/detection/flash_detector.cpp) samples the frame at the stabilizer's shift and defines a valid interpolation area. The only guard on the border is `freshReference` (`referenceAge_[peakAt] < starWarmup`, about 1 s from `referenceWarmupFrames()`). Once a border strip has aged past that it is no longer flagged, although the outermost row or column is the interpolated boundary of the stabilized view and changes with the sub-pixel shift. `followsLunarLimb()` in [lunar_limb.cpp](src/detection/lunar_limb.cpp) recognises a retreating lunar limb arc only. So border patches fire as 11–54 σ candidates on both the filter-off and filter-on paths. On this night 10 patches along row 0 fired in one frame (19:33:22.897) and 4 along column 1279 in one frame (18:54:20.882); examples are boxes `(210,0,12,1)`, `(1279,174,1,10)` and `(0,75,1,9)`.
+
+- **Fix:** do not admit patches that touch the outer 1–2 rows or columns of the stabilized view while stabilization is on, or mark them like `freshReference` (for example `frame_edge=yes`) and reject them when lunar artifact filtering is on. As the source fix, include the boundary ring of the valid area (`view.rxMin`, `rxMax`, `ryMin`, `ryMax` inset by one pixel) in the strip handling so its `referenceAge_` restarts whenever the shift's integer part moves the boundary.
+- **Test:** a drifting stabilized series over sharp terrain at the frame edge produces no frame-edge candidate, while a real darkening a few pixels inside the frame still triggers; replaying the 16 December clips produces none of the 53 border triggers.
+
+### 2. Keep lunar artifacts is the default; turn the filter on for this watch
+
+`DetectionSettings::filterLunarArtifacts` in [detection_settings.h](src/detection/detection_settings.h) defaults to false ("keeps and labels"), and the night ran with `lunar_artifacts=keep`. With filtering on, a standard trigger with `freshReference || limbMotion` is rejected before admission ([flash_detector.cpp](src/detection/flash_detector.cpp), the `if (settings_.filterLunarArtifacts)` block), and the motion pass already skips fresh pixels. [shadow-motion.md](docs/shadow-motion.md) records that the filter preserved both real ISS crossings. On this night it removes the 87 fresh-strip triggers and the two events they form (20:27:44.603 and 20:28:48.151) and nothing else.
+
+- **Proposal (maintainer decision):** make "discard" the default for a new Moon / Shadows watch configuration, or keep "keep and label" as the default and have the report say plainly at the top of Events when artifacts are being kept, with one link to the setting. Leave existing saved settings as they are.
+- **Test:** the 16 December strip clips with the filter on produce no trigger; a marked darkening in the same frames is still recovered.
+
+### 3. The Enhanced shadows motion pass is too sensitive at K = 6, 6 px
+
+The pass (`DetectionSettings::kMotionSigma = 6`, `kMotionMinPixels = 6`; `ShadowMotion::matches` in [shadow_motion.cpp](src/detection/shadow_motion.cpp)) needs three consecutive locked frames of weak dark patches: each step 12–400 px, the second 0.4–2.5× the first, a turn of at most 15°, the two step lengths within 16 px (the 8 px midpoint test), areas within a factor of 4, boxes up to 96 px. The trigger is the third frame. On this night it fired 48 times in 81.6 min (about one every 100 s): 42 were interior crater-shadow flickers forming 33 events, 5 were on the frame border and 1 was near it. The control sets in [shadow-motion.md](docs/shadow-motion.md) totalled 171 usable seconds; this night gives the rate on a real Moon in ordinary seeing.
+
+- **Proposal, in order of effect (maintainer decision on the values):**
+  - Raise the weak pass to about K = 8–10 and 10–12 minimum pixels, or keep K = 6 and require the patch on a fourth frame (a four-frame path).
+  - Reject weak patches whose peak lies on a strong terrain gradient (the 16 December lunar-surface triggers sat at the 98th–99th percentile of the local gradient), or whose frame-minus-reference is a dark/bright dipole: an edge that moved or sharpened, not an absorbing object.
+  - Keep the step speed consistent from frame to frame, for example each step 0.7–1.4× the previous one instead of 0.4–2.5×.
+- **Moving group.** `fitStraightLine` in [clip_groups.cpp](src/recording/clip_groups.cpp) accepts the two "moving" events of three triggers each because the Moon's steady-motion allowance is 20% of the line length (`kMaxUnsteadyShare`) and the offset tolerance 5% (`kTrackTolerance`). For the Moon require at least four triggers (or at least 0.2 s across four frames) and check each consecutive pair's speed against the steady fit within a fixed allowance, for example 20–25% of the fitted speed. The border fix above alone removes the 19:21:18.898 chain (its first two triggers are border ones); the speed rule removes 19:18:54.921.
+- **Test:** a regression fixture of the 16 December interior clips and the two moving clips yields no moving event and no Enhanced shadows trigger after the change, while a synthetic steady crossing on four or more frames at the same speeds is still recovered.
+
+### 4. Report bug: Lock coverage reads 0.0% when guiding is locked
+
+The report's Guiding section reads "Lock coverage 0.0% (0 locked, 6782 lost)" for this night, while all 6,782 `guide_offset` lines in `guiding.txt` say `state="locked" … valid=yes`. `lockStateName()` in [lock_tracker.cpp](src/guiding/lock_tracker.cpp) writes "locked", [guider.cpp](src/guiding/guider.cpp) writes that into the log, and `parseOffset` in [nightly_report.cpp](src/recording/nightly_report.cpp) accepts only `state == "Locked"` (capital L). Every sample is therefore counted as lost, the lock-coverage line warns, and the RMS and peak-excursion rows (inside `if (guiding.validSamples > 0)`) are left out altogether.
+
+- **Fix:** compare against `lockStateName(LockState::Locked)`, or drop the state test because `valid=yes` already carries the verdict. Add a unit test with `state="locked" valid=yes`, `state="locked" valid=no` and lost states; the 16 December `guiding.txt` must give 100% (6,782 of 6,782) and show the RMS and peak values.
+
+### 5. Let the report say what the weak pass and the mount tags measured
+
+- **Motion-pass triggers.** 29 of the 35 brief events were one-frame cards ("the overview saw activity on 1 frame") produced by a three-frame path. For a `shadow_method=motion` trigger show the path's three frames and the measured speed (for example "Path frames 350170 → 350171 → 350172, about 47 px per frame"), so a weak motion hit is not read like a single-frame flash.
+- **Guide pulse.** The `during_mount_correction` tag appears on 157 of 186 triggers while pulse windows cover 52% of the monitored time: enriched (84% against 52%), but not discriminating. Prefer the measured value in the trigger line: the stabilizer shift at the trigger and how it changed from the previous frame. Keep the tag as a secondary note.
+- **Detector context.** Show the shift and `sensor_offset` of each trigger, and the artifact labels, next to the measurements; today they are only in `event.txt`.
+
+### Acceptance
+
+- On a replay of the 16 December 2026 `transits` watch with the fixes, no frame-border or newly-exposed-strip triggers, no `moving` events, and the only remaining events are the standard-pass lunar-surface triggers: 18:54:26.732 (1245,333), 19:19:31.960 (984,254) and 19:39:26.769 (845,131 and 874,167) — 4 triggers in 3 events.
+- A unit test of the report writer with the 16 December `guiding.txt` shows 100% lock coverage (6,782 of 6,782 locked) and the RMS and peak-excursion rows.
+- Tests as listed under items 1–3. The new values for the motion pass and the moving-group rule are decided by the maintainer before implementation.
+
+## Feature-86 — Reports: one top-level report, every finding one click from its evidence
+
+*Proposed on 17 December 2026 from the observer's review of the overnight reports. It changes the report pages, their links and their presentation only; every measurement, image and recording stays as it is.*
+
+### Where the depth is today
+
+- **Nightly report** (`report.html`, for Moon, Moon / Sun shadows, Sky and the time-lapse transit watch). It has sections — Setup & configuration, Coverage, Events, Guiding, Time-lapse, Recordings, Source files — and one card per event. A card's details sit in folds (triggers & measurements, Frame comparisons, Play preview, flash links) and its links leave for single files (Overview, Difference image, Clip metadata, comparison images, Open SER). A flash event's full evidence is a second page, `flash-N.html`, with its own sections (Trigger frame, Flash evidence, Light curve, Lunar position, Measured summary) and a back-link "← Nightly report"; the card links to that page twice (the sheet, and `#evidence`).
+- **Batch scan** (`batch_report.html`). The top page lists recordings; a recording's name opens `recording-reports/<id>.html`, which holds the recording's table, auto-tune rows and candidates table and links "Open evidence report" to the watch's `report.html`, which then holds the event cards. The findings and their pictures are three pages down, with "Back to batch report" links to climb up again.
+- **Meteor review** is a standalone gallery whose cards link to `00_overview.png`, `event.txt` and `event.ser` only.
+- **Links that leave the report.** The overview picture and the file links open in a new tab (`target="_blank" rel="noopener"`), but the frame-comparison images, the `#evidence` sheet link, the "← Nightly report" link and the meteor-review links open in the same tab, so the reader loses the report.
+
+### The rule
+
+1. **One top-level report per run**, the page the app opens or the observer double-clicks today: a monitoring session's `report.html` (any watch, including the time-lapse transit watch), a CLI batch's `batch_report.html`, or a meteor-review page. Nothing that holds findings exists only below another page.
+2. **Every finding is a card on that page** with the same anatomy in every report type: title and time, group badge and tags, the overview picture, a row of thumbnails, the measurements and the direct links.
+3. **Every item of evidence is one click from the card and opens in a new tab.** The top report stays in its tab; the reader never has to navigate back. In-page anchors (section menu, filters, jumps to a card) stay in the same tab. Every link to another page or file gets `target="_blank" rel="noopener"` from one shared helper; `selenewatch:open` / `selenewatch:show` links keep opening the file in its program as today.
+4. **At most one level down.** Level 1 is the top report. Level 2 is a clip file (overview, baseline, peak, difference, a frame comparison, the preview GIF), the clip's SER or metadata, a flash candidate worksheet (`flash-N.html`), or a recording's evidence report. Nothing at level 2 leads to a third page; the flash worksheet's sections are anchors within itself.
+
+### The finding card
+
+The same arrangement everywhere (Moon flashes, Moon / Sun shadows, Sky, time-lapse transit watch, meteor review, batch recordings):
+
+- **Overview:** the card's picture opens the full `00_overview.png` in a new tab, as now. Beside it the facts, group badge and tags, as now.
+- **Thumbnails:** a row of small previews with captions, each a direct link to that item in a new tab: Overview · Baseline (`01_baseline.png`) · Event peak (`02_event_peak.png`) · Difference (`03_diff_annotated.png`) · one for each frame comparison (`comparison-<frame>.png`, captioned with its frame) · Preview GIF (`04_event_preview.gif`, played in the new tab) · Flash candidate (`flash-1.html`, and its sections) · any other per-clip evidence page. An item whose file does not exist is left out. Each trigger row links to its own comparison image (by its trigger frame index) and to the worksheet's trigger anchor. When a clip has many comparisons, the first six are shown as thumbnails and the rest follow inside the card (an inline expander, not another page).
+- **Links line:** Overview · Open SER · Show in folder · Clip metadata · Difference image · the flash candidate pages and their `#evidence` and `#lightcurve` anchors — one row, all new tabs.
+- **Measurements:** the trigger list stays in the card (folded as today), with the context that is now only in `event.txt`: the stabilizer shift at the trigger, whether it fell in a mount correction, and the detector's threshold and pass (standard or Enhanced shadows motion). Artifact tags ("Newly exposed strip", "Enhanced shadow (motion)", the new frame-edge tag of Feature-85) are shown as tags.
+- **Thumbnails are display copies.** Generate them at report write time beside the clips (`thumbs/`, longest side about 320 px, a few tens of KB each) so a 49-event night does not load tens of MB of overviews; they are derived display files, never replacing or altering the originals, and their alt text says "preview". The originals stay linked as today.
+
+### Additional information on the top report
+
+- **Findings index** before the cards: one compact table of all events — time (UTC), group badge, strongest σ, pixels, triggers, clips, tags — each row jumping to its card in the same tab. The existing filter row, group filters and event-time ruler stay, and the selected filter and position are kept in the address hash so refresh and Back restore them (as Feature-83 did for the flash filters).
+- **Evidence summary** on each card: what was saved for the clip — frames, duration, complete or partial, and the list of files with their sizes — so a reader knows what exists before clicking.
+- **Coverage** stays at the top; the ruler keeps linking to cards, and the monitoring gaps and pause reasons stay listed beside it.
+- **Per-trigger picture:** the comparison thumbnails and the trigger rows are tied by frame index, so each trigger in a multi-trigger event has its own picture one click away.
+
+### Batch report
+
+- `batch_report.html` becomes the top-level report for a scan. Settings and summary stay at the top; then one section per recording with its status, frames, K, auto-tune rows and — in full mode, where clips exist — its finding cards with the same overview and thumbnails as the nightly report. A recording's "Open evidence report" link and its source-file links stay on its row, opened in new tabs.
+- `recording-reports/<id>.html` is no longer a step to reach findings: either removed, or kept only as a compact recording-details page linked directly from the batch report (new tab). The batch's "Detected candidates" table and the per-recording table stop duplicating each other; in full mode the cards carry the findings.
+- No "Back to batch report" is needed when the batch report remains in its tab.
+
+### Flash candidate worksheets and meteor review
+
+- `flash-N.html` stays one self-contained page. Its sections stay anchors (Trigger frame, Flash evidence, Light curve, Lunar position, Measured summary), and the card's thumbnails and links reach each of them directly in a new tab. The "← Nightly report" link, if kept for a worksheet opened directly from disk, opens the report in a new tab too.
+- The meteor review uses the same card and thumbnail layout (overview, thumbnail, decision and measurements, links to overview, SER, metadata, GIF); its groups and counts stay.
+
+### What does not change
+
+All evidence files and their formats; the detector and its settings; the report file names and locations (`report.html`, `batch_report.html`, `flash-N.html`, `recording-reports/`); the offline, network-free pages; the filters, GIF toggles, `selenewatch:` links, measurements and warnings already in the reports.
+
+### Acceptance
+
+- A test over generated reports of every type (Moon flashes, Moon / Sun shadows, Sky, transit watch, batch full and scan-only, meteor review) asserts that every `<a href>` that is not an in-page `#anchor` has `target="_blank"` and `rel="noopener"`.
+- On a Moon-flash and a shadows night, each event card shows the overview and one thumbnail per existing evidence image (baseline, peak, difference, each comparison, preview, flash candidate), each opening that item in a new tab; the comparison images and sheet anchors no longer open in the report's tab.
+- From `batch_report.html`, every finding's overview and each of its evidence items is reachable in one click (new tab); `recording-reports/<id>.html` is not needed to reach a finding or its evidence.
+- A flash candidate worksheet opened from a card's thumbnail shows the linked section; its back link, when present, opens the nightly report in a new tab.
+- The meteor review shows the same card and thumbnail structure.
+- A large night (49 events, 49 clips) loads with generated thumbnails; report size and load time are measured before and after (target: HTML under 5 MB, thumbnails lazy-loaded, under 60 KB each).
+- No measurement, file link, filter, GIF control or `selenewatch:` link present before is missing after.
 
 ## Ideas not yet proposed
 
