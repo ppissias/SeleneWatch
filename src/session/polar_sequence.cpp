@@ -15,15 +15,17 @@ SkyDirection direction(const MountPointing& p)
 }
 } // namespace
 
-PolarDeparture checkedPolarDeparture(const PolarPlan& plan, const MountPointing& p, system_clock::time_point now)
+PolarDeparture checkedPolarDeparture(const PolarPlan& plan, const MountPointing& p, system_clock::time_point now,
+    const MountPointing* verifiedHome)
 {
     if (auto issue = pointingProblem(p,plan.latitude,plan.longitude,now); !issue.isEmpty()) return {issue};
-    if (auto issue = poleHomeProblem(p); !issue.isEmpty()) return {issue};
+    bool tracked = false;
+    if (auto issue = homeProblem(p,verifiedHome,&tracked); !issue.isEmpty()) return {issue};
     const double distance = polarFieldDistance(poleHomeField(plan,0),direction(p));
     if (distance > 0.5)
-        return {QString("Mount is %1° from pole home. Expected within 0.5°. Check home at the controller.")
-            .arg(distance,0,'f',3)};
-    return polarDeparture(plan,*p.hourAngleDeg,now);
+        return {QString("Mount is %1° from pole home. Expected within 0.5°. Return the mount to pole home on the "
+                        "controller, then press Check home again.").arg(distance,0,'f',3)};
+    return polarDeparture(plan,*p.hourAngleDeg,now,tracked);
 }
 
 SetupPrediction polarPrediction(const PolarPlan& plan, const MountPointing& p, const PolarDeparture& departure)
@@ -31,9 +33,10 @@ SetupPrediction polarPrediction(const PolarPlan& plan, const MountPointing& p, c
     return {p.setupConnection,*p.hourAngleDeg+departure.westDeg,departure.decDeg,plan.step,int(plan.views())};
 }
 
-PolarSequence::PolarSequence(Guider& guider, PolarPlan plan, bool askEach, std::uint64_t liveConnection)
+PolarSequence::PolarSequence(Guider& guider, PolarPlan plan, bool askEach, std::uint64_t liveConnection,
+    std::optional<MountPointing> verifiedHome)
     : guider_(guider), plan_(std::move(plan)), askEach_(askEach || liveConnection),
-      liveConnection_(liveConnection), connection_(liveConnection)
+      liveConnection_(liveConnection), verifiedHome_(std::move(verifiedHome)), connection_(liveConnection)
 {
 }
 
@@ -169,9 +172,9 @@ void PolarSequence::checked(const MountPointing& p)
     destination_ = nextPolarField(plan_,samples_,now);
     if (samples_.empty())
     {
-        const auto approach = checkedPolarDeparture(plan_,p,now);
+        const auto approach = checkedPolarDeparture(plan_,p,now,verifiedHome_ ? &*verifiedHome_ : nullptr);
         if (!approach.problem.isEmpty()) return fail(approach.problem);
-        move_ = guider_.requestSetupDeparture(p,approach.westDeg,approach.decDeg,liveConnection_);
+        move_ = guider_.requestSetupDeparture(p,approach.westDeg,approach.decDeg,liveConnection_,verifiedHome_);
     }
     else
     {

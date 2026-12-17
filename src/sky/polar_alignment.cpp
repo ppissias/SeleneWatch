@@ -266,9 +266,9 @@ double polarFieldDistance(SkyDirection a, SkyDirection b)
     return separation(local(a),local(b));
 }
 
-PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time now)
+PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time now, bool homeTracked)
 {
-    if (!(std::abs(std::abs(hourAngleDeg)-90) <= 1))
+    if (!homeTracked && !(std::abs(std::abs(hourAngleDeg)-90) <= 1))
         return {QString("Home hour angle %1° must be within 1° of ±90°.").arg(hourAngleDeg)};
     QStringList errors;
     if (!(plan.first.azimuth >= 0 && plan.first.azimuth <= 360))
@@ -314,7 +314,7 @@ PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time n
                     .arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1).arg(issue)};
         }
     }
-    return {{},step,dec};
+    return {{},step,dec,homeTracked};
 }
 
 QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double step, Time start, seconds duration)

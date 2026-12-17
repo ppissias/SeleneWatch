@@ -36,12 +36,21 @@ struct Script
     std::atomic<int> sent{}, aborted{}, disconnected{}, pulses{}, checking{};
     std::atomic<int> flipAt{}, unknownAt{};
     double target = 0;
+    // Extra hour angle at pole home and the views, as sidereal tracking
+    // advances the driver's reading while waiting at home.
+    double driftDeg = 0;
     // Choose local midnight so scripted tests work in daylight too.
     double longitude = std::remainder(-duration<double>(system_clock::now().time_since_epoch()).count()/240,360.);
     bool sequence() const { return fault == Sequence || fault == LeavingHome; }
     // A physical driver chosen in Guiding: live setup access only. A polar
     // (fork or wedge) mount reports no German pier side. Set before connect.
-    bool live = false, polarMount = false, atFirstField = false, noHourAngle = false;
+    bool live = false, polarMount = false, noHourAngle = false;
+    // Sequence home and field geometry with a fault other than the two above.
+    bool sequenceFields = false;
+    // The driver cannot predict destination pier sides at all.
+    bool noPrediction = false;
+    // Driver reads fail while set.
+    bool failReads = false;
 };
 
 // Scripted COM substitute. Only the guide thread may read or mutate its
@@ -63,6 +72,7 @@ public:
     PierSide destinationSide(double,double) override
     {
         const int check = ++script_.checking;
+        if (script_.noPrediction) return PierSide::Unknown;
         if (check == script_.flipAt) return PierSide::West;
         if (check == script_.unknownAt) return PierSide::Unknown;
         if (script_.fault == Script::SlowCheck) std::this_thread::sleep_for(300ms);
@@ -71,7 +81,7 @@ public:
     }
     void slewAsync(double raDeg,double decDeg) override
     {
-        if (std::abs(decDeg-(script_.sequence() ? 50 : 20)) > 1e-6)
+        if (std::abs(decDeg-(script_.sequence() || script_.sequenceFields ? 50 : 20)) > 1e-6)
             throw std::runtime_error("Unexpected declination.");
         script_.target = raDeg;
         ++script_.sent;
@@ -97,16 +107,17 @@ public:
     }
     std::optional<MountPointing> pointing() override
     {
+        if (script_.failReads) throw std::runtime_error("Mount read failed.");
         auto p = origin();
-        if (script_.sequence())
+        if (script_.sequence() || script_.sequenceFields)
         {
             p.latitude = 40;
             p.longitude = script_.longitude;
-            // Pole home at hour angle -90, or already at view 1 (-70).
-            const bool home = !script_.sent && !script_.atFirstField;
-            p.raDeg = script_.sent ? script_.target : home ? 5 : 345;
+            // Pole home at hour angle -90, then each commanded field.
+            const bool home = !script_.sent;
+            p.raDeg = script_.sent ? script_.target : 5;
             p.decDeg = home ? 90 : 50;
-            const double hourAngle = -90+std::remainder(5-p.raDeg,360.);
+            const double hourAngle = -90+std::remainder(5-p.raDeg,360.)+script_.driftDeg;
             if (!script_.noHourAngle) p.hourAngleDeg = hourAngle;
             const auto v = home ? SkyDirection{0,40} : trialField({0,80},40,hourAngle,0s);
             p.azimuth = v.azimuth;

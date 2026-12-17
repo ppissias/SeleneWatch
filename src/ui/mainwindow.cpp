@@ -35,6 +35,7 @@
 #include "selenewatch_version.h"
 #include "ui/site_dialog.h"
 #include "ui/horizon_dialog.h"
+#include "sky/horizon.h"
 #include "ui/polar_alignment_dialog.h"
 #include "ui/polar_sequence_dialog.h"
 #include "mounts/polar_turn.h"
@@ -2814,6 +2815,17 @@ void MainWindow::openPolarAlignment()
             reopen = true;
             dialog.reject();
         });
+        connect(&dialog,&HorizonDialog::siteFromMountRequested,this,[&](double latitude,double longitude) {
+            ObservingSite updated = site_;
+            updated.latitudeDeg = latitude;
+            updated.longitudeDeg = longitude;
+            QString error;
+            if (const auto map = loadHorizon(site_,error)) saveHorizon(updated,*map);
+            const auto clock = savedClockCheckSettings();
+            applySite(updated,clock.ntpEnabled,clock.ntpServer);
+            reopen = true;
+            dialog.reject();
+        });
         connect(&dialog, &HorizonDialog::startRequested, this, [&](const PolarPlan& plan) {
             runPolarAlignment(plan,&dialog);
             solver();
@@ -2884,15 +2896,19 @@ void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent)
         if (!issue.isEmpty() || solverReady) return issue;
         return QString("Configure ASTAP or Watney and its catalogue, or pass a test solve in this Preview.");
     };
-    PolarSequenceDialog sequence(plan,session_->guider(),{},unavailable,parent,input);
-    polar_ = &sequence;
-    const int result = sequence.exec();
-    polar_ = nullptr;
-    if (result != QDialog::Accepted || !sequence.completed()) return;
-    PolarAlignmentDialog adjustment(plan,std::move(input),sequence.samples(),sequence.lastCapture(),parent);
-    polar_ = &adjustment;
-    adjustment.exec();
-    polar_ = nullptr;
+    for (;;)
+    {
+        PolarSequenceDialog sequence(plan,session_->guider(),{},unavailable,parent,input);
+        polar_ = &sequence;
+        const int result = sequence.exec();
+        polar_ = nullptr;
+        if (result != QDialog::Accepted || !sequence.completed()) return;
+        PolarAlignmentDialog adjustment(plan,input,sequence.samples(),sequence.lastCapture(),parent);
+        polar_ = &adjustment;
+        adjustment.exec();
+        polar_ = nullptr;
+        if (adjustment.result() != PolarAlignmentDialog::kMeasureAgain) return;
+    }
 }
 
 void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* parent, PolarCapture* capture)

@@ -81,9 +81,12 @@ struct PolarDeparture
 {
     QString problem;
     double westDeg = 0, decDeg = 0;
+    // The verified home reading allowed an hour angle that advanced with
+    // sidereal tracking since then. The geometry uses the current reading.
+    bool homeTracked = false;
 };
 [[nodiscard]] PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg,
-    std::chrono::system_clock::time_point now);
+    std::chrono::system_clock::time_point now, bool homeTracked = false);
 // Angular distance in degrees between equatorial positions.
 [[nodiscard]] double equatorialFieldDistance(StarPosition a, StarPosition b);
 [[nodiscard]] double polarFieldDistance(SkyDirection a, SkyDirection b);
@@ -94,6 +97,7 @@ struct PolarChoice
     SkyDirection first;
     double step, meridianDistance;
 };
+// Ranked plans, best first. problem explains an empty list.
 struct PolarChoices
 {
     std::vector<PolarChoice> views;

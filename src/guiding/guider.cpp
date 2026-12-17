@@ -204,13 +204,14 @@ std::future<QString> Guider::requestSimulatorLink(MountFactory open, std::uint64
 
 std::future<SetupResult> Guider::requestSetupTurn(MountPointing approved, double westDeg, std::uint64_t liveConnection)
 {
-    return submitSetup({approved,westDeg,{},liveConnection,std::chrono::steady_clock::now(),{}});
+    return submitSetup({approved,westDeg,{},liveConnection,{},std::chrono::steady_clock::now(),{}});
 }
 
 std::future<SetupResult> Guider::requestSetupDeparture(MountPointing home, double westDeg, double targetDecDeg,
-    std::uint64_t liveConnection)
+    std::uint64_t liveConnection, std::optional<MountPointing> verifiedHome)
 {
-    return submitSetup({home,westDeg,targetDecDeg,liveConnection,std::chrono::steady_clock::now(),{}});
+    return submitSetup({home,westDeg,targetDecDeg,liveConnection,std::move(verifiedHome),
+        std::chrono::steady_clock::now(),{}});
 }
 
 std::future<SetupResult> Guider::submitSetup(SetupRequest request)
@@ -593,9 +594,7 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
     const auto validOrigin = [&](const MountPointing& p) {
         if (request.liveConnection && (p.equatorialSystem < 0 || p.equatorialSystem > 4)) return false;
         if (!departure) return std::abs(p.decDeg) <= 85 && std::abs(step) >= 5 && std::abs(step) <= 45;
-        return (p.equatorialSystem == 0 || p.equatorialSystem == 1) &&
-            p.hourAngleDeg && std::abs(std::abs(*p.hourAngleDeg)-90) <= 1 &&
-            std::abs(p.decDeg-std::copysign(90.,p.latitude)) <= 0.1 &&
+        return homeProblem(p,request.verifiedHome ? &*request.verifiedHome : nullptr).isEmpty() &&
             std::abs(p.altitude-std::abs(p.latitude)) <= 0.5 &&
             std::abs(*departure) <= 85 && std::abs(step) <= 80 && step*p.hourAngleDeg.value() <= 0;
     };

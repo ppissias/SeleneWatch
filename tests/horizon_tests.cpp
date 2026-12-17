@@ -1,12 +1,17 @@
 #include "ui/horizon_dialog.h"
 #include "ui/polar_guide_dialog.h"
+#include "guiding/guider.h"
+#include "recording/event_writer.h"
+#include "scripted_mount.h"
 
 #include <QtCore/QSettings>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
+#include <QtGui/QClipboard>
 #include <QtGui/QFontDatabase>
+#include <QtGui/QGuiApplication>
 #include <QtTest/QTest>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QComboBox>
@@ -15,6 +20,7 @@
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QSlider>
@@ -136,6 +142,20 @@ private slots:
         bad.append(180);
         settings.setValue(key, QJsonDocument(bad).toJson());
         QVERIFY(!loadHorizon(site, error));
+        // Six-element maps keep restricting travel; the seventh stores the
+        // visibility-only confirmation.
+        const QJsonArray six{"0 25", "0 60", "225 315", 3, 50, 160};
+        settings.setValue(key, QJsonDocument(six).toJson());
+        const auto restrictive = loadHorizon(site, error);
+        QVERIFY(restrictive && restrictive->fromAz == 50 && restrictive->toAz == 160 && !restrictive->visibilityOnly);
+        Horizon mapped = *restrictive;
+        mapped.visibilityOnly = true;
+        QVERIFY(saveHorizon(site, mapped));
+        const auto stored = QJsonDocument::fromJson(settings.value(key).toByteArray()).array();
+        QCOMPARE(stored.size(), 7);
+        QVERIFY(stored.at(6).toBool());
+        const auto reloaded = loadHorizon(site, error);
+        QVERIFY(reloaded && reloaded->visibilityOnly);
     }
 
     void editor()
@@ -269,10 +289,12 @@ private slots:
         QVERIFY(!start2->isEnabled() && reason->text().contains("Start in"));
         QVERIFY(reopened.findChild<QLabel*>("polarMountStatus")->text().contains("Test driver"));
         QVERIFY(reopened.findChild<QPushButton*>("connectPolarMount")->isHidden());
-        connect(&reopened,&HorizonDialog::mountPositionRequested,&reopened,[&] { reopened.useMountPosition({110,30}); });
-        reopened.findChild<QPushButton*>("useMountPosition")->click();
+        QVERIFY(!reopened.findChild<QPushButton*>("useMountPosition"));
+        reopened.findChild<QSpinBox*>("startDelay")->setValue(0);
+        reopened.findChild<QDoubleSpinBox*>("trialAzimuth")->setValue(110);
+        reopened.findChild<QDoubleSpinBox*>("trialAltitude")->setValue(30);
         // Now the only check left is this plan's route at the real time of day.
-        QVERIFY2(start2->isEnabled() || reason->text().startsWith("Route not clear"), qPrintable(reason->text()));
+        QTRY_VERIFY2(start2->isEnabled() || reason->text().startsWith("Route not clear"), qPrintable(reason->text()));
         reopened.setEquipment("Connected · Test driver · Parked",true,false,true);
         QVERIFY(!start2->isEnabled() && reason->text().contains("Connect the mount"));
         QCOMPARE(reopened.findChild<QDoubleSpinBox*>("trialAzimuth")->value(),110.);
@@ -294,6 +316,134 @@ private slots:
         site.longitudeDeg = -70;
         site.heightM = 33;
         QVERIFY(loadHorizon(site, error)->lower.empty());
+    }
+
+    // The planner checklist covers the mount, home and site; a blocked map
+    // offers the visibility-only confirmation; site mismatch actions only
+    // read or copy values, and a predicted flip is skipped with its reason.
+    void assistantChecks()
+    {
+        ObservingSite site;
+        site.site = "Night balcony";
+        site.latitudeDeg = 40;
+        site.longitudeDeg = std::remainder(-duration<double>(system_clock::now().time_since_epoch()).count() / 240, 360.);
+        site.heightM = 10;
+        Horizon open;
+        open.fromAz = 50;
+        open.toAz = 175;
+        open.margin = 2;
+        QVERIFY(saveHorizon(site, open));
+        HorizonDialog dialog(site, {});
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        for (auto* name : {"polarPreviewStatus","polarSolverStatus","polarMountStatus","polarHomeStatus",
+                           "polarSiteStatus","polarViewsStatus"})
+            QVERIFY2(dialog.findChild<QLabel*>(name), name);
+        QVERIFY(dialog.findChild<QLabel*>("polarSiteStatus")->text().contains("Mount readings are not available"));
+        QVERIFY(dialog.findChild<QLabel*>("polarHomeStatus")->text().contains("Mount readings are not available"));
+        auto* chart = dialog.findChild<QWidget*>("skyChart");
+        QVERIFY(chart && std::abs(chart->property("homeAltitude").toDouble()-40) < 1e-9);
+        QVERIFY(std::abs(chart->property("homeAzimuth").toDouble()) < 1e-9);
+        auto* visibility = dialog.findChild<QCheckBox*>("visibilityOnly");
+        auto* tabs = dialog.findChild<QTabWidget*>("horizonTabs");
+        auto* recommendation = dialog.findChild<QLabel*>("recommendedPlan");
+        auto* action = dialog.findChild<QPushButton*>("visibilityOnlyAction");
+        QVERIFY(visibility && tabs && recommendation && action);
+        QVERIFY(visibility->text().contains("move through hidden sky"));
+        QVERIFY(!visibility->isChecked() && !action->isHidden());
+        // The map hides the pole. The action explains the difference and
+        // confirms before the map becomes visibility-only.
+        bool explained = false;
+        QTimer::singleShot(0, [&] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box) return;
+            explained = box->text().contains("Does this map describe only what the camera can see?") &&
+                box->text().contains("still be in open sky");
+            for (auto* button : box->buttons())
+                if (box->buttonRole(button) == QMessageBox::AcceptRole) { button->click(); break; }
+        });
+        action->click();
+        QVERIFY(explained);
+        QVERIFY(visibility->isChecked());
+        QCOMPARE(tabs->currentIndex(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(recommendation->text().contains("Plan 1 of"),15000);
+        QTRY_VERIFY(dialog.findChild<QLabel*>("horizonMessage")->text().contains("Home is outside the observing window"));
+        QVERIFY(dialog.findChild<QLabel*>("horizonMessage")->text().contains("The first exposure is at View 1."));
+        QTRY_VERIFY(dialog.findChild<QLabel*>("polarViewsStatus")->text().contains("All 3 planned views are in open sky"));
+        auto* recommend = dialog.findChild<QPushButton*>("recommendViews");
+        QVERIFY(recommend && recommend->text().contains("1 of"));
+        dialog.reject();
+
+        QTemporaryDir directory;
+        QObject context;
+        EventWriter writer(&context,directory.path(),size_t{1} << 20,{});
+        Guider guider(writer,{});
+        scripted::Script script;
+        script.fault = scripted::Script::Sequence;
+        script.live = true;
+        guider.requestConnect([&script] { return std::make_unique<scripted::TestMount>(script); });
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected,3000);
+        ObservingSite mismatch = site;
+        mismatch.site = "Scripted balcony";
+        mismatch.longitudeDeg = script.longitude+0.1;
+        QVERIFY(saveHorizon(mismatch, open));
+        HorizonDialog live(mismatch, {}, nullptr, &guider);
+        live.show();
+        live.updateSolver(true);
+        live.setEquipment("Connected · Test mount · Tracking",true,true,true);
+        auto* siteRow = live.findChild<QLabel*>("polarSiteStatus");
+        auto* homeRow = live.findChild<QLabel*>("polarHomeStatus");
+        QTRY_VERIFY2(siteRow->text().contains("Site mismatch"), "The site row did not show the mismatch");
+        QVERIFY(siteRow->text().contains("exceeds 0.05°") && siteRow->text().contains("Saved site"));
+        QVERIFY(siteRow->text().contains("east positive"));
+        QTRY_VERIFY(homeRow->text().contains("Confirmed at pole home"));
+        auto* copy = live.findChild<QPushButton*>("copySavedSite");
+        auto* use = live.findChild<QPushButton*>("useMountSite");
+        QVERIFY(copy && use && copy->isVisible() && use->isVisible() && use->isEnabled());
+        copy->click();
+        QCOMPARE(QGuiApplication::clipboard()->text(),
+            QString("40.000000, %1").arg(*mismatch.longitudeDeg,0,'f',6));
+        double newLatitude = 0, newLongitude = 0;
+        bool requested = false;
+        QObject::connect(&live,&HorizonDialog::siteFromMountRequested,&live,[&](double a, double b) {
+            requested = true;
+            newLatitude = a;
+            newLongitude = b;
+        });
+        QTimer::singleShot(0, [&] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box) return;
+            for (auto* button : box->buttons())
+                if (box->buttonRole(button) == QMessageBox::AcceptRole) { button->click(); break; }
+        });
+        use->click();
+        QVERIFY(requested);
+        QCOMPARE(newLatitude, 40.0);
+        QCOMPARE(newLongitude, script.longitude);
+        QCOMPARE(script.sent.load(), 0);
+        QCOMPARE(script.pulses.load(), 0);
+        live.reject();
+
+        ObservingSite matching = site;
+        matching.site = "Scripted night";
+        matching.longitudeDeg = script.longitude;
+        Horizon all;
+        QVERIFY(saveHorizon(matching, all));
+        script.flipAt = script.checking.load()+1;
+        HorizonDialog planned(matching, {}, nullptr, &guider);
+        planned.show();
+        planned.updateSolver(true);
+        planned.setEquipment("Connected · Test mount · Tracking",true,true,true);
+        auto* planText = planned.findChild<QLabel*>("recommendedPlan");
+        QTRY_VERIFY_WITH_TIMEOUT(planText->text().contains("Driver check passed"),15000);
+        QVERIFY2(planText->text().contains("Plan 2 of"),qPrintable(planText->text()));
+        QVERIFY2(planText->text().contains("Skipped plan 1: View 1 would cause a meridian flip"),
+            qPrintable(planText->text()));
+        QVERIFY(planText->text().contains("altitude") && planText->text().contains("nearest planned field"));
+        auto* recommend2 = planned.findChild<QPushButton*>("recommendViews");
+        QVERIFY(recommend2->text().contains("2 of"));
+        QCOMPARE(script.sent.load(), 0);
+        planned.reject();
     }
 
     // At local midnight the Sun is far below the horizon at 40° N all year,
@@ -324,7 +474,7 @@ private slots:
         QVERIFY2(note->isVisible() && note->text().contains("widest clear turn") && note->text().contains("At "),
             qPrintable(note->text()));
         QVERIFY(step->value() >= 10 && step->value() < 45);
-        QVERIFY2(start->isEnabled(), qPrintable(reason->text()));
+        QTRY_VERIFY2(start->isEnabled(), qPrintable(reason->text()));
         QVERIFY(dialog.findChild<QLabel*>("turnAccuracy")->text().contains("1′ error in one image"));
         QVERIFY(dialog.findChild<QLabel*>("skyBodies")->text().contains("below the horizon (safe)"));
         const auto folder = qEnvironmentVariable("SELENEWATCH_HORIZON_SHOTS");

@@ -108,6 +108,11 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     medium.setPointSizeF(medium.pointSizeF()*1.45);
     medium.setBold(true);
     knobs_->setFont(medium);
+    summary_ = label("polarDone");
+    summary_->setText("Done · The alignment is within your goal. Next: return the mount to pole home on the "
+        "controller before a new run, and calibrate guiding again.");
+    summary_->setStyleSheet(QString("color:%1;").arg(polarStageColour(PolarStage::Adjust).name()));
+    summary_->hide();
     step_ = label("polarStep");
     auto bold = step_->font();
     bold.setBold(true);
@@ -150,8 +155,12 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     auto* actions = new QHBoxLayout;
     solve_ = new QPushButton;
     solve_->setObjectName("measurePolar");
+    again_ = new QPushButton("Measure again");
+    again_->setObjectName("measureAgain");
+    again_->setToolTip("Close this window and open a new supervised live run with the same plan. "
+        "Return the mount to pole home on the controller first.");
     auto* close = new QPushButton("Back to plan");
-    for (auto* button : {solve_,close})
+    for (auto* button : {solve_,again_,close})
     {
         button->setAutoDefault(false);
         button->setMinimumHeight(34);
@@ -163,6 +172,10 @@ PolarAlignmentDialog::PolarAlignmentDialog(PolarPlan plan, Input input, std::vec
     refresh_->setSingleShot(true);
     connect(refresh_,&QTimer::timeout,this,[this] { if (continuous_) refresh(); });
     connect(close, &QPushButton::clicked, this, &PolarAlignmentDialog::reject);
+    connect(again_, &QPushButton::clicked, this, [this] {
+        measureAgain_ = true;
+        reject();
+    });
     connect(solve_, &QPushButton::clicked, this, [this] {
         if (continuous_) pauseFeedback();
         else if (!busy_ && !restart_)
@@ -198,7 +211,7 @@ void PolarAlignmentDialog::reject()
 {
     pauseFeedback();
     if (busy_) closing_ = true;
-    else QDialog::reject();
+    else done(measureAgain_ ? kMeasureAgain : int(QDialog::Rejected));
 }
 
 void PolarAlignmentDialog::pauseFeedback()
@@ -264,6 +277,7 @@ void PolarAlignmentDialog::updateStep()
         step_->setText("Return to the plan and measure again.");
         solve_->setEnabled(false);
         solve_->setText("Resume feedback");
+        summary_->hide();
         for (auto* item : {total_,knobs_,feedback_,history_,age_,target_,details_,status_}) item->hide();
         return;
     }
@@ -277,6 +291,7 @@ void PolarAlignmentDialog::updateStep()
         if (busy_) step_->setText("Waiting for a reliable measurement. Do not adjust.");
     }
     for (auto* item : {total_,knobs_}) item->setVisible(!stale_);
+    summary_->setVisible(settled_ >= 3 && !stale_ && !restart_);
     if (busy_) return;
     const auto now = input_.utc();
     QString reason = exposureUnknown_ ? "Exposure restoration unconfirmed. Stop and restart Preview." : input_.unavailable();
@@ -343,7 +358,7 @@ void PolarAlignmentDialog::refresh()
     busy_ = false;
     nearby_->setEnabled(true);
     exposureUnknown_ = capture.restorationFailed;
-    if (closing_ && !exposureUnknown_) return QDialog::reject();
+    if (closing_ && !exposureUnknown_) return done(measureAgain_ ? kMeasureAgain : int(QDialog::Rejected));
     closing_ = false;
     if (!continuous_) capture.sample.reset();
     stale_ = true;

@@ -2,7 +2,7 @@
 
 Open proposals, ideas not yet proposed, and what remains to check in the field. What is already in the program, with its full design and review history, is in [implemented features.md](implemented%20features.md). When moving completed features to `implemented features.md`, append them in full detail without removing or condensing specifications, review notes, or design decisions.
 
-On 21 November 2026 every feature whose software was complete moved there: Features 5, 8, 9, 10, 12, 13, 14, 16, 17, 18, 22 to 26 and 28 to 31, and Feature-32 once it was built the same day. Feature-33 to Feature-44 followed on 22 November 2026, Feature-45 to Feature-49 on 23 November 2026, Feature-50 on 24 November 2026, and Feature-51 on 25 November 2026. Their remaining checks at the telescope or on hardware are listed under [Field validation](#field-validation) at the end of this file.
+On 21 November 2026 every feature whose software was complete moved there: Features 5, 8, 9, 10, 12, 13, 14, 16, 17, 18, 22 to 26 and 28 to 31, and Feature-32 once it was built the same day. Feature-33 to Feature-44 followed on 22 November 2026, Feature-45 to Feature-49 on 23 November 2026, Feature-50 on 24 November 2026, and Feature-51 on 25 November 2026. Feature-83 and Feature-82 followed on 17 December 2026. Their remaining checks at the telescope or on hardware are listed under [Field validation](#field-validation) at the end of this file.
 
 ## Contents
 
@@ -14,8 +14,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep lunar and planetary targets centred on tracking alt-azimuth mounts despite field rotation and changing axis geometry | Draft |
 | [Feature-73 — Measure an area: a histogram for a box you draw, and the Moon's phase](#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase) | Read the earthshine, sunlit terrain or sky level on the area that matters, in every mode, without changing what the camera records | Proposed |
 | [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate flashes, test moving shadows and investigate both Sky watches | Flash and shadow comparisons recorded, field checks and Sky work open |
-| [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Phase 4 in progress. Tracking-aware feedback available. Automatic simulator assistant available. Physical movement, field trials and Moon pointing open |
-| [Feature-82 — Polar alignment start and site mismatch diagnostics](#feature-82--polar-alignment-start-and-site-mismatch-diagnostics) | Suggest a complete plan that avoids flips, check home even when the pole is hidden and explain mount discrepancies | Proposed |
+| [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Phase 4 in progress. Tracking-aware feedback and the automatic planner and live assistant (Feature-82) available. Physical movement, field trials and Moon pointing open |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -733,6 +732,8 @@ Agreed on 13 December 2026. This order supersedes the earlier sequencing and the
 
 **Agreed direction, 13 December 2026.** The [target workflow](#3-align-the-polar-axis) replaces the manual slew sequence in the main assistant. SeleneWatch takes the telescope from a verified home position through three solved views. The observer adjusts only the mount base, with continuous visual feedback that accounts for star drift. A fresh three-view run verifies the result. These are requirements for the next implementation. The dated progress notes below describe what is already available.
 
+**Changed by Feature-82, 17 December 2026.** The start-at-View-1 mode and **Use mount position** described in this history were removed. The planner now suggests the views, a live run always departs from confirmed pole home, and a visibility-only map may allow travel through hidden sky. See Feature-82 in [implemented features.md](implemented%20features.md).
+
 **Phase 4 in progress, 13 December 2026.** [Tools → Polar alignment](MANUAL.md#plan-three-views-from-your-site) and **Session → Polar alignment…** open the same horizon editor and checklist. Check the local solver, its latest result in this Preview, the camera and the shared Guiding connection. The observer points to view 1. Use the connected mount's horizontal position or choose it manually. A specific blocking reason now appears at the current step. For each subsequent turn the observer can ask SeleneWatch to detect and verify the move and start a fresh solve once settled. Rehearsal simulates the three solves and both automatic turns, including the ideal route, with no driver connection.
 
 **EQ6 with EQMOD is the first proposed hardware target.** Keep the driver interface generic. The separate EQMOD simulator test controller made two 15° westward RA turns in about seven seconds each. SeleneWatch detected the turns via the existing guider connection with no guide pulses. The simulator reported no declination change or pier flip on those two turns. The initial move from the pole changed pier side. A separate simulator AbortSlew check reported slewing off and tracking on. These were simulator readings, with no camera or physical mount. The driver reported EquatorialSystem 0 (Other). Relative changes in a stable system can be compared without assuming an absolute epoch.
@@ -875,73 +876,6 @@ The overall approach is sound. Three solves around the mechanical RA axis suit a
 
 Suggested tests: noise and slip injection for items 1 to 3 in `polar_alignment_tests.cpp`, with tolerances based on the reported uncertainty. The current fixtures have no noise.
 
-## Feature-82 — Polar alignment start and site mismatch diagnostics
-
-*Proposed on 15 December 2026 after a live polar-alignment setup walkthrough.*
-
-The live run's **Already settled at the planned first field · skip the home slew** checkbox creates a second start mode that is easy to confuse with confirming pole home. The home-start preflight groups the hour-angle and first-field checks into one vague warning, and the site-mismatch warning gives no coordinates. Make the live start unambiguous and show the actual and expected values for failed checks.
-
-### Start live runs from pole home only
-
-- Remove **Already settled at the planned first field · skip the home slew** and the live start-at-View-1 path that bypasses departure from pole home.
-- Remove the planner's **Use mount position** action and its associated help text; that action exists to set up the removed start-at-View-1 path. Keep choosing View 1 from the plan.
-- A live run can proceed only after the mount is at pole home and the observer confirms it against the existing picture. Keep the connection, tracking, site, UTC, route, independent-stop, mount-limit and per-slew approval checks. The first approved move is always from home to planned View 1.
-- If the mount is not at pole home, or the driver cannot provide the readings needed to check it, block the run and say to put the mount at home or resolve the driver-readout problem. Do not silently fall back to starting at View 1.
-- Leave the simulator workflow unchanged.
-
-### Separate the observing window from mount travel
-
-*Observer feedback, 15 December 2026.* A balcony can have an excellent view of three star fields while a building hides the pole. The observer uses the excluded zones to choose fields. At present [polarDeparture](src/sky/polar_alignment.cpp) checks the saved sky opening from the pole onwards, including possible combinations of axis movements. [PolarSequence::poll](src/session/polar_sequence.cpp) can also stop a slew on the same grounds. Removing the alternative start at View 1 alone would leave this observer unable to start.
-
-- Use the **observing window** (azimuth range, lower and upper edges, blocked sectors and margin) to choose and check the fields used for exposures. Check the planned views, each actual settled field before a solve or retry, and the final field through the adjustment period. Use the same rule for suggested turns and live checks.
-- Pole home is a starting position. No star image is needed there. Allow home outside the observing window and allow passage through hidden sky between views. An optical obstruction alone should neither prevent departure nor stop a move in progress.
-- Keep independent motion checks throughout each move, including the home departure. Preserve the Sun, altitude, meridian, pier side, tracking, driver, time and stop protections. Keep the observer's confirmation of physical clearance, mount limits and approval for each slew. A sky map cannot establish clearance for the telescope or its cables.
-- Keep any explicit no-travel restriction binding for the whole route. Existing profiles have a single obstruction map. Before changing how an existing map is used, explain the difference and let the observer confirm its entries describe visibility only. Retain the current route restrictions for unconfirmed maps. Never silently discard a restriction the observer relied on for travel.
-
-### Suggest the entire sequence automatically
-
-*Observer feedback, 15 December 2026.* The initial fields can be poorly placed and raise a possible flip warning. [The planner](src/ui/horizon_dialog.cpp) starts at azimuth 90°, altitude 45°. [Widest clear turn](src/sky/polar_alignment.cpp) searches turn sizes and directions from that fixed first field. The geometric route checks can pass before [the guide thread](src/guiding/guider.cpp) asks the driver about a flip at dispatch.
-
-- Default to **Recommended views**. Choose View 1, direction and equal RA steps together for the selected three or five views. Find a useful plan as soon as the site and observing window are available. Show it as provisional until checked against a fresh mount reading. Offer **Find another plan** and keep manual editing under **Adjust views**. Preserve deliberate edits and never silently switch a plan after approval.
-- Reject candidates that cannot depart from the reported home position, cross the meridian, violate a motion limit or put an exposure outside the observing window. Include expected tracking during departure, moves, settling, solving and final adjustment. Allow time for delays. Preserve the existing checks for minimum spacing and a usable final field.
-- Prefer a comfortable margin from the meridian and field boundaries, useful altitude and good measurement geometry. Favour a shorter departure when plans are otherwise comparable. A smaller turn with room to spare can beat the widest possible turn. Reuse the same checks for automatic and manual plans. Describe the choice in plain words and show the closest approach to the meridian under **Details**.
-- For a German equatorial mount, ask the connected driver for the predicted pointing state of shortlisted destinations through the guide thread. Compare against the current state before presenting a live recommendation. [ASCOM DestinationSideOfPier](https://ascom-standards.org/help/html/M_ASCOM_DeviceInterface_ITelescopeV4_DestinationSideOfPier.htm) predicts a slew made now. Recheck with the actual target and fresh readings before each move. Treat an unavailable prediction separately from a predicted flip. Neither permits a live slew. If time or a changed reading invalidates the plan, stop and offer a new plan for approval. Explain the limiting view or travel check if no candidate works.
-
-### Guide the observer through one start sequence
-
-1. **Review recommended views.** Show the three or five numbered targets on the chart. Label home separately. If the pole is hidden, show a neutral note, *Home is outside the observing window. The first exposure is at View 1.* If a target is hidden, name it and offer an action such as *View 2 is behind a blocked sector. Find another plan.*
-2. **Check readiness.** Show separate results for the planned views, mount at home, site and clock, equipment and motion checks. Give the next action beside the failing check. Reserve *Fix the start position* for a position problem. Keep the readings available under **Details**. Show the observer what still needs visual confirmation, including the home picture, without implying they must see stars at home.
-3. **Approve the move.** Name the action **Slew from home to View 1**. After arrival show *Settling*, *Taking exposure* and *Solving View 1* as they happen. Keep **STOP** visible and name the next destination on each approval.
-
-### Explain home-start checks
-
-- **Check home** is a proposed read-only action. Let the observer confirm the picture even when the driver reports a discrepancy. On confirmation, refresh the mount readings automatically. Offer **Check again** after a correction. Visual confirmation alone cannot clear a failed driver check, authorise a slew or change the mount's coordinates.
-- The observer asked about synchronising the mount at home. At the celestial pole the sight line alone cannot determine RA axis orientation. [ASCOM coordinate Sync and FindHome](https://ascom-standards.org/newdocs/telescope.html) are different operations. One changes the coordinate reference and the other can move the mount. Keep both out of this workflow. If the mount needs initialisation, explain which reading to check in its controller. Any driver-specific home operation would need a separate design and approval.
-- Label **Mount**, **Planned view** and **Camera solve** separately. Show RA in hours, minutes and seconds with degrees alongside, and declination in degrees. Include the coordinate system and timestamp in Details. Compare sky positions at a common time in a common frame using angular separation. Keep that discrepancy separate from a mechanical axis movement warning. For a turn, show expected and observed signed RA change and declination change. Handle 24-hour wrap.
-- If a previously valid home reading has drifted out of tolerance during tracking, show the earlier and current hour angle and elapsed time. Do not infer the cause from a single reading. Keep a copyable summary of the failed check and its readings for troubleshooting.
-
-- Replace the combined **Check the home hour angle and first field** warning with a specific diagnosis. If the home hour angle fails, show the mount's LST and RA, the computed wrapped hour angle, and the expected ±90° with its 1° tolerance; identify the acceptable range that was missed.
-- If View 1 fails its bounds, show its planned azimuth and altitude beside the allowed values: azimuth 0–360°, altitude at least 15° and below 90°. Identify the failed value; report both failures if both apply.
-- Keep other home-position checks distinct rather than reporting them as an hour-angle or first-field failure.
-
-### Explain a site mismatch
-
-- When the mount's ASCOM-reported site differs from the saved site, identify the problem as a site-coordinate mismatch and show both latitude/longitude pairs: **Saved site** and **Mount (ASCOM)**.
-- Show north/south and east/west explicitly, use east-positive longitude, display enough decimal precision to make the comparison clear, and include each coordinate's absolute difference and the 0.05° tolerance. State which coordinate exceeded it.
-- Distinguish a real mismatch from unavailable or invalid mount coordinates; do not present invalid values as a normal site difference. Keep the separate clock warning separate.
-- Use the same diagnostic in live readiness checks and during the run, so the user sees the actual values wherever the comparison fails.
-
-### Acceptance
-
-- The live dialog has no start-at-View-1 checkbox or bypass path. Starting from confirmed pole home always performs the planned home-to-View-1 departure with the existing approval and stop protections.
-- With scripted driver readings and a fixed clock, find a usable plan when the default first field fails, when the widest turn is marginal, and when the driver predicts a flip despite clear geometric checks. Cover three and five views, both hemispheres, a delay that invalidates a plan, an unavailable prediction and no viable plan. Suggestions and rechecks send no movement commands. A changed prediction before dispatch prevents the slew.
-- Test equal RA expressed in hours and degrees, wrap across midnight, tracking drift while waiting at home, a failed read and an actual turn discrepancy. Checking the picture or refreshing home must never send Sync, FindHome or a slew. An unresolved mismatch keeps movement disabled.
-- The planner no longer offers **Use mount position** for the removed start mode; the manual and architecture description explain the home-only live start.
-- With a scripted mount and a visibility-only map, cover a hidden pole with all views visible, a narrow hidden sector crossed only in transit, a blocked target and a final field that drifts behind an edge. Verify that a confirmed visible target can be reached from hidden home and that a hidden settled field never starts an exposure.
-- Extend the existing [home route tests](tests/setup_turn_tests.cpp) to distinguish visibility-only maps from unconfirmed maps and explicit travel restrictions. Verify that a prohibited route sends no command, and that a stop request or driver failure during motion still stops the sequence. Check that the planner and the live assistant agree and explain the actual blocker.
-- A failed home hour-angle or View 1 bounds check reports the actual reading, the expected range, and which check failed. Tests cover hour angles inside/outside the ±90° ±1° acceptance range and View 1 at/beyond its altitude bounds.
-- Tests cover a matching site, a difference at and beyond the 0.05° boundary on each axis, longitude sign errors, and invalid or unavailable mount coordinates. The mismatch diagnostic names the failing coordinate and includes the saved and mount values, deltas and tolerance.
-
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
@@ -974,6 +908,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Camera indoors | Feature-30 | The ZWO and QHY report their pixel size, so the flash width needs only the focal length. |
 | Mount indoors | Feature-8 | Connect through the ASCOM chooser in the window; EQMOD with the observer's mount. |
 | Mount indoors | Feature-32 | EQMOD stops tracking at a scheduled end and after guiding is lost; **Lock lost after** feels right for passing clouds. |
+| Mount, outdoors | Feature-78, Feature-82 | A live EQMOD run: check the driver's flip prediction against a planned view, the home check with the pole hidden behind a visibility-only map, the drift-aware home reading after waiting several minutes at home, and the new diagnostics for a site mismatch or a mount away from home. |
 | Laptop | Feature-23, Feature-28 | The main window and the auto-tune window at 125 % scaling: nothing cut off, box labels readable. |
 | Moon, earthshine | Feature-27 | A representative earthshine recording: the next lunar validation milestone, which the rows below share. |
 | Moon, earthshine | Feature-9 | Faint limit and false-candidate rate on earthshine, the sunlit limb and the terminator; whether one K serves both halves of the Moon. |

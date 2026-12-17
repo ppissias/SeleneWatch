@@ -52,7 +52,7 @@ private:
     std::future<MountPointing> reading_;
     std::optional<SetupPrediction> prediction_;
     std::optional<MountPointing> goodHome_;
-    bool discardReading_ = false, loggedHome_ = false;
+    bool discardReading_ = false, loggedHome_ = false, loggedDrift_ = false, predicted_ = false;
     std::uint64_t connection_ = 0;
     bool closing_ = false, releasing_ = false, ready_ = false, done_ = false;
     std::chrono::steady_clock::time_point nextRead_{}, exposure_{};
@@ -62,6 +62,6 @@ private:
     QPushButton *action_, *stop_, *back_;
     QCheckBox *confirm_, *each_, *miss_;
     QPushButton* recheck_ = nullptr;
-    QCheckBox *limits_ = nullptr, *focus_ = nullptr;
+    QCheckBox* homeConfirm_ = nullptr;
     QTimer* timer_;
 };

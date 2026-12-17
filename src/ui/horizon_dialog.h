@@ -37,6 +37,9 @@ signals:
     void connectMountRequested();
     void configureSolverRequested();
     void siteRequested();
+    // The observer chose to replace the saved site's latitude and longitude
+    // with the mount's ASCOM values. Nothing is sent to the mount.
+    void siteFromMountRequested(double latitude, double longitude);
 
 private:
     void readDraft();
@@ -46,6 +49,8 @@ private:
     void pollPlan();
     void checkChoice();
     void editViews();
+    void updateChecklist();
+    void askVisibilityOnly();
     [[nodiscard]] QString planKey() const;
     [[nodiscard]] PolarPlan plan() const;
     void chartClick(SkyDirection point);
@@ -53,20 +58,25 @@ private:
 
     ObservingSite site_;
     QLabel *solverStatus_, *mountStatus_, *previewStatus_;
+    QLabel *homeStatus_, *siteStatus_, *viewsStatus_;
     bool solverReady_ = false, mountReady_ = false, cameraReady_ = false;
     Guider* guider_;
     QTimer* debounce_ = nullptr;
     CollapsibleSection* manual_;
     QCheckBox* visibilityOnly_;
     QPushButton* recommend_;
+    QPushButton* visibilityAction_ = nullptr;
     QLabel* recommendation_;
+    QWidget* siteActions_ = nullptr;
+    QPushButton *copySite_ = nullptr, *useMountSite_ = nullptr;
     std::future<PolarChoices> search_;
     std::future<MountPointing> reading_;
     std::optional<MountPointing> home_;
+    std::optional<MountPointing> mountReading_;
     PolarChoices choices_;
     size_t index_ = 0;
-    bool automatic_ = true, checking_ = false, running_ = false;
-    QString planIssue_;
+    bool automatic_ = true, checking_ = false, running_ = false, homeTracked_ = false;
+    QString planIssue_, siteIssue_, homeIssue_, skipped_;
     QPushButton* connectMount_;
     HorizonChart* chart_;
     QTabWidget* tabs_;

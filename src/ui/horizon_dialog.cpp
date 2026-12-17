@@ -11,8 +11,12 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QFile>
 #include <QtCore/QTimer>
+#include <QtCore/QTimeZone>
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
+#include <QtWidgets/QToolTip>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QDialogButtonBox>
@@ -50,6 +54,12 @@ QString coordinate(double value, const char* positive, const char* negative)
     return QString::number(std::abs(value), 'f', 5) + "° " + (value < 0 ? negative : positive);
 }
 
+QString siteCoordinates(double latitude, double longitude)
+{
+    return QString::number(std::abs(latitude), 'f', 6) + "° " + (latitude < 0 ? "S" : "N") + ", "
+        + QString::number(std::abs(longitude), 'f', 6) + "° " + (longitude < 0 ? "W" : "E");
+}
+
 QString colouredText(const QString& colour, const QString& text)
 {
     return QString("<span style='color:%1'>%2</span>").arg(colour, text.toHtmlEscaped());
@@ -60,6 +70,18 @@ QString statusLight(bool ready, const QString& text)
 {
     return QString("<span style='color:%1; font-size:large'>●</span>&nbsp; %2")
         .arg(ready ? "#3aa76d" : "#d9534f", text.toHtmlEscaped());
+}
+
+// A grey dot for a check that is not known yet.
+QString statusIdle(const QString& text)
+{
+    return QString("<span style='color:#8a97a8; font-size:large'>●</span>&nbsp; %1").arg(text.toHtmlEscaped());
+}
+
+QString clockText(std::chrono::system_clock::time_point utc)
+{
+    return QDateTime::fromMSecsSinceEpoch(std::chrono::duration_cast<std::chrono::milliseconds>(
+        utc.time_since_epoch()).count(), QTimeZone::UTC).toString("HH:mm:ss");
 }
 
 // Why a view centre is not in open sky, in plain words. Empty when clear.
@@ -86,6 +108,7 @@ class HorizonChart final : public QWidget
 public:
     std::optional<Horizon> draft;
     VisibilityTrial trial{};
+    std::optional<SkyDirection> home;
     std::function<void(SkyDirection)> clicked;
     std::function<void(bool, int)> changeLimit;
     bool editing = false;
@@ -208,6 +231,21 @@ public:
         };
         marker(trial.sun, "Sun", QColor("#ffcf66"));
         marker(trial.moon, "Moon", QColor("#ecf1ff"));
+        if (home && home->altitude >= 0)
+        {
+            const QPointF centre(x(home->azimuth), y(home->altitude));
+            if (!trial.fields.empty() && trial.fields.front().altitude >= 0)
+            {
+                p.setPen(QPen(QColor("#ffd27f"), 1.5, Qt::DashLine));
+                p.setBrush(Qt::NoBrush);
+                p.drawLine(centre, QPointF(x(trial.fields.front().azimuth), y(trial.fields.front().altitude)));
+            }
+            p.setPen(QPen(QColor("#ffd27f"), 2));
+            p.setBrush(QColor("#101a28"));
+            p.drawEllipse(centre, 6, 6);
+            p.setPen(QColor("#ffd27f"));
+            p.drawText(centre + QPointF(9, 5), "Home");
+        }
         for (int i = int(trial.fields.size())-2; i >= 0; --i)
         {
             const auto field = trial.fields[i];
@@ -281,20 +319,61 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         checklist->addWidget(line,row,1);
         return line;
     };
-    solverStatus_ = status(0,"Plate solving","polarSolverStatus");
-    mountStatus_ = status(1,"Mount","polarMountStatus");
-    previewStatus_ = status(2,"Camera","polarPreviewStatus");
+    previewStatus_ = status(0,"Camera","polarPreviewStatus");
+    solverStatus_ = status(1,"Plate solving","polarSolverStatus");
+    mountStatus_ = status(2,"Mount","polarMountStatus");
+    homeStatus_ = status(3,"Home position","polarHomeStatus");
+    siteStatus_ = status(4,"Observing site","polarSiteStatus");
+    viewsStatus_ = status(5,"Planned views","polarViewsStatus");
     auto* configure = new QPushButton("Configure…");
     configure->setObjectName("configurePolarSolver");
     configure->setAutoDefault(false);
     configure->setToolTip("Configure plate solving or test a field with the current Preview.");
     connect(configure,&QPushButton::clicked,this,&HorizonDialog::configureSolverRequested);
-    checklist->addWidget(configure,0,2);
+    checklist->addWidget(configure,1,2);
     connectMount_ = new QPushButton("Connect");
     connectMount_->setObjectName("connectPolarMount");
     connectMount_->setAutoDefault(false);
     connect(connectMount_,&QPushButton::clicked,this,&HorizonDialog::connectMountRequested);
-    checklist->addWidget(connectMount_,1,2);
+    checklist->addWidget(connectMount_,2,2);
+    siteActions_ = new QWidget;
+    auto* siteButtons = new QHBoxLayout(siteActions_);
+    siteButtons->setContentsMargins(0,0,0,0);
+    copySite_ = new QPushButton("Copy saved coordinates");
+    copySite_->setObjectName("copySavedSite");
+    copySite_->setAutoDefault(false);
+    copySite_->setToolTip("Copy the saved site latitude and longitude in decimal degrees, east positive, "
+        "for the driver's site settings.");
+    useMountSite_ = new QPushButton("Use mount's coordinates");
+    useMountSite_->setObjectName("useMountSite");
+    useMountSite_->setAutoDefault(false);
+    useMountSite_->setToolTip("Replace the saved site latitude and longitude with the mount's ASCOM values. "
+        "The obstruction map is kept for this site. Nothing is sent to the mount.");
+    siteButtons->addWidget(copySite_);
+    siteButtons->addWidget(useMountSite_);
+    checklist->addWidget(siteActions_,4,2);
+    siteActions_->hide();
+    connect(copySite_,&QPushButton::clicked,this,[this] {
+        if (!site_.hasPosition()) return;
+        QGuiApplication::clipboard()->setText(QString("%1, %2").arg(*site_.latitudeDeg,0,'f',6).arg(*site_.longitudeDeg,0,'f',6));
+        QToolTip::showText(copySite_->mapToGlobal(QPoint(0,copySite_->height())),
+            "Saved coordinates copied: latitude, longitude in decimal degrees, east positive.");
+    });
+    connect(useMountSite_,&QPushButton::clicked,this,[this] {
+        if (!mountReading_ || !site_.hasPosition()) return;
+        const auto& m = *mountReading_;
+        if (!(std::abs(m.latitude) <= 90 && std::abs(m.longitude) <= 180)) return;
+        QMessageBox ask(QMessageBox::Question,"Use mount coordinates",
+            QString("Replace the saved site coordinates with the mount's ASCOM values?\n\nSaved site      %1\nMount (ASCOM)   %2\n\n"
+                    "The obstruction map is kept for this site. Nothing is sent to the mount.")
+                .arg(siteCoordinates(*site_.latitudeDeg,*site_.longitudeDeg),siteCoordinates(m.latitude,m.longitude)),
+            QMessageBox::NoButton,this);
+        ask.setTextFormat(Qt::PlainText);
+        auto* use = ask.addButton("Use mount coordinates",QMessageBox::AcceptRole);
+        ask.addButton(QMessageBox::Cancel);
+        ask.exec();
+        if (ask.clickedButton() == use) emit siteFromMountRequested(m.latitude,m.longitude);
+    });
     checklist->setColumnStretch(1,1);
     updateSolver({});
     setEquipment("Not connected · Choose ASCOM in Guiding",false,false,false);
@@ -349,7 +428,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     };
     left->addWidget(heading("Your sky tonight: open sky and planned star fields","skyChartTitle"));
     left->addWidget(paragraph("Grey = blocked · Amber = safety margin · Numbered circles = where the telescope "
-        "will point (red if blocked). Click the chart to move view 1."));
+        "will point (red if blocked) · Home = start position, dashed line to View 1. Click the chart to move view 1."));
     chart_ = new HorizonChart;
     chart_->setObjectName("skyChart");
     chart_->setMinimumSize(470, 215);
@@ -374,7 +453,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     auto* form = new QFormLayout;
     planLayout->addLayout(form);
     tabs_->addTab(trial, "Plan polar alignment");
-    recommend_ = new QPushButton("Find another plan");
+    recommend_ = new QPushButton("Recommended views");
     recommend_->setObjectName("recommendViews");
     recommend_->setAutoDefault(false);
     recommend_->setToolTip("Choose the first field and equal RA turns together. No telescope movement.");
@@ -382,6 +461,14 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     recommendation_ = paragraph();
     recommendation_->setObjectName("recommendedPlan");
     form->addRow(recommendation_);
+    visibilityAction_ = new QPushButton("My map is visibility only…");
+    visibilityAction_->setObjectName("visibilityOnlyAction");
+    visibilityAction_->setAutoDefault(false);
+    visibilityAction_->setToolTip("Explain what changes and allow the telescope to leave pole home and move between "
+        "views through hidden sky. Every exposure field must still be in open sky.");
+    visibilityAction_->hide();
+    form->addRow(visibilityAction_);
+    connect(visibilityAction_,&QPushButton::clicked,this,&HorizonDialog::askVisibilityOnly);
     manual_ = new CollapsibleSection("Adjust views");
     auto* manualFields = new QWidget;
     auto* fields = new QFormLayout(manualFields);
@@ -389,9 +476,10 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     manual_->contentLayout()->addWidget(manualFields);
     form->addRow(manual_);
     connect(recommend_,&QPushButton::clicked,this,[this] {
-        if (automatic_ && index_+1 < choices_.views.size() && !checking_)
+        if (automatic_ && choices_.views.size() > 1 && !checking_)
         {
-            ++index_;
+            index_ = (index_+1) % choices_.views.size();
+            skipped_.clear();
             checkChoice();
         }
         else
@@ -550,12 +638,13 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
         "Polar alignment only uses star fields in the open sky.");
     explain->setObjectName("obstructionsIntro");
     editor->addWidget(explain);
-    visibilityOnly_ = new QCheckBox("This map describes visibility only");
+    visibilityOnly_ = new QCheckBox("Allow the telescope to move through hidden sky (this map is about what the camera can see)");
     visibilityOnly_->setObjectName("visibilityOnly");
     visibilityOnly_->setChecked(saved->visibilityOnly);
     editor->addWidget(visibilityOnly_);
-    editor->addWidget(paragraph("Check only if the telescope may travel through hidden sky, including home. "
-        "Leave unchecked if any entry restricts travel. Always verify physical clearance."));
+    editor->addWidget(paragraph("Tick only if the map describes what the camera can see. With this ticked, pole home "
+        "and moves between views may pass through hidden sky; every exposure field must still be in open sky. "
+        "Leave it unticked if any entry restricts travel. Always verify physical clearance."));
     connect(visibilityOnly_,&QCheckBox::toggled,this,&HorizonDialog::readDraft);
     editor->addWidget(paragraph("Drag the two blue handles on the chart to the edges of your open view. Then choose "
         "Lower edge and click the chart along a railing or wall top, Upper edge along a roof, or Blocked sectors for "
@@ -743,11 +832,15 @@ void HorizonDialog::schedulePlan()
     reading_ = {};
     search_ = {};
     home_.reset();
+    mountReading_.reset();
     choices_ = {};
     index_ = 0;
     planIssue_.clear();
+    siteIssue_.clear();
+    homeIssue_.clear();
+    skipped_.clear();
+    homeTracked_ = false;
     checking_ = chart_->draft && fromAz_->value() != toAz_->value();
-    recommend_->setText(automatic_ ? "Find another plan" : "Recommend views");
     recommendation_->setText(checking_ ? "Checking the observing window…" : "Correct the map first.");
     if (checking_) debounce_->start(220);
     preview();
@@ -771,14 +864,19 @@ void HorizonDialog::pollPlan()
             const auto p = reading_.get();
             if (!p.setupConnection || p.setupConnection != guider_->status().guide.liveConnection || p.slewing)
                 return fail("Mount connection changed or the mount is moving. Recheck the plan.");
+            mountReading_ = p;
+            siteIssue_ = siteProblem(p,*site_.latitudeDeg,*site_.longitudeDeg);
+            homeIssue_ = homeProblem(p,home_ ? &*home_ : nullptr,&homeTracked_);
+            if (!siteIssue_.isEmpty()) return fail(siteIssue_);
             if (auto issue = pointingProblem(p,*site_.latitudeDeg,*site_.longitudeDeg,system_clock::now()); !issue.isEmpty())
                 return fail(issue);
-            if (auto issue = poleHomeProblem(p); !issue.isEmpty()) return fail(issue);
+            if (!homeIssue_.isEmpty()) return fail(homeIssue_);
             if (home_)
             {
                 if (home_->setupConnection != p.setupConnection || home_->pier != p.pier)
                     return fail("Mount or pointing state changed. Recheck the plan.");
                 checking_ = false;
+                planIssue_.clear();
                 recommendation_->setText(recommendation_->text()+" Driver check passed.");
                 preview();
                 return;
@@ -808,7 +906,12 @@ void HorizonDialog::pollPlan()
     }
     catch (const PredictedFlip& e)
     {
-        if (automatic_ && ++index_ < choices_.views.size()) return checkChoice();
+        if (automatic_ && index_+1 < choices_.views.size())
+        {
+            skipped_ = QString(" Skipped plan %1: %2").arg(index_+1).arg(QString::fromUtf8(e.what()).trimmed());
+            ++index_;
+            return checkChoice();
+        }
         fail(QString::fromUtf8(e.what()));
     }
     catch (const std::exception& e) { fail(QString::fromUtf8(e.what())); }
@@ -827,15 +930,27 @@ void HorizonDialog::checkChoice()
         altitude_->setValue(choice.first.altitude);
         step_->setValue(std::abs(choice.step));
         turn_->setCurrentIndex(choice.step > 0 ? 0 : 1);
-        summary = QString("%1 views · %2° %3 per turn. Nearest planned field is %4° from the meridian.")
-            .arg(plan().views()).arg(std::abs(choice.step)).arg(choice.step > 0 ? "west" : "east")
+        const auto draft = plan();
+        const auto trial = visibilityTrial(draft.latitude,draft.longitude,std::chrono::system_clock::now(),
+            draft.first,draft.step,draft.interval,draft.adjustment,draft.extraChecks);
+        double lowest = 90, highest = 0;
+        for (size_t i = 0; i < draft.views() && i < trial.fields.size(); ++i)
+        {
+            lowest = std::min(lowest,trial.fields[i].altitude);
+            highest = std::max(highest,trial.fields[i].altitude);
+        }
+        summary = QString("Plan %1 of %2 · %3 views · %4° %5 per turn · altitude %6° to %7° · "
+                          "nearest planned field is %8° from the meridian.")
+            .arg(index_+1).arg(choices_.views.size()).arg(draft.views()).arg(std::abs(choice.step))
+            .arg(choice.step > 0 ? "west" : "east").arg(lowest,0,'f',0).arg(highest,0,'f',0)
             .arg(choice.meridianDistance,0,'f',1);
+        if (!skipped_.isEmpty()) summary += skipped_;
     }
     recommendation_->setText(summary);
     if (home_)
     {
         const auto draft = plan();
-        const auto departure = checkedPolarDeparture(draft,*home_,std::chrono::system_clock::now());
+        const auto departure = checkedPolarDeparture(draft,*home_,home_->utc);
         if (!departure.problem.isEmpty())
         {
             planIssue_ = departure.problem;
@@ -850,6 +965,62 @@ void HorizonDialog::checkChoice()
     }
     else recommendation_->setText(summary+" Provisional until checked with the mount.");
     preview();
+}
+
+void HorizonDialog::updateChecklist()
+{
+    if (!guider_ || delay_->value() || !mountReady_)
+    {
+        const auto note = delay_->value() ? QString("Preview only. Set Start in to Now to check the mount.")
+            : !guider_ ? QString("Mount readings are not available.") : QString("Waiting for a ready mount.");
+        siteStatus_->setText(statusIdle(note));
+        homeStatus_->setText(statusIdle(note));
+    }
+    else if (!mountReading_)
+    {
+        siteStatus_->setText(statusIdle("Checking the mount…"));
+        homeStatus_->setText(statusIdle("Checking the mount…"));
+    }
+    else
+    {
+        siteStatus_->setText(siteIssue_.isEmpty() ? statusLight(true,"Matches the saved site.")
+            : statusLight(false,siteIssue_));
+        if (!homeIssue_.isEmpty()) homeStatus_->setText(statusLight(false,homeIssue_));
+        else
+        {
+            QString text = QString("Confirmed at pole home · hour angle %1°")
+                .arg(mountReading_->hourAngleDeg.value_or(0),0,'f',1);
+            if (homeTracked_ && home_)
+                text += QString(" · followed sidereal tracking since the home check at %1 UTC").arg(clockText(home_->utc));
+            homeStatus_->setText(statusLight(true,text));
+        }
+    }
+    if (siteActions_)
+    {
+        siteActions_->setVisible(!siteIssue_.isEmpty());
+        if (useMountSite_)
+            useMountSite_->setEnabled(mountReading_ && std::abs(mountReading_->latitude) <= 90 &&
+                std::abs(mountReading_->longitude) <= 180);
+    }
+}
+
+void HorizonDialog::askVisibilityOnly()
+{
+    QMessageBox ask(QMessageBox::Question,"Obstructions and travel",
+        "This obstruction map hides pole home or the route from the mount.\n\n"
+        "Does this map describe only what the camera can see?\n\n"
+        "If yes, the telescope may leave pole home and move between views through hidden sky. "
+        "Every planned view and every settled exposure field must still be in open sky. "
+        "The Sun, altitude, meridian, mount limit, stop and approval checks stay in force.\n\n"
+        "Leave it off if any entry restricts where the telescope may travel.",
+        QMessageBox::NoButton,this);
+    ask.setTextFormat(Qt::PlainText);
+    auto* allow = ask.addButton("Yes, allow travel through hidden sky",QMessageBox::AcceptRole);
+    ask.addButton("No, keep travel restrictions",QMessageBox::RejectRole);
+    ask.exec();
+    tabs_->setCurrentIndex(1);
+    if (ask.clickedButton() == allow) visibilityOnly_->setChecked(true);
+    visibilityOnly_->setFocus();
 }
 
 void HorizonDialog::readDraft()
@@ -930,6 +1101,8 @@ void HorizonDialog::preview()
     const bool usable = chart_->draft && fromAz_->value() != toAz_->value();
     suggest_->setEnabled(usable);
     recommend_->setEnabled(usable && !checking_);
+    recommend_->setText(!automatic_ || choices_.views.size() <= 1 ? "Recommended views"
+        : QString("Find another plan (%1 of %2)").arg(index_+1).arg(choices_.views.size()));
     if (!noted_.isEmpty() && noted_ != planKey())
     {
         noted_.clear();
@@ -941,11 +1114,14 @@ void HorizonDialog::preview()
         : !solverReady_ ? "Configure plate solving first."
         : !mountReady_ ? "Connect the mount in Guiding, unparked and tracking."
         : !cameraReady_ ? "Start live camera Preview."
-        : checking_ ? "Checking the plan…" : planIssue_;
+        : checking_ ? "Checking the plan…" : !planIssue_.isEmpty() ? planIssue_
+        : !siteIssue_.isEmpty() ? siteIssue_ : !homeIssue_.isEmpty() ? homeIssue_ : QString{};
     if (!chart_->draft)
     {
         start_->setEnabled(false);
         startReason_->setText(reason);
+        viewsStatus_->setText(statusIdle(reason));
+        updateChecklist();
         return;
     }
     const auto at = system_clock::time_point{milliseconds(utc.toMSecsSinceEpoch())};
@@ -953,6 +1129,9 @@ void HorizonDialog::preview()
     const double step = step_->value() * (turn_->currentIndex() == 0 ? 1 : -1);
     chart_->trial = visibilityTrial(lat, lon, at, {azimuth_->value(), altitude_->value()},
         step, minutes(interval_->value()), minutes(adjust_->value()), extra_->isChecked());
+    chart_->home = SkyDirection{lat >= 0 ? 0. : 180., std::abs(lat)};
+    chart_->setProperty("homeAzimuth",chart_->home->azimuth);
+    chart_->setProperty("homeAltitude",chart_->home->altitude);
     const auto& trial = chart_->trial;
     if (trial.spacing < 5)
         accuracy_->setText(colouredText("#d9534f",QString("Too close: views are only %1 apart. Try a wider turn or "
@@ -997,15 +1176,21 @@ void HorizonDialog::preview()
         : horizon.visibilityOnly && !blockedReason(horizon,poleHomeField(plan(),0)).isEmpty()
             ? "Home is outside the observing window. The first exposure is at View 1."
             : "Every planned view is in open sky.");
-    if (reason.isEmpty())
-    {
-        const auto route = checkPolarRoute(plan(),at);
-        if (!route.isEmpty()) reason = "Route not clear: "+route;
-    }
+    const auto route = checkPolarRoute(plan(), at);
+    if (reason.isEmpty() && !route.isEmpty()) reason = "Route not clear: " + route;
+    if (checking_) viewsStatus_->setText(statusIdle("Checking the observing window…"));
+    else if (!planIssue_.isEmpty() && planIssue_ != siteIssue_ && planIssue_ != homeIssue_)
+        viewsStatus_->setText(statusLight(false, planIssue_));
+    else if (!route.isEmpty()) viewsStatus_->setText(statusLight(false, "Route not clear: " + route));
+    else viewsStatus_->setText(statusLight(true, QString("All %1 planned views are in open sky.").arg(plan().views())));
     start_->setEnabled(reason.isEmpty());
     startReason_->setText(reason.isEmpty() ? "Ready. The next window shows the start position and asks before each slew."
         : reason);
+    const bool mapBlocksHome = !visibilityOnly_->isChecked() &&
+        !blockedReason(*chart_->draft, poleHomeField(plan(), 0)).isEmpty();
+    visibilityAction_->setVisible(mapBlocksHome || (!visibilityOnly_->isChecked() && planIssue_.contains("Home route blocked")));
     chart_->update();
+    updateChecklist();
 }
 
 void HorizonDialog::chartClick(SkyDirection point)

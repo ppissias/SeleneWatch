@@ -179,9 +179,12 @@ public:
     // number can only command a simulator. No queue or implicit retry.
     [[nodiscard]] std::future<SetupResult> requestSetupTurn(MountPointing approved, double westDeg,
         std::uint64_t liveConnection = 0);
-    // Only the first move from pole home may change declination.
+    // Only the first move from pole home may change declination. With an
+    // earlier verified home reading, an hour angle that followed sidereal
+    // tracking since then is accepted at home.
     [[nodiscard]] std::future<SetupResult> requestSetupDeparture(MountPointing home,
-        double westDeg, double targetDecDeg, std::uint64_t liveConnection = 0);
+        double westDeg, double targetDecDeg, std::uint64_t liveConnection = 0,
+        std::optional<MountPointing> verifiedHome = {});
     void abortSetupTurn();
     void requestCalibration();
     // Any thread. A physical polar adjustment invalidates the previous
@@ -220,6 +223,7 @@ private:
         double westDeg;
         std::optional<double> departureDec;
         std::uint64_t liveConnection;
+        std::optional<MountPointing> verifiedHome;
         std::chrono::steady_clock::time_point submitted;
         std::promise<SetupResult> reply;
     };

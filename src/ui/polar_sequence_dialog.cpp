@@ -6,6 +6,7 @@
 #include "ui/widgets/control_help.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QTimeZone>
 #include <QtCore/QTimer>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QGridLayout>
@@ -28,6 +29,18 @@ QString fieldText(SkyDirection field)
 QString utcText()
 {
     return QDateTime::currentDateTimeUtc().toString("HH:mm:ss 'UTC'");
+}
+
+QString siteText(double latitude, double longitude)
+{
+    return QString("%1° %2, %3° %4").arg(std::abs(latitude),0,'f',5).arg(latitude < 0 ? "S" : "N")
+        .arg(std::abs(longitude),0,'f',5).arg(longitude < 0 ? "W" : "E");
+}
+
+QString clockText(system_clock::time_point utc)
+{
+    return QDateTime::fromMSecsSinceEpoch(duration_cast<milliseconds>(utc.time_since_epoch()).count(),QTimeZone::UTC)
+        .toString("HH:mm:ss");
 }
 
 } // namespace
@@ -124,12 +137,11 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
     options->addWidget(each_);
     options->addWidget(miss_);
     layout->addLayout(options);
-    confirm_ = new QCheckBox(live_ ? "I verified the site, UTC and full travel of both axes, including clearance to stop." :
+    confirm_ = new QCheckBox(live_ ? "I checked the full travel of both axes, the clearance to stop, the independent stop and the active mount limits. I will supervise." :
         "I checked the site, UTC and route. The simulator is at pole home.");
     confirm_->setObjectName("sequenceConfirm");
-    confirm_->setToolTip("Home means counterweights down and telescope pointing to the celestial pole. "
-        "Check the simulator's independent limits. Sky checks cannot establish mechanical clearance.");
-    layout->addWidget(confirm_);
+    confirm_->setToolTip("Your check of the whole route. Sky checks cannot establish mechanical clearance, "
+        "the tripod, the pier or how far the mount travels while stopping.");
     if (live_)
     {
         connection_ = guider_.status().guide.liveConnection;
@@ -141,12 +153,6 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
         recheck_->setAutoDefault(false);
         recheck_->setToolTip("Read the mount and check the planned views. No movement or change to coordinates.");
         options->addWidget(recheck_);
-        limits_ = new QCheckBox("I tested the independent stop and verified active mount limits. I will supervise.");
-        limits_->setObjectName("sequenceLimits");
-        const auto homeText = QString("My mount matches this picture. I checked focus on a visible field.");
-        focus_ = new QCheckBox(homeText);
-        focus_->setObjectName("sequenceFocus");
-        layout->addWidget(limits_);
         // The owner confirms pole home by eye. Drivers differ in what they
         // report at home, and no reading proves the mechanical position.
         auto* home = new QWidget;
@@ -166,20 +172,29 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
         homeColumn->addStretch();
         homeRow->addLayout(homeColumn,1);
         layout->addWidget(home);
-        layout->addWidget(focus_);
+        homeConfirm_ = new QCheckBox("The mount is physically at pole home, as in the picture.");
+        homeConfirm_->setObjectName("sequenceHomeConfirm");
+        homeConfirm_->setToolTip("Home means the counterweight bar hangs straight down and the telescope points "
+            "at the celestial pole. A valid reading cannot prove the mechanical position.");
+        layout->addWidget(homeConfirm_);
         const auto refresh = [this] {
             if (run_ || done_) return;
             ready_ = false;
+            goodHome_.reset();
+            prediction_.reset();
+            predicted_ = false;
+            loggedDrift_ = false;
             discardReading_ = reading_.valid();
             nextRead_ = {};
             action_->setEnabled(false);
             status_->setText("Checking home and planned views…");
         };
         connect(recheck_,&QPushButton::clicked,this,refresh);
-        connect(focus_,&QCheckBox::toggled,this,refresh);
+        connect(homeConfirm_,&QCheckBox::toggled,this,refresh);
         line("Use sidereal tracking. Start clears the guide lock and calibration. No Sync or automatic return.",
             "sequenceLiveSetup");
     }
+    layout->addWidget(confirm_);
     status_ = line({},"sequenceStatus");
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     status_->setFont(font);
@@ -236,7 +251,7 @@ void PolarSequenceDialog::showResult(size_t index, const PolarSample& sample, St
         .arg(60 * equatorialFieldDistance({s.raDeg, s.decDeg}, expected),0,'f',1)
         .arg(live_ ? "" : " (simulated)"));
     record(QString("View %1 camera solve · J2000 · %2 UTC · %3").arg(index+1)
-        .arg(QDateTime::fromMSecsSinceEpoch(duration_cast<milliseconds>(sample.utc.time_since_epoch()).count(),Qt::UTC)
+        .arg(QDateTime::fromMSecsSinceEpoch(duration_cast<milliseconds>(sample.utc.time_since_epoch()).count(),QTimeZone::UTC)
             .toString("HH:mm:ss.zzz"),results_[index]->text()));
     if (image.isNull()) return;
     thumbs_[index]->setPixmap(QPixmap::fromImage(image.scaled(thumbs_[index]->size(),Qt::KeepAspectRatio,
@@ -270,13 +285,13 @@ void PolarSequenceDialog::advance()
         if (!ready_ || !confirm_->isChecked() || reading_.valid()) return;
         if (live_)
         {
-            if (!limits_->isChecked() || !focus_->isChecked() || !connection_ ||
+            if (!homeConfirm_->isChecked() || !connection_ ||
                 connection_ != guider_.status().guide.liveConnection || !live_->unavailable().isEmpty()) return;
-            for (auto* check : {limits_,focus_}) check->setEnabled(false);
+            homeConfirm_->setEnabled(false);
             recheck_->setEnabled(false);
             live_->discardCalibration();
         }
-        run_.emplace(guider_,plan_,each_->isChecked(),live_ ? connection_ : 0);
+        run_.emplace(guider_,plan_,each_->isChecked(),live_ ? connection_ : 0,live_ ? goodHome_ : std::nullopt);
         confirm_->setEnabled(false);
         each_->setEnabled(false);
         stop_->setEnabled(true);
@@ -305,7 +320,7 @@ void PolarSequenceDialog::preflight(const GuideStatus& guide)
             if (discardReading_)
             {
                 discardReading_ = false;
-                reading_ = guider_.requestPointing(prediction_);
+                reading_ = guider_.requestPointing();
                 return;
             }
             const auto p = reading_.get();
@@ -314,43 +329,64 @@ void PolarSequenceDialog::preflight(const GuideStatus& guide)
             if (issue.isEmpty() && (p.setupConnection != connection_ || p.slewing || p.pier == PierSide::Unknown))
                 issue = "Check connection, standstill and reported pier side.";
             if (issue.isEmpty() && !p.canSlewAsync) issue = "This driver does not support asynchronous slews.";
+            bool tracked = false;
             if (issue.isEmpty())
             {
-                const auto departure = checkedPolarDeparture(plan_,p,system_clock::now());
+                // With an earlier verified home reading, an hour angle that
+                // followed sidereal tracking since then is still pole home.
+                const auto departure = checkedPolarDeparture(plan_,p,system_clock::now(),
+                    goodHome_ ? &*goodHome_ : nullptr);
                 issue = departure.problem;
+                tracked = departure.homeTracked;
                 if (issue.isEmpty())
                 {
                     if (!goodHome_) goodHome_ = p;
-                    if (live_ && !prediction_)
+                    if (live_)
                     {
+                        // The next read checks the driver's prediction with
+                        // this reading's hour angle as tracking advances.
                         prediction_ = polarPrediction(plan_,p,departure);
-                        reading_ = guider_.requestPointing(prediction_);
-                        status_->setText("Checking each destination with the driver…");
-                        action_->setEnabled(false);
-                        return;
+                        if (!predicted_)
+                        {
+                            predicted_ = true;
+                            reading_ = guider_.requestPointing(prediction_);
+                            status_->setText("Checking each destination with the driver…");
+                            action_->setEnabled(false);
+                            return;
+                        }
                     }
                 }
-                else if (goodHome_ && p.hourAngleDeg && std::abs(std::abs(*p.hourAngleDeg)-90) > 1)
-                    issue += QString(" Earlier home reading %1° at %2 s before this check.")
-                        .arg(*goodHome_->hourAngleDeg,0,'f',3).arg(duration_cast<seconds>(p.utc-goodHome_->utc).count());
+            }
+            if (!issue.isEmpty())
+            {
+                prediction_.reset();
+                predicted_ = false;
+                loggedDrift_ = false;
             }
             ready_ = issue.isEmpty();
-            if (!ready_) prediction_.reset();
+            const auto driftNote = tracked && goodHome_
+                ? QString(" Hour angle followed sidereal tracking since the home check at %1 UTC.").arg(clockText(goodHome_->utc))
+                : QString{};
             if (!ready_ || !loggedHome_)
             {
                 record(QString("%1 · ASCOM system %2 · %3 UTC · %4").arg(position_->text()).arg(p.equatorialSystem)
-                    .arg(QDateTime::fromMSecsSinceEpoch(duration_cast<milliseconds>(p.utc.time_since_epoch()).count(),Qt::UTC)
-                        .toString("HH:mm:ss"),ready_ ? "Home and planned views checked." : issue));
+                    .arg(clockText(p.utc),ready_ ? "Home and planned views checked."+driftNote : issue));
                 loggedHome_ = ready_;
+            }
+            if (tracked && !loggedDrift_)
+            {
+                loggedDrift_ = true;
+                record(driftNote.trimmed());
             }
             showPolarStage(banner_,ready_ ? PolarStage::Waiting : PolarStage::Attention,
                 ready_ ? "Ready · Confirm the checks below" : "Needs your attention · Check the readings below");
-            status_->setText(!ready_ ? issue : live_ ? "Home, site, UTC and planned views checked. Approve the first slew when ready." :
-                "Ready at home. Start will move the simulator to view 1.");
+            status_->setText(!ready_ ? issue : live_ ? "Home, site, UTC and planned views checked."+driftNote+
+                " Approve the first slew when ready." : "Ready at home. Start will move the simulator to view 1.");
         }
         catch (const std::exception& e)
         {
             prediction_.reset();
+            predicted_ = false;
             status_->setText(QString::fromUtf8(e.what()));
             record(status_->text());
             showPolarStage(banner_,PolarStage::Attention,"Check the mount or return to the plan");
@@ -361,6 +397,8 @@ void PolarSequenceDialog::preflight(const GuideStatus& guide)
         guide.mountNotResponding || !guide.mountError.empty())
     {
         ready_ = false;
+        prediction_.reset();
+        predicted_ = false;
         showPolarStage(banner_,PolarStage::Attention,"Needs your attention · Check the mount");
         status_->setText(guide.mountNotResponding ? "Mount not responding. Check the controller."
             : !guide.mountError.empty() ? QString::fromStdString(guide.mountError)
@@ -369,16 +407,15 @@ void PolarSequenceDialog::preflight(const GuideStatus& guide)
     else if (!reading_.valid() && now >= nextRead_)
         reading_ = guider_.requestPointing(prediction_);
     confirm_->setEnabled(ready_);
-    if (!ready_) confirm_->setChecked(false);
     action_->setEnabled(ready_ && confirm_->isChecked() && !reading_.valid() &&
-        (!live_ || (limits_->isChecked() && focus_->isChecked())));
+        (!live_ || homeConfirm_->isChecked()));
 }
 
 void PolarSequenceDialog::poll()
 {
     const auto guide = guider_.status().guide;
-    clock_->setText(QString("Latitude %1°    Longitude %2°    ·    %3    ·    %4").arg(plan_.latitude).arg(plan_.longitude)
-        .arg(QDateTime::currentDateTimeUtc().toString("dd MMM yyyy"),utcText()));
+    clock_->setText(QString("Site %1    ·    %2    ·    %3").arg(siteText(plan_.latitude,plan_.longitude),
+        QDateTime::currentDateTimeUtc().toString("dd MMM yyyy"),utcText()));
     tracking_->setText(!guide.mountConnected ? "Mount disconnected" :
         QString("%1    ·    Tracking %2    ·    %3").arg(QString::fromStdString(guide.mountName),guide.mount.tracking ? "on" : "off",
             guide.mount.slewing ? "Slewing" : "Slewing off"));

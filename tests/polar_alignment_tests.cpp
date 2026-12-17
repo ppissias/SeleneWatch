@@ -465,6 +465,170 @@ private slots:
         QVERIFY(!missing.isVisible());
     }
 
+    // The planner chooses View 1, direction and turn size together and
+    // reports when no usable plan exists. No mount is involved.
+    void recommendedViews()
+    {
+        const auto start = sys_days{2026y/March/20}; // Local midnight at longitude 0.
+        // The default planner field is hidden behind a blocked sector.
+        PolarPlan plan{40,0,{90,45},15,2min,3min,{},{0,10}};
+        plan.horizon.sectors.push_back({80,100});
+        QVERIFY(!polarDeparture(plan,-90,start).problem.isEmpty());
+        const auto outside = recommendedPolarViews(plan,start,-90);
+        QVERIFY2(!outside.views.empty(), qPrintable(outside.problem));
+        for (const auto& choice : outside.views)
+        {
+            QVERIFY(std::abs(std::remainder(choice.first.azimuth-90,360)) > 10);
+            auto trial = plan;
+            trial.first = choice.first;
+            trial.step = choice.step;
+            const auto departure = polarDeparture(trial,-90,start);
+            QVERIFY2(departure.problem.isEmpty(), qPrintable(departure.problem));
+            QVERIFY2(checkPolarRoute(trial,start).isEmpty(), qPrintable(checkPolarRoute(trial,start)));
+        }
+        // Three and five views in both hemispheres, each suggested plan valid.
+        for (bool south : {false,true})
+        for (bool five : {false,true})
+        {
+            PolarPlan p{40,0,{90,45},15,1min,3min,{},{0,10}};
+            if (south) { p.latitude = -40; p.first = {270,45}; }
+            p.extraChecks = five;
+            if (five) p.step = 7.5;
+            const double home = south ? 90 : -90;
+            const auto found = recommendedPolarViews(p,start,home);
+            QVERIFY2(!found.views.empty(), qPrintable(found.problem));
+            QCOMPARE(p.views(), five ? size_t{5} : size_t{3});
+            for (const auto& choice : found.views)
+            {
+                QVERIFY(std::abs(choice.step) <= (five ? 22.5 : 45.)+1e-9);
+                QVERIFY(std::abs(choice.step) >= (five ? 5. : 10.)-1e-9);
+                QVERIFY(choice.meridianDistance >= 2);
+                auto trial = p;
+                trial.first = choice.first;
+                trial.step = choice.step;
+                const auto departure = polarDeparture(trial,home,start);
+                QVERIFY2(departure.problem.isEmpty(), qPrintable(departure.problem));
+                QVERIFY2(checkPolarRoute(trial,start).isEmpty(), qPrintable(checkPolarRoute(trial,start)));
+            }
+        }
+        // The widest possible turn is marginal: a 45° westward turn from
+        // the default field crosses the meridian, so smaller turns win.
+        PolarPlan base{40,0,{90,45},15,2min,3min,{},{0,10}};
+        auto wide = base;
+        wide.step = 45;
+        QVERIFY(!checkPolarRoute(wide,start).isEmpty());
+        const auto widest = suggestedPolarStep(base,start);
+        QVERIFY(widest && std::abs(*widest) < 45);
+        const auto alternate = recommendedPolarViews(base,start,-90);
+        QVERIFY2(!alternate.views.empty(), qPrintable(alternate.problem));
+        for (const auto& choice : alternate.views)
+        {
+            auto trial = base;
+            trial.first = choice.first;
+            trial.step = choice.step;
+            const auto departure = polarDeparture(trial,-90,start);
+            QVERIFY2(departure.problem.isEmpty(), qPrintable(departure.problem));
+            QVERIFY2(checkPolarRoute(trial,start).isEmpty(), qPrintable(checkPolarRoute(trial,start)));
+        }
+        // A delay that reaches dawn invalidates the plan.
+        const auto dawn = nextSunCrossing(40,0,-6,start,Crossing::Rising);
+        QVERIFY(dawn);
+        const auto early = *dawn-10min;
+        PolarPlan before{40,0,{90,45},15,1min,3min,{},{0,10}};
+        const auto earlyChoices = recommendedPolarViews(before,early,-90);
+        QVERIFY2(!earlyChoices.views.empty(), qPrintable(earlyChoices.problem));
+        auto chosen = before;
+        chosen.first = earlyChoices.views.front().first;
+        chosen.step = earlyChoices.views.front().step;
+        QVERIFY2(checkPolarRoute(chosen,early).isEmpty(), qPrintable(checkPolarRoute(chosen,early)));
+        const auto delayed = recommendedPolarViews(before,early+20min,-90);
+        QVERIFY(delayed.views.empty());
+        QVERIFY2(delayed.problem.contains("6° below the horizon"), qPrintable(delayed.problem));
+        QVERIFY(checkPolarRoute(chosen,early+20min).contains("6° below the horizon"));
+        // No viable plan reports why.
+        PolarPlan none{40,0,{90,45},15,1min,3min,{},{0,10}};
+        none.horizon.upper[0] = 10;
+        const auto empty = recommendedPolarViews(none,start,-90);
+        QVERIFY(empty.views.empty() && !empty.problem.isEmpty());
+        PolarPlan narrow{40,0,{90,45},15,1min,3min,{},{0,10}};
+        narrow.horizon.fromAz = 0;
+        narrow.horizon.toAz = 10;
+        const auto noneNarrow = recommendedPolarViews(narrow,start,-90);
+        QVERIFY(noneNarrow.views.empty() && !noneNarrow.problem.isEmpty());
+    }
+
+    // Live preflight: a missing prediction blocks the start and explains it.
+    // A predicted flip keeps the ticked confirmations but disables Start;
+    // rechecks and confirmations never send a slew.
+    void livePreflight()
+    {
+        QTemporaryDir directory;
+        QObject context;
+        EventWriter writer(&context,directory.path(),size_t{1} << 20,{});
+        Guider guider(writer,{});
+        scripted::Script script;
+        script.fault = scripted::Script::Sequence;
+        script.live = true;
+        script.noPrediction = true;
+        guider.requestConnect([&script] { return std::make_unique<scripted::TestMount>(script); });
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected,3000);
+        QVERIFY(guider.status().guide.liveConnection);
+        const auto plan = scripted::sequencePlan(script.longitude);
+        PolarAlignmentDialog::Input input;
+        input.unavailable = [] { return QString{}; };
+        input.capture = [](PolarCapture&) {};
+        input.discardCalibration = [] {};
+        PolarSequenceDialog dialog(plan,guider,{},[] { return QString{}; },nullptr,input);
+        dialog.show();
+        auto* status = dialog.findChild<QLabel*>("sequenceStatus");
+        auto* action = dialog.findChild<QPushButton*>("sequenceAction");
+        auto* homeConfirm = dialog.findChild<QCheckBox*>("sequenceHomeConfirm");
+        auto* safety = dialog.findChild<QCheckBox*>("sequenceConfirm");
+        QVERIFY(status && action && homeConfirm && safety);
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("no ASCOM pier prediction"),
+            "The missing prediction was not reported",8000);
+        QVERIFY(!action->isEnabled() && !safety->isEnabled());
+        // The prediction becomes available: the next reading passes.
+        script.noPrediction = false;
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("Home, site, UTC and planned views checked"),
+            "The ready state was not reached",10000);
+        QTRY_VERIFY(homeConfirm->isEnabled() && safety->isEnabled());
+        homeConfirm->setChecked(true);
+        safety->setChecked(true);
+        QTRY_VERIFY(action->isEnabled());
+        QVERIFY(action->text().contains("Slew from home to View 1"));
+        QCOMPARE(script.sent.load(),0);
+        QCOMPARE(script.pulses.load(),0);
+        // The driver now predicts a flip for view 1. The recheck disables
+        // the action and keeps the confirmation ticked.
+        script.flipAt = script.checking.load()+1;
+        dialog.findChild<QPushButton*>("checkHome")->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("would cause a meridian flip"),
+            "The predicted flip was not reported",10000);
+        QVERIFY(!action->isEnabled());
+        QVERIFY(homeConfirm->isChecked() && safety->isChecked());
+        // The one-shot flip clears; the next reading restores the ready state
+        // without ticking the confirmations again.
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("Home, site, UTC and planned views checked"),
+            "The ready state was not restored",10000);
+        QTRY_VERIFY(action->isEnabled());
+        QVERIFY(homeConfirm->isChecked() && safety->isChecked());
+        // A failed driver read blocks the start, says what happened and
+        // keeps the ticked confirmations.
+        script.failReads = true;
+        dialog.findChild<QPushButton*>("checkHome")->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("Mount read failed"),"The failed read was not shown",10000);
+        QVERIFY(!action->isEnabled() && homeConfirm->isChecked() && safety->isChecked());
+        script.failReads = false;
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("Home, site, UTC and planned views checked"),
+            "The ready state was not restored after the read failure",10000);
+        QTRY_VERIFY(action->isEnabled());
+        QCOMPARE(script.sent.load(),0);
+        QCOMPARE(script.pulses.load(),0);
+        dialog.reject();
+        QVERIFY(guider.status().guide.mountConnected); // Closing never disconnects the observer's mount.
+    }
+
     // The live checklist shows pole home for the owner to confirm by eye.
     // Without a live ASCOM connection nothing can start.
     void liveChecklist()
@@ -490,10 +654,17 @@ private slots:
             QVERIFY(banner && steps && steps->text().contains("▶ Home"));
             auto* home = dialog.findChild<QWidget*>("sequenceHome");
             auto* picture = dialog.findChild<QWidget*>("sequenceHomePicture");
-            auto* focus = dialog.findChild<QCheckBox*>("sequenceFocus");
-            QVERIFY(home && picture && focus && home->isVisible());
+            auto* confirm = dialog.findChild<QCheckBox*>("sequenceHomeConfirm");
+            auto* safety = dialog.findChild<QCheckBox*>("sequenceConfirm");
+            QVERIFY(home && picture && confirm && safety && home->isVisible());
             QVERIFY(picture->toolTip().contains(latitude > 0 ? "north" : "south"));
-            QVERIFY(focus->text().contains("picture"));
+            QVERIFY(confirm->text().contains("pole home") && confirm->text().contains("picture"));
+            QVERIFY(safety->text().contains("independent stop") && safety->text().contains("mount limits"));
+            QVERIFY(!safety->text().contains("site, UTC"));
+            QVERIFY(!dialog.findChild<QCheckBox*>("sequenceLimits"));
+            // The safety acknowledgement unlocks with the live checks; the
+            // home confirmation can be ticked while the mount is not ready.
+            QVERIFY(confirm->isEnabled() && !safety->isEnabled());
             const auto folder = qEnvironmentVariable("SELENEWATCH_POLAR_SHOTS");
             if (!folder.isEmpty())
                 QVERIFY(dialog.grab().save(folder+QString("/live-checklist-%1.png").arg(latitude > 0 ? "north" : "south")));
@@ -501,10 +672,11 @@ private slots:
             auto* action = dialog.findChild<QPushButton*>("sequenceAction");
             QVERIFY(!action->isEnabled());
             action->click();
-            dialog.findChild<QCheckBox*>("sequenceAtFirst")->setChecked(false);
-            dialog.findChild<QCheckBox*>("sequenceAtFirst")->setChecked(true);
-            QVERIFY(home->isHidden() && !focus->isChecked() && focus->text().contains("view 1"));
-            QVERIFY(steps->text().contains("<s>Home</s>") && steps->text().contains("▶ View 1"));
+            // There is no start-at-View-1 path: home is the only start.
+            QVERIFY(!dialog.findChild<QCheckBox*>("sequenceAtFirst"));
+            QVERIFY(dialog.findChild<QPushButton*>("checkHome"));
+            QVERIFY(home->isVisible() && confirm->isChecked());
+            QVERIFY(!action->isEnabled() && steps->text().contains("▶ Home"));
             dialog.reject();
         }
         QCOMPARE(captures,0);
@@ -779,6 +951,61 @@ private slots:
         steady += 121s;
         QTest::qWait(1100);
         QVERIFY(!result->isEnabled());
+    }
+
+    // Three solves within goal show the closing summary and the one-click
+    // fresh run, which closes the window with its own result code.
+    void alignmentDone()
+    {
+        const auto plan = balcony();
+        const auto start = observations()[0].utc;
+        std::vector<PolarSample> shots;
+        for (size_t i = 0; i < plan.views(); ++i)
+        {
+            const auto dt = i*plan.interval;
+            const auto field = trialField(plan.first,plan.latitude,i*plan.step,dt);
+            const auto centre = polarHint(plan,field,start+dt);
+            shots.push_back({{centre.raDeg,centre.decDeg,1,0,false},start+dt+1s,
+                steady_clock::time_point{}+dt+1s,2});
+        }
+        auto time = shots.back().utc+5s;
+        auto steady = shots.back().steady+5s;
+        PolarAlignmentDialog::Input input;
+        input.utc = [&] { return time; };
+        input.steady = [&] { return steady; };
+        input.unavailable = [] { return QString{}; };
+        input.discardCalibration = [] {};
+        input.capture = [&](PolarCapture& capture) {
+            auto next = shots.back();
+            next.utc = time-1s;
+            next.steady = steady-1s;
+            capture.sample = next;
+            time += 5s;
+            steady += 5s;
+        };
+        PolarCapture final;
+        final.sample = shots.back();
+        PolarAlignmentDialog dialog(plan,input,shots,final,nullptr);
+        dialog.show();
+        auto* done = dialog.findChild<QLabel*>("polarDone");
+        auto* again = dialog.findChild<QPushButton*>("measureAgain");
+        auto* refresh = dialog.findChild<QTimer*>("polarRefresh");
+        auto* total = dialog.findChild<QLabel*>("polarTotal");
+        QVERIFY(done && again && refresh && total);
+        QVERIFY2(total->text().contains("Within goal"),qPrintable(total->text()));
+        QVERIFY(done->isHidden()); // One solve is not enough.
+        refresh->start(0);
+        QTRY_VERIFY(total->text().contains("Within goal"));
+        QTest::qWait(50);
+        QVERIFY(done->isHidden());
+        refresh->start(0);
+        QTRY_VERIFY2(done->isVisible(),"The closing summary is not shown after three solves");
+        QVERIFY(done->text().contains("return the mount to pole home on the controller before a new run"));
+        QVERIFY(done->text().contains("calibrate guiding again"));
+        QVERIFY(again->isEnabled());
+        again->click();
+        QVERIFY(!dialog.isVisible());
+        QCOMPARE(dialog.result(),int(PolarAlignmentDialog::kMeasureAgain));
     }
 };
 

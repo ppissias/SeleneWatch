@@ -3,10 +3,12 @@
 #include "guiding/guider.h"
 #include "sky/polar_alignment.h"
 
-// Validate a fresh home reading and the full departure. On success the
-// returned angles may also be used for a read-only driver prediction.
+// Validate a fresh home reading and the full departure. With an earlier
+// verified home reading, an hour angle that followed sidereal tracking
+// since then is still home. On success the returned angles may also be
+// used for a read-only driver prediction.
 [[nodiscard]] PolarDeparture checkedPolarDeparture(const PolarPlan& plan, const MountPointing& home,
-    std::chrono::system_clock::time_point now);
+    std::chrono::system_clock::time_point now, const MountPointing* verifiedHome = nullptr);
 [[nodiscard]] SetupPrediction polarPrediction(const PolarPlan& plan, const MountPointing& home,
     const PolarDeparture& departure);
 
@@ -17,7 +19,8 @@ class PolarSequence
 {
 public:
     enum class State { Approval, Checking, Moving, Solve, Retry, Complete, Stopping, Stopped, Failed, Unknown };
-    PolarSequence(Guider& guider, PolarPlan plan, bool askEach = true, std::uint64_t liveConnection = 0);
+    PolarSequence(Guider& guider, PolarPlan plan, bool askEach = true, std::uint64_t liveConnection = 0,
+        std::optional<MountPointing> verifiedHome = {});
     ~PolarSequence();
     void approve();
     void poll();
@@ -41,6 +44,7 @@ private:
     const PolarPlan plan_;
     const bool askEach_;
     const std::uint64_t liveConnection_;
+    const std::optional<MountPointing> verifiedHome_;
     State state_ = State::Approval;
     QString message_;
     std::future<MountPointing> reading_;

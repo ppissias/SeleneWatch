@@ -172,17 +172,20 @@ Click **Polar alignment** in the top **Tools** bar or choose **Session → Polar
 
 *Step 4 of **How it works**. This is a drawing that explains the method, not a measurement.*
 
-**Check the equipment at the top.** Each item has a green or red light. You can plan and mark obstructions with every light red. **Start polar alignment** needs all three green.
+**Check the readiness list at the top.** Each item has a green, red or grey light. You can plan and mark obstructions with every light red or grey. The button **Check home and review slews** needs every item green.
 
 | Checklist item | What to look for |
 |---|---|
+| **Camera** | Start Preview with a live camera. A recording or synthetic source can test a solver but cannot measure polar error. |
 | **Plate solving** | **Configured** means SeleneWatch found the program and catalogue files. **Untested** means there is no result for these settings and this Preview. Click **Configure…** to check the paths or test a star field. **Solve passed** means a field matched. A later field can still fail. |
 | **Mount** | Choose **ASCOM telescope** and your driver once in **Guiding**. If Guiding is hidden in Sky mode, use a lunar workspace for setup. Click **Connect** there or beside the selected driver in the checklist. Both use the same connection. The light turns green when the mount is connected, equatorial, unparked and tracking, with guiding off. Otherwise the text says what is missing, for example **Parked** or **Tracking off**. |
-| **Camera** | Start Preview with a live camera. A recording or synthetic source can test a solver but cannot measure polar error. |
+| **Home position** | Checked with the mount ready and **Start in** set to **Now**. It confirms pole home and shows the hour angle. If the mount is not at home, the text gives the reading, what is expected and what to do. While the mount tracks at home, a reading whose hour angle keeps pace with the sky still counts as home. |
+| **Observing site** | Compares the saved latitude and longitude with the ones the mount driver reports, to within 0.05°. A mismatch shows both pairs and their differences. **Copy saved coordinates** copies the saved latitude and longitude for the driver's site settings. **Use mount's coordinates** replaces the saved site position with the mount's, keeping the obstruction map for this site. Neither button sends anything to the mount. Invalid or missing mount coordinates are reported separately. |
+| **Planned views** | **All N planned views are in open sky** when the route and the adjustment period pass. Otherwise the line names the first failing check or the blocked point. |
 
 ![The polar alignment assistant at night with three views in open sky](docs/images/manual-polar-assistant.png)
 
-*Window test with a fictitious site at local midnight. The equipment lights come from the test, not from a real mount or camera. **Widest clear turn** chose 23° west and explains that at 24° view 3 would leave the open sky.*
+*Window test with a fictitious site at local midnight. The equipment lights come from the test, not from a real mount or camera. The picture shows the earlier layout with the **Widest clear turn** button.*
 
 #### Plan three views from your site
 
@@ -192,11 +195,15 @@ The numbers **1, 2 and 3** on the chart mark the centres of the three camera vie
 2. Select **Obstructions (walls, roofs, trees)**. Here you mark where buildings, the balcony, trees or walls block your view. Polar alignment only uses star fields in the open sky. Drag the two blue handles to the sides of your opening or type the limits in **Open from** … **to**. Read the opening clockwise from true north (0°) through east (90°), south (180°) and west (270°). For a view across north, try 315° to 45°. **All** resets just the two handles.
 3. Choose an edge: **Lower edge (railing, wall)**, **Upper edge (roof)** or **Blocked sectors (tree, building)**. Altitude runs from the horizon (0°) to overhead (90°). Click the chart to add or replace a point at the nearest whole azimuth degree, or type two numbers in degrees per line. Use a decimal point. One point sets a flat edge. With several points, the line joins them across north as well. A blocked sector hides every altitude between its two azimuths.
 4. For an east-facing balcony, try 45° to 160° with `0 25` in **Lower edge** for a railing and `0 60` in **Upper edge** for a roof. In **Blocked sectors**, enter `130 140` for a pillar. Delete the line to remove it. Grey marks the obstructions. Amber adds the **Safety margin** in both azimuth and altitude. With a 2° margin, a field centre due east must be above 27° and below 58° in this example.
-5. Select **Plan polar alignment** and click the chart to choose view 1. The chart, **Your sky tonight: open sky and planned star fields**, shows where the camera would look after two equal turns about the RA axis. Grey is blocked, amber is the safety margin, and the numbered circles are where the telescope will point. A red circle is blocked. The Sun and Moon positions are approximate at the chosen start.
+5. Select **Plan polar alignment**. SeleneWatch suggests views at once and shows them on the chart, **Your sky tonight: open sky and planned star fields**: where the camera would look after two equal turns about the RA axis. Grey is blocked, amber is the safety margin, the numbered circles are where the telescope will point, and a red circle is blocked. **Home** marks the pole-home start position, with a dashed line to view 1. The Sun and Moon positions are approximate at the chosen start.
 6. Read the table **Where the telescope will point**. It lists **View 1 (start)**, **View 2**, **View 3** and **While you adjust the knobs**, which is where the last view will be when your adjustment time ends. Each row gives the time, azimuth, altitude and **In open sky**: ✓, or ✗ with the reason, such as **above the roof edge** or **too low**. The line below gives the Moon and the Sun, for example **Moon: below the horizon · Sun: below the horizon (safe)**.
 7. **Save obstructions** keeps the open range, the three lists and the margin for that site name, position and height. The window stays open so you can keep planning. **Close** discards edits since your last save. Changing the instrument alone keeps the same obstructions. Trial fields and times reset each time you open the window.
 
-**Widest clear turn.** Wider turns measure the axis more accurately. Under **Turn per step** the assistant rates the current turn by how much a 1′ error in one image would shift the result: **Good** for 10′ or less, **Fair** up to 30′ and **Poor** above that. Click **Widest clear turn** to try turns from 45° down to 10°, in the chosen direction first and then the other. It keeps the widest turn whose whole route, including your adjustment time, stays in open sky on one side of the meridian. A line then explains the answer and what blocks the next wider turn, for example *23° west is the widest clear turn. At 24° west: After view 3 — Blocked sector near azimuth 168.2°, altitude 76.8°.* The answer changes with view 1, the start time and the obstructions, because the sky turns while you measure. The line disappears when you change the plan.
+**Recommended views.** The assistant chooses view 1, the direction and the turn size together. The line under **Recommended views** describes the plan, for example *Plan 1 of 4 · 3 views · 20° west per turn · altitude 38° to 47° · nearest planned field is 18.0° from the meridian.* It avoids the meridian, keeps every view inside your open sky and prefers a comfortable margin and a useful altitude. When the mount is ready it also asks the driver, without moving the mount, whether any view would cause a meridian flip, and adds **Driver check passed**. Until then the plan is provisional. Click **Find another plan (1 of 4)** to step through the other plans; a plan skipped because of a predicted flip is named in the line. To enter your own view 1, direction or turn, open **Adjust views**; the button then reads **Recommended views** and returns to the suggested plan.
+
+**Visibility or travel.** A map often hides the pole, for example behind the building a balcony faces, while the camera still sees three good star fields. Tick **Allow the telescope to move through hidden sky (this map is about what the camera can see)** on the Obstructions tab when the map only describes what the camera sees. Pole home and the moves between views may then pass through hidden sky, while every planned view and every settled exposure field must still be in open sky. Leave it unticked if an entry describes where the telescope itself cannot travel. When the map hides the pole or the route, the plan offers **My map is visibility only…**; it explains the difference and asks before changing the setting.
+
+**Widest clear turn.** Under **Adjust views**, wider turns measure the axis more accurately. Under **Turn per step** the assistant rates the current turn by how much a 1′ error in one image would shift the result: **Good** for 10′ or less, **Fair** up to 30′ and **Poor** above that. Click **Widest clear turn** to try turns from 45° down to 10°, in the chosen direction first and then the other. It keeps the widest turn whose whole route, including your adjustment time, stays in open sky on one side of the meridian. A line then explains the answer and what blocks the next wider turn, for example *23° west is the widest clear turn. At 24° west: After view 3 — Blocked sector near azimuth 168.2°, altitude 76.8°.* The answer changes with view 1, the start time and the obstructions, because the sky turns while you measure. The line disappears when you change the plan.
 
 **Choosing the views.** Start on focused stars away from glare. Try a [test solve](#plate-solve-a-star-field) there. Aim for views at least 15° above the horizon. Near the pole even a large turn can leave the centres too close together to measure the axis well. Try a field farther from the pole or a wider turn if the whole route is clear. Leave time to adjust without crossing the meridian. For the last view, avoid pointing straight up or exactly east or west. See the [three-point alignment guide](https://github.com/isbeorn/nina.plugin.polaralignment/blob/master/PolarAlignment/FAQ.md).
 
@@ -211,15 +218,16 @@ The numbers **1, 2 and 3** on the chart mark the centres of the three camera vie
 | **Open from** … **to** | 0° to 360° | Drag the handles or enter two different limits. Blocked sectors still apply. |
 | **Lower edge**, **Upper edge**, **Blocked sectors** | Empty | With no entries the chart assumes an open view from 0° to 90°. |
 | **Safety margin** | 2° | Allow extra room beside walls and above or below edges. |
-| **View 1 azimuth**, **View 1 altitude** | 90°, 45° | Click the chart, type the first direction or press **Use mount position** to copy it once from the connected mount. |
-| **RA direction**, **Turn per step** | West, 15° | Change all turns together. The distance between field centres depends on where you start. |
-| **Widest clear turn** | On request | Find the widest turn whose route stays clear, and explain the result. Check the real route before moving. |
+| **Recommended views** | Suggested automatically | **Find another plan** steps through the alternatives. Under **Adjust views** the button reads **Recommended views**. |
+| **Adjust views → View 1 azimuth**, **View 1 altitude** | 90°, 45° | Click the chart or open **Adjust views** and type the first direction. |
+| **Adjust views → RA direction**, **Turn per step** | West, 15° | Change all turns together. The distance between field centres depends on where you start. |
+| **Adjust views → Widest clear turn** | On request | Find the widest turn whose route stays clear, and explain the result. Check the real route before moving. |
 | **Advanced → Start in** | Now | Drag the slider or enter minutes to preview up to 24 hours ahead of the PC clock. Return to **Now** to start. |
 | **Advanced → Between solves**, **Adjust for** | 2 min, 5 min | Estimate the time between pictures, including turning, settling, exposure and solving. Allow time to adjust the base. |
 | **Advanced → Local air** | 1010 hPa, 10 °C | Enter the pressure at your site and the outdoor temperature. Avoid weather reports corrected to sea level. Set pressure to zero to switch refraction off. The reference stays the geometric celestial pole. |
 | **Advanced → Five views · check the arc** | Off | Halve the step and take two extra measurements. Allow time for four turns. Views 1, 3 and 5 give the axis. Views 2 and 4 check it. |
 
-**Start polar alignment** opens the live run. When it is grey, the line under it says what is missing: **Start in** is not **Now**, plate solving or the mount or the camera is not ready, or the route is not clear, with the first blocked point.
+**Check home and review slews** opens the live run when every item is green. When it is grey, the line under it says what is missing: **Start in** is not **Now**, plate solving or the mount or the camera is not ready, a check failed, or the route is not clear, with the first blocked point.
 
 **Check the real view and keep away from the Sun.** The chart assumes an aligned mount tracking the stars. It checks field centres at each predicted exposure and after adjustment. It cannot verify the camera's full view, a meridian flip, or clearance for the telescope, counterweights and cables. The obstructions are separate from the detector's camera mask and session end times.
 
@@ -231,12 +239,12 @@ It works with an ASCOM equatorial mount connected in **Guiding**: a German equat
 
 1. At night, roughly aim the polar axis at the pole and set its altitude near your latitude. Focus on stars, start **Preview** with a live camera and [test the solver](#plate-solve-a-star-field). Use an exposure of 30 seconds or less.
 2. In **Guiding**, choose **ASCOM telescope**, select your driver and click **Connect**. Leave guiding and calibration off. Unpark the mount and start sidereal tracking. Check the site, the PC date and UTC.
-3. Choose where to start. **Pole home** means the counterweight bar hangs straight down and the telescope points along the polar axis at the celestial pole. The assistant then makes the first slew from home to view 1. If your driver cannot report home, or a wall hides the pole, point at view 1 yourself, wait for the mount to settle and click **Use mount position** in the assistant.
-4. [Plan the views](#plan-three-views-from-your-site). Check that the obstructions leave room for travel from the pole as well as the later turns. Press **Start polar alignment**. Opening the run window does not move the telescope.
-5. Read the table of views and the current mount position. If you started at view 1, tick **Already settled at the planned first field · skip the home slew**. The first confirmation unlocks once the position checks pass. Until then the window says what to fix. Tick the three confirmations once you have checked each one. At home, compare your mount with the picture: it shows pole home seen from the side, for your hemisphere.
-6. Press **Start polar alignment**. From home this approves the slew to view 1. From view 1 it approves an exposure only. Starting clears any guide lock and calibration.
+3. Put the mount at **pole home**: the counterweight bar hangs straight down and the telescope points along the polar axis at the celestial pole. The assistant always makes the first slew from home to view 1. If the mount is not at home, the window gives the reading and asks you to return it there. There is no start from a field you chose yourself. If a wall hides the pole, use a visibility-only map as described under [Plan three views from your site](#plan-three-views-from-your-site).
+4. [Plan the views](#plan-three-views-from-your-site). Recommended views are suggested for you; check the chart and table. Press **Check home and review slews**. Opening the run window does not move the telescope.
+5. Read the checks, the table of views and the current mount position. The safety acknowledgement unlocks once the home, site, UTC, standstill, motion and planned-view checks pass. Tick it and the pole-home confirmation once you have checked each one. At home, compare your mount with the picture: it shows pole home seen from the side, for your hemisphere. If you correct the mount, press **Check home again** for fresh readings; ticking the confirmation also reads them again. While the mount waits at home, the hour angle may keep pace with sidereal tracking; the window accepts that and says so.
+6. Press **Slew from home to View 1**. It approves the move from home to view 1. Starting clears any guide lock and calibration.
 7. After each solve the window waits. Check that the tube, counterweights and cables have room, then press **Approve slew to view 2** (and then view 3). Each slew needs its own approval. If a solve fails, **Retry solve** takes a new exposure without moving.
-8. After the last solve the knob adjustment opens. No more slews follow. [Adjust the knobs](#adjust-the-knobs). To measure again, go **Back to plan** and start a new run. Calibrate guiding again before you use it.
+8. After the last solve the knob adjustment opens. No more slews follow. [Adjust the knobs](#adjust-the-knobs). When the alignment is within your goal the window says so and what comes next. **Measure again** closes the window and opens a new supervised run with the same plan; return the mount to pole home on the controller first. Calibrate guiding again before you use it.
 
 **Reading the run window.** A large coloured banner shows what is happening now. The same colours appear in **How it works**.
 
@@ -250,7 +258,7 @@ It works with an ASCOM equatorial mount connected in **Guiding**: a German equat
 | Grey | Waiting for your checks or approval |
 | Red | Needs your attention: the reason is underneath |
 
-The strip under the banner, **Home → View 1 → View 2 → View 3 → Adjust**, ticks each finished step. When you start at view 1, **Home** is crossed out. After each solve, the **Result** column shows the solved centre, how far it is from where the mount reported pointing, and a small copy of the image. **Details** opens the time-stamped log.
+The strip under the banner, **Home → View 1 → View 2 → View 3 → Adjust**, ticks each finished step. The table lists each **Planned view**, its move and progress. After each solve, the **Camera solve** column shows the solved centre, how far it is from where the mount reported pointing, and a small copy of the image. **Details** opens the time-stamped log.
 
 ![The run window after a complete run on the test-only simulator path](docs/images/manual-polar-run.png)
 
@@ -260,10 +268,9 @@ The strip under the banner, **Home → View 1 → View 2 → View 3 → Adjust**
 
 | Control | Starting value | What it does |
 |---|---|---|
-| **Already settled at the planned first field · skip the home slew** | Off | Start with an exposure at view 1 instead of a slew from home. View 1 must be within 1° of the mount's position. |
-| **I verified the site, UTC and full travel of both axes, including clearance to stop** | Off | Your check of the whole route. The sky chart checks sight lines only. It cannot see cables, the tripod, the pier or how far the mount travels while stopping. |
-| **I tested the independent stop and verified active mount limits. I will supervise.** | Off | Your check that you can stop the mount without the computer, and that the driver's own limits are on. |
-| **My mount matches this picture and stars are in focus.** | Off | Your check of pole home by eye. Starting at view 1 changes it to confirm that the telescope has settled there. |
+| **Check home again** | On request | Reads the mount again and repeats the home, site, UTC and planned-view checks. It sends no movement and changes no coordinates. |
+| **The mount is physically at pole home, as in the picture.** | Off | Your check of pole home by eye. Ticking it also reads the mount again. |
+| **I checked the full travel of both axes, the clearance to stop, the independent stop and the active mount limits. I will supervise.** | Off | Your check of the whole route and of the mount's own safety. The sky chart checks sight lines only. It cannot see cables, the tripod, the pier or how far the mount travels while stopping. It unlocks once the live checks pass. |
 | **STOP** | — | Cancels pending steps, or aborts a slew and waits for standstill. |
 
 **Between solves** is a planning estimate. Before each turn the assistant checks the predicted route for at least three minutes of sky rotation, even if you expect to finish sooner. It checks again from the current position when you approve the next turn.
@@ -277,7 +284,7 @@ After the last view the window **Polar alignment · Adjust the knobs** opens. Th
 1. Read the banner. Green **Adjust your knobs** means the numbers are fresh. Amber and purple mean a new image is being taken and solved: keep adjusting. Teal **Measuring · Wait for a fresh solve** means the last numbers are old: do not adjust. Grey **Feedback paused** and red **Needs your attention** mean stop adjusting.
 2. Read **Polar error** in large type and the two knob directions under it, for example **Lower 27′ · Turn west 42′** (60′ is 1°). East and west describe where to turn the polar end of the axis. Use only the base's altitude and azimuth adjusters.
 3. Turn one knob at a time and wait for the next solve. After each solve the error shows a trend: **↓ improving**, **↑ getting worse** or **→ no clear change**. If it gets worse, check the direction of your turn.
-4. Stop when **✓ Within goal** appears in green. The banner says **Within goal · Three solves in a row** once three consecutive solves fit the goal. To verify, go **Back to plan** and measure again, if possible on other fields. Calibrate guiding again before using it.
+4. Stop when **✓ Within goal** appears in green. The banner says **Within goal · Three solves in a row** once three consecutive solves fit the goal. The window then adds **Done · The alignment is within your goal** and says to return the mount to pole home on the controller before a new run and to calibrate guiding again. To verify, press **Measure again** for a fresh supervised run with the same plan after returning the mount to home, or go **Back to plan**. Calibrate guiding again before using it.
 
 ![The knob adjustment with simulated corrections](docs/images/manual-polar-alignment.png)
 
@@ -292,7 +299,8 @@ After the last view the window **Polar alignment · Adjust the knobs** opens. Th
 | **Search within 3° of the predicted centre** | On | Uses the previous solve and elapsed time. Clear it to try a blind search. |
 | **Pause feedback** | Updates every solve | Stop capturing and hide directions. **Resume feedback** waits for a new image. Neither button changes tracking. |
 | **Goal** | 3′ | Choose a total error from 1′ to 30′. Three consecutive estimates must fit the goal including the model allowance. |
-| **Back to plan** | — | Close the adjustment and return to the assistant to measure again. |
+| **Measure again** | — | Close the adjustment and start a new supervised run with the same plan. Return the mount to pole home on the controller first. |
+| **Back to plan** | — | Close the adjustment and return to the assistant. |
 
 **When to choose another plan.** This first version supports sites from 1° to 85° north or south, turns of 10° to 45° for three views or 5° to 22.5° for five, centres at least 5° apart and at least 15° above the horizon. Keep to one side of the meridian and allow at most 30 minutes for the sequence. A final view near due east, due west or overhead can make the adjustments hard to distinguish. If the measured axis is more than 5° from the pole, check your rough alignment and repeat.
 

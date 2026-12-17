@@ -13,25 +13,61 @@ QString polarRa(double degrees)
         .arg(seconds%60,2,10,QChar('0')).arg(degrees,0,'f',4);
 }
 
+namespace {
+// One sidereal day is 86164.09 s. With a fixed RA at pole home a driver's
+// hour angle can advance at this rate while tracking.
+constexpr double kSiderealDegreesPerSecond = 360 / 86164.09;
+const QString kHomeAction = " Return the mount to pole home on the controller, then press Check home again.";
+}
+
 QString poleHomeProblem(const MountPointing& p)
 {
     if (p.equatorialSystem != 0 && p.equatorialSystem != 1)
         return QString("Unsupported home coordinate system %1. Check the ASCOM driver.").arg(p.equatorialSystem);
     const double pole = std::copysign(90.,p.latitude);
     if (!(std::abs(p.decDeg-pole) <= 0.1))
-        return QString("Home declination is %1°. Expected %2° within 0.1°. Check pole home at the controller.")
-            .arg(p.decDeg,0,'f',4).arg(pole);
+        return QString("Home declination is %1°. Expected %2° within 0.1°.").arg(p.decDeg,0,'f',4).arg(pole)+kHomeAction;
     if (!p.hourAngleDeg || !std::isfinite(*p.hourAngleDeg))
         return "Home hour angle unavailable. Check the driver's sidereal time and RA readings.";
     const double hour = *p.hourAngleDeg;
     if (std::abs(std::abs(hour)-90) > 1)
         return QString("Home hour angle %1° is outside −91° to −89° or +89° to +91° (±90° within 1°). "
-                       "LST %2, RA %3. Check home and tracking at the controller.")
-            .arg(hour,0,'f',4).arg(polarRa(std::fmod(p.raDeg+hour+360,360)),polarRa(p.raDeg));
+                       "LST %2, RA %3.")
+            .arg(hour,0,'f',4).arg(polarRa(std::fmod(p.raDeg+hour+360,360)),polarRa(p.raDeg))+kHomeAction;
     return {};
 }
 
-QString pointingProblem(const MountPointing& mount, double latitude, double longitude, system_clock::time_point utc)
+QString homeProblem(const MountPointing& p, const MountPointing* verified, bool* tracked)
+{
+    if (tracked) *tracked = false;
+    const auto plain = poleHomeProblem(p);
+    if (plain.isEmpty() || !verified) return plain;
+    // Only an hour-angle failure at home may be explained by sidereal
+    // tracking. The rest of the reading must still be pole home.
+    if (p.equatorialSystem != 0 && p.equatorialSystem != 1) return plain;
+    const double pole = std::copysign(90.,p.latitude);
+    if (!(std::abs(p.decDeg-pole) <= 0.1)) return plain;
+    if (!p.hourAngleDeg || !std::isfinite(*p.hourAngleDeg) ||
+        !verified->hourAngleDeg || !std::isfinite(*verified->hourAngleDeg)) return plain;
+    const double home = *verified->hourAngleDeg;
+    if (std::abs(std::abs(home)-90) > 1) return plain;
+    const double seconds = duration<double>(p.utc-verified->utc).count();
+    if (!(seconds >= 0)) return plain;
+    if (verified->setupConnection != p.setupConnection || verified->pier != p.pier ||
+        verified->equatorialSystem != p.equatorialSystem)
+        return plain+" The mount connection or pier side changed since home was checked.";
+    const double expected = std::remainder(home+seconds*kSiderealDegreesPerSecond,360.);
+    const double off = std::remainder(*p.hourAngleDeg-expected,360.);
+    if (std::abs(off) <= 1)
+    {
+        if (tracked) *tracked = true;
+        return {};
+    }
+    return plain+QString(" Earlier home reading %1° at %2 s before this check; sidereal tracking would give %3° ±1°.")
+        .arg(home,0,'f',4).arg(seconds,0,'f',0).arg(expected,0,'f',4);
+}
+
+QString siteProblem(const MountPointing& mount, double latitude, double longitude)
 {
     if (!(std::abs(mount.latitude) <= 90 && std::abs(mount.longitude) <= 180))
         return "Mount (ASCOM) site coordinates are invalid or unavailable. Check the driver site settings.";
@@ -47,11 +83,18 @@ QString pointingProblem(const MountPointing& mount, double latitude, double long
                 .arg(std::abs(x),0,'f',6).arg(x < 0 ? "W" : "E");
         };
         return QString("Site mismatch — %1 exceeds 0.05°. Saved site %2. Mount (ASCOM) %3. "
-                       "Difference in latitude %4°, longitude %5°. Check the site and longitude sign (east positive).")
+                       "Difference in latitude %4°, longitude %5°. Check the driver's site settings or the saved site; "
+                       "longitude is east positive.")
             .arg(lat > limit ? (lon > limit ? "latitude and longitude" : "latitude") : "longitude",
                  site(latitude,longitude),site(mount.latitude,mount.longitude))
             .arg(lat,0,'f',6).arg(lon,0,'f',6);
     }
+    return {};
+}
+
+QString pointingProblem(const MountPointing& mount, double latitude, double longitude, system_clock::time_point utc)
+{
+    if (auto issue = siteProblem(mount,latitude,longitude); !issue.isEmpty()) return issue;
     if (abs(utc-mount.utc) > 5s) return "Mount and PC clocks differ by more than five seconds. Check UTC on both.";
     if (!(mount.azimuth >= 0 && mount.azimuth <= 360 && mount.altitude >= 0 && mount.altitude <= 90
         && mount.raDeg >= 0 && mount.raDeg <= 360 && std::abs(mount.decDeg) <= 90))

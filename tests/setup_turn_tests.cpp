@@ -1,5 +1,6 @@
 #include "guiding/guider.h"
 #include "mounts/ascom_mount.h"
+#include "mounts/polar_turn.h"
 #include "recording/event_writer.h"
 #include "session/polar_sequence.h"
 #include "scripted_mount.h"
@@ -8,6 +9,7 @@
 #include <QtTest/QTest>
 
 #include <cmath>
+#include <limits>
 
 namespace {
 using namespace std::chrono;
@@ -23,6 +25,16 @@ PolarSample syntheticSolve(const PolarPlan& plan, const MountPointing& p)
     const auto utc = system_clock::now();
     const auto position = polarHint(plan,{p.azimuth,p.altitude},utc-40ms);
     return {{position.raDeg,position.decDeg,1,0,false},utc,steady_clock::now(),0.08};
+}
+
+// A fresh live reading at pole home for the site and home diagnostics.
+MountPointing homeReading(system_clock::time_point utc, double hourAngle = -90,
+    std::uint64_t connection = 7)
+{
+    MountPointing p{0,40,40,0,utc,true,true,5,90,0,PierSide::East,false};
+    p.hourAngleDeg = hourAngle;
+    p.setupConnection = connection;
+    return p;
 }
 
 // Each case has a fresh guider and temporary writer. No camera, session,
@@ -381,7 +393,11 @@ private slots:
         QCOMPARE(f.guider.requestPointing(query).get().setupConnection,p.setupConnection);
         QCOMPARE(f.script.checking.load(),6);
         QCOMPARE(f.script.sent.load(),0);
-        f.script.flipAt = 7; // Prediction changed after the plan was reviewed.
+        // Reading home again for the picture confirmation never moves the mount.
+        QCOMPARE(f.guider.requestPointing(polarPrediction(plan,p,departure)).get().setupConnection,p.setupConnection);
+        QCOMPARE(f.script.sent.load(),0);
+        QCOMPARE(f.script.pulses.load(),0);
+        f.script.flipAt = f.script.checking.load()+1; // Prediction changed after the plan was reviewed.
         const auto blocked = f.guider.requestSetupDeparture(p,departure.westDeg,departure.decDeg,p.setupConnection).get();
         QCOMPARE(blocked.state,State::Refused);
         QCOMPARE(f.script.sent.load(),0);
@@ -413,6 +429,316 @@ private slots:
         QCOMPARE(f.script.sent.load(),3);
         QCOMPARE(f.script.pulses.load(),0);
         QVERIFY(run.report().correction);
+    }
+
+    // RA display, pole home readings and the site comparison.
+    void homeAndSiteChecks()
+    {
+        // The same right ascension in hours, minutes and seconds and in degrees.
+        QCOMPARE(polarRa(90), QString("6h 00m 00s (90.0000°)"));
+        QCOMPARE(polarRa(123.456), QString("8h 13m 49s (123.4560°)"));
+        QCOMPARE(polarRa(359.999), QString("0h 00m 00s (359.9990°)"));
+        QCOMPARE(polarRa(360), QString("0h 00m 00s (360.0000°)"));
+        QCOMPARE(polarRa(std::numeric_limits<double>::quiet_NaN()), QString("unavailable"));
+        QCOMPARE(polarRa(-1), QString("unavailable"));
+        QCOMPARE(polarRa(361), QString("unavailable"));
+        const auto t0 = system_clock::time_point{};
+        for (double hour : {-91., -90.5, -89., 89., 90.5, 91.})
+            QVERIFY2(homeProblem(homeReading(t0,hour)).isEmpty(), qPrintable(QString::number(hour)));
+        for (double hour : {-91.01, -88.99, 88.99, 91.01})
+        {
+            const auto issue = homeProblem(homeReading(t0,hour));
+            QVERIFY2(issue.contains("outside −91° to −89° or +89° to +91°") && issue.contains("±90° within 1°")
+                && issue.contains("LST") && issue.contains("RA"), qPrintable(issue));
+            QVERIFY(issue.contains("Return the mount to pole home on the controller, then press Check home again."));
+        }
+        auto p = homeReading(t0);
+        p.decDeg = 89.8;
+        const auto declination = homeProblem(p);
+        QVERIFY(declination.contains("Home declination is 89.8000°") && declination.contains("Expected 90° within 0.1°")
+            && declination.contains("Return the mount to pole home"));
+        p.decDeg = 89.95;
+        QVERIFY(homeProblem(p).isEmpty());
+        p = homeReading(t0);
+        p.hourAngleDeg.reset();
+        QVERIFY(homeProblem(p).contains("Home hour angle unavailable"));
+        p.equatorialSystem = 2;
+        QVERIFY(homeProblem(p).contains("Unsupported home coordinate system 2"));
+        // Site coordinates: matching values, the exact boundary on each
+        // axis, just beyond it, a sign error and unusable readings.
+        auto m = homeReading(t0);
+        m.latitude = 40;
+        m.longitude = 10;
+        QVERIFY(siteProblem(m,40,10).isEmpty());
+        QVERIFY(siteProblem(m,40.05,10).isEmpty());
+        QVERIFY(siteProblem(m,40,10.05).isEmpty());
+        const auto lat = siteProblem(m,40.050002,10);
+        QVERIFY2(lat.contains("latitude exceeds 0.05°") && lat.contains("Saved site 40.050002° N, 10.000000° E")
+            && lat.contains("Mount (ASCOM) 40.000000° N, 10.000000° E")
+            && lat.contains("Difference in latitude 0.050002°, longitude 0.000000°")
+            && lat.contains("east positive"), qPrintable(lat));
+        QVERIFY(siteProblem(m,40,10.050002).contains("longitude exceeds 0.05°"));
+        QVERIFY(siteProblem(m,40.050002,10.050002).contains("latitude and longitude exceeds 0.05°"));
+        QVERIFY(siteProblem(m,40,-10).contains("longitude exceeds 0.05°")); // Longitude sign error.
+        m.longitude = -179.98;
+        QVERIFY(siteProblem(m,40,179.98).isEmpty()); // 0.04° across the antimeridian.
+        m.longitude = std::numeric_limits<double>::quiet_NaN();
+        QVERIFY(siteProblem(m,40,10).contains("Mount (ASCOM) site coordinates are invalid or unavailable"));
+        m.longitude = 200;
+        QVERIFY(siteProblem(m,40,10).contains("invalid or unavailable"));
+        m.longitude = 10;
+        QVERIFY(siteProblem(m,95,10).contains("Saved site coordinates are invalid"));
+        m = homeReading(t0);
+        m.longitude = 10;
+        QVERIFY(pointingProblem(m,40,10,t0+10s).contains("clocks differ"));
+        m.sidereal = false;
+        QVERIFY(pointingProblem(m,40,10,t0).contains("sidereal"));
+    }
+
+    // A verified home reading lets an hour angle that followed sidereal
+    // tracking while waiting still pass as pole home.
+    void trackedHome()
+    {
+        constexpr double rate = 360 / 86164.09;
+        const auto t0 = sys_days{2026y/March/20};
+        auto home = homeReading(t0,-90);
+        const auto later = t0+30min;
+        auto drifted = homeReading(later,-90+1800*rate);
+        QVERIFY(!homeProblem(drifted).isEmpty());
+        bool tracked = false;
+        QVERIFY2(homeProblem(drifted,&home,&tracked).isEmpty(), qPrintable(homeProblem(drifted,&home)));
+        QVERIFY(tracked);
+        // Within ±1° of ±90° the ordinary at-rest check accepts it first.
+        auto early = homeReading(t0+3min,-90+180*rate);
+        tracked = true;
+        QVERIFY(homeProblem(early,&home,&tracked).isEmpty());
+        QVERIFY(!tracked);
+        // Other readings do not follow sidereal tracking.
+        auto off = drifted;
+        off.hourAngleDeg = *drifted.hourAngleDeg+1.5;
+        tracked = false;
+        const auto issue = homeProblem(off,&home,&tracked);
+        QVERIFY2(!tracked && issue.contains("Earlier home reading -90.0000° at 1800 s before this check")
+            && issue.contains("sidereal tracking would give") && issue.contains("±1°"), qPrintable(issue));
+        auto wrongDec = drifted;
+        wrongDec.decDeg = 80;
+        QVERIFY(homeProblem(wrongDec,&home,&tracked).contains("Home declination is 80.0000°"));
+        QVERIFY(!tracked);
+        auto wrongPier = drifted;
+        wrongPier.pier = PierSide::West;
+        tracked = false;
+        QVERIFY(homeProblem(wrongPier,&home,&tracked).contains("pier side changed"));
+        QVERIFY(!tracked);
+        auto wrongConnection = drifted;
+        wrongConnection.setupConnection++;
+        tracked = false;
+        QVERIFY(homeProblem(wrongConnection,&home,&tracked).contains("connection or pier side changed"));
+        QVERIFY(!tracked);
+        auto earlier = drifted;
+        earlier.utc = t0-10s;
+        tracked = false;
+        QVERIFY(!homeProblem(earlier,&home,&tracked).isEmpty() && !tracked);
+        // A reference that was not at home at rest is not a drift anchor.
+        auto badReference = homeReading(t0,-80);
+        const auto plain = homeProblem(drifted,&badReference,&tracked);
+        QVERIFY(!plain.isEmpty() && !plain.contains("Earlier home reading") && !tracked);
+        // The drift wraps across ±180°.
+        auto plusHome = homeReading(t0,90);
+        const double sixHours = 6*3600*rate;
+        auto wrapped = homeReading(t0+6h,std::remainder(90+sixHours,360.));
+        QVERIFY(std::abs(*wrapped.hourAngleDeg+179.75) < 1);
+        tracked = false;
+        QVERIFY2(homeProblem(wrapped,&plusHome,&tracked).isEmpty(), qPrintable(homeProblem(wrapped,&plusHome)));
+        QVERIFY(tracked);
+        // The departure geometry uses the current, drifted hour angle.
+        auto plan = sequencePlan(0);
+        const auto reference = checkedPolarDeparture(plan,home,t0);
+        QVERIFY2(reference.problem.isEmpty(), qPrintable(reference.problem));
+        QVERIFY(!reference.homeTracked && std::abs(reference.westDeg-20) < 1e-9);
+        const auto moved = checkedPolarDeparture(plan,drifted,later,&home);
+        QVERIFY2(moved.problem.isEmpty(), qPrintable(moved.problem));
+        QVERIFY(moved.homeTracked);
+        QVERIFY(std::abs(moved.westDeg-(20-1800*rate)) < 1e-6);
+        QVERIFY(checkedPolarDeparture(plan,drifted,later).problem.contains("outside −91° to −89° or +89° to +91°"));
+    }
+
+    // A live run accepts a verified home reading whose hour angle followed
+    // sidereal tracking while waiting, and the guide thread dispatches it.
+    void liveDepartureAfterDrift()
+    {
+        Fixture f;
+        f.script.live = true;
+        f.script.driftDeg = 2.5;
+        f.start(Script::Sequence);
+        auto plan = sequencePlan(f.script.longitude);
+        const auto guide = f.guider.status().guide;
+        QVERIFY(guide.liveConnection);
+        const auto p = f.guider.requestPointing().get();
+        QVERIFY(p.hourAngleDeg && std::abs(*p.hourAngleDeg+87.5) < 1e-9);
+        const auto now = system_clock::now();
+        QVERIFY(!checkedPolarDeparture(plan,p,now).problem.isEmpty());
+        auto home = p;
+        home.hourAngleDeg = -90;
+        home.utc -= 10min;
+        const auto departure = checkedPolarDeparture(plan,p,now,&home);
+        QVERIFY2(departure.problem.isEmpty(), qPrintable(departure.problem));
+        QVERIFY(departure.homeTracked);
+        // Without the verified home reading the sequence refuses to move.
+        PolarSequence refused(f.guider,plan,false,guide.liveConnection);
+        refused.approve();
+        QTRY_VERIFY_WITH_TIMEOUT((refused.poll(),refused.state() == Phase::Failed),8000);
+        QVERIFY2(refused.message().contains("outside −91° to −89° or +89° to +91°"),qPrintable(refused.message()));
+        QCOMPARE(f.script.sent.load(),0);
+        PolarSequence run(f.guider,plan,false,guide.liveConnection,home);
+        for (int i = 0; i < 3; ++i)
+        {
+            QCOMPARE(run.state(),Phase::Approval);
+            run.approve();
+            QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Solve || run.state() == Phase::Failed),8000);
+            QVERIFY2(run.state() == Phase::Solve, qPrintable(run.message()));
+            run.solved(run.attempt(),syntheticSolve(plan,*run.field()));
+            QTRY_VERIFY((run.poll(),run.state() != Phase::Checking));
+            QVERIFY2(run.state() != Phase::Failed,qPrintable(run.message()));
+        }
+        QCOMPARE(run.state(),Phase::Complete);
+        QCOMPARE(f.script.sent.load(),3);
+        QCOMPARE(f.script.pulses.load(),0);
+    }
+
+    void departureDiagnostics()
+    {
+        const auto now = sys_days{2026y/March/20};
+        auto plan = sequencePlan(0);
+        const auto ok = polarDeparture(plan,-90,now);
+        QVERIFY2(ok.problem.isEmpty(),qPrintable(ok.problem));
+        QVERIFY(!ok.homeTracked);
+        QVERIFY(polarDeparture(plan,-89.0,now).problem.isEmpty());
+        QVERIFY(polarDeparture(plan,-88.99,now).problem.contains("Home hour angle -88.99°"));
+        QVERIFY(polarDeparture(plan,90,now).problem.contains("Choose a first field between home and the meridian"));
+        // View 1 bounds report both failed values with their allowed ranges.
+        auto bad = plan;
+        bad.first = {400,10};
+        const auto bounds = polarDeparture(bad,-90,now);
+        QVERIFY2(bounds.problem.startsWith("View 1 — check "),qPrintable(bounds.problem));
+        QVERIFY(bounds.problem.contains("azimuth 400° (allowed 0° to 360°)"));
+        QVERIFY(bounds.problem.contains("altitude 10° (at least 15° and below 90°)"));
+        bad.first = {110,90};
+        QVERIFY(polarDeparture(bad,-90,now).problem.contains("altitude 90° (at least 15° and below 90°)"));
+        bad.first = {110,14.999};
+        QVERIFY(polarDeparture(bad,-90,now).problem.contains("altitude 14.999°"));
+        bad.first = {110,15};
+        QVERIFY(!polarDeparture(bad,-90,now).problem.contains("View 1 — check"));
+        // A live home reading outside ±90° ±1° shows the reading, the range
+        // and the driver's LST and RA values.
+        auto p = homeReading(now,-88);
+        const auto issue = checkedPolarDeparture(plan,p,now);
+        QVERIFY2(issue.problem.contains("Home hour angle -88.0000° is outside −91° to −89° or +89° to +91°")
+            && issue.problem.contains("LST") && issue.problem.contains("RA"),qPrintable(issue.problem));
+        // A mount away from pole home names the distance and the action.
+        auto away = homeReading(now,-90);
+        away.azimuth = 90;
+        away.altitude = 30;
+        const auto far = checkedPolarDeparture(plan,away,now);
+        QVERIFY2(far.problem.contains("Expected within 0.5°")
+            && far.problem.contains("Return the mount to pole home on the controller, then press Check home again."),
+            qPrintable(far.problem));
+        // A real turn discrepancy names the expected and observed changes.
+        MountPointing origin{110,30,40,10,now,true,true,5,20,0,PierSide::East,false};
+        PolarTurn turn(origin,15,steady_clock::time_point{});
+        auto wrong = origin;
+        wrong.utc = now+1s;
+        wrong.raDeg = origin.raDeg-3;
+        wrong.decDeg = 20.5;
+        const auto message = turn.observe(wrong,steady_clock::time_point{}+1s);
+        QVERIFY2(message.contains("Expected RA change -15.000°") && message.contains("Dec change 0.000°")
+            && message.contains("Observed RA change -3.000°") && message.contains("Dec change 0.500°"),
+            qPrintable(message));
+    }
+
+    // A visibility-only map frees travel through hidden sky but still checks
+    // every settled field, and never bypasses stop or driver protections.
+    void visibilityOnlyChecks()
+    {
+        Fixture f;
+        f.start(Script::Sequence);
+        auto plan = sequencePlan(f.script.longitude);
+        const auto start = std::chrono::system_clock::now();
+        auto hiddenPole = plan;
+        hiddenPole.horizon.sectors.push_back({355,5});
+        QVERIFY(checkPolarRoute(hiddenPole,start).isEmpty()); // The planned views are visible.
+        const auto blocked = polarDeparture(hiddenPole,-90,start);
+        QVERIFY2(blocked.problem.contains("Home route blocked at pole home"),qPrintable(blocked.problem));
+        auto home = f.guider.requestPointing().get();
+        QCOMPARE(checkedPolarDeparture(hiddenPole,home,start).problem,blocked.problem);
+        auto choices = recommendedPolarViews(hiddenPole,start,-90);
+        QVERIFY(choices.views.empty() && choices.problem.contains("Home route blocked"));
+        hiddenPole.horizon.visibilityOnly = true;
+        const auto allowed = polarDeparture(hiddenPole,-90,start);
+        QVERIFY2(allowed.problem.isEmpty(),qPrintable(allowed.problem));
+        const auto verified = checkedPolarDeparture(hiddenPole,home,start);
+        QVERIFY2(verified.problem.isEmpty(),qPrintable(verified.problem));
+        // A narrow blocked sector crossed only in transit is allowed...
+        auto transit = plan;
+        const double middle = plan.first.azimuth/2;
+        transit.horizon.sectors.push_back({middle-1,middle+1});
+        QVERIFY(polarDeparture(transit,-90,start).problem.contains("Home route blocked"));
+        transit.horizon.visibilityOnly = true;
+        QVERIFY2(polarDeparture(transit,-90,start).problem.isEmpty(),
+            qPrintable(polarDeparture(transit,-90,start).problem));
+        // ...but a blocked view is refused even on a visibility-only map.
+        auto blockedView = plan;
+        blockedView.horizon.sectors.push_back({plan.first.azimuth-2,plan.first.azimuth+2});
+        blockedView.horizon.visibilityOnly = true;
+        const auto target = polarDeparture(blockedView,-90,start);
+        QVERIFY2(!target.problem.isEmpty() && target.problem.contains("Blocked sector"),qPrintable(target.problem));
+        // A final field that drifts behind an edge during adjustment fails.
+        PolarPlan arc{40,0,{110,30},15,2min,3min,{}};
+        arc.horizon.visibilityOnly = true;
+        const auto night = sys_days{2026y/March/20};
+        const auto atTwo = trialField(arc.first,40,15,2min);
+        const auto atThree = trialField(arc.first,40,15,3min);
+        QVERIFY(atThree.altitude > atTwo.altitude);
+        arc.horizon.upper[0] = (atTwo.altitude+atThree.altitude)/2+3.45;
+        QVERIFY2(checkPolarArc(arc,atTwo,0,night,0s).isEmpty(),qPrintable(checkPolarArc(arc,atTwo,0,night,0s)));
+        QVERIFY(!checkPolarArc(arc,atTwo,0,night,60s).isEmpty());
+        QVERIFY(!checkPolarArc(arc,atThree,0,night,0s).isEmpty());
+        // A prohibited route sends no command even when the map is visibility-only.
+        Fixture g;
+        g.start(Script::Sequence);
+        auto targetPlan = sequencePlan(g.script.longitude);
+        targetPlan.horizon.visibilityOnly = true;
+        targetPlan.horizon.sectors.push_back({targetPlan.first.azimuth-2,targetPlan.first.azimuth+2});
+        PolarSequence blockedRun(g.guider,targetPlan,false);
+        blockedRun.approve();
+        QTRY_VERIFY((blockedRun.poll(),blockedRun.state() == Phase::Failed));
+        QVERIFY2(blockedRun.message().contains("Blocked sector"),qPrintable(blockedRun.message()));
+        QCOMPARE(g.script.sent.load(),0);
+        // Stop and driver failure during motion still end a visibility-only run.
+        for (auto fault : {Script::LeavingHome, Script::Dropped})
+        {
+            Fixture h;
+            h.script.sequenceFields = true;
+            h.start(fault);
+            auto runPlan = sequencePlan(h.script.longitude);
+            runPlan.horizon.visibilityOnly = true;
+            runPlan.horizon.sectors.push_back({355,5});
+            PolarSequence run(h.guider,runPlan,false);
+            run.approve();
+            if (fault == Script::LeavingHome)
+            {
+                QTRY_VERIFY_WITH_TIMEOUT((run.poll(),h.guider.status().guide.mount.slewing),8000);
+                run.stop();
+                QTRY_VERIFY((run.poll(),run.state() == Phase::Stopped));
+                QCOMPARE(h.script.sent.load(),1);
+                QCOMPARE(h.script.aborted.load(),1);
+            }
+            else
+            {
+                QTRY_VERIFY_WITH_TIMEOUT((run.poll(),run.state() == Phase::Unknown || run.state() == Phase::Failed),15000);
+                QVERIFY2(run.state() == Phase::Unknown,qPrintable(run.message()));
+            }
+            QCOMPARE(h.script.pulses.load(),0);
+        }
     }
 
     void eqmodSequence()

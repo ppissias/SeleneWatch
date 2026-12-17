@@ -15,6 +15,8 @@ class PolarProjection;
 class PolarAlignmentDialog final : public QDialog
 {
 public:
+    // done() result when the observer asked for a fresh measurement run.
+    static constexpr int kMeasureAgain = 2;
     // The setup owner keeps these callbacks alive until exec() returns.
     struct Input
     {
@@ -44,12 +46,12 @@ private:
     QTimer* refresh_;
     QSpinBox* tolerance_;
     PolarProjection* projection_;
-    QLabel *banner_, *steps_, *total_, *knobs_;
+    QLabel *banner_, *steps_, *total_, *knobs_, *summary_;
     QLabel *step_, *target_, *history_, *status_, *feedback_, *details_, *age_;
     QCheckBox* nearby_;
-    QPushButton* solve_;
+    QPushButton *solve_, *again_;
     bool busy_ = false, stale_ = false;
     bool continuous_ = false, closing_ = false, restart_ = false;
-    bool exposureUnknown_ = false;
+    bool exposureUnknown_ = false, measureAgain_ = false;
     QString error_;
 };
