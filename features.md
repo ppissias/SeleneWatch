@@ -878,6 +878,139 @@ The overall approach is sound. Three solves around the mechanical RA axis suit a
 
 Suggested tests: noise and slip injection for items 1 to 3 in `polar_alignment_tests.cpp`, with tolerances based on the reported uncertainty. The current fixtures have no noise.
 
+## Feature-84 — Time-lapse sharpening: preview fixes, better wavelets and deconvolution
+
+*Proposed on 17 December 2026 after the observer compared **Process time-lapse** with AstroSurface's wavelets and deconvolution, which gave clearly better results on the same target. This is an analysis of the source. No code has been changed.*
+
+### Observer report
+
+1. At **100%**, the preview already looks enlarged and individual pixels are visible.
+2. When the wavelet sliders move, the **Before** image changes brightness as well as the **After** image.
+3. The sharpening is much weaker than AstroSurface's wavelets with deconvolution.
+
+### Bug 1 — 100% is not one screen pixel per image pixel
+
+[PreviewWidget::imageRect](src/ui/preview_widget.cpp) scales the image by `zoom_` in Qt's device-independent pixels. Nothing divides by `devicePixelRatioF()`. This workstation runs Windows at 125% (AppliedDPI 120; the screens report 1536×960 and 2048×1152 logical pixels). **100%** therefore draws each stack pixel on 1.25 physical pixels. When the image is not reduced, [paintEvent](src/ui/preview_widget.cpp) turns smoothing off, so nearest-neighbour scaling repeats every fourth row and column. That is the blocky look. At 150% and 175% it gets worse. The same widget is used by the main preview and the time-lapse view, so their 1:1 is also wrong on a scaled display.
+
+- **Fix:** zoom in device pixels (`effective = zoom / devicePixelRatioF()`). Keep the readout, the zoom buttons, the synchronised pan and `framePosition` consistent with that. Fit mode is unaffected.
+
+### Bug 2 — Before follows the After stretch
+
+[ResharpenDialog's preview update](src/ui/resharpen_dialog.cpp) calls `resolveStretchLevels(*refFits, ...)` with `refFits` = the sharpened stack (or the sharpened best stack). It then tone-maps both **Before** and **After** with those levels. With Auto stretch, [computeAutoStretchLevels](src/timelapse/stack_processor.cpp) takes the white point from the maximum of a 3×3 median and the black point from the 0.1% quantile. Sharpening adds bright overshoot at the limb and the craters' edges and clips dark undershoot to 0. Both levels therefore move with every slider, and the unchanged Before is redrawn brighter or darker.
+
+There is a second consequence. In the After image and in the exported video, a stronger setting raises the white point, so the whole Moon gets darker. This hides part of the gain from the sharpening.
+
+- **Fix (recommended):** take the stretch levels from the *unsharpened* stack (the current stack or the best stack, whichever is used today). Apply the same levels to Before and After so that only the sharpening differs. Let sharpened overshoot clip in the display. Use the same rule in [the exporter](src/timelapse/video_exporter.cpp) so a stronger sharpening does not dim the video. *Maintainer decision:* the exporter change alters existing videos' brightness for the same profile.
+
+### Bug 3 — The cropped GIF is not the size seen on screen
+
+[setExportCropFromPreview](src/ui/resharpen_dialog.cpp) stores the crop with `frameRegionDisplaySize` from [PreviewWidget](src/ui/preview_widget.cpp). This is the box's size on screen in Qt's device-independent pixels. [croppedVideoFraming](src/timelapse/video_exporter.cpp) then resizes the crop to that size with Lanczos. The cropped GIF keeps that size through FFmpeg (`preserveGifSize`). Two things go wrong:
+
+1. **The size is in scaled pixels, not screen pixels.** At 125%, the GIF is 80% of the size seen on screen. The observer's exports of 17 December 2026 show this. `realigned_Custom_20261217-152600-204`: a 986 × 426 px crop was drawn one wheel notch below 100% (wheel steps are ×1.25), at 80%. At 125% scaling this shows exactly one stack pixel per screen pixel, so the screen showed full resolution. The GIF, however, was written at 789 × 341 (774 × 341 after the overlap trim), resampled to 80% and smaller than on screen. `sharpened_Custom_20261216-210152-456` is the same: 838 × 454 → 670 × 363, also ×0.80. `realigned_Custom_20261217-152428-696` was drawn at 51% (three notches out): 859 × 422 → 440 × 216.
+2. **The magnification is fixed when the box is drawn.** Zooming afterwards to inspect the area does not change the export. The only sign is the status line under **Apply crop to** (`… px crop → GIF … px`).
+
+- **Fix:** record the magnification in device pixels (multiply by `devicePixelRatioF()`). Together with Bug 1, a box drawn at **100%** then exports one stack pixel per GIF pixel, and a box drawn at 200% doubles it. *Maintainer decision:* either keep the magnification from when the box was drawn and show it in the status (e.g. *GIF at 80% — smaller than the stack; zoom to 100% and redraw for full resolution*), or follow the zoom shown at export time. Warn when the GIF would be smaller than the stack's pixels, because that discards resolution.
+- **Test:** at device pixel ratios 1.0, 1.25 and 1.5, a box drawn at 100% and 200% gives a GIF of exactly 1× and 2× the crop. A box drawn at Fit reports its reduction before export.
+
+### Why the sharpening is weak
+
+The sharpening runs in [applyLinearSharpening](src/timelapse/stack_processor.cpp) on linear [0, 1] data: optional bilateral denoise, then 4 à trous B3-spline layers, then unsharp mask, then a clip to [0, 1]. Here are the causes, most important first:
+
+1. **An absolute threshold removes the finest detail.** Every wavelet layer uses `tau = threshold + 4·denoise·σ`, and `threshold` is the shared **Noise threshold** (default 0.004). Detail smaller than 0.004 of full scale is kept but not boosted, even with denoise at 0. On a lunar stack the fine-scale (1–2 px) contrast of craterlets and rilles is often of that order, so it is precisely the detail left unsharpened. The same constant is used on every layer. For white noise, however, the B3 à trous layers' noise falls roughly as 0.89, 0.20, 0.086 and 0.041 σ (Starck & Murtagh), so one constant is far too strict for the fine layer and meaningless for the coarse ones. It also does not change with the target's brightness or the stack's noise.
+2. **No deconvolution.** A lucky-imaging stack is blurred by residual seeing and the optics. That blur is close to a Gaussian or Moffat profile. AstroSurface, ImPPG, Astra Image, Siril and PixInsight all restore it by deconvolving with a PSF. Lucy–Richardson with a Gaussian PSF is what ImPPG uses, and what the Astra Image author recommends for the Moon. Boosting wavelet layers only raises the contrast of existing detail; it does not undo the blur. Wiener deconvolution with a measured PSF is the AstroSurface lunar workflow described by Marco Lorenzi and on Webastro.
+3. **Few fixed layers.** There are four dyadic layers (about 1, 2, 4 and 8 px). RegiStax offers six, dyadic or linear with adjustable sizes, plus linked layers. Whether the blur falls between 1 and 2 px depends on the image scale, and nothing can be tuned there. The gain is capped at ×6 (strength 5). This may be enough once the threshold problem is fixed, but it should be measured.
+4. **The stretch eats the gain.** See Bug 2: the white point follows the sharpened overshoot.
+5. **Colour is sharpened per channel.** R, G and B are sharpened separately, which amplifies colour noise and makes the edges fringe. The usual practice is to sharpen luminance only.
+6. **Nothing controls ringing.** Large gains and unsharp mask produce dark rings at the limb and the terminator. The final clip to [0, 1] hides some of the undershoot but not the halos. PixInsight and ImPPG both offer a deringing option.
+7. **Possibly the stack itself.** Stacks use one global shift per frame ([stackBurst](src/timelapse/stack_processor.cpp), Lanczos warp). AutoStakkert and AstroSurface use many alignment points, which follow the local seeing distortion across a large lunar field. Sharpening cannot fully recover detail that was blurred by misregistration. This is already on the list of ideas below. **The observer gave AstroSurface SeleneWatch's FITS stack** (17 December 2026), and it produced much better results. On that comparison the gap is in sharpening, not stacking. Multi-point stacking remains a separate improvement.
+
+### What other tools do
+
+| Tool | Licence | Sharpening |
+| --- | --- | --- |
+| AstroSurface | Freeware, closed | Wavelets–deconvolution tool; Wiener deconvolution with a star image as the PSF; denoise; for the Moon usually deconvolution first, then light wavelets |
+| RegiStax 6 | Freeware, closed | Six wavelet layers, dyadic or linear with adjustable sizes, default or Gaussian filter, a denoise per layer, linked layers |
+| waveSharp | Open source (check licence before reading code) | Successor to RegiStax wavelets by the same author |
+| ImPPG | GPL-3 (do not copy code) | Brightness normalisation → Lucy–Richardson with a Gaussian PSF (σ, 30–70 iterations, optional ringing prevention) → unsharp mask |
+| Siril | GPL-3 (do not copy code) | Richardson–Lucy (multiplicative or gradient), Wiener, blind PSF estimate (ℓ₀ descent, multiscale), early stopping against ringing |
+| PixInsight | Commercial | Regularised deconvolution with deringing; à trous multiscale linear and median transforms; the median version sharpens without ringing |
+| Astra Image | Commercial | Wavelets and several deconvolution methods; Lucy–Richardson recommended for the Moon |
+
+All the algorithms are published (à trous wavelets by Starck & Murtagh; Richardson 1972, Lucy 1974; Wiener). SeleneWatch can implement them with OpenCV (Apache-2.0) and keep BSD-2-Clause. No new dependency is needed.
+
+### Proposal
+
+**Step 0 — Reference case.** The observer has already processed a SeleneWatch `stacks/*.fits` in AstroSurface, with much better results. Keep that stack, AstroSurface's settings and its output as the reference case for the steps below.
+
+**Step 1 — The three preview and export bugs** as described above, plus a test for each. On a display at 125% the 100% button must draw one image pixel per device pixel. Before must not change when only sharpening settings change. A GIF crop drawn at 100% must export at the stack's resolution.
+
+**Step 2 — Wavelets that behave like the familiar tools.**
+- Use a noise-relative threshold per layer: `k · σ_layer`, where σ comes from a robust MAD of the finest layer and the known ratios for the other layers. Separate it from the unsharp mask's threshold. Default to no threshold when denoise is 0.
+- Offer six layers, with a choice of dyadic or custom (linear) scales.
+- Sharpen luminance only for colour stacks, keeping the colour ratios.
+- Widen the gain range, or use a RegiStax-like scale, only once Step 0 shows it is needed.
+- Add a halo guard that limits the overshoot to a fraction of the local range of the unsharpened image.
+
+**Step 3 — Deconvolution.**
+- Lucy–Richardson with a Gaussian PSF (σ in pixels) and an optional Moffat PSF. Settings: iterations (0–100), damping or regularisation against amplified noise, and a deringing option near the limb and the glare edge.
+- A Gaussian kernel is separable and symmetric, so each iteration is two OpenCV blurs. This should be fast enough for an interactive preview on the visible area plus a margin; measure it.
+- **Measure the PSF:** estimate σ from the edge-spread profile across the sunlit limb, or from a star stack when one exists. This follows the observer's preference for measured values over guesses.
+- Optional Wiener deconvolution with a loaded PSF image, as in AstroSurface.
+
+**Step 4 — Order and presentation.** Denoise lightly, then deconvolve, then apply wavelets, then the optional unsharp mask, all on linear data. Add a split or blink comparison at 100%. Add a few named starting points (Moon, Planet) that are measured on the reference case, not invented. Record every setting in `sharpening_profile.json` and the FITS header, as now. `stacks/` stays untouched.
+
+### Acceptance
+
+- A test at device pixel ratio 1.25 and 1.5 shows that 100% maps one image pixel to one device pixel and that the zoom readout matches. Before's levels are identical while only sharpening settings change.
+- Synthetic tests: a known lunar-like image blurred by a Gaussian of known σ, with Poisson and read noise. Deconvolution with that σ lowers the error against the original and does not create rings beyond a set limit at a step edge. The PSF estimate from the limb recovers the σ within a stated tolerance. Noise-relative wavelets boost sub-threshold detail that the current version leaves untouched, without boosting a flat noise field beyond a stated ratio.
+- Colour stacks keep their colour ratios after sharpening, within tolerance.
+- The reference case from Step 0 is processed with the new tools and compared side by side with AstroSurface. The observer judges the result. The comparison images are labelled with the settings used.
+- Preview time for deconvolution on a 2 MP and a 12 MP stack is measured and reported, with a bounded interactive preview.
+- Existing profiles load and produce the same output until the observer changes a setting, or the change is stated in the release notes.
+
+### Implementation status, 17 December 2026
+
+Steps 1 to 4 are implemented, except the named starting points, which wait for the reference case. The observer still has to judge the reference-case comparison with AstroSurface.
+
+- **Bug 1:** `PreviewWidget` zoom counts device pixels. `zoomCountsScreenPixels` renders at the screen's ratio and checks that each image column and row appears exactly once at 100%. CTest also runs it under `QT_SCALE_FACTOR` 1.25 and 1.5. The zoom readout, the wheel steps and Fit all count device pixels.
+- **Bug 2:** the preview and the exporter take stretch levels from the unsharpened reference stack: the raw stack, or its re-aligned copy when re-aligning. The window test checks that Before's image stays identical while the USM amount and deconvolution change. `exportStretchLevelsComeFromTheUnsharpenedStack` checks the export: a 0.9 overshoot in the sharpened stack no longer sets white, and the unsharpened maximum maps to 65535 instead of about 32768.
+- **Bug 3:** the crop keeps Feature-70's rule that its size is captured when it is drawn. The size is now taken in device pixels, so a crop drawn at 100% exports at the stack's resolution. The readout states the magnification ("at N% of the stack's pixels") and warns below 100%. When the view's zoom later differs, the readout says so and suggests drawing the crop again. The observer may still choose to have the crop follow the current zoom.
+- **Wavelets:** there are six layers, with doubling (1–32 px) or linear (1–6 px) steps. Each layer's white-noise ratio is computed from the B3 kernels; the doubling ratios match Starck & Murtagh's 0.889, 0.200, 0.086, 0.041, 0.020, 0.010. The noise floor is 3 · denoise · σ_layer, with σ from the MAD of layer 1. Measured on a synthetic test with fine detail of 0.002 on noise of 0.0003:
+  - The earlier shared threshold (0.004) left the detail unchanged (gain 1.00).
+  - The measured floor boosted it 3.00×.
+  - On flat noise, full suppression reduced the noise to 0.13 of its level, and no suppression amplified it 2.96×.
+- **Colour, halo guard:** brightness-only sharpening uses Rec.709 luminance and keeps colour ratios. On the test, the spread of the G/R ratio was 0.0055 before sharpening and 0.0054 after, against 0.0150 with per-channel sharpening. A halo guard of 1 leaves no overshoot beyond the 5 × 5 input range.
+- **Deconvolution:** Lucy–Richardson (with Dey et al.'s total-variation regularisation) or Wiener, using a Gaussian, Moffat or star-image blur, with deringing at strong edges. On a lunar-like test scene blurred with σ 1.6 plus noise, the RMS error inside the disc was:
+  - 0.0271 blurred
+  - 0.0207 after Lucy–Richardson
+  - 0.0216 after Wiener
+  - 0.0208 with a Moffat blur
+  - 0.0207 with a star image
+
+  On a 0.58 step edge, the ring was 0.0725 without deringing and 0.0041 with it.
+- **Limb measurement:** this is an erf fit across the lit limb. Expected values are √(σ² + 1/12) because of pixel sampling:
+  - σ 1.0 measured 1.108 (expected 1.041).
+  - σ 1.5 measured 1.560 (expected 1.528).
+  - σ 2.2 measured 2.233 (expected 2.219).
+
+  On stack 61 of the 16 December run it measured 2.21 px (quartiles 1.94–2.42, 26 profiles). The limb is not a perfect edge, so the dialog calls the value an upper bound.
+- **Timing:** measured in the Debug build on the 1280 × 960 (1.2 MP) stack and a tiled 12 MP copy. A Release build is faster. The preview runs on the visible area.
+
+  | Step | 1.2 MP | 12 MP |
+  |---|---|---|
+  | Lucy–Richardson, 30 iterations | 0.97 s | 2.2 s |
+  | Lucy–Richardson, 30 iterations, with regularisation | 1.4 s | 6.5 s |
+  | Wiener | 0.24 s | 1.8 s |
+  | Wavelets, 6 layers | 0.10 s | 1.05 s |
+
+  2 MP was not measured separately.
+- **Order:** pre-denoise, then deconvolution, wavelets, unsharp mask, halo guard. A **Blink** button swaps After with Before twice a second.
+- **Profiles:** a profile without the new keys loads with the shared threshold, per-channel colour, no halo guard and no deconvolution, so it reproduces its earlier output. New profiles default to the measured noise floor and brightness-only sharpening, so the same slider values give a different result there. The first release notes must say so.
+- **Still open:**
+  - The reference-case comparison with AstroSurface, labelled with its settings.
+  - Measured Moon and Planet starting points.
+  - A preview-time check in the Release build.
+
 ## Feature-85 — Moon / Sun shadows watch: frame-edge artifacts, the weak motion pass and two report fixes
 
 *Proposed on 17 December 2026 after reviewing the 16 December 2026 time-lapse transit watch report (`captures/timelapses/20261216-184356-436/transits/`) and all 49 saved clips frame by frame. No code has been changed.*

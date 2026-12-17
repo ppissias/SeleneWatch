@@ -114,13 +114,42 @@ struct SessionAlignResult
 // warp margins already present in a saved FITS stack.
 [[nodiscard]] QRect fitsValidOverlapRect(const FitsImage& image);
 
-// Applies linear float denoise + wavelets and/or thresholded unsharp masking
-// without gamma/stretch. When settings.sharpenRegionOnly is true and regionTone
-// has an active dual-region mask, sharpening is smoothly blended into the target
-// region only so faint background sky and moons stay unsharpened.
+// Applies, on linear float data and without gamma/stretch: the optional
+// pre-denoise, deconvolution (Feature-84), wavelets, thresholded unsharp
+// mask and halo guard, in that order. Colour stacks are sharpened on their
+// luminance when settings.luminanceOnly is set. When settings.sharpenRegionOnly
+// is true and regionTone has an active dual-region mask, sharpening is smoothly
+// blended into the target region only so faint background sky and moons stay
+// unsharpened. A PSF image that cannot be read skips the deconvolution; check
+// it first with loadPsfImage.
 [[nodiscard]] FitsImage applyLinearSharpening(const FitsImage& unsharpened,
     const SharpeningSettings& settings,
     const VideoToneSettings* regionTone = nullptr);
+
+// Feature-84: the standard deviation of each à trous wavelet layer for white
+// noise of standard deviation 1. The measured noise floor scales these by the
+// noise found in the finest layer.
+[[nodiscard]] std::array<double, SharpeningSettings::kWaveletLayers> waveletNoiseRatios(WaveletScales scales);
+
+// Feature-84: reads a star image (FITS, PNG or TIFF) as a deconvolution PSF:
+// mono, background removed, cropped round its centroid to at most 65 × 65 px
+// and normalised to a sum of 1.
+[[nodiscard]] bool loadPsfImage(const QString& path, FitsImage& psf, QString& error);
+
+// Feature-84: the blur of an unsharpened stack measured across the sunlit limb.
+// Profiles across the steepest bright-to-sky edges are fitted with a blurred
+// step (an error function); sigma is the median of the fits, in pixels. The
+// limb is not a perfect step, so this is an upper bound for a Gaussian PSF.
+struct LimbPsfMeasurement
+{
+    bool ok{false};
+    double sigma{0.0};
+    double lowerQuartile{0.0};
+    double upperQuartile{0.0};
+    int profiles{0};
+    QString error;
+};
+[[nodiscard]] LimbPsfMeasurement measureLimbPsf(const FitsImage& unsharpened, const QRect& area = {});
 
 // Builds a translucent RGBA overlay showing the active dual-region target mask
 // (cyan inner boundary, amber outer feather boundary) in crop coordinates.

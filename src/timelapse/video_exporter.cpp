@@ -292,7 +292,8 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     const QRect& commonOverlap,
     std::function<void(int done, int total)> progress,
     std::atomic<bool>* cancel,
-    const std::map<QString, bool>& stackOverrides)
+    const std::map<QString, bool>& stackOverrides,
+    const UnsharpenedStackReader& unsharpenedStack)
 {
     TimelapseExportResult res;
     if (!tone.writeMp4 && !tone.writeGif && !tone.writeSer)
@@ -396,10 +397,19 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     FitsImage refImg;
     if (!readFitsFloat(keptPaths[static_cast<size_t>(refIdx)], refImg, res.error)) return res;
 
+    FitsImage levelsImg;
+    if (unsharpenedStack)
+    {
+        QString levelsError;
+        if (!unsharpenedStack(QFileInfo(keptPaths[static_cast<size_t>(refIdx)]).fileName(), levelsImg, levelsError)
+            || levelsImg.width != refImg.width || levelsImg.height != refImg.height || levelsImg.channels != refImg.channels)
+            levelsImg = {};
+    }
     double black = tone.blackLevel;
     double white = tone.whiteLevel;
     std::array<double, 3> channelBlack{black, black, black};
-    const bool useChBlack = resolveStretchLevels(refImg, tone, crop, black, white, channelBlack);
+    const bool useChBlack = resolveStretchLevels(levelsImg.valid() ? levelsImg : refImg, tone, crop, black, white, channelBlack);
+    levelsImg = {};
     const std::array<double, 3>* chBlackPtr = useChBlack ? &channelBlack : nullptr;
     const bool alignedPixels = refImg.meta.targetPreset != "planet";
 
@@ -551,9 +561,15 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
                 sharpening, tone, res.error, savedOverlap))
             return res;
         if (progress) progress(0, 1, "Encoding video…");
+        // The unsharpened stacks beside the sharpened ones, when their names match.
+        const QDir unsharpenedDir(QDir(parentBase).filePath("stacks"));
+        const UnsharpenedStackReader unsharpened = [&](const QString& name, FitsImage& image, QString& error) {
+            const QString path = unsharpenedDir.filePath(name);
+            return QFileInfo::exists(path) && readFitsFloat(path, image, error);
+        };
         res = exportTimelapseFromFits(fitsDir, outTargetDir, tone, overlapRect, [&](int d, int t) {
             if (progress) progress(d, t, "Encoding video…");
-        }, cancel, stackOverrides);
+        }, cancel, stackOverrides, unsharpened);
         return res;
     }
 
@@ -566,6 +582,11 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
     }
     if (!checkCropBeforeWriting(tone, files.first(), overlapRect, doRealign && tone.cropToOverlap, res.error))
         return res;
+    if (sharpening.hasDeconvolution() && sharpening.psfShape == PsfShape::Image)
+    {
+        FitsImage psf;
+        if (!loadPsfImage(sharpening.psfImagePath, psf, res.error)) return res;
+    }
 
     const int total = static_cast<int>(files.size());
     std::vector<StackFilterDecision> decisions;
@@ -706,9 +727,19 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
             sharpening, tone, res.error, finalOverlap))
         return res;
 
+    // The unsharpened reference for the stretch levels: the saved re-aligned
+    // stack, or the original re-aligned again, or the original itself.
+    const UnsharpenedStackReader unsharpened = [&](const QString& name, FitsImage& image, QString& error) {
+        if (!alignedStacksOut.isEmpty())
+            return readFitsFloat(QDir(alignedStacksOut).filePath(name), image, error);
+        if (!readFitsFloat(QDir(stacksDir).filePath(name), image, error)) return false;
+        if (doRealign && name != QFileInfo(files[static_cast<size_t>(refIdx)]).fileName())
+            image = realignStackToReference(image, refStack, realign.mode, realign.allowRotation, realign.featureBox).aligned;
+        return true;
+    };
     res = exportTimelapseFromFits(sharpOut, outTargetDir, tone, finalOverlap.value_or(QRect{}), [&](int d, int t) {
         if (progress) progress(d, t, "Encoding video…");
-    }, cancel, stackOverrides);
+    }, cancel, stackOverrides, unsharpened);
     if (res.ok && !tone.writeMp4 && !tone.writeGif && !tone.writeSer) res.stacksUsed = total;
     return res;
 }

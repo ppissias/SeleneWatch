@@ -30,6 +30,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
@@ -52,6 +53,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -247,6 +249,129 @@ QString readTextFile(const QString& path)
     return QString::fromUtf8(f.readAll());
 }
 
+// Feature-84 test images. A plain separable Gaussian blur (reflected borders)
+// that does not share the code under test.
+std::vector<float> gaussianBlurred(const std::vector<float>& src, int w, int h, double sigma)
+{
+    const int radius = std::max(1, static_cast<int>(std::ceil(4.0 * sigma)));
+    std::vector<double> k(static_cast<size_t>(2 * radius + 1));
+    double sum = 0.0;
+    for (int i = -radius; i <= radius; ++i)
+    {
+        k[static_cast<size_t>(i + radius)] = std::exp(-0.5 * i * i / (sigma * sigma));
+        sum += k[static_cast<size_t>(i + radius)];
+    }
+    for (double& v : k) v /= sum;
+    const auto reflect = [](int i, int n) {
+        while (i < 0 || i >= n) i = i < 0 ? -i : 2 * n - 2 - i;
+        return i;
+    };
+    std::vector<float> tmp(src.size()), out(src.size());
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            double acc = 0.0;
+            for (int i = -radius; i <= radius; ++i)
+                acc += k[static_cast<size_t>(i + radius)] * src[static_cast<size_t>(y) * w + reflect(x + i, w)];
+            tmp[static_cast<size_t>(y) * w + x] = static_cast<float>(acc);
+        }
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            double acc = 0.0;
+            for (int i = -radius; i <= radius; ++i)
+                acc += k[static_cast<size_t>(i + radius)] * tmp[static_cast<size_t>(reflect(y + i, h)) * w + x];
+            out[static_cast<size_t>(y) * w + x] = static_cast<float>(acc);
+        }
+    return out;
+}
+
+// A lunar-like disc: sunlit surface with craters (dark floors, bright rims),
+// fine bright and dark specks, and dark sky. Area-sampled at 4 × 4 points per pixel.
+std::vector<float> lunarTestScene(int w, int h, double cx, double cy, double radius, uint32_t seed)
+{
+    struct Crater { double x, y, r; };
+    std::vector<Crater> craters;
+    uint32_t state = seed;
+    const auto next = [&state] {
+        state = state * 1664525u + 1013904223u;
+        return (state >> 8) / static_cast<double>(1u << 24);
+    };
+    for (int i = 0; i < 30; ++i)
+    {
+        const double a = next() * 6.283185307;
+        const double d = std::sqrt(next()) * (radius - 10.0);
+        craters.push_back({cx + d * std::cos(a), cy + d * std::sin(a), 2.0 + 6.0 * next()});
+    }
+    std::vector<float> img(static_cast<size_t>(w) * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            double acc = 0.0;
+            for (int sy = 0; sy < 4; ++sy)
+                for (int sx = 0; sx < 4; ++sx)
+                {
+                    const double px = x + (sx + 0.5) / 4.0;
+                    const double py = y + (sy + 0.5) / 4.0;
+                    const double r = std::hypot(px - cx, py - cy);
+                    double v = 0.02;
+                    if (r < radius)
+                    {
+                        v = 0.50 + 0.06 * std::sin(px * 0.07) * std::cos(py * 0.05);
+                        for (const Crater& c : craters)
+                        {
+                            const double dc = std::hypot(px - c.x, py - c.y);
+                            if (dc < c.r) v -= 0.12;
+                            else if (dc < c.r + 1.2 && px > c.x) v += 0.10;
+                        }
+                    }
+                    acc += v;
+                }
+            img[static_cast<size_t>(y) * w + x] = static_cast<float>(acc / 16.0);
+        }
+    for (int i = 0; i < 120; ++i)
+    {
+        const int x = static_cast<int>(cx - radius * 0.6 + next() * radius * 1.2);
+        const int y = static_cast<int>(cy - radius * 0.6 + next() * radius * 1.2);
+        img[static_cast<size_t>(y) * w + x] += (i % 2 ? 0.05f : -0.05f);
+    }
+    return img;
+}
+
+void addTestNoise(std::vector<float>& img, double readSigma, double shotScale, uint32_t seed)
+{
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> normal(0.0, 1.0);
+    for (float& v : img)
+        v = static_cast<float>(v + normal(rng) * std::sqrt(readSigma * readSigma + shotScale * std::max(0.0f, v)));
+}
+
+FitsImage monoFits(const std::vector<float>& pixels, int w, int h)
+{
+    FitsImage img;
+    img.width = w;
+    img.height = h;
+    img.channels = 1;
+    img.pixels = pixels;
+    return img;
+}
+
+double rmsDifferenceInside(const std::vector<float>& a, const std::vector<float>& b, int w, int h,
+    double cx, double cy, double radius)
+{
+    double sum = 0.0;
+    int n = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            if (std::hypot(x + 0.5 - cx, y + 0.5 - cy) > radius) continue;
+            const double d = a[static_cast<size_t>(y) * w + x] - b[static_cast<size_t>(y) * w + x];
+            sum += d * d;
+            ++n;
+        }
+    return n > 0 ? std::sqrt(sum / n) : 0.0;
+}
+
 } // namespace
 
 class TimelapseTests : public QObject
@@ -304,6 +429,13 @@ private slots:
     void realignUnderHeavyCloudReopenAndCorruptProfile();
     void smallPlanetAutoStretchZeroBorderAndSeamlessDualBlend();
     void clearReferenceProbeSamplingExhaustiveAndCancel();
+    void waveletNoiseFloorIsMeasuredPerLayer();
+    void deconvolutionRestoresAKnownBlurWithoutRinging();
+    void limbPsfMeasurementRecoversAKnownBlur();
+    void colourSharpeningKeepsRatiosAndHaloGuardBoundsOvershoot();
+    void sharpeningProfilesKeepNewSettingsAndLoadEarlierOnes();
+    void exportStretchLevelsComeFromTheUnsharpenedStack();
+    void sharpeningTimesOnARealStackIfGiven();
 };
 
 namespace {
@@ -4290,6 +4422,489 @@ void TimelapseTests::clearReferenceProbeSamplingExhaustiveAndCancel()
     QVERIFY(lenient.ok);
     QCOMPARE(lenient.probedCount, 6);
     QCOMPARE(lenient.referenceIndex, 3);
+}
+
+// Feature-84: the measured noise floor uses the B3 à trous layers' white-noise
+// ratios (Starck & Murtagh: 0.889, 0.200, 0.086, 0.041, 0.020, 0.010), boosts
+// fine detail below the old absolute threshold, and keeps a flat noise field bounded.
+void TimelapseTests::waveletNoiseFloorIsMeasuredPerLayer()
+{
+    const auto dyadic = waveletNoiseRatios(WaveletScales::Dyadic);
+    const std::array<double, 6> starck{0.889, 0.200, 0.086, 0.041, 0.020, 0.010};
+    for (size_t i = 0; i < starck.size(); ++i)
+        QVERIFY2(std::abs(dyadic[i] - starck[i]) < 0.003 + 0.02 * starck[i],
+            qPrintable(QString("layer %1: %2").arg(i + 1).arg(dyadic[i])));
+    const auto linear = waveletNoiseRatios(WaveletScales::Linear);
+    QCOMPARE(linear[0], dyadic[0]);
+    for (size_t i = 1; i < linear.size(); ++i) QVERIFY(linear[i] < linear[i - 1]);
+
+    // Fine detail of amplitude 0.002, below the old 0.004 threshold, on noise of 0.0003.
+    constexpr int w = 96, h = 96;
+    std::vector<float> detail(static_cast<size_t>(w) * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            detail[static_cast<size_t>(y) * w + x] = static_cast<float>(
+                0.3 + 0.002 * std::sin(2.0 * 3.14159265 * x / 3.0) * std::sin(2.0 * 3.14159265 * y / 3.0));
+    addTestNoise(detail, 0.0003, 0.0, 7);
+    const FitsImage input = monoFits(detail, w, h);
+    const auto spread = [&](const FitsImage& img) {
+        double sum = 0.0;
+        for (int y = 8; y < h - 8; ++y)
+            for (int x = 8; x < w - 8; ++x)
+            {
+                const double d = img.pixels[static_cast<size_t>(y) * w + x] - 0.3;
+                sum += d * d;
+            }
+        return std::sqrt(sum / ((w - 16) * (h - 16)));
+    };
+    SharpeningSettings legacy;
+    legacy.preset = SharpeningPreset::Custom;
+    legacy.method = SharpeningMethod::Wavelets;
+    legacy.waveletNoiseFloor = WaveletNoiseFloor::Shared;
+    legacy.threshold = 0.004;
+    legacy.waveletStrength = {2.0, 2.0, 0.0, 0.0, 0.0, 0.0};
+    SharpeningSettings measured = legacy;
+    measured.waveletNoiseFloor = WaveletNoiseFloor::Measured;
+    const double before = spread(input);
+    const double legacyGain = spread(applyLinearSharpening(input, legacy)) / before;
+    const double measuredGain = spread(applyLinearSharpening(input, measured)) / before;
+    qInfo("Fine-detail gain: shared threshold %.2f, measured noise floor %.2f", legacyGain, measuredGain);
+    QVERIFY2(legacyGain < 1.15, qPrintable(QString::number(legacyGain)));
+    QVERIFY2(measuredGain > 2.0, qPrintable(QString::number(measuredGain)));
+
+    // A flat noise field: full noise suppression on the boosted layers keeps it near its level.
+    std::vector<float> flat(static_cast<size_t>(w) * h, 0.3f);
+    addTestNoise(flat, 0.002, 0.0, 11);
+    const FitsImage noise = monoFits(flat, w, h);
+    SharpeningSettings suppressed = measured;
+    suppressed.waveletDenoise = {1.0, 1.0, 0.0, 0.0, 0.0, 0.0};
+    const double noiseGain = spread(applyLinearSharpening(noise, suppressed)) / spread(noise);
+    QVERIFY2(noiseGain < 1.0, qPrintable(QString::number(noiseGain)));
+    const double unsuppressedGain = spread(applyLinearSharpening(noise, measured)) / spread(noise);
+    qInfo("Flat noise gain: suppressed %.2f, unsuppressed %.2f", noiseGain, unsuppressedGain);
+    QVERIFY2(unsuppressedGain > 1.5, qPrintable(QString::number(unsuppressedGain)));
+}
+
+// Feature-84: a lunar-like scene blurred by a Gaussian of known sigma, with read
+// and shot noise. Deconvolution with that sigma comes closer to the original,
+// and with deringing it leaves no ring beside a step edge.
+void TimelapseTests::deconvolutionRestoresAKnownBlurWithoutRinging()
+{
+    constexpr int w = 192, h = 160;
+    constexpr double sigma = 1.6;
+    const std::vector<float> truth = lunarTestScene(w, h, 96.0, 80.0, 70.0, 42);
+    std::vector<float> observed = gaussianBlurred(truth, w, h, sigma);
+    addTestNoise(observed, 0.0015, 0.00002, 3);
+    const FitsImage input = monoFits(observed, w, h);
+    const double blurredError = rmsDifferenceInside(observed, truth, w, h, 96.0, 80.0, 62.0);
+
+    SharpeningSettings lr;
+    lr.preset = SharpeningPreset::Custom;
+    lr.method = SharpeningMethod::Wavelets; // No wavelet gain: deconvolution alone.
+    lr.deconvolution = DeconvolutionMethod::LucyRichardson;
+    lr.psfSigma = sigma;
+    lr.deconvIterations = 30;
+    lr.deconvRegularization = 0.002;
+    QVERIFY(lr.hasDeconvolution() && !lr.hasWavelets() && !lr.hasUsm());
+    const double lrError = rmsDifferenceInside(applyLinearSharpening(input, lr).pixels, truth, w, h, 96.0, 80.0, 62.0);
+    QVERIFY2(lrError < 0.8 * blurredError, qPrintable(QString("LR %1 vs blurred %2").arg(lrError).arg(blurredError)));
+
+    SharpeningSettings wiener = lr;
+    wiener.deconvolution = DeconvolutionMethod::Wiener;
+    wiener.deconvRegularization = 0.005;
+    const double wienerError = rmsDifferenceInside(applyLinearSharpening(input, wiener).pixels, truth, w, h, 96.0, 80.0, 62.0);
+    QVERIFY2(wienerError < 0.9 * blurredError, qPrintable(QString("Wiener %1 vs blurred %2").arg(wienerError).arg(blurredError)));
+
+    SharpeningSettings moffat = lr;
+    moffat.psfShape = PsfShape::Moffat;
+    moffat.moffatBeta = 6.0;
+    const double moffatError = rmsDifferenceInside(applyLinearSharpening(input, moffat).pixels, truth, w, h, 96.0, 80.0, 62.0);
+    QVERIFY2(moffatError < blurredError, qPrintable(QString("Moffat %1 vs blurred %2").arg(moffatError).arg(blurredError)));
+
+    // A measured star image of the same blur gives the same restoration as the model.
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    std::vector<float> star(31 * 31, 0.0f);
+    star[15 * 31 + 15] = 1.0f;
+    star = gaussianBlurred(star, 31, 31, sigma);
+    for (float& v : star) v = 0.01f + 0.8f * v;
+    const QString starPath = tmp.filePath("star.fits");
+    QString error;
+    QVERIFY2(writeFitsFloat(starPath, monoFits(star, 31, 31), error), qPrintable(error));
+    FitsImage psf;
+    QVERIFY2(loadPsfImage(starPath, psf, error), qPrintable(error));
+    double psfSum = 0.0;
+    for (float v : psf.pixels) psfSum += v;
+    QVERIFY(std::abs(psfSum - 1.0) < 1e-4);
+    SharpeningSettings measuredPsf = lr;
+    measuredPsf.psfShape = PsfShape::Image;
+    measuredPsf.psfImagePath = starPath;
+    const double imageError = rmsDifferenceInside(applyLinearSharpening(input, measuredPsf).pixels, truth, w, h, 96.0, 80.0, 62.0);
+    qInfo("RMS error inside the disc: blurred %.4f, LR %.4f, Wiener %.4f, Moffat %.4f, star image %.4f",
+        blurredError, lrError, wienerError, moffatError, imageError);
+    QVERIFY2(std::abs(imageError - lrError) < 0.15 * lrError, qPrintable(QString("image %1 vs model %2").arg(imageError).arg(lrError)));
+    QVERIFY(!loadPsfImage(tmp.filePath("missing.fits"), psf, error));
+
+    // A step edge (sky to lit surface): no ring beyond 1% of the step with deringing.
+    constexpr int sw = 96, sh = 48;
+    std::vector<float> step(static_cast<size_t>(sw) * sh);
+    for (int y = 0; y < sh; ++y)
+        for (int x = 0; x < sw; ++x) step[static_cast<size_t>(y) * sw + x] = x < sw / 2 ? 0.02f : 0.6f;
+    std::vector<float> stepObserved = gaussianBlurred(step, sw, sh, sigma);
+    addTestNoise(stepObserved, 0.0005, 0.0, 5);
+    const FitsImage stepInput = monoFits(stepObserved, sw, sh);
+    const auto ring = [&](const FitsImage& out) {
+        double worst = 0.0;
+        for (int y = 4; y < sh - 4; ++y)
+            for (int x = sw / 2 - 12; x < sw / 2 + 12; ++x)
+            {
+                const double v = out.pixels[static_cast<size_t>(y) * sw + x];
+                worst = std::max({worst, 0.02 - v, v - 0.6});
+            }
+        return worst;
+    };
+    SharpeningSettings strong = lr;
+    strong.deconvIterations = 60;
+    strong.deconvRegularization = 0.0;
+    strong.deconvDeringing = false;
+    const double ringing = ring(applyLinearSharpening(stepInput, strong));
+    strong.deconvDeringing = true;
+    const double deringed = ring(applyLinearSharpening(stepInput, strong));
+    qInfo("Step-edge ring: without deringing %.4f, with %.4f (step 0.58)", ringing, deringed);
+    QVERIFY2(ringing > 0.01, qPrintable(QString::number(ringing)));
+    QVERIFY2(deringed < 0.006, qPrintable(QString::number(deringed)));
+}
+
+// Feature-84: the blur measured across the limb of a disc blurred by a known
+// Gaussian. Area sampling adds 1/12 px² of variance, so the expected value is
+// sqrt(sigma² + 1/12).
+void TimelapseTests::limbPsfMeasurementRecoversAKnownBlur()
+{
+    constexpr int w = 200, h = 180;
+    for (const double sigma : {1.0, 1.5, 2.2})
+    {
+        std::vector<float> scene = lunarTestScene(w, h, 100.0, 90.0, 75.0, 9);
+        scene = gaussianBlurred(scene, w, h, sigma);
+        addTestNoise(scene, 0.002, 0.00002, 13);
+        const LimbPsfMeasurement m = measureLimbPsf(monoFits(scene, w, h));
+        QVERIFY2(m.ok, qPrintable(m.error));
+        const double expected = std::sqrt(sigma * sigma + 1.0 / 12.0);
+        qInfo("Limb blur %.2f (expected %.3f): measured %.3f, quartiles %.3f-%.3f, %d profiles",
+            sigma, expected, m.sigma, m.lowerQuartile, m.upperQuartile, m.profiles);
+        QVERIFY2(std::abs(m.sigma - expected) < 0.12 + 0.05 * expected,
+            qPrintable(QString("sigma %1: measured %2 from %3 profiles").arg(sigma).arg(m.sigma).arg(m.profiles)));
+        QVERIFY(m.profiles >= 20);
+        QVERIFY(m.lowerQuartile <= m.sigma && m.sigma <= m.upperQuartile);
+    }
+    // No limb: a uniform field.
+    const LimbPsfMeasurement none = measureLimbPsf(monoFits(std::vector<float>(64 * 64, 0.3f), 64, 64));
+    QVERIFY(!none.ok);
+    QVERIFY(!none.error.isEmpty());
+}
+
+// Feature-84: luminance-only sharpening keeps each pixel's colour ratios and
+// does not amplify colour noise; the halo guard bounds overshoot.
+void TimelapseTests::colourSharpeningKeepsRatiosAndHaloGuardBoundsOvershoot()
+{
+    constexpr int w = 128, h = 112;
+    const std::vector<float> scene = lunarTestScene(w, h, 64.0, 56.0, 50.0, 21);
+    FitsImage rgb;
+    rgb.width = w;
+    rgb.height = h;
+    rgb.channels = 3;
+    const size_t plane = static_cast<size_t>(w) * h;
+    rgb.pixels.resize(plane * 3);
+    const std::array<float, 3> tint{1.0f, 0.8f, 0.6f};
+    for (int c = 0; c < 3; ++c)
+    {
+        std::vector<float> channel(scene);
+        for (float& v : channel) v *= tint[static_cast<size_t>(c)];
+        addTestNoise(channel, 0.002, 0.0, 100 + c);
+        std::copy(channel.begin(), channel.end(), rgb.pixels.begin() + static_cast<std::ptrdiff_t>(plane * c));
+    }
+    const auto ratioStats = [&](const FitsImage& img, double& mean, double& spread) {
+        double sum = 0.0, sum2 = 0.0;
+        int n = 0;
+        for (size_t i = 0; i < plane; ++i)
+        {
+            const double r = img.pixels[i];
+            const double g = img.pixels[plane + i];
+            if (r < 0.3 || r > 0.95) continue;
+            const double q = g / r;
+            sum += q;
+            sum2 += q * q;
+            ++n;
+        }
+        mean = sum / n;
+        spread = std::sqrt(std::max(0.0, sum2 / n - mean * mean));
+    };
+    SharpeningSettings usm;
+    usm.preset = SharpeningPreset::Custom;
+    usm.method = SharpeningMethod::UnsharpMask;
+    usm.radius = 1.2;
+    usm.amount = 2.0;
+    usm.threshold = 0.0;
+    usm.luminanceOnly = true;
+    double inMean = 0, inSpread = 0, lumMean = 0, lumSpread = 0, rgbMean = 0, rgbSpread = 0;
+    ratioStats(rgb, inMean, inSpread);
+    ratioStats(applyLinearSharpening(rgb, usm), lumMean, lumSpread);
+    usm.luminanceOnly = false;
+    ratioStats(applyLinearSharpening(rgb, usm), rgbMean, rgbSpread);
+    qInfo("G/R ratio spread: input %.4f, luminance only %.4f, per channel %.4f", inSpread, lumSpread, rgbSpread);
+    QVERIFY2(std::abs(lumMean - 0.8) < 0.01, qPrintable(QString::number(lumMean)));
+    QVERIFY2(lumSpread < 1.15 * inSpread, qPrintable(QString("%1 vs %2").arg(lumSpread).arg(inSpread)));
+    QVERIFY2(rgbSpread > 1.5 * inSpread, qPrintable(QString("%1 vs %2").arg(rgbSpread).arg(inSpread)));
+
+    // Halo guard 1: nothing outside the 5 × 5 neighbourhood's range of the input.
+    std::vector<float> edge(static_cast<size_t>(w) * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) edge[static_cast<size_t>(y) * w + x] = x < w / 2 ? 0.1f : 0.5f;
+    edge = gaussianBlurred(edge, w, h, 1.0);
+    const FitsImage edgeImg = monoFits(edge, w, h);
+    SharpeningSettings strong = usm;
+    strong.amount = 3.0;
+    const auto overshoot = [&](const FitsImage& out) {
+        double worst = 0.0;
+        for (int y = 2; y < h - 2; ++y)
+            for (int x = 2; x < w - 2; ++x)
+            {
+                float lo = 1.0f, hi = 0.0f;
+                for (int dy = -2; dy <= 2; ++dy)
+                    for (int dx = -2; dx <= 2; ++dx)
+                    {
+                        const float v = edge[static_cast<size_t>(y + dy) * w + x + dx];
+                        lo = std::min(lo, v);
+                        hi = std::max(hi, v);
+                    }
+                const float v = out.pixels[static_cast<size_t>(y) * w + x];
+                worst = std::max({worst, static_cast<double>(lo - v), static_cast<double>(v - hi)});
+            }
+        return worst;
+    };
+    QVERIFY(overshoot(applyLinearSharpening(edgeImg, strong)) > 0.02);
+    strong.haloGuard = 1.0;
+    QVERIFY(overshoot(applyLinearSharpening(edgeImg, strong)) < 1e-5);
+    strong.haloGuard = 0.5;
+    const double half = overshoot(applyLinearSharpening(edgeImg, strong));
+    QVERIFY(half > 1e-4 && half < 0.2);
+}
+
+// Feature-84: every new setting is saved; a profile without the new keys (saved
+// before Feature-84) loads with the values that reproduce its earlier output.
+void TimelapseTests::sharpeningProfilesKeepNewSettingsAndLoadEarlierOnes()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    SharpeningSettings s;
+    s.preset = SharpeningPreset::Custom;
+    s.method = SharpeningMethod::WaveletsAndUsm;
+    s.waveletStrength = {1.0, 0.5, 0.25, 0.1, 0.05, 0.02};
+    s.waveletDenoise = {0.3, 0.2, 0.1, 0.0, 0.0, 0.4};
+    s.waveletScales = WaveletScales::Linear;
+    s.waveletNoiseFloor = WaveletNoiseFloor::Measured;
+    s.luminanceOnly = false;
+    s.haloGuard = 0.35;
+    s.deconvolution = DeconvolutionMethod::Wiener;
+    s.psfShape = PsfShape::Image;
+    s.psfSigma = 1.75;
+    s.moffatBeta = 2.5;
+    s.psfImagePath = "C:/psf/star.fits";
+    s.deconvIterations = 42;
+    s.deconvRegularization = 0.0125;
+    s.deconvDeringing = false;
+    s.profileName = "Moon test";
+    QVERIFY(s.valid());
+    const QString path = tmp.filePath("profile.json");
+    QString error;
+    QVERIFY2(saveProfileJson(path, s, VideoToneSettings{}, error), qPrintable(error));
+    SharpeningSettings loaded;
+    VideoToneSettings tone;
+    QVERIFY2(loadProfileJson(path, loaded, tone, error), qPrintable(error));
+    QCOMPARE(loaded, s);
+
+    // An earlier profile: four wavelet layers and none of the Feature-84 keys.
+    QFile legacy(tmp.filePath("legacy.json"));
+    QVERIFY(legacy.open(QIODevice::WriteOnly));
+    legacy.write(R"({"version":1,"sharpening":{"preset":"custom","method":"wavelets","profileName":"Old",
+        "radius":1.4,"amount":0.6,"threshold":0.004,"denoise":0.0,
+        "waveletStrength":[1.2,1.0,0.5,0.2],"waveletDenoise":[0.15,0.05,0.0,0.0],"sharpenRegionOnly":false},
+        "video":{}})");
+    legacy.close();
+    QVERIFY2(loadProfileJson(legacy.fileName(), loaded, tone, error), qPrintable(error));
+    QCOMPARE(loaded.waveletNoiseFloor, WaveletNoiseFloor::Shared);
+    QCOMPARE(loaded.waveletScales, WaveletScales::Dyadic);
+    QVERIFY(!loaded.luminanceOnly);
+    QCOMPARE(loaded.haloGuard, 0.0);
+    QCOMPARE(loaded.deconvolution, DeconvolutionMethod::Off);
+    QVERIFY(!loaded.hasDeconvolution());
+    const std::array<double, 6> strength{1.2, 1.0, 0.5, 0.2, 0.0, 0.0};
+    QCOMPARE(loaded.waveletStrength, strength);
+
+    // It keeps the shared threshold: its output differs from the measured noise floor's.
+    constexpr int w = 64, h = 64;
+    std::vector<float> scene = lunarTestScene(w, h, 32.0, 32.0, 26.0, 4);
+    addTestNoise(scene, 0.002, 0.0, 8);
+    const FitsImage input = monoFits(scene, w, h);
+    SharpeningSettings measured = loaded;
+    measured.waveletNoiseFloor = WaveletNoiseFloor::Measured;
+    const FitsImage legacyOut = applyLinearSharpening(input, loaded);
+    const FitsImage measuredOut = applyLinearSharpening(input, measured);
+    QVERIFY(legacyOut.pixels != measuredOut.pixels);
+}
+
+// Feature-84: the stretch levels come from the unsharpened reference stack, so a
+// stronger sharpening's overshoot does not darken the video.
+void TimelapseTests::exportStretchLevelsComeFromTheUnsharpenedStack()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString sharpDir = tmp.filePath("sharpened");
+    const QString plainDir = tmp.filePath("stacks");
+    QVERIFY(QDir().mkpath(sharpDir) && QDir().mkpath(plainDir));
+    constexpr int w = 64, h = 48;
+    for (int i = 0; i < 2; ++i)
+    {
+        FitsImage plain;
+        plain.width = w;
+        plain.height = h;
+        plain.channels = 1;
+        plain.pixels.resize(static_cast<size_t>(w) * h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                plain.pixels[static_cast<size_t>(y) * w + x] = 0.10f + 0.40f * x / static_cast<float>(w - 1);
+        plain.meta.qualityScore = 0.01 + 0.001 * i;
+        FitsImage sharp = plain;
+        // Sharpening overshoot: a bright 4 × 4 patch above the unsharpened maximum.
+        for (int y = 20; y < 24; ++y)
+            for (int x = 10; x < 14; ++x) sharp.pixels[static_cast<size_t>(y) * w + x] = 0.9f;
+        const QString name = QString("%1.fits").arg(i + 1, 4, 10, QChar('0'));
+        QString error;
+        QVERIFY2(writeFitsFloat(QDir(plainDir).filePath(name), plain, error), qPrintable(error));
+        QVERIFY2(writeFitsFloat(QDir(sharpDir).filePath(name), sharp, error), qPrintable(error));
+    }
+    VideoToneSettings tone;
+    tone.writeMp4 = false;
+    tone.writeSer = true;
+    tone.stretchSer = true;
+    tone.autoStretch = true;
+    tone.brightnessMode = BrightnessLevellingMode::Off;
+    const auto brightEnd = [&](const UnsharpenedStackReader& reader, const QString& out) -> int {
+        const TimelapseExportResult res = exportTimelapseFromFits(sharpDir, tmp.filePath(out), tone, {}, {}, nullptr, {}, reader);
+        if (!res.ok) return -1;
+        SerReader ser;
+        std::string err;
+        if (!ser.open(std::filesystem::path(res.serPath.toStdWString()), 12.0, err)) return -1;
+        Frame frame;
+        frame.data.resize(ser.frameBytes());
+        if (!ser.readFrame(0, frame, err)) return -1;
+        return reinterpret_cast<const uint16_t*>(frame.data.data())[5 * w + (w - 1)];
+    };
+    // Levels from the sharpened stack: its 0.9 overshoot sets white, so 0.5 is mid-grey.
+    const int fromSharpened = brightEnd({}, "from_sharpened");
+    QVERIFY2(fromSharpened > 25000 && fromSharpened < 40000, qPrintable(QString::number(fromSharpened)));
+    // Levels from the unsharpened copy: 0.5 is white, as it is before sharpening.
+    const UnsharpenedStackReader reader = [&](const QString& name, FitsImage& image, QString& error) {
+        return readFitsFloat(QDir(plainDir).filePath(name), image, error);
+    };
+    const int fromPlain = brightEnd(reader, "from_unsharpened");
+    QVERIFY2(fromPlain > 64000, qPrintable(QString::number(fromPlain)));
+    // A reader that has no copy falls back to the sharpened reference.
+    const UnsharpenedStackReader none = [](const QString&, FitsImage&, QString&) { return false; };
+    QCOMPARE(brightEnd(none, "no_copy"), fromSharpened);
+}
+
+// Feature-84, opt-in: set SELENEWATCH_SHARPEN_FITS to an unsharpened stack to
+// report its limb blur and how long each step takes on it and on a 12 MP copy
+// (the stack tiled). Reads the file only. SELENEWATCH_SHARPEN_OUT can name a
+// scratch folder for PNG comparisons, all stretched with the unsharpened levels.
+void TimelapseTests::sharpeningTimesOnARealStackIfGiven()
+{
+    const QString path = qEnvironmentVariable("SELENEWATCH_SHARPEN_FITS");
+    if (path.isEmpty()) QSKIP("Set SELENEWATCH_SHARPEN_FITS to an unsharpened FITS stack.");
+    FitsImage stack;
+    QString error;
+    QVERIFY2(readFitsFloat(path, stack, error), qPrintable(error));
+    const LimbPsfMeasurement limb = measureLimbPsf(stack);
+    if (limb.ok)
+        qInfo("Limb blur: %.2f px (quartiles %.2f-%.2f, %d profiles)", limb.sigma, limb.lowerQuartile, limb.upperQuartile, limb.profiles);
+    else
+        qInfo("Limb blur not measured: %s", qPrintable(limb.error));
+    const double sigma = limb.ok ? limb.sigma : 1.5;
+
+    FitsImage large;
+    large.channels = stack.channels;
+    const int tiles = std::max(1, static_cast<int>(std::ceil(std::sqrt(12.0e6 / (static_cast<double>(stack.width) * stack.height)))));
+    large.width = stack.width * tiles;
+    large.height = static_cast<int>(std::ceil(12.0e6 / large.width));
+    large.pixels.resize(static_cast<size_t>(large.width) * large.height * large.channels);
+    for (int c = 0; c < large.channels; ++c)
+        for (int y = 0; y < large.height; ++y)
+            for (int x = 0; x < large.width; ++x)
+                large.pixels[(static_cast<size_t>(c) * large.height + y) * large.width + x] = stack.pixels[
+                    (static_cast<size_t>(c) * stack.height + y % stack.height) * stack.width + x % stack.width];
+
+    struct Step { const char* name; SharpeningSettings settings; };
+    SharpeningSettings base;
+    base.preset = SharpeningPreset::Custom;
+    base.method = SharpeningMethod::Wavelets;
+    base.psfSigma = sigma;
+    std::vector<Step> steps;
+    SharpeningSettings lr = base;
+    lr.deconvolution = DeconvolutionMethod::LucyRichardson;
+    lr.deconvIterations = 30;
+    lr.deconvRegularization = 0.0;
+    steps.push_back({"Lucy-Richardson, 30 iterations", lr});
+    lr.deconvRegularization = 0.002;
+    steps.push_back({"Lucy-Richardson, 30 iterations, TV 0.002", lr});
+    SharpeningSettings wiener = base;
+    wiener.deconvolution = DeconvolutionMethod::Wiener;
+    wiener.deconvRegularization = 0.005;
+    steps.push_back({"Wiener", wiener});
+    SharpeningSettings wavelets = base;
+    wavelets.waveletStrength = {1.0, 0.8, 0.5, 0.3, 0.2, 0.1};
+    steps.push_back({"Wavelets, 6 layers", wavelets});
+    const QString outDir = qEnvironmentVariable("SELENEWATCH_SHARPEN_OUT");
+    if (!outDir.isEmpty())
+    {
+        VideoToneSettings tone;
+        double black = 0, white = 1;
+        std::array<double, 3> channelBlack{};
+        const bool useChannelBlack = resolveStretchLevels(stack, tone, {}, black, white, channelBlack);
+        const auto save = [&](const FitsImage& image, const QString& name) {
+            const QImage png = toneMapFitsToImage(image, black, white, tone.gamma, 1.0, {}, 0, nullptr,
+                BrightnessLevellingMode::Off, true, useChannelBlack ? &channelBlack : nullptr, &tone);
+            QVERIFY(png.save(QDir(outDir).filePath(name)));
+        };
+        save(stack, "0_unsharpened.png");
+        SharpeningSettings deconv = base;
+        deconv.deconvolution = DeconvolutionMethod::LucyRichardson;
+        deconv.psfSigma = std::max(0.5, sigma * 0.85);
+        deconv.deconvIterations = 30;
+        deconv.deconvRegularization = 0.002;
+        save(applyLinearSharpening(stack, deconv), "1_lucy_richardson.png");
+        SharpeningSettings both = deconv;
+        both.waveletStrength = {0.6, 0.4, 0.0, 0.0, 0.0, 0.0};
+        both.waveletDenoise = {0.5, 0.2, 0.0, 0.0, 0.0, 0.0};
+        save(applyLinearSharpening(stack, both), "2_lucy_richardson_and_wavelets.png");
+        SharpeningSettings old = base;
+        old.waveletNoiseFloor = WaveletNoiseFloor::Shared;
+        old.waveletStrength = {1.2, 1.0, 0.5, 0.2, 0.0, 0.0};
+        old.waveletDenoise = {0.15, 0.05, 0.0, 0.0, 0.0, 0.0};
+        save(applyLinearSharpening(stack, old), "3_earlier_moon_fine_wavelets.png");
+        qInfo("Comparison PNGs written; deconvolution blur %.2f px", deconv.psfSigma);
+    }
+    for (const FitsImage* image : {&stack, &large})
+    {
+        for (const Step& step : steps)
+        {
+            QElapsedTimer timer;
+            timer.start();
+            const FitsImage out = applyLinearSharpening(*image, step.settings);
+            QVERIFY(out.valid());
+            qInfo("%d x %d (%.1f MP): %s took %lld ms", image->width, image->height,
+                image->width * static_cast<double>(image->height) / 1e6, step.name, timer.elapsed());
+        }
+    }
 }
 
 QTEST_MAIN(TimelapseTests)

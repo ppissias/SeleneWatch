@@ -167,8 +167,8 @@ void PreviewWidget::setZoomAndPan(double factor, QPointF panOffset)
     if (!image_.isNull())
     {
         const QRect area = contentsRect().adjusted(1, 1, -1, -1);
-        const int w = std::max(1, static_cast<int>(std::lround(image_.width() * zoom_)));
-        const int h = std::max(1, static_cast<int>(std::lround(image_.height() * zoom_)));
+        const int w = std::max(1, static_cast<int>(std::lround(image_.width() * layoutScale())));
+        const int h = std::max(1, static_cast<int>(std::lround(image_.height() * layoutScale())));
         pan_ = clampedPanOffset(area, w, h, panOffset);
     }
     else
@@ -186,7 +186,18 @@ double PreviewWidget::zoom() const
     if (!fitMode_) return zoom_;
     if (image_.isNull() || image_.width() <= 0) return 1.0;
     const QRect r = imageRect();
-    return r.isEmpty() ? 1.0 : r.width() / static_cast<double>(image_.width());
+    return r.isEmpty() ? 1.0 : r.width() * pixelRatio() / static_cast<double>(image_.width());
+}
+
+double PreviewWidget::pixelRatio() const
+{
+    const double ratio = devicePixelRatioF();
+    return ratio > 0.0 ? ratio : 1.0;
+}
+
+double PreviewWidget::layoutScale() const
+{
+    return zoom_ / pixelRatio();
 }
 
 void PreviewWidget::setLockBoxes(std::optional<QRect> locked, std::optional<QRectF> found, bool foundValid)
@@ -421,14 +432,24 @@ void PreviewWidget::mouseDoubleClickEvent(QMouseEvent* event)
     if (event->button() == Qt::LeftButton && framePosition(event->position())) emit shapeClosed();
 }
 
-QRectF PreviewWidget::displayImageRect() const
+QRectF PreviewWidget::exactImageRect() const
 {
     const QRect base = imageRect();
-    if (base.isEmpty() || image_.isNull() || displayShift_.isNull()) return QRectF(base);
-    const double sx = base.width() / static_cast<double>(image_.width());
-    const double sy = base.height() / static_cast<double>(image_.height());
-    return QRectF(base.x() - displayShift_.x() * sx, base.y() - displayShift_.y() * sy,
-        base.width(), base.height());
+    if (base.isEmpty() || image_.isNull() || fitMode_) return QRectF(base);
+    // The exact scaled size, with its top-left on the screen-pixel grid, so that
+    // 100% gives each image pixel one screen pixel even when 1 / ratio is fractional.
+    const double ratio = pixelRatio();
+    return QRectF(std::round(base.x() * ratio) / ratio, std::round(base.y() * ratio) / ratio,
+        image_.width() * layoutScale(), image_.height() * layoutScale());
+}
+
+QRectF PreviewWidget::displayImageRect() const
+{
+    const QRectF exact = exactImageRect();
+    if (exact.isEmpty() || image_.isNull() || displayShift_.isNull()) return exact;
+    const double sx = exact.width() / static_cast<double>(image_.width());
+    const double sy = exact.height() / static_cast<double>(image_.height());
+    return exact.translated(-displayShift_.x() * sx, -displayShift_.y() * sy);
 }
 
 QRectF PreviewWidget::toWidget(const QRectF& frameRect) const
@@ -464,10 +485,10 @@ void PreviewWidget::setExportCropBox(std::optional<QRect> box)
     update();
 }
 
-QSize PreviewWidget::frameRegionDisplaySize(const QRect& region) const
+QSize PreviewWidget::frameRegionScreenSize(const QRect& region) const
 {
     if (image_.isNull() || region.isEmpty()) return {};
-    return toWidget(QRectF(region)).size().toSize();
+    return (toWidget(QRectF(region)).size() * pixelRatio()).toSize();
 }
 
 QPointF PreviewWidget::clampedPanOffset(const QRect& area, int scaledW, int scaledH, QPointF desired) const
@@ -481,8 +502,8 @@ bool PreviewWidget::canPan() const
 {
     if (image_.isNull() || fitMode_) return false;
     const QRect area = contentsRect().adjusted(1, 1, -1, -1);
-    const int w = std::max(1, static_cast<int>(std::lround(image_.width() * zoom_)));
-    const int h = std::max(1, static_cast<int>(std::lround(image_.height() * zoom_)));
+    const int w = std::max(1, static_cast<int>(std::lround(image_.width() * layoutScale())));
+    const int h = std::max(1, static_cast<int>(std::lround(image_.height() * layoutScale())));
     return w > area.width() || h > area.height();
 }
 
@@ -530,8 +551,8 @@ QRect PreviewWidget::imageRect() const
         return QRect(area.x() + (area.width() - size.width()) / 2,
             area.y() + (area.height() - size.height()) / 2, size.width(), size.height());
     }
-    const int w = std::max(1, static_cast<int>(std::lround(image_.width() * zoom_)));
-    const int h = std::max(1, static_cast<int>(std::lround(image_.height() * zoom_)));
+    const int w = std::max(1, static_cast<int>(std::lround(image_.width() * layoutScale())));
+    const int h = std::max(1, static_cast<int>(std::lround(image_.height() * layoutScale())));
     const QPointF pan = clampedPanOffset(area, w, h, pan_);
     const int x = area.x() + static_cast<int>(std::lround((area.width() - w) * 0.5 + pan.x()));
     const int y = area.y() + static_cast<int>(std::lround((area.height() - h) * 0.5 + pan.y()));
@@ -580,11 +601,14 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
     const QRect viewport = contentsRect().adjusted(1, 1, -1, -1);
     const QRect image = imageRect();
     const QRectF display = displayImageRect();
-    const QRect visibleImage = viewport.intersected(image);
+    const QRect visibleImage = viewport.intersected(exactImageRect().toAlignedRect());
 
     painter.save();
     painter.setClipRect(visibleImage);
-    const bool downscaled = image.width() < image_.width() || image.height() < image_.height();
+    // Compared in screen pixels: at 100% on a scaled display the logical rectangle
+    // is smaller than the image, but each image pixel still has its own screen pixel.
+    const bool downscaled = image.width() * pixelRatio() < image_.width() - 0.5
+        || image.height() * pixelRatio() < image_.height() - 0.5;
     painter.setRenderHint(QPainter::SmoothPixmapTransform, downscaled || !displayShift_.isNull());
     painter.drawImage(display, image_);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
@@ -875,8 +899,8 @@ void PreviewWidget::resizeEvent(QResizeEvent* event)
         if (!fitMode_)
         {
             const QRect area = contentsRect().adjusted(1, 1, -1, -1);
-            const int w = std::max(1, static_cast<int>(std::lround(image_.width() * zoom_)));
-            const int h = std::max(1, static_cast<int>(std::lround(image_.height() * zoom_)));
+            const int w = std::max(1, static_cast<int>(std::lround(image_.width() * layoutScale())));
+            const int h = std::max(1, static_cast<int>(std::lround(image_.height() * layoutScale())));
             pan_ = clampedPanOffset(area, w, h, pan_);
         }
         else
@@ -903,19 +927,20 @@ void PreviewWidget::wheelEvent(QWheelEvent* event)
     }
 
     const QRect area = contentsRect().adjusted(1, 1, -1, -1);
-    const QRect oldRect = imageRect();
+    const QRectF oldRect = exactImageRect();
     const double oldScale = zoom();
     const double steps = delta / 120.0;
     const double newZoom = std::clamp(oldScale * std::pow(1.25, steps), kMinZoom, kMaxZoom);
 
     // Keep the frame point under the cursor fixed on screen as zoom changes.
     const QPointF cursor = event->position();
-    const double fx = (cursor.x() - oldRect.x()) * image_.width() / static_cast<double>(std::max(1, oldRect.width()));
-    const double fy = (cursor.y() - oldRect.y()) * image_.height() / static_cast<double>(std::max(1, oldRect.height()));
-    const double newW = image_.width() * newZoom;
-    const double newH = image_.height() * newZoom;
-    const double newX = cursor.x() - fx * newZoom;
-    const double newY = cursor.y() - fy * newZoom;
+    const double fx = (cursor.x() - oldRect.x()) * image_.width() / std::max(1.0, oldRect.width());
+    const double fy = (cursor.y() - oldRect.y()) * image_.height() / std::max(1.0, oldRect.height());
+    const double newScale = newZoom / pixelRatio();
+    const double newW = image_.width() * newScale;
+    const double newH = image_.height() * newScale;
+    const double newX = cursor.x() - fx * newScale;
+    const double newY = cursor.y() - fy * newScale;
     const QPointF desiredPan(
         newX - area.x() - (area.width() - newW) * 0.5,
         newY - area.y() - (area.height() - newH) * 0.5);
@@ -973,8 +998,8 @@ void PreviewWidget::mouseMoveEvent(QMouseEvent* event)
         if (!image_.isNull())
         {
             const QRect area = contentsRect().adjusted(1, 1, -1, -1);
-            const int w = std::max(1, static_cast<int>(std::lround(image_.width() * zoom_)));
-            const int h = std::max(1, static_cast<int>(std::lround(image_.height() * zoom_)));
+            const int w = std::max(1, static_cast<int>(std::lround(image_.width() * layoutScale())));
+            const int h = std::max(1, static_cast<int>(std::lround(image_.height() * layoutScale())));
             pan_ = clampedPanOffset(area, w, h, pan_ + delta);
             update();
             emit viewChanged(false, zoom_, pan_);
@@ -1000,8 +1025,8 @@ void PreviewWidget::mouseMoveEvent(QMouseEvent* event)
                 leftPanning_ = true;
                 panLastPos_ = event->position();
                 const QRect area = contentsRect().adjusted(1, 1, -1, -1);
-                const int w = std::max(1, static_cast<int>(std::lround(image_.width() * zoom_)));
-                const int h = std::max(1, static_cast<int>(std::lround(image_.height() * zoom_)));
+                const int w = std::max(1, static_cast<int>(std::lround(image_.width() * layoutScale())));
+                const int h = std::max(1, static_cast<int>(std::lround(image_.height() * layoutScale())));
                 pan_ = clampedPanOffset(area, w, h, pan_ + delta);
                 setCursor(Qt::ClosedHandCursor);
                 update();

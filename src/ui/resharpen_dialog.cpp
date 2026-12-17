@@ -282,10 +282,18 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     zoom400Btn_ = makeZoomBtn("400%", "resharpenZoom400", "Zoom to 400% of actual pixels.");
     zoomReadout_ = new QLabel("Fit", this);
     zoomReadout_->setObjectName("resharpenZoomLabel");
+    blinkBtn_ = new QToolButton(this);
+    blinkBtn_->setObjectName("resharpenBlink");
+    blinkBtn_->setText("Blink");
+    blinkBtn_->setCheckable(true);
+    blinkBtn_->setToolTip("Alternates the After pane between After and Before, twice a second, so the change "
+        "made by the sharpening stands out. Best at 100% or 200%.");
     auto* zoomHint = new QLabel("Mouse wheel: zoom · Drag: pan (synced)", this);
     zoomHint->setStyleSheet("color: #888888;");
     zoomRow->addSpacing(6);
     zoomRow->addWidget(zoomReadout_);
+    zoomRow->addSpacing(10);
+    zoomRow->addWidget(blinkBtn_);
     zoomRow->addStretch(1);
     zoomRow->addWidget(zoomHint);
     previewCol->addLayout(zoomRow);
@@ -560,6 +568,117 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     QVBoxLayout* sharpLay = sharpeningSection_->contentLayout();
     sharpLay->setSpacing(6);
 
+    // Feature-84: deconvolution runs first, on the (optionally denoised) linear stack.
+    auto* deconvTopForm = new QFormLayout();
+    deconvTopForm->setContentsMargins(0, 0, 0, 0);
+    deconvMethod_ = new QComboBox(sharpBox);
+    deconvMethod_->setObjectName("resharpenDeconvMethod");
+    deconvMethod_->addItem("Off", static_cast<int>(DeconvolutionMethod::Off));
+    deconvMethod_->addItem("Lucy–Richardson", static_cast<int>(DeconvolutionMethod::LucyRichardson));
+    deconvMethod_->addItem("Wiener", static_cast<int>(DeconvolutionMethod::Wiener));
+    deconvMethod_->setToolTip("Undoes the blur left by seeing and the optics before the wavelets. Lucy–Richardson "
+        "repeats a correction a set number of times; Wiener divides the blur out in one step. Both need the blur's "
+        "size: measure it on the limb or set it by eye at 100%.");
+    deconvTopForm->addRow("Deconvolution", deconvMethod_);
+    sharpLay->addLayout(deconvTopForm);
+
+    deconvBox_ = new QWidget(sharpBox);
+    deconvBox_->setObjectName("resharpenDeconvBox");
+    deconvForm_ = new QFormLayout(deconvBox_);
+    deconvForm_->setContentsMargins(0, 0, 0, 0);
+    deconvForm_->setSpacing(4);
+    psfShape_ = new QComboBox(deconvBox_);
+    psfShape_->setObjectName("resharpenPsfShape");
+    psfShape_->addItem("Gaussian", static_cast<int>(PsfShape::Gaussian));
+    psfShape_->addItem("Moffat", static_cast<int>(PsfShape::Moffat));
+    psfShape_->addItem("Star image", static_cast<int>(PsfShape::Image));
+    psfShape_->setToolTip("The shape of the blur. Gaussian suits most lunar stacks; Moffat has wider wings, as "
+        "seeing often does; Star image uses a picture of a star taken with the same optics.");
+    deconvForm_->addRow("Blur shape", psfShape_);
+
+    psfSigma_ = new QDoubleSpinBox(deconvBox_);
+    psfSigma_->setObjectName("resharpenPsfSigma");
+    psfSigma_->setRange(0.3, 8.0);
+    psfSigma_->setDecimals(2);
+    psfSigma_->setSingleStep(0.05);
+    psfSigma_->setValue(1.5);
+    psfSigma_->setToolTip("The blur's size in pixels (Gaussian sigma; Moffat uses the same width at half "
+        "height). Too large a value makes dark rings and noise; Measure on limb gives a starting value.");
+    psfSigmaRow_ = new QWidget(deconvBox_);
+    auto* psfSigmaLay = new QHBoxLayout(psfSigmaRow_);
+    psfSigmaLay->setContentsMargins(0, 0, 0, 0);
+    psfSigmaLay->setSpacing(4);
+    psfSigmaLay->addWidget(makeSliderRow(psfSigmaRow_, psfSigma_, psfSigmaSlider_, "resharpenPsfSigmaSlider", 0.30, 4.00, 100.0), 1);
+    measureLimbBtn_ = new QToolButton(psfSigmaRow_);
+    measureLimbBtn_->setObjectName("resharpenMeasureLimb");
+    measureLimbBtn_->setText("Measure on limb");
+    measureLimbBtn_->setToolTip("Measures the blur across the sharp sunlit limb of the unsharpened stack shown "
+        "and sets Blur size to it. The limb is not a perfect edge, so the value is an upper bound.");
+    psfSigmaLay->addWidget(measureLimbBtn_);
+    deconvForm_->addRow("Blur size (px)", psfSigmaRow_);
+    psfStatus_ = new QLabel(deconvBox_);
+    psfStatus_->setObjectName("resharpenPsfStatus");
+    psfStatus_->setWordWrap(true);
+    psfStatus_->setStyleSheet("color: #888888;");
+    psfStatus_->hide();
+    deconvForm_->addRow(psfStatus_);
+
+    moffatBeta_ = new QDoubleSpinBox(deconvBox_);
+    moffatBeta_->setObjectName("resharpenMoffatBeta");
+    moffatBeta_->setRange(1.0, 10.0);
+    moffatBeta_->setDecimals(1);
+    moffatBeta_->setSingleStep(0.1);
+    moffatBeta_->setValue(3.0);
+    moffatBeta_->setToolTip("Moffat beta: smaller values give wider wings (2–3 is typical for seeing; large "
+        "values approach a Gaussian).");
+    moffatBetaRow_ = makeSliderRow(deconvBox_, moffatBeta_, moffatBetaSlider_, "resharpenMoffatBetaSlider", 1.0, 10.0, 10.0);
+    deconvForm_->addRow("Moffat beta", moffatBetaRow_);
+
+    psfImageRow_ = new QWidget(deconvBox_);
+    auto* psfImageLay = new QHBoxLayout(psfImageRow_);
+    psfImageLay->setContentsMargins(0, 0, 0, 0);
+    psfImageLay->setSpacing(4);
+    psfImageLabel_ = new QLabel("No star image", psfImageRow_);
+    psfImageLabel_->setObjectName("resharpenPsfImageLabel");
+    psfImageLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    psfImageBrowse_ = new QToolButton(psfImageRow_);
+    psfImageBrowse_->setObjectName("resharpenPsfImageBrowse");
+    psfImageBrowse_->setText("Choose…");
+    psfImageBrowse_->setToolTip("A FITS, PNG or TIFF image of a single unsaturated star, stacked with the same "
+        "camera and optics. It is centred, its background removed and its sum set to 1.");
+    psfImageLay->addWidget(psfImageLabel_, 1);
+    psfImageLay->addWidget(psfImageBrowse_);
+    deconvForm_->addRow("Star image", psfImageRow_);
+
+    deconvIterations_ = new QSpinBox(deconvBox_);
+    deconvIterations_->setObjectName("resharpenDeconvIterations");
+    deconvIterations_->setRange(1, 100);
+    deconvIterations_->setValue(30);
+    deconvIterations_->setToolTip("Lucy–Richardson repeats its correction this many times. More recovers more "
+        "detail and more noise; 20–50 is typical.");
+    deconvIterationsRow_ = deconvIterations_;
+    deconvForm_->addRow("Iterations", deconvIterations_);
+
+    deconvRegularization_ = new QDoubleSpinBox(deconvBox_);
+    deconvRegularization_->setObjectName("resharpenDeconvRegularization");
+    deconvRegularization_->setRange(0.0, 0.1);
+    deconvRegularization_->setDecimals(4);
+    deconvRegularization_->setSingleStep(0.0005);
+    deconvRegularization_->setValue(0.002);
+    deconvRegularization_->setToolTip("Holds back noise. Lucy–Richardson: total-variation weight (0 = none, "
+        "0.001–0.005 typical). Wiener: the noise-to-signal ratio (0.001–0.02 typical).");
+    deconvForm_->addRow("Regularisation", makeSliderRow(deconvBox_, deconvRegularization_, deconvRegularizationSlider_,
+        "resharpenDeconvRegularizationSlider", 0.0, 0.02, 10000.0));
+
+    deconvDeringing_ = new QCheckBox("Prevent ringing at the limb", deconvBox_);
+    deconvDeringing_->setObjectName("resharpenDeconvDeringing");
+    deconvDeringing_->setChecked(true);
+    deconvDeringing_->setToolTip("Across strong edges, such as the limb against the sky, keeps the result within "
+        "the brightness the stack has there, so no dark or bright rings appear beside them.");
+    deconvForm_->addRow(checkboxRowWithHelp(deconvDeringing_, deconvBox_));
+    deconvBox_->hide();
+    sharpLay->addWidget(deconvBox_);
+
     auto* methodForm = new QFormLayout();
     methodForm->setContentsMargins(0, 0, 0, 0);
     sharpMethod_ = new QComboBox(sharpBox);
@@ -567,9 +686,9 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     sharpMethod_->addItem("Unsharp mask", static_cast<int>(SharpeningMethod::UnsharpMask));
     sharpMethod_->addItem("Wavelets (à trous)", static_cast<int>(SharpeningMethod::Wavelets));
     sharpMethod_->addItem("Wavelets + Unsharp mask", static_cast<int>(SharpeningMethod::WaveletsAndUsm));
-    sharpMethod_->setToolTip("Choose linear sharpening engine: Unsharp mask (single radius), 4-layer dyadic à trous "
-        "B3-spline Wavelets (ideal for planets such as Saturn/Jupiter and fine lunar detail), or Wavelets followed by "
-        "a mild Unsharp mask finish.");
+    sharpMethod_->setToolTip("Choose linear sharpening engine: Unsharp mask (single radius), six à trous "
+        "B3-spline Wavelet layers (ideal for planets such as Saturn/Jupiter and fine lunar detail), or Wavelets "
+        "followed by a mild Unsharp mask finish. Runs after any deconvolution.");
     methodForm->addRow("Method", sharpMethod_);
     sharpLay->addLayout(methodForm);
 
@@ -592,17 +711,28 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     wavPresetRow->addWidget(waveletPreset_, 1);
     wavLay->addLayout(wavPresetRow);
 
+    auto* wavScaleRow = new QHBoxLayout();
+    wavScaleRow->setContentsMargins(0, 0, 0, 0);
+    wavScaleRow->addWidget(new QLabel("Layer sizes:", waveletsBox_));
+    waveletScales_ = new QComboBox(waveletsBox_);
+    waveletScales_->setObjectName("resharpenWaveletScales");
+    waveletScales_->addItem("Doubling (1, 2, 4 … 32 px)", static_cast<int>(WaveletScales::Dyadic));
+    waveletScales_->addItem("Linear (1, 2, 3 … 6 px)", static_cast<int>(WaveletScales::Linear));
+    waveletScales_->setToolTip("Doubling covers fine to broad detail; Linear spreads all six layers over fine "
+        "detail, for when the blur falls between 1 and 4 pixels.");
+    wavScaleRow->addWidget(waveletScales_, 1);
+    wavLay->addLayout(wavScaleRow);
+
     auto* wavForm = new QFormLayout();
     wavForm->setContentsMargins(0, 0, 0, 0);
     wavForm->setSpacing(4);
-    static constexpr const char* kLayerLabels[SharpeningSettings::kWaveletLayers] = {
-        "L1 (1 px)", "L2 (2 px)", "L3 (4 px)", "L4 (8 px)"
-    };
     static constexpr const char* kLayerTips[SharpeningSettings::kWaveletLayers] = {
-        "Finest detail (~1 px: Cassini division, smallest craterlets). Pair with Layer 1 denoise if sky grain appears.",
-        "Fine detail (~2 px: ring structure, narrow cloud bands, crater rims).",
-        "Medium detail (~4 px: planetary belts, equatorial zones, medium lunar terrain).",
-        "Broad contrast (~8 px: globe shading and large-scale contrast)."
+        "Finest detail (smallest craterlets, Cassini division). Pair with this layer's noise suppression if grain appears.",
+        "Fine detail (ring structure, narrow cloud bands, crater rims).",
+        "Medium detail (planetary belts, medium lunar terrain).",
+        "Broader detail (large craters' walls and floors).",
+        "Broad contrast (globe shading, maria edges).",
+        "Broadest contrast (large-scale shading)."
     };
     for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
     {
@@ -634,15 +764,25 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         dn->setValue(0.0);
         dn->setPrefix("dn ");
         dn->setMinimumWidth(78);
-        dn->setToolTip(QString("Layer %1 noise suppression (0 = off, 1 = strong soft-thresholding calibrated to this layer's noise floor).").arg(i + 1));
+        dn->setToolTip(QString("Layer %1 noise suppression: 0 = off (all detail is boosted); 1 = detail below three "
+            "times this layer's measured noise is removed.").arg(i + 1));
         waveletDenoise_[static_cast<size_t>(i)] = dn;
         rLay->addWidget(dn);
 
-        wavForm->addRow(kLayerLabels[i], row);
+        auto* label = new QLabel(waveletsBox_);
+        waveletLayerLabels_[static_cast<size_t>(i)] = label;
+        wavForm->addRow(label, row);
     }
     wavLay->addLayout(wavForm);
+    waveletSharedThreshold_ = new QCheckBox("Use the Noise threshold for wavelets (earlier versions)", waveletsBox_);
+    waveletSharedThreshold_->setObjectName("resharpenWaveletSharedThreshold");
+    waveletSharedThreshold_->setToolTip("Before 17 December 2026 every wavelet layer kept detail below the Noise "
+        "threshold unboosted. Profiles saved then keep this ticked so they give the same result. Untick it to "
+        "measure each layer's noise instead, which sharpens the finest detail.");
+    wavLay->addLayout(checkboxRowWithHelp(waveletSharedThreshold_, waveletsBox_));
     waveletsBox_->hide();
     sharpLay->addWidget(waveletsBox_);
+    updateWaveletLayerLabels();
 
     usmBox_ = new QWidget(sharpBox);
     usmBox_->setObjectName("resharpenUsmBox");
@@ -672,9 +812,10 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     sharedSharpForm->setContentsMargins(0, 0, 0, 0);
     threshold_ = new QDoubleSpinBox(sharpBox);
     threshold_->setObjectName("resharpenThreshold");
-    threshold_->setToolTip("Ignores tiny brightness differences below this level (on a 0–1 scale) so sharpening "
-        "enhances real features instead of background noise. Set to 0 to sharpen all detail; values above ~0.01 "
-        "suppress most fine texture.");
+    threshold_->setToolTip("Unsharp mask: ignores brightness differences below this level (on a 0–1 scale) so "
+        "sharpening enhances real features instead of background noise. Set to 0 to sharpen all detail; values "
+        "above ~0.01 suppress most fine texture. Wavelets measure their own noise instead, unless the earlier "
+        "behaviour is ticked.");
     threshold_->setRange(0.0, 0.25);
     threshold_->setDecimals(4);
     threshold_->setSingleStep(0.001);
@@ -687,8 +828,26 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     denoise_->setDecimals(2);
     denoise_->setSingleStep(0.05);
     denoise_->setValue(0.0);
+    haloGuard_ = new QDoubleSpinBox(sharpBox);
+    haloGuard_->setObjectName("resharpenHaloGuard");
+    haloGuard_->setToolTip("Limits bright and dark halos: 0 = off; 1 = no pixel brighter or darker than the "
+        "unsharpened image within 2 pixels of it. Between them the allowed overshoot shrinks.");
+    haloGuard_->setRange(0.0, 1.0);
+    haloGuard_->setDecimals(2);
+    haloGuard_->setSingleStep(0.05);
+    haloGuard_->setValue(0.0);
     sharedSharpForm->addRow("Noise threshold", makeSliderRow(sharpBox, threshold_, thresholdSlider_, "resharpenThresholdSlider", 0.0000, 0.0500, 10000.0));
     sharedSharpForm->addRow("Pre-denoise", makeSliderRow(sharpBox, denoise_, denoiseSlider_, "resharpenDenoiseSlider", 0.00, 1.00, 100.0));
+    sharedSharpForm->addRow("Halo guard", makeSliderRow(sharpBox, haloGuard_, haloGuardSlider_, "resharpenHaloGuardSlider", 0.00, 1.00, 100.0));
+    luminanceOnlyRow_ = new QWidget(sharpBox);
+    luminanceOnly_ = new QCheckBox("Sharpen brightness only (keeps colours)", luminanceOnlyRow_);
+    luminanceOnly_->setObjectName("resharpenLuminanceOnly");
+    luminanceOnly_->setChecked(true);
+    luminanceOnly_->setToolTip("Colour stacks: sharpens the brightness and keeps each pixel's colour, so colour "
+        "noise is not amplified and edges do not fringe. Untick to sharpen red, green and blue separately.");
+    luminanceOnlyRow_->setLayout(checkboxRowWithHelp(luminanceOnly_, luminanceOnlyRow_));
+    luminanceOnlyRow_->hide();
+    sharedSharpForm->addRow(luminanceOnlyRow_);
     sharpLay->addLayout(sharedSharpForm);
     ctrlCol->addWidget(sharpeningSection_);
 
@@ -1082,6 +1241,9 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         syncPreviewView(beforeView_, fit, zoom, pan);
     });
     connect(beforeView_, &PreviewWidget::zoomChanged, this, &ResharpenDialog::updateZoomControls);
+    connect(afterView_, &PreviewWidget::zoomChanged, this, [this] {
+        if (exportCrop_) updateExportCropControls();
+    });
 
     connect(browseBtn_, &QPushButton::clicked, this, [this] {
         const QString start = sessionDir_.isEmpty() ? timelapsesRoot_ : sessionDir_;
@@ -1218,11 +1380,11 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     connect(waveletPreset_, &QComboBox::currentIndexChanged, this, [this](int idx) {
         if (updating_ || idx <= 0) return;
         const int presetId = waveletPreset_->currentData().toInt();
-        std::array<double, SharpeningSettings::kWaveletLayers> str{0.0, 0.0, 0.0, 0.0};
-        std::array<double, SharpeningSettings::kWaveletLayers> dn{0.0, 0.0, 0.0, 0.0};
-        if (presetId == 0) { str = {0.60, 1.20, 0.80, 0.30}; dn = {0.35, 0.15, 0.00, 0.00}; }
-        else if (presetId == 1) { str = {1.40, 1.80, 1.00, 0.40}; dn = {0.25, 0.10, 0.00, 0.00}; }
-        else if (presetId == 2) { str = {1.20, 1.00, 0.50, 0.20}; dn = {0.15, 0.05, 0.00, 0.00}; }
+        std::array<double, SharpeningSettings::kWaveletLayers> str{};
+        std::array<double, SharpeningSettings::kWaveletLayers> dn{};
+        if (presetId == 0) { str = {0.60, 1.20, 0.80, 0.30, 0.0, 0.0}; dn = {0.35, 0.15, 0.00, 0.00, 0.0, 0.0}; }
+        else if (presetId == 1) { str = {1.40, 1.80, 1.00, 0.40, 0.0, 0.0}; dn = {0.25, 0.10, 0.00, 0.00, 0.0, 0.0}; }
+        else if (presetId == 2) { str = {1.20, 1.00, 0.50, 0.20, 0.0, 0.0}; dn = {0.15, 0.05, 0.00, 0.00, 0.0, 0.0}; }
         updating_ = true;
         for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
         {
@@ -1243,8 +1405,31 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         });
     }
     connect(sharpenRegionOnly_, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
+    connect(waveletScales_, &QComboBox::currentIndexChanged, this, [this] {
+        updateWaveletLayerLabels();
+        if (!updating_) updatePreview();
+    });
+    for (QCheckBox* box : {waveletSharedThreshold_, luminanceOnly_, deconvDeringing_})
+        connect(box, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
+    for (QComboBox* combo : {deconvMethod_, psfShape_})
+        connect(combo, &QComboBox::currentIndexChanged, this, [this] {
+            updateSharpeningControls();
+            if (!updating_) updatePreview();
+        });
+    connect(deconvIterations_, &QSpinBox::valueChanged, this, [this] { if (!updating_) schedulePreviewUpdate(); });
+    connect(measureLimbBtn_, &QToolButton::clicked, this, &ResharpenDialog::measurePsfFromLimb);
+    connect(psfImageBrowse_, &QToolButton::clicked, this, &ResharpenDialog::choosePsfImage);
+    blinkTimer_ = new QTimer(this);
+    blinkTimer_->setInterval(500);
+    connect(blinkTimer_, &QTimer::timeout, this, [this] {
+        blinkShowsBefore_ = !blinkShowsBefore_;
+        afterView_->setImage(blinkShowsBefore_ ? beforeView_->image() : afterImage_);
+        afterBox_->setTitle(blinkShowsBefore_ ? "After pane — showing Before" : "After pane — showing After");
+    });
+    connect(blinkBtn_, &QToolButton::toggled, this, &ResharpenDialog::setBlink);
 
-    for (auto* sb : {radius_, amount_, threshold_, denoise_, blackLevel_, whiteLevel_, gamma_,
+    for (auto* sb : {radius_, amount_, threshold_, denoise_, haloGuard_, psfSigma_, moffatBeta_, deconvRegularization_,
+                     blackLevel_, whiteLevel_, gamma_,
                      asinhStretch_, autoMaskThreshold_, outerAsinh_, outerGain_, outerBlackOffset_, outerDenoise_})
         connect(sb, &QDoubleSpinBox::valueChanged, this, [this] { if (!updating_) schedulePreviewUpdate(); });
     for (auto* sp : {maskMarginPx_, maskFeatherPx_})
@@ -1622,6 +1807,21 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
         waveletDenoise_[static_cast<size_t>(i)]->setValue(sharp.waveletDenoise[static_cast<size_t>(i)]);
     }
     sharpenRegionOnly_->setChecked(sharp.sharpenRegionOnly);
+    waveletScales_->setCurrentIndex(std::max(0, waveletScales_->findData(static_cast<int>(sharp.waveletScales))));
+    waveletSharedThreshold_->setChecked(sharp.waveletNoiseFloor == WaveletNoiseFloor::Shared);
+    luminanceOnly_->setChecked(sharp.luminanceOnly);
+    haloGuard_->setValue(sharp.haloGuard);
+    deconvMethod_->setCurrentIndex(std::max(0, deconvMethod_->findData(static_cast<int>(sharp.deconvolution))));
+    psfShape_->setCurrentIndex(std::max(0, psfShape_->findData(static_cast<int>(sharp.psfShape))));
+    psfSigma_->setValue(sharp.psfSigma);
+    moffatBeta_->setValue(sharp.moffatBeta);
+    psfImagePath_ = sharp.psfImagePath;
+    psfImageLabel_->setText(psfImagePath_.isEmpty() ? QString("No star image") : QFileInfo(psfImagePath_).fileName());
+    psfImageLabel_->setToolTip(QDir::toNativeSeparators(psfImagePath_));
+    deconvIterations_->setValue(std::clamp(sharp.deconvIterations, 1, 100));
+    deconvRegularization_->setValue(sharp.deconvRegularization);
+    deconvDeringing_->setChecked(sharp.deconvDeringing);
+    psfStatus_->hide();
     radius_->setValue(sharp.radius);
     amount_->setValue(sharp.amount);
     threshold_->setValue(sharp.threshold);
@@ -1918,8 +2118,20 @@ SharpeningSettings ResharpenDialog::currentSharpening() const
         s.waveletDenoise[static_cast<size_t>(i)] = waveletDenoise_[static_cast<size_t>(i)]->value();
     }
     s.sharpenRegionOnly = sharpenRegionOnly_->isChecked();
+    s.waveletScales = static_cast<WaveletScales>(waveletScales_->currentData().toInt());
+    s.waveletNoiseFloor = waveletSharedThreshold_->isChecked() ? WaveletNoiseFloor::Shared : WaveletNoiseFloor::Measured;
+    s.luminanceOnly = luminanceOnly_->isChecked();
+    s.haloGuard = haloGuard_->value();
+    s.deconvolution = static_cast<DeconvolutionMethod>(deconvMethod_->currentData().toInt());
+    s.psfShape = static_cast<PsfShape>(psfShape_->currentData().toInt());
+    s.psfSigma = psfSigma_->value();
+    s.moffatBeta = moffatBeta_->value();
+    s.psfImagePath = psfImagePath_;
+    s.deconvIterations = deconvIterations_->value();
+    s.deconvRegularization = deconvRegularization_->value();
+    s.deconvDeringing = deconvDeringing_->isChecked();
     s.preset = SharpeningPreset::Custom;
-    if (!s.hasUsm() && !s.hasWavelets() && s.denoise <= 0.0)
+    if (!s.hasUsm() && !s.hasWavelets() && !s.hasDeconvolution() && s.denoise <= 0.0)
         s.preset = SharpeningPreset::Off;
     const QString sel = profileCombo_->currentData().toString();
     s.profileName = sel.isEmpty() ? QString("Custom") : sel;
@@ -2152,11 +2364,25 @@ void ResharpenDialog::updatePreview()
 
     if (neutralizeBgRow_)
         neutralizeBgRow_->setVisible(refFits->channels == 3);
+    if (luminanceOnlyRow_)
+        luminanceOnlyRow_->setVisible(loadedRaw_->channels == 3);
 
+    // Feature-84: the stretch levels come from the unsharpened reference, as in
+    // the exporter, so Before does not change and After does not dim when only
+    // the sharpening changes.
+    const FitsImage* levelsFits = baseForAfter;
+    if (realignActive && curIdx != refIdx && refIdx != bestStackIndex_)
+    {
+        if (const FitsImage* refRaw = ensureRealignReferenceLoaded(refIdx)) levelsFits = refRaw;
+    }
+    else if (!viewingBest)
+    {
+        if (const FitsImage* best = ensureBestRawLoaded()) levelsFits = best;
+    }
     double black = tone.blackLevel;
     double white = tone.whiteLevel;
     std::array<double, 3> channelBlack{black, black, black};
-    const bool useChBlack = resolveStretchLevels(*refFits, tone, crop, black, white, channelBlack);
+    const bool useChBlack = resolveStretchLevels(*levelsFits, tone, crop, black, white, channelBlack);
     const std::array<double, 3>* chBlackPtr = useChBlack ? &channelBlack : nullptr;
 
     const bool alignedPixels = refFits->meta.targetPreset != "planet";
@@ -2185,9 +2411,9 @@ void ResharpenDialog::updatePreview()
         beforeView_->setImage(cachedBeforeImg_);
     }
 
-    const QImage after = toneMapFitsToImage(*afterFits, black, white, tone.gamma, 1.0, crop, 0,
+    afterImage_ = toneMapFitsToImage(*afterFits, black, white, tone.gamma, 1.0, crop, 0,
         refFits, tone.brightnessMode, alignedPixels, chBlackPtr, &tone);
-    afterView_->setImage(after);
+    afterView_->setImage(blinkShowsBefore_ ? beforeView_->image() : afterImage_);
 
     if (showMaskOverlay_ && showMaskOverlay_->isChecked() && tone.regionMaskMode != RegionMaskMode::Off)
     {
@@ -2256,6 +2482,18 @@ void ResharpenDialog::updateSharpeningControls()
     waveletsBox_->setVisible(showWavelets);
     usmBox_->setVisible(showUsm);
     sharpenRegionOnlyRow_->setVisible(hasRegion);
+    const auto deconv = static_cast<DeconvolutionMethod>(deconvMethod_->currentData().toInt());
+    const auto psf = static_cast<PsfShape>(psfShape_->currentData().toInt());
+    deconvBox_->setVisible(deconv != DeconvolutionMethod::Off);
+    deconvForm_->setRowVisible(psfSigmaRow_, psf != PsfShape::Image);
+    deconvForm_->setRowVisible(moffatBetaRow_, psf == PsfShape::Moffat);
+    deconvForm_->setRowVisible(psfImageRow_, psf == PsfShape::Image);
+    deconvForm_->setRowVisible(deconvIterationsRow_, deconv == DeconvolutionMethod::LucyRichardson);
+    deconvMethod_->setEnabled(!rebuildOnly);
+    deconvBox_->setEnabled(!rebuildOnly);
+    luminanceOnly_->setEnabled(!rebuildOnly);
+    waveletScales_->setEnabled(!rebuildOnly && showWavelets);
+    waveletSharedThreshold_->setEnabled(!rebuildOnly && showWavelets);
 
     sharpMethod_->setEnabled(!rebuildOnly);
     waveletPreset_->setEnabled(!rebuildOnly && showWavelets);
@@ -2269,9 +2507,71 @@ void ResharpenDialog::updateSharpeningControls()
              radius_, radiusSlider_, amount_, amountSlider_})
         w->setEnabled(!rebuildOnly && showUsm);
     for (QWidget* w : std::initializer_list<QWidget*>{
-             threshold_, thresholdSlider_, denoise_, denoiseSlider_})
+             threshold_, thresholdSlider_, denoise_, denoiseSlider_, haloGuard_, haloGuardSlider_})
         w->setEnabled(!rebuildOnly);
     sharpenRegionOnly_->setEnabled(!rebuildOnly && hasRegion);
+}
+
+void ResharpenDialog::updateWaveletLayerLabels()
+{
+    const bool linear = waveletScales_
+        && static_cast<WaveletScales>(waveletScales_->currentData().toInt()) == WaveletScales::Linear;
+    for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
+    {
+        if (QLabel* label = waveletLayerLabels_[static_cast<size_t>(i)])
+            label->setText(QString("L%1 (%2 px)").arg(i + 1).arg(linear ? i + 1 : 1 << i));
+    }
+}
+
+void ResharpenDialog::measurePsfFromLimb()
+{
+    if (!loadedRaw_) return;
+    // The unsharpened stack shown, inside the processing area when there is one.
+    const LimbPsfMeasurement m = measureLimbPsf(*loadedRaw_, lastPreviewCrop_);
+    psfStatus_->show();
+    if (!m.ok)
+    {
+        psfStatus_->setText(QString("Not measured: %1").arg(m.error));
+        return;
+    }
+    psfSigma_->setValue(std::clamp(m.sigma, psfSigma_->minimum(), psfSigma_->maximum()));
+    psfStatus_->setText(QString("Measured on the limb: %1 px (middle half of %2 profiles: %3–%4 px). The limb is not "
+        "a perfect edge, so this is an upper bound; try slightly less.")
+        .arg(m.sigma, 0, 'f', 2).arg(m.profiles).arg(m.lowerQuartile, 0, 'f', 2).arg(m.upperQuartile, 0, 'f', 2));
+}
+
+void ResharpenDialog::choosePsfImage()
+{
+    const QString start = psfImagePath_.isEmpty() ? sessionDir_ : QFileInfo(psfImagePath_).absolutePath();
+    const QString chosen = QFileDialog::getOpenFileName(this, "Choose a star image for the blur", start,
+        "Star images (*.fits *.fit *.fts *.png *.tif *.tiff);;All files (*)");
+    if (chosen.isEmpty()) return;
+    FitsImage psf;
+    QString error;
+    psfStatus_->show();
+    if (!loadPsfImage(chosen, psf, error))
+    {
+        psfStatus_->setText(QString("Not used: %1").arg(error));
+        return;
+    }
+    psfImagePath_ = chosen;
+    psfImageLabel_->setText(QFileInfo(chosen).fileName());
+    psfImageLabel_->setToolTip(QDir::toNativeSeparators(chosen));
+    psfStatus_->setText(QString("Star image: %1 × %2 px around its centre.").arg(psf.width).arg(psf.height));
+    updatePreview();
+}
+
+void ResharpenDialog::setBlink(bool on)
+{
+    blinkShowsBefore_ = false;
+    if (on)
+    {
+        blinkTimer_->start();
+        return;
+    }
+    blinkTimer_->stop();
+    if (!afterImage_.isNull()) afterView_->setImage(afterImage_);
+    updateRealignControls(); // Restores the After pane's title.
 }
 
 void ResharpenDialog::updateToneControls()
@@ -2656,7 +2956,7 @@ void ResharpenDialog::setExportCropFromPreview(const QRect& region)
     const QRect previewBounds(QPoint{}, afterView_->image().size());
     const QRect clamped = region.intersected(previewBounds);
     if (clamped.width() < 2 || clamped.height() < 2) return;
-    const QSize displaySize = afterView_->frameRegionDisplaySize(clamped);
+    const QSize displaySize = afterView_->frameRegionScreenSize(clamped);
     if (displaySize.isEmpty()) return;
     exportCrop_ = TimelapseExportCrop{clamped.translated(lastPreviewCrop_.topLeft()), displaySize};
     drawExportCropBtn_->setChecked(false);
@@ -2719,7 +3019,17 @@ void ResharpenDialog::updateExportCropControls()
     if (plan.gif) formats << QString("GIF %1 × %2 px").arg(plan.gif->size.width()).arg(plan.gif->size.height());
     if (plan.mp4) formats << QString("MP4 %1 × %2 px").arg(plan.mp4->size.width()).arg(plan.mp4->size.height());
     QString dimensions = QString("%1 × %2 px crop → %3").arg(crop.width()).arg(crop.height()).arg(formats.join(" · "));
-    if (overlapPending) dimensions += ". Re-alignment can trim the crop.";
+    // Feature-84: the magnification the crop was drawn at, which the video keeps.
+    const QSize scaled = plan.gif ? plan.gif->scaledSize : plan.mp4->scaledSize;
+    const double magnification = crop.width() > 0 ? scaled.width() / static_cast<double>(crop.width()) : 1.0;
+    const int percent = static_cast<int>(std::lround(magnification * 100.0));
+    dimensions += QString(", at %1% of the stack's pixels, as drawn.").arg(percent);
+    if (percent < 100)
+        dimensions += " Smaller than the stack, so detail is lost: zoom to 100% and draw the crop again for full resolution.";
+    const int viewPercent = static_cast<int>(std::lround(afterView_->zoom() * 100.0));
+    if (std::abs(viewPercent - percent) > 1)
+        dimensions += QString(" The view is now at %1%; draw the crop again to export at that zoom.").arg(viewPercent);
+    if (overlapPending) dimensions += " Re-alignment can trim the crop.";
     exportCropStatus_->setText(dimensions);
 }
 

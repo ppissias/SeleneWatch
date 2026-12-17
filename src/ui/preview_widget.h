@@ -21,6 +21,10 @@
 // (while an explicit draw tool is active), a left-drag selects a frame region
 // and reports it via regionSelected. A short click selects a pixel when pixel
 // selection is enabled. The lock and found boxes are drawn as given.
+//
+// Zoom counts screen (device) pixels per image pixel (Feature-84): at 100% each
+// image pixel has one screen pixel whatever the display scaling. Widget
+// positions, the pan offset and the image rectangle stay in Qt's logical pixels.
 class PreviewWidget : public QWidget
 {
     Q_OBJECT
@@ -87,8 +91,8 @@ public:
     // Display-only export crop in the coordinates of the displayed image.
     static constexpr const char* kExportCropColour = "#ffd36a";
     void setExportCropBox(std::optional<QRect> box);
-    // Size of a frame rectangle as drawn, in logical preview pixels.
-    [[nodiscard]] QSize frameRegionDisplaySize(const QRect& region) const;
+    // Size of a frame rectangle as drawn, in screen (device) pixels.
+    [[nodiscard]] QSize frameRegionScreenSize(const QRect& region) const;
     // Frame coordinates. The detection mask (Feature-11), drawn hatched, and
     // the corners of a shape being drawn (Feature-15), joined by a line.
     void setMask(std::vector<QPolygon> mask);
@@ -143,6 +147,11 @@ protected:
     void leaveEvent(QEvent* event) override;
 
 private:
+    // Screen pixels per logical pixel, and logical pixels per image pixel.
+    [[nodiscard]] double pixelRatio() const;
+    [[nodiscard]] double layoutScale() const;
+    // The image's exact rectangle before any display shift; imageRect rounded it.
+    [[nodiscard]] QRectF exactImageRect() const;
     [[nodiscard]] QRectF displayImageRect() const;
     [[nodiscard]] QRectF toWidget(const QRectF& frameRect) const;
     // The frame pixels a drag between two widget points covers, clamped to the image.
@@ -186,7 +195,8 @@ private:
     QPointF dragPosition_;
     bool dragging_{false};
     bool leftPanning_{false};
-    // Zoom and pan state. Fit mode scales to the widget; manual zoom uses zoom_ and pan_.
+    // Zoom and pan state. Fit mode scales to the widget; manual zoom uses zoom_
+    // (screen pixels per image pixel) and pan_ (logical pixels).
     bool fitMode_{true};
     double zoom_{1.0};
     QPointF pan_{0.0, 0.0};

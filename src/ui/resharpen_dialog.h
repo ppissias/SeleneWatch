@@ -75,6 +75,10 @@ private:
     void updateZoomControls(double effectiveZoom, bool fitToWindow);
     void updateQualityFilterControls();
     void updateSharpeningControls();
+    void updateWaveletLayerLabels();
+    void measurePsfFromLimb();
+    void choosePsfImage();
+    void setBlink(bool on);
     void updateToneControls();
     void refreshQualityFilter();
     void stepDroppedStack(int direction);
@@ -186,12 +190,36 @@ private:
     QCheckBox* saveAlignedStacks_{nullptr};
     QLabel* realignStatus_{nullptr};
 
+    QComboBox* deconvMethod_{nullptr};
+    QWidget* deconvBox_{nullptr};
+    QFormLayout* deconvForm_{nullptr};
+    QComboBox* psfShape_{nullptr};
+    QWidget* psfSigmaRow_{nullptr};
+    QDoubleSpinBox* psfSigma_{nullptr};
+    QSlider* psfSigmaSlider_{nullptr};
+    QToolButton* measureLimbBtn_{nullptr};
+    QLabel* psfStatus_{nullptr};
+    QWidget* moffatBetaRow_{nullptr};
+    QDoubleSpinBox* moffatBeta_{nullptr};
+    QSlider* moffatBetaSlider_{nullptr};
+    QWidget* psfImageRow_{nullptr};
+    QLabel* psfImageLabel_{nullptr};
+    QToolButton* psfImageBrowse_{nullptr};
+    QString psfImagePath_;
+    QWidget* deconvIterationsRow_{nullptr};
+    QSpinBox* deconvIterations_{nullptr};
+    QDoubleSpinBox* deconvRegularization_{nullptr};
+    QSlider* deconvRegularizationSlider_{nullptr};
+    QCheckBox* deconvDeringing_{nullptr};
     QComboBox* sharpMethod_{nullptr};
     QWidget* waveletsBox_{nullptr};
     QComboBox* waveletPreset_{nullptr};
+    QComboBox* waveletScales_{nullptr};
+    std::array<QLabel*, SharpeningSettings::kWaveletLayers> waveletLayerLabels_{};
     std::array<QDoubleSpinBox*, SharpeningSettings::kWaveletLayers> waveletStrength_{};
     std::array<QSlider*, SharpeningSettings::kWaveletLayers> waveletStrengthSlider_{};
     std::array<QDoubleSpinBox*, SharpeningSettings::kWaveletLayers> waveletDenoise_{};
+    QCheckBox* waveletSharedThreshold_{nullptr};
     QWidget* usmBox_{nullptr};
     QDoubleSpinBox* radius_{nullptr};
     QSlider* radiusSlider_{nullptr};
@@ -201,6 +229,10 @@ private:
     QSlider* thresholdSlider_{nullptr};
     QDoubleSpinBox* denoise_{nullptr};
     QSlider* denoiseSlider_{nullptr};
+    QDoubleSpinBox* haloGuard_{nullptr};
+    QSlider* haloGuardSlider_{nullptr};
+    QWidget* luminanceOnlyRow_{nullptr};
+    QCheckBox* luminanceOnly_{nullptr};
     QWidget* sharpenRegionOnlyRow_{nullptr};
     QCheckBox* sharpenRegionOnly_{nullptr};
 
@@ -272,6 +304,11 @@ private:
     QToolButton* zoom200Btn_{nullptr};
     QToolButton* zoom400Btn_{nullptr};
     QLabel* zoomReadout_{nullptr};
+    // Feature-84: Blink alternates After with Before in the After pane.
+    QToolButton* blinkBtn_{nullptr};
+    QTimer* blinkTimer_{nullptr};
+    bool blinkShowsBefore_{false};
+    QImage afterImage_;
     QGroupBox* afterBox_{nullptr};
     PreviewWidget* beforeView_{nullptr};
     PreviewWidget* afterView_{nullptr};

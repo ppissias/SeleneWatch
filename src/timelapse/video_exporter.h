@@ -93,17 +93,25 @@ struct ClearReferenceProbeResult
     bool failOnReadError = true,
     std::atomic<bool>* cancel = nullptr);
 
+// Reads the unsharpened copy of a stack, aligned as the sharpened one is, by
+// the stack's file name. Returns false when there is none.
+using UnsharpenedStackReader = std::function<bool(const QString& fileName, FitsImage& unsharpened, QString& error)>;
+
 // Reads sorted *.fits stacks from fitsDir, applies quality filtering, overlap
 // cropping, clear-reference selection, robust affine (or optional patchy-cloud)
 // brightness levelling, and session-wide stretch/gamma (for video export only),
 // then crops and scales the selected derivative formats before encoding.
+// Feature-84: when unsharpenedStack reads the reference stack's unsharpened
+// copy, the stretch levels come from it, so the strength of the sharpening
+// does not change the video's brightness; otherwise from the reference itself.
 [[nodiscard]] TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     const QString& outputDir,
     const VideoToneSettings& tone,
     const QRect& commonOverlap = {},
     std::function<void(int done, int total)> progress = {},
     std::atomic<bool>* cancel = nullptr,
-    const std::map<QString, bool>& stackOverrides = {});
+    const std::map<QString, bool>& stackOverrides = {},
+    const UnsharpenedStackReader& unsharpenedStack = {});
 
 // Optional post-capture stack re-alignment settings applied non-destructively
 // during ResharpenDialog / resharpenTimelapseSession() before sharpening.

@@ -10,11 +10,15 @@
 #pragma warning(pop)
 #endif
 
+#include <QtCore/QDir>
+#include <QtCore/QFileInfo>
+
 #include <algorithm>
 #include <cmath>
-#include <stdexcept>
 #include <functional>
+#include <limits>
 #include <numeric>
+#include <stdexcept>
 
 namespace {
 
@@ -1540,7 +1544,7 @@ cv::Mat b3SplineStepPlane(const cv::Mat& plane, int step)
     return out;
 }
 
-float estimateAbsMedian(const cv::Mat& plane)
+float estimateAbsMedian(const cv::Mat& plane, const cv::Mat* support = nullptr)
 {
     const int stepY = std::max(1, plane.rows / 96);
     const int stepX = std::max(1, plane.cols / 96);
@@ -1550,8 +1554,13 @@ float estimateAbsMedian(const cv::Mat& plane)
     for (int y = 0; y < plane.rows; y += stepY)
     {
         const float* row = plane.ptr<float>(y);
+        const float* sup = support ? support->ptr<float>(y) : nullptr;
         for (int x = 0; x < plane.cols; x += stepX)
+        {
+            // Zero-filled warp margins hold no noise; they would pull the median down.
+            if (sup && sup[x] <= 0.0f) continue;
             vals.push_back(std::abs(row[x]));
+        }
     }
     if (vals.empty()) return 0.0f;
     const size_t mid = vals.size() / 2;
@@ -1559,24 +1568,59 @@ float estimateAbsMedian(const cv::Mat& plane)
     return vals[mid];
 }
 
-// 4-layer dyadic à trous B3-spline wavelet sharpening + per-layer noise-floor
-// soft shrinkage on one linear float plane.
+int waveletStep(WaveletScales scales, int layer)
+{
+    return scales == WaveletScales::Linear ? layer + 1 : 1 << layer;
+}
+
+// Index of the last layer that changes anything, or -1. Later layers stay in
+// the residual, which gives the same sum.
+int lastActiveWaveletLayer(const SharpeningSettings& settings)
+{
+    int last = -1;
+    for (int i = 0; i < SharpeningSettings::kWaveletLayers; ++i)
+    {
+        if (settings.waveletStrength[static_cast<size_t>(i)] > 0.0 || settings.waveletDenoise[static_cast<size_t>(i)] > 0.0)
+            last = i;
+    }
+    return last;
+}
+
+// À trous B3-spline wavelet sharpening with per-layer soft shrinkage of the
+// noise on one linear float plane. Each layer's noise floor is either measured
+// (the finest layer's noise, scaled by waveletNoiseRatios) or, for profiles
+// saved before Feature-84, the shared Noise threshold plus the layer's own spread.
 cv::Mat applyWaveletsPlane(const cv::Mat& plane, const SharpeningSettings& settings)
 {
+    const int layers = lastActiveWaveletLayer(settings) + 1;
+    if (layers <= 0) return plane.clone();
+    const bool measured = settings.waveletNoiseFloor == WaveletNoiseFloor::Measured;
+    const auto ratios = waveletNoiseRatios(settings.waveletScales);
+    float noiseSigma = 0.0f; // Of the input, from the finest layer.
     cv::Mat current = plane.clone();
     cv::Mat accum = cv::Mat::zeros(plane.size(), CV_32FC1);
     const float baseThresh = static_cast<float>(settings.threshold);
-    for (int layer = 0; layer < SharpeningSettings::kWaveletLayers; ++layer)
+    for (int layer = 0; layer < layers; ++layer)
     {
-        const int step = 1 << layer;
-        cv::Mat smooth = b3SplineStepPlane(current, step);
+        cv::Mat smooth = b3SplineStepPlane(current, waveletStep(settings.waveletScales, layer));
         cv::Mat detail = current - smooth;
+        if (layer == 0 && measured)
+            noiseSigma = estimateAbsMedian(detail, &plane) / 0.6745f / static_cast<float>(ratios[0]);
         const float strength = static_cast<float>(settings.waveletStrength[static_cast<size_t>(layer)]);
         const float denoise = static_cast<float>(settings.waveletDenoise[static_cast<size_t>(layer)]);
         if (strength > 0.0f || denoise > 0.0f)
         {
-            const float sigma = denoise > 0.0f ? (estimateAbsMedian(detail) / 0.6745f) : 0.0f;
-            const float tau = baseThresh + 4.0f * denoise * sigma;
+            float tau = 0.0f;
+            if (measured)
+            {
+                // Up to 3 sigma of this layer's noise at full noise suppression.
+                tau = 3.0f * denoise * noiseSigma * static_cast<float>(ratios[static_cast<size_t>(layer)]);
+            }
+            else
+            {
+                const float sigma = denoise > 0.0f ? (estimateAbsMedian(detail) / 0.6745f) : 0.0f;
+                tau = baseThresh + 4.0f * denoise * sigma;
+            }
             const float keepNoise = 1.0f - denoise;
             const float boost = 1.0f + strength;
             for (int y = 0; y < detail.rows; ++y)
@@ -1611,16 +1655,358 @@ cv::Mat applyWaveletsPlane(const cv::Mat& plane, const SharpeningSettings& setti
     return accum;
 }
 
-cv::Mat applyWaveletsMat(const cv::Mat& src, const SharpeningSettings& settings)
+// Runs a single-plane step on each channel of a mono or RGB image.
+template <typename PlaneStep>
+cv::Mat forEachPlane(const cv::Mat& src, PlaneStep&& step)
 {
-    if (src.channels() == 1)
-        return applyWaveletsPlane(src, settings);
+    if (src.channels() == 1) return step(src);
     std::vector<cv::Mat> ch;
     cv::split(src, ch);
-    for (cv::Mat& c : ch) c = applyWaveletsPlane(c, settings);
+    for (cv::Mat& c : ch) c = step(c);
     cv::Mat merged;
     cv::merge(ch, merged);
     return merged;
+}
+
+cv::Mat applyUsmPlane(const cv::Mat& src, const SharpeningSettings& settings)
+{
+    cv::Mat blurred;
+    cv::GaussianBlur(src, blurred, cv::Size(0, 0), settings.radius);
+    cv::Mat diff = src - blurred;
+    if (settings.threshold > 0.0)
+    {
+        const float thresh = static_cast<float>(settings.threshold);
+        cv::Mat absDiff = cv::abs(diff);
+        cv::Mat excess = absDiff - cv::Scalar::all(thresh);
+        cv::max(excess, 0.0f, excess);
+        cv::Mat denom;
+        cv::max(absDiff, 1e-6f, denom);
+        cv::Mat sign;
+        cv::divide(diff, denom, sign);
+        diff = sign.mul(excess);
+    }
+    return src + diff * static_cast<float>(settings.amount);
+}
+
+// --- Deconvolution (Feature-84) -------------------------------------------------
+// Lucy–Richardson (Richardson 1972, Lucy 1974) with optional total-variation
+// regularisation (Dey et al. 2006), and Wiener deconvolution, both with a
+// Gaussian, Moffat or measured star PSF.
+
+constexpr double kFwhmPerSigma = 2.354820045;
+
+cv::Mat moffatKernel(double fwhm, double beta)
+{
+    const double alpha = fwhm / (2.0 * std::sqrt(std::pow(2.0, 1.0 / beta) - 1.0));
+    // Out to where the profile falls to 1/1000 of its peak, at most 48 px.
+    const double reach = alpha * std::sqrt(std::pow(1000.0, 1.0 / beta) - 1.0);
+    const int radius = std::clamp(static_cast<int>(std::ceil(reach)), 2, 48);
+    cv::Mat k(2 * radius + 1, 2 * radius + 1, CV_32FC1);
+    for (int y = -radius; y <= radius; ++y)
+    {
+        float* row = k.ptr<float>(y + radius);
+        for (int x = -radius; x <= radius; ++x)
+            row[x + radius] = static_cast<float>(std::pow(1.0 + (x * x + y * y) / (alpha * alpha), -beta));
+    }
+    k /= cv::sum(k)[0];
+    return k;
+}
+
+// The PSF as a normalised kernel. A Gaussian is returned empty: it is applied
+// with the separable GaussianBlur instead.
+bool psfKernel(const SharpeningSettings& settings, cv::Mat& kernel, QString* error = nullptr)
+{
+    kernel.release();
+    switch (settings.psfShape)
+    {
+    case PsfShape::Gaussian:
+        return true;
+    case PsfShape::Moffat:
+        kernel = moffatKernel(settings.psfSigma * kFwhmPerSigma, settings.moffatBeta);
+        return true;
+    case PsfShape::Image:
+    {
+        FitsImage psf;
+        QString err;
+        if (!loadPsfImage(settings.psfImagePath, psf, err))
+        {
+            if (error) *error = err;
+            return false;
+        }
+        kernel = fitsToMat(psf);
+        return true;
+    }
+    }
+    return false;
+}
+
+// The kernel's own spread as a Gaussian sigma, for sizing windows.
+double kernelSigma(const SharpeningSettings& settings, const cv::Mat& kernel)
+{
+    if (kernel.empty()) return settings.psfSigma;
+    const double cx = (kernel.cols - 1) * 0.5;
+    const double cy = (kernel.rows - 1) * 0.5;
+    double m2 = 0.0;
+    for (int y = 0; y < kernel.rows; ++y)
+    {
+        const float* row = kernel.ptr<float>(y);
+        for (int x = 0; x < kernel.cols; ++x)
+            m2 += row[x] * ((x - cx) * (x - cx) + (y - cy) * (y - cy));
+    }
+    // Moffat wings inflate the second moment; this only sizes windows.
+    return std::clamp(std::sqrt(m2 * 0.5), 0.5, 8.0);
+}
+
+struct PsfOperator
+{
+    double sigma{1.5};
+    cv::Mat kernel;        // Empty: Gaussian of sigma.
+    cv::Mat flippedKernel; // For the adjoint of an asymmetric measured PSF.
+
+    void blur(const cv::Mat& src, cv::Mat& dst) const
+    {
+        if (kernel.empty())
+            cv::GaussianBlur(src, dst, cv::Size(0, 0), sigma, sigma, cv::BORDER_REFLECT);
+        else
+            cv::filter2D(src, dst, CV_32F, flippedKernel, cv::Point(-1, -1), 0.0, cv::BORDER_REFLECT);
+    }
+    void adjoint(const cv::Mat& src, cv::Mat& dst) const
+    {
+        if (kernel.empty())
+            cv::GaussianBlur(src, dst, cv::Size(0, 0), sigma, sigma, cv::BORDER_REFLECT);
+        else
+            cv::filter2D(src, dst, CV_32F, kernel, cv::Point(-1, -1), 0.0, cv::BORDER_REFLECT);
+    }
+};
+
+// div(grad u / |grad u|) with forward differences for the gradient and backward
+// differences for the divergence (Neumann boundaries).
+cv::Mat totalVariationCurvature(const cv::Mat& u)
+{
+    constexpr float kEps = 1e-4f;
+    const int rows = u.rows;
+    const int cols = u.cols;
+    cv::Mat nx(rows, cols, CV_32FC1);
+    cv::Mat ny(rows, cols, CV_32FC1);
+    for (int y = 0; y < rows; ++y)
+    {
+        const float* r0 = u.ptr<float>(y);
+        const float* r1 = u.ptr<float>(std::min(y + 1, rows - 1));
+        float* px = nx.ptr<float>(y);
+        float* py = ny.ptr<float>(y);
+        for (int x = 0; x < cols; ++x)
+        {
+            const float gx = r0[std::min(x + 1, cols - 1)] - r0[x];
+            const float gy = r1[x] - r0[x];
+            const float mag = std::sqrt(gx * gx + gy * gy + kEps * kEps);
+            px[x] = gx / mag;
+            py[x] = gy / mag;
+        }
+    }
+    cv::Mat div(rows, cols, CV_32FC1);
+    for (int y = 0; y < rows; ++y)
+    {
+        const float* px = nx.ptr<float>(y);
+        const float* py = ny.ptr<float>(y);
+        const float* pyUp = ny.ptr<float>(std::max(y - 1, 0));
+        float* d = div.ptr<float>(y);
+        for (int x = 0; x < cols; ++x)
+        {
+            const float dx = px[x] - (x > 0 ? px[x - 1] : 0.0f);
+            const float dy = py[x] - (y > 0 ? pyUp[x] : 0.0f);
+            d[x] = dx + dy;
+        }
+    }
+    return div;
+}
+
+cv::Mat lucyRichardsonPlane(const cv::Mat& observed, const PsfOperator& psf, int iterations, double regularization)
+{
+    // A small pedestal keeps the ratio finite on black sky; it is removed at the end.
+    constexpr float kPedestal = 1e-3f;
+    cv::Mat data;
+    cv::max(observed, 0.0f, data);
+    data += kPedestal;
+    cv::Mat u = data.clone();
+    cv::Mat estimate, ratio, correction;
+    const float lambda = static_cast<float>(regularization);
+    for (int it = 0; it < iterations; ++it)
+    {
+        psf.blur(u, estimate);
+        cv::max(estimate, kPedestal * 0.1f, estimate);
+        cv::divide(data, estimate, ratio);
+        psf.adjoint(ratio, correction);
+        if (lambda > 0.0f)
+        {
+            const cv::Mat curvature = totalVariationCurvature(u);
+            for (int y = 0; y < u.rows; ++y)
+            {
+                float* uRow = u.ptr<float>(y);
+                const float* cRow = correction.ptr<float>(y);
+                const float* kRow = curvature.ptr<float>(y);
+                for (int x = 0; x < u.cols; ++x)
+                {
+                    // Dey et al.: u * correction / (1 - lambda * curvature), kept positive.
+                    const float denom = std::max(0.2f, 1.0f - lambda * kRow[x]);
+                    uRow[x] = std::max(kPedestal * 0.1f, uRow[x] * cRow[x] / denom);
+                }
+            }
+        }
+        else
+        {
+            u = u.mul(correction);
+        }
+    }
+    u -= kPedestal;
+    return u;
+}
+
+cv::Mat wienerPlane(const cv::Mat& observed, const PsfOperator& psf, double noiseToSignal)
+{
+    // Reflect the borders so the circular DFT does not wrap the opposite edge in.
+    const int pad = std::clamp(static_cast<int>(std::ceil(6.0 * psf.sigma)) + 8, 16, 96);
+    cv::Mat padded;
+    cv::copyMakeBorder(observed, padded, pad, pad, pad, pad, cv::BORDER_REFLECT);
+    const int rows = cv::getOptimalDFTSize(padded.rows);
+    const int cols = cv::getOptimalDFTSize(padded.cols);
+    cv::copyMakeBorder(padded, padded, 0, rows - padded.rows, 0, cols - padded.cols, cv::BORDER_REFLECT);
+
+    cv::Mat kernel = psf.kernel;
+    if (kernel.empty())
+    {
+        const int radius = std::max(2, static_cast<int>(std::ceil(4.0 * psf.sigma)));
+        const cv::Mat g = cv::getGaussianKernel(2 * radius + 1, psf.sigma, CV_32F);
+        kernel = g * g.t();
+    }
+    // The PSF centred on the origin of a full-size array.
+    cv::Mat otf = cv::Mat::zeros(rows, cols, CV_32FC1);
+    const int kcx = kernel.cols / 2;
+    const int kcy = kernel.rows / 2;
+    for (int y = 0; y < kernel.rows; ++y)
+    {
+        const float* kRow = kernel.ptr<float>(y);
+        for (int x = 0; x < kernel.cols; ++x)
+            otf.at<float>((y - kcy + rows) % rows, (x - kcx + cols) % cols) += kRow[x];
+    }
+    cv::Mat imageSpec, psfSpec;
+    cv::dft(padded, imageSpec, cv::DFT_COMPLEX_OUTPUT);
+    cv::dft(otf, psfSpec, cv::DFT_COMPLEX_OUTPUT);
+    const float k = static_cast<float>(std::max(1e-4, noiseToSignal));
+    for (int y = 0; y < rows; ++y)
+    {
+        cv::Vec2f* f = imageSpec.ptr<cv::Vec2f>(y);
+        const cv::Vec2f* h = psfSpec.ptr<cv::Vec2f>(y);
+        for (int x = 0; x < cols; ++x)
+        {
+            // conj(H) / (|H|^2 + K) * F
+            const float hr = h[x][0];
+            const float hi = h[x][1];
+            const float denom = hr * hr + hi * hi + k;
+            const float fr = f[x][0];
+            const float fi = f[x][1];
+            f[x] = cv::Vec2f((hr * fr + hi * fi) / denom, (hr * fi - hi * fr) / denom);
+        }
+    }
+    cv::Mat restored;
+    cv::dft(imageSpec, restored, cv::DFT_INVERSE | cv::DFT_REAL_OUTPUT | cv::DFT_SCALE);
+    return restored(cv::Rect(pad, pad, observed.cols, observed.rows)).clone();
+}
+
+// Keeps the result within the input's local range where the input has a strong
+// edge, such as the limb against the sky, so the deconvolution cannot ring there.
+void deringAtStrongEdges(cv::Mat& result, const cv::Mat& input, double sigma)
+{
+    const int radius = std::max(1, static_cast<int>(std::ceil(2.5 * sigma)));
+    const cv::Mat window = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(2 * radius + 1, 2 * radius + 1));
+    cv::Mat lo, hi;
+    cv::erode(input, lo, window, cv::Point(-1, -1), 1, cv::BORDER_REFLECT);
+    cv::dilate(input, hi, window, cv::Point(-1, -1), 1, cv::BORDER_REFLECT);
+    const cv::Mat range = hi - lo;
+    std::vector<float> samples = [&] {
+        std::vector<float> s;
+        const int step = std::max(1, std::max(input.rows, input.cols) / 128);
+        for (int y = 0; y < input.rows; y += step)
+        {
+            const float* row = input.ptr<float>(y);
+            for (int x = 0; x < input.cols; x += step) s.push_back(row[x]);
+        }
+        return s;
+    }();
+    if (samples.size() < 16) return;
+    std::sort(samples.begin(), samples.end());
+    const float span = samples[samples.size() * 995 / 1000] - samples[samples.size() * 5 / 1000];
+    if (span <= 0.0f) return;
+    // An edge that spans over a third of the image's brightness range: the limb,
+    // a glare edge or the terminator's bright side, not crater detail.
+    cv::Mat strong;
+    cv::threshold(range, strong, 0.35 * span, 1.0, cv::THRESH_BINARY);
+    cv::Mat weight;
+    cv::dilate(strong, weight, window);
+    cv::GaussianBlur(weight, weight, cv::Size(0, 0), std::max(1.0, radius * 0.5));
+    cv::Mat clamped;
+    cv::min(result, hi, clamped);
+    cv::max(clamped, lo, clamped);
+    for (int y = 0; y < result.rows; ++y)
+    {
+        float* r = result.ptr<float>(y);
+        const float* c = clamped.ptr<float>(y);
+        const float* w = weight.ptr<float>(y);
+        for (int x = 0; x < result.cols; ++x)
+            r[x] = w[x] * c[x] + (1.0f - w[x]) * r[x];
+    }
+}
+
+cv::Mat deconvolvePlane(const cv::Mat& plane, const SharpeningSettings& settings, const PsfOperator& psf)
+{
+    cv::Mat out = settings.deconvolution == DeconvolutionMethod::Wiener
+        ? wienerPlane(plane, psf, settings.deconvRegularization)
+        : lucyRichardsonPlane(plane, psf, settings.deconvIterations, settings.deconvRegularization);
+    if (settings.deconvDeringing)
+        deringAtStrongEdges(out, plane, psf.kernel.empty() ? psf.sigma : kernelSigma(settings, psf.kernel));
+    return out;
+}
+
+// Limits overshoot to (1 - guard) times the local range of the unsharpened
+// image around each pixel (5 × 5 px).
+void applyHaloGuard(cv::Mat& sharpened, const cv::Mat& reference, double guard)
+{
+    const cv::Mat window = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(5, 5));
+    cv::Mat lo, hi;
+    cv::erode(reference, lo, window, cv::Point(-1, -1), 1, cv::BORDER_REFLECT);
+    cv::dilate(reference, hi, window, cv::Point(-1, -1), 1, cv::BORDER_REFLECT);
+    const cv::Mat allowed = (hi - lo) * static_cast<float>(1.0 - guard);
+    const cv::Mat upper = hi + allowed;
+    const cv::Mat lower = lo - allowed;
+    cv::min(sharpened, upper, sharpened);
+    cv::max(sharpened, lower, sharpened);
+}
+
+// Puts a sharpened luminance back into colour: bright pixels keep their colour
+// ratios (scaled by the luminance gain); near black, where a ratio is unstable,
+// the luminance change is added to each channel instead.
+cv::Mat recombineLuminance(const cv::Mat& colour, const cv::Mat& before, const cv::Mat& after)
+{
+    constexpr float kRatioFrom = 0.002f;
+    cv::Mat out(colour.size(), colour.type());
+    for (int y = 0; y < colour.rows; ++y)
+    {
+        const float* c = colour.ptr<float>(y);
+        const float* l0 = before.ptr<float>(y);
+        const float* l1 = after.ptr<float>(y);
+        float* o = out.ptr<float>(y);
+        for (int x = 0; x < colour.cols; ++x)
+        {
+            const float w = std::clamp(l0[x] / kRatioFrom, 0.0f, 1.0f);
+            const float gain = l0[x] > 0.0f ? std::clamp(l1[x] / l0[x], 0.0f, 10.0f) : 1.0f;
+            const float add = l1[x] - l0[x];
+            for (int k = 0; k < 3; ++k)
+            {
+                const float v = c[3 * x + k];
+                o[3 * x + k] = w * (v * gain) + (1.0f - w) * (v + add);
+            }
+        }
+    }
+    return out;
 }
 
 // Forward declaration: defined below alongside luminance helpers.
@@ -1661,6 +2047,106 @@ void blendWithMask(cv::Mat& dst, const cv::Mat& a, const cv::Mat& b, const cv::M
 
 } // namespace
 
+std::array<double, SharpeningSettings::kWaveletLayers> waveletNoiseRatios(WaveletScales scales)
+{
+    // Each layer's 2-D impulse response is phi(j-1)xphi(j-1) - phi(j)xphi(j)
+    // for the 1-D cumulative smoothing kernels phi; for white noise its
+    // standard deviation is the root of the sum of its squared coefficients.
+    std::array<double, SharpeningSettings::kWaveletLayers> out{};
+    std::vector<double> previous{1.0};
+    for (int layer = 0; layer < SharpeningSettings::kWaveletLayers; ++layer)
+    {
+        const int step = waveletStep(scales, layer);
+        const double taps[5] = {1.0 / 16, 4.0 / 16, 6.0 / 16, 4.0 / 16, 1.0 / 16};
+        std::vector<double> next(previous.size() + 4 * static_cast<size_t>(step), 0.0);
+        for (size_t i = 0; i < previous.size(); ++i)
+            for (int k = 0; k < 5; ++k)
+                next[i + static_cast<size_t>(k * step)] += previous[i] * taps[k];
+        // Align the shorter kernel on the longer one's centre.
+        std::vector<double> a(next.size(), 0.0);
+        const size_t offset = (next.size() - previous.size()) / 2;
+        for (size_t i = 0; i < previous.size(); ++i) a[i + offset] = previous[i];
+        double aa = 0.0, bb = 0.0, ab = 0.0;
+        for (size_t i = 0; i < next.size(); ++i)
+        {
+            aa += a[i] * a[i];
+            bb += next[i] * next[i];
+            ab += a[i] * next[i];
+        }
+        out[static_cast<size_t>(layer)] = std::sqrt(std::max(0.0, aa * aa - 2.0 * ab * ab + bb * bb));
+        previous = std::move(next);
+    }
+    return out;
+}
+
+bool loadPsfImage(const QString& path, FitsImage& psf, QString& error)
+{
+    if (path.trimmed().isEmpty())
+    {
+        error = "No PSF image chosen.";
+        return false;
+    }
+    cv::Mat mono;
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == "fits" || suffix == "fit" || suffix == "fts")
+    {
+        FitsImage img;
+        if (!readFitsFloat(path, img, error)) return false;
+        mono = matLuminance(fitsToMat(img)).clone();
+    }
+    else
+    {
+        QImage img(path);
+        if (img.isNull())
+        {
+            error = QString("Could not read the PSF image %1.").arg(QDir::toNativeSeparators(path));
+            return false;
+        }
+        img = img.convertToFormat(QImage::Format_Grayscale16);
+        mono = cv::Mat(img.height(), img.width(), CV_32FC1);
+        for (int y = 0; y < img.height(); ++y)
+        {
+            const auto* src = reinterpret_cast<const quint16*>(img.constScanLine(y));
+            float* dst = mono.ptr<float>(y);
+            for (int x = 0; x < img.width(); ++x) dst[x] = src[x] / 65535.0f;
+        }
+    }
+    if (mono.cols < 3 || mono.rows < 3)
+    {
+        error = "The PSF image is smaller than 3 × 3 pixels.";
+        return false;
+    }
+    // Remove the background measured on the border.
+    std::vector<float> border;
+    for (int x = 0; x < mono.cols; ++x) { border.push_back(mono.at<float>(0, x)); border.push_back(mono.at<float>(mono.rows - 1, x)); }
+    for (int y = 0; y < mono.rows; ++y) { border.push_back(mono.at<float>(y, 0)); border.push_back(mono.at<float>(y, mono.cols - 1)); }
+    std::nth_element(border.begin(), border.begin() + static_cast<std::ptrdiff_t>(border.size() / 2), border.end());
+    mono -= border[border.size() / 2];
+    cv::max(mono, 0.0f, mono);
+    // Centre on the brightest smoothed point, then on the centroid around it.
+    cv::Mat smooth;
+    cv::GaussianBlur(mono, smooth, cv::Size(3, 3), 0.0);
+    cv::Point peak;
+    cv::minMaxLoc(smooth, nullptr, nullptr, nullptr, &peak);
+    constexpr int kMaxRadius = 32;
+    const int radius = std::min({kMaxRadius, peak.x, peak.y, mono.cols - 1 - peak.x, mono.rows - 1 - peak.y});
+    if (radius < 1)
+    {
+        error = "The PSF image's star touches its edge.";
+        return false;
+    }
+    cv::Mat crop = mono(cv::Rect(peak.x - radius, peak.y - radius, 2 * radius + 1, 2 * radius + 1)).clone();
+    const double total = cv::sum(crop)[0];
+    if (!(total > 0.0))
+    {
+        error = "The PSF image holds no star above its background.";
+        return false;
+    }
+    crop /= total;
+    psf = matToFits(crop);
+    return true;
+}
+
 FitsImage applyLinearSharpening(const FitsImage& unsharpened, const SharpeningSettings& settings,
     const VideoToneSettings* regionTone)
 {
@@ -1674,29 +2160,33 @@ FitsImage applyLinearSharpening(const FitsImage& unsharpened, const SharpeningSe
         cv::bilateralFilter(src, denoised, 5, 0.04 * settings.denoise, 1.2 + 1.5 * settings.denoise);
         src = denoised;
     }
-    if (settings.hasWavelets())
+
+    const bool deconvolve = settings.hasDeconvolution();
+    PsfOperator psf;
+    psf.sigma = settings.psfSigma;
+    const bool psfReady = deconvolve && psfKernel(settings, psf.kernel);
+    if (psfReady && !psf.kernel.empty()) cv::flip(psf.kernel, psf.flippedKernel, -1);
+
+    const bool steps = psfReady || settings.hasWavelets() || settings.hasUsm();
+    if (steps)
     {
-        src = applyWaveletsMat(src, settings);
+        // A colour stack is sharpened on its luminance when asked; otherwise each channel.
+        const bool luminance = src.channels() == 3 && settings.luminanceOnly;
+        const cv::Mat lumBefore = luminance ? matLuminance(src) : cv::Mat();
+        cv::Mat work = luminance ? lumBefore.clone() : src;
+        const auto sharpenPlane = [&](const cv::Mat& plane) {
+            cv::Mat p = plane;
+            if (psfReady) p = deconvolvePlane(p, settings, psf);
+            if (settings.hasWavelets()) p = applyWaveletsPlane(p, settings);
+            if (settings.hasUsm()) p = applyUsmPlane(p, settings);
+            return p;
+        };
+        work = forEachPlane(work, sharpenPlane);
+        if (settings.haloGuard > 0.0)
+            applyHaloGuard(work, luminance ? matLuminance(orig) : orig, settings.haloGuard);
+        src = luminance ? recombineLuminance(src, lumBefore, work) : work;
     }
-    if (settings.hasUsm())
-    {
-        cv::Mat blurred;
-        cv::GaussianBlur(src, blurred, cv::Size(0, 0), settings.radius);
-        cv::Mat diff = src - blurred;
-        if (settings.threshold > 0.0)
-        {
-            const float thresh = static_cast<float>(settings.threshold);
-            cv::Mat absDiff = cv::abs(diff);
-            cv::Mat excess = absDiff - cv::Scalar::all(thresh);
-            cv::max(excess, 0.0f, excess);
-            cv::Mat denom;
-            cv::max(absDiff, 1e-6f, denom);
-            cv::Mat sign;
-            cv::divide(diff, denom, sign);
-            diff = sign.mul(excess);
-        }
-        src = src + diff * static_cast<float>(settings.amount);
-    }
+
     if (settings.sharpenRegionOnly && regionTone && regionTone->regionMaskMode != RegionMaskMode::Off)
     {
         const cv::Mat mask = buildRegionMaskMat(orig, *regionTone, {});
@@ -2809,5 +3299,223 @@ Frame fitsToSerFrame(const FitsImage& image,
         for (int y = 0; y < u16.rows; ++y)
             std::memcpy(out.data.data() + static_cast<size_t>(y) * rowBytes, u16.ptr<uint16_t>(y), rowBytes);
     }
+    return out;
+}
+
+namespace {
+
+// --- Limb PSF measurement (Feature-84) ------------------------------------------
+
+float bilinearAt(const cv::Mat& m, double x, double y)
+{
+    const int x0 = static_cast<int>(std::floor(x));
+    const int y0 = static_cast<int>(std::floor(y));
+    if (x0 < 0 || y0 < 0 || x0 + 1 >= m.cols || y0 + 1 >= m.rows) return std::numeric_limits<float>::quiet_NaN();
+    const float fx = static_cast<float>(x - x0);
+    const float fy = static_cast<float>(y - y0);
+    const float* r0 = m.ptr<float>(y0);
+    const float* r1 = m.ptr<float>(y0 + 1);
+    return (1 - fy) * ((1 - fx) * r0[x0] + fx * r0[x0 + 1]) + fy * ((1 - fx) * r1[x0] + fx * r1[x0 + 1]);
+}
+
+// Fits a + b * Phi((t - t0) / sigma) to an edge profile by Levenberg–Marquardt.
+// Returns sigma, or a negative value when the fit fails.
+double fitBlurredStep(const std::vector<double>& t, const std::vector<double>& v, double& stepHeight)
+{
+    const size_t n = t.size();
+    const size_t tail = std::max<size_t>(3, n / 6);
+    double a = 0.0, top = 0.0;
+    for (size_t i = 0; i < tail; ++i) { a += v[i]; top += v[n - 1 - i]; }
+    a /= tail;
+    top /= tail;
+    double p[4] = {a, top - a, 0.0, 1.5};
+    double mu = 1e-3;
+    const auto residualSum = [&](const double* q) {
+        double s = 0.0;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double z = (t[i] - q[2]) / q[3];
+            const double f = q[0] + q[1] * 0.5 * std::erfc(-z / std::sqrt(2.0));
+            s += (v[i] - f) * (v[i] - f);
+        }
+        return s;
+    };
+    double cost = residualSum(p);
+    for (int it = 0; it < 40; ++it)
+    {
+        double jtj[4][4] = {};
+        double jtr[4] = {};
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double z = (t[i] - p[2]) / p[3];
+            const double phi = 0.5 * std::erfc(-z / std::sqrt(2.0));
+            const double pdf = std::exp(-0.5 * z * z) / std::sqrt(2.0 * 3.14159265358979323846);
+            const double r = v[i] - (p[0] + p[1] * phi);
+            const double j[4] = {1.0, phi, -p[1] * pdf / p[3], -p[1] * pdf * z / p[3]};
+            for (int r1 = 0; r1 < 4; ++r1)
+            {
+                jtr[r1] += j[r1] * r;
+                for (int c1 = 0; c1 < 4; ++c1) jtj[r1][c1] += j[r1] * j[c1];
+            }
+        }
+        // Solve (JtJ + mu diag) delta = Jtr by Gaussian elimination.
+        double m[4][5];
+        for (int r1 = 0; r1 < 4; ++r1)
+        {
+            for (int c1 = 0; c1 < 4; ++c1) m[r1][c1] = jtj[r1][c1] + (r1 == c1 ? mu * (jtj[r1][r1] + 1e-12) : 0.0);
+            m[r1][4] = jtr[r1];
+        }
+        bool singular = false;
+        for (int c1 = 0; c1 < 4 && !singular; ++c1)
+        {
+            int pivot = c1;
+            for (int r1 = c1 + 1; r1 < 4; ++r1)
+                if (std::abs(m[r1][c1]) > std::abs(m[pivot][c1])) pivot = r1;
+            if (std::abs(m[pivot][c1]) < 1e-15) { singular = true; break; }
+            for (int c2 = 0; c2 < 5; ++c2) std::swap(m[c1][c2], m[pivot][c2]);
+            for (int r1 = 0; r1 < 4; ++r1)
+            {
+                if (r1 == c1) continue;
+                const double f = m[r1][c1] / m[c1][c1];
+                for (int c2 = c1; c2 < 5; ++c2) m[r1][c2] -= f * m[c1][c2];
+            }
+        }
+        if (singular) return -1.0;
+        double trial[4];
+        for (int r1 = 0; r1 < 4; ++r1) trial[r1] = p[r1] + m[r1][4] / m[r1][r1];
+        trial[3] = std::clamp(trial[3], 0.05, 20.0);
+        const double trialCost = residualSum(trial);
+        if (trialCost < cost)
+        {
+            const double gain = cost - trialCost;
+            std::copy(trial, trial + 4, p);
+            cost = trialCost;
+            mu = std::max(1e-7, mu * 0.3);
+            if (gain < 1e-12 * std::max(1e-12, cost)) break;
+        }
+        else
+        {
+            mu *= 10.0;
+            if (mu > 1e6) break;
+        }
+    }
+    stepHeight = p[1];
+    if (std::abs(p[2]) > 3.0) return -1.0;
+    return p[3];
+}
+
+} // namespace
+
+LimbPsfMeasurement measureLimbPsf(const FitsImage& unsharpened, const QRect& area)
+{
+    LimbPsfMeasurement out;
+    if (!unsharpened.valid())
+    {
+        out.error = "No stack to measure.";
+        return out;
+    }
+    const QRect bounds(0, 0, unsharpened.width, unsharpened.height);
+    const QRect region = area.isEmpty() ? bounds : area.intersected(bounds);
+    const cv::Mat full = fitsToMat(unsharpened);
+    const cv::Mat lum = matLuminance(full(cv::Rect(region.x(), region.y(), region.width(), region.height()))).clone();
+
+    std::vector<float> grid = sampleLuminanceGrid(lum, 128);
+    if (grid.size() < 64)
+    {
+        out.error = "The area is too small to measure.";
+        return out;
+    }
+    std::sort(grid.begin(), grid.end());
+    const double sky = quantileOfSorted(grid, 0.05);
+    const double disc = quantileOfSorted(grid, 0.99);
+    const double jump = disc - sky;
+    if (!(jump > 0.02))
+    {
+        out.error = "No bright limb against dark sky was found.";
+        return out;
+    }
+
+    cv::Mat smooth, gx, gy;
+    cv::GaussianBlur(lum, smooth, cv::Size(0, 0), 1.0);
+    cv::Sobel(smooth, gx, CV_32F, 1, 0, 3);
+    cv::Sobel(smooth, gy, CV_32F, 0, 1, 3);
+
+    // Candidate edge pixels: on the half-brightness contour, with sky on the dark
+    // side and lit surface on the bright side 6 px away.
+    struct Candidate { int x; int y; float strength; double nx; double ny; };
+    std::vector<Candidate> candidates;
+    const float half = static_cast<float>(sky + 0.5 * jump);
+    for (int y = 10; y < lum.rows - 10; ++y)
+    {
+        const float* s0 = smooth.ptr<float>(y);
+        const float* s1 = smooth.ptr<float>(y + 1);
+        const float* gxr = gx.ptr<float>(y);
+        const float* gyr = gy.ptr<float>(y);
+        for (int x = 10; x < lum.cols - 10; ++x)
+        {
+            const bool crossesX = (s0[x] - half) * (s0[x + 1] - half) <= 0.0f;
+            const bool crossesY = (s0[x] - half) * (s1[x] - half) <= 0.0f;
+            if (!crossesX && !crossesY) continue;
+            const double mag = std::hypot(gxr[x], gyr[x]);
+            if (mag <= 1e-9) continue;
+            const double nx = gxr[x] / mag;
+            const double ny = gyr[x] / mag;
+            const float dark = bilinearAt(smooth, x - 6.0 * nx, y - 6.0 * ny);
+            const float bright = bilinearAt(smooth, x + 6.0 * nx, y + 6.0 * ny);
+            if (!std::isfinite(dark) || !std::isfinite(bright)) continue;
+            if (dark > sky + 0.15 * jump || bright < sky + 0.6 * jump) continue;
+            candidates.push_back({x, y, static_cast<float>(mag), nx, ny});
+        }
+    }
+    if (candidates.size() < 20)
+    {
+        out.error = "No bright limb against dark sky was found.";
+        return out;
+    }
+    // The sharpest edges are the limb; the terminator and glare are softer.
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.strength > b.strength; });
+    candidates.resize(std::max<size_t>(20, candidates.size() / 4));
+    // Spread the profiles along the limb: at most one per 3 × 3 px cell.
+    std::vector<Candidate> spread;
+    std::vector<std::pair<int, int>> used;
+    for (const Candidate& c : candidates)
+    {
+        const std::pair<int, int> cell{c.x / 3, c.y / 3};
+        if (std::find(used.begin(), used.end(), cell) != used.end()) continue;
+        used.push_back(cell);
+        spread.push_back(c);
+        if (spread.size() >= 600) break;
+    }
+
+    std::vector<double> sigmas;
+    std::vector<double> t, v;
+    for (const Candidate& c : spread)
+    {
+        t.clear();
+        v.clear();
+        for (double s = -8.0; s <= 8.0001; s += 0.25)
+        {
+            const float value = bilinearAt(lum, c.x + s * c.nx, c.y + s * c.ny);
+            if (!std::isfinite(value)) break;
+            t.push_back(s);
+            v.push_back(value);
+        }
+        if (t.size() < 60) continue;
+        double height = 0.0;
+        const double sigma = fitBlurredStep(t, v, height);
+        if (sigma >= 0.3 && sigma <= 6.0 && height > 0.3 * jump) sigmas.push_back(sigma);
+    }
+    if (sigmas.size() < 20)
+    {
+        out.error = QString("Only %1 profiles across the limb could be fitted; at least 20 are needed.").arg(sigmas.size());
+        return out;
+    }
+    std::sort(sigmas.begin(), sigmas.end());
+    const auto at = [&](double q) { return sigmas[static_cast<size_t>(std::lround(q * (sigmas.size() - 1)))]; };
+    out.ok = true;
+    out.sigma = at(0.5);
+    out.lowerQuartile = at(0.25);
+    out.upperQuartile = at(0.75);
+    out.profiles = static_cast<int>(sigmas.size());
     return out;
 }

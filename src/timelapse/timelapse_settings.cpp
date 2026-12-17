@@ -46,6 +46,38 @@ const char* sharpeningMethodName(SharpeningMethod method)
     return "unsharp_mask";
 }
 
+const char* waveletScalesName(WaveletScales scales)
+{
+    return scales == WaveletScales::Linear ? "linear" : "dyadic";
+}
+
+const char* waveletNoiseFloorName(WaveletNoiseFloor floor)
+{
+    return floor == WaveletNoiseFloor::Shared ? "shared_threshold" : "measured";
+}
+
+const char* deconvolutionMethodName(DeconvolutionMethod method)
+{
+    switch (method)
+    {
+    case DeconvolutionMethod::Off: return "off";
+    case DeconvolutionMethod::LucyRichardson: return "lucy_richardson";
+    case DeconvolutionMethod::Wiener: return "wiener";
+    }
+    return "off";
+}
+
+const char* psfShapeName(PsfShape shape)
+{
+    switch (shape)
+    {
+    case PsfShape::Gaussian: return "gaussian";
+    case PsfShape::Moffat: return "moffat";
+    case PsfShape::Image: return "image";
+    }
+    return "gaussian";
+}
+
 const char* stretchCurveName(StretchCurve curve)
 {
     switch (curve)
@@ -107,12 +139,24 @@ bool SharpeningSettings::hasUsm() const
     return preset != SharpeningPreset::Off && method != SharpeningMethod::Wavelets && amount > 0.0;
 }
 
+bool SharpeningSettings::hasDeconvolution() const
+{
+    if (preset == SharpeningPreset::Off || deconvolution == DeconvolutionMethod::Off) return false;
+    if (psfShape == PsfShape::Image && psfImagePath.trimmed().isEmpty()) return false;
+    return deconvolution == DeconvolutionMethod::Wiener || deconvIterations > 0;
+}
+
 bool SharpeningSettings::valid() const
 {
     if (!std::isfinite(radius) || radius < 0.3 || radius > 20.0
         || !std::isfinite(amount) || amount < 0.0 || amount > 10.0
         || !std::isfinite(threshold) || threshold < 0.0 || threshold > 0.5
-        || !std::isfinite(denoise) || denoise < 0.0 || denoise > 1.0)
+        || !std::isfinite(denoise) || denoise < 0.0 || denoise > 1.0
+        || !std::isfinite(haloGuard) || haloGuard < 0.0 || haloGuard > 1.0
+        || !std::isfinite(psfSigma) || psfSigma < 0.3 || psfSigma > 10.0
+        || !std::isfinite(moffatBeta) || moffatBeta < 1.0 || moffatBeta > 20.0
+        || deconvIterations < 0 || deconvIterations > 200
+        || !std::isfinite(deconvRegularization) || deconvRegularization < 0.0 || deconvRegularization > 0.2)
         return false;
     for (int i = 0; i < kWaveletLayers; ++i)
     {
@@ -260,6 +304,20 @@ QJsonObject toJson(const SharpeningSettings& s)
     }
     obj["waveletStrength"] = wStr;
     obj["waveletDenoise"] = wDen;
+    obj["waveletScales"] = waveletScalesName(s.waveletScales);
+    obj["waveletNoiseFloor"] = waveletNoiseFloorName(s.waveletNoiseFloor);
+    obj["luminanceOnly"] = s.luminanceOnly;
+    obj["haloGuard"] = s.haloGuard;
+    QJsonObject deconv;
+    deconv["method"] = deconvolutionMethodName(s.deconvolution);
+    deconv["psf"] = psfShapeName(s.psfShape);
+    deconv["psfSigma"] = s.psfSigma;
+    deconv["moffatBeta"] = s.moffatBeta;
+    if (!s.psfImagePath.isEmpty()) deconv["psfImage"] = s.psfImagePath;
+    deconv["iterations"] = s.deconvIterations;
+    deconv["regularization"] = s.deconvRegularization;
+    deconv["deringing"] = s.deconvDeringing;
+    obj["deconvolution"] = deconv;
     obj["sharpenRegionOnly"] = s.sharpenRegionOnly;
     return obj;
 }
@@ -349,6 +407,27 @@ SharpeningSettings sharpeningFromJson(const QJsonObject& obj)
         for (int i = 0; i < std::min<int>(SharpeningSettings::kWaveletLayers, static_cast<int>(arr.size())); ++i)
             s.waveletDenoise[static_cast<size_t>(i)] = arr[i].toDouble(0.0);
     }
+    // A profile saved before Feature-84 has none of the keys below. Its missing
+    // values are those that reproduce its earlier output: the wavelets used the
+    // shared Noise threshold, colour was sharpened per channel, and there was
+    // no halo guard or deconvolution.
+    s.waveletScales = obj["waveletScales"].toString() == "linear" ? WaveletScales::Linear : WaveletScales::Dyadic;
+    s.waveletNoiseFloor = obj["waveletNoiseFloor"].toString("shared_threshold") == "measured"
+        ? WaveletNoiseFloor::Measured : WaveletNoiseFloor::Shared;
+    s.luminanceOnly = obj["luminanceOnly"].toBool(false);
+    s.haloGuard = obj["haloGuard"].toDouble(0.0);
+    const QJsonObject deconv = obj["deconvolution"].toObject();
+    const QString deconvMethod = deconv["method"].toString("off");
+    s.deconvolution = deconvMethod == "lucy_richardson" ? DeconvolutionMethod::LucyRichardson
+        : deconvMethod == "wiener" ? DeconvolutionMethod::Wiener : DeconvolutionMethod::Off;
+    const QString psf = deconv["psf"].toString("gaussian");
+    s.psfShape = psf == "moffat" ? PsfShape::Moffat : psf == "image" ? PsfShape::Image : PsfShape::Gaussian;
+    s.psfSigma = deconv["psfSigma"].toDouble(s.psfSigma);
+    s.moffatBeta = deconv["moffatBeta"].toDouble(s.moffatBeta);
+    s.psfImagePath = deconv["psfImage"].toString();
+    s.deconvIterations = deconv["iterations"].toInt(s.deconvIterations);
+    s.deconvRegularization = deconv["regularization"].toDouble(s.deconvRegularization);
+    s.deconvDeringing = deconv["deringing"].toBool(s.deconvDeringing);
     s.sharpenRegionOnly = obj["sharpenRegionOnly"].toBool(false);
     return s.valid() ? s : SharpeningSettings{};
 }

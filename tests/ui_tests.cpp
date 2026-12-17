@@ -3594,11 +3594,46 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
 
     // Sync slider -> spin box and verify coalesced live after-preview refreshes while keeping zoom & pan.
     const QImage afterBefore = afterView->image();
+    const QImage beforeImage = beforeView->image();
     amountSlider->setValue(260); // 2.60
     QVERIFY(std::abs(amountSpin->value() - 2.60) < 1e-4);
     QTRY_VERIFY_WITH_TIMEOUT(afterView->image() != afterBefore, 2000);
     QVERIFY(std::abs(afterView->zoom() - 4.0) < 1e-6);
     QCOMPARE(afterView->panOffset(), savedPan);
+    // Feature-84: the stretch comes from the unsharpened stack, so Before does not change.
+    QCOMPARE(beforeView->image(), beforeImage);
+
+    // Feature-84: deconvolution controls, the limb measurement and Blink.
+    auto* deconvMethod = dlg.findChild<QComboBox*>("resharpenDeconvMethod");
+    auto* deconvBox = dlg.findChild<QWidget*>("resharpenDeconvBox");
+    auto* psfShape = dlg.findChild<QComboBox*>("resharpenPsfShape");
+    auto* moffatBeta = dlg.findChild<QDoubleSpinBox*>("resharpenMoffatBeta");
+    auto* iterations = dlg.findChild<QSpinBox*>("resharpenDeconvIterations");
+    auto* measureLimb = dlg.findChild<QToolButton*>("resharpenMeasureLimb");
+    auto* psfStatus = dlg.findChild<QLabel*>("resharpenPsfStatus");
+    auto* blink = dlg.findChild<QToolButton*>("resharpenBlink");
+    auto* scales = dlg.findChild<QComboBox*>("resharpenWaveletScales");
+    QVERIFY(deconvMethod && deconvBox && psfShape && moffatBeta && iterations && measureLimb && psfStatus && blink && scales);
+    QVERIFY(dlg.findChild<QDoubleSpinBox*>("resharpenWaveletL6"));
+    QVERIFY(!deconvBox->isVisibleTo(&dlg));
+    const QImage beforeDeconv = afterView->image();
+    deconvMethod->setCurrentIndex(deconvMethod->findData(static_cast<int>(DeconvolutionMethod::LucyRichardson)));
+    QVERIFY(deconvBox->isVisibleTo(&dlg) && iterations->isVisibleTo(&dlg) && !moffatBeta->isVisibleTo(&dlg));
+    QTRY_VERIFY_WITH_TIMEOUT(afterView->image() != beforeDeconv, 4000);
+    QCOMPARE(beforeView->image(), beforeImage);
+    psfShape->setCurrentIndex(psfShape->findData(static_cast<int>(PsfShape::Moffat)));
+    QVERIFY(moffatBeta->isVisibleTo(&dlg));
+    deconvMethod->setCurrentIndex(deconvMethod->findData(static_cast<int>(DeconvolutionMethod::Wiener)));
+    QVERIFY(!iterations->isVisibleTo(&dlg));
+    measureLimb->click();
+    QVERIFY(psfStatus->isVisibleTo(&dlg));
+    QVERIFY(psfStatus->text().startsWith("Measured on the limb") || psfStatus->text().startsWith("Not measured"));
+    blink->click();
+    QTRY_VERIFY_WITH_TIMEOUT(afterView->image() == beforeView->image(), 2000);
+    blink->click();
+    QVERIFY(afterView->image() != beforeView->image());
+    deconvMethod->setCurrentIndex(deconvMethod->findData(static_cast<int>(DeconvolutionMethod::Off)));
+    QVERIFY(!deconvBox->isVisibleTo(&dlg));
     zoomFit->click();
     QVERIFY(beforeView->isFitToWindow() && afterView->isFitToWindow());
 
@@ -3764,10 +3799,13 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
 
             scope->setCurrentIndex(scope->findData(false));
             QVERIFY(cropStatus->text().contains("→ MP4 80 × 64 px"));
+            QVERIFY(cropStatus->text().contains("at 400% of the stack's pixels"));
             const QString capturedSize = cropStatus->text();
             renderAfter->setZoom(2.0);
             renderAfter->setZoomAndPan(2.0, QPointF(20, -10));
-            QCOMPARE(cropStatus->text(), capturedSize);
+            // The crop keeps the magnification it was drawn at, and says the view has changed.
+            QVERIFY(cropStatus->text().startsWith(capturedSize.left(capturedSize.indexOf(", at"))));
+            QVERIFY(cropStatus->text().contains("The view is now at 200%"));
             writeMp4->setChecked(false);
             QVERIFY(!quality->isEnabled());
             writeMp4->setChecked(true);

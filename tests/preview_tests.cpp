@@ -23,7 +23,70 @@ private slots:
     void atlasInspectModeClicksNeverPlaceCrosshairAndCanHideGuidingLock();
     void atlasHitTestingUsesStableIdentityAndDrawnGeometry();
     void theLimbBoxAndItsStretchesAreDrawnWhereTheyAre();
+    void zoomCountsScreenPixels();
 };
+
+// Feature-84: zoom counts screen (device) pixels per image pixel, so 100% gives
+// each image pixel one screen pixel at any display scaling. CTest also runs this
+// with QT_SCALE_FACTOR at 1.25 and 1.5 (preview_scaled_125, preview_scaled_150).
+void PreviewWidgetTest::zoomCountsScreenPixels()
+{
+    PreviewWidget preview;
+    preview.resize(802, 602);
+    const double ratio = preview.devicePixelRatioF();
+    const QByteArray scale = qgetenv("QT_SCALE_FACTOR");
+    if (!scale.isEmpty()) QVERIFY2(std::abs(ratio - scale.toDouble()) < 1e-6, qPrintable(QString::number(ratio)));
+
+    // Each column and row has its own value, so a repeated or skipped one shows.
+    constexpr int w = 300, h = 240;
+    QImage image(w, h, QImage::Format_RGB888);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) image.setPixelColor(x, y, QColor(x % 256, y % 256, x / 256 * 100 + y / 256 * 10));
+    preview.setImage(image);
+
+    preview.setZoom(1.0);
+    QVERIFY(std::abs(preview.zoom() - 1.0) < 1e-9);
+    QCOMPARE(preview.imageRect().size(), QSize(static_cast<int>(std::lround(w / ratio)), static_cast<int>(std::lround(h / ratio))));
+    QCOMPARE(preview.frameRegionScreenSize(QRect(10, 10, 100, 50)), QSize(100, 50));
+    QCOMPARE(preview.frameRegionScreenSize(QRect(0, 0, w, h)), QSize(w, h));
+
+    // Rendered at the screen's ratio, the middle row and column show every image
+    // column and row once, in order.
+    QImage screen((QSizeF(preview.size()) * ratio).toSize(), QImage::Format_RGB32);
+    screen.setDevicePixelRatio(ratio);
+    screen.fill(Qt::black);
+    preview.render(&screen);
+    const QRectF shown(QPointF(preview.imageRect().topLeft()) * ratio, QSizeF(w, h));
+    const int midY = static_cast<int>(shown.center().y());
+    const int midX = static_cast<int>(shown.center().x());
+    const auto column = [&](int sx) { const QColor c = screen.pixelColor(sx, midY); return c.red() + 256 * (c.blue() / 100); };
+    const auto row = [&](int sy) { const QColor c = screen.pixelColor(midX, sy); return c.green() + 256 * ((c.blue() % 100) / 10); };
+    const int x0 = static_cast<int>(std::ceil(shown.left())) + 1;
+    const int x1 = static_cast<int>(std::floor(shown.right())) - 2;
+    for (int sx = x0; sx < x1; ++sx)
+        QVERIFY2(column(sx + 1) == column(sx) + 1, qPrintable(QString("screen x %1: %2 then %3").arg(sx).arg(column(sx)).arg(column(sx + 1))));
+    const int y0 = static_cast<int>(std::ceil(shown.top())) + 1;
+    const int y1 = static_cast<int>(std::floor(shown.bottom())) - 2;
+    for (int sy = y0; sy < y1; ++sy)
+        QVERIFY2(row(sy + 1) == row(sy) + 1, qPrintable(QString("screen y %1: %2 then %3").arg(sy).arg(row(sy)).arg(row(sy + 1))));
+
+    // 200% doubles the screen size; the readout is the same number.
+    preview.setZoom(2.0);
+    QVERIFY(std::abs(preview.zoom() - 2.0) < 1e-9);
+    QCOMPARE(preview.frameRegionScreenSize(QRect(10, 10, 100, 50)), QSize(200, 100));
+
+    // One wheel notch up from 100% is 125% in screen pixels.
+    preview.setZoom(1.0);
+    const QPointF cursor = QRectF(preview.imageRect()).center();
+    QWheelEvent wheel(cursor, cursor, QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(&preview, &wheel);
+    QVERIFY(std::abs(preview.zoom() - 1.25) < 1e-9);
+    QCOMPARE(preview.frameRegionScreenSize(QRect(0, 0, 80, 40)), QSize(100, 50));
+
+    // Fit reports its zoom in screen pixels too.
+    preview.setFitToWindow();
+    QVERIFY(std::abs(preview.zoom() - preview.imageRect().width() * ratio / w) < 1e-9);
+}
 
 // Feature-79: the limb box and the circles round the stretches of limb
 // measured are drawn at their frame pixels, and cleared again.

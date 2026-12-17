@@ -32,6 +32,39 @@ enum class SharpeningMethod
     WaveletsAndUsm
 };
 
+// Feature-84: spacing of the à trous wavelet layers. Dyadic doubles the
+// kernel step each layer (1, 2, 4, 8, 16, 32 px); linear adds one (1 to 6 px).
+enum class WaveletScales
+{
+    Dyadic,
+    Linear
+};
+
+// Feature-84: where each wavelet layer's noise floor comes from. Measured is
+// the layer's own noise, estimated from the finest layer; Shared is the
+// Noise threshold on a 0–1 scale, which wavelets used before Feature-84.
+enum class WaveletNoiseFloor
+{
+    Measured,
+    Shared
+};
+
+// Feature-84: deconvolution applied before the wavelets.
+enum class DeconvolutionMethod
+{
+    Off,
+    LucyRichardson,
+    Wiener
+};
+
+// Feature-84: the blur the deconvolution undoes.
+enum class PsfShape
+{
+    Gaussian,
+    Moffat,
+    Image
+};
+
 enum class StretchCurve
 {
     Gamma,
@@ -73,6 +106,10 @@ enum class StopConditionKind
 [[nodiscard]] const char* timelapsePresetName(TimelapsePreset preset);
 [[nodiscard]] const char* sharpeningPresetName(SharpeningPreset preset);
 [[nodiscard]] const char* sharpeningMethodName(SharpeningMethod method);
+[[nodiscard]] const char* waveletScalesName(WaveletScales scales);
+[[nodiscard]] const char* waveletNoiseFloorName(WaveletNoiseFloor floor);
+[[nodiscard]] const char* deconvolutionMethodName(DeconvolutionMethod method);
+[[nodiscard]] const char* psfShapeName(PsfShape shape);
 [[nodiscard]] const char* stretchCurveName(StretchCurve curve);
 [[nodiscard]] const char* regionMaskModeName(RegionMaskMode mode);
 [[nodiscard]] const char* brightnessLevellingModeName(BrightnessLevellingMode mode);
@@ -80,20 +117,42 @@ enum class StopConditionKind
 
 // Linear float sharpening settings applied identically to every stack in
 // the processed FITS stacks and the After preview. Video stretch is separate.
+// The steps run in this order on linear data: pre-denoise, deconvolution,
+// wavelets, unsharp mask, halo guard. A profile saved before Feature-84 has
+// none of the Feature-84 keys and loads with the values that reproduce its
+// earlier output (see sharpeningFromJson).
 struct SharpeningSettings
 {
-    static constexpr int kWaveletLayers = 4;
+    static constexpr int kWaveletLayers = 6;
 
     SharpeningPreset preset{SharpeningPreset::Mild};
     SharpeningMethod method{SharpeningMethod::UnsharpMask};
     double radius{1.4};       // Gaussian blur sigma in pixels (unsharp mask)
     double amount{0.6};       // Unsharp mask strength
-    double threshold{0.004};  // Soft noise-floor threshold in normalized [0, 1] units
+    double threshold{0.004};  // Unsharp mask soft noise-floor threshold in normalized [0, 1] units
     double denoise{0.0};      // Optional light pre-sharpen denoise [0, 1]
-    // Dyadic à trous B3-spline wavelet layer gains (scales ~1, 2, 4, 8 px) and
-    // per-layer noise suppression [0, 1] calibrated to each layer's noise floor.
-    std::array<double, kWaveletLayers> waveletStrength{0.0, 0.0, 0.0, 0.0};
-    std::array<double, kWaveletLayers> waveletDenoise{0.0, 0.0, 0.0, 0.0};
+    // À trous B3-spline wavelet layer gains (layer L adds gain L to its detail)
+    // and per-layer noise suppression [0, 1] relative to that layer's noise floor.
+    std::array<double, kWaveletLayers> waveletStrength{};
+    std::array<double, kWaveletLayers> waveletDenoise{};
+    WaveletScales waveletScales{WaveletScales::Dyadic};
+    WaveletNoiseFloor waveletNoiseFloor{WaveletNoiseFloor::Measured};
+    // Colour stacks: sharpen the luminance and keep each pixel's colour ratios.
+    bool luminanceOnly{true};
+    // 0 = off; 1 = no result outside the local minimum and maximum (5 × 5 px)
+    // of the unsharpened image. Between them the allowed overshoot shrinks.
+    double haloGuard{0.0};
+    DeconvolutionMethod deconvolution{DeconvolutionMethod::Off};
+    PsfShape psfShape{PsfShape::Gaussian};
+    double psfSigma{1.5};        // Gaussian sigma in pixels; Moffat uses the same FWHM (2.3548 sigma)
+    double moffatBeta{3.0};
+    QString psfImagePath;        // PsfShape::Image: a FITS, PNG or TIFF image of a star
+    int deconvIterations{30};    // Lucy–Richardson iterations
+    // Lucy–Richardson: total-variation weight; Wiener: noise-to-signal power.
+    double deconvRegularization{0.002};
+    // Keeps the deconvolution within the local range of the input across strong
+    // edges such as the limb, where it would otherwise ring.
+    bool deconvDeringing{true};
     // When true and a dual-region mask is active, apply sharpening only inside
     // the feathered target region so sky noise around faint moons stays untouched.
     bool sharpenRegionOnly{false};
@@ -101,12 +160,14 @@ struct SharpeningSettings
 
     [[nodiscard]] bool hasWavelets() const;
     [[nodiscard]] bool hasUsm() const;
+    [[nodiscard]] bool hasDeconvolution() const;
     [[nodiscard]] bool valid() const;
     [[nodiscard]] bool operator==(const SharpeningSettings&) const = default;
 };
 
-// A crop in full FITS coordinates after any re-alignment and its size in
-// preview pixels at the moment it was drawn.
+// A crop in full FITS coordinates after any re-alignment and the size it was
+// shown at on screen, in device pixels, when it was drawn (Feature-84; before
+// it, Qt's scaled pixels). The cropped video is written at that size.
 struct TimelapseExportCrop
 {
     QRect region;

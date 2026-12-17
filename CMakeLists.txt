@@ -342,6 +342,11 @@ target_link_libraries(SeleneWatchPreviewTests PRIVATE Qt6::Widgets Qt6::Test)
 selenewatch_compile_options(SeleneWatchPreviewTests)
 add_test(NAME preview COMMAND SeleneWatchPreviewTests -o -,tap)
 set_tests_properties(preview PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Feature-84: 100% is one image pixel per screen pixel on scaled displays.
+add_test(NAME preview_scaled_125 COMMAND SeleneWatchPreviewTests zoomCountsScreenPixels -o -,tap)
+set_tests_properties(preview_scaled_125 PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.25")
+add_test(NAME preview_scaled_150 COMMAND SeleneWatchPreviewTests zoomCountsScreenPixels -o -,tap)
+set_tests_properties(preview_scaled_150 PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5")
 
 # Design-2: the folders under src/ include only the folders they may.
 add_executable(SeleneWatchDependencyTests tests/dependency_rules_tests.cpp)
