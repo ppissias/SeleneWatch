@@ -323,6 +323,13 @@ endif()
 target_link_libraries(SeleneWatchCli PRIVATE selenewatch_cli)
 selenewatch_compile_options(SeleneWatchCli)
 add_dependencies(SeleneWatch SeleneWatchCli)
+
+# Rebuild a saved Moon watch's lunar flash worksheets from its clips' event.ser
+# and event.txt with the current writeFlashPhotometry (including Feature-81's
+# neighbour-light evidence). Reads only; replaces the selected clips' flash pages.
+add_executable(SeleneWatchFlashReplay tools/flash_replay_main.cpp)
+target_link_libraries(SeleneWatchFlashReplay PRIVATE selenewatch_core)
+selenewatch_compile_options(SeleneWatchFlashReplay)
 # The .zip and the installer, from the Release build only (a Debug build
 # would need Qt's debug DLLs and the debug C++ runtime, which may not ship).
 if(WIN32 AND CMAKE_BUILD_TYPE STREQUAL "Release")

@@ -437,6 +437,7 @@ These targets are built alongside the application and are never executed by CTes
 | `SeleneWatchCameraProbe` | ZWO hardware inspection, bench capture, and unattended soak testing (`inspect`, `bench`, `soak`). | [docs/camera-soak.md](docs/camera-soak.md), [docs/zwo-validation.md](docs/zwo-validation.md) |
 | `SeleneWatchQhyProbe` | QHY runtime version check, inspection, and bench/soak tool (`version`, `inspect`, `bench`, `soak`). | [docs/qhy-development.md](docs/qhy-development.md) |
 | `SeleneWatchRuntimeProbe` | Checks dynamic runtime discovery/version without opening a camera: `SeleneWatchRuntimeProbe qhy\|playerone\|touptek [DLL]`. | Used to verify QHY, Player One, and ToupTek runtime DLL loading. |
+| `SeleneWatchFlashReplay` | Rebuilds the lunar flash worksheets (`flash-N.html`) of a saved Moon watch from each clip's own `event.ser` and `event.txt` with the current `writeFlashPhotometry`, including the neighbour-light evidence and the lunar solve: `SeleneWatchFlashReplay <watch-folder> [--clip <name>]...`. It reads the SER and metadata only and replaces the selected clips' worksheets, so back up old ones first. | [Lunar flash evidence](#lunar-flash-evidence) |
 
 ---
 
@@ -447,6 +448,8 @@ Feature-81 runs in `writeFlashPhotometry` after closing the SER. The earlier `ch
 Take up to 75 frames per side, stopping at an index gap or a layout change. Reserve offsets −6 through +6. Use at least 24 other samples for each pixel's median and subtract the local median residual in a 7–11 px ring. Estimate noise at the fixed sensor position from the larger of scaled MAD and clipped sample deviation. The background count is a local comparison, not a significance test across a night.
 
 Only committed sheets contribute `flash_support_<n>` to `event.txt`, using the one-based worksheet number. The report joins that support to the same trigger's verdict after the event track fit. High confidence requires a strong verdict and +4σ aligned support on a complete non-test clip. The +2σ review threshold preserves sensor warnings. The report does not reread SERs. The `session_record` and `manual_capture` suites check alignment, stacking, gaps, unreliable measurements and mixed events.
+
+For a watch saved by an earlier build, `SeleneWatchFlashReplay <watch-folder>` rebuilds the worksheets from the clips' own `event.ser` and `event.txt` with the current photometry, so the pages match what today's build writes. The SER, `event.txt` and the other clip files are only read; back up the old `flash-*.html` pages first when they must be kept.
 
 Feature-83 uses `flashViewsOf` in `nightly_report.cpp` to assign each lunar flash event to one or more views. Both the button counts and the single card per event use that list. Motion includes the event group and any trigger on a fitted track. An independent flash can qualify separately. Only events outside all three selections go into Other events. Keep per-trigger verdicts in the details. Sky and shadow reports keep the group controls.
 
