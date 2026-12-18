@@ -56,6 +56,7 @@ void ensureClipThumbnails(const Assets& assets, const Clip& clip);
 QString fileLink(const Assets& assets, const QString& watchRelative, const QString& title);
 QString openLink(const Assets& assets, const QString& watchRelative, const QString& action, const QString& title);
 
+// One filtered clip with its display name, path and reason it was left out.
 struct FilteredClip
 {
     QString name;
