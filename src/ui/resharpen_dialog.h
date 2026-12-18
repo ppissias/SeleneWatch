@@ -17,6 +17,7 @@
 
 class CollapsibleSection;
 class PreviewWidget;
+class StackQualityPlot;
 class QCheckBox;
 class QCloseEvent;
 class QComboBox;
@@ -105,6 +106,8 @@ private:
     void rebuildBrightnessOptions(BrightnessLevellingMode preferred);
     void rebuildRealignOptions(StackRealignMode preferred);
     [[nodiscard]] QString featureBoxLegendLabel() const;
+    [[nodiscard]] int highestQualityStackIndex() const;
+    [[nodiscard]] const FitsImage* ensureAutoBlurReferenceRaw(int index);
 
     QString timelapsesRoot_;
     QString sessionDir_;
@@ -144,6 +147,8 @@ private:
     std::optional<TimelapseExportCrop> exportCrop_; // Full coordinates of the After stack.
 
     std::optional<QRect> realignBox_;
+    // Feature-87: area whose moving shadows must not become control points.
+    std::optional<QRect> realignExclusion_;
     int realignRefIndex_{-1};
     int realignRefRawIdx_{-1};
     SharedFits realignRefRaw_;
@@ -153,7 +158,27 @@ private:
     StackRealignMode cachedAlignedMode_{StackRealignMode::Off};
     bool cachedAlignedAllowRot_{true};
     std::optional<QRect> cachedAlignedBox_;
+    std::optional<QRect> cachedAlignedExclusion_;
+    uint64_t realignRevision_{0};
     SessionAlignResult cachedAlignedResult_;
+
+    // Feature-87: automatic blur size matching the highest-quality stack.
+    SharedFits autoBlurRefRaw_;
+    int autoBlurRefRawIdx_{-1};
+    struct AutoBlurCacheEntry
+    {
+        bool valid{false};
+        int stackIndex{-1};
+        int bestIndex{-1};
+        uint64_t realignRevision{0};
+        SharpeningSettings settings;
+        AutoBlurMatch match;
+    };
+    AutoBlurCacheEntry autoBlurCache_;
+    AutoBlurTarget autoBlurTarget_;
+    SharpeningSettings autoBlurTargetSettings_;
+    int autoBlurTargetBest_{-1};
+    bool autoBlurTargetValid_{false};
 
     QTimer* previewTimer_{nullptr};
     TimelapsePreset workflow_{TimelapsePreset::Moon};
@@ -183,6 +208,9 @@ private:
     QWidget* realignBoxRow_{nullptr};
     QToolButton* drawFeatureBoxBtn_{nullptr};
     QToolButton* clearFeatureBoxBtn_{nullptr};
+    QWidget* realignExclusionRow_{nullptr};
+    QToolButton* drawExclusionBtn_{nullptr};
+    QToolButton* clearExclusionBtn_{nullptr};
     QWidget* realignRefRow_{nullptr};
     QToolButton* setRealignRefBtn_{nullptr};
     QWidget* realignOptsBox_{nullptr};
@@ -211,6 +239,9 @@ private:
     QDoubleSpinBox* deconvRegularization_{nullptr};
     QSlider* deconvRegularizationSlider_{nullptr};
     QCheckBox* deconvDeringing_{nullptr};
+    QWidget* matchBestBlurRow_{nullptr};
+    QCheckBox* matchBestBlur_{nullptr};
+    QLabel* autoBlurStatus_{nullptr};
     QComboBox* sharpMethod_{nullptr};
     QWidget* waveletsBox_{nullptr};
     QComboBox* waveletPreset_{nullptr};
@@ -274,6 +305,8 @@ private:
     QComboBox* qualityMode_{nullptr};
     QDoubleSpinBox* minQualityPct_{nullptr};
     QDoubleSpinBox* keepBestPct_{nullptr};
+    QDoubleSpinBox* minQualityAbs_{nullptr};
+    StackQualityPlot* qualityPlot_{nullptr};
     QLabel* qualitySummary_{nullptr};
     QToolButton* prevDroppedBtn_{nullptr};
     QToolButton* nextDroppedBtn_{nullptr};

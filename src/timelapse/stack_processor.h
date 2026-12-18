@@ -104,11 +104,14 @@ struct SessionAlignResult
 //   reference, tracks local sub-pixel patch shifts, rejects moving-shadow or cloud
 //   outliers via deterministic 2D rigid RANSAC, and fits a global rigid transform
 //   (shift + rotation when allowRotation is true, shift-only when false).
+//   Feature-87: exclusionZone, in reference stack pixels, hides that area from
+//   control-point selection (a candidate whose patch overlaps it is skipped).
 [[nodiscard]] SessionAlignResult realignStackToReference(const FitsImage& stack,
     const FitsImage& reference,
     StackRealignMode mode,
     bool allowRotation,
-    const std::optional<QRect>& featureBox = {});
+    const std::optional<QRect>& featureBox = {},
+    const std::optional<QRect>& exclusionZone = {});
 
 // Returns the largest inscribed rectangle excluding any border-connected zero-filled
 // warp margins already present in a saved FITS stack.
@@ -150,6 +153,43 @@ struct LimbPsfMeasurement
     QString error;
 };
 [[nodiscard]] LimbPsfMeasurement measureLimbPsf(const FitsImage& unsharpened, const QRect& area = {});
+
+// Feature-87: automatic deconvolution blur size per stack (Gaussian or Moffat).
+// A stack is sharpened with the chosen settings and its detail is measured on
+// a detail-rich comparison area: mean squared Laplacian of the smoothed
+// luminance over the foreground, divided by squared brightness plus a floor
+// (the same form as the capture quality score). The highest-quality stack is
+// sharpened with the user's settings and sets the target detail.
+struct AutoBlurTarget
+{
+    bool ok{false};
+    double detail{0.0};
+    QRect outer; // Padded comparison area in stack pixels.
+    QRect inner; // Measured area inside outer.
+    QString note;
+};
+// Comfortably fills the comparison area from the reference stack.
+[[nodiscard]] AutoBlurTarget prepareAutoBlurTarget(const FitsImage& reference,
+    const SharpeningSettings& settings);
+// Result of matching one stack's blur size to an AutoBlurTarget.
+struct AutoBlurMatch
+{
+    bool ok{false};
+    double sigma{0.0};
+    double targetDetail{0.0};
+    double baseDetail{0.0}; // Detail at settings.psfSigma before searching.
+    double resultDetail{0.0};
+    bool reachedTarget{false}; // Within 2% of the target detail.
+    QString note;
+};
+// Searches psfSigma in [0.3, 8.0] px on a geometric grid with local refinement
+// so the stack's sharpened detail matches target.detail, starting at
+// settings.psfSigma and keeping the closest evaluation. The evaluation uses a
+// padded crop of target.outer and ignores dual-region masking. ok is false
+// (and the caller keeps settings.psfSigma) when the settings do not use
+// Gaussian/Moffat deconvolution or nothing can be measured.
+[[nodiscard]] AutoBlurMatch matchDeconvolutionBlurSize(const FitsImage& stack,
+    const SharpeningSettings& settings, const AutoBlurTarget& target);
 
 // Builds a translucent RGBA overlay showing the active dual-region target mask
 // (cyan inner boundary, amber outer feather boundary) in crop coordinates.

@@ -1208,7 +1208,8 @@ SessionAlignResult realignStackToReference(const FitsImage& stack,
     const FitsImage& reference,
     StackRealignMode mode,
     bool allowRotation,
-    const std::optional<QRect>& featureBox)
+    const std::optional<QRect>& featureBox,
+    const std::optional<QRect>& exclusionZone)
 {
     SessionAlignResult out;
     out.aligned = stack;
@@ -1303,6 +1304,9 @@ SessionAlignResult realignStackToReference(const FitsImage& stack,
             if (maxVal <= 1e-4) continue;
             const cv::Point center(cx0 + maxLoc.x, cy0 + maxLoc.y);
             const cv::Rect patchR(center.x - halfT, center.y - halfT, tplSize, tplSize);
+            if (exclusionZone && exclusionZone->isValid() && !exclusionZone->isEmpty()
+                && exclusionZone->intersects(QRect(patchR.x, patchR.y, patchR.width, patchR.height)))
+                continue;
             if (cv::countNonZero(refValid(patchR)) < static_cast<int>(tplSize * tplSize * 0.70))
                 continue;
             cv::Scalar patchStd;
@@ -3517,5 +3521,247 @@ LimbPsfMeasurement measureLimbPsf(const FitsImage& unsharpened, const QRect& are
     out.lowerQuartile = at(0.25);
     out.upperQuartile = at(0.75);
     out.profiles = static_cast<int>(sigmas.size());
+    return out;
+}
+
+namespace {
+
+// Feature-87: copies a rectangle of a mono or colour FITS image.
+FitsImage cropFitsImage(const FitsImage& image, const QRect& area)
+{
+    FitsImage out;
+    out.width = area.width();
+    out.height = area.height();
+    out.channels = image.channels;
+    out.meta = image.meta;
+    const size_t plane = static_cast<size_t>(image.width) * image.height;
+    const size_t outPlane = static_cast<size_t>(out.width) * out.height;
+    out.pixels.resize(outPlane * image.channels);
+    for (int c = 0; c < image.channels; ++c)
+    {
+        const float* src = image.pixels.data() + static_cast<size_t>(c) * plane;
+        float* dst = out.pixels.data() + static_cast<size_t>(c) * outPlane;
+        for (int y = 0; y < out.height; ++y)
+        {
+            const float* row = src + static_cast<size_t>(area.y() + y) * image.width + area.x();
+            std::memcpy(dst + static_cast<size_t>(y) * out.width, row, static_cast<size_t>(out.width) * sizeof(float));
+        }
+    }
+    return out;
+}
+
+// Feature-87: brightness-normalized detail score in the same form as the
+// capture-time burst quality score.
+double detailScore(const cv::Mat& lum, const QRect& area)
+{
+    const QRect r = area.intersected(QRect(0, 0, lum.cols, lum.rows));
+    if (r.width() < 8 || r.height() < 8) return 0.0;
+    const cv::Mat roi = lum(cv::Rect(r.x(), r.y(), r.width(), r.height())).clone();
+    double brightness = 0.0;
+    const cv::Mat fg = targetForegroundMask(roi, &brightness);
+    if (cv::countNonZero(fg) < 16) return 0.0;
+    cv::Mat smoothed, lap;
+    cv::GaussianBlur(roi, smoothed, cv::Size(5, 5), 1.0);
+    cv::Laplacian(smoothed, lap, CV_32F, 3);
+    cv::Mat lapSq = lap.mul(lap);
+    const double raw = cv::mean(lapSq, fg)[0];
+    constexpr double kDetailBrightnessFloorSq = 0.004;
+    const double value = raw / (brightness * brightness + kDetailBrightnessFloorSq);
+    return std::isfinite(value) ? value : 0.0;
+}
+
+double imageDetail(const FitsImage& image, const QRect& area)
+{
+    if (!image.valid()) return 0.0;
+    const cv::Mat lum = matLuminance(fitsToMat(image));
+    return detailScore(lum, area);
+}
+
+} // namespace
+
+AutoBlurTarget prepareAutoBlurTarget(const FitsImage& reference, const SharpeningSettings& settings)
+{
+    AutoBlurTarget out;
+    if (!reference.valid())
+    {
+        out.note = "No reference stack.";
+        return out;
+    }
+    if (!settings.hasDeconvolution())
+    {
+        out.note = "Deconvolution is off.";
+        return out;
+    }
+    if (settings.psfShape == PsfShape::Image)
+    {
+        out.note = "Blur matching needs a Gaussian or Moffat blur.";
+        return out;
+    }
+    const int w = reference.width;
+    const int h = reference.height;
+    constexpr int kPad = 24;
+    constexpr int kInnerSide = 192;
+    const int innerSide = std::min({kInnerSide, w - 2 * kPad, h - 2 * kPad});
+    if (innerSide < 24)
+    {
+        out.outer = QRect(0, 0, w, h);
+        out.inner = out.outer;
+    }
+    else
+    {
+        // Centre the padded square where the reference has the most gradient
+        // detail, keeping the whole padded area inside the frame.
+        const cv::Mat lum = matLuminance(fitsToMat(reference));
+        cv::Mat gx, gy, mag, smooth;
+        cv::Sobel(lum, gx, CV_32F, 1, 0, 3);
+        cv::Sobel(lum, gy, CV_32F, 0, 1, 3);
+        cv::magnitude(gx, gy, mag);
+        const int box = std::max(5, (innerSide / 2) | 1);
+        cv::boxFilter(mag, smooth, CV_32F, cv::Size(box, box));
+        const int minCx = kPad + innerSide / 2;
+        const int maxCx = w - 1 - kPad - innerSide / 2;
+        const int minCy = kPad + innerSide / 2;
+        const int maxCy = h - 1 - kPad - innerSide / 2;
+        int cx = w / 2;
+        int cy = h / 2;
+        if (maxCx >= minCx && maxCy >= minCy)
+        {
+            const cv::Rect centres(minCx, minCy, maxCx - minCx + 1, maxCy - minCy + 1);
+            double best = 0.0;
+            cv::Point loc;
+            cv::minMaxLoc(smooth(centres), nullptr, &best, nullptr, &loc);
+            if (best > 1e-9)
+            {
+                cx = minCx + loc.x;
+                cy = minCy + loc.y;
+            }
+            cx = std::clamp(cx, minCx, maxCx);
+            cy = std::clamp(cy, minCy, maxCy);
+        }
+        out.outer = QRect(cx - innerSide / 2 - kPad, cy - innerSide / 2 - kPad,
+            innerSide + 2 * kPad, innerSide + 2 * kPad);
+        out.outer = out.outer.intersected(QRect(0, 0, w, h));
+        out.inner = out.outer.adjusted(kPad, kPad, -kPad, -kPad);
+    }
+    if (out.inner.width() < 8 || out.inner.height() < 8 || out.outer.width() < 8 || out.outer.height() < 8)
+    {
+        out.note = "The comparison area is too small.";
+        return out;
+    }
+    const FitsImage cropped = cropFitsImage(reference, out.outer);
+    const FitsImage sharp = applyLinearSharpening(cropped, settings, nullptr);
+    out.detail = imageDetail(sharp, out.inner.translated(-out.outer.topLeft()));
+    out.ok = out.detail > 0.0 && std::isfinite(out.detail);
+    if (!out.ok) out.note = "No detail could be measured on the reference.";
+    return out;
+}
+
+AutoBlurMatch matchDeconvolutionBlurSize(const FitsImage& stack, const SharpeningSettings& settings,
+    const AutoBlurTarget& target)
+{
+    AutoBlurMatch out;
+    out.targetDetail = target.detail;
+    if (!stack.valid() || !target.ok)
+    {
+        out.note = target.note.isEmpty() ? "No comparison area." : target.note;
+        return out;
+    }
+    if (!settings.hasDeconvolution() || settings.psfShape == PsfShape::Image)
+    {
+        out.note = "Blur matching needs Gaussian or Moffat deconvolution.";
+        return out;
+    }
+    if (!QRect(0, 0, stack.width, stack.height).contains(target.outer))
+    {
+        out.note = "This stack differs in size from the reference.";
+        return out;
+    }
+    const FitsImage crop = cropFitsImage(stack, target.outer);
+    const QRect inner = target.inner.translated(-target.outer.topLeft());
+    const auto detailAt = [&](double sigma) {
+        SharpeningSettings trial = settings;
+        trial.matchBestBlurSize = false;
+        trial.psfSigma = sigma;
+        const FitsImage sharp = applyLinearSharpening(crop, trial, nullptr);
+        return imageDetail(sharp, inner);
+    };
+    constexpr double kLowestSigma = 0.3;
+    constexpr double kHighestSigma = 8.0;
+    constexpr double kTolerance = 0.02; // Relative detail difference.
+    constexpr int kGridSteps = 10;
+    constexpr int kRefineSteps = 5;
+    const double targetDetail = target.detail;
+    struct Sample { double sigma; double detail; };
+    const auto relativeError = [&](double detail) {
+        return std::abs(detail - targetDetail) / std::max(targetDetail, 1e-12);
+    };
+    const double baseSigma = std::clamp(settings.psfSigma, kLowestSigma, kHighestSigma);
+    const double baseDetail = detailAt(baseSigma);
+    out.baseDetail = baseDetail;
+    Sample best{baseSigma, baseDetail};
+    double bestError = relativeError(baseDetail);
+
+    // The detail is not monotonic in blur size (too large a value smooths and
+    // rings), so sample a geometric grid that includes the user's blur size,
+    // then refine around the closest sample.
+    std::vector<double> sigmas;
+    sigmas.reserve(kGridSteps + 2);
+    for (int step = 0; step <= kGridSteps; ++step)
+    {
+        const double fraction = static_cast<double>(step) / kGridSteps;
+        sigmas.push_back(kLowestSigma * std::pow(kHighestSigma / kLowestSigma, fraction));
+    }
+    sigmas.push_back(baseSigma);
+    std::sort(sigmas.begin(), sigmas.end());
+    sigmas.erase(std::unique(sigmas.begin(), sigmas.end(), [](double a, double b) {
+        return std::abs(a - b) < 0.01;
+    }), sigmas.end());
+    std::vector<Sample> samples;
+    samples.reserve(sigmas.size());
+    for (double sigma : sigmas)
+    {
+        const bool isBase = std::abs(sigma - baseSigma) < 0.005;
+        samples.push_back(isBase ? Sample{sigma, baseDetail} : Sample{sigma, detailAt(sigma)});
+    }
+    int bestIndex = 0;
+    for (int i = 0; i < static_cast<int>(samples.size()); ++i)
+    {
+        const double error = relativeError(samples[static_cast<size_t>(i)].detail);
+        if (i == 0 || error < bestError)
+        {
+            bestError = error;
+            bestIndex = i;
+        }
+    }
+    best = samples[static_cast<size_t>(bestIndex)];
+    if (bestError > kTolerance)
+    {
+        double left = bestIndex > 0 ? samples[static_cast<size_t>(bestIndex - 1)].sigma : samples.front().sigma;
+        double right = bestIndex + 1 < static_cast<int>(samples.size())
+            ? samples[static_cast<size_t>(bestIndex + 1)].sigma : samples.back().sigma;
+        for (int iteration = 0; iteration < kRefineSteps && bestError > kTolerance
+            && right - left > 0.01; ++iteration)
+        {
+            const double mid = 0.5 * (left + right);
+            const Sample sample{mid, detailAt(mid)};
+            const double error = relativeError(sample.detail);
+            if (error < bestError)
+            {
+                bestError = error;
+                best = sample;
+            }
+            if (mid < best.sigma) left = mid;
+            else right = mid;
+        }
+    }
+    if (!(best.detail > 0.0) || !std::isfinite(best.detail))
+    {
+        out.note = "No detail could be measured on this stack.";
+        return out;
+    }
+    out.ok = true;
+    out.sigma = std::clamp(best.sigma, kLowestSigma, kHighestSigma);
+    out.resultDetail = best.detail;
+    out.reachedTarget = bestError <= kTolerance;
     return out;
 }

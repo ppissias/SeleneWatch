@@ -119,6 +119,7 @@ const char* qualityFilterModeName(QualityFilterMode mode)
     case QualityFilterMode::LocalMedian: return "local_median";
     case QualityFilterMode::GlobalMedian: return "global_median";
     case QualityFilterMode::KeepBestPct: return "keep_best_pct";
+    case QualityFilterMode::AbsoluteMinimum: return "absolute_minimum";
     }
     return "local_median";
 }
@@ -183,6 +184,7 @@ bool VideoToneSettings::valid() const
         && std::isfinite(outerDenoise) && outerDenoise >= 0.0 && outerDenoise <= 1.0
         && std::isfinite(minQualityRatio) && minQualityRatio >= 0.0 && minQualityRatio <= 0.99
         && std::isfinite(keepBestPercent) && keepBestPercent >= 1.0 && keepBestPercent <= 100.0
+        && std::isfinite(minQualityAbsolute) && minQualityAbsolute >= 0.0
         && (!exportCrop || (exportCrop->region.x() >= 0 && exportCrop->region.y() >= 0
             && exportCrop->region.width() >= 2 && exportCrop->region.height() >= 2
             && !exportCrop->displaySize.isEmpty()))
@@ -317,6 +319,7 @@ QJsonObject toJson(const SharpeningSettings& s)
     deconv["iterations"] = s.deconvIterations;
     deconv["regularization"] = s.deconvRegularization;
     deconv["deringing"] = s.deconvDeringing;
+    deconv["matchBestBlurSize"] = s.matchBestBlurSize;
     obj["deconvolution"] = deconv;
     obj["sharpenRegionOnly"] = s.sharpenRegionOnly;
     return obj;
@@ -354,6 +357,7 @@ QJsonObject toJson(const VideoToneSettings& v)
     obj["qualityFilterMode"] = qualityFilterModeName(v.qualityFilterMode);
     obj["minQualityRatio"] = v.minQualityRatio;
     obj["keepBestPercent"] = v.keepBestPercent;
+    obj["minQualityAbsolute"] = v.minQualityAbsolute;
     obj["cropToOverlap"] = v.cropToOverlap;
     if (v.exportCrop)
     {
@@ -428,6 +432,7 @@ SharpeningSettings sharpeningFromJson(const QJsonObject& obj)
     s.deconvIterations = deconv["iterations"].toInt(s.deconvIterations);
     s.deconvRegularization = deconv["regularization"].toDouble(s.deconvRegularization);
     s.deconvDeringing = deconv["deringing"].toBool(s.deconvDeringing);
+    s.matchBestBlurSize = deconv["matchBestBlurSize"].toBool(false);
     s.sharpenRegionOnly = obj["sharpenRegionOnly"].toBool(false);
     return s.valid() ? s : SharpeningSettings{};
 }
@@ -481,11 +486,13 @@ VideoToneSettings videoFromJson(const QJsonObject& obj)
     }
     v.minQualityRatio = obj["minQualityRatio"].toDouble(v.minQualityRatio);
     v.keepBestPercent = obj["keepBestPercent"].toDouble(v.keepBestPercent);
+    v.minQualityAbsolute = obj["minQualityAbsolute"].toDouble(v.minQualityAbsolute);
     if (obj.contains("qualityFilterMode") && obj["qualityFilterMode"].isString())
     {
         const QString mode = obj["qualityFilterMode"].toString();
         if (mode == "global_median") v.qualityFilterMode = QualityFilterMode::GlobalMedian;
         else if (mode == "keep_best_pct") v.qualityFilterMode = QualityFilterMode::KeepBestPct;
+        else if (mode == "absolute_minimum") v.qualityFilterMode = QualityFilterMode::AbsoluteMinimum;
         else v.qualityFilterMode = QualityFilterMode::LocalMedian;
     }
     else if (v.minQualityRatio > 0.0)

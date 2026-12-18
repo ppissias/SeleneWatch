@@ -24,9 +24,10 @@ struct StackFilterDecision
 };
 
 // Pure quality-filter decision shared by Re-sharpen preview and video export.
-// Applies tone.qualityFilterMode / minQualityRatio / keepBestPercent, then any
-// manual per-stack overrides, guaranteeing at least the single sharpest stack
-// remains kept when qualities is non-empty.
+// Applies tone.qualityFilterMode / minQualityRatio / keepBestPercent /
+// minQualityAbsolute (Feature-87), then any manual per-stack overrides,
+// guaranteeing at least the single sharpest stack remains kept when qualities
+// is non-empty.
 [[nodiscard]] std::vector<StackFilterDecision> evaluateStackQualityFilter(
     const std::vector<double>& qualities,
     const VideoToneSettings& tone,
@@ -120,6 +121,9 @@ struct RealignOptions
     StackRealignMode mode{StackRealignMode::Off};
     bool allowRotation{true};
     std::optional<QRect> featureBox;
+    // Feature-87: AutoMultiPoint control points whose patch overlaps this
+    // rectangle (in reference stack pixels) are skipped.
+    std::optional<QRect> exclusionZone;
     QString referenceFileName;
     bool saveAlignedStacks{false};
 };

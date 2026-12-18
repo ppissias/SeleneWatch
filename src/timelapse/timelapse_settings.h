@@ -91,7 +91,8 @@ enum class QualityFilterMode
 {
     LocalMedian,     // Compare each stack against median of surrounding neighbors (robust to airmass/shadow drift)
     GlobalMedian,    // Compare each stack against overall session median
-    KeepBestPct      // Keep the sharpest N% of stacks overall
+    KeepBestPct,     // Keep the sharpest N% of stacks overall
+    AbsoluteMinimum  // Feature-87: keep stacks whose quality score is at least minQualityAbsolute
 };
 
 // Feature-32: a time-lapse also ends with the session's Ends setting; the
@@ -156,6 +157,11 @@ struct SharpeningSettings
     // When true and a dual-region mask is active, apply sharpening only inside
     // the feathered target region so sky noise around faint moons stays untouched.
     bool sharpenRegionOnly{false};
+    // Feature-87: for Gaussian and Moffat deconvolution, choose the blur size
+    // of every stack whose sharpened detail best matches the highest-quality
+    // stack processed with the settings above. psfSigma stays the reference
+    // stack's blur size and the starting point. Has no effect with PSF Image.
+    bool matchBestBlurSize{false};
     QString profileName{"Mild"};
 
     [[nodiscard]] bool hasWavelets() const;
@@ -205,6 +211,7 @@ struct VideoToneSettings
     QualityFilterMode qualityFilterMode{QualityFilterMode::LocalMedian};
     double minQualityRatio{0.0}; // 0 keeps all stacks; >0 drops stacks below ratio * local/global median quality
     double keepBestPercent{100.0}; // KeepBestPct mode: 100 keeps all; <100 keeps sharpest N% of stacks
+    double minQualityAbsolute{0.0}; // Feature-87: AbsoluteMinimum threshold in FITS quality-score units
     bool cropToOverlap{true};
     std::optional<TimelapseExportCrop> exportCrop;
     bool exportNearest{false};

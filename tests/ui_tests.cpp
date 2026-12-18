@@ -142,6 +142,7 @@ void useSynthetic(MainWindow& window)
 
 #include "recording/output_paths.h"
 #include "ui/resharpen_dialog.h"
+#include "ui/widgets/stack_quality_plot.h"
 #include "timelapse/timelapse_settings.h"
 #include "ui/timelapse_panel.h"
 
@@ -247,6 +248,7 @@ private slots:
     void resharpenAutoReferenceAtApply_data();
     void resharpenAutoReferenceAtApply();
     void resharpenCancelWhileChoosingReference();
+    void resharpenQualityGraphAutoBlurAndExclusion();
 };
 
 // No source at start; View → Testing tools offers the synthetic source and the
@@ -6611,6 +6613,160 @@ void UiTest::resharpenCancelWhileChoosingReference()
     QTRY_VERIFY_WITH_TIMEOUT(!dlg.isReferenceProbeRunning(), 5000);
     QVERIFY(apply->isEnabled() && !cancel->isEnabled());
     QVERIFY(session.entryList({"realigned_*"}, QDir::Dirs).isEmpty());
+}
+
+// Feature-87: the quality graph and draggable absolute threshold, the
+// per-stack automatic deconvolution blur size status, and the exclusion zone
+// drawn for auto multi-point alignment.
+void UiTest::resharpenQualityGraphAutoBlurAndExclusion()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString sessionDir = tmp.filePath("session");
+    QVERIFY(QDir().mkpath(QDir(sessionDir).filePath("stacks")));
+    constexpr int w = 128, h = 96;
+    auto detailStack = [&](double quality, double blurMix) {
+        FitsImage img;
+        img.width = w;
+        img.height = h;
+        img.channels = 1;
+        img.meta.qualityScore = quality;
+        img.meta.targetPreset = "moon";
+        img.pixels.resize(static_cast<size_t>(w) * h);
+        for (int y = 0; y < h; ++y)
+        {
+            for (int x = 0; x < w; ++x)
+            {
+                const double r = std::hypot(x - w * 0.5, y - h * 0.5);
+                double v = 0.03;
+                if (r < 40.0)
+                {
+                    const double sharp = 0.48 + 0.16 * std::sin(x * 0.95 + y * 0.3) * std::sin(y * 0.85)
+                        + 0.09 * std::sin((x - y) * 1.2);
+                    const double smooth = 0.48 + 0.04 * std::sin(x * 0.2) * std::sin(y * 0.2);
+                    v = blurMix * smooth + (1.0 - blurMix) * sharp;
+                }
+                img.pixels[static_cast<size_t>(y) * w + x] = static_cast<float>(std::clamp(v, 0.01, 0.95));
+            }
+        }
+        return img;
+    };
+    const std::array<std::pair<double, double>, 3> stacks{{{9.0, 0.0}, {6.0, 0.5}, {4.0, 0.85}}};
+    for (size_t i = 0; i < stacks.size(); ++i)
+    {
+        QString error;
+        QVERIFY2(writeFitsFloat(QDir(sessionDir).filePath(QString("stacks/000%1_stack.fits").arg(i + 1)),
+            detailStack(stacks[i].first, stacks[i].second), error), qPrintable(error));
+    }
+
+    ResharpenDialog dlg(tmp.path(), sessionDir);
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    auto* qMode = dlg.findChild<QComboBox*>("resharpenQualityMode");
+    auto* qAbs = dlg.findChild<QDoubleSpinBox*>("resharpenMinQualityAbsolute");
+    auto* qPct = dlg.findChild<QDoubleSpinBox*>("resharpenMinQuality");
+    auto* qKeep = dlg.findChild<QDoubleSpinBox*>("resharpenKeepBestPct");
+    auto* qSummary = dlg.findChild<QLabel*>("resharpenQualitySummary");
+    auto* plot = dlg.findChild<StackQualityPlot*>("resharpenQualityPlot");
+    auto* stackCombo = dlg.findChild<QComboBox*>("resharpenStackCombo");
+    QVERIFY(qMode && qAbs && qPct && qKeep && qSummary && plot && stackCombo);
+    QCOMPARE(stackCombo->count(), 3);
+    QVERIFY(!plot->thresholdVisible());
+
+    // Absolute minimum filter: the threshold line appears and dragging it
+    // changes the threshold and the excluded count.
+    const int absoluteIdx = qMode->findData(static_cast<int>(QualityFilterMode::AbsoluteMinimum));
+    QVERIFY(absoluteIdx >= 0);
+    qMode->setCurrentIndex(absoluteIdx);
+    QCoreApplication::processEvents();
+    QVERIFY(plot->thresholdVisible());
+    QVERIFY(qAbs->isVisible() && !qPct->isVisible() && !qKeep->isVisible());
+    QCOMPARE(qAbs->value(), 0.0);
+    const QRectF area = plot->plotArea();
+    const QPoint dragFrom(int(area.center().x()), int(area.bottom()) - 2);
+    const QPoint dragTo(int(area.center().x()), int(area.top()) + int(area.height() * 0.15));
+    QTest::mousePress(plot, Qt::LeftButton, Qt::NoModifier, dragFrom);
+    QTest::mouseMove(plot, dragTo);
+    QTest::mouseRelease(plot, Qt::LeftButton, Qt::NoModifier, dragTo);
+    QCoreApplication::processEvents();
+    QVERIFY2(qAbs->value() > 8.0, qPrintable(QString::number(qAbs->value())));
+    QVERIFY(std::abs(plot->threshold() - qAbs->value()) < 0.01);
+    QVERIFY2(qSummary->text().contains("Keeps 1 of 3 stacks") && qSummary->text().contains("drops 2"),
+        qPrintable(qSummary->text()));
+    qAbs->setValue(5.5);
+    QCoreApplication::processEvents();
+    QVERIFY2(qSummary->text().contains("Keeps 2 of 3 stacks") && qSummary->text().contains("drops 1"),
+        qPrintable(qSummary->text()));
+    qAbs->setValue(10.0); // Drops every stack; the sharpest stays kept.
+    QCoreApplication::processEvents();
+    QVERIFY2(qSummary->text().contains("Keeps 1 of 3 stacks"), qPrintable(qSummary->text()));
+    qMode->setCurrentIndex(0);
+    QCoreApplication::processEvents();
+    QVERIFY(!plot->thresholdVisible());
+
+    // Automatic deconvolution blur size matched to the best stack.
+    auto* deconvMethod = dlg.findChild<QComboBox*>("resharpenDeconvMethod");
+    auto* psfSigma = dlg.findChild<QDoubleSpinBox*>("resharpenPsfSigma");
+    auto* matchBest = dlg.findChild<QCheckBox*>("resharpenMatchBestBlur");
+    auto* autoStatus = dlg.findChild<QLabel*>("resharpenAutoBlurStatus");
+    QVERIFY(deconvMethod && psfSigma && matchBest && autoStatus);
+    deconvMethod->setCurrentIndex(deconvMethod->findData(static_cast<int>(DeconvolutionMethod::LucyRichardson)));
+    psfSigma->setValue(1.0);
+    QCoreApplication::processEvents();
+    QVERIFY(matchBest->isVisible());
+    matchBest->setChecked(true);
+    QCoreApplication::processEvents();
+    // The initial stack is the highest-quality one (9.0), which keeps the user's blur size.
+    QTRY_VERIFY2_WITH_TIMEOUT(autoStatus->isVisible() && autoStatus->text().contains("best-quality stack"),
+        "The best-stack auto blur status was not shown", 5000);
+    QVERIFY2(autoStatus->text().contains("1.00 px"), qPrintable(autoStatus->text()));
+    stackCombo->setCurrentIndex(2); // The blurriest stack (quality 4.0).
+    QCoreApplication::processEvents();
+    QTRY_VERIFY2_WITH_TIMEOUT(autoStatus->isVisible() && autoStatus->text().contains("Auto blur for this stack:"),
+        "The per-stack auto blur status was not shown", 5000);
+    QVERIFY2(autoStatus->text().contains("best stack uses 1.00 px") && !autoStatus->text().contains("unavailable"),
+        qPrintable(autoStatus->text()));
+    const QRegularExpression sigmaRx("Auto blur for this stack: ([0-9.]+) px");
+    const auto match = sigmaRx.match(autoStatus->text());
+    QVERIFY2(match.hasMatch(), qPrintable(autoStatus->text()));
+    QVERIFY2(match.captured(1).toDouble() > 1.0, qPrintable(autoStatus->text()));
+    stackCombo->setCurrentIndex(0);
+    QCoreApplication::processEvents();
+    QTRY_VERIFY2_WITH_TIMEOUT(autoStatus->text().contains("best-quality stack"),
+        "The best-stack status did not return", 5000);
+    matchBest->setChecked(false);
+    QCoreApplication::processEvents();
+    QVERIFY(!autoStatus->isVisible());
+
+    // Exclusion zone for auto multi-point alignment.
+    auto* realignMode = dlg.findChild<QComboBox*>("resharpenRealignMode");
+    auto* drawExclusion = dlg.findChild<QToolButton*>("resharpenDrawExclusion");
+    auto* clearExclusion = dlg.findChild<QToolButton*>("resharpenClearExclusion");
+    auto* beforeView = dlg.findChild<PreviewWidget*>("resharpenBefore");
+    auto* afterView = dlg.findChild<PreviewWidget*>("resharpenAfter");
+    QVERIFY(realignMode && drawExclusion && clearExclusion && beforeView && afterView);
+    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
+    QCoreApplication::processEvents();
+    QVERIFY(drawExclusion->isVisible() && drawExclusion->isEnabled());
+    QVERIFY(!clearExclusion->isEnabled());
+    drawExclusion->setChecked(true);
+    QCoreApplication::processEvents();
+    QCOMPARE(beforeView->dragMode(), PreviewWidget::DragMode::Region);
+    emit beforeView->regionSelected(QRect(20, 16, 40, 32));
+    QCoreApplication::processEvents();
+    QVERIFY(!drawExclusion->isChecked());
+    QVERIFY(clearExclusion->isEnabled());
+    QCOMPARE(beforeView->anchorBoxLabel(), QString("Exclusion zone"));
+    QCOMPARE(afterView->anchorBoxLabel(), QString("Exclusion zone"));
+    // The feature box mode hides the exclusion row and disables its tools.
+    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::FeatureBox)));
+    QCoreApplication::processEvents();
+    QVERIFY(!drawExclusion->isVisible() && !drawExclusion->isEnabled());
+    realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
+    QCoreApplication::processEvents();
+    clearExclusion->click();
+    QCoreApplication::processEvents();
+    QVERIFY(!clearExclusion->isEnabled());
 }
 
 void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
