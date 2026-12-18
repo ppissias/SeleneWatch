@@ -505,7 +505,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     const QList<Clip>& clips = gallery.clips;
     const std::vector<ReportCards::Event>& events = gallery.events;
     const QMap<ClipGroup, int>& counts = gallery.counts;
-    const int likely = gallery.likely, review = gallery.review;
+    const int likely = gallery.likely, uncertain = gallery.uncertain;
     QStringList filtered;
     for (const auto& f : gallery.filtered)
         filtered << "<li>" + link(root, f.path + "/event.txt", f.name) + " · " + h(f.reason)
@@ -623,9 +623,9 @@ QString writeNightlyReport(const QString& folder, QString& error)
         << QString::fromUtf8(reportBaseCss) << QString::fromUtf8(reportNightlyCss) << "</style>"
         << "<main><header><div class='brand'>SELENEWATCH &nbsp; / &nbsp; OBSERVING REPORT</div><h1>" << label << " watch</h1>"
         << "<p>" << h(readableTime(first)) << " &nbsp;·&nbsp; UTC</p>";
-    if (likely || review || !filtered.isEmpty())
+    if (likely || uncertain || !filtered.isEmpty())
     {
-        out << "<p>Meteor filter · " << likely << " likely · " << review << " kept for review · "
+        out << "<p>Meteor filter · " << likely << " likely · " << uncertain << " uncertain, kept · "
             << filtered.size() << " recordings removed</p>";
         if (!filtered.isEmpty())
             out << "<details><summary>Filtered clips and reasons</summary><ul>" << filtered.join("") << "</ul></details>";
@@ -881,8 +881,11 @@ QString writeNightlyReport(const QString& folder, QString& error)
         assets.watchRoot = root.absolutePath();
         assets.thumbsDir = root.filePath("thumbs");
         assets.thumbsHref = "thumbs/";
+        assets.reportPath = root.filePath("report.html");
+        assets.reportName = "Observing report";
         ReportCards::writeFindingsIndex(out, assets, gallery);
         ReportCards::writeGallery(out, assets, gallery);
+        if (!ReportCards::writeEventPages(assets, gallery, error)) return {};
         out << QString::fromUtf8(reportOpenLinksHint);
     }
     if (!j.exceptions.isEmpty())
@@ -994,7 +997,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
         for (const auto& s : j.starts) out << "<p>" << h(s.section(' ', 0, 0)) << " · " << conditions(s) << "</p>";
         out << "</details>";
     }
-    out << "</section></main><script>" << QString::fromUtf8(reportNightlyScriptBody) << "\n"
+    out << "</section></main><script>" << QString::fromUtf8(reportCardJs) << "\n" << QString::fromUtf8(reportNightlyScriptBody) << "\n"
         << QString::fromUtf8(reportOpenLinksJs) << "\n</script></html>";
     out.flush();
     if (out.status() != QTextStream::Ok || !report.commit()) { error = "Could not save report: " + report.errorString(); return {}; }

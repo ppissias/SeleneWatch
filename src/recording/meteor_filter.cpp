@@ -1,15 +1,11 @@
 #include "meteor_filter.h"
 #include "recording/event_metadata.h"
-#include "recording/nightly_report_style.h"
-#include "recording/report_cards.h"
 #include "recording/ser_reader.h"
 #include "core/frame_intensity.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
-#include <QtCore/QTextStream>
-#include <QtCore/QUrl>
 
 #include <algorithm>
 #include <array>
@@ -310,76 +306,4 @@ MeteorReview reviewMeteorClip(const QString& folder, MemoryBudget budget)
     try { return classify(QDir(folder), budget); }
     catch (const MemoryLimitError&) { return uncertain("Memory limit during review"); }
     catch (const std::exception&) { return uncertain("Analysis failed"); }
-}
-
-bool writeMeteorReview(const QString& session, const QString& report, QString& error)
-{
-    const QDir root(session);
-    const QDir clips(root.filePath("clips"));
-    const QStringList names = clips.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
-    const QFileInfo dest(report);
-    const QString parent = dest.dir().canonicalPath();
-    if (names.isEmpty() || parent.isEmpty() || dest.suffix().compare("html", Qt::CaseInsensitive) != 0
-        || (parent + "/").startsWith(root.canonicalPath() + "/", Qt::CaseInsensitive))
-    {
-        error = "Choose a watch with clips and a new .html file outside the watch folder.";
-        return false;
-    }
-    QFile file(report);
-    if (!file.open(QIODevice::NewOnly | QIODevice::WriteOnly)) { error = file.errorString(); return false; }
-    // Feature-86: the same card layout as the nightly report. Display
-    // thumbnails are written beside this page (<stem>_thumbs/), outside the
-    // watch folder, so the replay stays read-only.
-    const QString stem = dest.completeBaseName().isEmpty() ? QStringLiteral("meteor-review") : dest.completeBaseName();
-    const QString thumbsDirName = stem + "_thumbs";
-    ReportCards::Assets assets;
-    assets.watchRoot = root.absolutePath();
-    assets.thumbsDir = dest.dir().filePath(thumbsDirName);
-    assets.thumbsHref = thumbsDirName + "/";
-    assets.absoluteUrls = true;
-
-    QString html;
-    QTextStream out(&html);
-    out << "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-           "<meta name='viewport' content='width=device-width,initial-scale=1'><title>Meteor review</title><style>"
-        << QString::fromUtf8(reportBaseCss) << QString::fromUtf8(reportNightlyCss) << "</style></head><body><main>"
-           "<header><div class='brand'>SELENEWATCH &nbsp; / &nbsp; METEOR REVIEW</div><h1>Meteor review</h1>"
-           "<p>Read-only replay. No recordings changed. Fast motion does not confirm a meteor.</p></header>";
-    QMap<QString, QStringList> groups;
-    for (const auto& name : names)
-    {
-        const QDir dir(clips.filePath(name));
-        const auto result = reviewMeteorClip(dir.absolutePath());
-        const auto clip = EventMetadata::inspect(root, "clips/" + name, "event.txt");
-        ReportCards::ensureClipThumbnails(assets, clip);
-        QString cardHtml;
-        QTextStream cardOut(&cardHtml);
-        cardOut << "<article>" << ReportCards::pictureHtml(assets, clip)
-                << "<div class='body'><div class='row'><h3>";
-        if (assets.exists(clip.path + "/event.txt"))
-            cardOut << ReportCards::fileLink(assets, clip.path + "/event.txt", name);
-        else
-            cardOut << ReportCards::h(name);
-        cardOut << "</h3></div><p class='facts'><span class='badge "
-                << (result.decision == Decision::Likely ? "likely" : result.decision == Decision::Reject ? "reject" : "review")
-                << "'>" << ReportCards::h(result.label()) << "</span>" << ReportCards::h(result.reason)
-                << "</p><span class='tag'>" << (result.examinedFrames ? "video examined" : "metadata only") << "</span> ";
-        ReportCards::writeClipDetails(cardOut, assets, clip, false);
-        cardOut << "</div></article>";
-        groups[result.label()] << cardHtml;
-    }
-    out << "<nav>";
-    for (auto it = groups.cbegin(); it != groups.cend(); ++it)
-        out << "<a href='#" << it.key().section(' ', 0, 0) << "'>" << ReportCards::h(it.key()) << " ("
-            << it.value().size() << ")</a>";
-    out << "</nav>";
-    for (auto it = groups.cbegin(); it != groups.cend(); ++it)
-        out << "<section id='" << it.key().section(' ', 0, 0) << "'><h2>" << ReportCards::h(it.key()) << " ("
-            << it.value().size() << ")</h2><div class='grid'>" << it.value().join("\n") << "</div></section>";
-    out << "</main><script>" << reportOpenLinksJs << "</script></body></html>";
-    out.flush();
-    const QByteArray bytes = html.toUtf8();
-    if (file.write(bytes) == bytes.size() && file.flush()) return true;
-    error = file.errorString();
-    return false;
 }

@@ -16,7 +16,3 @@ struct MeteorReview
 
 // Read-only. The folder contains one completed event.txt and event.ser.
 [[nodiscard]] MeteorReview reviewMeteorClip(const QString& folder, MemoryBudget budget = {});
-
-// Read-only scan of a watch. Writes a new standalone HTML gallery outside
-// the session, with links to the original evidence.
-[[nodiscard]] bool writeMeteorReview(const QString& session, const QString& report, QString& error);

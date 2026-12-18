@@ -13,13 +13,14 @@
 
 class QTextStream;
 
-// Feature-86: one finding card, one click from its evidence, in every offline
-// report (nightly, CLI batch and meteor review). A card keeps the overview
-// picture, a row of small display thumbnails linking each existing evidence
-// item, the links line, the measurements with their event.txt context and the
-// evidence summary. Thumbnails are derived display copies (JPEG, longest side
-// about 320 px) written beside the clips under thumbs/; the originals are never
-// changed and stay the linked files.
+// Feature-86, reworked by Feature-88: every offline report (nightly and CLI
+// batch) shows each event as a compact card in a grid: the overview, the
+// facts, one summary line and an Event details button. The event's own page,
+// written under the watch's events/ folder, holds the evidence: the trigger
+// frames at full size, each trigger's measurements and flash worksheet, the
+// motion, the pictures, the recording and the files, with Previous and Next.
+// Thumbnails and display copies are derived files under thumbs/; the
+// originals are never changed and stay the linked files.
 namespace ReportCards {
 using EventMetadata::Clip;
 
@@ -41,7 +42,10 @@ struct Assets
     QString thumbsDir;   // absolute folder for generated display thumbnails
     QString watchHref;   // raw href prefix from the page to watchRoot ("" or ending '/')
     QString thumbsHref;  // raw href prefix from the page to thumbsDir (ending '/')
-    bool absoluteUrls{false}; // links are absolute file URLs (meteor review outside the watch)
+    // The report page that holds the cards. Event pages link back to it
+    // under reportName.
+    QString reportPath;
+    QString reportName{QStringLiteral("Report")};
 
     [[nodiscard]] QString fileHref(const QString& watchRelative) const;
     [[nodiscard]] QString thumbHref(const QString& clipName, const QString& stem) const;
@@ -86,20 +90,12 @@ struct Gallery
     QMap<ClipGroup, int> counts;
     QList<FilteredClip> filtered;
     int likely{0};
-    int review{0};
+    int uncertain{0};
     bool flashReport{false};
     bool shadowsOnly{false};
 };
 
 Gallery buildGallery(const QDir& root);
-
-QString pictureHtml(const Assets& assets, const Clip& clip);
-void writeClipEvidenceSummary(QTextStream& out, const Assets& assets, const Clip& clip);
-void writeClipThumbnails(QTextStream& out, const Assets& assets, const Clip& clip);
-void writeClipLinks(QTextStream& out, const Assets& assets, const Clip& clip);
-void writeClipTriggers(QTextStream& out, const Assets& assets, const Clip& clip);
-void writeClipFiles(QTextStream& out, const Assets& assets, const Clip& clip);
-void writeClipDetails(QTextStream& out, const Assets& assets, const Clip& clip, bool includeInlineGif = true);
 
 // The top report's findings index (one row per event, jumping to its card).
 void writeFindingsIndex(QTextStream& out, const Assets& assets, const Gallery& gallery,
@@ -107,10 +103,15 @@ void writeFindingsIndex(QTextStream& out, const Assets& assets, const Gallery& g
 
 // The cards: one gallery for a lunar flash watch (strong candidates first,
 // sensor-hit events folded), or group blocks with their headings for the
-// other watches.
+// other watches. Each card links to its event page.
 void writeGallery(QTextStream& out, const Assets& assets, const Gallery& gallery,
     const QString& idPrefix = QStringLiteral("event-"), const QString& groupIdPrefix = QStringLiteral("group-"));
 
-void writeEventCard(QTextStream& out, const Assets& assets, const Gallery& gallery, const Event& event,
-    int index, const QString& idPrefix = QStringLiteral("event-"));
+void writeEventCard(QTextStream& out, const Assets& assets, const Gallery& gallery, size_t event,
+    const QString& idPrefix = QStringLiteral("event-"));
+
+// One page per event in watchRoot/events/ (event-0001.html, numbered in time
+// order), with Previous and Next in the order of the gallery. Pages of events
+// that no longer exist are removed. Needs assets.reportPath.
+bool writeEventPages(const Assets& assets, const Gallery& gallery, QString& error);
 } // namespace ReportCards

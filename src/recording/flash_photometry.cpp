@@ -1,6 +1,7 @@
 #include "core/frame_intensity.h"
 #include "recording/flash_photometry.h"
 #include "recording/flash_neighbours.h"
+#include "recording/flash_light_curve.h"
 
 #include "display/local_lunar_solver.h"
 #include "display/lunar_atlas.h"
@@ -432,6 +433,21 @@ try
         const auto slot = html.indexOf("@@DATA@@");
         if (slot < 0)
             return "invalid flash review template";
+        // Measure every frame first: the light curve and its headline numbers
+        // are worked out once here and stored, so the page only shows them.
+        QJsonArray rows;
+        for (const auto& frame : clip.frames)
+        {
+            QJsonObject row{{"frame", QString::number(frame->frameIndex)},
+                            {"utc", frame->timestampKnown ? utcText(frame->timestamp) : QStringLiteral("unknown")},
+                            {"ser_utc_ticks", frame->timestampKnown ? QString::number(timeToSerTicks(frame->timestamp)) : QString()},
+                            {"test", isTestFrame(*frame)},
+                            {"bands", measure(*frame, t.peakX, t.peakY, radius, inner, outer)}};
+            if (frame->sourceDroppedFrames)
+                row["source_drops"] = QString::number(*frame->sourceDroppedFrames);
+            rows.append(row);
+        }
+        data["photometry"] = flashPhotometryJson(flashCurveInput(data, rows));
         auto header = QJsonDocument(data).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
         header.chop(1);
         header += ",\"frames\":[";
@@ -441,22 +457,11 @@ try
             return "could not write flash review: " + output.errorString();
         output.write(html.constData(), slot);
         output.write(header);
-        // Stream each row so long clips do not require another frame-count-sized buffer.
-        bool firstRow = true;
-        for (const auto& frame : clip.frames)
+        for (qsizetype r = 0; r < rows.size(); ++r)
         {
-            const bool marked = isTestFrame(*frame);
-            QJsonObject row{{"frame", QString::number(frame->frameIndex)},
-                            {"utc", frame->timestampKnown ? utcText(frame->timestamp) : QStringLiteral("unknown")},
-                            {"ser_utc_ticks", frame->timestampKnown ? QString::number(timeToSerTicks(frame->timestamp)) : QString()},
-                            {"test", marked},
-                            {"bands", measure(*frame, t.peakX, t.peakY, radius, inner, outer)}};
-            if (frame->sourceDroppedFrames)
-                row["source_drops"] = QString::number(*frame->sourceDroppedFrames);
-            if (!firstRow)
+            if (r)
                 output.write(",");
-            output.write(QJsonDocument(row).toJson(QJsonDocument::Compact));
-            firstRow = false;
+            output.write(QJsonDocument(rows[r].toObject()).toJson(QJsonDocument::Compact));
         }
         output.write("]}");
         output.write(html.mid(slot + 8));

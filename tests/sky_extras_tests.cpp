@@ -157,7 +157,7 @@ private slots:
     void consecutiveClipsOfOneCrossingAreOneEvent();
     void whatTheDetectorFollowedDecidesTheGroup();
     void theDetectorFollowsALightIntoTheClipAndTheReport();
-    void meteorReviewUsesTheFindingCardLayout();
+    void eventCardLinksToItsEventPage();
     void aPolygonMaskIsFilledSavedAndObeyed();
 };
 
@@ -893,12 +893,13 @@ void SkyExtrasTest::theDetectorFollowsALightIntoTheClipAndTheReport()
     const auto metadata = textOf(QDir(results[1].folder).filePath("event.txt"));
     QVERIFY(metadata.contains("spot_label=moving_track"));
     QVERIFY(metadata.contains("spot_facts="));
-    QVERIFY(textOf(writeNightlyReport(lunar.path(), error)).contains("moving track</b>"));
+    QVERIFY(!writeNightlyReport(lunar.path(), error).isEmpty());
+    QVERIFY(textOf(lunar.path() + "/events/event-0001.html").contains("moving track</b>"));
 }
 
-// Feature-86: the meteor review uses the same finding card and thumbnail
-// layout as the nightly report, with every link in a new tab.
-void SkyExtrasTest::meteorReviewUsesTheFindingCardLayout()
+// Feature-88: a compact card in the report, and the event's own page with
+// the evidence, every evidence link in a new tab.
+void SkyExtrasTest::eventCardLinksToItsEventPage()
 {
     QTemporaryDir temp;
     const QString watch = temp.filePath("watch");
@@ -936,35 +937,41 @@ void SkyExtrasTest::meteorReviewUsesTheFindingCardLayout()
         // The test writes PNG bytes under the GIF name; the reader detects content.
         QVERIFY(gif.save(clipDir + "/04_event_preview.gif", "PNG"));
     }
-    const QString reportDir = temp.filePath("reports");
-    QVERIFY(QDir().mkpath(reportDir));
-    const QString report = reportDir + "/meteor-review.html";
+    {
+        QFile journal(watch + "/candidates.txt");
+        QVERIFY(journal.open(QIODevice::WriteOnly));
+    }
     QString error;
-    QVERIFY2(writeMeteorReview(watch, report, error), qPrintable(error));
-    const QString html = textOf(report);
-    QVERIFY(html.contains("<title>Meteor review</title>"));
-    QVERIFY(html.contains("Read-only replay. No recordings changed."));
-    QVERIFY(html.contains("<article>"));
-    QVERIFY(html.contains("class='thumbs'"));
-    QVERIFY(html.contains("alt=\"Overview preview\""));
-    QVERIFY(html.contains("alt=\"Frame 10 preview\""));
-    QVERIFY(html.contains("<span class='badge review'>Review</span>"));
-    for (const QString& title : {QString("Overview"), QString("Open SER"), QString("Show in folder"),
-             QString("Clip metadata"), QString("Difference image")})
-        QVERIFY2(html.contains(">" + title + "</a>"), qPrintable(title));
-    QVERIFY(html.contains("href=\"file:///") || html.contains("href=\"file://"));
+    QVERIFY2(!writeNightlyReport(watch, error).isEmpty(), qPrintable(error));
+    const QString report = textOf(watch + "/report.html");
+    QVERIFY(report.contains("<article id='event-0'"));
+    QVERIFY(report.contains("<a class='detailsBtn' href=\"events/event-0001.html\" target='_blank' rel='noopener'"));
+    QVERIFY(report.contains("src='thumbs/" + name + "__00_overview_card.jpg'"));
+    QVERIFY(report.contains("class='gifSrc' data-src='clips/" + name + "/04_event_preview.gif'"));
+    QVERIFY(!report.contains("class='thumbs'"));
     QString badLink;
-    QVERIFY2(everySkyReportLinkOpensInNewTab(html, &badLink), qPrintable(badLink));
-    // Previews live beside the report, outside the watch folder.
-    const QDir thumbs(reportDir + "/meteor-review_thumbs");
-    QVERIFY(thumbs.exists());
-    const QFileInfo overviewThumb(thumbs.filePath(name + "__00_overview.jpg"));
-    QVERIFY(overviewThumb.isFile());
-    QVERIFY(overviewThumb.size() > 0 && overviewThumb.size() < 60000);
-    QVERIFY(QFileInfo(thumbs.filePath(name + "__comparison-10.jpg")).isFile());
-    QVERIFY(!QDir(watch).exists("thumbs"));
-    // The review must be written to a new file.
-    QVERIFY(!writeMeteorReview(watch, report, error));
+    QVERIFY2(everySkyReportLinkOpensInNewTab(report, &badLink), qPrintable(badLink));
+
+    const QString page = textOf(watch + "/events/event-0001.html");
+    QVERIFY(page.contains("<a href=\"../report.html\">← Observing report</a>"));
+    QVERIFY(page.contains("<span>Event 1 of 1</span>"));
+    QVERIFY(page.contains("class='thumbs'"));
+    QVERIFY(page.contains("alt=\"Baseline preview\""));
+    // The trigger frame's comparison is shown at full size beside its trigger.
+    QVERIFY(page.contains("<div class='fcap'>Frame 10 · 1 trigger</div>"));
+    QVERIFY(page.contains("src=\"../clips/" + name + "/comparison-10.png\""));
+    QVERIFY(!page.contains("alt=\"Frame 10 preview\""));
+    for (const QString& title : {QString("Open SER"), QString("Show in folder"), QString("Clip metadata")})
+        QVERIFY2(page.contains(">" + title + "</a>"), qPrintable(title));
+    QString evidence = page;
+    evidence.remove(QRegularExpression("<nav class='evnav'>.*?</nav>"));
+    QVERIFY2(everySkyReportLinkOpensInNewTab(evidence, &badLink), qPrintable(badLink));
+    const QFileInfo card(watch + "/thumbs/" + name + "__00_overview_card.jpg");
+    QVERIFY(card.isFile() && card.size() > 0 && card.size() < 200000);
+    // Pages are derived: one for an event that has gone is removed.
+    QVERIFY(QFile(watch + "/events/event-0002.html").open(QIODevice::WriteOnly));
+    QVERIFY2(!writeNightlyReport(watch, error).isEmpty(), qPrintable(error));
+    QVERIFY(!QFileInfo::exists(watch + "/events/event-0002.html"));
 }
 
 void SkyExtrasTest::geminidReplay_data()

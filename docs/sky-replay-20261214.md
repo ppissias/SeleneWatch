@@ -4,7 +4,7 @@ The Fast sky watch that began at 18:30:35 UTC on 14 December saved 271 clips. Th
 
 ## Replay
 
-Run [Meteor review](../DEVELOPER.md#meteor-review) on the original watch to create a private HTML gallery. The replay reads every completed clip, including Brief and Other. It changes no event files.
+The replay ran the read-only meteor review gallery (`--meteor-review`, removed in Feature-88) on the original watch. It read every completed clip, including Brief and Other, and changed no event files. The [`sky_extras`](../tests/sky_extras_tests.cpp) suite still runs the same classifier on the local clips below.
 
 | Decision | Clips | SER size | Evidence |
 | --- | ---: | ---: | --- |

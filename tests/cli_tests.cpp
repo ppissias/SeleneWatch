@@ -955,11 +955,14 @@ void CliTests::scanOnlyAndFullModeFlashParity()
     QVERIFY2(everyCliReportLinkOpensInNewTab(fullBatch, &badLink), qPrintable(badLink));
     QVERIFY(fullBatch.contains("class='indexTable'"));
     QVERIFY(fullBatch.contains("id='recording-0-event-0'"));
-    QVERIFY(fullBatch.contains("class='thumbs'"));
-    QVERIFY(fullBatch.contains("src=\"" + watchFolder + "/thumbs/"));
-    QVERIFY(fullBatch.contains("href=\"" + watchFolder + "/clips/"));
-    QVERIFY(fullBatch.contains(">Overview</a>"));
+    // Feature-88: compact cards, each with its event page beside the clips.
+    QVERIFY(fullBatch.contains("src='" + watchFolder + "/thumbs/"));
+    QVERIFY(fullBatch.contains("href='" + watchFolder + "/clips/"));
+    QVERIFY(fullBatch.contains("<a class='detailsBtn' href=\"" + watchFolder + "/events/event-0001.html\""));
     QVERIFY(fullBatch.contains(">Open SER</a>"));
+    const QString eventPage = readText(QDir(outFull).filePath(watchFolder + "/events/event-0001.html"));
+    QVERIFY(eventPage.contains("← Batch report</a>"));
+    QVERIFY(eventPage.contains("class='thumbs'"));
     QVERIFY(!fullBatch.contains("Detected Candidates"));
     // The clip's selenewatch links resolve through its watch folder journal.
     QVERIFY(QFileInfo::exists(QDir(outFull).filePath(watchFolder + "/candidates.txt")));
@@ -968,7 +971,7 @@ void CliTests::scanOnlyAndFullModeFlashParity()
     const QStringList thumbs = fullThumbs.entryList({"*.jpg"}, QDir::Files);
     QVERIFY(!thumbs.isEmpty());
     for (const QString& thumb : thumbs)
-        QVERIFY2(QFileInfo(fullThumbs.filePath(thumb)).size() < 60000, qPrintable(thumb));
+        QVERIFY2(QFileInfo(fullThumbs.filePath(thumb)).size() < (thumb.contains("_card") ? 200000 : 60000), qPrintable(thumb));
 
     // Scan-only mode keeps its candidate rows on the top-level batch report
     // per recording, with the same link rule.

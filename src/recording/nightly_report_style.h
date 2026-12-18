@@ -80,8 +80,8 @@ footer{border-top:1px solid var(--line);padding-top:10px;font-size:.86rem}[hidde
 .guideChart,.plotCard{background:#0c141d;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:16px 0 8px}
 )CSS";
 
-// Nightly-report-only styles layered on top of reportBaseCss. Shared by the
-// CLI batch report and meteor review too, so every finding card looks the same.
+// Nightly-report styles layered on top of reportBaseCss. Shared by the CLI
+// batch report and the event pages, so every finding card looks the same.
 constexpr auto reportNightlyCss = R"CSS(
 nav{position:sticky;top:0;background:var(--bg);z-index:20}
 .flashFilters{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 12px}
@@ -91,15 +91,48 @@ nav{position:sticky;top:0;background:var(--bg);z-index:20}
 .flashFilters button[aria-pressed=true]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
 .ruler{position:relative;background:var(--line);height:16px;margin:14px 6px 6px;border-radius:3px}
 .ruler a{position:absolute;top:-3px;bottom:-3px;width:4px;background:var(--accent);transform:translateX(-50%)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,460px),1fr));gap:16px;align-items:start}article{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;scroll-margin:12px}
-.picture{display:block;background:#080d11}.picture img{width:100%;aspect-ratio:1.9;object-fit:contain;display:block}.body{padding:14px 16px}.row h3{margin:0}.actions{display:flex;gap:8px;align-items:center}.gifToggle{cursor:pointer}.gifToggle[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}.gifToggle{font-size:.82rem;padding:2px 8px}.cardGif{background:#080d11;border-top:1px solid var(--line)}.cardGif img{width:100%;max-height:360px;object-fit:contain;display:block}
-.tag{border:1px solid var(--line);padding:2px 6px;border-radius:4px;font-size:.8rem}summary{cursor:pointer}details{margin:10px 0}li{overflow-wrap:anywhere}article ul{max-height:18rem;overflow:auto;padding-left:18px;font-size:.86rem}
+main{max-width:min(96vw,2300px)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr));gap:16px;align-items:start}article{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;scroll-margin:12px}
+article .overview{display:block;background:#080d11;border-bottom:1px solid var(--line)}article .overview img{width:100%;display:block;cursor:zoom-in}
+article .info{padding:12px 16px 14px;min-width:0}.row h3{margin:0}.row{gap:10px}
+.gifToggle{cursor:pointer;font-size:.82rem;padding:2px 8px;white-space:nowrap}.gifToggle[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+.tag{border:1px solid var(--line);padding:2px 6px;border-radius:4px;font-size:.8rem}summary{cursor:pointer}details{margin:10px 0}li{overflow-wrap:anywhere}
+.tagline{margin:4px 0 6px}.evline{margin:6px 0 8px;font-size:.9rem;color:var(--muted)}
+.cardActions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:.88rem}
+.detailsBtn{background:var(--accent);color:var(--bg)!important;border-radius:6px;padding:4px 12px;font-weight:700;text-decoration:none}
+.evnav{display:flex;flex-wrap:wrap;gap:18px;align-items:center;padding:10px 0;margin:0 0 14px;border-bottom:1px solid var(--line)}
+.evnav:last-of-type{position:static;border-bottom:0;border-top:1px solid var(--line);margin:24px 0 0}.evnav .off{color:var(--muted);opacity:.5}
+.eventPage{padding-top:12px}.evhead{display:grid;grid-template-columns:minmax(0,560px) 1fr;gap:20px;align-items:start;margin-bottom:16px}
+@media (max-width:900px){.evhead{grid-template-columns:1fr}}
+.evhead .overview{display:block;background:#080d11;border:1px solid var(--line);border-radius:6px;overflow:hidden}.evhead .overview img{width:100%;display:block;cursor:zoom-in}
+.evtitle{font:600 1.6rem "Segoe UI",system-ui,sans-serif;margin:0}.evhead .quick{display:block;margin-top:6px}
+details.sec{border-top:1px solid var(--line);padding:9px 0;margin:0}details.sec>summary{font-weight:700;font-size:1.05rem}
+.clipPart{border-top:2px solid var(--line);margin-top:18px;padding:6px 0 0}.clipPart h2{font:600 1.2rem "Segoe UI",system-ui,sans-serif;margin:6px 0}
+.frameBlock{padding:12px 0;border-top:1px dashed var(--line)}.frameBlock:first-of-type{border-top:0}
+.frameThumb img{max-width:100%;display:block;border:1px solid var(--line);border-radius:4px}.fcap{font-weight:600;margin:6px 0 8px}
+.trigs{padding-left:14px;border-left:2px solid var(--line)}.trig{padding:0 0 14px}.tnum{font-weight:600;color:var(--accent)}.ttext{font-size:.92rem;line-height:1.45}
+.worksheet{margin-top:10px;border:1px solid var(--accent);border-radius:8px;background:rgba(134,224,196,.05);overflow:hidden}
+.wsHead{background:rgba(134,224,196,.14);padding:6px 12px;font-weight:700;color:var(--accent)}
+.wsBody{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;padding:12px}@media (max-width:1000px){.wsBody{grid-template-columns:1fr}}
+.wsPics{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}.wsImg img{width:360px;max-width:100%;display:block;border-radius:4px}
+.wsZoom{width:200px;height:200px;border-radius:4px;border:1px solid var(--line);background-repeat:no-repeat;background-color:#000;image-rendering:pixelated}
+.wsZoomWrap .k{font-size:.82rem;margin-top:4px}.k{color:var(--muted)}
+.wsStats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:6px;overflow:hidden;margin-bottom:10px}
+.wsStats div{background:var(--panel);padding:8px 10px;color:var(--muted);font-size:.8rem}.wsStats strong{display:block;font-size:1.15rem;color:var(--ink);font-variant-numeric:tabular-nums}
+.wsInfo .fact{display:grid;grid-template-columns:130px 1fr;gap:8px;margin:0 0 6px;font-size:.9rem}.wsInfo .v.warn{color:#f78c6b;font-weight:400}
+.sup{font-weight:700}.sup.bright{color:#7fe0a0}.sup.weak{color:#ffd166}.sup.low{color:#e0b070}
+.wsCurve{padding:0 12px 4px}.wsCurve .k{font-size:.8rem;max-width:480px}
+.spark{width:360px;max-width:100%;height:80px;display:block;background:#0b1217;border:1px solid var(--line);border-radius:4px;margin:0 0 4px}
+.spark polyline{fill:none;stroke:var(--accent);stroke-width:1.4;vector-effect:non-scaling-stroke}
+.spark .zero{stroke:#557;stroke-dasharray:4 4;vector-effect:non-scaling-stroke}.spark .three{stroke:rgba(134,224,196,.5);stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
+.spark .tmark{stroke:#f0a040;stroke-width:1.5;vector-effect:non-scaling-stroke}
+.wsBtns{display:flex;flex-wrap:wrap;gap:6px;padding:4px 12px 12px}.wsBtn{border:1px solid var(--accent);border-radius:6px;padding:3px 10px;text-decoration:none;font-size:.88rem}
+.wsBtn:first-child{background:var(--accent);color:var(--bg)}.meteor{margin:6px 0}
 .animation img{max-width:100%}
 .coverage{position:relative;height:14px;background:var(--line);border-radius:3px;overflow:hidden}.coverage span{position:absolute;top:0;bottom:0;background:var(--accent)}
-.summary{font-size:1.1rem;color:var(--ink)}.strip{display:block;overflow:hidden;background:#080d11}.strip img{width:100%;display:block}
+.summary{font-size:1.1rem;color:var(--ink)}
 .badge{display:inline-block;border-radius:4px;padding:0 7px;margin-right:7px;font-size:.78rem;font-weight:700;color:#0b1218;vertical-align:1px}
 .badge.brief,.ruler a.brief{background:#ffd166}.badge.moving,.ruler a.moving,.badge.reject{background:#8fb3c4}.badge.wide,.ruler a.wide{background:#f78c6b}.badge.other,.ruler a.other{background:#c5b3e6}
-.badge.likely{background:#86e0c4}.badge.review{background:#ffd166}
 .groupBlock{margin:28px 0 8px;scroll-margin:15px}.groupTitle{font-size:1.2rem;margin:0 0 2px}.facts{margin:8px 0;font-size:.92rem}
 ol.clips{padding-left:20px;margin:6px 0}ol.clips>li{margin:10px 0;padding-top:8px;border-top:1px solid var(--line);font-size:.9rem}
 .guideChart svg{width:100%;height:auto;display:block}
@@ -111,21 +144,11 @@ ol.clips{padding-left:20px;margin:6px 0}ol.clips>li{margin:10px 0;padding-top:8p
 .thumbs img{width:132px;height:78px;object-fit:contain;background:#080d11;border:1px solid var(--line);border-radius:4px;display:block}
 .thumbs a:hover img{border-color:var(--accent)}
 .thumbs b{display:block;font-weight:500;padding-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.links{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:.84rem;border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
-.links footer{border:0;padding:0;margin:0;display:flex;gap:12px;flex-wrap:wrap;font-size:.84rem}
-.sheets{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:.78rem}
-.sheets .lbl{color:var(--muted)}
-.sheet{display:inline-flex;gap:4px;align-items:baseline;white-space:nowrap}
-.sheet a.chip{border:1px solid var(--line);border-radius:4px;padding:0 6px;text-decoration:none}
-.sheet a.chip:hover{border-color:var(--accent)}
-.sheet a.mini{font-size:.7rem;color:var(--muted)}
-.evsum{margin:8px 0 2px;font-size:.8rem;color:var(--muted)}
+.evsum{margin:8px 0 2px;font-size:.86rem;color:var(--muted)}
 .evsum code,.filelist code{font-size:.78rem}
 .filelist{columns:2;font-size:.78rem}
 .ctx{color:var(--muted);font-size:.82rem}
 html{scroll-padding-top:56px}
-.ilinks{white-space:normal}
-.ilinks a{font-size:.78rem}
 .indexTitle{margin:18px 0 4px}.indexWrap{max-height:24rem;overflow:auto;border:1px solid var(--line);border-radius:8px;margin:8px 0 18px}
 table.indexTable{border-collapse:collapse;width:100%;font-size:.82rem}
 table.indexTable th{position:sticky;top:0;background:#14202b;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);font-weight:600;z-index:1}
@@ -133,12 +156,10 @@ table.indexTable td{padding:4px 8px;border-bottom:1px solid rgba(52,73,84,.5);ve
 table.indexTable tr:hover td{background:rgba(134,224,196,.06)}
 table.indexTable td.num,table.indexTable th.num{text-align:right;font-variant-numeric:tabular-nums}
 table.indexTable td.tagcell{color:var(--muted);font-size:.76rem}
-details.moreThumbs{margin:4px 0 8px}
-details.clipsFold>summary{cursor:pointer}
 )CSS";
 
-// Nightly-report filter, GIF toggle and findings-index script; reportOpenLinksJs
-// is appended after it. The selected view, open details and scroll position are
+// Nightly-report filter and findings-index script; reportCardJs comes before
+// it and reportOpenLinksJs after it. The selected view, open details and scroll position are
 // kept in the address hash so refresh and Back restore them offline.
 constexpr auto reportNightlyScriptBody = R"JS(
 const cards=[...document.querySelectorAll('article')];
@@ -152,15 +173,6 @@ if(filter||views.length){
   }
   let selected='';
   let restoring=false;
-  function setCardGif(c,show){
-    const box=c.querySelector('.cardGif'),btn=c.querySelector('.gifToggle');
-    if(!box||!btn)return;
-    const img=box.querySelector('img');
-    box.hidden=!show;
-    if(show){if(!img.getAttribute('src'))img.src=img.dataset.src;}else img.removeAttribute('src');
-    btn.setAttribute('aria-pressed',String(show));
-    btn.textContent=show?'■ Hide GIF':'▶ Play GIF';
-  }
   function update(value){
     selected=value;
     if(filter)filter.value=value;
@@ -237,10 +249,6 @@ if(filter||views.length){
     e.preventDefault();jump(a);
   }));
   for(const b of [...views,...document.querySelectorAll('.kindFilter')])b.addEventListener('click',()=>{update(b.value);remember();});
-  for(const c of cards){
-    const btn=c.querySelector('.gifToggle');
-    if(btn)btn.addEventListener('click',()=>{setCardGif(c,c.querySelector('.cardGif').hidden);remember();});
-  }
   if(filter)filter.addEventListener('change',()=>{update(filter.value);remember();});
   document.addEventListener('toggle',e=>{if(e.target instanceof HTMLDetailsElement)remember();},true);
   let scrollTimer=0;
@@ -250,15 +258,27 @@ if(filter||views.length){
   window.addEventListener('popstate',()=>{restoreFromHash();});
   window.addEventListener('hashchange',()=>{if(parseState())restoreFromHash();});
   if(!restoreFromHash())update(filter?filter.value:'');
-  const briefGifs=cards.filter(c=>c.dataset.tags.split('|').includes('brief')&&c.querySelector('.cardGif'));
-  if(briefGifs.length>0&&briefGifs.length<=20)briefGifs.forEach(c=>setCardGif(c,true));
 }
 document.querySelectorAll('.animation').forEach(d=>d.ontoggle=()=>{
   const img=d.querySelector('img');if(d.open)img.src=img.dataset.src;else img.removeAttribute('src');
 });
 )JS";
 
-// Batch report and meteor review have no filters; this opens a folded group
+// Feature-88: Play GIF shows the animated preview in place of the overview,
+// on a card or an event page.
+constexpr auto reportCardJs = R"JS(function setCardGif(box,show){
+  const img=box&&box.querySelector('.overview img'),src=box&&box.querySelector('.gifSrc'),btn=box&&box.querySelector('.gifToggle');
+  if(!img||!src||!btn)return;
+  if(!img.dataset.still)img.dataset.still=img.getAttribute('src');
+  img.src=show?src.dataset.src:img.dataset.still;
+  btn.setAttribute('aria-pressed',String(show));
+  btn.textContent=show?'■ Stop GIF':'▶ Play GIF';
+}
+document.querySelectorAll('.gifToggle').forEach(b=>b.addEventListener('click',()=>{
+  setCardGif(b.closest('article,.evhead'),b.getAttribute('aria-pressed')!=='true');
+}));)JS";
+
+// The batch report has no filters; this opens a folded group
 // before an in-page jump reaches a card inside it.
 constexpr auto reportFoldedAnchorJs = R"JS(document.querySelectorAll('a[href^="#"]').forEach(a=>a.addEventListener('click',()=>{
   const id=a.getAttribute('href').slice(1),t=id&&document.getElementById(id),d=t&&t.closest('details.folded');

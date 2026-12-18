@@ -667,6 +667,8 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
             assets.thumbsDir = QDir(assets.watchRoot).filePath("thumbs");
             assets.watchHref = watchRel + "/";
             assets.thumbsHref = watchRel + "/thumbs/";
+            assets.reportPath = outputDir.absoluteFilePath(QStringLiteral("batch_report.html"));
+            assets.reportName = QStringLiteral("Batch report");
             gallery = ReportCards::buildGallery(QDir(assets.watchRoot));
         }
         if (!gallery.events.empty())
@@ -674,6 +676,9 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
             out << "<h4>Findings</h4>\n";
             ReportCards::writeFindingsIndex(out, assets, gallery, idPrefix);
             ReportCards::writeGallery(out, assets, gallery, idPrefix, groupPrefix);
+            QString pageError;
+            if (!ReportCards::writeEventPages(assets, gallery, pageError))
+                out << "<p class='warn'>" << h(pageError) << "</p>";
         }
         else if (!r.candidates.empty())
         {
@@ -694,7 +699,7 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
     out << "</section>\n";
 
     out << "<footer><span>" << h(report.software) << "</span><span>Offline batch report &mdash; no network access required.</span></footer>\n"
-        << "</main><script>" << reportOpenLinksJs << "\n" << reportFoldedAnchorJs << "</script></body></html>\n";
+        << "</main><script>" << reportCardJs << "\n" << reportOpenLinksJs << "\n" << reportFoldedAnchorJs << "</script></body></html>\n";
     return html;
 }
 

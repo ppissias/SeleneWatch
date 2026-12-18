@@ -5,7 +5,7 @@
 #include <QtCore/QMap>
 
 namespace EventMetadata {
-// Shared read-only view of a saved clip for nightly reports and meteor review.
+// Shared read-only view of a saved clip for nightly reports and the meteor filter.
 // Only video analysis requests the source frame numbers in SER order.
 struct Clip
 {

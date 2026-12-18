@@ -1,14 +1,18 @@
 #include "recording/report_cards.h"
 
-#include "recording/clip_overview.h"
+#include "recording/flash_light_curve.h"
 #include "recording/nightly_report_style.h"
 
 #include <QtCore/QBuffer>
 #include <QtCore/QDateTime>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSaveFile>
+#include <QtCore/QSet>
 #include <QtCore/QTextStream>
 #include <QtCore/QTimeZone>
 #include <QtCore/QUrl>
@@ -31,7 +35,11 @@ namespace {
 
 constexpr int kThumbMaxSide = 320;
 constexpr int kThumbMaxBytes = 59000; // under 60 KB each
-constexpr int kInlineComparisons = 6;
+constexpr int kCardMaxSide = 640;   // the card's overview, a display copy
+constexpr int kSheetMaxSide = 720;  // the worksheet's trigger picture on the event page
+constexpr int kPageMaxBytes = 200000;
+constexpr size_t kSparkPoints = 240;
+const QString kCardStem = QStringLiteral("00_overview_card");
 
 QString overviewField(const Clip& clip, const QString& key)
 {
@@ -133,36 +141,27 @@ SpotRank rankOf(const QList<Clip>& clips, const std::vector<size_t>& members)
     return any && allHits ? SpotRank::SensorHit : SpotRank::Plain;
 }
 
-bool stripOverview(const Clip& clip)
+bool freshThumbnail(const QFileInfo& source, const QFileInfo& thumb, int maxBytes = kThumbMaxBytes)
 {
-    const QStringList size = clip.info.value("frame_size").split('x');
-    if (size.size() != 2) return false;
-    const int width = size[0].toInt(), height = size[1].toInt();
-    if (width <= 0 || height <= 0 || overviewField(clip, "active_frames").toInt() <= 0) return false;
-    return overviewLayout(width, height).crops.height() > 0;
-}
-
-bool freshThumbnail(const QFileInfo& source, const QFileInfo& thumb)
-{
-    return thumb.isFile() && thumb.size() > 0 && thumb.size() < kThumbMaxBytes
+    return thumb.isFile() && thumb.size() > 0 && thumb.size() < maxBytes
         && thumb.lastModified() >= source.lastModified();
 }
 
-bool writeJpegThumbnail(QImage image, const QString& thumbPath)
+bool writeJpegThumbnail(QImage image, const QString& thumbPath, int maxSide = kThumbMaxSide, int maxBytes = kThumbMaxBytes)
 {
     if (image.isNull()) return false;
-    if (std::max(image.width(), image.height()) > kThumbMaxSide)
-        image = image.scaled(kThumbMaxSide, kThumbMaxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    if (std::max(image.width(), image.height()) > maxSide)
+        image = image.scaled(maxSide, maxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     if (image.format() != QImage::Format_RGB32) image = image.convertToFormat(QImage::Format_RGB32);
     QByteArray bytes;
-    for (const int quality : {80, 65, 50, 35})
+    for (const int quality : {85, 75, 65, 50, 35})
     {
         bytes.clear();
         QBuffer buffer(&bytes);
         if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "JPG", quality)) return false;
-        if (bytes.size() <= kThumbMaxBytes) break;
+        if (bytes.size() < maxBytes) break;
     }
-    if (bytes.isEmpty()) return false;
+    if (bytes.isEmpty() || bytes.size() >= maxBytes) return false;
     const QFileInfo target(thumbPath);
     if (!QDir().mkpath(target.absolutePath())) return false;
     QSaveFile file(thumbPath);
@@ -172,55 +171,179 @@ bool writeJpegThumbnail(QImage image, const QString& thumbPath)
 }
 
 void ensureImageThumbnail(const Assets& assets, const QString& clipName, const QString& sourceRel,
-    const QString& stem, const QSize& frameSize, bool cropStrip)
+    const QString& stem, int maxSide = kThumbMaxSide, int maxBytes = kThumbMaxBytes)
 {
     const QFileInfo source(QDir(assets.watchRoot).filePath(sourceRel));
     if (!source.isFile()) return;
     const QString thumbPath = QDir(assets.thumbsDir).filePath(thumbFileName(clipName, stem));
-    if (freshThumbnail(source, QFileInfo(thumbPath))) return;
+    if (freshThumbnail(source, QFileInfo(thumbPath), maxBytes)) return;
     QImageReader reader(source.absoluteFilePath());
     reader.setDecideFormatFromContent(true);
-    QImage image = reader.read();
-    if (image.isNull()) return;
-    if (cropStrip && frameSize.width() > 0 && frameSize.height() > 0)
-    {
-        const OverviewLayout layout = overviewLayout(frameSize.width(), frameSize.height());
-        if (layout.crops.height() > 0 && layout.view.width() > 0)
-        {
-            const double scale = static_cast<double>(image.width()) / static_cast<double>(layout.view.width());
-            const QRect crop(0, qRound(layout.crops.top() * scale), image.width(), qRound(layout.crops.height() * scale));
-            const QRect valid = crop.intersected(image.rect());
-            if (valid.width() > 0 && valid.height() > 0) image = image.copy(valid);
-        }
-    }
-    writeJpegThumbnail(image, thumbPath);
+    writeJpegThumbnail(reader.read(), thumbPath, maxSide, maxBytes);
 }
 
-QByteArray worksheetImage(const QString& sheetPath)
+// The JSON a worksheet keeps in <script id="..." type="application/json">.
+QJsonObject scriptJson(const QByteArray& html, const QByteArray& id)
 {
-    QFile file(sheetPath);
-    if (!file.open(QIODevice::ReadOnly)) return {};
-    const QByteArray html = file.readAll();
-    const int idPos = html.indexOf("id=\"image\"");
+    const QByteArray start = "<script id=\"" + id + "\" type=\"application/json\">";
+    const qsizetype at = html.indexOf(start);
+    if (at < 0) return {};
+    const qsizetype from = at + start.size();
+    const qsizetype end = html.indexOf("</script>", from);
+    if (end < 0) return {};
+    return QJsonDocument::fromJson(html.mid(from, end - from)).object();
+}
+
+QByteArray worksheetImage(const QByteArray& html)
+{
+    const qsizetype idPos = html.indexOf("id=\"image\"");
     if (idPos < 0) return {};
-    const int marker = html.indexOf("base64,", idPos);
+    const qsizetype marker = html.indexOf("base64,", idPos);
     if (marker < 0) return {};
-    const int end = html.indexOf('"', marker);
+    const qsizetype end = html.indexOf('"', marker);
     if (end < 0) return {};
     return QByteArray::fromBase64(html.mid(marker + 7, end - marker - 7));
 }
 
-void ensureSheetThumbnail(const Assets& assets, const QString& clipName, const QString& sheetRel, const QString& stem)
+QString neighbourReading(const QJsonObject& n)
 {
-    const QFileInfo source(QDir(assets.watchRoot).filePath(sheetRel));
-    if (!source.isFile()) return;
-    const QString thumbPath = QDir(assets.thumbsDir).filePath(thumbFileName(clipName, stem));
-    if (freshThumbnail(source, QFileInfo(thumbPath))) return;
-    const QByteArray bytes = worksheetImage(source.absoluteFilePath());
-    if (bytes.isEmpty()) return;
-    QImage image = QImage::fromData(bytes, "PNG");
-    if (image.isNull()) image = QImage::fromData(bytes);
-    writeJpegThumbnail(image, thumbPath);
+    if (n.isEmpty()) return {};
+    if (const QString reason = n.value("reason").toString(); !reason.isEmpty()) return reason;
+    QStringList notes{n.value("aligned").toBool() ? "aligned to the Moon" : "fixed sensor positions (alignment unavailable)"};
+    if (n.value("bump").toBool()) notes << "light rises over the two frames before and falls over the next two";
+    if (n.value("fading").toBool()) notes << "the next three frames stay above baseline and fade in order";
+    if (n.value("support").toString() == "low") notes << "neither neighbour reaches +2σ";
+    if (const int controls = n.value("controls").toInt(); controls > 0)
+        notes << QString("%1 of %2 background frames at the same place reached the brighter neighbour")
+                     .arg(n.value("exceed").toInt()).arg(controls);
+    return notes.join("; ");
+}
+
+QString lunarPositionNote(const QJsonObject& solve)
+{
+    const QString status = solve.value("local_solve_status").toString();
+    if (status == "solved")
+        return "Offline match against the NASA LRO maps. The worksheet gives the place on the Moon; check its crater labels.";
+    const QString note = solve.value("local_solve_note").toString();
+    if (!note.isEmpty()) return note;
+    return status.isEmpty() ? QString() : status;
+}
+
+// The worksheet light curve for the report, at most kSparkPoints values: in
+// each stretch of frames, the one furthest from zero.
+QJsonObject sparkOf(const FlashCurve& curve, const FlashCurveInput& input)
+{
+    const bool excess = curve.baselineAdu.has_value();
+    std::vector<std::optional<double>> values;
+    for (size_t i = 0; i < input.frames.size(); ++i)
+        values.push_back(excess ? curve.excessAdu[i] : input.frames[i].bands.empty() ? std::nullopt : input.frames[i].bands[0].netAdu);
+    const size_t step = std::max<size_t>(1, (values.size() + kSparkPoints - 1) / kSparkPoints);
+    QJsonArray points;
+    int trigger = -1;
+    for (size_t from = 0; from < values.size(); from += step)
+    {
+        std::optional<double> pick;
+        for (size_t i = from; i < std::min(values.size(), from + step); ++i)
+        {
+            if (values[i] && (!pick || std::abs(*values[i]) > std::abs(*pick))) pick = values[i];
+            if (input.frames[i].frame == input.triggerFrame) trigger = int(points.size());
+        }
+        points.append(pick ? QJsonValue(*pick) : QJsonValue());
+    }
+    std::vector<double> sigmas;
+    for (const auto& s : curve.excessSigmaAdu)
+        if (s && *s > 0) sigmas.push_back(*s);
+    QJsonObject spark{{"values", points}, {"trigger", trigger}, {"excess", excess}};
+    if (excess && !sigmas.empty())
+    {
+        std::nth_element(sigmas.begin(), sigmas.begin() + qsizetype(sigmas.size() / 2), sigmas.end());
+        spark["three_sigma"] = 3 * sigmas[sigmas.size() / 2];
+    }
+    return spark;
+}
+
+// What the event page shows of one flash worksheet, worked out from the
+// worksheet itself and kept under thumbs/ until the worksheet changes (its
+// lunar position is filled in later, in the background).
+QJsonObject sheetDigest(const Assets& assets, const Clip& clip, const QString& sheet)
+{
+    const QFileInfo source(QDir(assets.watchRoot).filePath(clip.path + "/" + sheet));
+    if (!source.isFile()) return {};
+    const QString stem = QFileInfo(sheet).completeBaseName();
+    const QString cachePath = QDir(assets.thumbsDir).filePath(clip.name + "__" + stem + ".json");
+    const QString imagePath = QDir(assets.thumbsDir).filePath(thumbFileName(clip.name, stem + "_page"));
+    const QFileInfo cache(cachePath);
+    if (cache.isFile() && cache.lastModified() >= source.lastModified())
+    {
+        QFile in(cachePath);
+        if (in.open(QIODevice::ReadOnly))
+        {
+            const QJsonObject digest = QJsonDocument::fromJson(in.readAll()).object();
+            if (digest.value("version").toInt() == 1) return digest;
+        }
+    }
+    QFile file(source.absoluteFilePath());
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    const QByteArray html = file.readAll();
+    QJsonObject header = scriptJson(html, "data");
+    const QJsonArray frames = header.take("frames").toArray();
+    const FlashCurveInput input = flashCurveInput(header, frames);
+    const QJsonArray stored = header.value("photometry").toObject().value("channels").toArray();
+    // A worksheet saved before SeleneWatch stored its results gets them the same way now.
+    const FlashCurve curve = stored.isEmpty() ? flashCurve(input, 0) : storedFlashCurve(stored.first().toObject());
+    QJsonObject digest{{"version", 1}, {"channel", input.frames.empty() ? QString() : flashChannelNames(input).value(0)},
+                       {"stored", !stored.isEmpty()},
+                       {"x", header.value("x")}, {"y", header.value("y")}, {"width_px", header.value("width_px")}};
+    const auto value = [](const std::vector<std::optional<double>>& v, std::optional<size_t> i) {
+        return i && *i < v.size() && v[*i] ? QJsonValue(*v[*i]) : QJsonValue();
+    };
+    if (curve.peak && *curve.peak < input.frames.size())
+    {
+        digest["peak_frame"] = QString::number(input.frames[*curve.peak].frame);
+        digest["peak_excess_adu"] = value(curve.excessAdu, curve.peak);
+        digest["peak_sigma_adu"] = value(curve.excessSigmaAdu, curve.peak);
+        digest["peak_snr"] = value(curve.excessSnr, curve.peak);
+    }
+    if (curve.peakTemporalSnr) digest["peak_temporal_snr"] = *curve.peakTemporalSnr;
+    if (curve.rangeFirst && *curve.rangeLast < input.frames.size())
+    {
+        digest["range_frames"] = int(*curve.rangeLast - *curve.rangeFirst + 1);
+        digest["range_first_frame"] = QString::number(input.frames[*curve.rangeFirst].frame);
+        digest["range_last_frame"] = QString::number(input.frames[*curve.rangeLast].frame);
+    }
+    if (curve.integratedExcessAdu) digest["integrated_excess_adu"] = *curve.integratedExcessAdu;
+    QStringList flags;
+    if (curve.rangeApertureAtCeiling.value_or(false)) flags << "aperture hit the code ceiling in the 3σ range";
+    else if (curve.anyApertureAtCeiling) flags << "aperture hit the code ceiling in the clip";
+    if (curve.anyAnnulusAtCeiling) flags << "annulus pixel at the ceiling";
+    if (header.value("edge").toBool()) flags << "aperture or annulus at the image edge";
+    if (curve.containsGap) flags << "frame gap in the clip";
+    if (header.value("test_data").toBool()) flags << "TEST DATA";
+    if (const QString st = header.value("stabilization").toString(); !st.isEmpty() && st != "off")
+        flags << "detector stabilization: " + st;
+    digest["flags"] = QJsonArray::fromStringList(flags);
+    digest["reading"] = neighbourReading(header.value("neighbours").toObject());
+    digest["lunar"] = lunarPositionNote(scriptJson(html, "solve_images"));
+    digest["spark"] = sparkOf(curve, input);
+    // The worksheet's trigger picture, as a display copy for the event page.
+    QImage image = QImage::fromData(worksheetImage(html));
+    if (!image.isNull())
+    {
+        digest["image_width"] = image.width();
+        digest["image_height"] = image.height();
+        if (!freshThumbnail(source, QFileInfo(imagePath), kPageMaxBytes))
+            writeJpegThumbnail(image, imagePath, kSheetMaxSide, kPageMaxBytes);
+    }
+    if (QDir().mkpath(assets.thumbsDir))
+    {
+        QSaveFile out(cachePath);
+        if (out.open(QIODevice::WriteOnly))
+        {
+            out.write(QJsonDocument(digest).toJson(QJsonDocument::Compact));
+            out.commit();
+        }
+    }
+    return digest;
 }
 
 QString trigContext(const QString& line)
@@ -228,7 +351,7 @@ QString trigContext(const QString& line)
     QStringList parts;
     QString threshold = field(line, "sigma");
     if (threshold.isEmpty()) threshold = field(line, "detection_sigma");
-    if (!threshold.isEmpty()) parts << "threshold " + threshold + " σ";
+    if (!threshold.isEmpty()) parts << "threshold " + QString::number(threshold.toDouble()) + " σ";
     const QString shadow = field(line, "shadow_method");
     if (shadow == "motion")
     {
@@ -284,14 +407,6 @@ int comparisonNumber(const QString& file)
     bool ok = false;
     const int value = comparisonFrame(file).toInt(&ok);
     return ok ? value : 0;
-}
-
-void writeClipAnimation(QTextStream& out, const Assets& assets, const Clip& clip)
-{
-    const QString gifRel = clip.path + "/04_event_preview.gif";
-    if (!assets.exists(gifRel)) return;
-    out << "<details class='animation'><summary>Play preview</summary><img alt='Animated event preview' data-src='"
-        << h(assets.fileHref(gifRel)) << "'></details>";
 }
 
 } // namespace
@@ -374,8 +489,6 @@ QString groupMeaning(ClipGroup group)
 
 QString Assets::fileHref(const QString& watchRelative) const
 {
-    if (absoluteUrls)
-        return QUrl::fromLocalFile(QDir(watchRoot).filePath(watchRelative)).toString(QUrl::FullyEncoded);
     return reportUrlEncode(watchHref + watchRelative);
 }
 
@@ -398,19 +511,13 @@ void ensureClipThumbnails(const Assets& assets, const Clip& clip)
 {
     const QDir clipDir(QDir(assets.watchRoot).filePath(clip.path));
     if (!clipDir.exists()) return;
-    const QStringList size = clip.info.value("frame_size").split('x');
-    const QSize frameSize(size.size() == 2 ? size[0].toInt() : 0, size.size() == 2 ? size[1].toInt() : 0);
-    const bool strip = stripOverview(clip);
     const QString base = clip.path + "/";
-    ensureImageThumbnail(assets, clip.name, base + "00_overview.png", "00_overview", frameSize, strip);
-    ensureImageThumbnail(assets, clip.name, base + "01_baseline.png", "01_baseline", frameSize, false);
-    ensureImageThumbnail(assets, clip.name, base + "02_event_peak.png", "02_event_peak", frameSize, false);
-    ensureImageThumbnail(assets, clip.name, base + "03_diff_annotated.png", "03_diff_annotated", frameSize, false);
+    ensureImageThumbnail(assets, clip.name, base + "00_overview.png", kCardStem, kCardMaxSide, kPageMaxBytes);
+    for (const char* stem : {"01_baseline", "02_event_peak", "03_diff_annotated"})
+        ensureImageThumbnail(assets, clip.name, base + stem + ".png", stem);
     for (const QString& file : clipDir.entryList({"comparison-*.png"}, QDir::Files, QDir::Name))
-        ensureImageThumbnail(assets, clip.name, base + file, QFileInfo(file).completeBaseName(), frameSize, false);
-    ensureImageThumbnail(assets, clip.name, base + "04_event_preview.gif", "04_event_preview", frameSize, false);
-    for (const QString& sheet : clipSheetNames(clipDir))
-        ensureSheetThumbnail(assets, clip.name, base + sheet, QFileInfo(sheet).completeBaseName());
+        ensureImageThumbnail(assets, clip.name, base + file, QFileInfo(file).completeBaseName());
+    ensureImageThumbnail(assets, clip.name, base + "04_event_preview.gif", "04_event_preview");
 }
 
 QString fileLink(const Assets& assets, const QString& watchRelative, const QString& title)
@@ -445,10 +552,11 @@ Gallery buildGallery(const QDir& root)
                 continue;
             }
             if (decision == "Likely meteor") ++gallery.likely;
-            else ++gallery.review;
+            else ++gallery.uncertain;
+            // The filter's "Review" means it could not decide: shown as uncertain.
             clip.info["meteor_result"] = decision.isEmpty() ? "Kept without automatic filtering"
                 : decision == "Reject" ? "Kept because the recording could not be removed"
-                : decision + " · " + reason;
+                : (decision == "Review" ? QStringLiteral("Uncertain") : decision) + " · " + reason;
         }
         gallery.clips << std::move(clip);
     }
@@ -538,199 +646,453 @@ Gallery buildGallery(const QDir& root)
     return gallery;
 }
 
-QString pictureHtml(const Assets& assets, const Clip& clip)
+namespace {
+
+QString pagesDirOf(const Assets& assets) { return QDir(assets.watchRoot).filePath("events"); }
+
+QString pageFileName(size_t event) { return QString("event-%1.html").arg(qulonglong(event + 1), 4, 10, QChar('0')); }
+
+const Clip& clipAt(const Gallery& gallery, size_t c) { return gallery.clips[static_cast<qsizetype>(c)]; }
+
+QString overviewHtml(const Assets& assets, const Clip& clip, bool displayCopy)
 {
-    const QString imageRel = clip.path + "/00_overview.png";
-    if (!assets.exists(imageRel)) return {};
-    const QString fullHref = assets.fileHref(imageRel);
-    const bool hasThumb = QFileInfo(QDir(assets.thumbsDir).filePath(thumbFileName(clip.name, "00_overview"))).isFile();
-    const QString imgSrc = hasThumb ? assets.thumbHref(clip.name, "00_overview") : fullHref;
-    if (stripOverview(clip))
-    {
-        const QStringList size = clip.info.value("frame_size").split('x');
-        const OverviewLayout layout = overviewLayout(size[0].toInt(), size[1].toInt());
-        if (layout.crops.height() > 0)
-        {
-            const QString margin = hasThumb ? QString() : QString(" style='margin-top:-%1%'")
-                .arg(100.0 * layout.crops.top() / layout.crops.width(), 0, 'f', 3);
-            return QString("<a class='strip' href='%1' target='_blank' rel='noopener' title='Open the whole overview' "
-                           "style='aspect-ratio:%2/%3'><img loading='lazy' alt='Crops around the peak: before, during, after, "
-                           "and the change' src='%4'%5></a>")
-                .arg(h(fullHref)).arg(layout.crops.width()).arg(layout.crops.height()).arg(h(imgSrc), margin);
-        }
-    }
-    return "<a class='picture' href='" + h(fullHref) + "' target='_blank' rel='noopener'><img loading='lazy' "
-        "alt='Annotated clip overview' src='" + h(imgSrc) + "'></a>";
+    const QString rel = clip.path + "/00_overview.png";
+    if (!assets.exists(rel)) return {};
+    const QString full = assets.fileHref(rel);
+    const bool hasCopy = displayCopy && QFileInfo(QDir(assets.thumbsDir).filePath(thumbFileName(clip.name, kCardStem))).isFile();
+    const QString src = hasCopy ? assets.thumbHref(clip.name, kCardStem) : full;
+    return "<a class='overview' href='" + h(full) + "' target='_blank' rel='noopener' title='Open the full overview in a new tab'>"
+        "<img loading='lazy' alt='Annotated clip overview' src='" + h(src) + "'></a>";
 }
 
-void writeClipEvidenceSummary(QTextStream& out, const Assets& assets, const Clip& clip)
+// The animated preview takes the overview's place while it plays.
+QString gifSource(const Assets& assets, const Clip& clip)
 {
-    const QDir clipDir(QDir(assets.watchRoot).filePath(clip.path));
-    const QString serRel = clip.path + "/event.ser";
+    const QString rel = clip.path + "/04_event_preview.gif";
+    if (!assets.exists(rel)) return {};
+    return "<span hidden class='gifSrc' data-src='" + h(assets.fileHref(rel)) + "'></span>";
+}
+
+constexpr auto kGifButton = "<button class='gifToggle' type='button' aria-pressed='false' "
+                            "title='Play the animated preview in place of the overview'>▶ Play GIF</button>";
+
+QString factsHtml(const Event& event)
+{
+    QString out = "<p class='facts'>";
+    if (event.flashViews.isEmpty()) out += badge(event.description.group);
+    else if (event.flashViews.contains("moving")) out += "<span class='badge moving'>Moving object</span>";
+    return out + h(event.description.facts) + "</p>";
+}
+
+QString tagsHtml(const Event& event)
+{
+    QString out;
+    for (const auto& tag : event.tags.mid(1))
+    {
+        if (!event.flashViews.isEmpty() && tag == "moving track") continue;
+        out += "<span class='tag'>" + h(tag) + "</span> ";
+    }
+    return out.isEmpty() ? out : "<div class='tagline'>" + out + "</div>";
+}
+
+QString titleOf(const Clip& clip)
+{
+    return timeOf(clip).isEmpty() ? clip.name : readableTime(timeOf(clip));
+}
+
+// Frames, span, completeness and SER size of one clip.
+QStringList recordingFacts(const Assets& assets, const Clip& clip, bool withSplit)
+{
     const QString frames = clip.frameCount > 0 ? QString::number(clip.frameCount) + (clip.frameCount == 1 ? " frame" : " frames")
         : QStringLiteral("frames unknown");
     QString span = "duration unknown";
-    if (!clip.firstFrameTime.isEmpty() && !clip.lastFrameTime.isEmpty())
-    {
-        const QDateTime first = QDateTime::fromString(clip.firstFrameTime, Qt::ISODateWithMs);
-        const QDateTime last = QDateTime::fromString(clip.lastFrameTime, Qt::ISODateWithMs);
-        if (first.isValid() && last.isValid() && last >= first)
-            span = QString::number(last.toMSecsSinceEpoch() - first.toMSecsSinceEpoch() > 0
-                ? (last.toMSecsSinceEpoch() - first.toMSecsSinceEpoch()) / 1000.0 : 0.0, 'f', 1) + " s";
-    }
+    const QDateTime first = QDateTime::fromString(clip.firstFrameTime, Qt::ISODateWithMs);
+    const QDateTime last = QDateTime::fromString(clip.lastFrameTime, Qt::ISODateWithMs);
+    if (first.isValid() && last.isValid() && last >= first)
+        span = QString::number((last.toMSecsSinceEpoch() - first.toMSecsSinceEpoch()) / 1000.0, 'f', 1) + " s";
     const QString before = clip.info.value("frames_before");
     const QString after = clip.info.value("frames_after");
-    if (!before.isEmpty() && !after.isEmpty()) span += QString(" (%1 before, %2 after)").arg(before, after);
-    QStringList details{frames, span, clip.info.value("complete") == "yes" ? "complete" : "partial"};
-    if (QFileInfo(clipDir.filePath("event.ser")).isFile())
-        details << "SER " + humanSize(QFileInfo(clipDir.filePath("event.ser")).size());
-    out << "<p class='evsum'><b>Saved:</b> clip <code>" << h(clip.name) << "</code> · " << h(details.join(" · ")) << "</p>";
+    if (withSplit && !before.isEmpty() && !after.isEmpty()) span += QString(" (%1 before, %2 after)").arg(before, after);
+    QStringList facts{frames, span, clip.info.value("complete") == "yes" ? "complete" : "partial"};
+    const QFileInfo ser(QDir(assets.watchRoot).filePath(clip.path + "/event.ser"));
+    if (withSplit && ser.isFile()) facts << "SER " + humanSize(ser.size());
+    return facts;
 }
 
-void writeClipThumbnails(QTextStream& out, const Assets& assets, const Clip& clip)
+// The triggers of one clip by trigger frame, in the order the frames first appear.
+QList<QPair<QString, QList<qsizetype>>> triggersByFrame(const Clip& clip)
+{
+    QList<QPair<QString, QList<qsizetype>>> frames;
+    for (qsizetype i = 0; i < clip.triggers.size(); ++i)
+    {
+        const QString frame = field(" " + clip.triggers[i], "trigger_frame_index");
+        auto it = std::find_if(frames.begin(), frames.end(), [&](const auto& f) { return f.first == frame; });
+        if (it == frames.end()) frames.append({frame, {i}});
+        else it->second << i;
+    }
+    return frames;
+}
+
+QString plural(qsizetype n, const QString& one, const QString& many) { return QString::number(n) + " " + (n == 1 ? one : many); }
+
+QString triggerSummary(const Assets& assets, const Clip& clip)
+{
+    if (clip.triggers.isEmpty()) return {};
+    double strongest = 0;
+    for (const QString& t : clip.triggers) strongest = std::max(strongest, field(" " + t, "peak_sigma").toDouble());
+    QString text = plural(clip.triggers.size(), "trigger", "triggers") + " on "
+        + plural(triggersByFrame(clip).size(), "frame", "frames");
+    if (strongest > 0) text += " · strongest " + QString::number(strongest, 'f', 1) + " σ";
+    const qsizetype sheets = clipSheetNames(QDir(QDir(assets.watchRoot).filePath(clip.path))).size();
+    if (sheets) text += " · " + plural(sheets, "flash worksheet", "flash worksheets");
+    return text;
+}
+
+QString quickLinks(const Assets& assets, const Clip& clip)
+{
+    const QString base = clip.path + "/";
+    const QString shown = assets.exists(base + "event.ser") ? base + "event.ser" : base + "event.txt";
+    QStringList links;
+    for (const QString& link : {openLink(assets, base + "event.ser", "open", "Open SER"), openLink(assets, shown, "show", "Show in folder"),
+             fileLink(assets, base + "event.txt", "Clip metadata")})
+        if (!link.isEmpty()) links << link.trimmed();
+    return links.isEmpty() ? QString() : "<span class='quick'>" + links.join(" · ") + "</span>";
+}
+
+QString triggerText(const Clip& clip, qsizetype i)
+{
+    const QString line = " " + clip.triggers[i];
+    QString out;
+    if (const auto label = spotTitle(clip.spotLabels.value(i)); !label.isEmpty()) out += "<b class='tag'>" + h(label) + "</b> ";
+    out += h(field(line, "trigger_time"));
+    if (const auto offset = field(line, "relative_s"); !offset.isEmpty()) out += h(" (+" + offset + " s)");
+    if (field(line, "timing_estimated") == "yes") out += " (estimated)";
+    out += " · " + h(field(line, "kind"));
+    if (const QString fall = field(line, "fall_adu"); !fall.isEmpty())
+        out += " · fall " + QString::number(fall.toDouble(), 'f', 1) + " ADU";
+    if (const QString share = field(line, "share"); !share.isEmpty())
+        out += " · share " + QString::number(share.toDouble() * 100, 'f', 1) + "%";
+    if (!field(line, "peak_sigma").isEmpty())
+        out += " · " + QString::number(field(line, "peak_sigma").toDouble()) + " σ · " + h(field(line, "bright_pixel_count"))
+            + " px at " + h(field(line, "peak"));
+    if (!field(line, "flash_score").isEmpty())
+        out += " · score " + QString::number(field(line, "flash_score").toDouble(), 'f', 2) + " · FWHM "
+            + h(field(line, "flash_fwhm_px")) + " px";
+    for (const QString& tag : artifactLabels(line)) out += " · " + h(tag);
+    if (clip.spotLabels.value(i) == "moving_track") out += "<br>Its position and time fit the moving track.";
+    if (const QString facts = field(line, "spot_facts"); !facts.isEmpty()) out += "<br>" + h(facts);
+    if (i < clip.spotLabels.size())
+        if (const auto tag = flashTag(clip, i); !tag.isEmpty()) out += "<br><b>" + h(tag) + "</b>";
+    if (const QString ctx = trigContext(line); !ctx.isEmpty()) out += "<br><span class='ctx'>" + h(ctx) + "</span>";
+    return out;
+}
+
+QString sparkSvg(const QJsonObject& spark)
+{
+    const QJsonArray values = spark.value("values").toArray();
+    double low = 0, high = 0;
+    int count = 0;
+    for (const QJsonValue& v : values)
+        if (v.isDouble()) { low = std::min(low, v.toDouble()); high = std::max(high, v.toDouble()); ++count; }
+    if (count < 3) return {};
+    const double threeSigma = spark.value("three_sigma").toDouble();
+    if (threeSigma > 0) high = std::max(high, threeSigma);
+    const double width = 360, height = 80, range = high - low > 0 ? high - low : 1;
+    const auto x = [&](qsizetype i) { return values.size() > 1 ? i * width / double(values.size() - 1) : 0.0; };
+    const auto y = [&](double v) { return height - 4 - (v - low) / range * (height - 8); };
+    QString line, path;
+    for (qsizetype i = 0; i < values.size(); ++i)
+    {
+        if (!values[i].isDouble()) { if (!line.isEmpty()) { path += "<polyline points='" + line + "'/>"; line.clear(); } continue; }
+        line += QString("%1,%2 ").arg(x(i), 0, 'f', 1).arg(y(values[i].toDouble()), 0, 'f', 1);
+    }
+    if (!line.isEmpty()) path += "<polyline points='" + line + "'/>";
+    QString svg = QString("<svg class='spark' viewBox='0 0 %1 %2' preserveAspectRatio='none' role='img' "
+                          "aria-label='Light curve in the aperture'><line class='zero' x1='0' x2='%1' y1='%3' y2='%3'/>")
+                      .arg(width).arg(height).arg(y(0), 0, 'f', 1);
+    if (threeSigma > 0)
+        svg += QString("<line class='three' x1='0' x2='%1' y1='%2' y2='%2'/>").arg(width).arg(y(threeSigma), 0, 'f', 1);
+    if (const int t = spark.value("trigger").toInt(-1); t >= 0)
+        svg += QString("<line class='tmark' x1='%1' x2='%1' y1='0' y2='%2'/>").arg(x(t), 0, 'f', 1).arg(height);
+    return svg + path + "</svg>";
+}
+
+QString fixed(const QJsonValue& v, int digits) { return v.isDouble() ? QString::number(v.toDouble(), 'f', digits) : QString(); }
+
+QString worksheetPanel(const Assets& assets, const Clip& clip, qsizetype trigger)
+{
+    const QString sheet = QString("flash-%1.html").arg(trigger + 1);
+    const QString rel = clip.path + "/" + sheet;
+    if (!assets.exists(rel)) return {};
+    const QJsonObject d = sheetDigest(assets, clip, sheet);
+    const QString href = assets.fileHref(rel);
+    QString pics;
+    const QString stem = QFileInfo(sheet).completeBaseName() + "_page";
+    if (QFileInfo(QDir(assets.thumbsDir).filePath(thumbFileName(clip.name, stem))).isFile())
+    {
+        const QString src = assets.thumbHref(clip.name, stem);
+        pics = "<a class='wsImg' href='" + h(href) + "#trigger' target='_blank' rel='noopener' title='Open the worksheet at its "
+            "trigger frame'><img loading='lazy' alt='Worksheet trigger frame with the aperture and background ring marked' src='"
+            + h(src) + "'></a>";
+        const double imageWidth = d.value("image_width").toDouble(), imageHeight = d.value("image_height").toDouble();
+        const double nativeWidth = d.value("width_px").toDouble();
+        if (imageWidth > 0 && nativeWidth > 0)
+        {
+            // The same picture, enlarged around the aperture by CSS.
+            const double scale = imageWidth / nativeWidth, zoom = 3, side = 200;
+            const double cx = d.value("x").toDouble() * scale * zoom, cy = d.value("y").toDouble() * scale * zoom;
+            pics += QString("<div class='wsZoomWrap'><div class='wsZoom' title='Around the aperture, enlarged 3×' "
+                            "style=\"background-image:url('%1');background-size:%2px %3px;background-position:%4px %5px\"></div>"
+                            "<div class='k'>Around the aperture, 3×</div></div>")
+                        .arg(h(src)).arg(imageWidth * zoom, 0, 'f', 0).arg(imageHeight * zoom, 0, 'f', 0)
+                        .arg(side / 2 - cx, 0, 'f', 0).arg(side / 2 - cy, 0, 'f', 0);
+        }
+    }
+    const auto stat = [](const QString& value, const QString& name) {
+        return "<div><strong>" + h(value.isEmpty() ? QStringLiteral("—") : value) + "</strong>" + h(name) + "</div>";
+    };
+    QString peakExcess = fixed(d.value("peak_excess_adu"), 0);
+    if (!peakExcess.isEmpty() && d.value("peak_sigma_adu").isDouble()) peakExcess += " ± " + fixed(d.value("peak_sigma_adu"), 0);
+    const int rangeFrames = d.value("range_frames").toInt();
+    QString stats = stat(d.value("peak_snr").isDouble() ? fixed(d.value("peak_snr"), 1) + " σ" : QString(), "Peak SNR (annulus)")
+        + stat(peakExcess.isEmpty() ? peakExcess : peakExcess + " ADU", "Peak excess")
+        + stat(rangeFrames ? plural(rangeFrames, "frame", "frames") : QString(), "3σ photometric range")
+        + stat(d.value("integrated_excess_adu").isDouble() ? fixed(d.value("integrated_excess_adu"), 0) + " ADU" : QString(),
+            "Integrated 3σ excess");
+    const auto fact = [](const QString& key, const QString& value, const QString& cls = {}) {
+        return "<div class='fact'><span class='k'>" + h(key) + "</span><span class='v" + (cls.isEmpty() ? QString() : " " + cls)
+            + "'>" + h(value) + "</span></div>";
+    };
+    const QString support = clip.info.value(QString("flash_support_%1").arg(trigger + 1));
+    QString facts = fact("Flash support", support.isEmpty() ? QStringLiteral("not recorded") : support, "sup " + support);
+    if (const QString reading = d.value("reading").toString(); !reading.isEmpty()) facts += fact("Neighbour frames", reading);
+    QStringList flags;
+    for (const QJsonValue& f : d.value("flags").toArray()) flags << f.toString();
+    facts += fact("Quality flags", flags.isEmpty() ? QStringLiteral("none") : flags.join(" · "), flags.isEmpty() ? QString() : "warn");
+    if (const QString lunar = d.value("lunar").toString(); !lunar.isEmpty()) facts += fact("Lunar position", lunar);
+    if (d.value("range_frames").toInt())
+        facts += fact("3σ range", "frames " + d.value("range_first_frame").toString() + " – " + d.value("range_last_frame").toString());
+    const QString channel = d.value("channel").toString();
+    QString curve;
+    if (const QString svg = sparkSvg(d.value("spark").toObject()); !svg.isEmpty())
+        curve = "<div class='wsCurve'>" + svg + "<div class='k'>Light curve in the aperture"
+            + (channel.isEmpty() || channel == "mono" ? QString() : " (" + h(channel) + " channel)")
+            + (d.value("spark").toObject().value("excess").toBool() ? ", above the pre-onset baseline" : ", background removed")
+            + ". The orange line marks the trigger frame, the dashed green one 3σ. The worksheet has every frame.</div></div>";
+    QString buttons;
+    for (const auto& [anchor, label] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"", "Open worksheet"}, {"#evidence", "Flash evidence"}, {"#lightcurve", "Light curve"},
+             {"#location", "Lunar position"}, {"#summarySection", "Measured summary"}})
+        buttons += "<a class='wsBtn' href=\"" + h(href) + QLatin1String(anchor) + "\" target=\"_blank\" rel=\"noopener\">"
+            + QLatin1String(label) + "</a>";
+    return "<div class='worksheet'><div class='wsHead'>Flash worksheet " + QString::number(trigger + 1)
+        + (channel.isEmpty() || channel == "mono" ? QString() : " · " + h(channel) + " channel") + "</div><div class='wsBody'>"
+        + (pics.isEmpty() ? QString() : "<div class='wsPics'>" + pics + "</div>") + "<div class='wsInfo'><div class='wsStats'>"
+        + stats + "</div>" + facts + "</div></div>" + curve + "<div class='wsBtns'>" + buttons + "</div></div>";
+}
+
+// The evidence sections of one clip on its event page.
+void writeClipSections(QTextStream& out, const Assets& assets, const Clip& clip, const QString& motion)
 {
     const QDir clipDir(QDir(assets.watchRoot).filePath(clip.path));
     const QString base = clip.path + "/";
-    QStringList main, more;
-    main << thumbItem(assets, clip, "00_overview", base + "00_overview.png", "Overview", "Overview preview",
-        "Open the full overview");
-    main << thumbItem(assets, clip, "01_baseline", base + "01_baseline.png", "Baseline", "Baseline preview",
-        "Open the baseline frame");
-    main << thumbItem(assets, clip, "02_event_peak", base + "02_event_peak.png", "Event peak", "Event peak preview",
-        "Open the event peak frame");
-    main << thumbItem(assets, clip, "03_diff_annotated", base + "03_diff_annotated.png", "Difference",
-        "Difference preview", "Open the annotated difference image");
+    if (clip.info.contains("meteor_result"))
+        out << "<p class='meteor'><b>Meteor filter:</b> " << h(clip.info.value("meteor_result")) << "</p>";
+    const auto frames = triggersByFrame(clip);
+
+    QStringList pictures;
+    pictures << thumbItem(assets, clip, "01_baseline", base + "01_baseline.png", "Baseline", "Baseline preview", "Open the baseline frame")
+             << thumbItem(assets, clip, "02_event_peak", base + "02_event_peak.png", "Event peak", "Event peak preview",
+                    "Open the event peak frame")
+             << thumbItem(assets, clip, "03_diff_annotated", base + "03_diff_annotated.png", "Difference", "Difference preview",
+                    "Open the annotated difference image");
     QStringList comparisons = clipDir.entryList({"comparison-*.png"}, QDir::Files, QDir::Name);
     std::sort(comparisons.begin(), comparisons.end(), [](const QString& a, const QString& b) {
         return comparisonNumber(a) < comparisonNumber(b);
     });
-    for (qsizetype i = 0; i < comparisons.size(); ++i)
+    for (const QString& file : comparisons)
     {
-        const QString file = comparisons[i];
         const QString frame = comparisonFrame(file);
-        const QString item = thumbItem(assets, clip, QFileInfo(file).completeBaseName(), base + file,
-            "Frame " + frame, "Frame " + frame + " preview", "Open the comparison image for frame " + frame);
-        if (i < kInlineComparisons) main << item; else more << item;
+        if (std::any_of(frames.begin(), frames.end(), [&](const auto& f) { return f.first == frame; })) continue;
+        pictures << thumbItem(assets, clip, QFileInfo(file).completeBaseName(), base + file, "Frame " + frame,
+            "Frame " + frame + " preview", "Open the comparison image for frame " + frame);
     }
-    main << thumbItem(assets, clip, "04_event_preview", base + "04_event_preview.gif", "Preview",
-        "Event preview thumbnail", "Open the animated preview GIF");
-    for (const QString& sheet : clipSheetNames(clipDir))
-    {
-        const QString number = sheet.section('-', 1).section('.', 0, 0);
-        main << thumbItem(assets, clip, QFileInfo(sheet).completeBaseName(), base + sheet, "Flash " + number,
-            "Flash " + number + " preview", "Open the flash candidate worksheet for trigger " + number);
-    }
-    if (main.join("").isEmpty() && more.isEmpty()) return;
-    out << "<div class='thumbs'>" << main.join("") << "</div>";
-    if (!more.isEmpty())
-        out << "<details class='moreThumbs'><summary>More frame comparisons (" << more.size()
-            << ")</summary><div class='thumbs'>" << more.join("") << "</div></details>";
-}
+    pictures << thumbItem(assets, clip, "04_event_preview", base + "04_event_preview.gif", "Preview", "Event preview thumbnail",
+        "Open the animated preview GIF");
+    pictures.removeAll(QString());
+    if (!pictures.isEmpty())
+        out << "<details class='sec' open><summary>Pictures (" << pictures.size() << ")</summary><div class='thumbs'>"
+            << pictures.join("") << "</div></details>";
 
-void writeClipLinks(QTextStream& out, const Assets& assets, const Clip& clip)
-{
-    const QDir clipDir(QDir(assets.watchRoot).filePath(clip.path));
-    const QString base = clip.path + "/";
-    const QString ser = assets.exists(base + "event.ser") ? base + "event.ser" : base + "event.txt";
-    const QString footer = fileLink(assets, base + "00_overview.png", "Overview")
-        + openLink(assets, base + "event.ser", "open", "Open SER")
-        + openLink(assets, ser, "show", "Show in folder")
-        + fileLink(assets, base + "event.txt", "Clip metadata")
-        + fileLink(assets, base + "03_diff_annotated.png", "Difference image");
-    QString sheets;
-    for (const QString& sheet : clipSheetNames(clipDir))
+    if (!clip.triggers.isEmpty())
     {
-        const QString number = sheet.section('-', 1).section('.', 0, 0);
-        const QString href = assets.fileHref(base + sheet);
-        sheets += "<span class='sheet'><a class='chip' href=\"" + h(href) + "\" target=\"_blank\" rel=\"noopener\" "
-            "title=\"Flash candidate and light curve · trigger " + h(number) + "\">" + h(number) + "</a>";
-        for (const auto& [anchor, label, tip] : std::initializer_list<std::tuple<const char*, const char*, const char*>>{
-                 {"#trigger", "trigger", "Trigger frame"}, {"#evidence", "evidence", "Flash evidence"},
-                 {"#lightcurve", "curve", "Light curve"}, {"#location", "position", "Lunar position"},
-                 {"#summarySection", "summary", "Measured summary"}})
-            sheets += "<a class='mini' href=\"" + h(href) + QLatin1String(anchor) + "\" target=\"_blank\" rel=\"noopener\" title=\"Trigger "
-                + h(number) + " · " + QLatin1String(tip) + "\">" + QLatin1String(label) + "</a>";
-        sheets += "</span>";
+        out << "<details class='sec' open><summary>Triggers &amp; evidence · " << h(triggerSummary(assets, clip)) << "</summary>";
+        for (const auto& [frame, members] : frames)
+        {
+            out << "<div class='frameBlock'><div class='frameThumb'>";
+            const QString comparison = base + "comparison-" + frame + ".png";
+            if (!frame.isEmpty() && assets.exists(comparison))
+                out << "<a href=\"" << h(assets.fileHref(comparison)) << "\" target=\"_blank\" rel=\"noopener\" title=\"Open frame "
+                    << h(frame) << " full size\"><img loading='lazy' alt='Before, during and after frame " << h(frame)
+                    << "' src=\"" << h(assets.fileHref(comparison)) << "\"></a>";
+            out << "<div class='fcap'>Frame " << h(frame.isEmpty() ? QStringLiteral("unknown") : frame) << " · "
+                << plural(members.size(), "trigger", "triggers") << "</div></div><div class='trigs'>";
+            for (const qsizetype i : members)
+                out << "<div class='trig'><div class='tnum'>Trigger " << (i + 1) << "</div><div class='ttext'>"
+                    << triggerText(clip, i) << "</div>" << worksheetPanel(assets, clip, i) << "</div>";
+            out << "</div></div>";
+        }
+        out << "</details>";
     }
-    out << "<div class='links'>";
-    if (!footer.isEmpty()) out << "<footer>" << footer << "</footer>";
-    if (!sheets.isEmpty()) out << "<div class='sheets'><span class='lbl'>Flash sheets:</span>" << sheets << "</div>";
-    out << "</div>";
-}
-
-void writeClipTriggers(QTextStream& out, const Assets& assets, const Clip& clip)
-{
-    const QDir clipDir(QDir(assets.watchRoot).filePath(clip.path));
-    out << "<details><summary>" << clip.triggers.size() << (clip.triggers.size() == 1 ? " trigger" : " triggers")
-        << " &amp; measurements</summary><ul>";
-    for (qsizetype i = 0; i < clip.triggers.size(); ++i)
-    {
-        const QString line = " " + clip.triggers[i];
-        out << "<li>";
-        if (const auto label = spotTitle(clip.spotLabels.value(i)); !label.isEmpty())
-            out << "<b class='tag'>" << h(label) << "</b> ";
-        out << h(field(line, "trigger_time"));
-        if (const auto offset = field(line, "relative_s"); !offset.isEmpty()) out << h(" (+" + offset + " s)");
-        if (field(line, "timing_estimated") == "yes") out << " (estimated)";
-        out << " · " << h(field(line, "kind"));
-        if (!field(line, "peak_sigma").isEmpty()) out << " · " << field(line, "peak_sigma").toDouble() << " σ · "
-            << h(field(line, "bright_pixel_count")) << " px at " << h(field(line, "peak"));
-        if (!field(line, "flash_score").isEmpty())
-            out << " · score " << QString::number(field(line, "flash_score").toDouble(), 'f', 2)
-                << " · FWHM " << h(field(line, "flash_fwhm_px")) << " px";
-        for (const QString& tag : artifactLabels(line)) out << " · " << h(tag);
-        if (i < clip.spotLabels.size() && clip.spotLabels[i] == "moving_track")
-            out << "<br>Its position and time fit the moving track.";
-        if (const QString facts = field(line, "spot_facts"); !facts.isEmpty()) out << "<br>" << h(facts);
-        if (i < clip.spotLabels.size())
-            if (const auto tag = flashTag(clip, i); !tag.isEmpty()) out << "<br><b>" << h(tag) << "</b>";
-        if (const QString ctx = trigContext(line); !ctx.isEmpty())
-            out << "<br><span class='ctx'>" << h(ctx) << "</span>";
-        QStringList links;
-        const QString frame = field(line, "trigger_frame_index");
-        const QString comparison = "comparison-" + frame + ".png";
-        if (!frame.isEmpty() && assets.exists(clip.path + "/" + comparison))
-            links << "<a href=\"" + h(assets.fileHref(clip.path + "/" + comparison)) + "\" target=\"_blank\" rel=\"noopener\" "
-                "title=\"Open the comparison image for frame " + h(frame) + "\">Frame " + h(frame) + " picture</a>";
-        const QString sheet = QString("flash-%1.html").arg(i + 1);
-        if (assets.exists(clip.path + "/" + sheet))
-            links << "<a href=\"" + h(assets.fileHref(clip.path + "/" + sheet)) + "#trigger\" target=\"_blank\" rel=\"noopener\" "
-                "title=\"Flash candidate worksheet, trigger frame\">Flash sheet " + QString::number(i + 1) + "</a>";
-        if (!links.isEmpty()) out << " <span class='ilinks'>· " << links.join(" · ") << "</span>";
-        out << "</li>";
-    }
-    out << "</ul></details>";
-}
-
-void writeClipFiles(QTextStream& out, const Assets& assets, const Clip& clip)
-{
-    const QDir clipDir(QDir(assets.watchRoot).filePath(clip.path));
-    if (!clipDir.exists()) return;
+    if (!motion.isEmpty()) out << motion;
+    out << "<details class='sec' open><summary>Recording · " << h(recordingFacts(assets, clip, false).join(" · "))
+        << "</summary><p class='evsum'>Clip <code>" << h(clip.name) << "</code> · " << h(recordingFacts(assets, clip, true).join(" · "))
+        << "</p></details>";
     const QStringList files = clipDir.entryList(QDir::Files, QDir::Name);
-    if (files.isEmpty()) return;
-    qint64 total = 0;
-    QStringList items;
-    for (const QString& file : files)
+    if (!files.isEmpty())
     {
-        const qint64 size = QFileInfo(clipDir.filePath(file)).size();
-        total += size;
-        items << "<li><code>" + h(file) + "</code> — " + humanSize(size) + "</li>";
+        qint64 total = 0;
+        QStringList items;
+        for (const QString& file : files)
+        {
+            const qint64 size = QFileInfo(clipDir.filePath(file)).size();
+            total += size;
+            // A recording opens through Open SER, not as a browser download.
+            const bool recording = file.endsWith(".ser", Qt::CaseInsensitive) || file.endsWith(".avi", Qt::CaseInsensitive);
+            items << "<li>" + (recording ? "<code>" + h(file) + "</code>" : fileLink(assets, base + file, file).trimmed()) + " — "
+                + humanSize(size) + "</li>";
+        }
+        out << "<details class='sec files'><summary>All files (" << files.size() << " · " << humanSize(total)
+            << ")</summary><ul class='filelist'>" << items.join("") << "</ul></details>";
     }
-    out << "<details class='files'><summary>All files (" << files.size() << " · " << humanSize(total)
-        << ")</summary><ul class='filelist'>" << items.join("") << "</ul></details>";
 }
 
-void writeClipDetails(QTextStream& out, const Assets& assets, const Clip& clip, bool includeInlineGif)
+// The fitted motion of an event, when it moved or a trigger is on its track.
+QString motionSection(const Gallery& gallery, const Event& event)
 {
-    if (clip.info.contains("meteor_result"))
-        out << "<p>" << h(clip.info.value("meteor_result")) << "</p>";
-    writeClipEvidenceSummary(out, assets, clip);
-    writeClipThumbnails(out, assets, clip);
-    writeClipLinks(out, assets, clip);
-    writeClipTriggers(out, assets, clip);
-    if (includeInlineGif) writeClipAnimation(out, assets, clip);
-    writeClipFiles(out, assets, clip);
+    QStringList onTrack;
+    qsizetype count = 0;
+    for (size_t c : event.clips)
+    {
+        const Clip& clip = clipAt(gallery, c);
+        for (qsizetype i = 0; i < clip.triggers.size(); ++i, ++count)
+            if (clip.spotLabels.value(i) == "moving_track") onTrack << QString::number(count + 1);
+    }
+    if (event.description.group != ClipGroup::Moving && onTrack.isEmpty()) return {};
+    QString body = "<p>" + h(event.description.facts) + "</p>";
+    if (event.clips.size() > 1) body += "<p>Across " + QString::number(event.clips.size()) + " clips.</p>";
+    if (!onTrack.isEmpty())
+        body += "<p>On the fitted track: " + QString(onTrack.size() == 1 ? "trigger " : "triggers ") + onTrack.join(", ") + " of "
+            + QString::number(count) + ".</p>";
+    return "<details class='sec' open><summary>Motion</summary>" + body + "</details>";
 }
+
+// The best worksheet of an event, for its card: the highest peak SNR.
+std::optional<double> bestSheetSnr(const Assets& assets, const Gallery& gallery, const Event& event)
+{
+    std::optional<double> best;
+    for (size_t c : event.clips)
+    {
+        const Clip& clip = clipAt(gallery, c);
+        for (const QString& sheet : clipSheetNames(QDir(QDir(assets.watchRoot).filePath(clip.path))))
+        {
+            const QJsonValue snr = sheetDigest(assets, clip, sheet).value("peak_snr");
+            if (snr.isDouble() && (!best || snr.toDouble() > *best)) best = snr.toDouble();
+        }
+    }
+    return best;
+}
+
+QString eventLine(const Assets& assets, const Gallery& gallery, const Event& event)
+{
+    const Clip& first = clipAt(gallery, event.clips.front());
+    QStringList parts;
+    if (event.clips.size() == 1)
+    {
+        if (const QString t = triggerSummary(assets, first); !t.isEmpty()) parts << t;
+        parts << recordingFacts(assets, first, false);
+    }
+    else
+    {
+        const Clip& last = clipAt(gallery, event.clips.back());
+        const QString end = last.triggers.isEmpty() ? QString() : field(" " + last.triggers.back(), "trigger_time");
+        parts << QString("%1 clips, %2 – %3 UTC").arg(event.clips.size()).arg(shortTime(timeOf(first)), shortTime(end));
+    }
+    if (const auto snr = bestSheetSnr(assets, gallery, event))
+        parts << "best worksheet peak " + QString::number(*snr, 'f', 1) + " σ";
+    return parts.join(" · ");
+}
+
+struct GalleryBlock
+{
+    std::optional<ClipGroup> group;
+    std::vector<size_t> shown;
+    std::vector<size_t> folded;
+};
+
+// One gallery for a lunar flash watch (strong candidates first, sensor-hit
+// events folded), or one block per group. Previous and Next follow this order.
+std::vector<GalleryBlock> galleryBlocks(const Gallery& gallery)
+{
+    std::vector<std::optional<ClipGroup>> groups;
+    if (gallery.flashReport) groups.push_back(std::nullopt);
+    else
+        for (ClipGroup group : {ClipGroup::Brief, ClipGroup::Wide, ClipGroup::Other, ClipGroup::Moving})
+            if (gallery.counts.value(group)) groups.push_back(group);
+    std::vector<GalleryBlock> blocks;
+    for (const auto& group : groups)
+    {
+        GalleryBlock block{group, {}, {}};
+        for (const SpotRank rank : {SpotRank::Strong, SpotRank::Plain, SpotRank::SensorHit})
+            for (size_t e = 0; e < gallery.events.size(); ++e)
+            {
+                const Event& ev = gallery.events[e];
+                if ((group && ev.description.group != *group) || rankOf(gallery.clips, ev.clips) != rank) continue;
+                if (rank == SpotRank::SensorHit && (group || ev.flashViews.contains("other"))) block.folded.push_back(e);
+                else block.shown.push_back(e);
+            }
+        blocks.push_back(std::move(block));
+    }
+    return blocks;
+}
+
+QString eventPageHtml(const Assets& assets, const Gallery& gallery, size_t e, const QString& nav, const QString& keys)
+{
+    const Event& event = gallery.events[e];
+    const Clip& first = clipAt(gallery, event.clips.front());
+    const Clip& shown = clipAt(gallery, event.shown);
+    QString html;
+    QTextStream out(&html);
+    const QString gif = gifSource(assets, shown);
+    out << "<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+        << "<title>" << h(titleOf(first)) << " · event</title><style>" << QString::fromUtf8(reportBaseCss)
+        << QString::fromUtf8(reportNightlyCss) << "</style><main class='eventPage'>" << nav << "<div class='evhead'>"
+        << overviewHtml(assets, shown, false) << gif << "<div class='info'><div class='row'><h1 class='evtitle'>"
+        << h(titleOf(first)) << "</h1>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(event) << tagsHtml(event)
+        << "<p class='evline'>" << h(eventLine(assets, gallery, event)) << "</p>"
+        << (event.clips.size() == 1 ? quickLinks(assets, first) : QString()) << "</div></div>";
+    const QString motion = motionSection(gallery, event);
+    if (event.clips.size() == 1)
+        writeClipSections(out, assets, first, motion);
+    else
+    {
+        out << motion;
+        for (size_t c : event.clips)
+        {
+            const Clip& clip = clipAt(gallery, c);
+            out << "<section class='clipPart'><h2>Clip at " << h(shortTime(timeOf(clip), "HH:mm:ss.zzz")) << " UTC</h2><p class='facts'>"
+                << badge(gallery.described[c].group) << h(gallery.described[c].facts) << "</p>" << quickLinks(assets, clip);
+            writeClipSections(out, assets, clip, {});
+            out << "</section>";
+        }
+    }
+    out << QString::fromUtf8(reportOpenLinksHint) << nav << "</main><script>" << QString::fromUtf8(reportCardJs) << "\n"
+        << QString::fromUtf8(reportOpenLinksJs) << "\n" << keys << "</script></html>";
+    out.flush();
+    return html;
+}
+
+} // namespace
 
 void writeFindingsIndex(QTextStream& out, const Assets& assets, const Gallery& gallery, const QString& idPrefix)
 {
@@ -745,13 +1107,13 @@ void writeFindingsIndex(QTextStream& out, const Assets& assets, const Gallery& g
     for (size_t e = 0; e < gallery.events.size(); ++e)
     {
         const Event& event = gallery.events[e];
-        const Clip& first = gallery.clips[static_cast<qsizetype>(event.clips.front())];
+        const Clip& first = clipAt(gallery, event.clips.front());
         double strongest = 0;
         int pixels = 0;
         qsizetype triggers = 0;
         for (size_t c : event.clips)
         {
-            const Clip& clip = gallery.clips[static_cast<qsizetype>(c)];
+            const Clip& clip = clipAt(gallery, c);
             for (const QString& trigger : clip.triggers)
             {
                 ++triggers;
@@ -775,93 +1137,98 @@ void writeFindingsIndex(QTextStream& out, const Assets& assets, const Gallery& g
     out << "</tbody></table></div>";
 }
 
-void writeEventCard(QTextStream& out, const Assets& assets, const Gallery& gallery, const Event& event,
-    int index, const QString& idPrefix)
+void writeEventCard(QTextStream& out, const Assets& assets, const Gallery& gallery, size_t e, const QString& idPrefix)
 {
-    const Clip& first = gallery.clips[static_cast<qsizetype>(event.clips.front())];
-    const Clip& shown = gallery.clips[static_cast<qsizetype>(event.shown)];
+    const Event& event = gallery.events[e];
+    const Clip& first = clipAt(gallery, event.clips.front());
+    const Clip& shown = clipAt(gallery, event.shown);
     ensureClipThumbnails(assets, shown);
-    const QString gifRel = shown.path + "/04_event_preview.gif";
-    const bool hasGif = assets.exists(gifRel);
-    out << "<article id='" << idPrefix << index << "' data-tags=\"" << h(event.tags.join('|')) << "\"";
+    const QString gif = gifSource(assets, shown);
+    out << "<article id='" << idPrefix << e << "' data-tags=\"" << h(event.tags.join('|')) << "\"";
     if (!event.flashViews.isEmpty()) out << " data-views='" << event.flashViews.join(' ') << "'";
-    out << ">" << pictureHtml(assets, shown);
-    if (hasGif)
-        out << "<div class='cardGif' hidden><img alt='Animated event preview' data-src='" << h(assets.fileHref(gifRel)) << "'></div>";
-    out << "<div class='body'><div class='row'><h3>" << h(timeOf(first).isEmpty() ? first.name : readableTime(timeOf(first)))
-        << "</h3>";
-    if (hasGif)
-        out << "<div class='actions'><button class='gifToggle' type='button' aria-pressed='false' title='Play or hide animated event preview'>▶ Play GIF</button></div>";
-    out << "</div><p class='facts'>";
-    if (event.flashViews.isEmpty()) out << badge(event.description.group);
-    else if (event.flashViews.contains("moving")) out << "<span class='badge moving'>Moving object</span>";
-    out << h(event.description.facts) << "</p>";
-    for (const auto& tag : event.tags.mid(1))
+    out << ">" << overviewHtml(assets, shown, true) << gif << "<div class='info'><div class='row'><h3>" << h(titleOf(first))
+        << "</h3>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(event) << tagsHtml(event)
+        << "<p class='evline'>" << h(eventLine(assets, gallery, event)) << "</p><div class='cardActions'>";
+    if (!assets.reportPath.isEmpty())
     {
-        if (!event.flashViews.isEmpty() && tag == "moving track") continue;
-        out << "<span class='tag'>" << h(tag) << "</span> ";
+        const QString page = QDir(pagesDirOf(assets)).filePath(pageFileName(e));
+        out << "<a class='detailsBtn' href=\"" << h(url(QFileInfo(assets.reportPath).absoluteDir().relativeFilePath(page)))
+            << "\" target='_blank' rel='noopener' title='All the evidence of this event, in a new tab'>Event details ↗</a>";
     }
-    if (event.clips.size() == 1)
-    {
-        writeClipDetails(out, assets, first, false);
-        out << "</div></article>";
-        return;
-    }
-    const Clip& last = gallery.clips[static_cast<qsizetype>(event.clips.back())];
-    const QString end = last.triggers.isEmpty() ? QString() : field(" " + last.triggers.back(), "trigger_time");
-    out << "<details class='clipsFold' open><summary>" << event.clips.size() << " clips, "
-        << h(shortTime(timeOf(first))) << " – " << h(shortTime(end)) << " UTC</summary><ol class='clips'>";
-    for (size_t c : event.clips)
-    {
-        const Clip& clip = gallery.clips[static_cast<qsizetype>(c)];
-        ensureClipThumbnails(assets, clip);
-        out << "<li><b>" << h(shortTime(timeOf(clip), "HH:mm:ss.zzz")) << "</b> " << badge(gallery.described[c].group)
-            << h(gallery.described[c].facts);
-        writeClipDetails(out, assets, clip);
-        out << "</li>";
-    }
-    out << "</ol></details></div></article>";
+    if (event.clips.size() == 1) out << quickLinks(assets, first);
+    out << "</div></div></article>";
 }
 
 void writeGallery(QTextStream& out, const Assets& assets, const Gallery& gallery,
     const QString& idPrefix, const QString& groupIdPrefix)
 {
-    const std::vector<ClipGroup> kGroupOrder = {ClipGroup::Brief, ClipGroup::Wide, ClipGroup::Other, ClipGroup::Moving};
     // The flash watch has one gallery, so a crossing found in a trigger
     // never appears under a contradictory "Other" group heading.
-    const auto galleryBlock = [&](std::optional<ClipGroup> group) {
-        if (group)
-            out << "<div class='groupBlock' id='" << groupIdPrefix << groupName(*group) << "'><h3 class='groupTitle'>"
-                << badge(*group) << " " << gallery.counts.value(*group) << (gallery.counts.value(*group) == 1 ? " event" : " events")
-                << "</h3><p class='hint'>" << h(groupMeaning(*group)) << "</p>";
+    for (const GalleryBlock& block : galleryBlocks(gallery))
+    {
+        if (block.group)
+            out << "<div class='groupBlock' id='" << groupIdPrefix << groupName(*block.group) << "'><h3 class='groupTitle'>"
+                << badge(*block.group) << " " << gallery.counts.value(*block.group)
+                << (gallery.counts.value(*block.group) == 1 ? " event" : " events") << "</h3><p class='hint'>"
+                << h(groupMeaning(*block.group)) << "</p>";
         out << "<div class='grid'>";
-        std::vector<size_t> folded;
-        for (const SpotRank rank : {SpotRank::Strong, SpotRank::Plain, SpotRank::SensorHit})
-        {
-            for (size_t e = 0; e < gallery.events.size(); ++e)
-            {
-                const Event& ev = gallery.events[e];
-                if ((group && ev.description.group != *group) || rankOf(gallery.clips, ev.clips) != rank) continue;
-                if (rank == SpotRank::SensorHit && (group || ev.flashViews.contains("other")))
-                    folded.push_back(e);
-                else
-                    writeEventCard(out, assets, gallery, ev, static_cast<int>(e), idPrefix);
-            }
-        }
+        for (size_t e : block.shown) writeEventCard(out, assets, gallery, e, idPrefix);
         out << "</div>";
-        if (!folded.empty())
+        if (!block.folded.empty())
         {
-            out << "<details class='folded'><summary>" << folded.size()
-                << (folded.size() == 1 ? " event looks" : " events look") << " like a sensor hit</summary>"
+            out << "<details class='folded'><summary>" << block.folded.size()
+                << (block.folded.size() == 1 ? " event looks" : " events look") << " like a sensor hit</summary>"
                 << "<p class='hint'>The trigger measurements explain each sensor warning. All recordings are kept.</p><div class='grid'>";
-            for (size_t e : folded) writeEventCard(out, assets, gallery, gallery.events[e], static_cast<int>(e), idPrefix);
+            for (size_t e : block.folded) writeEventCard(out, assets, gallery, e, idPrefix);
             out << "</div></details>";
         }
-        if (group) out << "</div>";
+        if (block.group) out << "</div>";
+    }
+}
+
+bool writeEventPages(const Assets& assets, const Gallery& gallery, QString& error)
+{
+    const QDir pages(pagesDirOf(assets));
+    if (!QDir().mkpath(pages.absolutePath())) { error = "Could not create " + QDir::toNativeSeparators(pages.absolutePath()); return false; }
+    Assets local = assets;
+    const auto folderHref = [&](const QString& folder) {
+        const QString rel = pages.relativeFilePath(folder);
+        return rel.endsWith('/') ? rel : rel + "/";
     };
-    if (gallery.flashReport) galleryBlock(std::nullopt);
-    else
-        for (ClipGroup group : kGroupOrder)
-            if (gallery.counts.value(group)) galleryBlock(group);
+    local.watchHref = folderHref(assets.watchRoot);
+    local.thumbsHref = folderHref(assets.thumbsDir);
+    std::vector<size_t> order;
+    for (const GalleryBlock& block : galleryBlocks(gallery))
+    {
+        order.insert(order.end(), block.shown.begin(), block.shown.end());
+        order.insert(order.end(), block.folded.begin(), block.folded.end());
+    }
+    const QString back = url(pages.relativeFilePath(assets.reportPath));
+    QSet<QString> written;
+    for (size_t k = 0; k < order.size(); ++k)
+    {
+        const QString prev = k > 0 ? pageFileName(order[k - 1]) : QString();
+        const QString next = k + 1 < order.size() ? pageFileName(order[k + 1]) : QString();
+        const QString nav = "<nav class='evnav'><a href=\"" + h(back) + "\">← " + h(assets.reportName) + "</a>"
+            + (prev.isEmpty() ? "<span class='off'>‹ Previous event</span>" : "<a href='" + prev + "'>‹ Previous event</a>")
+            + "<span>Event " + QString::number(k + 1) + " of " + QString::number(order.size()) + "</span>"
+            + (next.isEmpty() ? "<span class='off'>Next event ›</span>" : "<a href='" + next + "'>Next event ›</a>") + "</nav>";
+        const QString keys = "document.addEventListener('keydown',e=>{if(e.altKey||e.ctrlKey||e.metaKey||e.target.closest('input,select,textarea'))return;"
+            + (prev.isEmpty() ? QString() : "if(e.key==='ArrowLeft')location.href='" + prev + "';")
+            + (next.isEmpty() ? QString() : "if(e.key==='ArrowRight')location.href='" + next + "';") + "});";
+        const QString name = pageFileName(order[k]);
+        QSaveFile file(pages.filePath(name));
+        const QByteArray bytes = eventPageHtml(local, gallery, order[k], nav, keys).toUtf8();
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+        {
+            error = "Could not save " + QDir::toNativeSeparators(file.fileName()) + ": " + file.errorString();
+            return false;
+        }
+        written.insert(name);
+    }
+    // Event pages are derived: a page for an event that no longer exists goes.
+    for (const QString& old : pages.entryList({"event-*.html"}, QDir::Files))
+        if (!written.contains(old)) QFile::remove(pages.filePath(old));
+    return true;
 }
 } // namespace ReportCards

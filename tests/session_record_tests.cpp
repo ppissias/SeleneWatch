@@ -1243,17 +1243,19 @@ void SessionRecordTest::nightlyReportIncludesInlineAnimatedGifControls()
     QVERIFY(!html.contains("id='toggleAllGifs'"));
     QVERIFY(!html.contains("Play all GIFs"));
     QVERIFY(html.contains("class='gifToggle'"));
-    QVERIFY(html.contains("class='cardGif'"));
-    QVERIFY(html.contains("clips/20261123-010203-000/04_event_preview.gif"));
-    QVERIFY(html.contains("briefGifs.length<=20"));
-    // Clicking the card preview image or file links opens them in a new tab so
+    // Feature-88: the GIF plays in place of the card's overview.
+    QVERIFY(html.contains("<span hidden class='gifSrc' data-src='clips/20261123-010203-000/04_event_preview.gif'></span>"));
+    QVERIFY(html.contains("img.src=show?src.dataset.src:img.dataset.still;"));
+    // The overview stays until the observer plays the GIF.
+    QVERIFY(!html.contains("briefGifs"));
+    // Clicking the card's overview or file links opens them in a new tab so
     // closing the preview does not close the report.
-    QVERIFY2(html.contains("class='picture' href='clips/20261123-010203-000/00_overview.png' target='_blank' rel='noopener'")
-        || html.contains("class='strip' href='clips/20261123-010203-000/00_overview.png' target='_blank' rel='noopener'"),
+    QVERIFY2(html.contains("class='overview' href='clips/20261123-010203-000/00_overview.png' target='_blank' rel='noopener'"),
         qPrintable(html));
-    QVERIFY(html.contains("href=\"clips/20261123-010203-000/00_overview.png\" target=\"_blank\" rel=\"noopener\">Overview</a>"));
-    QVERIFY(html.contains("href=\"clips/20261123-010203-000/03_diff_annotated.png\" target=\"_blank\" rel=\"noopener\">Difference image</a>"));
     QVERIFY(html.contains("href=\"clips/20261123-010203-000/event.txt\" target=\"_blank\" rel=\"noopener\">Clip metadata</a>"));
+    const QString page = contents(QDir(watchDir).filePath("events/event-0001.html"));
+    QVERIFY(page.contains("href=\"../clips/20261123-010203-000/03_diff_annotated.png\" target=\"_blank\" rel=\"noopener\""));
+    QVERIFY(page.contains("class='gifToggle'"));
 
     // A shadows watch under events/moon labels its report for Moon (or Sun),
     // while a lunar impact-flash watch keeps "Moon watch".

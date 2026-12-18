@@ -225,61 +225,33 @@ text("caption","Trigger frame "+data.trigger_frame+" at native pixel ("+data.x+"
     data.aperture_radius_px+" px aperture; dashed cyan marks the "+data.annulus_inner_px+"–"+data.annulus_outer_px+" px background annulus. Detector onset frame "+data.onset_frame+".");
 if(!byId("image").getAttribute("src").split(",")[1]) byId("image").hidden=true;
 
+// SeleneWatch works out the light curve and its headline numbers when it
+// writes this page (flash_light_curve.cpp); the page only shows them.
+const photometry=data.photometry;
 function calculate(){
     const c=channels.indexOf(activeChannel);
-    const before=f=>!data.continuation && BigInt(f.frame)<BigInt(data.baseline_before_frame);
-    const pre=frames.filter(f=>before(f) && !f.bands[c].aperture_at_ceiling && f.bands[c].net_adu!=null);
-    const baseline=pre.length?pre.reduce((s,f)=>s+f.bands[c].net_adu,0)/pre.length:null;
-    const baseVar=pre.length?pre.reduce((s,f)=>s+f.bands[c].background_sigma_adu**2,0)/pre.length**2:0;
-    const preTemporalRms=pre.length>1
-        ?Math.sqrt(pre.reduce((s,f)=>s+(f.bands[c].net_adu-baseline)**2,0)/(pre.length-1)):null;
+    const p=photometry.channels[c];
     return frames.map((f,i)=>{
         const b=f.bands[c];
-        const flux=b.net_adu!=null && baseline!==null?b.net_adu-baseline:null;
-        const preMember=before(f) && !b.aperture_at_ceiling && b.net_adu!=null;
-        const variance=b.net_adu==null || baseline===null?null:Math.max(0,b.background_sigma_adu**2*(1-(preMember?2/pre.length:0))+baseVar);
-        const sigma=variance===null?null:Math.sqrt(variance);
-        const snr=flux!==null && sigma>0?flux/sigma:null;
         return {
             candidate_id:data.candidate_id, channel:activeChannel, frame:f.frame, source_utc:f.utc, ser_utc_ticks:f.ser_utc_ticks,
             aperture_radius_px:data.aperture_radius_px, annulus_inner_px:data.annulus_inner_px, annulus_outer_px:data.annulus_outer_px,
             x:data.x, y:data.y, ...b,
-            baseline_adu:baseline, baseline_frames:pre.length, baseline_temporal_rms_adu:preTemporalRms,
-            flash_excess_adu:flux, excess_sigma_adu:sigma, excess_snr:snr,
+            baseline_adu:p.baseline_adu, baseline_frames:p.baseline_frames, baseline_temporal_rms_adu:p.baseline_temporal_rms_adu,
+            flash_excess_adu:p.flash_excess_adu[i], excess_sigma_adu:p.excess_sigma_adu[i], excess_snr:p.excess_snr[i],
             aperture_at_edge:data.edge, test_frame:f.test, source_drops:f.source_drops,
-            gap_before:i>0 && (BigInt(f.frame)!==BigInt(frames[i-1].frame)+1n ||
-                (f.source_drops!=null && frames[i-1].source_drops!=null && f.source_drops!==frames[i-1].source_drops))
+            gap_before:photometry.gap_before[i]
         };
     });
 }
 
-// Reproducible contiguous >=3 sigma range anchored on the trigger. Never bridge a frame gap.
-function measuredRange(rows){
-    const trigger=rows.findIndex(r=>r.frame===data.trigger_frame);
-    const passes=r=>r && !r.aperture_at_edge && r.excess_sigma_adu>0 && r.flash_excess_adu>=3*r.excess_sigma_adu;
-    if(!passes(rows[trigger])) return null;
-    let first=trigger,last=trigger;
-    while(first>0 && !rows[first].gap_before && passes(rows[first-1])) --first;
-    while(last+1<rows.length && !rows[last+1].gap_before && passes(rows[last+1])) ++last;
-    return {first:rows[first],last:rows[last],firstIndex:first,lastIndex:last};
-}
-
 function candidate(rows){
-    const {frames:ignored,...metadata}=data;
-    const range=measuredRange(rows);
-    const slice=range?rows.slice(range.firstIndex,range.lastIndex+1):rows;
-    const key=rows.length && rows[0].baseline_adu!==null?"flash_excess_adu":"net_adu";
-    let peak=null,integrated=0,hasIntegrated=!!range;
-    for(const r of slice){
-        if(r[key]!=null && (!peak || r[key]>peak[key])) peak=r;
-        if(range){
-            if(r.flash_excess_adu==null) hasIntegrated=false;
-            else integrated+=r.flash_excess_adu;
-        }
-    }
-    const rangeCeiling=range?slice.some(r=>r.aperture_at_ceiling):null;
+    const {frames:ignored,photometry:stored,...metadata}=data;
+    const p=photometry.channels[channels.indexOf(activeChannel)]||{};
+    const range=p.range_first_index!=null?{first:rows[p.range_first_index],last:rows[p.range_last_index],
+        firstIndex:p.range_first_index,lastIndex:p.range_last_index}:null;
+    const peak=p.peak_index!=null?rows[p.peak_index]:null;
     const preRms=rows.length?rows[0].baseline_temporal_rms_adu:null;
-    const peakTemporalSnr=peak && peak.flash_excess_adu!=null && preRms>0?peak.flash_excess_adu/preRms:null;
     return {
         ...metadata, channel:activeChannel,
         photometric_rule:"contiguous >=3 sigma around trigger (no gap bridging)",
@@ -291,18 +263,18 @@ function candidate(rows){
         measured_first_source_utc:range?.first.source_utc??null,
         measured_last_source_utc:range?.last.source_utc??null,
         measured_frame_count:range?range.lastIndex-range.firstIndex+1:0,
-        peak_basis:range?"photometric 3-sigma interval":peak?"full clip ("+key+")":"",
+        peak_basis:p.peak_basis,
         peak_frame:peak?.frame??null,
         peak_source_utc:peak?.source_utc??null,
         peak_excess_adu:peak?.flash_excess_adu??null,
         peak_excess_sigma_adu:peak?.excess_sigma_adu??null,
         peak_snr:peak?.excess_snr??null,
-        peak_temporal_snr:peakTemporalSnr,
-        integrated_excess_adu:hasIntegrated?integrated:null,
-        range_aperture_at_ceiling:rangeCeiling,
-        any_aperture_at_ceiling:rows.some(r=>r.aperture_at_ceiling),
-        any_annulus_at_ceiling:rows.some(r=>r.annulus_at_ceiling),
-        clip_contains_gap:rows.some(r=>r.gap_before),
+        peak_temporal_snr:p.peak_temporal_snr,
+        integrated_excess_adu:p.integrated_excess_adu,
+        range_aperture_at_ceiling:p.range_aperture_at_ceiling,
+        any_aperture_at_ceiling:p.any_aperture_at_ceiling,
+        any_annulus_at_ceiling:p.any_annulus_at_ceiling,
+        clip_contains_gap:p.clip_contains_gap,
         plate_solve_service:plateSolve?(plateSolve.service||"skysolver.app/api/v1/solve/moon"):null,
         plate_solve_status:plateSolve?"solved":(solveImages?.local_solve_status??null),
         plate_solve_accuracy:plateSolve?(plateSolve.accuracy??null):null,

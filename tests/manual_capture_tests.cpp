@@ -6,6 +6,7 @@
 #include "recording/output_paths.h"
 #include "recording/clip_overview.h"
 #include "recording/flash_photometry.h"
+#include "recording/flash_light_curve.h"
 #include "recording/report_links.h"
 #include "session/session.h"
 
@@ -66,6 +67,17 @@ FramePtr flash(uint64_t n)
 QString read(const QString& path)
 {
     QFile f(path); return f.open(QIODevice::ReadOnly)?QString::fromUtf8(f.readAll()):QString{};
+}
+
+// Feature-88: the report and every event page beside it, without the pages'
+// Previous / Next bars, which stay in the same tab on purpose.
+QString readWithPages(const QString& reportPath)
+{
+    QString all = read(reportPath);
+    const QDir pages(QFileInfo(reportPath).absoluteDir().filePath("events"));
+    for (const QString& page : pages.entryList({"event-*.html"}, QDir::Files, QDir::Name))
+        all += read(pages.filePath(page)).remove(QRegularExpression("<nav class='evnav'>.*?</nav>"));
+    return all;
 }
 
 // Feature-86: every link to another page or file opens in a new tab; only
@@ -205,7 +217,7 @@ private slots:
                 "flash_support_1: " + support + "\nflash_support_2: bright\n");
             metadata.close();
             QString error;
-            return read(writeNightlyReport(dir.path(), error));
+            return readWithPages(writeNightlyReport(dir.path(), error));
         };
         const auto weak = report("weak", "no");
         QVERIFY(weak.contains("High confidence <b>0</b>"));
@@ -268,7 +280,7 @@ private slots:
             "trigger: trigger_time=2026-12-13T21:00:02.000Z peak=(130,100) peak_sigma=16 spot_label=none stabilization_state=locked shift=(30.0,0.0)\n");
         metadata.close();
         QString error;
-        const QString html = read(writeNightlyReport(dir.path(), error));
+        const QString html = readWithPages(writeNightlyReport(dir.path(), error));
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QVERIFY(html.contains("data-tags=\"other|strong candidate|looks like a sensor hit|unclassified\""));
         QVERIFY(html.contains("strong candidate</b> 2026-12-13T21:00:00.000Z"));
@@ -296,7 +308,7 @@ private slots:
         metadata.close();
         const QString original = read(metadata.fileName());
         QString error;
-        const QString html = read(writeNightlyReport(dir.path(), error));
+        const QString html = readWithPages(writeNightlyReport(dir.path(), error));
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QVERIFY(html.contains("data-views='high moving'"));
         QCOMPARE(html.count("<article id="), 1);
@@ -380,6 +392,12 @@ private slots:
         QCOMPARE(band(1,0)["net_adu"].toDouble()-band(0,0)["net_adu"].toDouble(),360.);
         QVERIFY(band(1,0)["background_sigma_adu"].toDouble()>0);
         QCOMPARE(frames[2].toObject()["frame"].toString(),"3");
+        // Feature-88: the light curve is stored with the measurements.
+        const auto stored = data["photometry"].toObject()["channels"].toArray();
+        QCOMPARE(stored.size(), 1);
+        QCOMPARE(stored[0].toObject()["baseline_frames"].toInt(), 1);
+        QCOMPARE(stored[0].toObject()["flash_excess_adu"].toArray()[1].toDouble(), 360.);
+        QVERIFY(htmlText.contains("const photometry=data.photometry;"));
 
         // A hot pixel at ceiling in the annulus must be flagged separately and sigma-clipped,
         // without flagging aperture saturation or biasing the flash excess.
@@ -435,6 +453,94 @@ private slots:
         QVERIFY(scaled["edge"].toBool());
         clip.captureSettings.target=Target::Sky;
         QVERIFY(writeFlashPhotometry(QDir(dir.path()),clip).isEmpty());
+    }
+
+    // Feature-88: the worksheet's light curve and headline numbers, worked
+    // out once in C++ and stored in the worksheet.
+    void flashLightCurveGivesTheHeadlineNumbers()
+    {
+        const auto input = [](std::vector<std::pair<qint64, double>> values, qint64 trigger, qint64 before) {
+            FlashCurveInput in;
+            in.triggerFrame = trigger;
+            in.baselineBeforeFrame = before;
+            for (const auto& [frame, net] : values)
+                in.frames.push_back({frame, "t" + QString::number(frame), std::nullopt, {{net, 2.0, false, false}}});
+            return in;
+        };
+        // Five baseline frames with mean 10, then a flash over frames 6 and 7.
+        FlashCurveInput in = input({{0, 10}, {1, 12}, {2, 8}, {3, 10}, {4, 10}, {5, 11}, {6, 110}, {7, 60}, {8, 12}, {9, 10}}, 6, 5);
+        FlashCurve curve = flashCurve(in, 0);
+        QCOMPARE(curve.baselineFrames, 5);
+        QCOMPARE(*curve.baselineAdu, 10.0);
+        QVERIFY(std::abs(*curve.baselineTemporalRmsAdu - std::sqrt(2.0)) < 1e-12);
+        // A baseline frame's own noise is part of the mean: 4 * (1 - 2/5) + 4/5.
+        QVERIFY(std::abs(*curve.excessSigmaAdu[0] - std::sqrt(3.2)) < 1e-12);
+        QVERIFY(std::abs(*curve.excessSigmaAdu[6] - std::sqrt(4.8)) < 1e-12);
+        QCOMPARE(*curve.excessAdu[6], 100.0);
+        QCOMPARE(*curve.rangeFirst, size_t(6));
+        QCOMPARE(*curve.rangeLast, size_t(7));
+        QCOMPARE(*curve.peak, size_t(6));
+        QCOMPARE(curve.peakBasis, QString("photometric 3-sigma interval"));
+        QCOMPARE(*curve.integratedExcessAdu, 150.0);
+        QVERIFY(std::abs(*curve.excessSnr[6] - 100 / std::sqrt(4.8)) < 1e-12);
+        QVERIFY(std::abs(*curve.peakTemporalSnr - 100 / std::sqrt(2.0)) < 1e-12);
+        QCOMPARE(*curve.rangeApertureAtCeiling, false);
+        QVERIFY(!curve.containsGap);
+
+        // The stored form gives the same numbers back.
+        const QJsonObject stored = flashPhotometryJson(in);
+        QCOMPARE(stored["gap_before"].toArray().size(), 10);
+        const FlashCurve back = storedFlashCurve(stored["channels"].toArray().first().toObject());
+        QCOMPARE(stored["channels"].toArray().first().toObject()["channel"].toString(), QString("mono"));
+        QCOMPARE(back.excessAdu, curve.excessAdu);
+        QCOMPARE(back.excessSigmaAdu, curve.excessSigmaAdu);
+        QCOMPARE(back.rangeFirst, curve.rangeFirst);
+        QCOMPARE(back.rangeLast, curve.rangeLast);
+        QCOMPARE(back.peak, curve.peak);
+        QCOMPARE(back.integratedExcessAdu, curve.integratedExcessAdu);
+        QCOMPARE(back.peakTemporalSnr, curve.peakTemporalSnr);
+
+        // A saturated baseline frame stays out of the baseline; one in the
+        // range is flagged.
+        in.frames[1].bands[0].apertureAtCeiling = true;
+        in.frames[7].bands[0].apertureAtCeiling = true;
+        curve = flashCurve(in, 0);
+        QCOMPARE(curve.baselineFrames, 4);
+        QCOMPARE(*curve.baselineAdu, 9.5);
+        QCOMPARE(*curve.rangeApertureAtCeiling, true);
+        QVERIFY(curve.anyApertureAtCeiling);
+
+        // The range never bridges a gap: frame 7 is missing.
+        in = input({{0, 10}, {1, 10}, {2, 10}, {3, 10}, {4, 10}, {5, 10}, {6, 110}, {8, 110}, {9, 10}}, 8, 5);
+        curve = flashCurve(in, 0);
+        QVERIFY(curve.containsGap);
+        QCOMPARE(*curve.rangeFirst, size_t(7));
+        QCOMPARE(*curve.rangeLast, size_t(7));
+        // A change in the source's dropped-frame count is a gap too.
+        in = input({{0, 10}, {1, 10}, {2, 10}, {3, 10}, {4, 10}, {5, 10}, {6, 110}, {7, 110}, {8, 10}}, 7, 5);
+        in.frames[6].sourceDrops = "0";
+        in.frames[7].sourceDrops = "2";
+        curve = flashCurve(in, 0);
+        QCOMPARE(*curve.rangeFirst, size_t(7));
+        // Below 3σ at the trigger: no range; the peak is the whole clip's.
+        in = input({{0, 10}, {1, 10}, {2, 10}, {3, 10}, {4, 10}, {5, 13}, {6, 40}}, 5, 5);
+        curve = flashCurve(in, 0);
+        QVERIFY(!curve.rangeFirst && !curve.integratedExcessAdu && !curve.rangeApertureAtCeiling);
+        QCOMPARE(*curve.peak, size_t(6));
+        QCOMPARE(curve.peakBasis, QString("full clip (flash_excess_adu)"));
+        // At the image edge there is no photometric range.
+        in = input({{0, 10}, {1, 10}, {2, 10}, {3, 10}, {4, 10}, {5, 110}}, 5, 5);
+        in.edge = true;
+        QVERIFY(!flashCurve(in, 0).rangeFirst);
+        // A continuation clip has no baseline: the peak is in background-removed counts.
+        in.edge = false;
+        in.continuation = true;
+        curve = flashCurve(in, 0);
+        QVERIFY(!curve.baselineAdu && !curve.excessAdu[5] && !curve.rangeFirst && !curve.peakTemporalSnr);
+        QCOMPARE(*curve.peak, size_t(5));
+        QCOMPARE(curve.peakBasis, QString("full clip (net_adu)"));
+        // A channel the frames lack gives nothing.
+        QVERIFY(flashCurve(in, 1).excessAdu.empty());
     }
 
     void lunarTimeLapseWatchesTheGapsAndFinishesAnOpenClip()
@@ -875,10 +981,10 @@ private slots:
         QVERIFY2(html.contains("20 triggers on 20 frames over 19.1 s, along a straight line from (1000, 100) to"),
             qPrintable(html.section("<article id='event-0'", 1).left(1500)));
         QVERIFY(html.contains("2 clips, 22:12:00 – 22:12:19 UTC"));
-        // The brief one, with its run, and its picture cut to the overview's crops.
+        // The brief one, with its run, and always its whole overview (Feature-88).
         QVERIFY(html.contains("1 trigger, 40 px in a 7 × 9 box at (540, 230), active on 2 frames over 0.033 s, strongest 55.5 σ"));
-        const OverviewLayout layout = overviewLayout(1280, 960);
-        QVERIFY(html.contains(QString("style='aspect-ratio:%1/%2'").arg(layout.crops.width()).arg(layout.crops.height())));
+        QVERIFY(html.contains("<a class='overview' href='clips/20261120-231500-000/00_overview.png' target='_blank' rel='noopener'"));
+        QVERIFY(!html.contains("aspect-ratio"));
         // Its files open through SeleneWatch, and the report stays read-only without star/follow-up state.
         QVERIFY(html.contains("<a data-open='open'") && html.contains("clips/20261120-231500-000/event.ser\">Open SER</a>"));
         QVERIFY(html.contains("<a data-open='show'"));
@@ -964,9 +1070,8 @@ private slots:
         QVERIFY(!reportLinkTarget(batchLinkTo("open", listedSer, batchDir + "/missing.json"), error));
     }
 
-    // Feature-86: a finding card shows the overview, one display thumbnail per
-    // existing evidence item, the links line, measurements with their event.txt
-    // context, and the evidence summary; every non-anchor link opens a new tab.
+    // Feature-86, reworked by Feature-88: a compact card in the report and the
+    // event's page with every evidence item; every evidence link opens a new tab.
     void reportCardsShowThumbnailsEvidenceAndNewTabLinks()
     {
         QTemporaryDir temp;
@@ -1039,62 +1144,71 @@ private slots:
         QVERIFY(html.contains("All events <b>1</b>"));
         QVERIFY(html.contains("<b>Brief</b>") || html.contains(">Brief</span>"));
         QVERIFY(html.contains("50.3"));
-        // Thumbnail row: first six comparisons inline, the rest in an expander.
-        QVERIFY(html.contains("class='thumbs'"));
-        QVERIFY(html.contains("More frame comparisons (2)"));
-        QVERIFY(html.contains("<details class='moreThumbs'>"));
-        for (const QString& file : {QString("00_overview.png"), QString("01_baseline.png"), QString("02_event_peak.png"),
-                 QString("03_diff_annotated.png"), QString("comparison-1188.png"), QString("comparison-2004.png"),
-                 QString("comparison-2005.png"), QString("comparison-2006.png"), QString("04_event_preview.gif"),
-                 QString("flash-1.html")})
+        // The card: its overview as a display copy linking the original, one
+        // summary line, the event page and the clip's own files.
+        QVERIFY(html.contains("<a class='overview' href='clips/" + clip + "/00_overview.png' target='_blank' rel='noopener'"));
+        QVERIFY(html.contains("src='thumbs/" + clip + "__00_overview_card.jpg'"));
+        QVERIFY(html.contains("1 trigger on 1 frame · strongest 50.3 σ · 1 flash worksheet · 3 frames · 0.1 s · complete"));
+        QVERIFY(html.contains("<a class='detailsBtn' href=\"events/event-0001.html\" target='_blank' rel='noopener'"));
+        for (const QString& title : {QString("Open SER"), QString("Show in folder"), QString("Clip metadata")})
+            QVERIFY2(html.contains(">" + title + "</a>"), qPrintable(title));
+        QVERIFY(!html.contains("class='thumbs'"));
+
+        // The event page holds the evidence.
+        const QString page = read(watch + "/events/event-0001.html");
+        QString evidence = page;
+        evidence.remove(QRegularExpression("<nav class='evnav'>.*?</nav>"));
+        QVERIFY2(everyPageLinkOpensInNewTab(evidence, &badLink), qPrintable(badLink));
+        QVERIFY(page.contains("<a href=\"../report.html\">← Observing report</a>"));
+        // Pictures: display thumbnails of the clip's pictures and of the
+        // comparisons that belong to no trigger.
+        QVERIFY(page.contains("Pictures (11)"));
+        for (const QString& file : {QString("01_baseline.png"), QString("02_event_peak.png"), QString("03_diff_annotated.png"),
+                 QString("comparison-2000.png"), QString("comparison-2006.png"), QString("04_event_preview.gif")})
         {
-            const QString href = "clips/" + clip + "/" + file;
+            const QString href = "../clips/" + clip + "/" + file;
             const QString thumb = clip + "__" + QFileInfo(file).completeBaseName() + ".jpg";
             const QRegularExpression linkRe("<a href=\"" + QRegularExpression::escape(href)
-                + "\" target=\"_blank\" rel=\"noopener\" title=\"[^\"]*\"><img loading=\"lazy\" src=\"thumbs/"
+                + "\" target=\"_blank\" rel=\"noopener\" title=\"[^\"]*\"><img loading=\"lazy\" src=\"../thumbs/"
                 + QRegularExpression::escape(thumb) + "\"");
-            QVERIFY2(linkRe.match(html).hasMatch(), qPrintable(file + " thumbnail link missing"));
+            QVERIFY2(linkRe.match(page).hasMatch(), qPrintable(file + " thumbnail link missing"));
         }
-        QVERIFY(html.contains("alt=\"Overview preview\""));
-        QVERIFY(html.contains("alt=\"Flash 1 preview\""));
-        // The comparison image and every worksheet section open in new tabs.
-        QVERIFY(html.contains("href=\"clips/" + clip + "/comparison-1188.png\" target=\"_blank\" rel=\"noopener\" "
-            "title=\"Open the comparison image for frame 1188\">Frame 1188 picture</a>"));
-        QVERIFY(html.contains("href=\"clips/" + clip + "/flash-1.html#trigger\" target=\"_blank\" rel=\"noopener\""));
-        for (const QString& anchor : {QString("#trigger"), QString("#evidence"), QString("#lightcurve"),
+        // The trigger frame at full size, its trigger, and its worksheet.
+        QVERIFY(page.contains("<div class='fcap'>Frame 1188 · 1 trigger</div>"));
+        QVERIFY(page.contains("<a href=\"../clips/" + clip + "/comparison-1188.png\" target=\"_blank\" rel=\"noopener\" "
+            "title=\"Open frame 1188 full size\"><img loading='lazy' alt='Before, during and after frame 1188' src=\"../clips/"
+            + clip + "/comparison-1188.png\">"));
+        QVERIFY(page.contains("<div class='wsHead'>Flash worksheet 1</div>"));
+        QVERIFY(page.contains("href='../clips/" + clip + "/flash-1.html#trigger' target='_blank' rel='noopener'"));
+        QVERIFY(page.contains("src='../thumbs/" + clip + "__flash-1_page.jpg'"));
+        QVERIFY(page.contains("<span class='v sup low'>low</span>"));
+        for (const QString& anchor : {QString(""), QString("#evidence"), QString("#lightcurve"),
                  QString("#location"), QString("#summarySection")})
-            QVERIFY2(html.contains("href=\"clips/" + clip + "/flash-1.html" + anchor + "\" target=\"_blank\" rel=\"noopener\""),
+            QVERIFY2(page.contains("href=\"../clips/" + clip + "/flash-1.html" + anchor + "\" target=\"_blank\" rel=\"noopener\""),
                 qPrintable(anchor));
-        for (const QString& title : {QString("Overview"), QString("Open SER"), QString("Show in folder"),
-                 QString("Clip metadata"), QString("Difference image")})
-            QVERIFY2(html.contains(">" + title + "</a>"), qPrintable(title));
         // Measurements carry the event.txt context.
-        QVERIFY(html.contains("threshold 12.9 σ"));
-        QVERIFY(html.contains("standard pass"));
-        QVERIFY(html.contains("stabilizer shift (-8.091,-19.131) px (locked)"));
-        QVERIFY(html.contains("mount correction: yes"));
-        // Evidence summary and file sizes.
-        QVERIFY(html.contains("<b>Saved:</b> clip <code>" + clip + "</code>"));
-        QVERIFY(html.contains("3 frames"));
-        QVERIFY(html.contains("0.1 s"));
-        QVERIFY(html.contains("(1 before, 1 after)"));
-        QVERIFY(html.contains("complete"));
-        QVERIFY(html.contains("SER 1 KB"));
-        QVERIFY(html.contains("All files ("));
-        QVERIFY(html.contains("<code>event.ser</code>"));
-        // Generated display thumbnails are small JPEGs; originals are untouched.
+        QVERIFY(page.contains("threshold 12.9 σ"));
+        QVERIFY(page.contains("standard pass"));
+        QVERIFY(page.contains("stabilizer shift (-8.091,-19.131) px (locked)"));
+        QVERIFY(page.contains("mount correction: yes"));
+        // Recording and file sizes; the SER opens through SeleneWatch, not the browser.
+        QVERIFY(page.contains("Recording · 3 frames · 0.1 s · complete"));
+        QVERIFY(page.contains("Clip <code>" + clip + "</code> · 3 frames · 0.1 s (1 before, 1 after) · complete · SER 1 KB"));
+        QVERIFY(page.contains("All files ("));
+        QVERIFY(page.contains("<li><code>event.ser</code>"));
+        QVERIFY(page.contains("href=\"../clips/" + clip + "/event.txt\" target=\"_blank\" rel=\"noopener\">event.txt</a>"));
+        // Generated display copies are JPEGs; originals are untouched.
         const QDir thumbs(watch + "/thumbs");
         QVERIFY(thumbs.exists());
-        QVERIFY(QFileInfo(thumbs.filePath(clip + "__00_overview.jpg")).size() > 0);
-        QVERIFY(QFileInfo(thumbs.filePath(clip + "__00_overview.jpg")).size() < 60000);
-        QVERIFY(QFileInfo(thumbs.filePath(clip + "__flash-1.jpg")).size() < 60000);
+        const QImage card(thumbs.filePath(clip + "__00_overview_card.jpg"));
+        QCOMPARE(card.width(), 640);
+        QCOMPARE(card.height(), 600);
+        QVERIFY(QFileInfo(thumbs.filePath(clip + "__flash-1_page.jpg")).isFile());
+        QVERIFY(QFileInfo(thumbs.filePath(clip + "__flash-1.json")).isFile());
         QVERIFY(QFileInfo(thumbs.filePath(clip + "__comparison-2006.jpg")).isFile());
-        const QImage overviewThumb(thumbs.filePath(clip + "__00_overview.jpg"));
-        QVERIFY(!overviewThumb.isNull());
-        QCOMPARE(overviewThumb.width(), 320);
-        QVERIFY(overviewThumb.height() < 120);
         for (const QString& file : thumbs.entryList({"*.jpg"}, QDir::Files))
-            QVERIFY2(QFileInfo(thumbs.filePath(file)).size() < 60000, qPrintable(file));
+            QVERIFY2(QFileInfo(thumbs.filePath(file)).size() < (file.contains("_card") || file.contains("_page") ? 200000 : 60000),
+                qPrintable(file));
         QByteArray overviewAfter;
         {
             QFile file(clipDir + "/00_overview.png");
@@ -1123,7 +1237,7 @@ private slots:
                 "during_mount_correction=yes stabilization_state=grace_hold shift=(1.500,-2.500)\n");
         }
         error.clear();
-        const QString shadowsHtml = read(writeNightlyReport(shadows, error));
+        const QString shadowsHtml = readWithPages(writeNightlyReport(shadows, error));
         QVERIFY2(!shadowsHtml.isEmpty(), qPrintable(error));
         QVERIFY(shadowsHtml.contains("<h1>Moon (or Sun) shadows watch</h1>"));
         QVERIFY(shadowsHtml.contains("<select id='filter'"));
@@ -1155,7 +1269,7 @@ private slots:
                     + " peak_sigma=25.0 bright_pixel_count=10 peak=(50,60) box=(45,55,8,8)\n");
             }
             error.clear();
-            const QString otherHtml = read(writeNightlyReport(root, error));
+            const QString otherHtml = readWithPages(writeNightlyReport(root, error));
             QVERIFY2(!otherHtml.isEmpty(), qPrintable(error));
             if (QString(mode) == "sky") QVERIFY(otherHtml.contains("<h1>Sky watch</h1>"));
             else QVERIFY(otherHtml.contains("<h1>Time-lapse transit watch</h1>"));
