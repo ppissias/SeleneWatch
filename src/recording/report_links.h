@@ -12,6 +12,8 @@
 // (and selenewatch:show?file=... to show the file in Explorer). After the
 // browser asks, Windows hands the link to `SeleneWatch.exe --open-link
 // <link>`, which opens the file with its associated program and exits.
+// Feature-89 adds selenewatch:view?file=... for SER recordings: the same
+// entry point opens SeleneWatch's own recording viewer and GIF exporter.
 //
 // Any web page can make such a link, so only what a monitoring session holds
 // or a batch scan recorded is opened:
@@ -19,9 +21,9 @@
 //   inside a watch folder (one with a candidates.txt at most three levels up).
 // - An existing SER or AVI recording listed in the batch_summary.json named by
 //   the link's optional `batch` query parameter.
-// Nothing is run and no argument is passed on.
+// View is accepted only for SER files. Nothing is run and no argument is passed on.
 
-enum class ReportLinkAction { Open, Show };
+enum class ReportLinkAction { Open, Show, View };
 
 // Validated local file target and action parsed from a selenewatch: report link.
 struct ReportLinkTarget

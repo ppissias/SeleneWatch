@@ -1,3 +1,4 @@
+#include "timelapse/clip_gif.h"
 #include "timelapse/fits_io.h"
 #include "timelapse/sky_timelapse.h"
 #include "timelapse/stack_processor.h"
@@ -439,6 +440,7 @@ private slots:
     void exportStretchLevelsComeFromTheUnsharpenedStack();
     void autoBlurMatchesBestStackSharpness();
     void resharpenSessionWritesAutoBlurSizes();
+    void clipViewerToneMappingAndGifExport();
     void sharpeningTimesOnARealStackIfGiven();
 };
 
@@ -5137,6 +5139,140 @@ void TimelapseTests::resharpenSessionWritesAutoBlurSizes()
     QVERIFY2(loadProfileJson(QDir(outDir).filePath("sharpening_profile.json"), savedSharp, savedTone, error),
         qPrintable(error));
     QVERIFY(savedSharp.matchBestBlurSize);
+}
+
+// Feature-89: raw SER frames tone-mapped with gamma and colour-preserving
+// asinh, auto stretch levels, crop/output scaling, and GIF export of a selected
+// frame range without changing the source recording.
+void TimelapseTests::clipViewerToneMappingAndGifExport()
+{
+    Frame gradient;
+    gradient.width = 16;
+    gradient.height = 8;
+    gradient.format = PixelFormat::Mono8;
+    gradient.significantBits = 8;
+    gradient.data.resize(static_cast<size_t>(gradient.width) * gradient.height);
+    for (int y = 0; y < gradient.height; ++y)
+        for (int x = 0; x < gradient.width; ++x)
+            gradient.data[static_cast<size_t>(y) * gradient.width + x] = static_cast<uint8_t>(x * 17);
+    VideoToneSettings tone;
+    tone.autoStretch = false;
+    tone.blackLevel = 0.2;
+    tone.whiteLevel = 0.8;
+    tone.stretchCurve = StretchCurve::Gamma;
+    tone.gamma = 1.0;
+    const QImage mapped = toneMapFrameToImage(gradient, tone);
+    QCOMPARE(mapped.size(), QSize(16, 8));
+    QCOMPARE(mapped.format(), QImage::Format_Grayscale8);
+    QVERIFY(std::abs(mapped.constScanLine(0)[0] - 0) <= 1);
+    QVERIFY(std::abs(mapped.constScanLine(0)[15] - 255) <= 1);
+    const int midGamma = mapped.constScanLine(0)[8];
+    tone.gamma = 2.0;
+    const QImage brighter = toneMapFrameToImage(gradient, tone);
+    QVERIFY(brighter.constScanLine(0)[8] > midGamma);
+    tone.stretchCurve = StretchCurve::Asinh;
+    tone.asinhStretch = 10.0;
+    tone.gamma = 1.0;
+    const QImage asinh = toneMapFrameToImage(gradient, tone);
+    QCOMPARE(asinh.size(), mapped.size());
+    QVERIFY(asinh != mapped);
+    // Crop in frame coordinates and scale to the requested display size.
+    tone.blackLevel = 0.0;
+    tone.whiteLevel = 1.0;
+    const QImage cropped = toneMapFrameToImage(gradient, tone, QRect(4, 2, 8, 4), QSize(32, 16));
+    QCOMPARE(cropped.size(), QSize(32, 16));
+    QVERIFY(cropped.constScanLine(0)[0] > 0);
+    double autoBlack = 0.0, autoWhite = 0.0;
+    resolveFrameAutoStretchLevels(gradient, autoBlack, autoWhite);
+    QVERIFY(autoWhite > autoBlack);
+    QVERIFY(autoBlack >= 0.0 && autoWhite <= 1.0);
+
+    // RGB frames use the colour-preserving asinh stretch.
+    Frame rgb;
+    rgb.width = 2;
+    rgb.height = 1;
+    rgb.format = PixelFormat::RGB888;
+    rgb.significantBits = 8;
+    rgb.data.resize(6);
+    rgb.data[0] = 255;
+    rgb.data[1] = 0;
+    rgb.data[2] = 0;
+    rgb.data[3] = 128;
+    rgb.data[4] = 128;
+    rgb.data[5] = 128;
+    VideoToneSettings rgbTone;
+    rgbTone.blackLevel = 0.0;
+    rgbTone.whiteLevel = 1.0;
+    rgbTone.stretchCurve = StretchCurve::Asinh;
+    rgbTone.asinhStretch = 20.0;
+    const QImage rgbMapped = toneMapFrameToImage(rgb, rgbTone);
+    QCOMPARE(rgbMapped.size(), QSize(2, 1));
+    QCOMPARE(rgbMapped.format(), QImage::Format_RGB888);
+    const uchar* rgbPixels = rgbMapped.constScanLine(0);
+    QVERIFY(rgbPixels[0] > rgbPixels[1] && rgbPixels[0] > rgbPixels[2]);
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString serPath = tmp.filePath("event.ser");
+    {
+        QFile file(serPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        Frame frame;
+        frame.width = 96;
+        frame.height = 64;
+        frame.format = PixelFormat::Mono8;
+        frame.significantBits = 8;
+        frame.data.resize(static_cast<size_t>(frame.width) * frame.height);
+        SerWriter writer(file);
+        QString writerError;
+        QVERIFY2(writer.start(frame, "TestCam", writerError, true), qPrintable(writerError));
+        const auto t0 = std::chrono::system_clock::time_point(std::chrono::seconds{1796200000});
+        for (int f = 0; f < 4; ++f)
+        {
+            frame.frameIndex = static_cast<uint64_t>(f);
+            frame.timestamp = t0 + std::chrono::seconds{f} / 5;
+            for (int y = 0; y < frame.height; ++y)
+                for (int x = 0; x < frame.width; ++x)
+                    frame.data[static_cast<size_t>(y) * frame.width + x] =
+                        static_cast<uint8_t>(std::clamp(30 + x * 2, 0, 255));
+            QVERIFY2(writer.append(frame, writerError), qPrintable(writerError));
+        }
+        QVERIFY2(writer.finish(writerError), qPrintable(writerError));
+    }
+    QFile original(serPath);
+    QVERIFY(original.open(QIODevice::ReadOnly));
+    const QByteArray originalBytes = original.readAll();
+    original.close();
+
+    const QString gifPath = tmp.filePath("clip.gif");
+    ClipGifExportOptions options;
+    options.startFrame = 1;
+    options.endFrame = 2;
+    options.fps = 5;
+    options.tone = rgbTone; // asinh curve, black 0, white 1
+    options.crop = QRect(8, 8, 40, 24);
+    options.outputSize = QSize(80, 48);
+    ClipGifExportResult result;
+    QVERIFY2(exportSerClipGif(serPath, gifPath, options, result), qPrintable(result.error));
+    QVERIFY(result.ok);
+    QCOMPARE(result.frames, 2);
+    QCOMPARE(result.size, QSize(80, 48));
+    QVERIFY(checkFileHasGifSignature(gifPath));
+    QImageReader gif(gifPath);
+    QVERIFY(gif.canRead());
+    QCOMPARE(gif.size(), QSize(80, 48));
+    QFile after(serPath);
+    QVERIFY(after.open(QIODevice::ReadOnly));
+    QCOMPARE(after.readAll(), originalBytes);
+
+    result = {};
+    QVERIFY(!exportSerClipGif(serPath, serPath, options, result));
+    QVERIFY(result.error.contains("replace the source"));
+    options.endFrame = 99;
+    result = {};
+    QVERIFY(!exportSerClipGif(serPath, tmp.filePath("bad.gif"), options, result));
+    QVERIFY(!result.error.isEmpty());
+    QVERIFY(!QFileInfo::exists(tmp.filePath("bad.gif")));
 }
 
 void TimelapseTests::sharpeningTimesOnARealStackIfGiven()

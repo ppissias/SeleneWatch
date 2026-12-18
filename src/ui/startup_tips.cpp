@@ -165,8 +165,9 @@ const std::vector<StartupTip>& allStartupTips()
             "Morning review with the nightly report",
             "Every Monitoring session writes an offline <code>report.html</code> (reopen via <b>Results &rarr; Open "
             "last nightly report</b>). It groups events by measurement (<b>brief</b>, <b>moving</b>, <b>wide</b>, "
-            "<b>other</b>), merges multi-clip crossings, plays animated preview GIFs inline, and opens the raw "
-            "<code>event.ser</code> directly in your SER player.",
+            "<b>other</b>), merges multi-clip crossings, plays animated preview GIFs inline, opens the raw "
+            "<code>event.ser</code> directly in your SER player or in SeleneWatch's viewer (stretch, zoom, crop and "
+            "animated GIF export), and has <b>Open in SeleneWatch</b> beside <b>Open SER</b>.",
             kSectionReport
         },
         {

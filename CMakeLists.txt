@@ -74,6 +74,7 @@ add_library(selenewatch_core STATIC
     src/guiding/calibrator.cpp src/guiding/guide_controller.cpp
     src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_processor.cpp
     src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp
+    src/timelapse/clip_gif.cpp
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
     src/settings/plate_solve_settings.cpp src/settings/site_settings.cpp
     src/session/processing_monitor.cpp src/session/polar_sequence.cpp
@@ -256,7 +257,7 @@ add_library(selenewatch_ui STATIC
     src/ui/polar_guide_dialog.cpp src/ui/polar_guide_dialog.h
     src/ui/polar_visuals.cpp src/ui/polar_visuals.h
     src/ui/plate_solve_settings_dialog.cpp src/ui/plate_solve_settings_dialog.h
-    src/ui/resharpen_dialog.h src/ui/resharpen_dialog.cpp src/ui/manual_dialog.h src/ui/manual_dialog.cpp
+    src/ui/resharpen_dialog.h src/ui/resharpen_dialog.cpp src/ui/clip_viewer_dialog.h src/ui/clip_viewer_dialog.cpp src/ui/manual_dialog.h src/ui/manual_dialog.cpp
     src/ui/startup_tips.h src/ui/startup_tips.cpp src/ui/tips_dialog.h src/ui/tips_dialog.cpp
     src/ui/release_checker.h src/ui/release_checker.cpp
     src/ui/remote_status_dialog.h src/ui/remote_status_dialog.cpp src/ui/mainwindow_remote.cpp
@@ -265,6 +266,7 @@ add_library(selenewatch_ui STATIC
     src/ui/widgets/collapsible_section.h src/ui/widgets/collapsible_section.cpp
     src/ui/widgets/timelapse_stack_strip.h src/ui/widgets/timelapse_stack_strip.cpp
     src/ui/widgets/stack_quality_plot.h src/ui/widgets/stack_quality_plot.cpp
+    src/ui/widgets/clip_timeline.h src/ui/widgets/clip_timeline.cpp
     src/ui/widgets/control_help.h src/ui/widgets/control_help.cpp src/ui/widgets/readout_label.h src/ui/widgets/readout_label.cpp
     src/ui/widgets/theme.h src/ui/widgets/theme.cpp
     src/ui/widgets/workspace_mode.h src/ui/widgets/workspace_mode.cpp

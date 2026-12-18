@@ -981,6 +981,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
             out << "<li>" << h(when) << " · " << h(r.info.value("started_by"))
                 << " · " << h(r.info.value("frames_written", "unknown")) << " frames · "
                 << (r.info.value("complete") == "yes" ? "complete" : "partial") << " "
+                << openLink(root, r.path + "/recording.ser", "view", "Open in SeleneWatch")
                 << openLink(root, r.path + "/recording.ser", "open", "Open SER") << openLink(root, r.path + "/recording.ser", "show", "Show in folder")
                 << link(root, r.path + "/recording.txt", "Metadata") << "</li>";
         }

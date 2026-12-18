@@ -529,8 +529,10 @@ QString fileLink(const Assets& assets, const QString& watchRelative, const QStri
 QString openLink(const Assets& assets, const QString& watchRelative, const QString& action, const QString& title)
 {
     if (!assets.exists(watchRelative)) return {};
+    if (action == "view" && !watchRelative.endsWith(".ser", Qt::CaseInsensitive)) return {};
     const QString tip = action == "show" ? "Shows the file in Explorer, through SeleneWatch. The browser asks first."
-                                         : "Opens the file with its program, through SeleneWatch. The browser asks first.";
+        : action == "view" ? "Opens the SER recording in SeleneWatch's viewer and GIF exporter. The browser asks first."
+        : "Opens the file with its program, through SeleneWatch. The browser asks first.";
     return "<a data-open='" + action + "' target=\"_blank\" rel=\"noopener\" title='" + tip + "' href=\""
         + h(assets.fileHref(watchRelative)) + "\">" + h(title) + "</a> ";
 }
@@ -753,7 +755,8 @@ QString quickLinks(const Assets& assets, const Clip& clip)
     const QString base = clip.path + "/";
     const QString shown = assets.exists(base + "event.ser") ? base + "event.ser" : base + "event.txt";
     QStringList links;
-    for (const QString& link : {openLink(assets, base + "event.ser", "open", "Open SER"), openLink(assets, shown, "show", "Show in folder"),
+    for (const QString& link : {openLink(assets, base + "event.ser", "view", "Open in SeleneWatch"),
+             openLink(assets, base + "event.ser", "open", "Open SER"), openLink(assets, shown, "show", "Show in folder"),
              fileLink(assets, base + "event.txt", "Clip metadata")})
         if (!link.isEmpty()) links << link.trimmed();
     return links.isEmpty() ? QString() : "<span class='quick'>" + links.join(" · ") + "</span>";

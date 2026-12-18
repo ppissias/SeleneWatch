@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "ui/clip_viewer_dialog.h"
 #include "recording/nightly_report.h"
 #include <QtCore/QDebug>
 #include "recording/output_paths.h"
@@ -44,29 +45,10 @@ int openReportLink(const QString& link)
     return 1;
 }
 
-} // namespace
-
-int main(int argc, char *argv[])
+// Sets the Qt application identity, portable settings mode and saved UI theme
+// for GUI runs (the main window and the report-linked recording viewer).
+QString configureUiApplication()
 {
-    QApplication app(argc, argv);
-    const QStringList args = app.arguments();
-    if (args.size() == 3 && args[1] == "--nightly-report")
-    {
-        QString error;
-        if (writeNightlyReport(args[2], error).isEmpty()) { qCritical().noquote() << error; return 1; }
-        return 0;
-    }
-    if (args.size() == 3 && args[1] == "--open-link") return openReportLink(args[2]);
-    if (args.size() == 2 && args[1] == "--check-lunar-maps")
-    {
-        QString error;
-        if (!MainWindow::verifyBundledLunarSolver(&error))
-        {
-            qCritical().noquote() << error;
-            return 1;
-        }
-        return 0;
-    }
     // These names identify the persistent Qt settings for camera, detection and display preferences.
     // SELENEWATCH_SETTINGS_NAME gives a run settings of its own: the package
     // check starts the packaged program without the observer's settings, so
@@ -74,7 +56,6 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName("SeleneWatch");
     const QString settingsName = qEnvironmentVariable("SELENEWATCH_SETTINGS_NAME");
     QCoreApplication::setApplicationName(settingsName.isEmpty() ? QString("SeleneWatch") : settingsName);
-
     // Optional portable mode: a SeleneWatch.ini file beside the executable takes
     // priority over the per-user registry store when not running isolated tests.
     if (settingsName.isEmpty())
@@ -88,6 +69,50 @@ int main(int argc, char *argv[])
     }
     migrateOutputSettings();
     applyUiTheme(loadUiTheme());
+    return settingsName;
+}
+
+} // namespace
+
+int main(int argc, char *argv[])
+{
+    QApplication app(argc, argv);
+    const QStringList args = app.arguments();
+    if (args.size() == 3 && args[1] == "--nightly-report")
+    {
+        QString error;
+        if (writeNightlyReport(args[2], error).isEmpty()) { qCritical().noquote() << error; return 1; }
+        return 0;
+    }
+    if (args.size() == 3 && args[1] == "--open-link")
+    {
+        QString error;
+        const auto target = reportLinkTarget(args[2], error);
+        if (target && target->action == ReportLinkAction::View)
+        {
+            configureUiApplication();
+            ClipViewerDialog viewer(target->path);
+            if (!viewer.isValid())
+            {
+                QMessageBox::warning(nullptr, "SeleneWatch", viewer.errorText());
+                return 1;
+            }
+            viewer.show();
+            return app.exec();
+        }
+        return openReportLink(args[2]);
+    }
+    if (args.size() == 2 && args[1] == "--check-lunar-maps")
+    {
+        QString error;
+        if (!MainWindow::verifyBundledLunarSolver(&error))
+        {
+            qCritical().noquote() << error;
+            return 1;
+        }
+        return 0;
+    }
+    const QString settingsName = configureUiApplication();
     // Feature-46: the nightly report's Open SER and Show in folder links run
     // this program. Runs with their own settings name (the package and GUI
     // checks) leave the observer's registration alone.

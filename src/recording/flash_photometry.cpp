@@ -410,14 +410,16 @@ try
                                           : (QFileInfo(folder.filePath("event.txt")).isFile() ? QStringLiteral("event.txt")
                                                                                               : QStringLiteral("event.ser"));
         const QString openSerLink = reportOpenLinkHtml("event.ser", "open", "Open SER");
+        const QString viewSerLink = QFileInfo(folder.filePath("event.ser")).isFile()
+            ? reportViewLinkHtml("event.ser") : QString();
         const QString showFolderLink = reportOpenLinkHtml(showTarget, "show", "Show in folder");
         const QString metadataLink = reportFileLinkHtml("event.txt", "Clip metadata");
-        QString fileLinks = openSerLink + showFolderLink + metadataLink;
+        QString fileLinks = viewSerLink + openSerLink + showFolderLink + metadataLink;
         if (QFileInfo(folder.filePath("00_overview.png")).isFile())
             fileLinks += reportFileLinkHtml("00_overview.png", "Overview");
         if (QFileInfo(folder.filePath("03_diff_annotated.png")).isFile())
             fileLinks += reportFileLinkHtml("03_diff_annotated.png", "Difference image");
-        QString navLinks = openSerLink + showFolderLink + metadataLink;
+        QString navLinks = viewSerLink + openSerLink + showFolderLink + metadataLink;
         navLinks += reportFileLinkHtml("../../report.html", "← Nightly report");
 
         auto html = page.readAll();

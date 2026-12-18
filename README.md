@@ -80,7 +80,7 @@ For a meteor watch, you can tick **Only keep meteors** before starting Fast sky 
 
 For a long lens on a fixed tripod, **Compensate for star drift** helps the detector follow the stars as they move. [Watching the sky](MANUAL.md#2-watching-the-sky)
 
-In the morning, a report lists the night's events. It groups them by what was measured, not by guesses: **brief** (everything in one place within a fifth of a second, such as a glint or a very short meteor), **moving** (along a straight line, such as an aircraft, a satellite or a meteor seen on several frames), **wide** (a large part of the sky at once, such as lightning) and **other**. A long aircraft crossing saved as several clips is shown as one event. Each event shows its frames, plays its animation, and opens the original video in your SER player.
+In the morning, a report lists the night's events. It groups them by what was measured, not by guesses: **brief** (everything in one place within a fifth of a second, such as a glint or a very short meteor), **moving** (along a straight line, such as an aircraft, a satellite or a meteor seen on several frames), **wide** (a large part of the sky at once, such as lightning) and **other**. A long aircraft crossing saved as several clips is shown as one event. Each event shows its frames, plays its animation, and opens the original video in your SER player or, with **Open in SeleneWatch**, in SeleneWatch's own viewer to adjust brightness and asinh stretch, zoom and pan, choose a frame range and crop, and export an animated GIF.
 
 <p align="center">
   <img src="docs/images/readme-meteor-realtime.gif" alt="A meteor captured automatically on 21 November 2026, played at its real speed" width="426">

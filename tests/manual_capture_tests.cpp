@@ -1005,6 +1005,7 @@ private slots:
         const auto make = [](const QString& path) { QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("x"); };
         make(session + "/candidates.txt");
         make(session + "/clips/20261120-221200-000/event.ser");
+        make(session + "/clips/20261120-221200-000/event.avi");
         make(session + "/clips/20261120-221200-000/run.bat");
         make(temp.filePath("elsewhere.ser"));
         const auto linkTo = [](const QString& action, const QString& path) {
@@ -1017,6 +1018,12 @@ private slots:
         QCOMPARE(ser->path, QFileInfo(session + "/clips/20261120-221200-000/event.ser").canonicalFilePath());
         const auto show = reportLinkTarget(linkTo("show", session + "/candidates.txt"), error);
         QVERIFY2(show && show->action == ReportLinkAction::Show, qPrintable(error));
+        // Feature-89: selenewatch:view opens a SER in SeleneWatch's viewer only.
+        const auto viewSer = reportLinkTarget(linkTo("view", session + "/clips/20261120-221200-000/event.ser"), error);
+        QVERIFY2(viewSer && viewSer->action == ReportLinkAction::View, qPrintable(error));
+        QCOMPARE(viewSer->path, QFileInfo(session + "/clips/20261120-221200-000/event.ser").canonicalFilePath());
+        QVERIFY(!reportLinkTarget(linkTo("view", session + "/clips/20261120-221200-000/event.avi"), error));
+        QVERIFY2(error.contains("only SER files"), qPrintable(error));
 
         QVERIFY(!reportLinkTarget(linkTo("open", session + "/clips/20261120-221200-000/run.bat"), error));
         QVERIFY2(error.contains("only SER, AVI"), qPrintable(error));
@@ -1063,6 +1070,10 @@ private slots:
         QCOMPARE(batchSer->path, QFileInfo(listedSer).canonicalFilePath());
         const auto batchAvi = reportLinkTarget(batchLinkTo("show", listedAvi, summaryPath), error);
         QVERIFY2(batchAvi && batchAvi->action == ReportLinkAction::Show, qPrintable(error));
+        const auto batchView = reportLinkTarget(batchLinkTo("view", listedSer, summaryPath), error);
+        QVERIFY2(batchView && batchView->action == ReportLinkAction::View, qPrintable(error));
+        QVERIFY(!reportLinkTarget(batchLinkTo("view", listedAvi, summaryPath), error));
+        QVERIFY2(error.contains("only SER files"), qPrintable(error));
         QVERIFY(!reportLinkTarget(batchLinkTo("open", unlistedSer, summaryPath), error));
         QVERIFY2(error.contains("listed in that batch summary"), qPrintable(error));
         QVERIFY(!reportLinkTarget(batchLinkTo("open", listedTxt, summaryPath), error));
@@ -1150,8 +1161,10 @@ private slots:
         QVERIFY(html.contains("src='thumbs/" + clip + "__00_overview_card.jpg'"));
         QVERIFY(html.contains("1 trigger on 1 frame · strongest 50.3 σ · 1 flash worksheet · 3 frames · 0.1 s · complete"));
         QVERIFY(html.contains("<a class='detailsBtn' href=\"events/event-0001.html\" target='_blank' rel='noopener'"));
-        for (const QString& title : {QString("Open SER"), QString("Show in folder"), QString("Clip metadata")})
+        for (const QString& title : {QString("Open in SeleneWatch"), QString("Open SER"), QString("Show in folder"),
+                 QString("Clip metadata")})
             QVERIFY2(html.contains(">" + title + "</a>"), qPrintable(title));
+        QVERIFY(html.contains("data-open='view'") && html.contains("href=\"clips/" + clip + "/event.ser\">Open in SeleneWatch</a>"));
         QVERIFY(!html.contains("class='thumbs'"));
 
         // The event page holds the evidence.
@@ -1195,6 +1208,7 @@ private slots:
         QVERIFY(page.contains("Recording · 3 frames · 0.1 s · complete"));
         QVERIFY(page.contains("Clip <code>" + clip + "</code> · 3 frames · 0.1 s (1 before, 1 after) · complete · SER 1 KB"));
         QVERIFY(page.contains("All files ("));
+        QVERIFY(page.contains("data-open='view'") && page.contains("href=\"../clips/" + clip + "/event.ser\">Open in SeleneWatch</a>"));
         QVERIFY(page.contains("<li><code>event.ser</code>"));
         QVERIFY(page.contains("href=\"../clips/" + clip + "/event.txt\" target=\"_blank\" rel=\"noopener\">event.txt</a>"));
         // Generated display copies are JPEGs; originals are untouched.

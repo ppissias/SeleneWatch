@@ -17,37 +17,52 @@ inline QString reportFileLinkHtml(const QString& href, const QString& title)
     return "<a href=\"" + reportUrlEncode(href) + "\" target=\"_blank\" rel=\"noopener\">" + title.toHtmlEscaped() + "</a> ";
 }
 
-// Feature-46: a link the report's script turns into selenewatch:open or
-// selenewatch:show, so the file opens in its own program instead of being
-// downloaded. Without the script it stays a plain link.
+// Feature-46: a link the report's script turns into selenewatch:open,
+// selenewatch:show or selenewatch:view, so the file opens in its own program
+// or in SeleneWatch's viewer instead of being downloaded. Without the script
+// it stays a plain link.
 inline QString reportOpenLinkHtml(const QString& href, const QString& action, const QString& title)
 {
     const QString tip = action == "show" ? "Shows the file in Explorer, through SeleneWatch. The browser asks first."
-                                         : "Opens the file with its program, through SeleneWatch. The browser asks first.";
+        : action == "view" ? "Opens the SER recording in SeleneWatch's viewer and GIF exporter. The browser asks first."
+        : "Opens the file with its program, through SeleneWatch. The browser asks first.";
     return "<a data-open='" + action + "' target=\"_blank\" rel=\"noopener\" title='" + tip + "' href=\""
         + reportUrlEncode(href) + "\">" + title.toHtmlEscaped() + "</a> ";
 }
 
-// Batch-report variant for opening or showing a source SER/AVI recording via
-// selenewatch:open/show, carrying the relative path to batch_summary.json so
+// Feature-89: an Open in SeleneWatch link. Only SER recordings can open in
+// the in-app viewer; other files get no link.
+inline QString reportViewLinkHtml(const QString& href, const QString& title = QStringLiteral("Open in SeleneWatch"))
+{
+    if (!href.endsWith(".ser", Qt::CaseInsensitive)) return {};
+    return reportOpenLinkHtml(href, "view", title);
+}
+
+// Batch-report variant for opening, showing or viewing a source SER/AVI recording via
+// selenewatch:open/show/view, carrying the relative path to batch_summary.json so
 // SeleneWatch can verify the file belongs to that batch.
 inline QString reportBatchOpenLinkHtml(const QString& localPath, const QString& batchSummaryHref,
     const QString& action, const QString& title)
 {
     const QString tip = action == "show" ? "Shows the recording in Explorer, through SeleneWatch. The browser asks first."
-                                         : "Opens the recording with its program (e.g. SER Player), through SeleneWatch. The browser asks first.";
+        : action == "view" ? "Opens the SER recording in SeleneWatch's viewer and GIF exporter. The browser asks first."
+        : "Opens the recording with its program (e.g. SER Player), through SeleneWatch. The browser asks first.";
     const QString fileUrl = QString::fromLatin1(QUrl::fromLocalFile(localPath).toEncoded());
     return "<a data-open='" + action + "' data-batch=\"" + reportUrlEncode(batchSummaryHref) + "\" target=\"_blank\" "
         "rel=\"noopener\" title='" + tip + "' href=\"" + fileUrl.toHtmlEscaped() + "\">" + title.toHtmlEscaped() + "</a> ";
 }
 
 constexpr auto reportOpenLinksHint =
-    "<p class='hint'><b>Open SER</b> and <b>Show in folder</b> go through SeleneWatch, so the file opens in its own "
-    "program instead of being downloaded. The browser asks first. They work on the computer where SeleneWatch last ran.</p>";
+    "<p class='hint'><b>Open in SeleneWatch</b> plays a SER recording inside SeleneWatch with stretch, zoom, a GIF crop "
+    "and frame range, and exports an animated GIF. <b>Open SER</b> and <b>Show in folder</b> go through SeleneWatch, so "
+    "the file opens in its own program instead of being downloaded. The browser asks first. They work on the computer "
+    "where SeleneWatch last ran.</p>";
 
 constexpr auto reportBatchOpenLinksHint =
-    "<p class='hint'><b>Open SER / Open AVI</b> and <b>Show in folder</b> go through SeleneWatch, so the recording opens in its own "
-    "program (such as SER Player) instead of being downloaded. The browser asks first. They work on the computer where SeleneWatch last ran.</p>";
+    "<p class='hint'><b>Open in SeleneWatch</b> plays a SER recording inside SeleneWatch with stretch, zoom, a GIF crop "
+    "and frame range, and exports an animated GIF. <b>Open SER / Open AVI</b> and <b>Show in folder</b> go through "
+    "SeleneWatch, so the recording opens in its own program (such as SER Player) instead of being downloaded. The "
+    "browser asks first. They work on the computer where SeleneWatch last ran.</p>";
 
 // Feature-46: SeleneWatch opens these files in their own programs.
 constexpr auto reportOpenLinksJs = R"JS(document.querySelectorAll('a[data-open]').forEach(a=>{

@@ -10,6 +10,8 @@
 #pragma warning(pop)
 #endif
 
+#include "display/preview_image.h"
+
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 
@@ -92,6 +94,70 @@ FitsImage matToFits(const cv::Mat& m, const FitsMetadata& meta = {})
         }
     }
     return img;
+}
+
+// Feature-89: converts one raw recording Frame into normalized float CV_32FC1
+// or CV_32FC3, with the same layout and Bayer demosaicing as burst frames.
+cv::Mat frameToLinearMat(const Frame& frame)
+{
+    if (!frameIsWhole(frame) || frame.significantBits < 1 || frame.significantBits > 16
+        || static_cast<int>(frame.bayer) < 0 || static_cast<int>(frame.bayer) > 4)
+        return {};
+    const int w = frame.width;
+    const int h = frame.height;
+    const int maxCode = frameMaxCode(frame);
+    if (maxCode <= 0) return {};
+    const int bitShift = frameBitShift(frame);
+    const uint8_t* data = frame.data.data();
+    if (frame.format == PixelFormat::RGB888)
+    {
+        const cv::Mat full(h, w, CV_8UC3, const_cast<uint8_t*>(data));
+        cv::Mat out;
+        full.convertTo(out, CV_32FC3, 1.0 / 255.0);
+        return out;
+    }
+    if (frame.bayer != BayerPattern::None)
+    {
+        const int code = bayerToCvRgbCode(frame.bayer);
+        if (code < 0) return {};
+        cv::Mat raw;
+        if (frame.format == PixelFormat::Mono8)
+        {
+            raw = cv::Mat(h, w, CV_8UC1, const_cast<uint8_t*>(data));
+        }
+        else
+        {
+            raw = cv::Mat(h, w, CV_16UC1);
+            const auto* src = reinterpret_cast<const uint16_t*>(data);
+            const size_t n = static_cast<size_t>(w) * h;
+            uint16_t* dst = raw.ptr<uint16_t>(0);
+            if (bitShift == 0) std::memcpy(dst, src, n * sizeof(uint16_t));
+            else
+                for (size_t i = 0; i < n; ++i) dst[i] = static_cast<uint16_t>(src[i] >> bitShift);
+        }
+        cv::Mat debayered;
+        cv::demosaicing(raw, debayered, code);
+        debayered.convertTo(debayered, CV_32FC3, 1.0 / maxCode);
+        return debayered;
+    }
+    if (frame.format == PixelFormat::Mono8)
+    {
+        const cv::Mat full(h, w, CV_8UC1, const_cast<uint8_t*>(data));
+        cv::Mat out;
+        full.convertTo(out, CV_32FC1, 1.0 / maxCode);
+        return out;
+    }
+    cv::Mat out(h, w, CV_32FC1);
+    const auto* src = reinterpret_cast<const uint16_t*>(data);
+    const float inv = 1.0f / static_cast<float>(maxCode);
+    for (int y = 0; y < h; ++y)
+    {
+        float* dstRow = out.ptr<float>(y);
+        const uint16_t* srcRow = src + static_cast<size_t>(y) * w;
+        for (int x = 0; x < w; ++x)
+            dstRow[x] = static_cast<float>(srcRow[x] >> bitShift) * inv;
+    }
+    return out;
 }
 
 // Converts a worker-side RawBurstFrame into normalized float CV_32FC1 or CV_32FC3
@@ -3268,6 +3334,52 @@ QImage toneMapFitsToImage(const FitsImage& image,
     scaled.convertTo(u8, image.channels == 3 ? CV_8UC3 : CV_8UC1, 255.0);
     const QImage::Format fmt = image.channels == 3 ? QImage::Format_RGB888 : QImage::Format_Grayscale8;
     QImage out(u8.cols, u8.rows, fmt);
+    const int rowBytes = u8.cols * u8.channels();
+    for (int y = 0; y < u8.rows; ++y)
+        std::memcpy(out.scanLine(y), u8.ptr<uint8_t>(y), static_cast<size_t>(rowBytes));
+    return out;
+}
+
+void resolveFrameAutoStretchLevels(const Frame& frame, double& black, double& white)
+{
+    black = 0.0;
+    white = 1.0;
+    if (!frameIsWhole(frame) || frame.significantBits < 1 || frame.significantBits > 16
+        || static_cast<int>(frame.bayer) < 0 || static_cast<int>(frame.bayer) > 4)
+        return;
+    const int maxCode = frameMaxCode(frame);
+    if (maxCode <= 0) return;
+    const AutoStretchCurve curve = computeAutoStretchCurve(frame);
+    if (!(curve.white > curve.black)) return;
+    black = std::clamp(curve.black / maxCode, 0.0, 0.98);
+    white = std::clamp(curve.white / maxCode, black + 0.01, 1.0);
+}
+
+QImage toneMapFrameToImage(const Frame& frame, const VideoToneSettings& tone,
+    const QRect& crop, QSize outputSize)
+{
+    cv::Mat linear = frameToLinearMat(frame);
+    if (linear.empty()) return {};
+    QRect view(0, 0, linear.cols, linear.rows);
+    if (crop.isValid() && !crop.isEmpty())
+    {
+        view = crop.intersected(view);
+        if (view.width() < 1 || view.height() < 1) return {};
+        linear = linear(cv::Rect(view.x(), view.y(), view.width(), view.height())).clone();
+    }
+    cv::Mat scaled = applyStretchCurve(linear, tone.blackLevel, tone.whiteLevel,
+        tone.stretchCurve, tone.gamma, tone.asinhStretch, nullptr);
+    if (outputSize.isValid() && !outputSize.isEmpty()
+        && (outputSize.width() != scaled.cols || outputSize.height() != scaled.rows))
+    {
+        cv::Mat resized;
+        cv::resize(scaled, resized, cv::Size(outputSize.width(), outputSize.height()), 0, 0, cv::INTER_LANCZOS4);
+        scaled = std::move(resized);
+    }
+    cv::Mat u8;
+    scaled.convertTo(u8, scaled.channels() == 3 ? CV_8UC3 : CV_8UC1, 255.0);
+    QImage out(u8.cols, u8.rows, u8.channels() == 3 ? QImage::Format_RGB888 : QImage::Format_Grayscale8);
+    if (out.isNull()) return {};
     const int rowBytes = u8.cols * u8.channels();
     for (int y = 0; y < u8.rows; ++y)
         std::memcpy(out.scanLine(y), u8.ptr<uint8_t>(y), static_cast<size_t>(rowBytes));

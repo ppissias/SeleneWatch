@@ -85,6 +85,7 @@ std::optional<ReportLinkTarget> reportLinkTarget(const QString& text, QString& e
     ReportLinkTarget target;
     if (link.path() == "open") target.action = ReportLinkAction::Open;
     else if (link.path() == "show") target.action = ReportLinkAction::Show;
+    else if (link.path() == "view") target.action = ReportLinkAction::View;
     else
     {
         error = QString("A report link cannot ask for \"%1\".").arg(link.path());
@@ -109,6 +110,12 @@ std::optional<ReportLinkTarget> reportLinkTarget(const QString& text, QString& e
     if (!kTypes.contains(suffix))
     {
         error = "From a report, SeleneWatch opens only SER, AVI, PNG, GIF, JPEG, MP4 and text files, not "
+            + QDir::toNativeSeparators(target.path);
+        return std::nullopt;
+    }
+    if (target.action == ReportLinkAction::View && suffix != "ser")
+    {
+        error = "SeleneWatch's recording viewer opens only SER files, not "
             + QDir::toNativeSeparators(target.path);
         return std::nullopt;
     }

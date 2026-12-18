@@ -265,6 +265,22 @@ struct VideoExportFraming
     const VideoToneSettings* toneOpts = nullptr,
     const VideoExportFraming* framing = nullptr);
 
+// Feature-89: tone-maps one raw recording Frame (mono, RGB or Bayer) into an
+// 8-bit display image, applying the normalized black/white levels, stretch
+// curve (Gamma or colour-preserving Lupton Asinh) and gamma or asinh factor
+// from tone. crop is in frame pixels (empty = whole frame); outputSize, when
+// valid, scales the cropped result with Lanczos. Returns Grayscale8 for mono
+// frames and RGB888 for colour or Bayer frames. Brightness levelling and
+// dual-region masking are not used; auto stretch levels are resolved by the
+// caller (see resolveFrameAutoStretchLevels).
+[[nodiscard]] QImage toneMapFrameToImage(const Frame& frame, const VideoToneSettings& tone,
+    const QRect& crop = {}, QSize outputSize = {});
+
+// Feature-89: normalized [0, 1] black and white levels for a recording Frame
+// from the robust 0.1–99.9% sample range (the same sampling as the display
+// auto-stretch); returns 0 and 1 for an invalid frame.
+void resolveFrameAutoStretchLevels(const Frame& frame, double& black, double& white);
+
 // Converts a linear float FitsImage into a lossless Frame for SER export
 // (Mono16 16-bit for mono stacks, RGB888 for colour stacks), sharing the same
 // crop, brightness levelling, and stretch options as toneMapFitsToImage. When

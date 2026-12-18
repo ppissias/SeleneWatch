@@ -1,0 +1,785 @@
+#include "ui/clip_viewer_dialog.h"
+
+#include "recording/ser_reader.h"
+#include "timelapse/clip_gif.h"
+#include "timelapse/stack_processor.h"
+#include "ui/preview_widget.h"
+#include "ui/widgets/clip_timeline.h"
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
+#include <QtCore/QDir>
+#include <QtCore/QEventLoop>
+#include <QtCore/QFileInfo>
+#include <QtCore/QSignalBlocker>
+#include <QtCore/QTimer>
+#include <QtGui/QCloseEvent>
+#include <QtGui/QColor>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QCheckBox>
+#include <QtWidgets/QComboBox>
+#include <QtWidgets/QDoubleSpinBox>
+#include <QtWidgets/QFileDialog>
+#include <QtWidgets/QFormLayout>
+#include <QtWidgets/QFrame>
+#include <QtWidgets/QGroupBox>
+#include <QtWidgets/QHBoxLayout>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QScrollArea>
+#include <QtWidgets/QSlider>
+#include <QtWidgets/QSpinBox>
+#include <QtWidgets/QToolButton>
+#include <QtWidgets/QVBoxLayout>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+
+namespace {
+
+QWidget* makeSliderRow(QWidget* parent, QDoubleSpinBox* spin, QSlider*& outSlider,
+    const QString& sliderObjectName, double sliderMin, double sliderMax, double scale)
+{
+    auto* row = new QWidget(parent);
+    auto* lay = new QHBoxLayout(row);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(6);
+    outSlider = new QSlider(Qt::Horizontal, row);
+    outSlider->setObjectName(sliderObjectName);
+    outSlider->setToolTip(spin->toolTip());
+    outSlider->setRange(static_cast<int>(std::lround(sliderMin * scale)),
+        static_cast<int>(std::lround(sliderMax * scale)));
+    outSlider->setValue(std::clamp(static_cast<int>(std::lround(spin->value() * scale)),
+        outSlider->minimum(), outSlider->maximum()));
+    spin->setMinimumWidth(84);
+    lay->addWidget(outSlider, 1);
+    lay->addWidget(spin);
+    QObject::connect(outSlider, &QSlider::valueChanged, spin, [spin, scale](int v) {
+        spin->setValue(static_cast<double>(v) / scale);
+    });
+    QObject::connect(spin, &QDoubleSpinBox::valueChanged, outSlider, [outSlider, scale](double v) {
+        const QSignalBlocker block(outSlider);
+        outSlider->setValue(std::clamp(static_cast<int>(std::lround(v * scale)),
+            outSlider->minimum(), outSlider->maximum()));
+    });
+    return row;
+}
+
+QToolButton* makeZoomButton(QWidget* parent, const QString& text, const QString& objectName,
+    const QString& tip)
+{
+    auto* button = new QToolButton(parent);
+    button->setObjectName(objectName);
+    button->setText(text);
+    button->setCheckable(true);
+    button->setToolTip(tip);
+    return button;
+}
+
+} // namespace
+
+ClipViewerDialog::ClipViewerDialog(const QString& serPath, QWidget* parent)
+    : QDialog(parent), serPath_(QFileInfo(serPath).absoluteFilePath()), playTimer_(new QTimer(this))
+{
+    setWindowTitle(QString("Recording viewer — %1").arg(QFileInfo(serPath_).fileName()));
+    setSizeGripEnabled(true);
+    resize(1180, 780);
+    buildUi();
+    connect(playTimer_, &QTimer::timeout, this, &ClipViewerDialog::advancePlayback);
+    openRecording();
+}
+
+ClipViewerDialog::~ClipViewerDialog() = default;
+
+void ClipViewerDialog::closeEvent(QCloseEvent* event)
+{
+    stopPlayback();
+    QDialog::closeEvent(event);
+}
+
+void ClipViewerDialog::buildUi()
+{
+    auto* outer = new QHBoxLayout(this);
+    outer->setContentsMargins(10, 10, 10, 10);
+    outer->setSpacing(10);
+
+    auto* leftWidget = new QWidget(this);
+    auto* left = new QVBoxLayout(leftWidget);
+    left->setContentsMargins(0, 0, 0, 0);
+    left->setSpacing(6);
+
+    auto* zoomRow = new QHBoxLayout();
+    zoomRow->setContentsMargins(0, 0, 0, 0);
+    zoomRow->setSpacing(6);
+    fitBtn_ = makeZoomButton(leftWidget, "Fit", "clipViewerFit", "Fit the recording to the preview.");
+    zoom100Btn_ = makeZoomButton(leftWidget, "100%", "clipViewerZoom100", "Show the recording at 100% (one image pixel per screen pixel).");
+    zoom200Btn_ = makeZoomButton(leftWidget, "200%", "clipViewerZoom200", "Show the recording at 200%.");
+    zoom400Btn_ = makeZoomButton(leftWidget, "400%", "clipViewerZoom400", "Show the recording at 400%.");
+    zoomLabel_ = new QLabel("Zoom: Fit", leftWidget);
+    zoomLabel_->setObjectName("clipViewerZoomLabel");
+    zoomRow->addWidget(fitBtn_);
+    zoomRow->addWidget(zoom100Btn_);
+    zoomRow->addWidget(zoom200Btn_);
+    zoomRow->addWidget(zoom400Btn_);
+    zoomRow->addWidget(zoomLabel_);
+    auto* panHint = new QLabel("Mouse wheel: zoom · Drag: pan", leftWidget);
+    panHint->setStyleSheet("color: #888888; font-size: 11px;");
+    zoomRow->addWidget(panHint);
+    zoomRow->addStretch(1);
+    left->addLayout(zoomRow);
+
+    preview_ = new PreviewWidget(leftWidget);
+    preview_->setObjectName("clipViewerPreview");
+    preview_->setMinimumSize(420, 300);
+    preview_->setPixelSelectionEnabled(false);
+    preview_->setShowGuidingLock(false);
+    preview_->setDragMode(PreviewWidget::DragMode::Pan);
+    preview_->setEmptyText("No SER recording loaded");
+    left->addWidget(preview_, 1);
+
+    auto* playRow = new QHBoxLayout();
+    playRow->setContentsMargins(0, 0, 0, 0);
+    playRow->setSpacing(6);
+    playBtn_ = new QPushButton("▶ Play", leftWidget);
+    playBtn_->setObjectName("clipViewerPlay");
+    playBtn_->setToolTip("Play or pause the recording. Playback loops inside the selected frame range when Loop selected frames is ticked.");
+    prevBtn_ = new QToolButton(leftWidget);
+    prevBtn_->setObjectName("clipViewerPrev");
+    prevBtn_->setText("◀");
+    prevBtn_->setToolTip("Step back one frame.");
+    nextBtn_ = new QToolButton(leftWidget);
+    nextBtn_->setObjectName("clipViewerNext");
+    nextBtn_->setText("▶");
+    nextBtn_->setToolTip("Step forward one frame.");
+    loopRange_ = new QCheckBox("Loop selected frames", leftWidget);
+    loopRange_->setObjectName("clipViewerLoopRange");
+    loopRange_->setChecked(true);
+    loopRange_->setToolTip("While playing, repeat the selected Start frame to End frame range.");
+    frameLabel_ = new QLabel("Frame —", leftWidget);
+    frameLabel_->setObjectName("clipViewerFrameLabel");
+    playRow->addWidget(playBtn_);
+    playRow->addWidget(prevBtn_);
+    playRow->addWidget(nextBtn_);
+    playRow->addWidget(loopRange_);
+    playRow->addStretch(1);
+    playRow->addWidget(frameLabel_);
+    left->addLayout(playRow);
+
+    timeline_ = new ClipTimeline(leftWidget);
+    timeline_->setObjectName("clipViewerTimeline");
+    left->addWidget(timeline_);
+
+    auto* rangeRow = new QHBoxLayout();
+    rangeRow->setContentsMargins(0, 0, 0, 0);
+    rangeRow->setSpacing(6);
+    rangeRow->addWidget(new QLabel("Start frame", leftWidget));
+    startSpin_ = new QSpinBox(leftWidget);
+    startSpin_->setObjectName("clipViewerStartSpin");
+    startSpin_->setToolTip("First frame included in the GIF export (1-based position in the recording).");
+    startSpin_->setRange(1, 1);
+    rangeRow->addWidget(startSpin_);
+    setStartBtn_ = new QToolButton(leftWidget);
+    setStartBtn_->setObjectName("clipViewerSetStart");
+    setStartBtn_->setText("Set start");
+    setStartBtn_->setToolTip("Set the GIF start frame to the frame shown.");
+    rangeRow->addWidget(setStartBtn_);
+    rangeRow->addSpacing(12);
+    rangeRow->addWidget(new QLabel("End frame", leftWidget));
+    endSpin_ = new QSpinBox(leftWidget);
+    endSpin_->setObjectName("clipViewerEndSpin");
+    endSpin_->setToolTip("Last frame included in the GIF export (1-based position in the recording).");
+    endSpin_->setRange(1, 1);
+    rangeRow->addWidget(endSpin_);
+    setEndBtn_ = new QToolButton(leftWidget);
+    setEndBtn_->setObjectName("clipViewerSetEnd");
+    setEndBtn_->setText("Set end");
+    setEndBtn_->setToolTip("Set the GIF end frame to the frame shown.");
+    rangeRow->addWidget(setEndBtn_);
+    rangeRow->addStretch(1);
+    left->addLayout(rangeRow);
+
+    statusLabel_ = new QLabel("", leftWidget);
+    statusLabel_->setObjectName("clipViewerStatus");
+    statusLabel_->setWordWrap(true);
+    left->addWidget(statusLabel_);
+
+    outer->addWidget(leftWidget, 1);
+
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setMinimumWidth(340);
+    scroll->setMaximumWidth(390);
+    auto* panel = new QWidget(scroll);
+    auto* controls = new QVBoxLayout(panel);
+    controls->setContentsMargins(0, 0, 0, 0);
+    controls->setSpacing(8);
+
+    infoLabel_ = new QLabel(panel);
+    infoLabel_->setObjectName("clipViewerInfo");
+    infoLabel_->setWordWrap(true);
+    controls->addWidget(infoLabel_);
+
+    auto* stretchBox = new QGroupBox("Stretch && brightness", panel);
+    auto* stretchForm = new QFormLayout(stretchBox);
+    stretchForm->setContentsMargins(8, 8, 8, 8);
+    stretchForm->setSpacing(5);
+    autoStretch_ = new QCheckBox("Auto stretch black/white", stretchBox);
+    autoStretch_->setObjectName("clipViewerAutoStretch");
+    autoStretch_->setChecked(true);
+    autoStretch_->setToolTip("Choose black and white levels automatically from the first frame's 0.1–99.9% sample range. Untick to set them yourself.");
+    stretchForm->addRow(autoStretch_);
+    blackLevel_ = new QDoubleSpinBox(stretchBox);
+    blackLevel_->setObjectName("clipViewerBlack");
+    blackLevel_->setToolTip("Normalized pixel brightness mapped to pure black (0 = black, 1 = full scale).");
+    blackLevel_->setRange(0.0, 0.98);
+    blackLevel_->setDecimals(4);
+    blackLevel_->setSingleStep(0.005);
+    blackLevel_->setValue(0.0);
+    stretchForm->addRow("Black level", makeSliderRow(stretchBox, blackLevel_, blackSlider_, "clipViewerBlackSlider", 0.0, 0.98, 1000.0));
+    whiteLevel_ = new QDoubleSpinBox(stretchBox);
+    whiteLevel_->setObjectName("clipViewerWhite");
+    whiteLevel_->setToolTip("Normalized pixel brightness mapped to pure white (0 = black, 1 = full scale).");
+    whiteLevel_->setRange(0.001, 1.0);
+    whiteLevel_->setDecimals(4);
+    whiteLevel_->setSingleStep(0.005);
+    whiteLevel_->setValue(1.0);
+    stretchForm->addRow("White level", makeSliderRow(stretchBox, whiteLevel_, whiteSlider_, "clipViewerWhiteSlider", 0.001, 1.0, 1000.0));
+    stretchCurve_ = new QComboBox(stretchBox);
+    stretchCurve_->setObjectName("clipViewerCurve");
+    stretchCurve_->addItem("Gamma", static_cast<int>(StretchCurve::Gamma));
+    stretchCurve_->addItem("Asinh (colour-preserving)", static_cast<int>(StretchCurve::Asinh));
+    stretchCurve_->setToolTip("Gamma darkens or brightens midtones around a linear curve. Asinh lifts faint detail smoothly while preserving colour ratios.");
+    stretchForm->addRow("Stretch curve", stretchCurve_);
+    gamma_ = new QDoubleSpinBox(stretchBox);
+    gamma_->setObjectName("clipViewerGamma");
+    gamma_->setToolTip("Midtone curve (1.0 = linear; above 1.0 brightens shadows and midtones, below 1.0 darkens them).");
+    gamma_->setRange(0.2, 3.5);
+    gamma_->setDecimals(2);
+    gamma_->setSingleStep(0.05);
+    gamma_->setValue(1.0);
+    gammaRow_ = makeSliderRow(stretchBox, gamma_, gammaSlider_, "clipViewerGammaSlider", 0.20, 2.50, 100.0);
+    stretchForm->addRow("Gamma", gammaRow_);
+    asinhStretch_ = new QDoubleSpinBox(stretchBox);
+    asinhStretch_->setObjectName("clipViewerAsinh");
+    asinhStretch_->setToolTip("Colour-preserving Lupton asinh stretch factor (0 = linear; higher values lift faint midtones and shadow detail without blowing out bright highlights).");
+    asinhStretch_->setRange(0.0, 1000.0);
+    asinhStretch_->setDecimals(1);
+    asinhStretch_->setSingleStep(1.0);
+    asinhStretch_->setValue(10.0);
+    asinhRow_ = makeSliderRow(stretchBox, asinhStretch_, asinhSlider_, "clipViewerAsinhSlider", 0.0, 300.0, 10.0);
+    stretchForm->addRow("Asinh stretch", asinhRow_);
+    controls->addWidget(stretchBox);
+
+    auto* gifBox = new QGroupBox("Animated GIF", panel);
+    auto* gifForm = new QFormLayout(gifBox);
+    gifForm->setContentsMargins(8, 8, 8, 8);
+    gifForm->setSpacing(5);
+    auto* cropRow = new QWidget(gifBox);
+    auto* cropLay = new QHBoxLayout(cropRow);
+    cropLay->setContentsMargins(0, 0, 0, 0);
+    cropLay->setSpacing(6);
+    drawCropBtn_ = new QToolButton(cropRow);
+    drawCropBtn_->setObjectName("clipViewerDrawCrop");
+    drawCropBtn_->setText("Draw GIF crop");
+    drawCropBtn_->setCheckable(true);
+    drawCropBtn_->setToolTip("Click, then drag a rectangle on the preview. The GIF keeps the rectangle's size on screen at the zoom you draw it.");
+    clearCropBtn_ = new QToolButton(cropRow);
+    clearCropBtn_->setObjectName("clipViewerClearCrop");
+    clearCropBtn_->setText("Clear");
+    clearCropBtn_->setEnabled(false);
+    clearCropBtn_->setToolTip("Clear the GIF crop and export the whole frame.");
+    cropLay->addWidget(drawCropBtn_);
+    cropLay->addWidget(clearCropBtn_);
+    cropLay->addStretch(1);
+    gifForm->addRow("Crop", cropRow);
+    cropStatus_ = new QLabel("No crop: the GIF uses the whole frame (up to 800 px wide).", gifBox);
+    cropStatus_->setObjectName("clipViewerCropStatus");
+    cropStatus_->setWordWrap(true);
+    cropStatus_->setStyleSheet("color: #888888; font-size: 11px;");
+    gifForm->addRow(cropStatus_);
+    gifFps_ = new QSpinBox(gifBox);
+    gifFps_->setObjectName("clipViewerGifFps");
+    gifFps_->setRange(1, 60);
+    gifFps_->setValue(10);
+    gifFps_->setSuffix(" fps");
+    gifFps_->setToolTip("Playback rate of the exported GIF.");
+    gifForm->addRow("GIF frame rate", gifFps_);
+    exportBtn_ = new QPushButton("Export GIF…", gifBox);
+    exportBtn_->setObjectName("clipViewerExportGif");
+    exportBtn_->setToolTip("Export the selected Start frame to End frame range with the current stretch and crop to a new GIF file.");
+    gifForm->addRow(exportBtn_);
+    auto* gifHint = new QLabel("Exports the selected frame range with the current stretch and crop. The SER recording is never changed.", gifBox);
+    gifHint->setWordWrap(true);
+    gifHint->setStyleSheet("color: #888888; font-size: 11px;");
+    gifForm->addRow(gifHint);
+    controls->addWidget(gifBox);
+    controls->addStretch(1);
+    scroll->setWidget(panel);
+    outer->addWidget(scroll);
+
+    connect(fitBtn_, &QToolButton::clicked, this, [this] { if (preview_) preview_->setFitToWindow(); });
+    connect(zoom100Btn_, &QToolButton::clicked, this, [this] { if (preview_) preview_->setZoom(1.0); });
+    connect(zoom200Btn_, &QToolButton::clicked, this, [this] { if (preview_) preview_->setZoom(2.0); });
+    connect(zoom400Btn_, &QToolButton::clicked, this, [this] { if (preview_) preview_->setZoom(4.0); });
+    connect(preview_, &PreviewWidget::zoomChanged, this, [this](double zoom, bool fit) {
+        updateZoomControls(zoom, fit);
+        updateCropStatus();
+    });
+    connect(preview_, &PreviewWidget::regionSelected, this, &ClipViewerDialog::onRegionSelected);
+    connect(playBtn_, &QPushButton::clicked, this, &ClipViewerDialog::playPause);
+    connect(prevBtn_, &QToolButton::clicked, this, [this] { stepFrame(-1); });
+    connect(nextBtn_, &QToolButton::clicked, this, [this] { stepFrame(1); });
+    connect(timeline_, &ClipTimeline::currentChanged, this, [this](int frame) {
+        if (!valid_) return;
+        if (frame != currentIndex_) showFrame(frame);
+    });
+    connect(timeline_, &ClipTimeline::rangeChanged, this, [this](int first, int last) {
+        rangeFirst_ = first;
+        rangeLast_ = last;
+        updateRangeControls();
+    });
+    connect(startSpin_, &QSpinBox::valueChanged, this, [this](int value) {
+        if (updatingRange_ || !timeline_ || !valid_) return;
+        const int first = std::max(0, value - 1);
+        const int last = std::max(rangeLast_, first);
+        timeline_->setRange(first, last);
+    });
+    connect(endSpin_, &QSpinBox::valueChanged, this, [this](int value) {
+        if (updatingRange_ || !timeline_ || !valid_) return;
+        const int last = std::max(0, value - 1);
+        const int first = std::min(rangeFirst_, last);
+        timeline_->setRange(first, last);
+    });
+    connect(setStartBtn_, &QToolButton::clicked, this, [this] {
+        if (!timeline_ || !valid_) return;
+        timeline_->setRange(currentIndex_, std::max(rangeLast_, currentIndex_));
+    });
+    connect(setEndBtn_, &QToolButton::clicked, this, [this] {
+        if (!timeline_ || !valid_) return;
+        timeline_->setRange(std::min(rangeFirst_, currentIndex_), currentIndex_);
+    });
+    for (QDoubleSpinBox* spin : {blackLevel_, whiteLevel_, gamma_, asinhStretch_})
+        connect(spin, &QDoubleSpinBox::valueChanged, this, [this] {
+            if (!updatingTone_) refreshToneImage();
+        });
+    connect(stretchCurve_, &QComboBox::currentIndexChanged, this, [this] {
+        if (updatingTone_) return;
+        updateToneControls();
+        refreshToneImage();
+    });
+    connect(autoStretch_, &QCheckBox::toggled, this, [this] {
+        if (updatingTone_) return;
+        updateToneControls();
+        refreshToneImage();
+    });
+    connect(drawCropBtn_, &QToolButton::toggled, this, [this] { updateDragTools(); });
+    connect(clearCropBtn_, &QToolButton::clicked, this, &ClipViewerDialog::clearCrop);
+    connect(exportBtn_, &QPushButton::clicked, this, &ClipViewerDialog::chooseGifOutput);
+}
+
+void ClipViewerDialog::setControlsEnabled(bool enabled)
+{
+    for (QWidget* w : {static_cast<QWidget*>(preview_), static_cast<QWidget*>(timeline_),
+             static_cast<QWidget*>(playBtn_), static_cast<QWidget*>(prevBtn_), static_cast<QWidget*>(nextBtn_),
+             static_cast<QWidget*>(loopRange_), static_cast<QWidget*>(startSpin_), static_cast<QWidget*>(endSpin_),
+             static_cast<QWidget*>(setStartBtn_), static_cast<QWidget*>(setEndBtn_),
+             static_cast<QWidget*>(fitBtn_), static_cast<QWidget*>(zoom100Btn_), static_cast<QWidget*>(zoom200Btn_),
+             static_cast<QWidget*>(zoom400Btn_), static_cast<QWidget*>(drawCropBtn_), static_cast<QWidget*>(clearCropBtn_),
+             static_cast<QWidget*>(autoStretch_), static_cast<QWidget*>(blackLevel_), static_cast<QWidget*>(whiteLevel_),
+             static_cast<QWidget*>(blackSlider_), static_cast<QWidget*>(whiteSlider_), static_cast<QWidget*>(stretchCurve_),
+             static_cast<QWidget*>(gamma_), static_cast<QWidget*>(asinhStretch_), static_cast<QWidget*>(gammaSlider_),
+             static_cast<QWidget*>(asinhSlider_), static_cast<QWidget*>(gifFps_), static_cast<QWidget*>(exportBtn_)})
+        if (w) w->setEnabled(enabled);
+    if (enabled)
+    {
+        updateToneControls();
+        updateCropStatus();
+    }
+}
+
+bool ClipViewerDialog::openRecording()
+{
+    const auto fail = [this](const QString& message) {
+        errorText_ = message;
+        valid_ = false;
+        if (preview_)
+        {
+            preview_->setEmptyText(message);
+            preview_->clear();
+        }
+        if (infoLabel_) infoLabel_->setText("Could not open " + QFileInfo(serPath_).fileName());
+        if (statusLabel_) statusLabel_->setText(message);
+        setControlsEnabled(false);
+        return false;
+    };
+    if (!QFileInfo(serPath_).isFile()) return fail("The SER recording was not found: " + QDir::toNativeSeparators(serPath_));
+    if (QFileInfo(serPath_).suffix().compare(QStringLiteral("ser"), Qt::CaseInsensitive) != 0)
+        return fail("The recording viewer opens only SER files.");
+    reader_ = std::make_unique<SerReader>();
+    std::string readError;
+    if (!reader_->open(std::filesystem::path(serPath_.toStdWString()), 30.0, readError))
+        return fail(QString::fromStdString(readError));
+    frameCount_ = reader_->frameCount();
+    if (frameCount_ <= 0) return fail("The SER recording has no frames.");
+    frame_.data.resize(reader_->frameBytes());
+    if (!readFrame(0)) return fail(QString("Could not read frame 1: %1").arg(errorText_));
+    resolveFrameAutoStretchLevels(frame_, autoBlack_, autoWhite_);
+    if (!(autoWhite_ > autoBlack_)) { autoBlack_ = 0.0; autoWhite_ = 1.0; }
+    sourceFps_ = 10.0;
+    if (frameCount_ > 1)
+    {
+        const double seconds = std::chrono::duration<double>(reader_->frameTime(frameCount_ - 1)
+            - reader_->frameTime(0)).count();
+        if (std::isfinite(seconds) && seconds > 0.0)
+            sourceFps_ = static_cast<double>(frameCount_ - 1) / seconds;
+    }
+    if (!std::isfinite(sourceFps_) || sourceFps_ <= 0.0) sourceFps_ = 10.0;
+    sourceFps_ = std::clamp(sourceFps_, 1.0, 60.0);
+    rangeFirst_ = 0;
+    rangeLast_ = frameCount_ - 1;
+    currentIndex_ = 0;
+    {
+        const QSignalBlocker timelineBlock(timeline_);
+        const QSignalBlocker startBlock(startSpin_);
+        const QSignalBlocker endBlock(endSpin_);
+        const QSignalBlocker fpsBlock(gifFps_);
+        timeline_->setFrameCount(frameCount_);
+        timeline_->setRange(rangeFirst_, rangeLast_);
+        timeline_->setCurrent(0);
+        startSpin_->setRange(1, frameCount_);
+        startSpin_->setValue(1);
+        endSpin_->setRange(1, frameCount_);
+        endSpin_->setValue(frameCount_);
+        gifFps_->setValue(std::clamp(static_cast<int>(std::lround(sourceFps_)), 1, 30));
+    }
+    updatingTone_ = true;
+    autoStretch_->setChecked(true);
+    blackLevel_->setValue(autoBlack_);
+    whiteLevel_->setValue(autoWhite_);
+    stretchCurve_->setCurrentIndex(0);
+    gamma_->setValue(1.0);
+    asinhStretch_->setValue(10.0);
+    updatingTone_ = false;
+    valid_ = true;
+    setControlsEnabled(true);
+    infoLabel_->setToolTip(QDir::toNativeSeparators(serPath_));
+    const QString bayer = frame_.bayer != BayerPattern::None ? " " + QString(bayerPatternName(frame_.bayer)) : QString();
+    infoLabel_->setText(QString("<b>%1</b><br>%2 × %3 px · %4 frames · %5%6 · %7 fps")
+        .arg(QFileInfo(serPath_).fileName().toHtmlEscaped()).arg(frame_.width).arg(frame_.height)
+        .arg(frameCount_).arg(pixelFormatName(frame_.format)).arg(bayer)
+        .arg(sourceFps_, 0, 'f', 1));
+    statusLabel_->setText("Loaded " + QFileInfo(serPath_).fileName());
+    showFrame(0);
+    updateRangeControls();
+    updateToneControls();
+    updateZoomControls(preview_->zoom(), preview_->isFitToWindow());
+    updateCropStatus();
+    return true;
+}
+
+bool ClipViewerDialog::readFrame(int index)
+{
+    if (!reader_ || index < 0 || index >= frameCount_) return false;
+    std::string readError;
+    if (!reader_->readFrame(index, frame_, readError))
+    {
+        errorText_ = QString::fromStdString(readError);
+        if (statusLabel_) statusLabel_->setText(errorText_);
+        return false;
+    }
+    frame_.frameIndex = reader_->frameNumber(index);
+    frame_.timestampKnown = reader_->hasAbsoluteTime();
+    if (frame_.timestampKnown) frame_.timestamp = reader_->frameTime(index);
+    return true;
+}
+
+void ClipViewerDialog::showFrame(int index)
+{
+    if (!valid_) return;
+    const int clamped = std::clamp(index, 0, frameCount_ - 1);
+    if (!readFrame(clamped)) return;
+    currentIndex_ = clamped;
+    if (timeline_)
+    {
+        const QSignalBlocker block(timeline_);
+        timeline_->setCurrent(clamped);
+    }
+    updateFrameLabel();
+    refreshToneImage();
+    if (preview_) preview_->setExportCropBox(exportCrop_ ? std::optional<QRect>(exportCrop_->region) : std::nullopt);
+}
+
+void ClipViewerDialog::refreshToneImage()
+{
+    if (!valid_ || !preview_) return;
+    const QImage image = toneMapFrameToImage(frame_, currentTone(), {}, {});
+    if (image.isNull())
+    {
+        statusLabel_->setText("This frame could not be rendered.");
+        return;
+    }
+    preview_->setImage(image);
+}
+
+VideoToneSettings ClipViewerDialog::currentTone() const
+{
+    VideoToneSettings tone;
+    tone.autoStretch = false;
+    tone.stretchCurve = static_cast<StretchCurve>(stretchCurve_->currentData().toInt());
+    tone.gamma = gamma_->value();
+    tone.asinhStretch = asinhStretch_->value();
+    tone.blackLevel = autoStretch_->isChecked() ? autoBlack_ : blackLevel_->value();
+    tone.whiteLevel = autoStretch_->isChecked() ? autoWhite_ : whiteLevel_->value();
+    tone.regionMaskMode = RegionMaskMode::Off;
+    return tone;
+}
+
+void ClipViewerDialog::updateFrameLabel()
+{
+    if (!frameLabel_) return;
+    QString text = QString("Frame %1 of %2").arg(currentIndex_ + 1).arg(frameCount_);
+    if (frame_.timestampKnown)
+    {
+        const qint64 millis = std::chrono::duration_cast<std::chrono::milliseconds>(
+            frame_.timestamp.time_since_epoch()).count();
+        const QDateTime when = QDateTime::fromMSecsSinceEpoch(millis);
+        if (when.isValid()) text += " · " + when.toUTC().toString("HH:mm:ss.zzz") + " UTC";
+    }
+    frameLabel_->setText(text);
+}
+
+void ClipViewerDialog::updateRangeControls()
+{
+    if (!startSpin_ || !endSpin_) return;
+    updatingRange_ = true;
+    const QSignalBlocker startBlock(startSpin_);
+    const QSignalBlocker endBlock(endSpin_);
+    startSpin_->setValue(rangeFirst_ + 1);
+    endSpin_->setValue(rangeLast_ + 1);
+    updatingRange_ = false;
+    if (timeline_)
+    {
+        const QSignalBlocker block(timeline_);
+        timeline_->setRange(rangeFirst_, rangeLast_);
+    }
+    updateCropStatus();
+}
+
+void ClipViewerDialog::updateToneControls()
+{
+    if (!autoStretch_ || !blackLevel_ || !whiteLevel_) return;
+    const bool autoOn = autoStretch_->isChecked();
+    if (autoOn)
+    {
+        updatingTone_ = true;
+        blackLevel_->setValue(autoBlack_);
+        whiteLevel_->setValue(autoWhite_);
+        updatingTone_ = false;
+    }
+    blackLevel_->setEnabled(valid_ && !autoOn);
+    whiteLevel_->setEnabled(valid_ && !autoOn);
+    if (blackSlider_) blackSlider_->setEnabled(valid_ && !autoOn);
+    if (whiteSlider_) whiteSlider_->setEnabled(valid_ && !autoOn);
+    const auto curve = static_cast<StretchCurve>(stretchCurve_->currentData().toInt());
+    const bool isAsinh = curve == StretchCurve::Asinh;
+    if (gammaRow_) gammaRow_->setVisible(!isAsinh);
+    if (asinhRow_) asinhRow_->setVisible(isAsinh);
+}
+
+void ClipViewerDialog::updateZoomControls(double zoom, bool fitToWindow)
+{
+    if (!zoomLabel_) return;
+    const int percent = static_cast<int>(std::lround(zoom * 100.0));
+    zoomLabel_->setText(fitToWindow ? QString("Zoom: Fit (%1%)").arg(percent) : QString("Zoom: %1%").arg(percent));
+    const QSignalBlocker fitBlock(fitBtn_);
+    const QSignalBlocker z100Block(zoom100Btn_);
+    const QSignalBlocker z200Block(zoom200Btn_);
+    const QSignalBlocker z400Block(zoom400Btn_);
+    fitBtn_->setChecked(fitToWindow);
+    zoom100Btn_->setChecked(!fitToWindow && std::abs(zoom - 1.0) < 0.01);
+    zoom200Btn_->setChecked(!fitToWindow && std::abs(zoom - 2.0) < 0.01);
+    zoom400Btn_->setChecked(!fitToWindow && std::abs(zoom - 4.0) < 0.01);
+    updateCropStatus();
+}
+
+void ClipViewerDialog::updateCropStatus()
+{
+    if (!cropStatus_ || !clearCropBtn_) return;
+    clearCropBtn_->setEnabled(valid_ && exportCrop_.has_value());
+    if (!valid_)
+    {
+        cropStatus_->setText("No recording loaded.");
+        return;
+    }
+    if (!exportCrop_)
+    {
+        cropStatus_->setText("No crop: the GIF uses the whole frame (up to 800 px wide).");
+        return;
+    }
+    const QRect region = exportCrop_->region;
+    const QSize outputSize = exportCrop_->displaySize;
+    const double magnification = region.width() > 0 ? outputSize.width() / static_cast<double>(region.width()) : 1.0;
+    const int percent = static_cast<int>(std::lround(magnification * 100.0));
+    QString text = QString("%1 × %2 px crop → GIF %3 × %4 px, at %5% of the recording's pixels, as drawn.")
+        .arg(region.width()).arg(region.height()).arg(outputSize.width()).arg(outputSize.height()).arg(percent);
+    if (percent < 100)
+        text += " Smaller than the recording, so detail is lost: zoom to 100% and draw the crop again for full resolution.";
+    const int viewPercent = static_cast<int>(std::lround(preview_->zoom() * 100.0));
+    if (std::abs(viewPercent - percent) > 1)
+        text += QString(" The view is now at %1%; draw the crop again to export at that zoom.").arg(viewPercent);
+    cropStatus_->setText(text);
+}
+
+void ClipViewerDialog::updateDragTools()
+{
+    if (!preview_) return;
+    const bool draw = drawCropBtn_ && drawCropBtn_->isChecked() && valid_;
+    preview_->setDragMode(draw ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
+    preview_->setDragColour(QColor(PreviewWidget::kExportCropColour));
+}
+
+void ClipViewerDialog::onRegionSelected(const QRect& region)
+{
+    if (!valid_ || !drawCropBtn_ || !drawCropBtn_->isChecked()) return;
+    const QRect bounds(QPoint(0, 0), QSize(frame_.width, frame_.height));
+    const QRect clamped = region.intersected(bounds);
+    if (clamped.width() < 2 || clamped.height() < 2) return;
+    const QSize displaySize = preview_->frameRegionScreenSize(clamped);
+    if (displaySize.isEmpty() || displaySize.width() < 2 || displaySize.height() < 2) return;
+    exportCrop_ = TimelapseExportCrop{clamped, displaySize};
+    drawCropBtn_->setChecked(false);
+    preview_->setExportCropBox(clamped);
+    updateDragTools();
+    updateCropStatus();
+}
+
+void ClipViewerDialog::clearCrop()
+{
+    exportCrop_.reset();
+    if (preview_) preview_->setExportCropBox(std::nullopt);
+    updateCropStatus();
+}
+
+void ClipViewerDialog::playPause()
+{
+    if (playing_)
+    {
+        stopPlayback();
+        return;
+    }
+    if (!valid_ || frameCount_ < 2) return;
+    if (loopRange_->isChecked())
+    {
+        if (currentIndex_ < rangeFirst_ || currentIndex_ >= rangeLast_)
+            showFrame(rangeFirst_);
+    }
+    else if (currentIndex_ >= frameCount_ - 1)
+    {
+        showFrame(0);
+    }
+    playing_ = true;
+    playBtn_->setText("⏸ Pause");
+    const double playback = std::clamp(sourceFps_, 1.0, 30.0);
+    playTimer_->start(std::max(10, static_cast<int>(std::lround(1000.0 / playback))));
+}
+
+void ClipViewerDialog::stopPlayback()
+{
+    if (!playing_) return;
+    playing_ = false;
+    if (playTimer_) playTimer_->stop();
+    if (playBtn_) playBtn_->setText("▶ Play");
+}
+
+void ClipViewerDialog::advancePlayback()
+{
+    if (!valid_ || !playing_) return;
+    if (loopRange_->isChecked())
+    {
+        if (currentIndex_ >= rangeLast_)
+            showFrame(rangeFirst_);
+        else
+            showFrame(currentIndex_ + 1);
+    }
+    else if (currentIndex_ >= frameCount_ - 1)
+    {
+        stopPlayback();
+    }
+    else
+    {
+        showFrame(currentIndex_ + 1);
+    }
+}
+
+void ClipViewerDialog::stepFrame(int delta)
+{
+    if (!valid_) return;
+    stopPlayback();
+    showFrame(currentIndex_ + delta);
+}
+
+QString ClipViewerDialog::suggestedGifPath() const
+{
+    return QDir(QFileInfo(serPath_).absolutePath()).filePath(QFileInfo(serPath_).completeBaseName() + "_clip.gif");
+}
+
+void ClipViewerDialog::chooseGifOutput()
+{
+    if (!valid_ || exporting_) return;
+    stopPlayback();
+    QString path = QFileDialog::getSaveFileName(this, "Export animated GIF", suggestedGifPath(),
+        "Animated GIF (*.gif)");
+    if (path.isEmpty()) return;
+    if (!path.endsWith(QStringLiteral(".gif"), Qt::CaseInsensitive)) path += ".gif";
+    QString error;
+    if (!exportGifToPath(path, error))
+        statusLabel_->setText("GIF export failed: " + error);
+}
+
+bool ClipViewerDialog::exportGifToPath(const QString& outputPath, QString& error)
+{
+    error.clear();
+    if (!valid_ || frameCount_ <= 0)
+    {
+        error = errorText_.isEmpty() ? QStringLiteral("No readable SER recording.") : errorText_;
+        return false;
+    }
+    if (exporting_)
+    {
+        error = "A GIF export is already running.";
+        return false;
+    }
+    stopPlayback();
+    ClipGifExportOptions options;
+    options.startFrame = rangeFirst_;
+    options.endFrame = rangeLast_;
+    options.fps = gifFps_->value();
+    options.tone = currentTone();
+    if (exportCrop_)
+    {
+        options.crop = exportCrop_->region;
+        options.outputSize = exportCrop_->displaySize;
+    }
+    exporting_ = true;
+    if (statusLabel_) statusLabel_->setText("Exporting GIF…");
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    ClipGifExportResult result;
+    const bool ok = exportSerClipGif(serPath_, outputPath, options, result);
+    QApplication::restoreOverrideCursor();
+    exporting_ = false;
+    if (!ok)
+    {
+        error = result.error.isEmpty() ? QStringLiteral("GIF export failed.") : result.error;
+        if (statusLabel_) statusLabel_->setText("GIF export failed: " + error);
+        return false;
+    }
+    if (statusLabel_)
+        statusLabel_->setText(QString("GIF saved: %1 (%2 frames, %3 × %4 px)")
+            .arg(QDir::toNativeSeparators(outputPath)).arg(result.frames)
+            .arg(result.size.width()).arg(result.size.height()));
+    return true;
+}

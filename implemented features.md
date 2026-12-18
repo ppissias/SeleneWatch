@@ -62,6 +62,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-55 — Lunar flash candidate records and light curves](#feature-55--lunar-flash-candidate-records-and-light-curves)
 - [Feature-86 — Reports: one top-level report, every finding one click from its evidence](#feature-86--reports-one-top-level-report-every-finding-one-click-from-its-evidence)
 - [Feature-87 — Time-lapse quality graph, absolute quality filter, automatic blur size and alignment exclusion zone](#feature-87--time-lapse-quality-graph-absolute-quality-filter-automatic-blur-size-and-alignment-exclusion-zone)
+- [Feature-89 — In-app SER recording viewer and animated GIF export from reports](#feature-89--in-app-ser-recording-viewer-and-animated-gif-export-from-reports)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -4935,3 +4936,41 @@ Validation (18 December 2026, Release scratch build `out/build/feature86`):
 - **The C++ light curve against the old page script:** on all 194 worksheets of the 16 December Moon watch, the light-curve and candidate CSV files made by the previous worksheet page from the frame data and by the new page from the stored values were byte-identical (194 channels, 182 with a 3σ range). A rebuilt worksheet opened in headless Edge shows the stored numbers.
 - **Real sessions** (copies in a scratch folder, the SER files hard-linked and only read; the originals untouched): the 16 December Moon flash watch (111 clips, 194 worksheets rebuilt with `SeleneWatchFlashReplay`, 110 events and pages), the 14 December Fast sky watch (271 clips, 209 events and pages) and the 16 December transit watch (49 events and pages), reported with `SeleneWatch --nightly-report`. Headless Edge screenshots checked the cards in the grid, a flash event page with its worksheet panels, a sky event page with **Motion** and parts per clip, and a shadows page with the fall in ADU. These reports name the observer and site and were kept local.
 - **Not run:** a Release build and the desktop GUI E2E test, because of the observing session.
+
+## Feature-89 — In-app SER recording viewer and animated GIF export from reports
+
+*Requested by the observer on 18 December 2026: from a report, open a SER recording in SeleneWatch instead of (or beside) the configured Windows program, play it with brightness levels and an asinh stretch, zoom with the mouse wheel and drag to pan like the time-lapse processing previews, draw a crop rectangle at the current zoom, select start and stop frames intuitively, and export an animated GIF.*
+
+### Decisions
+
+- **Report link:** add **Open in SeleneWatch** beside the existing **Open SER**; the external Open SER link continues to open the configured Windows program. The viewer opens only SER files (the observer noted SeleneWatch generates SER files); AVI report links get no viewer option.
+- **GIF output:** the Export GIF… button opens a Save dialog suggesting `<stem>_clip.gif` beside the recording; the observer chooses the final path. The source SER and report files are never changed.
+- **Tone and crop:** the viewer reuses the time-lapse processing preview widget (`PreviewWidget`) for wheel zoom, drag pan and the Fit / 100 / 200 / 400% controls; the crop is recorded with its frame rectangle and its screen size at the zoom at which it was drawn, like the time-lapse Export crop.
+- **Playback:** played at the SER frame rate capped at 30 fps for viewing; Loop selected frames repeats the Start–End range. The timeline is a custom two-handle range bar; Start/End spin boxes and Set start/Set end offer precise and one-click choices.
+
+### What was built
+
+- **Report link** `selenewatch:view?file=…` in [report_links](src/recording/report_links.cpp): accepted only for an existing `.ser` file inside a watch folder (or listed in a batch summary for batch links). `main.cpp --open-link` opens `ClipViewerDialog` directly (without the main window) for View links; Open and Show keep their existing external behavior. **Open in SeleneWatch** is added on report cards, event pages, flash worksheet navigation/files, nightly continuous recordings, and CLI batch SER recording rows.
+- **Tone mapping** in `stack_processor`: `toneMapFrameToImage` converts a raw mono, RGB or Bayer `Frame` into an 8-bit Grayscale8/RGB888 image using the same Gamma or colour-preserving Lupton Asinh formula as time-lapse processing, with optional crop and Lanczos output size; `resolveFrameAutoStretchLevels` derives normalized black/white levels from the first frame's 0.1–99.9% sample range.
+- **Viewer dialog** `ClipViewerDialog` in [clip_viewer_dialog](src/ui/clip_viewer_dialog.cpp): opens the SER with `SerReader` and reads frames on demand; displays the current frame through `PreviewWidget`; Play/Pause, frame stepping, timeline seeking and Loop selected frames; Start/End range spin boxes (1-based), Set start/Set end and the two-handle `ClipTimeline` ([clip_timeline](src/ui/widgets/clip_timeline.cpp)); Auto stretch black/white, manual Black/White level with sliders, Gamma or Asinh (colour-preserving) stretch curve with Gamma/Asinh controls; Draw GIF crop/Clear with live size/magnification readout and below-100% or changed-zoom warnings; GIF frame rate (default from the recording rate, capped at 30) and Export GIF… Save dialog.
+- **GIF exporter** `exportSerClipGif` in [clip_gif](src/timelapse/clip_gif.cpp): reads only the selected zero-based frame range from the SER, applies the current stretch and crop/output size, and streams the frames to FFmpeg through `encodeStreamWithFfmpeg` as a looping palette-optimized GIF. A cropped GIF keeps its drawn size; an uncropped GIF is limited to 800 px wide. Invalid ranges, non-SER paths and missing FFmpeg return an error and do not leave a target GIF.
+- **Documentation:** MANUAL (report links, recording viewer controls, crop/GIF behavior, batch links), README (report summary), DEVELOPER (Feature-89 architecture), and this record.
+
+### Files
+
+- [report_links.h](src/recording/report_links.h), [report_links.cpp](src/recording/report_links.cpp): `ReportLinkAction::View`, SER-only validation.
+- [nightly_report_style.h](src/recording/nightly_report_style.h), [nightly_report.cpp](src/recording/nightly_report.cpp), [report_cards.cpp](src/recording/report_cards.cpp), [flash_photometry.cpp](src/recording/flash_photometry.cpp), [cli_report.cpp](src/cli/cli_report.cpp): Open in SeleneWatch links and updated hints.
+- [main.cpp](src/app/main.cpp): view links open the standalone viewer.
+- [stack_processor.h](src/timelapse/stack_processor.h), [stack_processor.cpp](src/timelapse/stack_processor.cpp): `toneMapFrameToImage`, `resolveFrameAutoStretchLevels`, `frameToLinearMat`.
+- [clip_gif.h](src/timelapse/clip_gif.h), [clip_gif.cpp](src/timelapse/clip_gif.cpp): SER frame-range GIF exporter.
+- [clip_viewer_dialog.h](src/ui/clip_viewer_dialog.h), [clip_viewer_dialog.cpp](src/ui/clip_viewer_dialog.cpp), [clip_timeline.h](src/ui/widgets/clip_timeline.h), [clip_timeline.cpp](src/ui/widgets/clip_timeline.cpp): viewer dialog and timeline widget.
+- [CMakeLists.txt](CMakeLists.txt): new sources.
+- Tests: [timelapse_tests.cpp](tests/timelapse_tests.cpp) (`clipViewerToneMappingAndGifExport`), [ui_tests.cpp](tests/ui_tests.cpp) (`clipViewerPlaysStretchesCropsAndExportsGif`), [manual_capture_tests.cpp](tests/manual_capture_tests.cpp) (view link validation and report link output), [cli_tests.cpp](tests/cli_tests.cpp) (batch Open in SeleneWatch).
+
+### Validation (18 December 2026)
+
+- **New core test** `clipViewerToneMappingAndGifExport` passed: grayscale black/white clamping, Gamma brightening, Asinh differing from Gamma, crop and output scaling, RGB colour-preserving Asinh, auto stretch levels, GIF export of a selected 2-frame range with crop/output size (GIF signature, size 80 × 48), source SER bytes unchanged, and invalid range rejected without output.
+- **New UI test** `clipViewerPlaysStretchesCropsAndExportsGif` passed: playback advances and pauses, frame stepping, dragging the timeline end handle, Auto stretch enabling/disabling manual levels, Asinh curve showing the Asinh field and changing the image, 200% zoom, drawing a 20 × 12 crop yielding a 40 × 24 GIF at 200%, Set start/Set end range selection, GIF export with crop verified by QImageReader, and Clear crop restoring whole-frame status.
+- **Report tests:** `manual_capture` 26/26 (including new `view` validation for watch and batch links, SER accepted, AVI rejected, card/event-page Open in SeleneWatch links), `cli` selected report tests passed, `sky_extras` `eventCardLinksToItsEventPage` passed, `dependency_rules` 5/5.
+- **Full Debug suite:** full build and CTest 34/34 suites passed (including `timelapse`, `ui`, `manual_capture`, `cli`, `sky_extras`, `session_record`, `preview` and `dependency_rules`).
+- **Not run:** Release build, Release CTest and the desktop GUI E2E, because an observing run was active from a packaged build while this work was verified (Debug offscreen only, `-j 2`).

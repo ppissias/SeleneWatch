@@ -960,6 +960,7 @@ void CliTests::scanOnlyAndFullModeFlashParity()
     QVERIFY(fullBatch.contains("href='" + watchFolder + "/clips/"));
     QVERIFY(fullBatch.contains("<a class='detailsBtn' href=\"" + watchFolder + "/events/event-0001.html\""));
     QVERIFY(fullBatch.contains(">Open SER</a>"));
+    QVERIFY(fullBatch.contains("data-open='view'") && fullBatch.contains(">Open in SeleneWatch</a>"));
     const QString eventPage = readText(QDir(outFull).filePath(watchFolder + "/events/event-0001.html"));
     QVERIFY(eventPage.contains("← Batch report</a>"));
     QVERIFY(eventPage.contains("class='thumbs'"));

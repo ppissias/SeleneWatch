@@ -441,7 +441,9 @@ QString openRecordingLabel(const QString& inputPath)
 QString recordingActionLinksHtml(const QString& inputPath, const QString& batchSummaryHref)
 {
     if (inputPath.isEmpty()) return {};
-    return reportBatchOpenLinkHtml(inputPath, batchSummaryHref, QStringLiteral("open"), openRecordingLabel(inputPath))
+    const bool ser = QFileInfo(inputPath).suffix().compare(QStringLiteral("ser"), Qt::CaseInsensitive) == 0;
+    return (ser ? reportBatchOpenLinkHtml(inputPath, batchSummaryHref, QStringLiteral("view"), QStringLiteral("Open in SeleneWatch")) : QString())
+        + reportBatchOpenLinkHtml(inputPath, batchSummaryHref, QStringLiteral("open"), openRecordingLabel(inputPath))
         + reportBatchOpenLinkHtml(inputPath, batchSummaryHref, QStringLiteral("show"), QStringLiteral("Show in folder"));
 }
 

@@ -143,6 +143,8 @@ void useSynthetic(MainWindow& window)
 #include "recording/output_paths.h"
 #include "ui/resharpen_dialog.h"
 #include "ui/widgets/stack_quality_plot.h"
+#include "ui/clip_viewer_dialog.h"
+#include "ui/widgets/clip_timeline.h"
 #include "timelapse/timelapse_settings.h"
 #include "ui/timelapse_panel.h"
 
@@ -249,6 +251,7 @@ private slots:
     void resharpenAutoReferenceAtApply();
     void resharpenCancelWhileChoosingReference();
     void resharpenQualityGraphAutoBlurAndExclusion();
+    void clipViewerPlaysStretchesCropsAndExportsGif();
 };
 
 // No source at start; View → Testing tools offers the synthetic source and the
@@ -6767,6 +6770,160 @@ void UiTest::resharpenQualityGraphAutoBlurAndExclusion()
     clearExclusion->click();
     QCoreApplication::processEvents();
     QVERIFY(!clearExclusion->isEnabled());
+}
+
+// Feature-89: the report's Open in SeleneWatch viewer plays a SER recording,
+// changes stretch (Gamma/Asinh), zooms, draws a GIF crop at the current zoom,
+// selects start/end frames and exports a cropped animated GIF.
+void UiTest::clipViewerPlaysStretchesCropsAndExportsGif()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString serPath = tmp.filePath("event.ser");
+    {
+        QFile file(serPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        Frame frame;
+        frame.width = 96;
+        frame.height = 64;
+        frame.format = PixelFormat::Mono8;
+        frame.significantBits = 8;
+        frame.data.resize(static_cast<size_t>(frame.width) * frame.height);
+        SerWriter writer(file);
+        QString error;
+        QVERIFY2(writer.start(frame, "TestCam", error, true), qPrintable(error));
+        const auto t0 = std::chrono::system_clock::time_point(std::chrono::seconds{1796200000});
+        for (int f = 0; f < 6; ++f)
+        {
+            frame.frameIndex = static_cast<uint64_t>(f);
+            frame.timestamp = t0 + std::chrono::milliseconds{f * 100};
+            for (int y = 0; y < frame.height; ++y)
+                for (int x = 0; x < frame.width; ++x)
+                    frame.data[static_cast<size_t>(y) * frame.width + x] =
+                        static_cast<uint8_t>(std::clamp(25 + x * 2 + f * 8, 0, 255));
+            QVERIFY2(writer.append(frame, error), qPrintable(error));
+        }
+        QVERIFY2(writer.finish(error), qPrintable(error));
+    }
+
+    ClipViewerDialog dlg(serPath);
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    QVERIFY2(dlg.isValid(), qPrintable(dlg.errorText()));
+    auto* preview = dlg.findChild<PreviewWidget*>("clipViewerPreview");
+    auto* timeline = dlg.findChild<ClipTimeline*>("clipViewerTimeline");
+    auto* frameLabel = dlg.findChild<QLabel*>("clipViewerFrameLabel");
+    auto* play = dlg.findChild<QPushButton*>("clipViewerPlay");
+    auto* nextBtn = dlg.findChild<QToolButton*>("clipViewerNext");
+    auto* startSpin = dlg.findChild<QSpinBox*>("clipViewerStartSpin");
+    auto* endSpin = dlg.findChild<QSpinBox*>("clipViewerEndSpin");
+    auto* setStart = dlg.findChild<QToolButton*>("clipViewerSetStart");
+    auto* setEnd = dlg.findChild<QToolButton*>("clipViewerSetEnd");
+    auto* autoStretch = dlg.findChild<QCheckBox*>("clipViewerAutoStretch");
+    auto* black = dlg.findChild<QDoubleSpinBox*>("clipViewerBlack");
+    auto* white = dlg.findChild<QDoubleSpinBox*>("clipViewerWhite");
+    auto* curve = dlg.findChild<QComboBox*>("clipViewerCurve");
+    auto* gamma = dlg.findChild<QDoubleSpinBox*>("clipViewerGamma");
+    auto* asinh = dlg.findChild<QDoubleSpinBox*>("clipViewerAsinh");
+    auto* zoom200 = dlg.findChild<QToolButton*>("clipViewerZoom200");
+    auto* zoomLabel = dlg.findChild<QLabel*>("clipViewerZoomLabel");
+    auto* drawCrop = dlg.findChild<QToolButton*>("clipViewerDrawCrop");
+    auto* clearCrop = dlg.findChild<QToolButton*>("clipViewerClearCrop");
+    auto* cropStatus = dlg.findChild<QLabel*>("clipViewerCropStatus");
+    auto* fps = dlg.findChild<QSpinBox*>("clipViewerGifFps");
+    QVERIFY(preview && timeline && frameLabel && play && nextBtn && startSpin && endSpin
+        && setStart && setEnd && autoStretch && black && white && curve && gamma && asinh
+        && zoom200 && zoomLabel && drawCrop && clearCrop && cropStatus && fps);
+    QCOMPARE(timeline->frameCount(), 6);
+    QCOMPARE(timeline->rangeStart(), 0);
+    QCOMPARE(timeline->rangeEnd(), 5);
+    QVERIFY(frameLabel->text().contains("Frame 1 of 6"));
+    QCOMPARE(preview->image().size(), QSize(96, 64));
+    QVERIFY(autoStretch->isChecked());
+    QVERIFY(!black->isEnabled() && !white->isEnabled());
+    QVERIFY(gamma->isVisible() && !asinh->isVisible());
+
+    // Drag the end handle on the timeline from frame 5 to frame 4.
+    const QRectF track = timeline->timelineRect();
+    const auto timelineX = [&](int frame) { return track.left() + track.width() * frame / 5.0; };
+    const QPoint endFrom(qRound(timelineX(5)), qRound(track.center().y()));
+    const QPoint endTo(qRound(timelineX(4)), qRound(track.center().y()));
+    QTest::mousePress(timeline, Qt::LeftButton, Qt::NoModifier, endFrom);
+    QTest::mouseMove(timeline, endTo);
+    QTest::mouseRelease(timeline, Qt::LeftButton, Qt::NoModifier, endTo);
+    QCOMPARE(dlg.rangeEnd(), 4);
+    QCOMPARE(endSpin->value(), 5);
+
+    // Playback advances and pauses; stepping changes the current frame.
+    play->click();
+    QVERIFY(dlg.isPlaying());
+    QTRY_VERIFY_WITH_TIMEOUT(dlg.currentFrame() >= 1, 2500);
+    play->click();
+    QVERIFY(!dlg.isPlaying());
+    timeline->setCurrent(0);
+    nextBtn->click();
+    QCOMPARE(dlg.currentFrame(), 1);
+    QVERIFY(frameLabel->text().contains("Frame 2 of 6"));
+
+    // Stretch: manual levels and the colour-preserving Asinh curve.
+    const QImage beforeStretch = preview->image();
+    autoStretch->setChecked(false);
+    QVERIFY(black->isEnabled() && white->isEnabled());
+    black->setValue(0.08);
+    white->setValue(0.75);
+    const int asinhIndex = curve->findData(static_cast<int>(StretchCurve::Asinh));
+    QVERIFY(asinhIndex >= 0);
+    curve->setCurrentIndex(asinhIndex);
+    QCoreApplication::processEvents();
+    QVERIFY(!gamma->isVisible() && asinh->isVisible());
+    asinh->setValue(20.0);
+    QCoreApplication::processEvents();
+    QVERIFY(preview->image() != beforeStretch);
+
+    // Draw the GIF crop on the zoomed preview; the output keeps the screen size
+    // of the rectangle at the zoom it was drawn.
+    zoom200->click();
+    QCoreApplication::processEvents();
+    QVERIFY(std::abs(preview->zoom() - 2.0) < 0.01);
+    QVERIFY(zoomLabel->text().contains("200%"));
+    const QPointF from(8.5, 6.5);
+    const QPointF to = from + QPointF(19.0, 11.0);
+    const auto startPoint = preview->frameToWidget(from);
+    const auto endPoint = preview->frameToWidget(to);
+    QVERIFY(startPoint && endPoint && preview->rect().contains(endPoint->toPoint()));
+    drawCrop->click();
+    QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Region);
+    QTest::mousePress(preview, Qt::LeftButton, Qt::NoModifier, startPoint->toPoint());
+    QTest::mouseMove(preview, endPoint->toPoint());
+    QTest::mouseRelease(preview, Qt::LeftButton, Qt::NoModifier, endPoint->toPoint());
+    QVERIFY(!drawCrop->isChecked() && clearCrop->isEnabled());
+    QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Pan);
+    QVERIFY2(cropStatus->text().contains("20 × 12 px crop → GIF 40 × 24 px"), qPrintable(cropStatus->text()));
+    QVERIFY2(cropStatus->text().contains("at 200%"), qPrintable(cropStatus->text()));
+
+    // Choose frames 2 to 4 (1-based) for the export range.
+    timeline->setCurrent(1);
+    setStart->click();
+    timeline->setCurrent(3);
+    setEnd->click();
+    QCOMPARE(dlg.rangeStart(), 1);
+    QCOMPARE(dlg.rangeEnd(), 3);
+    QCOMPARE(startSpin->value(), 2);
+    QCOMPARE(endSpin->value(), 4);
+    fps->setValue(5);
+    const QString gifPath = tmp.filePath("event_clip.gif");
+    QString exportError;
+    QVERIFY2(dlg.exportGifToPath(gifPath, exportError), qPrintable(exportError));
+    QVERIFY(QFileInfo::exists(gifPath));
+    QImageReader gif(gifPath);
+    QVERIFY(gif.canRead());
+    QCOMPARE(gif.size(), QSize(40, 24));
+    QVERIFY(dlg.findChild<QLabel*>("clipViewerStatus")->text().contains("GIF saved"));
+
+    // Clear removes the crop and restores the whole-frame status.
+    clearCrop->click();
+    QVERIFY(!clearCrop->isEnabled());
+    QVERIFY(cropStatus->text().startsWith("No crop"));
 }
 
 void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
