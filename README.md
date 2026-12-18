@@ -360,7 +360,7 @@ References for established methods, standards and interfaces implemented directl
 
 - **SER v3** — Heiko Wilkens & Grischa Hahn ([specification](https://www.grischa-hahn.homepage.t-online.de/astro/ser/SER%20Doc%20V3b.pdf)) Lossless astronomical video with 100-ns UTC frame timestamps, read and written by `SerReader` and `SerWriter`.
 - **AVI 1.0 (RIFF) & OpenDML AVI 2.0** — Microsoft RIFF AVI specification & OpenDML AVI M-JPEG File Format Subcommittee (*OpenDML AVI File Format Extensions, v1.02*). Uncompressed 8-bit/YUY2/RGB AVI and multi-part `AVIX`/`indx` index parsing implemented directly in `AviReader`.
-- **NTPv4** — Mills et al. (2010), [RFC 5905](https://datatracker.ietf.org/doc/html/rfc5905). SNTP queries in `clock_check` that measure the PC clock's offset from a time server; SeleneWatch records the offset and never sets the clock.
+- **ITU-R BT.709-6** (06/2015) — *Parameter values for the HDTV standards for production and international programme exchange* ([itu.int](https://www.itu.int/rec/R-REC-BT.709)). The luminance weights 0.2126, 0.7152 and 0.0722 (item 3.2), applied to linear data to give the brightness of colour frames and stacks in `stack_processor`: frame ranking and alignment while stacking, re-alignment, brightness levelling, auto stretch, dual-region masks, **Sharpen brightness only** and **Measure on limb**.
 - **ASCOM Telescope interface** ([ascom-standards.org](https://ascom-standards.org/)). Late-bound COM calls in `ascom_mount` to read mount state and send guide pulses.
 - **FireCapture** `.txt` capture logs by Torsten Edelmann ([firecapture.de](https://www.firecapture.de/)). Parsed by `firecapture_log` during SER/AVI replay to recover camera settings and timestamps.
 

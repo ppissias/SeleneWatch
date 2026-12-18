@@ -2707,13 +2707,19 @@ void UiTest::theReleaseIsShown()
         && refsText.contains("Van Flandern & Pulkkinen (1979)")
         && refsText.contains("Snyder (1987)") && refsText.contains("flash_photometry")
         && refsText.contains("integral images") && refsText.contains("lunar_limb"));
+    // Feature-84: deconvolution, the wavelet noise floor and the limb blur fit.
+    QVERIFY(refsText.contains("Richardson (1972)") && refsText.contains("Lucy (1974)")
+        && refsText.contains("Dey, Blanc-Féraud") && refsText.contains("Starck & Murtagh (1998)")
+        && refsText.contains("Levenberg (1944)") && refsText.contains("Marquardt (1963)")
+        && refsText.contains("measureLimbPsf"));
     QVERIFY(!refsText.contains("Evangelidis") && !refsText.contains("Kuglin")
         && !refsText.contains("without the paper's integral-image"));
     QVERIFY(softwareText.contains("libjpeg-turbo") && softwareText.contains("FITS stills in Lunar Atlas"));
     // Ubiquitous protocols (NTP, HTTP) are not credited as references.
     QVERIFY(formatsText.contains("SER Format (v3)") && formatsText.contains("OpenDML AVI 2.0")
         && formatsText.contains("ASCOM") && !formatsText.contains("Pence")
-        && !formatsText.contains("RFC 5905") && !formatsText.contains("RFC 9112"));
+        && !formatsText.contains("RFC 5905") && !formatsText.contains("RFC 9112")
+        && formatsText.contains("ITU-R BT.709-6") && formatsText.contains("0.2126"));
     QVERIFY(formatsText.contains("Joel Kowsky") && formatsText.contains("NHQ201903160004")
         && formatsText.contains("Marshall Space Flight Center") && formatsText.contains("SVS 11806")
         && formatsText.contains("Robinson et al. (2010)") && formatsText.contains("Smith et al. (2010)")
