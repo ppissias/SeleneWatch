@@ -124,6 +124,10 @@ struct RealignOptions
     // Feature-87: AutoMultiPoint control points whose patch overlaps this
     // rectangle (in reference stack pixels) are skipped.
     std::optional<QRect> exclusionZone;
+    // Feature-91: AutoMultiPoint grid spacing and square patch side in pixels;
+    // 0 keeps the automatic choice.
+    int autoPointSpacing{0};
+    int autoPointRectangleSize{0};
     QString referenceFileName;
     bool saveAlignedStacks{false};
 };

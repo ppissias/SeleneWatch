@@ -157,11 +157,6 @@ struct SharpeningSettings
     // When true and a dual-region mask is active, apply sharpening only inside
     // the feathered target region so sky noise around faint moons stays untouched.
     bool sharpenRegionOnly{false};
-    // Feature-87: for Gaussian and Moffat deconvolution, choose the blur size
-    // of every stack whose sharpened detail best matches the highest-quality
-    // stack processed with the settings above. psfSigma stays the reference
-    // stack's blur size and the starting point. Has no effect with PSF Image.
-    bool matchBestBlurSize{false};
     QString profileName{"Mild"};
 
     [[nodiscard]] bool hasWavelets() const;

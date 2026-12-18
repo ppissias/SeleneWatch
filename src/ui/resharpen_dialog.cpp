@@ -1,6 +1,7 @@
 #include "ui/resharpen_dialog.h"
 
 #include "timelapse/stack_processor.h"
+#include "ui/histogram_plot.h"
 #include "ui/preview_widget.h"
 #include "ui/widgets/collapsible_section.h"
 #include "ui/widgets/control_help.h"
@@ -178,6 +179,50 @@ QPixmap renderWorkflowPixmap(TimelapsePreset preset, int logicalSize, qreal dpr,
     return pm;
 }
 
+// Feature-91: histogram of the displayed After preview (0–255 brightness).
+PreviewHistogram displayedImageHistogram(const QImage& image)
+{
+    PreviewHistogram histogram;
+    if (image.isNull()) return histogram;
+    histogram.binCount = 256;
+    histogram.rangeMinimum = 0;
+    histogram.rangeMaximum = 255;
+    histogram.maximumCode = 255;
+    const QImage gray = image.format() == QImage::Format_Grayscale8
+        ? image : image.convertToFormat(QImage::Format_Grayscale8);
+    histogram.observedMinimum = 255;
+    histogram.observedMaximum = 0;
+    for (int y = 0; y < gray.height(); ++y)
+    {
+        const uchar* row = gray.constScanLine(y);
+        for (int x = 0; x < gray.width(); ++x)
+        {
+            const int value = row[x];
+            ++histogram.bins[static_cast<size_t>(value)];
+            ++histogram.sampleCount;
+            histogram.observedMinimum = std::min(histogram.observedMinimum, value);
+            histogram.observedMaximum = std::max(histogram.observedMaximum, value);
+        }
+    }
+    histogram.zeroCount = histogram.bins[0];
+    histogram.maximumCodeCount = histogram.bins[255];
+    if (histogram.sampleCount == 0) histogram.observedMinimum = histogram.observedMaximum = 0;
+    return histogram;
+}
+
+int histogramMedian(const PreviewHistogram& histogram)
+{
+    if (histogram.sampleCount == 0 || histogram.binCount <= 0) return 0;
+    const uint64_t half = histogram.sampleCount / 2;
+    uint64_t seen = 0;
+    for (int i = 0; i < histogram.binCount; ++i)
+    {
+        seen += histogram.bins[static_cast<size_t>(i)];
+        if (seen > half) return histogram.rangeMinimum + i;
+    }
+    return histogram.rangeMaximum;
+}
+
 QIcon makeWorkflowIcon(TimelapsePreset preset, int logicalSize, bool active, UiTheme theme)
 {
     const WorkspaceVisuals v = workspaceVisuals(workflowPaletteMode(preset), theme);
@@ -317,6 +362,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     beforeLay->addWidget(beforeView_);
 
     afterBox_ = new QGroupBox("After (processing preview)", previewPane);
+    afterBox_->setObjectName("resharpenAfterBox");
     auto* afterLay = new QVBoxLayout(afterBox_);
     afterLay->setContentsMargins(4, 4, 4, 4);
     afterView_ = makePreviewView(afterBox_, "resharpenAfter");
@@ -324,6 +370,26 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
 
     previewCol->addWidget(beforeBox, 1);
     previewCol->addWidget(afterBox_, 1);
+
+    // Feature-91: the displayed After preview's histogram, below the After image.
+    afterHistogramBox_ = new QGroupBox("After histogram", previewPane);
+    afterHistogramBox_->setObjectName("resharpenAfterHistogramBox");
+    auto* histLay = new QVBoxLayout(afterHistogramBox_);
+    histLay->setContentsMargins(4, 4, 4, 4);
+    histLay->setSpacing(2);
+    afterHistogram_ = new HistogramPlot(afterHistogramBox_);
+    afterHistogram_->setObjectName("resharpenAfterHistogram");
+    afterHistogram_->setAxisLabel("After preview brightness (0–255)");
+    afterHistogram_->setMinimumHeight(76);
+    afterHistogram_->setMaximumHeight(96);
+    afterHistogram_->setToolTip("Brightness distribution of the displayed After preview from 0 to 255. "
+        "Updates as sharpening, stretching and brightness settings change.");
+    histLay->addWidget(afterHistogram_);
+    afterHistogramStats_ = new QLabel(afterHistogramBox_);
+    afterHistogramStats_->setObjectName("resharpenAfterHistogramStats");
+    afterHistogramStats_->setStyleSheet("color: #888888; font-size: 11px;");
+    histLay->addWidget(afterHistogramStats_);
+    previewCol->addWidget(afterHistogramBox_, 0);
     mainSplitter->addWidget(previewPane);
 
     // Right: controls (scrollable so everything stays accessible on compact displays)
@@ -564,6 +630,33 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     realignExclusionLay->addStretch(1);
     realignLay->addWidget(realignExclusionRow_);
 
+    // Feature-91: spacing and rectangle size of the automatic alignment points.
+    realignPointsRow_ = new QWidget(realignGroupWidget_);
+    auto* realignPointsForm = new QFormLayout(realignPointsRow_);
+    realignPointsForm->setContentsMargins(0, 0, 0, 0);
+    realignPointsForm->setSpacing(4);
+    autoPointSpacing_ = new QSpinBox(realignPointsRow_);
+    autoPointSpacing_->setObjectName("resharpenAutoPointSpacing");
+    autoPointSpacing_->setRange(0, 2000);
+    autoPointSpacing_->setSingleStep(10);
+    autoPointSpacing_->setSpecialValueText("Auto");
+    autoPointSpacing_->setValue(0);
+    autoPointSpacing_->setToolTip("Approximate distance between automatic alignment points, in pixels. "
+        "Auto uses a grid of about six across and five down on a large frame (four or five on a smaller one). "
+        "Very small values are limited to 120 points. The points are drawn on the Before preview.");
+    autoPointRectangleSize_ = new QSpinBox(realignPointsRow_);
+    autoPointRectangleSize_->setObjectName("resharpenAutoPointSize");
+    autoPointRectangleSize_->setRange(0, 256);
+    autoPointRectangleSize_->setSingleStep(2);
+    autoPointRectangleSize_->setSpecialValueText("Auto");
+    autoPointRectangleSize_->setValue(0);
+    autoPointRectangleSize_->setToolTip("Side of the square patch around each automatic alignment point, in pixels "
+        "(8–256; odd values round down to even, and very large values are limited to fit the frame). "
+        "Auto picks 32–64 px from the frame size. The rectangles are drawn on the Before preview.");
+    realignPointsForm->addRow("Point spacing (px)", autoPointSpacing_);
+    realignPointsForm->addRow("Rectangle size (px)", autoPointRectangleSize_);
+    realignLay->addWidget(realignPointsRow_);
+
     realignRefRow_ = new QWidget(realignGroupWidget_);
     auto* realignRefRowLay = new QHBoxLayout(realignRefRow_);
     realignRefRowLay->setContentsMargins(0, 0, 0, 0);
@@ -717,26 +810,6 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         "the brightness the stack has there, so no dark or bright rings appear beside them.");
     deconvForm_->addRow(checkboxRowWithHelp(deconvDeringing_, deconvBox_));
 
-    // Feature-87: automatically pick each stack's blur size to match the best stack's sharpened detail.
-    matchBestBlurRow_ = new QWidget(deconvBox_);
-    auto* matchBestBlurLay = new QHBoxLayout(matchBestBlurRow_);
-    matchBestBlurLay->setContentsMargins(0, 0, 0, 0);
-    matchBestBlurLay->setSpacing(6);
-    matchBestBlur_ = new QCheckBox("Match the best stack's sharpness (auto blur size per stack)", matchBestBlurRow_);
-    matchBestBlur_->setObjectName("resharpenMatchBestBlur");
-    matchBestBlur_->setToolTip("Keeps your Blur size for the highest-quality stack. For every other stack, "
-        "searches its blur size so the sharpened result has the same measured detail as that best stack. "
-        "Useful when later stacks become blurrier. Works with Gaussian and Moffat blurs.");
-    matchBestBlurLay->addWidget(matchBestBlur_);
-    matchBestBlurLay->addWidget(makeHelpIcon(matchBestBlur_, deconvBox_));
-    matchBestBlurLay->addStretch(1);
-    deconvForm_->addRow(matchBestBlurRow_);
-    autoBlurStatus_ = new QLabel(deconvBox_);
-    autoBlurStatus_->setObjectName("resharpenAutoBlurStatus");
-    autoBlurStatus_->setWordWrap(true);
-    autoBlurStatus_->setStyleSheet("color: #888888;");
-    autoBlurStatus_->hide();
-    deconvForm_->addRow(autoBlurStatus_);
     deconvBox_->hide();
     sharpLay->addWidget(deconvBox_);
 
@@ -1489,8 +1562,14 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         updateWaveletLayerLabels();
         if (!updating_) updatePreview();
     });
-    for (QCheckBox* box : {waveletSharedThreshold_, luminanceOnly_, deconvDeringing_, matchBestBlur_})
+    for (QCheckBox* box : {waveletSharedThreshold_, luminanceOnly_, deconvDeringing_})
         connect(box, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
+    for (QSpinBox* spin : {autoPointSpacing_, autoPointRectangleSize_})
+        connect(spin, &QSpinBox::valueChanged, this, [this] {
+            if (updating_) return;
+            invalidateRealignCache();
+            updatePreview();
+        });
     for (QComboBox* combo : {deconvMethod_, psfShape_})
         connect(combo, &QComboBox::currentIndexChanged, this, [this] {
             updateSharpeningControls();
@@ -1688,6 +1767,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         updateRealignControls();
         updateExportCropControls();
     }
+    updateAfterHistogram();
 }
 
 ResharpenDialog::~ResharpenDialog()
@@ -1707,17 +1787,16 @@ void ResharpenDialog::closeEvent(QCloseEvent* event)
 
 size_t ResharpenDialog::retainedFitsBytes() const
 {
-    const std::array<const FitsImage*, 8> candidates{
+    const std::array<const FitsImage*, 7> candidates{
         loadedRaw_.get(),
         loadedSharpened_.get(),
         bestRaw_.get(),
         bestSharpened_.get(),
         realignRefRaw_.get(),
-        autoBlurRefRaw_.get(),
         cachedBestApplied_ ? &*cachedBestApplied_ : nullptr,
         cachedAlignedResult_.aligned.valid() ? &cachedAlignedResult_.aligned : nullptr,
     };
-    std::array<const FitsImage*, 8> unique{};
+    std::array<const FitsImage*, 7> unique{};
     size_t count = 0;
     size_t bytes = 0;
     for (const FitsImage* img : candidates)
@@ -1734,17 +1813,16 @@ size_t ResharpenDialog::retainedFitsBytes() const
 
 int ResharpenDialog::retainedFitsImageCount() const
 {
-    const std::array<const FitsImage*, 8> candidates{
+    const std::array<const FitsImage*, 7> candidates{
         loadedRaw_.get(),
         loadedSharpened_.get(),
         bestRaw_.get(),
         bestSharpened_.get(),
         realignRefRaw_.get(),
-        autoBlurRefRaw_.get(),
         cachedBestApplied_ ? &*cachedBestApplied_ : nullptr,
         cachedAlignedResult_.aligned.valid() ? &cachedAlignedResult_.aligned : nullptr,
     };
-    std::array<const FitsImage*, 8> unique{};
+    std::array<const FitsImage*, 7> unique{};
     size_t count = 0;
     for (const FitsImage* img : candidates)
     {
@@ -1766,8 +1844,6 @@ void ResharpenDialog::releaseTransientPreviewBuffers()
     cachedBeforeImg_ = {};
     realignRefRaw_.reset();
     realignRefRawIdx_ = -1;
-    autoBlurRefRaw_.reset();
-    autoBlurRefRawIdx_ = -1;
     loadedSharpened_.reset();
     loadedSharpenedIdx_ = -1;
     bestSharpened_.reset();
@@ -1916,7 +1992,6 @@ void ResharpenDialog::setControlsFromSettings(const SharpeningSettings& sharp, c
     deconvIterations_->setValue(std::clamp(sharp.deconvIterations, 1, 100));
     deconvRegularization_->setValue(sharp.deconvRegularization);
     deconvDeringing_->setChecked(sharp.deconvDeringing);
-    matchBestBlur_->setChecked(sharp.matchBestBlurSize);
     psfStatus_->hide();
     radius_->setValue(sharp.radius);
     amount_->setValue(sharp.amount);
@@ -2036,15 +2111,17 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     realignRefIndex_ = -1;
     realignRefRaw_.reset();
     realignRefRawIdx_ = -1;
-    autoBlurRefRaw_.reset();
-    autoBlurRefRawIdx_ = -1;
-    autoBlurCache_ = {};
-    autoBlurTargetValid_ = false;
-    autoBlurTargetBest_ = -1;
+    realignRefPoints_.clear();
+    realignPointsValid_ = false;
+    realignPointsRefIdx_ = -1;
     invalidateRealignCache();
     {
         const QSignalBlocker br(realignMode_);
         realignMode_->setCurrentIndex(0);
+        const QSignalBlocker bs(autoPointSpacing_);
+        const QSignalBlocker bz(autoPointRectangleSize_);
+        autoPointSpacing_->setValue(0);
+        autoPointRectangleSize_->setValue(0);
     }
     drawFeatureBoxBtn_->setChecked(false);
     drawExclusionBtn_->setChecked(false);
@@ -2052,6 +2129,8 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     drawExportCropBtn_->setChecked(false);
     beforeView_->setAnchorBox(std::nullopt);
     afterView_->setAnchorBox(std::nullopt);
+    beforeView_->setControlPoints({}, {});
+    afterView_->setControlPoints({}, {});
     beforeView_->setDetectionOverlay({}, {});
     afterView_->setDetectionOverlay({}, {});
     beforeView_->setDragMode(PreviewWidget::DragMode::Pan);
@@ -2154,7 +2233,9 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         loadedSharpenedIdx_ = -1;
         beforeView_->clear();
         afterView_->clear();
+        afterImage_ = {};
         updateRealignControls();
+        updateAfterHistogram();
         statusLabel_->setText(sharpenedNames.isEmpty() ? "No time-lapse FITS stacks found in this folder."
             : "No completed processing run found in this folder.");
     }
@@ -2236,7 +2317,6 @@ SharpeningSettings ResharpenDialog::currentSharpening() const
     s.deconvIterations = deconvIterations_->value();
     s.deconvRegularization = deconvRegularization_->value();
     s.deconvDeringing = deconvDeringing_->isChecked();
-    s.matchBestBlurSize = matchBestBlur_->isChecked();
     s.preset = SharpeningPreset::Custom;
     if (!s.hasUsm() && !s.hasWavelets() && !s.hasDeconvolution() && s.denoise <= 0.0)
         s.preset = SharpeningPreset::Off;
@@ -2323,6 +2403,8 @@ void ResharpenDialog::updatePreview()
     const StackRealignMode realignMode = currentRealignMode();
     const bool realignActive = isRealignActive();
     const bool rebuildOnly = rebuildVideoOnly_->isChecked() && !realignActive;
+    const int pointSpacing = autoPointSpacing_ ? autoPointSpacing_->value() : 0;
+    const int pointRectSize = autoPointRectangleSize_ ? autoPointRectangleSize_->value() : 0;
 
     // Match exportTimelapseFromFits overlap cropping (even dimensions).
     // When re-aligning, show the full uncropped frame so drawn feature-box
@@ -2368,19 +2450,24 @@ void ResharpenDialog::updatePreview()
                 && cachedAlignedMode_ == realignMode
                 && cachedAlignedAllowRot_ == allowRot
                 && cachedAlignedBox_ == realignBox_
-                && cachedAlignedExclusion_ == realignExclusion_;
+                && cachedAlignedExclusion_ == realignExclusion_
+                && cachedAlignedSpacing_ == pointSpacing
+                && cachedAlignedRectSize_ == pointRectSize;
             if (!cacheHit)
             {
                 if (const FitsImage* refImg = ensureRealignReferenceLoaded(refIdx))
                 {
                     cachedAlignedResult_ = realignStackToReference(
-                        *loadedRaw_, *refImg, realignMode, allowRot, realignBox_, realignExclusion_);
+                        *loadedRaw_, *refImg, realignMode, allowRot, realignBox_, realignExclusion_,
+                        pointSpacing, pointRectSize);
                     cachedAlignedStackIdx_ = curIdx;
                     cachedAlignedRefIdx_ = refIdx;
                     cachedAlignedMode_ = realignMode;
                     cachedAlignedAllowRot_ = allowRot;
                     cachedAlignedBox_ = realignBox_;
                     cachedAlignedExclusion_ = realignExclusion_;
+                    cachedAlignedSpacing_ = pointSpacing;
+                    cachedAlignedRectSize_ = pointRectSize;
                     cachedAlignedValid_ = true;
                 }
             }
@@ -2418,76 +2505,28 @@ void ResharpenDialog::updatePreview()
         if (realignMode == StackRealignMode::FeatureBox)
             realignStatus_->setText("Pick a reference stack above, then click Draw feature box and drag on Before.");
     }
+    updateRealignPointOverlay();
+    if (realignActive && realignMode == StackRealignMode::AutoMultiPoint && curIdx == refIdx
+        && realignPointsValid_ && realignStatus_ && refIdx >= 0 && refIdx < static_cast<int>(stackFiles_.size()))
+    {
+        realignStatus_->setText(QString("Reference: %1 (auto multi-point, %2 points). Switch Preview stack to check alignment.")
+            .arg(QFileInfo(stackFiles_[static_cast<size_t>(refIdx)]).fileName()).arg(realignRefPoints_.size()));
+    }
 
     // Build the exact linear After stack (loading sharpened/ on demand only when Rebuild video only is checked).
     lastPreviewCrop_ = crop;
     FitsImage computedAfter;
     const FitsImage* afterFits = nullptr;
-    SharpeningSettings appliedSharp = sharp;
-    QString autoBlurNote;
     if (rebuildOnly)
     {
         const FitsImage* sharpLoaded = ensureLoadedSharpened(curIdx);
         afterFits = sharpLoaded ? sharpLoaded : loadedRaw_.get();
         cachedBestApplied_.reset();
         cachedBestAppliedValid_ = false;
-        if (autoBlurStatus_) autoBlurStatus_->hide();
     }
     else
     {
-        if (sharp.matchBestBlurSize && sharp.hasDeconvolution() && sharp.psfShape != PsfShape::Image)
-        {
-            const int bestIdx = highestQualityStackIndex();
-            if (bestIdx >= 0 && curIdx == bestIdx)
-            {
-                autoBlurNote = QString("Auto blur: this is the best-quality stack. It uses your blur size %1 px.")
-                    .arg(sharp.psfSigma, 0, 'f', 2);
-            }
-            else if (bestIdx >= 0)
-            {
-                if (const FitsImage* refRaw = ensureAutoBlurReferenceRaw(bestIdx))
-                {
-                    if (!autoBlurTargetValid_ || autoBlurTargetBest_ != bestIdx || !(autoBlurTargetSettings_ == sharp))
-                    {
-                        autoBlurTarget_ = prepareAutoBlurTarget(*refRaw, sharp);
-                        autoBlurTargetSettings_ = sharp;
-                        autoBlurTargetBest_ = bestIdx;
-                        autoBlurTargetValid_ = true;
-                        autoBlurCache_.valid = false;
-                    }
-                    if (!autoBlurTarget_.ok)
-                        autoBlurNote = QString("Auto blur unavailable: %1").arg(autoBlurTarget_.note);
-                    else
-                    {
-                        if (!(autoBlurCache_.valid && autoBlurCache_.stackIndex == curIdx
-                            && autoBlurCache_.bestIndex == bestIdx
-                            && autoBlurCache_.realignRevision == realignRevision_
-                            && autoBlurCache_.settings == sharp))
-                        {
-                            autoBlurCache_ = {true, curIdx, bestIdx, realignRevision_, sharp,
-                                matchDeconvolutionBlurSize(*baseForAfter, sharp, autoBlurTarget_)};
-                        }
-                        const AutoBlurMatch& match = autoBlurCache_.match;
-                        if (match.ok)
-                        {
-                            appliedSharp.psfSigma = match.sigma;
-                            autoBlurNote = QString("Auto blur for this stack: %1 px (best stack uses %2 px).")
-                                .arg(match.sigma, 0, 'f', 2).arg(sharp.psfSigma, 0, 'f', 2);
-                            if (!match.reachedTarget)
-                                autoBlurNote += " Closest match found; target sharpness was not reached.";
-                        }
-                        else autoBlurNote = QString("Auto blur unavailable: %1").arg(match.note);
-                    }
-                }
-                else autoBlurNote = "Auto blur unavailable: the best-quality stack could not be read.";
-            }
-        }
-        if (autoBlurStatus_)
-        {
-            autoBlurStatus_->setText(autoBlurNote);
-            autoBlurStatus_->setVisible(!autoBlurNote.isEmpty());
-        }
-        computedAfter = applyLinearSharpening(*baseForAfter, appliedSharp, &tone);
+        computedAfter = applyLinearSharpening(*baseForAfter, sharp, &tone);
         afterFits = &computedAfter;
     }
 
@@ -2612,7 +2651,66 @@ void ResharpenDialog::updatePreview()
         beforeView_->setDetectionOverlay({}, {});
         afterView_->setDetectionOverlay({}, {});
     }
+    updateAfterHistogram();
     updateExportCropControls();
+}
+
+void ResharpenDialog::updateAfterHistogram()
+{
+    if (!afterHistogram_) return;
+    const PreviewHistogram histogram = displayedImageHistogram(afterImage_);
+    afterHistogram_->setHistogram(histogram);
+    if (!afterHistogramStats_) return;
+    if (histogram.sampleCount == 0)
+    {
+        afterHistogramStats_->setText("No preview");
+        return;
+    }
+    const double total = static_cast<double>(histogram.sampleCount);
+    afterHistogramStats_->setText(QString("At 0: %1% · At 255: %2% · median %3")
+        .arg(100.0 * static_cast<double>(histogram.zeroCount) / total, 0, 'f', 1)
+        .arg(100.0 * static_cast<double>(histogram.maximumCodeCount) / total, 0, 'f', 1)
+        .arg(histogramMedian(histogram)));
+}
+
+void ResharpenDialog::updateRealignPointOverlay()
+{
+    if (!beforeView_ || !afterView_) return;
+    if (currentRealignMode() != StackRealignMode::AutoMultiPoint || !isRealignActive())
+    {
+        beforeView_->setControlPoints({}, {});
+        afterView_->setControlPoints({}, {});
+        return;
+    }
+    const int refIdx = effectiveRealignRefIndex();
+    const int curIdx = stackCombo_->currentIndex();
+    const int spacing = autoPointSpacing_ ? autoPointSpacing_->value() : 0;
+    const int rectSize = autoPointRectangleSize_ ? autoPointRectangleSize_->value() : 0;
+    if (!realignPointsValid_ || realignPointsRefIdx_ != refIdx || realignPointsSpacing_ != spacing
+        || realignPointsRectangleSize_ != rectSize || realignPointsExclusion_ != realignExclusion_)
+    {
+        realignRefPoints_.clear();
+        realignPointsValid_ = false;
+        if (const FitsImage* refImg = ensureRealignReferenceLoaded(refIdx))
+        {
+            realignRefPoints_ = autoMultiPointControlPoints(*refImg, realignExclusion_, spacing, rectSize);
+            realignPointsRefIdx_ = refIdx;
+            realignPointsSpacing_ = spacing;
+            realignPointsRectangleSize_ = rectSize;
+            realignPointsExclusion_ = realignExclusion_;
+            realignPointsValid_ = true;
+        }
+    }
+    const QString label = realignRefPoints_.empty() ? QString()
+        : QString("Alignment points (%1)").arg(realignRefPoints_.size());
+    afterView_->setControlPoints(realignRefPoints_, label);
+    if (curIdx == refIdx)
+        beforeView_->setControlPoints(realignRefPoints_, label);
+    else if (cachedAlignedValid_ && cachedAlignedStackIdx_ == curIdx
+        && cachedAlignedMode_ == StackRealignMode::AutoMultiPoint)
+        beforeView_->setControlPoints(cachedAlignedResult_.sourceControlPoints, label);
+    else
+        beforeView_->setControlPoints({}, {});
 }
 
 void ResharpenDialog::syncPreviewView(PreviewWidget* target, bool fitToWindow, double zoom, QPointF pan)
@@ -2662,9 +2760,6 @@ void ResharpenDialog::updateSharpeningControls()
     deconvForm_->setRowVisible(moffatBetaRow_, psf == PsfShape::Moffat);
     deconvForm_->setRowVisible(psfImageRow_, psf == PsfShape::Image);
     deconvForm_->setRowVisible(deconvIterationsRow_, deconv == DeconvolutionMethod::LucyRichardson);
-    deconvForm_->setRowVisible(matchBestBlurRow_, psf != PsfShape::Image);
-    if (autoBlurStatus_ && (psf == PsfShape::Image || !matchBestBlur_ || !matchBestBlur_->isChecked() || rebuildOnly))
-        autoBlurStatus_->hide();
     deconvMethod_->setEnabled(!rebuildOnly);
     deconvBox_->setEnabled(!rebuildOnly);
     luminanceOnly_->setEnabled(!rebuildOnly);
@@ -3103,6 +3198,7 @@ void ResharpenDialog::updateRealignControls()
 
     realignBoxRow_->setVisible(isBox);
     realignExclusionRow_->setVisible(isAuto);
+    realignPointsRow_->setVisible(isAuto);
     realignRefRow_->setVisible(isAuto);
     realignOptsBox_->setVisible(!isOff);
 
@@ -3114,6 +3210,8 @@ void ResharpenDialog::updateRealignControls()
     clearExclusionBtn_->setEnabled(realignExclusion_.has_value());
     if (!isAuto && drawExclusionBtn_->isChecked())
         drawExclusionBtn_->setChecked(false);
+    autoPointSpacing_->setEnabled(hasStacks && isAuto && !exportBusy_);
+    autoPointRectangleSize_->setEnabled(hasStacks && isAuto && !exportBusy_);
 
     const int refIdx = effectiveRealignRefIndex();
     setRealignRefBtn_->setEnabled(hasStacks && stackCombo_->currentIndex() >= 0 && stackCombo_->currentIndex() != refIdx);
@@ -3257,6 +3355,10 @@ void ResharpenDialog::setBusy(bool busy)
     drawExclusionBtn_->setEnabled(!busy && !stackFiles_.empty()
         && currentRealignMode() == StackRealignMode::AutoMultiPoint);
     clearExclusionBtn_->setEnabled(!busy && realignExclusion_.has_value());
+    autoPointSpacing_->setEnabled(!busy && !stackFiles_.empty()
+        && currentRealignMode() == StackRealignMode::AutoMultiPoint);
+    autoPointRectangleSize_->setEnabled(!busy && !stackFiles_.empty()
+        && currentRealignMode() == StackRealignMode::AutoMultiPoint);
     setRealignRefBtn_->setEnabled(!busy && !stackFiles_.empty()
         && stackCombo_->currentIndex() >= 0 && stackCombo_->currentIndex() != effectiveRealignRefIndex());
     correctRotation_->setEnabled(!busy);
@@ -3286,30 +3388,6 @@ int ResharpenDialog::highestQualityStackIndex() const
     for (int i = 1; i < static_cast<int>(stackQualities_.size()); ++i)
         if (stackQualities_[static_cast<size_t>(i)] > stackQualities_[static_cast<size_t>(best)]) best = i;
     return best;
-}
-
-const FitsImage* ResharpenDialog::ensureAutoBlurReferenceRaw(int index)
-{
-    if (index < 0 || index >= static_cast<int>(stackFiles_.size())) return nullptr;
-    if (autoBlurRefRaw_ && autoBlurRefRawIdx_ == index) return autoBlurRefRaw_.get();
-    if (loadedRaw_ && loadedRawIdx_ == index)
-    {
-        autoBlurRefRaw_ = loadedRaw_;
-        autoBlurRefRawIdx_ = index;
-        return autoBlurRefRaw_.get();
-    }
-    if (bestRaw_ && bestStackIndex_ == index)
-    {
-        autoBlurRefRaw_ = bestRaw_;
-        autoBlurRefRawIdx_ = index;
-        return autoBlurRefRaw_.get();
-    }
-    auto img = std::make_shared<FitsImage>();
-    QString err;
-    if (!readFitsFloat(stackFiles_[static_cast<size_t>(index)], *img, err)) return nullptr;
-    autoBlurRefRaw_ = std::move(img);
-    autoBlurRefRawIdx_ = index;
-    return autoBlurRefRaw_.get();
 }
 
 void ResharpenDialog::rebuildBrightnessOptions(BrightnessLevellingMode preferred)
@@ -3552,6 +3630,8 @@ void ResharpenDialog::onApplyAll()
     realign.allowRotation = correctRotation_->isChecked();
     realign.featureBox = realignBox_;
     realign.exclusionZone = realignExclusion_;
+    realign.autoPointSpacing = autoPointSpacing_->value();
+    realign.autoPointRectangleSize = autoPointRectangleSize_->value();
     realign.saveAlignedStacks = saveAlignedStacks_->isChecked();
     auto startExport = [this, process = std::move(process), realign]() mutable {
         const int refIdx = effectiveRealignRefIndex();

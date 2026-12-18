@@ -19,6 +19,7 @@ public:
     [[nodiscard]] QSize sizeHint() const override { return {280, 90}; }
 
     void setHistogram(const PreviewHistogram& histogram);
+    [[nodiscard]] const PreviewHistogram& histogram() const { return histogram_; }
     void setLogCounts(bool enabled);
     void setBand(std::optional<std::pair<double, double>> adu);
     void setMarker(std::optional<double> adu);

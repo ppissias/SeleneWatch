@@ -429,6 +429,7 @@ private slots:
     void anUnclosedVideoStillPlays();
     void realignStacksFeatureBoxAndAutoMultiPoint();
     void realignExclusionZoneSkipsShadowArea();
+    void autoMultiPointControlPointOptions();
     void realignUnderHeavyCloudReopenAndCorruptProfile();
     void smallPlanetAutoStretchZeroBorderAndSeamlessDualBlend();
     void clearReferenceProbeSamplingExhaustiveAndCancel();
@@ -438,8 +439,6 @@ private slots:
     void colourSharpeningKeepsRatiosAndHaloGuardBoundsOvershoot();
     void sharpeningProfilesKeepNewSettingsAndLoadEarlierOnes();
     void exportStretchLevelsComeFromTheUnsharpenedStack();
-    void autoBlurMatchesBestStackSharpness();
-    void resharpenSessionWritesAutoBlurSizes();
     void clipViewerToneMappingAndGifExport();
     void sharpeningTimesOnARealStackIfGiven();
 };
@@ -3360,7 +3359,7 @@ void TimelapseTests::qualityFilterModesAndManualOverrides()
 }
 
 // Feature-87: absolute-minimum quality filter, manual overrides, the safety
-// stack and the profile JSON fields of the absolute filter and blur matching.
+// stack and the profile JSON fields of the absolute filter.
 void TimelapseTests::absoluteQualityFilterAndProfileRoundTrip()
 {
     const std::vector<double> qs = {1.00, 0.97, 0.78, 0.61, 0.55, 0.30};
@@ -3404,7 +3403,6 @@ void TimelapseTests::absoluteQualityFilterAndProfileRoundTrip()
     SharpeningSettings sharp;
     sharp.deconvolution = DeconvolutionMethod::LucyRichardson;
     sharp.psfSigma = 1.25;
-    sharp.matchBestBlurSize = true;
     VideoToneSettings stored = tone;
     stored.minQualityAbsolute = 0.625;
     QString error;
@@ -3412,7 +3410,6 @@ void TimelapseTests::absoluteQualityFilterAndProfileRoundTrip()
     SharpeningSettings loadedSharp;
     VideoToneSettings loadedTone;
     QVERIFY2(loadProfileJson(path, loadedSharp, loadedTone, error), qPrintable(error));
-    QCOMPARE(loadedSharp.matchBestBlurSize, true);
     QCOMPARE(loadedSharp.psfSigma, 1.25);
     QCOMPARE(loadedTone.qualityFilterMode, QualityFilterMode::AbsoluteMinimum);
     QCOMPARE(loadedTone.minQualityAbsolute, 0.625);
@@ -3425,12 +3422,11 @@ void TimelapseTests::absoluteQualityFilterAndProfileRoundTrip()
     root["video"] = video;
     QJsonObject sharpening = root["sharpening"].toObject();
     QJsonObject deconv = sharpening["deconvolution"].toObject();
-    deconv.remove("matchBestBlurSize");
+    deconv["matchBestBlurSize"] = true;
     sharpening["deconvolution"] = deconv;
     root["sharpening"] = sharpening;
     { QFile f(path); QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate)); f.write(QJsonDocument(root).toJson()); }
     QVERIFY2(loadProfileJson(path, loadedSharp, loadedTone, error), qPrintable(error));
-    QCOMPARE(loadedSharp.matchBestBlurSize, false);
     QCOMPARE(loadedTone.qualityFilterMode, QualityFilterMode::LocalMedian);
     QCOMPARE(loadedTone.minQualityAbsolute, 0.0);
     // Negative thresholds are invalid.
@@ -3746,8 +3742,11 @@ void TimelapseTests::realignStacksFeatureBoxAndAutoMultiPoint()
         QVERIFY2(savedOv->width() >= 200 && savedOv->height() >= 200,
             qPrintable(QString("overlap unexpectedly shrunk to %1x%2").arg(savedOv->width()).arg(savedOv->height())));
 
-        // Run again with saveAlignedStacks = true and verify unsharpened aligned FITS are saved with updated headers.
+        // Run again with saveAlignedStacks = true and Feature-91 custom point spacing/size
+        // and verify unsharpened aligned FITS are saved with updated headers.
         opts.saveAlignedStacks = true;
+        opts.autoPointSpacing = 80;
+        opts.autoPointRectangleSize = 32;
         QString outDir2;
         const TimelapseExportResult r2 = resharpenTimelapseSession(
             sessionDir, {}, sharp, tone, /*rebuildVideoOnly=*/false, outDir2, {}, nullptr, {}, opts);
@@ -3831,6 +3830,88 @@ void TimelapseTests::realignExclusionZoneSkipsShadowArea()
     const SessionAlignResult boxed = realignStackToReference(
         mov, ref, StackRealignMode::FeatureBox, /*allowRotation=*/true, box, zone);
     QVERIFY(!boxed.usedFallback);
+}
+
+// Feature-91: automatic alignment points expose their spacing and square
+// rectangle size, skip the exclusion zone, and return their patches for display.
+void TimelapseTests::autoMultiPointControlPointOptions()
+{
+    const int w = 320, h = 320;
+    const std::vector<float> field = makeLunarCraterField(w, h);
+    FitsImage ref;
+    ref.width = w;
+    ref.height = h;
+    ref.channels = 1;
+    ref.pixels = field;
+    ref.meta.targetPreset = "moon";
+
+    const std::vector<QRect> automatic = autoMultiPointControlPoints(ref);
+    QVERIFY2(automatic.size() >= 9, qPrintable(QString("automatic points=%1").arg(automatic.size())));
+    const QRect imageRect(0, 0, w, h);
+    for (const QRect& r : automatic)
+    {
+        QCOMPARE(r.width(), r.height());
+        QVERIFY(r.width() >= 20 && r.width() <= 64);
+        QVERIFY(imageRect.contains(r));
+    }
+    const int automaticSide = automatic.front().width();
+    for (const QRect& r : automatic) QCOMPARE(r.width(), automaticSide);
+
+    // An explicit rectangle size sets every square patch; an odd size rounds down.
+    const std::vector<QRect> small = autoMultiPointControlPoints(ref, {}, 0, 24);
+    QVERIFY(small.size() >= 4);
+    for (const QRect& r : small)
+    {
+        QCOMPARE(r.width(), 24);
+        QCOMPARE(r.height(), 24);
+    }
+    const std::vector<QRect> odd = autoMultiPointControlPoints(ref, {}, 0, 33);
+    QVERIFY(!odd.empty());
+    for (const QRect& r : odd) QCOMPARE(r.width(), 32);
+
+    // A wider spacing gives fewer points; a very fine spacing is capped.
+    const std::vector<QRect> sparse = autoMultiPointControlPoints(ref, {}, 100, 32);
+    QVERIFY2(sparse.size() >= 4 && sparse.size() < automatic.size(),
+        qPrintable(QString("sparse=%1 automatic=%2").arg(sparse.size()).arg(automatic.size())));
+    for (const QRect& r : sparse) QCOMPARE(r.width(), 32);
+    const std::vector<QRect> dense = autoMultiPointControlPoints(ref, {}, 8, 16);
+    QVERIFY2(dense.size() > sparse.size() && dense.size() <= 120,
+        qPrintable(QString("dense=%1 sparse=%2").arg(dense.size()).arg(sparse.size())));
+    for (const QRect& r : dense) QCOMPARE(r.width(), 16);
+
+    // The exclusion zone removes every patch that overlaps it.
+    const QRect zone(24, 24, 112, 112);
+    const std::vector<QRect> zoned = autoMultiPointControlPoints(ref, zone);
+    QVERIFY2(zoned.size() < automatic.size(), qPrintable(QString("zoned=%1 automatic=%2").arg(zoned.size()).arg(automatic.size())));
+    for (const QRect& r : zoned) QVERIFY(!r.intersects(zone));
+
+    // Alignment uses the same point layout and reports the matched source patches.
+    FitsImage mov = ref;
+    mov.pixels = warpFloatField(field, w, h, -8.0, 6.5, -5.0);
+    const SessionAlignResult custom = realignStackToReference(
+        mov, ref, StackRealignMode::AutoMultiPoint, /*allowRotation=*/true, {}, {}, 100, 32);
+    QVERIFY2(!custom.usedFallback, qPrintable(QString("points=%1 inliers=%2").arg(custom.totalPoints).arg(custom.inliers)));
+    QCOMPARE(custom.totalPoints, static_cast<int>(autoMultiPointControlPoints(ref, {}, 100, 32).size()));
+    QCOMPARE(custom.sourceControlPoints.size(), static_cast<size_t>(custom.inliers));
+    for (const QRect& r : custom.sourceControlPoints)
+    {
+        QCOMPARE(r.width(), 32);
+        QCOMPARE(r.height(), 32);
+    }
+    QVERIFY2(std::abs(custom.rotationDeg - 5.0) < 0.6,
+        qPrintable(QString("rot=%1 shift=(%2,%3)").arg(custom.rotationDeg).arg(custom.shiftX).arg(custom.shiftY)));
+    QVERIFY2(std::abs(custom.shiftX - 8.0) < 0.8 && std::abs(custom.shiftY - (-6.5)) < 0.8,
+        qPrintable(QString("shift=(%1,%2)").arg(custom.shiftX).arg(custom.shiftY)));
+
+    const SessionAlignResult shiftOnly = realignStackToReference(
+        mov, ref, StackRealignMode::AutoMultiPoint, /*allowRotation=*/false, {}, {}, 100, 32);
+    QVERIFY(!shiftOnly.usedFallback);
+    QCOMPARE(shiftOnly.rotationDeg, 0.0);
+    QCOMPARE(shiftOnly.sourceControlPoints.size(), static_cast<size_t>(shiftOnly.inliers));
+
+    const SessionAlignResult zonedAlign = realignStackToReference(
+        mov, ref, StackRealignMode::AutoMultiPoint, /*allowRotation=*/true, {}, zone, 100, 32);
+    QCOMPARE(zonedAlign.totalPoints, static_cast<int>(autoMultiPointControlPoints(ref, zone, 100, 32).size()));
 }
 
 void TimelapseTests::realignUnderHeavyCloudReopenAndCorruptProfile()
@@ -4970,180 +5051,6 @@ void TimelapseTests::exportStretchLevelsComeFromTheUnsharpenedStack()
     QCOMPARE(brightEnd(none, "no_copy"), fromSharpened);
 }
 
-// Feature-84, opt-in: set SELENEWATCH_SHARPEN_FITS to an unsharpened stack to
-// report its limb blur and how long each step takes on it and on a 12 MP copy
-// (the stack tiled). Reads the file only. SELENEWATCH_SHARPEN_OUT can name a
-// scratch folder for PNG comparisons, all stretched with the unsharpened levels.
-// Feature-87: automatic deconvolution blur size per stack. The best stack
-// sets the target detail; a blurrier stack searches a larger blur size and a
-// sharper stack a smaller one, deterministically, within the bounds.
-void TimelapseTests::autoBlurMatchesBestStackSharpness()
-{
-    constexpr int w = 256, h = 256;
-    const std::vector<float> truth = lunarTestScene(w, h, 128.0, 124.0, 92.0, 21);
-    const FitsImage referenceRaw = monoFits(gaussianBlurred(truth, w, h, 1.2), w, h);
-    const FitsImage blurryRaw = monoFits(gaussianBlurred(truth, w, h, 1.8), w, h);
-    const FitsImage sharperRaw = monoFits(gaussianBlurred(truth, w, h, 0.9), w, h);
-    SharpeningSettings settings;
-    settings.preset = SharpeningPreset::Custom;
-    settings.method = SharpeningMethod::UnsharpMask;
-    settings.amount = 0.0;
-    settings.deconvolution = DeconvolutionMethod::LucyRichardson;
-    settings.psfShape = PsfShape::Gaussian;
-    settings.psfSigma = 1.2;
-    settings.deconvIterations = 20;
-    settings.deconvRegularization = 0.002;
-    settings.deconvDeringing = true;
-    settings.matchBestBlurSize = true;
-    QVERIFY(settings.valid());
-
-    const AutoBlurTarget target = prepareAutoBlurTarget(referenceRaw, settings);
-    QVERIFY2(target.ok, qPrintable(target.note));
-    QVERIFY(target.detail > 0.0);
-    QVERIFY(target.outer.contains(target.inner));
-    QVERIFY(target.inner.width() >= 24 && target.inner.height() >= 24);
-    // The reference at the user's blur size already has the target detail.
-    const AutoBlurMatch same = matchDeconvolutionBlurSize(referenceRaw, settings, target);
-    QVERIFY2(same.ok, qPrintable(same.note));
-    QVERIFY2(std::abs(same.sigma - settings.psfSigma) <= 0.05,
-        qPrintable(QString("reference sigma %1").arg(same.sigma)));
-    // A blurrier stack gets a larger blur size and comes closer to the target.
-    const AutoBlurMatch matched = matchDeconvolutionBlurSize(blurryRaw, settings, target);
-    QVERIFY2(matched.ok, qPrintable(matched.note));
-    QVERIFY2(matched.sigma > settings.psfSigma + 0.2,
-        qPrintable(QString("blurry sigma %1 base %2 result %3 target %4").arg(matched.sigma)
-            .arg(matched.baseDetail).arg(matched.resultDetail).arg(target.detail)));
-    const double baseError = std::abs(matched.baseDetail - target.detail);
-    const double resultError = std::abs(matched.resultDetail - target.detail);
-    QVERIFY2(resultError < baseError, qPrintable(QString("base err %1 result err %2").arg(baseError).arg(resultError)));
-    QVERIFY2(matched.reachedTarget || matched.sigma >= 7.9,
-        qPrintable(QString("detail %1 vs target %2 at sigma %3").arg(matched.resultDetail).arg(target.detail).arg(matched.sigma)));
-    const AutoBlurMatch again = matchDeconvolutionBlurSize(blurryRaw, settings, target);
-    QCOMPARE(again.sigma, matched.sigma);
-    QCOMPARE(again.resultDetail, matched.resultDetail);
-    QVERIFY2(again.sigma == std::clamp(again.sigma, 0.3, 8.0), qPrintable(QString::number(again.sigma)));
-    // A sharper stack needs less blur than the reference.
-    const AutoBlurMatch sharper = matchDeconvolutionBlurSize(sharperRaw, settings, target);
-    QVERIFY2(sharper.ok, qPrintable(sharper.note));
-    QVERIFY2(sharper.sigma < settings.psfSigma,
-        qPrintable(QString("sharper sigma %1 detail %2 target %3").arg(sharper.sigma).arg(sharper.resultDetail).arg(target.detail)));
-    // Very blurred input stays within the upper bound.
-    const FitsImage veryBlurry = monoFits(gaussianBlurred(truth, w, h, 3.5), w, h);
-    const AutoBlurMatch clamped = matchDeconvolutionBlurSize(veryBlurry, settings, target);
-    QVERIFY(clamped.ok);
-    QVERIFY(clamped.sigma <= 8.0 + 1e-9 && clamped.sigma >= matched.sigma);
-    // Moffat blur works too.
-    SharpeningSettings moffat = settings;
-    moffat.psfShape = PsfShape::Moffat;
-    moffat.moffatBeta = 3.0;
-    const AutoBlurTarget moffatTarget = prepareAutoBlurTarget(referenceRaw, moffat);
-    QVERIFY2(moffatTarget.ok, qPrintable(moffatTarget.note));
-    const AutoBlurMatch moffatMatch = matchDeconvolutionBlurSize(blurryRaw, moffat, moffatTarget);
-    QVERIFY2(moffatMatch.ok, qPrintable(moffatMatch.note));
-    QVERIFY(moffatMatch.sigma > moffat.psfSigma);
-    // Deconvolution off, a star-image PSF and a differently sized stack are refused.
-    SharpeningSettings off = settings;
-    off.deconvolution = DeconvolutionMethod::Off;
-    QVERIFY(!prepareAutoBlurTarget(referenceRaw, off).ok);
-    SharpeningSettings star = settings;
-    star.psfShape = PsfShape::Image;
-    star.psfImagePath = "star.fits";
-    QVERIFY(!prepareAutoBlurTarget(referenceRaw, star).ok);
-    const FitsImage small = monoFits(std::vector<float>(64 * 64, 0.2f), 64, 64);
-    const AutoBlurMatch mismatch = matchDeconvolutionBlurSize(small, settings, target);
-    QVERIFY(!mismatch.ok && !mismatch.note.isEmpty());
-    QVERIFY(!matchDeconvolutionBlurSize(blurryRaw, off, target).ok);
-}
-
-// Feature-87: a processing run with the automatic blur size writes each
-// stack's chosen blur size to auto_blur_sizes.txt, and the saved profile keeps
-// the automatic blur switch.
-void TimelapseTests::resharpenSessionWritesAutoBlurSizes()
-{
-    QTemporaryDir tmp;
-    QVERIFY(tmp.isValid());
-    const QString sessionDir = tmp.filePath("session");
-    QVERIFY(QDir().mkpath(QDir(sessionDir).filePath("stacks")));
-    constexpr int w = 128, h = 96;
-    auto detailStack = [&](double quality, double blurMix) {
-        FitsImage img;
-        img.width = w;
-        img.height = h;
-        img.channels = 1;
-        img.meta.qualityScore = quality;
-        img.meta.targetPreset = "moon";
-        img.pixels.resize(static_cast<size_t>(w) * h);
-        for (int y = 0; y < h; ++y)
-        {
-            for (int x = 0; x < w; ++x)
-            {
-                const double r = std::hypot(x - w * 0.5, y - h * 0.5);
-                double v = 0.03;
-                if (r < 40.0)
-                {
-                    const double sharp = 0.48 + 0.16 * std::sin(x * 0.95 + y * 0.3) * std::sin(y * 0.85)
-                        + 0.09 * std::sin((x - y) * 1.2);
-                    const double smooth = 0.48 + 0.04 * std::sin(x * 0.2) * std::sin(y * 0.2);
-                    v = blurMix * smooth + (1.0 - blurMix) * sharp;
-                }
-                img.pixels[static_cast<size_t>(y) * w + x] = static_cast<float>(std::clamp(v, 0.01, 0.95));
-            }
-        }
-        return img;
-    };
-    const std::array<std::pair<double, double>, 3> stacks{{{9.0, 0.0}, {6.0, 0.5}, {4.0, 0.85}}};
-    for (size_t i = 0; i < stacks.size(); ++i)
-    {
-        QString error;
-        QVERIFY2(writeFitsFloat(QDir(sessionDir).filePath(QString("stacks/000%1_stack.fits").arg(i + 1)),
-            detailStack(stacks[i].first, stacks[i].second), error), qPrintable(error));
-    }
-    SharpeningSettings sharp;
-    sharp.preset = SharpeningPreset::Custom;
-    sharp.method = SharpeningMethod::UnsharpMask;
-    sharp.amount = 0.0;
-    sharp.deconvolution = DeconvolutionMethod::LucyRichardson;
-    sharp.psfShape = PsfShape::Gaussian;
-    sharp.psfSigma = 1.0;
-    sharp.matchBestBlurSize = true;
-    sharp.profileName = "Auto";
-    QVERIFY(sharp.valid());
-    VideoToneSettings tone;
-    tone.writeMp4 = false;
-    tone.writeGif = false;
-    tone.writeSer = false;
-    tone.qualityFilterMode = QualityFilterMode::LocalMedian;
-    tone.minQualityRatio = 0.0;
-    tone.keepBestPercent = 100.0;
-    QString outDir;
-    const TimelapseExportResult res = resharpenTimelapseSession(sessionDir, {}, sharp, tone, false, outDir,
-        {}, nullptr, {}, {});
-    QVERIFY2(res.ok, qPrintable(res.error));
-    QVERIFY(!outDir.isEmpty());
-    QVERIFY(QFileInfo::exists(QDir(outDir).filePath("sharpened/0003_stack.fits")));
-    const QString sizes = readTextFile(QDir(outDir).filePath("auto_blur_sizes.txt"));
-    QVERIFY2(sizes.contains("0001_stack.fits\t1.000\tbest stack, your blur size"), qPrintable(sizes));
-    const QStringList lines = sizes.split('\n', Qt::SkipEmptyParts);
-    QCOMPARE(lines.size(), 4); // Header comment and three stacks.
-    double blurrySigma = 0.0;
-    for (const QString& line : lines)
-    {
-        if (line.startsWith("0003_stack.fits\t"))
-            blurrySigma = line.section('\t', 1, 1).toDouble();
-    }
-    QVERIFY2(blurrySigma > 1.0, qPrintable(sizes));
-    // The saved profile keeps the automatic blur switch.
-    SharpeningSettings savedSharp;
-    VideoToneSettings savedTone;
-    QString error;
-    QVERIFY2(loadProfileJson(QDir(outDir).filePath("sharpening_profile.json"), savedSharp, savedTone, error),
-        qPrintable(error));
-    QVERIFY(savedSharp.matchBestBlurSize);
-}
-
-// Feature-89: raw SER frames tone-mapped with gamma and colour-preserving
-// asinh, auto stretch levels, crop/output scaling, and GIF export of a selected
-// frame range without changing the source recording.
 void TimelapseTests::clipViewerToneMappingAndGifExport()
 {
     Frame gradient;
@@ -5275,6 +5182,10 @@ void TimelapseTests::clipViewerToneMappingAndGifExport()
     QVERIFY(!QFileInfo::exists(tmp.filePath("bad.gif")));
 }
 
+// Feature-84, opt-in: set SELENEWATCH_SHARPEN_FITS to an unsharpened stack to
+// report its limb blur and how long each step takes on it and on a 12 MP copy
+// (the stack tiled). Reads the file only. SELENEWATCH_SHARPEN_OUT can name a
+// scratch folder for PNG comparisons, all stretched with the unsharpened levels.
 void TimelapseTests::sharpeningTimesOnARealStackIfGiven()
 {
     const QString path = qEnvironmentVariable("SELENEWATCH_SHARPEN_FITS");

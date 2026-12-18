@@ -319,7 +319,6 @@ QJsonObject toJson(const SharpeningSettings& s)
     deconv["iterations"] = s.deconvIterations;
     deconv["regularization"] = s.deconvRegularization;
     deconv["deringing"] = s.deconvDeringing;
-    deconv["matchBestBlurSize"] = s.matchBestBlurSize;
     obj["deconvolution"] = deconv;
     obj["sharpenRegionOnly"] = s.sharpenRegionOnly;
     return obj;
@@ -432,7 +431,6 @@ SharpeningSettings sharpeningFromJson(const QJsonObject& obj)
     s.deconvIterations = deconv["iterations"].toInt(s.deconvIterations);
     s.deconvRegularization = deconv["regularization"].toDouble(s.deconvRegularization);
     s.deconvDeringing = deconv["deringing"].toBool(s.deconvDeringing);
-    s.matchBestBlurSize = deconv["matchBestBlurSize"].toBool(false);
     s.sharpenRegionOnly = obj["sharpenRegionOnly"].toBool(false);
     return s.valid() ? s : SharpeningSettings{};
 }

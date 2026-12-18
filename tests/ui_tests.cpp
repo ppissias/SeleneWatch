@@ -142,6 +142,7 @@ void useSynthetic(MainWindow& window)
 
 #include "recording/output_paths.h"
 #include "ui/resharpen_dialog.h"
+#include "ui/histogram_plot.h"
 #include "ui/widgets/stack_quality_plot.h"
 #include "ui/clip_viewer_dialog.h"
 #include "ui/widgets/clip_timeline.h"
@@ -250,7 +251,7 @@ private slots:
     void resharpenAutoReferenceAtApply_data();
     void resharpenAutoReferenceAtApply();
     void resharpenCancelWhileChoosingReference();
-    void resharpenQualityGraphAutoBlurAndExclusion();
+    void resharpenQualityGraphAlignmentPointsAndHistogram();
     void clipViewerPlaysStretchesCropsAndExportsGif();
 };
 
@@ -6618,10 +6619,9 @@ void UiTest::resharpenCancelWhileChoosingReference()
     QVERIFY(session.entryList({"realigned_*"}, QDir::Dirs).isEmpty());
 }
 
-// Feature-87: the quality graph and draggable absolute threshold, the
-// per-stack automatic deconvolution blur size status, and the exclusion zone
-// drawn for auto multi-point alignment.
-void UiTest::resharpenQualityGraphAutoBlurAndExclusion()
+// Feature-87 quality graph and absolute threshold; Feature-91 alignment point
+// spacing/size with their preview overlay, exclusion zone, and After histogram.
+void UiTest::resharpenQualityGraphAlignmentPointsAndHistogram()
 {
     QTemporaryDir tmp;
     QVERIFY(tmp.isValid());
@@ -6707,69 +6707,128 @@ void UiTest::resharpenQualityGraphAutoBlurAndExclusion()
     QCoreApplication::processEvents();
     QVERIFY(!plot->thresholdVisible());
 
-    // Automatic deconvolution blur size matched to the best stack.
-    auto* deconvMethod = dlg.findChild<QComboBox*>("resharpenDeconvMethod");
-    auto* psfSigma = dlg.findChild<QDoubleSpinBox*>("resharpenPsfSigma");
-    auto* matchBest = dlg.findChild<QCheckBox*>("resharpenMatchBestBlur");
-    auto* autoStatus = dlg.findChild<QLabel*>("resharpenAutoBlurStatus");
-    QVERIFY(deconvMethod && psfSigma && matchBest && autoStatus);
-    deconvMethod->setCurrentIndex(deconvMethod->findData(static_cast<int>(DeconvolutionMethod::LucyRichardson)));
-    psfSigma->setValue(1.0);
-    QCoreApplication::processEvents();
-    QVERIFY(matchBest->isVisible());
-    matchBest->setChecked(true);
-    QCoreApplication::processEvents();
-    // The initial stack is the highest-quality one (9.0), which keeps the user's blur size.
-    QTRY_VERIFY2_WITH_TIMEOUT(autoStatus->isVisible() && autoStatus->text().contains("best-quality stack"),
-        "The best-stack auto blur status was not shown", 5000);
-    QVERIFY2(autoStatus->text().contains("1.00 px"), qPrintable(autoStatus->text()));
-    stackCombo->setCurrentIndex(2); // The blurriest stack (quality 4.0).
-    QCoreApplication::processEvents();
-    QTRY_VERIFY2_WITH_TIMEOUT(autoStatus->isVisible() && autoStatus->text().contains("Auto blur for this stack:"),
-        "The per-stack auto blur status was not shown", 5000);
-    QVERIFY2(autoStatus->text().contains("best stack uses 1.00 px") && !autoStatus->text().contains("unavailable"),
-        qPrintable(autoStatus->text()));
-    const QRegularExpression sigmaRx("Auto blur for this stack: ([0-9.]+) px");
-    const auto match = sigmaRx.match(autoStatus->text());
-    QVERIFY2(match.hasMatch(), qPrintable(autoStatus->text()));
-    QVERIFY2(match.captured(1).toDouble() > 1.0, qPrintable(autoStatus->text()));
-    stackCombo->setCurrentIndex(0);
-    QCoreApplication::processEvents();
-    QTRY_VERIFY2_WITH_TIMEOUT(autoStatus->text().contains("best-quality stack"),
-        "The best-stack status did not return", 5000);
-    matchBest->setChecked(false);
-    QCoreApplication::processEvents();
-    QVERIFY(!autoStatus->isVisible());
+    // Feature-91: the failed automatic blur-size matching was removed.
+    QVERIFY(!dlg.findChild<QWidget*>("resharpenMatchBestBlur"));
+    QVERIFY(!dlg.findChild<QWidget*>("resharpenAutoBlurStatus"));
 
-    // Exclusion zone for auto multi-point alignment.
+    // Automatic alignment points: spacing and rectangle size, drawn on the previews.
     auto* realignMode = dlg.findChild<QComboBox*>("resharpenRealignMode");
+    auto* autoSpacing = dlg.findChild<QSpinBox*>("resharpenAutoPointSpacing");
+    auto* autoSize = dlg.findChild<QSpinBox*>("resharpenAutoPointSize");
     auto* drawExclusion = dlg.findChild<QToolButton*>("resharpenDrawExclusion");
     auto* clearExclusion = dlg.findChild<QToolButton*>("resharpenClearExclusion");
     auto* beforeView = dlg.findChild<PreviewWidget*>("resharpenBefore");
     auto* afterView = dlg.findChild<PreviewWidget*>("resharpenAfter");
-    QVERIFY(realignMode && drawExclusion && clearExclusion && beforeView && afterView);
+    QVERIFY(realignMode && autoSpacing && autoSize && drawExclusion && clearExclusion && beforeView && afterView);
+    QVERIFY(!autoSpacing->isVisibleTo(&dlg) && !autoSize->isVisibleTo(&dlg));
     realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
     QCoreApplication::processEvents();
+    QVERIFY(autoSpacing->isVisible() && autoSpacing->isEnabled());
+    QVERIFY(autoSize->isVisible() && autoSize->isEnabled());
+    QCOMPARE(autoSpacing->value(), 0);
+    QCOMPARE(autoSpacing->text(), QString("Auto"));
+    QCOMPARE(autoSize->value(), 0);
+    QCOMPARE(autoSize->text(), QString("Auto"));
     QVERIFY(drawExclusion->isVisible() && drawExclusion->isEnabled());
     QVERIFY(!clearExclusion->isEnabled());
+    // The reference stack (initially the highest-quality one) shows its control points.
+    QVERIFY2(!beforeView->controlPoints().empty(), "No automatic alignment points drawn on Before");
+    QVERIFY(!afterView->controlPoints().empty());
+    QCOMPARE(beforeView->controlPoints().size(), afterView->controlPoints().size());
+    const int automaticCount = static_cast<int>(beforeView->controlPoints().size());
+    const int automaticSide = beforeView->controlPoints().front().width();
+    for (const QRect& r : beforeView->controlPoints())
+    {
+        QCOMPARE(r.width(), automaticSide);
+        QCOMPARE(r.height(), automaticSide);
+    }
+    // Rectangle size sets every square patch.
+    autoSize->setValue(24);
+    QCoreApplication::processEvents();
+    QVERIFY(!beforeView->controlPoints().empty());
+    for (const QRect& r : beforeView->controlPoints())
+    {
+        QCOMPARE(r.width(), 24);
+        QCOMPARE(r.height(), 24);
+        QCOMPARE(r.width(), r.height());
+    }
+    QCOMPARE(beforeView->controlPoints().size(), afterView->controlPoints().size());
+    // A wider spacing uses fewer points.
+    autoSpacing->setValue(40);
+    QCoreApplication::processEvents();
+    QVERIFY(!beforeView->controlPoints().empty());
+    QVERIFY2(static_cast<int>(beforeView->controlPoints().size()) < automaticCount,
+        qPrintable(QString("spaced=%1 automatic=%2").arg(beforeView->controlPoints().size()).arg(automaticCount)));
+    QCOMPARE(beforeView->controlPoints().size(), afterView->controlPoints().size());
+    // Back to Auto restores the automatic layout.
+    autoSpacing->setValue(0);
+    autoSize->setValue(0);
+    QCoreApplication::processEvents();
+    QCOMPARE(static_cast<int>(beforeView->controlPoints().size()), automaticCount);
+    for (const QRect& r : beforeView->controlPoints())
+    {
+        QCOMPARE(r.width(), automaticSide);
+        QCOMPARE(r.height(), automaticSide);
+    }
+    // A moving stack shows its own matched control points on Before and the
+    // reference's on After.
+    stackCombo->setCurrentIndex(2);
+    QCoreApplication::processEvents();
+    QVERIFY(!beforeView->controlPoints().empty());
+    QVERIFY(beforeView->controlPoints().size() <= afterView->controlPoints().size());
+    QCOMPARE(static_cast<int>(afterView->controlPoints().size()), automaticCount);
+    stackCombo->setCurrentIndex(0);
+    QCoreApplication::processEvents();
+    // Exclusion zone removes overlapping points and stays labelled.
     drawExclusion->setChecked(true);
     QCoreApplication::processEvents();
     QCOMPARE(beforeView->dragMode(), PreviewWidget::DragMode::Region);
-    emit beforeView->regionSelected(QRect(20, 16, 40, 32));
+    const QRect zone(20, 16, 40, 32);
+    emit beforeView->regionSelected(zone);
     QCoreApplication::processEvents();
     QVERIFY(!drawExclusion->isChecked());
     QVERIFY(clearExclusion->isEnabled());
     QCOMPARE(beforeView->anchorBoxLabel(), QString("Exclusion zone"));
     QCOMPARE(afterView->anchorBoxLabel(), QString("Exclusion zone"));
-    // The feature box mode hides the exclusion row and disables its tools.
+    QVERIFY(!beforeView->controlPoints().empty());
+    for (const QRect& r : beforeView->controlPoints())
+        QVERIFY2(!r.intersects(zone), qPrintable(QString("point %1,%2 intersects zone").arg(r.x()).arg(r.y())));
+    // The feature box mode hides the auto rows and clears the point overlay.
     realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::FeatureBox)));
     QCoreApplication::processEvents();
     QVERIFY(!drawExclusion->isVisible() && !drawExclusion->isEnabled());
+    QVERIFY(!autoSpacing->isVisible() && !autoSize->isVisible());
+    QVERIFY(beforeView->controlPoints().empty() && afterView->controlPoints().empty());
     realignMode->setCurrentIndex(realignMode->findData(static_cast<int>(StackRealignMode::AutoMultiPoint)));
     QCoreApplication::processEvents();
     clearExclusion->click();
     QCoreApplication::processEvents();
     QVERIFY(!clearExclusion->isEnabled());
+    QVERIFY(!beforeView->controlPoints().empty());
+
+    // Feature-91: the After histogram sits below the After image and follows
+    // sharpening, stretching and brightness changes.
+    auto* histBox = dlg.findChild<QGroupBox*>("resharpenAfterHistogramBox");
+    auto* hist = dlg.findChild<HistogramPlot*>("resharpenAfterHistogram");
+    auto* histStats = dlg.findChild<QLabel*>("resharpenAfterHistogramStats");
+    auto* afterBox = dlg.findChild<QGroupBox*>("resharpenAfterBox");
+    auto* gamma = dlg.findChild<QDoubleSpinBox*>("resharpenGamma");
+    QVERIFY(histBox && hist && histStats && afterBox && gamma);
+    QVERIFY(histBox->isVisibleTo(&dlg) && hist->isVisibleTo(&dlg));
+    QVERIFY2(histBox->mapTo(&dlg, QPoint(0, 0)).y() > afterBox->mapTo(&dlg, QPoint(0, 0)).y(),
+        "Histogram is not below the After image");
+    QVERIFY(histStats->text().contains("median"));
+    QVERIFY(histStats->text().contains("At 0:"));
+    QVERIFY(histStats->text().contains("At 255:"));
+    QVERIFY(hist->histogram().sampleCount > 0);
+    const auto neutralBins = hist->histogram().bins;
+    gamma->setValue(2.4);
+    QTRY_VERIFY_WITH_TIMEOUT(hist->histogram().bins != neutralBins, 4000);
+    const auto brightBins = hist->histogram().bins;
+    gamma->setValue(0.35);
+    QTRY_VERIFY_WITH_TIMEOUT(hist->histogram().bins != brightBins, 4000);
+    gamma->setValue(1.0);
+    QTRY_VERIFY_WITH_TIMEOUT(hist->histogram().bins == neutralBins, 4000);
 }
 
 // Feature-89: the report's Open in SeleneWatch viewer plays a SER recording,

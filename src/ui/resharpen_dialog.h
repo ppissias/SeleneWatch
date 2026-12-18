@@ -16,6 +16,7 @@
 #include <vector>
 
 class CollapsibleSection;
+class HistogramPlot;
 class PreviewWidget;
 class StackQualityPlot;
 class QCheckBox;
@@ -96,6 +97,8 @@ private:
     void cancelReferenceProbe();
     void startReferenceProbe(const QRect& statsCrop);
     void updateRealignControls();
+    void updateRealignPointOverlay();
+    void updateAfterHistogram();
     void invalidateRealignCache();
     void handleManualRegionDrawn(QRect region);
     void setExportCropFromPreview(const QRect& region);
@@ -107,7 +110,6 @@ private:
     void rebuildRealignOptions(StackRealignMode preferred);
     [[nodiscard]] QString featureBoxLegendLabel() const;
     [[nodiscard]] int highestQualityStackIndex() const;
-    [[nodiscard]] const FitsImage* ensureAutoBlurReferenceRaw(int index);
 
     QString timelapsesRoot_;
     QString sessionDir_;
@@ -159,26 +161,18 @@ private:
     bool cachedAlignedAllowRot_{true};
     std::optional<QRect> cachedAlignedBox_;
     std::optional<QRect> cachedAlignedExclusion_;
+    int cachedAlignedSpacing_{0};
+    int cachedAlignedRectSize_{0};
     uint64_t realignRevision_{0};
     SessionAlignResult cachedAlignedResult_;
 
-    // Feature-87: automatic blur size matching the highest-quality stack.
-    SharedFits autoBlurRefRaw_;
-    int autoBlurRefRawIdx_{-1};
-    struct AutoBlurCacheEntry
-    {
-        bool valid{false};
-        int stackIndex{-1};
-        int bestIndex{-1};
-        uint64_t realignRevision{0};
-        SharpeningSettings settings;
-        AutoBlurMatch match;
-    };
-    AutoBlurCacheEntry autoBlurCache_;
-    AutoBlurTarget autoBlurTarget_;
-    SharpeningSettings autoBlurTargetSettings_;
-    int autoBlurTargetBest_{-1};
-    bool autoBlurTargetValid_{false};
+    // Feature-91: reference control-point rectangles shown on the previews.
+    std::vector<QRect> realignRefPoints_;
+    int realignPointsRefIdx_{-1};
+    int realignPointsSpacing_{0};
+    int realignPointsRectangleSize_{0};
+    std::optional<QRect> realignPointsExclusion_;
+    bool realignPointsValid_{false};
 
     QTimer* previewTimer_{nullptr};
     TimelapsePreset workflow_{TimelapsePreset::Moon};
@@ -211,6 +205,9 @@ private:
     QWidget* realignExclusionRow_{nullptr};
     QToolButton* drawExclusionBtn_{nullptr};
     QToolButton* clearExclusionBtn_{nullptr};
+    QWidget* realignPointsRow_{nullptr};
+    QSpinBox* autoPointSpacing_{nullptr};
+    QSpinBox* autoPointRectangleSize_{nullptr};
     QWidget* realignRefRow_{nullptr};
     QToolButton* setRealignRefBtn_{nullptr};
     QWidget* realignOptsBox_{nullptr};
@@ -239,9 +236,6 @@ private:
     QDoubleSpinBox* deconvRegularization_{nullptr};
     QSlider* deconvRegularizationSlider_{nullptr};
     QCheckBox* deconvDeringing_{nullptr};
-    QWidget* matchBestBlurRow_{nullptr};
-    QCheckBox* matchBestBlur_{nullptr};
-    QLabel* autoBlurStatus_{nullptr};
     QComboBox* sharpMethod_{nullptr};
     QWidget* waveletsBox_{nullptr};
     QComboBox* waveletPreset_{nullptr};
@@ -345,6 +339,9 @@ private:
     QGroupBox* afterBox_{nullptr};
     PreviewWidget* beforeView_{nullptr};
     PreviewWidget* afterView_{nullptr};
+    QGroupBox* afterHistogramBox_{nullptr};
+    HistogramPlot* afterHistogram_{nullptr};
+    QLabel* afterHistogramStats_{nullptr};
     bool syncingView_{false};
     QProgressBar* progressBar_{nullptr};
     QLabel* statusLabel_{nullptr};

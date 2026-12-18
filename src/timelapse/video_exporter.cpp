@@ -602,12 +602,10 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
     std::vector<StackFilterDecision> decisions;
     int refIdx = 0;
     FitsImage refStack;
-    const bool autoBlurWanted = sharpening.matchBestBlurSize && sharpening.hasDeconvolution()
-        && sharpening.psfShape != PsfShape::Image;
 
     std::vector<double> qualities;
     std::vector<std::optional<bool>> manualOverrides;
-    if (doRealign || autoBlurWanted)
+    if (doRealign)
     {
         qualities.reserve(static_cast<size_t>(total));
         if (!stackOverrides.empty()) manualOverrides.resize(static_cast<size_t>(total));
@@ -688,22 +686,6 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
         }
     }
 
-    // Feature-87: the highest-quality stack sets the target detail for the
-    // per-stack automatic deconvolution blur size.
-    int autoBlurRefIdx = -1;
-    AutoBlurTarget autoBlurTarget;
-    QStringList autoBlurLines;
-    if (autoBlurWanted && !qualities.empty())
-    {
-        autoBlurRefIdx = selectClearReferenceStack(qualities, {});
-        if (autoBlurRefIdx >= 0)
-        {
-            FitsImage bestRef;
-            if (!readFitsFloat(files[static_cast<size_t>(autoBlurRefIdx)], bestRef, res.error)) return res;
-            autoBlurTarget = prepareAutoBlurTarget(bestRef, sharpening);
-        }
-    }
-
     std::optional<QRect> newOverlap;
     for (int i = 0; i < total; ++i)
     {
@@ -725,7 +707,7 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
             {
                 SessionAlignResult aligned = realignStackToReference(
                     work, refStack, realign.mode, realign.allowRotation, realign.featureBox,
-                    realign.exclusionZone);
+                    realign.exclusionZone, realign.autoPointSpacing, realign.autoPointRectangleSize);
                 work = std::move(aligned.aligned);
                 stackValid = aligned.validOverlap;
             }
@@ -740,51 +722,13 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
             }
         }
 
-        SharpeningSettings stackSharp = sharpening;
         const QString fileName = QFileInfo(files[static_cast<size_t>(i)]).fileName();
-        if (autoBlurWanted)
-        {
-            if (i == autoBlurRefIdx)
-            {
-                if (autoBlurTarget.ok)
-                    autoBlurLines << QString("%1\t%2\tbest stack, your blur size").arg(fileName).arg(sharpening.psfSigma, 0, 'f', 3);
-            }
-            else if (autoBlurTarget.ok)
-            {
-                const AutoBlurMatch match = matchDeconvolutionBlurSize(work, sharpening, autoBlurTarget);
-                if (match.ok)
-                {
-                    stackSharp.psfSigma = match.sigma;
-                    autoBlurLines << QString("%1\t%2%3").arg(fileName).arg(match.sigma, 0, 'f', 3)
-                        .arg(match.reachedTarget ? QString() : "\tclosest match (target detail not reached)");
-                }
-                else
-                {
-                    autoBlurLines << QString("%1\t%2\t%3").arg(fileName).arg(sharpening.psfSigma, 0, 'f', 3).arg(match.note);
-                }
-            }
-        }
-        const FitsImage sharpened = applyLinearSharpening(work, stackSharp, &tone);
+        const FitsImage sharpened = applyLinearSharpening(work, sharpening, &tone);
         const QString outFile = QDir(sharpOut).filePath(fileName);
         if (!writeFitsFloat(outFile, sharpened, res.error)) return res;
         if (progress)
             progress(i + 1, total, doRealign ? QString("Re-aligning & sharpening stacks…")
-                : autoBlurWanted ? QString("Matching blur size & sharpening stacks…") : QString("Sharpening FITS stacks…"));
-    }
-    QString sidecarError;
-    if (autoBlurWanted && !autoBlurLines.isEmpty())
-    {
-        // Sidecar record of the per-stack blur sizes chosen (Feature-87).
-        QSaveFile record(QDir(outTargetDir).filePath("auto_blur_sizes.txt"));
-        if (!record.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            sidecarError = QString("Could not open auto_blur_sizes.txt: %1").arg(record.errorString());
-        else
-        {
-            const QByteArray text = ("# Feature-87 automatic deconvolution blur size (px) per stack\n"
-                + autoBlurLines.join('\n') + '\n').toUtf8();
-            if (record.write(text) != text.size() || !record.commit())
-                sidecarError = QString("Could not write auto_blur_sizes.txt: %1").arg(record.errorString());
-        }
+                : QString("Sharpening FITS stacks…"));
     }
 
     std::optional<QRect> finalOverlap = savedOverlap;
@@ -808,17 +752,13 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
         if (!readFitsFloat(QDir(stacksDir).filePath(name), image, error)) return false;
         if (doRealign && name != QFileInfo(files[static_cast<size_t>(refIdx)]).fileName())
             image = realignStackToReference(image, refStack, realign.mode, realign.allowRotation,
-                realign.featureBox, realign.exclusionZone).aligned;
+                realign.featureBox, realign.exclusionZone, realign.autoPointSpacing,
+                realign.autoPointRectangleSize).aligned;
         return true;
     };
     res = exportTimelapseFromFits(sharpOut, outTargetDir, tone, finalOverlap.value_or(QRect{}), [&](int d, int t) {
         if (progress) progress(d, t, "Encoding video…");
     }, cancel, stackOverrides, unsharpened);
-    if (res.ok && !sidecarError.isEmpty())
-    {
-        res.ok = false;
-        res.error = sidecarError;
-    }
     if (res.ok && !tone.writeMp4 && !tone.writeGif && !tone.writeSer) res.stacksUsed = total;
     return res;
 }

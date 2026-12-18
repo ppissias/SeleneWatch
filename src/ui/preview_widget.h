@@ -88,6 +88,10 @@ public:
     // Frame coordinates. Optional lunar constant anchor or re-align feature box.
     void setAnchorBox(std::optional<QRect> anchor, QString label = {});
     [[nodiscard]] QString anchorBoxLabel() const { return anchorBoxLabel_; }
+    // Feature-91: square control-point patches in frame pixels for automatic
+    // alignment, drawn on the preview and listed in its legend.
+    void setControlPoints(std::vector<QRect> points, QString label = {});
+    [[nodiscard]] const std::vector<QRect>& controlPoints() const { return controlPoints_; }
     // Display-only export crop in the coordinates of the displayed image.
     static constexpr const char* kExportCropColour = "#ffd36a";
     void setExportCropBox(std::optional<QRect> box);
@@ -174,6 +178,8 @@ private:
     QPointF stabilizedBorderShift_{0.0, 0.0};
     std::optional<QRect> anchorBox_;
     QString anchorBoxLabel_;
+    std::vector<QRect> controlPoints_;
+    QString controlPointsLabel_;
     std::optional<QRect> exportCropBox_;
     bool foundValid_{false};
     std::vector<QPolygon> mask_;

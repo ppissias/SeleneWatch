@@ -134,7 +134,7 @@ With **Also watch for transits** enabled, you get a nightly report of crossings 
 
 Choose **Fixed camera** under **Target preset** for sunsets, moving clouds, or a landscape. The time-lapse keeps the camera framing and shows changes in light as the scene changes. [Time-lapse instructions](MANUAL.md#3-time-lapses-of-the-moon-and-the-planets)
 
-After capture, open **Process time-lapse…** to re-align, sharpen, adjust brightness and colour, review dropped stacks on a quality graph, and export MP4, GIF, or lossless SER. An absolute quality filter with a draggable threshold line drops soft stacks, an exclusion zone keeps moving shadows out of auto multi-point alignment, and an automatic deconvolution blur size can match each stack's sharpness to the best stack. Each processing run has its own output folder.
+After capture, open **Process time-lapse…** to re-align, sharpen, adjust brightness and colour, review dropped stacks on a quality graph, and export MP4, GIF, or lossless SER. An absolute quality filter with a draggable threshold line drops soft stacks, an exclusion zone keeps moving shadows out of auto multi-point alignment, and the automatic alignment points show their spacing and rectangle size on the preview. A histogram below the After preview follows the processed brightness as you stretch and sharpen. Each processing run has its own output folder.
 
 Zoom and draw a crop in the **After** preview to export a close-up at the size you see. **MP4 quality** offers **Medium**, **High** and **Very high**. [Time-lapse instructions](MANUAL.md#improving-it-afterwards)
 

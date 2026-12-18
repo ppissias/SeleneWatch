@@ -48,6 +48,8 @@ void PreviewWidget::clear()
     foundBox_.reset();
     autoStabilizeBox_.reset();
     autoStabilizeLabel_.clear();
+    controlPoints_.clear();
+    controlPointsLabel_.clear();
     exportCropBox_.reset();
     guidingLockLabel_ = QStringLiteral("Guiding lock");
     stabilizedBorderShift_ = {0.0, 0.0};
@@ -235,6 +237,13 @@ void PreviewWidget::setAnchorBox(std::optional<QRect> anchor, QString label)
 {
     anchorBox_ = anchor;
     anchorBoxLabel_ = std::move(label);
+    update();
+}
+
+void PreviewWidget::setControlPoints(std::vector<QRect> points, QString label)
+{
+    controlPoints_ = std::move(points);
+    controlPointsLabel_ = std::move(label);
     update();
 }
 
@@ -737,10 +746,28 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         }
         painter.restore();
     }
-    if (lockBox_ || foundBox_ || autoStabilizeBox_ || anchorBox_ || exportCropBox_ || dragging_)
+    if (lockBox_ || foundBox_ || autoStabilizeBox_ || anchorBox_ || exportCropBox_ || dragging_
+        || !controlPoints_.empty())
     {
         painter.save();
         painter.setClipRect(visibleImage);
+        if (!controlPoints_.empty())
+        {
+            const QColor col("#9aff6b");
+            for (const QRect& point : controlPoints_)
+            {
+                const QRectF r = toWidget(QRectF(point));
+                painter.setPen(QPen(QColor(0, 0, 0, 170), 2.6));
+                painter.drawRect(r);
+                painter.setPen(QPen(col, 1.2));
+                painter.drawRect(r);
+                const QPointF center = r.center();
+                painter.setBrush(col);
+                painter.setPen(QPen(QColor(0, 0, 0, 170), 1.0));
+                painter.drawEllipse(center, 2.0, 2.0);
+                painter.setBrush(Qt::NoBrush);
+            }
+        }
         if (anchorBox_ && anchorBox_->isValid())
         {
             painter.setPen(QPen(QColor("#ff99dd"), 1.5, Qt::DashDotLine));
@@ -802,6 +829,9 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         if (anchorBox_ && anchorBox_->isValid())
             legend.push_back({QColor("#ff99dd"), SwatchKind::DashDotBox,
                 anchorBoxLabel_.isEmpty() ? QString("Lunar anchor") : anchorBoxLabel_});
+        if (!controlPoints_.empty())
+            legend.push_back({QColor("#9aff6b"), SwatchKind::SolidBox,
+                controlPointsLabel_.isEmpty() ? QString("Alignment points") : controlPointsLabel_});
         if (exportCropBox_ && exportCropBox_->isValid())
             legend.push_back({QColor(kExportCropColour), SwatchKind::DashedBox, QString("Export crop")});
         if (tuneBox_)
