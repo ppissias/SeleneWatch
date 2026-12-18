@@ -2,7 +2,7 @@
 
 Open proposals, ideas not yet proposed, and what remains to check in the field. What is already in the program, with its full design and review history, is in [implemented features.md](implemented%20features.md). When moving completed features to `implemented features.md`, append them in full detail without removing or condensing specifications, review notes, or design decisions.
 
-On 21 November 2026 every feature whose software was complete moved there: Features 5, 8, 9, 10, 12, 13, 14, 16, 17, 18, 22 to 26 and 28 to 31, and Feature-32 once it was built the same day. Feature-33 to Feature-44 followed on 22 November 2026, Feature-45 to Feature-49 on 23 November 2026, Feature-50 on 24 November 2026, and Feature-51 on 25 November 2026. Feature-83 and Feature-82 followed on 17 December 2026. Their remaining checks at the telescope or on hardware are listed under [Field validation](#field-validation) at the end of this file.
+On 21 November 2026 every feature whose software was complete moved there: Features 5, 8, 9, 10, 12, 13, 14, 16, 17, 18, 22 to 26 and 28 to 31, and Feature-32 once it was built the same day. Feature-33 to Feature-44 followed on 22 November 2026, Feature-45 to Feature-49 on 23 November 2026, Feature-50 on 24 November 2026, and Feature-51 on 25 November 2026. Feature-83 and Feature-82 followed on 17 December 2026, and Feature-86 on 18 December 2026. Their remaining checks at the telescope or on hardware are listed under [Field validation](#field-validation) at the end of this file.
 
 ## Contents
 
@@ -16,7 +16,6 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate flashes, test moving shadows and investigate both Sky watches | Flash and shadow comparisons recorded, field checks and Sky work open |
 | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Phase 4 in progress. Tracking-aware feedback and the automatic planner and live assistant (Feature-82) available. Physical movement, field trials and Moon pointing open |
 | [Feature-85 — Moon / Sun shadows watch: frame-edge artifacts, the weak motion pass and two report fixes](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Stop frame-border and newly exposed strip false triggers, rein in the experimental weak motion pass, and fix the guiding lock statistics in nightly reports | Proposed |
-| [Feature-86 — Reports: one top-level report, every finding one click from its evidence](#feature-86--reports-one-top-level-report-every-finding-one-click-from-its-evidence) | Simplify report navigation: one top-level report per run, an overview and thumbnails on every finding, every deeper item one click away in a new tab | Proposed |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -1079,66 +1078,6 @@ The report's Guiding section reads "Lock coverage 0.0% (0 locked, 6782 lost)" fo
 - On a replay of the 16 December 2026 `transits` watch with the fixes, no frame-border or newly-exposed-strip triggers, no `moving` events, and the only remaining events are the standard-pass lunar-surface triggers: 18:54:26.732 (1245,333), 19:19:31.960 (984,254) and 19:39:26.769 (845,131 and 874,167) — 4 triggers in 3 events.
 - A unit test of the report writer with the 16 December `guiding.txt` shows 100% lock coverage (6,782 of 6,782 locked) and the RMS and peak-excursion rows.
 - Tests as listed under items 1–3. The new values for the motion pass and the moving-group rule are decided by the maintainer before implementation.
-
-## Feature-86 — Reports: one top-level report, every finding one click from its evidence
-
-*Proposed on 17 December 2026 from the observer's review of the overnight reports. It changes the report pages, their links and their presentation only; every measurement, image and recording stays as it is.*
-
-### Where the depth is today
-
-- **Nightly report** (`report.html`, for Moon, Moon / Sun shadows, Sky and the time-lapse transit watch). It has sections — Setup & configuration, Coverage, Events, Guiding, Time-lapse, Recordings, Source files — and one card per event. A card's details sit in folds (triggers & measurements, Frame comparisons, Play preview, flash links) and its links leave for single files (Overview, Difference image, Clip metadata, comparison images, Open SER). A flash event's full evidence is a second page, `flash-N.html`, with its own sections (Trigger frame, Flash evidence, Light curve, Lunar position, Measured summary) and a back-link "← Nightly report"; the card links to that page twice (the sheet, and `#evidence`).
-- **Batch scan** (`batch_report.html`). The top page lists recordings; a recording's name opens `recording-reports/<id>.html`, which holds the recording's table, auto-tune rows and candidates table and links "Open evidence report" to the watch's `report.html`, which then holds the event cards. The findings and their pictures are three pages down, with "Back to batch report" links to climb up again.
-- **Meteor review** is a standalone gallery whose cards link to `00_overview.png`, `event.txt` and `event.ser` only.
-- **Links that leave the report.** The overview picture and the file links open in a new tab (`target="_blank" rel="noopener"`), but the frame-comparison images, the `#evidence` sheet link, the "← Nightly report" link and the meteor-review links open in the same tab, so the reader loses the report.
-
-### The rule
-
-1. **One top-level report per run**, the page the app opens or the observer double-clicks today: a monitoring session's `report.html` (any watch, including the time-lapse transit watch), a CLI batch's `batch_report.html`, or a meteor-review page. Nothing that holds findings exists only below another page.
-2. **Every finding is a card on that page** with the same anatomy in every report type: title and time, group badge and tags, the overview picture, a row of thumbnails, the measurements and the direct links.
-3. **Every item of evidence is one click from the card and opens in a new tab.** The top report stays in its tab; the reader never has to navigate back. In-page anchors (section menu, filters, jumps to a card) stay in the same tab. Every link to another page or file gets `target="_blank" rel="noopener"` from one shared helper; `selenewatch:open` / `selenewatch:show` links keep opening the file in its program as today.
-4. **At most one level down.** Level 1 is the top report. Level 2 is a clip file (overview, baseline, peak, difference, a frame comparison, the preview GIF), the clip's SER or metadata, a flash candidate worksheet (`flash-N.html`), or a recording's evidence report. Nothing at level 2 leads to a third page; the flash worksheet's sections are anchors within itself.
-
-### The finding card
-
-The same arrangement everywhere (Moon flashes, Moon / Sun shadows, Sky, time-lapse transit watch, meteor review, batch recordings):
-
-- **Overview:** the card's picture opens the full `00_overview.png` in a new tab, as now. Beside it the facts, group badge and tags, as now.
-- **Thumbnails:** a row of small previews with captions, each a direct link to that item in a new tab: Overview · Baseline (`01_baseline.png`) · Event peak (`02_event_peak.png`) · Difference (`03_diff_annotated.png`) · one for each frame comparison (`comparison-<frame>.png`, captioned with its frame) · Preview GIF (`04_event_preview.gif`, played in the new tab) · Flash candidate (`flash-1.html`, and its sections) · any other per-clip evidence page. An item whose file does not exist is left out. Each trigger row links to its own comparison image (by its trigger frame index) and to the worksheet's trigger anchor. When a clip has many comparisons, the first six are shown as thumbnails and the rest follow inside the card (an inline expander, not another page).
-- **Links line:** Overview · Open SER · Show in folder · Clip metadata · Difference image · the flash candidate pages and their `#evidence` and `#lightcurve` anchors — one row, all new tabs.
-- **Measurements:** the trigger list stays in the card (folded as today), with the context that is now only in `event.txt`: the stabilizer shift at the trigger, whether it fell in a mount correction, and the detector's threshold and pass (standard or Enhanced shadows motion). Artifact tags ("Newly exposed strip", "Enhanced shadow (motion)", the new frame-edge tag of Feature-85) are shown as tags.
-- **Thumbnails are display copies.** Generate them at report write time beside the clips (`thumbs/`, longest side about 320 px, a few tens of KB each) so a 49-event night does not load tens of MB of overviews; they are derived display files, never replacing or altering the originals, and their alt text says "preview". The originals stay linked as today.
-
-### Additional information on the top report
-
-- **Findings index** before the cards: one compact table of all events — time (UTC), group badge, strongest σ, pixels, triggers, clips, tags — each row jumping to its card in the same tab. The existing filter row, group filters and event-time ruler stay, and the selected filter and position are kept in the address hash so refresh and Back restore them (as Feature-83 did for the flash filters).
-- **Evidence summary** on each card: what was saved for the clip — frames, duration, complete or partial, and the list of files with their sizes — so a reader knows what exists before clicking.
-- **Coverage** stays at the top; the ruler keeps linking to cards, and the monitoring gaps and pause reasons stay listed beside it.
-- **Per-trigger picture:** the comparison thumbnails and the trigger rows are tied by frame index, so each trigger in a multi-trigger event has its own picture one click away.
-
-### Batch report
-
-- `batch_report.html` becomes the top-level report for a scan. Settings and summary stay at the top; then one section per recording with its status, frames, K, auto-tune rows and — in full mode, where clips exist — its finding cards with the same overview and thumbnails as the nightly report. A recording's "Open evidence report" link and its source-file links stay on its row, opened in new tabs.
-- `recording-reports/<id>.html` is no longer a step to reach findings: either removed, or kept only as a compact recording-details page linked directly from the batch report (new tab). The batch's "Detected candidates" table and the per-recording table stop duplicating each other; in full mode the cards carry the findings.
-- No "Back to batch report" is needed when the batch report remains in its tab.
-
-### Flash candidate worksheets and meteor review
-
-- `flash-N.html` stays one self-contained page. Its sections stay anchors (Trigger frame, Flash evidence, Light curve, Lunar position, Measured summary), and the card's thumbnails and links reach each of them directly in a new tab. The "← Nightly report" link, if kept for a worksheet opened directly from disk, opens the report in a new tab too.
-- The meteor review uses the same card and thumbnail layout (overview, thumbnail, decision and measurements, links to overview, SER, metadata, GIF); its groups and counts stay.
-
-### What does not change
-
-All evidence files and their formats; the detector and its settings; the report file names and locations (`report.html`, `batch_report.html`, `flash-N.html`, `recording-reports/`); the offline, network-free pages; the filters, GIF toggles, `selenewatch:` links, measurements and warnings already in the reports.
-
-### Acceptance
-
-- A test over generated reports of every type (Moon flashes, Moon / Sun shadows, Sky, transit watch, batch full and scan-only, meteor review) asserts that every `<a href>` that is not an in-page `#anchor` has `target="_blank"` and `rel="noopener"`.
-- On a Moon-flash and a shadows night, each event card shows the overview and one thumbnail per existing evidence image (baseline, peak, difference, each comparison, preview, flash candidate), each opening that item in a new tab; the comparison images and sheet anchors no longer open in the report's tab.
-- From `batch_report.html`, every finding's overview and each of its evidence items is reachable in one click (new tab); `recording-reports/<id>.html` is not needed to reach a finding or its evidence.
-- A flash candidate worksheet opened from a card's thumbnail shows the linked section; its back link, when present, opens the nightly report in a new tab.
-- The meteor review shows the same card and thumbnail structure.
-- A large night (49 events, 49 clips) loads with generated thumbnails; report size and load time are measured before and after (target: HTML under 5 MB, thumbnails lazy-loaded, under 60 KB each).
-- No measurement, file link, filter, GIF control or `selenewatch:` link present before is missing after.
 
 ## Ideas not yet proposed
 

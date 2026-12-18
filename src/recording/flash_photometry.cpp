@@ -417,7 +417,7 @@ try
         if (QFileInfo(folder.filePath("03_diff_annotated.png")).isFile())
             fileLinks += reportFileLinkHtml("03_diff_annotated.png", "Difference image");
         QString navLinks = openSerLink + showFolderLink + metadataLink;
-        navLinks += "<a href=\"../../report.html\">← Nightly report</a>";
+        navLinks += reportFileLinkHtml("../../report.html", "← Nightly report");
 
         auto html = page.readAll();
         html.replace("@@BASE_STYLE@@", QByteArray(reportBaseCss));

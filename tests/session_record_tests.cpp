@@ -1238,7 +1238,10 @@ void SessionRecordTest::nightlyReportIncludesInlineAnimatedGifControls()
     const QString reportPath = writeNightlyReport(watchDir, err);
     QVERIFY2(!reportPath.isEmpty(), qPrintable(err));
     const QString html = contents(reportPath);
-    QVERIFY(html.contains("id='toggleAllGifs'"));
+    // Feature-86: the page-wide "Play all GIFs" button was removed at the
+    // observer's request; each card keeps its own GIF toggle.
+    QVERIFY(!html.contains("id='toggleAllGifs'"));
+    QVERIFY(!html.contains("Play all GIFs"));
     QVERIFY(html.contains("class='gifToggle'"));
     QVERIFY(html.contains("class='cardGif'"));
     QVERIFY(html.contains("clips/20261123-010203-000/04_event_preview.gif"));

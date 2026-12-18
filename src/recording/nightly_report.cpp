@@ -5,6 +5,7 @@
 #include "recording/clip_groups.h"
 #include "recording/clip_overview.h"
 #include "recording/metadata_text.h"
+#include "recording/report_cards.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -20,29 +21,15 @@
 #include <cmath>
 #include <limits>
 
+using ReportCards::artifactLabels;
+using ReportCards::h;
+using ReportCards::readableTime;
+using ReportCards::shortTime;
+using ReportCards::timeOf;
+using ReportCards::url;
+
 namespace {
 using namespace EventMetadata;
-
-QStringList artifactLabels(const QString& trigger)
-{
-    QStringList tags;
-    if (field(trigger, "shadow_method") == "motion") tags << "Enhanced shadow (motion)";
-    if (field(trigger, "shadow_motion_skipped") == "yes") tags << "Shadow motion skipped";
-    const auto method = field(trigger, "flash_method");
-    if (method == "enhanced") tags << "Enhanced";
-    if (method == "standard+enhanced") tags << "Standard + enhanced";
-    if (method == "standard") tags << "Standard";
-    if (field(trigger, "flash_fit_limited") == "yes") tags << "Limited flash fits";
-    if (field(trigger, "flash_fit_unsupported") == "yes") tags << "Raw Bayer";
-    if (field(trigger, "fresh_reference") == "yes") tags << "Newly exposed strip";
-    if (field(trigger, "limb_motion") == "yes") tags << "Limb motion";
-    if (field(trigger, "limb_unchecked") == "yes") tags << "Limb unchecked";
-    if (field(trigger, "patch_search_limited") == "yes") tags << "Limited patch search";
-    return tags;
-}
-
-QString h(const QString& text) { return text.toHtmlEscaped(); }
-QString url(const QString& path) { return reportUrlEncode(path); }
 
 QString link(const QDir& root, const QString& file, const QString& title)
 {
@@ -56,55 +43,10 @@ QString openLink(const QDir& root, const QString& file, const QString& action, c
     return reportOpenLinkHtml(file, action, title);
 }
 
-QString timeOf(const Clip& clip)
-{
-    if (!clip.triggers.isEmpty()) return field(" " + clip.triggers.front(), "trigger_time");
-    return {};
-}
-
 QString duration(double seconds)
 {
     const qint64 n = qRound64(seconds);
     return QString("%1h %2m %3s").arg(n / 3600).arg(n / 60 % 60).arg(n % 60);
-}
-
-// "(291,2)" or "(290,0,7,8)" as numbers.
-// The overview line's values, without its closing remark.
-QString overviewField(const Clip& clip, const QString& key)
-{
-    return field(" " + clip.info.value("overview").section(';', 0, 0), key);
-}
-
-// Clips saved before Feature-46 give the run around the peak only in the
-// words of Feature-15's suggested kind, such as "a rise in place, 2 frames
-// over 0.033 s" or "a steady light moving straight at 0.04 frame widths/s for
-// 13.7 s". Nothing when those words say nothing about a run.
-std::optional<ActivityRun> legacyRunOf(const Clip& clip)
-{
-    const QString reason = clip.info.value("suggested_kind").section(';', 0, 0);
-    static const QRegularExpression inPlace(R"((\d+) frames? over ([\d.]+) s)");
-    static const QRegularExpression still(R"(in place for ([\d.]+) s)");
-    static const QRegularExpression moving(R"(([\d.]+) (frame widths|°)/s for ([\d.]+) s)");
-    if (const auto m = inPlace.match(reason); m.hasMatch()) return ActivityRun{m.captured(1).toInt(), m.captured(2).toDouble(), 0};
-    if (const auto m = still.match(reason); m.hasMatch()) return ActivityRun{0, m.captured(1).toDouble(), 0};
-    if (const auto m = moving.match(reason); m.hasMatch())
-    {
-        const double rate = m.captured(1).toDouble(), seconds = m.captured(3).toDouble();
-        const int width = clip.info.value("frame_size").section('x', 0, 0).toInt();
-        const std::optional<double> scale = arcsecPerPixelOf(clip);
-        const double pixelsPerSecond = m.captured(2) == "frame widths" ? rate * width : scale ? rate * 3600 / *scale : 0;
-        // A run that moved at all moved at least the overview's 3 px.
-        if (pixelsPerSecond > 0) return ActivityRun{0, seconds, std::max(3.0, pixelsPerSecond * seconds)};
-    }
-    return std::nullopt;
-}
-
-// The run around the peak: recorded on the overview line since Feature-46.
-std::optional<ActivityRun> runOf(const Clip& clip)
-{
-    const QString frames = overviewField(clip, "run_frames");
-    if (frames.isEmpty()) return legacyRunOf(clip);
-    return ActivityRun{frames.toInt(), overviewField(clip, "run_seconds").toDouble(), overviewField(clip, "run_moved_px").toDouble()};
 }
 
 // Feature-75: what the detector followed, from the patch lines. None for a
@@ -157,18 +99,6 @@ Journal journal(QFile& file)
         addException(line, "outcome unknown");
     }
     return j;
-}
-
-QString readableTime(const QString& iso)
-{
-    const QDateTime date = QDateTime::fromString(iso, Qt::ISODateWithMs);
-    return date.isValid() ? date.toUTC().toString("dd MMM yyyy, HH:mm:ss.zzz") : iso;
-}
-
-QString shortTime(const QString& iso, const QString& format = "HH:mm:ss")
-{
-    const QDateTime date = QDateTime::fromString(iso, Qt::ISODateWithMs);
-    return date.isValid() ? date.toUTC().toString(format) : iso;
 }
 
 QString activity(const QString& line)
@@ -534,128 +464,15 @@ void coverageStrip(QTextStream& out, const QStringList& lines)
     out << "</div><small>Green · Monitoring active &nbsp; / &nbsp; Grey · Between intervals</small>";
 }
 
-// Feature-46: one or more consecutive clips of one event, with its group.
-struct Event
-{
-    std::vector<size_t> clips;
-    ClipDescription description;
-    QStringList tags;
-    QStringList flashViews; // Multiple matches share a single card.
-    // The clip whose trigger was strongest, for the picture.
-    size_t shown{0};
-};
-
 const std::vector<ClipGroup> kGroupOrder = {ClipGroup::Brief, ClipGroup::Wide, ClipGroup::Other, ClipGroup::Moving};
 
-QString groupMeaning(ClipGroup group)
-{
-    switch (group)
-    {
-    case ClipGroup::Brief:
-        return "Everything happened in one place within 0.2 s: a meteor, a glint, a cosmic-ray hit, a flash, or one blink of a strobe.";
-    case ClipGroup::Moving:
-        return "The triggers advanced steadily along a straight line: usually an aircraft or a satellite; on the Moon or Sun, anything crossing it.";
-    case ClipGroup::Wide:
-        return "A large share of the frame brightened or darkened at once: lightning, headlights or a torch, a cloud, a fireball's flare.";
-    case ClipGroup::Other:
-        break;
-    }
-    return "Anything else, as measured: triggers in one place for longer, or spread out and not along a line, such as seeing or cloud.";
-}
-
-QString badge(ClipGroup group)
-{
-    return "<span class='badge " + groupName(group) + "'>" + groupTitle(group) + "</span>";
-}
-
-// The overview's row of crops (before, peak, after, change) as the event's
-// picture, cut from 00_overview.png by the page; the whole overview when the
-// frame size or the activity is not known. A click opens the full overview.
-QString picture(const QDir& root, const Clip& clip)
-{
-    const QString image = clip.path + "/00_overview.png";
-    if (!QFileInfo::exists(root.filePath(image))) return {};
-    const QStringList size = clip.info.value("frame_size").split('x');
-    const bool active = overviewField(clip, "active_frames").toInt() > 0;
-    if (size.size() == 2 && size[0].toInt() > 0 && size[1].toInt() > 0 && active)
-    {
-        const OverviewLayout layout = overviewLayout(size[0].toInt(), size[1].toInt());
-        if (layout.crops.height() > 0)
-            return QString("<a class='strip' href='%1' target='_blank' rel='noopener' title='Open the whole overview' style='aspect-ratio:%2/%3'>"
-                           "<img loading='lazy' alt='Crops around the peak: before, during, after, and the change' src='%1' style='margin-top:-%4%'></a>")
-                .arg(url(image)).arg(layout.crops.width()).arg(layout.crops.height())
-                .arg(100.0 * layout.crops.top() / layout.crops.width(), 0, 'f', 3);
-    }
-    return "<a class='picture' href='" + url(image) + "' target='_blank' rel='noopener'><img loading='lazy' alt='Annotated clip overview' src='" + url(image) + "'></a>";
-}
-
-// Keep the event filter and each trigger's own badge in agreement.
-QString spotTitle(const QString& label)
-{
-    if (label == "moving_track") return "moving track";
-    if (label == "strong") return "strong candidate";
-    if (label == "sensor_hit") return "looks like a sensor hit";
-    if (label == "none") return "unclassified";
-    return {};
-}
-
-// Combine two measurements only for the same trigger, after the whole
-// event's track fit. Older clips have just the original spot verdict.
-QString flashTag(const Clip& clip, qsizetype i)
-{
-    const auto& spot = clip.spotLabels[i];
-    if (spot.isEmpty() || spot == "moving_track") return {};
-    const QString support = clip.info.value(QString("flash_support_%1").arg(i + 1));
-    if (support.isEmpty()) return {};
-    if (support == "unregistered" || support == "unavailable") return "limited flash evidence";
-    if (!field(" " + clip.triggers[i], "spot_glare_px").isEmpty()) return "near glare";
-    if (support == "bright" && spot == "strong" && clip.info.value("complete") == "yes"
-        && clip.info.value("contains_test_signal") == "no")
-        return "high-confidence candidate";
-    if (support == "weak" || support == "bright") return "review neighbouring light";
-    if (support == "low") return "no clear neighbouring light";
-    return {};
-}
-
-QStringList tagsOf(const Clip& clip)
-{
-    QStringList tags;
-    if (clip.info.value("contains_test_signal") == "yes") tags << "test signal";
-    if (clip.info.value("complete") != "yes") tags << "partial";
-    if (clip.info.contains("gap")) tags << "frame gap";
-    for (const auto& t : clip.triggers)
-    {
-        tags.append(artifactLabels(" " + t));
-        if (field(" " + t, "kind") == "manual") tags << "manual save";
-        if (t.contains(" during_mount_correction=yes")) tags << "guide pulse";
-    }
-    for (qsizetype i = 0; i < clip.spotLabels.size(); ++i)
-    {
-        if (const auto label = spotTitle(clip.spotLabels[i]); !label.isEmpty()) tags << label;
-        if (const auto tag = flashTag(clip, i); !tag.isEmpty()) tags << tag;
-    }
-    return tags;
-}
-
-// Feature-83. A moving event and a trigger on a fitted track are different
-// measurements of a crossing. Independent flashes can share that event.
-QStringList flashViewsOf(const Event& event)
-{
-    QStringList views;
-    if (event.tags.contains("high-confidence candidate")) views << "high";
-    if (event.tags.contains("review neighbouring light")) views << "review";
-    if (event.description.group == ClipGroup::Moving || event.tags.contains("moving track")) views << "moving";
-    if (views.isEmpty()) views << "other";
-    return views;
-}
-
-void flashFilters(QTextStream& out, const std::vector<Event>& events)
+void flashFilters(QTextStream& out, const std::vector<ReportCards::Event>& events)
 {
     out << "<p class='hint'>An event can include a crossing and a separate flash. "
            "A trigger marks the start of a detection. A light followed across many frames can have one trigger.</p>"
            "<div class='flashFilters' role='group' aria-label='Filter lunar events'>";
     const auto button = [&](const QString& key, const QString& title, const QString& hint) {
-        const auto count = std::count_if(events.begin(), events.end(), [&](const Event& ev) {
+        const auto count = std::count_if(events.begin(), events.end(), [&](const ReportCards::Event& ev) {
             return key.isEmpty() || ev.flashViews.contains(key);
         });
         out << "<button type='button' value='" << key << "' aria-pressed='" << (key.isEmpty() ? "true" : "false")
@@ -667,134 +484,6 @@ void flashFilters(QTextStream& out, const std::vector<Event>& events)
     button("moving", "Moving objects", "Motion measured across the event or a trigger on a fitted track.");
     button("other", "Other events", "Events outside the three selections above, including those with limited evidence.");
     out << "</div>";
-}
-
-// Feature-79: an event whose every labelled flash trigger looks like a sensor
-// hit is folded away; one with a strong candidate is shown first.
-enum class SpotRank { Strong, Plain, SensorHit };
-SpotRank rankOf(const QList<Clip>& clips, const std::vector<size_t>& members)
-{
-    bool any = false, allHits = true;
-    for (size_t c : members)
-        for (const QString& label : clips[static_cast<qsizetype>(c)].spotLabels)
-        {
-            if (label.isEmpty()) continue;
-            if (label == "strong") return SpotRank::Strong;
-            any = true;
-            allHits = allHits && label == "sensor_hit";
-        }
-    return any && allHits ? SpotRank::SensorHit : SpotRank::Plain;
-}
-
-// One clip's triggers, preview and files.
-void clipDetails(QTextStream& out, const QDir& root, const Clip& clip, bool includeInlineGif = true)
-{
-    const QString base = clip.path + "/";
-    if (clip.info.contains("meteor_result"))
-        out << "<p>" << h(clip.info.value("meteor_result")) << "</p>";
-    out << "<details><summary>" << clip.triggers.size() << (clip.triggers.size() == 1 ? " trigger" : " triggers")
-        << " &amp; measurements</summary><ul>";
-    for (qsizetype i = 0; i < clip.triggers.size(); ++i)
-    {
-        const QString line = " " + clip.triggers[i];
-        out << "<li>";
-        if (const auto label = spotTitle(clip.spotLabels[i]); !label.isEmpty())
-            out << "<b class='tag'>" << h(label) << "</b> ";
-        out << h(field(line,"trigger_time"));
-        if (const auto offset = field(line, "relative_s"); !offset.isEmpty()) out << h(" (+" + offset + " s)");
-        if (field(line, "timing_estimated") == "yes") out << " (estimated)";
-        out << " · " << h(field(line,"kind"));
-        if (!field(line,"peak_sigma").isEmpty()) out << " · " << field(line,"peak_sigma").toDouble() << " σ · "
-            << h(field(line,"bright_pixel_count")) << " px at " << h(field(line,"peak"));
-        if (!field(line, "flash_score").isEmpty())
-            out << " · score " << QString::number(field(line, "flash_score").toDouble(), 'f', 2)
-                << " · FWHM " << h(field(line, "flash_fwhm_px")) << " px";
-        for (const QString& tag : artifactLabels(line)) out << " · " << h(tag);
-        if (clip.spotLabels[i] == "moving_track") out << "<br>Its position and time fit the moving track.";
-        if (const QString facts = field(line, "spot_facts"); !facts.isEmpty()) out << "<br>" << h(facts);
-        if (const auto tag = flashTag(clip, i); !tag.isEmpty()) out << "<br><b>" << h(tag) << "</b>";
-        out << "</li>";
-    }
-    out << "</ul></details>";
-    const QDir clipDir(root.filePath(clip.path));
-    const auto comparisons = clipDir.entryList({"comparison-*.png"}, QDir::Files, QDir::Name);
-    if (!comparisons.isEmpty())
-    {
-        out << "<details><summary>Frame comparisons (" << comparisons.size() << ")</summary>";
-        for (const QString& file : comparisons)
-        {
-            const QString frame = file.mid(11, file.size() - 15);
-            out << "<figure><a href='" << url(base + file) << "'><img loading='lazy' style='max-width:100%' "
-                << "alt='Full frame, adjacent crops and signed difference for frame " << h(frame) << "' src='"
-                << url(base + file) << "'></a><figcaption>Frame " << h(frame) << "</figcaption></figure>";
-        }
-        out << "</details>";
-    }
-    QStringList sheets = clipDir.entryList({"flash-*.html"}, QDir::Files, QDir::Name);
-    std::sort(sheets.begin(), sheets.end(), [](const QString& a, const QString& b) {
-        return a.section('-', 1).section('.', 0, 0).toInt() < b.section('-', 1).section('.', 0, 0).toInt();
-    });
-    for (const QString& sheet : sheets)
-    {
-        const auto number = sheet.section('-',1).section('.',0,0);
-        out << "<p>" << link(root, base + sheet, "Flash candidate and light curve · trigger " + number);
-        if (clip.info.contains("flash_support_" + number))
-            out << " · <a href='" << url(base + sheet) << "#evidence'>Flash evidence</a>";
-        out << "</p>";
-    }
-    if (includeInlineGif && QFileInfo::exists(root.filePath(base + "04_event_preview.gif")))
-        out << "<details class='animation'><summary>Play preview</summary><img alt='Animated event preview' data-src='"
-            << url(base + "04_event_preview.gif") << "'></details>";
-    const QString ser = QFileInfo(root.filePath(base + "event.ser")).isFile() ? base + "event.ser" : base + "event.txt";
-    out << "<footer>" << link(root, base + "00_overview.png", "Overview") << openLink(root, base + "event.ser", "open", "Open SER")
-        << openLink(root, ser, "show", "Show in folder") << link(root, base + "event.txt", "Clip metadata")
-        << link(root, base + "03_diff_annotated.png", "Difference image") << "</footer>";
-}
-
-void card(QTextStream& out, const QDir& root, const QList<Clip>& clips, const std::vector<ClipDescription>& described,
-    const Event& event, int index)
-{
-    const Clip& first = clips[static_cast<qsizetype>(event.clips.front())];
-    const Clip& shown = clips[static_cast<qsizetype>(event.shown)];
-    const QString gifPath = shown.path + "/04_event_preview.gif";
-    const bool hasGif = QFileInfo::exists(root.filePath(gifPath));
-    out << "<article id='event-" << index << "' data-tags=\"" << h(event.tags.join('|')) << "\"";
-    if (!event.flashViews.isEmpty()) out << " data-views='" << event.flashViews.join(' ') << "'";
-    out << ">" << picture(root, shown);
-    if (hasGif)
-        out << "<div class='cardGif' hidden><img alt='Animated event preview' data-src='" << url(gifPath) << "'></div>";
-    out << "<div class='body'><div class='row'><h3>" << h(timeOf(first).isEmpty() ? first.name : readableTime(timeOf(first)))
-        << "</h3>";
-    if (hasGif)
-        out << "<div class='actions'><button class='gifToggle' type='button' aria-pressed='false' title='Play or hide animated event preview'>▶ Play GIF</button></div>";
-    out << "</div><p class='facts'>";
-    if (event.flashViews.isEmpty()) out << badge(event.description.group);
-    else if (event.flashViews.contains("moving")) out << "<span class='badge moving'>Moving object</span>";
-    out << h(event.description.facts) << "</p>";
-    for (const auto& tag : event.tags.mid(1))
-    {
-        if (!event.flashViews.isEmpty() && tag == "moving track") continue;
-        out << "<span class='tag'>" << h(tag) << "</span> ";
-    }
-    if (event.clips.size() == 1)
-    {
-        clipDetails(out, root, first, false);
-        out << "</div></article>";
-        return;
-    }
-    const Clip& last = clips[static_cast<qsizetype>(event.clips.back())];
-    const QString end = last.triggers.isEmpty() ? QString() : field(" " + last.triggers.back(), "trigger_time");
-    out << "<details><summary>" << event.clips.size() << " clips, " << h(shortTime(timeOf(first))) << " – "
-        << h(shortTime(end)) << " UTC</summary><ol class='clips'>";
-    for (size_t c : event.clips)
-    {
-        const Clip& clip = clips[static_cast<qsizetype>(c)];
-        out << "<li><b>" << h(shortTime(timeOf(clip), "HH:mm:ss.zzz")) << "</b> " << badge(described[c].group)
-            << h(described[c].facts);
-        clipDetails(out, root, clip);
-        out << "</li>";
-    }
-    out << "</ol></details></div></article>";
 }
 } // namespace
 
@@ -808,84 +497,19 @@ QString writeNightlyReport(const QString& folder, QString& error)
         return {};
     }
     Journal j = journal(log);
-    QList<Clip> clips, recordings;
-    QStringList filtered;
-    int likely = 0, review = 0;
-    for (const QString& name : QDir(root.filePath("clips")).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
-    {
-        Clip clip = inspect(root, "clips/" + name, "event.txt");
-        if (clip.info.value("meteor_only") == "yes")
-        {
-            const auto note = inspect(root, clip.path, "meteor.txt").info;
-            const QString decision = note.value("decision");
-            const QString reason = note.value("reason");
-            if (decision == "Reject" && !QFileInfo::exists(root.filePath(clip.path + "/event.ser")))
-            {
-                filtered << "<li>" + link(root, clip.path + "/event.txt", h(name)) + " · " + h(reason)
-                    + " " + link(root, clip.path + "/00_overview.png", "Overview") + "</li>";
-                continue;
-            }
-            if (decision == "Likely meteor") ++likely;
-            else ++review;
-            clip.info["meteor_result"] = decision.isEmpty() ? "Kept without automatic filtering"
-                : decision == "Reject" ? "Kept because the recording could not be removed"
-                : decision + " · " + reason;
-        }
-        clips << std::move(clip);
-    }
+    QList<Clip> recordings;
     for (const QString& name : QDir(root.filePath("recordings")).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
         recordings << inspect(root, "recordings/" + name, "recording.txt");
 
-    // Feature-46: each clip's group from its triggers, then consecutive clips
-    // of one event together.
-    std::vector<ClipSpan> spans;
-    std::vector<ClipDescription> described;
-    for (const Clip& clip : clips)
-    {
-        spans.push_back(spanOf(clip));
-        described.push_back(describeClip(spans.back().triggers, runOf(clip), arcsecPerPixelOf(clip), spans.back().rules,
-            patchesOf(clip, spans.back())));
-    }
-    std::vector<Event> events;
-    for (const std::vector<size_t>& members : clipsIntoEvents(spans))
-    {
-        Event event;
-        event.clips = members;
-        std::vector<ClipSpan> memberSpans;
-        std::vector<ClipDescription> memberDescriptions;
-        double strongest = -1;
-        for (size_t c : members)
-        {
-            memberSpans.push_back(spans[c]);
-            memberDescriptions.push_back(described[c]);
-            for (const TriggerPoint& t : spans[c].triggers)
-                if (t.sigma > strongest) { strongest = t.sigma; event.shown = c; }
-        }
-        if (strongest < 0) event.shown = members.front();
-        event.description = describeEvent(memberSpans, memberDescriptions, arcsecPerPixelOf(clips[static_cast<qsizetype>(members.front())]));
-        // A crossing can span clips. Use the same trigger order as
-        // describeEvent and retain any match established within one clip.
-        size_t eventIndex = 0;
-        for (size_t c : members)
-        {
-            Clip& clip = clips[static_cast<qsizetype>(c)];
-            for (size_t i = 0; i < spans[c].triggers.size(); ++i, ++eventIndex)
-            {
-                const TriggerPoint& point = spans[c].triggers[i];
-                QString label = field(" " + clip.triggers[static_cast<qsizetype>(i)], "spot_label");
-                if (spans[c].rules == TrackRules::Moon && point.change == TriggerPoint::Change::Rise
-                    && !point.continuation && (described[c].onMovingTrack(i) || event.description.onMovingTrack(eventIndex)))
-                    label = "moving_track";
-                clip.spotLabels << label;
-            }
-        }
-        event.tags << groupName(event.description.group);
-        for (size_t c : members) event.tags << tagsOf(clips[static_cast<qsizetype>(c)]);
-        event.tags.removeDuplicates();
-        events.push_back(std::move(event));
-    }
-    QMap<ClipGroup, int> counts;
-    for (const Event& event : events) ++counts[event.description.group];
+    ReportCards::Gallery gallery = ReportCards::buildGallery(root);
+    const QList<Clip>& clips = gallery.clips;
+    const std::vector<ReportCards::Event>& events = gallery.events;
+    const QMap<ClipGroup, int>& counts = gallery.counts;
+    const int likely = gallery.likely, review = gallery.review;
+    QStringList filtered;
+    for (const auto& f : gallery.filtered)
+        filtered << "<li>" + link(root, f.path + "/event.txt", f.name) + " · " + h(f.reason)
+            + " " + link(root, f.path + "/00_overview.png", "Overview") + "</li>";
 
     QStringList boundaries, detectorChanges;
     QString watchKind, detectorConfigLine, timelapseStartLine, timelapseStopLine;
@@ -899,7 +523,6 @@ QString writeNightlyReport(const QString& folder, QString& error)
     double processingMs = 0, pacedMs = 0, budgetMs = 0, peakLoad = 0, nearSeconds = 0;
     QStringList processingChanges;
     bool hasFrames = false, hasSourceDrops = false;
-    bool hasShadowsWatch = false, hasFlashWatch = false;
     QFile manifest(root.filePath("session.txt"));
     if (manifest.open(QIODevice::ReadOnly | QIODevice::Text))
     {
@@ -913,8 +536,6 @@ QString writeNightlyReport(const QString& folder, QString& error)
                 boundaries << line;
                 const QString watch = field(line, "watch");
                 if (!watch.isEmpty() && watchKind.isEmpty()) watchKind = watch;
-                if (watch == "moon_shadows") hasShadowsWatch = true;
-                else if (watch == "moon_flashes") hasFlashWatch = true;
             }
             else if (line.contains(" monitoring_stop "))
             {
@@ -983,26 +604,12 @@ QString writeNightlyReport(const QString& folder, QString& error)
     const bool hasTimelapse = !timelapseStartLine.isEmpty() || !timelapseStopLine.isEmpty()
         || QFileInfo(root.filePath("timelapse/timelapse.mp4")).isFile()
         || QFileInfo(root.filePath("timelapse/timelapse.txt")).isFile();
-    bool allDarkeningClips = !spans.empty();
-    for (const ClipSpan& span : spans)
-    {
-        bool clipHasDarkening = false;
-        for (const TriggerPoint& t : span.triggers)
-        {
-            if (t.change == TriggerPoint::Change::Fall || t.change == TriggerPoint::Change::WideFall) clipHasDarkening = true;
-            else if (t.change == TriggerPoint::Change::Rise || t.change == TriggerPoint::Change::WideRise) allDarkeningClips = false;
-        }
-        if (!clipHasDarkening) allDarkeningClips = false;
-    }
     const bool betweenBursts = root.dirName() == "transits";
-    const bool shadowsOnly = !hasFlashWatch && (betweenBursts || hasShadowsWatch || allDarkeningClips);
+    const bool shadowsOnly = gallery.shadowsOnly;
+    const bool flashReport = gallery.flashReport;
     QDir parent = root;
     parent.cdUp();
     const QString targetName = parent.dirName();
-    const bool flashReport = !shadowsOnly && (hasFlashWatch || targetName.compare("moon", Qt::CaseInsensitive) == 0
-        || std::any_of(clips.begin(), clips.end(), [](const Clip& clip) { return clip.info.value("mode") == "moon"; }));
-    if (flashReport)
-        for (Event& event : events) event.flashViews = flashViewsOf(event);
     const QString first = j.starts.isEmpty() ? root.dirName() : j.starts.front().section(' ',0,0);
     const QString label = betweenBursts ? "Time-lapse transit" : targetName.compare("sky", Qt::CaseInsensitive) == 0 ? "Sky" :
         targetName.compare("moon", Qt::CaseInsensitive) == 0
@@ -1269,46 +876,13 @@ QString writeNightlyReport(const QString& folder, QString& error)
                         << counts.value(group) << "</b></button> ";
             out << "</p><div class='tools'><label>Show <select id='filter'><option value=''>All events</option></select></label>";
         }
-        const bool anyGif = std::any_of(events.begin(), events.end(), [&](const Event& ev) {
-            return QFileInfo::exists(root.filePath(clips[static_cast<qsizetype>(ev.shown)].path + "/04_event_preview.gif"));
-        });
-        if (anyGif) out << "<button id='toggleAllGifs' type='button' aria-pressed='false'>Play all GIFs</button>";
         out << "<span id='count' aria-live='polite'></span></div>";
-        // The flash watch has one gallery, so a crossing found in a trigger
-        // never appears under a contradictory "Other" group heading.
-        const auto gallery = [&](std::optional<ClipGroup> group) {
-            if (group)
-                out << "<div class='groupBlock' id='group-" << groupName(*group) << "'><h3 class='groupTitle'>" << badge(*group) << " "
-                    << counts.value(*group) << (counts.value(*group) == 1 ? " event" : " events") << "</h3><p class='hint'>"
-                    << h(groupMeaning(*group)) << "</p>";
-            out << "<div class='grid'>";
-            std::vector<size_t> folded;
-            for (const SpotRank rank : {SpotRank::Strong, SpotRank::Plain, SpotRank::SensorHit})
-            {
-                for (size_t e = 0; e < events.size(); ++e)
-                {
-                    const Event& ev = events[e];
-                    if ((group && ev.description.group != *group) || rankOf(clips, ev.clips) != rank) continue;
-                    if (rank == SpotRank::SensorHit && (group || ev.flashViews.contains("other")))
-                        folded.push_back(e);
-                    else
-                        card(out, root, clips, described, ev, static_cast<int>(e));
-                }
-            }
-            out << "</div>";
-            if (!folded.empty())
-            {
-                out << "<details class='folded'><summary>" << folded.size()
-                    << (folded.size() == 1 ? " event looks" : " events look") << " like a sensor hit</summary>"
-                    << "<p class='hint'>The trigger measurements explain each sensor warning. All recordings are kept.</p><div class='grid'>";
-                for (size_t e : folded) card(out, root, clips, described, events[e], static_cast<int>(e));
-                out << "</div></details>";
-            }
-            if (group) out << "</div>";
-        };
-        if (flashReport) gallery(std::nullopt);
-        else for (ClipGroup group : kGroupOrder)
-            if (counts.value(group)) gallery(group);
+        ReportCards::Assets assets;
+        assets.watchRoot = root.absolutePath();
+        assets.thumbsDir = root.filePath("thumbs");
+        assets.thumbsHref = "thumbs/";
+        ReportCards::writeFindingsIndex(out, assets, gallery);
+        ReportCards::writeGallery(out, assets, gallery);
         out << QString::fromUtf8(reportOpenLinksHint);
     }
     if (!j.exceptions.isEmpty())

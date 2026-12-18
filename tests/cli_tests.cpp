@@ -30,6 +30,29 @@
 
 namespace {
 
+// Feature-86: every link to another page or file opens in a new tab.
+bool everyCliReportLinkOpensInNewTab(const QString& html, QString* problem = nullptr)
+{
+    static const QRegularExpression tag(QStringLiteral("<a\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression href(QStringLiteral("\\bhref\\s*=\\s*(\"([^\"]*)\"|'([^']*)')"));
+    static const QRegularExpression target(QStringLiteral("\\btarget\\s*=\\s*[\"']_blank[\"']"));
+    static const QRegularExpression rel(QStringLiteral("\\brel\\s*=\\s*[\"']noopener[\"']"));
+    for (auto it = tag.globalMatch(html); it.hasNext();)
+    {
+        const QString text = it.next().captured(0);
+        const auto match = href.match(text);
+        if (!match.hasMatch()) continue;
+        const QString value = match.captured(2).isEmpty() ? match.captured(3) : match.captured(2);
+        if (value.startsWith('#')) continue;
+        if (!target.match(text).hasMatch() || !rel.match(text).hasMatch())
+        {
+            if (problem) *problem = text;
+            return false;
+        }
+    }
+    return true;
+}
+
 // Deterministic small noise pattern (+/- 1..2 ADU) so per-pixel noise stays
 // realistic without depending on random state.
 uint8_t backgroundSample(int x, int y, int frameIndex, int baseLevel)
@@ -920,6 +943,43 @@ void CliTests::scanOnlyAndFullModeFlashParity()
     QVERIFY(!fullRec.value("report_path").toString().isEmpty());
     QVERIFY(QFileInfo::exists(QDir(outFull).filePath(fullRec.value("report_path").toString())));
 
+    // Feature-86: the full-mode batch report carries the finding cards and
+    // their evidence directly at the top level, in new tabs.
+    auto readText = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    };
+    const QString fullBatch = readText(QDir(outFull).filePath("batch_report.html"));
+    const QString watchFolder = fullRec.value("watch_folder").toString();
+    QString badLink;
+    QVERIFY2(everyCliReportLinkOpensInNewTab(fullBatch, &badLink), qPrintable(badLink));
+    QVERIFY(fullBatch.contains("class='indexTable'"));
+    QVERIFY(fullBatch.contains("id='recording-0-event-0'"));
+    QVERIFY(fullBatch.contains("class='thumbs'"));
+    QVERIFY(fullBatch.contains("src=\"" + watchFolder + "/thumbs/"));
+    QVERIFY(fullBatch.contains("href=\"" + watchFolder + "/clips/"));
+    QVERIFY(fullBatch.contains(">Overview</a>"));
+    QVERIFY(fullBatch.contains(">Open SER</a>"));
+    QVERIFY(!fullBatch.contains("Detected Candidates"));
+    // The clip's selenewatch links resolve through its watch folder journal.
+    QVERIFY(QFileInfo::exists(QDir(outFull).filePath(watchFolder + "/candidates.txt")));
+    const QDir fullThumbs(QDir(outFull).filePath(watchFolder + "/thumbs"));
+    QVERIFY(fullThumbs.exists());
+    const QStringList thumbs = fullThumbs.entryList({"*.jpg"}, QDir::Files);
+    QVERIFY(!thumbs.isEmpty());
+    for (const QString& thumb : thumbs)
+        QVERIFY2(QFileInfo(fullThumbs.filePath(thumb)).size() < 60000, qPrintable(thumb));
+
+    // Scan-only mode keeps its candidate rows on the top-level batch report
+    // per recording, with the same link rule.
+    const QString scanBatch = readText(QDir(outScan).filePath("batch_report.html"));
+    QVERIFY2(everyCliReportLinkOpensInNewTab(scanBatch, &badLink), qPrintable(badLink));
+    QVERIFY(scanBatch.contains("Peak &sigma;"));
+    QVERIFY(scanBatch.contains("<h4>Candidates ("));
+    QVERIFY(scanBatch.contains("<td class='num'>90</td>"));
+    QVERIFY(!scanBatch.contains("Detected Candidates"));
+    QVERIFY(!scanBatch.contains("class='thumbs'"));
+
     // 3. Quiet recording omits empty watch folder by default, keeps it with --keep-empty.
     {
         QString outText, errText;
@@ -1347,6 +1407,8 @@ void CliTests::batchReportLinksSourceFilesAndKFromReusesPriorK()
     QVERIFY(batchHtml.contains("Show in folder"));
     QVERIFY(batchHtml.contains("data-batch=\"batch_summary.json\""));
     QVERIFY(batchHtml.contains("a.dataset.batch"));
+    QString badLink;
+    QVERIFY2(everyCliReportLinkOpensInNewTab(batchHtml, &badLink), qPrintable(badLink));
 
     const QDir recReports(QDir(pass1Out).filePath("recording-reports"));
     const QStringList pages = recReports.entryList({"*.html"}, QDir::Files);
@@ -1357,6 +1419,7 @@ void CliTests::batchReportLinksSourceFilesAndKFromReusesPriorK()
         QVERIFY(pageHtml.contains("data-batch=\"../batch_summary.json\""));
         QVERIFY(pageHtml.contains("Show in folder"));
         QVERIFY(pageHtml.contains("Open SER") || pageHtml.contains("Open AVI"));
+        QVERIFY2(everyCliReportLinkOpensInNewTab(pageHtml, &badLink), qPrintable(badLink));
     }
 
     // Pass 2: reuse per-recording K from Pass 1 (skipping auto-tune even though --auto-tune-k is on,

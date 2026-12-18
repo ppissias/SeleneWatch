@@ -24,8 +24,8 @@ inline QString reportOpenLinkHtml(const QString& href, const QString& action, co
 {
     const QString tip = action == "show" ? "Shows the file in Explorer, through SeleneWatch. The browser asks first."
                                          : "Opens the file with its program, through SeleneWatch. The browser asks first.";
-    return "<a data-open='" + action + "' title='" + tip + "' href=\"" + reportUrlEncode(href) + "\">"
-        + title.toHtmlEscaped() + "</a> ";
+    return "<a data-open='" + action + "' target=\"_blank\" rel=\"noopener\" title='" + tip + "' href=\""
+        + reportUrlEncode(href) + "\">" + title.toHtmlEscaped() + "</a> ";
 }
 
 // Batch-report variant for opening or showing a source SER/AVI recording via
@@ -37,8 +37,8 @@ inline QString reportBatchOpenLinkHtml(const QString& localPath, const QString& 
     const QString tip = action == "show" ? "Shows the recording in Explorer, through SeleneWatch. The browser asks first."
                                          : "Opens the recording with its program (e.g. SER Player), through SeleneWatch. The browser asks first.";
     const QString fileUrl = QString::fromLatin1(QUrl::fromLocalFile(localPath).toEncoded());
-    return "<a data-open='" + action + "' data-batch=\"" + reportUrlEncode(batchSummaryHref) + "\" title='" + tip
-        + "' href=\"" + fileUrl.toHtmlEscaped() + "\">" + title.toHtmlEscaped() + "</a> ";
+    return "<a data-open='" + action + "' data-batch=\"" + reportUrlEncode(batchSummaryHref) + "\" target=\"_blank\" "
+        "rel=\"noopener\" title='" + tip + "' href=\"" + fileUrl.toHtmlEscaped() + "\">" + title.toHtmlEscaped() + "</a> ";
 }
 
 constexpr auto reportOpenLinksHint =
@@ -80,8 +80,10 @@ footer{border-top:1px solid var(--line);padding-top:10px;font-size:.86rem}[hidde
 .guideChart,.plotCard{background:#0c141d;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:16px 0 8px}
 )CSS";
 
-// Nightly-report-only styles layered on top of reportBaseCss.
+// Nightly-report-only styles layered on top of reportBaseCss. Shared by the
+// CLI batch report and meteor review too, so every finding card looks the same.
 constexpr auto reportNightlyCss = R"CSS(
+nav{position:sticky;top:0;background:var(--bg);z-index:20}
 .flashFilters{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 12px}
 .flashFilters button{cursor:pointer;padding:7px 12px;border-radius:8px}
 .flashFilters b{margin-left:6px;font-variant-numeric:tabular-nums}
@@ -89,34 +91,67 @@ constexpr auto reportNightlyCss = R"CSS(
 .flashFilters button[aria-pressed=true]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
 .ruler{position:relative;background:var(--line);height:16px;margin:14px 6px 6px;border-radius:3px}
 .ruler a{position:absolute;top:-3px;bottom:-3px;width:4px;background:var(--accent);transform:translateX(-50%)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px;align-items:start}article{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;scroll-margin:12px}
-.picture{display:block;background:#080d11}.picture img{width:100%;aspect-ratio:1.9;object-fit:contain;display:block}.body{padding:14px 16px}.row h3{margin:0}.actions{display:flex;gap:8px;align-items:center}.gifToggle{cursor:pointer}.gifToggle[aria-pressed=true],#toggleAllGifs[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}.gifToggle{font-size:.82rem;padding:2px 8px}.cardGif{background:#080d11;border-top:1px solid var(--line)}.cardGif img{width:100%;max-height:360px;object-fit:contain;display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,460px),1fr));gap:16px;align-items:start}article{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;scroll-margin:12px}
+.picture{display:block;background:#080d11}.picture img{width:100%;aspect-ratio:1.9;object-fit:contain;display:block}.body{padding:14px 16px}.row h3{margin:0}.actions{display:flex;gap:8px;align-items:center}.gifToggle{cursor:pointer}.gifToggle[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}.gifToggle{font-size:.82rem;padding:2px 8px}.cardGif{background:#080d11;border-top:1px solid var(--line)}.cardGif img{width:100%;max-height:360px;object-fit:contain;display:block}
 .tag{border:1px solid var(--line);padding:2px 6px;border-radius:4px;font-size:.8rem}summary{cursor:pointer}details{margin:10px 0}li{overflow-wrap:anywhere}article ul{max-height:18rem;overflow:auto;padding-left:18px;font-size:.86rem}
 .animation img{max-width:100%}
 .coverage{position:relative;height:14px;background:var(--line);border-radius:3px;overflow:hidden}.coverage span{position:absolute;top:0;bottom:0;background:var(--accent)}
 .summary{font-size:1.1rem;color:var(--ink)}.strip{display:block;overflow:hidden;background:#080d11}.strip img{width:100%;display:block}
 .badge{display:inline-block;border-radius:4px;padding:0 7px;margin-right:7px;font-size:.78rem;font-weight:700;color:#0b1218;vertical-align:1px}
-.badge.brief,.ruler a.brief{background:#ffd166}.badge.moving,.ruler a.moving{background:#8fb3c4}.badge.wide,.ruler a.wide{background:#f78c6b}.badge.other,.ruler a.other{background:#c5b3e6}
+.badge.brief,.ruler a.brief{background:#ffd166}.badge.moving,.ruler a.moving,.badge.reject{background:#8fb3c4}.badge.wide,.ruler a.wide{background:#f78c6b}.badge.other,.ruler a.other{background:#c5b3e6}
+.badge.likely{background:#86e0c4}.badge.review{background:#ffd166}
 .groupBlock{margin:28px 0 8px;scroll-margin:15px}.groupTitle{font-size:1.2rem;margin:0 0 2px}.facts{margin:8px 0;font-size:.92rem}
 ol.clips{padding-left:20px;margin:6px 0}ol.clips>li{margin:10px 0;padding-top:8px;border-top:1px solid var(--line);font-size:.9rem}
 .guideChart svg{width:100%;height:auto;display:block}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:.82rem;color:var(--muted);margin-top:8px;align-items:center}
 .swatch{display:inline-block;width:12px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
 .swatch.box{height:10px;width:10px;border-radius:2px}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 6px}
+.thumbs a{display:block;width:132px;color:var(--muted);font-size:.72rem;line-height:1.25;text-decoration:none}
+.thumbs img{width:132px;height:78px;object-fit:contain;background:#080d11;border:1px solid var(--line);border-radius:4px;display:block}
+.thumbs a:hover img{border-color:var(--accent)}
+.thumbs b{display:block;font-weight:500;padding-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.links{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:.84rem;border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.links footer{border:0;padding:0;margin:0;display:flex;gap:12px;flex-wrap:wrap;font-size:.84rem}
+.sheets{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:.78rem}
+.sheets .lbl{color:var(--muted)}
+.sheet{display:inline-flex;gap:4px;align-items:baseline;white-space:nowrap}
+.sheet a.chip{border:1px solid var(--line);border-radius:4px;padding:0 6px;text-decoration:none}
+.sheet a.chip:hover{border-color:var(--accent)}
+.sheet a.mini{font-size:.7rem;color:var(--muted)}
+.evsum{margin:8px 0 2px;font-size:.8rem;color:var(--muted)}
+.evsum code,.filelist code{font-size:.78rem}
+.filelist{columns:2;font-size:.78rem}
+.ctx{color:var(--muted);font-size:.82rem}
+html{scroll-padding-top:56px}
+.ilinks{white-space:normal}
+.ilinks a{font-size:.78rem}
+.indexTitle{margin:18px 0 4px}.indexWrap{max-height:24rem;overflow:auto;border:1px solid var(--line);border-radius:8px;margin:8px 0 18px}
+table.indexTable{border-collapse:collapse;width:100%;font-size:.82rem}
+table.indexTable th{position:sticky;top:0;background:#14202b;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);font-weight:600;z-index:1}
+table.indexTable td{padding:4px 8px;border-bottom:1px solid rgba(52,73,84,.5);vertical-align:top}
+table.indexTable tr:hover td{background:rgba(134,224,196,.06)}
+table.indexTable td.num,table.indexTable th.num{text-align:right;font-variant-numeric:tabular-nums}
+table.indexTable td.tagcell{color:var(--muted);font-size:.76rem}
+details.moreThumbs{margin:4px 0 8px}
+details.clipsFold>summary{cursor:pointer}
 )CSS";
 
-// Nightly-report filter and GIF toggle script; reportOpenLinksJs is appended after it.
+// Nightly-report filter, GIF toggle and findings-index script; reportOpenLinksJs
+// is appended after it. The selected view, open details and scroll position are
+// kept in the address hash so refresh and Back restore them offline.
 constexpr auto reportNightlyScriptBody = R"JS(
 const cards=[...document.querySelectorAll('article')];
 const filter=document.querySelector('#filter');
 const views=[...document.querySelectorAll('.flashFilters button')];
+const details=[...document.querySelectorAll('details')];
 if(filter||views.length){
   if(filter){
     const tags=new Set(cards.flatMap(c=>c.dataset.tags.split('|').filter(Boolean)));
     for(const tag of [...tags].sort()) filter.add(new Option(tag,tag));
   }
   let selected='';
-  const toggleAll=document.querySelector('#toggleAllGifs');
+  let restoring=false;
   function setCardGif(c,show){
     const box=c.querySelector('.cardGif'),btn=c.querySelector('.gifToggle');
     if(!box||!btn)return;
@@ -125,13 +160,6 @@ if(filter||views.length){
     if(show){if(!img.getAttribute('src'))img.src=img.dataset.src;}else img.removeAttribute('src');
     btn.setAttribute('aria-pressed',String(show));
     btn.textContent=show?'■ Hide GIF':'▶ Play GIF';
-  }
-  function syncToggleAll(){
-    if(!toggleAll)return;
-    const vis=cards.filter(c=>!c.hidden&&c.querySelector('.cardGif'));
-    const allOpen=vis.length>0&&vis.every(c=>!c.querySelector('.cardGif').hidden);
-    toggleAll.setAttribute('aria-pressed',String(allOpen));
-    toggleAll.textContent=allOpen?'Hide all GIFs':'Play all GIFs';
   }
   function update(value){
     selected=value;
@@ -149,49 +177,90 @@ if(filter||views.length){
       if(value&&!d.hidden)d.open=true;
     }
     document.querySelector('#count').textContent=shown+' of '+cards.length+' events';
-    syncToggleAll();
   }
-  document.querySelectorAll('.ruler a').forEach(a=>a.onclick=()=>{update('');
-    const folded=document.querySelector(a.getAttribute('href'))?.closest('details.folded');if(folded)folded.open=true;});
-  for(const b of [...views,...document.querySelectorAll('.kindFilter')])b.onclick=()=>update(b.value);
+  function stateHash(){
+    const p=new URLSearchParams();
+    if(selected)p.set('view',selected);
+    const y=Math.round(window.scrollY);
+    if(y>0)p.set('y',String(y));
+    const open=details.flatMap((d,i)=>d.open?[i]:[]);
+    if(open.length)p.set('open',open.join(','));
+    const s=p.toString();
+    return s?'#'+s:'';
+  }
+  function remember(){
+    if(restoring)return;
+    const hash=stateHash();
+    try{history.replaceState(null,'',hash||(location.pathname+location.search));}
+    catch(e){if(hash&&location.hash!==hash)location.hash=hash;}
+  }
+  function parseState(){
+    const raw=location.hash.startsWith('#')?location.hash.slice(1):'';
+    const p=new URLSearchParams(raw);
+    return (p.has('view')||p.has('y')||p.has('open'))?p:null;
+  }
+  function restoreFromHash(){
+    const p=parseState();
+    if(!p)return false;
+    restoring=true;
+    const value=p.get('view')||'';
+    const known=filter?[...filter.options].some(o=>o.value===value):views.some(b=>b.value===value);
+    update(known?value:'');
+    if(p.has('open')){
+      const open=p.get('open')||'';
+      const set=new Set(open?open.split(',').map(Number):[]);
+      details.forEach((d,i)=>{d.open=set.has(i);});
+    }
+    if(p.has('y')){
+      const y=Number(p.get('y'))||0;
+      requestAnimationFrame(()=>{window.scrollTo(0,y);restoring=false;});
+    }else restoring=false;
+    return true;
+  }
+  function openTarget(href){
+    const id=href&&href.charAt(0)==='#'?href.slice(1):'';
+    if(!id)return null;
+    const target=document.getElementById(id);
+    if(!target)return null;
+    const folded=target.closest('details.folded');
+    if(folded)folded.open=true;
+    return target;
+  }
+  function jump(a){
+    const target=openTarget(a.getAttribute('href'));
+    if(!target)return;
+    update('');
+    target.scrollIntoView({block:'start',behavior:'instant'});
+    remember();
+  }
+  document.querySelectorAll('.ruler a, a.indexJump').forEach(a=>a.addEventListener('click',e=>{
+    e.preventDefault();jump(a);
+  }));
+  for(const b of [...views,...document.querySelectorAll('.kindFilter')])b.addEventListener('click',()=>{update(b.value);remember();});
   for(const c of cards){
     const btn=c.querySelector('.gifToggle');
-    if(btn)btn.onclick=()=>{setCardGif(c,c.querySelector('.cardGif').hidden);syncToggleAll();};
+    if(btn)btn.addEventListener('click',()=>{setCardGif(c,c.querySelector('.cardGif').hidden);remember();});
   }
-  if(toggleAll)toggleAll.onclick=()=>{
-    const vis=cards.filter(c=>!c.hidden&&c.querySelector('.cardGif'));
-    const openNext=!vis.every(c=>!c.querySelector('.cardGif').hidden);
-    vis.forEach(c=>setCardGif(c,openNext));
-    syncToggleAll();
-  };
-  if(filter){
-    filter.onchange=()=>update(filter.value);
-    // On Back the browser can restore the select after scripts have run.
-    window.addEventListener('pageshow',()=>setTimeout(()=>update(filter.value),0));
-  }else{
-    // Keep the view on this history entry only. A second tab or another
-    // night should start with its own selection. Local files work offline.
-    const details=[...document.querySelectorAll('details')];
-    function remember(){
-      const open=details.flatMap((d,i)=>d.open?[i]:[]);
-      history.replaceState({view:selected,open,y:window.scrollY},'');
-    }
-    document.addEventListener('click',e=>{if(e.target.closest('a[href]'))remember();});
-    window.addEventListener('pagehide',remember);
-    window.addEventListener('pageshow',()=>{
-      const saved=history.state;
-      if(!saved||!views.some(b=>b.value===saved.view))return;
-      update(saved.view);
-      const open=new Set(saved.open);
-      details.forEach((d,i)=>d.open=open.has(i));
-      setTimeout(()=>window.scrollTo({top:saved.y,behavior:'instant'}),0);
-    });
-  }
-  update(filter?filter.value:'');
+  if(filter)filter.addEventListener('change',()=>{update(filter.value);remember();});
+  document.addEventListener('toggle',e=>{if(e.target instanceof HTMLDetailsElement)remember();},true);
+  let scrollTimer=0;
+  window.addEventListener('scroll',()=>{clearTimeout(scrollTimer);scrollTimer=setTimeout(remember,150);},{passive:true});
+  window.addEventListener('pagehide',remember);
+  window.addEventListener('pageshow',()=>{restoreFromHash();});
+  window.addEventListener('popstate',()=>{restoreFromHash();});
+  window.addEventListener('hashchange',()=>{if(parseState())restoreFromHash();});
+  if(!restoreFromHash())update(filter?filter.value:'');
   const briefGifs=cards.filter(c=>c.dataset.tags.split('|').includes('brief')&&c.querySelector('.cardGif'));
-  if(briefGifs.length>0&&briefGifs.length<=20){briefGifs.forEach(c=>setCardGif(c,true));syncToggleAll();}
+  if(briefGifs.length>0&&briefGifs.length<=20)briefGifs.forEach(c=>setCardGif(c,true));
 }
 document.querySelectorAll('.animation').forEach(d=>d.ontoggle=()=>{
   const img=d.querySelector('img');if(d.open)img.src=img.dataset.src;else img.removeAttribute('src');
 });
 )JS";
+
+// Batch report and meteor review have no filters; this opens a folded group
+// before an in-page jump reaches a card inside it.
+constexpr auto reportFoldedAnchorJs = R"JS(document.querySelectorAll('a[href^="#"]').forEach(a=>a.addEventListener('click',()=>{
+  const id=a.getAttribute('href').slice(1),t=id&&document.getElementById(id),d=t&&t.closest('details.folded');
+  if(d)d.open=true;
+}));)JS";

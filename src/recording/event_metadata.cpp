@@ -47,6 +47,8 @@ Clip inspect(const QDir& root, const QString& path, const QString& metadata, boo
                     clip.info.insert("invalid_ledger", "yes");
                 clip.frameIndices.push_back(index);
             }
+            ++clip.frameCount;
+            if (clip.firstFrameTime.isEmpty()) clip.firstFrameTime = line.section(' ', 2, 2);
             clip.lastFrameTime = line.section(' ', 2, 2);
             continue;
         }

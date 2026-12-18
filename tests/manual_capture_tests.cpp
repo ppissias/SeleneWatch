@@ -9,14 +9,19 @@
 #include "recording/report_links.h"
 #include "session/session.h"
 
+#include <QtCore/QBuffer>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QUrl>
+#include <QtGui/QColor>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImage>
 #include <QtTest/QTest>
 
 #include <condition_variable>
@@ -25,6 +30,7 @@
 #include <future>
 #include <thread>
 #include <stdexcept>
+#include <tuple>
 
 namespace {
 FramePtr sample(uint64_t n, PixelFormat format=PixelFormat::Mono8, BitAlignment alignment=BitAlignment::Low)
@@ -60,6 +66,30 @@ FramePtr flash(uint64_t n)
 QString read(const QString& path)
 {
     QFile f(path); return f.open(QIODevice::ReadOnly)?QString::fromUtf8(f.readAll()):QString{};
+}
+
+// Feature-86: every link to another page or file opens in a new tab; only
+// in-page #anchors stay in the same tab.
+bool everyPageLinkOpensInNewTab(const QString& html, QString* problem = nullptr)
+{
+    static const QRegularExpression tag(QStringLiteral("<a\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression href(QStringLiteral("\\bhref\\s*=\\s*(\"([^\"]*)\"|'([^']*)')"));
+    static const QRegularExpression target(QStringLiteral("\\btarget\\s*=\\s*[\"']_blank[\"']"));
+    static const QRegularExpression rel(QStringLiteral("\\brel\\s*=\\s*[\"']noopener[\"']"));
+    for (auto it = tag.globalMatch(html); it.hasNext();)
+    {
+        const QString text = it.next().captured(0);
+        const auto match = href.match(text);
+        if (!match.hasMatch()) continue;
+        const QString value = match.captured(2).isEmpty() ? match.captured(3) : match.captured(2);
+        if (value.startsWith('#')) continue;
+        if (!target.match(text).hasMatch() || !rel.match(text).hasMatch())
+        {
+            if (problem) *problem = text;
+            return false;
+        }
+    }
+    return true;
 }
 
 // A real worker, advanced explicitly by each test. This makes pending requests
@@ -318,6 +348,10 @@ private slots:
         QVERIFY(htmlText.contains("<a data-open='open'") && htmlText.contains("href=\"event.ser\">Open SER</a>"));
         QVERIFY(htmlText.contains("<a data-open='show'"));
         QVERIFY(htmlText.contains("a.href='selenewatch:'+a.dataset.open+'?file='"));
+        // Feature-86: the worksheet's back link opens the nightly report in a new tab.
+        QVERIFY(htmlText.contains("<a href=\"../../report.html\" target=\"_blank\" rel=\"noopener\">← Nightly report</a>"));
+        QString badWorksheetLink;
+        QVERIFY2(everyPageLinkOpensInNewTab(htmlText, &badWorksheetLink), qPrintable(badWorksheetLink));
         QVERIFY(htmlText.contains("--bg:#101822"));
         QVERIFY(!htmlText.contains("@@BASE_STYLE@@") && !htmlText.contains("@@OPEN_LINKS_JS@@"));
         const QString solveJson = htmlText.section("<script id=\"solve_images\" type=\"application/json\">",1).section("</script>",0,0);
@@ -928,6 +962,205 @@ private slots:
         QVERIFY(!reportLinkTarget(batchLinkTo("open", listedTxt, summaryPath), error));
         QVERIFY2(error.contains("only SER and AVI"), qPrintable(error));
         QVERIFY(!reportLinkTarget(batchLinkTo("open", listedSer, batchDir + "/missing.json"), error));
+    }
+
+    // Feature-86: a finding card shows the overview, one display thumbnail per
+    // existing evidence item, the links line, measurements with their event.txt
+    // context, and the evidence summary; every non-anchor link opens a new tab.
+    void reportCardsShowThumbnailsEvidenceAndNewTabLinks()
+    {
+        QTemporaryDir temp;
+        const QString watch = temp.filePath("events/moon/session-20261216-160350-191");
+        const QString clip = "20261216-160429-973";
+        const QString clipDir = watch + "/clips/" + clip;
+        QVERIFY(QDir().mkpath(clipDir));
+        { QFile log(watch + "/candidates.txt"); QVERIFY(log.open(QIODevice::WriteOnly)); }
+        const auto writeBytes = [](const QString& path, const QByteArray& bytes) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        const auto image = [](int w, int h, const QColor& color) {
+            QImage img(w, h, QImage::Format_RGB32);
+            img.fill(color);
+            return img;
+        };
+        { QImage img = image(640, 600, QColor(20, 30, 40)); QVERIFY(img.save(clipDir + "/00_overview.png")); }
+        for (const char* name : {"/01_baseline.png", "/02_event_peak.png", "/03_diff_annotated.png"})
+        {
+            QImage img = image(640, 480, QColor(30, 40, 50));
+            QVERIFY(img.save(clipDir + name));
+        }
+        for (const int frame : {1188, 2000, 2001, 2002, 2003, 2004, 2005, 2006})
+        {
+            QImage img = image(640, 258, QColor(40, 50, 60));
+            QVERIFY(img.save(clipDir + QString("/comparison-%1.png").arg(frame)));
+        }
+        { QImage img = image(160, 120, QColor(70, 80, 90)); QVERIFY(img.save(clipDir + "/04_event_preview.gif", "PNG")); }
+        QByteArray markedPng;
+        {
+            QImage img = image(160, 120, QColor(120, 110, 100));
+            QBuffer buffer(&markedPng);
+            QVERIFY(buffer.open(QIODevice::WriteOnly));
+            QVERIFY(img.save(&buffer, "PNG"));
+        }
+        const QByteArray sheetHtml = "<!doctype html><section id=\"trigger\"><img id=\"image\" src=\"data:image/png;base64,"
+            + markedPng.toBase64() + "\" alt=\"Trigger frame\"></section><details id=\"evidence\">"
+            "<summary>Flash evidence</summary></details><section id=\"lightcurve\"></section>"
+            "<section id=\"location\"></section><section id=\"summarySection\"></section>";
+        QVERIFY(writeBytes(clipDir + "/flash-1.html", sheetHtml));
+        QVERIFY(writeBytes(clipDir + "/event.ser", QByteArray("SER-DATA")));
+        QVERIFY(writeBytes(clipDir + "/event.txt",
+            "mode: moon\ncomplete: yes\ncontains_test_signal: no\nframe_size: 640x480\nframes_before: 1\nframes_after: 1\n"
+            "overview: 00_overview.png main_frame_index=1188 sigma=12.9 active_frames=1 changed_pixels=40\n"
+            "trigger: onset_frame_index=1188 trigger_frame_index=1188 bright_pixel_count=20 sigma=12.9 peak_sigma=50.26 "
+            "kind=automatic peak=(100,120) box=(96,116,8,8) stabilization_state=locked stabilization_method=feature_lock "
+            "shift=(-8.091,-19.131) during_mount_correction=yes flash_method=standard spot_label=none "
+            "trigger_time=2026-12-16T16:04:29.973Z\n"
+            "flash_support_1: low\n"
+            "0000 1187 2026-12-16T16:04:29.940Z ser_utc_ticks=1\n"
+            "0001 1188 2026-12-16T16:04:29.973Z ser_utc_ticks=2\n"
+            "0002 1189 2026-12-16T16:04:30.006Z ser_utc_ticks=3\n"));
+        QByteArray overviewBefore;
+        {
+            QFile file(clipDir + "/00_overview.png");
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            overviewBefore = file.readAll();
+        }
+
+        QString error;
+        const QString reportPath = writeNightlyReport(watch, error);
+        QVERIFY2(!reportPath.isEmpty(), qPrintable(error));
+        const QString html = read(reportPath);
+        QString badLink;
+        QVERIFY2(everyPageLinkOpensInNewTab(html, &badLink), qPrintable(badLink));
+        // Findings index jumps to the card in the same tab.
+        QVERIFY(html.contains("class='indexTable'"));
+        QVERIFY(html.contains("class='indexJump' href='#event-0'"));
+        QVERIFY(html.contains("All events <b>1</b>"));
+        QVERIFY(html.contains("<b>Brief</b>") || html.contains(">Brief</span>"));
+        QVERIFY(html.contains("50.3"));
+        // Thumbnail row: first six comparisons inline, the rest in an expander.
+        QVERIFY(html.contains("class='thumbs'"));
+        QVERIFY(html.contains("More frame comparisons (2)"));
+        QVERIFY(html.contains("<details class='moreThumbs'>"));
+        for (const QString& file : {QString("00_overview.png"), QString("01_baseline.png"), QString("02_event_peak.png"),
+                 QString("03_diff_annotated.png"), QString("comparison-1188.png"), QString("comparison-2004.png"),
+                 QString("comparison-2005.png"), QString("comparison-2006.png"), QString("04_event_preview.gif"),
+                 QString("flash-1.html")})
+        {
+            const QString href = "clips/" + clip + "/" + file;
+            const QString thumb = clip + "__" + QFileInfo(file).completeBaseName() + ".jpg";
+            const QRegularExpression linkRe("<a href=\"" + QRegularExpression::escape(href)
+                + "\" target=\"_blank\" rel=\"noopener\" title=\"[^\"]*\"><img loading=\"lazy\" src=\"thumbs/"
+                + QRegularExpression::escape(thumb) + "\"");
+            QVERIFY2(linkRe.match(html).hasMatch(), qPrintable(file + " thumbnail link missing"));
+        }
+        QVERIFY(html.contains("alt=\"Overview preview\""));
+        QVERIFY(html.contains("alt=\"Flash 1 preview\""));
+        // The comparison image and every worksheet section open in new tabs.
+        QVERIFY(html.contains("href=\"clips/" + clip + "/comparison-1188.png\" target=\"_blank\" rel=\"noopener\" "
+            "title=\"Open the comparison image for frame 1188\">Frame 1188 picture</a>"));
+        QVERIFY(html.contains("href=\"clips/" + clip + "/flash-1.html#trigger\" target=\"_blank\" rel=\"noopener\""));
+        for (const QString& anchor : {QString("#trigger"), QString("#evidence"), QString("#lightcurve"),
+                 QString("#location"), QString("#summarySection")})
+            QVERIFY2(html.contains("href=\"clips/" + clip + "/flash-1.html" + anchor + "\" target=\"_blank\" rel=\"noopener\""),
+                qPrintable(anchor));
+        for (const QString& title : {QString("Overview"), QString("Open SER"), QString("Show in folder"),
+                 QString("Clip metadata"), QString("Difference image")})
+            QVERIFY2(html.contains(">" + title + "</a>"), qPrintable(title));
+        // Measurements carry the event.txt context.
+        QVERIFY(html.contains("threshold 12.9 σ"));
+        QVERIFY(html.contains("standard pass"));
+        QVERIFY(html.contains("stabilizer shift (-8.091,-19.131) px (locked)"));
+        QVERIFY(html.contains("mount correction: yes"));
+        // Evidence summary and file sizes.
+        QVERIFY(html.contains("<b>Saved:</b> clip <code>" + clip + "</code>"));
+        QVERIFY(html.contains("3 frames"));
+        QVERIFY(html.contains("0.1 s"));
+        QVERIFY(html.contains("(1 before, 1 after)"));
+        QVERIFY(html.contains("complete"));
+        QVERIFY(html.contains("SER 1 KB"));
+        QVERIFY(html.contains("All files ("));
+        QVERIFY(html.contains("<code>event.ser</code>"));
+        // Generated display thumbnails are small JPEGs; originals are untouched.
+        const QDir thumbs(watch + "/thumbs");
+        QVERIFY(thumbs.exists());
+        QVERIFY(QFileInfo(thumbs.filePath(clip + "__00_overview.jpg")).size() > 0);
+        QVERIFY(QFileInfo(thumbs.filePath(clip + "__00_overview.jpg")).size() < 60000);
+        QVERIFY(QFileInfo(thumbs.filePath(clip + "__flash-1.jpg")).size() < 60000);
+        QVERIFY(QFileInfo(thumbs.filePath(clip + "__comparison-2006.jpg")).isFile());
+        const QImage overviewThumb(thumbs.filePath(clip + "__00_overview.jpg"));
+        QVERIFY(!overviewThumb.isNull());
+        QCOMPARE(overviewThumb.width(), 320);
+        QVERIFY(overviewThumb.height() < 120);
+        for (const QString& file : thumbs.entryList({"*.jpg"}, QDir::Files))
+            QVERIFY2(QFileInfo(thumbs.filePath(file)).size() < 60000, qPrintable(file));
+        QByteArray overviewAfter;
+        {
+            QFile file(clipDir + "/00_overview.png");
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            overviewAfter = file.readAll();
+        }
+        QCOMPARE(overviewAfter, overviewBefore);
+
+        // A shadows night: artifact tags, detector pass, stabilizer shift and mount correction.
+        QTemporaryDir shadowsTemp;
+        const QString shadows = shadowsTemp.filePath("moon/session-shadows");
+        QVERIFY(QDir().mkpath(shadows + "/clips/20261216-200000-000"));
+        { QFile log(shadows + "/candidates.txt"); QVERIFY(log.open(QIODevice::WriteOnly)); }
+        {
+            QFile session(shadows + "/session.txt");
+            QVERIFY(session.open(QIODevice::WriteOnly));
+            session.write("2026-12-16T19:00:00.000Z monitoring_start target=moon watch=moon_shadows\n");
+        }
+        {
+            QFile metadata(shadows + "/clips/20261216-200000-000/event.txt");
+            QVERIFY(metadata.open(QIODevice::WriteOnly));
+            metadata.write("mode: moon\ncomplete: yes\ncontains_test_signal: no\nframe_size: 640x480\n"
+                "trigger: trigger_time=2026-12-16T20:00:00.000Z trigger_frame_index=10 kind=darkening "
+                "bright_pixel_count=40 sigma=12 peak_sigma=31.5 peak=(320,240) box=(300,220,20,20) "
+                "shadow_method=motion motion_k=6 motion_min_pixels=6 enhanced_shadows=yes fresh_reference=yes "
+                "during_mount_correction=yes stabilization_state=grace_hold shift=(1.500,-2.500)\n");
+        }
+        error.clear();
+        const QString shadowsHtml = read(writeNightlyReport(shadows, error));
+        QVERIFY2(!shadowsHtml.isEmpty(), qPrintable(error));
+        QVERIFY(shadowsHtml.contains("<h1>Moon (or Sun) shadows watch</h1>"));
+        QVERIFY(shadowsHtml.contains("<select id='filter'"));
+        QVERIFY(shadowsHtml.contains("Enhanced shadow (motion)"));
+        QVERIFY(shadowsHtml.contains("Newly exposed strip"));
+        QVERIFY(shadowsHtml.contains("guide pulse"));
+        QVERIFY(shadowsHtml.contains("Enhanced shadows motion pass (K 6, 6 px)"));
+        QVERIFY(shadowsHtml.contains("threshold 12 σ"));
+        QVERIFY(shadowsHtml.contains("stabilizer shift (1.500,-2.500) px (grace_hold)"));
+        QVERIFY(shadowsHtml.contains("mount correction: yes"));
+        QVERIFY2(everyPageLinkOpensInNewTab(shadowsHtml, &badLink), qPrintable(badLink));
+
+        // Sky and time-lapse transit reports obey the same link rule.
+        for (const auto& [name, mode, kind] : {std::tuple{"sky/session-sky", "sky", "automatic"},
+                 std::tuple{"transits", "moon", "darkening"}})
+        {
+            QTemporaryDir other;
+            const QString root = other.filePath(name);
+            QVERIFY(QDir().mkpath(root + "/clips/20261216-210000-000"));
+            {
+                QFile log(root + "/candidates.txt");
+                QVERIFY(log.open(QIODevice::WriteOnly));
+            }
+            {
+                QFile metadata(root + "/clips/20261216-210000-000/event.txt");
+                QVERIFY(metadata.open(QIODevice::WriteOnly));
+                metadata.write(QByteArray("mode: ") + mode + "\ncomplete: yes\n"
+                    "trigger: trigger_time=2026-12-16T21:00:00.000Z kind=" + kind
+                    + " peak_sigma=25.0 bright_pixel_count=10 peak=(50,60) box=(45,55,8,8)\n");
+            }
+            error.clear();
+            const QString otherHtml = read(writeNightlyReport(root, error));
+            QVERIFY2(!otherHtml.isEmpty(), qPrintable(error));
+            if (QString(mode) == "sky") QVERIFY(otherHtml.contains("<h1>Sky watch</h1>"));
+            else QVERIFY(otherHtml.contains("<h1>Time-lapse transit watch</h1>"));
+            QVERIFY2(everyPageLinkOpensInNewTab(otherHtml, &badLink), qPrintable(badLink));
+        }
     }
 
     void nativeManualEvidenceAndRefusedRequestsStayOnRecord()

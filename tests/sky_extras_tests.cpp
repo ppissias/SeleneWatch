@@ -11,10 +11,13 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QObject>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
+#include <QtGui/QColor>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImage>
 #include <QtTest/QTest>
 
 #include <cmath>
@@ -109,6 +112,29 @@ QString textOf(const QString& path)
     return file.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(file.readAll()) : QString();
 }
 
+// Feature-86: every link to another page or file opens in a new tab.
+bool everySkyReportLinkOpensInNewTab(const QString& html, QString* problem = nullptr)
+{
+    static const QRegularExpression tag(QStringLiteral("<a\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression href(QStringLiteral("\\bhref\\s*=\\s*(\"([^\"]*)\"|'([^']*)')"));
+    static const QRegularExpression target(QStringLiteral("\\btarget\\s*=\\s*[\"']_blank[\"']"));
+    static const QRegularExpression rel(QStringLiteral("\\brel\\s*=\\s*[\"']noopener[\"']"));
+    for (auto it = tag.globalMatch(html); it.hasNext();)
+    {
+        const QString text = it.next().captured(0);
+        const auto match = href.match(text);
+        if (!match.hasMatch()) continue;
+        const QString value = match.captured(2).isEmpty() ? match.captured(3) : match.captured(2);
+        if (value.startsWith('#')) continue;
+        if (!target.match(text).hasMatch() || !rel.match(text).hasMatch())
+        {
+            if (problem) *problem = text;
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 // Feature-15: sky extras.
@@ -131,6 +157,7 @@ private slots:
     void consecutiveClipsOfOneCrossingAreOneEvent();
     void whatTheDetectorFollowedDecidesTheGroup();
     void theDetectorFollowsALightIntoTheClipAndTheReport();
+    void meteorReviewUsesTheFindingCardLayout();
     void aPolygonMaskIsFilledSavedAndObeyed();
 };
 
@@ -867,6 +894,77 @@ void SkyExtrasTest::theDetectorFollowsALightIntoTheClipAndTheReport()
     QVERIFY(metadata.contains("spot_label=moving_track"));
     QVERIFY(metadata.contains("spot_facts="));
     QVERIFY(textOf(writeNightlyReport(lunar.path(), error)).contains("moving track</b>"));
+}
+
+// Feature-86: the meteor review uses the same finding card and thumbnail
+// layout as the nightly report, with every link in a new tab.
+void SkyExtrasTest::meteorReviewUsesTheFindingCardLayout()
+{
+    QTemporaryDir temp;
+    const QString watch = temp.filePath("watch");
+    const QString name = "20261120-221200-000";
+    const QString clipDir = watch + "/clips/" + name;
+    QVERIFY(QDir().mkpath(clipDir));
+    {
+        QFile metadata(clipDir + "/event.txt");
+        QVERIFY(metadata.open(QIODevice::WriteOnly));
+        metadata.write("mode: sky\ncomplete: yes\ncontains_test_signal: no\nframe_size: 640x480\n"
+            "overview: 00_overview.png active_frames=1 changed_pixels=30\n"
+            "trigger: trigger_time=2026-11-20T22:12:00.000Z trigger_frame_index=10 kind=automatic "
+            "peak_sigma=25.0 bright_pixel_count=10 peak=(100,80) box=(95,75,10,10)\n"
+            "0000 9 2026-11-20T22:11:59.967Z ser_utc_ticks=1\n"
+            "0001 10 2026-11-20T22:12:00.000Z ser_utc_ticks=2\n");
+    }
+    {
+        QFile ser(clipDir + "/event.ser");
+        QVERIFY(ser.open(QIODevice::WriteOnly));
+        ser.write("SER-DATA");
+    }
+    const auto save = [&](const QString& file, int width, int height) {
+        QImage image(width, height, QImage::Format_RGB32);
+        image.fill(QColor(30, 40, 50));
+        return image.save(clipDir + "/" + file);
+    };
+    QVERIFY(save("00_overview.png", 640, 600));
+    QVERIFY(save("01_baseline.png", 640, 480));
+    QVERIFY(save("02_event_peak.png", 640, 480));
+    QVERIFY(save("03_diff_annotated.png", 640, 480));
+    QVERIFY(save("comparison-10.png", 640, 258));
+    {
+        QImage gif(160, 120, QImage::Format_RGB32);
+        gif.fill(QColor(70, 80, 90));
+        // The test writes PNG bytes under the GIF name; the reader detects content.
+        QVERIFY(gif.save(clipDir + "/04_event_preview.gif", "PNG"));
+    }
+    const QString reportDir = temp.filePath("reports");
+    QVERIFY(QDir().mkpath(reportDir));
+    const QString report = reportDir + "/meteor-review.html";
+    QString error;
+    QVERIFY2(writeMeteorReview(watch, report, error), qPrintable(error));
+    const QString html = textOf(report);
+    QVERIFY(html.contains("<title>Meteor review</title>"));
+    QVERIFY(html.contains("Read-only replay. No recordings changed."));
+    QVERIFY(html.contains("<article>"));
+    QVERIFY(html.contains("class='thumbs'"));
+    QVERIFY(html.contains("alt=\"Overview preview\""));
+    QVERIFY(html.contains("alt=\"Frame 10 preview\""));
+    QVERIFY(html.contains("<span class='badge review'>Review</span>"));
+    for (const QString& title : {QString("Overview"), QString("Open SER"), QString("Show in folder"),
+             QString("Clip metadata"), QString("Difference image")})
+        QVERIFY2(html.contains(">" + title + "</a>"), qPrintable(title));
+    QVERIFY(html.contains("href=\"file:///") || html.contains("href=\"file://"));
+    QString badLink;
+    QVERIFY2(everySkyReportLinkOpensInNewTab(html, &badLink), qPrintable(badLink));
+    // Previews live beside the report, outside the watch folder.
+    const QDir thumbs(reportDir + "/meteor-review_thumbs");
+    QVERIFY(thumbs.exists());
+    const QFileInfo overviewThumb(thumbs.filePath(name + "__00_overview.jpg"));
+    QVERIFY(overviewThumb.isFile());
+    QVERIFY(overviewThumb.size() > 0 && overviewThumb.size() < 60000);
+    QVERIFY(QFileInfo(thumbs.filePath(name + "__comparison-10.jpg")).isFile());
+    QVERIFY(!QDir(watch).exists("thumbs"));
+    // The review must be written to a new file.
+    QVERIFY(!writeMeteorReview(watch, report, error));
 }
 
 void SkyExtrasTest::geminidReplay_data()

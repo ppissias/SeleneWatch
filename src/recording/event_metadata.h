@@ -16,6 +16,10 @@ struct Clip
     QStringList spotLabels; // One per trigger, after fitting the whole event.
     // Feature-75: the detector's patch lines, when the clip has them.
     QStringList patches;
+    // Feature-86: the frame ledger's count and first time, even when the
+    // individual frame indices are not read, for the report's evidence summary.
+    uint64_t frameCount{0};
+    QString firstFrameTime;
     // The time on the frame ledger's last line.
     QString lastFrameTime;
 };
