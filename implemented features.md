@@ -63,6 +63,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-86 — Reports: one top-level report, every finding one click from its evidence](#feature-86--reports-one-top-level-report-every-finding-one-click-from-its-evidence)
 - [Feature-87 — Time-lapse quality graph, absolute quality filter, automatic blur size and alignment exclusion zone](#feature-87--time-lapse-quality-graph-absolute-quality-filter-automatic-blur-size-and-alignment-exclusion-zone)
 - [Feature-89 — In-app SER recording viewer and animated GIF export from reports](#feature-89--in-app-ser-recording-viewer-and-animated-gif-export-from-reports)
+- [Feature-90 — Flash evidence: aligned background-removed and lunar-surface rows with shared stretches](#feature-90--flash-evidence-aligned-background-removed-and-lunar-surface-rows-with-shared-stretches)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -4974,3 +4975,37 @@ Validation (18 December 2026, Release scratch build `out/build/feature86`):
 - **Report tests:** `manual_capture` 26/26 (including new `view` validation for watch and batch links, SER accepted, AVI rejected, card/event-page Open in SeleneWatch links), `cli` selected report tests passed, `sky_extras` `eventCardLinksToItsEventPage` passed, `dependency_rules` 5/5.
 - **Full Debug suite:** full build and CTest 34/34 suites passed (including `timelapse`, `ui`, `manual_capture`, `cli`, `sky_extras`, `session_record`, `preview` and `dependency_rules`).
 - **Not run:** Release build, Release CTest and the desktop GUI E2E, because an observing run was active from a packaged build while this work was verified (Debug offscreen only, `-j 2`).
+
+## Feature-90 — Flash evidence: aligned background-removed and lunar-surface rows with shared stretches
+
+*Requested by the observer on 18 December 2026: in the flash evidence worksheet the before, trigger and after tiles were each stretched on their own and looked very different at the same place on the Moon. After a demo on two real events, the observer chose both rows: **Aligned background + shared ±7σ** and **Aligned surface, shared stretch**, each with a title and an explanation, and keeping the existing background comparison (the means) below.*
+
+### Decisions
+
+- **Two titled rows with explanations**, each showing the seven 17 × 17 pixel tiles around the expected position (−3, −2, −1, Trigger, +1, +2, +3):
+  1. **Aligned background removed · shared ±7σ stretch:** each frame is bilinearly aligned to the trigger frame, then the median of the aligned control frames and the ring sky are removed. All seven tiles share the same ±7σ noise scale (`7 × noise`), so brightness changes compare directly and out-of-range values clip at white or black.
+  2. **Aligned lunar surface · shared stretch:** the same aligned 17 × 17 raw pixels before background removal, shown with one shared ADU display range derived from the six quiet neighbour frames (0.5–99.5% quantiles plus 5% padding), so the same lunar features look alike in the quiet frames and a bright flash clips to white.
+- **Keep the means below:** the **Compare with the background** row stays below the two new rows with Mean before, Mean after, Typical control and Highest control, now at the aligned residual and the same shared ±7σ scale as the first row, with the two three-frame averages still excluding the trigger.
+- **Measurements stay unchanged:** the Feature-81 photometric measurement (fixed-sensor control background, noise, fitted amplitudes, σ values, exceed counts and support) keeps its original definition and values, so stored support, verdicts and confidence are unaffected. Alignment and shared stretches affect only the displayed residual tiles, surface tiles, before/after stacks and control examples.
+- **Fallback:** if the seven sequence-frame alignments are unreliable or exceed 4 px, the worksheet keeps fixed sensor positions and labels the tiles accordingly. Control frames whose shift fails individually fall back to zero shift. Older stored worksheets without surface fields say those tiles were not stored.
+
+### What was built
+
+- **Aligned evidence in [flash_neighbours.cpp](src/recording/flash_neighbours.cpp):** bilinear frame sampling (`frameAt`), aligned patch extraction (`alignedPatch`), aligned background subtraction with ring sky (`subtractBackground`, `alignedResidual`) and the unchanged fixed-sensor photometric path (`residual`). When aligned, the function measures the shifts of the control frames, builds their aligned median background, and stores aligned background-removed residuals in `sequence[].tile`, `before`, `after` and `examples`. It also stores the seven aligned raw tiles in `surface` and their shared display limits in `surfaceLow` and `surfaceHigh`. The photometric background, `noise`, `sigma`, `exceed`, `support`, `bump` and `fading` keep the Feature-81 values.
+- **Worksheet in [flash_review.html](src/recording/flash_review.html):** the single strip is replaced by two titled rows with explanatory notes (`#residualNote`, `#surfaceNote`) and strips (`#flashStrip`, `#surfaceStrip`), followed by the kept **Compare with the background** heading, note, strip and scale/control notes. The script uses the shared residual stretch for sequence, means and examples and the shared quiet-frame stretch for surface tiles, explains the shared scales, and adjusts wording when alignment is unavailable. Older worksheets without `surface` remain readable with a note.
+- **Documentation:** MANUAL (Flash evidence section with the two rows and kept comparison), README (flash evidence summary), DEVELOPER (Lunar flash evidence algorithm and fields), and this record.
+
+### Files
+
+- [flash_neighbours.h](src/recording/flash_neighbours.h), [flash_neighbours.cpp](src/recording/flash_neighbours.cpp): aligned control background, aligned residual/surface tiles, shared surface range, preserved measurement path.
+- [flash_review.html](src/recording/flash_review.html): two titled evidence rows, shared stretches, notes and kept background comparison.
+- Tests: [session_record_tests.cpp](tests/session_record_tests.cpp) (surface row shape and shared range), [manual_capture_tests.cpp](tests/manual_capture_tests.cpp) (worksheet titles and kept comparison row).
+- Documentation: [MANUAL.md](MANUAL.md), [README.md](README.md), [DEVELOPER.md](DEVELOPER.md), and this record.
+
+### Validation (18–19 December 2026)
+
+- **Core test:** `flashNeighboursFollowTheMoonAndExcludeTheTrigger` in the `session_record` suite passed, including the new assertions that `surface` has seven 289-pixel tiles and `surfaceHigh > surfaceLow`.
+- **Worksheet tests:** `manual_capture` 26/26 passed, including the titles of both new rows and the kept **Compare with the background** heading.
+- **Real event replay:** a scratch copy of the real clip `20261218-204049-465` (SER hard-linked and only read; original untouched) rebuilt with `SeleneWatchFlashReplay`. The original and rebuilt worksheets had the same noise (0.47) and identical σ values for all seven frames (1.54, 1.90, 1.93, 195.14, 21.23, 3.60, 1.94), with unchanged shifts; the shared surface range was 32.4–45.5 ADU. A headless Edge screenshot of the rebuilt worksheet confirmed the two titled rows and explanations, the kept background comparison row below, and the aligned tiles rendering as intended.
+- **Full Debug suite:** full Debug build and CTest 34/34 suites passed offscreen (1394 s total; `session_record` 19 s, `manual_capture` 4 s, `ui` 360 s, `cli` 284 s).
+- **Not run:** Release build, Release CTest and the desktop GUI E2E, because an observing run started from the packaged build during this validation pass (Debug offscreen only).

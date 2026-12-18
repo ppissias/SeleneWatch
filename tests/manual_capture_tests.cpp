@@ -353,6 +353,9 @@ private slots:
         QVERIFY(!htmlText.contains("<form"));
         QVERIFY(htmlText.contains("Download candidate CSV"));
         QVERIFY(htmlText.contains("Flash evidence"));
+        QVERIFY(htmlText.contains("Aligned background removed · shared ±7σ stretch"));
+        QVERIFY(htmlText.contains("Aligned lunar surface · shared stretch"));
+        QVERIFY(htmlText.contains("Compare with the background"));
         QCOMPARE(data["neighbours"].toObject()["support"].toString(), QString("unavailable"));
         QVERIFY(htmlText.contains("Download light curve CSV"));
         QVERIFY(htmlText.contains("Solve lunar position (SkySolver)"));

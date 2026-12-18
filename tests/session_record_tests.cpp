@@ -210,6 +210,12 @@ private slots:
         QCOMPARE(sequence.size(), 7);
         QCOMPARE(sequence[4].toObject()["frame"].toString(), QString("101"));
         QVERIFY(std::abs(sequence[4].toObject()["dx"].toDouble() - 1) < 0.6);
+        // The aligned surface row and its shared display range are stored too.
+        const auto surface = result["surface"].toArray();
+        QCOMPARE(surface.size(), 7);
+        for (const QJsonValue& tile : surface)
+            QCOMPARE(tile.toArray().size(), 289);
+        QVERIFY(result["surfaceHigh"].toDouble() > result["surfaceLow"].toDouble());
         for (int side : {-1, 1})
         {
             const auto stack = result[side < 0 ? "before" : "after"].toArray();

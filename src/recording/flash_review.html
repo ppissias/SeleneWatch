@@ -26,6 +26,9 @@ output{display:block;min-height:1.5em;margin:10px 0 4px;font-family:Consolas,"Ca
 .flashStrip figure{margin:0;text-align:center;font: .88rem/1.6 Consolas,monospace}
 .flashStrip canvas{border-radius:4px}
 .flashStrip .peak{color:#ffc579}
+.evidenceRow{margin:18px 0 20px}
+.evidenceTitle{font-size:1rem;margin:0 0 2px}
+.evidenceNote{margin:0 0 8px;color:var(--muted)}
 #flashExtras{grid-template-columns:repeat(4,minmax(110px,1fr));max-width:740px}
 #flashPlot{max-width:600px;margin:14px auto}
 code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
@@ -66,8 +69,18 @@ code{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:.9em}
   <div id="flashBody" hidden>
     <canvas id="flashPlot" width="1000" height="240" aria-label="Brightness either side of the trigger in noise units"></canvas>
     <label><input id="flashRing" type="checkbox" checked> Mark the expected position</label>
-    <div class="flashStrip" id="flashStrip"></div>
+    <div class="evidenceRow">
+      <h3 class="evidenceTitle">Aligned background removed · shared ±7σ stretch</h3>
+      <p class="note evidenceNote" id="residualNote"></p>
+      <div class="flashStrip" id="flashStrip"></div>
+    </div>
+    <div class="evidenceRow">
+      <h3 class="evidenceTitle">Aligned lunar surface · shared stretch</h3>
+      <p class="note evidenceNote" id="surfaceNote"></p>
+      <div class="flashStrip" id="surfaceStrip"></div>
+    </div>
     <h3>Compare with the background</h3>
+    <p class="note evidenceNote" id="extrasNote">Mean before and mean after use the same aligned residual and shared ±7σ scale as the first row; the typical and strongest control frames are shown at that scale.</p>
     <div class="flashStrip" id="flashExtras"></div>
     <p class="note" id="flashScale"></p>
     <p class="note" id="flashControls"></p>
@@ -149,13 +162,18 @@ function showNeighbours(n){
   if(n.support==='low')notes.push('Neither immediate neighbour reaches +2σ.');
   byId('flashReading').textContent=notes.join(' ');
   const range=Math.max(1,7*n.noise);
-  const triggerRange=Math.max(range,...frames[3].tile);
-  function panel(row,label,values,limit,caption){
+  const residualMap=v=>Math.max(0,Math.min(1,(v+range)/(2*range)));
+  const hasSurface=Array.isArray(n.surface)&&n.surface.length===frames.length;
+  const surfaceLow=Number.isFinite(n.surfaceLow)?n.surfaceLow:0;
+  const surfaceHigh=Number.isFinite(n.surfaceHigh)?n.surfaceHigh:1;
+  const surfaceSpan=Math.max(1e-6,surfaceHigh-surfaceLow);
+  const surfaceMap=v=>Math.max(0,Math.min(1,(v-surfaceLow)/surfaceSpan));
+  function panel(row,label,values,map,caption){
     const fig=document.createElement('figure'),canvas=document.createElement('canvas');
     canvas.width=canvas.height=170;
     const ctx=canvas.getContext('2d');
     values.forEach((v,i)=>{
-      const g=Math.round(255*Math.max(0,Math.min(1,(v+range)/(limit+range))));
+      const g=Math.round(255*map(v));
       ctx.fillStyle='rgb('+g+','+g+','+g+')';
       ctx.fillRect(i%17*10,Math.floor(i/17)*10,10,10);
     });
@@ -167,13 +185,15 @@ function showNeighbours(n){
     fig.append(label,canvas,caption);byId(row).append(fig);
   }
   function draw(){
-    byId('flashStrip').replaceChildren();byId('flashExtras').replaceChildren();
-    frames.forEach((f,i)=>panel('flashStrip',offsets[i],f.tile,i===3?triggerRange:range,sigma(f.sigma)));
+    byId('flashStrip').replaceChildren();byId('surfaceStrip').replaceChildren();byId('flashExtras').replaceChildren();
+    frames.forEach((f,i)=>panel('flashStrip',offsets[i],f.tile,residualMap,sigma(f.sigma)));
+    if(hasSurface)
+      n.surface.forEach((t,i)=>panel('surfaceStrip',offsets[i],t,surfaceMap,sigma(frames[i].sigma)));
     if(n.aligned){
-      panel('flashExtras','Mean before',n.before,range,'−3 to −1');
-      panel('flashExtras','Mean after',n.after,range,'+1 to +3');
+      panel('flashExtras','Mean before',n.before,residualMap,'−3 to −1');
+      panel('flashExtras','Mean after',n.after,residualMap,'+1 to +3');
     }
-    n.examples.forEach((f,i)=>panel('flashExtras',i?'Highest control':'Typical control',f.tile,range,
+    n.examples.forEach((f,i)=>panel('flashExtras',i?'Highest control':'Typical control',f.tile,residualMap,
       '#'+f.frame+' · '+sigma(f.sigma)));
   }
   byId('flashRing').onchange=draw;
@@ -193,9 +213,22 @@ function showNeighbours(n){
     }
     ctx.beginPath();ctx.arc(x,y,7,0,Math.PI*2);ctx.fill();
   });
-  byId('flashScale').textContent='17 × 17 pixels with background removed. All tiles span ±'+range.toFixed(1)+
-    ' camera counts except the trigger, which reaches '+triggerRange.toFixed(1)+
-    '. The plot and both averages exclude the trigger.';
+  byId('residualNote').textContent='17 × 17 pixels around the expected position, with the median of the '
+    +(n.aligned?'aligned':'fixed-position')+' control frames removed. All seven tiles use the same ±'
+    +range.toFixed(1)+' ADU (±7σ) span, so values beyond it clip to white or black. '
+    +'Brightness changes are the residual signal; the random background noise still differs from frame to frame.';
+  if(hasSurface){
+    const where=n.aligned?'aligned to the trigger frame':'at fixed sensor positions (alignment unavailable)';
+    byId('surfaceNote').textContent='The same 17 × 17 pixels of the raw frames, '+where+', before removing the background. '
+      +'All seven tiles share the same '+surfaceLow.toFixed(1)+'–'+surfaceHigh.toFixed(1)+' ADU display range taken from the '
+      +'six quiet neighbour frames, so the same lunar surface features look alike in the quiet frames; the flash can clip to white.';
+  }else{
+    byId('surfaceNote').textContent='Aligned surface tiles were not stored in this worksheet.';
+  }
+  byId('flashScale').textContent='Both top rows cover the same 17 × 17 pixels. The first row and the background comparison below '
+    +'use one shared ±'+range.toFixed(1)+' ADU scale with the '
+    +(n.aligned?'aligned':'fixed-position')+' control background removed; the surface row uses one shared '
+    +'display range from the quiet frames. The plot and both averages exclude the trigger.';
   byId('flashControls').textContent='A '+n.width+' px wide point fit gives 1σ = '+n.noise.toFixed(2)+
     ' camera counts. At the same sensor position, '+n.exceed+' of '+n.controls+
     ' background frames equalled or exceeded the brighter immediate neighbour. These counts describe the local noise only.';

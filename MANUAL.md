@@ -943,7 +943,11 @@ At the top, sky and shadow reports say how many events of each group the session
 
 **Flash evidence.** Each flash card's **evidence** link opens this section of its worksheet in a new tab. Compare the three exposures on each side of the trigger. The ring marks the expected position. Each reading is the brightness of a spot 3 pixels wide at that position, in units of local noise (σ). The plot leaves out the bright trigger so that faint changes stay visible. A negative reading means the spot was below its usual background.
 
-The two averages follow the Moon and leave out the trigger. Compare them with a typical frame and the brightest background reading at the same sensor position. All these pictures share one brightness scale. The trigger has its own scale. A rise and fade can occur by chance. Check the original video and look for another observer's recording before drawing conclusions.
+The **Flash evidence** tiles are shown in two titled rows of 17 × 17 pixels, both aligned to the trigger frame:
+- **Aligned background removed · shared ±7σ stretch:** the median of the aligned control frames is removed, leaving noise and any brightness change. All seven tiles use the same ±7σ camera-count span, so the trigger and any other bright pixel clip to white at the same scale instead of the trigger having a darker background. The random background noise still differs from frame to frame.
+- **Aligned lunar surface · shared stretch:** the raw aligned pixels before removing the background, with one display range taken from the six quiet neighbour frames. The same lunar surface features look alike across the quiet frames; the flash may clip to white.
+
+Below them, **Compare with the background** keeps the mean before, mean after, typical control and highest control at the same aligned residual and shared ±7σ scale as the first row. The two averages follow the Moon and leave out the trigger. A rise and fade can occur by chance. Check the original video and look for another observer's recording before drawing conclusions.
 
 **Choosing events in a lunar flash watch.** The highlighted button shows the current selection. Each number counts events. A crossing and a separate flash in the same event can put it in two selections. **All events** counts it once. The selection, open details and place on the page are kept in the address, so a refresh or Back restores them. Every thumbnail and link opens the worksheet or file in a new tab, so the report stays open at the same view.
 

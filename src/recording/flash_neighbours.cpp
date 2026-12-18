@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace {
 constexpr int kRadius = 13; // 17 px display plus a margin for registration and interpolation
@@ -20,7 +21,8 @@ constexpr int kHalf = 3;
 constexpr double kMaxShift = 4;
 constexpr double kFwhm = 3; // Fixed trial width, not an estimate of the seeing.
 
-// Small sensor-coordinate window. Only the displayed tiles are resampled.
+// Small sensor-coordinate window. Photometric measurements use native
+// samples; the aligned control background and displayed tiles are resampled.
 struct Patch
 {
     std::array<double, kSide * kSide> pixels{};
@@ -38,10 +40,64 @@ struct Patch
 // A subpixel position relative to the logged peak, in native pixels.
 struct Offset { double x = 0, y = 0; };
 
+// Bilinear frame intensity in native ADU at a subpixel sensor position.
+double frameAt(const Frame& frame, double x, double y)
+{
+    x = std::clamp(x, 0.0, static_cast<double>(frame.width - 1));
+    y = std::clamp(y, 0.0, static_cast<double>(frame.height - 1));
+    const int u = static_cast<int>(std::floor(x));
+    const int v = static_cast<int>(std::floor(y));
+    const int u1 = std::min(u + 1, frame.width - 1);
+    const int v1 = std::min(v + 1, frame.height - 1);
+    const double fx = x - u;
+    const double fy = y - v;
+    const double top = std::lerp(frameIntensity(frame, u, v), frameIntensity(frame, u1, v), fx);
+    const double bottom = std::lerp(frameIntensity(frame, u, v1), frameIntensity(frame, u1, v1), fx);
+    return std::lerp(top, bottom, fy);
+}
+
+// A patch sampled into the trigger frame's coordinates. shift is the frame
+// shift returned by measureFrameShiftToReference(ref, frame): a feature at
+// reference position p appears in this frame at p + shift.
+Patch alignedPatch(const Frame& frame, int x, int y, Offset shift)
+{
+    Patch patch;
+    for (int v = -kRadius; v <= kRadius; ++v)
+        for (int u = -kRadius; u <= kRadius; ++u)
+            patch.at(u, v) = frameAt(frame, x + u + shift.x, y + v + shift.y);
+    return patch;
+}
+
+// Removes the aligned background and then the upper-median sky of the ring.
+Patch subtractBackground(Patch patch, const Patch& background)
+{
+    std::vector<double> ring;
+    ring.reserve(128);
+    for (int v = -kRadius; v <= kRadius; ++v)
+        for (int u = -kRadius; u <= kRadius; ++u)
+        {
+            const double value = patch.get(u, v) - background.get(u, v);
+            patch.at(u, v) = value;
+            const int r2 = u * u + v * v;
+            if (r2 >= 49 && r2 <= 121) ring.push_back(value);
+        }
+    const double sky = upperMedian(ring);
+    for (double& value : patch.pixels) value -= sky;
+    return patch;
+}
+
+Patch alignedResidual(const Frame& frame, int x, int y, const Patch& background, Offset shift)
+{
+    return subtractBackground(alignedPatch(frame, x, y, shift), background);
+}
+
+// The fixed-sensor residual used by the photometric measurement, unchanged
+// from Feature-81 so the stored sigma and support values keep their definition.
 Patch residual(const Frame& frame, int x, int y, const Patch& background)
 {
     Patch patch;
     std::vector<double> ring;
+    ring.reserve(128);
     for (int v = -kRadius; v <= kRadius; ++v)
         for (int u = -kRadius; u <= kRadius; ++u)
         {
@@ -113,6 +169,15 @@ QJsonArray tile(const Patch& patch, Offset shift)
     return values;
 }
 
+double quantileOfSorted(const std::vector<double>& sorted, double fraction)
+{
+    if (sorted.empty()) return 0.0;
+    const double index = std::clamp(fraction, 0.0, 1.0) * static_cast<double>(sorted.size() - 1);
+    const size_t low = static_cast<size_t>(std::floor(index));
+    const size_t high = std::min(low + 1, sorted.size() - 1);
+    return std::lerp(sorted[low], sorted[high], index - static_cast<double>(low));
+}
+
 QJsonObject unavailable(const QString& reason)
 {
     return {{"support", "unavailable"}, {"reason", reason}};
@@ -153,6 +218,8 @@ try
     }
     if (controls.size() < 24) return unavailable("Need at least 24 background frames outside the flash window.");
 
+    // Photometric measurement: the fixed-sensor background and residuals keep
+    // the Feature-81 definition and values.
     Patch background;
     std::vector<double> samples(controls.size());
     for (int v = -kRadius; v <= kRadius; ++v)
@@ -162,10 +229,10 @@ try
                 samples[j] = frameIntensity(*controls[j], x + u, y + v);
             background.at(u, v) = upperMedian(samples);
         }
-
     const Patch peak = residual(ref, x, y, background);
     const Offset centre = coreCentre(peak, 2 * std::max(0.5, trigger.noiseFloor));
     std::vector<double> amplitudes;
+    amplitudes.reserve(controls.size());
     for (const Frame* frame : controls)
         amplitudes.push_back(amplitude(residual(*frame, x, y, background), centre));
     auto sorted = amplitudes;
@@ -188,24 +255,75 @@ try
         }
     }
 
+    // Display rows: align the control frames and the seven sequence frames to
+    // the trigger frame before removing the background. The background count,
+    // noise and support above stay unchanged; these aligned tiles and the raw
+    // aligned surface tiles make the same lunar place look consistent.
+    std::vector<Offset> controlShifts;
+    std::vector<Patch> controlPatches;
+    Patch alignedBackground;
+    if (aligned)
+    {
+        controlShifts.resize(controls.size());
+        controlPatches.resize(controls.size());
+        for (size_t j = 0; j < controls.size(); ++j)
+        {
+            double response = 0;
+            if (!measureFrameShiftToReference(ref, *controls[j], controlShifts[j].x, controlShifts[j].y, response)
+                || std::hypot(controlShifts[j].x, controlShifts[j].y) > kMaxShift)
+                controlShifts[j] = {};
+            controlPatches[j] = alignedPatch(*controls[j], x, y, controlShifts[j]);
+        }
+        for (int v = -kRadius; v <= kRadius; ++v)
+            for (int u = -kRadius; u <= kRadius; ++u)
+            {
+                for (size_t j = 0; j < controlPatches.size(); ++j)
+                    samples[j] = controlPatches[j].get(u, v);
+                alignedBackground.at(u, v) = upperMedian(samples);
+            }
+    }
+
     QJsonArray sequence;
+    QJsonArray surface;
     std::array<double, 7> z{};
     std::array<Patch, 2> stacks{};
+    std::vector<double> quietSurface;
+    quietSurface.reserve(6 * 17 * 17);
     for (int d = -kHalf; d <= kHalf; ++d)
     {
         const Frame& frame = **(at + d);
-        const Patch patch = d == 0 ? peak : residual(frame, x, y, background);
         const Offset shift = shifts[d + kHalf];
-        const double value = amplitude(patch, {centre.x + shift.x, centre.y + shift.y}) - baseline;
+        const Patch sensorPatch = d == 0 ? peak : residual(frame, x, y, background);
+        const double value = amplitude(sensorPatch, {centre.x + shift.x, centre.y + shift.y}) - baseline;
         z[d + kHalf] = value / noise;
+        const Patch displayResidual = aligned
+            ? alignedResidual(frame, x, y, alignedBackground, shift)
+            : sensorPatch;
+        const Patch surfacePatch = alignedPatch(frame, x, y, shift);
         sequence.append(QJsonObject{{"frame", QString::number(frame.frameIndex)}, {"adu", value},
-            {"sigma", value / noise}, {"dx", shift.x}, {"dy", shift.y}, {"tile", tile(patch, shift)}});
-        if (d == 0 || !aligned) continue;
-        Patch& stack = stacks[d > 0 ? 1 : 0];
+            {"sigma", value / noise}, {"dx", shift.x}, {"dy", shift.y}, {"tile", tile(displayResidual, {})}});
+        surface.append(tile(surfacePatch, {}));
         for (int v = -8; v <= 8; ++v)
             for (int u = -8; u <= 8; ++u)
-                stack.at(u, v) += patch.sample(u + shift.x, v + shift.y) / kHalf;
+            {
+                if (d != 0)
+                    quietSurface.push_back(std::round(surfacePatch.get(u, v) * 10) / 10);
+                if (d == 0 || !aligned) continue;
+                stacks[d > 0 ? 1 : 0].at(u, v) += displayResidual.get(u, v) / kHalf;
+            }
     }
+    std::sort(quietSurface.begin(), quietSurface.end());
+    double surfaceLow = quantileOfSorted(quietSurface, 0.005);
+    double surfaceHigh = quantileOfSorted(quietSurface, 0.995);
+    if (!(surfaceHigh > surfaceLow))
+    {
+        surfaceLow = quietSurface.empty() ? 0.0 : quietSurface.front();
+        surfaceHigh = (quietSurface.empty() ? 1.0 : quietSurface.back() + 1.0);
+        if (!(surfaceHigh > surfaceLow)) surfaceHigh = surfaceLow + 1.0;
+    }
+    const double surfacePad = (surfaceHigh - surfaceLow) * 0.05;
+    surfaceLow -= surfacePad;
+    surfaceHigh += surfacePad;
 
     const double adjacent = std::max(z[2], z[4]);
     const bool bump = z[2] > z[1] && z[1] > 0 && z[4] > z[5] && z[5] > 0;
@@ -218,13 +336,18 @@ try
     for (double value : {baseline, *std::max_element(amplitudes.begin(), amplitudes.end())})
     {
         const auto i = std::find(amplitudes.begin(), amplitudes.end(), value) - amplitudes.begin();
-        const auto& frame = *controls[static_cast<size_t>(i)];
+        const size_t j = static_cast<size_t>(i);
+        const Frame& frame = *controls[j];
+        const Patch displayResidual = aligned
+            ? alignedResidual(frame, x, y, alignedBackground, controlShifts[j])
+            : residual(frame, x, y, background);
         examples.append(QJsonObject{{"frame", QString::number(frame.frameIndex)},
-            {"sigma", (value - baseline) / noise}, {"tile", tile(residual(frame, x, y, background), {})}});
+            {"sigma", (value - baseline) / noise}, {"tile", tile(displayResidual, {})}});
     }
-    QJsonObject result{{"aligned", aligned}, {"sequence", sequence}, {"noise", noise},
-        {"examples", examples},
-        {"cx", centre.x}, {"cy", centre.y}, {"width", kFwhm}, {"bump", bump}, {"fading", fading},
+    QJsonObject result{{"aligned", aligned}, {"sequence", sequence}, {"surface", surface},
+        {"surfaceLow", surfaceLow}, {"surfaceHigh", surfaceHigh}, {"noise", noise},
+        {"examples", examples}, {"cx", centre.x}, {"cy", centre.y}, {"width", kFwhm},
+        {"bump", bump}, {"fading", fading},
         {"controls", static_cast<int>(controls.size())}, {"exceed", static_cast<int>(exceed)},
         {"support", !aligned ? "unregistered" : adjacent >= 4 ? "bright" : adjacent >= 2 ? "weak" : "low"}};
     if (aligned)
