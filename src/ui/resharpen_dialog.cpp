@@ -448,7 +448,9 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         "horizontal line on the quality graph to change it, or type a value here.");
     minQualityAbs_->setRange(0.0, 1.0e6);
     minQualityAbs_->setDecimals(5);
-    minQualityAbs_->setSingleStep(0.01);
+    // Session scores can span less than 0.01 (0.007 to 0.017 on a real one),
+    // so each arrow step is a tenth of the current value's power of ten.
+    minQualityAbs_->setStepType(QAbstractSpinBox::AdaptiveDecimalStepType);
     minQualityAbs_->setPrefix("Q ≥ ");
     qualThreshRow_ = new QWidget(framesHost);
     auto* qualThreshLay = new QHBoxLayout(qualThreshRow_);

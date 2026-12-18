@@ -3795,6 +3795,35 @@ void TimelapseTests::realignExclusionZoneSkipsShadowArea()
     const SessionAlignResult none = realignStackToReference(
         mov, ref, StackRealignMode::AutoMultiPoint, /*allowRotation=*/true, {}, QRect(0, 0, w, h));
     QVERIFY(none.usedFallback && none.totalPoints == 0);
+    // A narrow band across the middle, as drawn along a terminator: the cells
+    // it crosses pick their strongest point outside it instead of losing it,
+    // so at most the one grid column the grown band covers goes.
+    const QRect band(120, 0, 16, h);
+    const SessionAlignResult banded = realignStackToReference(
+        mov, ref, StackRealignMode::AutoMultiPoint, /*allowRotation=*/true, {}, band);
+    QVERIFY2(!banded.usedFallback && banded.totalPoints >= full.totalPoints - 5,
+        qPrintable(QString("full=%1 banded=%2").arg(full.totalPoints).arg(banded.totalPoints)));
+    QVERIFY2(std::abs(banded.rotationDeg - (-4.0)) < 0.6
+            && std::abs(banded.shiftX - (-8.0)) < 0.8 && std::abs(banded.shiftY - 6.0) < 0.8,
+        qPrintable(QString("rot=%1 shift=(%2,%3)").arg(banded.rotationDeg).arg(banded.shiftX).arg(banded.shiftY)));
+    // A zone too large for 4 points: the fallback, rotation on or off, is
+    // ECC with the zone masked out and still finds the shift from the band
+    // below it.
+    {
+        FitsImage shifted = ref;
+        shifted.pixels = warpFloatField(refField, w, h, 8.0, -6.0, 0.0);
+        for (const bool rotation : {false, true})
+        {
+            const SessionAlignResult masked = realignStackToReference(
+                shifted, ref, StackRealignMode::AutoMultiPoint, rotation, {}, QRect(0, 0, w, 220));
+            QVERIFY2(masked.usedFallback && masked.totalPoints == 0
+                    && std::abs(masked.shiftX - (-8.0)) < 0.8 && std::abs(masked.shiftY - 6.0) < 0.8
+                    && std::abs(masked.rotationDeg) < 0.3,
+                qPrintable(QString("rotation=%1 fallback=%2 points=%3 shift=(%4,%5) rot=%6").arg(rotation)
+                    .arg(masked.usedFallback).arg(masked.totalPoints).arg(masked.shiftX).arg(masked.shiftY)
+                    .arg(masked.rotationDeg)));
+        }
+    }
     // The exclusion zone does not change Feature box or shift-only behaviour.
     const QRect box(116, 40, 96, 96);
     const SessionAlignResult boxed = realignStackToReference(

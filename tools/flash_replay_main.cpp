@@ -9,6 +9,14 @@
 // flash-*.html files of the selected clips are replaced; keep a copy first
 // when the old pages matter.
 //
+// Only brightening triggers of a watch without darkening get a worksheet, as
+// in the live capture. A clip with none (a shadows watch, wide or manual
+// triggers only) is skipped and its folder is left untouched.
+//
+// This is a one-off tool for watches saved before the current worksheets. It
+// is not maintained and will be retired: do not extend it, and do not rely on
+// it tracking later changes to the event.txt format.
+//
 // Usage: SeleneWatchFlashReplay <watch-folder> [--clip <clip-folder-name>]...
 
 #include "capture/event_clip.h"
@@ -26,6 +34,7 @@
 #include <QtCore/QStringList>
 #include <QtCore/QTextStream>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -83,7 +92,21 @@ struct Loaded
     EventClip clip;
     // flash_support_N as event.txt recorded it, to compare with the new result.
     QStringList expectedSupport;
+    // No trigger the live capture writes a worksheet for: nothing was read.
+    bool noFlashTrigger{false};
 };
+
+// The live capture writes a worksheet only for a brightening trigger of a
+// watch without darkening (writeFlashPhotometry). event.txt's trigger record
+// says both: kind=automatic, and darkening=yes when darkening was on. Records
+// written before Feature-9 (14 November 2026) have no kind; every trigger was
+// then a brightening one.
+bool isFlashTrigger(const QString& record)
+{
+    const QString line = " " + record;
+    const QString kind = EventMetadata::field(line, "kind");
+    return (kind.isEmpty() || kind == "automatic") && EventMetadata::field(line, "darkening") != "yes";
+}
 
 // Reads one clip's event.txt and event.ser into the EventClip the live capture
 // handed to writeFlashPhotometry.
@@ -101,6 +124,11 @@ bool loadClip(const QDir& watchRoot, const QString& name, Loaded& loaded, QStrin
     {
         error = "event.txt has an invalid frame ledger";
         return false;
+    }
+    if (std::none_of(meta.triggers.cbegin(), meta.triggers.cend(), isFlashTrigger))
+    {
+        loaded.noFlashTrigger = true;
+        return true;
     }
 
     // The frame ledger: "0000 <frame index> <UTC> ... sdk_dropped_frames=<n> ...".
@@ -204,9 +232,16 @@ bool loadClip(const QDir& watchRoot, const QString& name, Loaded& loaded, QStrin
         const QString line = " " + record;
         const auto f = [&](const char* key) { return EventMetadata::field(line, key); };
         ClipTrigger trigger;
-        trigger.kind = f("kind") == "manual" ? TriggerKind::Manual : TriggerKind::Automatic;
-        trigger.change = ChangeKind::Rise;
-        trigger.settings.darkening = false;
+        // The kind and the darkening setting as event_writer's triggerFields
+        // wrote them, so writeFlashPhotometry skips shadow and wide triggers
+        // exactly as the live capture did.
+        const QString kind = f("kind");
+        trigger.kind = kind == "manual" ? TriggerKind::Manual : TriggerKind::Automatic;
+        if (kind == "darkening") trigger.change = ChangeKind::Fall;
+        else if (kind == "brightening") trigger.change = ChangeKind::LargeRise;
+        else if (kind == "large_darkening") trigger.change = ChangeKind::LargeFall;
+        else trigger.change = ChangeKind::Rise;
+        trigger.settings.darkening = f("darkening") == "yes";
         trigger.onsetFrameIndex = f("onset_frame_index").toULongLong();
         trigger.triggerFrameIndex = f("trigger_frame_index").toULongLong();
         if (const auto when = parseUtc(f("trigger_time")))
@@ -336,7 +371,7 @@ int main(int argc, char** argv)
     for (const QString& name : only)
         if (!names.contains(name)) err << "No such clip folder: " << name << "\n";
 
-    int processed = 0, failed = 0, worksheets = 0, mismatches = 0;
+    int processed = 0, failed = 0, worksheets = 0, mismatches = 0, skipped = 0;
     QMap<QString, int> supportCounts;
     for (const QString& name : names)
     {
@@ -346,6 +381,12 @@ int main(int argc, char** argv)
         {
             err << name << ": " << error << "\n";
             ++failed;
+            continue;
+        }
+        if (loaded.noFlashTrigger)
+        {
+            out << name << " - no flash trigger (darkening, wide or manual only), left untouched\n";
+            ++skipped;
             continue;
         }
         QDir clipDir(watch.filePath("clips/" + name));
@@ -378,7 +419,7 @@ int main(int argc, char** argv)
     QStringList counts;
     for (auto it = supportCounts.cbegin(); it != supportCounts.cend(); ++it)
         counts << it.key() + " " + QString::number(it.value());
-    out << "Clips: " << processed << ", worksheets: " << worksheets << ", failed: " << failed
+    out << "Clips: " << processed << ", skipped: " << skipped << ", worksheets: " << worksheets << ", failed: " << failed
         << ", support: " << counts.join(", ") << ", support differs from event.txt: " << mismatches << "\n";
     return failed ? 1 : 0;
 }

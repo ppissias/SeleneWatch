@@ -105,7 +105,9 @@ struct SessionAlignResult
 //   outliers via deterministic 2D rigid RANSAC, and fits a global rigid transform
 //   (shift + rotation when allowRotation is true, shift-only when false).
 //   Feature-87: exclusionZone, in reference stack pixels, hides that area from
-//   control-point selection (a candidate whose patch overlaps it is skipped).
+//   control-point selection (each grid cell picks its strongest point whose
+//   patch stays clear of it). With fewer than 4 points, the fallback aligns by
+//   ECC with the zone masked out.
 [[nodiscard]] SessionAlignResult realignStackToReference(const FitsImage& stack,
     const FitsImage& reference,
     StackRealignMode mode,

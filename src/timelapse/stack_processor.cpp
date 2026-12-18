@@ -908,7 +908,8 @@ WarpScore scoreWarpNcc(const cv::Mat& refLum, const cv::Mat& srcLum, const cv::M
 SessionAlignResult alignMoonEcc(const cv::Mat& srcMat, const cv::Mat& refMat,
     const cv::Mat& srcLum, const cv::Mat& refLum,
     const FitsMetadata& meta, bool allowRotation,
-    const std::optional<QRect>& anchorBox)
+    const std::optional<QRect>& anchorBox,
+    const std::optional<QRect>& exclusionZone = {})
 {
     Q_UNUSED(refMat);
     const int w = srcMat.cols;
@@ -951,12 +952,21 @@ SessionAlignResult alignMoonEcc(const cv::Mat& srcMat, const cv::Mat& refMat,
             if (anchorResp > 0.04) initialShifts.push_back(anchorShift);
         }
     }
+    // Feature-87: the exclusion zone, in reference pixels, takes no part in
+    // ECC or in the scores (both masks are in reference coordinates). The
+    // whole-image phase seed above still sees it.
+    const bool hasZone = exclusionZone && exclusionZone->isValid() && !exclusionZone->isEmpty();
+    if (hasZone)
+    {
+        const QRect zone = clampRect(*exclusionZone, w, h);
+        if (!zone.isEmpty()) mask(cv::Rect(zone.x(), zone.y(), zone.width(), zone.height())).setTo(0);
+    }
     initialShifts.push_back(coarse);
     if (std::hypot(coarse.x, coarse.y) > 1.0)
         initialShifts.emplace_back(0.0, 0.0);
 
     // Score translation-only seeds on high-pass crater detail so ECC must match or beat the best shift-only baseline.
-    const cv::Mat evalMask = hasAnchor ? mask : cv::Mat();
+    const cv::Mat evalMask = hasAnchor || hasZone ? mask : cv::Mat();
     cv::Point2d bestBaseShift = coarse;
     WarpScore bestBaseScore = scoreWarpNcc(refFeat, srcFeat, srcValid,
         cv::Mat(cv::Matx23d(1.0, 0.0, coarse.x, 0.0, 1.0, coarse.y)), /*inverseMap=*/false, evalMask);
@@ -1245,10 +1255,16 @@ SessionAlignResult realignStackToReference(const FitsImage& stack,
     const int halfT = tplSize / 2;
     const int searchRadius = std::clamp(minDim / 10, 16, 48);
 
+    const bool hasZone = exclusionZone && exclusionZone->isValid() && !exclusionZone->isEmpty();
+    // Too few control points: whole-image ECC, or the whole-image phase shift
+    // when rotation is off. With an exclusion zone the shift also goes through
+    // ECC, whose mask leaves the zone out; the phase shift cannot. ECC starts
+    // from the whole-image phase shift, so a zone covering most of the frame
+    // with differently moving content can still mislead it.
     const auto fallbackMultiPoint = [&]() -> SessionAlignResult {
-        if (allowRotation)
+        if (allowRotation || hasZone)
         {
-            SessionAlignResult fb = alignMoonEcc(srcMat, refMat, srcLum, refLum, stack.meta, true, {});
+            SessionAlignResult fb = alignMoonEcc(srcMat, refMat, srcLum, refLum, stack.meta, allowRotation, {}, exclusionZone);
             fb.usedFallback = true;
             fb.inliers = 0;
             fb.totalPoints = out.totalPoints;
@@ -1269,6 +1285,18 @@ SessionAlignResult realignStackToReference(const FitsImage& stack,
     // Select well-spaced high-contrast control points across illuminated surface of reference.
     cv::Mat refValid;
     cv::bitwise_and(buildSourceValidMask(refLum), targetForegroundMask(refLum), refValid);
+    // Where a point may sit: a valid pixel whose patch stays clear of the
+    // exclusion zone. Each cell then picks its strongest point outside the
+    // zone instead of losing its point when the strongest one is inside.
+    cv::Mat centerValid = refValid;
+    if (hasZone)
+    {
+        centerValid = refValid.clone();
+        const cv::Rect grown = cv::Rect(exclusionZone->x() - halfT, exclusionZone->y() - halfT,
+                                   exclusionZone->width() + tplSize, exclusionZone->height() + tplSize)
+            & cv::Rect(0, 0, w, h);
+        if (!grown.empty()) centerValid(grown).setTo(0);
+    }
 
     cv::Mat gx, gy, gradMag, smoothGrad;
     cv::Sobel(refLum, gx, CV_32F, 1, 0, 3);
@@ -1300,12 +1328,11 @@ SessionAlignResult realignStackToReference(const FitsImage& stack,
             const cv::Rect cell(cx0, cy0, cx1 - cx0, cy1 - cy0);
             double maxVal = 0.0;
             cv::Point maxLoc;
-            cv::minMaxLoc(smoothGrad(cell), nullptr, &maxVal, nullptr, &maxLoc, refValid(cell));
+            cv::minMaxLoc(smoothGrad(cell), nullptr, &maxVal, nullptr, &maxLoc, centerValid(cell));
             if (maxVal <= 1e-4) continue;
             const cv::Point center(cx0 + maxLoc.x, cy0 + maxLoc.y);
             const cv::Rect patchR(center.x - halfT, center.y - halfT, tplSize, tplSize);
-            if (exclusionZone && exclusionZone->isValid() && !exclusionZone->isEmpty()
-                && exclusionZone->intersects(QRect(patchR.x, patchR.y, patchR.width, patchR.height)))
+            if (hasZone && exclusionZone->intersects(QRect(patchR.x, patchR.y, patchR.width, patchR.height)))
                 continue;
             if (cv::countNonZero(refValid(patchR)) < static_cast<int>(tplSize * tplSize * 0.70))
                 continue;
