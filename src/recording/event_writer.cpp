@@ -1195,19 +1195,20 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         writeSiteLines(out, clip.site);
         out << "clock_check: " << (clip.clockRecord.empty() ? QString("not made") : QString::fromStdString(clip.clockRecord)) << "\n";
         // Feature-79: the width a point of light has tonight, and the
-        // sharpness limit the flash triggers below were judged by.
+        // sharpness limit the flash triggers below were judged by. Feature-92:
+        // without a width, the diffraction limit or the one-pixel floor.
         const SharpnessLimit sharpness = sharpnessLimit(clip.pointWidth, clip.site);
         if (clip.captureSettings.target == Target::Moon)
         {
             out << "point_width: ";
-            if (!clip.pointWidth.known()) out << "not known, sharpness not tested";
+            if (!clip.pointWidth.known()) out << "not known;";
             else
                 out << "fwhm_px=" << QString::number(clip.pointWidth.fwhmPixels, 'f', 2)
                     << " source=" << QString::fromStdString(clip.pointWidth.source)
-                    << " detail=\"" << QString::fromStdString(clip.pointWidth.detail).replace('"', '\'') << "\""
-                    << " limit_fwhm_px=" << QString::number(sharpness.fwhmPixels, 'f', 2)
-                    << " limit_peak_share=" << QString::number(*sharpness.share, 'f', 3)
-                    << (sharpness.diffraction ? " limit=diffraction" : "");
+                    << " detail=\"" << QString::fromStdString(clip.pointWidth.detail).replace('"', '\'') << "\"";
+            out << " limit_fwhm_px=" << QString::number(sharpness.fwhmPixels, 'f', 2)
+                << " limit_peak_share=" << QString::number(*sharpness.share, 'f', 3)
+                << (sharpness.diffraction ? " limit=diffraction" : !sharpness.widthKnown ? " limit=one_pixel" : "");
             out << "\n";
         }
         out << "frame_intervals: " << timingText(measureFrameTiming(clip.frames, !clip.frames.empty() && !clip.frames.front()->replayed &&
@@ -1243,7 +1244,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                     [&](const auto& p) { return std::abs(p.first - trigger.peakX) <= 1 && std::abs(p.second - trigger.peakY) <= 1; }));
                 const SpotCheck check = checkSpot(clip.frames, trigger.triggerFrameIndex, trigger.peakX, trigger.peakY,
                     trigger.settings.ignoreAboveShare);
-                SpotVerdict verdict = judgeSpot(check, spots, earlier, sharpness.share);
+                SpotVerdict verdict = judgeSpot(check, spots, earlier, sharpness);
                 if (description.onMovingTrack(i)) verdict.label = SpotLabel::MovingTrack;
                 out << " spot_label=" << spotLabelName(verdict.label);
                 if (check.measured)
@@ -1255,6 +1256,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
                         << " spot_peak_share=" << QString::number(check.peakShare, 'f', 3)
                         << " spot_elongation=" << QString::number(check.elongation, 'f', 2)
                         << " spot_drift_px=" << QString::number(check.drift, 'f', 1)
+                        << " spot_saturated_px=" << check.saturatedPixels
                         << (check.glareDistance ? QString(" spot_glare_px=%1").arg(*check.glareDistance) : QString());
                 out << " spots_on_frame=" << spots << " pixel_fired_before=" << earlier
                     << " spot_facts=\"" << QString(verdict.facts).replace('"', '\'') << "\"";

@@ -44,6 +44,10 @@ constexpr double kMaxUnsteadyShare = 0.2;
 // longer than wide, is reported as a streak.
 constexpr double kStreakPixels = 10;
 constexpr double kStreakElongation = 3;
+// Feature-92: triggers on one line across a watch follow each other within
+// this long, and lie within kTrackJitter of the steady motion two of them set.
+constexpr double kMaxLineGapSeconds = 10;
+constexpr size_t kMaxLineTriggers = 5000;
 
 double secondsOf(Clock::duration duration) { return std::chrono::duration<double>(duration).count(); }
 
@@ -759,4 +763,111 @@ ClipDescription describeEvent(const std::vector<ClipSpan>& clips, const std::vec
     else if (event.group == ClipGroup::Brief && any(ClipGroup::Other))
         event.group = ClipGroup::Other;
     return event;
+}
+
+std::vector<TriggerLine> triggerLines(const std::vector<TriggerPoint>& triggers, const std::vector<PatchPoint>& patches,
+    std::optional<double> arcsecPerPixel)
+{
+    std::vector<size_t> order;
+    for (size_t i = 0; i < triggers.size(); ++i)
+        if (triggers[i].change == TriggerPoint::Change::Rise) order.push_back(i);
+    if (order.size() < kMinTrackPlaces || order.size() > kMaxLineTriggers) return {};
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return triggers[a].time < triggers[b].time; });
+    const auto apart = [&](size_t a, size_t b) { return secondsOf(triggers[b].time - triggers[a].time); };
+
+    // Every pair of triggers up to kMaxLineGapSeconds apart sets a steady
+    // motion; the line goes out from them while the next trigger along it
+    // follows within that gap. The same lunar rules as a clip's track decide.
+    struct Found
+    {
+        std::vector<size_t> members;
+        double offset{0};
+        Track track;
+    };
+    std::vector<Found> found;
+    std::set<std::vector<size_t>> seen;
+    for (size_t x = 0; x < order.size(); ++x)
+        for (size_t y = x + 1; y < order.size(); ++y)
+        {
+            const size_t a = order[x], b = order[y];
+            const double dt = apart(a, b);
+            if (dt > kMaxLineGapSeconds) break;
+            const QPointF pa = centreOf(triggers[a]), pb = centreOf(triggers[b]);
+            if (dt <= 0 || distance(pa, pb) < 2 * kTrackJitter) continue;
+            const QPointF velocity = (pb - pa) / dt;
+            const auto fits = [&](size_t c) { return distance(centreOf(triggers[c]), pa + velocity * apart(a, c)) <= kTrackJitter; };
+            size_t first = x, last = y;
+            for (size_t z = y + 1; z < order.size() && apart(order[last], order[z]) <= kMaxLineGapSeconds; ++z)
+                if (fits(order[z])) last = z;
+            for (size_t z = x; z-- > 0 && apart(order[z], order[first]) <= kMaxLineGapSeconds;)
+                if (fits(order[z])) first = z;
+            std::vector<size_t> members;
+            for (size_t z = first; z <= last; ++z)
+                if (fits(order[z])) members.push_back(order[z]);
+            if (members.size() < kMinTrackPlaces || !seen.insert(members).second) continue;
+            size_t worst = 0;
+            auto track = fitStraightLine(triggers, members, members.size(), worst, TrackRules::Moon);
+            if (!track || !std::all_of(members.begin(), members.end(), [&](size_t m) { return track->matched[m]; })) continue;
+            double offset = 0;
+            for (size_t m : members) offset += track->offset(centreOf(triggers[m])) / static_cast<double>(members.size());
+            found.push_back({std::move(members), offset, std::move(*track)});
+        }
+    // The longest lines first, then the closest fits; a trigger joins one line.
+    std::stable_sort(found.begin(), found.end(), [](const Found& l, const Found& r) {
+        return l.members.size() != r.members.size() ? l.members.size() > r.members.size() : l.offset < r.offset;
+    });
+    std::vector<bool> used(triggers.size(), false);
+    std::vector<TriggerLine> lines;
+    for (const Found& f : found)
+    {
+        const std::vector<size_t>& m = f.members;
+        if (std::any_of(m.begin(), m.end(), [&](size_t i) { return used[i]; })) continue;
+        for (size_t i : m) used[i] = true;
+        std::vector<double> gaps;
+        for (size_t k = 1; k < m.size(); ++k)
+            if (const double gap = apart(m[k - 1], m[k]); gap > 0) gaps.push_back(gap);
+        const auto [shortest, longest] = std::minmax_element(gaps.begin(), gaps.end());
+        double mean = 0;
+        for (double gap : gaps) mean += gap / static_cast<double>(gaps.size());
+        const QString spacing = *longest - *shortest <= 0.1 * *longest ? timeText(mean)
+            : timeText(*shortest) + " to " + timeText(*longest);
+        // Where the steady motion puts the light at a time, from the start.
+        double tm = 0, xm = 0, ym = 0;
+        const double n = static_cast<double>(m.size());
+        for (size_t i : m)
+        {
+            tm += apart(m.front(), i) / n;
+            xm += centreOf(triggers[i]).x() / n;
+            ym += centreOf(triggers[i]).y() / n;
+        }
+        double tt = 0, tx = 0, ty = 0;
+        for (size_t i : m)
+        {
+            const double t = apart(m.front(), i) - tm;
+            tt += t * t; tx += t * (centreOf(triggers[i]).x() - xm); ty += t * (centreOf(triggers[i]).y() - ym);
+        }
+        const QPointF velocity = tt > 0 ? QPointF(tx / tt, ty / tt) : QPointF();
+        // Frames the detector passed light on the line between them.
+        const double span = apart(m.front(), m.back());
+        std::set<Clock::rep> between;
+        for (const PatchPoint& patch : patches)
+        {
+            const double t = secondsOf(patch.time - triggers[m.front()].time);
+            if (t <= 0 || t >= span) continue;
+            if (std::any_of(m.begin(), m.end(), [&](size_t i) { return triggers[i].time == patch.time; })) continue;
+            if (distance(patch.centre, QPointF(xm, ym) + velocity * (t - tm)) <= kTrackJitter)
+                between.insert(patch.time.time_since_epoch().count());
+        }
+        QString facts = QString("%1 triggers on one straight line from %2 to %3 at %4, %5 apart, over %6")
+            .arg(m.size()).arg(pointText(f.track.from), pointText(f.track.to), speedText(f.track.speed(), arcsecPerPixel),
+                spacing, timeText(span));
+        facts += between.empty() ? QString("; the detector saw nothing on the line in the recorded frames between them")
+                                 : QString("; the detector also saw light on the line on %1 recorded %2 between them")
+                                       .arg(between.size()).arg(between.size() == 1 ? "frame" : "frames");
+        lines.push_back({m, facts});
+    }
+    std::sort(lines.begin(), lines.end(), [&](const TriggerLine& l, const TriggerLine& r) {
+        return triggers[l.members.front()].time < triggers[r.members.front()].time;
+    });
+    return lines;
 }

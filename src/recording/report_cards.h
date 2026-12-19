@@ -75,6 +75,10 @@ struct Event
     ClipDescription description;
     QStringList tags;
     QStringList flashViews; // Multiple matches share a single card.
+    // Feature-92: how many of its flash triggers fall in each view, and the
+    // facts of the lines across the watch that pass through it.
+    QMap<QString, int> viewTriggers;
+    QStringList lines;
     // The clip whose trigger was strongest, for the picture.
     size_t shown{0};
 };

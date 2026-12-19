@@ -920,6 +920,7 @@ private slots:
     void secondFlashJoinsTheOpenClip();
     void flashWhilePreviousClipWaitsStartsNewClip();
     void endlessTriggerSplitsAtTheCap();
+    void aFlashOnTheFrameThatFillsAClipStartsTheNext();
     void partialClipOnStop();
     void stopWhileIdleSavesNothing();
     void clockStepsLeaveTheRingAndManualTailOnLiveCadence();
@@ -3192,6 +3193,44 @@ void EventCaptureTest::endlessTriggerSplitsAtTheCap()
 
     // Its history is the ring at that moment, so it overlaps the first clip.
     QVERIFY(next.frames.front()->frameIndex < clips[0].frames.back()->frameIndex);
+}
+
+// Feature-92: flashes every 20 frames keep one Moon clip open until one falls
+// on the frame that fills it. That flash is the next clip's own first trigger,
+// with the frames after it, and is not written twice.
+void EventCaptureTest::aFlashOnTheFrameThatFillsAClipStartsTheNext()
+{
+    std::vector<EventClip> clips;
+    int candidates = 0;
+    auto capture = twoFrameCapture(50, [&candidates] { ++candidates; }, [&clips](EventClip clip) {
+        clips.push_back(std::move(clip));
+    });
+    // Onsets at 4 + 20 k, triggers at 5 + 20 k: the 16th at 305, the frame
+    // that is kMaxPostEventFrames after the first trigger.
+    uint64_t index = 0;
+    feed(capture, index, 4, false);
+    for (int k = 0; k < 16; ++k)
+    {
+        feed(capture, index, 3, true);
+        feed(capture, index, 17, false);
+    }
+    QCOMPARE(clips.size(), size_t{1});
+    capture.finishPartial();
+    QCOMPARE(clips.size(), size_t{2});
+    QCOMPARE(candidates, 16);
+
+    const EventClip& full = clips[0];
+    QCOMPARE(full.endReason, std::string("maximum post-event interval"));
+    QCOMPARE(full.triggers.size(), size_t{15});
+    QCOMPARE(full.triggers.back().triggerFrameIndex, uint64_t{285});
+    QCOMPARE(full.frames.back()->frameIndex, uint64_t{304});
+
+    const EventClip& next = clips[1];
+    QCOMPARE(next.triggers.size(), size_t{1});
+    QVERIFY(!next.triggers[0].continuesPreviousClip);
+    QCOMPARE(next.triggers[0].triggerFrameIndex, uint64_t{305});
+    QVERIFY(next.framesBefore > 0);
+    QCOMPARE(next.frames.back()->frameIndex, uint64_t{323});
 }
 
 void EventCaptureTest::partialClipOnStop()

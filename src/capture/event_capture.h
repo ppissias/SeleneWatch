@@ -79,6 +79,12 @@ private:
     void handOff(std::string reason);
     void rememberPeak(const Frame& frame);
     [[nodiscard]] ClipTrigger currentTrigger(const DetectionSummary& measured, const Frame& frame, bool continuation) const;
+    // Why the open clip is full once this frame joins it; empty while not.
+    [[nodiscard]] std::string fullReason(const Frame& frame, size_t addedBytes) const;
+    // The observer's manual save still extends collection at this frame.
+    [[nodiscard]] bool manualTailOpen(const Frame& frame) const;
+    // That save, carried into the next clip at this frame.
+    [[nodiscard]] ClipTrigger manualContinuation(const Frame& frame) const;
 
     FrameRingBuffer ring_;
     MemoryBudget budget_;

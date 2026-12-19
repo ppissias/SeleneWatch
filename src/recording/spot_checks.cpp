@@ -108,9 +108,11 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
     // The shape on the trigger frame, from pixels clearly above the noise.
     double total = 0, peak = 0, sx = 0, sy = 0;
     std::vector<std::array<double, 3>> points;
+    const double fullScale = frameMaxCode(trigger);
     for (int dy = -kBox; dy <= kBox; ++dy)
         for (int dx = -kBox; dx <= kBox; ++dx)
         {
+            if (frameIntensity(trigger, x + dx, y + dy) >= fullScale) ++check.saturatedPixels;
             const double e = excess(trigger, dx, dy);
             if (e <= 0) continue;
             total += e;
@@ -188,7 +190,7 @@ SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIn
     return check;
 }
 
-SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPixel, std::optional<double> sharpestShare)
+SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPixel, const SharpnessLimit& sharpness)
 {
     SpotVerdict verdict;
     if (!check.measured)
@@ -196,7 +198,11 @@ SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPix
         verdict.facts = "not measured: " + check.unmeasured;
         return verdict;
     }
-    QStringList facts, hits;
+    // Feature-92: only the spot's shape says sensor hit. The rest is reported.
+    QStringList facts, shape;
+    // The lit frame with the most light, counted from the first lit frame.
+    const auto brightest = std::max_element(check.light.begin(), check.light.end());
+    const int risingFrames = check.light.empty() ? 0 : static_cast<int>(brightest - check.light.begin());
     if (!check.framesLit)
         facts << "the detector triggered but the net light did not exceed the spot threshold";
     else if (check.framesLit == 1)
@@ -210,28 +216,43 @@ SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPix
         if (check.light.size() >= 2 && std::is_sorted(check.light.rbegin(), check.light.rend())
             && check.light.back() < check.light.front())
             facts << "fading from frame to frame";
+        if (risingFrames > kMaxRisingFrames)
+            facts << QString("brightening over %1 frames before its peak").arg(risingFrames);
     }
     facts << QString("5 × 5 box on the trigger frame, positive excess %1 ADU, net %2 ADU, threshold %3 ADU")
         .arg(check.positiveAdu).arg(check.netAdu).arg(check.thresholdAdu, 0, 'f', 1);
     facts << QString("%1% of its light in one pixel").arg(std::lround(100 * check.peakShare));
+    if (check.saturatedPixels > 0)
+        facts << QString("%1 %2 at full scale").arg(check.saturatedPixels).arg(check.saturatedPixels == 1 ? "pixel" : "pixels");
     if (check.elongation >= kStreakElongation)
-        hits << QString("a streak, %1 times longer than wide").arg(check.elongation, 0, 'f', 1);
-    if (spotsOnFrame >= 2) hits << QString("%1 separate spots on the same frame").arg(spotsOnFrame);
+        shape << QString("a streak, %1 times longer than wide").arg(check.elongation, 0, 'f', 1);
+    const bool sharp = sharpness.share && check.peakShare > *sharpness.share;
+    const QString limit = sharpness.share ? QString("at most %1% in one pixel").arg(std::lround(100 * *sharpness.share)) : QString();
+    if (!sharpness.share) facts << "sharpness not tested";
+    else if (sharpness.widthKnown)
+    {
+        if (sharp) shape << "sharper than a point of light tonight (" + limit + ")";
+        else facts << "no sharper than a point of light tonight";
+    }
+    else if (sharpness.diffraction)
+    {
+        if (sharp) shape << "sharper than the telescope can focus a point of light (" + limit + "; no seeing width)";
+        else facts << "no sharper than the telescope's focus allows (no seeing width)";
+    }
+    else if (sharp)
+        shape << QString("sharper than any point of light %1 px wide or more (%2; no seeing width)").arg(kNarrowestPointPixels).arg(limit);
+    else facts << QString("no sharper than a point of light %1 px wide (no seeing width)").arg(kNarrowestPointPixels);
+    if (spotsOnFrame >= 2) facts << QString("%1 separate spots on the same frame").arg(spotsOnFrame);
     if (earlierAtPixel >= 1)
-        hits << QString("the same sensor pixel fired %1 %2 earlier").arg(earlierAtPixel).arg(earlierAtPixel == 1 ? "time" : "times");
-    const bool sharp = sharpestShare && check.peakShare > *sharpestShare;
-    if (sharp) hits << QString("sharper than a point of light tonight (at most %1% in one pixel)")
-        .arg(std::lround(100 * *sharpestShare));
-    if (!sharpestShare) facts << "sharpness not tested: no seeing width";
-    else if (!sharp) facts << "no sharper than a point of light tonight";
+        facts << QString("the same sensor pixel fired %1 %2 earlier").arg(earlierAtPixel).arg(earlierAtPixel == 1 ? "time" : "times");
     const bool moved = check.framesLit >= 2 && check.drift > kMaxDriftPixels;
     if (moved) facts << QString("the light moved %1 px across its frames").arg(check.drift, 0, 'f', 1);
     if (check.glareDistance)
         facts << QString("%1 px from glare above Ignore brighter than").arg(*check.glareDistance);
-    facts << hits;
+    facts << shape;
     verdict.facts = facts.join("; ");
-    if (check.framesLit == 1 && check.adjacentFramesAvailable && !hits.isEmpty()) verdict.label = SpotLabel::SensorHit;
-    else if (check.framesLit >= 2 && spotsOnFrame <= 1 && earlierAtPixel == 0 && !sharp
+    if (check.framesLit == 1 && check.adjacentFramesAvailable && !shape.isEmpty()) verdict.label = SpotLabel::SensorHit;
+    else if (check.framesLit >= 2 && risingFrames <= kMaxRisingFrames && spotsOnFrame <= 1 && !sharp
         && check.elongation < kStreakElongation && !moved && !check.glareDistance)
         verdict.label = SpotLabel::Strong;
     return verdict;
@@ -256,9 +277,9 @@ std::optional<double> diffractionPixels(const ObservingSite& site)
 SharpnessLimit sharpnessLimit(const PointWidth& width, const ObservingSite& site)
 {
     SharpnessLimit limit;
-    if (!width.known()) return limit;
-    limit.fwhmPixels = kWidthAllowance * width.fwhmPixels;
-    if (const auto floor = diffractionPixels(site); floor && *floor > limit.fwhmPixels)
+    limit.widthKnown = width.known();
+    limit.fwhmPixels = limit.widthKnown ? kWidthAllowance * width.fwhmPixels : kNarrowestPointPixels;
+    if (const auto floor = diffractionPixels(site); floor && (!limit.widthKnown || *floor > limit.fwhmPixels))
     {
         limit.fwhmPixels = *floor;
         limit.diffraction = true;

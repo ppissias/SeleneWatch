@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <map>
 #include <tuple>
 
 namespace ReportCards {
@@ -74,6 +75,12 @@ std::optional<ActivityRun> runOf(const Clip& clip)
     return ActivityRun{frames.toInt(), overviewField(clip, "run_seconds").toDouble(), overviewField(clip, "run_moved_px").toDouble()};
 }
 
+// Feature-92: the same sensor pixel fired earlier in the session.
+bool repeatsAtOnePlace(const Clip& clip, qsizetype i)
+{
+    return field(" " + clip.triggers.value(i), "pixel_fired_before").toInt() > 0;
+}
+
 // Combine two measurements only for the same trigger, after the whole
 // event's track fit. Older clips have just the original spot verdict.
 QString flashTag(const Clip& clip, qsizetype i)
@@ -84,7 +91,9 @@ QString flashTag(const Clip& clip, qsizetype i)
     if (support.isEmpty()) return {};
     if (support == "unregistered" || support == "unavailable") return "limited flash evidence";
     if (!field(" " + clip.triggers[i], "spot_glare_px").isEmpty()) return "near glare";
-    if (support == "bright" && spot == "strong" && clip.info.value("complete") == "yes"
+    // Feature-92: where the same sensor pixel fired before, a strong flash is
+    // reviewed rather than called high confidence.
+    if (support == "bright" && spot == "strong" && !repeatsAtOnePlace(clip, i) && clip.info.value("complete") == "yes"
         && clip.info.value("contains_test_signal") == "no")
         return "high-confidence candidate";
     if (support == "weak" || support == "bright") return "review neighbouring light";
@@ -92,36 +101,138 @@ QString flashTag(const Clip& clip, qsizetype i)
     return {};
 }
 
+// Feature-92: what the clip shows as a whole. Each flash trigger's own
+// verdicts are counted instead (verdictLines), so a clip of unrelated
+// flashes no longer lists contradicting labels side by side, and the
+// detection method stays with each trigger.
 QStringList tagsOf(const Clip& clip)
 {
+    static const QStringList methods{"Standard", "Enhanced", "Standard + enhanced"};
     QStringList tags;
     if (clip.info.value("contains_test_signal") == "yes") tags << "test signal";
     if (clip.info.value("complete") != "yes") tags << "partial";
     if (clip.info.contains("gap")) tags << "frame gap";
     for (const auto& t : clip.triggers)
     {
-        tags.append(artifactLabels(" " + t));
+        for (const QString& label : artifactLabels(" " + t))
+            if (!methods.contains(label)) tags << label;
         if (field(" " + t, "kind") == "manual") tags << "manual save";
         if (t.contains(" during_mount_correction=yes")) tags << "guide pulse";
-    }
-    for (qsizetype i = 0; i < clip.spotLabels.size(); ++i)
-    {
-        if (const auto label = spotTitle(clip.spotLabels[i]); !label.isEmpty()) tags << label;
-        if (const auto tag = flashTag(clip, i); !tag.isEmpty()) tags << tag;
     }
     return tags;
 }
 
-// Feature-83. A moving event and a trigger on a fitted track are different
-// measurements of a crossing. Independent flashes can share that event.
-QStringList flashViewsOf(const Event& event)
+// Feature-83, counted per trigger by Feature-92: the view of one flash
+// trigger, or nothing for a trigger without a spot label. A trigger with no
+// view of its own in a moving event belongs to that crossing.
+QString viewOf(const Clip& clip, qsizetype i, bool movingEvent)
 {
-    QStringList views;
-    if (event.tags.contains("high-confidence candidate")) views << "high";
-    if (event.tags.contains("review neighbouring light")) views << "review";
-    if (event.description.group == ClipGroup::Moving || event.tags.contains("moving track")) views << "moving";
-    if (views.isEmpty()) views << "other";
-    return views;
+    const QString label = clip.spotLabels.value(i);
+    if (label.isEmpty()) return {};
+    if (label == "moving_track") return "moving";
+    const QString tag = flashTag(clip, i);
+    if (tag == "high-confidence candidate") return "high";
+    if (tag == "review neighbouring light") return "review";
+    return movingEvent ? "moving" : "other";
+}
+
+// An event is in every view one of its flash triggers is in.
+void setFlashViews(Event& event, const QList<Clip>& clips)
+{
+    const bool moving = event.description.group == ClipGroup::Moving;
+    for (size_t c : event.clips)
+    {
+        const Clip& clip = clips[static_cast<qsizetype>(c)];
+        for (qsizetype i = 0; i < clip.spotLabels.size(); ++i)
+            if (const QString view = viewOf(clip, i, moving); !view.isEmpty()) ++event.viewTriggers[view];
+    }
+    for (const char* view : {"high", "review", "moving", "other"})
+        if (event.viewTriggers.value(view)) event.flashViews << view;
+    if (event.flashViews.isEmpty()) event.flashViews << (moving ? "moving" : "other");
+}
+
+QString counted(int n, const QString& one, const QString& many) { return QString::number(n) + " " + (n == 1 ? one : many); }
+
+// Feature-92: the event's flash triggers counted by their own verdicts: the
+// spot check's label, then the worksheet's reading of neighbouring light.
+QStringList verdictLines(const QList<Clip>& clips, const Event& event)
+{
+    QMap<QString, int> labels, tags;
+    int flashes = 0, repeats = 0;
+    for (size_t c : event.clips)
+    {
+        const Clip& clip = clips[static_cast<qsizetype>(c)];
+        for (qsizetype i = 0; i < clip.spotLabels.size(); ++i)
+        {
+            if (clip.spotLabels[i].isEmpty()) continue;
+            ++flashes;
+            ++labels[clip.spotLabels[i]];
+            if (repeatsAtOnePlace(clip, i)) ++repeats;
+            if (const QString tag = flashTag(clip, i); !tag.isEmpty()) ++tags[tag];
+        }
+    }
+    if (!flashes) return {};
+    QStringList parts;
+    if (const int n = labels.value("strong")) parts << counted(n, "strong candidate", "strong candidates");
+    if (const int n = labels.value("moving_track")) parts << QString::number(n) + " on a moving track";
+    if (const int n = labels.value("sensor_hit")) parts << counted(n, "looks like a sensor hit", "look like sensor hits");
+    if (const int n = labels.value("none")) parts << QString::number(n) + " unclassified";
+    QString first = counted(flashes, "flash trigger", "flash triggers") + ": " + parts.join(" · ");
+    if (repeats) first += "; " + counted(repeats, "repeats at one place", "repeat at one place");
+    QStringList lines{first};
+    QStringList sheets;
+    for (const QString tag : {"high-confidence candidate", "review neighbouring light", "no clear neighbouring light",
+             "limited flash evidence", "near glare"})
+        if (const int n = tags.value(tag))
+            sheets << QString::number(n) + " " + (n > 1 && tag.endsWith("candidate") ? tag + "s" : tag);
+    if (!sheets.isEmpty()) lines << "Flash worksheets: " + sheets.join(" · ");
+    return lines;
+}
+
+// Feature-92: lines of triggers across the watch. Each trigger on one takes
+// the moving-track label and the line's facts; the events it passes through
+// list them.
+void markTriggerLines(Gallery& gallery)
+{
+    std::vector<TriggerPoint> triggers;
+    std::vector<std::pair<qsizetype, qsizetype>> where;
+    std::vector<PatchPoint> patches;
+    std::optional<double> scale;
+    for (qsizetype c = 0; c < gallery.clips.size(); ++c)
+    {
+        const ClipSpan& span = gallery.spans[static_cast<size_t>(c)];
+        Clip& clip = gallery.clips[c];
+        if (span.rules != TrackRules::Moon) continue;
+        if (!scale) scale = arcsecPerPixelOf(clip);
+        if (const auto points = patchesOf(clip, span)) patches.insert(patches.end(), points->begin(), points->end());
+        while (clip.spotNotes.size() < clip.spotLabels.size()) clip.spotNotes << QString();
+        for (size_t i = 0; i < span.triggers.size(); ++i)
+        {
+            const TriggerPoint& t = span.triggers[i];
+            const QString label = clip.spotLabels.value(static_cast<qsizetype>(i));
+            // Light from the sky only: a spot sharper than a point is left out.
+            if (t.change != TriggerPoint::Change::Rise || t.continuation || label.isEmpty() || label == "sensor_hit") continue;
+            triggers.push_back(t);
+            where.emplace_back(c, static_cast<qsizetype>(i));
+        }
+    }
+    for (const TriggerLine& line : triggerLines(triggers, patches, scale))
+    {
+        std::map<size_t, int> perEvent;
+        for (size_t m : line.members)
+        {
+            const auto [c, i] = where[m];
+            gallery.clips[c].spotLabels[i] = "moving_track";
+            gallery.clips[c].spotNotes[i] = line.facts;
+            for (size_t e = 0; e < gallery.events.size(); ++e)
+                if (std::find(gallery.events[e].clips.begin(), gallery.events[e].clips.end(), static_cast<size_t>(c))
+                    != gallery.events[e].clips.end())
+                    ++perEvent[e];
+        }
+        for (const auto& [e, n] : perEvent)
+            gallery.events[e].lines << line.facts
+                + (static_cast<size_t>(n) < line.members.size() ? QString(" (%1 of them in this event)").arg(n) : QString());
+    }
 }
 
 // Feature-79: an event whose every labelled flash trigger looks like a sensor
@@ -644,7 +755,10 @@ Gallery buildGallery(const QDir& root)
     gallery.flashReport = !gallery.shadowsOnly && (hasFlashWatch || targetName.compare("moon", Qt::CaseInsensitive) == 0
         || std::any_of(gallery.clips.begin(), gallery.clips.end(), [](const Clip& clip) { return clip.info.value("mode") == "moon"; }));
     if (gallery.flashReport)
-        for (Event& event : gallery.events) event.flashViews = flashViewsOf(event);
+    {
+        markTriggerLines(gallery);
+        for (Event& event : gallery.events) setFlashViews(event, gallery.clips);
+    }
     return gallery;
 }
 
@@ -678,12 +792,20 @@ QString gifSource(const Assets& assets, const Clip& clip)
 constexpr auto kGifButton = "<button class='gifToggle' type='button' aria-pressed='false' "
                             "title='Play the animated preview in place of the overview'>▶ Play GIF</button>";
 
-QString factsHtml(const Event& event)
+QString factsHtml(const Gallery& gallery, const Event& event)
 {
     QString out = "<p class='facts'>";
     if (event.flashViews.isEmpty()) out += badge(event.description.group);
     else if (event.flashViews.contains("moving")) out += "<span class='badge moving'>Moving object</span>";
-    return out + h(event.description.facts) + "</p>";
+    out += h(event.description.facts) + "</p>";
+    for (const QString& line : event.lines) out += "<p class='facts'>Along one line across the watch: " + h(line) + "</p>";
+    if (const QStringList verdicts = verdictLines(gallery.clips, event); !verdicts.isEmpty())
+    {
+        QStringList escaped;
+        for (const QString& line : verdicts) escaped << h(line);
+        out += "<p class='verdicts'>" + escaped.join("<br>") + "</p>";
+    }
+    return out;
 }
 
 QString tagsHtml(const Event& event)
@@ -767,6 +889,7 @@ QString triggerText(const Clip& clip, qsizetype i)
     const QString line = " " + clip.triggers[i];
     QString out;
     if (const auto label = spotTitle(clip.spotLabels.value(i)); !label.isEmpty()) out += "<b class='tag'>" + h(label) + "</b> ";
+    if (!clip.spotLabels.value(i).isEmpty() && repeatsAtOnePlace(clip, i)) out += "<b class='tag'>repeats at one place</b> ";
     out += h(field(line, "trigger_time"));
     if (const auto offset = field(line, "relative_s"); !offset.isEmpty()) out += h(" (+" + offset + " s)");
     if (field(line, "timing_estimated") == "yes") out += " (estimated)";
@@ -782,7 +905,11 @@ QString triggerText(const Clip& clip, qsizetype i)
         out += " · score " + QString::number(field(line, "flash_score").toDouble(), 'f', 2) + " · FWHM "
             + h(field(line, "flash_fwhm_px")) + " px";
     for (const QString& tag : artifactLabels(line)) out += " · " + h(tag);
-    if (clip.spotLabels.value(i) == "moving_track") out += "<br>Its position and time fit the moving track.";
+    if (const QString note = clip.spotNotes.value(i); !note.isEmpty()) out += "<br>On one line across the watch: " + h(note) + ".";
+    else if (clip.spotLabels.value(i) == "moving_track") out += "<br>Its position and time fit the moving track.";
+    // The report's fit can move a flash onto a track; its own check stays.
+    if (const QString own = field(line, "spot_label"); !own.isEmpty() && own != clip.spotLabels.value(i))
+        out += "<br>Its own spot check: " + h(spotTitle(own)) + ".";
     if (const QString facts = field(line, "spot_facts"); !facts.isEmpty()) out += "<br>" + h(facts);
     if (i < clip.spotLabels.size())
         if (const auto tag = flashTag(clip, i); !tag.isEmpty()) out += "<br><b>" + h(tag) + "</b>";
@@ -1051,7 +1178,10 @@ std::vector<GalleryBlock> galleryBlocks(const Gallery& gallery)
             {
                 const Event& ev = gallery.events[e];
                 if ((group && ev.description.group != *group) || rankOf(gallery.clips, ev.clips) != rank) continue;
-                if (rank == SpotRank::SensorHit && (group || ev.flashViews.contains("other"))) block.folded.push_back(e);
+                // Neighbouring light to review or a crossing keeps it in view.
+                const bool inView = ev.flashViews.contains("high") || ev.flashViews.contains("review")
+                    || ev.flashViews.contains("moving");
+                if (rank == SpotRank::SensorHit && (group || !inView)) block.folded.push_back(e);
                 else block.shown.push_back(e);
             }
         blocks.push_back(std::move(block));
@@ -1071,7 +1201,7 @@ QString eventPageHtml(const Assets& assets, const Gallery& gallery, size_t e, co
         << "<title>" << h(titleOf(first)) << " · event</title><style>" << QString::fromUtf8(reportBaseCss)
         << QString::fromUtf8(reportNightlyCss) << "</style><main class='eventPage'>" << nav << "<div class='evhead'>"
         << overviewHtml(assets, shown, false) << gif << "<div class='info'><div class='row'><h1 class='evtitle'>"
-        << h(titleOf(first)) << "</h1>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(event) << tagsHtml(event)
+        << h(titleOf(first)) << "</h1>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(gallery, event) << tagsHtml(event)
         << "<p class='evline'>" << h(eventLine(assets, gallery, event)) << "</p>"
         << (event.clips.size() == 1 ? quickLinks(assets, first) : QString()) << "</div></div>";
     const QString motion = motionSection(gallery, event);
@@ -1127,7 +1257,7 @@ void writeFindingsIndex(QTextStream& out, const Assets& assets, const Gallery& g
         }
         const QString id = idPrefix + QString::number(e);
         const QString time = shortTime(timeOf(first), "HH:mm:ss.zzz");
-        const QString tags = event.tags.mid(1).join(" · ");
+        const QString tags = (verdictLines(gallery.clips, event) + event.tags.mid(1)).join(" · ");
         out << "<tr><td><a class='indexJump' href='#" << id << "'>" << (e + 1) << "</a></td>"
             << "<td><a class='indexJump' href='#" << id << "' title='" << h(readableTime(timeOf(first))) << "'>"
             << h(time) << "</a></td>"
@@ -1150,7 +1280,7 @@ void writeEventCard(QTextStream& out, const Assets& assets, const Gallery& galle
     out << "<article id='" << idPrefix << e << "' data-tags=\"" << h(event.tags.join('|')) << "\"";
     if (!event.flashViews.isEmpty()) out << " data-views='" << event.flashViews.join(' ') << "'";
     out << ">" << overviewHtml(assets, shown, true) << gif << "<div class='info'><div class='row'><h3>" << h(titleOf(first))
-        << "</h3>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(event) << tagsHtml(event)
+        << "</h3>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(gallery, event) << tagsHtml(event)
         << "<p class='evline'>" << h(eventLine(assets, gallery, event)) << "</p><div class='cardActions'>";
     if (!assets.reportPath.isEmpty())
     {

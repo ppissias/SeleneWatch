@@ -282,10 +282,55 @@ private slots:
         QString error;
         const QString html = readWithPages(writeNightlyReport(dir.path(), error));
         QVERIFY2(error.isEmpty(), qPrintable(error));
-        QVERIFY(html.contains("data-tags=\"other|strong candidate|looks like a sensor hit|unclassified\""));
+        // Feature-92: the card counts each trigger's own verdict; the tags
+        // keep what the clip shows as a whole.
+        QVERIFY(html.contains("data-tags=\"other\""));
+        QVERIFY(html.contains("3 flash triggers: 1 strong candidate · 1 looks like a sensor hit · 1 unclassified"));
         QVERIFY(html.contains("strong candidate</b> 2026-12-13T21:00:00.000Z"));
         QVERIFY(html.contains("looks like a sensor hit</b> 2026-12-13T21:00:01.000Z"));
         QVERIFY(html.contains("unclassified</b> 2026-12-13T21:00:02.000Z"));
+    }
+
+    // Feature-92: flashes on one line across separate clips are a moving
+    // track, each keeping its own spot check; a strong flash at a sensor pixel
+    // that fired before is reviewed; the selections count triggers too.
+    void reportFindsLinesAcrossClipsAndCountsTriggers()
+    {
+        QTemporaryDir dir;
+        QFile log(dir.filePath("candidates.txt"));
+        QVERIFY(log.open(QIODevice::WriteOnly));
+        log.close();
+        const auto clip = [&](const QString& name, const QByteArray& body) {
+            QVERIFY(QDir().mkpath(dir.filePath("clips/" + name)));
+            QFile meta(dir.filePath("clips/" + name + "/event.txt"));
+            QVERIFY(meta.open(QIODevice::WriteOnly));
+            meta.write("mode: moon\ncomplete: yes\ncontains_test_signal: no\n" + body);
+        };
+        clip("a", "trigger: trigger_time=2026-12-13T21:00:00.000Z kind=automatic peak=(500,300) spot_label=strong\n"
+                  "flash_support_1: bright\n");
+        clip("b", "trigger: trigger_time=2026-12-13T21:00:01.000Z kind=automatic peak=(488,300) spot_label=none\n");
+        clip("c", "trigger: trigger_time=2026-12-13T21:00:02.000Z kind=automatic peak=(476,300) spot_label=strong\n"
+                  "trigger: trigger_time=2026-12-13T21:00:02.500Z kind=automatic peak=(100,600) spot_label=strong "
+                  "pixel_fired_before=2\nflash_support_1: bright\nflash_support_2: bright\n");
+        QString error;
+        const QString html = readWithPages(writeNightlyReport(dir.path(), error));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(html.count("<article id="), 3);
+        const QString line = "3 triggers on one straight line from (500, 300) to (476, 300) at 12 px/s, 1.0 s apart, "
+            "over 2.0 s; the detector saw nothing on the line in the recorded frames between them";
+        QVERIFY2(html.contains("Along one line across the watch: " + line + " (1 of them in this event)"), qPrintable(html));
+        QCOMPARE(html.count("On one line across the watch: " + line + "."), 3);
+        QCOMPARE(html.count("Its own spot check: strong candidate."), 2);
+        QCOMPARE(html.count("Its own spot check: unclassified."), 1);
+        QVERIFY(html.contains("All events <b>3</b> <small>4 triggers</small>"));
+        QVERIFY(html.contains("High confidence <b>0</b> <small>0 triggers</small>"));
+        QVERIFY(html.contains("Review neighbouring light <b>1</b> <small>1 trigger</small>"));
+        QVERIFY(html.contains("Moving objects <b>3</b> <small>3 triggers</small>"));
+        QVERIFY(html.contains("Other events <b>0</b> <small>0 triggers</small>"));
+        QVERIFY(html.contains("data-views='review moving'"));
+        QVERIFY(html.contains("repeats at one place</b>"));
+        QVERIFY(html.contains("2 flash triggers: 1 strong candidate · 1 on a moving track; 1 repeats at one place"));
+        QVERIFY(html.contains("Flash worksheets: 1 review neighbouring light"));
     }
 
     void reportSeparatesAMovingTrackFromAnIndependentFlash()

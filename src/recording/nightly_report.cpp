@@ -469,20 +469,31 @@ const std::vector<ClipGroup> kGroupOrder = {ClipGroup::Brief, ClipGroup::Wide, C
 void flashFilters(QTextStream& out, const std::vector<ReportCards::Event>& events)
 {
     out << "<p class='hint'>An event can include a crossing and a separate flash. "
-           "A trigger marks the start of a detection. A light followed across many frames can have one trigger.</p>"
+           "A trigger marks the start of a detection. A light followed across many frames can have one trigger. "
+           "Each selection counts its events, then the flash triggers in it; an event is in every selection "
+           "one of its flash triggers is in.</p>"
            "<div class='flashFilters' role='group' aria-label='Filter lunar events'>";
     const auto button = [&](const QString& key, const QString& title, const QString& hint) {
         const auto count = std::count_if(events.begin(), events.end(), [&](const ReportCards::Event& ev) {
             return key.isEmpty() || ev.flashViews.contains(key);
         });
+        int triggers = 0;
+        for (const ReportCards::Event& ev : events)
+            for (auto view = ev.viewTriggers.cbegin(); view != ev.viewTriggers.cend(); ++view)
+                if (key.isEmpty() || view.key() == key) triggers += view.value();
         out << "<button type='button' value='" << key << "' aria-pressed='" << (key.isEmpty() ? "true" : "false")
-            << "' title='" << h(hint) << "'>" << title << " <b>" << count << "</b></button>";
+            << "' title='" << h(hint) << "'>" << title << " <b>" << count << "</b> <small>" << triggers
+            << (triggers == 1 ? " trigger" : " triggers") << "</small></button>";
     };
-    button({}, "All events", "Every event, counted once.");
-    button("high", "High confidence", "A strong candidate with at least 4σ in a Moon-aligned neighbour. Independent confirmation is still needed.");
-    button("review", "Review neighbouring light", "Inspect fainter or uncertain light before or after a hit. Check the sensor warnings too.");
-    button("moving", "Moving objects", "Motion measured across the event or a trigger on a fitted track.");
-    button("other", "Other events", "Events outside the three selections above, including those with limited evidence.");
+    button({}, "All events", "Every event, counted once, and every flash trigger.");
+    button("high", "High confidence", "A strong candidate with at least 4σ in a Moon-aligned neighbour, at a sensor pixel "
+        "that had not fired before. Independent confirmation is still needed.");
+    button("review", "Review neighbouring light", "Inspect fainter or uncertain light before or after a hit, or a strong "
+        "flash where the same sensor pixel fired before. Check the sensor warnings too.");
+    button("moving", "Moving objects", "Motion measured across the event, a trigger on a fitted track, or triggers on one "
+        "line across the watch.");
+    button("other", "Other events", "Events with a flash trigger outside the three selections above, including those "
+        "with limited evidence.");
     out << "</div>";
 }
 } // namespace

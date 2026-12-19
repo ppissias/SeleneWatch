@@ -43,6 +43,8 @@ struct SpotCheck
     // The nearest pixel, within kGlareMarginPixels, whose background is
     // above the detector's ceiling (Ignore brighter than), when there is one.
     std::optional<int> glareDistance;
+    // Feature-92: pixels of the 5 x 5 box at full scale on the trigger frame.
+    int saturatedPixels{0};
 };
 
 // frames are the clip's, oldest first. x and y are the trigger's brightest
@@ -51,10 +53,13 @@ struct SpotCheck
 [[nodiscard]] SpotCheck checkSpot(const std::vector<FramePtr>& frames, uint64_t triggerFrameIndex, int x, int y,
     double ceilingShare = 0);
 
-// SensorHit: one frame with a sign of a sensor event. Strong: light on two or
-// more consecutive frames at one place, alone on the frame, at a fresh pixel,
-// away from the glare, not moving and not sharper than a point of light.
-// MovingTrack: the clip or event fit places this flash on a moving path.
+// SensorHit: one frame, and a shape no point of light from the sky has:
+// sharper than one, or a thin streak (Feature-92: another spot on the frame
+// or a pixel that fired before is reported, not a reason). Strong: light on
+// two or more consecutive frames at one place, brightest on its first or
+// second frame, alone on the frame, away from the glare, not moving and not
+// sharper than a point of light. MovingTrack: the clip or event fit places
+// this flash on a moving path.
 enum class SpotLabel { None, SensorHit, Strong, MovingTrack };
 
 // The label and the measurements behind it.
@@ -76,13 +81,12 @@ inline constexpr double kSeparateSpotPixels = 20;
 // on a passing object moved across the box.
 inline constexpr double kMaxDriftPixels = 1.5;
 inline constexpr int kGlareMarginPixels = 8;
-
-// spotsOnFrame: separate spots on the trigger's frame, this one included.
-// earlierAtPixel: triggers within a pixel of it on the sensor earlier in the
-// session. sharpestShare: the largest share of its light a point of light
-// can put in one pixel tonight (item 3); without it sharpness is not tested.
-[[nodiscard]] SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPixel,
-    std::optional<double> sharpestShare = std::nullopt);
+// Feature-92: a flash is brightest on its first lit frame, or on its second
+// when it began late in the first exposure. Light that rises for longer is
+// seeing or something moving into the box: on the simulated video of
+// 18 December 2026 the one trigger that was no injected flash rose over five
+// frames (40 to 57 ADU) and fell again, and was called strong.
+inline constexpr int kMaxRisingFrames = 1;
 
 // The largest share of its light a point of light can put in the brightest
 // pixel of the 5 x 5 box, centred on that pixel, for a Gaussian of this FWHM.
@@ -101,15 +105,34 @@ inline constexpr int kGlareMarginPixels = 8;
 // limit for any width of 2 px or more, but not for a narrower one.
 inline constexpr double kWidthAllowance = 0.5;
 
-// The sharpness limit for judgeSpot: the share for kWidthAllowance times the
-// width, or the diffraction floor if wider. None without a width.
+// Feature-92: with no width for tonight and no diffraction limit, a point of
+// light is taken to be at least one pixel wide, which puts at most 58% of
+// its light in one pixel. A hot pixel puts 60% or more there. On the
+// simulated video of 18 December 2026, with neither, the injected flashes
+// had 5-7%; on 16 December, with a limb width, every sensor hit was sharper
+// than tonight's limit and half had 33% or more.
+inline constexpr double kNarrowestPointPixels = 1.0;
+
+// The sharpness limit for judgeSpot. With tonight's width: the share for
+// kWidthAllowance times the width, or the diffraction floor if wider.
+// Without it: the diffraction limit when it is known, otherwise
+// kNarrowestPointPixels. A default limit has no share: not tested.
 struct SharpnessLimit
 {
     std::optional<double> share;
     double fwhmPixels{0};
-    bool diffraction{false}; // The floor set the limit.
+    bool diffraction{false}; // The diffraction limit set it.
+    bool widthKnown{false};  // From tonight's width, not only the optics or the floor.
 };
 [[nodiscard]] SharpnessLimit sharpnessLimit(const PointWidth& width, const ObservingSite& site);
+
+// spotsOnFrame: separate spots on the trigger's frame, this one included.
+// earlierAtPixel: triggers within a pixel of it on the sensor earlier in the
+// session, reported as a fact. sharpness: the largest share of its light a
+// point of light can put in one pixel (item 3); none, and sharpness is not
+// tested.
+[[nodiscard]] SpotVerdict judgeSpot(const SpotCheck& check, int spotsOnFrame, int earlierAtPixel,
+    const SharpnessLimit& sharpness = {});
 
 // "sensor_hit", "moving_track", "strong" or "none", as event.txt records it.
 [[nodiscard]] QString spotLabelName(SpotLabel label);

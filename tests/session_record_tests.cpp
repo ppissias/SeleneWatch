@@ -50,6 +50,15 @@ using namespace std::chrono;
 
 constexpr uint64_t kGiB = uint64_t{1024} * 1024 * 1024;
 
+// A sharpness limit taken from tonight's width, as a share of the light.
+SharpnessLimit widthLimit(double share)
+{
+    SharpnessLimit limit;
+    limit.share = share;
+    limit.widthKnown = true;
+    return limit;
+}
+
 system_clock::time_point timeOf(uint64_t index)
 {
     return system_clock::time_point{} + seconds{1'790'000'000} + milliseconds{static_cast<int64_t>(index) * 33};
@@ -774,8 +783,25 @@ void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
     QCOMPARE(verdict.label, SpotLabel::Strong);
     QVERIFY2(verdict.facts.contains("3 consecutive frames") && verdict.facts.contains("fading"), qPrintable(verdict.facts));
     QVERIFY(verdict.facts.contains("sharpness not tested"));
-    // The same, at a sensor pixel that fired before, is not marked strong.
-    QCOMPARE(judgeSpot(check, 1, 1).label, SpotLabel::None);
+    QCOMPARE(check.saturatedPixels, 0);
+    QVERIFY(!verdict.facts.contains("full scale"));
+    // Feature-92: the same at a sensor pixel that fired before keeps its
+    // label; the repeat is reported.
+    verdict = judgeSpot(check, 1, 1);
+    QCOMPARE(verdict.label, SpotLabel::Strong);
+    QVERIFY2(verdict.facts.contains("the same sensor pixel fired 1 time earlier"), qPrintable(verdict.facts));
+    // Brightest on its second frame (it began late in the first): strong.
+    frames = clip({{20, 30, 20, 60}, {21, 30, 20, 120}, {22, 30, 20, 40}});
+    check = checkSpot(frames, 120, 30, 20);
+    QCOMPARE(check.framesLit, 3);
+    QCOMPARE(judgeSpot(check, 1, 0).label, SpotLabel::Strong);
+    // Light that rises over several frames, as seeing brings it: not strong.
+    frames = clip({{18, 30, 20, 40}, {19, 30, 20, 60}, {20, 30, 20, 90}, {21, 30, 20, 120}, {22, 30, 20, 60}});
+    check = checkSpot(frames, 120, 30, 20);
+    QVERIFY2(check.framesLit >= 4, qPrintable(QString::number(check.framesLit)));
+    verdict = judgeSpot(check, 1, 0);
+    QCOMPARE(verdict.label, SpotLabel::None);
+    QVERIFY2(verdict.facts.contains("brightening over 3 frames before its peak"), qPrintable(verdict.facts));
 
     // One frame, a point of light: a candidate, with no label.
     frames = clip({{20, 30, 20, 120}});
@@ -784,19 +810,41 @@ void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
     verdict = judgeSpot(check, 1, 0);
     QCOMPARE(verdict.label, SpotLabel::None);
     QVERIFY(verdict.facts.startsWith("one frame above the box threshold"));
-    // ... labelled with a second spot on the frame, a repeat pixel, or once
-    // tonight's width says no point of light is that sharp.
-    QCOMPARE(judgeSpot(check, 2, 0).label, SpotLabel::SensorHit);
-    QCOMPARE(judgeSpot(check, 1, 2).label, SpotLabel::SensorHit);
-    QVERIFY(judgeSpot(check, 1, 2).facts.contains("fired 2 times earlier"));
-    QCOMPARE(judgeSpot(check, 1, 0, 0.5).label, SpotLabel::None);
+    // Feature-92: a second spot on the frame or a repeat pixel is reported,
+    // and is no reason by itself; neither is a width it fits within.
+    verdict = judgeSpot(check, 2, 2);
+    QCOMPARE(verdict.label, SpotLabel::None);
+    QVERIFY2(verdict.facts.contains("2 separate spots on the same frame")
+        && verdict.facts.contains("fired 2 times earlier"), qPrintable(verdict.facts));
+    QCOMPARE(judgeSpot(check, 1, 0, widthLimit(0.5)).label, SpotLabel::None);
+    // With no width and no optics, a point of light is at least 1 px wide.
+    ObservingSite site;
+    const SharpnessLimit onePixel = sharpnessLimit({}, site);
+    QVERIFY(onePixel.share && !onePixel.widthKnown && !onePixel.diffraction);
+    QVERIFY(std::abs(*onePixel.share - 0.580) < 0.005);
+    verdict = judgeSpot(check, 1, 0, onePixel);
+    QCOMPARE(verdict.label, SpotLabel::None);
+    QVERIFY2(verdict.facts.contains("no sharper than a point of light 1 px wide (no seeing width)"), qPrintable(verdict.facts));
 
-    // A single bright pixel: sharper than the blurred point.
+    // A single bright pixel: sharper than the blurred point, and than any
+    // point of light 1 px wide.
     frames = clip({});
     std::const_pointer_cast<Frame>(frames[20])->data[20 * 64 + 30] = 200;
     check = checkSpot(frames, 120, 30, 20);
     QVERIFY2(check.peakShare > 0.6, qPrintable(QString::number(check.peakShare)));
-    QCOMPARE(judgeSpot(check, 1, 0, 0.35).label, SpotLabel::SensorHit);
+    QCOMPARE(judgeSpot(check, 1, 0, widthLimit(0.35)).label, SpotLabel::SensorHit);
+    verdict = judgeSpot(check, 2, 0, onePixel);
+    QCOMPARE(verdict.label, SpotLabel::SensorHit);
+    QVERIFY2(verdict.facts.contains("sharper than any point of light 1 px wide or more (at most 58% in one pixel"),
+        qPrintable(verdict.facts));
+    // Without a sharpness test, a second spot alone is no sensor hit.
+    QCOMPARE(judgeSpot(check, 2, 1).label, SpotLabel::None);
+    // Full scale is counted, and reported.
+    std::const_pointer_cast<Frame>(frames[20])->data[20 * 64 + 30] = 255;
+    std::const_pointer_cast<Frame>(frames[20])->data[20 * 64 + 31] = 255;
+    check = checkSpot(frames, 120, 30, 20);
+    QCOMPARE(check.saturatedPixels, 2);
+    QVERIFY(judgeSpot(check, 1, 0, onePixel).facts.contains("2 pixels at full scale"));
 
     // A streak on one frame.
     frames = clip({{20, 30, 20, 90}}, true);
@@ -808,27 +856,33 @@ void SessionRecordTest::aSpotIsMeasuredOnTheFramesAroundIt()
     // single hot pixel is sharper than one can be.
     QVERIFY(std::abs(sharpestShare(2.0) - 0.198) < 0.005);
     QVERIFY(std::abs(sharpestShare(1.0) - 0.580) < 0.005);
-    ObservingSite site;
-    QVERIFY(!sharpnessLimit({}, site).share);
     const SharpnessLimit typed = sharpnessLimit({2.0, "typed", "2.0 arcsec at 1.00 arcsec per pixel"}, site);
-    QVERIFY(typed.share && !typed.diffraction);
+    QVERIFY(typed.share && !typed.diffraction && typed.widthKnown);
     QCOMPARE(typed.fwhmPixels, kWidthAllowance * 2.0);
     // 200 mm at 2000 mm with 2.9 um pixels: 0.30" per pixel, and diffraction
     // (0.53") is 1.78 px, wider than 0.7 x 2 px.
     site.apertureMm = 200; site.focalLengthMm = 2000; site.pixelSizeUm = 2.9;
     QVERIFY(std::abs(*diffractionPixels(site) - 1.776) < 0.01);
     const SharpnessLimit floor = sharpnessLimit({2.0, "typed", ""}, site);
-    QVERIFY(floor.diffraction && std::abs(floor.fwhmPixels - 1.776) < 0.01);
+    QVERIFY(floor.diffraction && floor.widthKnown && std::abs(floor.fwhmPixels - 1.776) < 0.01);
+    // Feature-92: with no width, the optics alone set the limit.
+    const SharpnessLimit optics = sharpnessLimit({}, site);
+    QVERIFY(optics.diffraction && !optics.widthKnown && std::abs(optics.fwhmPixels - 1.776) < 0.01);
     frames = clip({{20, 30, 20, 120}});
     check = checkSpot(frames, 120, 30, 20);
-    verdict = judgeSpot(check, 1, 0, typed.share);
+    verdict = judgeSpot(check, 1, 0, typed);
     QCOMPARE(verdict.label, SpotLabel::None);
     QVERIFY2(verdict.facts.contains("no sharper than a point of light tonight"), qPrintable(verdict.facts));
+    QVERIFY2(judgeSpot(check, 1, 0, optics).facts.contains("no sharper than the telescope's focus allows (no seeing width)"),
+        qPrintable(judgeSpot(check, 1, 0, optics).facts));
     frames = clip({});
     std::const_pointer_cast<Frame>(frames[20])->data[20 * 64 + 30] = 200;
-    verdict = judgeSpot(checkSpot(frames, 120, 30, 20), 1, 0, typed.share);
+    verdict = judgeSpot(checkSpot(frames, 120, 30, 20), 1, 0, typed);
     QCOMPARE(verdict.label, SpotLabel::SensorHit);
     QVERIFY2(verdict.facts.contains("sharper than a point of light tonight (at most"), qPrintable(verdict.facts));
+    verdict = judgeSpot(checkSpot(frames, 120, 30, 20), 1, 0, optics);
+    QCOMPARE(verdict.label, SpotLabel::SensorHit);
+    QVERIFY2(verdict.facts.contains("sharper than the telescope can focus a point of light"), qPrintable(verdict.facts));
 
     // Next to glare above the ceiling: measured, and not marked strong.
     frames = clip({{20, 30, 20, 120}, {21, 30, 20, 80}, {22, 30, 20, 40}});
@@ -927,7 +981,7 @@ void SessionRecordTest::injectedFlashesByTheGlareAreNeverSensorHits()
                     // Measured as the event writer does, with tonight's width.
                     const SpotCheck check = checkSpot(frames, trigger->frameIndex, trigger->peakX, trigger->peakY, 0.2);
                     QVERIFY2(check.measured, qPrintable(what + ": " + check.unmeasured));
-                    const SpotVerdict verdict = judgeSpot(check, 1, 0, sharpestShare(kWidthAllowance * fwhm));
+                    const SpotVerdict verdict = judgeSpot(check, 1, 0, widthLimit(sharpestShare(kWidthAllowance * fwhm)));
                     QVERIFY2(verdict.label != SpotLabel::SensorHit, qPrintable(what + ": " + verdict.facts));
                     const bool strong = lit >= 2 && distance > kGlareMarginPixels;
                     QVERIFY2((verdict.label == SpotLabel::Strong) == strong, qPrintable(what + ": " + verdict.facts));

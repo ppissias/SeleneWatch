@@ -176,3 +176,24 @@ struct ClipSpan
 // are the clips' own descriptions, in order; one member is returned as it is.
 [[nodiscard]] ClipDescription describeEvent(const std::vector<ClipSpan>& clips,
     const std::vector<ClipDescription>& members, std::optional<double> arcsecPerPixel = {});
+
+// Feature-92, on the Moon: three or more triggers anywhere in one watch, in
+// separate clips or among unrelated flashes of one clip, that lie on one
+// straight line and advance along it at a steady speed (Feature-79's lunar
+// rules), each within 10 s of the next. A satellite that glints now and then
+// does this, and so does anything crossing that is seen only at moments.
+// The clip fit (describeClip) finds such a line only when it carries most of
+// that clip's triggers, so the answer depended on where clips were cut.
+struct TriggerLine
+{
+    // Indices into the triggers given, in time order.
+    std::vector<size_t> members;
+    // What was measured: how many, where, how fast, how far apart in time,
+    // and whether the detector saw anything on the line between them.
+    QString facts;
+};
+// patches: what the detector passed in the recorded frames, from every clip
+// of the watch, to tell light seen only at moments from a crossing it
+// followed. Watches of more than 5000 triggers are not searched.
+[[nodiscard]] std::vector<TriggerLine> triggerLines(const std::vector<TriggerPoint>& triggers,
+    const std::vector<PatchPoint>& patches = {}, std::optional<double> arcsecPerPixel = {});

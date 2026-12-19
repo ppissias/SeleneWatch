@@ -113,6 +113,7 @@ article .info{padding:12px 16px 14px;min-width:0}.row h3{margin:0}.row{gap:10px}
 .gifToggle{cursor:pointer;font-size:.82rem;padding:2px 8px;white-space:nowrap}.gifToggle[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
 .tag{border:1px solid var(--line);padding:2px 6px;border-radius:4px;font-size:.8rem}summary{cursor:pointer}details{margin:10px 0}li{overflow-wrap:anywhere}
 .tagline{margin:4px 0 6px}.evline{margin:6px 0 8px;font-size:.9rem;color:var(--muted)}
+.verdicts{margin:4px 0 6px;font-size:.86rem;line-height:1.45}.flashFilters button small{opacity:.8;font-size:.78em}
 .cardActions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:.88rem}
 .detailsBtn{background:var(--accent);color:var(--bg)!important;border-radius:6px;padding:4px 12px;font-weight:700;text-decoration:none}
 .evnav{display:flex;flex-wrap:wrap;gap:18px;align-items:center;padding:10px 0;margin:0 0 14px;border-bottom:1px solid var(--line)}

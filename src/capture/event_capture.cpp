@@ -88,6 +88,20 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
     const bool firing = detector_.firing();
     if (!detector_.candidates().empty())
     {
+        // Feature-92: on the Moon, a flash first seen on the frame that fills
+        // the open clip starts the next clip, whose history holds this frame
+        // and which goes on to the frames after it. Left in the full clip it
+        // was the clip's last frame, so its spot check saw nothing after it,
+        // and the next clip carried it again as a continuation.
+        std::optional<std::chrono::system_clock::time_point> continuesFrom;
+        bool carryManual = false;
+        if (collecting_ && captureSettings_.target != Target::Sky)
+            if (const std::string full = fullReason(*frame, frame->data.capacity()); !full.empty())
+            {
+                if (clip_.triggers.front().timestampKnown) continuesFrom = clip_.triggers.front().triggerTime;
+                carryManual = manualTailOpen(*frame);
+                handOff(full);
+            }
         // A new clip takes the current frame from the ring. An open clip appends it here.
         const bool starting = !collecting_;
         if (collecting_)
@@ -104,6 +118,8 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
                 clip_.triggers.push_back(trigger);
             if (onCandidate_) onCandidate_();
         }
+        if (continuesFrom) clip_.continuesClipTriggeredAt = *continuesFrom;
+        if (carryManual) clip_.triggers.push_back(manualContinuation(*frame));
     }
     else if (collecting_)
     {
@@ -117,18 +133,17 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
         if (detector_.summary().newlyReleased) clip_.releases.push_back({frame->frameIndex, frame->timestamp, frame->timestampKnown});
         if (firing) lastFiringTime_ = frame->intervalTime();
         const double quiet = std::chrono::duration<double>(frame->intervalTime() - lastFiringTime_).count();
-        const double after = std::chrono::duration<double>(frame->intervalTime() - clip_.triggers.front().intervalTime).count();
         if (quiet >= captureSettings_.postSeconds) handOff("post-event interval complete");
-        else if (after >= captureSettings_.maxPostSeconds || clip_.payloadBytes >= maxClipBytes_)
+        else if (const std::string full = fullReason(*frame, 0); !full.empty())
         {
-            const bool manualTail = manualTail_ && std::chrono::duration<double>(frame->intervalTime()-manualTail_->intervalTime).count()<captureSettings_.postSeconds;
+            const bool manualTail = manualTailOpen(*frame);
             const auto previous = clip_.triggers.front().triggerTime;
             const bool previousTimeKnown = clip_.triggers.front().timestampKnown;
             // On the Moon each clip of a long event starts with its own
             // history, so it stands on its own. In Sky mode an aircraft can
             // stay for minutes, so the next clip starts after this one.
             const bool withHistory = captureSettings_.target != Target::Sky;
-            handOff(after >= captureSettings_.maxPostSeconds ? "maximum post-event interval" : "clip memory allowance");
+            handOff(full);
             if (firing)
             {
                 beginClip(currentTrigger(detector_.summary(), *frame, true), withHistory);
@@ -138,11 +153,7 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
             if (manualTail)
             {
                 // Preserve the original manual request as collection continues in the next clip.
-                auto continuation=*manualTail_;
-                continuation.continuesPreviousClip=true;
-                continuation.triggerFrameIndex=frame->frameIndex; continuation.triggerTime=frame->timestamp;
-                continuation.timestampKnown = frame->timestampKnown;
-                continuation.intervalTime = frame->intervalTime();
+                const ClipTrigger continuation = manualContinuation(*frame);
                 if (collecting_) clip_.triggers.push_back(continuation);
                 else
                 {
@@ -242,6 +253,31 @@ ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, const
     trigger.limbUnchecked = measured.limbUnchecked;
     trigger.patchSearchLimited = measured.patchSearchLimited;
     return trigger;
+}
+
+std::string EventCapture::fullReason(const Frame& frame, size_t addedBytes) const
+{
+    const double after = std::chrono::duration<double>(frame.intervalTime() - clip_.triggers.front().intervalTime).count();
+    if (after >= captureSettings_.maxPostSeconds) return "maximum post-event interval";
+    if (clip_.payloadBytes + addedBytes >= maxClipBytes_) return "clip memory allowance";
+    return {};
+}
+
+bool EventCapture::manualTailOpen(const Frame& frame) const
+{
+    return manualTail_
+        && std::chrono::duration<double>(frame.intervalTime() - manualTail_->intervalTime).count() < captureSettings_.postSeconds;
+}
+
+ClipTrigger EventCapture::manualContinuation(const Frame& frame) const
+{
+    ClipTrigger continuation = *manualTail_;
+    continuation.continuesPreviousClip = true;
+    continuation.triggerFrameIndex = frame.frameIndex;
+    continuation.triggerTime = frame.timestamp;
+    continuation.timestampKnown = frame.timestampKnown;
+    continuation.intervalTime = frame.intervalTime();
+    return continuation;
 }
 
 void EventCapture::handOff(std::string reason)

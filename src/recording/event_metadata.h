@@ -14,6 +14,9 @@ struct Clip
     std::vector<uint64_t> frameIndices;
     QStringList triggers;
     QStringList spotLabels; // One per trigger, after fitting the whole event.
+    // Feature-92: one per trigger, when the report moved it onto a line of
+    // triggers across the watch: that line's facts.
+    QStringList spotNotes;
     // Feature-75: the detector's patch lines, when the clip has them.
     QStringList patches;
     // Feature-86: the frame ledger's count and first time, even when the
