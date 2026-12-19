@@ -1,6 +1,7 @@
 #include "ui/plate_solve_dialog.h"
 #include "settings/plate_solve_settings.h"
 #include "display/preview_image.h"
+#include "ui/widgets/control_help.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QEventLoop>
@@ -19,7 +20,7 @@ PlateSolveDialog::PlateSolveDialog(Input input, const PlateSolveSettings& settin
     : QDialog(parent), input_(std::move(input))
 {
     setWindowTitle("Test plate solving");
-    setMinimumWidth(520);
+    setMinimumWidth(560);
     auto* layout = new QVBoxLayout(this);
     options_.solver = settings.useWatney ? StarSolver::Watney : StarSolver::Astap;
     options_.executable = settings.useWatney ? settings.watney : settings.astap;
@@ -34,52 +35,85 @@ PlateSolveDialog::PlateSolveDialog(Input input, const PlateSolveSettings& settin
     info->setWordWrap(true);
     layout->addWidget(info);
     auto* form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     layout->addLayout(form);
     height_ = new QDoubleSpinBox;
+    height_->setObjectName("testFieldHeight");
     height_->setDecimals(4);
     height_->setRange(0, 179);
     height_->setSuffix("°");
     height_->setSpecialValueText("Unknown — blind search");
     height_->setValue(input_.heightDeg);
-    height_->setToolTip("Height of this frame in degrees. Check the focal length and binned pixel size in Site and instrument.");
+    height_->setToolTip("Height of this frame in degrees. Check the focal length and binned pixel size in Site and instrument. "
+        "Zero lets the solver search its own range; Watney needs an estimated height for a nearby search.");
     form->addRow("Field height", height_);
     full_ = new QCheckBox("Use full resolution in ASTAP");
     full_->setObjectName("testFullResolution");
-    full_->setToolTip("Prevent ASTAP from grouping pixels. Try this for a small field.");
+    full_->setToolTip("For fields under 0.2° high, prevent ASTAP from grouping pixels so small stars are not lost. "
+        "The camera's binning and saved settings are unchanged. Automatically ticked for small fields when it is on in Settings.");
     auto updateFull = [this, enabled = settings.fullResolutionForNarrow] {
         full_->setChecked(enabled && height_->value() > 0 && height_->value() < 0.2);
     };
     updateFull();
     connect(height_, &QDoubleSpinBox::valueChanged, this, updateFull);
-    if (!settings.useWatney || settings.fallback) form->addRow(full_);
-    else { full_->setParent(this); full_->hide(); }
+    auto optionRow = [](QCheckBox* box, QWidget* owner) {
+        auto* row = new QHBoxLayout;
+        row->addWidget(box);
+        row->addWidget(makeHelpIcon(box, owner));
+        row->addStretch();
+        return row;
+    };
+    if (!settings.useWatney || settings.fallback)
+        form->addRow(optionRow(full_, this));
+    else
+    {
+        full_->setParent(this);
+        full_->hide();
+    }
     auto* advanced = new QToolButton;
+    advanced->setObjectName("testAdvanced");
     advanced->setText("Advanced");
     advanced->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     advanced->setArrowType(Qt::RightArrow);
     advanced->setCheckable(true);
-    form->addRow(advanced);
+    advanced->setToolTip("Show an approximate J2000 position for a difficult field, or a blind search. "
+        "These options apply to this test only; saved defaults are in Settings → Configure plate solving….");
+    auto* advancedRow = new QHBoxLayout;
+    advancedRow->addWidget(advanced);
+    advancedRow->addWidget(makeHelpIcon(advanced, this));
+    advancedRow->addStretch();
+    form->addRow(advancedRow);
     auto* manual = new QWidget;
     auto* fields = new QFormLayout(manual);
     fields->setContentsMargins(0, 0, 0, 0);
+    fields->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     nearby_ = new QCheckBox("Search within 3° of a J2000 position");
+    nearby_->setObjectName("testNearbySearch");
+    nearby_->setToolTip("Try to match the stars near the approximate centre entered below, within 3° of it. "
+        "Use it when you already know roughly where the camera points. Clear it to search blind.");
     ra_ = new QDoubleSpinBox;
-    dec_ = new QDoubleSpinBox;
-    auto* position = new QHBoxLayout;
-    for (auto* box : {ra_, dec_})
-    {
-        box->setDecimals(4);
-        box->setSuffix("°");
-        box->setEnabled(false);
-        connect(nearby_, &QCheckBox::toggled, box, &QWidget::setEnabled);
-        position->addWidget(box);
-    }
+    ra_->setObjectName("testRaDegrees");
+    ra_->setDecimals(4);
+    ra_->setSuffix("°");
     ra_->setRange(0, 359.9999);
-    ra_->setPrefix("RA ");
+    ra_->setEnabled(false);
+    ra_->setToolTip("Approximate right ascension of the field centre in J2000 degrees, from 0 to 360. "
+        "Multiply hours by 15 to get degrees.");
+    dec_ = new QDoubleSpinBox;
+    dec_->setObjectName("testDecDegrees");
+    dec_->setDecimals(4);
+    dec_->setSuffix("°");
     dec_->setRange(-90, 90);
-    dec_->setPrefix("Dec ");
-    fields->addRow(nearby_);
-    fields->addRow("Centre in degrees", position);
+    dec_->setEnabled(false);
+    dec_->setToolTip("Approximate declination of the field centre in J2000 degrees, from −90 to +90. "
+        "Positive is north, negative is south.");
+    connect(nearby_, &QCheckBox::toggled, this, [this](bool on) {
+        ra_->setEnabled(on);
+        dec_->setEnabled(on);
+    });
+    fields->addRow(optionRow(nearby_, manual));
+    fields->addRow("RA (J2000)", ra_);
+    fields->addRow("Dec (J2000)", dec_);
     form->addRow(manual);
     manual->hide();
     connect(advanced, &QToolButton::toggled, this, [=, this](bool open) {
@@ -91,23 +125,28 @@ PlateSolveDialog::PlateSolveDialog(Input input, const PlateSolveSettings& settin
     automatic_ = new QCheckBox("Find exposure automatically");
     automatic_->setObjectName("findStarExposure");
     automatic_->setEnabled(input_.exposure.maximum > 0);
-    automatic_->setToolTip("For a live camera only. Tries up to six exposure changes, then restores the original exposure. Gain and crop stay fixed.");
+    automatic_->setToolTip("For a live camera only. If the frame has too few stars, tries longer exposures; if the background "
+        "is bright or too many pixels saturate, tries shorter ones, up to six changes and no longer than Longest trial. "
+        "Gain and crop stay fixed. The original exposure is restored afterwards.");
     limit_ = new QDoubleSpinBox;
+    limit_->setObjectName("testLongestTrial");
     limit_->setRange(0.01, 30);
     limit_->setSuffix(" s");
     limit_->setValue(settings.longestSeconds);
     automatic_->setChecked(settings.automaticExposure && automatic_->isEnabled());
     limit_->setEnabled(automatic_->isChecked());
     connect(automatic_, &QCheckBox::toggled, limit_, &QWidget::setEnabled);
-    form->addRow(automatic_);
+    form->addRow(optionRow(automatic_, this));
+    limit_->setToolTip("Longest exposure automatic trials may try, from 0.01 to 30 s, within the camera's own limits. "
+        "Longer exposures can reveal fainter stars but take longer to settle.");
     form->addRow("Longest trial", limit_);
     auto* exposureHelp = new QLabel(automatic_->isEnabled()
         ? "Automatic trials change only exposure. The original exposure is restored after the test."
         : "Automatic trials require a live camera with adjustable exposure and a readback up to 30 s.");
     exposureHelp->setWordWrap(true);
     form->addRow(exposureHelp);
-    limit_->setToolTip("Longest trial exposure, subject to camera limits.");
     progress_ = new QLabel("Use a focused star field. If few stars are visible, try the full sensor.");
+    progress_->setObjectName("plateSolveProgress");
     result_ = new QLabel;
     result_->setObjectName("plateSolveResult");
     result_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -124,9 +163,15 @@ PlateSolveDialog::PlateSolveDialog(Input input, const PlateSolveSettings& settin
     solve_ = new QPushButton("Test solve");
     solve_->setObjectName("testSolve");
     solve_->setDefault(true);
+    solve_->setToolTip("Check the current Preview frame with the selected local solver. The frame goes to a temporary local file; "
+        "nothing is sent to the mount or uploaded.");
+    auto* solveHelp = makeHelpIcon(solve_, this);
     auto* close = new QPushButton("Close");
+    close->setToolTip("Close this window without changing saved settings.");
     buttons->addWidget(solve_);
+    buttons->addWidget(solveHelp);
     buttons->addWidget(close);
+    installControlHelp(this);
     timer_ = new QTimer(this);
     connect(timer_, &QTimer::timeout, this, &PlateSolveDialog::poll);
     connect(close, &QPushButton::clicked, this, &PlateSolveDialog::reject);
@@ -139,6 +184,7 @@ PlateSolveDialog::PlateSolveDialog(Input input, const PlateSolveSettings& settin
         setWindowTitle("Polar alignment · Solving a live frame");
         for (int i = 0; i < form->rowCount(); ++i) form->setRowVisible(i, false);
         close->hide();
+        solveHelp->hide();
         solve_->setDefault(false);
         solve_->setAutoDefault(false);
         solve_->setEnabled(false);
@@ -153,7 +199,6 @@ PlateSolveDialog::PlateSolveDialog(Input input, const PlateSolveSettings& settin
         });
     }
 }
-
 PlateSolveDialog::~PlateSolveDialog()
 {
     cancel_ = true;

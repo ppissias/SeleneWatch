@@ -158,7 +158,9 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 
 #### Polar alignment assistant
 
-Click **Polar alignment** in the top **Tools** bar or choose **Session → Polar alignment…**. The **Polar alignment assistant** helps you point your mount's polar axis at the celestial pole. SeleneWatch measures how far off the axis is and guides your adjustments with the altitude and azimuth knobs.
+**Polar alignment assistant (under development).** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** are disabled in this release and show an under-development tooltip, so this window cannot be opened yet. The section below describes the assistant as built for a later release.
+
+The **Polar alignment assistant** helps you point your mount's polar axis at the celestial pole. SeleneWatch measures how far off the axis is and guides your adjustments with the altitude and azimuth knobs.
 
 **How it works.** SeleneWatch plate-solves star fields at three positions of the right ascension (RA) axis. It does not time star drift, and the pole itself may be hidden behind a wall. Click **How it works** to see the same five steps as pictures. **Back** and **Next** move between them, and **Play** animates them in turn.
 
@@ -310,7 +312,7 @@ After the last view the window **Polar alignment · Adjust the knobs** opens. Th
 
 #### Plate solve a star field
 
-Click **ⓘ** beside a setting in **Configure plate solving…** or **Polar alignment** for guidance. You can also point at the control to see the same explanation.
+Click **ⓘ** beside a setting in **Configure plate solving…** (or in **Polar alignment** when the assistant is enabled) for guidance. You can also point at the control to see the same explanation.
 
 Identify where the camera points by matching stars in one Preview frame with a catalogue on your computer. This works on a star field, including one in a recording. For a close-up of the Moon use Lunar Atlas. This test sends no commands to the mount.
 

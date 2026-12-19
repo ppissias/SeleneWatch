@@ -13,14 +13,18 @@
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
 #include <QtGui/QAction>
+#include <QtGui/QHelpEvent>
 #include <QtGui/QFontDatabase>
 #include <QtTest/QTest>
+#include <QtWidgets/QAbstractButton>
+#include <QtWidgets/QAbstractSpinBox>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QToolButton>
+#include <QtWidgets/QToolTip>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
@@ -246,6 +250,51 @@ private slots:
         QVERIFY(solveStarField(testFrame(), options, {}, cancel).message.contains("Cancelled"));
     }
 
+    void testDialogHelpAndLayout()
+    {
+        PlateSolveSettings settings;
+        settings.astap = QCoreApplication::applicationFilePath();
+        settings.automaticExposure = true;
+        PlateSolveDialog dialog({0.096, "Live camera", {0.01, 0.001, 0.04}, [] { return true; },
+            [](double) {}}, settings, nullptr);
+        dialog.show();
+        QApplication::processEvents();
+        auto* advanced = dialog.findChild<QToolButton*>("testAdvanced");
+        QVERIFY(advanced && !advanced->toolTip().isEmpty());
+        advanced->click();
+        QApplication::processEvents();
+        QVERIFY(advanced->isChecked());
+        if (qEnvironmentVariableIsSet("SELENEWATCH_SOLVE_ADVANCED_SCREENSHOT"))
+            dialog.grab().save(qEnvironmentVariable("SELENEWATCH_SOLVE_ADVANCED_SCREENSHOT"));
+        QVERIFY(dialog.width() >= dialog.minimumSizeHint().width());
+        for (QWidget* widget : dialog.findChildren<QWidget*>())
+        {
+            if (!widget->isVisible() || widget->objectName().startsWith("qt_")) continue;
+            const bool control = qobject_cast<QAbstractButton*>(widget) || qobject_cast<QAbstractSpinBox*>(widget);
+            if (!control) continue;
+            const QString name = widget->objectName();
+            QVERIFY2(!widget->toolTip().isEmpty() && widget->whatsThis() == widget->toolTip(), qPrintable(name));
+            QVERIFY2(widget->width() >= widget->minimumSizeHint().width(), qPrintable(name));
+            const QPoint right = widget->mapTo(&dialog, QPoint(widget->width() - 1, 0));
+            QVERIFY2(right.x() < dialog.width(), qPrintable(name));
+        }
+        auto hasHelp = [&](const QString& prefix) {
+            for (QLabel* label : dialog.findChildren<QLabel*>())
+                if (label->isVisible() && label->text().startsWith(prefix) && label->text().contains("ⓘ")) return true;
+            return false;
+        };
+        QVERIFY(hasHelp("Field height"));
+        QVERIFY(hasHelp("Longest trial"));
+        QVERIFY(hasHelp("RA (J2000)"));
+        QVERIFY(hasHelp("Dec (J2000)"));
+        QVERIFY(dialog.findChild<QCheckBox*>("testNearbySearch")->toolTip().contains("3°"));
+        QVERIFY(dialog.findChild<QDoubleSpinBox*>("testRaDegrees")->toolTip().contains("15"));
+        QVERIFY(dialog.findChild<QDoubleSpinBox*>("testDecDegrees")->toolTip().contains("north"));
+        QVERIFY(dialog.findChild<QCheckBox*>("findStarExposure")->toolTip().contains("restored"));
+        QVERIFY(dialog.findChild<QDoubleSpinBox*>("testLongestTrial")->toolTip().contains("Longest exposure"));
+        dialog.reject();
+    }
+
     void automaticRestores_data()
     {
         QTest::addColumn<bool>("cancel");
@@ -416,6 +465,24 @@ private slots:
         poll.start(40);
         auto* button = window.findChild<QToolButton*>("toolPolarButton");
         QVERIFY(button && button->isVisible() && !button->icon().isNull());
+        if (!kPolarAlignmentEnabled)
+        {
+            auto* action = window.findChild<QAction*>("polarAlignmentAction");
+            QVERIFY(action && !action->isEnabled() && action->toolTip().contains("under development"));
+            QVERIFY(!button->isEnabled() && button->toolTip().contains("under development"));
+            const QPoint centre = button->rect().center();
+            QHelpEvent help(QEvent::ToolTip, centre, button->mapToGlobal(centre));
+            QApplication::sendEvent(button, &help);
+            QVERIFY2(QToolTip::text().contains("under development"), qPrintable(QToolTip::text()));
+            QToolTip::hideText();
+            button->click();
+            action->trigger();
+            QTest::qWait(100);
+            QVERIFY(!opened);
+            poll.stop();
+            window.findChild<QPushButton*>("stopButton")->click();
+            return;
+        }
         button->click();
         poll.stop();
         QVERIFY(opened && equipment);

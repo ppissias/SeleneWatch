@@ -559,10 +559,13 @@ void MainWindow::arrangeTopControls()
     toolGuidingButton_ = makeToolBtn("Guiding", "toolGuidingButton",
         "Open or hide the floating Feature lock & Guiding instrument window (Moon & planets; can also be docked by dragging).");
     toolPolarButton_ = makeToolBtn("Polar alignment", "toolPolarButton",
-        "Polar alignment assistant: check the camera, plate solver and mount, mark obstructions, "
-        "plan three views and turn the knobs until the mount's axis points at the pole.");
+        kPolarAlignmentEnabled
+            ? "Polar alignment assistant: check the camera, plate solver and mount, mark obstructions, "
+              "plan three views and turn the knobs until the mount's axis points at the pole."
+            : kPolarAlignmentDisabledTip);
     toolPolarButton_->setCheckable(false);
     toolPolarButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toolPolarButton_->setEnabled(kPolarAlignmentEnabled);
     connect(toolPolarButton_,&QToolButton::clicked,this,&MainWindow::openPolarAlignment);
     toolDisplayButton_ = makeToolBtn("Display", "toolDisplayButton",
         "Open or hide the floating live Display stretch window (screen only; raw recordings and detection are unchanged).");
@@ -2455,8 +2458,13 @@ void MainWindow::setupSessionMenu()
     }
 
     // During a session
+    sessionMenu->setToolTipsVisible(true);
     polarAction_ = sessionMenu->addAction(polarMark(),"Polar alignment…");
     polarAction_->setObjectName("polarAlignmentAction");
+    polarAction_->setToolTip(kPolarAlignmentEnabled
+        ? "Plan three star fields around your obstructions and align the mount's polar axis."
+        : kPolarAlignmentDisabledTip);
+    polarAction_->setEnabled(kPolarAlignmentEnabled);
     connect(polarAction_,&QAction::triggered,this,&MainWindow::openPolarAlignment);
     auto* schedule = sessionMenu->addAction("Schedule a recording…");
     schedule->setObjectName("scheduleAction");
@@ -2747,6 +2755,7 @@ void MainWindow::configurePlateSolving(QWidget* parent)
 
 void MainWindow::openPolarAlignment()
 {
+    if (!kPolarAlignmentEnabled) return;
     bool reopen;
     do
     {
