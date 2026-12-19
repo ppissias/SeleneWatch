@@ -134,6 +134,18 @@ With **Also watch for transits** enabled, you get a nightly report of crossings 
 
 Choose **Fixed camera** under **Target preset** for sunsets, moving clouds, or a landscape. The time-lapse keeps the camera framing and shows changes in light as the scene changes. [Time-lapse instructions](MANUAL.md#3-time-lapses-of-the-moon-and-the-planets)
 
+<p align="center">
+  <img src="docs/images/readme-saturn-titan.gif" alt="Animated test time-lapse of Saturn with Titan moving beside the rings" width="363">
+</p>
+
+*A short test time-lapse of Saturn with an 80 mm telescope (9 December 2026, real capture): 35 frames from 48 one-minute stacks over 47 minutes, with Titan moving beside the rings.*
+
+<p align="center">
+  <img src="docs/images/lunar-shadows-triptych.gif" alt="Animated triptych of lunar crater shadows moving across Purbach and Regiomontanus, Ptolemaeus, and Walther" width="522">
+</p>
+
+*Shadows move across lunar craters in a two-hour time-lapse near the terminator (16 December 2026, real capture): Purbach/Regiomontanus, Ptolemaeus and Walther. Each loop shows 86 frames from 114 one-minute stacks (15-second bursts, best 25% stacked).*
+
 After capture, open **Process time-lapse…** to re-align, sharpen, adjust brightness and colour, review dropped stacks on a quality graph, and export MP4, GIF, or lossless SER. An absolute quality filter with a draggable threshold line drops soft stacks, an exclusion zone keeps moving shadows out of auto multi-point alignment, and the automatic alignment points show their spacing and rectangle size on the preview. A histogram below the After preview follows the processed brightness as you stretch and sharpen. Each processing run has its own output folder.
 
 Zoom and draw a crop in the **After** preview to export a close-up at the size you see. **MP4 quality** offers **Medium**, **High** and **Very high**. [Time-lapse instructions](MANUAL.md#improving-it-afterwards)
@@ -200,6 +212,14 @@ Open a flash in the nightly report to see the marked trigger frame, its native-s
 
 *Sample data: the overview SeleneWatch saved for the same 17 March 2013 Mare Imbrium lunar impact flash (credit: NASA MSFC / NASA GSFC, `SVS 11806`, public domain). SeleneWatch detected the onset, tracked the flash across 12 frames (0.37 s, strongest rise 81.3 σ) in place, and built the crop strip showing the rise and cooling decay. The [user manual](MANUAL.md#5-impact-flashes-on-the-moons-dark-side) also shows a marked test-flash run.*
 
+<p align="center">
+  <img src="docs/images/readme-satellite-crossing-1.gif" alt="Animated real-camera clip of a bright satellite streak crossing the dark side of the Moon during a Flashes watch" width="360">
+  &nbsp;&nbsp;
+  <img src="docs/images/readme-satellite-crossing-2.gif" alt="Animated real-camera clip of a satellite crossing the dark earthshine beside the sunlit crescent during a Flashes watch" width="360">
+</p>
+
+*Not every moving light on the dark side is a flash: two unexpected satellite crossings seen while watching for lunar impact flashes (real captures). Neither is an impact flash.*
+
 ---
 
 ## Surface-feature and planetary guiding
@@ -227,10 +247,10 @@ Leaving the telescope running outside while you step indoors? Open **Session →
 From your phone's browser you can check what SeleneWatch is doing (Monitoring, Preview, or Time-lapse), when the session is scheduled to end, whether the feature lock and guiding hold, live frame rate, processing load and free disk space, the latest saved clip's crops, and a live preview snapshot. An undated replay is still usable, with relative timing and capture UTC marked unknown.
 
 <p align="center">
-  <img src="docs/images/phone-status.png" alt="SeleneWatch read-only status page on a phone showing live Monitoring status, session end time, event counts with the last clip's crops, guiding lock, camera and disk health, and a live preview snapshot" width="320">
+  <img src="docs/images/phone-status-live.png" alt="SeleneWatch read-only status page on a phone during a live Flashes watch, showing session state and scheduled end, event counts with the latest clip's crops, guiding lock, camera and disk health, and a live view" width="320">
 </p>
 
-*The read-only status page on a phone (shown here with sample data): live session state, scheduled end time, event counts with the latest clip's crops, guiding lock, camera and disk health, and a live preview.*
+*The read-only status page on a phone during a live Flashes watch (16 December 2026): live session state, scheduled end time, event counts with the latest saved clip's crops, guiding lock, camera and disk health, and the live view.*
 
 ---
 
