@@ -31,6 +31,11 @@ constexpr double kEarthRadiusKm = 6378.137;
 constexpr double kNearsideLonMin = -105.0;
 constexpr double kNearsideLonMax = 105.0;
 constexpr float kSlopeQuantScale = 4096.0f; // CV_16SC1 fixed-point slope scale (range +/-8.0, 0.00024 precision)
+// FLANN builds its randomized k-d trees from the thread's OpenCV random
+// generator, whose state depends on everything that ran on the thread before.
+// Seeding it before each match gives the same matches, and so the same
+// solution, for the same image on every run.
+constexpr int kMatchSeed = 0x5E1E4E;
 
 double norm360(double deg)
 {
@@ -953,6 +958,7 @@ try
                     continue;
 
                 std::vector<std::vector<cv::DMatch>> knn;
+                cv::setRNGSeed(kMatchSeed);
                 flann.knnMatch(desC, synDescriptors, knn, 2);
                 std::vector<cv::Point2f> ptsC, ptsS;
                 ptsC.reserve(knn.size());
@@ -1139,59 +1145,73 @@ try
     // the Sun's longitude (for a shaded match) and the sub-Earth libration, which
     // reaches +/-7.9 deg in longitude and +/-6.7 deg in latitude. A flat fit to a
     // (0, 0) template cannot absorb it: the limb zone lands up to a tenth of the
-    // radius off. Each step re-runs only the winning template size, camera scale,
-    // stretch and parity, and keeps a change only when the match improves.
-    bool refined = false;
+    // radius off. Each trial re-runs only the winning template size, camera scale,
+    // stretch and parity, and a change is kept only when the match improves.
+    //   1. The Sun's longitude, for a shaded match, in steps of 10 deg.
+    //   2. The libration at every point of a 3 deg grid over its range, the best
+    //      kept. Stepping one axis at a time stalled where a single step changed
+    //      the match too little, so a crescent fitted 3 deg short of the truth.
+    //   3. All three again in half steps, each while the match keeps improving.
     if (!hasGoodTime && best.valid && best.camImg)
     {
-        struct Axis
-        {
-            double LunarEphemeris::*field;
-            double limit; // 0 = wraps (Sun longitude)
-            double step;
-            bool shadedOnly;
+        constexpr double kMinGain = 0.004;
+        const auto trialAt = [&](const LunarEphemeris& eph) {
+            CandidateMatch trial;
+            tryPass(eph, best.synR, best.shaded, *best.camImg, {best.camScale},
+                best.path, best.variant, best.softFeatures, &trial, best.parity);
+            return trial;
         };
-        static constexpr Axis kAxes[] = {
-            {&LunarEphemeris::sunLonDeg, 0.0, 10.0, true},
-            {&LunarEphemeris::lat0Deg, 6.7, 3.0, false},
-            {&LunarEphemeris::lon0Deg, 7.9, 3.0, false},
-        };
-        for (int round = 0; round < 2 && !isCancelled(); ++round)
-        {
-            // A second, finer round only refines values the first one moved.
-            if (round == 1 && !refined)
-                break;
-            for (const Axis& axis : kAxes)
+        // Steps along one axis, in the first direction that improves, while it does.
+        const auto stepAxis = [&](double LunarEphemeris::*field, double limit, double step) {
+            for (int dir : {1, -1})
             {
-                if (axis.shadedOnly && !best.shaded)
-                    continue;
-                const double step = axis.step / (round + 1);
-                for (int dir : {1, -1})
+                bool moved = false;
+                while (!isCancelled())
                 {
-                    bool movedThisWay = false;
-                    while (!isCancelled())
-                    {
-                        LunarEphemeris eph = best.eph;
-                        double& value = eph.*axis.field;
-                        value += dir * step;
-                        if (axis.limit > 0.0 && std::abs(value) > axis.limit)
-                            break;
-                        if (axis.limit == 0.0)
-                            value = norm180(value);
-                        CandidateMatch trial;
-                        tryPass(eph, best.synR, best.shaded, *best.camImg, {best.camScale},
-                            best.path, best.variant, best.softFeatures, &trial, best.parity);
-                        if (!trial.valid || trial.score <= best.score + 0.004)
-                            break;
-                        best = trial;
-                        movedThisWay = true;
-                        refined = true;
-                    }
-                    if (movedThisWay)
+                    LunarEphemeris eph = best.eph;
+                    double& value = eph.*field;
+                    value += dir * step;
+                    if (limit > 0.0 && std::abs(value) > limit)
                         break;
+                    if (limit == 0.0)
+                        value = norm180(value);
+                    const CandidateMatch trial = trialAt(eph);
+                    if (!trial.valid || trial.score <= best.score + kMinGain)
+                        break;
+                    best = trial;
+                    moved = true;
                 }
+                if (moved)
+                    break;
             }
-        }
+        };
+
+        if (best.shaded)
+            stepAxis(&LunarEphemeris::sunLonDeg, 0.0, 10.0);
+
+        const LunarEphemeris start = best.eph;
+        CandidateMatch gridBest;
+        for (double lat = -6.0; lat <= 6.0 && !isCancelled(); lat += 3.0)
+            for (double lon = -6.0; lon <= 6.0 && !isCancelled(); lon += 3.0)
+            {
+                if (std::abs(lat - start.lat0Deg) < 0.1 && std::abs(lon - start.lon0Deg) < 0.1)
+                    continue;
+                LunarEphemeris eph = start;
+                eph.lat0Deg = lat;
+                eph.lon0Deg = lon;
+                const CandidateMatch trial = trialAt(eph);
+                if (trial.valid && (!gridBest.valid || trial.score > gridBest.score))
+                    gridBest = trial;
+            }
+        if (gridBest.valid && gridBest.score > best.score + kMinGain)
+            best = gridBest;
+
+        if (best.shaded && !isCancelled())
+            stepAxis(&LunarEphemeris::sunLonDeg, 0.0, 5.0);
+        if (!isCancelled())
+            stepAxis(&LunarEphemeris::lat0Deg, 6.7, 1.5);
+        if (!isCancelled())
+            stepAxis(&LunarEphemeris::lon0Deg, 7.9, 1.5);
     }
 
     if (isCancelled())
