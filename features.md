@@ -1107,6 +1107,18 @@ Illustrative numbers only. The comparison shows how uncertain each measurement i
 3. **Check my station** tests the clock, lunar solve and relay with the present camera settings. Offer **Share solved reports** and, separately, permission for automatic SkySolver uploads for this watch. Both start off. Show how to fix each failed check and let the observer retry or continue locally.
 4. Start Monitoring as usual. Recheck readiness after the camera reopens. Only a station that has opted in and passed the checks can publish. **Pause sharing** and **Leave group** remain available without stopping capture. Show outstanding work and allow a deliberate finish after Monitoring stops. Never carry consent or pending uploads into another night.
 
+### Choose how much work to take on
+
+Each observer chooses how to respond for this watch. The host cannot increase another station's workload. Show the choice beside each station so the group knows who can look for faint signals. Keep publishing one's own reports, sending early notices and returning check results as separate permissions.
+
+| Participation | On an early notice | On a complete solved report |
+| --- | --- | --- |
+| **Follow only** | Skip | Display the report |
+| **Compare my detections** (suggested starting choice for observers) | Skip, with no extra history or temporary holds | Compare against my own independent detections. No new search, solve or recording. **No matching trigger** says only what the detector recorded. |
+| **Recover supporting evidence** (opt in) | Hold a short interval if local limits allow | Compare my detections first. If needed, look for a fainter signal in the available frames and return the outcome with permission. |
+
+Deliver early notices only to stations accepting them. A complete report means the solved comparison record with time, coordinates, uncertainties and measurement details described below. Nobody has to download another station's raw video to perform a check. Allow a station to switch back to comparison only immediately. Release outstanding temporary holds and stop accepting new recovery work.
+
 ### Know when a station can report
 
 | Check | Before observing | During the watch |
@@ -1127,6 +1139,15 @@ Suppose North Ridge detects a flash at 21:14:08. Olive Grove receives an early n
 4. **Resolve or release.** Only a valid solved report from the same sender can complete its notice. Cancel on failed capture or solve where possible. Expire unfulfilled holds locally even if disconnected. Release them on leaving, revocation or a change of run. A solved report arriving first or alone can still use available history or existing recordings. Never substitute nearby frames for missing coverage.
 
 Protect local acquisition, detection and ordinary recording first. Reserve headroom for incoming frames and the writer. Shorten extra history or decline new holds before risking normal capture. Bound the analysis queue, disk use and write rate too. Show what could not be recovered and why. At 1920 × 1080, 30 fps and two bytes per pixel, 30 seconds of pixels alone require about 3.48 GiB. Measure the actual cost from the camera's buffers.
+
+### Keep a busy group within local limits
+
+The history duration and the time allowed for a reply serve different purposes. Try **30 seconds of rolling history** and **up to two minutes from first receipt** for the selected frames. These are pilot settings. A two-minute wait retains only the short interval around a trigger. Keep provisional data in memory only. If the full report never arrives, release the references automatically, even offline. Frames still needed by the ordinary ring, another hold or the writer remain available to their owners. No temporary SER files accumulate.
+
+- Set hard local limits before accepting work. As a starting experiment with five observers, allow one pending interval per partner and four in total, subject to a stricter shared byte limit. Count the bytes that will remain held as the ring advances, including any follow-up still to arrive. Reject an interval that cannot fit. Never silently raise the RAM ceiling.
+- Enforce per-station and group rates at the relay and again locally. Combine overlapping frame ranges while keeping each request's own deadline. Bound the total span so repeated near-duplicates cannot keep an interval alive indefinitely. Discard expired notices on reconnect. A noisy station can be muted without leaving the group.
+- Apply limits to solved reports too. Bound queued measurements, simultaneous solves, saved supporting bytes per night and disk write rate. Honour **Disk reserve**. Reuse an existing clip or one shared interval for several reports. Once a check finishes, release temporary references. By default save new raw clips only for qualifying support. Keep compact check results for negatives. Never evict saved evidence to admit new work.
+- If overloaded, continue comparing independent detections. Show, for example, **Recovery paused · 3 holds · 640 MiB · 7 skipped**. Count skips by reason. Answer a full report at most once per station with a consolidated result, subject to permission and rate limits. A skipped check is never a negative. Avoid broadcasting a reply to every provisional notice.
 
 ### Solve the earthlit Moon
 
@@ -1150,6 +1171,18 @@ Project the partner's lunar coordinates into the local frames. Set the search re
 Save a short lossless supporting clip locally when the measurement qualifies, including the surrounding frames, original sample values, timestamps, indices, gaps and test marks. Follow the [evidence rules](PROJECT_DESCRIPTION.md#4-evidence-rules) for completion and immutable clips. Link existing evidence when it already covers the interval. Keep the partner's report ID, method, measured excess, noise, uncertainty and outcome in a separate record. Record valid non-detections too. Report a save failure explicitly.
 
 With permission, return a measurement summary linked to the original report. Distinguish **Supporting signal**, **No significant signal**, **Outside field**, **Frames unavailable** and **Inconclusive**. Only use **No significant signal** with adequate coverage and a valid measurement. Show the observer the local frames and time-aligned light curves where available. Keep the group tally explicit, for example **1 independent detection · 2 supporting observations**. A prompted result can never generate a new notice, trigger another search, or supply an independent vote. If the normal detector also fired, link the records and count that station once.
+
+### Tell the group when a station checked and found nothing
+
+Show **Checked · no significant signal** only after a station has measured the requested place and time. Require usable frames covering the position and timing uncertainty, a reliable projection, a sound background measurement and sufficient sensitivity to state a local detection limit. Account for gaps between exposures as well as dropped frames. Glare, masking, missing frames, an uncertain clock or an unreliable solve can leave the result **Inconclusive**. A silent station stays **No reply**.
+
+Attach the station, original report ID, interval and area actually examined, valid exposure count, coverage, measured excess, noise, detection limit in stated units and method version. The result confirms that a check took place. It cannot establish that the flash was absent. Avoid comparing raw counts between different cameras. Keep a station's result linked to its own evidence and count it once across retries.
+
+> **Five stations · one independent detection**
+>
+> Two checked and found no significant signal. One compared triggers only and had no match. One could not check because the target was outside its field.
+
+**Disk space and later review.** Offer a morning filter for candidates with checked negatives and show the size of the associated SER files, counting each file once. Flag other triggers, manual saves, supporting observations and bookmarks in the same clip. One weak trigger may share a file with the best observation of the night. Let the observer inspect the local frames and record a classification beside the clip. No number of negative replies authorises deletion or a false-positive classification. The [Feature-80 retention decision](PROJECT_DESCRIPTION.md#4-evidence-rules) applies to Fast sky only. Any future option to remove selected lunar recordings after local review needs a separate retention decision.
 
 ### Decide what deserves a chime
 
@@ -1183,6 +1216,7 @@ Use a small private relay. Each PC publishes to its group over outbound HTTPS an
 3. **At two telescopes.** Test under actual earthshine, drift, passing clouds and network loss. Include a spell with one station unable to solve. Check recovery, late delivery and counts after reconnect. Compare capture rate, detector throughput, memory, gaps and writer backlog with sharing off and on. Verify unchanged raw samples, source times, drop records and candidate journal on controlled runs. Measure trigger-to-solve and solve-to-display separately. Aim for display within five seconds of relay acceptance on a healthy connection.
 
 4. **Recovery under load.** In an isolated rehearsal, give one station a clear single-frame trigger and another a known weaker signal below its normal threshold. Delay the solve beyond 30 seconds. Verify the early notice preserves the correct frames, the original pixels and timing survive, and only one independent detection is counted. Repeat with no signal, a dropped frame, a moved field, no final report, duplicate and reordered notices, scarce memory, a slow disk and a flood of requests. Check that holds expire, ordinary clip lengths stay unchanged and no response starts a loop. Measure trigger-to-notice latency, recovery rate and false supporting signals per search.
+5. **Five busy stations.** Mix roles, flood one receiver from four peers and disconnect before any full reports arrive. Check peak bytes and deadlines, zero provisional files, release of all holds and intact local capture. Repeat with a burst of solved reports, a full support quota and a switch to comparison only. Verify a measured negative, a missing trigger, a skipped check and silence have distinct counts. Even unanimous negatives must leave a shared multi-trigger SER and its journal untouched.
 
 **Decisions before a live pilot.** Who operates the relay and handles abuse? Is deletion 24 hours after group close enough for morning review? Which clock, camera-delay and position bounds do the trials support? Set hold deadlines and resource caps from measured delays and capture headroom. Pilot recovery privately with invited observers, then enable automatic online solving and audible matches as each is validated.
 
