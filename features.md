@@ -1173,9 +1173,13 @@ Paths below start with `/v1`. The organiser uses a separate host credential. Sta
 
 Use `Authorization: Bearer <token>` over HTTPS once a credential has been issued. Keep credentials out of URLs and logs. Check group membership and permissions on every request, including delivery after a wait. Enforce size and rate limits. Only approved stations with the relevant permission may read or publish group messages.
 
-#### One exchange between two detectors
+#### Three worked exchanges
 
-These are illustrative request bodies. Station A sends a notice before solving. Station B can hold the relevant frames immediately.
+All times, measurements and thresholds below are illustrative. Each station posts its own messages to `/v1/messages`. The server identifies the sender from its credential and delivers updates through `/v1/updates`. An **observation ID** follows one station's detection from notice to report. An **event ID** links everyone's evidence.
+
+##### 1. Early notice, solved report and a checked negative
+
+**A detects a bright frame.** While its solver runs, A sends this notice.
 
 ```json
 {
@@ -1187,7 +1191,9 @@ These are illustrative request bodies. Station A sends a notice before solving. 
 }
 ```
 
-Station A sends the solved report. It also works if B missed the notice.
+**B and C receive the notice.** B has opted into recovery. It holds about three seconds of original frames around 21:14:08.342 UTC in RAM. C only compares its own detections, so it reserves nothing. Neither station knows where to look yet.
+
+**Forty seconds later**, the flash has aged out of B's 30-second rolling history, but the held frames are still available. A sends its solved report using the same `a-17` ID and capture time.
 
 ```json
 {
@@ -1204,7 +1210,7 @@ Station A sends the solved report. It also works if B missed the notice.
 }
 ```
 
-The server replies `{"event_id":"1042"}`. B receives the report with A's station ID and the shared event ID. If B independently detected the same flash, it sends its own report with its own observation ID. Otherwise B can return a check against the shared event.
+**The server replies to A** with `{"event_id":"1042"}` and distributes the report. C finds no matching trigger. B maps A's coordinates onto its held frames, verifies coverage and measures a peak excess of 8 counts against a detection limit of 25. B sends the following check and releases its hold.
 
 ```json
 {
@@ -1218,7 +1224,117 @@ The server replies `{"event_id":"1042"}`. B receives the report with A's station
 }
 ```
 
-Use UTC with fractional seconds. The example uses the estimated exposure midpoint, with a timing uncertainty of ±12 ms. Preserve original source times locally. Unknown timing errors cannot count as zero. Lunar latitude is north-positive and longitude east-positive from −180° to +180°. Position error is a surface radius. ADU values are local camera counts. Other check outcomes are `supporting_signal`, `unable_to_check` and `inconclusive`. Include a reason when the measurement could not be made.
+**A receives B's check** on event 1042. C's lack of a trigger adds no negative vote. A keeps its original clip. If A's report had never arrived, B's hold would have expired without a check.
+
+> **Event #1042 · 1 independent detection · 1 checked negative**
+
+##### 2. Five stations independently detect the same flash
+
+Assume a real flash reaches all five cameras. A sends an early notice. The other detectors have already triggered independently, even though their solves are still pending. Recovery stations reuse the frames in their local clips wherever possible.
+
+```json
+{
+  "type": "notice",
+  "observation_id": "a-18",
+  "capture_utc": "2026-12-20T21:32:10.100Z",
+  "time_error_ms": 8,
+  "expires_utc": "2026-12-20T21:34:10.100Z"
+}
+```
+
+**B finishes solving first** and posts its own report. B needs neither A's observation ID nor an event ID.
+
+```json
+{
+  "type": "report",
+  "observation_id": "b-41",
+  "capture_utc": "2026-12-20T21:32:10.104Z",
+  "time_basis": "exposure_midpoint",
+  "exposure_ms": 20,
+  "time_error_ms": 8,
+  "latitude_deg": 12.31,
+  "longitude_deg": -8.42,
+  "position_error_km": 4,
+  "peak_sigma": 9.1
+}
+```
+
+The server creates event 1043 for B. Each row below is a separate `report` in arrival order, using the same exposure and uncertainty fields as B. All five positions and exposure intervals agree within the example limits.
+
+| Station | Observation ID | Capture UTC | Latitude | Longitude | Peak | Server reply |
+| --- | --- | --- | --- | --- | --- | --- |
+| B | `b-41` | 21:32:10.104 | 12.31° | −8.42° | 9.1σ | `{"event_id":"1043"}` |
+| A | `a-18` | 21:32:10.100 | 12.30° | −8.40° | 8.6σ | `{"event_id":"1043"}` |
+| D | `d-07` | 21:32:10.096 | 12.32° | −8.41° | 7.3σ | `{"event_id":"1043"}` |
+| E | `e-12` | 21:32:10.109 | 12.29° | −8.43° | 6.8σ | `{"event_id":"1043"}` |
+| C | `c-23` | 21:32:10.101 | 12.30° | −8.42° | 7.9σ | `{"event_id":"1043"}` |
+
+Everyone sees one card grow from one detection to five. No station sends a `check` for its own independent detection. If D retries after losing the reply, the server returns 1043 again and the count stays at five. The group can now review the flash together.
+
+> **Event #1043 · 5 independent detections · 0 prompted checks**
+
+##### 3. A solved report draws two positive checks below the normal threshold
+
+**A sends a report without a notice.** The server creates event 1044.
+
+```json
+{
+  "type": "report",
+  "observation_id": "a-19",
+  "capture_utc": "2026-12-20T22:06:51.240Z",
+  "time_basis": "exposure_midpoint",
+  "exposure_ms": 20,
+  "time_error_ms": 10,
+  "latitude_deg": -6.21,
+  "longitude_deg": 14.33,
+  "position_error_km": 5,
+  "peak_sigma": 8.7
+}
+```
+
+**B and C receive the report eight seconds later.** Both still have the frames in memory. Neither detector reached its normal 6σ trigger threshold. Each station checks the reported time and position once, saves a short local clip and sends its measurement. For this example, both use a 3σ limit for the targeted check. The pilot must calibrate that limit against false alarms.
+
+**A receives both checks** in the next `GET /v1/updates?after=86` response. Each `message` below is the body the station posted. The server adds the station IDs and cursor. B measured 4.1σ (41 ÷ 10) and C measured 3.4σ (17 ÷ 5).
+
+```json
+{
+  "updates": [
+    {
+      "station_id": "B",
+      "message": {
+        "type": "check",
+        "event_id": "1044",
+        "result": "supporting_signal",
+        "valid_frames": 4,
+        "peak_excess_adu": 41,
+        "noise_adu": 10,
+        "detection_limit_adu": 30
+      }
+    },
+    {
+      "station_id": "C",
+      "message": {
+        "type": "check",
+        "event_id": "1044",
+        "result": "supporting_signal",
+        "valid_frames": 3,
+        "peak_excess_adu": 17,
+        "noise_adu": 5,
+        "detection_limit_adu": 15
+      }
+    }
+  ],
+  "next_cursor": 88
+}
+```
+
+A updates the original card and resumes at `after=88`. Neither check starts a new search. If another station has already lost the frames, it can return `unable_to_check` with that reason.
+
+> **Event #1044 · 1 independent detection · 2 supporting signals**
+
+#### Reading the messages
+
+Use UTC with fractional seconds. The first example uses the estimated exposure midpoint, with a timing uncertainty of ±12 ms. Preserve original source times locally. Unknown timing errors cannot count as zero. Lunar latitude is north-positive and longitude east-positive from −180° to +180°. Position error is a surface radius. ADU values are local camera counts. Use `unable_to_check` when no measurement was possible and `inconclusive` when the result is unreliable. Include the reason.
 
 **Retries and reconnects.** Keep observation IDs unique per station within the group. Deduplicate notices and reports separately by station, type and observation ID, and checks by station and event ID. Identical retries return the original acknowledgement. Conflicting reuse returns `409`. Save the cursor after processing the batch. If the cursor has expired, return `410` so the client can show the gap and request a fresh snapshot.
 
