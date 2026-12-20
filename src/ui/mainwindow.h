@@ -85,10 +85,9 @@ class ToupTekApi;
 class QDockWidget;
 namespace Ui { class MainWindowClass; }
 
-// Temporarily disabled for the 2026.12-03 release while the polar alignment
-// assistant is finished. Set to true to restore the Tools button and the
-// Session → Polar alignment… action.
-inline constexpr bool kPolarAlignmentEnabled = false;
+// The polar alignment assistant is enabled. Set false to hide its Tools
+// button and Session → Polar alignment… action for a release.
+inline constexpr bool kPolarAlignmentEnabled = true;
 inline constexpr const char* kPolarAlignmentDisabledTip =
     "Polar alignment assistant is under development and is disabled in this release.";
 
