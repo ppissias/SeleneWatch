@@ -1139,7 +1139,9 @@ At the intended exposure, settle guiding if used, check the PC clock against NTP
 
 ### What the group needs
 
-For a pilot, run one small HTTPS service on a trusted host with [SQLite](https://www.sqlite.org/whentouse.html) on that machine. Observers need only outbound access. Document a versioned JSON protocol so other programs can join. Clients post messages and keep one [long poll](https://www.rfc-editor.org/rfc/rfc6202.html) open for updates after their last sequence number. Resume there after a disconnect. Consider MQTT if measured delays or scale justify a broker.
+**First hosting test.** Run the collaboration server and [SQLite](https://www.sqlite.org/whentouse.html) on the organiser's laptop. Use a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) to give the local server a temporary HTTPS address without router port forwarding. Only the organiser runs `cloudflared`. The address is public, so each observer still needs an invitation and host approval. Close the tunnel when the watch ends. For regular use, consider a named tunnel or a dedicated server.
+
+Document a versioned JSON protocol so other programs can join. Clients post messages and keep one [long poll](https://www.rfc-editor.org/rfc/rfc6202.html) open for updates after their last sequence number. Resume there after a disconnect. Consider MQTT if measured delays or scale justify a broker.
 
 The host can read group data. Check membership and permissions on every request. Expire notices promptly and purge membership, presence and comparison records after the stated review period. Keep raw video, exact site and camera identifiers local. Exclude test data and replay.
 
