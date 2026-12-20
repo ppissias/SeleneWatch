@@ -1082,34 +1082,60 @@ The report's Guiding section reads "Lock coverage 0.0% (0 locked, 6782 lost)" fo
 
 ## Feature-93 — Watch lunar flashes together
 
-**Draft, 20 December 2026.** Share a flash candidate with a private group and see live feedback on one event card. Keep every observer's original evidence. A match deserves review. A negative check never marks a recording false or deletes it.
+**Draft, 20 December 2026.** Share a flash candidate with a private group and see live feedback from the other observers.
 
-### Two ways to answer “Did anyone else see it?”
+### The two use cases
 
-1. **Compare my detections.** Each station reports what its own detector found, with capture UTC and lunar position. If five telescopes independently detect the same flash, everyone sees **1 event · 5 independent detections**. Each station sends one solved report. There are no pairwise confirmation messages.
-2. **Recover supporting evidence** (opt in). An early notice tells your station *when* to keep frames. The solved report tells it *where* to look. If your detector did not fire, SeleneWatch measures the brightness there against the local background, looking for a signal below your normal threshold. It saves the original frames for a supporting signal and returns one check result to the group.
+1. **Independent detection.** I detect a flash, share it and find out whether other observers independently detected it too.
+2. **Supporting evidence.** Another observer detects a flash. My detector didn't trigger, but I can check my frames at that time and place for a fainter signal and report what I found.
 
-> **21:14:08 UTC · 2 independent detections · 1 supporting signal · 1 checked negative · 1 unable to check**
+### The three messages
 
-A **checked negative** means the station examined usable frames covering the time and place and found no significant signal. Include the measured noise and detection limit. A missing trigger alone, poor timing, glare, a frame gap, an expired buffer or silence cannot establish a negative. Show the reason or **No reply**. Prompted measurements never count as independent detections.
+| Message | What it means |
+| --- | --- |
+| **Notice** | “I detected something at this time. Keep about three seconds of frames around it.” |
+| **Report** | “I've located the flash on the Moon. Here are the time, lunar coordinates and measurements.” |
+| **Check** | “I examined my frames for this event. Here's what I found.” |
+
+### What happens when five people detect the same flash?
+
+Each observer sends one solved report. The server compares the capture times and lunar positions and gives the matching reports **one shared event ID**.
+
+```text
+Observer A ── Report ──┐
+Observer B ── Report ──┤
+Observer C ── Report ──┼── Server ── Event #1042
+Observer D ── Report ──┤             5 independent detections
+Observer E ── Report ──┘
+```
+
+Everyone sees the same event card update as the reports arrive. Nobody needs to confirm the other four reports separately or search the same frames four times.
+
+If only three detectors fired, the other two observers could check their frames. The card might then look like this.
+
+> **Event #1042 · 21:14:08 UTC**
+>
+> 🟢 3 independent detections
+>
+> 🟡 1 supporting signal
+>
+> 🔵 1 checked negative
+
+A **checked negative** means the station examined usable frames covering the time and place and found no significant signal. Include the measured noise and detection limit. If a station couldn't check, show why. If it stayed silent, show **No reply**. A match deserves review. A negative check never marks a recording false or deletes it.
 
 ### Start a watch
 
-Create a group with a closing time. Each observer joins with a single-use invitation and host approval, chooses a nickname and selects a role. Allow **Follow only**. Make sharing reports, provisional times and check results explicit choices. Show who is online, ready to report or accepting early notices, with report counts per station.
+Create a group with a closing time. Each observer joins with a single-use invitation and host approval, chooses a nickname and selects **Follow only**, **Compare my detections** or **Recover supporting evidence**. Make sharing reports, provisional times and check results explicit choices. Show who is online, ready to report or accepting early notices, with report counts per station.
 
 At the intended exposure, settle guiding if used, check the PC clock against NTP and solve the Moon. Verify the map after Monitoring starts. Track shift and rotation against the solved reference. Re-solve when alignment becomes unreliable. Offer automatic SkySolver fallback for difficult earthshine with separate upload consent. Use the geometry and timing uncertainty of the actual exposure. An approximate map can guide a search. A published position or negative requires a verified fit.
 
-### Three messages, one event
+### How the stations and server coordinate
 
-| Message | What happens |
-| --- | --- |
-| **Notice** | Send an observation ID, capture UTC, uncertainty and expiry immediately. Recovery stations hold about three seconds around that time from a rolling history of up to 30 seconds. Reuse the same frames for overlapping notices. A time alone cannot identify an event. |
-| **Report** | Reuse the observation ID. Add verified lunar coordinates, uncertainties and measurement summary. The relay returns a group event ID and distributes the update. A report works without a prior notice. Unsolved notices expire. |
-| **Check** | Attach the station's result and measurements to the event ID. A check never starts another check. When a matching independent report arrives late, retain both records but count the station once as independent. |
+**Before the solve**, a notice carries the station's observation ID, capture UTC, timing uncertainty and expiry. Recovery stations hold the relevant frames from up to 30 seconds of rolling history. Overlapping notices share frames. The solved report reuses the observation ID and adds verified coordinates, uncertainties and measurements. It also works without a prior notice.
 
-**At the relay**, process each report in a single write transaction. Ignore retries by station and observation ID. Join an existing event only if exposure intervals and lunar positions agree with every independent report in it, within bounded uncertainties. Otherwise create a new event. Keep simultaneous flashes at different locations separate. Flag ambiguous matches for review.
+**At the server**, process each report in a single write transaction. Ignore retries by station and observation ID. Join an existing event only if exposure intervals and lunar positions agree with every independent report in it, within bounded uncertainties. Otherwise create a new event. Keep simultaneous flashes at different locations separate. Flag ambiguous matches for review.
 
-**At each station**, check local detections first. If a local trigger is still being solved, reuse its frames and wait briefly for its position. Run at most one prompted search per event. Count each independent feed once, update one card and chime at most once.
+**At each station**, check local detections first. If a local trigger is still being solved, reuse its frames and wait briefly for its position. Recovery stations run at most one prompted search per event, measuring brightness against the local background. Save the original frames for a supporting signal. Attach the check to the shared event ID. A check never starts another check. If an independent report arrives later from that station, keep both records and count the station once as independent. Chime at most once per event.
 
 ### What the group needs
 
