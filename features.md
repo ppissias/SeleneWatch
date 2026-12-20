@@ -1139,7 +1139,11 @@ At the intended exposure, settle guiding if used, check the PC clock against NTP
 
 ### What the group needs
 
-**First hosting test.** Run the collaboration server and [SQLite](https://www.sqlite.org/whentouse.html) on the organiser's laptop. Use a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) to give the local server a temporary HTTPS address without router port forwarding. Only the organiser runs `cloudflared`. The address is public, so each observer still needs an invitation and host approval. Close the tunnel when the watch ends. For regular use, consider a named tunnel or a dedicated server.
+**Host on this computer.** Bundle a separate `SeleneWatchServer.exe` with SeleneWatch. When the organiser clicks **Create group**, SeleneWatch starts the server in the background on localhost, waits for it to be ready and starts a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) for the pilot. It then creates the group, generates invitations and joins as an ordinary participant. The temporary HTTPS address is public, so every observer still needs approval. No router port forwarding is required. When the group closes, stop only the processes SeleneWatch started.
+
+**Join an existing server.** The same server can run independently on a club or cloud host without the desktop application. It keeps group data in [SQLite](https://www.sqlite.org/whentouse.html) and needs no access to cameras, mounts or recordings. If the server or tunnel fails, show the connection loss and continue local detection and recording.
+
+**Implementation proposal.** Keep the server and its tests under `server/` in this repository. Evaluate Go first for a portable standalone service, with C++ and Qt Network as the alternative. Keep the desktop client in C++ and Qt. Check licensing and redistribution terms before bundling `cloudflared` or any new dependencies.
 
 Document a versioned JSON protocol so other programs can join. Clients post messages and keep one [long poll](https://www.rfc-editor.org/rfc/rfc6202.html) open for updates after their last sequence number. Resume there after a disconnect. Consider MQTT if measured delays or scale justify a broker.
 
