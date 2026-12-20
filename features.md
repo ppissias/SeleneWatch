@@ -1153,7 +1153,17 @@ The history duration and the time allowed for a reply serve different purposes. 
 
 The observer reports that local solving can fail on earthshine. Collect representative failures and successes across glare, partial fields, blur and changing illumination. Compare local solver improvements and the automatic SkySolver fallback on the same stacks with permission. Check against identifiable landmarks. Measure wrong solutions as well as missed solutions, position error and time to a usable result.
 
-Try maintaining a live solution during Monitoring with periodic solves and measured frame registration. Associate the geometry and uncertainty with the actual retained frames. Invalidate it on unreliable tracking, a field change or excessive drift. Use a valid tracked position to start a local measurement promptly. Verify against the saved frames before sharing a result. If necessary solve the retained interval itself. A current view after the telescope moved cannot locate an earlier flash.
+### Could one good solve last the night?
+
+**For discussion.** Try a guided start to **Watch together**. Frame the Moon at the intended exposure, settle the guide lock, check UTC and solve a fresh stack. Inspect the fitted limb and landmarks. When Monitoring reopens the camera, verify the readback and register fresh frames to the solved reference before declaring the map ready. Keep the solved stack, its geometry, time, camera configuration and uncertainty. Stations following the group or comparing individually solved clips need no guide connection.
+
+The [guide lock](src/guiding/lock_tracker.h) measures displacement at the chosen feature. A crater can stay centred while the field turns around it. For example, 0.1° of rotation moves a point 1,000 pixels from that crater by about 1.75 pixels. The [live Atlas](src/display/lunar_atlas.h) also tracks shifts. Test whether the [time-lapse alignment](src/timelapse/stack_processor.h) can measure shift and rotation cheaply on occasional small stacks of earthshine. Check several well-separated landmarks against the original reference, including points away from the guide feature. A good fit near one crater alone cannot certify the field edge.
+
+Keep the measured transform, residual errors and validity interval with the recent frame indices. Use the guide offset as a starting estimate. Verify the registration on the actual frames of interest. For an incoming report, project the lunar position back to the camera at the **reported time**. For a local trigger, map the measured pixel in the opposite direction. A current view after the telescope moved cannot locate an earlier flash.
+
+Distinguish **Ready to search** from **Ready to report**. An approximate map may narrow the search and help preserve frames. A measured negative or a published location requires a verified fit at the position in question. Initially keep the saved-stack solve for publication. Test whether registration to a verified reference can eventually replace repeated full solves within a measured error limit. Label the method and reference age. Keep **Check with both** available for independent solver checks.
+
+On lost tracking, stale measurements, inconsistent landmarks, unexpected scale or orientation changes, or a new camera crop, suspend use of the map and reacquire it. Follow the existing guiding safety rules. A mapping failure alone must leave ordinary capture available. Compare one initial solve plus checks against repeated full solves on multi-hour runs. Measure error at the centre, edges and limb, missed coverage, solver calls, CPU cost and time to a usable position. Include a stationary guide point with deliberate rotation elsewhere. Use these results to decide how long a reference can be trusted.
 
 ### From a saved trigger to a shared report
 
@@ -1199,6 +1209,15 @@ Calibrate the limits before enabling alerts. Replay known pairs with varied fram
 - Keep a compact strip visible while observing, for example **5 online · 3 reporting · 12 reports · 1 possible match**. An expiring heartbeat tells us who is online. Reporting means Monitoring with sharing ready, even on a quiet night. For each member show status, time reporting, distinct reports accepted, matches and last contact. A lost heartbeat turns stale and then offline. Avoid a leaderboard that rewards noisy settings.
 - Plot recent reports on a common north-up Moon with an uncertainty outline and a short timeline. Let observers mute sounds, jump to a match and bookmark it. Keep the group display clear of the detector image and its controls. In the morning, open a saved match offline from the nightly review with a link to the local worksheet and original frames.
 - **Was I looking there?** With opt-in coverage sharing, show the intersection of usable lunar fields and time spent watching together. Account for masks, glare, gaps and stale solves. Open the local recovery result from the corresponding point on the timeline.
+
+### Could other detection programs join?
+
+**For discussion.** Give the relay a documented, versioned interface that another program can implement. Start with lunar flashes. A useful first interoperability test is a small independent client that publishes one solved observation and reads its replies without SeleneWatch, Qt, camera access or the SeleneWatch folder layout.
+
+- **Shared messages.** Specify the JSON fields and examples for presence and capabilities, provisional notice, cancellation, solved report and check result. Define IDs, expiry, time semantics, lunar coordinate conventions, units, uncertainty, missing values and reply relationships. A program that only publishes final reports is welcome. Require no support for early notices or frame recovery.
+- **Relay.** Handle group access, author identity, delivery, expiry, quotas and reconnects. Validate messages at the boundary. Keep camera controls, solving, matching, frame retention and scientific judgements in the observing programs. Keep network work outside the SeleneWatch capture core.
+- **First implementation.** Use the existing [Qt Network client](https://doc.qt.io/qt-6/qnetworkaccessmanager.html) for HTTPS. If polling delays early notices, try a waiting read that returns as soon as an entry arrives, with the same sequence number for catch-up. Publish example exchanges and test duplicate delivery, unknown versions and a client that never subscribes to notices.
+- **Alternative to evaluate.** [Eclipse Mosquitto](https://mosquitto.org/) offers MQTT publish/subscribe delivery with configurable [TLS and access controls](https://mosquitto.org/man/mosquitto-conf-5.html). A broker would still need group enrolment, report validation and the observing rules above. Compare delivery time, offline recovery, operator effort and client licensing before adding a dependency. Defer a general-purpose middleware product or a second transport until another client or measured bottleneck warrants it.
 
 ### Security and delivery
 
