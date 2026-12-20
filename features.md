@@ -1153,6 +1153,77 @@ The host can read group data. Check membership and permissions on every request.
 
 **Pilot checks.** Replay a five-station flash, two simultaneous flashes at different locations and a weak signal with a delayed solve. Test retries, outages and floods. Measure missed signals, accidental matches, false support and resource use before setting thresholds. [Earlier design notes and test cases](https://github.com/ppissias/SeleneWatch/blob/c08a630b52e9e2ddf2065b70a4e2599e47a6db2a/features.md#feature-93--watch-lunar-flashes-together) record the options considered.
 
+### Open JSON protocol and services
+
+**Proposed v1 for review.** Any detector that speaks HTTPS and JSON could join a private group. A first integration could publish solved reports alone. A viewer could just read updates. Early notices and recovery are optional. The server manages membership, delivery and event grouping. Each detector owns its measurements and recordings.
+
+#### Services
+
+Paths below start with `/v1`. The organiser uses a separate host credential. Station credentials identify one group and station, so clients never choose the author of a message.
+
+| Service | Request | Result |
+| --- | --- | --- |
+| Host a watch | `POST /groups`, then `POST /groups/{id}/invites` | Set the closing time and issue one expiring, single-use invitation per station. |
+| Join | `POST /joins` | Submit the invitation, nickname and capabilities in the body. Receive a pending credential limited to polling `GET /join` for approval. |
+| Manage access | `GET /groups/{id}/joins`, `POST /joins/{id}/approve`, `DELETE /groups/{id}/members/{station}` | The host reviews requests, grants permissions or revokes access. Once approved, the joining client receives its station ID and token through `GET /join`. |
+| Show who's observing | `PUT /presence` | Refresh the station's status and willingness to receive notices. An expired heartbeat marks it offline. |
+| Exchange observations | `POST /messages` | Send one notice, report or check. The server acknowledges it and returns the event ID for a solved report. |
+| Join or catch up on the feed | `GET /snapshot` | Return the current roster, active notices, events and a cursor marking the last included update. |
+| Follow the group | `GET /updates?after=41` | Wait for authorised presence, notice and event updates. Return a batch and the next cursor, even when the wait times out. |
+
+Use `Authorization: Bearer <token>` over HTTPS once a credential has been issued. Keep credentials out of URLs and logs. Check group membership and permissions on every request, including delivery after a wait. Enforce size and rate limits. Only approved stations with the relevant permission may read or publish group messages.
+
+#### One exchange between two detectors
+
+These are illustrative request bodies. Station A sends a notice before solving. Station B can hold the relevant frames immediately.
+
+```json
+{
+  "type": "notice",
+  "observation_id": "a-17",
+  "capture_utc": "2026-12-20T21:14:08.342Z",
+  "time_error_ms": 12,
+  "expires_utc": "2026-12-20T21:16:08.342Z"
+}
+```
+
+Station A sends the solved report. It also works if B missed the notice.
+
+```json
+{
+  "type": "report",
+  "observation_id": "a-17",
+  "capture_utc": "2026-12-20T21:14:08.342Z",
+  "time_basis": "exposure_midpoint",
+  "exposure_ms": 20,
+  "time_error_ms": 12,
+  "latitude_deg": 18.42,
+  "longitude_deg": -23.15,
+  "position_error_km": 6,
+  "peak_sigma": 8.2
+}
+```
+
+The server replies `{"event_id":"1042"}`. B receives the report with A's station ID and the shared event ID. If B independently detected the same flash, it sends its own report with its own observation ID. Otherwise B can return a check against the shared event.
+
+```json
+{
+  "type": "check",
+  "event_id": "1042",
+  "result": "checked_negative",
+  "valid_frames": 3,
+  "peak_excess_adu": 8,
+  "noise_adu": 5,
+  "detection_limit_adu": 25
+}
+```
+
+Use UTC with fractional seconds. The example uses the estimated exposure midpoint, with a timing uncertainty of ±12 ms. Preserve original source times locally. Unknown timing errors cannot count as zero. Lunar latitude is north-positive and longitude east-positive from −180° to +180°. Position error is a surface radius. ADU values are local camera counts. Other check outcomes are `supporting_signal`, `unable_to_check` and `inconclusive`. Include a reason when the measurement could not be made.
+
+**Retries and reconnects.** Keep observation IDs unique per station within the group. Deduplicate notices and reports separately by station, type and observation ID, and checks by station and event ID. Identical retries return the original acknowledgement. Conflicting reuse returns `409`. Save the cursor after processing the batch. If the cursor has expired, return `410` so the client can show the gap and request a fresh snapshot.
+
+**For colleagues to review.** Can your detector supply the exposure timing and position errors above? Which fields would you need to interpret a negative check? Before freezing v1, publish JSON schemas and test these exchanges with an independent Python client and a simulated five-station watch.
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
