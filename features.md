@@ -16,6 +16,7 @@ On 21 November 2026 every feature whose software was complete moved there: Featu
 | [Feature-76 — Detector follow-up](#feature-76--detector-follow-up) | Validate flashes, test moving shadows and investigate both Sky watches | Flash and shadow comparisons recorded, field checks and Sky work open |
 | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Solve star fields with ASTAP or Watney, guide physical polar adjustments and find the Moon within the site's limits | Phase 4 in progress. Tracking-aware feedback and the automatic planner and live assistant (Feature-82) available. Physical movement, field trials and Moon pointing open |
 | [Feature-85 — Moon / Sun shadows watch: frame-edge artifacts, the weak motion pass and two report fixes](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Stop frame-border and newly exposed strip false triggers, rein in the experimental weak motion pass, and fix the guiding lock statistics in nightly reports | Proposed |
+| [Feature-93 — Watch lunar flashes together](#feature-93--watch-lunar-flashes-together) | Share solved candidates in a private observing group and flag matches in time and lunar position for review | Draft |
 | [Ideas not yet proposed](#ideas-not-yet-proposed) | Work set aside in earlier features, waiting for data, hardware or a decision | Not proposed |
 | [Field validation](#field-validation) | Checks of implemented features that need the sky, a mount or a camera | Open |
 
@@ -1078,6 +1079,83 @@ The report's Guiding section reads "Lock coverage 0.0% (0 locked, 6782 lost)" fo
 - On a replay of the 16 December 2026 `transits` watch with the fixes, no frame-border or newly-exposed-strip triggers, no `moving` events, and the only remaining events are the standard-pass lunar-surface triggers: 18:54:26.732 (1245,333), 19:19:31.960 (984,254) and 19:39:26.769 (845,131 and 874,167) — 4 triggers in 3 events.
 - A unit test of the report writer with the 16 December `guiding.txt` shows 100% lock coverage (6,782 of 6,782 locked) and the RMS and peak-excursion rows.
 - Tests as listed under items 1–3. The new values for the motion pass and the moving-group rule are decided by the maintainer before implementation.
+
+## Feature-93 — Watch lunar flashes together
+
+**Draft for discussion, 20 December 2026.** An optional collaboration mode for the live **Flashes** watch. All controls, defaults and targets below are proposals.
+
+### The moment we want at the telescope
+
+You see one bright frame. Before you have decided whether it looks like a sensor hit, a quiet chime sounds. The Moon in the group panel shows two small overlapping circles. Select them and you see the two observations side by side.
+
+> **Possible match · 2 stations · 1 frame at each**
+>
+> North Ridge and Olive Grove · 21:14:08 UTC · estimated times 18 ms apart · positions 6 km apart
+>
+> **Compare observations** · **Open my frames** · **Mark for morning review**
+
+Illustrative numbers only. The comparison shows how uncertain each measurement is and why the pair qualified. A second telescope can give a faint, single-frame signal a reason to be investigated. Even a close match can have another explanation, such as a satellite glint. [NASA's lunar impact monitoring programme](https://www.nasa.gov/meteoroid-environment-office/about-lunar-impact-monitoring/) describes why it uses simultaneous observations.
+
+**Keep every local candidate.** A match raises its priority for review. Silence from the group never rejects it. A smaller telescope may have missed it, the other camera may have been between exposures, or the other observer may simply have lost the network. No automatic impact verdict, change to detector thresholds, or deletion of evidence.
+
+### Start a private watch
+
+1. In Preview, choose **Watch together → Create group**. Give the night a name and a closing time in UTC. Send each observer a separate invitation through a channel you already use. No public directory or permanent account needed for the pilot.
+2. **Join group** accepts a pasted invitation or QR code. Show the service operator and address, group, expiry, who can see and retain reports, and a sample of exactly what leaves the PC. Choose a nickname and a station label. Before granting access, the host verifies the pending join with the intended observer over the original channel using a short matching code. Allow a member to follow along without publishing.
+3. **Check my station** tests the clock, lunar solve and relay with the present camera settings. Offer **Share solved reports** and, separately, permission for automatic SkySolver uploads for this watch. Both start off. Show how to fix each failed check and let the observer retry or continue locally.
+4. Start Monitoring as usual. Recheck readiness after the camera reopens. Only a station that has opted in and passed the checks can publish. **Pause sharing** and **Leave group** remain available without stopping capture. Show outstanding work and allow a deliberate finish after Monitoring stops. Never carry consent or pending uploads into another night.
+
+### Know when a station can report
+
+| Check | Before observing | During the watch |
+| --- | --- | --- |
+| UTC | Use the existing [clock comparison](src/session/clock_check.h). Show Windows sync status, measured server minus PC offset, round trip and check time. Require a recent successful comparison for host-timed cameras. Offer guidance on enabling OS synchronisation. SeleneWatch never sets the clock. | Repeat at a conservative interval appropriate to the time service. Record each result against the run. Detect clock steps against monotonic time. Pause publication when the comparison is stale, inconsistent or outside the agreed limits. Recheck before resuming. Never apply a later reading across a clock step. |
+| Lunar position | Try the same stack, stretch, scale checks and solver policy as for a real candidate on fresh Preview frames. Show the fitted limb and landmarks for inspection, which solver succeeded and how long it took. Offer a separate test of the online path with permission. | Show the last success, failure and age. Recheck after a change of field, scale or orientation and after a loss of lock. A successful Preview solve cannot supply coordinates for a later flash. Keep trying on fresh data after clouds pass. |
+| Connection | Check membership and a round trip to the private group without creating a candidate. | Distinguish connected, catching up, offline and expired. Show the last successful exchange, queued reports and any that could not be sent. |
+
+Use the [time model](PROJECT_DESCRIPTION.md#5-time-model). The existing 100 ms clock warning is no measure of exposure accuracy. A well-synchronised PC can still timestamp a frame after readout and transfer. Keep the original frame UTC and its meaning. Derive a separate comparison interval using exposure duration, clock offset, drift, measurement uncertainty and any measured camera delay for this configuration. Record the assumptions. Unknown delay stays unknown. Allow a solved report with a good clock but poorly known camera timing to appear as **Timing uncertain**, ineligible for a match alert.
+
+### From a saved trigger to a shared report
+
+- Start with automatic, localised rises in completed live camera clips. Exclude Preview, manual saves without a position, replays, synthetic sources and clips containing injected data. Keep the existing journal for every trigger, including unwritten clips. Give each withheld report a local reason such as **No trigger frame**, **Clock check expired** or **No lunar solution**.
+- Reuse the [flash worksheet measurements and stack](src/recording/flash_photometry.cpp). Solve once per stack and register each exact trigger frame to it separately. Use [the same solution checks and pixel projection as Lunar Atlas](src/display/lunar_atlas.h). Check optics scale where known. Withhold an ambiguous fit, failed registration, missing trigger frame or off-disk point. Never substitute the clip centre or a previous position.
+- **Local only** is the default. **Local → SkySolver fallback** automatically tries SkySolver if local solving fails. **Check with both** requests both for each eligible stack and shows the separation of the two answers. A disagreement outside the error allowance holds the report for inspection. In this mode a missing second answer leaves it pending until timeout, then unsent. Two solvers on one camera still count as one observation.
+- Send only the required derived image directly to [SkySolver](https://skysolver.app/) with separate consent, including for a test. Keep the group relay out of that exchange. Share the [Atlas client's](src/ui/lunar_atlas_client.h) request budget across automatic work, including retries and alternate stretches (currently eight requests per minute in the client). Respect throttling and timeouts. Confirm unattended use and service limits with the provider before enabling it. An online outage must leave local-only observing available.
+- Send a **complete comparison record** using a versioned list of allowed fields. Keep a stable random report ID per trigger across retries, linked locally to its worksheet. Include station and run aliases, software version, onset, trigger and peak UTC and frame indices where known, exposure and cadence, time source and uncertainty, clock measurements, gaps, lunar latitude and longitude (north and east positive, degrees), position uncertainty, solver and fit quality. Include frame count, channel, peak excess above background, noise, saturation, motion and other quality flags. Mark missing values explicitly. Keep native counts in their own units.
+- Keep raw SER, images, full light curves, exact Earth location, serial numbers, file names, paths and free-text logs local. Never upload the worksheet or its CSV wholesale. For follow-up, offer a separately approved export of selected measurements with a preview of every field. Keep group annotations beside the evidence, out of the original clip and out of public reports by default.
+
+### Decide what deserves a chime
+
+Each client compares the same group reports locally using a common, versioned rule. A client that cannot interpret the rule may display reports but must withhold match alerts. Compare capture times even if one solve arrives minutes later. Compare positions on the lunar sphere using surface distance in kilometres. Allow for registration error, scale, viewing geometry and the greater uncertainty near the limb. A solver confidence score alone gives no distance error. Use local site information for the viewing geometry without broadcasting the site.
+
+1. Require two different stations observing independently. At join, identify shared cameras or feeds and distinguish two instruments at one site from two sites. A reconnect, a second login or several triggers from the same feed add no votes. Display that independence is declared by the group. Credentials cannot establish what a telescope saw.
+2. Require at least one pair of overlapping estimated exposure intervals and overlapping position error regions. For a multi-frame signal include each contributing interval in the report. Never bridge a dropped frame. Set upper limits on both uncertainties and on the allowed separations so that poor measurements cannot match most of the night or most of the Moon. With unknown or excessive uncertainty, show the reports for inspection without a chime. Show the measured differences, limits and rule version for each decision.
+3. Keep all contributing trigger IDs. Group repeats from the same flash for display. If A matches B and B matches C but A disagrees with C, show the two pairs. Only show a three-station match when all three agree pairwise. Alert once, then update the card as more reports arrive. Mark late matches with their original UTC.
+
+Calibrate the limits before enabling alerts. Replay known pairs with varied frame rates, offsets, drift, image scales and lunar positions. Then shift one station's times by several unrelated intervals and count accidental matches per hour of shared coverage. Publish both recovery and accidental-match measurements with the conditions tested. Start with a review-only feed until those measurements support a rule.
+
+### Make the shared night enjoyable
+
+- Keep a compact strip visible while observing, for example **5 online · 3 reporting · 12 reports · 1 possible match**. An expiring heartbeat tells us who is online. Reporting means Monitoring with sharing ready, even on a quiet night. For each member show status, time reporting, distinct reports accepted, matches and last contact. A lost heartbeat turns stale and then offline. Avoid a leaderboard that rewards noisy settings.
+- Plot recent reports on a common north-up Moon with an uncertainty outline and a short timeline. Let observers mute sounds, jump to a match and bookmark it. Keep the group display clear of the detector image and its controls. In the morning, open a saved match offline from the nightly review with a link to the local worksheet and original frames.
+- **Suggested next step — “Was I looking there?”** With opt-in coverage sharing, show the intersection of usable lunar fields and time spent watching together. Account for masks, glare, gaps and stale solves. When another station reports a flash, offer to inspect existing local recordings at that time and place, even below the trigger threshold. Label this a prompted search. Keep it separate from independent live detections. If there are no saved frames, say so.
+
+### Security and delivery
+
+Use a small private relay. Each PC publishes to its group over outbound HTTPS and reads new entries every few seconds from its last acknowledged sequence number. This fits intermittent connections, allows catch-up and needs no inbound ports or exposure of the phone status page. Start with one trusted club-operated service. The relay can read reports and see connection addresses. Disclose that before joining. If the operator must also be excluded, require a separate design for end-to-end encryption and membership changes before deployment.
+
+- Replace a common password with a random, short-lived, single-use invitation per member. Redeem it once, then issue a separate revocable credential scoped to that group and role. Keep it in memory for the night. Keep secrets out of URLs, logs, settings and reports. Require certificate validation and a trusted relay address. An invitation cannot silently select a new server, solver or clock source.
+- Check membership and role on every read, write and administrative action. Bind authorship on the server. Members can submit only their own observations. Hosts can revoke a member without disrupting the rest. Stop further access on removal or expiry. Show the retention deadline before joining and automatically purge relay data after the agreed review window. Explain that others may already have saved copies. See OWASP guidance on [single-use tokens](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) and [REST access controls](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html).
+- Treat all incoming data as untrusted. Limit sizes, rates, ranges and queue depth. Render names as plain text. No remote links, file requests, scripts or commands to the camera, mount or detector. A report can only inform review.
+- Run network and optional solve work outside acquisition, detection and evidence writing. Use bounded queues, deadlines and backoff. Retry with the same ID, deduplicate on the relay and client, and resume reads in relay order. Report overflow and missed history explicitly. Recheck run, group and consent before sending. On pause or leave cancel pending sends and ignore late replies. Already delivered data may remain until expiry.
+
+### Delivery and acceptance
+
+1. **Offline rehearsal.** With isolated settings, two simulated stations and a fake relay, exercise the entire workflow. A known one-frame pair appears once. Wrong time, wrong place, duplicate feed, lost frame, clock step, limb ambiguity and conflicting solves give the expected reasons. Test traffic can never enter a live group.
+2. **Private pilot.** Test expired and reused invitations, revocation during a session, cross-group reads and writes, a bad certificate, a forged station ID, oversized input and a flooding member. Inspect outbound fields and logs. With collaboration off there is no collaboration traffic. Without online consent there is no automatic image upload. Verify group expiry and offline review.
+3. **At two telescopes.** Test under actual earthshine, drift, passing clouds and network loss. Include a spell with one station unable to solve. Check recovery, late delivery and counts after reconnect. Compare capture rate, detector throughput, memory, gaps and writer backlog with sharing off and on. Verify unchanged raw samples, source times, drop records and candidate journal on controlled runs. Measure trigger-to-solve and solve-to-display separately. Aim for display within five seconds of relay acceptance on a healthy connection.
+
+**Decisions before a live pilot.** Who operates the relay and handles abuse? Is deletion 24 hours after group close enough for morning review? Which clock, camera-delay and position bounds do the trials support? I would pilot with invited observers, local solving and a private review feed first, then enable automatic online solving and audible matches as each is validated.
 
 ## Ideas not yet proposed
 
