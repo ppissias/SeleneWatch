@@ -254,7 +254,7 @@ void MainWindow::openLunarAtlasImage(QString path)
             ui_->previewWidget->clear();
             ui_->previewWidget->setAnchorBox(std::nullopt);
             ui_->previewWidget->setMask({});
-            ui_->previewWidget->setTuneArea({}, 1, std::nullopt);
+            resetMeasurements();
             ui_->previewWidget->setFitToWindow();
             ui_->previewWidget->setImage(lunarAtlasImage_->pixels);
             histogramPanel_->clear();

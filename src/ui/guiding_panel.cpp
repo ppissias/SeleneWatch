@@ -468,12 +468,12 @@ GuidingPanel::GuidingPanel(QWidget* parent)
     lockForm->addRow("Last match", match_);
     lockForm->addRow("Region", region_);
     // Feature-28: a drag on the preview locks only after this is pressed, so
-    // it is not mistaken for auto-tune's earthshine box or the sky mask.
+    // it is not mistaken for the measured area or the sky mask.
     drawLock_ = new QPushButton("Draw lock box", lockBox);
     drawLock_->setObjectName("drawLockBox");
     drawLock_->setCheckable(true);
     drawLock_->setToolTip("While on, the next rectangle dragged on the preview becomes the guiding lock box. It turns "
-        "off by itself after one box, or when another drawing (earthshine box, mask, anchor) is chosen.");
+        "off by itself after one box, or when another drawing (measured area, mask, anchor) is chosen.");
     lockButton_ = new QPushButton("Lock at selection", lockBox);
     lockButton_->setObjectName("lockAtSelectionButton");
     lockButton_->setToolTip(QString("Lock on a %1 x %1 pixel box centred on the selected pixel.").arg(kDefaultLockSide));

@@ -278,11 +278,9 @@ void PreviewWidget::setDragColour(QColor colour)
     dragColour_ = colour;
 }
 
-void PreviewWidget::setTuneArea(QImage cells, int cellSize, std::optional<QRect> box)
+void PreviewWidget::setMeasureArea(QPolygon corners)
 {
-    tuneCells_ = std::move(cells);
-    tuneCellSize_ = std::max(1, cellSize);
-    tuneBox_ = box;
+    measureArea_ = std::move(corners);
     update();
 }
 
@@ -655,26 +653,22 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         {
             QPolygonF line;
             for (const QPoint& corner : pending_) line << toScreen(corner);
-            painter.setPen(QPen(QColor(255, 120, 120), 1, Qt::DashLine));
+            painter.setPen(QPen(dragColour_, 1, Qt::DashLine));
             painter.drawPolyline(line);
             for (const QPointF& corner : line) painter.drawEllipse(corner, 3, 3);
         }
         painter.restore();
     }
-    // Feature-26: the earthshine area, cell by cell, and the box it grew from.
-    if (!tuneCells_.isNull() || tuneBox_)
+    if (!measureArea_.isEmpty())
     {
         painter.save();
         painter.setClipRect(visibleImage);
-        if (!tuneCells_.isNull())
-            painter.drawImage(QRectF(toScreen({0, 0}), toScreen({tuneCells_.width() * tuneCellSize_,
-                tuneCells_.height() * tuneCellSize_})), tuneCells_);
-        if (tuneBox_)
-        {
-            painter.setPen(QPen(QColor(kEarthshineColour), 1.5, Qt::DashLine));
-            painter.drawRect(toWidget(*tuneBox_));
-            drawBoxLabel(painter, toWidget(*tuneBox_), "Earthshine", QColor(kEarthshineColour));
-        }
+        QPolygonF outline;
+        for (const auto& corner : measureArea_) outline << toScreen(corner);
+        painter.setPen(QPen(QColor(kMeasureColour), 1.5, Qt::DashLine));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPolygon(outline);
+        drawBoxLabel(painter, outline.boundingRect(), "Measure", QColor(kMeasureColour));
         painter.restore();
     }
     // Feature-79: where the limb is measured, and the stretches it used.
@@ -834,8 +828,8 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
                 controlPointsLabel_.isEmpty() ? QString("Alignment points") : controlPointsLabel_});
         if (exportCropBox_ && exportCropBox_->isValid())
             legend.push_back({QColor(kExportCropColour), SwatchKind::DashedBox, QString("Export crop")});
-        if (tuneBox_)
-            legend.push_back({QColor(kEarthshineColour), SwatchKind::DashedBox, QString("Earthshine area")});
+        if (!measureArea_.isEmpty())
+            legend.push_back({QColor(kMeasureColour), SwatchKind::DashedBox, QString("Measured area")});
         if (limbBox_ || !limbPlaces_.empty())
             legend.push_back({QColor(kLimbColour), SwatchKind::DashedBox,
                 limbPlaces_.empty() ? QString("Limb box") : QString("Limb measured (circles)")});
@@ -1125,17 +1119,17 @@ void PreviewWidget::mouseReleaseEvent(QMouseEvent* event)
         }
         return;
     }
-    if (atlasInspectMode_)
+    if (atlasInspectMode_ && dragMode_ == DragMode::Pan)
     {
         const int hit = hitTestAtlasFeatureAtWidgetPos(event->position());
         emit atlasInspectClicked(framePosition(event->position()), event->position(), hit);
         return;
     }
-    if (!pixelSelectionEnabled_) return;
+    if (!pixelSelectionEnabled_ && dragMode_ == DragMode::Pan) return;
     const auto position = framePosition(press);
     if (position)
     {
-        selected_ = position;
+        if (dragMode_ == DragMode::Pan) selected_ = position;
         update();
         emit positionSelected(*position);
     }

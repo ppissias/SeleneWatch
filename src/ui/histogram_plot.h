@@ -8,8 +8,7 @@
 #include <utility>
 
 // Paints one native-sample histogram snapshot on the GUI thread: the
-// Histogram panel's whole frame, and Feature-74's measured area in the
-// auto-tune window. An optional band shades an aim, and an optional marker
+// Histogram panel's whole frame, and the selection in Measure. An optional band shades an aim, and an optional marker
 // draws a line, both in native ADU.
 class HistogramPlot final : public QWidget
 {

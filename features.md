@@ -7,7 +7,6 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Category | Feature | Remaining work |
 | --- | --- | --- |
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Moon pointing remains open. |
-| Active development | [Feature-73 — Measure brightness and seeing from the main window](#feature-73--measure-brightness-and-seeing-from-the-main-window) | Design a main-window measurement tool and review retirement of desktop Auto-tune. |
 | Known issues | [Feature-27 — Sensitivity trace and capture status](#feature-27--sensitivity-trace-and-capture-status) | Explain the peak trace and distinguish automatic clips from continuous recording. |
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
@@ -227,32 +226,6 @@ The overall approach is sound. Three solves around the mechanical RA axis suit a
 8. **Minor boundary point.** `PolarTurn` and `pointingProblem` interpret mount readings and are used by MainWindow and the alignment dialog. They live in [polar_rehearsal_dialog.cpp](src/ui/polar_rehearsal_dialog.cpp). Under [DEVELOPER.md design rule 2](DEVELOPER.md#1-principles-and-design-rules) they belong beside [polar_alignment.cpp](src/sky/polar_alignment.cpp).
 
 Suggested tests: noise and slip injection for items 1 to 3 in `polar_alignment_tests.cpp`, with tolerances based on the reported uncertainty. The current fixtures have no noise.
-
-## Feature-73 — Measure brightness and seeing from the main window
-
-**Revised proposal, 21 December 2026.** On real nights the maintainer found the earthshine level and limb measurement useful. Automatic exposure and gain adjustment worked poorly and the suggested sensitivity K added little. The goal is to keep the measurements close to the image while the observer chooses the settings. [Original area and phase proposal](https://github.com/ppissias/SeleneWatch/blob/23bd1d98e88bf707cffd44a52ae187a27a327c96/features.md#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase)
-
-### Measure an area
-
-Put a **Measure** icon beside the preview drawing tools. Open a small panel with **Area** and **Seeing**. In live view or replay, draw a rectangle or click around an irregular patch and double-click to close the polygon. For example, trace the earthlit terrain between the bright crescent and the sky. Show the outline, let the observer redraw or clear it, and measure exactly the selected pixels. Start with a camera-fixed selection. Clear it when the source or frame geometry changes.
-
-- Give the selection its own live histogram. Keep the whole-frame histogram visible. Use the original samples before display stretch, zoom or debayering. Report the median in ADU and percent of full scale, the middle 90% range, sample count and percentages at zero and saturation. Show no reading for an empty selection.
-- Shade the existing guides where useful. For flashes show the earthshine median against 3–10%, for shadows the bright end (99.9th percentile) against 60–80%, and for sky the median against 8–30%. For Atlas and time-lapse show clipping. The observer adjusts exposure and gain manually.
-- Reuse the preview's polygon interaction, [area measurements](src/autotune/auto_tune.h) and [histogram plot](src/ui/histogram_plot.h). Keep the selection separate from camera ROI, the detector mask, lock and saved evidence. Do not change the area automatically. Consider optional earthshine expansion only if observers still use it.
-
-### Measure seeing
-
-Keep **Measure on the Moon's limb** for mono frames, including a separate optional limb box, accepted edge marks, measurement quality and time. Measure a clean, unsaturated lit limb before increasing exposure for earthshine. Show the estimated point width in pixels and its angular equivalent when the image scale is known. Explain that focus and optics also broaden the edge. Flag unusable measurements and invalidate stale results after source or scale changes.
-
-Keep **Estimate from typical seeing** with the optics and binning readout, **Off**, and minimum patch advice. Preserve the selected width and its origin in the session and flash reports for the sensor-hit check. Measuring the image must never adjust the camera, sensitivity or mount.
-
-### How to retire desktop Auto-tune
-
-1. Move the readouts first. Compare identical areas and limb frames with the current tools. Keep measurement available during Monitoring without changing capture settings.
-2. Keep manual K, **Would trigger** and marked test flashes accessible without the wizard. Check the effect of minimum patch advice on a known test flash. Keep the sky exposure follower, detector, batch scanning, CLI tuning and existing profiles working independently.
-3. After field comparison and a decision on removal, retire the desktop **Tune camera** and K **Watch / Apply** steps and remove the redundant window. Remove only code without remaining callers. Update help, shortcuts, manuals and tests together. Keep the earlier Moon phase display idea separate from this change.
-
-**Acceptance.** Compare a polygon and rectangle against known native pixels on mono, 16-bit and Bayer frames, including clipped selections. Confirm that stretch and zoom leave the values unchanged, the whole-frame plot stays available and detection masks, clips and timestamps are unaffected. Check a real crescent, a poor limb, unknown image scale and the resulting flash report. Verify the panel fits a small laptop at 125% scaling.
 
 ## Feature-27 — Sensitivity trace and capture status
 
@@ -667,7 +640,8 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Mount indoors | Feature-8 | Connect through the ASCOM chooser in the window; EQMOD with the observer's mount. |
 | Mount indoors | Feature-32 | EQMOD stops tracking at a scheduled end and after guiding is lost; **Lock lost after** feels right for passing clouds. |
 | Mount, outdoors | Feature-78, Feature-82 | A live EQMOD run: check the driver's flip prediction against a planned view, the home check with the pole hidden behind a visibility-only map, the drift-aware home reading after waiting several minutes at home, and the new diagnostics for a site mismatch or a mount away from home. |
-| Laptop | Feature-23, Feature-28 | The main window and the auto-tune window at 125 % scaling: nothing cut off, box labels readable. |
+| Laptop | Feature-23, Feature-28 | Check the main window and Measure at 125% scaling on the observing laptop. Verify that box labels are readable. |
+| Moon, earthshine | Feature-73 | Measure the unsaturated lit limb, then trace the earthshine at observing exposure. Compare the readings with the recorded frames and check the width in the flash report. |
 | Moon, earthshine | Feature-5 | Auto-stretch shows earthshine detail on a 16-bit recording. |
 | Moon, earthshine | Feature-8, Feature-50 | Check guiding drift against `guiding.txt` and the mount's actual movement. If the lock score decays, check whether the template refresh preserves the measured drift. |
 | Moon, any phase | Feature-10 | An hour on the Moon with each camera: frame rate, drops, detector cost, candidates and write rate. |

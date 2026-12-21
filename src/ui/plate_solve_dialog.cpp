@@ -224,7 +224,7 @@ void PlateSolveDialog::start()
     lastTest_.reset();
     if (!input_.available())
     {
-        result_->setText("Start idle Preview. Stop recording, guiding, schedules and auto-tune first.");
+        result_->setText("Start idle Preview. Stop recording, guiding, and schedules first.");
         return;
     }
     options_.heightDeg = height_->value();

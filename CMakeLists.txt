@@ -240,8 +240,8 @@ target_link_libraries(selenewatch_remote PUBLIC Qt6::Core Qt6::Gui Qt6::Network 
 selenewatch_compile_options(selenewatch_remote)
 
 add_library(selenewatch_ui STATIC
-    src/ui/mainwindow.ui src/ui/mainwindow.h src/ui/mainwindow.cpp src/ui/mainwindow_autotune.cpp src/ui/mainwindow_session_end.cpp src/ui/mainwindow_atlas.cpp
-    src/ui/auto_tune_panel.h src/ui/auto_tune_panel.cpp src/ui/detection_panel.h src/ui/detection_panel.cpp
+    src/ui/mainwindow.ui src/ui/mainwindow.h src/ui/mainwindow.cpp src/ui/mainwindow_measure.cpp src/ui/mainwindow_session_end.cpp src/ui/mainwindow_atlas.cpp
+    src/ui/measure_panel.h src/ui/measure_panel.cpp src/ui/detection_panel.h src/ui/detection_panel.cpp
     src/ui/capture_storage_dialog.h src/ui/capture_storage_dialog.cpp
     src/ui/batch_scan_dialog.h src/ui/batch_scan_dialog.cpp
     src/ui/display_panel.h src/ui/display_panel.cpp src/ui/guiding_panel.h src/ui/guiding_panel.cpp

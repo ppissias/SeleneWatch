@@ -295,6 +295,7 @@ private slots:
     void theEarthshineAreaLeavesTheGlareHaloOut();
     void aRealCrescentsGlareHaloIsLeftOut();
     void theAreaHistogramShowsTheMeasuredSamples();
+    void nativeAreaCountsClippedShapes();
     void aTightCropMeasuresTheBoxAlone();
     void eachWorkflowReachesItsAim();
     void theMoonKeepsItsExposureForFlashesAndUsesGain();
@@ -355,8 +356,8 @@ void AutoTuneTest::areaGridCoversBayerPhasesAndResetsNoiseGeometry()
             frame.data[y * 1024 + x] = static_cast<uint8_t>(20 + (x % 2 + 2 * (y % 2)) * 30);
     const auto histogram = areaHistogram(frame, {}, 1, 256);
     QVERIFY(histogram);
-    QCOMPARE(histogram->samples, size_t{16384});
-    for (int value : {20, 50, 80, 110}) QCOMPARE(histogram->bins[value], 4096);
+    QCOMPARE(histogram->samples, size_t{1024 * 1024});
+    for (int value : {20, 50, 80, 110}) QCOMPARE(histogram->bins[value], 262144);
     const auto sky = skyLevel(frame, {});
     QVERIFY(sky);
     QCOMPARE(histogram->median, *sky);
@@ -569,18 +570,68 @@ void AutoTuneTest::aRealCrescentsGlareHaloIsLeftOut()
         qPrintable(QString("%1 pixels, %2 beyond the crescent's left edge at x = %3").arg(inside).arg(beyond).arg(crescentLeft)));
 }
 
+// Feature-73. The triangle picks (0,0), (1,0), (0,1). The clipped box
+// adds (1,1). Neither the fifth pixel nor the display range belongs here.
+void AutoTuneTest::nativeAreaCountsClippedShapes()
+{
+    for (const int bits : {8, 12, 16})
+    {
+        Frame f;
+        f.width = 3;
+        f.height = 2;
+        f.significantBits = bits;
+        f.format = bits == 8 ? PixelFormat::Mono8 : PixelFormat::Mono16;
+        f.alignment = bits == 12 ? BitAlignment::High : BitAlignment::Low;
+        f.bayer = bits == 12 ? BayerPattern::RGGB : BayerPattern::None;
+        const int max = (1 << bits) - 1;
+        const int level = max / 4;
+        f.data.resize(6 * bytesPerPixel(f.format));
+        int i = 0;
+        for (const int code : {0, level, 1, max, level * 2, 1})
+        {
+            if (bits == 8) f.data[i++] = static_cast<uint8_t>(code);
+            else
+            {
+                qToLittleEndian<quint16>(static_cast<quint16>(code << frameBitShift(f)), f.data.data() + i);
+                i += 2;
+            }
+        }
+        const auto before = f.data;
+        const auto stamp = f.timestamp;
+        const auto measure = [&](MaskShape shape) {
+            TuneArea area;
+            area.width = f.width;
+            area.height = f.height;
+            area.inside.resize(6);
+            DetectionMask({shape}).fill(f.width, f.height, area.inside.data());
+            return areaHistogram(f, area, 1);
+        };
+        const auto triangle = measure({{0, 0}, {3, 0}, {0, 3}});
+        QVERIFY(triangle);
+        QCOMPARE(triangle->samples, size_t{3});
+        QCOMPARE(triangle->median, static_cast<double>(level) / max);
+        QCOMPARE(triangle->low, 0.0);
+        QCOMPARE(triangle->high, 1.0);
+        QCOMPARE(triangle->bright, 1.0);
+        QCOMPARE(triangle->atMax, 1.0 / 3);
+        QCOMPARE(triangle->atZero, 1.0 / 3);
+        const auto box = measure(DetectionMask::rectangle(-1, -1, 3, 5));
+        QVERIFY(box);
+        QCOMPARE(box->samples, size_t{4});
+        QCOMPARE(box->median, 2.0 * level / max);
+        QVERIFY(!measure(DetectionMask::rectangle(3, 0, 10, 10)));
+        QVERIFY(f.data == before && f.timestamp == stamp);
+    }
+}
+
 void AutoTuneTest::theAreaHistogramShowsTheMeasuredSamples()
 {
     const HaloCrescent scene;
     const EarthshineArea area = findEarthshine(*scene.frame, {90, 100, 32, 40});
     const TuneArea pixels = area.pixels(scene.width, scene.height);
     const auto histogram = areaHistogram(*scene.frame, pixels, 0.10);
-    const auto measured = measureBrightness(*scene.frame, pixels, false);
-    QVERIFY(histogram && measured);
-    // The same samples: the median is the measured level.
-    QCOMPARE(histogram->median, measured->level);
-    QCOMPARE(histogram->samples, measured->samples);
-    QCOMPARE(histogram->atZero, measured->atZero);
+    QVERIFY(histogram);
+    QCOMPARE(histogram->samples, static_cast<size_t>(std::ranges::count(pixels.inside, uint8_t{1})));
     uint64_t counted = 0;
     for (const uint32_t count : histogram->bins) counted += count;
     QCOMPARE(counted, static_cast<uint64_t>(histogram->samples));

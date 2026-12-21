@@ -282,7 +282,7 @@ QWidget* BatchScanDialog::detectionPage()
     tuneSeconds_->setToolTip("How long a quiet span auto-tune measures after background learning. A recording too "
         "short for it is marked Needs manual K, unless the option below applies.");
     capK_ = option(form, "Allow further rounds up to a K ceiling");
-    capK_->setToolTip("Off: auto-tune runs one round, as in the main window. On: no tested K exceeds the ceiling, and "
+    capK_->setToolTip("Off: auto-tune runs one round. On: no tested K exceeds the ceiling, and "
         "when the first round finds no quiet K, further rounds test higher values up to it.");
     maxK_ = number(form, "K ceiling", 0.01, 1000000);
     maxK_->setToolTip("The highest K auto-tune may test or choose.");

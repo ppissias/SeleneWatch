@@ -197,26 +197,50 @@ std::optional<BrightnessSample> measureBrightness(const Frame& frame, const Tune
 
 std::optional<AreaHistogram> areaHistogram(const Frame& frame, const TuneArea& area, double aimHigh, int bins)
 {
-    auto sampled = sampleArea(frame, area);
-    if (!sampled || bins < 1) return std::nullopt;
-    std::vector<double>& values = sampled->values;
-    const double maxCode = sampled->maxCode;
+    if (!frameIsWhole(frame) || !area.fits(frame) || bins < 1) return std::nullopt;
+    const Samples samples(frame);
+    // Count codes directly. For RGB the native intensity is the average of
+    // three channels, so thirds preserve all levels without rounding to ADU.
+    const int units = frame.format == PixelFormat::RGB888 ? 3 : 1;
+    const int maximum = samples.maxCode * units;
+    std::vector<uint32_t> counts(static_cast<size_t>(maximum) + 1);
     AreaHistogram out;
-    out.maxCode = maxCode;
-    out.samples = values.size();
-    out.atZero = static_cast<double>(sampled->atZero) / static_cast<double>(values.size());
-    out.atMax = static_cast<double>(sampled->atMax) / static_cast<double>(values.size());
-    out.low = percentile(values, 0.05) / maxCode;
-    out.median = percentile(values, 0.5) / maxCode;
-    out.high = percentile(values, 0.95) / maxCode;
-    const double brightest = percentile(values, 0.995) / maxCode;
-    out.top = std::clamp(std::max(1.5 * aimHigh, 1.1 * brightest), 1.0 / maxCode, 1.0);
-    out.bins.assign(static_cast<size_t>(bins), 0);
-    for (const double value : values)
+    out.maxCode = samples.maxCode;
+    const size_t size = static_cast<size_t>(frame.width) * frame.height;
+    for (size_t i = 0; i < size; ++i)
     {
-        const double share = value / maxCode / out.top;
+        if (!area.wholeFrame() && !area.inside[i]) continue;
+        const int code = static_cast<int>(samples.at(i) * units + 0.5);
+        ++counts[static_cast<size_t>(std::clamp(code, 0, maximum))];
+        ++out.samples;
+    }
+    if (!out.samples) return std::nullopt;
+    const auto fraction = [&](double rank) {
+        const size_t index = static_cast<size_t>(rank * static_cast<double>(out.samples));
+        size_t total = 0;
+        for (size_t i = 0; i < counts.size(); ++i)
+        {
+            total += counts[i];
+            if (total > index) return static_cast<double>(i) / maximum;
+        }
+        return 1.0;
+    };
+    out.atZero = counts.front() / static_cast<double>(out.samples);
+    out.atMax = counts.back() / static_cast<double>(out.samples);
+    out.low = fraction(0.05);
+    out.median = fraction(0.5);
+    out.high = fraction(0.95);
+    out.bright = fraction(0.999);
+    // Keep outliers on the plotted axis even when fewer than 0.1% clip.
+    const auto last = std::find_if(counts.rbegin(), counts.rend(), [](auto n) { return n != 0; });
+    const auto peak = maximum - std::distance(counts.rbegin(), last);
+    out.top = std::clamp(std::max(1.5 * aimHigh, 1.1 * peak / maximum), 1.0 / out.maxCode, 1.0);
+    out.bins.assign(static_cast<size_t>(bins), 0);
+    for (size_t i = 0; i < counts.size(); ++i)
+    {
+        const double share = static_cast<double>(i) / maximum / out.top;
         const int bin = std::clamp(static_cast<int>(share * bins), 0, bins - 1);
-        ++out.bins[static_cast<size_t>(bin)];
+        out.bins[static_cast<size_t>(bin)] += counts[i];
     }
     return out;
 }

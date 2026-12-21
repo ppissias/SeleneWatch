@@ -327,7 +327,9 @@ The burst collector scores and plans the padded region before allocating crop st
 
 ### Sampling and frame measurements
 
-Auto-tune, temporal noise, clip overviews and detection use `sampleGrid` to cover Bayer phases. A masked pick can be replaced inside the same cell. A small selected area keeps every eligible pixel. The overview uses its configured floor for an empty grid. A fractional flash fit rejects any contributing reference pixel in the glare margin. Spot checks require a complete trigger frame and stop at a layout change or gap.
+**Feature-73.** The preview Measure tool lives in `mainwindow_measure.cpp` and `measure_panel.cpp`. It rasterizes a rectangle or polygon with `DetectionMask::fill` into a separate selection. At most one histogram job at a time reads an immutable frame, with a 250 ms refresh interval. It counts all native samples, including Bayer values. Stale results are discarded when the area or source changes. The Seeing tab reuses the limb worker and `Session::setPointWidth`. Desktop camera tuning and K suggestions were retired. Batch and CLI K tuning still use the detector.
+
+Sampled brightness, temporal noise, clip overviews and detection use `sampleGrid` to cover Bayer phases. A masked pick can be replaced inside the same cell. A small selected area keeps every eligible pixel. The overview uses its configured floor for an empty grid. A fractional flash fit rejects any contributing reference pixel in the glare margin. Spot checks require a complete trigger frame and stop at a layout change or gap.
 
 ### Monitoring folders and nightly reports
 
@@ -361,11 +363,11 @@ ctest --test-dir out/build/debug --output-on-failure
 - Feature-55 writes an offline read-only light curve and CSV export page (`flash-<n>.html`) per localized lunar flash trigger after the SER closes. The event writer measures native channel samples with a sigma-clipped annulus background, separates aperture and annulus ceiling flags, embeds an aligned stretched clip stack (CLAHE + glare-flattened JPEGs) and runs the bundled offline local lunar solver (`display/local_lunar_solver`, NASA LRO/LOLA nearside maps) when applicable, while retaining optional client-side SkySolver fallback (`skysolver.app/api/v1/solve/moon`) with scale-mismatch checking and crater overlay verification, streams the measurements into the embedded HTML template, and records errors in the clip metadata. Feature-88 moved the light curve and its headline numbers (baseline, excess and its noise, the 3σ range, peak, integrated excess and the flags) from the page's script to [flash_light_curve](src/recording/flash_light_curve.cpp): the writer stores them per channel under `photometry` in the page's data, the page only shows them and builds the CSV files from them, and the report reads them, or works them out with the same function for a worksheet saved before. The sums keep the order the page's script used, so the CSV files are unchanged. The nightly report links available pages in numeric trigger order. The manual capture suite checks injected counts, embedded solve stacks, hot-pixel clipping and separate ceiling flags, multi-trigger baselines, provenance fields, Mono16 alignment, Bayer and RGB channels, frame gaps and test marks.
 - `manual_capture` checks that a Moon time-lapse saves a transit in an idle gap, delays the next burst for its clip, and finishes an open clip at Stop, and includes it in the Feature-37 nightly transit report. The report counts the intervals watched between bursts. The suite also checks that ending before the first burst produces an empty report. `timelapse` covers grace expiry and cadence. `ui` covers live Preview watch changes, settings, and the Moon-only transit controls.
 - Camera tests run against deterministic boundary implementations (`FakeZwoApi`, `FakeQhyApi`, `FakePlayerOneApi`, `FakeToupTekApi`) and never open physical hardware.
-- Feature-54 runs the live sky tracker and detector against simulated fixed-tripod streams in `sky`. The cases vary image scale and seeing, on mono and raw RGGB frames, and report the registration error against the known motion. They check continued detection, loss, coasting through a brief loss and recovery, a camera-fixed mask, sky that comes into view learning before it triggers, and three minutes with and without a slowly turning field. Camera tuning and the brightness follower meter the unmasked portion of the original exposure.
+- Feature-54 runs the live sky tracker and detector against simulated fixed-tripod streams in `sky`. The cases vary image scale and seeing, on mono and raw RGGB frames, and report the registration error against the known motion. They check continued detection, loss, coasting through a brief loss and recovery, a camera-fixed mask, sky that comes into view learning before it triggers, and three minutes with and without a slowly turning field. The brightness follower meters the unmasked portion of the original exposure.
 - Window and offscreen rendering tests set `QT_QPA_PLATFORM=offscreen` and isolate QSettings under a test namespace.
 - CTest invokes Qt Test targets with `-o -,tap` so test output reaches stdout on Windows even when launched without an attached console.
 - **Optional real archive data (`test_data/`, gitignored):** Placing real `.avi` / `.ser` recordings and matching FireCapture `.txt` logs (`Moon_221449.avi`, `Mars_222831.avi`, `Moon_171311.ser`) into `test_data/` at the repository root enables `TimelapseTest::realArchiveRecordingsIfPresent()`; when `test_data/` is absent, the test skips cleanly via `QSKIP`.
-- **Real Windows GUI end-to-end test (`tests/gui_e2e_test.ps1`):** Launches the real built `out\build\release\SeleneWatch.exe` visibly on Windows using Windows UI Automation with isolated settings (`SELENEWATCH_SETTINGS_NAME=SeleneWatchGuiE2ETest`) and a temporary output folder. It exercises Moon Preview, profile saving, bright and darkening clips, Sky Watch clips, Fixed camera capture, processing and video rebuild, and Moon time-lapse on a real lunar AVI. It saves verification screenshots to `out\gui-e2e\`.
+- **Real Windows GUI end-to-end test (`tests/gui_e2e_test.ps1`):** Launches the real built `out\build\release\SeleneWatch.exe` visibly on Windows using Windows UI Automation with isolated settings (`SELENEWATCH_SETTINGS_NAME=SeleneWatchGuiE2ETest`) and a temporary output folder. It exercises Moon Preview, profile saving, bright and darkening clips, Sky area measurements and clips, Fixed camera capture, processing and video rebuild, and Moon time-lapse on a real lunar AVI. It saves verification screenshots to `out\gui-e2e\`.
 
 #### Flash170201 replay regression
 
@@ -412,7 +414,7 @@ The telescope records the sunlit crescent and the earthshine in the same frame, 
 - the frames are replayed at 30 fps (33 ms apart), starting at the original UTC;
 - the stretch is not scripted in this repository.
 
-`auto_tune` (`aRealCrescentsGlareHaloIsLeftOut`) and `ui` (`autoTuneOnARealCrescentShowsTheEarthshineHistogram`) use it when present and skip otherwise.
+`auto_tune` (`aRealCrescentsGlareHaloIsLeftOut`) and `ui` (`measureOnARealCrescentShowsTheEarthshineHistogram`) use it when present and skip otherwise.
 
 ### Which tests to run, and when
 
@@ -508,7 +510,7 @@ All application code is under `src/`, one folder per job (Design-2). `src/` is t
 | `remote/` | The read-only status page for a phone (Feature-47): the snapshot, its JSON and page, and the answer to a request (`status_page`), the server on Qt Network (`status_server`), this computer's addresses and the QR code (`phone_link`). The window fills the snapshot from what it shows | — |
 | `ui/widgets/` | Small reusable widgets (`ElidedLabel`, `FlowLayout`, `ReadoutLabel`, `WheelGuard`, control help) | core |
 | `ui/cameras/` | `CameraFamilyPanel` and one panel per family, the shared settings editor, the runtime chooser | core, sources, cameras, ui/widgets |
-| `ui/` | `MainWindow` (with `mainwindow_autotune.cpp`, `mainwindow_session_end.cpp` and `mainwindow_remote.cpp`), its docks and dialogs | everything except app |
+| `ui/` | `MainWindow` (with `mainwindow_measure.cpp`, `mainwindow_session_end.cpp` and `mainwindow_remote.cpp`), its docks and dialogs | everything except app |
 | `app/` | `main.cpp` and `selenewatch.rc` | core, recording, session, ui |
 
 The `dependency_rules` test reads every `#include` under `src/` and fails on one the table does not allow, on a folder that is not in it, and on Qt Widgets outside `ui/` and `app/`; its table and this one change together. Outside `src/`:

@@ -1,6 +1,6 @@
 #include "ui/mainwindow.h"
 #include "ui_mainwindow.h"
-#include "ui/auto_tune_panel.h"
+#include "ui/measure_panel.h"
 #include "ui/capture_storage_dialog.h"
 #include "ui/batch_scan_dialog.h"
 #include "ui/detection_panel.h"
@@ -228,9 +228,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         syncEffectiveSite();
         if (plateSolve_) plateSolve_->readback(session_->streamInfo().liveExposureSeconds);
         showMessage("Camera controls read back. Preview is settling and relearning.",4000);
-        onCameraReadbackForAutoTune();
     };
-    notifications.autoTuneChanged = [this] { onAutoTuneChanged(); };
     notifications.manualSaveHandled = [this](bool saved) {
         if (saved) { ++manualCaptures_; updateCandidateReadout(); }
         updateControls();
@@ -328,10 +326,10 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     connect(ui_->injectFlashButton, &QPushButton::clicked, this, &MainWindow::onInjectFlashClicked);
     connect(ui_->injectBlipButton, &QPushButton::clicked, this, &MainWindow::onInjectBlipClicked);
     connect(ui_->previewWidget, &PreviewWidget::positionSelected, this, [this](QPoint position) {
-        if (onLunarAtlasPositionClicked(position))
+        if (!drawingArea_ && onLunarAtlasPositionClicked(position))
             return;
-        // Feature-15: with Draw mask on, a click places a corner of a shape.
-        if (detectionPanel_->drawingMask() && static_cast<int>(pendingShape_.size()) < DetectionMask::kMaxCorners
+        // The active drawing tool owns the unfinished polygon.
+        if ((drawingArea_ || detectionPanel_->drawingMask()) && static_cast<int>(pendingShape_.size()) < DetectionMask::kMaxCorners
             && (pendingShape_.empty() || pendingShape_.back() != MaskPoint{position.x(), position.y()}))
         {
             pendingShape_.push_back({position.x(), position.y()});
@@ -343,7 +341,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         updateBlipReadout();
         updateControls();
     });
-    connect(ui_->previewWidget, &PreviewWidget::shapeClosed, this, [this] { closeMaskShape(); });
+    connect(ui_->previewWidget, &PreviewWidget::shapeClosed, this, &MainWindow::closePreviewShape);
     connect(ui_->previewWidget, &PreviewWidget::regionSelected, this, [this](QRect region) {
         if (CameraFamilyPanel* camera = selectedCamera();
             camera && camera->controls() && camera->controls()->drawingRoi())
@@ -373,11 +371,9 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
             showMessage("Limb box set: Measure on the limb measures only there.", 4000);
             return;
         }
-        // Feature-26: the box auto-tune grows the earthshine area from.
-        if (drawingEarthshineBox_)
+        if (drawingArea_)
         {
-            setEarthshineBox(region);
-            showMessage("Earthshine box set; its area is outlined on the preview.", 4000);
+            setMeasureShape(DetectionMask::rectangle(region.x(), region.y(), region.width(), region.height()));
             return;
         }
         if (timelapsePanel_ && timelapsePanel_->selectingAnchor())
@@ -1134,7 +1130,7 @@ void MainWindow::setupDetectionPanel()
     connect(detectionPanel_, &DetectionPanel::settingsChanged, this, [this] {
         session_->setDetectionSettings(detectionPanel_->settings());
         ui_->previewWidget->setMask(maskRects(detectionPanel_->settings().mask));
-        onDetectionSettingsChangedForAutoTune();
+        updateFlashWidth();
         updateStabilizeReadout(latestDetection_);
         if (timelapsePanel_ && watch_ == Watch::MoonShadows)
             timelapsePanel_->setTransitOptions(target() == Target::Moon,
@@ -1165,14 +1161,12 @@ void MainWindow::setupDetectionPanel()
     skyTimer_->start();
     connect(detectionPanel_, &DetectionPanel::maskDrawingChanged, this, [this](bool drawing) {
         chooseDrawing(drawing ? Drawing::Mask : Drawing::None);
-        pendingShape_.clear();
-        ui_->previewWidget->setPendingShape({});
         if (drawing) showMessage("Drag a rectangle, or click the corners of a shape and double-click to close it.", 6000);
     });
     connect(detectionPanel_, &DetectionPanel::displayChanged, this, &MainWindow::updateDetectionDisplay);
     connect(detectionDock_, &QDockWidget::visibilityChanged, this, &MainWindow::updateDetectionDisplay);
     updateDetectionDisplay();
-    setupAutoTune();
+    setupMeasure();
     resize(1340, 820);
 }
 
@@ -1229,23 +1223,12 @@ void MainWindow::onWatchRequested(Watch watch)
         session_->setWatch(watch_);
         session_->setDetectionSettings(detectionPanel_->settings());
     }
-    stopCameraTune("The observing watch changed: tune again.");
-    session_->cancelAutoTune("The observing watch changed: measure again.");
-    if (autoTunePanel_)
-    {
-        autoTunePanel_->clearK("The observing watch changed: watch again.");
-        tuneHasK_ = false;
-        tuneRestore_.reset();
-        tuneHistory_.clear();
-        autoTunePanel_->clearCamera("The observing watch changed: tune again.");
-    }
     latestDetection_ = {};
     detectionPanel_->setView({});
     chooseDrawing(Drawing::None);
     showSkyExtras();
     applyWatchTimelapse();
     skyExposureState_ = {};
-    showAutoTuneLongestExposure();
     applyTarget();
     renderPreview();
     updateControls();
@@ -1304,12 +1287,10 @@ void MainWindow::checkSkyExposure(std::chrono::steady_clock::time_point now)
         detectionPanel_->showFollow("Paused while the camera settings are locked.");
         return;
     }
-    // Feature-26: auto-tune measures one settled configuration at a time, so
-    // the follower waits, and its hold starts afresh when it resumes.
-    if (autoTuneMeasuring() || plateSolve_ || polar_)
+    if (plateSolve_ || polar_)
     {
         skyExposureState_ = {};
-        detectionPanel_->showFollow(plateSolve_ || polar_ ? "Paused during star-field setup." : "Paused while auto-tune measures.");
+        detectionPanel_->showFollow("Paused during star-field setup.");
         return;
     }
     // Every camera family numbers Exposure 0 and Gain 1, in microseconds and their own units.
@@ -1357,17 +1338,18 @@ void MainWindow::checkSkyExposure(std::chrono::steady_clock::time_point now)
     else onApplyLiveCamera();
 }
 
-void MainWindow::closeMaskShape()
+void MainWindow::closePreviewShape()
 {
-    if (!detectionPanel_->drawingMask()) return;
+    if (!drawingArea_ && !detectionPanel_->drawingMask()) return;
     MaskShape shape = pendingShape_;
     pendingShape_.clear();
     ui_->previewWidget->setPendingShape({});
     if (shape.size() < 3)
     {
-        showMessage("A mask shape needs at least three corners.", 4000);
+        showMessage("A shape needs at least three corners.", 4000);
         return;
     }
+    if (drawingArea_) return setMeasureShape(std::move(shape));
     if (!detectionPanel_->addMaskShape(shape))
         showMessage(QString("The mask is full: %1 shapes. Clear it to start again.").arg(DetectionMask::kMaxShapes), 5000);
 }
@@ -1376,11 +1358,10 @@ void MainWindow::closeMaskShape()
 // Choosing one turns the others off; Drawing::None returns left-drag to panning.
 void MainWindow::chooseDrawing(Drawing drawing)
 {
-    if (drawing != Drawing::EarthshineBox && drawingEarthshineBox_)
-    {
-        drawingEarthshineBox_ = false;
-        if (autoTunePanel_) autoTunePanel_->setDrawingBox(false);
-    }
+    pendingShape_.clear();
+    ui_->previewWidget->setPendingShape({});
+    drawingArea_ = drawing == Drawing::Area;
+    if (measurePanel_) measurePanel_->setDrawing(drawingArea_);
     if (drawing != Drawing::LimbBox && drawingLimbBox_)
     {
         drawingLimbBox_ = false;
@@ -1400,7 +1381,7 @@ void MainWindow::chooseDrawing(Drawing drawing)
     {
     case Drawing::None: break;
     case Drawing::LockBox: ui_->previewWidget->setDragColour(QColor(PreviewWidget::kLockColour)); break;
-    case Drawing::EarthshineBox: ui_->previewWidget->setDragColour(QColor(PreviewWidget::kEarthshineColour)); break;
+    case Drawing::Area: ui_->previewWidget->setDragColour(QColor(PreviewWidget::kMeasureColour)); break;
     case Drawing::Anchor: ui_->previewWidget->setDragColour(QColor("#ff99dd")); break;
     case Drawing::Mask: ui_->previewWidget->setDragColour(QColor(220, 70, 70)); break;
     case Drawing::CameraRoi: ui_->previewWidget->setDragColour(QColor(PreviewWidget::kCameraRoiColour)); break;
@@ -1473,8 +1454,8 @@ void MainWindow::updatePreviewHint(Drawing drawing)
     case Drawing::LockBox:
         previewHintLabel_->setText("Drag: draw guiding lock box · Right/middle-drag: pan");
         break;
-    case Drawing::EarthshineBox:
-        previewHintLabel_->setText("Drag: draw earthshine box · Right/middle-drag: pan");
+    case Drawing::Area:
+        previewHintLabel_->setText("Drag a rectangle or click corners · Double-click to finish");
         break;
     case Drawing::Anchor:
         previewHintLabel_->setText("Drag: draw lunar anchor · Right/middle-drag: pan");
@@ -1777,6 +1758,7 @@ void MainWindow::selectWorkspace(Workspace workspace)
     updateTimelapseWorkspaceUi();
     syncWorkspaceButtons();
     syncToolButtons();
+    updateMeasure();
     updateControls();
 }
 
@@ -1889,9 +1871,7 @@ void MainWindow::applyTarget()
     syncLunarAtlasPreviewMode();
     updateTimelapseWorkspaceUi();
     syncToolButtons();
-    // Feature-26: each target has its own aim; the earthshine outline is the Moon's.
-    updateEarthshineArea();
-    updateAutoTune();
+    updateMeasure();
     // Feature-39: match each camera panel's Exposure preset range to the active watch.
     const ExposureRange exposureRange = watch_ == Watch::MoonShadows ? ExposureRange::Planetary
         : watch_ == Watch::SkySlow ? ExposureRange::Sky : ExposureRange::Fast;
@@ -2129,6 +2109,7 @@ void MainWindow::setupTimelapsePanel()
 void MainWindow::setTimelapseViewMode(TimelapseViewMode mode)
 {
     tlViewMode_ = mode;
+    updateMeasure();
     if (timelapseLoopTimer_) timelapseLoopTimer_->stop();
     if (tlViewLiveButton_ && tlViewLatestButton_ && tlViewLoopButton_)
     {
@@ -2315,7 +2296,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         // Close owned modeless dialogs and floating docks so Qt's event loop
         // exits promptly for this instance without leaving a headless process.
         for (QWidget* w : std::initializer_list<QWidget*>{
-                 autoTuneWindow_, manualDialog_, tipsDialog_, acknowledgementsDialog_,
+                 measureWindow_, manualDialog_, tipsDialog_, acknowledgementsDialog_,
                  aboutDialog_, captureStorageDialog_, remoteDialog_, closingProgress_})
         {
             if (w) w->close();
@@ -2740,7 +2721,13 @@ ObservingSite MainWindow::effectiveObservingSite(bool forStillImage) const
 
 void MainWindow::syncEffectiveSite()
 {
-    if (session_) session_->setSite(resolvedObservingSite().site);
+    const auto resolved = resolvedObservingSite();
+    if (session_) session_->setSite(resolved.site);
+    if (lastMeasureScale_ != resolved.arcsecPerPixel())
+    {
+        lastMeasureScale_ = resolved.arcsecPerPixel();
+        resetLimbMeasurement();
+    }
     updateFlashWidth();
 }
 
@@ -2798,7 +2785,7 @@ void MainWindow::openPolarAlignment()
             }
             const bool live = activeCamera() && session_->cameraSettingsEditable() && latestFrame_ &&
                 !latestFrame_->testSource && !latestFrame_->replayed && latestFrame_->timestampKnown &&
-                !latestFrame_->fallbackTiming && !session_->schedule() && !autoTuneMeasuring();
+                !latestFrame_->fallbackTiming && !session_->schedule();
             dialog.setEquipment(mount,connected,ready,live,canConnect ? ascomDriver_ : QString{});
         };
         QTimer refresh;
@@ -2860,7 +2847,6 @@ void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent)
             !session_->finishingWork().isEmpty() || settings != plateSolveSettings_))
             return "Check solver settings and finish pending session work before starting again.";
         if (session_->schedule()) return "Cancel the scheduled recording before alignment.";
-        if (autoTuneMeasuring()) return "Wait for auto-tune to finish.";
         if (!session_->cameraSettingsEditable()) return "Stop recording or monitoring and use live camera Preview.";
         if (camera->controls()->liveEditPending()) return "Wait for the camera to confirm its settings.";
         if (latestFrame_->testSource || latestFrame_->replayed || !latestFrame_->timestampKnown
@@ -2929,7 +2915,7 @@ void MainWindow::solvePreview(const PlateSolveSettings& settings, QWidget* paren
     const auto run = session_->runId();
     input.available = [this, camera, run] {
         return session_->runId() == run && session_->cameraSettingsEditable()
-            && !session_->schedule() && !autoTuneMeasuring()
+            && !session_->schedule()
             && session_->guider().status().guide.mode == GuideMode::Idle
             && activeCamera() == camera && (!camera || !camera->controls()->liveEditPending());
     };
@@ -3741,6 +3727,22 @@ void MainWindow::setupPreviewZoomBar()
         "stabilized edge exclusion strips, and preview legend. Display only — tracking and stabilization keep running.");
     previewDrawAnchorButton_ = makeDrawBtn("Anchor", "previewDrawAnchor",
         "Draw a sunlit lunar anchor box on the preview for Time-lapse shift & rotation alignment.");
+    measureButton_ = makeDrawBtn("Measure", "previewMeasure",
+        "Measure brightness in a rectangle or polygon, or estimate sharpness on the Moon’s limb.");
+    QPixmap bars(32, 32);
+    bars.fill(Qt::transparent);
+    {
+        QPainter painter(&bars);
+        painter.setPen(QPen(measureButton_->palette().buttonText(), 3));
+        int x = 4;
+        for (const int height : {7, 16, 24, 12, 19, 5})
+        {
+            painter.drawLine(x, 28, x, 28 - height);
+            x += 5;
+        }
+    }
+    measureButton_->setIcon(QIcon(bars));
+    measureButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     previewDrawMaskButton_ = makeDrawBtn("Mask", "previewDrawMask",
         "Draw a mask on the preview to leave camera pixels out of detection: roofs, trees or streetlights in the "
         "sky, sensor defects on the Moon.");
@@ -3814,6 +3816,7 @@ void MainWindow::setupPreviewZoomBar()
     leftRow->addWidget(previewDrawAnchorButton_);
     leftRow->addWidget(previewDrawMaskButton_);
     leftRow->addWidget(previewDrawRoiButton_);
+    leftRow->addWidget(measureButton_);
     rightRow->addWidget(stabilizedViewButton_);
     rightRow->addWidget(histogramToggleButton_);
     rightRow->addWidget(focusViewButton_);
@@ -4035,8 +4038,7 @@ CameraFamilyPanel* MainWindow::activeCamera() const
 // Which controls can be used depends on the source and on whether it runs.
 void MainWindow::updateControls()
 {
-    // Feature-26: what auto-tune may do follows the stream's state.
-    updateAutoTune();
+    updateFlashWidth();
     const bool running = session_->isRunning();
     const bool recording = recordingSelected();
     const bool monitoring = session_->mode()==Session::Mode::Monitoring;
@@ -4718,6 +4720,7 @@ void MainWindow::startStream(Session::Mode mode)
     session_->setSource(std::move(source));
     ui_->previewWidget->clear();
     latestFrame_.reset();
+    resetMeasurements();
     lunarAtlasImage_.reset();
     // Clear any Lunar Atlas overlay, lock, buffered frames, and pending solve from
     // the previous stream (including an EOF overlay kept for inspection) before
@@ -4834,6 +4837,7 @@ void MainWindow::finishStream(const std::string& reason)
     }
     session_->stop(reason);
     chooseDrawing(Drawing::None);
+    updateMeasure();
     saveDetectionPanel();
     saveDisplaySettings();
 
@@ -4863,6 +4867,7 @@ void MainWindow::selectRecording(QString path)
 {
     if (session_->isRunning() || !session_->finishingWork().isEmpty()) return;
     if (std::exchange(startWhenRead_, std::nullopt)) showMessage("Playback start cancelled because the file changed.", 4000);
+    resetMeasurements();
     recordingPath_ = std::move(path);
     ui_->sourceComboBox->setCurrentIndex(ui_->sourceComboBox->findData("recording"));
     ui_->fileLabel->setToolTip(QDir::toNativeSeparators(recordingPath_));
@@ -4939,6 +4944,7 @@ bool MainWindow::takePreparedRecording(std::chrono::milliseconds wait)
 void MainWindow::onSourceKindChanged()
 {
     if (session_->isRunning()) return;
+    resetMeasurements();
     if (startWhenRead_)
     {
         startWhenRead_.reset();
@@ -5144,10 +5150,11 @@ void MainWindow::showLatestFrame()
         lastFrameStackChannels_ = (frame->format == PixelFormat::RGB888 || frame->bayer != BayerPattern::None) ? 3 : 1;
         updateFrameLabel(*frame);
         const bool firstFrame = !latestFrame_;
+        const bool changed = latestFrame_ && !sameFrameLayout(*latestFrame_, *frame);
         latestFrame_ = frame;
+        if (changed) resetMeasurements();
         if (plateSolve_ && packet.detection) plateSolve_->preview(frame, packet.detection->settling);
-        // Feature-26: auto-tune measures once the stream's first frame is in.
-        if (firstFrame) updateAutoTune();
+        if (firstFrame) updateMeasure();
         if (const int side = std::min(frame->width, frame->height); side != frameShortSide_)
         {
             frameShortSide_ = side;
@@ -5158,17 +5165,12 @@ void MainWindow::showLatestFrame()
         // frame N and its measured (dx, dy) render in lockstep (zero 1-frame lag).
         if (packet.detection)
         {
-            const bool warmupChanged = latestDetection_.warmingUp != packet.detection->summary.warmingUp;
             latestDetection_ = packet.detection->summary;
             updateStabilizeReadout(latestDetection_);
-            if (warmupChanged) updateAutoTune();
         }
         renderPreview();
         updateHistogram();
-        updateAutoTuneHistogram();
         onLunarAtlasFrame(frame);
-        // Feature-26: the earthshine area, once a frame arrives after the box was drawn.
-        if (autoTunePanel_ && earthshineBox_ && earthshineArea_.columns == 0) updateEarthshineArea();
         if (packet.detection)
         {
             const auto& view = *packet.detection;

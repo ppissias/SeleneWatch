@@ -9,7 +9,7 @@
     Exercises:
       1. Synthetic Moon -> Preview zoom (100%, 200%, Fit) -> Preview blip (0 clips written)
          -> Save named Detection profile -> Monitoring bright flash + dark transit recorded on disk.
-      2. Synthetic Sky -> Switch target to Sky -> Monitoring moving meteor streak + lightning recorded on disk.
+      2. Synthetic Sky -> Measure a selected area -> Monitoring moving meteor streak + lightning recorded on disk.
       3. Synthetic stream -> Fixed camera capture -> Process time-lapse to MP4 -> Rebuild video only.
       4. Real lunar recording (test_data\Moon_221449.avi, if present) -> Preview + blip -> Monitoring clip on disk
          -> Fast playback Time-lapse -> MP4 build.
@@ -45,6 +45,7 @@ public static class Win32Msg {
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
     public const int VK_RETURN = 0x0D;
+    public const uint PW_CLIENTONLY = 0x00000001;
     public const uint PW_RENDERFULLCONTENT = 0x00000002;
     public static void ClickScreenPoint(IntPtr hWnd, int sx, int sy) {
         POINT pt = new POINT { X = sx, Y = sy };
@@ -52,6 +53,15 @@ public static class Win32Msg {
         IntPtr lParam = (IntPtr)((pt.Y << 16) | (pt.X & 0xFFFF));
         PostMessage(hWnd, WM_LBUTTONDOWN, (IntPtr)1, lParam);
         PostMessage(hWnd, WM_LBUTTONUP, IntPtr.Zero, lParam);
+    }
+    public static void DragScreenPoint(IntPtr hWnd, int x, int y, int dx, int dy) {
+        POINT pt = new POINT { X = x, Y = y };
+        ScreenToClient(hWnd, ref pt);
+        IntPtr from = (IntPtr)((pt.Y << 16) | (pt.X & 0xFFFF));
+        IntPtr to = (IntPtr)(((pt.Y + dy) << 16) | ((pt.X + dx) & 0xFFFF));
+        PostMessage(hWnd, WM_LBUTTONDOWN, (IntPtr)1, from);
+        PostMessage(hWnd, 0x0200, (IntPtr)1, to);
+        PostMessage(hWnd, WM_LBUTTONUP, IntPtr.Zero, to);
     }
     public static void SendReturn(IntPtr hWnd) {
         PostMessage(hWnd, WM_KEYDOWN, (IntPtr)VK_RETURN, IntPtr.Zero);
@@ -262,7 +272,8 @@ function Save-WindowScreenshot([System.Windows.Automation.AutomationElement]$Win
         if ($hwnd -ne [IntPtr]::Zero) {
             $hdc = $g.GetHdc()
             try {
-                $ok = [Win32Msg]::PrintWindow($hwnd, $hdc, [Win32Msg]::PW_RENDERFULLCONTENT)
+                # Qt reports the client rectangle. Including the window frame crops the last line of Measure.
+                $ok = [Win32Msg]::PrintWindow($hwnd, $hdc, ([Win32Msg]::PW_RENDERFULLCONTENT -bor [Win32Msg]::PW_CLIENTONLY))
             } finally {
                 $g.ReleaseHdc($hdc)
             }
@@ -534,40 +545,25 @@ try {
     Wait-DetectorAdapted "Sky preview with star drift compensation"
     Save-WindowScreenshot $mainWin (Join-Path $ScreenshotDir "02_synthetic_sky.png")
 
-    # Feature-26: a quick auto-tune K watch on the synthetic sky (not a camera,
-    # so only K is tuned). It must end with a suggestion or say why not.
-    # Feature-28: auto-tune opens in its own window.
-    $autoTuneBtn = Find-UiaElement -Root $mainWin -IdSuffix "autoTuneButton"
-    Invoke-UiaClick $autoTuneBtn "Open the Tune camera & detection window"
-    $tuneWin = Find-TopWindow -ProcessId $proc.Id -TitleContains "Tune camera & detection" -OwnerWindow $mainWin -TimeoutMs 8000
-    $watchBtn = Find-UiaElement -Root $tuneWin -IdSuffix "autoTuneWatch"
-    Wait-Until { $watchBtn.Current.IsEnabled } "Auto-tune Watch enabled in Sky Preview" -TimeoutMs 8000
-    Assert-True (-not (Find-UiaElement -Root $tuneWin -IdSuffix "autoTuneCamera").Current.IsEnabled) "Tune camera must be off for a non-camera source"
-    Invoke-UiaClick $watchBtn "Auto-tune quick K watch"
-    $kVerdict = Find-UiaElement -Root $tuneWin -IdSuffix "autoTuneKVerdict"
-    Wait-Until { $kVerdict.Current.Name -match "Suggested K|Every K value|No K value" } "Auto-tune K watch finished" -TimeoutMs 45000
-    Write-Host "  Auto-tune: $(($kVerdict.Current.Name -split "`n")[0])"
-    Save-WindowScreenshot $tuneWin (Join-Path $ScreenshotDir "02b_autotune_sky.png")
-    $applyKBtn = Find-UiaElement -Root $tuneWin -IdSuffix "autoTuneApplyK"
-    $appliedAutoTuneK = $false
-    if ($kVerdict.Current.Name -match "Suggested K") {
-        Invoke-UiaClick $applyKBtn "Apply suggested K"
-        $appliedAutoTuneK = $true
-        Start-Sleep -Milliseconds 300
-        Assert-True (-not (Test-Path (Join-Path $TempOut "events\sky\candidates.txt"))) "Preview auto-tune must not create top-level events\sky\candidates.txt"
-    }
-    $closePattern = $tuneWin.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
-    $closePattern.Close()
-    Write-Host "  Auto-tune window closed"
+    # Feature-73. Measure a box in the synthetic sky, then monitor as usual.
+    $measureButton = Find-UiaElement -Root $mainWin -IdSuffix "previewMeasure"
+    Invoke-UiaClick $measureButton "Open Measure"
+    $measureWin = Find-TopWindow -ProcessId $proc.Id -TitleContains "Measure" -OwnerWindow $mainWin -TimeoutMs 8000
+    $drawArea = Find-UiaElement -Root $measureWin -IdSuffix "measureDraw"
+    Wait-Until { $drawArea.Current.IsEnabled } "Draw area enabled in Sky Preview" -TimeoutMs 8000
+    Invoke-UiaClick $drawArea "Draw area"
+    $r = $previewEl.Current.BoundingRectangle
+    [Win32Msg]::DragScreenPoint((Get-NearestHwnd $previewEl), [int]($r.X + 0.4 * $r.Width), [int]($r.Y + 0.4 * $r.Height), 80, 60)
+    $stats = Find-UiaElement -Root $measureWin -IdSuffix "measureStats"
+    Wait-Until { $stats.Current.Name -match "samples" -and $stats.Current.Name -match "8.30% guide" } "Measured area with sky guide" -TimeoutMs 8000
+    Save-WindowScreenshot $measureWin (Join-Path $ScreenshotDir "02b_measure_sky.png")
+    $measureWin.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
 
     Start-MonitoringUi "Start Sky monitoring"
     Start-Sleep -Milliseconds 800
     Assert-True (-not $meteorOnly.Current.IsEnabled) "Meteor retention must stay fixed during monitoring"
 
     $skyWatchDir = (Get-ChildItem (Join-Path $TempOut "events\sky") -Filter "session-*" -Directory | Select-Object -Last 1).FullName
-    if ($appliedAutoTuneK) {
-        Wait-Until { Select-String -Path (Join-Path $skyWatchDir "autotune.txt") -Pattern " autotune_k target=sky " -Quiet } "autotune_k flushed to session autotune.txt" -TimeoutMs 5000
-    }
     $skyEventsDir = Join-Path $skyWatchDir "clips"
     Click-ElementAtFraction $previewEl 0.25 0.25
     Select-UiaComboItem -Combo $blipKindCombo -ItemText "Moving streak" -ProcessId $proc.Id

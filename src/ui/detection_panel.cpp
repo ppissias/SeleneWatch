@@ -405,24 +405,6 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     modeHeader_->setObjectName("detectionModeHeader");
     headerWrap->addWidget(modeHeader_);
     outer->addLayout(headerWrap);
-    // Feature-26: above the scrolled settings, so it is always in view. It
-    // opens auto-tune's own window (Feature-28), leaving the settings in place.
-    auto* autoTuneRow = new QHBoxLayout;
-    autoTuneRow->setContentsMargins(6, 4, 6, 2);
-    autoTuneRow->setSpacing(6);
-    autoTune_ = new QPushButton("Tune camera && detection…", this);
-    autoTune_->setObjectName("autoTuneButton");
-    autoTune_->setStyleSheet(autoTuneButtonStyle());
-    autoTune_->setToolTip("Measures the live Preview to suggest and apply camera settings (exposure, gain, offset) "
-        "and detection thresholds (sensitivity K and minimum patch) for what you are watching. Nothing changes until "
-        "you apply it.");
-    auto* autoTuneHelp = makeHelpIcon(autoTune_, this);
-    autoTuneHelp->setObjectName("autoTuneHelp");
-    autoTuneRow->addWidget(autoTune_);
-    autoTuneRow->addWidget(autoTuneHelp);
-    autoTuneRow->addStretch(1);
-    outer->addLayout(autoTuneRow);
-    connect(autoTune_, &QPushButton::clicked, this, &DetectionPanel::autoTuneRequested);
     timeLapseBanner_ = new QLabel(this);
     timeLapseBanner_->setObjectName("detectionTimeLapseBanner");
     timeLapseBanner_->setWordWrap(true);
@@ -1594,7 +1576,6 @@ void DetectionPanel::setTimeLapseState(bool active, bool watchingTransits, const
     timeLapseActive_ = active;
     timeLapseTransits_ = active && watchingTransits;
     timeLapseDetail_ = active ? statusDetail : QString();
-    autoTune_->setEnabled(!active);
     content_->setEnabled(!active);
     if (!active)
     {
@@ -1622,7 +1603,6 @@ void DetectionPanel::refreshTheme()
 {
     if (modeHeader_) modeHeader_->refreshTheme();
     if (overlayLegend_) overlayLegend_->update();
-    if (autoTune_) autoTune_->setStyleSheet(autoTuneButtonStyle());
     if (timeLapseActive_ && timeLapseBanner_)
         timeLapseBanner_->setStyleSheet(timeLapseBannerStyle(timeLapseTransits_));
     update();

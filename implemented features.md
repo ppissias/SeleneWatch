@@ -5800,3 +5800,37 @@ The maintainer retired these checks after field use. The table preserves the ori
 | Night sky | Feature-46 | The groups over more nights: brief events kept apart from aircraft crossings, a long crossing shown as one event, a meteor on three frames or more (moving), and the Moon's watches. |
 | Any session | Feature-47 | **Status on your phone** at the telescope: the Windows firewall's question, the QR code read by the phone's camera, the page over Wi-Fi through a night (lock lost, clips, the session's end), `<name>.local` on the observer's phones, and Tailscale away from home. |
 | Overnight | Feature-18 | A Moon and a planet time-lapse at the telescope. |
+
+## Feature-73 — Measure brightness and seeing from the main window
+
+**Revised proposal, 21 December 2026.** On real nights the maintainer found the earthshine level and limb measurement useful. Automatic exposure and gain adjustment worked poorly and the suggested sensitivity K added little. The goal is to keep the measurements close to the image while the observer chooses the settings. [Original area and phase proposal](https://github.com/ppissias/SeleneWatch/blob/23bd1d98e88bf707cffd44a52ae187a27a327c96/features.md#feature-73--measure-an-area-a-histogram-for-a-box-you-draw-and-the-moons-phase)
+
+### Measure an area
+
+Put a **Measure** icon beside the preview drawing tools. Open a small panel with **Area** and **Seeing**. In live view or replay, draw a rectangle or click around an irregular patch and double-click to close the polygon. For example, trace the earthlit terrain between the bright crescent and the sky. Show the outline, let the observer redraw or clear it, and measure exactly the selected pixels. Start with a camera-fixed selection. Clear it when the source or frame geometry changes.
+
+- Give the selection its own live histogram. Keep the whole-frame histogram visible. Use the original samples before display stretch, zoom or debayering. Report the median in ADU and percent of full scale, the middle 90% range, sample count and percentages at zero and saturation. Show no reading for an empty selection.
+- Shade the existing guides where useful. For flashes show the earthshine median against 3–10%, for shadows the bright end (99.9th percentile) against 60–80%, and for sky the median against 8–30%. For Atlas and time-lapse show clipping. The observer adjusts exposure and gain manually.
+- Reuse the preview's polygon interaction, [area measurements](src/autotune/auto_tune.h) and [histogram plot](src/ui/histogram_plot.h). Keep the selection separate from camera ROI, the detector mask, lock and saved evidence. Do not change the area automatically. Consider optional earthshine expansion only if observers still use it.
+
+### Measure seeing
+
+Keep **Measure on the Moon's limb** for mono frames, including a separate optional limb box, accepted edge marks, measurement quality and time. Measure a clean, unsaturated lit limb before increasing exposure for earthshine. Show the estimated point width in pixels and its angular equivalent when the image scale is known. Explain that focus and optics also broaden the edge. Flag unusable measurements and invalidate stale results after source or scale changes.
+
+Keep **Estimate from typical seeing** with the optics and binning readout, **Off**, and minimum patch advice. Preserve the selected width and its origin in the session and flash reports for the sensor-hit check. Measuring the image must never adjust the camera, sensitivity or mount.
+
+### How to retire desktop Auto-tune
+
+1. Move the readouts first. Compare identical areas and limb frames with the current tools. Keep measurement available during Monitoring without changing capture settings.
+2. Keep manual K, **Would trigger** and marked test flashes accessible without the wizard. Check the effect of minimum patch advice on a known test flash. Keep the sky exposure follower, detector, batch scanning, CLI tuning and existing profiles working independently.
+3. After field comparison and a decision on removal, retire the desktop **Tune camera** and K **Watch / Apply** steps and remove the redundant window. Remove only code without remaining callers. Update help, shortcuts, manuals and tests together. Keep the earlier Moon phase display idea separate from this change.
+
+**Acceptance.** Compare a polygon and rectangle against known native pixels on mono, 16-bit and Bayer frames, including clipped selections. Confirm that stretch and zoom leave the values unchanged, the whole-frame plot stays available and detection masks, clips and timestamps are unaffected. Check a real crescent, a poor limb, unknown image scale and the resulting flash report. Verify the panel fits a small laptop at 125% scaling.
+
+### Implementation, 21 December 2026
+
+**Measure** opens beside the drawing tools. The Area tab counts all selected camera samples, including raw Bayer samples, on a worker. It redraws the guide when the watch changes. The Seeing tab retains the optional limb box, accepted edge marks, measurement time, optics, estimated width and minimum patch advice. A source or frame layout change clears the measured area and limb result. A change of image scale invalidates the measured width. A typed seeing estimate uses the current scale.
+
+The maintainer requested full implementation after the field review. This retires the desktop camera and K wizard. Manual K, marked test flashes, the sky exposure follower and offline K tuning remain available. Automatic area expansion and a phase display are outside this change.
+
+Verified using known pixel values, a recorded crescent, simulated limbs, a marked flash saved from 12-bit replay, a 125% layout check and the Windows desktop workflow. The live telescope comparison remains on the field checklist.

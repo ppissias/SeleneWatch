@@ -5,7 +5,7 @@
 #include "ui/display_panel.h"
 #include "ui/widgets/timelapse_stack_strip.h"
 #include "ui/cameras/camera_panel.h"
-#include "ui/auto_tune_panel.h"
+#include "ui/measure_panel.h"
 #include "ui/cameras/camera_settings_editor.h"
 #include "ui/widgets/control_help.h"
 #include "ui/widgets/elided_label.h"
@@ -79,6 +79,7 @@
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QScrollBar>
 #include <QtWidgets/QTabBar>
+#include <QtWidgets/QTabWidget>
 #include <QtWidgets/QTableWidget>
 #include <QtWidgets/QTextBrowser>
 #include <QtWidgets/QToolButton>
@@ -180,10 +181,9 @@ private slots:
     void thePhoneStatusPageIsOffUntilAsked();
     void numberBoxesFitTheirWidestValue();
     void cameraSlidersSetTheBoxAndReachTheCameraOnce();
-    void autoTuneTunesTheCameraLiveThenWatchesK();
-    void autoTuneOutlinesTheEarthshineBox();
-    void autoTuneOnARealCrescentShowsTheEarthshineHistogram();
-    void autoTuneSharpnessStartsOffAndChecksOptics();
+    void measureKeepsAnIndependentPolygon();
+    void measureOnARealCrescentShowsTheEarthshineHistogram();
+    void measureSharpnessStartsOffAndChecksOptics();
     void theLimbIsMeasuredOnLiveFrames();
     void theLimbWidthIsAlsoShownInArcseconds();
     void aDragDrawsOnlyWhatWasChosen();
@@ -1310,8 +1310,17 @@ void UiTest::everyControlFitsOnASmallLaptopScreen()
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     window.findChild<QToolButton*>("toolCameraButton")->click();
     QVERIFY(window.findChild<QDockWidget*>("cameraDock")->isVisible());
-    // Feature-26: with the auto-tune panel open too.
-    window.findChild<QPushButton*>("autoTuneButton")->click();
+    // Feature-73. Both tabs fit without horizontal scrolling.
+    window.findChild<QToolButton*>("previewMeasure")->click();
+    auto* tool = window.findChild<QDialog*>("measureWindow");
+    auto* scroll = tool->findChild<QScrollArea*>();
+    tool->resize(480, 530);
+    for (int tab : {1, 0})
+    {
+        tool->findChild<QTabWidget*>("measureTabs")->setCurrentIndex(tab);
+        QApplication::processEvents();
+        QVERIFY(!scroll->horizontalScrollBar()->isVisible());
+    }
     QStringList problems;
     for (const QSize size : {QSize(1366, 700), QSize(1536, 880)})
     {
@@ -1743,10 +1752,10 @@ void UiTest::everyControlHasHelp()
         chooseWatch(window, watch);
         for (QWidget* widget : window.findChildren<QWidget*>())
         {
-            // Include the main window, auto-tune, Capture & storage, batch scan, and floating tool docks.
+            // Include the main window, Measure, Capture & storage, batch scan, and floating tool docks.
             const QString winName = widget->window() ? widget->window()->objectName() : QString();
             const bool ours = widget->window() == &window
-                || winName == "autoTuneWindow"
+                || winName == "measureWindow"
                 || winName == "captureStorageDialog"
                 || winName == "batchScanDialog"
                 || winName == "displayDock"
@@ -1797,12 +1806,8 @@ void UiTest::everyControlHasHelp()
     QVERIFY(batchKBox->toolTip().contains("falls") && batchKBox->whatsThis() == batchKBox->toolTip());
     batch->close();
 
-    // Tune camera & detection button and Follow the sky's brightness carry ⓘ icons,
-    // and the follower's limit rows show only while Follow the sky's brightness is checked.
-    auto* autoTuneBtn = window.findChild<QPushButton*>("autoTuneButton");
-    auto* autoTuneHelp = window.findChild<QLabel*>("autoTuneHelp");
-    QVERIFY(autoTuneBtn && autoTuneBtn->text() == QString("Tune camera && detection…"));
-    QVERIFY(autoTuneHelp && autoTuneHelp->text().contains("ⓘ"));
+    auto* measureButton = window.findChild<QToolButton*>("previewMeasure");
+    QVERIFY(measureButton && !measureButton->icon().isNull());
 
     auto* followCheck = window.findChild<QCheckBox*>("followSky");
     auto* followHelp = window.findChild<QLabel*>("followSkyHelp");
@@ -1855,178 +1860,65 @@ void UiTest::numberBoxesFitTheirWidestValue()
     QVERIFY2(clipped.isEmpty(), qPrintable(QString("%1 number boxes narrower than their values").arg(clipped.size())));
 }
 
-// Feature-26: with a camera in Preview, auto-tune measures the brightness,
-// applies the ticked suggestions through the live path and checks them once
-// the camera reports back; then it watches what each K would have done, and
-// applies the suggested K only while nothing has changed since the watch.
-// Every applied change is logged in candidates.txt.
-void UiTest::autoTuneTunesTheCameraLiveThenWatchesK()
+// Feature-73. An L-shaped area excludes the missing corner. Its selection
+// survives zoom and monitoring, and a late worker cannot undo Clear.
+void UiTest::measureKeepsAnIndependentPolygon()
 {
     QTemporaryDir dir;
-    auto api = std::make_shared<FakeZwoApi>();
-    // Feature-34: a dark sky whose level follows the camera: 5 codes of black
-    // level plus 0.1 per millisecond of exposure, doubled every 20 gain units.
-    // Its noise: 20 electrons a code at gain 0, and a read noise of 6
-    // electrons that drops to 1.5 from gain 70 (a high-conversion-gain mode).
-    api->light = [](double exposureUs, double gain) { return 5 + 0.1 * exposureUs / 1000 * std::pow(2.0, gain / 20); };
-    api->lightNoise = [](double exposureUs, double gain) {
-        const double electrons = 0.1 * exposureUs / 1000 * 20;
-        const double read = gain >= 70 ? 1.5 : 6;
-        return std::pow(2.0, gain / 20) / 20 * std::sqrt(read * read + electrons);
-    };
-    MainWindow window(nullptr, dir.path(), api);
-    window.findChild<QAction*>("testingToolsAction")->setChecked(true);
+    MainWindow window(nullptr, dir.path());
     window.show();
-    chooseSource(window, "zwo");
-    chooseWatch(window, Watch::Sky);
-    auto* referenceTime = window.findChild<QDoubleSpinBox*>("detectionReferenceTime");
-    referenceTime->setValue(0.5); // The detector learns in 1.5 s, so the K watch starts soon.
-    auto* toggle = window.findChild<QPushButton*>("autoTuneButton");
-    QVERIFY(toggle && toggle->isVisible());
-    toggle->click();
-    auto* panel = window.findChild<AutoTunePanel*>();
-    QVERIFY(panel->isVisible());
-    auto* tune = panel->findChild<QPushButton*>("autoTuneCamera");
-    QVERIFY(!tune->isEnabled()); // Not before Preview.
+    useSynthetic(window);
+    chooseWatch(window, Watch::MoonFlashes);
+    window.findChild<QToolButton*>("previewMeasure")->click();
+    auto* draw = window.findChild<QToolButton*>("measureDraw");
+    auto* clear = window.findChild<QPushButton*>("measureClear");
+    auto* stats = window.findChild<QLabel*>("measureStats");
+    auto* plot = window.findChild<HistogramPlot*>("measureHistogram");
+    auto* preview = window.findChild<PreviewWidget*>();
+    auto* sigma = window.findChild<QDoubleSpinBox*>("detectionSigma");
+    const double k = sigma->value();
+    auto* detector = window.findChild<DetectionPanel*>();
+    const auto mask = detector->settings().mask;
+    QVERIFY(draw && clear && stats && plot && !draw->isEnabled());
     window.findChild<QPushButton*>("startButton")->click();
-    QTRY_VERIFY_WITH_TIMEOUT(tune->isEnabled(), 5000);
-    auto* camera = window.findChild<CameraPanel*>();
-    auto* exposureBox = camera->findChild<QDoubleSpinBox*>("cameraControl0");
-    auto* gainBox = camera->findChild<QDoubleSpinBox*>("cameraControl1");
-    const double exposureBefore = exposureBox->value();
-    const double gainBefore = gainBox->value();
-    auto* restore = panel->findChild<QPushButton*>("autoTuneRestoreCamera");
-    QVERIFY(!restore->isEnabled());
-
-    // Step 1: one press. The dark sky lengthens the exposure to the fast
-    // sky's longest (40 ms, Feature-35), then raises gain, live, until it is
-    // in the aim; then gains are compared by their noise, with dark rounds
-    // for the black level, and the chosen one is set at 40 ms.
-    tune->click();
-    auto* status = panel->findChild<QLabel*>("autoTuneStatus");
-    auto* rounds = panel->findChild<QLabel*>("autoTuneCameraRounds");
-    QTRY_VERIFY2_WITH_TIMEOUT(status->text().startsWith("Tuned in"), qPrintable(status->text() + " | " + rounds->text()), 120000);
-    QVERIFY2(status->text().contains("faintest threshold") && rounds->text().contains(", dark ("), qPrintable(rounds->text()));
-    QVERIFY2(rounds->text().startsWith("1. The sky is at") && rounds->text().count('\n') >= 2, qPrintable(rounds->text()));
-    auto* verdict = panel->findChild<QLabel*>("autoTuneCameraVerdict");
-    QVERIFY2(verdict->text().contains("aim is 8-30 %") && verdict->text().contains("It is in the aim"), qPrintable(verdict->text()));
-    QCOMPARE(camera->profile().current.controls.at(ZwoControl::Exposure), int64_t{40'000});
-    QVERIFY(gainBox->value() > gainBefore);
-    // The loop owns exposure and gain: no rows for them are left to apply.
-    QVERIFY(!panel->findChild<QCheckBox*>(QString("autoTuneRow%1").arg(static_cast<int>(TuneRow::Kind::Gain))));
-    // Preview auto-tune never writes top-level .txt files outside a session folder;
-    // its log is flushed into <session>/autotune.txt when Monitoring begins.
-    QVERIFY(QDir(eventsFolder(dir.path(), Target::Sky)).entryList({"*.txt"}, QDir::Files).isEmpty());
-    QVERIFY(restore->isEnabled());
-
-    // Step 2: the K watch, shortened for the test.
-    auto* length = panel->findChild<QComboBox*>("autoTuneLength");
-    length->addItem("Test (1 s)", 1.0);
-    length->setCurrentIndex(length->count() - 1);
-    auto* watch = panel->findChild<QPushButton*>("autoTuneWatch");
-    QTRY_VERIFY_WITH_TIMEOUT(watch->isEnabled(), 3000);
-    // The follower pauses while auto-tune measures.
-    auto* follow = window.findChild<QCheckBox*>("followSky");
-    follow->setChecked(true);
-    watch->click();
-    window.checkSkyExposure(std::chrono::steady_clock::now());
-    QVERIFY(window.findChild<QLabel*>("followReading")->text().contains("Paused while auto-tune measures"));
-    auto* table = panel->findChild<QTableWidget*>("autoTuneKTable");
-    QTRY_VERIFY_WITH_TIMEOUT(table->rowCount() == 4, 15000);
-    QCOMPARE(table->item(0, 0)->text().left(3), QString("5.0"));
-    auto* applyK = panel->findChild<QPushButton*>("autoTuneApplyK");
-    QVERIFY2(applyK->isEnabled(), qPrintable(panel->findChild<QLabel*>("autoTuneKVerdict")->text()));
-    QVERIFY(panel->findChild<QLabel*>("autoTuneKVerdict")->text().contains("Suggested K 5.0"));
-    // A detection setting changed after the watch: the result is withdrawn.
-    auto* oneFrame = window.findChild<QCheckBox*>("oneFrameTrigger");
-    oneFrame->setChecked(!oneFrame->isChecked());
-    QVERIFY(!applyK->isEnabled());
-    QVERIFY(panel->findChild<QLabel*>("autoTuneKVerdict")->text().contains("detection settings changed"));
-    oneFrame->setChecked(!oneFrame->isChecked());
-    watch->click();
-    QTRY_VERIFY_WITH_TIMEOUT(applyK->isEnabled(), 15000);
-    applyK->click();
-    QCOMPARE(window.findChild<QDoubleSpinBox*>("detectionSigma")->value(), 5.0);
-
-    // The flash check, with the testing tools: a 100 ADU flash on a flat sky is caught.
-    auto* check = panel->findChild<QPushButton*>("autoTuneCheckFlash");
-    QVERIFY(check->isVisible() && check->isEnabled());
-    check->click();
-    auto* checked = panel->findChild<QLabel*>("autoTuneCheckResult");
-    QTRY_VERIFY_WITH_TIMEOUT(checked->text().startsWith("Caught") || checked->text().startsWith("Missed"), 10000);
-    QVERIFY2(checked->text().startsWith("Caught"), qPrintable(checked->text()));
-
-    // Restore previous settings: the exposure and gain from before the loop.
-    restore->click();
-    QCOMPARE(exposureBox->value(), exposureBefore);
-    QCOMPARE(gainBox->value(), gainBefore);
-    QTRY_VERIFY_WITH_TIMEOUT(!restore->isEnabled() && tune->isEnabled(), 5000);
-
-    // During a recording, no camera change and no test flash.
-    window.findChild<QPushButton*>("recordButton")->click();
-    QTRY_VERIFY_WITH_TIMEOUT(!check->isEnabled(), 3000);
-    window.findChild<QPushButton*>("recordButton")->click();
-    QTRY_VERIFY_WITH_TIMEOUT(check->isEnabled(), 3000);
-    // Still no top-level .txt files outside a monitoring session.
-    QVERIFY(QDir(eventsFolder(dir.path(), Target::Sky)).entryList({"*.txt"}, QDir::Files).isEmpty());
-    // Monitoring: auto-tune waits for Preview, and its Preview log is flushed into <watch>/autotune.txt.
-    window.findChild<QPushButton*>("monitoringButton")->click();
-    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("captureModeLabel")->text().contains("MONITORING"), 5000);
-    QVERIFY(!watch->isEnabled() && !tune->isEnabled());
-    const QString watchDir = latestWatch(eventsFolder(dir.path(), Target::Sky));
-    QVERIFY(!watchDir.isEmpty());
-    const QString log = watchDir + "/autotune.txt";
-    QTRY_VERIFY_WITH_TIMEOUT(text(log).contains(" autotune_camera target=sky round=1 measured_level="), 3000);
-    QVERIFY(text(log).contains(" autotune_readback exposure="));
-    const QString choice = text(log).section(" autotune_gain_choice ", 1).section('\n', 0, 0);
-    QVERIFY2(choice.startsWith("target=sky exposure_ms=40 gain=") && choice.contains(" snr="), qPrintable(choice));
-    QVERIFY(text(log).contains(" autotune_k target=sky k_from=6.0 k_to=5.0 k_tested=\""));
-    QVERIFY(text(log).contains(" autotune_camera target=sky restore=yes applied=\""));
-    QVERIFY(QDir(eventsFolder(dir.path(), Target::Sky)).entryList({"*.txt"}, QDir::Files).isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(draw->isEnabled(), 5000);
+    draw->click();
+    for (QPoint corner : QPolygon{{10, 10}, {50, 10}, {50, 20}, {20, 20}, {20, 40}, {10, 40}})
+        emit preview->positionSelected(corner);
+    emit preview->shapeClosed();
+    QTRY_VERIFY2_WITH_TIMEOUT(stats->isVisible() && stats->text().contains("600 samples"), qPrintable(stats->text()), 3000);
+    QVERIFY(plot->isVisible() && stats->text().contains("3–10%"));
+    auto* wholeFrame = window.findChild<QDockWidget*>("histogramDock");
+    wholeFrame->show();
+    QTRY_VERIFY(window.findChild<HistogramPlot*>("histogramPlot")->isVisible());
+    window.findChild<QToolButton*>("workspaceTimelapseButton")->click();
+    QTRY_VERIFY(stats->isVisible() && !stats->text().contains("guide"));
+    window.findChild<QToolButton*>("workspaceShadowsButton")->click();
+    QTRY_VERIFY(stats->isVisible() && stats->text().contains("99.9th percentile") && stats->text().contains("60–80%"));
+    window.findChild<QToolButton*>("workspaceFlashesButton")->click();
+    QTRY_VERIFY(stats->isVisible() && stats->text().contains("3–10%"));
+    preview->setZoom(2.0);
+    auto* monitor = window.findChild<QPushButton*>("monitoringButton");
+    monitor->click();
+    QTRY_VERIFY_WITH_TIMEOUT(monitor->text().contains("Stop monitoring"), 3000);
+    QVERIFY(clear->isEnabled());
+    draw->click();
+    emit preview->regionSelected(QRect(-10, -5, 40, 20));
+    QTRY_VERIFY_WITH_TIMEOUT(stats->isVisible() && stats->text().contains("450 samples"), 3000);
+    QCOMPARE(sigma->value(), k);
+    QVERIFY(detector->settings().mask == mask);
+    clear->click();
+    QTest::qWait(350);
+    QVERIFY(!stats->isVisible() && !plot->isVisible() && !clear->isEnabled());
+    draw->click();
+    emit preview->positionSelected({1, 1});
+    window.findChild<QTabWidget*>("measureTabs")->setCurrentIndex(1);
+    QVERIFY(!draw->isChecked());
+    QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Pan);
+    monitor->click();
     window.findChild<QPushButton*>("stopButton")->click();
 }
 
-// Feature-26: on the Moon, auto-tune needs a box on the earthshine. A frame
-// with no darker sky beyond the Moon's edge measures the box alone, and says so.
-void UiTest::autoTuneOutlinesTheEarthshineBox()
-{
-    QTemporaryDir dir;
-    auto api = std::make_shared<FakeZwoApi>();
-    MainWindow window(nullptr, dir.path(), api);
-    window.show();
-    chooseSource(window, "zwo");
-    window.findChild<QPushButton*>("autoTuneButton")->click();
-    auto* panel = window.findChild<AutoTunePanel*>();
-    auto* tune = panel->findChild<QPushButton*>("autoTuneCamera");
-    window.findChild<QPushButton*>("startButton")->click();
-    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("captureModeLabel")->text().contains("PREVIEW"), 5000);
-    QVERIFY(panel->findChild<QToolButton*>("autoTuneDrawBox")->isVisible());
-    QVERIFY(!tune->isEnabled()); // No box yet.
-    window.setEarthshineBox(QRect(40, 20, 24, 16));
-    QTRY_VERIFY_WITH_TIMEOUT(panel->findChild<QLabel*>("autoTuneArea")->text().contains("box alone"), 3000);
-    QTRY_VERIFY_WITH_TIMEOUT(tune->isEnabled(), 3000);
-    QCOMPARE(QSettings().value("autotune/earthshineBox").toRect(), QRect(40, 20, 24, 16));
-    // Feature-74: the box's histogram and statistics, against the 3-10 % aim.
-    // The fake camera's fixed 41 % is above it.
-    auto* areaPlot = panel->findChild<QWidget*>("autoTuneAreaHistogram");
-    auto* areaStats = panel->findChild<QLabel*>("autoTuneAreaStats");
-    QVERIFY(areaPlot && areaStats);
-    QTRY_VERIFY_WITH_TIMEOUT(areaPlot->isVisible() && areaStats->isVisible(), 3000);
-    QVERIFY2(areaStats->text().startsWith("Your box: median") && areaStats->text().contains("above the aim (3-10 %)")
-        && areaStats->text().contains("samples."), qPrintable(areaStats->text()));
-    QVERIFY(!areaPlot->toolTip().isEmpty());
-    tune->click();
-    // The fake camera's fixed 41 % is far above the earthshine's 3-10 %: the
-    // exposure is brought into 10-40 ms first, then the gain goes to its
-    // lowest, and the loop stops: the camera cannot get darker.
-    auto* status = panel->findChild<QLabel*>("autoTuneStatus");
-    auto* rounds = panel->findChild<QLabel*>("autoTuneCameraRounds");
-    QTRY_VERIFY2_WITH_TIMEOUT(status->text().startsWith("Stopped after"), qPrintable(status->text() + " | " + rounds->text()), 30000);
-    QVERIFY2(rounds->text().contains("→ 10 ms, into this watch's range") && rounds->text().contains("cannot reach"),
-        qPrintable(rounds->text()));
-    QVERIFY(panel->findChild<QLabel*>("autoTuneCameraVerdict")->text().contains("The earthshine is at"));
-    window.findChild<QPushButton*>("stopButton")->click();
-}
 // Feature-79: Measure on the limb reads live frames one at a time and says
 // why it found no width; the fake camera's frames have no limb.
 void UiTest::theLimbIsMeasuredOnLiveFrames()
@@ -2038,10 +1930,11 @@ void UiTest::theLimbIsMeasuredOnLiveFrames()
     window.show();
     chooseSource(window, "zwo");
     chooseWatch(window, Watch::MoonFlashes);
-    window.findChild<QPushButton*>("autoTuneButton")->click();
-    auto* panel = window.findChild<AutoTunePanel*>();
-    auto* measure = panel->findChild<QPushButton*>("autoTuneMeasureLimb");
-    auto* result = panel->findChild<QLabel*>("autoTuneLimbResult");
+    window.findChild<QToolButton*>("previewMeasure")->click();
+    auto* panel = window.findChild<MeasurePanel*>();
+    panel->findChild<QTabWidget*>("measureTabs")->setCurrentIndex(1);
+    auto* measure = panel->findChild<QPushButton*>("measureLimb");
+    auto* result = panel->findChild<QLabel*>("measureLimbResult");
     QVERIFY(measure && result);
     QVERIFY(!measure->isEnabled()); // No live image yet.
     window.findChild<QPushButton*>("startButton")->click();
@@ -2054,14 +1947,14 @@ void UiTest::theLimbIsMeasuredOnLiveFrames()
         qPrintable(result->text()));
     QVERIFY(measure->isEnabled());
     // A failed measurement leaves the sharpness check Off.
-    QVERIFY(panel->findChild<QRadioButton*>("autoTuneModeOff")->isChecked());
-    QVERIFY(panel->findChild<QLabel*>("autoTunePointWidthStatus")->text().contains("Off"));
+    QVERIFY(panel->findChild<QRadioButton*>("measureModeOff")->isChecked());
+    QVERIFY(panel->findChild<QLabel*>("measurePointWidthStatus")->text().contains("Off"));
 
-    // A box over the limb: drawn on the preview, shown while auto-tune is
+    // A box over the limb: drawn on the preview, shown while Measure is
     // open, kept for the next run, and measured in; Clear limb box forgets it.
-    auto* box = panel->findChild<QToolButton*>("autoTuneLimbBox");
-    auto* clearBox = panel->findChild<QToolButton*>("autoTuneLimbClearBox");
-    auto* limbArea = panel->findChild<QLabel*>("autoTuneLimbArea");
+    auto* box = panel->findChild<QToolButton*>("measureLimbBox");
+    auto* clearBox = panel->findChild<QToolButton*>("measureLimbClearBox");
+    auto* limbArea = panel->findChild<QLabel*>("measureLimbArea");
     auto* preview = window.findChild<PreviewWidget*>("previewWidget");
     QVERIFY(box && clearBox && limbArea && preview);
     QCOMPARE(box->text(), QString("Draw limb box"));
@@ -2136,14 +2029,15 @@ void UiTest::theLimbWidthIsAlsoShownInArcseconds()
     site.focalLengthMm = 1196;
     site.pixelSizeUm = 2.9; // 0.50″ per pixel
     window.applySite(site, false, "pool.ntp.org");
-    window.findChild<QPushButton*>("autoTuneButton")->click();
-    auto* panel = window.findChild<AutoTunePanel*>();
-    auto* modeLimb = panel->findChild<QRadioButton*>("autoTuneModeLimb");
-    auto* modeOff = panel->findChild<QRadioButton*>("autoTuneModeOff");
-    auto* measure = panel->findChild<QPushButton*>("autoTuneMeasureLimb");
-    auto* result = panel->findChild<QLabel*>("autoTuneLimbResult");
-    auto* status = panel->findChild<QLabel*>("autoTunePointWidthStatus");
-    auto* advice = panel->findChild<QLabel*>("autoTuneMinPatchAdvice");
+    window.findChild<QToolButton*>("previewMeasure")->click();
+    auto* panel = window.findChild<MeasurePanel*>();
+    panel->findChild<QTabWidget*>("measureTabs")->setCurrentIndex(1);
+    auto* modeLimb = panel->findChild<QRadioButton*>("measureModeLimb");
+    auto* modeOff = panel->findChild<QRadioButton*>("measureModeOff");
+    auto* measure = panel->findChild<QPushButton*>("measureLimb");
+    auto* result = panel->findChild<QLabel*>("measureLimbResult");
+    auto* status = panel->findChild<QLabel*>("measurePointWidthStatus");
+    auto* advice = panel->findChild<QLabel*>("measureMinPatchAdvice");
     QVERIFY(modeLimb && modeOff && measure && result && status && advice);
     QVERIFY(modeOff->isChecked());
     QVERIFY(!window.currentPointWidth().known());
@@ -2173,17 +2067,25 @@ void UiTest::theLimbWidthIsAlsoShownInArcseconds()
     QVERIFY2(advice->text().contains(QString("covers about %1 px").arg(expectedFootprint))
         && advice->text().contains("may miss faint flashes"), qPrintable(advice->text()));
 
+    QDir().mkpath(SELENEWATCH_UI_QA_DIR);
+    QVERIFY(panel->window()->grab().save(QString(SELENEWATCH_UI_QA_DIR) + "/measure-seeing.png"));
+
     // Switching to Off clears the active sharpness width and hides the advice.
     modeOff->click();
     QVERIFY(!window.currentPointWidth().known());
     QVERIFY(advice->isHidden());
+    modeLimb->click();
+    QVERIFY(window.currentPointWidth().known());
+    site.focalLengthMm *= 2;
+    window.applySite(site, false, "pool.ntp.org");
+    QVERIFY(!window.currentPointWidth().known() && modeOff->isChecked() && result->text().isEmpty());
     if (auto* stop = window.findChild<QPushButton*>("stopButton"); stop->isEnabled()) stop->click();
 }
 
-// Auto-tune Section 3 starts Off, shows the configured optics, disables
+// Seeing starts Off, shows the configured optics, disables
 // typical seeing without an image scale, activates seeing cleanly when chosen,
 // and shows live advisory Minimum patch guidance without a 70 s watch.
-void UiTest::autoTuneSharpnessStartsOffAndChecksOptics()
+void UiTest::measureSharpnessStartsOffAndChecksOptics()
 {
     QTemporaryDir dir;
     QSettings().remove("autotune");
@@ -2196,22 +2098,19 @@ void UiTest::autoTuneSharpnessStartsOffAndChecksOptics()
     window.show();
     chooseSource(window, "zwo");
     chooseWatch(window, Watch::MoonFlashes);
-    window.findChild<QPushButton*>("autoTuneButton")->click();
-    auto* panel = window.findChild<AutoTunePanel*>();
-    auto* earthshineBox = panel->findChild<QGroupBox*>("autoTuneEarthshineBox");
-    auto* sharpnessBox = panel->findChild<QGroupBox*>("autoTuneSharpnessBox");
-    auto* modeSeeing = panel->findChild<QRadioButton*>("autoTuneModeSeeing");
-    auto* modeOff = panel->findChild<QRadioButton*>("autoTuneModeOff");
-    auto* optics = panel->findChild<QLabel*>("autoTuneOptics");
-    auto* configBtn = panel->findChild<QPushButton*>("autoTuneConfigureOptics");
-    auto* seeingSpin = panel->findChild<QDoubleSpinBox*>("autoTuneSeeing");
-    auto* seeingPx = panel->findChild<QLabel*>("autoTuneSeeingPixels");
-    auto* status = panel->findChild<QLabel*>("autoTunePointWidthStatus");
-    auto* advice = panel->findChild<QLabel*>("autoTuneMinPatchAdvice");
-    QVERIFY(earthshineBox && sharpnessBox && modeSeeing && modeOff && optics && configBtn && seeingSpin && seeingPx && status && advice);
-    QCOMPARE(earthshineBox->title(), QString("Earthshine area"));
-    QVERIFY(!panel->findChild<QPushButton*>("autoTuneMinPatchWatch"));
-
+    window.findChild<QToolButton*>("previewMeasure")->click();
+    auto* panel = window.findChild<MeasurePanel*>();
+    panel->findChild<QTabWidget*>("measureTabs")->setCurrentIndex(1);
+    auto* sharpnessBox = panel->findChild<QGroupBox*>("measureSharpnessBox");
+    auto* modeSeeing = panel->findChild<QRadioButton*>("measureModeSeeing");
+    auto* modeOff = panel->findChild<QRadioButton*>("measureModeOff");
+    auto* optics = panel->findChild<QLabel*>("measureOptics");
+    auto* configBtn = panel->findChild<QPushButton*>("measureConfigureOptics");
+    auto* seeingSpin = panel->findChild<QDoubleSpinBox*>("measureSeeing");
+    auto* seeingPx = panel->findChild<QLabel*>("measureSeeingPixels");
+    auto* status = panel->findChild<QLabel*>("measurePointWidthStatus");
+    auto* advice = panel->findChild<QLabel*>("measureMinPatchAdvice");
+    QVERIFY(sharpnessBox && modeSeeing && modeOff && optics && configBtn && seeingSpin && seeingPx && status && advice);
     // Starts Off, and without focal length, typical seeing is disabled.
     QVERIFY(modeOff->isChecked());
     QVERIFY(!modeSeeing->isEnabled());
@@ -2311,9 +2210,9 @@ void UiTest::autoTuneSharpnessStartsOffAndChecksOptics()
     QVERIFY(!window.currentPointWidth().known());
     QVERIFY(advice->isHidden());
 }
-// Feature-28: auto-tune opens in its own window, leaving the Detection dock as
+// Feature-28: Measure opens in its own window, leaving the Detection dock as
 // it is. A drag on the preview draws only what the observer chose: a guiding
-// lock box (Guiding) or an earthshine box (Auto-tune), one at a time, each in
+// lock box (Guiding) or an area (Measure), one at a time, each in
 // its own colour; with nothing chosen it draws nothing and says how to.
 void UiTest::aDragDrawsOnlyWhatWasChosen()
 {
@@ -2326,13 +2225,13 @@ void UiTest::aDragDrawsOnlyWhatWasChosen()
     auto* preview = window.findChild<PreviewWidget*>();
     QTRY_VERIFY_WITH_TIMEOUT(!preview->imageRect().isEmpty(), 3000);
 
-    auto* autoTuneWindow = window.findChild<QDialog*>("autoTuneWindow");
-    QVERIFY(autoTuneWindow && !autoTuneWindow->isVisible());
+    auto* measureWindow = window.findChild<QDialog*>("measureWindow");
+    QVERIFY(measureWindow && !measureWindow->isVisible());
     auto* dock = window.findChild<QDockWidget*>("detectionDock");
     const QSize dockBefore = dock->size();
-    window.findChild<QPushButton*>("autoTuneButton")->click();
-    QVERIFY(autoTuneWindow->isVisible());
-    QCOMPARE(window.findChild<AutoTunePanel*>()->window(), static_cast<QWidget*>(autoTuneWindow));
+    window.findChild<QToolButton*>("previewMeasure")->click();
+    QVERIFY(measureWindow->isVisible());
+    QCOMPARE(window.findChild<MeasurePanel*>()->window(), static_cast<QWidget*>(measureWindow));
     QCOMPARE(dock->size(), dockBefore);
 
     const QPoint from = preview->imageRect().center() - QPoint(20, 15);
@@ -2348,39 +2247,39 @@ void UiTest::aDragDrawsOnlyWhatWasChosen()
     preview->setZoom(2.0);
     drag();
     QVERIFY(preview->panOffset() != QPointF(0.0, 0.0));
-    QVERIFY(!QSettings().contains("autotune/earthshineBox"));
+    QVERIFY(!window.findChild<QPushButton*>("measureClear")->isEnabled());
     QVERIFY(lockState->text().contains("Off"));
     preview->setFitToWindow();
 
     // Choosing one drawing turns the other off and switches left-drag to Region mode.
     auto* drawLock = window.findChild<QPushButton*>("drawLockBox");
-    auto* drawEarthshine = window.findChild<QToolButton*>("autoTuneDrawBox");
+    auto* drawArea = window.findChild<QToolButton*>("measureDraw");
     drawLock->click();
     QVERIFY(drawLock->isChecked());
     QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Region);
-    drawEarthshine->click();
-    QVERIFY(drawEarthshine->isChecked());
+    drawArea->click();
+    QVERIFY(drawArea->isChecked());
     QVERIFY(!drawLock->isChecked());
     QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Region);
     drag();
-    QVERIFY(!drawEarthshine->isChecked());
+    QVERIFY(!drawArea->isChecked());
     QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Pan);
-    QVERIFY(QSettings().value("autotune/earthshineBox").toRect().isValid());
+    QVERIFY(window.findChild<QPushButton*>("measureClear")->isEnabled());
     QTest::qWait(300);
     QVERIFY(lockState->text().contains("Off")); // The earthshine box is not a lock.
-    drawEarthshine->click();
+    drawArea->click();
     drawLock->click();
-    QVERIFY(!drawEarthshine->isChecked());
+    QVERIFY(!drawArea->isChecked());
     QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Region);
     drag();
     QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Pan);
     QTRY_VERIFY_WITH_TIMEOUT(lockState->text().contains("Locked"), 5000);
 
     // Closing the window ends a box being drawn and returns left-drag to Pan mode.
-    drawEarthshine->click();
+    drawArea->click();
     QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Region);
-    autoTuneWindow->close();
-    QVERIFY(!drawEarthshine->isChecked());
+    measureWindow->close();
+    QVERIFY(!drawArea->isChecked());
     QCOMPARE(preview->dragMode(), PreviewWidget::DragMode::Pan);
     window.findChild<QPushButton*>("stopButton")->click();
 }
@@ -2473,7 +2372,7 @@ void UiTest::cameraSlidersSetTheBoxAndReachTheCameraOnce()
     QCOMPARE(gain->value(), 400);
 
     // Exposure defaults to Fast (5-100 ms) with 1 ms arrow step, while the box
-    // keeps the full hardware range for auto-tune, follower, and typed values.
+    // keeps the full hardware range for the follower, and typed values.
     QCOMPARE(editor.exposureRange(), ExposureRange::Fast);
     QCOMPARE(exposureBox->singleStep(), 1.0);
     const auto fullRange = editor.controlRange(2);
@@ -2838,13 +2737,13 @@ void UiTest::aMaskShapeIsDrawnOnThePreview()
     emit preview->positionSelected(QPoint(639, 479));
     emit preview->positionSelected(QPoint(320, 300));
     emit preview->positionSelected(QPoint(320, 300)); // The release after a double-click.
-    window.closeMaskShape();
+    emit preview->shapeClosed();
     QCOMPARE(panel->settings().mask.count(), 1);
     QVERIFY(panel->settings().mask.shapes()[0] == (MaskShape{{0, 479}, {639, 479}, {320, 300}}));
     // Two corners are not a shape.
     emit preview->positionSelected(QPoint(10, 10));
     emit preview->positionSelected(QPoint(20, 10));
-    window.closeMaskShape();
+    emit preview->shapeClosed();
     QCOMPARE(panel->settings().mask.count(), 1);
     // Switching away saves the sky's mask.
     chooseWatch(*panel, Watch::MoonFlashes);
@@ -3108,6 +3007,10 @@ void UiTest::stretchARecordingWhileCapturingThenRestoreSettings()
         MainWindow window(nullptr, QDir(output.path()).filePath("events"));
         window.selectRecording(input); window.show();
         window.setTestingTools(true); // the test flash on a recording
+        ObservingSite site;
+        site.focalLengthMm = 1196;
+        site.pixelSizeUm = 2.9;
+        window.applySite(site, false, "pool.ntp.org");
         auto* panel = window.findChild<DisplayPanel*>();
         auto* capture = window.findChild<CaptureStorageDialog*>();
         window.findChild<QToolButton*>("toolDisplayButton")->click();
@@ -3125,8 +3028,22 @@ void UiTest::stretchARecordingWhileCapturingThenRestoreSettings()
         const auto brightness = [&] {
             const QRect rect = preview->imageRect();
             const QPoint point(rect.x() + rect.width() * 47 / 64, rect.y() + rect.height() * 24 / 48);
-            return qGray(preview->grab().toImage().pixel(point));
+            const QImage snapshot = preview->grab().toImage();
+            return qGray(snapshot.pixel(point * snapshot.devicePixelRatio()));
         };
+        // Measure the native 12-bit samples while monitoring. Use a typed
+        // width for the marked flash and verify it reaches the clip below.
+        window.findChild<QToolButton*>("previewMeasure")->click();
+        auto* tabs = window.findChild<QTabWidget*>("measureTabs");
+        tabs->setCurrentIndex(1);
+        window.findChild<QDoubleSpinBox*>("measureSeeing")->setValue(2.5);
+        window.findChild<QRadioButton*>("measureModeSeeing")->click();
+        QVERIFY(window.currentPointWidth().known());
+        tabs->setCurrentIndex(0);
+        window.findChild<QToolButton*>("measureDraw")->click();
+        emit preview->regionSelected(QRect(3, 5, 10, 10));
+        auto* stats = window.findChild<QLabel*>("measureStats");
+        QTRY_VERIFY_WITH_TIMEOUT(stats->text().contains("25.0 ADU"), 3000);
         const int linear = brightness();
         auto* mode = panel->findChild<QComboBox*>("displayMode");
         mode->setCurrentIndex(2);
@@ -3156,6 +3073,8 @@ void UiTest::stretchARecordingWhileCapturingThenRestoreSettings()
             return false;
         })(), 5000);
         const QString metadata = text(QDir(folder).filePath("event.txt"));
+        QVERIFY2(metadata.contains("point_width: fwhm_px=5.00 source=typed"), qPrintable(metadata.left(2000)));
+        QVERIFY(stats->text().contains("25.0 ADU"));
         QVERIFY(metadata.contains("capture_history_seconds: 0.3"));
         QVERIFY(metadata.contains("capture_post_seconds: 0.25"));
         QCOMPARE(metadata.count(" test_blip="), 1);
@@ -3174,6 +3093,7 @@ void UiTest::stretchARecordingWhileCapturingThenRestoreSettings()
             QVERIFY(source.readFrame(line.section(' ', 1, 1).toInt(), original, error));
             QVERIFY(saved.readFrame(position, stored, error));
             QCOMPARE(stored.data, original.data);
+            QCOMPARE(stored.timestamp, original.timestamp);
             ++checked;
         }
         QVERIFY(checked > 1);
@@ -3377,17 +3297,17 @@ void UiTest::watchesCanChangeInPreviewAndTransitControlsFollowTheMoon()
     QTRY_VERIFY(!watch->isEnabled() && !transits->isEnabled() && startLapse->text().contains("Stop"));
     auto* transitStatus = timeLapse->findChild<QLabel*>("timelapseTransitStatus");
     QTRY_VERIFY(!transitStatus->text().isEmpty());
-    // Feature-44: Detection controls and Auto-tune lock during time-lapse, and
+    // Feature-44: Detection controls lock during time-lapse, and
     // a banner states that active shadow/transit monitoring is taking place.
-    auto* autoTuneBtn = panel->findChild<QPushButton*>("autoTuneButton");
+    auto* measureBtn = window.findChild<QToolButton*>("previewMeasure");
     auto* sigmaBox = panel->findChild<QDoubleSpinBox*>("detectionSigma");
     auto* tlBanner = panel->findChild<QLabel*>("detectionTimeLapseBanner");
-    QVERIFY(autoTuneBtn && !autoTuneBtn->isEnabled());
+    QVERIFY(measureBtn && measureBtn->isEnabled());
     QVERIFY(sigmaBox && !sigmaBox->isEnabled());
     QVERIFY(tlBanner && !tlBanner->isHidden() && tlBanner->text().contains("shadows / transits"));
     startLapse->click();
     QTRY_VERIFY(watch->isEnabled());
-    QVERIFY(autoTuneBtn->isEnabled() && sigmaBox->isEnabled() && tlBanner->isHidden());
+    QVERIFY(measureBtn->isEnabled() && sigmaBox->isEnabled() && tlBanner->isHidden());
     QVERIFY(!timeLapse->findChild<QPushButton*>("timelapseOpenTransits")->isHidden());
 
     // Planet preset keeps Also watch for transits available (Sky watches hide it).
@@ -5450,10 +5370,7 @@ void UiTest::observationWorkspacesSyncWatchDocksAndPrimaryAction()
     QVERIFY(!window.findChild<DetectionPanel*>()->drawingMask());
 }
 
-// Feature-52: Detector learning period suppresses startup spikes and pauses
-// Auto-tune measurements while keeping sliders, profiles, watch selector, and
-// Draw earthshine box editable; Start monitoring preserves adapted state; a
-// watch switch during Preview cleanly restarts the countdown.
+// Feature-52: Learning suppresses spikes while area measurement remains available.
 void UiTest::detectorLearningPeriodSuppressesFeedbackAndKeepsControlsEditable()
 {
     QTemporaryDir dir;
@@ -5471,44 +5388,34 @@ void UiTest::detectorLearningPeriodSuppressesFeedbackAndKeepsControlsEditable()
     auto* minSpin = window.findChild<QSpinBox*>("detectionMinPixels");
     auto* profCombo = window.findChild<QComboBox*>("detectionProfileCombo");
     auto* watchCombo = window.findChild<QComboBox*>("targetChoice");
-    auto* autoTuneBtn = window.findChild<QPushButton*>("autoTuneButton");
-    QVERIFY(refSpin && sigLbl && peakHist && sigmaSpin && minSpin && profCombo && watchCombo && autoTuneBtn);
+    auto* measureBtn = window.findChild<QToolButton*>("previewMeasure");
+    QVERIFY(refSpin && sigLbl && peakHist && sigmaSpin && minSpin && profCombo && watchCombo && measureBtn);
     refSpin->setValue(0.8);
 
-    autoTuneBtn->click();
-    auto* atWatch = window.findChild<QPushButton*>("autoTuneWatch");
-    auto* atDrawBox = window.findChild<QToolButton*>("autoTuneDrawBox");
-    QVERIFY(atWatch && atDrawBox);
+    measureBtn->click();
+    auto* areaStats = window.findChild<QLabel*>("measureStats");
+    auto* atDrawBox = window.findChild<QToolButton*>("measureDraw");
+    QVERIFY(areaStats && atDrawBox);
 
     window.findChild<QPushButton*>("startButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(sigLbl->text().contains("Adapting detector"), 3000);
     QVERIFY(peakHist->property("warmingUp").toBool());
     QCOMPARE(peakHist->property("pointCount").toInt(), 0);
-    // Detector sliders/profile/watch and Draw earthshine box remain usable while
-    // Auto-tune's measurement buttons pause until the detector finishes adapting.
-    QVERIFY(!atWatch->isEnabled());
-    QVERIFY(atDrawBox->isEnabled());
+    QTRY_VERIFY(atDrawBox->isEnabled());
     QVERIFY(sigmaSpin->isEnabled());
     QVERIFY(minSpin->isEnabled());
     QVERIFY(profCombo->isEnabled());
     QVERIFY(watchCombo->isEnabled());
 
-    // Draw an earthshine box *during* warmup: box selection works right away,
-    // while Watch stays paused until the detector finishes adapting.
     atDrawBox->click();
     auto* preview = window.findChild<PreviewWidget*>();
     QVERIFY(preview);
     QTRY_VERIFY_WITH_TIMEOUT(!preview->imageRect().isEmpty(), 3000);
     emit preview->regionSelected(QRect(120, 120, 60, 60));
-    QApplication::processEvents();
-    if (peakHist->property("warmingUp").toBool())
-        QVERIFY(!atWatch->isEnabled());
-
-    // Once adapted, live peak feedback and Auto-tune Watch unlock automatically.
+    QTRY_VERIFY_WITH_TIMEOUT(areaStats->isVisible(), 3000);
     QTRY_VERIFY_WITH_TIMEOUT(!peakHist->property("warmingUp").toBool()
         && peakHist->property("pointCount").toInt() > 0
         && sigLbl->text().contains("Peak "), 6000);
-    QTRY_VERIFY_WITH_TIMEOUT(atWatch->isEnabled(), 2000);
 
     // Entering Monitoring preserves the adapted detector (no second learning period).
     auto* monBtn = window.findChild<QPushButton*>("monitoringButton");
@@ -5681,10 +5588,8 @@ void UiTest::cameraToolToggleResetLayoutAndRecordingPreviewFirst()
     QVERIFY(!tlSidebar->isEnabled());
 }
 
-// Feature-74: on the recording where auto-tune's earthshine outline followed
-// the crescent's glare halo, the outline stays on the earthshine and the
-// window shows its histogram in the aim. Kept locally in test_data.
-void UiTest::autoTuneOnARealCrescentShowsTheEarthshineHistogram()
+// Feature-73: measure exactly the chosen box on a real crescent, including glare.
+void UiTest::measureOnARealCrescentShowsTheEarthshineHistogram()
 {
     const QString serPath = QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data/earthshine_crescent_glare.ser");
     if (!QFileInfo::exists(serPath)) QSKIP("test_data/earthshine_crescent_glare.ser is not present.");
@@ -5692,20 +5597,33 @@ void UiTest::autoTuneOnARealCrescentShowsTheEarthshineHistogram()
     MainWindow window(nullptr, directory.path());
     window.selectRecording(serPath);
     window.show();
-    window.findChild<QPushButton*>("autoTuneButton")->click();
-    auto* panel = window.findChild<AutoTunePanel*>();
+    window.findChild<QToolButton*>("previewMeasure")->click();
+    auto* panel = window.findChild<MeasurePanel*>();
     window.findChild<QPushButton*>("startButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("captureModeLabel")->text().contains("PREVIEW"), 5000);
-    window.setEarthshineBox(QRect(150, 200, 70, 150));
-    auto* area = panel->findChild<QLabel*>("autoTuneArea");
-    auto* stats = panel->findChild<QLabel*>("autoTuneAreaStats");
-    QTRY_VERIFY2_WITH_TIMEOUT(area->text().startsWith("Earthshine area:"), qPrintable(area->text()), 5000);
-    QTRY_VERIFY2_WITH_TIMEOUT(stats->isVisible() && stats->text().startsWith("The earthshine area: median")
-        && stats->text().contains("in the aim"), qPrintable(stats->text()), 5000);
-    // The stretch that made this file clipped the sky to 0: about a sixth of the area is at 0.
-    QVERIFY2(stats->text().endsWith("raise the Offset."), qPrintable(stats->text()));
+    auto* draw = panel->findChild<QToolButton*>("measureDraw");
+    QTRY_VERIFY(draw->isEnabled());
+    draw->click();
+    emit window.findChild<PreviewWidget*>()->regionSelected(QRect(150, 200, 70, 150));
+    auto* stats = panel->findChild<QLabel*>("measureStats");
+    QTRY_VERIFY2_WITH_TIMEOUT(stats->isVisible() && stats->text().contains("10500 samples")
+        && stats->text().contains("Median") && stats->text().contains("ADU"), qPrintable(stats->text()), 5000);
     window.findChild<QPushButton*>("stopButton")->click();
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
+    // Compare the same frozen source frame across display changes.
+    QTRY_VERIFY(stats->isVisible());
+    QTest::qWait(550);
+    const auto original = stats->text();
+    auto* mode = window.findChild<QComboBox*>("displayMode");
+    mode->setCurrentIndex(mode->currentIndex() == 2 ? 0 : 2);
+    window.findChild<PreviewWidget*>()->setZoom(2);
+    QTest::qWait(600);
+    QCOMPARE(stats->text(), original);
+    QVERIFY(window.findChild<HistogramPlot*>("histogramPlot"));
+    QDir().mkpath(SELENEWATCH_UI_QA_DIR);
+    QVERIFY(panel->window()->grab().save(QString(SELENEWATCH_UI_QA_DIR) + "/measure-crescent.png"));
+    useSynthetic(window);
+    QVERIFY(!stats->isVisible());
 }
 
 void UiTest::recordingLocksTheLiveCamera()
@@ -5872,7 +5790,7 @@ void UiTest::closingMainWindowClosesModelessDialogsAndFloatingDocks()
     window.findChild<QAction*>("aboutAction")->trigger();
     window.findChild<QAction*>("acknowledgementsAction")->trigger();
     window.findChild<QAction*>("userManualAction")->trigger();
-    window.findChild<QPushButton*>("autoTuneButton")->click();
+    window.findChild<QToolButton*>("previewMeasure")->click();
     auto* detDock = window.findChild<QDockWidget*>("detectionDock");
     QVERIFY(detDock);
     detDock->setFloating(true);
@@ -5882,11 +5800,11 @@ void UiTest::closingMainWindowClosesModelessDialogsAndFloatingDocks()
     auto* about = window.findChild<QDialog*>("aboutDialog");
     auto* ack = window.findChild<QDialog*>("acknowledgementsDialog");
     auto* manual = window.findChild<QDialog*>("manualDialog");
-    auto* autoTune = window.findChild<QDialog*>("autoTuneWindow");
+    auto* measure = window.findChild<QDialog*>("measureWindow");
     QVERIFY(about && about->isVisible());
     QVERIFY(ack && ack->isVisible());
     QVERIFY(manual && manual->isVisible());
-    QVERIFY(autoTune && autoTune->isVisible());
+    QVERIFY(measure && measure->isVisible());
     QVERIFY(detDock->isFloating() && detDock->isVisible());
 
     // Closing MainWindow must close every owned secondary window and emit windowClosing()
@@ -5897,7 +5815,7 @@ void UiTest::closingMainWindowClosesModelessDialogsAndFloatingDocks()
     QVERIFY(!about->isVisible());
     QVERIFY(!ack->isVisible());
     QVERIFY(!manual->isVisible());
-    QVERIFY(!autoTune->isVisible());
+    QVERIFY(!measure->isVisible());
     QVERIFY(!detDock->isVisible());
 }
 

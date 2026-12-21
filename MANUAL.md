@@ -24,7 +24,7 @@ For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
    - [1.4 Your site and instrument](#14-your-site-and-instrument)
    - [1.5 Choosing a source and starting Preview](#15-choosing-a-source-and-starting-preview)
    - [1.6 Seeing the image: stretch and histogram](#16-seeing-the-image-stretch-and-histogram)
-   - [1.7 Auto-tune](#17-auto-tune)
+   - [1.7 Measure](#17-measure)
    - [1.8 Ending a session by itself](#18-ending-a-session-by-itself)
    - [1.9 Checking on SeleneWatch from your phone](#19-checking-on-selenewatch-from-your-phone)
 2. [Watching the sky](#2-watching-the-sky)
@@ -77,7 +77,7 @@ To guide a mount (for the Moon and the planets), install the [ASCOM Platform](ht
 **The command bar** below it holds what you use most:
 - **Source**: a camera, a recording, or the synthetic test scenes (with testing tools on). **Connect at startup** opens the same camera next time.
 - **Start preview** and then **Stop**; once Preview is running, **Start monitoring** / **Stop monitoring** (or **Start time-lapse** / **Stop time-lapse** in **Time-lapse**, or **Identify Moon** in **Lunar Atlas**); **Save now**, which saves a clip by hand while monitoring; and **Record** with an optional number of frames ([chapter 7](#7-recording-every-frame)). Preview always comes first—even for recordings—so you can check framing, exposure, and anchor/lock boxes before starting a session.
-- **Detector learning period:** Whenever a stream starts (or after a watch change or detector reset), the detector adapts to the scene's background and noise for one **Reference time** (`2 s` by default for Moon and Fast sky, `10 s` for Slow sky, capped at `15 s`). During this countdown, **Peak σ** feedback, triggers, and **Tune camera & detection…** pause with a clear *Adapting detector to the scene…* progress bar so startup spikes never distort the graph or fire false clips, while your sliders and profiles stay editable. Once Preview has adapted, pressing **Start monitoring** arms immediately.
+- **Detector learning period:** Whenever a stream starts (or after a watch change or detector reset), the detector adapts to the scene's background and noise for one **Reference time** (`2 s` by default for Moon and Fast sky, `10 s` for Slow sky, capped at `15 s`). During this countdown, **Peak σ** feedback and triggers pause with a clear *Adapting detector to the scene…* progress bar so startup spikes never distort the graph or fire false clips, while your sliders and profiles stay editable. Once Preview has adapted, pressing **Start monitoring** arms immediately.
 - **Ends** and **Change…**: when the session ends by itself ([1.8](#18-ending-a-session-by-itself)).
 - **The mode badge** on the right: **STOPPED**, **PREVIEW**, **MONITORING** or **TIME-LAPSE**.
 
@@ -147,7 +147,7 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 
 1. With the stream stopped, choose the **Source**:
    - **A camera.** Press **Refresh cameras** in its panel and choose your camera.
-   - **Recording file**, then **Open…**: a SER file, or an uncompressed AVI. When FireCapture's log file is beside it, its start time, exposure, gain and frame rate are used. **Speed** plays it in real time or as fast as possible. Tick **Loop first … s** to repeat the start of the recording and choose how each lap transitions: **Reset each lap** restarts the detector and history at every wrap, **Continuous (ping-pong)** plays forward and backward with no jump at the ends so the detector, history and auto-tune run as one uninterrupted stream, and **Continuous (wrap)** wraps back to the start without resetting the detector.
+   - **Recording file**, then **Open…**: a SER file, or an uncompressed AVI. When FireCapture's log file is beside it, its start time, exposure, gain and frame rate are used. **Speed** plays it in real time or as fast as possible. Tick **Loop first … s** to repeat the start of the recording and choose how each lap transitions: **Reset each lap** restarts the detector and history at every wrap, **Continuous (ping-pong)** plays forward and backward with no jump at the ends so the detector and history run as one uninterrupted stream, and **Continuous (wrap)** wraps back to the start without resetting the detector.
    - **Synthetic** (with **View → Testing tools** on): a cratered Moon, or a starry sky with a horizon, depending on what you watch. Useful for practice without hardware.
 2. Press **Start preview**. Nothing is saved in Preview unless you press **Record**. While a recording's index is being read, **Cancel start** clears the request. Choosing another file or source also clears it. Start the new source when you are ready.
 3. In the camera's panel, set **Exposure**, **Gain**, **Offset** and the other controls with their sliders or by typing a value. When a camera is first connected, SeleneWatch starts its speed and USB bandwidth / USB traffic controls at their fastest settings for maximum frame rate (you can lower them if a shared USB hub drops frames). **Exposure range** sets the slider's steps for what you watch (**Planetary**, up to 20 ms; **Fast**, 5 to 100 ms; **Sky**, 50 ms to 5 s), and changes by itself when you change what you watch. Changes reach the camera within a moment; the detector then relearns the background for a few seconds (**Settling**). Changing the raw format, the binning, or a typed region of interest needs **Apply settings**, which restarts Preview briefly.
@@ -317,7 +317,7 @@ Identify where the camera points by matching stars in one Preview frame with a c
 1. Install [ASTAP](https://www.hnsky.org/astap.htm) with a suitable star database, or the [Watney command-line solver](https://github.com/Jusas/WatneyAstrometry/releases) with its [quad database](https://github.com/Jusas/WatneyAstrometry/wiki/Quad-database-downloads). For Watney set `quadDbPath` in `watney-solve-config.yml` to the full database folder path.
 2. Open **Settings → Configure plate solving…**. Select **Browse…** beside each solver you have installed. The messages below the paths tell you whether SeleneWatch found the program and recognised catalogue files. A file check cannot tell you whether the catalogue covers your field.
 3. Choose the **Preferred solver** and press **Save**. You can do this with the camera disconnected. **Cancel** discards every change in this dialog, even after a test.
-4. To check a field, focus on stars and start Preview. Stop recording, scheduled recording, guiding and auto-tune first. For a narrow lunar crop, try **Full**. Reopen **Configure plate solving…** and press **Test plate solving…**. You can also test edits before saving them.
+4. To check a field, focus on stars and start Preview. Stop recording, scheduled recording and guiding first. For a narrow lunar crop, try **Full**. Reopen **Configure plate solving…** and press **Test plate solving…**. You can also test edits before saving them.
 5. Check **Field height** and press **Test solve**. SeleneWatch gives the local program a temporary monochrome FITS copy of a fresh frame. No image is uploaded. **Cancel** in this window stops the test. Wait for any exposure change to finish, then press **Close** to return to the settings.
 
 **Saved settings**
@@ -351,29 +351,39 @@ What you set in the **Display** window (**Tools → Display** or **View → Disp
 
 The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) suggests exposure, gain and histogram levels for each kind of observing.
 
-### 1.7 Auto-tune
+### 1.7 Measure
 
-**Tune camera & detection…**, at the top of the Detection panel, opens a window that measures the Preview and suggests settings for what you are watching. It works only in Preview, and nothing changes until you apply a suggestion.
+Open **Measure** beside the drawing tools above the preview. It works on live frames and recordings, including during Monitoring. You choose the exposure, gain and sensitivity K. **Measure** leaves them alone.
 
-| Watching | What it measures | Aim |
+#### Area
+
+1. Press **Draw area**. Drag a rectangle, or click up to 32 corners and double-click the last one to close a polygon. For earthshine, trace the dim terrain between the sunlit crescent and the sky.
+2. Read the separate histogram. It counts every pixel inside the outline, before display stretch, zoom or colour processing. The whole-frame Histogram remains available. The readout gives the median in camera units (ADU) and percent of full scale, the middle 90% of values, the number of samples and the percentages at zero and saturation.
+3. Compare the line with the shaded band. Adjust exposure and gain in **Camera settings** during Preview. Check again as twilight fades.
+
+| Watch | Line | Guide |
 | --- | --- | --- |
-| Impact flashes (the earthlit side) | The earthshine | 3 to 10% of the camera's range, with the exposure between 10 and 40 ms |
-| Shadows (the sunlit side) | The brightest sunlit areas | 60 to 80%, nothing saturated, exposure up to 10 ms, gain as low as possible |
-| The sky (both watches) | The sky outside the mask | 8 to 30% |
+| Flashes | Median of earthlit ground | 3–10% |
+| Shadows / crossings | 99.9th percentile of the sunlit area | 60–80%, with no saturation |
+| Sky, fast or slow | Median of clear sky | 8–30% |
+| Time-lapse or Lunar Atlas, live view | Median | Check the shares at zero and saturation |
 
-1. **Earthshine area (impact flashes only).** **Draw earthshine box** and drag a box on the earthshine. Auto-tune grows it to the whole earthshine and outlines it in purple, leaving out the glare that spreads from the sunlit crescent into the sky. If that outline is wrong, **Measure only my box**. Under the box controls, a histogram shows the measured area's samples, live: the aim (3 to 10%) is shaded and the median, the level auto-tune reports, is marked with a line. The line below it gives the median as a share of full scale and whether it is in the aim, the range of the middle 90% of the samples, the shares at 0 and saturated, and how many samples were read; if pixels are at 0, it asks you to raise the **Offset**. One hump inside the shaded band is the earthshine; a second, brighter hump means glare or sunlit ground is in the area.
-2. **Step 1, the camera.** **Tune camera** sets the exposure and gain itself, in rounds of a few seconds: it measures, changes one setting, waits for the camera to report it back, and measures again, until the brightness is in the aim. For impact flashes and the sky, it then compares two gains by their measured noise, and keeps the one that shows fainter light. The panel lists every round. **Restore previous settings** undoes it; changing a setting yourself, or **Cancel**, stops it.
-3. **Step 2, the sensitivity (K).** **Watch** runs several complete detectors on the same frames, at your K and the values around it, and counts what each would have saved. It suggests the lowest K that saved nothing. If something real passed (a meteor, a plane), tick it in the list so it is not counted against that K. **Apply K** sets the suggestion.
-4. **Step 3, flash sharpness & size (optional, impact flashes only).** Sets how wide a real point of light (a star or flash) is on your sensor tonight, for the nightly report's sharpness check ([The nightly report](#the-nightly-report)), and checks whether **Minimum patch** fits a faint flash. It always starts **Off** when SeleneWatch opens, until you measure or select a method:
-   - **Measure on the Moon's limb (recommended):** With the edge between the lit Moon and dark sky in view on a mono camera, click **Measure on the limb**. It reads about 30 live frames, one at a time, and fits the blur of that edge on each (ignoring crater walls and the terminator, because only edges touching outside sky count). By default it searches the whole frame; for best results, click **Draw limb box** and drag across a clean stretch of the lit lunar edge against dark sky, away from the horns and terminator. The box is drawn in green and kept until you click **Clear limb box**, and green circles mark the stretches of limb the last frame used. Seeing changes from frame to frame, so it takes the sharper quarter of the frames. It needs no focal length or pixel size (when your optics are configured, it also shows the equivalent arcseconds for information). It changes nothing on the camera or the mount, and works during a watch too. The edge must be below full scale: if Step 1 saturated the sunlit limb, measure before Step 1 or briefly lower the exposure, measure, and set it back. On the dim earthlit limb, low contrast makes the measurement come out wider than a point really is: on the NASA recording of 17 March 2013 it gave 5.2 px, while the flash itself was about 3.6 px wide.
-   - **Estimate from typical seeing:** Shows your configured focal length, effective pixel size (from the active camera SDK including binning when reported, or from **Settings → Site and instrument** as fallback for recordings and cameras without SDK pixel size) and image scale, with **Edit…** / **Set up optics…** right beside it. When both focal length and pixel size are known, choose this option and enter **Typical seeing** in arcseconds to calculate the point width in pixels. Without an image scale, this option stays disabled.
-   - **Off (skip sharpness check):** Leaves tonight's point width unset; clips are captured normally and the nightly report skips the sharpness test.
-   - **Minimum patch advice:** Once a point width is active, the bottom of Step 3 estimates how many pixels a faint flash (~1.5 × K) covers (about 0.46 × FWHM²) and warns if your current **Minimum patch** is larger (unless **Enhanced flash detection** is on). If you lower **Minimum patch** in the Detection panel, run Step 2 (**Watch**) again.
-5. **Check with a test flash** (with testing tools on): adds one marked test flash and tells you whether it was caught.
+![Measure shows the histogram of a patch on a recorded crescent](docs/images/manual-measure-area.png)
 
-**Why a test flash.** Watching quiet frames only measures false triggers, and on its own always argues for a less sensitive detector: a flash that is missed leaves no trace. A marked test flash of known brightness and size, added to the real frames, measures the other side: whether a flash is caught, and how faint a flash can be. Test flashes are marked as test data and never reach a recording.
+*Sample data from a stretched lunar recording. The median of 10,500 pixels lies inside the green band, but 21% of the samples are at zero. Check both ends of the histogram even when the median looks right.*
 
-**When to run it.** For the sky, in full darkness, not at dusk. For the Moon, when you start, and again once twilight has ended. Every applied change is recorded in the session's journal.
+The outline stays on the same camera pixels even if the Moon drifts. Press **Draw area** again to replace it or **Clear** to remove it. A new source or frame size clears the selection. The area is independent of the detector mask, guiding lock and camera crop. If it contains no pixels, there is no reading.
+
+#### Seeing
+
+For the [nightly report](#the-nightly-report), choose how to estimate the width of a point of light. This starts **Off**. It affects the check for sensor hits. It never rejects a clip.
+
+- **Measure on the Moon's limb** works on mono frames. Before raising exposure for earthshine, frame a clean, unsaturated stretch of the lit edge against dark sky. Use **Draw limb box** to isolate it or **Clear limb box** to search the whole frame. The green box is saved separately. Press **Measure on the limb**. Green circles show the edges used. SeleneWatch aims for 30 good frames and needs at least five. It shows the time, the median and the width at the sharper quarter of the frames. A failed measurement explains why it could not give a width.
+- The width is in pixels, with an angular equivalent when the image scale is known. Focus and optics also broaden the edge. The dim earthlit limb can overstate the width. On the NASA recording of 17 March 2013 it gave 5.2 px while the flash itself was about 3.6 px wide.
+- **Estimate from typical seeing** converts arcseconds to pixels. Check the focal length and effective pixel size, including camera binning. The camera supplies the pixel size when possible. For recordings and cameras without this information, use **Set up optics…**. This option needs both values.
+- **Off** leaves the report to use its fallback limits. Measure again after changing the source or image scale.
+
+With a width selected, compare **Minimum patch** with the estimated size of a faint flash at about 1.5 times K. Adjust K and **Minimum patch** in **Detection**. Check **Would trigger** in Preview and try a [marked test flash](#9-test-signals) with **View → Testing tools**. Turn testing tools off before observing.
 
 ### 1.8 Ending a session by itself
 
@@ -451,9 +461,9 @@ What both share:
    - **Save…** on the **Profile** row keeps these settings under a name; tick **Include mask** to keep the mask with them, for a site of its own.
 4. Set up the night:
    - **Change…** beside **Ends**: tick **At dawn**.
-   - Tick **Follow the sky's brightness** and set its exposure and gain limits, or let auto-tune set them.
+   - Tick **Follow the sky's brightness** and set its exposure and gain limits.
    - For a meteor watch, consider **Only keep meteors**. Read [what the filter removes](#only-keep-meteors) before switching it on.
-   - **Auto-tune**, in full darkness ([1.7](#17-auto-tune)), suggests the exposure, gain and K. Camera tuning and the brightness follower both measure the sky outside the exclusion mask.
+   - In full darkness, open [Measure](#17-measure) and draw around clear sky. Aim for a median of 8–30%. The brightness follower uses the whole unmasked sky independently.
    - **Time-lapse while monitoring** (slow and faint watch only): keeps one frame every 30 seconds (or what you choose) as a lossless image, and builds a video of the night as it goes, ready when Monitoring stops.
 5. Press **Start monitoring**. It runs until dawn, then stops by itself.
 6. In the morning, choose **Results → Open last nightly report** ([chapter 8](#8-the-report-and-the-saved-files)). Check both **Moving** and **Brief** for possible meteors.
@@ -632,7 +642,7 @@ Aircraft, the International Space Station and satellites pass in front of the su
 
 1. In Preview, frame the sunlit Moon, and lock and guide if you have a mount ([chapter 6](#6-feature-lock-and-guiding)).
 2. Under **Watching**, choose **Shadows / crossings (Moon, Sun, planets)**.
-3. **Auto-tune** ([1.7](#17-auto-tune)) measures the brightest sunlit areas, sets the exposure (up to 10 ms) and the gain, and suggests K. Keep K at 12 or higher on the sunlit Moon.
+3. In [Measure](#17-measure), select a bright sunlit area. Adjust gain and exposure to put the bright end at 60–80%, keeping the exposure at 10 ms or less. Start with K at 12 or higher on the sunlit Moon.
 4. Set when the session ends ([1.8](#18-ending-a-session-by-itself)), for example when the Moon sinks below 10°.
 5. Press **Start monitoring**. The readouts under K show the deepest fall and the largest shadow, and the graph plots the deepest fall against K. Each crossing is saved as a clip, with its path drawn in blue on its overview.
 
@@ -683,7 +693,7 @@ The usual detector still checks each frame with your **Sensitivity K**, minimum 
 
 A motion-only candidate triggers on the third frame. The first frame of the path is recorded as its onset. In the report look for **Enhanced shadow (motion)**. In the clip record and batch results, `shadow_method=motion` means only the extra check triggered. A matching standard trigger takes precedence. Check the original frames before interpreting a candidate. Unrelated dark patches can line up by chance.
 
-If alignment is lost, a frame is missing or the scene is too busy, standard detection continues. Hover over **Processing** for the number of skipped shadow motion checks. The nightly report and batch summary also record skips. Skipping a check does not discard the frame. **Auto-tune** tests your selected combination and leaves the motion thresholds fixed. It excludes trial settings with incomplete searches. If the same moving shadow triggers at every K, try a quiet section of the recording. Raising K only changes the standard check.
+If alignment is lost, a frame is missing or the scene is too busy, standard detection continues. Hover over **Processing** for the number of skipped shadow motion checks. The nightly report and batch summary also record skips. Skipping a check does not discard the frame. Batch **Auto-tune K** tests your selected combination and leaves the motion thresholds fixed. It excludes trial settings with incomplete searches. If the same moving shadow triggers at every K, try a quiet section of the recording. Raising K only changes the standard check.
 
 ---
 
@@ -704,9 +714,9 @@ On a thin crescent the edge of that area still shimmers: along the sunlit limb a
 ### Step by step
 
 1. In Preview, frame the earthshine. Keep most of the bright sunlit crescent outside the frame, so its glare does not spread, and keep enough lunar detail nearby to lock on ([chapter 6](#6-feature-lock-and-guiding)).
-2. Check the brightness: with **Auto-stretch** to see the earthshine, and with the histogram, the earthshine should sit at about 3 to 10% of the camera's range, with no pixels at zero. The Histogram panel shows the whole frame; to read the earthshine alone, open **Auto-tune** and draw the earthshine box: its histogram shows the outlined earthshine's level against that band ([1.7](#17-auto-tune)). The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) explains why.
-3. Under **Watching**, choose **Flashes (Moon, earthlit side)**.
-4. **Auto-tune** ([1.7](#17-auto-tune)): draw a box on the earthshine, tune the camera, watch K, and optionally set tonight's sharpness (measure on the Moon's limb or estimate from typical seeing) for the nightly report's sensor-hit check.
+2. Under **Watching**, choose **Flashes (Moon, earthlit side)**. For the report's sharpness check, use [Measure → Seeing](#17-measure) on the lit edge before raising exposure for earthshine.
+3. Use **Auto-stretch** to see the earthshine. In **Measure → Area**, trace the dim terrain and adjust exposure and gain until its median is about 3–10% with no pixels at zero. The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) explains why.
+4. Choose K and **Minimum patch** in **Detection**. Check **Would trigger** in Preview.
 5. Lock on a feature (see [locking on earthshine with an overexposed sunlit limb](#61-how-selenewatch-tracks-the-moon-sun-and-planets)), and start guiding if you have a mount. Set when the session ends ([1.8](#18-ending-a-session-by-itself)), for example when the Moon sinks below 10°.
 6. Press **Start monitoring**. If you see a flash by eye that was not caught, press **Save now** to keep the frames from just before.
 7. When it ends, open the report ([chapter 8](#8-the-report-and-the-saved-files)).
@@ -771,7 +781,7 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 
 ### Enhanced flash detection (experimental)
 
-In **Flashes**, tick **Enhanced flash detection (experimental)** to try it in Preview or Monitoring. You can also use it in **Results → Batch scan recordings…**. Start with **Minimum flash score** at 20. The Flashes watch and named profiles remember both settings. Auto-tune can test K with your chosen score and leaves the score alone.
+In **Flashes**, tick **Enhanced flash detection (experimental)** to try it in Preview or Monitoring. You can also use it in **Results → Batch scan recordings…**. Start with **Minimum flash score** at 20. The Flashes watch and named profiles remember both settings. Batch scanning can test K with your chosen score and leaves the score alone.
 
 **Sensitivity K** still determines which pixels are bright enough to investigate. The standard test looks for a connected patch. The extra test checks whether the light around a bright pixel fits a small round spot. A flash with only five pixels above K can then trigger even if **Minimum patch** is eight. The maximum size, shape limit, mask, brightness ceiling and one- or two-frame confirmation still apply. The score measures the fit of several pixels together. A score of 20 does not require any one pixel to reach 20 sigma.
 
@@ -965,7 +975,7 @@ On the worksheet, **Mark the expected position** starts on. Turn it off to see t
 
 These are review thresholds. A real flash can last just one frame. The filter keeps every file and works on whole events. Different hits within one event can have different labels. Older reports without the new measurements retain their original labels. **limited flash evidence** means the clip lacks suitable monochrome frames, background or alignment. When alignment fails, readings stay at the same sensor position and the averages are omitted.
 
-**Sharpness.** A point of light from the Moon can be no sharper than the night's seeing and the telescope allow, while a sensor hit can be a single pixel. Once SeleneWatch knows how wide a point of light is tonight, a one-frame spot that passes the brightness check and is sharper than that is marked as a possible sensor hit when both adjacent frames are available, and a sharper spot is never a strong candidate. The width comes from **Measure on the Moon's limb** or **Estimate from typical seeing** in auto-tune Step 3 ([1.7](#17-auto-tune)); it starts **Off** on launch until measured or selected. The limit allows for a width twice as wide as a point really is, and never goes below what the telescope's aperture allows, so a real flash is not called too sharp. Each flash clip's `event.txt` records the width, where it came from, and the limit used. Without a width, the limit is the telescope's own when the aperture, focal length and pixel size are entered, and otherwise a point of light at least 1 px wide, which puts at most 58% of its light in one pixel (a hot pixel puts 60% or more there); the flash's line then says *no seeing width*. In a simulated recording with neither, the injected flashes had 5 to 7% of their light in one pixel. The measurements are only for mono cameras; a colour camera's triggers say *not measured*.
+**Sharpness.** A point of light from the Moon can be no sharper than the night's seeing and the telescope allow, while a sensor hit can be a single pixel. Once SeleneWatch knows how wide a point of light is tonight, a one-frame spot that passes the brightness check and is sharper than that is marked as a possible sensor hit when both adjacent frames are available, and a sharper spot is never a strong candidate. The width comes from **Measure on the Moon's limb** or **Estimate from typical seeing** in [Measure → Seeing](#17-measure); it starts **Off** on launch until measured or selected. The limit allows for a width twice as wide as a point really is, and never goes below what the telescope's aperture allows, so a real flash is not called too sharp. Each flash clip's `event.txt` records the width, where it came from, and the limit used. Without a width, the limit is the telescope's own when the aperture, focal length and pixel size are entered, and otherwise a point of light at least 1 px wide, which puts at most 58% of its light in one pixel (a hot pixel puts 60% or more there); the flash's line then says *no seeing width*. In a simulated recording with neither, the injected flashes had 5 to 7% of their light in one pixel. The measurements are only for mono cameras; a colour camera's triggers say *not measured*.
 
 **Finding an event and its evidence.** Before the cards, the **Findings index** lists every event in time order with its UTC time, group badge, strongest σ, pixels, triggers, clips and tags; click a row to jump to its card in the same tab. The cards sit side by side, as many as the window fits. Each card shows the whole overview (click it for the full picture in a new tab), **▶ Play GIF**, which plays the animated preview in its place, what was measured, the flash triggers counted by their assessments, the tags, one summary line, **Open in SeleneWatch**, **Open SER**, **Show in folder** and **Clip metadata**. A flash card adds the highest peak SNR of its worksheets.
 
@@ -1001,7 +1011,7 @@ An event of several clips shows its motion once, then each clip with its own sec
             session.txt              monitoring intervals, detector settings and stream health
             candidates.txt           every candidate, saved or not, and every setting change
             guiding.txt              the lock and every guide correction (when used)
-            autotune.txt             Preview auto-tune adjustments before the watch (when used)
+            autotune.txt             Limb width measured in Preview (when used)
             clips/<UTC>/             one clip: see below
             recordings/<UTC>/        recordings made while monitoring
             timelapse/               the slow sky watch's time-lapse
@@ -1087,7 +1097,7 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (`Moon_171311.ser`, full-disk lunar captures) |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
-| **Auto-tune** | Automated tests on a model camera and the synthetic scenes; **waiting for real nights** |
+| **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |
 | **Reading recordings** | 352 AVI and SER files from 2010 to 2019 read, with FireCapture's times |
 | **Batch scanning & CLI (`SeleneWatchCli`)** | Automated tests for desktop **Results → Batch scan recordings…** (selective folder/file inspection, batch execution, and per-recording reports) and CLI single files, recursive folders, watch-folder exclusion, `--scan-only` vs full clip parity, crossings on AVI, `K` auto-tuning (`ok`, `needs_manual_k`, `--short-recording-fallback`, `--auto-tune-max-k`), lunar edge-artifact filtering, profiles/config overrides, and `--resume`; verified on public-domain NASA ISS transit and lunar impact flash sequences, real planetary folders, and packaged Release smoke checks |
 | **The window** | Automated tests of the window offscreen, and tests on the real Windows desktop |
@@ -1137,7 +1147,7 @@ SeleneWatch keeps raw evidence files untouched and debayers only for viewing and
 
 `SeleneWatchCli.exe` ships beside `SeleneWatch.exe` in both the installer and the zip package. It lets you check a single `.ser` or uncompressed `.avi` recording—or scan an entire folder tree recursively—from PowerShell or Command Prompt without opening the window.
 
-It runs the exact same detector, `K` auto-tune measurement, lossless clip writer, light-curve worksheet generator and nightly report code as the desktop window. It never modifies your saved GUI settings.
+The CLI and **Batch scan recordings** share the detector, optional K tuning, lossless clip writer, light-curve worksheets and reports. The CLI leaves your saved GUI settings unchanged.
 
 ### Batch scanning in the desktop app
 
@@ -1233,7 +1243,7 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--filter-lunar-artifacts`, `--keep-lunar-artifacts` | Crossings only. Drop newly exposed strip and limb-motion candidates before counting or clip capture, or save and label them. Keeping them is the default. |
 | `--auto-tune-seconds <sec>` | Quiet span to measure after background learning (default: `20` s). |
 | `--short-recording-fallback` | With per-file `--auto-tune-k`, use the configured `--k` if the entire recording is shorter than 80% of the requested tuning window. The report labels the fallback. Background learning follows the scan settings. |
-| `--auto-tune-max-k <value>` | Cap every tested `K`, including those in the first round. This also lets auto-tune test higher values up to the cap if the first round finds no quiet value. Without this flag, auto-tune runs one round as in the window. |
+| `--auto-tune-max-k <value>` | Cap every tested `K`, including those in the first round. This also lets auto-tune test higher values up to the cap if the first round finds no quiet value. Without this flag, auto-tune runs one round. |
 | `--tune-once`, `--tune-from <file>` | Tune `K` once (on the first recording or on a known-quiet reference recording) and apply that `K` to the batch. |
 | `--k-from <file.json>` | Reuse each unchanged recording's measured `K` from a previous `batch_summary.json`, skipping auto-tune for those files. Recordings not listed in the file or changed on disk use the current command's `--auto-tune-k` or `--k`. |
 | `--history-seconds`, `--post-seconds`, `--max-post-seconds`, `--memory-mib`, `--disk-reserve-gib` | Clip duration and safety limits for full mode. |

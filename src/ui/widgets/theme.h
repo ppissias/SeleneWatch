@@ -21,5 +21,4 @@ void applyUiTheme(UiTheme theme);
 [[nodiscard]] QString primaryActionStyle(UiTheme theme = currentUiTheme());
 [[nodiscard]] QString stopActionStyle(UiTheme theme = currentUiTheme());
 [[nodiscard]] QString dirtyApplyStyle(UiTheme theme = currentUiTheme());
-[[nodiscard]] QString autoTuneButtonStyle(UiTheme theme = currentUiTheme());
 [[nodiscard]] QString timeLapseBannerStyle(bool active, UiTheme theme = currentUiTheme());

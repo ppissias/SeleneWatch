@@ -397,7 +397,7 @@ QString AcknowledgementsDialog::formatsStandardsHtml() const
         "  <li><b>Thejll, Gleisner &amp; Flynn (2016)</b> &mdash; <i>Lunar images using Earthshine telescopes</i>, "
         "      Mendeley Data v1, <a href='https://doi.org/10.17632/67tyxkj4sh.1'>doi:10.17632/67tyxkj4sh.1</a> (CC0 1.0).<br>"
         "      <span class='muted'>Frames of the Danish Meteorological Institute's earthshine telescope at Mauna Loa "
-        "      (27 April 2012), made into a local test recording of an earthshine crescent with glare for Auto-tune "
+        "      (27 April 2012), made into a local test recording of an earthshine crescent with glare for area measurements "
         "      (not shipped).</span></li>"
         "</ul>"
         "<p class='muted'>All NASA imagery listed above is in the public domain; its use does not imply endorsement by NASA.</p>");

@@ -103,16 +103,14 @@ public:
     void setPendingShape(std::vector<QPoint> corners);
     // Feature-28: the colours of the boxes the observer draws, and of the
     // rubber band while one is being drawn, so a guiding lock box is never
-    // taken for an earthshine box.
+    // taken for a measurement area.
     static constexpr const char* kLockColour = "#65e5ff";
-    static constexpr const char* kEarthshineColour = "#c38cff";
+    static constexpr const char* kMeasureColour = "#c38cff";
     static constexpr const char* kCameraRoiColour = "#ffb84d";
     static constexpr const char* kLimbColour = "#7dffa0";
     void setDragColour(QColor colour);
-    // Feature-26: the earthshine area auto-tune measures, as one pixel per
-    // square cell of cellSize frame pixels (transparent outside it), and the
-    // observer's box it grew from. A null image and no box clear it.
-    void setTuneArea(QImage cells, int cellSize, std::optional<QRect> box);
+    // Camera coordinates of the observer's display-only measurement.
+    void setMeasureArea(QPolygon corners);
     // Feature-79: the box the limb is measured in, when the observer drew
     // one, and the stretches of limb the last measured frame used, in frame
     // pixels. No box and no places clear them.
@@ -184,9 +182,7 @@ private:
     bool foundValid_{false};
     std::vector<QPolygon> mask_;
     std::vector<QPoint> pending_;
-    QImage tuneCells_;
-    int tuneCellSize_{1};
-    std::optional<QRect> tuneBox_;
+    QPolygon measureArea_;
     std::optional<QRect> limbBox_;
     std::vector<QPointF> limbPlaces_;
     QColor dragColour_{kLockColour};

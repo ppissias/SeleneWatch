@@ -10,7 +10,7 @@
 #include "sources/frame_source.h"
 #include "session/session.h"
 #include "remote/status_page.h"
-#include "ui/auto_tune_panel.h"
+#include "ui/measure_panel.h"
 #include "ui/remote_status_dialog.h"
 #include "ui/widgets/theme.h"
 #include "ui/widgets/workspace_mode.h"
@@ -55,7 +55,6 @@ class WheelGuard;
 class RecordingReader;
 class RecordingSource;
 class SyntheticFrameSource;
-class AutoTunePanel;
 class CaptureStorageDialog;
 class DetectionPanel;
 class DisplayPanel;
@@ -209,22 +208,17 @@ private:
     // Guiding, the preview's mask, and the drag on the preview follow the target.
     void applyTarget();
     // Feature-28: what the next drag on the preview draws. Only one at a time.
-    enum class Drawing { None, LockBox, EarthshineBox, Anchor, Mask, CameraRoi, LimbBox };
+    enum class Drawing { None, LockBox, Area, Anchor, Mask, CameraRoi, LimbBox };
     void chooseDrawing(Drawing drawing);
     void updatePreviewHint(Drawing drawing);
     void applyCameraSettings(const QString& note);
     void applyCameraRoiChange(const QString& note);
+    void closePreviewShape();
 public:
-    // Feature-15: closes the mask shape whose corners were clicked; the
-    // preview's double-click, and the window test.
-    void closeMaskShape();
     // Feature-15, every 5 s: measures the sky and changes the camera's
     // exposure or gain when the rule says so. Public so the window test can
     // give the time.
     void checkSkyExposure(std::chrono::steady_clock::time_point now);
-    // Feature-26: the earthshine box, as a drag on the preview would set it.
-    // Public for the window test.
-    void setEarthshineBox(QRect box);
     // Feature-32, in mainwindow_session_end.cpp. Saves when a session ends
     // and what the mount does then; the dialog's OK, and the window test.
     void applySessionEnd(const SessionEndSettings& settings, MountAtEnd mount);
@@ -242,41 +236,21 @@ private:
     // Feature-36: the slow sky's time-lapse setting, saved and given to the session.
     void applyWatchTimelapse();
     [[nodiscard]] QString watchTimelapseReadout() const;
-    // Feature-35: auto-tune's longest exposure for the sky watch shown, saved per watch.
-    void showAutoTuneLongestExposure();
-    // Feature-26, in mainwindow_autotune.cpp. The panel holds the suggestions
-    // and the K results; the window runs the measurements through the
-    // session, applies what the observer accepts, and logs it.
-    void setupAutoTune();
-    void updateAutoTune();
-    void onAutoTuneChanged();
-    void onCameraReadbackForAutoTune();
-    void onDetectionSettingsChangedForAutoTune();
-    // Feature-34: the camera loop. Tune camera starts it; each finished
-    // measurement sets the next exposure or gain, until the aim is reached.
-    void startCameraTune();
-    void startCameraMeasurement();
-    void onCameraMeasured(const TuneWatchStatus& status);
-    // Stage 2: compare gains at the tuned exposure, then confirm the choice.
-    void refineCameraGain(const TuneWatchStatus& status, const QString& measured);
-    void leaveRefining();
-    // result holds %1 for the number of rounds.
-    void finishCameraTune(const TuneWatchStatus& status, const QString& result);
-    void setCameraLive(double exposureUs, double gain, const QString& record);
-    void stopCameraTune(const QString& why);
-    void restoreAutoTuneCamera();
-    void applyAutoTuneCamera();
-    void startKWatch(bool higher, std::optional<double> onlyK = {});
-    void applyAutoTuneK();
-    void startFlashCheck();
+    // Feature-73: measure immutable frames independently of the detector.
+    void setupMeasure();
+    void updateMeasure();
+    void setMeasureShape(MaskShape shape);
+    void resetMeasurements();
+    void resetLimbMeasurement();
+    void refreshAreaHistogram();
     void updateFlashWidth();
     // Feature-79: measures the limb on live frames, one at a time on a worker,
     // so no more than one frame is held; read-only, also while watching.
     void startLimbMeasurement();
-    void stepLimbMeasurement();
+    void stepLimbMeasurement(uint64_t generation);
     void finishLimbMeasurement();
     // Feature-79: shows the limb box and the stretches the last measured
-    // frame used, while auto-tune is open.
+    // frame used, while Seeing is open.
     void updateLimbMarks();
     // Resolved site and whether pixel size came from a live camera SDK (Option B).
     struct ResolvedSite
@@ -287,19 +261,6 @@ private:
     };
     [[nodiscard]] ResolvedSite resolvedObservingSite(bool forStillImage = false) const;
     void syncEffectiveSite();
-    [[nodiscard]] std::optional<double> tuneImageScale(bool& pixelFromCamera) const;
-    // Where a test flash goes: the clicked pixel, the earthshine box, or the measured area.
-    [[nodiscard]] QPoint tuneFlashPoint() const;
-    void updateEarthshineArea();
-    // Feature-74: the measured earthshine area's histogram in the auto-tune window.
-    void updateAutoTuneHistogram(bool force = false);
-    [[nodiscard]] bool autoTuneMeasuring() const;
-    [[nodiscard]] bool autoTuneShown() const;
-    [[nodiscard]] TuneWorkflow autoTuneWorkflow() const;
-    [[nodiscard]] TuneArea autoTuneArea() const;
-    [[nodiscard]] TuneCamera tuneCamera() const;
-    [[nodiscard]] QString twilightAdvice() const;
-    [[nodiscard]] std::vector<std::string> guidingWarnings() const;
     // Feature-32, in mainwindow_session_end.cpp.
     struct SessionRun
     {
@@ -513,19 +474,25 @@ private:
     QPushButton* sessionEndChange_{nullptr};
     QPushButton* acknowledgeMountStop_{nullptr};
     QTimer* sessionEndTimer_{nullptr};
-    // Feature-26: auto-tune's panel, the earthshine box and the area grown
-    // from it, and the measurement in hand. A K result is bound to the
-    // detection and camera settings it was measured with.
-    AutoTunePanel* autoTunePanel_{nullptr};
-    // Feature-28: auto-tune has its own window, opened from the Detection dock.
-    QDialog* autoTuneWindow_{nullptr};
-    std::optional<QRect> earthshineBox_;
+    MeasurePanel* measurePanel_{nullptr};
+    QDialog* measureWindow_{nullptr};
+    QToolButton* measureButton_{nullptr};
+    bool drawingArea_{false};
+    MaskShape measureShape_;
+    std::shared_ptr<const TuneArea> measureArea_;
+    // One background read at a time. A new selection invalidates the old result.
+    std::future<std::optional<AreaHistogram>> histogramJob_;
+    std::shared_ptr<const TuneArea> histogramSelection_;
+    std::weak_ptr<const Frame> histogramFrame_;
+    std::optional<TuneAim> histogramAim_;
+    std::optional<double> lastMeasureScale_;
+    QTimer* measureTimer_{nullptr};
     // Feature-79: a width measured on the limb during this session, and which
     // source (Off, Limb or Seeing) is active for the nightly report. Always
     // starts Off on launch until measured or chosen.
     std::optional<PointWidth> measuredWidth_;
     QString measuredLimbAt_;
-    AutoTunePanel::PointWidthMode pointWidthMode_{AutoTunePanel::PointWidthMode::Off};
+    MeasurePanel::PointWidthMode pointWidthMode_{MeasurePanel::PointWidthMode::Off};
     struct LimbRun
     {
         std::vector<double> widths;
@@ -537,37 +504,13 @@ private:
         std::optional<QRect> box; // Where it measures; none for the whole frame.
     };
     std::optional<LimbRun> limbRun_;
+    uint64_t limbGeneration_{0};
     // Feature-79: the box the observer drew over the limb, kept between runs.
     std::optional<QRect> limbBox_;
     bool drawingLimbBox_{false};
     // The stretches of limb the last measured frame used, in frame pixels.
     std::vector<QPointF> limbPlaces_;
     QString limbResult_;
-    EarthshineArea earthshineArea_;
-    bool drawingEarthshineBox_{false};
-    enum class TunePhase { Idle, MeasuringCamera, WaitingForCamera, WatchingK, CheckingFlash };
-    TunePhase tunePhase_{TunePhase::Idle};
-    uint64_t tuneWatchId_{0};
-    TuneCamera tuneMeasuredCamera_;
-    // Feature-34: the camera loop's measurements, the last at the current
-    // settings, and the exposure and gain from before it changed them.
-    std::vector<TuneMeasurement> tuneHistory_;
-    std::optional<TuneCamera> tuneRestore_;
-    // Where the loop is: reaching the aim, refining the gain (stage 2), or
-    // measuring the chosen settings once more.
-    enum class CameraStage { Reaching, Refining, Confirming };
-    CameraStage tuneStage_{CameraStage::Reaching};
-    // The measured area, fixed for the whole loop: a dark round's frame
-    // would move the earthshine's outline.
-    TuneArea tuneArea_;
-    // Stage 2: the exposure and gain stage 1 reached, and the rounds so far.
-    double tuneExposureUs_{0}, tuneReachedGain_{0};
-    int tuneRefineRounds_{0};
-    QString tuneResult_;
-    bool tuneHasK_{false};
-    DetectionSettings tuneBoundDetection_;
-    TuneCamera tuneBoundCamera_;
-    QTimer* tuneReadbackTimer_{nullptr};
     DetectionSummary latestDetection_;
     DisplayPanel* displayPanel_{nullptr};
     QDockWidget* displayDock_{nullptr};
@@ -595,7 +538,6 @@ private:
     int frameShortSide_{0};
     FramePtr latestFrame_;
     std::chrono::steady_clock::time_point lastHistogramTime_{};
-    std::chrono::steady_clock::time_point lastAutoTuneHistogramTime_{};
     // Feature-16: each camera family's panel and dock, in the Source list's
     // order. The panels hold their SDK boundaries.
     struct CameraFamily

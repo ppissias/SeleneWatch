@@ -44,7 +44,7 @@ public:
     void setView(const DetectionView& view);
     // The current capture state can change while no new exposure is ready.
     void setMonitoring(bool monitoring);
-    // Feature-44: while a time-lapse runs, lock editing/Auto-tune and state
+    // Feature-44: while a time-lapse runs, lock editing and state
     // clearly whether shadow/transit monitoring is active between bursts.
     void setTimeLapseState(bool active, bool watchingTransits, const QString& statusDetail = {});
     void refreshTheme();
@@ -93,8 +93,6 @@ signals:
     // The observer chose another watch in the choice box.
     void watchRequested(Watch watch);
     void maskDrawingChanged(bool drawing);
-    // Feature-26: the prominent Auto-tune button was pressed.
-    void autoTuneRequested();
 
 private:
     void showWatchedChange();
@@ -107,7 +105,6 @@ private:
     void onProfileComboChanged(int index);
 
     ModeHeaderBadge* modeHeader_;
-    QPushButton* autoTune_;
     QLabel* timeLapseBanner_;
     QWidget* content_;
     MeterSlider* sigmaSlider_;

@@ -7,7 +7,7 @@ constexpr auto kSectionOutput = "13-where-selenewatch-saves";
 constexpr auto kSectionSite = "14-your-site-and-instrument";
 constexpr auto kSectionSource = "15-choosing-a-source-and-starting-preview";
 constexpr auto kSectionDisplay = "16-seeing-the-image-stretch-and-histogram";
-constexpr auto kSectionAutoTune = "17-auto-tune";
+constexpr auto kSectionMeasure = "17-measure";
 constexpr auto kSectionEnds = "18-ending-a-session-by-itself";
 constexpr auto kSectionPhone = "19-checking-on-selenewatch-from-your-phone";
 constexpr auto kSectionGuides = "6-feature-lock-and-guiding";
@@ -60,12 +60,11 @@ const std::vector<StartupTip>& allStartupTips()
             kSectionDrivers
         },
         {
-            "Auto-tune camera & detection",
-            "Press <b>Tune camera &amp; detection&hellip;</b> in <b>Detection</b> during <b>Preview</b> to let "
-            "SeleneWatch measure your live scene and suggest exposure, gain, and sensitivity <b>K</b>. "
-            "For lunar impact flashes, Step 3 also measures tonight's sharpness on the Moon's limb for the nightly "
-            "report's sensor-hit check and checks whether <b>Minimum patch</b> fits a faint flash.",
-            kSectionAutoTune
+            "Measure the dark side of the Moon",
+            "Open <b>Measure</b> beside the preview drawing tools. On <b>Area</b>, press <b>Draw area</b> and "
+            "trace the earthshine with clicks. Double-click to finish. Adjust exposure and gain until the median "
+            "is near 3–10% of full scale. Use <b>Seeing</b> on a clean, unsaturated lit limb before raising exposure.",
+            kSectionMeasure
         },
         {
             "Display controls never alter saved pixels",

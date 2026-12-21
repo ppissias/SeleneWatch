@@ -11,8 +11,8 @@
 
 // Feature-26: auto-tune's measurements and suggestions. No widgets and no
 // threads: plain functions over frames and numbers, so they can be tested on
-// synthetic and recorded frames. The session measures (AutoTuneWatch); the
-// window shows and applies.
+// synthetic and recorded frames. The desktop uses the read-only area histogram
+// and brightness guides. Batch K tuning runs separately.
 
 // What the observer is watching for. Each has its own aim (CAMERA_SETTINGS_GUIDE.md).
 enum class TuneWorkflow { MoonFlashes, MoonTransits, Sky };
@@ -56,14 +56,15 @@ struct BrightnessSample
 // None when the area has no samples in this frame (a fully masked sky).
 [[nodiscard]] std::optional<BrightnessSample> measureBrightness(const Frame& frame, const TuneArea& area, bool brightest);
 
-// Feature-74: the measured area's distribution for the auto-tune window,
-// from the very samples measureBrightness reads, so its median is the level.
+// Exact native distribution of a selection. The preview tool counts every
+// selected pixel, even when the automatic exposure sampler uses a grid.
 struct AreaHistogram
 {
     std::vector<uint32_t> bins;         // Equal widths from 0 to top.
     double top{1};                      // Share of full scale where the last bin ends.
     double maxCode{255};
     double low{0}, median{0}, high{0};  // 5th, 50th and 95th percentiles, shares of full scale.
+    double bright{0};  // 99.9th percentile for sunlit areas.
     double atZero{0}, atMax{0};         // Shares of the samples.
     size_t samples{0};
 };
