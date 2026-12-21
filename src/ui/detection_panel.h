@@ -47,6 +47,8 @@ public:
     // Feature-44: while a time-lapse runs, lock editing and state
     // clearly whether shadow/transit monitoring is active between bursts.
     void setTimeLapseState(bool active, bool watchingTransits, const QString& statusDetail = {});
+    // Feature-93: live status label shown on the Watch together button in Flashes mode.
+    void setCollabStatus(const QString& text, bool active);
     void refreshTheme();
     [[nodiscard]] QImage overlayImage() const;
 
@@ -93,6 +95,8 @@ signals:
     // The observer chose another watch in the choice box.
     void watchRequested(Watch watch);
     void maskDrawingChanged(bool drawing);
+    // Feature-93: open the collaborative lunar flash watching window from Flash Monitoring.
+    void watchTogetherRequested();
 
 private:
     void showWatchedChange();
@@ -105,6 +109,9 @@ private:
     void onProfileComboChanged(int index);
 
     ModeHeaderBadge* modeHeader_;
+    QWidget* collabRow_{nullptr};
+    QPushButton* collabButton_{nullptr};
+    bool collabActive_{false};
     QLabel* timeLapseBanner_;
     QWidget* content_;
     MeterSlider* sigmaSlider_;

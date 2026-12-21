@@ -1,0 +1,174 @@
+{
+  "schema_version": "1.0.0-draft",
+  "description": "Golden conformance test vectors shared by the Go collaboration server (go test) and SeleneWatch C++ client tests.",
+  "vectors": [
+    {
+      "id": "bright_5station_single_event",
+      "category": "server_matching",
+      "description": "Five stations (including co-located A and D sharing site-athens) report one bright flash within 95% error radii -> 1 shared event, 4 distinct site groups.",
+      "reports": [
+        {"station": "B", "site_group": "site-thess",  "observation_id": "b-1", "capture_utc": "2026-12-21T21:32:10.118Z", "time_basis": "host_arrival_estimated", "exposure_ms": 33, "duration_ms": 66, "frame_count": 2, "time_error_ms": 45, "latitude_deg": 12.31, "longitude_deg": -8.42, "position_error_km": 8.5, "peak_sigma": 9.1},
+        {"station": "A", "site_group": "site-athens", "observation_id": "a-1", "capture_utc": "2026-12-21T21:32:10.100Z", "time_basis": "calibrated_midpoint",    "exposure_ms": 20, "duration_ms": 60, "frame_count": 3, "time_error_ms": 20, "latitude_deg": 12.30, "longitude_deg": -8.40, "position_error_km": 7.4, "peak_sigma": 8.6},
+        {"station": "D", "site_group": "site-athens", "observation_id": "d-1", "capture_utc": "2026-12-21T21:32:10.096Z", "time_basis": "calibrated_midpoint",    "exposure_ms": 25, "duration_ms": 50, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 12.32, "longitude_deg": -8.41, "position_error_km": 7.4, "peak_sigma": 7.8},
+        {"station": "E", "site_group": "site-crete",  "observation_id": "e-1", "capture_utc": "2026-12-21T21:32:10.125Z", "time_basis": "host_arrival_estimated", "exposure_ms": 20, "duration_ms": 40, "frame_count": 2, "time_error_ms": 60, "latitude_deg": 12.29, "longitude_deg": -8.43, "position_error_km": 8.5, "peak_sigma": 7.4},
+        {"station": "C", "site_group": "site-patras", "observation_id": "c-1", "capture_utc": "2026-12-21T21:32:10.109Z", "time_basis": "host_arrival_estimated", "exposure_ms": 33, "duration_ms": 66, "frame_count": 2, "time_error_ms": 80, "latitude_deg": 12.30, "longitude_deg": -8.42, "position_error_km": 9.8, "peak_sigma": 7.9}
+      ],
+      "expected": {
+        "event_count": 1,
+        "report_count": 5,
+        "distinct_site_groups": 4,
+        "ambiguous": false
+      }
+    },
+    {
+      "id": "idempotent_report_retry",
+      "category": "server_idempotency",
+      "description": "Posting the exact same (station, observation_id, payload) twice returns 200 with the same event_id and does not duplicate the report.",
+      "reports": [
+        {"station": "A", "site_group": "site-athens", "observation_id": "a-retry", "capture_utc": "2026-12-21T21:40:00.100Z", "time_basis": "calibrated_midpoint", "exposure_ms": 20, "duration_ms": 40, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 14.20, "longitude_deg": -18.50, "position_error_km": 7.5, "peak_sigma": 8.5},
+        {"station": "A", "site_group": "site-athens", "observation_id": "a-retry", "capture_utc": "2026-12-21T21:40:00.100Z", "time_basis": "calibrated_midpoint", "exposure_ms": 20, "duration_ms": 40, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 14.20, "longitude_deg": -18.50, "position_error_km": 7.5, "peak_sigma": 8.5}
+      ],
+      "expected": {
+        "second_status": 200,
+        "same_event_id": true,
+        "event_count": 1,
+        "report_count": 1
+      }
+    },
+    {
+      "id": "conflicting_observation_id_409",
+      "category": "server_idempotency",
+      "description": "Reusing an observation_id on the same station with different coordinates returns 409 Conflict.",
+      "reports": [
+        {"station": "A", "site_group": "site-athens", "observation_id": "a-dup", "capture_utc": "2026-12-21T21:41:00.100Z", "time_basis": "calibrated_midpoint", "exposure_ms": 20, "duration_ms": 40, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 14.20, "longitude_deg": -18.50, "position_error_km": 7.5, "peak_sigma": 8.5},
+        {"station": "A", "site_group": "site-athens", "observation_id": "a-dup", "capture_utc": "2026-12-21T21:41:00.500Z", "time_basis": "calibrated_midpoint", "exposure_ms": 20, "duration_ms": 40, "frame_count": 2, "time_error_ms": 20, "latitude_deg": -50.00, "longitude_deg": 50.00, "position_error_km": 7.5, "peak_sigma": 7.0}
+      ],
+      "expected": {
+        "second_status": 409,
+        "event_count": 1
+      }
+    },
+    {
+      "id": "simultaneous_dual_flashes_separate",
+      "category": "server_matching",
+      "description": "Two simultaneous flashes 120 ms apart at Mare Crisium and Oceanus Procellarum remain two separate unambiguous events; shared UTC scratch lease is kept until both resolve.",
+      "reports": [
+        {"station": "A", "site_group": "site-athens", "observation_id": "a-3a", "capture_utc": "2026-12-21T21:45:00.000Z", "time_basis": "calibrated_midpoint", "exposure_ms": 20, "duration_ms": 50, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 17.00, "longitude_deg": 59.00, "position_error_km": 7.5, "peak_sigma": 7.2},
+        {"station": "E", "site_group": "site-crete",  "observation_id": "e-3b", "capture_utc": "2026-12-21T21:45:00.120Z", "time_basis": "calibrated_midpoint", "exposure_ms": 20, "duration_ms": 50, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 18.00, "longitude_deg": -52.00, "position_error_km": 7.5, "peak_sigma": 7.1}
+      ],
+      "expected": {
+        "event_count": 2,
+        "ambiguous": false
+      }
+    },
+    {
+      "id": "nontransitive_clique_and_event_link",
+      "category": "server_matching",
+      "description": "A-B agree (10.3 km), B-C agree (10.3 km), A-C disagree (20.6 km > 18 km). Strict all-members clique splits into 2 events, marks both ambiguous, and emits an event_link update for the earlier event.",
+      "reports": [
+        {"station": "A", "site_group": "site-athens", "observation_id": "a-nt", "capture_utc": "2026-12-21T21:50:00.000Z", "time_basis": "calibrated_midpoint", "exposure_ms": 25, "duration_ms": 50, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 0.00, "longitude_deg": 0.00, "position_error_km": 6.0, "peak_sigma": 7.5},
+        {"station": "B", "site_group": "site-thess",  "observation_id": "b-nt", "capture_utc": "2026-12-21T21:50:00.000Z", "time_basis": "calibrated_midpoint", "exposure_ms": 25, "duration_ms": 50, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 0.00, "longitude_deg": 0.34, "position_error_km": 6.0, "peak_sigma": 7.5},
+        {"station": "C", "site_group": "site-patras", "observation_id": "c-nt", "capture_utc": "2026-12-21T21:50:00.000Z", "time_basis": "calibrated_midpoint", "exposure_ms": 25, "duration_ms": 50, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 0.00, "longitude_deg": 0.68, "position_error_km": 6.0, "peak_sigma": 7.5}
+      ],
+      "expected": {
+        "event_count": 2,
+        "all_ambiguous": true,
+        "emits_event_link_for_first_event": true
+      }
+    },
+    {
+      "id": "uncalibrated_latency_match",
+      "category": "server_matching",
+      "description": "Uncalibrated +700 ms host_arrival_estimated report matches a calibrated_midpoint report within the +/-0.85 s pragmatic amateur tolerance.",
+      "reports": [
+        {"station": "A", "site_group": "site-athens", "observation_id": "a-lat", "capture_utc": "2026-12-21T21:55:00.000Z", "time_basis": "calibrated_midpoint",    "exposure_ms": 20, "duration_ms": 40, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 8.00, "longitude_deg": 12.00, "position_error_km": 7.5, "peak_sigma": 8.4},
+        {"station": "B", "site_group": "site-thess",  "observation_id": "b-lat", "capture_utc": "2026-12-21T21:55:00.700Z", "time_basis": "host_arrival_estimated", "exposure_ms": 33, "duration_ms": 66, "frame_count": 2, "time_error_ms": 80, "latitude_deg": 8.05, "longitude_deg": 12.05, "position_error_km": 8.5, "peak_sigma": 8.0}
+      ],
+      "expected": {
+        "event_count": 1,
+        "report_count": 2
+      }
+    },
+    {
+      "id": "clock_jump_no_match",
+      "category": "server_matching",
+      "description": "A +2.5 s clock jump exceeds tolerance even at identical coordinates and splits into a separate event rather than silently corrupting timing.",
+      "reports": [
+        {"station": "A", "site_group": "site-athens", "observation_id": "a-clk", "capture_utc": "2026-12-21T22:00:00.000Z", "time_basis": "calibrated_midpoint",    "exposure_ms": 20, "duration_ms": 40, "frame_count": 2, "time_error_ms": 20, "latitude_deg": 8.00, "longitude_deg": 12.00, "position_error_km": 7.5, "peak_sigma": 8.4},
+        {"station": "B", "site_group": "site-thess",  "observation_id": "b-clk", "capture_utc": "2026-12-21T22:00:02.500Z", "time_basis": "host_arrival_estimated", "exposure_ms": 33, "duration_ms": 66, "frame_count": 2, "time_error_ms": 80, "latitude_deg": 8.00, "longitude_deg": 12.00, "position_error_km": 8.5, "peak_sigma": 8.0}
+      ],
+      "expected": {
+        "event_count": 2
+      }
+    },
+    {
+      "id": "stale_notice_ignored_and_ttl_clamped",
+      "category": "server_notices",
+      "description": "Server ignores notices whose capture_utc is >12 s old (200 ignored, no broadcast) and clamps fresh notices' expires_utc to <= now + 120 s.",
+      "input": {
+        "stale_age_sec": 30,
+        "fresh_requested_ttl_sec": 36000
+      },
+      "expected": {
+        "stale_status": 200,
+        "stale_ignored": "capture_too_old_for_ram_ring",
+        "stale_broadcast": false,
+        "fresh_max_ttl_sec": 120
+      }
+    },
+    {
+      "id": "cursor_expired_410_and_snapshot_skip_offline",
+      "category": "cursor_recovery",
+      "description": "When updates roll past cursor retention, GET /updates?after=old returns 410 Gone; client fetches /snapshot and skips running checks on old events without local frames.",
+      "input": {
+        "cursor_retention_updates": 5,
+        "updates_emitted": 12,
+        "client_after_cursor": 1
+      },
+      "expected": {
+        "updates_status": 410,
+        "snapshot_status": 200,
+        "offline_events_checked": 0
+      }
+    },
+    {
+      "id": "immediate_report_post_window_wait",
+      "category": "client_recovery",
+      "description": "An immediate report arriving 0.4 s after capture_utc without a prior notice is deferred until max(capture_utc + half_win + post_control_span + pad, ... + local_readout_latency).",
+      "input": {
+        "report_age_at_receipt_sec": 0.4,
+        "half_win_sec": 1.0,
+        "post_control_span_sec": 1.5,
+        "clock_latency_pad_sec": 0.5,
+        "local_readout_latency_sec": 0.7
+      },
+      "expected": {
+        "min_ready_offset_sec": 3.2,
+        "scratch_spills": 0
+      }
+    },
+    {
+      "id": "fast_vs_slow_local_solve_deferral",
+      "category": "client_recovery",
+      "description": "When a remote report matches a pending local detection at the same capture_utc, client defers check until local solve resolves; if a station has both a check and a report, card tallies count it once as independent.",
+      "input": {
+        "local_solve_delay_sec": 55,
+        "remote_report_arrival_sec": 6
+      },
+      "expected": {
+        "check_sent_while_solving": false,
+        "counted_in_checks_after_report": false
+      }
+    },
+    {
+      "id": "revoked_member_403",
+      "category": "server_auth",
+      "description": "Revoking a station immediately terminates its active long-poll with 403 and rejects subsequent presence/message/snapshot calls.",
+      "expected": {
+        "active_long_poll_status": 403,
+        "post_message_status": 403,
+        "snapshot_status": 403
+      }
+    }
+  ]
+}

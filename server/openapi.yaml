@@ -1,0 +1,803 @@
+openapi: 3.1.0
+info:
+  title: SeleneWatch Flash Collaboration API
+  version: 1.0.0-draft
+  description: >
+    Private group coordination API for live lunar impact flash confirmation and
+    supporting-evidence recovery (Feature-93). Clients must ignore unknown JSON
+    fields for forward compatibility within v1.
+  license:
+    name: BSD-2-Clause
+    identifier: BSD-2-Clause
+
+servers:
+  - url: /v1
+    description: Version 1 API base path
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Host, pending-join, or approved station credential.
+
+  schemas:
+    Role:
+      type: string
+      enum: [follow, compare, recover]
+
+    TimeBasis:
+      type: string
+      enum: [gps_midpoint, calibrated_midpoint, host_arrival_estimated]
+
+    CheckResultKind:
+      type: string
+      enum: [supporting_signal, checked_negative, inconclusive, unable_to_check]
+
+    ErrorResponse:
+      type: object
+      additionalProperties: true
+      required: [error]
+      properties:
+        error:
+          type: string
+        detail:
+          type: string
+
+    CreateGroupRequest:
+      type: object
+      additionalProperties: true
+      required: [name, closes_utc]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        closes_utc:
+          type: string
+          format: date-time
+
+    CreateGroupResponse:
+      type: object
+      additionalProperties: true
+      required: [group_id, name, closes_utc, host_token]
+      properties:
+        group_id:
+          type: string
+        name:
+          type: string
+        closes_utc:
+          type: string
+          format: date-time
+        host_token:
+          type: string
+
+    CreateInviteRequest:
+      type: object
+      additionalProperties: true
+      properties:
+        expires_minutes:
+          type: integer
+          minimum: 1
+          maximum: 720
+          default: 60
+        label:
+          type: string
+          maxLength: 60
+
+    CreateInviteResponse:
+      type: object
+      additionalProperties: true
+      required: [invite_code, expires_utc]
+      properties:
+        invite_code:
+          type: string
+        expires_utc:
+          type: string
+          format: date-time
+
+    JoinRequest:
+      type: object
+      additionalProperties: true
+      required: [invite_code, nickname, site_group, role]
+      properties:
+        invite_code:
+          type: string
+        nickname:
+          type: string
+          minLength: 1
+          maxLength: 40
+        site_group:
+          type: string
+          minLength: 1
+          maxLength: 60
+          description: Coarse site-independence tag (co-located scopes share one tag).
+        role:
+          $ref: '#/components/schemas/Role'
+        aperture_mm:
+          type: integer
+          minimum: 0
+          maximum: 5000
+
+    JoinSubmittedResponse:
+      type: object
+      additionalProperties: true
+      required: [join_id, verification_code, pending_token, status]
+      properties:
+        join_id:
+          type: string
+        verification_code:
+          type: string
+        pending_token:
+          type: string
+        status:
+          type: string
+          enum: [pending]
+
+    JoinStatusResponse:
+      type: object
+      additionalProperties: true
+      required: [join_id, status]
+      properties:
+        join_id:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, rejected]
+        group_id:
+          type: string
+        station_id:
+          type: string
+        station_token:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+
+    PendingJoinInfo:
+      type: object
+      additionalProperties: true
+      required: [join_id, nickname, site_group, role, verification_code, requested_utc]
+      properties:
+        join_id:
+          type: string
+        nickname:
+          type: string
+        site_group:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        aperture_mm:
+          type: integer
+        verification_code:
+          type: string
+        requested_utc:
+          type: string
+          format: date-time
+
+    ApproveJoinRequest:
+      type: object
+      additionalProperties: true
+      required: [approved]
+      properties:
+        approved:
+          type: boolean
+        role:
+          $ref: '#/components/schemas/Role'
+
+    PresenceRequest:
+      type: object
+      additionalProperties: true
+      properties:
+        status:
+          type: string
+          enum: [ready, monitoring, paused, fallback_compare]
+        accepts_notices:
+          type: boolean
+        aperture_mm:
+          type: integer
+          minimum: 0
+
+    NoticeMessage:
+      type: object
+      additionalProperties: true
+      required: [type, observation_id, capture_utc, exposure_ms, time_error_ms, expires_utc]
+      properties:
+        type:
+          const: notice
+        observation_id:
+          type: string
+          minLength: 1
+          maxLength: 80
+        capture_utc:
+          type: string
+          format: date-time
+        exposure_ms:
+          type: number
+          exclusiveMinimum: 0
+        time_error_ms:
+          type: number
+          minimum: 0
+        expires_utc:
+          type: string
+          format: date-time
+
+    NoticeCancelMessage:
+      type: object
+      additionalProperties: true
+      required: [type, observation_id, reason]
+      properties:
+        type:
+          const: notice_cancel
+        observation_id:
+          type: string
+          minLength: 1
+          maxLength: 80
+        reason:
+          type: string
+
+    ReportMessage:
+      type: object
+      additionalProperties: true
+      required:
+        - type
+        - observation_id
+        - capture_utc
+        - time_basis
+        - exposure_ms
+        - duration_ms
+        - frame_count
+        - time_error_ms
+        - latitude_deg
+        - longitude_deg
+        - position_error_km
+        - peak_sigma
+      properties:
+        type:
+          const: report
+        observation_id:
+          type: string
+          minLength: 1
+          maxLength: 80
+        capture_utc:
+          type: string
+          format: date-time
+        time_basis:
+          $ref: '#/components/schemas/TimeBasis'
+        exposure_ms:
+          type: number
+          exclusiveMinimum: 0
+        duration_ms:
+          type: number
+          minimum: 0
+        frame_count:
+          type: integer
+          minimum: 1
+        time_error_ms:
+          type: number
+          minimum: 0
+        latitude_deg:
+          type: number
+          minimum: -90
+          maximum: 90
+        longitude_deg:
+          type: number
+          minimum: -180
+          maximum: 180
+        position_error_km:
+          type: number
+          exclusiveMinimum: 0
+          description: Approximate 95% confidence surface radius (~2.45 sigma in 2D).
+        peak_sigma:
+          type: number
+          exclusiveMinimum: 0
+
+    CheckMessage:
+      type: object
+      additionalProperties: true
+      required: [type, event_id, result]
+      properties:
+        type:
+          const: check
+        event_id:
+          type: string
+        result:
+          $ref: '#/components/schemas/CheckResultKind'
+        reason:
+          type: string
+        checked_start_utc:
+          type: string
+          format: date-time
+        checked_end_utc:
+          type: string
+          format: date-time
+        peak_utc:
+          type: string
+          format: date-time
+        offset_km:
+          type: number
+          minimum: 0
+        valid_frames:
+          type: integer
+          minimum: 0
+        dropped_frames_in_window:
+          type: integer
+          minimum: 0
+        exposure_ms:
+          type: number
+          minimum: 0
+        search_radius_km:
+          type: number
+          minimum: 0
+        trials_tested:
+          type: integer
+          minimum: 0
+        peak_sigma:
+          type: number
+        limit_sigma:
+          type: number
+        control_max_sigma:
+          type: number
+        peak_excess_adu:
+          type: number
+        noise_adu:
+          type: number
+        detection_limit_adu:
+          type: number
+        aperture_mm:
+          type: integer
+          minimum: 0
+
+    EventLinkMessage:
+      type: object
+      additionalProperties: true
+      required: [type, event_id, related_event_ids, ambiguous]
+      properties:
+        type:
+          const: event_link
+        event_id:
+          type: string
+        related_event_ids:
+          type: array
+          items:
+            type: string
+        ambiguous:
+          type: boolean
+
+    ClientMessage:
+      oneOf:
+        - $ref: '#/components/schemas/NoticeMessage'
+        - $ref: '#/components/schemas/NoticeCancelMessage'
+        - $ref: '#/components/schemas/ReportMessage'
+        - $ref: '#/components/schemas/CheckMessage'
+      discriminator:
+        propertyName: type
+
+    PostMessageResponse:
+      type: object
+      additionalProperties: true
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+        observation_id:
+          type: string
+        event_id:
+          type: string
+        related_event_ids:
+          type: array
+          items:
+            type: string
+        ambiguous:
+          type: boolean
+        ignored:
+          type: string
+
+    UpdateEnvelope:
+      type: object
+      additionalProperties: true
+      required: [cursor, station_id, server_utc, message]
+      properties:
+        cursor:
+          type: integer
+        station_id:
+          type: string
+        nickname:
+          type: string
+        site_group:
+          type: string
+        event_id:
+          type: string
+        related_event_ids:
+          type: array
+          items:
+            type: string
+        ambiguous:
+          type: boolean
+        server_utc:
+          type: string
+          format: date-time
+        message:
+          oneOf:
+            - $ref: '#/components/schemas/NoticeMessage'
+            - $ref: '#/components/schemas/NoticeCancelMessage'
+            - $ref: '#/components/schemas/ReportMessage'
+            - $ref: '#/components/schemas/CheckMessage'
+            - $ref: '#/components/schemas/EventLinkMessage'
+
+    RosterMember:
+      type: object
+      additionalProperties: true
+      required: [station_id, nickname, site_group, role, online, accepts_notices]
+      properties:
+        station_id:
+          type: string
+        nickname:
+          type: string
+        site_group:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        aperture_mm:
+          type: integer
+        online:
+          type: boolean
+        status:
+          type: string
+        accepts_notices:
+          type: boolean
+        report_count:
+          type: integer
+        check_count:
+          type: integer
+        last_seen_utc:
+          type: string
+          format: date-time
+
+    EventSummary:
+      type: object
+      additionalProperties: true
+      required: [event_id, created_utc, reports, checks, related_event_ids, ambiguous]
+      properties:
+        event_id:
+          type: string
+        created_utc:
+          type: string
+          format: date-time
+        reports:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        checks:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/CheckMessage'
+        related_event_ids:
+          type: array
+          items:
+            type: string
+        ambiguous:
+          type: boolean
+
+    SnapshotResponse:
+      type: object
+      additionalProperties: true
+      required: [cursor, group, roster, active_notices, events]
+      properties:
+        cursor:
+          type: integer
+        group:
+          type: object
+          additionalProperties: true
+          required: [group_id, name, closes_utc, closed]
+          properties:
+            group_id:
+              type: string
+            name:
+              type: string
+            closes_utc:
+              type: string
+              format: date-time
+            closed:
+              type: boolean
+        roster:
+          type: array
+          items:
+            $ref: '#/components/schemas/RosterMember'
+        active_notices:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventSummary'
+
+    UpdatesResponse:
+      type: object
+      additionalProperties: true
+      required: [updates, next_cursor]
+      properties:
+        updates:
+          type: array
+          items:
+            $ref: '#/components/schemas/UpdateEnvelope'
+        next_cursor:
+          type: integer
+
+paths:
+  /health:
+    get:
+      summary: Server liveness check
+      responses:
+        '200':
+          description: Healthy
+
+  /groups:
+    post:
+      summary: Create a private observing group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGroupRequest'
+      responses:
+        '200':
+          description: Group created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateGroupResponse'
+        '400':
+          description: Invalid group parameters
+
+  /groups/{id}/close:
+    post:
+      summary: Close an active group
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Group closed
+        '403':
+          description: Host credential required
+
+  /groups/{id}/invites:
+    post:
+      summary: Issue an expiring single-use invite
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInviteRequest'
+      responses:
+        '200':
+          description: Invite issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateInviteResponse'
+        '403':
+          description: Host credential required
+
+  /joins:
+    post:
+      summary: Request to join a group with a single-use invite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JoinRequest'
+      responses:
+        '200':
+          description: Join request pending host approval
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinSubmittedResponse'
+        '400':
+          description: Invalid or expired invite
+
+  /join:
+    get:
+      summary: Poll join approval status
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current join status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinStatusResponse'
+        '403':
+          description: Invalid pending token
+
+  /groups/{id}/joins:
+    get:
+      summary: List pending join requests for host verification
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Pending joins list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  joins:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PendingJoinInfo'
+        '403':
+          description: Host credential required
+
+  /joins/{id}/approve:
+    post:
+      summary: Approve or reject a pending join request
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveJoinRequest'
+      responses:
+        '200':
+          description: Decision saved
+        '403':
+          description: Host credential required
+        '404':
+          description: Unknown join ID
+
+  /groups/{id}/members/{station}:
+    delete:
+      summary: Revoke a station credential immediately
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: station
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Station revoked
+        '403':
+          description: Host credential required
+
+  /presence:
+    put:
+      summary: Update station heartbeat and notice readiness
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PresenceRequest'
+      responses:
+        '200':
+          description: Presence updated
+        '403':
+          description: Revoked or invalid station token
+
+  /messages:
+    post:
+      summary: Publish one notice, notice_cancel, report, or check
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientMessage'
+      responses:
+        '200':
+          description: Accepted (or idempotent retry / ignored stale notice)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostMessageResponse'
+        '400':
+          description: Malformed message
+        '403':
+          description: Unauthorized or follow-only station
+        '404':
+          description: Referenced event_id not found
+        '409':
+          description: Conflicting reuse of observation_id or check event_id
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Per-station notice rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /snapshot:
+    get:
+      summary: Atomic group snapshot (roster, active notices, events, exact cursor)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current state snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotResponse'
+        '403':
+          description: Invalid or revoked token
+
+  /updates:
+    get:
+      summary: Long-poll updates after the given sequence cursor (25-30 s wait)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: after
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: Ordered update batch and next cursor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdatesResponse'
+        '403':
+          description: Invalid or revoked token
+        '410':
+          description: Cursor expired; caller must fetch /v1/snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Server shutting down or unavailable

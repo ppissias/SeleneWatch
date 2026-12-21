@@ -18,6 +18,7 @@
 #include "ui/manual_dialog.h"
 #include "ui/tips_dialog.h"
 #include "ui/acknowledgements_dialog.h"
+#include "ui/collab_dialog.h"
 #include "ui/release_checker.h"
 #include "ui/widgets/wheel_guard.h"
 #include "ui/cameras/camera_panel.h"
@@ -968,6 +969,7 @@ void MainWindow::applyTheme(UiTheme theme, bool persist)
     if (detectionPanel_) detectionPanel_->refreshTheme();
     if (timelapsePanel_) timelapsePanel_->refreshTheme();
     if (lunarAtlasPanel_) lunarAtlasPanel_->refreshTheme();
+    if (collabDialog_) collabDialog_->refreshTheme(theme);
     refreshWorkspaceVisuals();
     for (const auto& family : cameraFamilies_)
         if (CameraSettingsEditor* c = family.panel->controls()) c->refreshTheme();
@@ -1145,6 +1147,7 @@ void MainWindow::setupDetectionPanel()
                 detectionPanel_->settings().stabilizeDetection);
     });
     connect(detectionPanel_, &DetectionPanel::watchRequested, this, &MainWindow::onWatchRequested);
+    connect(detectionPanel_, &DetectionPanel::watchTogetherRequested, this, &MainWindow::openCollabDialog);
 
     // Feature-15: the exposure follower.
     showSkyExtras();
@@ -2303,10 +2306,11 @@ void MainWindow::closeEvent(QCloseEvent* event)
         // exits promptly for this instance without leaving a headless process.
         for (QWidget* w : std::initializer_list<QWidget*>{
                  measureWindow_, manualDialog_, tipsDialog_, acknowledgementsDialog_,
-                 aboutDialog_, captureStorageDialog_, remoteDialog_, closingProgress_})
+                 aboutDialog_, captureStorageDialog_, remoteDialog_, collabDialog_, closingProgress_})
         {
             if (w) w->close();
         }
+        if (collabDialog_) collabDialog_->shutdownAll();
         for (QDockWidget* dock : findChildren<QDockWidget*>())
         {
             if (dock && dock->isFloating()) dock->close();
@@ -2460,6 +2464,10 @@ void MainWindow::setupSessionMenu()
     phone->setObjectName("remoteStatusAction");
     phone->setToolTip("Show what SeleneWatch is doing on a read-only page for your phone's browser, on the local network");
     connect(phone, &QAction::triggered, this, &MainWindow::openRemoteStatus);
+    auto* collab = sessionMenu->addAction("Watch lunar flashes together…");
+    collab->setObjectName("collabAction");
+    collab->setToolTip("Host or join a collaborative lunar flash watch group, view confirmed multi-site hits on a live lunar map, or run local test nodes.");
+    connect(collab, &QAction::triggered, this, &MainWindow::openCollabDialog);
     sessionMenu->addSeparator();
     auto* exitAction = sessionMenu->addAction("Exit");
     exitAction->setObjectName("exitAction");
@@ -2981,10 +2989,26 @@ void MainWindow::applySite(const ObservingSite& site, bool ntp, const QString& s
     saveSite(site, ntp, server);
     site_ = site;
     syncEffectiveSite();
+    if (collabDialog_) collabDialog_->syncObservingSite(site_);
     session_->setClockCheck(true, ntp && !server.isEmpty() ? server.toStdString() : std::string());
     showMessage("Site and instrument saved; they are recorded from the next clip on.", 4000);
     // Feature-32: dawn and the Moon's altitude follow the site's position.
     updateSessionEndRow(std::chrono::system_clock::now());
+}
+
+void MainWindow::openCollabDialog()
+{
+    if (!collabDialog_)
+    {
+        collabDialog_ = new CollabDialog(lunarAtlasLocalSolver_, effectiveObservingSite(), this);
+        connect(collabDialog_, &CollabDialog::statusBadgeChanged, this, [this](const QString& text, bool active) {
+            if (detectionPanel_) detectionPanel_->setCollabStatus(text, active);
+        });
+    }
+    collabDialog_->refreshTheme(currentUiTheme());
+    collabDialog_->show();
+    collabDialog_->raise();
+    collabDialog_->activateWindow();
 }
 
 void MainWindow::onCameraSupport()
@@ -5216,6 +5240,11 @@ void MainWindow::onCandidateStarted()
     ++remoteCounts_.candidates;
     updateCandidateReadout();
     showMessage(QString("Candidate %1 detected").arg(candidates_));
+    if (watch_ == Watch::MoonFlashes && collabDialog_ && collabDialog_->isActiveSession())
+    {
+        const QString utc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
+        collabDialog_->notifyLocalFlashCandidate(utc, 33.0);
+    }
 }
 
 void MainWindow::onSaveNowClicked()
@@ -5239,6 +5268,25 @@ void MainWindow::onClipWritten(const ClipWriteResult& result)
             result.group, result.groupFacts, QFileInfo(result.folder).fileName(), result.relativeSeconds, result.fallbackTiming};
         remoteCounts_.lastClipFolder = result.folder;
         remoteCounts_.lastClipFrame = QSize(lastFrameWidth_, lastFrameHeight_);
+        if (watch_ == Watch::MoonFlashes && collabDialog_ && collabDialog_->isActiveSession())
+        {
+            const QDateTime dt = result.captureUtc ? utcDateTime(*result.captureUtc) : QDateTime::currentDateTimeUtc();
+            std::optional<double> lat;
+            std::optional<double> lon;
+            if (lunarAtlasView_ && lunarAtlasView_->valid)
+            {
+                if (const auto coord = lunarAtlasView_->unproject(
+                        latestDetection_.peakX, latestDetection_.peakY,
+                        lunarAtlasDriftDx_, lunarAtlasDriftDy_))
+                {
+                    lat = coord->latDeg;
+                    lon = coord->lonDeg;
+                }
+            }
+            collabDialog_->notifyLocalFlashClip(
+                dt.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ")),
+                33.0, 66.0, 2, lat, lon, 12.0, std::max(5.0, latestDetection_.peakSigma));
+        }
     }
     else if (!result.notSaved.isEmpty() || result.diskReserve) ++remoteCounts_.notSaved;
     if (result.recordFailed)

@@ -72,6 +72,7 @@ class ManualDialog;
 class TipsDialog;
 class AcknowledgementsDialog;
 class AboutDialog;
+class CollabDialog;
 class ReleaseChecker;
 class SimulatedPointing;
 class CameraFamilyPanel;
@@ -155,6 +156,7 @@ private:
     void showAbout();
     void onSiteAndInstrument();
     void onCameraSupport();
+    void openCollabDialog();
     void onScheduleRecording();
     void onOutputFolder();
     bool ensureOutputFolderReady(const QString& actionName);
@@ -751,6 +753,8 @@ private:
     // time-lapse), through the exposure follower's restarts of the stream.
     StatusServer* remoteServer_{nullptr};
     RemoteStatusDialog* remoteDialog_{nullptr};
+    // Feature-93: modeless collaborative lunar flash watching window.
+    CollabDialog* collabDialog_{nullptr};
     struct RemoteCounts
     {
         int candidates{0};

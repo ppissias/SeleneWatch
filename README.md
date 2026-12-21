@@ -202,6 +202,8 @@ Open **Flash evidence** to look for faint light before and after a hit. For new 
 
 Open a flash in the nightly report to see the marked trigger frame, its native-sample light curve, an automatic offline lunar plate solve on the stacked earthshine frame against bundled NASA LRO/LOLA maps (with optional on-click SkySolver online fallback), measured provenance and CSV exports for another station or external calibration. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
 
+Click **Watch together…** in the **Flashes** panel (or **Session → Watch lunar flashes together…**) to host or join a private multi-site watch group, see live reports and confirmed multi-site hits on the bundled NASA lunar map, or run local simulated test nodes. [Watch lunar flashes together](MANUAL.md#watch-lunar-flashes-together)
+
 <p align="center">
   <img src="docs/images/flash-nasa-2013.gif" alt="Animated preview of the 17 March 2013 Mare Imbrium lunar impact flash on NASA MSFC telescope footage" width="420">
 </p>
@@ -316,6 +318,7 @@ SeleneWatch is built with the following open-source libraries and components (li
 - **CFITSIO** by NASA/GSFC HEASARC ([heasarc.gsfc.nasa.gov/fitsio](https://heasarc.gsfc.nasa.gov/fitsio/)) — reading and writing linear 32-bit floating-point FITS stacks with astronomy metadata headers.
 - **FFmpeg** by the FFmpeg developers ([ffmpeg.org](https://ffmpeg.org)) — external LGPLv3 shared build (`win64-lgpl-shared`, with `libopenh264`) for encoding MP4, palette-optimized GIF time-lapses and compact event clip previews.
 - **QR Code generator library** by Project Nayuki ([nayuki.io](https://www.nayuki.io/page/qr-code-generator-library)) — generates the QR code for **Session → Status on your phone**, under the MIT License.
+- **Go standard library & `modernc.org/sqlite`** ([go.dev](https://go.dev/), [pkg.go.dev/modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite)) — pure-Go HTTP/JSON server and embedded SQLite database compiled into the standalone `SeleneWatchServer.exe` collaboration server, under BSD-3-Clause / SQLite Public Domain.
 
 #### Camera & Mount Software
 

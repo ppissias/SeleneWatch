@@ -789,6 +789,15 @@ Compare the same recording with the option off and on. In the nightly report, op
 
 The extra check works on monochrome and RGB frames. Raw Bayer frames use standard detection only. The detector considers at most 128 above-K samples for fits per frame, and skips the fits if the ordinary patch search is limited. The report flags affected frames. At high frame rates, check the detector time and dropped frames with your usual camera settings. A busy field and extra recordings can increase the load.
 
+### Watch lunar flashes together
+
+Click **Watch together…** at the top of the **Flashes** panel (or choose **Session → Watch lunar flashes together…**) to open the live collaborative flash-watching window. Nothing connects automatically: you start a host server or join a watch group only when you choose to.
+
+- **Server (Host):** starts the standalone local coordination server (`SeleneWatchServer.exe`), opens a watch group, creates single-use invite codes, shows each joining observer's verification code for manual approval, and lets you revoke a station or close the group at any time. If you have installed `cloudflared` separately on your `PATH`, you can optionally start a temporary quick tunnel from the same screen (SeleneWatch never bundles `cloudflared`).
+- **Client (Observer):** joins a host's watch group using a single-use invite code and your coarse site tag (for example a city name — exact GPS coordinates are not sent). Choose **Follow** (read-only live map and feed), **Compare** (shares solved lunar flash reports), or **Recover** (also receives early notices and sends recovery checks). Raw video frames and your local `events/` folder are never uploaded or altered.
+- **Live lunar map & Live Events:** plots reports and multi-site confirmations on the bundled offline NASA LRO/LOLA nearside Moon (real current phase with earthshine visibility or full albedo), highlighting confirmed multi-site hits (two or more independent sites), faint recoveries, co-located reports, and ambiguous proximity links.
+- **Test Nodes Lab:** lets you launch local `SeleneWatchTestNode.exe` simulator nodes against your local server—including a one-click 6-node demo fleet—and inject coordinated bright, faint, dual, or co-located test flashes (or click directly on the lunar map) to exercise the protocol and live display without real cameras.
+
 ---
 
 ## Lunar Atlas

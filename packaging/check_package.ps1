@@ -56,6 +56,9 @@ try {
     if ((Test-Path (Join-Path $app 'ASICamera2.dll')) -ne (Test-Path (Join-Path $app 'licenses\ZWO-ASI-SDK.txt'))) {
         throw "ASICamera2.dll and its notice must ship together"
     }
+    if ((Test-Path (Join-Path $app 'SeleneWatchServer.exe')) -ne (Test-Path (Join-Path $app 'licenses\Go-and-sqlite-LICENSE.txt'))) {
+        throw "SeleneWatchServer.exe and its Go/SQLite license notice must ship together"
+    }
 
     $system = Join-Path $env:SystemRoot 'System32'
     $missing = foreach ($binary in Get-ChildItem $app -Recurse -Include *.exe, *.dll) {

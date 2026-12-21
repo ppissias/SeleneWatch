@@ -480,7 +480,9 @@ Run `ctest --test-dir out/build/release -R sky_extras --output-on-failure` for t
 - The CLI holds a lock on the batch output directory while it runs. The JSON checkpoint stores effective settings, completed rows with input file facts, and any shared calibration. Resume compares the settings and loads completed rows before retrying files. Each completed attempt commits JSON, and the final pass regenerates the CSV and HTML reports. CLI config validation uses the saved detection field list and reports invalid values to the caller. Saved GUI settings keep their compatibility fallback.
 - Feature-65 starts the shipped CLI from `BatchScanDialog` with `QProcess`. `inspect` shares recording discovery and metadata with `scan`. The dialog writes the checked paths to `batch-inputs.json` and uses a temporary stop marker for a cooperative stop between recordings. The CLI writes the batch index and per-recording result pages with the same base styles as the evidence reports. Full-mode evidence stays in the folders owned by the clip writer. The optional fixed K for very short recordings uses the same minimum span as `chooseK`. It is recorded as a fallback in JSON and reports, and does not change background learning.
 - `selenewatch_remote` (static library): `src/remote/`, the status page for a phone (Feature-47). Depends on `Qt6::Core`, `Qt6::Gui` and `Qt6::Network`, and on `selenewatch_qrcodegen`, Project Nayuki's MIT QR code generator, compiled unmodified from `third_party/qrcodegen/`.
-- `selenewatch_ui` (static library): `src/ui/`: `MainWindow`, preview widget, docks, dialogs (including `AcknowledgementsDialog` and `AboutDialog` with embedded `LICENSE` and logos), and camera family panels. The top-level menus separate the current run (`Session`), saved-output and post-processing actions (`Results`), workspace presentation (`View`), persistent configuration (`Settings`), and guidance (`Help`).
+- `selenewatch_collab` (static library): `src/collab/`, the asynchronous `/v1` HTTP/JSON collaborative lunar flash watching client, message/event types, and local `SeleneWatchServer` / `SeleneWatchTestNode` process managers (Feature-93). Depends on `selenewatch_core`, `Qt6::Core`, and `Qt6::Network` only (no Qt Widgets).
+- `SeleneWatchServer` & `SeleneWatchTestNode` (optional Go executables, built when `SELENEWATCH_GO` / Go 1.27+ is present): `server/`, standalone pure-Go (`CGO_ENABLED=0`) `/v1` coordination server with SQLite persistence (`modernc.org/sqlite`) and local multi-mode test-node simulator CLI.
+- `selenewatch_ui` (static library): `src/ui/`: `MainWindow`, preview widget, docks, dialogs (including `CollabDialog` and `CollabMoonMapWidget` for Feature-93, and `AcknowledgementsDialog` and `AboutDialog` with embedded `LICENSE` and logos), and camera family panels. The top-level menus separate the current run (`Session`), saved-output and post-processing actions (`Results`), workspace presentation (`View`), persistent configuration (`Settings`), and guidance (`Help`).
 - `SeleneWatch` (executable): `src/app/`: the GUI entry point (`main.cpp`) and the Windows resource script (`selenewatch.rc`).
 - `SeleneWatchCli` (executable): `src/cli/cli_main.cpp` and `src/cli/selenewatch_cli.rc`: the shipped Windows console executable for headless scanning of single recordings and recursive folders.
 
@@ -508,6 +510,7 @@ All application code is under `src/`, one folder per job (Design-2). `src/` is t
 | `session/` | `Session` (the frame path from source to capture, preview and guider), test-signal injection, the clock check, the end of a session | all of the above |
 | `cli/` | Offline CLI argument parser, recording discovery, batch runner, batch JSON/CSV/HTML reports, and `SeleneWatchCli.exe` entry point (Feature-62) | core, display, detection, autotune, recording, sources, settings, session |
 | `remote/` | The read-only status page for a phone (Feature-47): the snapshot, its JSON and page, and the answer to a request (`status_page`), the server on Qt Network (`status_server`), this computer's addresses and the QR code (`phone_link`). The window fills the snapshot from what it shows | — |
+| `collab/` | Collaborative lunar flash watching `/v1` types, event confirmation tiers, asynchronous HTTP/long-poll client, and local `SeleneWatchServer` / `SeleneWatchTestNode` process managers (Feature-93) | core |
 | `ui/widgets/` | Small reusable widgets (`ElidedLabel`, `FlowLayout`, `ReadoutLabel`, `WheelGuard`, control help) | core |
 | `ui/cameras/` | `CameraFamilyPanel` and one panel per family, the shared settings editor, the runtime chooser | core, sources, cameras, ui/widgets |
 | `ui/` | `MainWindow` (with `mainwindow_measure.cpp`, `mainwindow_session_end.cpp` and `mainwindow_remote.cpp`), its docks and dialogs | everything except app |
@@ -517,6 +520,7 @@ The `dependency_rules` test reads every `#include` under `src/` and fails on one
 
 | Directory | Job |
 | --- | --- |
+| `server/` | Standalone Go `/v1` collaboration server (`SeleneWatchServer`), local simulator CLI (`SeleneWatchTestNode`), OpenAPI 3.1 schema (`openapi.yaml`), and conformance test vectors (Feature-93) |
 | `packaging/` | CPack/WiX rules, post-build `.zip` verification script, Qt notice generator, release script |
 | `tests/` | Automated Qt Test suites and deterministic vendor fakes |
 | `tools/` | Manual probe executables and experimental prototypes (such as `translation_estimator`); they include each other as `tools/…` |
@@ -557,14 +561,14 @@ The Release build's `package` target invokes CPack using [packaging/package.cmak
 
 Both packages contain:
 
-- `SeleneWatch.exe` and `SeleneWatchCli.exe`
+- `SeleneWatch.exe` and `SeleneWatchCli.exe` (plus `SeleneWatchServer.exe` when built with the Go toolchain)
 - Required Qt DLLs and plugins collected by `windeployqt`, including `platforms/qwindows.dll`, `platforms/qoffscreen.dll` (for headless CLI overview rendering), `Qt6Network.dll` and `tls/qschannelbackend.dll` for HTTPS release checks (excluding Qt Svg, OpenSSL/certificate-only TLS backends, translations, and software OpenGL)
 - Visual C++ runtime DLLs (`InstallRequiredSystemLibraries`; Universal CRT comes from Windows 10/11)
 - `ASICamera2.dll` (when configured with `SELENEWATCH_ZWO_SDK_DIR`)
 - `opencv_world4140.dll`, `cfitsio.dll`, and external LGPLv3 `ffmpeg.exe` + FFmpeg shared DLLs (`avcodec-63.dll`, `avdevice-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll`)
 - `LICENSE.txt`, `README.md`, `MANUAL.md`, `CAMERA_SETTINGS_GUIDE.md`, `THIRD_PARTY_LICENSES.md`
 - `icons/selenewatch-256.png` and `docs/images/` (logo and documentation screenshots referenced by `README.md` and `MANUAL.md`)
-- `licenses/` contains Qt's LGPLv3/GPLv3 license text (`Qt-LICENSE.txt`), generated third-party notices for shipped Qt libraries (`Qt-third-party-notices.txt`), `ZWO-ASI-SDK.txt` (when built with ZWO), `OpenCV-LICENSE.txt`, `OpenCV-third-party/` (the notices of the libraries built into OpenCV, from its `etc/licenses`, without its FFmpeg plugin's), `CFITSIO-LICENSE.txt`, `FFmpeg-LICENSE.txt`, and `QR-Code-generator-LICENSE.txt`.
+- `licenses/` contains Qt's LGPLv3/GPLv3 license text (`Qt-LICENSE.txt`), generated third-party notices for shipped Qt libraries (`Qt-third-party-notices.txt`), `ZWO-ASI-SDK.txt` (when built with ZWO), `OpenCV-LICENSE.txt`, `OpenCV-third-party/` (the notices of the libraries built into OpenCV, from its `etc/licenses`, without its FFmpeg plugin's), `CFITSIO-LICENSE.txt`, `FFmpeg-LICENSE.txt`, `QR-Code-generator-LICENSE.txt`, and `Go-and-sqlite-LICENSE.txt` (when built with Go).
 
 Tests, probes, and QHY / Player One / ToupTek vendor files are never shipped. Debug builds have no `package` target.
 

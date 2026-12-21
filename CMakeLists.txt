@@ -239,6 +239,49 @@ target_include_directories(selenewatch_remote PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(selenewatch_remote PUBLIC Qt6::Core Qt6::Gui Qt6::Network PRIVATE selenewatch_qrcodegen)
 selenewatch_compile_options(selenewatch_remote)
 
+# Feature-93: collaborative lunar flash watching client, types, and local server/test-node process managers.
+add_library(selenewatch_collab STATIC
+    src/collab/collab_types.h src/collab/collab_types.cpp
+    src/collab/collab_client.h src/collab/collab_client.cpp
+    src/collab/collab_process.h src/collab/collab_process.cpp)
+target_include_directories(selenewatch_collab PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(selenewatch_collab PUBLIC selenewatch_core Qt6::Core Qt6::Network)
+selenewatch_compile_options(selenewatch_collab)
+
+# Optional Go toolchain for building SeleneWatchServer and SeleneWatchTestNode (Feature-93).
+set(SELENEWATCH_GO_ROOT "" CACHE PATH "Optional Go toolchain root containing bin/go.exe")
+find_program(SELENEWATCH_GO go
+    HINTS "${SELENEWATCH_GO_ROOT}/bin" "$ENV{GOROOT}/bin" "C:/dev/tools/go/bin")
+if(SELENEWATCH_GO)
+    set(_sw_exe_ext "${CMAKE_EXECUTABLE_SUFFIX}")
+    set(SELENEWATCH_SERVER_EXE "${CMAKE_CURRENT_BINARY_DIR}/SeleneWatchServer${_sw_exe_ext}")
+    set(SELENEWATCH_TESTNODE_EXE "${CMAKE_CURRENT_BINARY_DIR}/SeleneWatchTestNode${_sw_exe_ext}")
+    file(GLOB_RECURSE _collab_go_sources CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/server/*.go"
+        "${CMAKE_CURRENT_SOURCE_DIR}/server/go.mod"
+        "${CMAKE_CURRENT_SOURCE_DIR}/server/go.sum")
+    add_custom_command(
+        OUTPUT "${SELENEWATCH_SERVER_EXE}"
+        COMMAND ${CMAKE_COMMAND} -E env CGO_ENABLED=0 "${SELENEWATCH_GO}" build -trimpath
+            -o "${SELENEWATCH_SERVER_EXE}" ./cmd/selenewatch-server
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/server"
+        DEPENDS ${_collab_go_sources}
+        COMMENT "Building SeleneWatchServer (Go)"
+        VERBATIM)
+    add_custom_target(SeleneWatchServer ALL DEPENDS "${SELENEWATCH_SERVER_EXE}")
+    add_custom_command(
+        OUTPUT "${SELENEWATCH_TESTNODE_EXE}"
+        COMMAND ${CMAKE_COMMAND} -E env CGO_ENABLED=0 "${SELENEWATCH_GO}" build -trimpath
+            -o "${SELENEWATCH_TESTNODE_EXE}" ./cmd/selenewatch-testnode
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/server"
+        DEPENDS ${_collab_go_sources}
+        COMMENT "Building SeleneWatchTestNode (Go)"
+        VERBATIM)
+    add_custom_target(SeleneWatchTestNode ALL DEPENDS "${SELENEWATCH_TESTNODE_EXE}")
+else()
+    message(STATUS "Go toolchain not found (SELENEWATCH_GO_ROOT): skipping SeleneWatchServer and SeleneWatchTestNode")
+endif()
+
 add_library(selenewatch_ui STATIC
     src/ui/mainwindow.ui src/ui/mainwindow.h src/ui/mainwindow.cpp src/ui/mainwindow_measure.cpp src/ui/mainwindow_session_end.cpp src/ui/mainwindow_atlas.cpp
     src/ui/measure_panel.h src/ui/measure_panel.cpp src/ui/detection_panel.h src/ui/detection_panel.cpp
@@ -261,6 +304,8 @@ add_library(selenewatch_ui STATIC
     src/ui/startup_tips.h src/ui/startup_tips.cpp src/ui/tips_dialog.h src/ui/tips_dialog.cpp
     src/ui/release_checker.h src/ui/release_checker.cpp
     src/ui/remote_status_dialog.h src/ui/remote_status_dialog.cpp src/ui/mainwindow_remote.cpp
+    src/ui/collab_moon_map.h src/ui/collab_moon_map.cpp
+    src/ui/collab_dialog.h src/ui/collab_dialog.cpp
     src/ui/acknowledgements_dialog.h src/ui/acknowledgements_dialog.cpp
     src/ui/widgets/elided_label.h src/ui/widgets/elided_label.cpp src/ui/widgets/flow_layout.h src/ui/widgets/flow_layout.cpp
     src/ui/widgets/collapsible_section.h src/ui/widgets/collapsible_section.cpp
@@ -290,7 +335,7 @@ qt_add_resources(selenewatch_ui "acknowledgements" PREFIX "/" FILES
 qt_add_resources(selenewatch_ui "icons" PREFIX "/" FILES
     icons/selenewatch-16.png icons/selenewatch-32.png
     icons/selenewatch-48.png icons/selenewatch-256.png)
-target_link_libraries(selenewatch_ui PUBLIC selenewatch_core selenewatch_remote Qt6::Widgets)
+target_link_libraries(selenewatch_ui PUBLIC selenewatch_core selenewatch_remote selenewatch_collab Qt6::Widgets)
 target_link_libraries(selenewatch_ui PRIVATE Qt6::Network)
 add_dependencies(selenewatch_ui selenewatch_version)
 selenewatch_compile_options(selenewatch_ui)
@@ -583,3 +628,20 @@ target_compile_definitions(SeleneWatchCliTests PRIVATE SELENEWATCH_SOURCE_DIR="$
 selenewatch_compile_options(SeleneWatchCliTests)
 add_test(NAME cli COMMAND SeleneWatchCliTests -o -,tap)
 set_tests_properties(cli PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Feature-93: collaborative lunar flash watching client, map, dialog, and live server/test-node integration.
+add_executable(SeleneWatchCollabTests tests/collab_tests.cpp)
+target_link_libraries(SeleneWatchCollabTests PRIVATE selenewatch_ui Qt6::Test)
+target_compile_definitions(SeleneWatchCollabTests PRIVATE SELENEWATCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(SELENEWATCH_GO)
+    add_dependencies(SeleneWatchCollabTests SeleneWatchServer SeleneWatchTestNode)
+    target_compile_definitions(SeleneWatchCollabTests PRIVATE
+        SELENEWATCH_SERVER_EXE="${SELENEWATCH_SERVER_EXE}"
+        SELENEWATCH_TESTNODE_EXE="${SELENEWATCH_TESTNODE_EXE}")
+    add_test(NAME collab_server
+        COMMAND ${CMAKE_COMMAND} -E env CGO_ENABLED=0 "${SELENEWATCH_GO}" test -count=1 ./...
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/server")
+endif()
+selenewatch_compile_options(SeleneWatchCollabTests)
+add_test(NAME collab COMMAND SeleneWatchCollabTests -o -,tap)
+set_tests_properties(collab PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

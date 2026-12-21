@@ -447,7 +447,7 @@ The host can read group data. Check membership and permissions on every request.
 
 ### Open JSON protocol and services
 
-**Proposed v1 for review.** Any detector that speaks HTTPS and JSON could join a private group. A first integration could publish solved reports alone. A viewer could just read updates. Early notices and recovery are optional. Clients must ignore unknown JSON fields so optional v1.x fields can be added without breaking older clients. The server manages membership, delivery and event grouping. Each detector owns its measurements and recordings.
+**Proposed v1 for review.** Companion `v1-draft` contract files: normative node behaviour in [docs/collab-protocol-v1.md](docs/collab-protocol-v1.md), OpenAPI 3.1 / JSON Schema in [server/openapi.yaml](server/openapi.yaml), and 12 shared golden conformance vectors in [server/testdata/vectors/v1_conformance.json](server/testdata/vectors/v1_conformance.json). Any detector that speaks HTTPS and JSON could join a private group. A first integration could publish solved reports alone. A viewer could just read updates. Early notices and recovery are optional. Clients must ignore unknown JSON fields so optional v1.x fields can be added without breaking older clients. The server manages membership, delivery and event grouping. Each detector owns its measurements and recordings.
 
 #### Services
 

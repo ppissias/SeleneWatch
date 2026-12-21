@@ -405,6 +405,22 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     modeHeader_->setObjectName("detectionModeHeader");
     headerWrap->addWidget(modeHeader_);
     outer->addLayout(headerWrap);
+
+    // Feature-93: quick entry to Watch Lunar Flashes Together directly from Flash Monitoring.
+    collabRow_ = new QWidget(this);
+    collabRow_->setObjectName("detectionCollabRow");
+    auto* collabLay = new QHBoxLayout(collabRow_);
+    collabLay->setContentsMargins(6, 0, 6, 2);
+    collabLay->setSpacing(4);
+    collabButton_ = new QPushButton("Watch together…", collabRow_);
+    collabButton_->setObjectName("watchTogetherButton");
+    collabButton_->setToolTip(
+        "Open the live Watch Lunar Flashes Together window to host a group server, join an observing group "
+        "in Follow/Compare/Recover mode, view confirmed multi-site hits on a live lunar map, or run local test nodes.");
+    connect(collabButton_, &QPushButton::clicked, this, &DetectionPanel::watchTogetherRequested);
+    collabLay->addWidget(collabButton_, 1);
+    collabLay->addWidget(makeHelpIcon(collabButton_, collabRow_));
+    outer->addWidget(collabRow_);
     timeLapseBanner_ = new QLabel(this);
     timeLapseBanner_->setObjectName("detectionTimeLapseBanner");
     timeLapseBanner_->setWordWrap(true);
@@ -1073,6 +1089,7 @@ void DetectionPanel::setWatch(Watch watch)
     skyAdvanced_->setVisible(isSky);
     timelapseRow_->setVisible(watch == Watch::SkySlow);
     flashControls_->setVisible(watch == Watch::MoonFlashes);
+    if (collabRow_) collabRow_->setVisible(watch == Watch::MoonFlashes);
     darkControls_->setVisible(watch == Watch::MoonShadows);
     filterLunarArtifacts_->setVisible(watch == Watch::MoonShadows);
     stabilize_->setVisible(!isSky);
@@ -1599,10 +1616,34 @@ void DetectionPanel::setTimeLapseState(bool active, bool watchingTransits, const
     updateDecision();
 }
 
+void DetectionPanel::setCollabStatus(const QString& text, bool active)
+{
+    collabActive_ = active;
+    if (collabButton_)
+    {
+        collabButton_->setText(text.isEmpty() ? QStringLiteral("Watch together…") : text);
+        refreshTheme();
+    }
+}
+
 void DetectionPanel::refreshTheme()
 {
     if (modeHeader_) modeHeader_->refreshTheme();
     if (overlayLegend_) overlayLegend_->update();
+    if (collabButton_)
+    {
+        const UiTheme t = currentUiTheme();
+        if (collabActive_)
+        {
+            collabButton_->setStyleSheet(t == UiTheme::NightRed
+                ? QStringLiteral("QPushButton { background:#4a1212; border:1px solid #c94444; color:#ff9e9e; font-weight:600; padding:4px 10px; border-radius:4px; }")
+                : QStringLiteral("QPushButton { background:#114232; border:1px solid #2be084; color:#c8ffe0; font-weight:600; padding:4px 10px; border-radius:4px; }"));
+        }
+        else
+        {
+            collabButton_->setStyleSheet({});
+        }
+    }
     if (timeLapseActive_ && timeLapseBanner_)
         timeLapseBanner_->setStyleSheet(timeLapseBannerStyle(timeLapseTransits_));
     update();

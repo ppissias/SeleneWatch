@@ -1,0 +1,221 @@
+#pragma once
+
+// Modeless collaborative lunar flash watching window (Feature-93) opened from
+// Moon Flashes monitoring and Session -> Watch lunar flashes together.
+// Combines preparation and live real-time visualization: Server (Host) screen,
+// Client (Observer) screen, Live Events inspector, local Test Nodes Lab, and a
+// live static NASA lunar map showing confirmed multi-site hits, recovery
+// checks, and protocol activity.
+
+#include "collab/collab_client.h"
+#include "collab/collab_process.h"
+#include "collab/collab_types.h"
+#include "core/observing_site.h"
+#include "display/local_lunar_solver.h"
+#include "ui/widgets/theme.h"
+
+#include <QtCore/QPointer>
+#include <QtCore/QSet>
+#include <QtWidgets/QDialog>
+
+#include <memory>
+#include <optional>
+
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QSpinBox;
+class QTabWidget;
+class QTableWidget;
+class QTextBrowser;
+class QToolButton;
+class CollabMoonMapWidget;
+
+// Live collaborative flash-watching workspace housing the Server (Host),
+// Client (Observer), Live Events, and Test Nodes Lab screens alongside the
+// interactive NASA lunar map and real-time protocol feed.
+class CollabDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    explicit CollabDialog(std::shared_ptr<LocalLunarSolver> sharedSolver = {},
+        const ObservingSite& site = {}, QWidget* parent = nullptr);
+    ~CollabDialog() override;
+
+    // Updates default station nickname / coarse site group when Site settings change.
+    void syncObservingSite(const ObservingSite& site);
+    // Refreshes banner, pills, tables, and the lunar map for the active UI theme.
+    void refreshTheme(UiTheme theme = currentUiTheme());
+
+    // Optional hooks from MainWindow Moon Flashes monitoring (non-blocking, off frame path).
+    void notifyLocalFlashCandidate(const QString& captureUtcIso, double exposureMs);
+    void notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
+        double durationMs, int frameCount, std::optional<double> latDeg,
+        std::optional<double> lonDeg, double positionErrorKm, double peakSigma);
+
+    // Stops any locally launched test nodes, tunnel, and local server cleanly.
+    void shutdownAll();
+
+    // Concise status label for the DetectionPanel "Watch together" badge.
+    [[nodiscard]] QString statusBadgeText() const;
+    [[nodiscard]] bool isActiveSession() const;
+
+    // Accessors for automated verification tests.
+    [[nodiscard]] CollabClient* hostClient() const { return hostClient_; }
+    [[nodiscard]] CollabClient* observerClient() const { return observerClient_; }
+    [[nodiscard]] CollabServerProcess* serverProcess() const { return serverProc_; }
+    [[nodiscard]] CollabTestFleet* testFleet() const { return testFleet_; }
+    [[nodiscard]] CollabMoonMapWidget* moonMap() const { return moonMap_; }
+
+signals:
+    void statusBadgeChanged(const QString& text, bool active);
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    void buildUi();
+    QWidget* buildHeaderBanner();
+    QWidget* buildEventsTab();
+    QWidget* buildServerTab();
+    QWidget* buildClientTab();
+    QWidget* buildTestLabTab();
+    void wireSignals();
+
+    [[nodiscard]] CollabClient* activeViewClient() const;
+    void refreshAllViews();
+    void refreshHeaderStats();
+    void refreshEventsTable();
+    void refreshEventDetail();
+    void refreshActivityTable();
+    void refreshHostTables();
+    void refreshClientRoster();
+    void refreshTestNodesTable();
+    void refreshServerControls();
+    void refreshClientControls();
+    void appendBannerNote(const QString& text, bool isError = false);
+
+    // Host actions.
+    void onStartHostingClicked();
+    void onStopServerClicked();
+    void onCloseGroupClicked();
+    void onGenerateInviteClicked();
+    void onQuickTunnelClicked();
+
+    // Client actions.
+    void onJoinGroupClicked();
+    void onDisconnectClientClicked();
+    void onSendManualReportClicked();
+
+    // Test Nodes Lab actions.
+    void onLaunchDemoFleetClicked();
+    void onAddCustomTestNodeClicked();
+    void spawnDemoFleetOnActiveHost();
+    void spawnAutoApprovedTestNode(const CollabTestNodeConfig& cfg);
+    void onInjectBrightFlash();
+    void onInjectFaintFlash();
+    void onInjectDualFlashes();
+    void onInjectCoLocatedGlint();
+
+    std::shared_ptr<LocalLunarSolver> solver_;
+    UiTheme theme_{UiTheme::Dark};
+    CollabServerProcess* serverProc_{nullptr};
+    CollabTestFleet* testFleet_{nullptr};
+    CollabClient* hostClient_{nullptr};
+    CollabClient* observerClient_{nullptr};
+
+    QString pendingHostGroupName_;
+    int pendingHostDurationHrs_{6};
+    bool launchDemoAfterHostReady_{false};
+    QSet<QString> autoApproveNicknames_;
+    QString selectedEventId_;
+    int localObsSeq_{1};
+    QString activeNoticeObsId_;
+
+    // Header banner & live KPI pills.
+    QWidget* headerBanner_{nullptr};
+    QLabel* bannerTitle_{nullptr};
+    QLabel* bannerSubtitle_{nullptr};
+    QLabel* statePill_{nullptr};
+    QLabel* pillStations_{nullptr};
+    QLabel* pillConfirmed_{nullptr};
+    QLabel* pillPending_{nullptr};
+    QLabel* pillNotices_{nullptr};
+    QComboBox* viewSourceCombo_{nullptr};
+    QLabel* feedbackLabel_{nullptr};
+
+    // Left visualization pane.
+    CollabMoonMapWidget* moonMap_{nullptr};
+    QToolButton* mapPhaseBtn_{nullptr};
+    QCheckBox* mapGridCheck_{nullptr};
+    QCheckBox* mapLandmarksCheck_{nullptr};
+    QCheckBox* mapErrorCheck_{nullptr};
+    QLabel* mapLegendLabel_{nullptr};
+    QTableWidget* activityTable_{nullptr};
+
+    // Right tabbed workspace.
+    QTabWidget* tabs_{nullptr};
+
+    // Tab 1: Live Events.
+    QTableWidget* eventsTable_{nullptr};
+    QTextBrowser* eventDetail_{nullptr};
+
+    // Tab 2: Server (Host).
+    QLineEdit* hostGroupNameEdit_{nullptr};
+    QLineEdit* hostListenEdit_{nullptr};
+    QSpinBox* hostDurationSpin_{nullptr};
+    QComboBox* hostDbCombo_{nullptr};
+    QPushButton* hostStartBtn_{nullptr};
+    QPushButton* hostStopBtn_{nullptr};
+    QPushButton* hostCloseGroupBtn_{nullptr};
+    QLineEdit* hostUrlEdit_{nullptr};
+    QPushButton* hostCopyUrlBtn_{nullptr};
+    QLabel* tunnelStatusLabel_{nullptr};
+    QPushButton* tunnelToggleBtn_{nullptr};
+    QLineEdit* inviteLabelEdit_{nullptr};
+    QSpinBox* inviteTtlSpin_{nullptr};
+    QPushButton* generateInviteBtn_{nullptr};
+    QLineEdit* inviteCodeEdit_{nullptr};
+    QPushButton* copyInviteBtn_{nullptr};
+    QPushButton* useInviteInClientBtn_{nullptr};
+    QTableWidget* pendingJoinsTable_{nullptr};
+    QTableWidget* hostRosterTable_{nullptr};
+
+    // Tab 3: Client (Observer).
+    QLineEdit* clientUrlEdit_{nullptr};
+    QLineEdit* clientInviteEdit_{nullptr};
+    QLineEdit* clientNicknameEdit_{nullptr};
+    QLineEdit* clientSiteEdit_{nullptr};
+    QComboBox* clientRoleCombo_{nullptr};
+    QSpinBox* clientApertureSpin_{nullptr};
+    QCheckBox* clientShareLiveCheck_{nullptr};
+    QPushButton* clientJoinBtn_{nullptr};
+    QPushButton* clientDisconnectBtn_{nullptr};
+    QLabel* verifyCodeBanner_{nullptr};
+    QLabel* clientStatsLabel_{nullptr};
+    QTableWidget* clientRosterTable_{nullptr};
+    QDoubleSpinBox* manualLatSpin_{nullptr};
+    QDoubleSpinBox* manualLonSpin_{nullptr};
+    QDoubleSpinBox* manualSigmaSpin_{nullptr};
+    QPushButton* manualSendBtn_{nullptr};
+
+    // Tab 4: Test Nodes Lab.
+    QPushButton* launchDemoFleetBtn_{nullptr};
+    QPushButton* stopAllNodesBtn_{nullptr};
+    QCheckBox* fleetRandomCheck_{nullptr};
+    QLineEdit* testNodeNameEdit_{nullptr};
+    QLineEdit* testNodeSiteEdit_{nullptr};
+    QComboBox* testNodeRoleCombo_{nullptr};
+    QSpinBox* testNodeApertureSpin_{nullptr};
+    QDoubleSpinBox* testNodeRandomSpin_{nullptr};
+    QPushButton* addTestNodeBtn_{nullptr};
+    QPushButton* triggerBrightBtn_{nullptr};
+    QPushButton* triggerFaintBtn_{nullptr};
+    QPushButton* triggerDualBtn_{nullptr};
+    QPushButton* triggerCoLocBtn_{nullptr};
+    QToolButton* clickInjectMapBtn_{nullptr};
+    QTableWidget* testNodesTable_{nullptr};
+};

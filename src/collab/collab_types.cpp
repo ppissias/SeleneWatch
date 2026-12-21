@@ -1,0 +1,499 @@
+#include "collab/collab_types.h"
+
+#include <QtCore/QJsonArray>
+#include <QtCore/QtMath>
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+constexpr double kMoonRadiusKm = 1737.4;
+
+QStringList parseStringList(const QJsonArray& arr)
+{
+    QStringList out;
+    out.reserve(arr.size());
+    for (const QJsonValue& v : arr)
+    {
+        const QString s = v.toString();
+        if (!s.isEmpty()) out.append(s);
+    }
+    return out;
+}
+
+} // namespace
+
+QString collabRoleToString(CollabRole role)
+{
+    switch (role)
+    {
+    case CollabRole::Follow:  return QStringLiteral("follow");
+    case CollabRole::Compare: return QStringLiteral("compare");
+    case CollabRole::Recover: return QStringLiteral("recover");
+    }
+    return QStringLiteral("follow");
+}
+
+CollabRole collabRoleFromString(const QString& text)
+{
+    const QString lower = text.trimmed().toLower();
+    if (lower == QStringLiteral("recover")) return CollabRole::Recover;
+    if (lower == QStringLiteral("compare")) return CollabRole::Compare;
+    return CollabRole::Follow;
+}
+
+QString collabRoleLabel(CollabRole role)
+{
+    switch (role)
+    {
+    case CollabRole::Follow:  return QStringLiteral("Follow (read-only)");
+    case CollabRole::Compare: return QStringLiteral("Compare (share reports)");
+    case CollabRole::Recover: return QStringLiteral("Recover (share & check)");
+    }
+    return QStringLiteral("Follow");
+}
+
+double lunarGreatCircleKm(double lat1Deg, double lon1Deg, double lat2Deg, double lon2Deg)
+{
+    constexpr double kDeg = 3.14159265358979323846 / 180.0;
+    const double p1 = lat1Deg * kDeg;
+    const double p2 = lat2Deg * kDeg;
+    const double dp = (lat2Deg - lat1Deg) * kDeg;
+    const double dl = (lon2Deg - lon1Deg) * kDeg;
+    const double sdp = std::sin(dp * 0.5);
+    const double sdl = std::sin(dl * 0.5);
+    const double a = std::clamp(sdp * sdp + std::cos(p1) * std::cos(p2) * sdl * sdl, 0.0, 1.0);
+    return 2.0 * kMoonRadiusKm * std::atan2(std::sqrt(a), std::sqrt(1.0 - a));
+}
+
+double CollabEvent::meanLatitudeDeg() const
+{
+    if (reports.isEmpty()) return 0.0;
+    double sum = 0.0;
+    for (const auto& r : reports) sum += r.latitudeDeg;
+    return sum / static_cast<double>(reports.size());
+}
+
+double CollabEvent::meanLongitudeDeg() const
+{
+    if (reports.isEmpty()) return 0.0;
+    double sx = 0.0;
+    double sy = 0.0;
+    constexpr double kDeg = 3.14159265358979323846 / 180.0;
+    for (const auto& r : reports)
+    {
+        sx += std::cos(r.longitudeDeg * kDeg);
+        sy += std::sin(r.longitudeDeg * kDeg);
+    }
+    return std::atan2(sy, sx) / kDeg;
+}
+
+double CollabEvent::representativeErrorKm() const
+{
+    if (reports.isEmpty()) return 10.0;
+    double best = reports.first().positionErrorKm;
+    for (const auto& r : reports)
+    {
+        if (r.positionErrorKm > 0.0 && (best <= 0.0 || r.positionErrorKm < best))
+            best = r.positionErrorKm;
+    }
+    return best > 0.0 ? best : 10.0;
+}
+
+double CollabEvent::maxPeakSigma() const
+{
+    double best = 0.0;
+    for (const auto& r : reports) best = std::max(best, r.peakSigma);
+    return best;
+}
+
+QString CollabEvent::earliestCaptureUtc() const
+{
+    QString best;
+    for (const auto& r : reports)
+    {
+        if (r.captureUtc.isEmpty()) continue;
+        if (best.isEmpty() || r.captureUtc < best) best = r.captureUtc;
+    }
+    return best.isEmpty() ? createdUtc : best;
+}
+
+QSet<QString> CollabEvent::distinctReportingSites() const
+{
+    QSet<QString> sites;
+    for (const auto& r : reports)
+    {
+        const QString s = r.siteGroup.trimmed().toLower();
+        if (!s.isEmpty()) sites.insert(s);
+        else if (!r.stationId.isEmpty()) sites.insert(QStringLiteral("station:") + r.stationId);
+    }
+    return sites;
+}
+
+QSet<QString> CollabEvent::distinctSupportingSites() const
+{
+    QSet<QString> sites = distinctReportingSites();
+    QSet<QString> reportingStations;
+    for (const auto& r : reports) reportingStations.insert(r.stationId);
+    for (auto it = checks.cbegin(); it != checks.cend(); ++it)
+    {
+        if (reportingStations.contains(it.key())) continue;
+        if (it.value().outcome != QStringLiteral("positive_recovered")) continue;
+        const QString s = it.value().siteGroup.trimmed().toLower();
+        if (!s.isEmpty()) sites.insert(s);
+        else if (!it.key().isEmpty()) sites.insert(QStringLiteral("station:") + it.key());
+    }
+    return sites;
+}
+
+int CollabEvent::effectivePositiveChecks() const
+{
+    QSet<QString> reportingStations;
+    for (const auto& r : reports) reportingStations.insert(r.stationId);
+    int n = 0;
+    for (auto it = checks.cbegin(); it != checks.cend(); ++it)
+    {
+        if (reportingStations.contains(it.key())) continue;
+        if (it.value().outcome == QStringLiteral("positive_recovered")) ++n;
+    }
+    return n;
+}
+
+int CollabEvent::effectiveNegativeChecks() const
+{
+    QSet<QString> reportingStations;
+    for (const auto& r : reports) reportingStations.insert(r.stationId);
+    int n = 0;
+    for (auto it = checks.cbegin(); it != checks.cend(); ++it)
+    {
+        if (reportingStations.contains(it.key())) continue;
+        if (it.value().outcome == QStringLiteral("negative_clear")) ++n;
+    }
+    return n;
+}
+
+int CollabEvent::effectiveInconclusiveChecks() const
+{
+    QSet<QString> reportingStations;
+    for (const auto& r : reports) reportingStations.insert(r.stationId);
+    int n = 0;
+    for (auto it = checks.cbegin(); it != checks.cend(); ++it)
+    {
+        if (reportingStations.contains(it.key())) continue;
+        if (it.value().outcome == QStringLiteral("inconclusive")) ++n;
+    }
+    return n;
+}
+
+CollabEventTier CollabEvent::tier() const
+{
+    const int reportSites = distinctReportingSites().size();
+    if (reportSites >= 2) return CollabEventTier::ConfirmedMultiSite;
+    const int supportSites = distinctSupportingSites().size();
+    if (supportSites >= 2) return CollabEventTier::RecoveredSupport;
+    if (reports.size() >= 2) return CollabEventTier::CoLocatedOnly;
+    return CollabEventTier::SingleSite;
+}
+
+QString CollabEvent::tierLabel() const
+{
+    switch (tier())
+    {
+    case CollabEventTier::ConfirmedMultiSite:
+        return QStringLiteral("Confirmed (%1 sites)").arg(distinctReportingSites().size());
+    case CollabEventTier::RecoveredSupport:
+        return QStringLiteral("Supported (%1 sites +rec)").arg(distinctSupportingSites().size());
+    case CollabEventTier::CoLocatedOnly:
+        return QStringLiteral("Co-located (%1 reports, 1 site)").arg(reports.size());
+    case CollabEventTier::SingleSite:
+        return QStringLiteral("Single-site");
+    }
+    return QStringLiteral("Single-site");
+}
+
+const CollabRosterMember* CollabSnapshot::findMember(const QString& stationId) const
+{
+    for (const auto& m : roster)
+    {
+        if (m.stationId == stationId) return &m;
+    }
+    return nullptr;
+}
+
+int CollabSnapshot::findEventIndex(const QString& eventId) const
+{
+    for (int i = 0; i < events.size(); ++i)
+    {
+        if (events[i].eventId == eventId) return i;
+    }
+    return -1;
+}
+
+CollabGroupInfo parseCollabGroupInfo(const QJsonObject& obj)
+{
+    CollabGroupInfo g;
+    g.groupId = obj.value(QStringLiteral("group_id")).toString();
+    g.name = obj.value(QStringLiteral("name")).toString();
+    g.closesUtc = obj.value(QStringLiteral("closes_utc")).toString();
+    g.closed = obj.value(QStringLiteral("closed")).toBool();
+    return g;
+}
+
+CollabCreateGroupResult parseCollabCreateGroupResult(const QJsonObject& obj)
+{
+    CollabCreateGroupResult r;
+    r.groupId = obj.value(QStringLiteral("group_id")).toString();
+    r.name = obj.value(QStringLiteral("name")).toString();
+    r.closesUtc = obj.value(QStringLiteral("closes_utc")).toString();
+    r.hostToken = obj.value(QStringLiteral("host_token")).toString();
+    return r;
+}
+
+CollabInviteResult parseCollabInviteResult(const QJsonObject& obj)
+{
+    CollabInviteResult r;
+    r.inviteCode = obj.value(QStringLiteral("invite_code")).toString();
+    r.expiresUtc = obj.value(QStringLiteral("expires_utc")).toString();
+    return r;
+}
+
+CollabJoinSubmitted parseCollabJoinSubmitted(const QJsonObject& obj)
+{
+    CollabJoinSubmitted j;
+    j.joinId = obj.value(QStringLiteral("join_id")).toString();
+    j.verificationCode = obj.value(QStringLiteral("verification_code")).toString();
+    j.pendingToken = obj.value(QStringLiteral("pending_token")).toString();
+    j.status = obj.value(QStringLiteral("status")).toString();
+    return j;
+}
+
+CollabJoinStatus parseCollabJoinStatus(const QJsonObject& obj)
+{
+    CollabJoinStatus s;
+    s.joinId = obj.value(QStringLiteral("join_id")).toString();
+    s.status = obj.value(QStringLiteral("status")).toString();
+    s.groupId = obj.value(QStringLiteral("group_id")).toString();
+    s.stationId = obj.value(QStringLiteral("station_id")).toString();
+    s.stationToken = obj.value(QStringLiteral("station_token")).toString();
+    s.role = collabRoleFromString(obj.value(QStringLiteral("role")).toString());
+    return s;
+}
+
+QList<CollabPendingJoin> parseCollabPendingJoins(const QJsonObject& obj)
+{
+    QList<CollabPendingJoin> out;
+    const QJsonArray arr = obj.value(QStringLiteral("joins")).toArray();
+    out.reserve(arr.size());
+    for (const QJsonValue& v : arr)
+    {
+        const QJsonObject o = v.toObject();
+        CollabPendingJoin j;
+        j.joinId = o.value(QStringLiteral("join_id")).toString();
+        j.nickname = o.value(QStringLiteral("nickname")).toString();
+        j.siteGroup = o.value(QStringLiteral("site_group")).toString();
+        j.role = collabRoleFromString(o.value(QStringLiteral("role")).toString());
+        j.apertureMm = o.value(QStringLiteral("aperture_mm")).toInt();
+        j.verificationCode = o.value(QStringLiteral("verification_code")).toString();
+        j.requestedUtc = o.value(QStringLiteral("requested_utc")).toString();
+        out.append(j);
+    }
+    return out;
+}
+
+CollabRosterMember parseCollabRosterMember(const QJsonObject& obj)
+{
+    CollabRosterMember m;
+    m.stationId = obj.value(QStringLiteral("station_id")).toString();
+    m.nickname = obj.value(QStringLiteral("nickname")).toString();
+    m.siteGroup = obj.value(QStringLiteral("site_group")).toString();
+    m.role = collabRoleFromString(obj.value(QStringLiteral("role")).toString());
+    m.apertureMm = obj.value(QStringLiteral("aperture_mm")).toInt();
+    m.online = obj.value(QStringLiteral("online")).toBool();
+    m.status = obj.value(QStringLiteral("status")).toString();
+    m.acceptsNotices = obj.value(QStringLiteral("accepts_notices")).toBool();
+    m.reportCount = obj.value(QStringLiteral("report_count")).toInt();
+    m.checkCount = obj.value(QStringLiteral("check_count")).toInt();
+    m.lastSeenUtc = obj.value(QStringLiteral("last_seen_utc")).toString();
+    return m;
+}
+
+CollabNotice parseCollabNotice(const QJsonObject& obj)
+{
+    CollabNotice n;
+    n.stationId = obj.value(QStringLiteral("station_id")).toString();
+    n.nickname = obj.value(QStringLiteral("nickname")).toString();
+    n.observationId = obj.value(QStringLiteral("observation_id")).toString();
+    n.captureUtc = obj.value(QStringLiteral("capture_utc")).toString();
+    n.exposureMs = obj.value(QStringLiteral("exposure_ms")).toDouble();
+    n.timeErrorMs = obj.value(QStringLiteral("time_error_ms")).toDouble();
+    n.expiresUtc = obj.value(QStringLiteral("expires_utc")).toString();
+    return n;
+}
+
+CollabReport parseCollabReport(const QJsonObject& obj)
+{
+    CollabReport r;
+    r.stationId = obj.value(QStringLiteral("station_id")).toString();
+    r.nickname = obj.value(QStringLiteral("nickname")).toString();
+    r.siteGroup = obj.value(QStringLiteral("site_group")).toString();
+    r.observationId = obj.value(QStringLiteral("observation_id")).toString();
+    r.captureUtc = obj.value(QStringLiteral("capture_utc")).toString();
+    r.timeBasis = obj.value(QStringLiteral("time_basis")).toString(QStringLiteral("host_arrival_estimated"));
+    r.exposureMs = obj.value(QStringLiteral("exposure_ms")).toDouble();
+    r.durationMs = obj.value(QStringLiteral("duration_ms")).toDouble();
+    r.frameCount = obj.value(QStringLiteral("frame_count")).toInt();
+    r.timeErrorMs = obj.value(QStringLiteral("time_error_ms")).toDouble();
+    r.latitudeDeg = obj.value(QStringLiteral("latitude_deg")).toDouble();
+    r.longitudeDeg = obj.value(QStringLiteral("longitude_deg")).toDouble();
+    r.positionErrorKm = obj.value(QStringLiteral("position_error_km")).toDouble();
+    r.peakSigma = obj.value(QStringLiteral("peak_sigma")).toDouble();
+    r.receivedUtc = obj.value(QStringLiteral("received_utc")).toString();
+    return r;
+}
+
+CollabCheck parseCollabCheck(const QString& stationId, const QJsonObject& obj,
+    const QList<CollabRosterMember>& roster)
+{
+    CollabCheck c;
+    c.stationId = stationId.isEmpty() ? obj.value(QStringLiteral("station_id")).toString() : stationId;
+    c.nickname = obj.value(QStringLiteral("nickname")).toString();
+    c.siteGroup = obj.value(QStringLiteral("site_group")).toString();
+    c.eventId = obj.value(QStringLiteral("event_id")).toString();
+    c.outcome = obj.value(QStringLiteral("outcome")).toString();
+    c.peakSigma = obj.value(QStringLiteral("peak_sigma")).toDouble();
+    c.captureUtc = obj.value(QStringLiteral("capture_utc")).toString();
+    c.measuredUtc = obj.value(QStringLiteral("measured_utc")).toString();
+    c.positionErrorKm = obj.value(QStringLiteral("position_error_km")).toDouble();
+    c.reason = obj.value(QStringLiteral("reason")).toString();
+    if (c.nickname.isEmpty() || c.siteGroup.isEmpty())
+    {
+        for (const auto& m : roster)
+        {
+            if (m.stationId == c.stationId)
+            {
+                if (c.nickname.isEmpty()) c.nickname = m.nickname;
+                if (c.siteGroup.isEmpty()) c.siteGroup = m.siteGroup;
+                break;
+            }
+        }
+    }
+    return c;
+}
+
+CollabEvent parseCollabEvent(const QJsonObject& obj, const QList<CollabRosterMember>& roster)
+{
+    CollabEvent ev;
+    ev.eventId = obj.value(QStringLiteral("event_id")).toString();
+    ev.createdUtc = obj.value(QStringLiteral("created_utc")).toString();
+    ev.ambiguous = obj.value(QStringLiteral("ambiguous")).toBool();
+    ev.relatedEventIds = parseStringList(obj.value(QStringLiteral("related_event_ids")).toArray());
+
+    const QJsonArray reps = obj.value(QStringLiteral("reports")).toArray();
+    ev.reports.reserve(reps.size());
+    for (const QJsonValue& rv : reps)
+        ev.reports.append(parseCollabReport(rv.toObject()));
+
+    const QJsonObject checksObj = obj.value(QStringLiteral("checks")).toObject();
+    for (auto it = checksObj.constBegin(); it != checksObj.constEnd(); ++it)
+    {
+        CollabCheck chk = parseCollabCheck(it.key(), it.value().toObject(), roster);
+        if (chk.eventId.isEmpty()) chk.eventId = ev.eventId;
+        ev.checks.insert(it.key(), chk);
+    }
+    return ev;
+}
+
+CollabSnapshot parseCollabSnapshot(const QJsonObject& obj)
+{
+    CollabSnapshot snap;
+    snap.cursor = static_cast<qint64>(obj.value(QStringLiteral("cursor")).toDouble());
+    snap.group = parseCollabGroupInfo(obj.value(QStringLiteral("group")).toObject());
+
+    const QJsonArray rosterArr = obj.value(QStringLiteral("roster")).toArray();
+    snap.roster.reserve(rosterArr.size());
+    for (const QJsonValue& v : rosterArr)
+        snap.roster.append(parseCollabRosterMember(v.toObject()));
+
+    const QJsonArray noticeArr = obj.value(QStringLiteral("active_notices")).toArray();
+    snap.activeNotices.reserve(noticeArr.size());
+    for (const QJsonValue& v : noticeArr)
+        snap.activeNotices.append(parseCollabNotice(v.toObject()));
+
+    const QJsonArray evArr = obj.value(QStringLiteral("events")).toArray();
+    snap.events.reserve(evArr.size());
+    for (const QJsonValue& v : evArr)
+        snap.events.append(parseCollabEvent(v.toObject(), snap.roster));
+
+    return snap;
+}
+
+CollabUpdateEnvelope parseCollabUpdateEnvelope(const QJsonObject& obj)
+{
+    CollabUpdateEnvelope u;
+    u.cursor = static_cast<qint64>(obj.value(QStringLiteral("cursor")).toDouble());
+    u.stationId = obj.value(QStringLiteral("station_id")).toString();
+    u.nickname = obj.value(QStringLiteral("nickname")).toString();
+    u.siteGroup = obj.value(QStringLiteral("site_group")).toString();
+    u.eventId = obj.value(QStringLiteral("event_id")).toString();
+    u.relatedEventIds = parseStringList(obj.value(QStringLiteral("related_event_ids")).toArray());
+    u.ambiguous = obj.value(QStringLiteral("ambiguous")).toBool();
+    u.serverUtc = obj.value(QStringLiteral("server_utc")).toString();
+    u.message = obj.value(QStringLiteral("message")).toObject();
+    return u;
+}
+
+QJsonObject buildCollabNoticeJson(const QString& observationId, const QString& captureUtc,
+    double exposureMs, double timeErrorMs, const QString& expiresUtc)
+{
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("notice")},
+        {QStringLiteral("observation_id"), observationId},
+        {QStringLiteral("capture_utc"), captureUtc},
+        {QStringLiteral("exposure_ms"), exposureMs},
+        {QStringLiteral("time_error_ms"), timeErrorMs},
+        {QStringLiteral("expires_utc"), expiresUtc},
+    };
+}
+
+QJsonObject buildCollabNoticeCancelJson(const QString& observationId, const QString& reason)
+{
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("notice_cancel")},
+        {QStringLiteral("observation_id"), observationId},
+        {QStringLiteral("reason"), reason},
+    };
+}
+
+QJsonObject buildCollabReportJson(const CollabReport& report)
+{
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("report")},
+        {QStringLiteral("observation_id"), report.observationId},
+        {QStringLiteral("capture_utc"), report.captureUtc},
+        {QStringLiteral("time_basis"), report.timeBasis},
+        {QStringLiteral("exposure_ms"), report.exposureMs},
+        {QStringLiteral("duration_ms"), report.durationMs},
+        {QStringLiteral("frame_count"), report.frameCount},
+        {QStringLiteral("time_error_ms"), report.timeErrorMs},
+        {QStringLiteral("latitude_deg"), report.latitudeDeg},
+        {QStringLiteral("longitude_deg"), report.longitudeDeg},
+        {QStringLiteral("position_error_km"), report.positionErrorKm},
+        {QStringLiteral("peak_sigma"), report.peakSigma},
+    };
+}
+
+QJsonObject buildCollabCheckJson(const CollabCheck& check)
+{
+    QJsonObject obj{
+        {QStringLiteral("type"), QStringLiteral("check")},
+        {QStringLiteral("event_id"), check.eventId},
+        {QStringLiteral("outcome"), check.outcome},
+    };
+    if (check.peakSigma > 0.0) obj.insert(QStringLiteral("peak_sigma"), check.peakSigma);
+    if (!check.captureUtc.isEmpty()) obj.insert(QStringLiteral("capture_utc"), check.captureUtc);
+    if (!check.measuredUtc.isEmpty()) obj.insert(QStringLiteral("measured_utc"), check.measuredUtc);
+    if (check.positionErrorKm > 0.0) obj.insert(QStringLiteral("position_error_km"), check.positionErrorKm);
+    if (!check.reason.isEmpty()) obj.insert(QStringLiteral("reason"), check.reason);
+    return obj;
+}

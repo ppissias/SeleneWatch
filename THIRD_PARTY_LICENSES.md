@@ -108,7 +108,8 @@ This document tracks all external libraries, frameworks, SDKs, and third-party c
 
 Made by the Release build's `package` target, from the command line or Visual Studio (see [DEVELOPER.md](DEVELOPER.md) in the source repository, *Building a release*):
 
-- **SeleneWatch:** `SeleneWatch.exe` and `SeleneWatchCli.exe`, under BSD-2-Clause (`LICENSE.txt`).
+- **SeleneWatch:** `SeleneWatch.exe`, `SeleneWatchCli.exe`, and (when built with Go) `SeleneWatchServer.exe`, under BSD-2-Clause (`LICENSE.txt`).
+- **Go standard library 1.27.5 & `modernc.org/sqlite` v1.64.0 (BSD-3-Clause / SQLite Public Domain):** statically compiled into `SeleneWatchServer.exe` (`CGO_ENABLED=0`), with verbatim notices in `licenses/Go-and-sqlite-LICENSE.txt` (section 14 below).
 - **Qt 6.12.0, LGPLv3:** `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Network.dll`, and the plugins `platforms/qwindows.dll`, `platforms/qoffscreen.dll`, `styles/qmodernwindowsstyle.dll`, `imageformats/qgif.dll`, `qico.dll`, `qjpeg.dll`, `tls/qschannelbackend.dll`, unmodified from the Qt installation and dynamically linked, so a user can replace them with compatible builds.
   - License texts: `licenses/Qt-LICENSE.txt`, Qt's statement with the LGPLv3 and the GPLv3 it supplements.
   - The third-party code inside those DLLs (zlib, PCRE2, HarfBuzz, FreeType, libpng, libjpeg-turbo, double-conversion and others): `licenses/Qt-third-party-notices.txt`, generated from the Qt documentation by `packaging/make_qt_notices.ps1`.
@@ -198,5 +199,13 @@ When proposing or introducing any new third-party dependency into SeleneWatch:
 ### 13. Star-field solvers (optional, installed by the observer)
 
 - [ASTAP](https://www.hnsky.org/astap.htm) by Han Kleijn. Tested with the Windows CLI 2026.09.01 (MPL-2.0) and D50 star database.
+
+### 14. Go Standard Library & `modernc.org/sqlite` (Collaboration Server, Feature-93)
+
+- **Component:** Compiled into the standalone Go executable `SeleneWatchServer.exe` (and local dev tool `SeleneWatchTestNode.exe`, not shipped in release packages) with `CGO_ENABLED=0`.
+- **Versions:** Go 1.27.5 (`windows/amd64`, [go.dev](https://go.dev/)) and `modernc.org/sqlite` v1.64.0 ([pkg.go.dev/modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite)), translating SQLite C sources dedicated to the public domain.
+- **License:** BSD-3-Clause (Go runtime/stdlib and `modernc.org/sqlite`) + Public Domain (SQLite). Compatible with BSD-2-Clause.
+- **Obligations:** Preserve copyright and BSD-3-Clause notices alongside binary distributions in `licenses/Go-and-sqlite-LICENSE.txt` (`packaging/licenses/Go-and-sqlite-LICENSE.txt`). All original SeleneWatch Go code under `server/` remains BSD-2-Clause.
+- **Optional external tunnel:** Users who want temporary public HTTPS access to a locally hosted watch group may optionally install Cloudflare's `cloudflared` separately on their `PATH`. SeleneWatch never bundles or downloads `cloudflared`.
 - [Watney Astrometry](https://github.com/Jusas/WatneyAstrometry/releases/tag/v2.0.1) by Jussi Saarivirta. Tested with the Windows x64 CLI 2.0.1 (Apache-2.0) and [Gaia2 quad database v3](https://github.com/Jusas/WatneyAstrometry/releases/tag/watneyqdb3), passes 00–07.
 - SeleneWatch runs the chosen executable as an independent local process. No solver code, binaries or catalogues are included. Install each program and its data under their own terms. Retain the supplied notices and Gaia data credits. Any future redistribution requires a separate review of the software, catalogue terms, notices and corresponding source obligations.

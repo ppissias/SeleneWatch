@@ -14,6 +14,10 @@
 # own runtime (THIRD_PARTY_LICENSES.md).
 
 install(TARGETS SeleneWatch SeleneWatchCli RUNTIME DESTINATION .)
+if(SELENEWATCH_GO AND DEFINED SELENEWATCH_SERVER_EXE)
+    install(PROGRAMS "${SELENEWATCH_SERVER_EXE}" DESTINATION .)
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/Go-and-sqlite-LICENSE.txt" DESTINATION licenses)
+endif()
 if(EXISTS "${QT6_INSTALL_PREFIX}/plugins/platforms/qoffscreen.dll")
     install(FILES "${QT6_INSTALL_PREFIX}/plugins/platforms/qoffscreen.dll" DESTINATION platforms)
 endif()
