@@ -139,7 +139,7 @@ QSet<QString> CollabEvent::distinctSupportingSites() const
     for (auto it = checks.cbegin(); it != checks.cend(); ++it)
     {
         if (reportingStations.contains(it.key())) continue;
-        if (it.value().outcome != QStringLiteral("positive_recovered")) continue;
+        if (it.value().result != QStringLiteral("supporting_signal")) continue;
         const QString s = it.value().siteGroup.trimmed().toLower();
         if (!s.isEmpty()) sites.insert(s);
         else if (!it.key().isEmpty()) sites.insert(QStringLiteral("station:") + it.key());
@@ -155,7 +155,7 @@ int CollabEvent::effectivePositiveChecks() const
     for (auto it = checks.cbegin(); it != checks.cend(); ++it)
     {
         if (reportingStations.contains(it.key())) continue;
-        if (it.value().outcome == QStringLiteral("positive_recovered")) ++n;
+        if (it.value().result == QStringLiteral("supporting_signal")) ++n;
     }
     return n;
 }
@@ -168,7 +168,7 @@ int CollabEvent::effectiveNegativeChecks() const
     for (auto it = checks.cbegin(); it != checks.cend(); ++it)
     {
         if (reportingStations.contains(it.key())) continue;
-        if (it.value().outcome == QStringLiteral("negative_clear")) ++n;
+        if (it.value().result == QStringLiteral("checked_negative")) ++n;
     }
     return n;
 }
@@ -181,7 +181,9 @@ int CollabEvent::effectiveInconclusiveChecks() const
     for (auto it = checks.cbegin(); it != checks.cend(); ++it)
     {
         if (reportingStations.contains(it.key())) continue;
-        if (it.value().outcome == QStringLiteral("inconclusive")) ++n;
+        if (it.value().result == QStringLiteral("inconclusive")
+            || it.value().result == QStringLiteral("unable_to_check"))
+            ++n;
     }
     return n;
 }
@@ -360,11 +362,13 @@ CollabCheck parseCollabCheck(const QString& stationId, const QJsonObject& obj,
     c.nickname = obj.value(QStringLiteral("nickname")).toString();
     c.siteGroup = obj.value(QStringLiteral("site_group")).toString();
     c.eventId = obj.value(QStringLiteral("event_id")).toString();
-    c.outcome = obj.value(QStringLiteral("outcome")).toString();
+    c.result = obj.value(QStringLiteral("result")).toString();
     c.peakSigma = obj.value(QStringLiteral("peak_sigma")).toDouble();
-    c.captureUtc = obj.value(QStringLiteral("capture_utc")).toString();
-    c.measuredUtc = obj.value(QStringLiteral("measured_utc")).toString();
-    c.positionErrorKm = obj.value(QStringLiteral("position_error_km")).toDouble();
+    c.limitSigma = obj.value(QStringLiteral("limit_sigma")).toDouble();
+    c.controlMaxSigma = obj.value(QStringLiteral("control_max_sigma")).toDouble();
+    c.captureUtc = obj.value(QStringLiteral("peak_utc")).toString(obj.value(QStringLiteral("capture_utc")).toString());
+    c.measuredUtc = obj.value(QStringLiteral("checked_end_utc")).toString(obj.value(QStringLiteral("measured_utc")).toString());
+    c.positionErrorKm = obj.value(QStringLiteral("offset_km")).toDouble(obj.value(QStringLiteral("position_error_km")).toDouble());
     c.reason = obj.value(QStringLiteral("reason")).toString();
     if (c.nickname.isEmpty() || c.siteGroup.isEmpty())
     {
@@ -488,12 +492,13 @@ QJsonObject buildCollabCheckJson(const CollabCheck& check)
     QJsonObject obj{
         {QStringLiteral("type"), QStringLiteral("check")},
         {QStringLiteral("event_id"), check.eventId},
-        {QStringLiteral("outcome"), check.outcome},
+        {QStringLiteral("result"), check.result},
     };
     if (check.peakSigma > 0.0) obj.insert(QStringLiteral("peak_sigma"), check.peakSigma);
-    if (!check.captureUtc.isEmpty()) obj.insert(QStringLiteral("capture_utc"), check.captureUtc);
-    if (!check.measuredUtc.isEmpty()) obj.insert(QStringLiteral("measured_utc"), check.measuredUtc);
-    if (check.positionErrorKm > 0.0) obj.insert(QStringLiteral("position_error_km"), check.positionErrorKm);
+    if (check.limitSigma > 0.0) obj.insert(QStringLiteral("limit_sigma"), check.limitSigma);
+    if (check.controlMaxSigma > 0.0) obj.insert(QStringLiteral("control_max_sigma"), check.controlMaxSigma);
+    if (!check.captureUtc.isEmpty()) obj.insert(QStringLiteral("peak_utc"), check.captureUtc);
+    if (check.positionErrorKm > 0.0) obj.insert(QStringLiteral("offset_km"), check.positionErrorKm);
     if (!check.reason.isEmpty()) obj.insert(QStringLiteral("reason"), check.reason);
     return obj;
 }

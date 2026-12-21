@@ -849,12 +849,13 @@ void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
                 }
             }
             QString summary;
-            if (c.outcome == QStringLiteral("positive_recovered"))
-                summary = QStringLiteral("Recovered faint signal on ev#%1 (%2σ)").arg(evId).arg(c.peakSigma, 0, 'f', 1);
-            else if (c.outcome == QStringLiteral("negative_clear"))
-                summary = QStringLiteral("Checked ev#%1: negative (background clear)").arg(evId);
+            if (c.result == QStringLiteral("supporting_signal"))
+                summary = QStringLiteral("Supporting signal recovered on ev#%1 (%2σ)").arg(evId).arg(c.peakSigma, 0, 'f', 1);
+            else if (c.result == QStringLiteral("checked_negative"))
+                summary = QStringLiteral("Checked ev#%1: negative (peak %2σ < limit)").arg(evId).arg(c.peakSigma, 0, 'f', 1);
             else
-                summary = QStringLiteral("Checked ev#%1: inconclusive (%2)").arg(evId, c.reason);
+                summary = QStringLiteral("Checked ev#%1: %2%3")
+                    .arg(evId, c.result, c.reason.isEmpty() ? QString() : QStringLiteral(" (") + c.reason + QLatin1Char(')'));
             pushActivity(QStringLiteral("check"), c.nickname, summary, evId);
             emit eventUpdated(evId, false);
         }

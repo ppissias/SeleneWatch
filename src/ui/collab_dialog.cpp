@@ -463,7 +463,7 @@ QWidget* CollabDialog::buildServerTab()
     lay->addWidget(cfgGroup);
 
     // 2. Invites & Pending Join Approvals.
-    auto* invGroup = new QGroupBox(QStringLiteral("Single-Use Invites & Pending Approvals"), page);
+    auto* invGroup = new QGroupBox(QStringLiteral("Single-Use Invites && Pending Approvals"), page);
     auto* invLayout = new QVBoxLayout(invGroup);
     auto* invBar = new QHBoxLayout;
     inviteLabelEdit_ = new QLineEdit(invGroup);
@@ -1293,13 +1293,17 @@ void CollabDialog::refreshEventDetail()
             const CollabCheck& c = it.value();
             const bool superseded = repStations.contains(c.stationId);
             QString extra;
-            if (c.outcome == QStringLiteral("positive_recovered"))
-                extra = QStringLiteral(" (%1σ recovered)").arg(c.peakSigma, 0, 'f', 1);
+            if (c.result == QStringLiteral("supporting_signal"))
+                extra = QStringLiteral(" (%1σ recovered, control max %2σ)")
+                    .arg(c.peakSigma, 0, 'f', 1).arg(c.controlMaxSigma, 0, 'f', 1);
+            else if (c.result == QStringLiteral("checked_negative"))
+                extra = QStringLiteral(" (peak %1σ, limit %2σ)")
+                    .arg(c.peakSigma, 0, 'f', 1).arg(c.limitSigma > 0.0 ? c.limitSigma : 4.3, 0, 'f', 1);
             else if (!c.reason.isEmpty())
                 extra = QStringLiteral(" (%1)").arg(c.reason.toHtmlEscaped());
             html += QStringLiteral("<li><b>%1</b> (%2) — <code>%3</code>%4%5</li>")
                 .arg(c.nickname.toHtmlEscaped(), c.siteGroup.toHtmlEscaped(),
-                    c.outcome.toHtmlEscaped(), extra,
+                    c.result.toHtmlEscaped(), extra,
                     superseded ? QStringLiteral(" <i>[superseded by station's own report]</i>") : QString());
         }
         html += QStringLiteral("</ul>");
@@ -1425,14 +1429,31 @@ void CollabDialog::refreshTestNodesTable()
     for (int i = 0; i < nodes.size(); ++i)
     {
         const CollabTestNodeStatus& n = nodes[i];
+        auto prettyConn = [](const QString& raw, bool paused) {
+            if (paused) return QStringLiteral("Paused");
+            if (raw == QStringLiteral("LONG_POLLING") || raw == QStringLiteral("ONLINE_POLLING")
+                || raw == QStringLiteral("LIVE"))
+                return QStringLiteral("● Live");
+            if (raw == QStringLiteral("WAITING_APPROVAL")) return QStringLiteral("Waiting");
+            if (raw == QStringLiteral("REVOKED")) return QStringLiteral("Revoked");
+            return raw;
+        };
+        auto prettyObs = [](const QString& raw) {
+            if (raw == QStringLiteral("IDLE_MONITORING")) return QStringLiteral("Monitoring");
+            if (raw == QStringLiteral("FOLLOWING")) return QStringLiteral("Following");
+            if (raw == QStringLiteral("LOCAL_SOLVING")) return QStringLiteral("Solving…");
+            if (raw == QStringLiteral("RECOVERY_CHECK")) return QStringLiteral("Checking…");
+            return raw;
+        };
         testNodesTable_->setItem(i, 0, new QTableWidgetItem(n.nickname));
         testNodesTable_->setItem(i, 1, new QTableWidgetItem(n.siteGroup));
         testNodesTable_->setItem(i, 2, new QTableWidgetItem(collabRoleToString(n.role)));
-        auto* connItem = new QTableWidgetItem(n.netPaused ? QStringLiteral("PAUSED") : n.connState);
+        const QString connText = prettyConn(n.connState, n.netPaused);
+        auto* connItem = new QTableWidgetItem(connText);
         if (n.netPaused) connItem->setForeground(tierForeground(CollabEventTier::CoLocatedOnly, theme_));
-        else if (n.connState == QStringLiteral("LIVE")) connItem->setForeground(tierForeground(CollabEventTier::ConfirmedMultiSite, theme_));
+        else if (connText.startsWith(QStringLiteral("●"))) connItem->setForeground(tierForeground(CollabEventTier::ConfirmedMultiSite, theme_));
         testNodesTable_->setItem(i, 3, connItem);
-        testNodesTable_->setItem(i, 4, new QTableWidgetItem(n.obsState));
+        testNodesTable_->setItem(i, 4, new QTableWidgetItem(prettyObs(n.obsState)));
         testNodesTable_->setItem(i, 5, new QTableWidgetItem(QString::number(n.holds)));
         testNodesTable_->setItem(i, 6, new QTableWidgetItem(QStringLiteral("%1/%2").arg(n.reportsSent).arg(n.checksSent)));
         testNodesTable_->setItem(i, 7, new QTableWidgetItem(n.lastNote));

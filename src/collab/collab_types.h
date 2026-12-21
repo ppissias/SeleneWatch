@@ -143,8 +143,10 @@ struct CollabCheck
     QString nickname;
     QString siteGroup;
     QString eventId;
-    QString outcome; // "positive_recovered", "negative_clear", "inconclusive"
+    QString result; // "supporting_signal", "checked_negative", "inconclusive", "unable_to_check"
     double peakSigma{0.0};
+    double limitSigma{0.0};
+    double controlMaxSigma{0.0};
     QString captureUtc;
     QString measuredUtc;
     double positionErrorKm{0.0};
