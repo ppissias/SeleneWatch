@@ -352,7 +352,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 
 ## Feature-93 — Watch lunar flashes together
 
-**Draft, 20 December 2026.** Share a flash candidate with a private group and see live feedback from the other observers.
+**Draft, 20 December 2026 (revised 21 December 2026).** Share a flash candidate with a private group and see live feedback from the other observers.
 
 ### The two use cases
 
@@ -363,13 +363,13 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 
 | Message | What it means |
 | --- | --- |
-| **Notice** | “I detected something at this time. Keep about three seconds of frames around it.” |
-| **Report** | “I've located the flash on the Moon. Here are the time, lunar coordinates and measurements.” |
+| **Notice** | “I detected something at this time. Keep about three seconds of frames around it.” (An optional **notice cancellation** lets partners release that hold early if the local solve fails or the trigger is rejected.) |
+| **Report** | “I've located the flash on the Moon. Here are the time, duration, lunar coordinates and measurements.” |
 | **Check** | “I examined my frames for this event. Here's what I found.” |
 
 ### What happens when five people detect the same flash?
 
-Each observer sends one solved report. The server compares the capture times and lunar positions and gives the matching reports **one shared event ID**.
+Each observer sends one solved report. The server compares the capture intervals and lunar positions and gives the matching reports **one shared event ID**.
 
 ```text
 Observer A ── Report ──┐
@@ -385,47 +385,61 @@ If only three detectors fired, the other two observers could check their frames.
 
 > **Event #1042 · 21:14:08 UTC**
 >
-> 🟢 3 independent detections
+> 🟢 3 independent detections (3 separate sites)
 >
 > 🟡 1 supporting signal
 >
-> 🔵 1 checked negative
+> 🔵 1 checked — nothing above local limit (4.4σ)
 
-A **checked negative** means the station examined usable frames covering the time and place and found no significant signal. Include the measured noise and detection limit. If a station couldn't check, show why. If it stayed silent, show **No reply**. A match deserves review. A negative check never marks a recording false or deletes it.
+A **checked negative** means the station examined usable, continuous frames covering the configured search window (for example ±1 s around the reported time and the reported position box) and saw no PSF-like brightening above its local noise and empirical detection limit. It cannot prove a flash was absent — a smaller aperture, readout dead time, thin haze, worse seeing or a partner's clock or solve offset can all hide a real flash — so label it neutrally (e.g. **Checked — nothing above local limit**) rather than rejecting the event. Alongside optional coarse optics (`aperture_mm`) and `exposure_ms`, it separates “actively watched this spot with nothing found” from “didn't check” and helps prioritise morning review. If a station couldn't check, show why. If it stayed silent, show **No reply**. A match deserves review. A negative check never marks a recording false or deletes it.
 
 ### Start a watch
 
-Create a group with a closing time. Each observer joins with a single-use invitation and host approval, chooses a nickname and selects **Follow only**, **Compare my detections** or **Recover supporting evidence**. Make sharing reports, provisional times and check results explicit choices. Show who is online, ready to report or accepting early notices, with report counts per station.
+Create a group with a closing time. Each observer joins with a single-use invitation and host approval confirmed with a short matching verification code, chooses a nickname, declares whether their station is at a separate site or co-located with another group instrument (without revealing exact coordinates, so two scopes metres apart do not mistake a shared satellite glint for parallax-confirmed independence), and selects **Follow only**, **Compare my detections** or **Recover supporting evidence**. Make sharing reports, provisional times and check results explicit choices. Show who is online, ready to report or accepting early notices, with report counts per station.
 
-At the intended exposure, settle guiding if used, check the PC clock against NTP and solve the Moon. Verify the map after Monitoring starts. Track shift and rotation against the solved reference. Re-solve when alignment becomes unreliable. Offer automatic SkySolver fallback for difficult earthshine with separate upload consent. Use the geometry and timing uncertainty of the actual exposure. An approximate map can guide a search. A published position or negative requires a verified fit.
+At the intended exposure, settle guiding if used, check the PC clock against NTP and solve the Moon. Where earthshine is too faint or glare-heavy for an initial local solve, allow solving once at a short sunlit-crescent exposure in Preview before stepping up exposure without moving the mount. Verify the map after Monitoring starts. Track shift and rotation against the solved reference, and recompute the topocentric lunar ephemeris (`computeLunarEphemeris`) at each flash's UTC rather than reusing a static `LunarView` across a multi-hour watch — diurnal libration shifts the apparent centre by up to ~1° (~30 km) over several hours. Re-solve when alignment becomes unreliable. Offer automatic SkySolver fallback for difficult earthshine with separate upload consent. Use the geometry and timing uncertainty of the actual exposure. An approximate map can guide a search. A published position or negative requires a verified fit.
 
 ### How the stations and server coordinate
 
-**Before the solve**, a notice carries the station's observation ID, capture UTC, timing uncertainty and expiry. Recovery stations hold the relevant frames from up to 30 seconds of rolling history. Overlapping notices share frames. The solved report reuses the observation ID and adds verified coordinates, uncertainties and measurements. It also works without a prior notice.
+**Before the solve (hybrid RAM ring + disk-spilled scratch holds).** Keep SeleneWatch's existing **5–10 second RAM ring buffer** for continuous pre-notice history — avoiding both multi-gigabyte RAM pressure and continuous all-night SSD writes. A `notice` carries the station's observation ID, capture UTC, exposure, timing uncertainty and expiry, reaching partners in ~1–3 seconds. When a recovery station receives a notice, it **spills just the ~3-second window around `capture_utc`** (about 110–370 MB) onto disk in a dedicated scratch folder (`collab_cache/`, completely outside `events/`) using `SerWriter`/`SerReader` plus a small metadata sidecar holding hardware `frameIndex`, dropped-frame gaps and stabilizer shifts, then immediately frees RAM. Index holds by **UTC span** with ref-counted lease owners so overlapping notices share one scratch hold and any matching report arriving first (for instance when B solves before A) can inspect those frames. If the local solve fails or the trigger is rejected, send `notice_cancel` so partners can delete the scratch hold early. A solved `report` reuses the observation ID and adds verified coordinates, duration, uncertainties and measurements; it also works without a prior notice against the live RAM ring or an active continuous `Record` file on disk.
 
-**At the server**, process each report in a single write transaction. Ignore retries by station and observation ID. Join an existing event only if exposure intervals and lunar positions agree with every independent report in it, within bounded uncertainties. Otherwise create a new event. Keep simultaneous flashes at different locations separate. Flag ambiguous matches for review.
+**At the server**, process each report in a single write transaction. Ignore retries by station and observation ID. Match two independent reports when their exposure/duration intervals (using a pragmatic amateur tolerance of **±0.5 s to ±1.0 s** when camera latency is uncalibrated, while always displaying the actual measured Δt) and lunar position error regions agree within bounded limits. Join an existing event only if the report agrees with every independent report already in it; otherwise create a new event. Because pairwise agreement is not transitive, define a deterministic tie-breaker when a report matches multiple events (e.g. closest in time/position, never blindly merging cliques) and return/emit optional `related_event_ids` and an ambiguity flag so clients can flag it for review and avoid running duplicate recovery searches on overlapping events. Keep simultaneous flashes at different locations separate.
 
-**At each station**, check local detections first. If a local trigger is still being solved, reuse its frames and wait briefly for its position. Recovery stations run at most one prompted search per event, measuring brightness against the local background. Save the original frames for a supporting signal. Attach the check to the shared event ID. A check never starts another check. If an independent report arrives later from that station, keep both records and count the station once as independent. Chime at most once per event.
+**At each station (preventing sub-threshold false positives).** Check local detections first. If a local trigger is still being solved, reuse its frames and wait briefly for its position. Recovery stations run at most one prompted search per event, protecting against false confirmations with four checks:
+
+1. **PSF-matched spot scoring.** Reuse `fitSpot` ([flash_match.cpp](src/detection/flash_match.cpp)) rather than single-pixel peak ADU: it fits 2D Gaussian spots (FWHM 2–4 px), projects out local background slopes and sub-pixel shift derivatives (suppressing crater-rim seeing jitter), and rejects 1-pixel cosmic rays and hot pixels.
+2. **Trials-corrected threshold.** Scale the required significance threshold automatically to the effective number of independent PSF × frame trials (`trials_tested`) in the configured space–time search box for a fixed per-check false-alarm target (for example α = 0.5%: roughly 3.3σ for a tight box, 4.0σ for a medium box, and 4.5σ for a wide ±1 s window).
+3. **Empirical off-time control windows.** Run the exact same scorer and spatial box on 5–10 non-overlapping control windows right before and after the target time window inside the same held clip. Require a `supporting_signal` to beat both the theoretical trials-corrected floor and the worst control window by a clear margin (for example ≥1.3× `control_max_sigma`). If boiling seeing or crater-rim shimmer spikes the control windows too, report `inconclusive` (or raise the empirical detection limit) instead of reporting a false signal.
+4. **Physical sanity checks.** Reject spots pinned to a fixed sensor pixel when the Moon drifted by ≥2 px across the clip, and include the recovered signal's own `peak_utc`, `offset_km` and `trials_tested` in the `check` message.
+
+For a qualifying `supporting_signal`, promote those lossless scratch frames (with their sidecar's frame indices, gaps and timestamps) into an immutable local clip folder (`event.txt` + `complete: yes`). Attach the check to the shared event ID and delete the temporary scratch files. A check never starts another check. If an independent report arrives later from that station, keep both records and count the station once as independent. Chime at most once per event.
 
 ### What the group needs
 
-**Host on this computer.** Bundle a separate `SeleneWatchServer.exe` with SeleneWatch. When the organiser clicks **Create group**, SeleneWatch starts the server in the background on localhost, waits for it to be ready and starts a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) for the pilot. It then creates the group, generates invitations and joins as an ordinary participant. The temporary HTTPS address is public, so every observer still needs approval. No router port forwarding is required. When the group closes, stop only the processes SeleneWatch started.
+**Host on this computer.** Bundle a separate `SeleneWatchServer.exe` with SeleneWatch. When the organiser clicks **Create group**, SeleneWatch starts the server in the background on localhost, waits for it to be ready and, if configured, launches an optional user-installed `cloudflared` ([Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)) for ad-hoc pilot tests (detected by path like FFmpeg, ASTAP or Watney rather than inflating the installer with a ~40 MB binary and its security updates). It then creates the group, generates invitations and joins as an ordinary participant. The temporary HTTPS address is public, so every observer still needs verified host approval. No router port forwarding is required. Keep server long-poll timeouts well below Cloudflare's ~100 s HTTP read timeout (for example **25–30 s**) to avoid `524` errors. Note that Quick Tunnel URLs are ephemeral — restarting `cloudflared` or putting the host laptop to sleep drops the group URL — so Quick Tunnel is for short ad-hoc pilots while a small always-on club or VPS host is recommended for multi-hour group watches. When the group closes, stop only the processes SeleneWatch started.
 
 **Join an existing server.** The same server can run independently on a club or cloud host without the desktop application. It keeps group data in [SQLite](https://www.sqlite.org/whentouse.html) and needs no access to cameras, mounts or recordings. If the server or tunnel fails, show the connection loss and continue local detection and recording.
 
-**Implementation proposal.** Keep the server and its tests under `server/` in this repository. Evaluate Go first for a portable standalone service, with C++ and Qt Network as the alternative. Keep the desktop client in C++ and Qt. Check licensing and redistribution terms before bundling `cloudflared` or any new dependencies.
+**Implementation proposal.** Keep the server and its tests under `server/` in this repository. Evaluate Go first with pure-Go SQLite (such as `modernc.org/sqlite` to avoid MinGW/CGO on Windows) for a portable standalone service, with C++ and Qt Network as the alternative. Keep the desktop client in C++ and Qt. Check licensing and redistribution terms before adding any new dependencies (`cloudflared` is Apache-2.0, compatible with BSD-2-Clause, if ever distributed separately).
 
-Document a versioned JSON protocol so other programs can join. Clients post messages and keep one [long poll](https://www.rfc-editor.org/rfc/rfc6202.html) open for updates after their last sequence number. Resume there after a disconnect. Consider MQTT if measured delays or scale justify a broker.
+Document a versioned JSON protocol so other programs can join. Clients post messages and keep one [long poll](https://www.rfc-editor.org/rfc/rfc6202.html) open (25–30 s server wait) for updates after their last sequence number. Resume there after a disconnect. Consider MQTT if measured delays or scale justify a broker.
 
 The host can read group data. Check membership and permissions on every request. Expire notices promptly and purge membership, presence and comparison records after the stated review period. Keep raw video, exact site and camera identifiers local. Exclude test data and replay.
 
-**Protect capture.** Hold provisional frames only in RAM for up to two minutes from first receipt. Release them if the report never comes, even offline. Limit bytes, requests per sender, total pending work and supporting writes. Under load fall back to comparing detections. Keep ordinary clip lengths, timestamps, gaps and the candidate journal intact.
+**Protect capture.** Run scratch disk writes on a separate, lower-priority queue strictly behind `EventWriter` and `RecordingWriter` so a partner's notice can never delay local evidence or continuous recording. Honour **Disk reserve**, enforce a hard scratch cache cap (for example 2 GB), per-partner rate limits, total pending work caps and supporting-clip write quotas. Expire and delete scratch holds automatically after at most two minutes from receipt (even offline) and clean up any leftover `collab_cache/` files on startup without ever touching `events/`. Under load fall back to comparing detections. Keep ordinary clip lengths, timestamps, gaps and the candidate journal intact.
 
-**Pilot checks.** Replay a five-station flash, two simultaneous flashes at different locations and a weak signal with a delayed solve. Test retries, outages and floods. Measure missed signals, accidental matches, false support and resource use before setting thresholds. [Earlier design notes and test cases](https://github.com/ppissias/SeleneWatch/blob/c08a630b52e9e2ddf2065b70a4e2599e47a6db2a/features.md#feature-93--watch-lunar-flashes-together) record the options considered.
+### Suggested implementation phases
+
+1. **Phase 0 — Earthshine solving & diurnal-libration tracking (standalone value).** Validate and improve offline earthshine lunar solving (including the short sunlit-exposure anchor option) and libration-aware shift/rotation tracking on real recordings. Improves Lunar Atlas and flash worksheets immediately even offline.
+2. **Phase 1 — Open v1 protocol, standalone server & independent comparison.** Build `server/` + `report`-only path (**Follow only** and **Compare my detections**) + an independent Python test client. Delivers Use Case 1 with zero scratch-hold or sub-threshold calibration risk and validates the protocol with colleagues.
+3. **Phase 2 — Hosting ergonomics.** Add one-click local `SeleneWatchServer` launch + optional external `cloudflared` integration (or club host setup).
+4. **Phase 3 — Live sub-threshold recovery.** Add `notice` / `notice_cancel`, disk-spilled scratch holds with metadata sidecars, `fitSpot` + trials-corrected + off-time control-window `check` photometry, and supporting-clip promotion.
+
+**Pilot checks.** Replay a five-station flash, two simultaneous flashes at different locations and a weak signal with a delayed solve. Test retries, outages, disk-reserve limits and notice floods. Measure missed signals, accidental matches, false support (including empirical control-window rejection) and CPU/disk/RAM use before setting thresholds. [Earlier design notes and test cases](https://github.com/ppissias/SeleneWatch/blob/c08a630b52e9e2ddf2065b70a4e2599e47a6db2a/features.md#feature-93--watch-lunar-flashes-together) record the options considered.
 
 ### Open JSON protocol and services
 
-**Proposed v1 for review.** Any detector that speaks HTTPS and JSON could join a private group. A first integration could publish solved reports alone. A viewer could just read updates. Early notices and recovery are optional. The server manages membership, delivery and event grouping. Each detector owns its measurements and recordings.
+**Proposed v1 for review.** Any detector that speaks HTTPS and JSON could join a private group. A first integration could publish solved reports alone. A viewer could just read updates. Early notices and recovery are optional. Clients must ignore unknown JSON fields so optional v1.x fields can be added without breaking older clients. The server manages membership, delivery and event grouping. Each detector owns its measurements and recordings.
 
 #### Services
 
@@ -434,20 +448,20 @@ Paths below start with `/v1`. The organiser uses a separate host credential. Sta
 | Service | Request | Result |
 | --- | --- | --- |
 | Host a watch | `POST /groups`, then `POST /groups/{id}/invites` | Set the closing time and issue one expiring, single-use invitation per station. |
-| Join | `POST /joins` | Submit the invitation, nickname and capabilities in the body. Receive a pending credential limited to polling `GET /join` for approval. |
-| Manage access | `GET /groups/{id}/joins`, `POST /joins/{id}/approve`, `DELETE /groups/{id}/members/{station}` | The host reviews requests, grants permissions or revokes access. Once approved, the joining client receives its station ID and token through `GET /join`. |
-| Show who's observing | `PUT /presence` | Refresh the station's status and willingness to receive notices. An expired heartbeat marks it offline. |
-| Exchange observations | `POST /messages` | Send one notice, report or check. The server acknowledges it and returns the event ID for a solved report. |
-| Join or catch up on the feed | `GET /snapshot` | Return the current roster, active notices, events and a cursor marking the last included update. |
-| Follow the group | `GET /updates?after=41` | Wait for authorised presence, notice and event updates. Return a batch and the next cursor, even when the wait times out. |
+| Join | `POST /joins` | Submit the invitation, nickname, coarse site independence (`site_group`) and capabilities in the body. Receive a short verification code and a pending credential limited to polling `GET /join` for approval. |
+| Manage access | `GET /groups/{id}/joins`, `POST /joins/{id}/approve`, `DELETE /groups/{id}/members/{station}` | The host confirms the verification code out-of-band, reviews requests, grants permissions or revokes access. Once approved, the joining client receives its station ID and token through `GET /join`. |
+| Show who's observing | `PUT /presence` | Refresh the station's status, willingness to receive notices and optional coarse optics (`aperture_mm`). An expired heartbeat marks it offline. |
+| Exchange observations | `POST /messages` | Send one notice, notice cancellation, report or check. The server acknowledges it and returns `event_id` (plus optional `related_event_ids`) for a solved report. |
+| Join or catch up on the feed | `GET /snapshot` | In one SQLite read transaction, return the current roster, active notices, events and the exact cursor marking the last included update. |
+| Follow the group | `GET /updates?after=41` | Wait (up to 25–30 s, safe under reverse-proxy timeouts) for authorised presence, notice and event updates. Return a batch and the next cursor, even when the wait times out. |
 
 Use `Authorization: Bearer <token>` over HTTPS once a credential has been issued. Keep credentials out of URLs and logs. Check group membership and permissions on every request, including delivery after a wait. Enforce size and rate limits. Only approved stations with the relevant permission may read or publish group messages.
 
 #### Three worked exchanges
 
-All times, measurements and thresholds below are illustrative. Each station posts its own messages to `/v1/messages`. The server identifies the sender from its credential and delivers updates through `/v1/updates`. An **observation ID** follows one station's detection from notice to report. An **event ID** links everyone's evidence.
+All times, measurements and thresholds below are illustrative. Each station posts its own messages to `/v1/messages`. The server identifies the sender from its credential and delivers updates through `/v1/updates`, adding `station_id` and (for reports) the assigned `event_id` in the update envelope. An **observation ID** follows one station's detection from notice to report or cancellation. An **event ID** links everyone's evidence.
 
-##### 1. Early notice, solved report and a checked negative
+##### 1. Early notice, disk-spilled hold, solved report and a checked negative
 
 **A detects a bright frame.** While its solver runs, A sends this notice.
 
@@ -456,23 +470,28 @@ All times, measurements and thresholds below are illustrative. Each station post
   "type": "notice",
   "observation_id": "a-17",
   "capture_utc": "2026-12-20T21:14:08.342Z",
-  "time_error_ms": 12,
+  "exposure_ms": 20,
+  "time_error_ms": 50,
   "expires_utc": "2026-12-20T21:16:08.342Z"
 }
 ```
 
-**B and C receive the notice.** B has opted into recovery. It holds about three seconds of original frames around 21:14:08.342 UTC in RAM. C only compares its own detections, so it reserves nothing. Neither station knows where to look yet.
+*(If A's solve fails or A rejects the trigger as an artifact, A posts `{"type": "notice_cancel", "observation_id": "a-17", "reason": "solve_failed"}` so partners can drop their scratch holds immediately.)*
 
-**Forty seconds later**, the flash has aged out of B's 30-second rolling history, but the held frames are still available. A sends its solved report using the same `a-17` ID and capture time.
+**B and C receive the notice.** B has opted into recovery. It spills about three seconds of original frames around 21:14:08.342 UTC from its live RAM ring into `collab_cache/` (with a small metadata sidecar of frame indices, drops and stabilizer shifts) and frees RAM immediately. C only compares its own detections, so it writes nothing. Neither station knows where to look yet.
+
+**Forty seconds later**, the flash has long aged out of B's 5–10 s RAM ring, but the scratch SER on disk is still available. A sends its solved report using the same `a-17` ID.
 
 ```json
 {
   "type": "report",
   "observation_id": "a-17",
   "capture_utc": "2026-12-20T21:14:08.342Z",
-  "time_basis": "exposure_midpoint",
+  "time_basis": "host_arrival_estimated",
   "exposure_ms": 20,
-  "time_error_ms": 12,
+  "duration_ms": 40,
+  "frame_count": 2,
+  "time_error_ms": 50,
   "latitude_deg": 18.42,
   "longitude_deg": -23.15,
   "position_error_km": 6,
@@ -480,34 +499,45 @@ All times, measurements and thresholds below are illustrative. Each station post
 }
 ```
 
-**The server replies to A** with `{"event_id":"1042"}` and distributes the report. C finds no matching trigger. B maps A's coordinates onto its held frames, verifies coverage and measures a peak excess of 8 counts against a detection limit of 25. B sends the following check and releases its hold.
+**The server replies to A** with `{"event_id":"1042"}` and distributes the report (with `"event_id": "1042"` in the update envelope). C finds no matching trigger. B maps A's coordinates onto its scratch SER frames, verifies continuous coverage over its configured ±1 s window (`dropped_frames_in_window: 0`), runs `fitSpot` over the search box and off-time control windows, and finds no PSF-like brightening above its empirical 4.5σ limit (best score 2.0σ; worst control window 2.6σ). B posts this check and deletes the temporary scratch files.
 
 ```json
 {
   "type": "check",
   "event_id": "1042",
   "result": "checked_negative",
-  "valid_frames": 3,
-  "peak_excess_adu": 8,
+  "checked_start_utc": "2026-12-20T21:14:07.342Z",
+  "checked_end_utc": "2026-12-20T21:14:09.342Z",
+  "valid_frames": 60,
+  "dropped_frames_in_window": 0,
+  "exposure_ms": 33,
+  "search_radius_km": 10,
+  "trials_tested": 1480,
+  "peak_sigma": 2.0,
+  "limit_sigma": 4.5,
+  "control_max_sigma": 2.6,
+  "peak_excess_adu": 10,
   "noise_adu": 5,
-  "detection_limit_adu": 25
+  "detection_limit_adu": 23,
+  "aperture_mm": 203
 }
 ```
 
-**A receives B's check** on event 1042. C's lack of a trigger adds no negative vote. A keeps its original clip. If A's report had never arrived, B's hold would have expired without a check.
+**A receives B's check** on event 1042. C's lack of a trigger adds no negative vote. A keeps its original clip. If A's report had never arrived, B's scratch hold would have expired and been deleted automatically without a check.
 
-> **Event #1042 · 1 independent detection · 1 checked negative**
+> **Event #1042 · 1 independent detection · 1 checked — nothing above local limit (4.5σ)**
 
 ##### 2. Five stations independently detect the same flash
 
-Assume a real flash reaches all five cameras. A sends an early notice. The other detectors have already triggered independently, even though their solves are still pending. Recovery stations reuse the frames in their local clips wherever possible.
+Assume a real 60 ms flash reaches all five cameras (at five separate sites). A sends an early notice. The other detectors have already triggered independently, even though their solves are still pending. Recovery stations reuse the frames in their local clips wherever possible; any non-triggering recovery station holding A's scratch span indexes it by UTC so it can inspect those frames immediately even if B's solved report arrives before A's.
 
 ```json
 {
   "type": "notice",
   "observation_id": "a-18",
   "capture_utc": "2026-12-20T21:32:10.100Z",
-  "time_error_ms": 8,
+  "exposure_ms": 20,
+  "time_error_ms": 40,
   "expires_utc": "2026-12-20T21:34:10.100Z"
 }
 ```
@@ -518,10 +548,12 @@ Assume a real flash reaches all five cameras. A sends an early notice. The other
 {
   "type": "report",
   "observation_id": "b-41",
-  "capture_utc": "2026-12-20T21:32:10.104Z",
-  "time_basis": "exposure_midpoint",
-  "exposure_ms": 20,
-  "time_error_ms": 8,
+  "capture_utc": "2026-12-20T21:32:10.118Z",
+  "time_basis": "host_arrival_estimated",
+  "exposure_ms": 33,
+  "duration_ms": 66,
+  "frame_count": 2,
+  "time_error_ms": 45,
   "latitude_deg": 12.31,
   "longitude_deg": -8.42,
   "position_error_km": 4,
@@ -529,21 +561,21 @@ Assume a real flash reaches all five cameras. A sends an early notice. The other
 }
 ```
 
-The server creates event 1043 for B. Each row below is a separate `report` in arrival order, using the same exposure and uncertainty fields as B. All five positions and exposure intervals agree within the example limits.
+The server creates event 1043 for B and delivers `{"station_id":"B","event_id":"1043","message":{...}}` to the group. Each row below is a separate `report` in arrival order, using the same schema as B. All five positions and exposure intervals agree within the example limits (and the UI displays the actual measured Δt spread of 29 ms).
 
-| Station | Observation ID | Capture UTC | Latitude | Longitude | Peak | Server reply |
-| --- | --- | --- | --- | --- | --- | --- |
-| B | `b-41` | 21:32:10.104 | 12.31° | −8.42° | 9.1σ | `{"event_id":"1043"}` |
-| A | `a-18` | 21:32:10.100 | 12.30° | −8.40° | 8.6σ | `{"event_id":"1043"}` |
-| D | `d-07` | 21:32:10.096 | 12.32° | −8.41° | 7.3σ | `{"event_id":"1043"}` |
-| E | `e-12` | 21:32:10.109 | 12.29° | −8.43° | 6.8σ | `{"event_id":"1043"}` |
-| C | `c-23` | 21:32:10.101 | 12.30° | −8.42° | 7.9σ | `{"event_id":"1043"}` |
+| Station | Observation ID | Capture UTC | Duration | Latitude | Longitude | Peak | Server reply |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| B | `b-41` | 21:32:10.118 | 66 ms (2 f) | 12.31° | −8.42° | 9.1σ | `{"event_id":"1043"}` |
+| A | `a-18` | 21:32:10.100 | 60 ms (3 f) | 12.30° | −8.40° | 8.6σ | `{"event_id":"1043"}` |
+| D | `d-07` | 21:32:10.096 | 40 ms (2 f) | 12.32° | −8.41° | 7.3σ | `{"event_id":"1043"}` |
+| E | `e-12` | 21:32:10.125 | 50 ms (1 f) | 12.29° | −8.43° | 6.8σ | `{"event_id":"1043"}` |
+| C | `c-23` | 21:32:10.109 | 60 ms (3 f) | 12.30° | −8.42° | 7.9σ | `{"event_id":"1043"}` |
 
 Everyone sees one card grow from one detection to five. No station sends a `check` for its own independent detection. If D retries after losing the reply, the server returns 1043 again and the count stays at five. The group can now review the flash together.
 
-> **Event #1043 · 5 independent detections · 0 prompted checks**
+> **Event #1043 · 5 independent detections (5 separate sites) · 0 prompted checks**
 
-##### 3. A solved report draws two positive checks below the normal threshold
+##### 3. A solved report draws two trials-calibrated supporting checks
 
 **A sends a report without a notice.** The server creates event 1044.
 
@@ -552,9 +584,11 @@ Everyone sees one card grow from one detection to five. No station sends a `chec
   "type": "report",
   "observation_id": "a-19",
   "capture_utc": "2026-12-20T22:06:51.240Z",
-  "time_basis": "exposure_midpoint",
+  "time_basis": "calibrated_midpoint",
   "exposure_ms": 20,
-  "time_error_ms": 10,
+  "duration_ms": 40,
+  "frame_count": 2,
+  "time_error_ms": 15,
   "latitude_deg": -6.21,
   "longitude_deg": 14.33,
   "position_error_km": 5,
@@ -562,9 +596,9 @@ Everyone sees one card grow from one detection to five. No station sends a `chec
 }
 ```
 
-**B and C receive the report eight seconds later.** Both still have the frames in memory. Neither detector reached its normal 6σ trigger threshold. Each station checks the reported time and position once, saves a short local clip and sends its measurement. For this example, both use a 3σ limit for the targeted check. The pilot must calibrate that limit against false alarms.
+**B and C receive the report four seconds later.** Both still have the frames in their 5–10 s RAM ring. Neither detector reached its normal 6σ blind trigger threshold. Each station runs `fitSpot` over its search box (here a tighter ±0.25 s window because both stations have calibrated timing, ~240 effective trials → 4.1σ theoretical floor) plus off-time control windows from the same clip. B scores 4.8σ against a worst control window of 2.6σ (ratio 1.85×); C scores 4.4σ against a worst control window of 2.4σ (ratio 1.83×). Both pass the sensor-fixed pixel check, save a short immutable local clip and post their measurements.
 
-**A receives both checks** in the next `GET /v1/updates?after=86` response. Each `message` below is the body the station posted. The server adds the station IDs and cursor. B measured 4.1σ (41 ÷ 10) and C measured 3.4σ (17 ÷ 5).
+**A receives both checks** in the next `GET /v1/updates?after=86` response. Each `message` below is the body the station posted; the server adds `station_id` and `next_cursor`.
 
 ```json
 {
@@ -575,10 +609,22 @@ Everyone sees one card grow from one detection to five. No station sends a `chec
         "type": "check",
         "event_id": "1044",
         "result": "supporting_signal",
-        "valid_frames": 4,
-        "peak_excess_adu": 41,
+        "checked_start_utc": "2026-12-20T22:06:50.990Z",
+        "checked_end_utc": "2026-12-20T22:06:51.490Z",
+        "peak_utc": "2026-12-20T22:06:51.252Z",
+        "offset_km": 3.2,
+        "valid_frames": 15,
+        "dropped_frames_in_window": 0,
+        "exposure_ms": 33,
+        "search_radius_km": 8,
+        "trials_tested": 240,
+        "peak_sigma": 4.8,
+        "limit_sigma": 4.1,
+        "control_max_sigma": 2.6,
+        "peak_excess_adu": 48,
         "noise_adu": 10,
-        "detection_limit_adu": 30
+        "detection_limit_adu": 41,
+        "aperture_mm": 150
       }
     },
     {
@@ -587,10 +633,22 @@ Everyone sees one card grow from one detection to five. No station sends a `chec
         "type": "check",
         "event_id": "1044",
         "result": "supporting_signal",
-        "valid_frames": 3,
-        "peak_excess_adu": 17,
+        "checked_start_utc": "2026-12-20T22:06:50.990Z",
+        "checked_end_utc": "2026-12-20T22:06:51.490Z",
+        "peak_utc": "2026-12-20T22:06:51.236Z",
+        "offset_km": 4.1,
+        "valid_frames": 25,
+        "dropped_frames_in_window": 0,
+        "exposure_ms": 20,
+        "search_radius_km": 8,
+        "trials_tested": 220,
+        "peak_sigma": 4.4,
+        "limit_sigma": 4.1,
+        "control_max_sigma": 2.4,
+        "peak_excess_adu": 22,
         "noise_adu": 5,
-        "detection_limit_adu": 15
+        "detection_limit_adu": 21,
+        "aperture_mm": 130
       }
     }
   ],
@@ -604,11 +662,11 @@ A updates the original card and resumes at `after=88`. Neither check starts a ne
 
 #### Reading the messages
 
-Use UTC with fractional seconds. The first example uses the estimated exposure midpoint, with a timing uncertainty of ±12 ms. Preserve original source times locally. Unknown timing errors cannot count as zero. Lunar latitude is north-positive and longitude east-positive from −180° to +180°. Position error is a surface radius. ADU values are local camera counts. Use `unable_to_check` when no measurement was possible and `inconclusive` when the result is unreliable. Include the reason.
+Use UTC with fractional seconds. State `time_basis` explicitly (`gps_midpoint`, `calibrated_midpoint`, or `host_arrival_estimated` when readout/USB latency is uncalibrated) alongside `exposure_ms`, `duration_ms`, `frame_count` and `time_error_ms`. Preserve original source times locally. Unknown timing errors cannot count as zero. Lunar latitude is north-positive and longitude east-positive from −180° to +180°. Position error is a surface radius. ADU values are local camera counts; `peak_sigma`, `limit_sigma`, `control_max_sigma`, `exposure_ms` and optional `aperture_mm` allow cross-station interpretation without comparing raw ADUs directly. Use `unable_to_check` when no measurement was possible and `inconclusive` when the result is unreliable (for example boiling seeing in the off-time control windows, glare, masking or dropped frames in the window). Include the reason. Clients ignore unknown JSON fields for forward compatibility within v1.
 
-**Retries and reconnects.** Keep observation IDs unique per station within the group. Deduplicate notices and reports separately by station, type and observation ID, and checks by station and event ID. Identical retries return the original acknowledgement. Conflicting reuse returns `409`. Save the cursor after processing the batch. If the cursor has expired, return `410` so the client can show the gap and request a fresh snapshot.
+**Retries and reconnects.** Keep observation IDs unique per station within the group. Deduplicate notices, notice cancellations and reports separately by station, type and observation ID, and checks by station and event ID. Identical retries return the original acknowledgement. Conflicting reuse returns `409`. Save the cursor after processing the batch. If the cursor has expired, return `410` so the client can show the gap and request a fresh snapshot.
 
-**For colleagues to review.** Can your detector supply the exposure timing and position errors above? Which fields would you need to interpret a negative check? Before freezing v1, publish JSON schemas and test these exchanges with an independent Python client and a simulated five-station watch.
+**For colleagues to review.** Can your detector supply the exposure/duration timing, `time_basis` and position errors above? Are the `checked_negative` fields (coverage span, dropped frames, `limit_sigma`, `control_max_sigma`, `exposure_ms` and optional `aperture_mm`) enough to interpret a non-detection from another telescope? Before freezing v1, publish JSON schemas and test these exchanges with an independent Python client and a simulated five-station watch.
 
 ## Ideas not yet proposed
 
