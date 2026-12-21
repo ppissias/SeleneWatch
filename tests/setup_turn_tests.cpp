@@ -112,6 +112,33 @@ private slots:
         QCOMPARE(f.script.aborted.load(),0);
     }
 
+    // Issue 1.4: slow serial ASCOM preflight reads (~3.45 s including the
+    // mandatory 1.1 s stability wait) must still dispatch using the fresh
+    // origin reading, while cancellation during slow preflight still refuses.
+    void slowPreflightDispatch()
+    {
+        Fixture f;
+        f.start(Script::None);
+        auto p = origin();
+        p.utc -= 2s; // Valid (<5 s) at submission, but >5 s old once preflight finishes.
+        f.script.preflightReadDelay = 1150ms;
+        const auto result = f.guider.requestSetupTurn(p,15).get();
+        QVERIFY2(result.state == State::Arrived,result.reason.c_str());
+        QVERIFY(result.position && result.position->raDeg == 350.);
+        QCOMPARE(f.script.sent.load(),1);
+        QCOMPARE(f.script.aborted.load(),0);
+        QCOMPARE(f.script.pulses.load(),0);
+
+        Fixture g;
+        g.start(Script::None);
+        g.script.preflightReadDelay = 1150ms;
+        auto reply = g.guider.requestSetupTurn(origin(),15);
+        QTest::qWait(300);
+        g.guider.abortSetupTurn();
+        QCOMPARE(reply.get().state,State::Refused);
+        QCOMPARE(g.script.sent.load(),0);
+    }
+
     void stopDuringMotion()
     {
         for (int action = 0; action < 5; ++action)

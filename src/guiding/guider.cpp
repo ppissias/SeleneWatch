@@ -650,8 +650,11 @@ SetupResult Guider::performSetupTurn(const SetupRequest& request, std::stop_toke
         if (side == PierSide::Unknown) return {State::Refused,"Destination pier prediction unavailable. Check the driver."};
         if (side != origin.pier) return {State::Refused,"Driver predicts a meridian flip. Review the plan again."};
         const auto start = steady_clock::now();
-        if (start-request.submitted > 3s || interrupted(0ms) ||
-            !pointingProblem(approved,approved.latitude,approved.longitude,system_clock::now()).isEmpty())
+        // Preflight includes a mandatory 1.1 s stability wait plus ~44 ASCOM COM
+        // property reads across two position() checks and destinationSide(), which
+        // can exceed 3 s on serial mounts; check the fresh origin reading here.
+        if (start-request.submitted > 10s || interrupted(0ms) ||
+            !pointingProblem(origin,approved.latitude,approved.longitude,system_clock::now()).isEmpty())
             return {State::Refused,"Cancelled or expired before dispatch."};
         PolarTurn turn(origin,step,start,departure,request.submitted);
         calibration_.reset();

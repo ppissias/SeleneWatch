@@ -51,6 +51,8 @@ struct Script
     bool noPrediction = false;
     // Driver reads fail while set.
     bool failReads = false;
+    // Simulated serial ASCOM latency on each pre-dispatch pointing() read.
+    milliseconds preflightReadDelay{0};
 };
 
 // Scripted COM substitute. Only the guide thread may read or mutate its
@@ -108,6 +110,8 @@ public:
     std::optional<MountPointing> pointing() override
     {
         if (script_.failReads) throw std::runtime_error("Mount read failed.");
+        if (!script_.sent && script_.preflightReadDelay.count() > 0)
+            std::this_thread::sleep_for(script_.preflightReadDelay);
         auto p = origin();
         if (script_.sequence() || script_.sequenceFields)
         {
