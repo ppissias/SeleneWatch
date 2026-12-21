@@ -221,6 +221,8 @@ void MainWindow::updateFlashWidth()
     state.limbMeasuring = limbRun_.has_value();
     state.limbResult = limbResult_;
     state.limbBox = limbBox_;
+    if (limbBox_ && latestFrame_)
+        state.limbBoxWarning = limbBoxProblem(*limbBox_, QSize(latestFrame_->width, latestFrame_->height));
     state.drawingLimbBox = drawingLimbBox_;
 
     if (scale)
@@ -322,10 +324,18 @@ void MainWindow::startLimbMeasurement()
         updateFlashWidth();
         return;
     }
+    if (limbBox_)
+    {
+        if (const QString issue = limbBoxProblem(*limbBox_, QSize(latestFrame_->width, latestFrame_->height)); !issue.isEmpty())
+        {
+            limbResult_ = issue;
+            updateFlashWidth();
+            return;
+        }
+    }
     if (drawingLimbBox_) chooseDrawing(Drawing::None);
-    measuredWidth_.reset();
-    measuredLimbAt_.clear();
-    pointWidthMode_ = MeasurePanel::PointWidthMode::Off;
+    // Keep any earlier valid width active while measuring so a failed attempt
+    // does not silently turn sharpness checking Off.
     limbRun_.emplace();
     limbRun_->started = std::chrono::steady_clock::now();
     limbRun_->box = limbBox_;
@@ -424,6 +434,7 @@ void MainWindow::finishLimbMeasurement()
             if (const auto n = static_cast<int>(run.problems.count(problem)); n > most) { most = n; reason = problem; }
         limbResult_ = QString("Not measured %5 (%1 of %2 frames gave a width; %3 are needed). %4")
             .arg(run.widths.size()).arg(run.frames).arg(kMinWidthFrames).arg(reason, where);
+        if (currentPointWidth().known()) limbResult_ += " Keeping the previous point width.";
     }
     showMessage(limbResult_, 8000);
     updateFlashWidth();

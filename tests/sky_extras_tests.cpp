@@ -688,6 +688,15 @@ void SkyExtrasTest::theLimbAndStarsGiveTheWidthOfAPoint()
     QCOMPARE(summary->frames, 5);
     QCOMPARE(summary->lowerQuartile, 2.5);
     QCOMPARE(summary->median, 3.0);
+
+    // Issue 2.3: limbBoxProblem validates frame overlap and minimum dimensions.
+    QVERIFY(limbBoxProblem(QRect(10, 10, 72, 24), QSize(160, 120)).isEmpty());
+    QVERIFY(limbBoxProblem(QRect(10, 10, 24, 72), QSize(160, 120)).isEmpty());
+    QVERIFY(limbBoxProblem(QRect(10, 20, 120, 80), QSize(128, 64)).isEmpty()); // clipped to 118 x 44
+    QVERIFY(limbBoxProblem(QRect(10, 10, 50, 50), QSize(160, 120)).contains("too small"));
+    QVERIFY(limbBoxProblem(QRect(10, 10, 100, 20), QSize(160, 120)).contains("too small"));
+    QVERIFY(limbBoxProblem(QRect(400, 400, 120, 80), QSize(128, 64)).contains("outside"));
+    QVERIFY(limbBoxProblem(QRect(110, 10, 120, 80), QSize(128, 64)).contains("falls inside"));
 }
 
 // Feature-75: with the detector's record of what it followed, that record

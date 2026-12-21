@@ -4,10 +4,21 @@
 
 #include <QtCore/QPointF>
 #include <QtCore/QRect>
+#include <QtCore/QSize>
 #include <QtCore/QString>
 
 #include <optional>
 #include <vector>
+
+// Minimum usable limb-box dimensions matching measureLimbWidth(): a 10 px
+// inset on every side leaves at least 4 px across and 52 px along the edge so
+// at least five stretches spaced 12 px apart can fit.
+inline constexpr int kMinLimbBoxShortSide = 24;
+inline constexpr int kMinLimbBoxLongSide = 72;
+
+// Empty when box overlaps frameSize with enough room to measure five stretches
+// of the limb, or a plain explanation otherwise.
+[[nodiscard]] QString limbBoxProblem(const QRect& box, QSize frameSize);
 
 // Feature-79: the width of a point of light (the FWHM of the point spread:
 // seeing, optics and focus together), measured on one mono frame.

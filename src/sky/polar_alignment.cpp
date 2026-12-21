@@ -235,10 +235,11 @@ QString fieldClearance(const PolarPlan& plan, SkyDirection field, bool transit)
     if (field.altitude < 15+radius || field.altitude >= 90-radius)
         return "Too low or too close to overhead";
     if (transit && plan.horizon.visibilityOnly) return {};
-    // A spherical cap spans more azimuth near the zenith. Inspect all
-    // horizon vertices and sectors in the enclosing rectangle.
+    // A spherical cap spans more azimuth near the zenith. Expand only the
+    // azimuth search by halfWidth; keep vertical altitude clearance at radius.
     const double halfWidth = std::asin(std::sin(radius*rad)/std::cos(field.altitude*rad))/rad;
-    return plan.horizon.opening(field.azimuth,plan.horizon.margin+halfWidth).obstruction(field.altitude);
+    return plan.horizon.opening(field.azimuth, plan.horizon.margin + halfWidth, plan.horizon.margin + radius)
+        .obstruction(field.altitude);
 }
 } // namespace
 

@@ -621,7 +621,7 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     connect(start_,&QPushButton::clicked,this,[this] {
         if (!chart_->draft || delay_->value() || checking_) return;
         running_ = true;
-        emit startRequested(plan());
+        emit startRequested(plan(), home_);
         running_ = false;
         schedulePlan();
     });

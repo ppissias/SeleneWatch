@@ -19,7 +19,8 @@ class PolarSequenceDialog final : public QDialog
 public:
     PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider::MountFactory simulator,
         std::function<QString()> unavailable, QWidget* parent = nullptr,
-        std::optional<PolarAlignmentDialog::Input> live = {});
+        std::optional<PolarAlignmentDialog::Input> live = {},
+        std::optional<MountPointing> verifiedHome = {});
     void reject() override;
     [[nodiscard]] bool completed() const;
     [[nodiscard]] const std::vector<PolarSample>& samples() const { return run_->samples(); }
@@ -61,6 +62,7 @@ private:
     QPlainTextEdit* log_;
     QPushButton *action_, *stop_, *back_;
     QCheckBox *confirm_, *each_, *miss_;
+    QCheckBox* blindRetry_ = nullptr;
     QPushButton* recheck_ = nullptr;
     QCheckBox* homeConfirm_ = nullptr;
     QTimer* timer_;

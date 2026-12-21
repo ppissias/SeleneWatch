@@ -266,7 +266,7 @@ void MeasurePanel::setSharpnessState(const SharpnessState& state)
     }
     modeLimb_->setEnabled(state.monoStream && !state.limbMeasuring);
     modeOff_->setEnabled(!state.limbMeasuring);
-    measureLimb_->setEnabled(state.monoStream && state.limbAvailable && !state.limbMeasuring);
+    measureLimb_->setEnabled(state.monoStream && state.limbAvailable && !state.limbMeasuring && state.limbBoxWarning.isEmpty());
     measureLimb_->setText(state.limbMeasuring ? "Measuring the limb…" : "Measure on the limb");
     {
         const QSignalBlocker blocked(drawLimbBox_);
@@ -276,11 +276,14 @@ void MeasurePanel::setSharpnessState(const SharpnessState& state)
     clearLimbBox_->setEnabled(state.limbBox.has_value() && !state.limbMeasuring);
     if (!state.monoStream)
         limbArea_->setText("Limb measurement requires a mono camera (raw colour frames are not supported).");
+    else if (!state.limbBoxWarning.isEmpty())
+        limbArea_->setText(state.limbBoxWarning);
     else if (state.limbBox)
         limbArea_->setText(QString("Limb box (%1 × %2 px at %3, %4). Keep the lit edge below saturation.")
             .arg(state.limbBox->width()).arg(state.limbBox->height()).arg(state.limbBox->x()).arg(state.limbBox->y()));
     else
         limbArea_->setText("Whole frame. For best results, draw a box across a clean, unsaturated lit limb against dark sky.");
+    limbArea_->setStyleSheet(!state.limbBoxWarning.isEmpty() ? "font-weight: 600;" : QString());
     limbResult_->setText(state.limbResult);
     limbResult_->setVisible(!state.limbResult.isEmpty());
 

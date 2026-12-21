@@ -385,11 +385,24 @@ private slots:
         const auto atTwo = trialField(plan.first, plan.latitude, plan.step, 2min);
         const auto atThree = trialField(plan.first, plan.latitude, plan.step, 3min);
         QVERIFY(atThree.altitude > atTwo.altitude);
-        // At this altitude the margin and pointing allowance take about 3.45°.
-        plan.horizon.upper[0] = (atTwo.altitude + atThree.altitude) / 2 + 3.45;
+        // Margin (2°) plus pointing allowance (1.1°) takes 3.1° vertically.
+        plan.horizon.upper[0] = (atTwo.altitude + atThree.altitude) / 2 + 3.1;
         QVERIFY(checkPolarArc(plan, atTwo, 0, start, 0s).isEmpty());
         QVERIFY(!checkPolarArc(plan, atThree, 0, start, 0s).isEmpty());
         QVERIFY(!checkPolarArc(plan, plan.first, plan.step, start, 2min).isEmpty());
+
+        // Issue 1.3: open sky near zenith is not blocked by a phantom roof,
+        // and a high roof applies only margin + radius (3.1°) vertically.
+        PolarPlan highOpen{40, 0, {110, 82}, 10, 2min, 3min, {}};
+        highOpen.horizon.margin = 10;
+        QVERIFY2(checkPolarArc(highOpen, {110, 83}, 0, start, 0s).isEmpty(),
+            qPrintable(checkPolarArc(highOpen, {110, 83}, 0, start, 0s)));
+        PolarPlan highRoof{40, 0, {110, 70}, 10, 2min, 3min, {}};
+        highRoof.horizon.margin = 2;
+        highRoof.horizon.upper[0] = 75;
+        QVERIFY2(checkPolarArc(highRoof, {110, 70}, 0, start, 0s).isEmpty(),
+            qPrintable(checkPolarArc(highRoof, {110, 70}, 0, start, 0s)));
+        QVERIFY(!checkPolarArc(highRoof, {110, 72.5}, 0, start, 0s).isEmpty());
 
         const auto instant = steady_clock::time_point{};
         MountPointing p{110,30,40,10,start,true,true,5,20,0,PierSide::East,false};
@@ -627,6 +640,100 @@ private slots:
         QCOMPARE(script.pulses.load(),0);
         dialog.reject();
         QVERIFY(guider.status().guide.mountConnected); // Closing never disconnects the observer's mount.
+    }
+
+    // Issue 1.2 + 1.1 UI: handed-off verified home survives ticking homeConfirm
+    // after 6 minutes of sidereal drift; Check home again clears it; a failed
+    // live solve offers blind retry and View 2 hints from View 1's solved sky.
+    void trackedHomeHandoffAndBlindRetry()
+    {
+        QTemporaryDir directory;
+        QObject context;
+        EventWriter writer(&context,directory.path(),size_t{1} << 20,{});
+        Guider guider(writer,{});
+        scripted::Script script;
+        script.fault = scripted::Script::Sequence;
+        script.live = true;
+        script.driftDeg = 1.5; // ~6 min sidereal drift since home was verified in the planner.
+        guider.requestConnect([&script] { return std::make_unique<scripted::TestMount>(script); });
+        QTRY_VERIFY_WITH_TIMEOUT(guider.status().guide.mountConnected,3000);
+        const auto plan = scripted::sequencePlan(script.longitude);
+        auto handedHome = guider.requestPointing().get();
+        handedHome.hourAngleDeg = -90.0;
+        handedHome.utc -= 359s; // 1.5° / (360° / 86164.09 s) = 359 s.
+
+        int captureCount = 0;
+        std::vector<std::optional<StarPosition>> hintsSeen;
+        PolarAlignmentDialog::Input input;
+        input.unavailable = [] { return QString{}; };
+        input.discardCalibration = [] {};
+        input.capture = [&](PolarCapture& cap) {
+            ++captureCount;
+            hintsSeen.push_back(cap.hint);
+            if (captureCount == 1)
+            {
+                cap.message = "Simulated View 1 nearby miss";
+                return;
+            }
+            QTest::qWait(100);
+            const auto utc = system_clock::now();
+            // Offset View 1 solved sky by +2° in azimuth from the mount to verify View 2 hints follow it.
+            const auto field = trialField(plan.first, plan.latitude, (captureCount == 2 ? 0. : plan.step), 0s);
+            const auto pos = polarHint(plan, {field.azimuth + 2.0, field.altitude}, utc - 40ms);
+            cap.sample = PolarSample{{pos.raDeg, pos.decDeg, 1, 0, false}, utc, steady_clock::now(), 0.08};
+        };
+
+        // Explicit Check home again forgets handedHome and rejects the drifted reading.
+        {
+            PolarSequenceDialog rechecked(plan, guider, {}, [] { return QString{}; }, nullptr, input, handedHome);
+            rechecked.show();
+            auto* recheckStatus = rechecked.findChild<QLabel*>("sequenceStatus");
+            QTRY_VERIFY2_WITH_TIMEOUT(recheckStatus->text().contains("followed sidereal tracking"),
+                qPrintable(recheckStatus->text()), 8000);
+            rechecked.findChild<QPushButton*>("checkHome")->click();
+            QTRY_VERIFY2_WITH_TIMEOUT(recheckStatus->text().contains("outside −91° to −89°"),
+                qPrintable(recheckStatus->text()), 8000);
+            rechecked.reject();
+            QTRY_VERIFY_WITH_TIMEOUT(!rechecked.isVisible(), 8000);
+        }
+
+        PolarSequenceDialog dialog(plan, guider, {}, [] { return QString{}; }, nullptr, input, handedHome);
+        dialog.show();
+        auto* status = dialog.findChild<QLabel*>("sequenceStatus");
+        auto* action = dialog.findChild<QPushButton*>("sequenceAction");
+        auto* homeConfirm = dialog.findChild<QCheckBox*>("sequenceHomeConfirm");
+        auto* safety = dialog.findChild<QCheckBox*>("sequenceConfirm");
+        auto* blindRetry = dialog.findChild<QCheckBox*>("sequenceBlindRetry");
+        QVERIFY(status && action && homeConfirm && safety && blindRetry && blindRetry->isHidden());
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("followed sidereal tracking"),
+            qPrintable(status->text()), 8000);
+        // Ticking homeConfirm rechecks predictions without discarding handedHome.
+        homeConfirm->setChecked(true);
+        safety->setChecked(true);
+        QTRY_VERIFY2_WITH_TIMEOUT(action->isEnabled(), qPrintable(status->text()), 8000);
+
+        // Start View 1: first solve fails -> blindRetry appears -> tick it -> retry sends no hint.
+        action->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(action->isEnabled() && action->text().contains("Retry"),
+            qPrintable(status->text()), 10000);
+        QVERIFY(blindRetry->isVisible() && !blindRetry->isChecked());
+        blindRetry->setChecked(true);
+        action->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(action->isEnabled() && action->text().contains("view 2"),
+            qPrintable(status->text()), 10000);
+        QCOMPARE(captureCount, 2);
+        QVERIFY(hintsSeen[0].has_value());
+        QVERIFY(!hintsSeen[1].has_value()); // Blind retry cleared the hint.
+        QVERIFY(blindRetry->isHidden());
+
+        // Approve View 2: hint must follow View 1's solved sky (+2° offset), not the raw mount.
+        const auto mountAtView2 = polarHint(plan, trialField(plan.first, plan.latitude, plan.step, 0s), system_clock::now());
+        action->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(captureCount == 3, qPrintable(status->text()), 10000);
+        QVERIFY(hintsSeen[2].has_value());
+        QVERIFY(equatorialFieldDistance(*hintsSeen[2], mountAtView2) > 1.0);
+        dialog.reject();
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog.isVisible(), 8000);
     }
 
     // The live checklist shows pole home for the owner to confirm by eye.

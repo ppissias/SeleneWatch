@@ -42,6 +42,8 @@ public:
     // With light: the frames' temporal noise, as a standard deviation in
     // 8-bit codes, from the same exposure and gain; none when unset.
     std::function<double(double exposureUs, double gain)> lightNoise;
+    // Optional full-frame generator for tests needing a synthetic scene (such as a lunar limb).
+    std::function<void(std::span<uint8_t>, int width, int height, PixelFormat format)> customFrame;
     // Read after stop/join: verifies that live writes and reads share a worker.
     std::thread::id liveControlThread, readThread;
     std::string version() const override { return "TEST SDK 1"; }
@@ -72,6 +74,11 @@ public:
         if (!connected || (disconnectAt>=0 && delivered>=disconnectAt)) throw std::runtime_error("TEST camera disconnected");
         if (timeouts) return false;
         if (bytes.size()!=frameBytes(settings.width,settings.height,settings.format)) throw std::runtime_error("Wrong SDK destination buffer size");
+        if (customFrame)
+        {
+            customFrame(bytes,settings.width,settings.height,settings.format);
+            ++delivered; return true;
+        }
         const double exposure=controlValue(ZwoControl::Exposure), gain=controlValue(ZwoControl::Gain);
         const double level=light?light(exposure,gain):-1;
         const double sigma=lightNoise?lightNoise(exposure,gain):0;

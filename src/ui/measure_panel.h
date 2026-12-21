@@ -40,6 +40,7 @@ public:
         bool limbMeasuring{false};
         QString limbResult;          // Progress, measured result or failure reason.
         std::optional<QRect> limbBox;
+        QString limbBoxWarning;      // Set when a saved limb box does not fit the active frame.
         bool drawingLimbBox{false};
         QString activeSummary;       // What the nightly report uses right now.
         QString minPatchAdvice;      // Instant faint-flash footprint vs Minimum patch note.

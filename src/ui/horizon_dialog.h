@@ -33,7 +33,7 @@ public:
     void updateSolver(std::optional<bool> lastTest);
 
 signals:
-    void startRequested(const PolarPlan& plan);
+    void startRequested(const PolarPlan& plan, std::optional<MountPointing> verifiedHome = {});
     void connectMountRequested();
     void configureSolverRequested();
     void siteRequested();

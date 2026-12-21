@@ -186,6 +186,7 @@ private slots:
     void measureSharpnessStartsOffAndChecksOptics();
     void theLimbIsMeasuredOnLiveFrames();
     void theLimbWidthIsAlsoShownInArcseconds();
+    void liveCameraPreservesMeasureAndLimbBoxValidation();
     void aDragDrawsOnlyWhatWasChosen();
     void sitePresetsSaveLoadAndDelete();
     void siteAndRecordingControls();
@@ -2080,6 +2081,144 @@ void UiTest::theLimbWidthIsAlsoShownInArcseconds()
     window.applySite(site, false, "pool.ntp.org");
     QVERIFY(!window.currentPointWidth().known() && modeOff->isChecked() && result->text().isEmpty());
     if (auto* stop = window.findChild<QPushButton*>("stopButton"); stop->isEnabled()) stop->click();
+}
+
+// Issues 2.1, 2.2 and 2.3: on a real live camera reopen, Preview limb width
+// and Measure area survive starting Monitoring (and reach event.txt); a failed
+// limb re-measure preserves the prior valid width; too-small drawn limb boxes
+// are refused and an out-of-frame saved limb box warns without deleting itself.
+void UiTest::liveCameraPreservesMeasureAndLimbBoxValidation()
+{
+    QTemporaryDir dir;
+    QSettings().remove("autotune");
+    // Pre-save a limb box from a larger camera that lies outside a 160x128 frame.
+    const QRect bigCameraBox(400, 300, 120, 80);
+    QSettings().setValue("autotune/limbBox", bigCameraBox);
+
+    auto api = std::make_shared<FakeZwoApi>();
+    api->camera.width = 160;
+    api->camera.height = 128;
+    api->settings.width = 160;
+    api->settings.height = 128;
+    std::atomic<bool> showLimb{true};
+    api->customFrame = [&showLimb](std::span<uint8_t> bytes, int w, int h, PixelFormat format) {
+        if (format != PixelFormat::Mono8) return;
+        if (!showLimb.load())
+        {
+            std::fill(bytes.begin(), bytes.end(), uint8_t{255}); // Saturated -> limb fails.
+            return;
+        }
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const double d = 45.0 - std::hypot(x - 80.0, y - 64.0);
+                const double lit = 0.5 * (1.0 + std::erf(d / std::sqrt(2.0)));
+                bytes[static_cast<size_t>(y) * w + x] =
+                    static_cast<uint8_t>(std::clamp(std::lround(10.0 + 140.0 * lit), 0L, 255L));
+            }
+    };
+
+    MainWindow window(nullptr, dir.path(), api);
+    window.show();
+    chooseSource(window, "zwo");
+    chooseWatch(window, Watch::MoonFlashes);
+    window.findChild<QToolButton*>("previewMeasure")->click();
+    auto* panel = window.findChild<MeasurePanel*>();
+    auto* tabs = panel->findChild<QTabWidget*>("measureTabs");
+    auto* drawArea = panel->findChild<QToolButton*>("measureDraw");
+    auto* clearArea = panel->findChild<QPushButton*>("measureClear");
+    auto* areaStats = panel->findChild<QLabel*>("measureStats");
+    auto* measure = panel->findChild<QPushButton*>("measureLimb");
+    auto* limbBoxBtn = panel->findChild<QToolButton*>("measureLimbBox");
+    auto* clearLimbBox = panel->findChild<QToolButton*>("measureLimbClearBox");
+    auto* limbArea = panel->findChild<QLabel*>("measureLimbArea");
+    auto* result = panel->findChild<QLabel*>("measureLimbResult");
+    auto* modeLimb = panel->findChild<QRadioButton*>("measureModeLimb");
+    auto* preview = window.findChild<PreviewWidget*>("previewWidget");
+    QVERIFY(tabs && drawArea && clearArea && areaStats && measure && limbBoxBtn && clearLimbBox && limbArea && result && modeLimb && preview);
+
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(drawArea->isEnabled(), 5000);
+
+    // Issue 2.3: out-of-frame saved limb box warns, disables Measure, keeps Clear enabled and keeps QSettings.
+    tabs->setCurrentIndex(1);
+    QVERIFY2(limbArea->text().contains("lies outside this 160 × 128 frame"), qPrintable(limbArea->text()));
+    QVERIFY(!measure->isEnabled());
+    QVERIFY(clearLimbBox->isEnabled());
+    QCOMPARE(QSettings().value("autotune/limbBox").toRect(), bigCameraBox);
+
+    // Issue 2.3: drawing a too-small box (50x50) is refused and does not overwrite the saved box.
+    limbBoxBtn->click();
+    emit preview->regionSelected(QRect(20, 20, 50, 50));
+    QCOMPARE(QSettings().value("autotune/limbBox").toRect(), bigCameraBox);
+    QVERIFY(!measure->isEnabled());
+
+    // Clear the out-of-frame box -> Measure on the limb enables and succeeds.
+    clearLimbBox->click();
+    QVERIFY(measure->isEnabled());
+    measure->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(result->text().startsWith("Measured on the limb at "),
+        qPrintable(result->text()), 20000);
+    QVERIFY(modeLimb->isChecked() && window.currentPointWidth().known());
+    const double measuredFwhm = window.currentPointWidth().fwhmPixels;
+    QVERIFY2(std::abs(measuredFwhm - 2.35) <= 0.25, qPrintable(QString::number(measuredFwhm)));
+
+    // Issue 2.2: a failed re-measurement on saturated frames keeps the previous valid width.
+    showLimb.store(false);
+    measure->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(result->text().startsWith("Not measured on the whole frame"),
+        qPrintable(result->text()), 20000);
+    QVERIFY2(result->text().contains("Keeping the previous point width"), qPrintable(result->text()));
+    QVERIFY(modeLimb->isChecked() && window.currentPointWidth().known());
+    QCOMPARE(window.currentPointWidth().fwhmPixels, measuredFwhm);
+    showLimb.store(true);
+
+    // Draw a Measure Area polygon in Preview, then click Start monitoring (live camera reopen).
+    tabs->setCurrentIndex(0);
+    drawArea->click();
+    emit preview->regionSelected(QRect(10, 10, 40, 30));
+    QTRY_VERIFY_WITH_TIMEOUT(areaStats->isVisible() && areaStats->text().contains("1200 samples"), 5000);
+
+    const int opensBefore = api->opened.load();
+    auto* monitor = window.findChild<QPushButton*>("monitoringButton");
+    QTRY_VERIFY_WITH_TIMEOUT(monitor->isEnabled(), 5000);
+    monitor->click();
+    QTRY_VERIFY_WITH_TIMEOUT(monitor->text().contains("Stop monitoring") && api->opened.load() > opensBefore, 5000);
+
+    // Issue 2.1: limb width and Measure area both survived the live camera Monitoring reopen.
+    QVERIFY(window.currentPointWidth().known());
+    QCOMPARE(QString::fromStdString(window.currentPointWidth().source), QString("limb"));
+    QCOMPARE(window.currentPointWidth().fwhmPixels, measuredFwhm);
+    QVERIFY(modeLimb->isChecked());
+    QVERIFY(clearArea->isEnabled());
+    QTRY_VERIFY_WITH_TIMEOUT(areaStats->isVisible() && areaStats->text().contains("1200 samples"), 5000);
+
+    // Trigger a manual clip in Monitoring and verify event.txt carries the preserved Preview limb width.
+    auto* saveNow = window.findChild<QPushButton*>("saveNowButton");
+    QTRY_VERIFY_WITH_TIMEOUT(saveNow->isEnabled(), 5000);
+    saveNow->click();
+    const QString moonDir = eventsFolder(dir.path(), Target::Moon);
+    QString eventFile;
+    QTRY_VERIFY_WITH_TIMEOUT([&] {
+        const QString watch = latestWatch(moonDir);
+        if (watch.isEmpty()) return false;
+        const QDir clips(watch + "/clips");
+        for (const QString& entry : clips.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        {
+            const QString candidate = clips.filePath(entry + "/event.txt");
+            if (QFileInfo::exists(candidate) && text(candidate).contains("complete: yes"))
+            {
+                eventFile = candidate;
+                return true;
+            }
+        }
+        return false;
+    }(), 10000);
+    const QString eventMeta = text(eventFile);
+    QVERIFY2(eventMeta.contains("source=limb"), qPrintable(eventMeta));
+
+    monitor->click();
+    window.findChild<QPushButton*>("stopButton")->click();
 }
 
 // Seeing starts Off, shows the configured optics, disables

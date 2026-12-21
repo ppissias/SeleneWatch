@@ -28,21 +28,26 @@ double boundary(const Horizon::Profile& points, double az, double fallback)
 }
 
 // A linear segment reaches its extreme at an endpoint. Check both edges
-// and every vertex inside the margin, including narrow peaks across north.
-double limit(const Horizon::Profile& points, double az, double padding, bool lower)
+// and every vertex inside the azimuth margin, including narrow peaks across
+// north. Leave an absent edge unobstructed instead of inventing a ceiling or
+// floor from the padding.
+double limit(const Horizon::Profile& points, double az, double azPadding, double altPadding, bool lower)
 {
-    const auto combine = [lower](double a, double b) { return lower ? std::max(a, b) : std::min(a, b); };
     const double fallback = lower ? 0 : 90;
-    double result = boundary(points, wrap(az - padding), fallback);
-    if (!padding) return result;
-    result = combine(result, boundary(points, wrap(az + padding), fallback));
-    for (double offset : {-360., 0., 360.})
+    if (points.empty()) return fallback;
+    const auto combine = [lower](double a, double b) { return lower ? std::max(a, b) : std::min(a, b); };
+    double result = boundary(points, wrap(az - azPadding), fallback);
+    if (azPadding > 0)
     {
-        auto it = points.lower_bound(az + offset - padding);
-        for (; it != points.end() && it->first <= az + offset + padding; ++it)
-            result = combine(result, it->second);
+        result = combine(result, boundary(points, wrap(az + azPadding), fallback));
+        for (double offset : {-360., 0., 360.})
+        {
+            auto it = points.lower_bound(az + offset - azPadding);
+            for (; it != points.end() && it->first <= az + offset + azPadding; ++it)
+                result = combine(result, it->second);
+        }
     }
-    return result + (lower ? padding : -padding);
+    return result + (lower ? altPadding : -altPadding);
 }
 
 QString key(const ObservingSite& site)
@@ -62,17 +67,17 @@ QString pairText(double a, double b)
 
 } // namespace
 
-SkyOpening Horizon::opening(double az, double padding) const
+SkyOpening Horizon::opening(double az, double azPadding, double altPadding) const
 {
     az = wrap(az);
     const auto inside = [=](BlockedSector sector) {
         const double span = sector.end < sector.start ? sector.end + 360 - sector.start : sector.end - sector.start;
-        return wrap(az - sector.start) <= span + padding || wrap(sector.start - az) <= padding;
+        return wrap(az - sector.start) <= span + azPadding || wrap(sector.start - az) <= azPadding;
     };
     const bool limited = fromAz != 0 || toAz != 360;
     const bool blocked = (limited && (fromAz == toAz || inside({double(toAz), double(fromAz)})))
         || std::any_of(sectors.begin(), sectors.end(), inside);
-    return {limit(lower, az, padding, true), limit(upper, az, padding, false), blocked};
+    return {limit(lower, az, azPadding, altPadding, true), limit(upper, az, azPadding, altPadding, false), blocked};
 }
 
 QString SkyOpening::obstruction(double altitude) const

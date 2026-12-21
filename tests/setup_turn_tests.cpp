@@ -605,6 +605,102 @@ private slots:
         QCOMPARE(f.script.pulses.load(),0);
     }
 
+    // Issue 1.1: a rough-aligned un-synced mount (2.1° polar error + 1.4° View 1
+    // offset) completes all three views and recovers the axis, while a wildly
+    // wrong solve (> 8° from the mount) is still rejected.
+    void roughAlignmentSequence()
+    {
+        constexpr double rad = 3.14159265358979323846 / 180.0;
+        struct Vec { double x, y, z; };
+        const auto dot = [](Vec a, Vec b) { return a.x*b.x + a.y*b.y + a.z*b.z; };
+        const auto cross = [](Vec a, Vec b) { return Vec{a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x}; };
+        const auto rot = [&](Vec v, Vec axis, double deg) {
+            const double c = std::cos(deg*rad), s = std::sin(deg*rad), k = dot(axis,v)*(1-c);
+            const Vec cr = cross(axis,v);
+            return Vec{v.x*c + cr.x*s + axis.x*k, v.y*c + cr.y*s + axis.y*k, v.z*c + cr.z*s + axis.z*k};
+        };
+        const auto enu = [&](SkyDirection d) {
+            const double az = d.azimuth*rad, alt = d.altitude*rad;
+            return Vec{std::cos(alt)*std::sin(az), std::cos(alt)*std::cos(az), std::sin(alt)};
+        };
+        const auto dir = [&](Vec v) {
+            double az = std::fmod(std::atan2(v.x,v.y)/rad + 360., 360.);
+            return SkyDirection{az, std::atan2(v.z, std::hypot(v.x,v.y))/rad};
+        };
+        const auto toJ2000 = [&](const PolarPlan& plan, Vec v, system_clock::time_point utc) {
+            const auto pos = polarHint(plan, dir(v), utc);
+            const double a = pos.raDeg*rad, d = pos.decDeg*rad;
+            return Vec{std::cos(d)*std::cos(a), std::cos(d)*std::sin(a), std::sin(d)};
+        };
+
+        Fixture f;
+        f.script.live = true;
+        f.start(Script::Sequence);
+        auto plan = sequencePlan(f.script.longitude);
+        plan.air.pressureHpa = 0; // Geometric sky for exact comparison.
+        const auto guide = f.guider.status().guide;
+
+        // Misaligned mechanical axis: +1.5° too high, +2.0° east (~2.14° total).
+        const Vec pole = enu({0, plan.latitude});
+        const Vec axis = enu({2.0, plan.latitude + 1.5});
+        const double expectedTotalArcmin = 60.0 * std::atan2(std::sqrt(dot(cross(axis,pole),cross(axis,pole))), dot(axis,pole)) / rad;
+        // View 1 true sky is ~1.5° away from the un-synced mount's planned View 1.
+        const Vec v0 = enu({plan.first.azimuth + 1.4, plan.first.altitude + 0.8});
+        const Vec up0Raw = cross(v0, Vec{0,0,1});
+        const double up0Len = std::sqrt(dot(up0Raw,up0Raw));
+        const Vec up0{up0Raw.x/up0Len, up0Raw.y/up0Len, up0Raw.z/up0Len};
+
+        PolarSequence run(f.guider, plan, false, guide.liveConnection);
+        system_clock::time_point t0{};
+        for (int i = 0; i < 3; ++i)
+        {
+            QCOMPARE(run.state(), Phase::Approval);
+            run.approve();
+            QTRY_VERIFY_WITH_TIMEOUT((run.poll(), run.state() == Phase::Solve || run.state() == Phase::Failed), 8000);
+            QVERIFY2(run.state() == Phase::Solve, qPrintable(run.message()));
+            QTest::qWait(100);
+            const auto utc = system_clock::now();
+            const auto mid = utc - 40ms;
+            if (i == 0) t0 = mid;
+            const double sidereal = duration<double>(mid - t0).count() * 360.0 / 86164.09;
+            const double angle = i * plan.step + sidereal;
+            const Vec vi = rot(v0, axis, -angle);
+            const Vec upi = rot(up0, axis, -angle);
+            const auto centrePos = polarHint(plan, dir(vi), mid);
+            const Vec jc = toJ2000(plan, vi, mid);
+            const Vec jStep = toJ2000(plan, {vi.x + 1e-4*upi.x, vi.y + 1e-4*upi.y, vi.z + 1e-4*upi.z}, mid);
+            const Vec jUp{jStep.x - jc.x, jStep.y - jc.y, jStep.z - jc.z};
+            const double a = centrePos.raDeg*rad;
+            const Vec jEast{-std::sin(a), std::cos(a), 0};
+            const Vec jNorth = cross(jc, jEast);
+            const double upAngle = std::atan2(dot(jUp, jEast), dot(jUp, jNorth)) / rad;
+            const PolarSample shot{{centrePos.raDeg, centrePos.decDeg, 1.0, upAngle, false}, utc, steady_clock::now(), 0.08};
+            run.solved(run.attempt(), shot);
+            QTRY_VERIFY((run.poll(), run.state() != Phase::Checking));
+            QVERIFY2(run.state() != Phase::Failed, qPrintable(run.message()));
+        }
+        QCOMPARE(run.state(), Phase::Complete);
+        QVERIFY(run.report().correction);
+        QVERIFY2(std::abs(run.report().correction->total - expectedTotalArcmin) < 0.5,
+            qPrintable(QString("expected %1', got %2'").arg(expectedTotalArcmin).arg(run.report().correction->total)));
+
+        // A wildly bogus solve (> 8° from the mount) is still refused.
+        Fixture bad;
+        bad.script.live = true;
+        bad.start(Script::Sequence);
+        auto badPlan = sequencePlan(bad.script.longitude);
+        badPlan.air.pressureHpa = 0;
+        PolarSequence rejected(bad.guider, badPlan, false, bad.guider.status().guide.liveConnection);
+        rejected.approve();
+        QTRY_VERIFY_WITH_TIMEOUT((rejected.poll(), rejected.state() == Phase::Solve), 8000);
+        QTest::qWait(100);
+        const auto utc = system_clock::now();
+        const auto farPos = polarHint(badPlan, {badPlan.first.azimuth + 12.0, badPlan.first.altitude}, utc - 40ms);
+        rejected.solved(rejected.attempt(), PolarSample{{farPos.raDeg, farPos.decDeg, 1, 0, false}, utc, steady_clock::now(), 0.08});
+        QTRY_VERIFY((rejected.poll(), rejected.state() == Phase::Failed));
+        QVERIFY2(rejected.message().contains("8°"), qPrintable(rejected.message()));
+    }
+
     void departureDiagnostics()
     {
         const auto now = sys_days{2026y/March/20};
@@ -698,7 +794,8 @@ private slots:
         const auto atTwo = trialField(arc.first,40,15,2min);
         const auto atThree = trialField(arc.first,40,15,3min);
         QVERIFY(atThree.altitude > atTwo.altitude);
-        arc.horizon.upper[0] = (atTwo.altitude+atThree.altitude)/2+3.45;
+        // Margin (2°) plus pointing allowance (1.1°) takes 3.1° vertically.
+        arc.horizon.upper[0] = (atTwo.altitude+atThree.altitude)/2+3.1;
         QVERIFY2(checkPolarArc(arc,atTwo,0,night,0s).isEmpty(),qPrintable(checkPolarArc(arc,atTwo,0,night,0s)));
         QVERIFY(!checkPolarArc(arc,atTwo,0,night,60s).isEmpty());
         QVERIFY(!checkPolarArc(arc,atThree,0,night,0s).isEmpty());

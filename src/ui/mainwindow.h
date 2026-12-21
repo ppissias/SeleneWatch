@@ -145,7 +145,7 @@ private:
     // The status bar's message line. A message stays until the next one,
     // or for timeoutMs when that is above zero.
     void showMessage(const QString& text, int timeoutMs = 0);
-    void startStream(Session::Mode mode);
+    void startStream(Session::Mode mode, bool preserveMeasurements = false);
     // Feature-14: the Session menu (site and instrument, a scheduled
     // recording), the Record button, and the saved site and clock check.
     void setupSessionMenu();
@@ -394,7 +394,7 @@ private:
     // Session notifications, on the GUI thread.
     void showLatestFrame();
     void solvePreview(const PlateSolveSettings& settings, QWidget* parent, PolarCapture* capture = nullptr);
-    void runPolarAlignment(const PolarPlan& plan, QWidget* parent);
+    void runPolarAlignment(const PolarPlan& plan, QWidget* parent, std::optional<MountPointing> verifiedHome = {});
     void openPolarAlignment();
     void configurePlateSolving(QWidget* parent);
     ObservingSite site_;
@@ -486,6 +486,22 @@ private:
     std::weak_ptr<const Frame> histogramFrame_;
     std::optional<TuneAim> histogramAim_;
     std::optional<double> lastMeasureScale_;
+    // Layout of the last Preview frame when reopening a live camera for
+    // Monitoring, so Measure and limb seeing stay intact unless geometry or format changed.
+    struct MeasureLayout
+    {
+        int width{0}, height{0}, significantBits{0};
+        PixelFormat format{PixelFormat::Mono8};
+        BitAlignment alignment{BitAlignment::Low};
+        BayerPattern bayer{BayerPattern::None};
+        [[nodiscard]] bool matches(const Frame& frame) const
+        {
+            return width == frame.width && height == frame.height && format == frame.format
+                && significantBits == frame.significantBits && alignment == frame.alignment
+                && bayer == frame.bayer;
+        }
+    };
+    std::optional<MeasureLayout> preservedMeasureLayout_;
     QTimer* measureTimer_{nullptr};
     // Feature-79: a width measured on the limb during this session, and which
     // source (Off, Limb or Seeing) is active for the nightly report. Always

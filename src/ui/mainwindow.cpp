@@ -362,9 +362,15 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         // Feature-79: the box the limb is measured in.
         if (drawingLimbBox_)
         {
+            chooseDrawing(Drawing::None);
+            const QSize frameSize = latestFrame_ ? QSize(latestFrame_->width, latestFrame_->height) : QSize();
+            if (const QString issue = limbBoxProblem(region, frameSize); !issue.isEmpty())
+            {
+                showMessage(issue, 6000);
+                return;
+            }
             limbBox_ = region;
             saveLimbBox(region);
-            chooseDrawing(Drawing::None);
             limbPlaces_.clear();
             updateLimbMarks();
             updateFlashWidth();
@@ -2822,15 +2828,15 @@ void MainWindow::openPolarAlignment()
             reopen = true;
             dialog.reject();
         });
-        connect(&dialog, &HorizonDialog::startRequested, this, [&](const PolarPlan& plan) {
-            runPolarAlignment(plan,&dialog);
+        connect(&dialog, &HorizonDialog::startRequested, this, [&](const PolarPlan& plan, std::optional<MountPointing> verifiedHome) {
+            runPolarAlignment(plan,&dialog,std::move(verifiedHome));
             solver();
         });
         dialog.exec();
     } while (reopen);
 }
 
-void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent)
+void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent, std::optional<MountPointing> verifiedHome)
 {
     if (polar_ || plateSolve_) return;
     const auto run = session_->runId();
@@ -2893,7 +2899,8 @@ void MainWindow::runPolarAlignment(const PolarPlan& plan, QWidget* parent)
     };
     for (;;)
     {
-        PolarSequenceDialog sequence(plan,session_->guider(),{},unavailable,parent,input);
+        PolarSequenceDialog sequence(plan,session_->guider(),{},unavailable,parent,input,verifiedHome);
+        verifiedHome.reset(); // Measure again requires a fresh pole-home check after returning manually.
         polar_ = &sequence;
         const int result = sequence.exec();
         polar_ = nullptr;
@@ -4690,7 +4697,7 @@ void MainWindow::onStartClicked()
     startStream(Session::Mode::Preview);
 }
 
-void MainWindow::startStream(Session::Mode mode)
+void MainWindow::startStream(Session::Mode mode, bool preserveMeasurements)
 {
     if (!session_->finishingWork().isEmpty() || (mode == Session::Mode::Monitoring && mountStartBlocked()) || startWhenRead_)
         return;
@@ -4719,8 +4726,20 @@ void MainWindow::startStream(Session::Mode mode)
     }
     session_->setSource(std::move(source));
     ui_->previewWidget->clear();
+    if (preserveMeasurements && latestFrame_)
+        preservedMeasureLayout_ = MeasureLayout{latestFrame_->width, latestFrame_->height,
+            latestFrame_->significantBits, latestFrame_->format, latestFrame_->alignment, latestFrame_->bayer};
+    else
+        preservedMeasureLayout_.reset();
     latestFrame_.reset();
-    resetMeasurements();
+    if (preserveMeasurements)
+    {
+        // Cancel an in-progress limb measurement without erasing a completed
+        // Preview measurement or Measure area; the first reopened frame checks layout.
+        ++limbGeneration_;
+        limbRun_.reset();
+    }
+    else resetMeasurements();
     lunarAtlasImage_.reset();
     // Clear any Lunar Atlas overlay, lock, buffered frames, and pending solve from
     // the previous stream (including an EOF overlay kept for inspection) before
@@ -4743,10 +4762,12 @@ void MainWindow::startStream(Session::Mode mode)
             syncEffectiveSite();
         }))
     {
+        preservedMeasureLayout_.reset();
         synthetic_ = nullptr;
         recording_ = nullptr;
         for (const auto& family : cameraFamilies_) family.panel->forgetSource();
         syncEffectiveSite();
+        updateMeasure();
         showMessage(QString("Cannot start: %1").arg(error));
         updateControls();
         updateStatusLabel();
@@ -4811,7 +4832,7 @@ void MainWindow::onMonitoringClicked()
         if (!validateCameraSettings()) return;
         bufferReadoutTimer_->stop();
         session_->stop("monitoring settings boundary", true);
-        startStream(Session::Mode::Monitoring);
+        startStream(Session::Mode::Monitoring, true);
         if (session_->isRunning()) beginSessionRun(false);
         return;
     }
@@ -5150,7 +5171,12 @@ void MainWindow::showLatestFrame()
         lastFrameStackChannels_ = (frame->format == PixelFormat::RGB888 || frame->bayer != BayerPattern::None) ? 3 : 1;
         updateFrameLabel(*frame);
         const bool firstFrame = !latestFrame_;
-        const bool changed = latestFrame_ && !sameFrameLayout(*latestFrame_, *frame);
+        bool changed = latestFrame_ && !sameFrameLayout(*latestFrame_, *frame);
+        if (firstFrame && preservedMeasureLayout_)
+        {
+            changed = !preservedMeasureLayout_->matches(*frame);
+            preservedMeasureLayout_.reset();
+        }
         latestFrame_ = frame;
         if (changed) resetMeasurements();
         if (plateSolve_ && packet.detection) plateSolve_->preview(frame, packet.detection->settling);

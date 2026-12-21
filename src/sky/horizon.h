@@ -36,7 +36,8 @@ struct Horizon
     int fromAz = 0, toAz = 360;
     bool visibilityOnly = false; // Existing maps constrain travel until explicitly confirmed.
 
-    [[nodiscard]] SkyOpening opening(double azimuth, double padding) const;
+    [[nodiscard]] SkyOpening opening(double azimuth, double padding) const { return opening(azimuth, padding, padding); }
+    [[nodiscard]] SkyOpening opening(double azimuth, double azPadding, double altPadding) const;
     [[nodiscard]] static QString pairs(const Profile& profile);
     [[nodiscard]] QString sectorPairs() const;
 };

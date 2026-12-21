@@ -92,6 +92,19 @@ private slots:
         balcony.toAz = 360;
         QVERIFY(balcony.opening(1, 2).blocked);
         QVERIFY(!balcony.opening(357, 2).blocked);
+        // Issue 1.3: absent profiles stay at 0° / 90° without a phantom roof,
+        // and horizontal azimuth padding stays separate from vertical altitude margin.
+        Horizon openSky;
+        openSky.margin = 10;
+        QCOMPARE(openSky.opening(90, 10).lower, 0.);
+        QCOMPARE(openSky.opening(90, 10).upper, 90.);
+        QCOMPARE(openSky.opening(90, 20, 3.1).upper, 90.);
+        Horizon roof;
+        roof.upper = {{0, 75}, {95, 65}, {96, 75}};
+        const auto wideAz = roof.opening(90, 8.0, 3.1);
+        QCOMPARE(wideAz.upper, 65. - 3.1);
+        const auto flatRoof = roof.opening(180, 8.0, 3.1);
+        QCOMPARE(flatRoof.upper, 75. - 3.1);
     }
 
     void localDirections()
@@ -442,6 +455,15 @@ private slots:
         QVERIFY(planText->text().contains("altitude") && planText->text().contains("nearest planned field"));
         auto* recommend2 = planned.findChild<QPushButton*>("recommendViews");
         QVERIFY(recommend2->text().contains("2 of"));
+        // Issue 1.2: starting a live run hands off the planner's verified home reading.
+        std::optional<MountPointing> handedHome;
+        QObject::connect(&planned,&HorizonDialog::startRequested,&planned,[&](const PolarPlan&, std::optional<MountPointing> home) {
+            handedHome = home;
+        });
+        auto* startPlanned = planned.findChild<QPushButton*>("startPolar");
+        QTRY_VERIFY_WITH_TIMEOUT(startPlanned->isEnabled(),5000);
+        startPlanned->click();
+        QVERIFY(handedHome && handedHome->hourAngleDeg && std::abs(*handedHome->hourAngleDeg + 90) <= 1);
         QCOMPARE(script.sent.load(), 0);
         planned.reject();
     }

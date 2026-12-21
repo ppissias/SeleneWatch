@@ -147,10 +147,10 @@ void PolarSequence::checked(const MountPointing& p)
             const auto elapsed = duration_cast<seconds>(now-samples_.back().utc +
                 duration<double>(samples_.back().exposureSeconds/2));
             if (!report.problem.isEmpty() || polarFieldDistance(direction(p),
-                trialField(report.field,plan_.latitude,0,elapsed)) > 1)
+                trialField(report.field,plan_.latitude,0,elapsed)) > 8)
             {
                 samples_.pop_back();
-                return fail(report.problem.isEmpty() ? "Solved field differs from the reported position by more than 1°." : report.problem);
+                return fail(report.problem.isEmpty() ? "Solved field differs from the reported position by more than 8°." : report.problem);
             }
             if (report.correction)
             {
@@ -169,7 +169,9 @@ void PolarSequence::checked(const MountPointing& p)
         }
     }
 
-    destination_ = nextPolarField(plan_,samples_,now);
+    // Compare mount arrival against where the mount itself was commanded,
+    // not against the solved sky, so rough polar or home offsets do not trip arrival.
+    destination_ = samples_.empty() ? plan_.first : trialField(direction(p),plan_.latitude,plan_.step,0s);
     if (samples_.empty())
     {
         const auto approach = checkedPolarDeparture(plan_,p,now,verifiedHome_ ? &*verifiedHome_ : nullptr);

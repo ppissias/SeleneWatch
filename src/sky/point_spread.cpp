@@ -95,6 +95,33 @@ double stepModel(double d, double s) { return 0.5 * (1 + std::erf(d / (s * std::
 
 } // namespace
 
+QString limbBoxProblem(const QRect& box, QSize frameSize)
+{
+    if (frameSize.width() <= 0 || frameSize.height() <= 0) return {};
+    const QRect whole(QPoint(0, 0), frameSize);
+    const QRect clipped = box.intersected(whole);
+    if (clipped.isEmpty())
+        return QString("Saved limb box (%1 × %2 px at %3, %4) lies outside this %5 × %6 frame. "
+                       "Click Clear limb box or draw a new one.")
+            .arg(box.width()).arg(box.height()).arg(box.x()).arg(box.y())
+            .arg(frameSize.width()).arg(frameSize.height());
+    const int shortSide = std::min(clipped.width(), clipped.height());
+    const int longSide = std::max(clipped.width(), clipped.height());
+    if (shortSide < kMinLimbBoxShortSide || longSide < kMinLimbBoxLongSide)
+    {
+        if (clipped != box)
+            return QString("Only %1 × %2 px of the saved limb box falls inside this %3 × %4 frame "
+                           "(at least %5 × %6 px is needed). Click Clear limb box or draw a new one.")
+                .arg(clipped.width()).arg(clipped.height())
+                .arg(frameSize.width()).arg(frameSize.height())
+                .arg(kMinLimbBoxLongSide).arg(kMinLimbBoxShortSide);
+        return QString("Limb box is too small (%1 × %2 px). Draw at least %3 × %4 px along the limb "
+                       "so five stretches fit.")
+            .arg(box.width()).arg(box.height()).arg(kMinLimbBoxLongSide).arg(kMinLimbBoxShortSide);
+    }
+    return {};
+}
+
 FrameWidth measureLimbWidth(const Frame& frame, const QRect& region)
 {
     FrameWidth result;

@@ -46,7 +46,8 @@ QString clockText(system_clock::time_point utc)
 } // namespace
 
 PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider::MountFactory simulator,
-    std::function<QString()> unavailable, QWidget* parent, std::optional<PolarAlignmentDialog::Input> live)
+    std::function<QString()> unavailable, QWidget* parent, std::optional<PolarAlignmentDialog::Input> live,
+    std::optional<MountPointing> verifiedHome)
     : QDialog(parent), plan_(std::move(plan)), guider_(guider), simulator_(std::move(simulator)),
       unavailable_(std::move(unavailable)), live_(std::move(live))
 {
@@ -145,6 +146,9 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
     if (live_)
     {
         connection_ = guider_.status().guide.liveConnection;
+        if (verifiedHome && verifiedHome->setupConnection && verifiedHome->setupConnection == connection_
+            && poleHomeProblem(*verifiedHome).isEmpty())
+            goodHome_ = std::move(verifiedHome);
         each_->hide();
         miss_->hide();
         title->setStyleSheet("color: #cf4536;");
@@ -153,6 +157,11 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
         recheck_->setAutoDefault(false);
         recheck_->setToolTip("Read the mount and check the planned views. No movement or change to coordinates.");
         options->addWidget(recheck_);
+        blindRetry_ = new QCheckBox("Search blind on retry (if rough alignment is over 3° off)");
+        blindRetry_->setObjectName("sequenceBlindRetry");
+        blindRetry_->setToolTip("Clear the 3° position hint for the next retry so the solver searches the whole sky.");
+        blindRetry_->hide();
+        options->addWidget(blindRetry_);
         // The owner confirms pole home by eye. Drivers differ in what they
         // report at home, and no reading proves the mechanical position.
         auto* home = new QWidget;
@@ -177,10 +186,10 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
         homeConfirm_->setToolTip("Home means the counterweight bar hangs straight down and the telescope points "
             "at the celestial pole. A valid reading cannot prove the mechanical position.");
         layout->addWidget(homeConfirm_);
-        const auto refresh = [this] {
+        const auto refresh = [this](bool forgetHome) {
             if (run_ || done_) return;
             ready_ = false;
-            goodHome_.reset();
+            if (forgetHome) goodHome_.reset();
             prediction_.reset();
             predicted_ = false;
             loggedDrift_ = false;
@@ -189,8 +198,8 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
             action_->setEnabled(false);
             status_->setText("Checking home and planned views…");
         };
-        connect(recheck_,&QPushButton::clicked,this,refresh);
-        connect(homeConfirm_,&QCheckBox::toggled,this,refresh);
+        connect(recheck_,&QPushButton::clicked,this,[refresh] { refresh(true); });
+        connect(homeConfirm_,&QCheckBox::toggled,this,[refresh] { refresh(false); });
         line("Use sidereal tracking. Start clears the guide lock and calibration. No Sync or automatic return.",
             "sequenceLiveSetup");
     }
@@ -493,6 +502,12 @@ void PolarSequenceDialog::updateRun(const GuideStatus& guide)
         if (count < rows_.size()) rows_[count]->setText(text);
     };
     action_->setEnabled(phase == Phase::Approval || phase == Phase::Retry);
+    if (blindRetry_)
+    {
+        const bool showBlind = phase == Phase::Retry;
+        blindRetry_->setVisible(showBlind);
+        if (!showBlind && phase != Phase::Checking && phase != Phase::Solve) blindRetry_->setChecked(false);
+    }
     switch (phase)
     {
     case Phase::Approval:
@@ -602,7 +617,17 @@ void PolarSequenceDialog::captureLive()
     const int view = int(run_->samples().size())+1;
     showPolarStage(banner_,PolarStage::Imaging,QString("Taking image · View %1").arg(view));
     // Compare the J2000 solve with the reported field at the mount snapshot time.
-    capture_.hint = polarHint(plan_,{p.azimuth,p.altitude},p.utc);
+    const StarPosition mountHint = polarHint(plan_,{p.azimuth,p.altitude},p.utc);
+    if (!blindRetry_ || !blindRetry_->isChecked())
+    {
+        if (run_->samples().empty()) capture_.hint = mountHint;
+        else
+        {
+            const auto solveAt = system_clock::now();
+            capture_.hint = polarHint(plan_,nextPolarField(plan_,run_->samples(),solveAt),solveAt);
+        }
+    }
+    if (blindRetry_) blindRetry_->setChecked(false);
     record(position_->text()+QString(" · ASCOM system %1").arg(p.equatorialSystem));
     capture_.unavailable = live_->unavailable;
     capture_.progress = [this,view](const QString& progress) {
@@ -632,7 +657,7 @@ void PolarSequenceDialog::captureLive()
     }
     failure_ = capture_.sample ? QString{} : capture_.message;
     if (!failure_.isEmpty()) record(failure_);
-    else showResult(size_t(view-1),*capture_.sample,*capture_.hint,capture_.preview);
+    else showResult(size_t(view-1),*capture_.sample,mountHint,capture_.preview);
     run_->solved(run_->attempt(),capture_.sample);
 }
 
@@ -654,6 +679,7 @@ void PolarSequenceDialog::finish(QString text, bool unknown)
     done_ = true;
     action_->setEnabled(false);
     action_->hide();
+    if (blindRetry_) blindRetry_->hide();
     if (recheck_) recheck_->setEnabled(false);
     stop_->setEnabled(false);
     confirm_->setEnabled(false);
