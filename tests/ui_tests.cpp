@@ -2722,7 +2722,7 @@ void UiTest::theReleaseIsShown()
     QVERIFY(sessionMenu && resultsMenu && settingsMenu);
     QCOMPARE(actionTexts(sessionMenu),
         QStringList({"Polar alignment…", "Schedule a recording…", "Status on your phone…",
-            "Watch lunar flashes together…", "Exit"}));
+            "Watch lunar flashes together (experimental)…", "Exit"}));
     QCOMPARE(actionTexts(resultsMenu),
         QStringList({"Open last nightly report", "Open output folder",
             "Process time-lapse…", "Batch scan recordings…"}));

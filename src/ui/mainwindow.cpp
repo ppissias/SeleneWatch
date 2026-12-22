@@ -2495,9 +2495,9 @@ void MainWindow::setupSessionMenu()
     phone->setObjectName("remoteStatusAction");
     phone->setToolTip("Show what SeleneWatch is doing on a read-only page for your phone's browser, on the local network");
     connect(phone, &QAction::triggered, this, &MainWindow::openRemoteStatus);
-    auto* collab = sessionMenu->addAction("Watch lunar flashes together…");
+    auto* collab = sessionMenu->addAction("Watch lunar flashes together (experimental)…");
     collab->setObjectName("collabAction");
-    collab->setToolTip("Host or join a collaborative lunar flash watch group, view confirmed multi-site hits on a live lunar map, or run local test nodes.");
+    collab->setToolTip("Experimental: host or join a collaborative lunar flash watch group, view confirmed multi-site hits on a live lunar map, or run local test nodes.");
     connect(collab, &QAction::triggered, this, &MainWindow::openCollabDialog);
     sessionMenu->addSeparator();
     auto* exitAction = sessionMenu->addAction("Exit");

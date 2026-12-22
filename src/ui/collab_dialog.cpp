@@ -142,7 +142,7 @@ CollabDialog::CollabDialog(std::shared_ptr<LocalLunarSolver> sharedSolver,
     , observerClient_(new CollabClient(this))
 {
     setObjectName(QStringLiteral("collabDialog"));
-    setWindowTitle(QStringLiteral("Watch Lunar Flashes Together — SeleneWatch"));
+    setWindowTitle(QStringLiteral("Watch Lunar Flashes Together (Experimental) — SeleneWatch"));
     resize(1280, 800);
     setMinimumSize(980, 640);
 
@@ -387,7 +387,7 @@ QWidget* CollabDialog::buildHeaderBanner()
 
     auto* titleCol = new QVBoxLayout;
     titleCol->setSpacing(1);
-    bannerTitle_ = new QLabel(QStringLiteral("Watch Lunar Flashes Together"), headerBanner_);
+    bannerTitle_ = new QLabel(QStringLiteral("Watch Lunar Flashes Together (Experimental)"), headerBanner_);
     bannerTitle_->setObjectName(QStringLiteral("collabBannerTitle"));
     QFont tf = bannerTitle_->font();
     tf.setPointSizeF(tf.pointSizeF() + 2.5);
@@ -2508,7 +2508,7 @@ QString CollabDialog::statusBadgeText() const
         return QStringLiteral("Watch together (Live)");
     if (observerClient_->connectionState() == CollabConnectionState::WaitingApproval)
         return QStringLiteral("Watch together (Waiting…)");
-    return QStringLiteral("Watch together…");
+    return QStringLiteral("Watch together (experimental)…");
 }
 
 bool CollabDialog::isActiveSession() const

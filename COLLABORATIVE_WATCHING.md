@@ -1,9 +1,9 @@
-# Collaborative Lunar Flash Watching (`Feature-93`)
+# Collaborative Lunar Flash Watching (Experimental — Feature-93)
 
-**Status:** Implemented in software and tested with automated CTest suites, Go conformance tests, and a local 6-node simulator fleet. **Waiting for a real multi-site night at separate telescopes.**  
+**Status:** **Experimental.** Implemented in software and tested with automated CTest suites, Go conformance tests, and a local 6-node simulator fleet. **Waiting for a real multi-site night at separate telescopes.**  
 **License:** BSD-2-Clause (original SeleneWatch C++ and Go code).  
 **Normative wire specification:** [docs/collab-protocol-v1.md](docs/collab-protocol-v1.md) · [server/openapi.yaml](server/openapi.yaml) · [server/testdata/vectors/v1_conformance.json](server/testdata/vectors/v1_conformance.json)  
-**Observer quick-start:** [MANUAL.md — Watch lunar flashes together](MANUAL.md#watch-lunar-flashes-together)
+**Observer quick-start:** [MANUAL.md — Watch lunar flashes together (experimental)](MANUAL.md#watch-lunar-flashes-together-experimental)
 
 This guide explains how SeleneWatch's collaborative watching protocol (`/v1`) works end to end: roles, authentication, message types, server-side event matching, client-side disk holds and 4-guard recovery checks, hosting, session logs, offline reports, and testing.
 

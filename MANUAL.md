@@ -31,7 +31,7 @@ For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
 3. [Time-lapses of the Moon and the planets](#3-time-lapses-of-the-moon-and-the-planets)
 4. [Shadows crossing the Moon](#4-shadows-crossing-the-moon)
 5. [Impact flashes on the Moon's dark side](#5-impact-flashes-on-the-moons-dark-side)
-   - [Watch lunar flashes together](#watch-lunar-flashes-together)
+   - [Watch lunar flashes together (experimental)](#watch-lunar-flashes-together-experimental)
 6. [Feature lock and guiding](#6-feature-lock-and-guiding)
    - [6.1 How SeleneWatch tracks the Moon, Sun and planets](#61-how-selenewatch-tracks-the-moon-sun-and-planets)
 7. [Recording every frame](#7-recording-every-frame)
@@ -792,9 +792,11 @@ Compare the same recording with the option off and on. In the nightly report, op
 
 The extra check works on monochrome and RGB frames. Raw Bayer frames use standard detection only. The detector considers at most 128 above-K samples for fits per frame, and skips the fits if the ordinary patch search is limited. The report flags affected frames. At high frame rates, check the detector time and dropped frames with your usual camera settings. A busy field and extra recordings can increase the load.
 
-### Watch lunar flashes together
+### Watch lunar flashes together (experimental)
 
-A single-site flash on the Moon's dark side is only a candidate; a lunar impact flash is normally confirmed only when another telescope at a separate site recorded it at the same time and place. Click **Watch together…** at the top of the **Flashes** panel (or choose **Session → Watch lunar flashes together…**) to open the collaborative watching window.
+A single-site flash on the Moon's dark side is only a candidate; a lunar impact flash is normally confirmed only when another telescope at a separate site recorded it at the same time and place. Click **Watch together (experimental)…** at the top of the **Flashes** panel (or choose **Session → Watch lunar flashes together (experimental)…**) to open the collaborative watching window.
+
+This feature is experimental: it has been tested in software and with the local simulator fleet, not yet across separate telescopes on a real observing night.
 
 Nothing connects automatically: you start a local server or join a watch group only when you choose to. Exact GPS coordinates, camera serial numbers, invite codes, and bearer tokens are never shared, logged, or put into reports. Raw video frames and your local `events/` folder are never uploaded, copied, or altered.
 
@@ -829,11 +831,11 @@ All five pictures below come from a **simulated 6-node Test Lab run** (`Observer
 
 ![Live Events and lunar map during a simulated 6-node collaborative watch](docs/images/manual-collab-live.png)
 
-*Simulated test data (**Live Events**): the waxing gibbous lunar map plots confirmed multi-site events (`#1003`, emerald, 5 sites / 6 reports, 14.6σ max; `#1002`, emerald, 2 sites with 2 supporting checks) and the amber co-located glint (`#1001`, 1 site / 2 reports with 2 negative checks). The lower-right pane lists every station report for `#1003`, and the lower-left timeline records live protocol activity.*
+*Simulated test data (**Live Events**): the waxing gibbous lunar map plots a confirmed multi-site event (`#1003`, emerald `✓ 5 sites`, 5 sites / 6 reports, 14.8σ max), a faint flash corroborated by recovery checks (`#1002`, cyan `+rec 3s`, 1 reporting site with 2 supporting checks, 7.4σ max), and an amber co-located glint (`#1001`, 1 site / 2 reports with 2 negative checks, 9.7σ max). The lower-right pane lists every station report for `#1003`, and the lower-left timeline records live protocol activity.*
 
 ![Server (Host) tab with pending approval, invite code, and approved roster](docs/images/manual-collab-server.png)
 
-*Simulated test data (**Server (Host)**): hosting with **SQLite file (persistent)** selected, a freshly generated single-use invite code, one pending observer (`Guest-C11`, `site-west`, `recover`, `280 mm`) showing verification code `WSH-T65` awaiting **Approve** / **Reject**, and all 7 approved stations online.*
+*Simulated test data (**Server (Host)**): hosting with **SQLite file (persistent)** selected, a freshly generated single-use invite code, one pending observer (`Guest-C11`, `site-west`, `recover`, `280 mm`) showing verification code `FEA-KWT` awaiting **Approve** / **Reject**, and all 7 approved stations online.*
 
 ![Client (Observer) tab showing locked lunar coordinates and active Recover readiness](docs/images/manual-collab-client.png)
 
@@ -841,7 +843,7 @@ All five pictures below come from a **simulated 6-node Test Lab run** (`Observer
 
 ![Test Lab tab running 6 local SeleneWatchTestNode simulator processes](docs/images/manual-collab-testlab.png)
 
-*Simulated test data (**Test Lab**): 6 live `SeleneWatchTestNode.exe` processes with scenario buttons above and live status below. `Thess-180` is shown **Paused** (amber) with a **Resume** button while the other nodes stay connected.*
+*Simulated test data (**Test Lab**): 6 live `SeleneWatchTestNode.exe` processes with scenario buttons above and live status below. `Athens-East` is shown **Paused** (amber) with a **Resume** button while the other nodes stay connected.*
 
 ![Offline Client Evidence Report showing the 4 buckets and partner feedback table](docs/images/manual-collab-report.png)
 
@@ -1078,8 +1080,6 @@ An event of several clips shows its motion once, then each clip with its own sec
 - **Zoom and pan:** use the mouse wheel to zoom and drag to move the picture, or click **Fit**, **100%**, **200%** or **400%**. At 100%, one recording pixel is one screen pixel.
 - **Stretch & brightness:** **Auto stretch black/white** picks levels from the first frame's 0.1–99.9% range; untick it to set **Black level** and **White level** yourself. **Stretch curve** chooses **Gamma** (with **Gamma**) or **Asinh (colour-preserving)** (with **Asinh stretch**). Higher asinh values lift faint detail smoothly without washing out colour.
 - **Animated GIF:** tick **Draw GIF crop** and drag a rectangle on the preview, or leave it uncropped. The crop keeps the rectangle's size on screen at the zoom at which you drew it (at 200%, a 40-pixel crop becomes 80 pixels wide); the readout shows the crop and GIF sizes and warns if you drew it below 100% or changed the zoom afterwards. **Clear** removes the crop. Choose **GIF frame rate** and click **Export GIF…**; the Save dialog suggests a `*_clip.gif` file beside the recording, and you choose the final path. The GIF uses the selected Start–End frames, the current stretch and the crop. An uncropped GIF is limited to 800 pixels wide.
-
-**Coverage, setup and guiding.** The report also shows the camera, optics, detector, timing and stream health configuration, when monitoring was running, the night's timeline, any guiding summary and drift plot, any watch time-lapse, and any candidate that could not be saved. Clicking a preview image, thumbnail or file link opens it in a new browser tab.
 - **Uncompressed AVI:** some programs, including several that look for lunar impact flashes, read AVI and not SER. Click **Export AVI…** to copy the selected Start–End frames to one AVI file at full size. The Save dialog suggests a `*_export.avi` file beside the recording. The crop, **Gamma** and **Asinh** are not used. The line above the button says what happens to the pixels, how many frames there are and about how large the file will be. You can cancel while it is being written.
 
   | Control | Starts at | What it does |
@@ -1089,6 +1089,8 @@ An event of several clips shows its motion once, then each clip with its own sec
   | **Use Black and White levels** (recordings above 8 bits) | Off | AVI holds 8 bits. Off, the camera's full range is reduced to 8 bits. On, only the range between **Black level** and **White level** is, which keeps more steps in faint detail and clips everything outside it. Every frame is treated the same, so a flash keeps its brightness relative to the other frames. |
 
   An 8-bit mono recording keeps every pixel value. AVI has no time for each frame, only a frame rate, so a `*_export_times.csv` file beside it lists each frame's UTC time and marks gaps. Keep the SER: it is the original record. Files above about 1 GB use the OpenDML form of AVI, which some old programs cannot read; export a shorter range for those.
+
+**Coverage, setup and guiding.** The report also shows the camera, optics, detector, timing and stream health configuration, when monitoring was running, the night's timeline, any guiding summary and drift plot, any watch time-lapse, and any candidate that could not be saved. Clicking a preview image, thumbnail or file link opens it in a new browser tab.
 
 ### What is in the output folder
 
@@ -1191,7 +1193,7 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | **Time-lapses** | Automated tests of stacking, alignment, rotation, planets, FITS files, processing and export, recordings of the Moon and planets from 2010 to 2019, and **Moon time-lapses at the telescope** |
 | **Shadows crossing the Moon** | Automated tests; test shadows added to five recordings of the sunlit Moon (no false trigger at K 12); test ISS silhouettes at their real size and speed on two of them (caught 23 times out of 24 with one frame, the default since then; never with two); public-domain NASA lunar and solar ISS transit sequences replayed at K 12 (both saved as Moving crossings). **Waiting for a real crossing at the telescope** and a predicted transit recorded on schedule |
 | **Impact flashes** | Automated tests, test flashes added to real lunar recordings to measure the faintest caught, and NASA MSFC's public-domain 17 March 2013 Mare Imbrium lunar impact flash recording replayed through the flashes watch (detected across 12 frames, 81.3 σ). **Waiting for a calibrated night on the earthshine** |
-| **Watch lunar flashes together** | Go server conformance tests (7 golden vectors, stale-notice quota isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export), local 6-node `SeleneWatchTestNode.exe` simulator fleet, live notice-burst simulation, C++ `collab_cache/` scratch disk-hold & 4-guard recovery check on synthetic drifting frames (raw SER round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and end-to-end Host/Client/nightly report generation with zero leaked bearer tokens. **Waiting for a real multi-site night at separate telescopes** |
+| **Watch lunar flashes together (experimental)** | Go server conformance tests (7 golden vectors, stale-notice quota isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export), local 6-node `SeleneWatchTestNode.exe` simulator fleet, live notice-burst simulation, C++ `collab_cache/` scratch disk-hold & 4-guard recovery check on synthetic drifting frames (raw SER round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and end-to-end Host/Client/nightly report generation with zero leaked bearer tokens. **Waiting for a real multi-site night at separate telescopes** |
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (`Moon_171311.ser`, full-disk lunar captures) |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |

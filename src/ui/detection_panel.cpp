@@ -413,10 +413,10 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     auto* collabLay = new QHBoxLayout(collabRow_);
     collabLay->setContentsMargins(6, 0, 6, 2);
     collabLay->setSpacing(4);
-    collabButton_ = new QPushButton("Watch together…", collabRow_);
+    collabButton_ = new QPushButton("Watch together (experimental)…", collabRow_);
     collabButton_->setObjectName("watchTogetherButton");
     collabButton_->setToolTip(
-        "Open the live Watch Lunar Flashes Together window to host a group server, join an observing group "
+        "Experimental: open the Watch Lunar Flashes Together window to host a group server, join an observing group "
         "in Follow/Compare/Recover mode, view confirmed multi-site hits on a live lunar map, or run local test nodes.");
     connect(collabButton_, &QPushButton::clicked, this, &DetectionPanel::watchTogetherRequested);
     collabLay->addWidget(collabButton_, 1);
@@ -1692,7 +1692,7 @@ void DetectionPanel::setCollabStatus(const QString& text, bool active)
     collabActive_ = active;
     if (collabButton_)
     {
-        collabButton_->setText(text.isEmpty() ? QStringLiteral("Watch together…") : text);
+        collabButton_->setText(text.isEmpty() ? QStringLiteral("Watch together (experimental)…") : text);
         refreshTheme();
     }
 }

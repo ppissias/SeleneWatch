@@ -206,11 +206,11 @@ Open **Flash evidence** to look for faint light before and after a hit. For new 
 
 Open a flash in the nightly report to see the marked trigger frame, its native-sample light curve, an automatic offline lunar plate solve on the stacked earthshine frame against bundled NASA LRO/LOLA maps (with optional on-click SkySolver online fallback), measured provenance and CSV exports for another station or external calibration. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
 
-Click **Watch together…** in the **Flashes** panel (or **Session → Watch lunar flashes together…**) to host or join a private multi-site watch group, share instant solved reports when **Determine Lunar Coordinates** is locked, spill temporary raw scratch holds and run 4-guard recovery checks in **Recover** mode, inspect confirmed multi-site hits on the bundled NASA lunar map, and generate offline Host and Client HTML/CSV/JSON reports (including partner feedback for every observation you submitted). You can also launch a 6-node local simulator fleet without real cameras. [Watch lunar flashes together](MANUAL.md#watch-lunar-flashes-together) · [Protocol and handling guide](COLLABORATIVE_WATCHING.md)
+Click **Watch together (experimental)…** in the **Flashes** panel (or **Session → Watch lunar flashes together (experimental)…**) to try the experimental collaborative watching feature: host or join a private multi-site watch group, share instant solved reports when **Determine Lunar Coordinates** is locked, spill temporary raw scratch holds and run 4-guard recovery checks in **Recover** mode, inspect confirmed multi-site hits on the bundled NASA lunar map, and generate offline Host and Client HTML/CSV/JSON reports (including partner feedback for every observation you submitted). You can also launch a 6-node local simulator fleet without real cameras. [Watch lunar flashes together (experimental)](MANUAL.md#watch-lunar-flashes-together-experimental) · [Protocol and handling guide](COLLABORATIVE_WATCHING.md)
 
 ![Collaborative lunar flash watching window showing a simulated 6-node run on the live lunar map](docs/images/manual-collab-live.png)
 
-*Simulated test data: the **Watch Lunar Flashes Together** window running 6 local `SeleneWatchTestNode.exe` simulators alongside a local `Observer-1` station (no real impacts were recorded). Two injected flashes show emerald multi-site confirmations (`#1003`, 5 sites / 6 reports; `#1002`, 2 sites with 2 supporting checks), while a single-site glint (`#1001`) stays amber.*
+*Simulated test data: the **Watch Lunar Flashes Together (Experimental)** window running 6 local `SeleneWatchTestNode.exe` simulators alongside a local `Observer-1` station (no real impacts were recorded). One injected flash shows an emerald multi-site confirmation (`#1003`, 5 sites / 6 reports, 14.8σ max), a faint flash shows a cyan recovery confirmation (`#1002`, 1 reporting site with 2 supporting checks), and a co-located glint (`#1001`, 1 site / 2 reports with 2 negative checks) stays amber.*
 
 <p align="center">
   <img src="docs/images/flash-nasa-2013.gif" alt="Animated preview of the 17 March 2013 Mare Imbrium lunar impact flash on NASA MSFC telescope footage" width="420">
@@ -308,7 +308,7 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 | [Video tutorial](https://youtu.be/CpH4f08rm_M) | Observers | YouTube walkthrough of sky monitoring, transits, lunar impact flashes, and time-lapses |
 | [User manual](MANUAL.md) | Observers | Setting up, observing workflows, the report and the files, troubleshooting |
 | [Camera settings guide](CAMERA_SETTINGS_GUIDE.md) | Observers | Exposure, gain and histogram for each kind of observing |
-| [Collaborative watching guide](COLLABORATIVE_WATCHING.md) | Observers & developers | `/v1` protocol, matching rules, disk holds, 4-guard recovery checks, hosting, and session reports |
+| [Collaborative watching guide](COLLABORATIVE_WATCHING.md) | Observers & developers | Experimental `/v1` protocol, matching rules, disk holds, 4-guard recovery checks, hosting, and session reports |
 | [Developer guide](DEVELOPER.md) | Contributors | Building from source, tests, packaging |
 | [Project description](PROJECT_DESCRIPTION.md) | Reviewers | The design and the rules that keep saved data trustworthy |
 | [Third-party licenses](THIRD_PARTY_LICENSES.md) | Everyone | The libraries SeleneWatch uses and their licenses |

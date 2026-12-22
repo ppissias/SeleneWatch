@@ -1,6 +1,6 @@
-# SeleneWatch Lunar Flash Collaboration Protocol (`v1-draft`)
+# SeleneWatch Lunar Flash Collaboration Protocol (Experimental, `v1-draft`)
 
-**Status:** `v1-draft` (21 December 2026) — provisional until validated in a live multi-observer pilot.
+**Status:** **Experimental** (`v1-draft`, 21 December 2026) — provisional until validated in a live multi-observer pilot.
 **License:** BSD-2-Clause (same as SeleneWatch).
 **Companion files:** [COLLABORATIVE_WATCHING.md](../COLLABORATIVE_WATCHING.md) (full architecture & handling guide) · [server/openapi.yaml](../server/openapi.yaml) · [server/testdata/vectors/v1_conformance.json](../server/testdata/vectors/v1_conformance.json)
 
