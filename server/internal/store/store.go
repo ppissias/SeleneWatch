@@ -38,6 +38,7 @@ type Options struct {
 	CursorRetentionAge     time.Duration
 	PresenceExpiry         time.Duration
 	MaxNoticesPerMin       int
+	MaxStaleNoticesPerMin  int
 	StaleNoticeMaxAge      time.Duration
 	NoticeMaxTTL           time.Duration
 	MatchConfig            matcher.Config
@@ -51,6 +52,7 @@ func DefaultOptions() Options {
 		CursorRetentionAge:     10 * time.Minute,
 		PresenceExpiry:         90 * time.Second,
 		MaxNoticesPerMin:       12,
+		MaxStaleNoticesPerMin:  30,
 		StaleNoticeMaxAge:      12 * time.Second,
 		NoticeMaxTTL:           120 * time.Second,
 		MatchConfig:            matcher.DefaultConfig(),
@@ -229,9 +231,10 @@ type Store struct {
 	opts      Options
 	auditFile *os.File
 
-	mu         sync.Mutex // Serializes SQLite transactions + in-memory rate limits & waiters
-	noticeHits map[string][]time.Time
-	waiters    map[string]map[chan struct{}]struct{} // groupID -> set of notify channels
+	mu              sync.Mutex // Serializes SQLite transactions + in-memory rate limits & waiters
+	noticeHits      map[string][]time.Time
+	staleNoticeHits map[string][]time.Time
+	waiters         map[string]map[chan struct{}]struct{} // groupID -> set of notify channels
 	revokedCh  map[string]map[chan struct{}]struct{} // stationID -> set of revoke channels
 	closed     bool
 }
@@ -248,6 +251,9 @@ func Open(dsn string, opts Options) (*Store, error) {
 	}
 	if opts.MaxNoticesPerMin <= 0 {
 		opts.MaxNoticesPerMin = 12
+	}
+	if opts.MaxStaleNoticesPerMin <= 0 {
+		opts.MaxStaleNoticesPerMin = 30
 	}
 	if opts.StaleNoticeMaxAge <= 0 {
 		opts.StaleNoticeMaxAge = 12 * time.Second
@@ -285,12 +291,13 @@ func Open(dsn string, opts Options) (*Store, error) {
 		auditFile = f
 	}
 	return &Store{
-		db:         db,
-		opts:       opts,
-		auditFile:  auditFile,
-		noticeHits: make(map[string][]time.Time),
-		waiters:    make(map[string]map[chan struct{}]struct{}),
-		revokedCh:  make(map[string]map[chan struct{}]struct{}),
+		db:              db,
+		opts:            opts,
+		auditFile:       auditFile,
+		noticeHits:      make(map[string][]time.Time),
+		staleNoticeHits: make(map[string][]time.Time),
+		waiters:         make(map[string]map[chan struct{}]struct{}),
+		revokedCh:       make(map[string]map[chan struct{}]struct{}),
 	}, nil
 }
 
@@ -1323,23 +1330,29 @@ func (s *Store) handleNoticeLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 		return prevAck, nil, nil
 	}
 
-	// Per-station sliding 60 s notice rate limit.
-	hits := s.noticeHits[auth.StationID]
-	kept := hits[:0]
-	for _, t := range hits {
-		if now.Sub(t) < time.Minute {
-			kept = append(kept, t)
-		}
-	}
-	if len(kept) >= s.opts.MaxNoticesPerMin {
-		s.noticeHits[auth.StationID] = kept
-		return PostMessageAck{}, nil, ErrRateLimited
-	}
-	s.noticeHits[auth.StationID] = append(kept, now)
-
 	nowStr := formatUTC(now)
-	// Rule 4: ignore stale notices older than StaleNoticeMaxAge without broadcasting.
+	consumeSliding := func(buckets map[string][]time.Time, limit int) bool {
+		hits := buckets[auth.StationID]
+		kept := hits[:0]
+		for _, t := range hits {
+			if now.Sub(t) < time.Minute {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) >= limit {
+			buckets[auth.StationID] = kept
+			return false
+		}
+		buckets[auth.StationID] = append(kept, now)
+		return true
+	}
+
+	// Rule 4: ignore stale notices older than StaleNoticeMaxAge without broadcasting
+	// and without consuming the fresh notice rate-limit quota (bounded by a separate abuse cap).
 	if now.Sub(capTime) > s.opts.StaleNoticeMaxAge {
+		if !consumeSliding(s.staleNoticeHits, s.opts.MaxStaleNoticesPerMin) {
+			return PostMessageAck{}, nil, ErrRateLimited
+		}
 		ack := PostMessageAck{
 			OK:            true,
 			ObservationID: msg.ObservationID,
@@ -1357,6 +1370,11 @@ func (s *Store) handleNoticeLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 			return PostMessageAck{}, nil, err
 		}
 		return ack, []string{ln}, nil
+	}
+
+	// Per-station sliding 60 s fresh notice rate limit.
+	if !consumeSliding(s.noticeHits, s.opts.MaxNoticesPerMin) {
+		return PostMessageAck{}, nil, ErrRateLimited
 	}
 
 	// Rule 4: clamp expires_utc server-side to <= now + NoticeMaxTTL.

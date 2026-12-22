@@ -476,6 +476,11 @@ void CollabClient::postNotice(const QString& observationId, const QString& captu
     double exposureMs, double timeErrorMs, int ttlSec)
 {
     if (isHost_ || bearerToken_.isEmpty() || role_ == CollabRole::Follow) return;
+    // Rule 4: drop stale notices older than the 9 s RAM-ring horizon before hitting the wire.
+    QDateTime capDt = QDateTime::fromString(captureUtc.trimmed(), Qt::ISODateWithMs);
+    if (!capDt.isValid()) capDt = QDateTime::fromString(captureUtc.trimmed(), Qt::ISODate);
+    if (capDt.isValid() && capDt.toUTC().msecsTo(QDateTime::currentDateTimeUtc()) > 9000)
+        return;
     const QDateTime exp = QDateTime::currentDateTimeUtc().addSecs(std::clamp(ttlSec, 15, 120));
     const QJsonObject payload = buildCollabNoticeJson(observationId, captureUtc, exposureMs, timeErrorMs,
         exp.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ")));

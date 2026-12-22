@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -355,8 +356,8 @@ func TestStaleNoticeTTLClampRateLimit410AndRevocation(t *testing.T) {
 		t.Fatalf("expected clamped TTL <= 120 s, got %v", exp.Sub(env.clock.now))
 	}
 
-	// Rate limit 429 after 12 notices in 60 s (already sent 2: a-stale + a-ttl -> 10 more succeed, 13th hits 429).
-	for i := 0; i < 10; i++ {
+	// Rate limit 429 after 12 fresh notices in 60 s (a-stale is ignored and uses its own cap; a-ttl is fresh #1 -> 11 more succeed, 13th fresh hits 429).
+	for i := 0; i < 11; i++ {
 		c, b := env.do("POST", "/v1/messages", tokA, map[string]any{
 			"type": "notice", "observation_id": "a-rl-" + string(rune('a'+i)),
 			"capture_utc": env.clock.now.Format(time.RFC3339Nano),
@@ -536,5 +537,102 @@ func TestGroupExportAndAuditLog(t *testing.T) {
 		if err := json.Unmarshal(ln, &obj); err != nil {
 			t.Fatalf("invalid jsonl at line %d: %v", i, err)
 		}
+	}
+}
+
+func TestStaleNoticesDoNotConsumeFreshRateLimit(t *testing.T) {
+	clk := &testClock{now: time.Date(2026, 12, 22, 14, 0, 0, 0, time.UTC)}
+	opts := store.DefaultOptions()
+	opts.Now = clk.Now
+	opts.MaxNoticesPerMin = 2
+	opts.MaxStaleNoticesPerMin = 4
+
+	st, err := store.Open(":memory:", opts)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	ts := httptest.NewServer(httpapi.New(st, 2*time.Second))
+	defer ts.Close()
+
+	do := func(method, path, token string, body any) (int, []byte) {
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, r)
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, out
+	}
+
+	_, gRaw := do("POST", "/v1/groups", "", map[string]any{"name": "RateTest", "closes_utc": clk.now.Add(time.Hour).Format(time.RFC3339Nano)})
+	var g store.CreateGroupResult
+	_ = json.Unmarshal(gRaw, &g)
+	_, invRaw := do("POST", "/v1/groups/"+g.GroupID+"/invites", g.HostToken, map[string]any{"expires_minutes": 30, "label": "A"})
+	var inv store.InviteResult
+	_ = json.Unmarshal(invRaw, &inv)
+	_, jRaw := do("POST", "/v1/joins", "", map[string]any{"invite_code": inv.InviteCode, "nickname": "A", "site_group": "athens", "role": "recover", "aperture_mm": 200})
+	var j store.JoinSubmitted
+	_ = json.Unmarshal(jRaw, &j)
+	_, stRaw := do("POST", "/v1/joins/"+j.JoinID+"/approve", g.HostToken, map[string]any{"approved": true})
+	var js store.JoinStatus
+	_ = json.Unmarshal(stRaw, &js)
+	tok := js.StationToken
+
+	expStr := clk.now.Add(60 * time.Second).Format(time.RFC3339Nano)
+	staleStr := clk.now.Add(-15 * time.Second).Format(time.RFC3339Nano)
+	freshStr := clk.now.Format(time.RFC3339Nano)
+
+	// 4 stale notices succeed (ignored), 5th hits separate stale abuse cap (429).
+	for i := 0; i < 4; i++ {
+		code, raw := do("POST", "/v1/messages", tok, map[string]any{
+			"type": "notice", "observation_id": fmt.Sprintf("stale-%d", i),
+			"capture_utc": staleStr, "exposure_ms": 33, "time_error_ms": 50, "expires_utc": expStr,
+		})
+		if code != 200 || !bytes.Contains(raw, []byte("capture_too_old_for_ram_ring")) {
+			t.Fatalf("stale %d: want 200 ignored, got %d %s", i, code, raw)
+		}
+	}
+	if code, _ := do("POST", "/v1/messages", tok, map[string]any{
+		"type": "notice", "observation_id": "stale-4",
+		"capture_utc": staleStr, "exposure_ms": 33, "time_error_ms": 50, "expires_utc": expStr,
+	}); code != 429 {
+		t.Fatalf("stale 4: expected 429 from stale abuse cap, got %d", code)
+	}
+
+	// Both fresh notices MUST still succeed (stale notices did not steal fresh quota).
+	for i := 0; i < 2; i++ {
+		code, raw := do("POST", "/v1/messages", tok, map[string]any{
+			"type": "notice", "observation_id": fmt.Sprintf("fresh-%d", i),
+			"capture_utc": freshStr, "exposure_ms": 33, "time_error_ms": 50, "expires_utc": expStr,
+		})
+		if code != 200 {
+			t.Fatalf("fresh %d: expected 200, got %d %s", i, code, raw)
+		}
+	}
+	// 3rd fresh notice hits fresh quota (429).
+	if code, _ := do("POST", "/v1/messages", tok, map[string]any{
+		"type": "notice", "observation_id": "fresh-2",
+		"capture_utc": freshStr, "exposure_ms": 33, "time_error_ms": 50, "expires_utc": expStr,
+	}); code != 429 {
+		t.Fatalf("fresh 2: expected 429, got %d", code)
+	}
+	// Solved report is never blocked by notice throttling.
+	if code, raw := do("POST", "/v1/messages", tok, map[string]any{
+		"type": "report", "observation_id": "rep-ok", "capture_utc": freshStr,
+		"time_basis": "host_arrival_estimated", "exposure_ms": 33, "duration_ms": 66, "frame_count": 2,
+		"time_error_ms": 50, "latitude_deg": 10.0, "longitude_deg": -15.0, "position_error_km": 8.0, "peak_sigma": 11.0,
+	}); code != 200 {
+		t.Fatalf("report during notice throttle: expected 200, got %d %s", code, raw)
 	}
 }

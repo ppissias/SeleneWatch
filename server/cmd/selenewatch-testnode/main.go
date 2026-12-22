@@ -84,6 +84,7 @@ type testNode struct {
 	reportsSent    int
 	checksSent     int
 	noticesSent    int
+	nextHoldSeq    uint64
 	holds          map[string]*scratchHold
 	checkedEvents  map[string]struct{}
 	ownEventIDs    map[string]struct{}
@@ -347,6 +348,105 @@ func (n *testNode) pollLoop(ctx context.Context) {
 	}
 }
 
+const maxHoldSpan = 15 * time.Second
+
+func (n *testNode) applyNoticeLocked(owner string, capT, expT, now time.Time) bool {
+	reqStart := capT.Add(-2 * time.Second)
+	reqEnd := capT.Add(2 * time.Second)
+	ramFloor := now.Add(-9 * time.Second)
+
+	// Fix #1: merge into an existing hold whose interval overlaps [reqStart, reqEnd]
+	// and extend endUTC/startUTC up to maxHoldSpan instead of truncating the tail.
+	for _, h := range n.holds {
+		if !reqEnd.Before(h.startUTC) && !reqStart.After(h.endUTC) {
+			mergedStart := h.startUTC
+			if reqStart.Before(mergedStart) {
+				if reqStart.Before(ramFloor) {
+					if ramFloor.Before(mergedStart) {
+						mergedStart = ramFloor
+					}
+				} else {
+					mergedStart = reqStart
+				}
+			}
+			mergedEnd := h.endUTC
+			if reqEnd.After(mergedEnd) {
+				mergedEnd = reqEnd
+			}
+			if mergedEnd.Sub(mergedStart) <= maxHoldSpan {
+				h.startUTC = mergedStart
+				h.endUTC = mergedEnd
+				h.owners[owner] = struct{}{}
+				if expT.After(h.expiresAt) {
+					h.expiresAt = expT
+				}
+				return false
+			}
+		}
+	}
+	if now.Sub(capT) <= 9*time.Second {
+		n.nextHoldSeq++
+		hid := fmt.Sprintf("h-%d", n.nextHoldSeq)
+		n.holds[hid] = &scratchHold{
+			startUTC:  reqStart,
+			endUTC:    reqEnd,
+			expiresAt: expT,
+			owners:    map[string]struct{}{owner: {}},
+		}
+		return true
+	}
+	return false
+}
+
+func (n *testNode) applyNoticeCancelLocked(owner string) {
+	// Remove owner from every hold and delete immediately once empty (frees scratch disk right away).
+	for hid, h := range n.holds {
+		delete(h.owners, owner)
+		if len(h.owners) == 0 {
+			delete(n.holds, hid)
+		}
+	}
+}
+
+func (n *testNode) consumeHoldForCheckLocked(owner string, captureUTC time.Time, halfWinSec float64) bool {
+	reqStart := captureUTC.Add(-time.Duration(halfWinSec * float64(time.Second)))
+	reqEnd := captureUTC.Add(time.Duration(halfWinSec * float64(time.Second)))
+	grace := captureUTC.Add(35 * time.Second)
+
+	var best *scratchHold
+	bestFull := false
+	var bestOverlap time.Duration
+
+	// Fix #3: release owner across ALL holds (never break early) and deterministically pick
+	// the hold with best coverage of [reqStart, reqEnd].
+	for _, h := range n.holds {
+		if _, had := h.owners[owner]; had {
+			delete(h.owners, owner)
+			if len(h.owners) == 0 && grace.Before(h.expiresAt) {
+				h.expiresAt = grace
+			}
+		}
+		if !captureUTC.Before(h.startUTC) && !captureUTC.After(h.endUTC) {
+			full := !reqStart.Before(h.startUTC) && !reqEnd.After(h.endUTC)
+			ovStart := reqStart
+			if h.startUTC.After(ovStart) {
+				ovStart = h.startUTC
+			}
+			ovEnd := reqEnd
+			if h.endUTC.Before(ovEnd) {
+				ovEnd = h.endUTC
+			}
+			ov := ovEnd.Sub(ovStart)
+			if best == nil || (full && !bestFull) || (full == bestFull && ov > bestOverlap) {
+				best = h
+				bestFull = full
+				bestOverlap = ov
+			}
+		}
+	}
+	return best != nil
+}
+
 func (n *testNode) handleUpdate(ctx context.Context, sender, eventID string, related []string, raw json.RawMessage) {
 	var hdr struct {
 		Type          string  `json:"type"`
@@ -372,36 +472,18 @@ func (n *testNode) handleUpdate(ctx context.Context, sender, eventID string, rel
 		if err != nil {
 			return
 		}
+		now := time.Now().UTC()
 		expT, err := time.Parse(time.RFC3339Nano, hdr.ExpiresUTC)
 		if err != nil {
-			expT = time.Now().UTC().Add(120 * time.Second)
+			expT = now.Add(120 * time.Second)
 		}
-		maxExp := time.Now().UTC().Add(120 * time.Second)
+		maxExp := now.Add(120 * time.Second)
 		if expT.After(maxExp) {
 			expT = maxExp
 		}
 		owner := sender + ":" + hdr.ObservationID
 		n.mu.Lock()
-		// Reuse overlapping UTC hold if one exists.
-		reused := false
-		for _, h := range n.holds {
-			if !capT.Before(h.startUTC) && !capT.After(h.endUTC) {
-				h.owners[owner] = struct{}{}
-				if expT.After(h.expiresAt) {
-					h.expiresAt = expT
-				}
-				reused = true
-				break
-			}
-		}
-		if !reused && time.Since(capT) <= 9*time.Second {
-			hid := fmt.Sprintf("h-%d", time.Now().UnixNano())
-			n.holds[hid] = &scratchHold{
-				startUTC:  capT.Add(-2 * time.Second),
-				endUTC:    capT.Add(2 * time.Second),
-				expiresAt: expT,
-				owners:    map[string]struct{}{owner: {}},
-			}
+		if n.applyNoticeLocked(owner, capT, expT, now) {
 			n.emitStatusLocked("notice_hold", "spilled scratch hold for "+sender)
 		}
 		n.mu.Unlock()
@@ -409,12 +491,7 @@ func (n *testNode) handleUpdate(ctx context.Context, sender, eventID string, rel
 	case "notice_cancel":
 		owner := sender + ":" + hdr.ObservationID
 		n.mu.Lock()
-		for hid, h := range n.holds {
-			delete(h.owners, owner)
-			if len(h.owners) == 0 {
-				delete(n.holds, hid)
-			}
-		}
+		n.applyNoticeCancelLocked(owner)
 		n.mu.Unlock()
 
 	case "report":
@@ -487,20 +564,8 @@ func (n *testNode) scheduleRecoveryCheck(ctx context.Context, dc deferredCheck, 
 
 	// Evaluate simulated recovery photometry from skyTruth memory + aperture scaling.
 	inRAM := time.Since(dc.captureUTC) <= 9*time.Second
-	hasHold := false
 	owner := dc.senderID + ":" + dc.obsID
-	for _, h := range n.holds {
-		if !dc.captureUTC.Before(h.startUTC) && !dc.captureUTC.After(h.endUTC) {
-			hasHold = true
-			delete(h.owners, owner)
-			// Rule 1: keep shared hold for brief grace window (~30 s) before expiry.
-			grace := dc.captureUTC.Add(35 * time.Second)
-			if len(h.owners) == 0 && grace.Before(h.expiresAt) {
-				h.expiresAt = grace
-			}
-			break
-		}
-	}
+	hasHold := n.consumeHoldForCheckLocked(owner, dc.captureUTC, halfWin)
 
 	var checkMsg map[string]any
 	if !inRAM && !hasHold {

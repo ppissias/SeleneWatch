@@ -80,9 +80,9 @@ All timestamps **MUST** use RFC 3339 / ISO-8601 UTC with fractional seconds (e.g
    - Deduplicate `check` by `(station_id, event_id)`.
    - An identical retry **MUST** return `200` with the original acknowledgement; a conflicting payload **MUST** return `409`.
 2. **Stale notice filter & TTL clamp (Rule 4):**
-   - If `server_now - notice.capture_utc > 12 s`, the server **MUST** return `200 {"ok": true, "observation_id": ..., "ignored": "capture_too_old_for_ram_ring"}` without broadcasting.
+   - If `server_now - notice.capture_utc > 12 s`, the server **MUST** return `200 {"ok": true, "observation_id": ..., "ignored": "capture_too_old_for_ram_ring"}` without broadcasting. Ignored stale notices use a separate abuse rate cap (default 30 / 60 s) so they cannot starve a station's fresh notice quota.
    - The server **MUST** clamp `notice.expires_utc` to at most `server_now + 120 s` before storing or broadcasting.
-   - The server **MUST** enforce a per-station notice rate limit (default 12 notices / 60 s, returning `429`).
+   - The server **MUST** enforce a per-station fresh notice rate limit (default 12 fresh notices / 60 s, returning `429`). Solved `report` messages are never blocked by notice rate limiting.
 3. **Pairwise agreement & strict clique grouping:**
    - Two reports $A$ and $B$ agree iff:
      - **Time gap** between `[capture_utc, capture_utc + duration_ms]` intervals is `<= max(base_tol, time_error_A + time_error_B)`, where `base_tol = 0.85 s` if either report uses `host_arrival_estimated` and `0.10 s` if both are calibrated.
@@ -116,7 +116,7 @@ Local evidence capture (`events/` and continuous `Record`) **MUST** remain compl
 
 ### Seven Hardened Client Rules (Verified by 7-Node, 50-Seed Simulation)
 
-1. **Rule 1 — Ref-counted scratch holds + grace window:** Index `collab_cache/` scratch SER holds by UTC span with a lease set of `(sender_station_id, observation_id)`. Checking an event or receiving `notice_cancel` removes only that lease. Delete the scratch file only once its lease set is empty **and** a brief simultaneous-flash grace window (~30–45 s after `capture_utc`) has elapsed—or at the hard 120 s cap (even offline).
+1. **Rule 1 — Ref-counted merged scratch holds:** Index `collab_cache/` scratch SER holds by UTC span with a lease set of `(sender_station_id, observation_id)`. Overlapping notices merge into the active hold and extend its `end_utc` up to a hard maximum span cap (e.g., 15 s) before rolling over to a new scratch file. Receiving `notice_cancel` removes that lease across all holds and deletes the scratch file immediately once its lease set is empty (freeing scratch disk immediately on false alarms). Checking a solved `report` removes that lease across all holds and keeps a brief simultaneous-flash grace window (~30–35 s after `capture_utc`) when the last lease ends, always bounded by the hard 120 s cap (even offline).
 2. **Rule 2 — Symmetric ambiguity & duplicate-check suppression:** Apply `event_link` updates to existing event cards. Before starting a prompted search on event `E`, if the station already independently reported or checked any event in `E.related_event_ids`, skip the duplicate search.
 3. **Rule 3 — Defer `check` while local solve is pending/queued:** If a remote `report` arrives whose `capture_utc` matches an active local pending solve (or queued outbound local `report`), defer the check until the local solve finishes (if solved: publish independent `report`, cancel check; if failed: run check on the saved local clip). Event-card tallies **MUST** exclude stations present in `reports` from `checks` counts (keeping any earlier check only in audit history).
 4. **Rule 4 — Drop stale queued notices:** Drop unsent `notice` and `notice_cancel` messages from the outbound retry queue once `now - capture_utc` exceeds the RAM-ring horizon (~7–10 s), so solved `report` messages are never delayed behind dead notices after an outage.
