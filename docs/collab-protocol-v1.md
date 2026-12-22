@@ -43,6 +43,7 @@ A private observing group has one **host** (organiser) and any number of approve
 | `POST /v1/messages` | Station (`compare`/`recover`) | Publish one `notice`, `notice_cancel`, `report`, or `check`. |
 | `GET /v1/snapshot` | Station or Host | Atomic read returning current `cursor`, `group`, `roster`, `active_notices`, and `events`. |
 | `GET /v1/updates?after=<N>` | Station or Host | Long-poll up to 25–30 s for updates with sequence `> N`. Returns `updates` and `next_cursor`, or `410 Gone` if `N` expired. |
+| `GET /v1/groups/{id}/export` | Host | Export complete group metadata, roster (no tokens), events, and unpruned chronological `audit_log` timeline. |
 
 ### Status Codes
 - `200 OK`: Accepted (including idempotent retries and ignored stale notices).

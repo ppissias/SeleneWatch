@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +42,7 @@ type Options struct {
 	NoticeMaxTTL           time.Duration
 	MatchConfig            matcher.Config
 	Now                    func() time.Time
+	AuditLogPath           string
 }
 
 func DefaultOptions() Options {
@@ -176,6 +179,33 @@ type UpdatesBatch struct {
 	NextCursor int64            `json:"next_cursor"`
 }
 
+// AuditEntry is one immutable, secret-free event in the unpruned group audit log.
+type AuditEntry struct {
+	Seq       int64           `json:"seq"`
+	ServerUTC string          `json:"server_utc"`
+	Kind      string          `json:"kind"`
+	StationID string          `json:"station_id,omitempty"`
+	EventID   string          `json:"event_id,omitempty"`
+	Payload   json.RawMessage `json:"payload"`
+}
+
+// ExportMember includes revoked members for historical reporting without exposing tokens.
+type ExportMember struct {
+	RosterMember
+	Revoked bool `json:"revoked"`
+}
+
+// GroupExport is the complete, unpruned host export returned by GET /v1/groups/{id}/export.
+type GroupExport struct {
+	ExportVersion string          `json:"export_version"`
+	ExportedUTC   string          `json:"exported_utc"`
+	Group         GroupInfo       `json:"group"`
+	MatchConfig   matcher.Config  `json:"match_config"`
+	Roster        []ExportMember  `json:"roster"`
+	Events        []EventSummary  `json:"events"`
+	Timeline      []AuditEntry    `json:"timeline"`
+}
+
 type PostMessageAck struct {
 	OK              bool     `json:"ok"`
 	ObservationID   string   `json:"observation_id,omitempty"`
@@ -195,8 +225,9 @@ type AuthContext struct {
 }
 
 type Store struct {
-	db   *sql.DB
-	opts Options
+	db        *sql.DB
+	opts      Options
+	auditFile *os.File
 
 	mu         sync.Mutex // Serializes SQLite transactions + in-memory rate limits & waiters
 	noticeHits map[string][]time.Time
@@ -240,9 +271,23 @@ func Open(dsn string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	var auditFile *os.File
+	if p := strings.TrimSpace(opts.AuditLogPath); p != "" {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		auditFile = f
+	}
 	return &Store{
 		db:         db,
 		opts:       opts,
+		auditFile:  auditFile,
 		noticeHits: make(map[string][]time.Time),
 		waiters:    make(map[string]map[chan struct{}]struct{}),
 		revokedCh:  make(map[string]map[chan struct{}]struct{}),
@@ -258,6 +303,10 @@ func (s *Store) Close() error {
 		}
 	}
 	s.waiters = make(map[string]map[chan struct{}]struct{})
+	if s.auditFile != nil {
+		_ = s.auditFile.Close()
+		s.auditFile = nil
+	}
 	s.mu.Unlock()
 	return s.db.Close()
 }
@@ -387,6 +436,18 @@ CREATE TABLE IF NOT EXISTS updates_log (
     envelope_json TEXT NOT NULL,
     PRIMARY KEY (group_id, cursor)
 );
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id TEXT NOT NULL,
+    server_utc TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    station_id TEXT NOT NULL DEFAULT '',
+    event_id TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_group_seq ON audit_log(group_id, seq);
 `
 	_, err := db.Exec(ddl)
 	return err
@@ -531,6 +592,113 @@ func (s *Store) Authenticate(token string) (AuthContext, error) {
 	return s.authLocked(tx, token)
 }
 
+func (s *Store) appendAuditLocked(tx *sql.Tx, groupID, serverUTC, kind, stationID, eventID string, payload any) (string, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		raw = []byte("{}")
+	}
+	res, err := tx.Exec(
+		`INSERT INTO audit_log(group_id, server_utc, kind, station_id, event_id, payload_json) VALUES (?, ?, ?, ?, ?, ?)`,
+		groupID, serverUTC, kind, stationID, eventID, string(raw),
+	)
+	if err != nil {
+		return "", err
+	}
+	seq, _ := res.LastInsertId()
+	lineObj := struct {
+		Seq       int64           `json:"seq"`
+		GroupID   string          `json:"group_id"`
+		ServerUTC string          `json:"server_utc"`
+		Kind      string          `json:"kind"`
+		StationID string          `json:"station_id,omitempty"`
+		EventID   string          `json:"event_id,omitempty"`
+		Payload   json.RawMessage `json:"payload"`
+	}{
+		Seq:       seq,
+		GroupID:   groupID,
+		ServerUTC: serverUTC,
+		Kind:      kind,
+		StationID: stationID,
+		EventID:   eventID,
+		Payload:   raw,
+	}
+	line, err := json.Marshal(lineObj)
+	if err != nil {
+		return "", nil
+	}
+	return string(line) + "\n", nil
+}
+
+func (s *Store) flushAuditLinesLocked(lines ...string) {
+	if s.auditFile == nil || len(lines) == 0 {
+		return
+	}
+	for _, ln := range lines {
+		if ln != "" {
+			_, _ = s.auditFile.WriteString(ln)
+		}
+	}
+	_ = s.auditFile.Sync()
+}
+
+func (s *Store) computeEventTierLocked(tx *sql.Tx, groupID, eventID string) string {
+	var amb int
+	_ = tx.QueryRow(`SELECT ambiguous FROM events WHERE group_id = ? AND event_id = ?`, groupID, eventID).Scan(&amb)
+	if amb != 0 {
+		return "ambiguous"
+	}
+	repStations := make(map[string]struct{})
+	repSites := make(map[string]struct{})
+	if rows, err := tx.Query(`SELECT station_id, site_group FROM reports WHERE group_id = ? AND event_id = ?`, groupID, eventID); err == nil {
+		for rows.Next() {
+			var sid, sg string
+			if err := rows.Scan(&sid, &sg); err == nil {
+				repStations[sid] = struct{}{}
+				repSites[sg] = struct{}{}
+			}
+		}
+		rows.Close()
+	}
+	if len(repSites) >= 2 {
+		return "confirmed_multi_site"
+	}
+	hasSupport := false
+	hasNeg := false
+	if rows, err := tx.Query(`SELECT station_id, payload_json FROM checks WHERE group_id = ? AND event_id = ?`, groupID, eventID); err == nil {
+		for rows.Next() {
+			var sid, pj string
+			if err := rows.Scan(&sid, &pj); err != nil {
+				continue
+			}
+			// Rule 4: exclude self-checks from stations already in reports.
+			if _, self := repStations[sid]; self {
+				continue
+			}
+			var ck struct {
+				Result string `json:"result"`
+			}
+			if json.Unmarshal([]byte(pj), &ck) == nil {
+				if ck.Result == "supporting_signal" {
+					hasSupport = true
+				} else if ck.Result == "checked_negative" {
+					hasNeg = true
+				}
+			}
+		}
+		rows.Close()
+	}
+	if hasSupport {
+		return "faint_recovery"
+	}
+	if len(repStations) >= 2 {
+		return "co_located"
+	}
+	if len(repStations) == 1 && hasNeg {
+		return "checked_negative"
+	}
+	return "single_site"
+}
+
 func (s *Store) CreateGroup(name, closesUTC string) (CreateGroupResult, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 80 {
@@ -542,15 +710,33 @@ func (s *Store) CreateGroup(name, closesUTC string) (CreateGroupResult, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return CreateGroupResult{}, err
+	}
+	defer tx.Rollback()
 	gid := "grp-" + randomHex(4)
 	hostToken := "host_" + randomHex(18)
-	_, err = s.db.Exec(
+	nowStr := formatUTC(s.opts.Now())
+	_, err = tx.Exec(
 		`INSERT INTO groups(group_id, name, closes_utc, host_token) VALUES (?, ?, ?, ?)`,
 		gid, name, formatUTC(closes), hostToken,
 	)
 	if err != nil {
 		return CreateGroupResult{}, err
 	}
+	auditLn, err := s.appendAuditLocked(tx, gid, nowStr, "group_opened", "server", "", map[string]any{
+		"name":         name,
+		"closes_utc":   formatUTC(closes),
+		"match_config": s.opts.MatchConfig,
+	})
+	if err != nil {
+		return CreateGroupResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return CreateGroupResult{}, err
+	}
+	s.flushAuditLinesLocked(auditLn)
 	return CreateGroupResult{
 		GroupID:   gid,
 		Name:      name,
@@ -571,20 +757,28 @@ func (s *Store) CloseGroup(groupID, hostToken string) error {
 	if err != nil || !auth.IsHost || auth.GroupID != groupID {
 		return ErrForbidden
 	}
+	nowStr := formatUTC(s.opts.Now())
 	if _, err := tx.Exec(`UPDATE groups SET closed = 1 WHERE group_id = ?`, groupID); err != nil {
 		return err
 	}
 	payload, _ := json.Marshal(map[string]any{"type": "group_closed", "group_id": groupID})
 	if _, err := s.appendUpdateLocked(tx, groupID, UpdateEnvelope{
 		StationID: "server",
-		ServerUTC: formatUTC(s.opts.Now()),
+		ServerUTC: nowStr,
 		Message:   payload,
 	}); err != nil {
+		return err
+	}
+	auditLn, err := s.appendAuditLocked(tx, groupID, nowStr, "group_closed", "server", "", map[string]any{
+		"group_id": groupID,
+	})
+	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.flushAuditLinesLocked(auditLn)
 	s.notifyGroupLocked(groupID)
 	return nil
 }
@@ -666,9 +860,21 @@ func (s *Store) RequestJoin(inviteCode, nickname, siteGroup, role string, apertu
 	if err != nil {
 		return JoinSubmitted{}, err
 	}
+	auditLn, err := s.appendAuditLocked(tx, groupID, nowStr, "join_requested", "", "", map[string]any{
+		"join_id":           joinID,
+		"nickname":          nickname,
+		"site_group":        siteGroup,
+		"role":              role,
+		"aperture_mm":       apertureMm,
+		"verification_code": verify,
+	})
+	if err != nil {
+		return JoinSubmitted{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return JoinSubmitted{}, err
 	}
+	s.flushAuditLinesLocked(auditLn)
 	return JoinSubmitted{
 		JoinID:           joinID,
 		VerificationCode: verify,
@@ -759,9 +965,18 @@ func (s *Store) ApproveJoin(joinID, hostToken string, approved bool, grantedRole
 		if _, err := tx.Exec(`UPDATE joins SET status = 'rejected' WHERE join_id = ?`, joinID); err != nil {
 			return JoinStatus{}, err
 		}
+		auditLn, err := s.appendAuditLocked(tx, groupID, formatUTC(s.opts.Now()), "join_denied", "server", "", map[string]any{
+			"join_id":    joinID,
+			"nickname":   nickname,
+			"site_group": siteGroup,
+		})
+		if err != nil {
+			return JoinStatus{}, err
+		}
 		if err := tx.Commit(); err != nil {
 			return JoinStatus{}, err
 		}
+		s.flushAuditLinesLocked(auditLn)
 		return JoinStatus{JoinID: joinID, Status: "rejected", GroupID: groupID}, nil
 	}
 	role := reqRole
@@ -815,9 +1030,20 @@ func (s *Store) ApproveJoin(joinID, hostToken string, approved bool, grantedRole
 	}); err != nil {
 		return JoinStatus{}, err
 	}
+	auditLn, err := s.appendAuditLocked(tx, groupID, nowStr, "join_approved", stationID, "", map[string]any{
+		"join_id":     joinID,
+		"nickname":    nickname,
+		"site_group":  siteGroup,
+		"role":        role,
+		"aperture_mm": apertureMm,
+	})
+	if err != nil {
+		return JoinStatus{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return JoinStatus{}, err
 	}
+	s.flushAuditLinesLocked(auditLn)
 	s.notifyGroupLocked(groupID)
 	return JoinStatus{
 		JoinID:       joinID,
@@ -849,17 +1075,25 @@ func (s *Store) RevokeMember(groupID, hostToken, stationID string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
+	nowStr := formatUTC(s.opts.Now())
 	msg, _ := json.Marshal(map[string]any{"type": "member_revoked", "station_id": stationID})
 	if _, err := s.appendUpdateLocked(tx, groupID, UpdateEnvelope{
 		StationID: "server",
-		ServerUTC: formatUTC(s.opts.Now()),
+		ServerUTC: nowStr,
 		Message:   msg,
 	}); err != nil {
+		return err
+	}
+	auditLn, err := s.appendAuditLocked(tx, groupID, nowStr, "member_revoked", stationID, "", map[string]any{
+		"station_id": stationID,
+	})
+	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.flushAuditLinesLocked(auditLn)
 	s.notifyRevokedLocked(stationID)
 	s.notifyGroupLocked(groupID)
 	return nil
@@ -885,15 +1119,20 @@ func (s *Store) UpdatePresence(token, status string, acceptsNotices *bool, apert
 	if err != nil || auth.IsHost {
 		return ErrForbidden
 	}
+	var prevStatus string
+	var prevAccepts int
+	_ = tx.QueryRow(`SELECT status, accepts_notices FROM members WHERE station_id = ?`, auth.StationID).Scan(&prevStatus, &prevAccepts)
 	nowStr := formatUTC(s.opts.Now())
 	if _, err := tx.Exec(`UPDATE members SET status = ?, last_seen_utc = ? WHERE station_id = ?`, status, nowStr, auth.StationID); err != nil {
 		return err
 	}
+	newAccepts := prevAccepts
 	if acceptsNotices != nil {
 		v := 0
 		if *acceptsNotices && auth.Role == "recover" {
 			v = 1
 		}
+		newAccepts = v
 		if _, err := tx.Exec(`UPDATE members SET accepts_notices = ? WHERE station_id = ?`, v, auth.StationID); err != nil {
 			return err
 		}
@@ -903,9 +1142,21 @@ func (s *Store) UpdatePresence(token, status string, acceptsNotices *bool, apert
 			return err
 		}
 	}
+	var auditLn string
+	if status != prevStatus || newAccepts != prevAccepts {
+		auditLn, err = s.appendAuditLocked(tx, auth.GroupID, nowStr, "presence_changed", auth.StationID, "", map[string]any{
+			"status":          status,
+			"prev_status":     prevStatus,
+			"accepts_notices": newAccepts != 0,
+		})
+		if err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.flushAuditLinesLocked(auditLn)
 	return nil
 }
 
@@ -1022,15 +1273,16 @@ func (s *Store) PostMessage(token string, rawBody []byte) (PostMessageAck, error
 	}
 
 	var ack PostMessageAck
+	var auditLines []string
 	switch header.Type {
 	case "notice":
-		ack, err = s.handleNoticeLocked(tx, auth, rawBody, canonical, now)
+		ack, auditLines, err = s.handleNoticeLocked(tx, auth, rawBody, canonical, now)
 	case "notice_cancel":
-		ack, err = s.handleNoticeCancelLocked(tx, auth, rawBody, canonical, now)
+		ack, auditLines, err = s.handleNoticeCancelLocked(tx, auth, rawBody, canonical, now)
 	case "report":
-		ack, err = s.handleReportLocked(tx, auth, rawBody, canonical, now)
+		ack, auditLines, err = s.handleReportLocked(tx, auth, rawBody, canonical, now)
 	case "check":
-		ack, err = s.handleCheckLocked(tx, auth, rawBody, canonical, now)
+		ack, auditLines, err = s.handleCheckLocked(tx, auth, rawBody, canonical, now)
 	default:
 		return PostMessageAck{}, fmt.Errorf("%w: unknown message type %q", ErrBadRequest, header.Type)
 	}
@@ -1040,11 +1292,12 @@ func (s *Store) PostMessage(token string, rawBody []byte) (PostMessageAck, error
 	if err := tx.Commit(); err != nil {
 		return PostMessageAck{}, err
 	}
+	s.flushAuditLinesLocked(auditLines...)
 	s.notifyGroupLocked(auth.GroupID)
 	return ack, nil
 }
 
-func (s *Store) handleNoticeLocked(tx *sql.Tx, auth AuthContext, raw []byte, canonical string, now time.Time) (PostMessageAck, error) {
+func (s *Store) handleNoticeLocked(tx *sql.Tx, auth AuthContext, raw []byte, canonical string, now time.Time) (PostMessageAck, []string, error) {
 	var msg struct {
 		Type          string  `json:"type"`
 		ObservationID string  `json:"observation_id"`
@@ -1054,20 +1307,20 @@ func (s *Store) handleNoticeLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 		ExpiresUTC    string  `json:"expires_utc"`
 	}
 	if err := json.Unmarshal(raw, &msg); err != nil || msg.ObservationID == "" || msg.ExposureMs <= 0 || msg.TimeErrorMs < 0 {
-		return PostMessageAck{}, fmt.Errorf("%w: invalid notice fields", ErrBadRequest)
+		return PostMessageAck{}, nil, fmt.Errorf("%w: invalid notice fields", ErrBadRequest)
 	}
 	capTime, err := parseUTC(msg.CaptureUTC)
 	if err != nil {
-		return PostMessageAck{}, fmt.Errorf("%w: invalid capture_utc", ErrBadRequest)
+		return PostMessageAck{}, nil, fmt.Errorf("%w: invalid capture_utc", ErrBadRequest)
 	}
 	expTime, err := parseUTC(msg.ExpiresUTC)
 	if err != nil {
-		return PostMessageAck{}, fmt.Errorf("%w: invalid expires_utc", ErrBadRequest)
+		return PostMessageAck{}, nil, fmt.Errorf("%w: invalid expires_utc", ErrBadRequest)
 	}
 	if hit, prevAck, err := s.checkDedupLocked(tx, auth.GroupID, auth.StationID, "notice", msg.ObservationID, canonical); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	} else if hit {
-		return prevAck, nil
+		return prevAck, nil, nil
 	}
 
 	// Per-station sliding 60 s notice rate limit.
@@ -1080,10 +1333,11 @@ func (s *Store) handleNoticeLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 	}
 	if len(kept) >= s.opts.MaxNoticesPerMin {
 		s.noticeHits[auth.StationID] = kept
-		return PostMessageAck{}, ErrRateLimited
+		return PostMessageAck{}, nil, ErrRateLimited
 	}
 	s.noticeHits[auth.StationID] = append(kept, now)
 
+	nowStr := formatUTC(now)
 	// Rule 4: ignore stale notices older than StaleNoticeMaxAge without broadcasting.
 	if now.Sub(capTime) > s.opts.StaleNoticeMaxAge {
 		ack := PostMessageAck{
@@ -1092,9 +1346,17 @@ func (s *Store) handleNoticeLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 			Ignored:       "capture_too_old_for_ram_ring",
 		}
 		if err := s.saveDedupLocked(tx, auth.GroupID, auth.StationID, "notice", msg.ObservationID, canonical, ack); err != nil {
-			return PostMessageAck{}, err
+			return PostMessageAck{}, nil, err
 		}
-		return ack, nil
+		ln, err := s.appendAuditLocked(tx, auth.GroupID, nowStr, "notice_ignored", auth.StationID, "", map[string]any{
+			"observation_id": msg.ObservationID,
+			"capture_utc":    formatUTC(capTime),
+			"reason":         ack.Ignored,
+		})
+		if err != nil {
+			return PostMessageAck{}, nil, err
+		}
+		return ack, []string{ln}, nil
 	}
 
 	// Rule 4: clamp expires_utc server-side to <= now + NoticeMaxTTL.
@@ -1115,56 +1377,68 @@ func (s *Store) handleNoticeLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		auth.GroupID, auth.StationID, msg.ObservationID, formatUTC(capTime), msg.ExposureMs, msg.TimeErrorMs, formatUTC(expTime),
 	); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
 	ack := PostMessageAck{OK: true, ObservationID: msg.ObservationID}
 	if err := s.saveDedupLocked(tx, auth.GroupID, auth.StationID, "notice", msg.ObservationID, canonical, ack); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
 	if _, err := s.appendUpdateLocked(tx, auth.GroupID, UpdateEnvelope{
 		StationID: auth.StationID,
 		Nickname:  auth.Nickname,
 		SiteGroup: auth.SiteGroup,
-		ServerUTC: formatUTC(now),
+		ServerUTC: nowStr,
 		Message:   clampedRaw,
 	}); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
-	return ack, nil
+	ln, err := s.appendAuditLocked(tx, auth.GroupID, nowStr, "notice_received", auth.StationID, "", clampedMap)
+	if err != nil {
+		return PostMessageAck{}, nil, err
+	}
+	return ack, []string{ln}, nil
 }
 
-func (s *Store) handleNoticeCancelLocked(tx *sql.Tx, auth AuthContext, raw []byte, canonical string, now time.Time) (PostMessageAck, error) {
+func (s *Store) handleNoticeCancelLocked(tx *sql.Tx, auth AuthContext, raw []byte, canonical string, now time.Time) (PostMessageAck, []string, error) {
 	var msg struct {
 		ObservationID string `json:"observation_id"`
 		Reason        string `json:"reason"`
 	}
 	if err := json.Unmarshal(raw, &msg); err != nil || msg.ObservationID == "" {
-		return PostMessageAck{}, fmt.Errorf("%w: invalid notice_cancel", ErrBadRequest)
+		return PostMessageAck{}, nil, fmt.Errorf("%w: invalid notice_cancel", ErrBadRequest)
 	}
 	if hit, prevAck, err := s.checkDedupLocked(tx, auth.GroupID, auth.StationID, "notice_cancel", msg.ObservationID, canonical); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	} else if hit {
-		return prevAck, nil
+		return prevAck, nil, nil
 	}
+	nowStr := formatUTC(now)
 	_, _ = tx.Exec(`DELETE FROM notices WHERE group_id = ? AND station_id = ? AND observation_id = ?`,
 		auth.GroupID, auth.StationID, msg.ObservationID)
 	ack := PostMessageAck{OK: true, ObservationID: msg.ObservationID}
 	if err := s.saveDedupLocked(tx, auth.GroupID, auth.StationID, "notice_cancel", msg.ObservationID, canonical, ack); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
 	if _, err := s.appendUpdateLocked(tx, auth.GroupID, UpdateEnvelope{
 		StationID: auth.StationID,
 		Nickname:  auth.Nickname,
 		SiteGroup: auth.SiteGroup,
-		ServerUTC: formatUTC(now),
+		ServerUTC: nowStr,
 		Message:   raw,
 	}); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
-	return ack, nil
+	ln, err := s.appendAuditLocked(tx, auth.GroupID, nowStr, "notice_cancelled", auth.StationID, "", map[string]any{
+		"observation_id": msg.ObservationID,
+		"reason":         msg.Reason,
+	})
+	if err != nil {
+		return PostMessageAck{}, nil, err
+	}
+	return ack, []string{ln}, nil
 }
 
-func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, canonical string, now time.Time) (PostMessageAck, error) {
+func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, canonical string, now time.Time) (PostMessageAck, []string, error) {
 	var msg struct {
 		ObservationID   string  `json:"observation_id"`
 		CaptureUTC      string  `json:"capture_utc"`
@@ -1185,16 +1459,16 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 		math.IsNaN(msg.LatitudeDeg) || math.IsNaN(msg.LongitudeDeg) ||
 		msg.LatitudeDeg < -90 || msg.LatitudeDeg > 90 ||
 		msg.LongitudeDeg < -180 || msg.LongitudeDeg > 180 {
-		return PostMessageAck{}, fmt.Errorf("%w: invalid report fields", ErrBadRequest)
+		return PostMessageAck{}, nil, fmt.Errorf("%w: invalid report fields", ErrBadRequest)
 	}
 	capTime, err := parseUTC(msg.CaptureUTC)
 	if err != nil {
-		return PostMessageAck{}, fmt.Errorf("%w: invalid capture_utc", ErrBadRequest)
+		return PostMessageAck{}, nil, fmt.Errorf("%w: invalid capture_utc", ErrBadRequest)
 	}
 	if hit, prevAck, err := s.checkDedupLocked(tx, auth.GroupID, auth.StationID, "report", msg.ObservationID, canonical); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	} else if hit {
-		return prevAck, nil
+		return prevAck, nil, nil
 	}
 
 	_, _ = tx.Exec(`DELETE FROM notices WHERE group_id = ? AND station_id = ? AND observation_id = ?`,
@@ -1203,7 +1477,7 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 	// Load existing events for clique matching.
 	candidates, err := s.loadEventCandidatesLocked(tx, auth.GroupID)
 	if err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
 	summary := matcher.ReportSummary{
 		StationID:   auth.StationID,
@@ -1222,13 +1496,16 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 
 	nowStr := formatUTC(now)
 	chosenID := dec.MatchedEventID
+	prevTier := ""
+	createdNew := false
 	if chosenID == "" {
+		createdNew = true
 		var nextNum int
 		if err := tx.QueryRow(`SELECT next_event_num FROM groups WHERE group_id = ?`, auth.GroupID).Scan(&nextNum); err != nil {
-			return PostMessageAck{}, err
+			return PostMessageAck{}, nil, err
 		}
 		if _, err := tx.Exec(`UPDATE groups SET next_event_num = ? WHERE group_id = ?`, nextNum+1, auth.GroupID); err != nil {
-			return PostMessageAck{}, err
+			return PostMessageAck{}, nil, err
 		}
 		chosenID = strconv.Itoa(nextNum)
 		amb := 0
@@ -1239,11 +1516,14 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 			`INSERT INTO events(group_id, event_id, created_utc, ambiguous) VALUES (?, ?, ?, ?)`,
 			auth.GroupID, chosenID, nowStr, amb,
 		); err != nil {
-			return PostMessageAck{}, err
+			return PostMessageAck{}, nil, err
 		}
-	} else if dec.Ambiguous {
-		if _, err := tx.Exec(`UPDATE events SET ambiguous = 1 WHERE group_id = ? AND event_id = ?`, auth.GroupID, chosenID); err != nil {
-			return PostMessageAck{}, err
+	} else {
+		prevTier = s.computeEventTierLocked(tx, auth.GroupID, chosenID)
+		if dec.Ambiguous {
+			if _, err := tx.Exec(`UPDATE events SET ambiguous = 1 WHERE group_id = ? AND event_id = ?`, auth.GroupID, chosenID); err != nil {
+				return PostMessageAck{}, nil, err
+			}
 		}
 	}
 
@@ -1255,7 +1535,7 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 		msg.ExposureMs, msg.DurationMs, msg.FrameCount, msg.TimeErrorMs, msg.LatitudeDeg, msg.LongitudeDeg,
 		msg.PositionErrorKm, msg.PeakSigma, nowStr,
 	); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
 
 	// Store symmetric links and determine which previously created events need event_link updates.
@@ -1265,14 +1545,14 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 			continue
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO event_links(group_id, event_id, related_event_id) VALUES (?, ?, ?)`, auth.GroupID, chosenID, relID); err != nil {
-			return PostMessageAck{}, err
+			return PostMessageAck{}, nil, err
 		}
 		res, err := tx.Exec(`INSERT OR IGNORE INTO event_links(group_id, event_id, related_event_id) VALUES (?, ?, ?)`, auth.GroupID, relID, chosenID)
 		if err != nil {
-			return PostMessageAck{}, err
+			return PostMessageAck{}, nil, err
 		}
 		if _, err := tx.Exec(`UPDATE events SET ambiguous = 1 WHERE group_id = ? AND event_id = ?`, auth.GroupID, relID); err != nil {
-			return PostMessageAck{}, err
+			return PostMessageAck{}, nil, err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			updatedExisting = append(updatedExisting, relID)
@@ -1281,7 +1561,7 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 
 	chosenLinks, err := s.eventLinksLocked(tx, auth.GroupID, chosenID)
 	if err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
 	chosenAmb := len(chosenLinks) > 0
 	ack := PostMessageAck{
@@ -1292,7 +1572,7 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 		Ambiguous:       chosenAmb,
 	}
 	if err := s.saveDedupLocked(tx, auth.GroupID, auth.StationID, "report", msg.ObservationID, canonical, ack); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
 
 	if _, err := s.appendUpdateLocked(tx, auth.GroupID, UpdateEnvelope{
@@ -1305,7 +1585,43 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 		ServerUTC:       nowStr,
 		Message:         raw,
 	}); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
+	}
+
+	var auditLines []string
+	repAudit, err := s.appendAuditLocked(tx, auth.GroupID, nowStr, "report_received", auth.StationID, chosenID, map[string]any{
+		"nickname":          auth.Nickname,
+		"site_group":        auth.SiteGroup,
+		"observation_id":    msg.ObservationID,
+		"capture_utc":       formatUTC(capTime),
+		"time_basis":        msg.TimeBasis,
+		"exposure_ms":       msg.ExposureMs,
+		"duration_ms":       msg.DurationMs,
+		"frame_count":       msg.FrameCount,
+		"time_error_ms":     msg.TimeErrorMs,
+		"latitude_deg":      msg.LatitudeDeg,
+		"longitude_deg":     msg.LongitudeDeg,
+		"position_error_km": msg.PositionErrorKm,
+		"peak_sigma":        msg.PeakSigma,
+		"new_event":         createdNew,
+		"ambiguous":         chosenAmb,
+		"related_event_ids": chosenLinks,
+	})
+	if err != nil {
+		return PostMessageAck{}, nil, err
+	}
+	auditLines = append(auditLines, repAudit)
+
+	newTier := s.computeEventTierLocked(tx, auth.GroupID, chosenID)
+	if newTier != prevTier {
+		tLn, err := s.appendAuditLocked(tx, auth.GroupID, nowStr, "event_tier_changed", "server", chosenID, map[string]any{
+			"prev_tier": prevTier,
+			"tier":      newTier,
+		})
+		if err != nil {
+			return PostMessageAck{}, nil, err
+		}
+		auditLines = append(auditLines, tLn)
 	}
 
 	// Rule 2: emit explicit event_link updates for previously created events whose links changed.
@@ -1313,7 +1629,7 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 	for _, relID := range updatedExisting {
 		links, err := s.eventLinksLocked(tx, auth.GroupID, relID)
 		if err != nil {
-			return PostMessageAck{}, err
+			return PostMessageAck{}, nil, err
 		}
 		linkPayload, _ := json.Marshal(map[string]any{
 			"type":              "event_link",
@@ -1329,40 +1645,52 @@ func (s *Store) handleReportLocked(tx *sql.Tx, auth AuthContext, raw []byte, can
 			ServerUTC:       nowStr,
 			Message:         linkPayload,
 		}); err != nil {
-			return PostMessageAck{}, err
+			return PostMessageAck{}, nil, err
 		}
+		lLn, err := s.appendAuditLocked(tx, auth.GroupID, nowStr, "event_linked", "server", relID, map[string]any{
+			"related_event_ids": links,
+			"ambiguous":         true,
+		})
+		if err != nil {
+			return PostMessageAck{}, nil, err
+		}
+		auditLines = append(auditLines, lLn)
 	}
-	return ack, nil
+	return ack, auditLines, nil
 }
 
-func (s *Store) handleCheckLocked(tx *sql.Tx, auth AuthContext, raw []byte, canonical string, now time.Time) (PostMessageAck, error) {
+func (s *Store) handleCheckLocked(tx *sql.Tx, auth AuthContext, raw []byte, canonical string, now time.Time) (PostMessageAck, []string, error) {
 	var msg struct {
 		EventID string `json:"event_id"`
 		Result  string `json:"result"`
 	}
 	if err := json.Unmarshal(raw, &msg); err != nil || msg.EventID == "" || !validCheckResult(msg.Result) {
-		return PostMessageAck{}, fmt.Errorf("%w: invalid check fields", ErrBadRequest)
+		return PostMessageAck{}, nil, fmt.Errorf("%w: invalid check fields", ErrBadRequest)
 	}
 	var exists int
 	if err := tx.QueryRow(`SELECT COUNT(1) FROM events WHERE group_id = ? AND event_id = ?`, auth.GroupID, msg.EventID).Scan(&exists); err != nil || exists == 0 {
-		return PostMessageAck{}, ErrNotFound
+		return PostMessageAck{}, nil, ErrNotFound
 	}
 	if hit, prevAck, err := s.checkDedupLocked(tx, auth.GroupID, auth.StationID, "check", msg.EventID, canonical); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	} else if hit {
-		return prevAck, nil
+		return prevAck, nil, nil
 	}
 
+	prevTier := s.computeEventTierLocked(tx, auth.GroupID, msg.EventID)
+	var selfCount int
+	_ = tx.QueryRow(`SELECT COUNT(1) FROM reports WHERE group_id = ? AND event_id = ? AND station_id = ?`,
+		auth.GroupID, msg.EventID, auth.StationID).Scan(&selfCount)
 	nowStr := formatUTC(now)
 	if _, err := tx.Exec(
 		`INSERT INTO checks(group_id, event_id, station_id, payload_json, received_utc) VALUES (?, ?, ?, ?, ?)`,
 		auth.GroupID, msg.EventID, auth.StationID, string(raw), nowStr,
 	); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
 	ack := PostMessageAck{OK: true, EventID: msg.EventID}
 	if err := s.saveDedupLocked(tx, auth.GroupID, auth.StationID, "check", msg.EventID, canonical, ack); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
 	if _, err := s.appendUpdateLocked(tx, auth.GroupID, UpdateEnvelope{
 		StationID: auth.StationID,
@@ -1372,9 +1700,31 @@ func (s *Store) handleCheckLocked(tx *sql.Tx, auth AuthContext, raw []byte, cano
 		ServerUTC: nowStr,
 		Message:   raw,
 	}); err != nil {
-		return PostMessageAck{}, err
+		return PostMessageAck{}, nil, err
 	}
-	return ack, nil
+
+	ckObj := map[string]any{}
+	_ = json.Unmarshal(raw, &ckObj)
+	ckObj["nickname"] = auth.Nickname
+	ckObj["site_group"] = auth.SiteGroup
+	ckObj["effective"] = (selfCount == 0)
+	cLn, err := s.appendAuditLocked(tx, auth.GroupID, nowStr, "check_received", auth.StationID, msg.EventID, ckObj)
+	if err != nil {
+		return PostMessageAck{}, nil, err
+	}
+	auditLines := []string{cLn}
+	newTier := s.computeEventTierLocked(tx, auth.GroupID, msg.EventID)
+	if newTier != prevTier {
+		tLn, err := s.appendAuditLocked(tx, auth.GroupID, nowStr, "event_tier_changed", "server", msg.EventID, map[string]any{
+			"prev_tier": prevTier,
+			"tier":      newTier,
+		})
+		if err != nil {
+			return PostMessageAck{}, nil, err
+		}
+		auditLines = append(auditLines, tLn)
+	}
+	return ack, auditLines, nil
 }
 
 func (s *Store) loadEventCandidatesLocked(tx *sql.Tx, groupID string) ([]matcher.EventCandidate, error) {
@@ -1618,6 +1968,188 @@ func (s *Store) GetSnapshot(token string) (Snapshot, error) {
 		snap.Events = append(snap.Events, *evByID[eid])
 	}
 	return snap, nil
+}
+
+// ExportGroup returns the complete, unpruned host record for a group without any bearer tokens.
+func (s *Store) ExportGroup(groupID, hostToken string) (GroupExport, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return GroupExport{}, err
+	}
+	defer tx.Rollback()
+
+	auth, err := s.authLocked(tx, hostToken)
+	if err != nil || !auth.IsHost || auth.GroupID != groupID {
+		return GroupExport{}, ErrForbidden
+	}
+
+	now := s.opts.Now()
+	exp := GroupExport{
+		ExportVersion: "1.0",
+		ExportedUTC:   formatUTC(now),
+		MatchConfig:   s.opts.MatchConfig,
+		Roster:        make([]ExportMember, 0),
+		Events:        make([]EventSummary, 0),
+		Timeline:      make([]AuditEntry, 0),
+	}
+	var closed int
+	if err := tx.QueryRow(`SELECT group_id, name, closes_utc, closed FROM groups WHERE group_id = ?`, groupID).
+		Scan(&exp.Group.GroupID, &exp.Group.Name, &exp.Group.ClosesUTC, &closed); err != nil {
+		return GroupExport{}, err
+	}
+	exp.Group.Closed = closed != 0
+
+	repCounts := make(map[string]int)
+	if rows, err := tx.Query(`SELECT station_id, COUNT(1) FROM reports WHERE group_id = ? GROUP BY station_id`, groupID); err == nil {
+		for rows.Next() {
+			var sid string
+			var cnt int
+			_ = rows.Scan(&sid, &cnt)
+			repCounts[sid] = cnt
+		}
+		rows.Close()
+	}
+	chkCounts := make(map[string]int)
+	if rows, err := tx.Query(`SELECT station_id, COUNT(1) FROM checks WHERE group_id = ? GROUP BY station_id`, groupID); err == nil {
+		for rows.Next() {
+			var sid string
+			var cnt int
+			_ = rows.Scan(&sid, &cnt)
+			chkCounts[sid] = cnt
+		}
+		rows.Close()
+	}
+
+	nickByStation := make(map[string]string)
+	mRows, err := tx.Query(
+		`SELECT station_id, nickname, site_group, role, aperture_mm, status, accepts_notices, last_seen_utc, revoked
+		 FROM members WHERE group_id = ? ORDER BY station_id ASC`, groupID)
+	if err != nil {
+		return GroupExport{}, err
+	}
+	for mRows.Next() {
+		var em ExportMember
+		var accepts, revoked int
+		if err := mRows.Scan(&em.StationID, &em.Nickname, &em.SiteGroup, &em.Role, &em.ApertureMm,
+			&em.Status, &accepts, &em.LastSeenUTC, &revoked); err != nil {
+			mRows.Close()
+			return GroupExport{}, err
+		}
+		em.AcceptsNotices = accepts != 0
+		em.Revoked = revoked != 0
+		em.ReportCount = repCounts[em.StationID]
+		em.CheckCount = chkCounts[em.StationID]
+		if seen, err := parseUTC(em.LastSeenUTC); err == nil {
+			em.Online = !em.Revoked && now.Sub(seen) <= s.opts.PresenceExpiry
+		}
+		nickByStation[em.StationID] = em.Nickname
+		exp.Roster = append(exp.Roster, em)
+	}
+	mRows.Close()
+
+	evByID := make(map[string]*EventSummary)
+	var evOrder []string
+	eRows, err := tx.Query(`SELECT event_id, created_utc, ambiguous FROM events WHERE group_id = ? ORDER BY CAST(event_id AS INTEGER) ASC`, groupID)
+	if err != nil {
+		return GroupExport{}, err
+	}
+	for eRows.Next() {
+		var ev EventSummary
+		var amb int
+		if err := eRows.Scan(&ev.EventID, &ev.CreatedUTC, &amb); err != nil {
+			eRows.Close()
+			return GroupExport{}, err
+		}
+		ev.Ambiguous = amb != 0
+		ev.Reports = make([]ReportView, 0)
+		ev.Checks = make(map[string]json.RawMessage)
+		ev.RelatedEventIDs = make([]string, 0)
+		c := ev
+		evByID[ev.EventID] = &c
+		evOrder = append(evOrder, ev.EventID)
+	}
+	eRows.Close()
+
+	rRows, err := tx.Query(
+		`SELECT event_id, station_id, site_group, observation_id, capture_utc, time_basis,
+		 exposure_ms, duration_ms, frame_count, time_error_ms, latitude_deg, longitude_deg,
+		 position_error_km, peak_sigma, received_utc
+		 FROM reports WHERE group_id = ? ORDER BY id ASC`, groupID)
+	if err != nil {
+		return GroupExport{}, err
+	}
+	for rRows.Next() {
+		var eid string
+		var rv ReportView
+		if err := rRows.Scan(&eid, &rv.StationID, &rv.SiteGroup, &rv.ObservationID, &rv.CaptureUTC, &rv.TimeBasis,
+			&rv.ExposureMs, &rv.DurationMs, &rv.FrameCount, &rv.TimeErrorMs, &rv.LatitudeDeg, &rv.LongitudeDeg,
+			&rv.PositionErrorKm, &rv.PeakSigma, &rv.ReceivedUTC); err != nil {
+			rRows.Close()
+			return GroupExport{}, err
+		}
+		rv.Nickname = nickByStation[rv.StationID]
+		if ev, ok := evByID[eid]; ok {
+			ev.Reports = append(ev.Reports, rv)
+		}
+	}
+	rRows.Close()
+
+	cRows, err := tx.Query(`SELECT event_id, station_id, payload_json FROM checks WHERE group_id = ?`, groupID)
+	if err != nil {
+		return GroupExport{}, err
+	}
+	for cRows.Next() {
+		var eid, sid, payload string
+		if err := cRows.Scan(&eid, &sid, &payload); err != nil {
+			cRows.Close()
+			return GroupExport{}, err
+		}
+		if ev, ok := evByID[eid]; ok {
+			ev.Checks[sid] = json.RawMessage(payload)
+		}
+	}
+	cRows.Close()
+
+	lRows, err := tx.Query(`SELECT event_id, related_event_id FROM event_links WHERE group_id = ? ORDER BY related_event_id ASC`, groupID)
+	if err != nil {
+		return GroupExport{}, err
+	}
+	for lRows.Next() {
+		var eid, rel string
+		if err := lRows.Scan(&eid, &rel); err != nil {
+			lRows.Close()
+			return GroupExport{}, err
+		}
+		if ev, ok := evByID[eid]; ok {
+			ev.RelatedEventIDs = append(ev.RelatedEventIDs, rel)
+		}
+	}
+	lRows.Close()
+
+	for _, eid := range evOrder {
+		exp.Events = append(exp.Events, *evByID[eid])
+	}
+
+	aRows, err := tx.Query(
+		`SELECT seq, server_utc, kind, station_id, event_id, payload_json
+		 FROM audit_log WHERE group_id = ? ORDER BY seq ASC`, groupID)
+	if err != nil {
+		return GroupExport{}, err
+	}
+	for aRows.Next() {
+		var ae AuditEntry
+		var payload string
+		if err := aRows.Scan(&ae.Seq, &ae.ServerUTC, &ae.Kind, &ae.StationID, &ae.EventID, &payload); err != nil {
+			aRows.Close()
+			return GroupExport{}, err
+		}
+		ae.Payload = json.RawMessage(payload)
+		exp.Timeline = append(exp.Timeline, ae)
+	}
+	aRows.Close()
+	return exp, nil
 }
 
 func (s *Store) GetUpdates(token string, after int64) (UpdatesBatch, AuthContext, error) {

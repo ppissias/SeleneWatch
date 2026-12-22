@@ -514,9 +514,22 @@ void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QStrin
 
         if (status == 200)
         {
+            const QJsonObject ack = QJsonDocument::fromJson(body).object();
             if (kindLabel == QStringLiteral("notice")) ++localNoticesSent_;
-            else if (kindLabel == QStringLiteral("report")) ++localReportsSent_;
+            else if (kindLabel == QStringLiteral("report"))
+            {
+                ++localReportsSent_;
+                QStringList relIds;
+                for (const QJsonValue& rv : ack.value(QStringLiteral("related_event_ids")).toArray())
+                    if (!rv.toString().isEmpty()) relIds.append(rv.toString());
+                emit localReportAcknowledged(
+                    ack.value(QStringLiteral("observation_id")).toString(payload.value(QStringLiteral("observation_id")).toString()),
+                    ack.value(QStringLiteral("event_id")).toString(),
+                    ack.value(QStringLiteral("ambiguous")).toBool(),
+                    relIds);
+            }
             else if (kindLabel == QStringLiteral("check")) ++localChecksSent_;
+            emit localMessageAccepted(kindLabel, payload, ack);
             return;
         }
         if (status == 403)
@@ -542,6 +555,44 @@ void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QStrin
             return;
         }
         emit errorOccurred(QStringLiteral("Could not send %1: %2").arg(kindLabel, errText));
+    });
+}
+
+void CollabClient::fetchHostExport(
+    std::function<void(bool ok, const QJsonObject& exportJson, const QString& error)> callback)
+{
+    if (!callback) return;
+    if (!isHost_ || bearerToken_.isEmpty() || groupId_.isEmpty() || baseUrl_.isEmpty())
+    {
+        callback(false, {}, QStringLiteral("Not connected as Host."));
+        return;
+    }
+    const quint64 gen = sessionGen_;
+    const QString path = QStringLiteral("/v1/groups/%1/export").arg(groupId_);
+    QNetworkReply* reply = nam_.get(makeRequest(path, bearerToken_, 15000));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gen, callback = std::move(callback)] {
+        const QByteArray body = reply->readAll();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString errText = extractErrorText(body, reply);
+        reply->deleteLater();
+        if (gen != sessionGen_)
+        {
+            callback(false, {}, QStringLiteral("Session ended before export completed."));
+            return;
+        }
+        if (status != 200)
+        {
+            callback(false, {}, QStringLiteral("Export failed (%1): %2").arg(status).arg(errText));
+            return;
+        }
+        QJsonParseError perr{};
+        const QJsonDocument doc = QJsonDocument::fromJson(body, &perr);
+        if (perr.error != QJsonParseError::NoError || !doc.isObject())
+        {
+            callback(false, {}, QStringLiteral("Invalid export JSON: ") + perr.errorString());
+            return;
+        }
+        callback(true, doc.object(), {});
     });
 }
 

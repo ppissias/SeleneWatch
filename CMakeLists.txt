@@ -243,7 +243,8 @@ selenewatch_compile_options(selenewatch_remote)
 add_library(selenewatch_collab STATIC
     src/collab/collab_types.h src/collab/collab_types.cpp
     src/collab/collab_client.h src/collab/collab_client.cpp
-    src/collab/collab_process.h src/collab/collab_process.cpp)
+    src/collab/collab_process.h src/collab/collab_process.cpp
+    src/collab/collab_session_log.h src/collab/collab_session_log.cpp)
 target_include_directories(selenewatch_collab PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(selenewatch_collab PUBLIC selenewatch_core Qt6::Core Qt6::Network)
 selenewatch_compile_options(selenewatch_collab)

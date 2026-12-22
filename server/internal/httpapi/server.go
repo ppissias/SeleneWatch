@@ -58,6 +58,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/messages", s.handlePostMessage)
 	s.mux.HandleFunc("GET /v1/snapshot", s.handleSnapshot)
 	s.mux.HandleFunc("GET /v1/updates", s.handleUpdates)
+	s.mux.HandleFunc("GET /v1/groups/{id}/export", s.handleExportGroup)
 }
 
 func bearerToken(r *http.Request) string {
@@ -352,4 +353,13 @@ func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+func (s *Server) handleExportGroup(w http.ResponseWriter, r *http.Request) {
+	exp, err := s.store.ExportGroup(r.PathValue("id"), bearerToken(r))
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, exp)
 }

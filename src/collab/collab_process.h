@@ -36,10 +36,11 @@ public:
     [[nodiscard]] bool isTunnelRunning() const;
     [[nodiscard]] QString publicTunnelUrl() const { return tunnelUrl_; }
 
-    // Starts SeleneWatchServer with -listen, -db, and -shutdown-on-stdin-eof.
+    // Starts SeleneWatchServer with -listen, -db, optional -audit-log, and -shutdown-on-stdin-eof.
     bool start(const QString& listenAddr = QStringLiteral("127.0.0.1:8787"),
         const QString& dbPath = QStringLiteral(":memory:"),
-        int pollTimeoutSec = 25);
+        int pollTimeoutSec = 25,
+        const QString& auditLogPath = {});
     void stop(bool emitStopped = true);
 
     // Optional external cloudflared quick tunnel forwarding the running local URL.

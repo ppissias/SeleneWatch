@@ -22,6 +22,7 @@ import (
 func main() {
 	listenAddr := flag.String("listen", "127.0.0.1:8787", "TCP listen address (use 127.0.0.1:0 for ephemeral port)")
 	dbPath := flag.String("db", ":memory:", "SQLite database path (or :memory:)")
+	auditLogPath := flag.String("audit-log", "", "Optional append-only JSONL audit log path")
 	cursorLimit := flag.Int("cursor-limit", 500, "Maximum updates retained in the cursor log")
 	pollTimeout := flag.Duration("poll-timeout", 25*time.Second, "Maximum long-poll wait duration")
 	shutdownOnStdinEOF := flag.Bool("shutdown-on-stdin-eof", false, "Exit cleanly when stdin closes (for desktop child-process ownership)")
@@ -29,6 +30,7 @@ func main() {
 
 	opts := store.DefaultOptions()
 	opts.CursorRetentionUpdates = *cursorLimit
+	opts.AuditLogPath = *auditLogPath
 	st, err := store.Open(*dbPath, opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "SeleneWatchServer: failed to open store: %v\n", err)

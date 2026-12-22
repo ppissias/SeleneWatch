@@ -10,6 +10,9 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QMap>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSaveFile>
@@ -907,6 +910,74 @@ QString writeNightlyReport(const QString& folder, QString& error)
     }
     out << "</section>";
 
+    // Feature-93: optional Collaborative Watch summary written by CollabSessionLogger.
+    QString collabReportHref;
+    const QString collabSummaryPath = root.filePath(QStringLiteral("collab_summary.json"));
+    if (QFile cf(collabSummaryPath); cf.open(QIODevice::ReadOnly))
+    {
+        const QJsonObject cs = QJsonDocument::fromJson(cf.readAll()).object();
+        if (!cs.isEmpty() && !cs.value(QStringLiteral("group_name")).toString().isEmpty())
+        {
+            const QString repPath = cs.value(QStringLiteral("client_report_path")).toString();
+            const QString logDir = cs.value(QStringLiteral("client_log_dir")).toString();
+            if (!repPath.isEmpty() && QFileInfo::exists(repPath))
+                collabReportHref = QUrl::fromLocalFile(QFileInfo(repPath).absoluteFilePath()).toString(QUrl::FullyEncoded);
+            const QJsonObject countsObj = cs.value(QStringLiteral("counts")).toObject();
+            out << "<section id='collab'><h2>Collaborative Watch</h2><div class='configGrid'><div class='configCard'><h3>Watch group</h3><table class='kv'>";
+            kvRow(out, "Group", cs.value(QStringLiteral("group_name")).toString());
+            kvRow(out, "Station", QStringLiteral("%1 (%2, %3, %4)")
+                .arg(cs.value(QStringLiteral("nickname")).toString(),
+                     cs.value(QStringLiteral("station_id")).toString(),
+                     cs.value(QStringLiteral("site_group")).toString(),
+                     cs.value(QStringLiteral("role")).toString()));
+            kvRow(out, "Confirmed multi-site", QString::number(countsObj.value(QStringLiteral("confirmed_multi_site")).toInt()));
+            kvRow(out, "Faint recovery", QString::number(countsObj.value(QStringLiteral("faint_recovery")).toInt()));
+            kvRow(out, "My reports / checks", QStringLiteral("%1 / %2")
+                .arg(countsObj.value(QStringLiteral("my_reports")).toInt())
+                .arg(countsObj.value(QStringLiteral("my_checks")).toInt()));
+            const int inFovMissed = countsObj.value(QStringLiteral("in_fov_missed")).toInt();
+            if (inFovMissed > 0) kvRow(out, "In my FOV (inspect)", QString::number(inFovMissed));
+            if (cs.value(QStringLiteral("has_simulated_nodes")).toBool()
+                || cs.value(QStringLiteral("simulated_or_playback")).toBool())
+            {
+                kvRow(out, "Session note", QStringLiteral("Test / simulated nodes or playback source participated"));
+            }
+            out << "</table><p class='hint'>";
+            if (!collabReportHref.isEmpty())
+                out << "<a href='" << h(collabReportHref) << "'>Open Collaborative Evidence Report</a>";
+            if (!logDir.isEmpty() && QFileInfo::exists(logDir))
+            {
+                const QString dirHref = QUrl::fromLocalFile(QFileInfo(logDir).absoluteFilePath()).toString(QUrl::FullyEncoded);
+                if (!collabReportHref.isEmpty()) out << " · ";
+                out << "<a href='" << h(dirHref) << "'>Open collab log folder</a>";
+            }
+            out << "</p></div></div>";
+
+            const QJsonArray matchedClips = cs.value(QStringLiteral("clips")).toArray();
+            if (!matchedClips.isEmpty())
+            {
+                out << "<table class='kv'><tr><th>Clip</th><th>Event</th><th>Verdict</th><th>Stations</th><th>Worksheet</th></tr>";
+                for (const QJsonValue& cv : matchedClips)
+                {
+                    const QJsonObject co = cv.toObject();
+                    const QString ws = co.value(QStringLiteral("worksheet_path")).toString();
+                    out << "<tr><td>" << h(co.value(QStringLiteral("clip_name")).toString())
+                        << "</td><td>EV-" << h(co.value(QStringLiteral("event_id")).toString())
+                        << "</td><td>" << h(co.value(QStringLiteral("tier_label")).toString())
+                        << "</td><td>" << h(co.value(QStringLiteral("stations")).toString())
+                        << "</td><td>";
+                    if (!ws.isEmpty() && QFileInfo::exists(ws))
+                        out << "<a href='" << h(QUrl::fromLocalFile(QFileInfo(ws).absoluteFilePath()).toString(QUrl::FullyEncoded)) << "'>Open worksheet</a>";
+                    else
+                        out << "—";
+                    out << "</td></tr>";
+                }
+                out << "</table>";
+            }
+            out << "</section>";
+        }
+    }
+
     if (guiding.present)
     {
         out << "<section id='guiding'><h2>Guiding</h2><div class='configGrid'>";
@@ -1002,7 +1073,9 @@ QString writeNightlyReport(const QString& folder, QString& error)
         << link(root, "candidates.txt", "Candidate journal")
         << link(root, "session.txt", "Session record")
         << link(root, "guiding.txt", "Guiding log")
-        << link(root, "autotune.txt", "Auto-tune log") << "</footer>";
+        << link(root, "autotune.txt", "Auto-tune log")
+        << (collabReportHref.isEmpty() ? QString() : QStringLiteral("<a href='%1'>Collaborative watch report</a>").arg(h(collabReportHref)))
+        << "</footer>";
     if (j.starts.size() > 1)
     {
         out << "<details><summary>Stream starts (" << j.starts.size() << ")</summary>";

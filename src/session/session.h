@@ -132,6 +132,8 @@ public:
     void stop(std::string reason = "stopped", bool resumeWatch = false);
     // Feature-32: the folder of the last Monitoring session that ended, or empty.
     [[nodiscard]] QString lastWatchFolder() const;
+    // Active Monitoring watch folder while Monitoring is running, or empty.
+    [[nodiscard]] QString activeWatchFolder() const;
     // Feature-32: a line added to a finished session's record by the writer
     // (what the mount did at its end), after everything queued before it.
     // With rewriteReport, that session's nightly report is written again.
@@ -307,6 +309,7 @@ private:
     QString watchFolder_;
     // Feature-32: written on the source or context thread, read by the window.
     mutable std::mutex lastWatchMutex_;
+    QString activeWatchFolder_;
     QString lastWatchFolder_;
     bool watchIntervalOpen_{false};
     std::atomic<bool> meteorOnlyRequested_{false};

@@ -2,14 +2,20 @@
 #include "ui/collab_moon_map.h"
 #include "ui/widgets/control_help.h"
 
+#include <QtCore/QBuffer>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
+#include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
+#include <QtCore/QUrl>
 #include <QtGui/QClipboard>
 #include <QtGui/QCloseEvent>
+#include <QtGui/QDesktopServices>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImage>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QDoubleSpinBox>
@@ -124,10 +130,11 @@ void styleCompactTable(QTableWidget* tbl)
 } // namespace
 
 CollabDialog::CollabDialog(std::shared_ptr<LocalLunarSolver> sharedSolver,
-    const ObservingSite& site, QWidget* parent)
+    const ObservingSite& site, QWidget* parent, const QString& outputRoot)
     : QDialog(parent, Qt::Window)
     , solver_(std::move(sharedSolver))
     , theme_(currentUiTheme())
+    , outputRoot_(outputRoot.trimmed())
     , serverProc_(new CollabServerProcess(this))
     , testFleet_(new CollabTestFleet(this))
     , hostClient_(new CollabClient(this))
@@ -153,6 +160,23 @@ CollabDialog::~CollabDialog()
     if (hostClient_) hostClient_->disconnect(this);
     if (observerClient_) observerClient_->disconnect(this);
     shutdownAll();
+}
+
+void CollabDialog::setOutputRoot(const QString& root)
+{
+    outputRoot_ = root.trimmed();
+}
+
+void CollabDialog::setLocalContextProvider(std::function<CollabLocalContext()> provider)
+{
+    localContextProvider_ = std::move(provider);
+    refreshClientLocalContext();
+}
+
+void CollabDialog::setFovProjector(
+    std::function<std::optional<QPointF>(double lonDeg, double latDeg, int& frameW, int& frameH)> projector)
+{
+    fovProjector_ = std::move(projector);
 }
 
 void CollabDialog::syncObservingSite(const ObservingSite& site)
@@ -406,10 +430,12 @@ QWidget* CollabDialog::buildServerTab()
     hostDurationSpin_->setSuffix(QStringLiteral(" h"));
     hostDurationSpin_->setToolTip(QStringLiteral("How long the watch group stays open before automatic close."));
     hostDbCombo_ = new QComboBox(cfgGroup);
-    hostDbCombo_->addItem(QStringLiteral("In-memory (fast)"), QStringLiteral(":memory:"));
+    hostDbCombo_->setObjectName(QStringLiteral("collabHostDbCombo"));
     hostDbCombo_->addItem(QStringLiteral("SQLite file (persistent)"), QStringLiteral("file"));
+    hostDbCombo_->addItem(QStringLiteral("In-memory (fast)"), QStringLiteral(":memory:"));
     hostDbCombo_->setToolTip(QStringLiteral(
-        "Store group state in memory for quick sessions or in a local SQLite database file beside app data."));
+        "Store group state in a persistent server.sqlite file inside this session's collab/host folder "
+        "(default), or in memory for fast temporary runs. No raw video is ever copied into the folder."));
     listenRow->addWidget(hostListenEdit_, 2);
     listenRow->addWidget(new QLabel(QStringLiteral("Duration"), cfgGroup));
     listenRow->addWidget(hostDurationSpin_);
@@ -427,10 +453,20 @@ QWidget* CollabDialog::buildServerTab()
     hostStopBtn_->setToolTip(QStringLiteral("Stop the local collaboration server process started by this window."));
     hostCloseGroupBtn_ = new QPushButton(QStringLiteral("Close Group"), cfgGroup);
     hostCloseGroupBtn_->setToolTip(QStringLiteral("Close the active watch group cleanly so no new joins or reports are accepted."));
+    hostReportBtn_ = new QPushButton(QStringLiteral("Generate / Open Report"), cfgGroup);
+    hostReportBtn_->setObjectName(QStringLiteral("collabHostReportBtn"));
+    hostReportBtn_->setToolTip(QStringLiteral(
+        "Write offline group_report.html, events.csv, observations.csv, and group_summary.json "
+        "inside the host session folder (zero videos copied) and open the report in your browser."));
+    hostFolderBtn_ = new QPushButton(QStringLiteral("Open Log Folder"), cfgGroup);
+    hostFolderBtn_->setObjectName(QStringLiteral("collabHostFolderBtn"));
+    hostFolderBtn_->setToolTip(QStringLiteral("Open this host session's collab log and report folder."));
     btnRow->addWidget(hostStartBtn_);
     btnRow->addWidget(makeHelpIcon(hostStartBtn_, cfgGroup));
     btnRow->addWidget(hostStopBtn_);
     btnRow->addWidget(hostCloseGroupBtn_);
+    btnRow->addWidget(hostReportBtn_);
+    btnRow->addWidget(hostFolderBtn_);
     btnRow->addStretch();
     cfgLayout->addLayout(btnRow);
 
@@ -599,8 +635,18 @@ QWidget* CollabDialog::buildClientTab()
     clientJoinBtn_->setToolTip(QStringLiteral("Submit the single-use invite and wait for host approval."));
     clientDisconnectBtn_ = new QPushButton(QStringLiteral("Disconnect"), joinGroup);
     clientDisconnectBtn_->setObjectName(QStringLiteral("collabClientDisconnectBtn"));
+    clientReportBtn_ = new QPushButton(QStringLiteral("Generate / Open My Report"), joinGroup);
+    clientReportBtn_->setObjectName(QStringLiteral("collabClientReportBtn"));
+    clientReportBtn_->setToolTip(QStringLiteral(
+        "Write offline client_report.html, my_evidence.csv, and evidence_index.json under collab/client "
+        "(linking read-only to your local clips; zero videos copied) and open the report."));
+    clientFolderBtn_ = new QPushButton(QStringLiteral("Open Log Folder"), joinGroup);
+    clientFolderBtn_->setObjectName(QStringLiteral("collabClientFolderBtn"));
+    clientFolderBtn_->setToolTip(QStringLiteral("Open this client session's collab log and report folder."));
     actRow->addWidget(clientJoinBtn_);
     actRow->addWidget(clientDisconnectBtn_);
+    actRow->addWidget(clientReportBtn_);
+    actRow->addWidget(clientFolderBtn_);
     actRow->addStretch();
     joinLayout->addLayout(actRow);
 
@@ -867,6 +913,7 @@ void CollabDialog::wireSignals()
         refreshServerControls();
     });
     connect(serverProc_, &CollabServerProcess::stopped, this, [this] {
+        finalizeHostSession(false);
         hostClient_->disconnectSession();
         hostUrlEdit_->clear();
         refreshServerControls();
@@ -886,6 +933,11 @@ void CollabDialog::wireSignals()
 
     // Host client signals.
     connect(hostClient_, &CollabClient::groupCreated, this, [this](const CollabCreateGroupResult& res) {
+        hostLogger_.appendRecord(QStringLiteral("group_created"), QJsonObject{
+            {QStringLiteral("group_id"), res.groupId},
+            {QStringLiteral("name"), res.name},
+            {QStringLiteral("closes_utc"), res.closesUtc},
+        });
         appendBannerNote(QStringLiteral("Hosting watch group \"%1\" (%2)").arg(res.name, serverProc_->localUrl()));
         refreshServerControls();
         refreshAllViews();
@@ -911,8 +963,17 @@ void CollabDialog::wireSignals()
         refreshHostTables();
     });
     connect(hostClient_, &CollabClient::snapshotUpdated, this, [this] { refreshAllViews(); });
-    connect(hostClient_, &CollabClient::connectionStateChanged, this, [this] { refreshAllViews(); refreshServerControls(); });
+    connect(hostClient_, &CollabClient::connectionStateChanged, this, [this](CollabConnectionState state, const QString&) {
+        if (state == CollabConnectionState::Closed)
+            finalizeHostSession(false);
+        refreshAllViews();
+        refreshServerControls();
+    });
     connect(hostClient_, &CollabClient::eventUpdated, this, [this](const QString& evId, bool confirmed) {
+        hostLogger_.appendRecord(QStringLiteral("event_updated"), QJsonObject{
+            {QStringLiteral("event_id"), evId},
+            {QStringLiteral("confirmed"), confirmed},
+        });
         if (activeViewClient() == hostClient_)
             moonMap_->pulseEvent(evId, confirmed);
         refreshAllViews();
@@ -932,6 +993,13 @@ void CollabDialog::wireSignals()
     });
     connect(observerClient_, &CollabClient::joinApproved, this, [this](const CollabJoinStatus& st) {
         verifyCodeBanner_->hide();
+        clientHasSimulatedNodes_ = (testFleet_ && testFleet_->runningCount() > 0);
+        ensureClientLoggerStarted();
+        clientLogger_.appendRecord(QStringLiteral("join_approved"), QJsonObject{
+            {QStringLiteral("group_id"), st.groupId},
+            {QStringLiteral("station_id"), st.stationId},
+            {QStringLiteral("role"), collabRoleToString(st.role)},
+        });
         appendBannerNote(QStringLiteral("Joined watch group as %1 (%2)").arg(collabRoleLabel(st.role), st.stationId));
         refreshClientControls();
         refreshAllViews();
@@ -942,9 +1010,72 @@ void CollabDialog::wireSignals()
         refreshClientControls();
         refreshAllViews();
     });
-    connect(observerClient_, &CollabClient::snapshotUpdated, this, [this] { refreshAllViews(); refreshClientControls(); });
-    connect(observerClient_, &CollabClient::connectionStateChanged, this, [this] { refreshAllViews(); refreshClientControls(); });
-    connect(observerClient_, &CollabClient::eventUpdated, this, [this](const QString& evId, bool confirmed) {
+    auto syncClientSnapshot = [this] {
+        if (!clientLogger_.isActive()) return;
+        refreshClientLocalContext();
+        int fw = 0;
+        int fh = 0;
+        std::function<std::optional<QPointF>(double, double)> proj;
+        if (fovProjector_)
+        {
+            (void)fovProjector_(0.0, 0.0, fw, fh);
+            proj = [this](double lonDeg, double latDeg) {
+                int w = 0;
+                int h = 0;
+                return fovProjector_(lonDeg, latDeg, w, h);
+            };
+        }
+        clientLogger_.syncEventsFromSnapshot(
+            observerClient_->snapshot(), observerClient_->stationId(), proj, fw, fh);
+    };
+    connect(observerClient_, &CollabClient::localReportAcknowledged, this,
+        [this](const QString& obsId, const QString& eventId, bool ambiguous, const QStringList& relatedEventIds) {
+            clientLogger_.recordReportAck(obsId, eventId, ambiguous, relatedEventIds);
+        });
+    connect(observerClient_, &CollabClient::localMessageAccepted, this,
+        [this](const QString& kind, const QJsonObject& payload, const QJsonObject& ack) {
+            if (!clientLogger_.isActive()) return;
+            if (kind == QStringLiteral("check"))
+            {
+                const QString evId = payload.value(QStringLiteral("event_id")).toString(
+                    ack.value(QStringLiteral("event_id")).toString());
+                clientLogger_.recordCheckSent(
+                    evId,
+                    payload.value(QStringLiteral("result")).toString(),
+                    payload.value(QStringLiteral("peak_sigma")).toDouble(),
+                    payload.value(QStringLiteral("limit_sigma")).toDouble(),
+                    payload.value(QStringLiteral("control_max_sigma")).toDouble());
+            }
+            else if (kind == QStringLiteral("notice") || kind == QStringLiteral("notice_cancel"))
+            {
+                clientLogger_.appendRecord(QStringLiteral("local_") + kind + QStringLiteral("_accepted"), QJsonObject{
+                    {QStringLiteral("observation_id"), payload.value(QStringLiteral("observation_id")).toString()},
+                    {QStringLiteral("event_id"), ack.value(QStringLiteral("event_id")).toString()},
+                });
+            }
+        });
+    connect(observerClient_, &CollabClient::snapshotUpdated, this, [this, syncClientSnapshot] {
+        syncClientSnapshot();
+        refreshAllViews();
+        refreshClientControls();
+    });
+    connect(observerClient_, &CollabClient::connectionStateChanged, this, [this](CollabConnectionState state, const QString&) {
+        if (state == CollabConnectionState::Live)
+            ensureClientLoggerStarted();
+        else if (state == CollabConnectionState::Closed || state == CollabConnectionState::Revoked)
+            finalizeClientSession();
+        refreshAllViews();
+        refreshClientControls();
+    });
+    connect(observerClient_, &CollabClient::eventUpdated, this, [this, syncClientSnapshot](const QString& evId, bool confirmed) {
+        if (clientLogger_.isActive())
+        {
+            syncClientSnapshot();
+            clientLogger_.appendRecord(QStringLiteral("event_updated"), QJsonObject{
+                {QStringLiteral("event_id"), evId},
+                {QStringLiteral("confirmed"), confirmed},
+            });
+        }
         if (activeViewClient() == observerClient_)
             moonMap_->pulseEvent(evId, confirmed);
         refreshAllViews();
@@ -958,6 +1089,12 @@ void CollabDialog::wireSignals()
     connect(hostStartBtn_, &QPushButton::clicked, this, &CollabDialog::onStartHostingClicked);
     connect(hostStopBtn_, &QPushButton::clicked, this, &CollabDialog::onStopServerClicked);
     connect(hostCloseGroupBtn_, &QPushButton::clicked, this, &CollabDialog::onCloseGroupClicked);
+    connect(hostReportBtn_, &QPushButton::clicked, this, [this] {
+        writeHostReportWithExport(true, hostClient_->isLive());
+    });
+    connect(hostFolderBtn_, &QPushButton::clicked, this, [this] {
+        openLocalPath(hostLogger_.sessionDir());
+    });
     connect(hostCopyUrlBtn_, &QPushButton::clicked, this, [this] {
         if (!hostUrlEdit_->text().isEmpty())
         {
@@ -983,6 +1120,8 @@ void CollabDialog::wireSignals()
     // Client tab buttons.
     connect(clientJoinBtn_, &QPushButton::clicked, this, &CollabDialog::onJoinGroupClicked);
     connect(clientDisconnectBtn_, &QPushButton::clicked, this, &CollabDialog::onDisconnectClientClicked);
+    connect(clientReportBtn_, &QPushButton::clicked, this, [this] { (void)generateClientReportNow(true); });
+    connect(clientFolderBtn_, &QPushButton::clicked, this, [this] { openLocalPath(clientLogger_.sessionDir()); });
     connect(manualSendBtn_, &QPushButton::clicked, this, &CollabDialog::onSendManualReportClicked);
 
     // Test Nodes Lab buttons & fleet signals.
@@ -1498,6 +1637,8 @@ void CollabDialog::refreshServerControls()
     hostStartBtn_->setEnabled(!running);
     hostStopBtn_->setEnabled(running);
     hostCloseGroupBtn_->setEnabled(hostReady);
+    hostReportBtn_->setEnabled(hostClient_->isLive() || !hostLogger_.sessionDir().isEmpty());
+    hostFolderBtn_->setEnabled(!hostLogger_.sessionDir().isEmpty() && QDir(hostLogger_.sessionDir()).exists());
     generateInviteBtn_->setEnabled(hostReady);
     tunnelToggleBtn_->setEnabled(running && !CollabServerProcess::findCloudflaredExecutable().isEmpty());
 }
@@ -1509,6 +1650,8 @@ void CollabDialog::refreshClientControls()
         && st != CollabConnectionState::Closed);
     clientJoinBtn_->setEnabled(!busy);
     clientDisconnectBtn_->setEnabled(st != CollabConnectionState::Offline);
+    clientReportBtn_->setEnabled(observerClient_->isLive() || !clientLogger_.sessionDir().isEmpty());
+    clientFolderBtn_->setEnabled(!clientLogger_.sessionDir().isEmpty() && QDir(clientLogger_.sessionDir()).exists());
 
     const bool canReport = observerClient_->isLive() && observerClient_->role() != CollabRole::Follow;
     manualSendBtn_->setEnabled(canReport);
@@ -1547,19 +1690,33 @@ void CollabDialog::onStartHostingClicked()
     if (pendingHostGroupName_.isEmpty()) pendingHostGroupName_ = QStringLiteral("Lunar Flash Watch");
     pendingHostDurationHrs_ = hostDurationSpin_->value();
 
-    QString dbPath = QStringLiteral(":memory:");
-    if (hostDbCombo_->currentData().toString() == QStringLiteral("file"))
-    {
-        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-        QDir().mkpath(dir);
-        dbPath = QDir(dir).filePath(QStringLiteral("collab_watch.sqlite"));
-    }
-    serverProc_->start(hostListenEdit_->text().trimmed(), dbPath, 25);
+    const QString sessionDir = makeSessionFolder(QStringLiteral("host"));
+    hostHasSimulatedNodes_ = false;
+    hostReportWrittenForSession_ = false;
+    lastHostExport_ = {};
+
+    const bool useFile = (hostDbCombo_->currentData().toString() == QStringLiteral("file"));
+    const QString dbPath = useFile
+        ? QDir(sessionDir).filePath(QStringLiteral("server.sqlite"))
+        : QStringLiteral(":memory:");
+    const QString auditLogPath = QDir(sessionDir).filePath(QStringLiteral("server_audit.jsonl"));
+    const QString listenAddr = hostListenEdit_->text().trimmed();
+
+    hostLogger_.startSession(sessionDir, QJsonObject{
+        {QStringLiteral("mode"), QStringLiteral("host")},
+        {QStringLiteral("group_name"), pendingHostGroupName_},
+        {QStringLiteral("db_mode"), useFile ? QStringLiteral("sqlite_file") : QStringLiteral("memory")},
+        {QStringLiteral("listen_addr"), listenAddr},
+        {QStringLiteral("duration_hours"), pendingHostDurationHrs_},
+        {QStringLiteral("is_test_run"), false},
+    });
+    serverProc_->start(listenAddr, dbPath, 25, auditLogPath);
     refreshServerControls();
 }
 
 void CollabDialog::onStopServerClicked()
 {
+    finalizeHostSession(false);
     testFleet_->stopAll();
     hostClient_->disconnectSession();
     serverProc_->stop();
@@ -1569,6 +1726,8 @@ void CollabDialog::onStopServerClicked()
 
 void CollabDialog::onCloseGroupClicked()
 {
+    hostLogger_.appendRecord(QStringLiteral("group_close_requested"), {});
+    writeHostReportWithExport(false, hostClient_->isLive());
     hostClient_->closeGroup();
     refreshServerControls();
 }
@@ -1611,6 +1770,7 @@ void CollabDialog::onJoinGroupClicked()
 
 void CollabDialog::onDisconnectClientClicked()
 {
+    finalizeClientSession();
     verifyCodeBanner_->hide();
     observerClient_->disconnectSession();
     refreshClientControls();
@@ -1633,6 +1793,10 @@ void CollabDialog::onSendManualReportClicked()
     rep.longitudeDeg = manualLonSpin_->value();
     rep.positionErrorKm = 8.0;
     rep.peakSigma = manualSigmaSpin_->value();
+    ensureClientLoggerStarted();
+    refreshClientLocalContext();
+    clientLogger_.recordOutgoingReport(rep.observationId, QStringLiteral("manual"),
+        rep.captureUtc, true, rep.latitudeDeg, rep.longitudeDeg, rep.peakSigma);
     observerClient_->postReport(rep);
     appendBannerNote(QStringLiteral("Submitted test flash report at %1 (%2σ).")
         .arg(formatCoordPair(rep.latitudeDeg, rep.longitudeDeg)).arg(rep.peakSigma, 0, 'f', 1));
@@ -1646,10 +1810,25 @@ void CollabDialog::onLaunchDemoFleetClicked()
         pendingHostGroupName_ = hostGroupNameEdit_->text().trimmed().isEmpty()
             ? QStringLiteral("Live Demo Watch") : hostGroupNameEdit_->text().trimmed();
         pendingHostDurationHrs_ = hostDurationSpin_->value();
+        const QString sessionDir = makeSessionFolder(QStringLiteral("test-runs"));
+        hostHasSimulatedNodes_ = true;
+        hostReportWrittenForSession_ = false;
+        lastHostExport_ = {};
+        const QString auditLogPath = QDir(sessionDir).filePath(QStringLiteral("server_audit.jsonl"));
+        hostLogger_.startSession(sessionDir, QJsonObject{
+            {QStringLiteral("mode"), QStringLiteral("host")},
+            {QStringLiteral("group_name"), pendingHostGroupName_},
+            {QStringLiteral("db_mode"), QStringLiteral("memory")},
+            {QStringLiteral("listen_addr"), QStringLiteral("127.0.0.1:0")},
+            {QStringLiteral("duration_hours"), pendingHostDurationHrs_},
+            {QStringLiteral("is_test_run"), true},
+        });
         appendBannerNote(QStringLiteral("Starting local collaboration server for the 6-node demo fleet…"));
-        serverProc_->start(QStringLiteral("127.0.0.1:0"), QStringLiteral(":memory:"), 25);
+        serverProc_->start(QStringLiteral("127.0.0.1:0"), QStringLiteral(":memory:"), 25, auditLogPath);
         return;
     }
+    hostHasSimulatedNodes_ = true;
+    if (observerClient_->isLive()) clientHasSimulatedNodes_ = true;
     spawnDemoFleetOnActiveHost();
 }
 
@@ -1706,6 +1885,8 @@ void CollabDialog::onAddCustomTestNodeClicked()
 
 void CollabDialog::spawnAutoApprovedTestNode(const CollabTestNodeConfig& cfg)
 {
+    hostHasSimulatedNodes_ = true;
+    if (observerClient_->isLive()) clientHasSimulatedNodes_ = true;
     autoApproveNicknames_.insert(cfg.nickname);
     hostClient_->createInvite(30, QStringLiteral("testnode:") + cfg.nickname,
         [this, cfg](bool ok, const CollabInviteResult& inv, const QString& err) {
@@ -1788,6 +1969,10 @@ void CollabDialog::notifyImmediateFlashReport(const QString& captureUtcIso, doub
     rep.longitudeDeg = lonDeg;
     rep.positionErrorKm = std::max(2.0, positionErrorKm);
     rep.peakSigma = std::max(3.0, peakSigma);
+    ensureClientLoggerStarted();
+    refreshClientLocalContext();
+    clientLogger_.recordOutgoingReport(rep.observationId, QStringLiteral("immediate_locked"),
+        rep.captureUtc, true, rep.latitudeDeg, rep.longitudeDeg, rep.peakSigma);
     observerClient_->postReport(rep);
 }
 
@@ -1814,7 +1999,8 @@ void CollabDialog::setLunarCoordsLockStatus(bool locked, const QString& summary)
 
 void CollabDialog::notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
     double durationMs, int frameCount, std::optional<double> latDeg,
-    std::optional<double> lonDeg, double positionErrorKm, double peakSigma)
+    std::optional<double> lonDeg, double positionErrorKm, double peakSigma,
+    const QString& clipFolder)
 {
     if (!clientShareLiveCheck_ || !clientShareLiveCheck_->isChecked()) return;
     if (!observerClient_->isLive() || observerClient_->role() == CollabRole::Follow) return;
@@ -1842,11 +2028,243 @@ void CollabDialog::notifyLocalFlashClip(const QString& captureUtcIso, double exp
     rep.longitudeDeg = *lonDeg;
     rep.positionErrorKm = std::max(2.0, positionErrorKm);
     rep.peakSigma = std::max(3.0, peakSigma);
+    ensureClientLoggerStarted();
+    refreshClientLocalContext();
+    clientLogger_.recordOutgoingReport(rep.observationId, QStringLiteral("post_clip_solved"),
+        rep.captureUtc, true, rep.latitudeDeg, rep.longitudeDeg, rep.peakSigma, clipFolder);
     observerClient_->postReport(rep);
+}
+
+void CollabDialog::notifyLocalClipSaved(const QString& clipFolder, const QString& captureUtcIso)
+{
+    if (clipFolder.isEmpty()) return;
+    ensureClientLoggerStarted();
+    refreshClientLocalContext();
+    clientLogger_.recordLocalClipSaved(clipFolder, captureUtcIso);
+}
+
+QString CollabDialog::effectiveOutputRoot() const
+{
+    if (!outputRoot_.isEmpty()) return outputRoot_;
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+}
+
+QString CollabDialog::makeSessionFolder(const QString& category, const QString& suffix) const
+{
+    const QString prefix = (category == QStringLiteral("client"))
+        ? QStringLiteral("watch-") : QStringLiteral("host-");
+    QString cleanSuffix;
+    for (QChar ch : suffix.trimmed().toLower())
+    {
+        if (ch.isLetterOrNumber() || ch == QLatin1Char('-'))
+            cleanSuffix.append(ch);
+        if (cleanSuffix.size() >= 12) break;
+    }
+    while (cleanSuffix.endsWith(QLatin1Char('-'))) cleanSuffix.chop(1);
+
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    const QString baseName = cleanSuffix.isEmpty()
+        ? (prefix + stamp)
+        : (prefix + stamp + QLatin1Char('-') + cleanSuffix);
+    const QDir parentDir(QDir(effectiveOutputRoot()).filePath(QStringLiteral("collab/") + category));
+    QString candidate = parentDir.filePath(baseName);
+    int n = 2;
+    while (QFileInfo::exists(candidate))
+        candidate = parentDir.filePath(QStringLiteral("%1-%2").arg(baseName).arg(n++));
+    QDir().mkpath(candidate);
+    return QDir(candidate).absolutePath();
+}
+
+QByteArray CollabDialog::captureMapPngBase64() const
+{
+    if (!moonMap_) return {};
+    const QPixmap pm = moonMap_->grab();
+    if (pm.isNull()) return {};
+    QByteArray pngBytes;
+    QBuffer buf(&pngBytes);
+    if (!buf.open(QIODevice::WriteOnly)) return {};
+    if (!pm.toImage().save(&buf, "PNG")) return {};
+    return pngBytes.toBase64();
+}
+
+void CollabDialog::refreshClientLocalContext()
+{
+    if (localContextProvider_)
+        clientLogger_.updateLocalContext(localContextProvider_());
+}
+
+void CollabDialog::ensureClientLoggerStarted()
+{
+    if (clientLogger_.isActive()) return;
+    if (!observerClient_) return;
+    if (!observerClient_->isLive() && observerClient_->groupId().isEmpty()) return;
+
+    refreshClientLocalContext();
+    clientHasSimulatedNodes_ = (testFleet_ && testFleet_->runningCount() > 0);
+    clientReportWrittenForSession_ = false;
+    const QString sessionDir = makeSessionFolder(QStringLiteral("client"), observerClient_->groupId());
+    const CollabLocalContext& ctx = clientLogger_.localContext();
+    clientLogger_.startSession(sessionDir, QJsonObject{
+        {QStringLiteral("mode"), QStringLiteral("client")},
+        {QStringLiteral("group_id"), observerClient_->groupId()},
+        {QStringLiteral("group_name"), observerClient_->snapshot().group.name},
+        {QStringLiteral("station_id"), observerClient_->stationId()},
+        {QStringLiteral("nickname"), observerClient_->nickname()},
+        {QStringLiteral("site_group"), observerClient_->siteGroup()},
+        {QStringLiteral("role"), collabRoleToString(observerClient_->role())},
+        {QStringLiteral("has_simulated_nodes"), clientHasSimulatedNodes_},
+        {QStringLiteral("source_name"), ctx.sourceName},
+        {QStringLiteral("is_playback_or_test"), ctx.isPlaybackOrTestSource},
+    });
+    refreshClientControls();
+}
+
+void CollabDialog::openLocalPath(const QString& path)
+{
+    if (path.isEmpty() || !QFileInfo::exists(path))
+    {
+        appendBannerNote(QStringLiteral("No report or log folder exists yet for this session."), true);
+        return;
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath()));
+}
+
+void CollabDialog::writeHostReportWithExport(bool openBrowser, bool fetchExport)
+{
+    if (hostLogger_.sessionDir().isEmpty())
+    {
+        if (hostClient_ && hostClient_->isLive())
+        {
+            hostLogger_.startSession(
+                makeSessionFolder(hostHasSimulatedNodes_ ? QStringLiteral("test-runs") : QStringLiteral("host")),
+                QJsonObject{{QStringLiteral("mode"), QStringLiteral("host")},
+                            {QStringLiteral("is_test_run"), hostHasSimulatedNodes_}});
+        }
+        else
+        {
+            return;
+        }
+    }
+    if (fetchExport && hostClient_ && hostClient_->isLive())
+    {
+        hostClient_->fetchHostExport([this, openBrowser](bool ok, const QJsonObject& exp, const QString&) {
+            if (ok) lastHostExport_ = exp;
+            writeHostReportWithExport(openBrowser, false);
+        });
+        return;
+    }
+    QString err;
+    const QString html = hostLogger_.writeHostReport(
+        hostClient_->snapshot(), lastHostExport_, captureMapPngBase64(), hostHasSimulatedNodes_, err);
+    if (!html.isEmpty())
+    {
+        hostReportWrittenForSession_ = true;
+        appendBannerNote(QStringLiteral("Saved group report to %1").arg(QDir::toNativeSeparators(html)));
+        if (openBrowser) openLocalPath(html);
+    }
+    else
+    {
+        appendBannerNote(QStringLiteral("Could not write group report: ") + err, true);
+    }
+    refreshServerControls();
+}
+
+QString CollabDialog::generateHostReportNow(bool openBrowser)
+{
+    if (hostLogger_.sessionDir().isEmpty() && hostClient_ && hostClient_->isLive())
+    {
+        hostLogger_.startSession(
+            makeSessionFolder(hostHasSimulatedNodes_ ? QStringLiteral("test-runs") : QStringLiteral("host")),
+            QJsonObject{{QStringLiteral("mode"), QStringLiteral("host")},
+                        {QStringLiteral("is_test_run"), hostHasSimulatedNodes_}});
+    }
+    if (hostLogger_.sessionDir().isEmpty()) return {};
+    QString err;
+    const QString html = hostLogger_.writeHostReport(
+        hostClient_->snapshot(), lastHostExport_, captureMapPngBase64(), hostHasSimulatedNodes_, err);
+    if (!html.isEmpty())
+    {
+        hostReportWrittenForSession_ = true;
+        appendBannerNote(QStringLiteral("Saved group report to %1").arg(QDir::toNativeSeparators(html)));
+        if (openBrowser) openLocalPath(html);
+    }
+    else
+    {
+        appendBannerNote(QStringLiteral("Could not write group report: ") + err, true);
+    }
+    refreshServerControls();
+    return html;
+}
+
+QString CollabDialog::generateClientReportNow(bool openBrowser)
+{
+    ensureClientLoggerStarted();
+    refreshClientLocalContext();
+    if (clientLogger_.sessionDir().isEmpty()) return {};
+    int fw = 0;
+    int fh = 0;
+    std::function<std::optional<QPointF>(double, double)> proj;
+    if (fovProjector_)
+    {
+        (void)fovProjector_(0.0, 0.0, fw, fh);
+        proj = [this](double lonDeg, double latDeg) {
+            int w = 0;
+            int h = 0;
+            return fovProjector_(lonDeg, latDeg, w, h);
+        };
+    }
+    clientLogger_.syncEventsFromSnapshot(
+        observerClient_->snapshot(), observerClient_->stationId(), proj, fw, fh);
+
+    QStringList updatedWatches;
+    QString err;
+    const QString html = clientLogger_.writeClientReport(
+        observerClient_->snapshot(),
+        observerClient_->stationId(),
+        observerClient_->nickname(),
+        observerClient_->siteGroup(),
+        observerClient_->role(),
+        captureMapPngBase64(),
+        clientHasSimulatedNodes_,
+        &updatedWatches,
+        err);
+    if (!html.isEmpty())
+    {
+        clientReportWrittenForSession_ = true;
+        for (const QString& wf : updatedWatches)
+            emit watchCollabSummaryUpdated(wf);
+        appendBannerNote(QStringLiteral("Saved client evidence report to %1").arg(QDir::toNativeSeparators(html)));
+        if (openBrowser) openLocalPath(html);
+    }
+    else
+    {
+        appendBannerNote(QStringLiteral("Could not write client report: ") + err, true);
+    }
+    refreshClientControls();
+    return html;
+}
+
+void CollabDialog::finalizeHostSession(bool fetchExport)
+{
+    if (hostLogger_.sessionDir().isEmpty()) return;
+    if (!hostReportWrittenForSession_)
+        writeHostReportWithExport(false, fetchExport && hostClient_ && hostClient_->isLive());
+    if (!fetchExport)
+        hostLogger_.closeSession();
+}
+
+void CollabDialog::finalizeClientSession()
+{
+    if (clientLogger_.sessionDir().isEmpty()) return;
+    if (!clientReportWrittenForSession_)
+        (void)generateClientReportNow(false);
+    clientLogger_.closeSession();
 }
 
 void CollabDialog::shutdownAll()
 {
+    finalizeClientSession();
+    finalizeHostSession(false);
     if (testFleet_) testFleet_->stopAll();
     if (observerClient_) observerClient_->disconnectSession();
     if (hostClient_) hostClient_->disconnectSession();

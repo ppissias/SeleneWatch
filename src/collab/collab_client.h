@@ -66,6 +66,8 @@ public:
     void refreshPendingJoins();
     void approveJoin(const QString& joinId, bool approved, const QString& roleOverride = {});
     void revokeMember(const QString& stationId);
+    // Fetches the complete unpruned group export (GET /v1/groups/{id}/export) for reporting.
+    void fetchHostExport(std::function<void(bool ok, const QJsonObject& exportJson, const QString& error)> callback);
 
     // Observer (station) operations.
     void requestJoin(const QString& baseUrl, const QString& inviteCode, const QString& nickname,
@@ -96,6 +98,9 @@ signals:
     void activityAdded(const CollabActivityItem& item);
     void remoteNoticeReceived(const CollabNotice& notice);
     void remoteReportReceived(const QString& eventId, const CollabReport& report);
+    void localReportAcknowledged(const QString& observationId, const QString& eventId,
+        bool ambiguous, const QStringList& relatedEventIds);
+    void localMessageAccepted(const QString& kind, const QJsonObject& payload, const QJsonObject& ack);
     void errorOccurred(const QString& message);
 
 private:

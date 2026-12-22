@@ -82,7 +82,8 @@ bool CollabServerProcess::isTunnelRunning() const
     return tunnelProc_ && tunnelProc_->state() != QProcess::NotRunning;
 }
 
-bool CollabServerProcess::start(const QString& listenAddr, const QString& dbPath, int pollTimeoutSec)
+bool CollabServerProcess::start(const QString& listenAddr, const QString& dbPath, int pollTimeoutSec,
+    const QString& auditLogPath)
 {
     stop();
     const QString exe = exeOverride_.isEmpty() ? findServerExecutable() : exeOverride_;
@@ -104,6 +105,10 @@ bool CollabServerProcess::start(const QString& listenAddr, const QString& dbPath
         QStringLiteral("-poll-timeout"), QStringLiteral("%1s").arg(std::clamp(pollTimeoutSec, 2, 60)),
         QStringLiteral("-shutdown-on-stdin-eof"),
     };
+    if (!auditLogPath.trimmed().isEmpty())
+    {
+        args << QStringLiteral("-audit-log") << auditLogPath.trimmed();
+    }
 
     connect(proc_.get(), &QProcess::readyReadStandardOutput, this, &CollabServerProcess::onServerStdout);
     connect(proc_.get(), &QProcess::readyReadStandardError, this, &CollabServerProcess::onServerStderr);

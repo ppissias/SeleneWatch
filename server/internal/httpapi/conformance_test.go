@@ -416,3 +416,125 @@ func jsonNumber(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestGroupExportAndAuditLog(t *testing.T) {
+	clk := &testClock{now: time.Date(2026, 12, 22, 21, 0, 0, 0, time.UTC)}
+	auditPath := filepath.Join(t.TempDir(), "server_audit.jsonl")
+	opts := store.DefaultOptions()
+	opts.CursorRetentionUpdates = 3
+	opts.AuditLogPath = auditPath
+	opts.Now = clk.Now
+
+	st, err := store.Open(":memory:", opts)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	srv := httptest.NewServer(httpapi.New(st, 2*time.Second))
+	defer srv.Close()
+
+	do := func(method, path, token string, body any) (int, []byte) {
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, srv.URL+path, r)
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, out
+	}
+
+	// Create group + join two independent sites.
+	_, gRaw := do("POST", "/v1/groups", "", map[string]any{"name": "AuditTest", "closes_utc": clk.now.Add(2 * time.Hour).Format(time.RFC3339Nano)})
+	var g store.CreateGroupResult
+	_ = json.Unmarshal(gRaw, &g)
+
+	joinStation := func(nick, site, role string) (string, string) {
+		_, invRaw := do("POST", "/v1/groups/"+g.GroupID+"/invites", g.HostToken, map[string]any{"expires_minutes": 30, "label": nick})
+		var inv store.InviteResult
+		_ = json.Unmarshal(invRaw, &inv)
+		_, jRaw := do("POST", "/v1/joins", "", map[string]any{"invite_code": inv.InviteCode, "nickname": nick, "site_group": site, "role": role, "aperture_mm": 200})
+		var j store.JoinSubmitted
+		_ = json.Unmarshal(jRaw, &j)
+		_, stRaw := do("POST", "/v1/joins/"+j.JoinID+"/approve", g.HostToken, map[string]any{"approved": true})
+		var js store.JoinStatus
+		_ = json.Unmarshal(stRaw, &js)
+		return js.StationID, js.StationToken
+	}
+
+	_, tokA := joinStation("Alpha", "athens", "recover")
+	_, tokB := joinStation("Beta", "patras", "recover")
+
+	// Notice -> reports -> confirmed multi-site -> close group (> 3 cursor updates).
+	ts := clk.now.Format(time.RFC3339Nano)
+	do("POST", "/v1/messages", tokA, map[string]any{
+		"type": "notice", "observation_id": "n1", "capture_utc": ts,
+		"exposure_ms": 33, "time_error_ms": 50, "expires_utc": clk.now.Add(60 * time.Second).Format(time.RFC3339Nano),
+	})
+	do("POST", "/v1/messages", tokA, map[string]any{
+		"type": "report", "observation_id": "r1", "capture_utc": ts, "time_basis": "host_arrival_estimated",
+		"exposure_ms": 33, "duration_ms": 66, "frame_count": 2, "time_error_ms": 50,
+		"latitude_deg": 12.0, "longitude_deg": -20.0, "position_error_km": 8.0, "peak_sigma": 11.2,
+	})
+	_, rAckRaw := do("POST", "/v1/messages", tokB, map[string]any{
+		"type": "report", "observation_id": "r2", "capture_utc": ts, "time_basis": "host_arrival_estimated",
+		"exposure_ms": 33, "duration_ms": 66, "frame_count": 2, "time_error_ms": 50,
+		"latitude_deg": 12.1, "longitude_deg": -20.0, "position_error_km": 8.0, "peak_sigma": 10.6,
+	})
+	var rAck store.PostMessageAck
+	_ = json.Unmarshal(rAckRaw, &rAck)
+	if rAck.EventID == "" {
+		t.Fatalf("expected event_id in report ack: %s", rAckRaw)
+	}
+	do("POST", "/v1/groups/"+g.GroupID+"/close", g.HostToken, nil)
+
+	// Non-host token MUST receive 403.
+	if code, _ := do("GET", "/v1/groups/"+g.GroupID+"/export", tokA, nil); code != 403 {
+		t.Fatalf("expected 403 for non-host export, got %d", code)
+	}
+	code, expRaw := do("GET", "/v1/groups/"+g.GroupID+"/export", g.HostToken, nil)
+	if code != 200 {
+		t.Fatalf("expected 200 for host export, got %d %s", code, expRaw)
+	}
+	if bytes.Contains(expRaw, []byte(g.HostToken)) || bytes.Contains(expRaw, []byte(tokA)) || bytes.Contains(expRaw, []byte(tokB)) {
+		t.Fatalf("export leaked bearer tokens")
+	}
+	var exp store.GroupExport
+	if err := json.Unmarshal(expRaw, &exp); err != nil {
+		t.Fatalf("parse export: %v", err)
+	}
+	if len(exp.Timeline) <= 3 {
+		t.Fatalf("expected unpruned audit timeline > 3 entries, got %d", len(exp.Timeline))
+	}
+	if len(exp.Events) != 1 || len(exp.Roster) != 2 {
+		t.Fatalf("unexpected events=%d roster=%d", len(exp.Events), len(exp.Roster))
+	}
+	// Verify JSONL audit file exists, contains valid JSON lines, and has zero tokens.
+	auditRaw, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatalf("read audit log: %v", err)
+	}
+	if bytes.Contains(auditRaw, []byte(g.HostToken)) || bytes.Contains(auditRaw, []byte(tokA)) {
+		t.Fatalf("audit log leaked bearer tokens")
+	}
+	lines := bytes.Split(bytes.TrimSpace(auditRaw), []byte("\n"))
+	if len(lines) != len(exp.Timeline) {
+		t.Fatalf("audit file lines=%d != export timeline=%d", len(lines), len(exp.Timeline))
+	}
+	for i, ln := range lines {
+		var obj map[string]any
+		if err := json.Unmarshal(ln, &obj); err != nil {
+			t.Fatalf("invalid jsonl at line %d: %v", i, err)
+		}
+	}
+}

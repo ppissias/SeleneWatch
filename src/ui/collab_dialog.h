@@ -9,6 +9,7 @@
 
 #include "collab/collab_client.h"
 #include "collab/collab_process.h"
+#include "collab/collab_session_log.h"
 #include "collab/collab_types.h"
 #include "core/observing_site.h"
 #include "display/local_lunar_solver.h"
@@ -18,6 +19,7 @@
 #include <QtCore/QSet>
 #include <QtWidgets/QDialog>
 
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -42,8 +44,16 @@ class CollabDialog : public QDialog
     Q_OBJECT
 public:
     explicit CollabDialog(std::shared_ptr<LocalLunarSolver> sharedSolver = {},
-        const ObservingSite& site = {}, QWidget* parent = nullptr);
+        const ObservingSite& site = {}, QWidget* parent = nullptr,
+        const QString& outputRoot = {});
     ~CollabDialog() override;
+
+    // Updates root folder for collaborative session logs & reports (zero videos copied).
+    void setOutputRoot(const QString& root);
+    // Supplies strictly local observing context (watch folder, camera, clock check, source).
+    void setLocalContextProvider(std::function<CollabLocalContext()> provider);
+    // Supplies live locked lunar FOV projection for remote-event manual-inspection hints.
+    void setFovProjector(std::function<std::optional<QPointF>(double lonDeg, double latDeg, int& frameW, int& frameH)> projector);
 
     // Updates default station nickname / coarse site group when Site settings change.
     void syncObservingSite(const ObservingSite& site);
@@ -57,9 +67,18 @@ public:
         double positionErrorKm, double peakSigma);
     void notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
         double durationMs, int frameCount, std::optional<double> latDeg,
-        std::optional<double> lonDeg, double positionErrorKm, double peakSigma);
+        std::optional<double> lonDeg, double positionErrorKm, double peakSigma,
+        const QString& clipFolder = {});
+    // Binds a freshly saved clip folder to an earlier immediate (Option A) flash report.
+    void notifyLocalClipSaved(const QString& clipFolder, const QString& captureUtcIso);
     // Updates the Client tab indicator showing whether Flashes has a locked "before solve".
     void setLunarCoordsLockStatus(bool locked, const QString& summary);
+
+    // Manual or automated report generation (returns path to HTML report, or empty on failure).
+    QString generateHostReportNow(bool openBrowser = false);
+    QString generateClientReportNow(bool openBrowser = false);
+    [[nodiscard]] QString hostSessionDir() const { return hostLogger_.sessionDir(); }
+    [[nodiscard]] QString clientSessionDir() const { return clientLogger_.sessionDir(); }
 
     // Stops any locally launched test nodes, tunnel, and local server cleanly.
     void shutdownAll();
@@ -77,6 +96,7 @@ public:
 
 signals:
     void statusBadgeChanged(const QString& text, bool active);
+    void watchCollabSummaryUpdated(const QString& watchFolder);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -125,12 +145,33 @@ private:
     void onInjectDualFlashes();
     void onInjectCoLocatedGlint();
 
+    // Session logging & report helpers.
+    [[nodiscard]] QString effectiveOutputRoot() const;
+    [[nodiscard]] QString makeSessionFolder(const QString& category, const QString& suffix = {}) const;
+    [[nodiscard]] QByteArray captureMapPngBase64() const;
+    void ensureClientLoggerStarted();
+    void refreshClientLocalContext();
+    void openLocalPath(const QString& path);
+    void writeHostReportWithExport(bool openBrowser, bool fetchExport);
+    void finalizeHostSession(bool fetchExport = false);
+    void finalizeClientSession();
+
     std::shared_ptr<LocalLunarSolver> solver_;
     UiTheme theme_{UiTheme::Dark};
+    QString outputRoot_;
     CollabServerProcess* serverProc_{nullptr};
     CollabTestFleet* testFleet_{nullptr};
     CollabClient* hostClient_{nullptr};
     CollabClient* observerClient_{nullptr};
+    CollabSessionLogger hostLogger_{CollabSessionLogger::Mode::Host};
+    CollabSessionLogger clientLogger_{CollabSessionLogger::Mode::Client};
+    std::function<CollabLocalContext()> localContextProvider_;
+    std::function<std::optional<QPointF>(double lonDeg, double latDeg, int& frameW, int& frameH)> fovProjector_;
+    bool hostHasSimulatedNodes_{false};
+    bool clientHasSimulatedNodes_{false};
+    QJsonObject lastHostExport_;
+    bool hostReportWrittenForSession_{false};
+    bool clientReportWrittenForSession_{false};
 
     QString pendingHostGroupName_;
     int pendingHostDurationHrs_{6};
@@ -176,6 +217,8 @@ private:
     QPushButton* hostStartBtn_{nullptr};
     QPushButton* hostStopBtn_{nullptr};
     QPushButton* hostCloseGroupBtn_{nullptr};
+    QPushButton* hostReportBtn_{nullptr};
+    QPushButton* hostFolderBtn_{nullptr};
     QLineEdit* hostUrlEdit_{nullptr};
     QPushButton* hostCopyUrlBtn_{nullptr};
     QLabel* tunnelStatusLabel_{nullptr};
@@ -199,6 +242,8 @@ private:
     QCheckBox* clientShareLiveCheck_{nullptr};
     QPushButton* clientJoinBtn_{nullptr};
     QPushButton* clientDisconnectBtn_{nullptr};
+    QPushButton* clientReportBtn_{nullptr};
+    QPushButton* clientFolderBtn_{nullptr};
     QLabel* verifyCodeBanner_{nullptr};
     QLabel* clientCoordsStatusLabel_{nullptr};
     QLabel* clientStatsLabel_{nullptr};

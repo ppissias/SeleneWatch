@@ -1,6 +1,7 @@
 #include "collab/collab_client.h"
 #include "collab/collab_process.h"
 #include "collab/collab_types.h"
+#include "recording/nightly_report.h"
 #include "ui/collab_dialog.h"
 #include "ui/collab_moon_map.h"
 
@@ -10,10 +11,12 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QTemporaryDir>
 #include <QtGui/QPixmap>
 #include <QtTest/QSignalSpy>
 #include <QtTest/QtTest>
 #include <QtWidgets/QCheckBox>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QTabWidget>
@@ -33,6 +36,7 @@ private slots:
     void liveServerHostAndClientWorkflow();
     void liveTestFleetAndDialogMoonMap();
     void immediateFlashReportConfirmsWithoutNotice();
+    void hostAndClientLoggingAndReportGeneration();
     void captureGuiGallery();
 };
 
@@ -363,6 +367,183 @@ void CollabTests::immediateFlashReportConfirmsWithoutNotice()
         dialog.hostClient()->snapshot().events.size() == 1
         && dialog.hostClient()->snapshot().events.first().tier() == CollabEventTier::ConfirmedMultiSite, 6000);
     QCOMPARE(betaNotice.count(), 0);
+
+    beta.disconnectSession();
+    dialog.shutdownAll();
+#endif
+}
+
+void CollabTests::hostAndClientLoggingAndReportGeneration()
+{
+#if !defined(SELENEWATCH_SERVER_EXE)
+    QSKIP("Go toolchain not configured; server binary not built");
+#else
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString outputRoot = tmp.path();
+
+    // Build a minimal Moon Flashes watch folder + mock clip folder with read-only artifacts.
+    const QString watchFolder = QDir(outputRoot).filePath(QStringLiteral("events/moon/session-test"));
+    const QString clipFolder = QDir(watchFolder).filePath(QStringLiteral("clips/20261222-120000"));
+    QVERIFY(QDir().mkpath(clipFolder));
+    auto writeSampleFile = [](const QString& path, const QByteArray& bytes) {
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly)) return false;
+        return f.write(bytes) == bytes.size();
+    };
+    QVERIFY(writeSampleFile(QDir(watchFolder).filePath(QStringLiteral("session.txt")),
+        "mode=moon_flashes\nstarted_utc=2026-12-22T12:00:00Z\n"));
+    QVERIFY(writeSampleFile(QDir(watchFolder).filePath(QStringLiteral("candidates.txt")),
+        "# test candidates\n"));
+    QVERIFY(writeSampleFile(QDir(clipFolder).filePath(QStringLiteral("event.ser")), "LUCAM-RECORDER-TEST"));
+    QVERIFY(writeSampleFile(QDir(clipFolder).filePath(QStringLiteral("flash-1.html")), "<html><body>flash</body></html>"));
+    QVERIFY(writeSampleFile(QDir(clipFolder).filePath(QStringLiteral("00_overview.png")), "PNG"));
+
+    ObservingSite site;
+    site.observer = "AthensObserver";
+    site.site = "athens";
+    site.apertureMm = 200.0;
+
+    CollabDialog dialog({}, site, nullptr, outputRoot);
+    dialog.serverProcess()->setExecutableOverride(QStringLiteral(SELENEWATCH_SERVER_EXE));
+
+    // Decision 3: persistent SQLite file must be the Host DB default.
+    auto* dbCombo = dialog.findChild<QComboBox*>(QStringLiteral("collabHostDbCombo"));
+    QVERIFY(dbCombo != nullptr);
+    QCOMPARE(dbCombo->currentData().toString(), QStringLiteral("file"));
+
+    dialog.findChild<QLineEdit*>(QStringLiteral("collabHostListen"))->setText(QStringLiteral("127.0.0.1:0"));
+    dialog.findChild<QPushButton*>(QStringLiteral("collabHostStartBtn"))->click();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->isLive(), 10000);
+
+    dialog.setLocalContextProvider([watchFolder]() {
+        CollabLocalContext ctx;
+        ctx.watchFolder = watchFolder;
+        ctx.sourceName = QStringLiteral("Test SER");
+        ctx.isPlaybackOrTestSource = true;
+        ctx.cameraSummary = QStringLiteral("640x480");
+        ctx.clockOffsetNote = QStringLiteral("NTP +2 ms");
+        ctx.lunarCoordsLocked = true;
+        ctx.lunarSolverName = QStringLiteral("Local offline");
+        ctx.lunarCoordsSummary = QStringLiteral("Local offline · locked · 3.10 km/px");
+        return ctx;
+    });
+    dialog.setFovProjector([](double lonDeg, double latDeg, int& frameW, int& frameH) -> std::optional<QPointF> {
+        frameW = 640;
+        frameH = 480;
+        if (std::abs(lonDeg + 10.0) < 0.5 && std::abs(latDeg - 10.0) < 0.5)
+            return QPointF(320.0, 240.0);
+        return std::nullopt;
+    });
+
+    const QString url = dialog.serverProcess()->localUrl();
+    QString invLocal, invBeta;
+    dialog.hostClient()->createInvite(30, QStringLiteral("local-scope"),
+        [&](bool ok, const CollabInviteResult& inv, const QString&) { if (ok) invLocal = inv.inviteCode; });
+    dialog.hostClient()->createInvite(30, QStringLiteral("patras-scope"),
+        [&](bool ok, const CollabInviteResult& inv, const QString&) { if (ok) invBeta = inv.inviteCode; });
+    QTRY_VERIFY_WITH_TIMEOUT(!invLocal.isEmpty() && !invBeta.isEmpty(), 5000);
+
+    dialog.findChild<QLineEdit*>(QStringLiteral("collabClientUrl"))->setText(url);
+    dialog.findChild<QLineEdit*>(QStringLiteral("collabClientInvite"))->setText(invLocal);
+    dialog.findChild<QPushButton*>(QStringLiteral("collabClientJoinBtn"))->click();
+
+    CollabClient beta;
+    beta.requestJoin(url, invBeta, QStringLiteral("PatrasScope"), QStringLiteral("patras"), CollabRole::Compare, 250);
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->pendingJoins().size() == 2, 6000);
+    for (const auto& j : dialog.hostClient()->pendingJoins())
+        dialog.hostClient()->approveJoin(j.joinId, true);
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.observerClient()->isLive() && beta.isLive(), 6000);
+
+    const QString hostToken = dialog.hostClient()->hostToken();
+    const QString obsToken = dialog.observerClient()->stationToken();
+    QVERIFY(!hostToken.isEmpty() && !obsToken.isEmpty());
+
+    // Event 1: confirmed multi-site flash reported locally with bound local clip.
+    const QString capUtc1 = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
+    dialog.notifyImmediateFlashReport(capUtc1, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4);
+    dialog.notifyLocalClipSaved(clipFolder, capUtc1);
+
+    CollabReport repBeta1;
+    repBeta1.observationId = QStringLiteral("obs-beta-ev1");
+    repBeta1.captureUtc = capUtc1;
+    repBeta1.latitudeDeg = 18.6;
+    repBeta1.longitudeDeg = -23.9;
+    repBeta1.positionErrorKm = 8.0;
+    repBeta1.peakSigma = 10.8;
+    beta.postReport(repBeta1);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        dialog.hostClient()->snapshot().events.size() == 1
+        && dialog.hostClient()->snapshot().events.first().tier() == CollabEventTier::ConfirmedMultiSite
+        && dialog.observerClient()->snapshot().events.size() == 1, 6000);
+
+    // Event 2: remote-only flash reported by beta inside local locked FOV -> predicted pixel (320, 240).
+    CollabReport repBeta2;
+    repBeta2.observationId = QStringLiteral("obs-beta-ev2");
+    repBeta2.captureUtc = QDateTime::currentDateTimeUtc().addSecs(10).toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
+    repBeta2.latitudeDeg = 10.0;
+    repBeta2.longitudeDeg = -10.0;
+    repBeta2.positionErrorKm = 8.0;
+    repBeta2.peakSigma = 9.2;
+    beta.postReport(repBeta2);
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.observerClient()->snapshot().events.size() == 2, 6000);
+    // Allow report ack to settle so local clip evidence links cleanly to Event 1.
+    QTest::qWait(250);
+
+    const QString hostHtmlPath = dialog.generateHostReportNow(false);
+    const QString clientHtmlPath = dialog.generateClientReportNow(false);
+    QVERIFY(!hostHtmlPath.isEmpty() && QFileInfo::exists(hostHtmlPath));
+    QVERIFY(!clientHtmlPath.isEmpty() && QFileInfo::exists(clientHtmlPath));
+
+    auto readAllText = [](const QString& path) -> QString {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) return {};
+        return QString::fromUtf8(f.readAll());
+    };
+
+    const QString hostDir = dialog.hostSessionDir();
+    QVERIFY(hostDir.contains(QStringLiteral("collab/host/")));
+    for (const QString& name : {QStringLiteral("server.sqlite"), QStringLiteral("server_audit.jsonl"),
+             QStringLiteral("host_session.jsonl"), QStringLiteral("group_summary.json"),
+             QStringLiteral("events.csv"), QStringLiteral("observations.csv"),
+             QStringLiteral("group_report.html")})
+    {
+        QVERIFY2(QFileInfo::exists(QDir(hostDir).filePath(name)), qPrintable(name));
+    }
+    const QString hostHtml = readAllText(hostHtmlPath);
+    QVERIFY(hostHtml.contains(QStringLiteral("AthensObserver")));
+    QVERIFY(hostHtml.contains(QStringLiteral("PatrasScope")));
+    QVERIFY(hostHtml.contains(QStringLiteral("Confirmed")));
+    for (const QString& secretChecked : {hostHtml,
+             readAllText(QDir(hostDir).filePath(QStringLiteral("server_audit.jsonl"))),
+             readAllText(QDir(hostDir).filePath(QStringLiteral("host_session.jsonl")))})
+    {
+        QVERIFY(!secretChecked.contains(hostToken));
+        QVERIFY(!secretChecked.contains(obsToken));
+    }
+
+    const QString clientDir = dialog.clientSessionDir();
+    QVERIFY(clientDir.contains(QStringLiteral("collab/client/")));
+    for (const QString& name : {QStringLiteral("client_session.jsonl"), QStringLiteral("evidence_index.json"),
+             QStringLiteral("my_evidence.csv"), QStringLiteral("client_report.html")})
+    {
+        QVERIFY2(QFileInfo::exists(QDir(clientDir).filePath(name)), qPrintable(name));
+    }
+    const QString clientHtml = readAllText(clientHtmlPath);
+    QVERIFY(clientHtml.contains(QStringLiteral("TEST / PLAYBACK SESSION")));
+    QVERIFY(clientHtml.contains(QStringLiteral("flash-1.html")));
+    QVERIFY(clientHtml.contains(QStringLiteral("Predicted pixel (320, 240)")));
+    QVERIFY(!readAllText(QDir(clientDir).filePath(QStringLiteral("client_session.jsonl"))).contains(obsToken));
+
+    // Verify nightly report picks up <watchFolder>/collab_summary.json.
+    QVERIFY(QFileInfo::exists(QDir(watchFolder).filePath(QStringLiteral("collab_summary.json"))));
+    QString repErr;
+    const QString nightlyHtmlPath = writeNightlyReport(watchFolder, repErr);
+    QVERIFY2(!nightlyHtmlPath.isEmpty(), qPrintable(repErr));
+    const QString nightlyHtml = readAllText(nightlyHtmlPath);
+    QVERIFY(nightlyHtml.contains(QStringLiteral("Collaborative Watch")));
+    QVERIFY(nightlyHtml.contains(QStringLiteral("Open Collaborative Evidence Report")));
+    QVERIFY(nightlyHtml.contains(QStringLiteral("Collaborative watch report")));
 
     beta.disconnectSession();
     dialog.shutdownAll();

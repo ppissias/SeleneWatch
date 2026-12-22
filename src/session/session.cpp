@@ -160,6 +160,10 @@ void Session::openWatch(QString preparedFolder)
         watchFolder_ = std::move(preparedFolder);
         ++runId_;
     }
+    {
+        std::lock_guard lock(lastWatchMutex_);
+        activeWatchFolder_ = watchFolder_;
+    }
     writer_.setOutputRoot(watchFolder_, true);
     watchIntervalOpen_ = true;
     watchStart_ = std::chrono::steady_clock::now();
@@ -249,6 +253,7 @@ void Session::closeWatch(const QString& reason, bool resume)
     const QString folder = std::exchange(watchFolder_, QString{});
     {
         std::lock_guard lock(lastWatchMutex_);
+        activeWatchFolder_.clear();
         lastWatchFolder_ = folder;
     }
     // The recorder may still be flushing its SER. Its stop record and all
@@ -268,6 +273,12 @@ QString Session::lastWatchFolder() const
 {
     std::lock_guard lock(lastWatchMutex_);
     return lastWatchFolder_;
+}
+
+QString Session::activeWatchFolder() const
+{
+    std::lock_guard lock(lastWatchMutex_);
+    return activeWatchFolder_;
 }
 
 void Session::addToRecord(const QString& folder, const QString& fileName, const QString& line, bool rewriteReport)

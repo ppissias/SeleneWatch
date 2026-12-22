@@ -31,6 +31,7 @@
 #include "mounts/simulated_mount.h"
 #include "display/preview_image.h"
 #include "recording/metadata_text.h"
+#include "recording/nightly_report.h"
 #include "recording/output_paths.h"
 #include "ui/cameras/camera_settings_editor.h"
 #include "selenewatch_version.h"
@@ -3019,9 +3020,57 @@ void MainWindow::openCollabDialog()
 {
     if (!collabDialog_)
     {
-        collabDialog_ = new CollabDialog(lunarAtlasLocalSolver_, effectiveObservingSite(), this);
+        collabDialog_ = new CollabDialog(lunarAtlasLocalSolver_, effectiveObservingSite(), this, session_->outputRoot());
+        collabDialog_->setLocalContextProvider([this]() {
+            CollabLocalContext ctx;
+            ctx.watchFolder = session_->activeWatchFolder();
+            if (ctx.watchFolder.isEmpty()) ctx.watchFolder = session_->lastWatchFolder();
+            ctx.sourceName = ui_->sourceComboBox ? ui_->sourceComboBox->currentText() : QString{};
+            if (recordingSelected() && !recordingPath_.isEmpty())
+            {
+                const QString fn = QFileInfo(recordingPath_).fileName();
+                ctx.sourceName = ctx.sourceName.isEmpty() ? fn : (ctx.sourceName + QStringLiteral(" — ") + fn);
+            }
+            CameraFamilyPanel* cam = activeCamera();
+            ctx.isPlaybackOrTestSource = !cam || (latestFrame_ && (latestFrame_->replayed || latestFrame_->testSource));
+            ctx.cameraSummary = cam
+                ? QStringLiteral("%1 (%2×%3)").arg(cam->sourceName()).arg(lastFrameWidth_).arg(lastFrameHeight_)
+                : QStringLiteral("%1×%2").arg(lastFrameWidth_).arg(lastFrameHeight_);
+            ctx.clockOffsetNote = QString::fromStdString(session_->clockRecord()).trimmed();
+            const auto rs = session_->recordingStatus();
+            if (rs.active && !rs.parentFolder.isEmpty() && !rs.name.isEmpty())
+                ctx.activeContinuousSerPath = QDir(QDir(rs.parentFolder).filePath(rs.name)).filePath(QStringLiteral("recording.ser"));
+            if (flashesLockedSolve_ && flashesLockedSolve_->view.valid)
+            {
+                ctx.lunarCoordsLocked = true;
+                ctx.lunarSolverName = flashesLockedSolve_->view.solverShortName();
+                const QString centerStr = flashesLockedSolve_->view.frameCenter
+                    ? formatSelenographicCoord(*flashesLockedSolve_->view.frameCenter) : QStringLiteral("locked");
+                ctx.lunarCoordsSummary = QStringLiteral("%1 · %2 · %3 km/px")
+                    .arg(ctx.lunarSolverName, centerStr)
+                    .arg(flashesLockedSolve_->view.scaleKmPerPx, 0, 'f', 2);
+            }
+            return ctx;
+        });
+        collabDialog_->setFovProjector([this](double lonDeg, double latDeg, int& frameW, int& frameH) -> std::optional<QPointF> {
+            frameW = lastFrameWidth_;
+            frameH = lastFrameHeight_;
+            if (!flashesLockedSolve_ || !flashesLockedSolve_->view.valid)
+                return std::nullopt;
+            return flashesLockedSolve_->view.project(lonDeg, latDeg,
+                flashesLastCumDx_ - flashesLockedSolve_->baseSensorDx,
+                flashesLastCumDy_ - flashesLockedSolve_->baseSensorDy);
+        });
         connect(collabDialog_, &CollabDialog::statusBadgeChanged, this, [this](const QString& text, bool active) {
             if (detectionPanel_) detectionPanel_->setCollabStatus(text, active);
+        });
+        connect(collabDialog_, &CollabDialog::watchCollabSummaryUpdated, this, [this](const QString& watchFolder) {
+            if (!watchFolder.isEmpty() && session_->mode() != Session::Mode::Monitoring
+                && QDir::cleanPath(watchFolder) == QDir::cleanPath(session_->lastWatchFolder()))
+            {
+                QString err;
+                (void)writeNightlyReport(watchFolder, err);
+            }
         });
     }
     collabDialog_->refreshTheme(currentUiTheme());
@@ -3178,6 +3227,7 @@ bool MainWindow::applyOutputFolder(const QString& folder, QString& error)
         saveOutputFolder(stored);
     }
     session_->setOutputRoot(target);
+    if (collabDialog_) collabDialog_->setOutputRoot(target);
     QString msg = QString("Output folder set to %1 (for new output).").arg(QDir::toNativeSeparators(target));
     if (isCloudSyncedPath(target))
         msg += " Warning: cloud-synced folders can interfere with high-rate capture.";
@@ -5510,7 +5560,8 @@ void MainWindow::onFlashSolveFinished(const FlashSolveOutcome& outcome)
     collabDialog_->notifyLocalFlashClip(
         dt.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ")),
         outcome.exposureMs, outcome.durationMs, outcome.frameCount,
-        lat, lon, outcome.positionErrorKm, outcome.peakSigma);
+        lat, lon, outcome.positionErrorKm, outcome.peakSigma,
+        outcome.clipFolder);
 }
 
 void MainWindow::onDetermineLunarCoordsClicked()
@@ -5756,6 +5807,12 @@ void MainWindow::onClipWritten(const ClipWriteResult& result)
             result.group, result.groupFacts, QFileInfo(result.folder).fileName(), result.relativeSeconds, result.fallbackTiming};
         remoteCounts_.lastClipFolder = result.folder;
         remoteCounts_.lastClipFrame = QSize(lastFrameWidth_, lastFrameHeight_);
+        if (watch_ == Watch::MoonFlashes && collabDialog_ && collabDialog_->isActiveSession())
+        {
+            const QDateTime dt = result.captureUtc ? utcDateTime(*result.captureUtc) : QDateTime::currentDateTimeUtc();
+            collabDialog_->notifyLocalClipSaved(
+                result.folder, dt.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ")));
+        }
     }
     else if (!result.notSaved.isEmpty() || result.diskReserve) ++remoteCounts_.notSaved;
     if (result.recordFailed)
