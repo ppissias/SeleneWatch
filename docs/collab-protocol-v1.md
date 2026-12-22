@@ -2,7 +2,7 @@
 
 **Status:** `v1-draft` (21 December 2026) — provisional until validated in a live multi-observer pilot.
 **License:** BSD-2-Clause (same as SeleneWatch).
-**Companion files:** [server/openapi.yaml](../server/openapi.yaml) · [server/testdata/vectors/v1_conformance.json](../server/testdata/vectors/v1_conformance.json)
+**Companion files:** [COLLABORATIVE_WATCHING.md](../COLLABORATIVE_WATCHING.md) (full architecture & handling guide) · [server/openapi.yaml](../server/openapi.yaml) · [server/testdata/vectors/v1_conformance.json](../server/testdata/vectors/v1_conformance.json)
 
 The key words **MUST**, **SHOULD**, and **MAY** in this document are to be interpreted as described in RFC 2119.
 

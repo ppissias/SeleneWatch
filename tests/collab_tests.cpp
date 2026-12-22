@@ -22,6 +22,7 @@
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QTabWidget>
+#include <QtWidgets/QTableWidget>
 
 #include <cmath>
 #include <random>
@@ -755,16 +756,36 @@ void CollabTests::captureGuiGallery()
     QSKIP("Go binaries not built");
 #else
     QDir().mkpath(outDir);
+    QTemporaryDir tempOut;
+    QVERIFY(tempOut.isValid());
     applyUiTheme(UiTheme::Dark);
 
     ObservingSite site;
-    site.observer = "Petros-Obs";
-    site.site = "athens-home";
+    site.observer = "Observer-1";
+    site.site = "site-east";
     site.apertureMm = 235.0;
 
-    CollabDialog dialog({}, site);
+    CollabDialog dialog({}, site, nullptr, tempOut.path());
     dialog.serverProcess()->setExecutableOverride(QStringLiteral(SELENEWATCH_SERVER_EXE));
     dialog.testFleet()->setExecutableOverride(QStringLiteral(SELENEWATCH_TESTNODE_EXE));
+    dialog.setLocalContextProvider([]() {
+        CollabLocalContext ctx;
+        ctx.sourceName = QStringLiteral("Simulated Demo Session");
+        ctx.isPlaybackOrTestSource = true;
+        ctx.cameraSummary = QStringLiteral("Mono8 (1280×960)");
+        ctx.clockOffsetNote = QStringLiteral("NTP verified (+2 ms)");
+        ctx.lunarCoordsLocked = true;
+        ctx.lunarSolverName = QStringLiteral("Local offline");
+        ctx.lunarCoordsSummary = QStringLiteral("Local offline · 12°N 18°W · 3.10 km/px");
+        return ctx;
+    });
+    dialog.setFovProjector([](double lonDeg, double latDeg, int& frameW, int& frameH) -> std::optional<QPointF> {
+        frameW = 1280;
+        frameH = 960;
+        if (std::abs(lonDeg + 44.0) < 2.0 && std::abs(latDeg + 11.5) < 2.0)
+            return QPointF(640.0, 480.0);
+        return std::nullopt;
+    });
     dialog.resize(1320, 820);
     dialog.move(-3200, -3200);
     dialog.show();
@@ -785,7 +806,7 @@ void CollabTests::captureGuiGallery()
     QTest::qWait(800);
 
     QString clientInvite;
-    dialog.hostClient()->createInvite(60, QStringLiteral("MySeleneWatch"),
+    dialog.hostClient()->createInvite(60, QStringLiteral("Observer-1"),
         [&](bool ok, const CollabInviteResult& inv, const QString&) { if (ok) clientInvite = inv.inviteCode; });
     QTRY_VERIFY_WITH_TIMEOUT(!clientInvite.isEmpty(), 5000);
     dialog.findChild<QLineEdit*>(QStringLiteral("collabClientUrl"))->setText(dialog.serverProcess()->localUrl());
@@ -796,26 +817,38 @@ void CollabTests::captureGuiGallery()
         dialog.hostClient()->approveJoin(j.joinId, true);
     QTRY_VERIFY_WITH_TIMEOUT(dialog.observerClient()->isLive(), 6000);
 
+    dialog.setLunarCoordsLockStatus(true,
+        QStringLiteral("Locked (Local offline · 12°N 18°W · 3.10 km/px · drift 0.4 px) — instant full reports active"));
+    dialog.setRecoveryReadiness(true, true);
+
     QString pendingInvite;
     dialog.hostClient()->createInvite(60, QStringLiteral("Guest-Observer"),
         [&](bool ok, const CollabInviteResult& inv, const QString&) { if (ok) pendingInvite = inv.inviteCode; });
     QTRY_VERIFY_WITH_TIMEOUT(!pendingInvite.isEmpty(), 5000);
     CollabClient pendingGuest;
     pendingGuest.requestJoin(dialog.serverProcess()->localUrl(), pendingInvite,
-        QStringLiteral("Volos-C11"), QStringLiteral("volos"), CollabRole::Recover, 280);
+        QStringLiteral("Guest-C11"), QStringLiteral("site-west"), CollabRole::Recover, 280);
     QTRY_VERIFY_WITH_TIMEOUT(pendingGuest.connectionState() == CollabConnectionState::WaitingApproval, 5000);
     dialog.hostClient()->refreshPendingJoins();
     QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->pendingJoins().size() == 1, 5000);
 
     // 1) Co-located glint (athens only -> amber + negative recovery checks from other sites!)
     dialog.testFleet()->triggerSkyFlash(-26.0, 22.0, 10.3, QStringLiteral("athens"));
-    QTest::qWait(3200);
-    // 2) Faint flash (5.9 sigma -> only 250 mm scope triggers directly, 200/150 mm recover scopes post supporting_signal!)
+    QTest::qWait(3400);
+    // 2) Faint flash (5.9 sigma -> inside Observer-1's locked FOV, triggers +Recovery!)
     dialog.testFleet()->triggerSkyFlash(-11.5, -44.0, 5.9);
-    QTest::qWait(4200);
-    // 3) Bright multi-site flash (11.8 sigma -> emerald Confirmed 4 sites!)
+    QTest::qWait(4400);
+    // 3) Bright multi-site flash (11.8 sigma -> emerald Confirmed across sites + Observer-1 immediate report!)
+    const QString brightUtc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
     dialog.testFleet()->triggerSkyFlash(16.0, -21.0, 11.8);
-    QTest::qWait(4200);
+    dialog.notifyImmediateFlashReport(brightUtc, 33.0, 99.0, 3, 16.0, -21.0, 6.0, 11.8);
+    QTest::qWait(4600);
+
+    // Select the newest confirmed event so the Event Detail pane displays the multi-site dossier.
+    if (auto* tbl = dialog.findChild<QTableWidget*>(QStringLiteral("collabEventsTable")))
+    {
+        if (tbl->rowCount() > 0) tbl->selectRow(0);
+    }
 
     const auto liveNodes = dialog.testFleet()->nodes();
     if (liveNodes.size() >= 3)
@@ -827,18 +860,22 @@ void CollabTests::captureGuiGallery()
 
     auto snapTab = [&](int tabIndex, const QString& fileName) {
         tabs->setCurrentIndex(tabIndex);
-        QTest::qWait(150);
+        QTest::qWait(200);
         dialog.grab().save(QDir(outDir).filePath(fileName));
     };
 
-    snapTab(0, QStringLiteral("gui_01_live_events_dark.png"));
-    snapTab(1, QStringLiteral("gui_02_server_host.png"));
-    snapTab(2, QStringLiteral("gui_03_client_observer.png"));
-    snapTab(3, QStringLiteral("gui_04_test_lab.png"));
+    snapTab(0, QStringLiteral("manual-collab-live.png"));
+    snapTab(1, QStringLiteral("manual-collab-server.png"));
+    snapTab(2, QStringLiteral("manual-collab-client.png"));
+    snapTab(3, QStringLiteral("manual-collab-testlab.png"));
 
-    applyUiTheme(UiTheme::NightRed);
-    dialog.refreshTheme(UiTheme::NightRed);
-    snapTab(0, QStringLiteral("gui_05_night_red.png"));
+    const QString clientHtml = dialog.generateClientReportNow(false);
+    if (!clientHtml.isEmpty() && QFileInfo::exists(clientHtml))
+    {
+        const QString copyDest = QDir(outDir).filePath(QStringLiteral("sample_client_report.html"));
+        QFile::remove(copyDest);
+        QFile::copy(clientHtml, copyDest);
+    }
 
     pendingGuest.disconnectSession();
     dialog.shutdownAll();

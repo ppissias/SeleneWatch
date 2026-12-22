@@ -31,6 +31,7 @@ For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
 3. [Time-lapses of the Moon and the planets](#3-time-lapses-of-the-moon-and-the-planets)
 4. [Shadows crossing the Moon](#4-shadows-crossing-the-moon)
 5. [Impact flashes on the Moon's dark side](#5-impact-flashes-on-the-moons-dark-side)
+   - [Watch lunar flashes together](#watch-lunar-flashes-together)
 6. [Feature lock and guiding](#6-feature-lock-and-guiding)
    - [6.1 How SeleneWatch tracks the Moon, Sun and planets](#61-how-selenewatch-tracks-the-moon-sun-and-planets)
 7. [Recording every frame](#7-recording-every-frame)
@@ -793,13 +794,82 @@ The extra check works on monochrome and RGB frames. Raw Bayer frames use standar
 
 ### Watch lunar flashes together
 
-Click **Watch together…** at the top of the **Flashes** panel (or choose **Session → Watch lunar flashes together…**) to open the live collaborative flash-watching window. Nothing connects automatically: you start a host server or join a watch group only when you choose to.
+A single-site flash on the Moon's dark side is only a candidate; a lunar impact flash is normally confirmed only when another telescope at a separate site recorded it at the same time and place. Click **Watch together…** at the top of the **Flashes** panel (or choose **Session → Watch lunar flashes together…**) to open the collaborative watching window.
 
-- **Server (Host):** starts the standalone local coordination server (`SeleneWatchServer.exe`), opens a watch group, creates single-use invite codes, shows each joining observer's verification code for manual approval, and lets you revoke a station or close the group at any time. By default the server keeps a persistent `server.sqlite` file inside `<output>/collab/host/host-YYYYMMDD-HHMMSS/` alongside an append-only `server_audit.jsonl` and `host_session.jsonl` (you can switch to **In-memory (fast)** if you prefer). No bearer tokens, invite codes, or exact GPS coordinates are logged. If you have installed `cloudflared` separately on your `PATH`, you can optionally start a temporary quick tunnel from the same screen (SeleneWatch never bundles `cloudflared`).
-- **Client (Observer):** joins a host's watch group using a single-use invite code and your coarse site tag (for example a city name — exact GPS coordinates are not sent). Choose **Follow** (read-only live map and feed), **Compare** (shares solved lunar flash reports), or **Recover** (also holds raw frames around incoming notices and checks partner reports for faint recoveries). While **Determine Lunar Coordinates** is locked in **Flashes**, SeleneWatch sends a full solved coordinate report as soon as the brief flash episode finishes (about 0.1–0.5 s) instead of waiting for the clip to close; if not locked or if lock is lost, it falls back to an early notice followed by the post-clip solve. **Recover** mode activates (`accepts_notices: true`) only while Monitoring **Moon Flashes** with **Determine Lunar Coordinates** locked (including on replayed/test recordings for local testing); while unlocked, no scratch holds or recovery checks run. Incoming notices spill unmodified raw frames into `<output>/collab_cache/` alongside per-frame drift metadata and the locked lunar solution, capped by **Cache cap** (default **5.0 GiB**, configurable `0.5–50.0 GiB`, respecting your Disk reserve and auto-cleaned on stop/exit, completely separate from `events/`). Overlapping notices merge into one hold (up to 15 s), and cancelling the last notice deletes its scratch hold immediately. Prompted checks search **Window ±** (default **1.0 s**, narrowing to **±0.25 s** when both stations have calibrated timing) using shared PSF-matched spot fitting, a trials-corrected floor, off-time control windows, and fixed-sensor-pixel drift rejection; qualifying recoveries are promoted into `events/` as immutable clips marked `collab_origin:`. Client session logs and reports are always saved under `<output>/collab/client/watch-YYYYMMDD-HHMMSS-<group>/` (even during test or playback runs, which are clearly labelled in the report). Raw video frames and your local `events/` folder are never uploaded, copied, or altered.
-- **Session logs & offline reports:** Both the **Server (Host)** and **Client** tabs include **Generate / Open Report** and **Open Log Folder** buttons, and SeleneWatch automatically writes the offline reports when you close a group, stop the server, disconnect, or exit. Host runs produce `group_report.html`, `group_summary.json`, `events.csv`, and `observations.csv` (with an embedded lunar map snapshot and unpruned server timeline). Client runs produce `client_report.html`, `my_evidence.csv` (including feedback summary columns), and `evidence_index.json`, grouping events into confirmed hits with your evidence, group hits that fell inside your locked lunar FOV for manual pixel inspection, single-site/co-located detections, and outside-FOV events, followed by a **Feedback Received on My Submitted Observations** section listing every partner's confirming report and recovery check (result, σ, limit, control max, aperture, Δt, and distance), with read-only links to your existing `flash-1.html`, `00_overview.png`, and `event.ser`. Whenever a Moon Flashes watch folder is linked, SeleneWatch writes a `collab_summary.json` sidecar so the nightly `report.html` gains a **Collaborative Watch** section and footer link to your evidence report.
-- **Live lunar map & Live Events:** plots reports and multi-site confirmations on the bundled offline NASA LRO/LOLA nearside Moon (real current phase with earthshine visibility or full albedo), highlighting confirmed multi-site hits (two or more independent sites), faint recoveries, co-located reports, and ambiguous proximity links.
-- **Test Nodes Lab:** lets you launch local `SeleneWatchTestNode.exe` simulator nodes against your local server—including a one-click 6-node demo fleet—and inject coordinated bright, faint, dual, or co-located test flashes (or click directly on the lunar map) to exercise the protocol and live display without real cameras. `SeleneWatchTestNode.exe` writes no files itself; when you launch the demo fleet from the Test Lab, the host logs go to `<output>/collab/test-runs/host-YYYYMMDD-HHMMSS/` (logs, summaries, and HTML reports only — no videos are stored) and reports are marked as simulated.
+Nothing connects automatically: you start a local server or join a watch group only when you choose to. Exact GPS coordinates, camera serial numbers, invite codes, and bearer tokens are never shared, logged, or put into reports. Raw video frames and your local `events/` folder are never uploaded, copied, or altered.
+
+For the full `/v1` protocol specification, matching rules, disk-hold limits, and JSON/CSV schemas, see [COLLABORATIVE_WATCHING.md](COLLABORATIVE_WATCHING.md).
+
+#### How it works
+
+- **Three observer roles:** **Follow** is read-only (live lunar map, roster, and event feed). **Compare** also sends your solved flash reports. **Recover** also saves temporary frames around partners' early notices and checks partners' reports for faint flashes you may have missed.
+- **Instant vs. delayed reporting:** While **Determine Lunar Coordinates** is locked in **Flashes**, SeleneWatch sends a full solved report as soon as the brief flash episode finishes (about 0.1–0.5 s) instead of waiting for the clip to close. When not locked (or if lock is lost), it sends an early notice first and follows with the post-clip solve (or cancels the notice if solving fails).
+- **Recover mode holds and four checks:** **Recover** mode activates (`accepts_notices: true`) only while you are Monitoring **Moon Flashes** with **Determine Lunar Coordinates** locked (including on replayed or test recordings for local testing). While unlocked, no temporary holds or recovery checks run. Incoming notices save unmodified raw frames—plus per-frame drift metadata and the locked lunar solution—into `<output>/collab_cache/` (capped by **Cache cap**, default **5.0 GiB**, respecting your **Disk reserve**, and cleaned up automatically on stop or exit). Overlapping notices share one hold up to 15 s; cancelling the last notice removes its hold immediately. Prompted checks search **Window ±** (default **1.00 s**, narrowing automatically to **±0.25 s** when both stations have calibrated timing) using shared PSF-matched spot fitting, a trials-corrected floor, quiet before/after control windows, and fixed-sensor-pixel drift rejection. A qualifying recovery copies the raw frames into `events/` marked `collab_origin:`.
+- **Confirmation tiers on the lunar map:** Events show as **Confirmed (≥2 sites)** (emerald: independent reports from two or more separate site tags), **+Recovery** (cyan: one reporting site plus an effective supporting check from another site), **Co-located** (amber: multiple reports sharing only one site tag), or **Single-site** (blue). Events that overlap ambiguously with another event carry a dashed amber link for human review. A station that already reported an event never counts as its own recovery check.
+
+#### Step by step
+
+**To host a watch group:**
+1. Open the **Server (Host)** tab, enter a **Group name**, keep **SQLite file (persistent)** selected (or pick **In-memory (fast)** for a throwaway run), and click **Start Hosting**.
+2. Click **Generate Invite** for each observer you want to admit and share the **Server URL** and single-use code (if you have installed `cloudflared` separately on your `PATH`, you can also click **Start Quick Tunnel** for a temporary public HTTPS address; SeleneWatch never bundles `cloudflared`).
+3. As each observer joins, match their short **Verify Code** out-of-band and click **Approve** (or **Reject**). Click **Revoke**, **Close Group**, or **Stop Server** at any time.
+
+**To join as an observer:**
+1. Open the **Client** tab, paste the **Server URL** and your single-use **Invite code**, enter a **Nickname** and a coarse **Site tag** (such as a city name, never exact GPS coordinates), pick your role (**Recover**, **Compare**, or **Follow**), and enter your **Aperture**.
+2. Click **Join Group** and share the verification code with the host until approved.
+3. In **Flashes**, enable stabilization, lock **Determine Lunar Coordinates**, and start Monitoring so **Recover** mode and instant solved reports are active.
+
+**To try it without real cameras:**
+1. Open the **Test Lab** tab and click **Launch 6-Node Demo Fleet**. SeleneWatch starts a local server, creates single-use invites, launches 6 real `SeleneWatchTestNode.exe` simulator processes across all three roles (5 sites plus 1 co-located pair), and auto-approves them.
+2. Click **Bright Multi-Site Flash**, **Faint Flash (Recovery Check)**, **Simultaneous Dual Flashes**, **Co-Located Glint (1 Site)**, or **Click Moon Map to Inject Flash**, and pause or stop individual nodes to see how the group reacts.
+
+#### What it looks like
+
+All five pictures below come from a **simulated 6-node Test Lab run** (`Observer-1` joined locally alongside 6 `SeleneWatchTestNode.exe` processes; no real impact flashes were recorded). Three test flashes were injected: a co-located glint at one site (`#1001`, 10.3σ), a faint flash inside `Observer-1`'s locked FOV (`#1002`, 5.9σ), and a bright multi-site flash (`#1003`, 11.8σ) with an immediate report from `Observer-1`.
+
+![Live Events and lunar map during a simulated 6-node collaborative watch](docs/images/manual-collab-live.png)
+
+*Simulated test data (**Live Events**): the waxing gibbous lunar map plots confirmed multi-site events (`#1003`, emerald, 5 sites / 6 reports, 14.6σ max; `#1002`, emerald, 2 sites with 2 supporting checks) and the amber co-located glint (`#1001`, 1 site / 2 reports with 2 negative checks). The lower-right pane lists every station report for `#1003`, and the lower-left timeline records live protocol activity.*
+
+![Server (Host) tab with pending approval, invite code, and approved roster](docs/images/manual-collab-server.png)
+
+*Simulated test data (**Server (Host)**): hosting with **SQLite file (persistent)** selected, a freshly generated single-use invite code, one pending observer (`Guest-C11`, `site-west`, `recover`, `280 mm`) showing verification code `WSH-T65` awaiting **Approve** / **Reject**, and all 7 approved stations online.*
+
+![Client (Observer) tab showing locked lunar coordinates and active Recover readiness](docs/images/manual-collab-client.png)
+
+*Simulated test data (**Client**): `Observer-1` (`site-east`) connected in **Recover** mode (`235 mm`, **Window ±** `1.00 s`, **Cache cap** `5.0 GiB`), with **Determine Lunar Coordinates** locked and **Recovery holds: Active** ready to spill scratch holds or check reports.*
+
+![Test Lab tab running 6 local SeleneWatchTestNode simulator processes](docs/images/manual-collab-testlab.png)
+
+*Simulated test data (**Test Lab**): 6 live `SeleneWatchTestNode.exe` processes with scenario buttons above and live status below. `Thess-180` is shown **Paused** (amber) with a **Resume** button while the other nodes stay connected.*
+
+![Offline Client Evidence Report showing the 4 buckets and partner feedback table](docs/images/manual-collab-report.png)
+
+*Simulated test data (`client_report.html`): self-contained offline report opened after the simulated run. Look at the **TEST / PLAYBACK SESSION** banner, summary counts, embedded lunar map, bucket **2. Group Hits Inside My FOV** flagging `EV-1002` at **Predicted pixel (640, 480)** for manual review, and **Feedback Received on My Submitted Observations** listing all 5 partner reports for `EV-1003` with aperture, Δt, distance, coordinates, and peak σ.*
+
+#### Session logs and offline reports
+
+Both the **Server (Host)** and **Client** tabs include **Generate / Open Report** (**Generate / Open My Report**) and **Open Log Folder** buttons, and SeleneWatch also writes the reports automatically when you close a group, stop the server, disconnect, or exit. No videos are copied into `collab/`.
+
+- **Host runs** save to `<output>/collab/host/host-YYYYMMDD-HHMMSS/` (or `<output>/collab/test-runs/host-YYYYMMDD-HHMMSS/` for the Test Lab demo fleet, marked simulated): `server.sqlite`, `server_audit.jsonl`, `host_session.jsonl`, `group_summary.json`, `events.csv`, `observations.csv`, and `group_report.html`.
+- **Client runs** always save to `<output>/collab/client/watch-YYYYMMDD-HHMMSS-<group>/` (even in test or playback sessions, clearly labelled): `client_session.jsonl`, `evidence_index.json`, `my_evidence.csv` (with feedback summary columns), and `client_report.html` (4 evidence buckets plus **Feedback Received on My Submitted Observations**, with read-only links to existing clips). When a Moon Flashes watch folder is linked, `collab_summary.json` adds a **Collaborative Watch** section and footer link to the nightly `report.html`.
+
+`SeleneWatchTestNode.exe` writes no files itself.
+
+#### Collaborative watching controls
+
+| Control | What it does | Starting value |
+| --- | --- | --- |
+| **Phase + Earthshine** / **Grid** / **Landmarks** / **Error circles** | Toggle lunar phase shading, 30° lat/lon grid, crater/maria labels, and 95% error circles on the live map | All on |
+| **Map: Auto** | Choose whether the map and event list follow the **Server view**, **Client view**, or whichever is active | Map: Auto |
+| **Listen / DB** (Host) | Server bind address (`127.0.0.1:8787`, `127.0.0.1:0`, or `0.0.0.0:8787`), group **Duration**, and database (**SQLite file (persistent)** or **In-memory (fast)**) | `127.0.0.1:8787`, `6 h`, SQLite file (persistent) |
+| **Generate Invite** / **Approve** / **Reject** / **Revoke** (Host) | Issue single-use expiring invite codes, approve joining stations by verification code, or revoke access immediately | `60 min` invite TTL |
+| **Mode / Optics** (Client) | Join role (**Recover**, **Compare**, or **Follow**) and telescope **Aperture** (`40–2000 mm`) | Recover, `200 mm` |
+| **Window ±** (Client) | Recovery search half-window (`0.50–2.00 s`; narrows to `±0.25 s` when both stations are calibrated) | `1.00 s` |
+| **Cache cap** (Client) | Maximum disk space in `<output>/collab_cache/` for temporary raw scratch holds (`0.5–50.0 GiB`, respecting **Disk reserve**) | `5.0 GiB` |
+| **Automatically share live Moon Flashes detections** (Client) | Share live detections in **Compare** or **Recover** mode off the frame path | On |
+| **Generate / Open Report** & **Open Log Folder** | Regenerate and open the offline HTML report or its log folder (both Host and Client tabs) | Enabled when active or saved |
+| **Launch 6-Node Demo Fleet** / **Random background detections** (Test Lab) | Start a local server and 6 `SeleneWatchTestNode.exe` simulators, optionally emitting random solo false alarms | Random on |
 
 ---
 
@@ -1024,9 +1094,15 @@ An event of several clips shows its motion once, then each clip with its own sec
             candidates.txt           every candidate, saved or not, and every setting change
             guiding.txt              the lock and every guide correction (when used)
             autotune.txt             Limb width measured in Preview (when used)
+            collab_summary.json      optional Collaborative Watch sidecar linking client_report.html
             clips/<UTC>/             one clip: see below
             recordings/<UTC>/        recordings made while monitoring
             timelapse/               the slow sky watch's time-lapse
+    collab/                          collaborative watching logs & offline reports (no videos copied)
+        host/host-<UTC>/             Host runs (server.sqlite, server_audit.jsonl, host_session.jsonl, group_report.html, CSV/JSON)
+        test-runs/host-<UTC>/        Test Lab demo fleet host runs (marked simulated; no videos)
+        client/watch-<UTC>-<group>/  Client runs (client_session.jsonl, evidence_index.json, my_evidence.csv, client_report.html)
+    collab_cache/                    temporary Recover scratch holds (auto-cleaned on stop/exit)
     recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve). Replaying an undated file names the folder with the current UTC time (`recorded_at_utc`), keeps the source frame intervals in `recording.ser` anchored at save time, and records capture UTC as `unknown` in `recording.txt`.
     timelapses/<UTC start>/
         stacks/                      each stack, as 32-bit FITS
@@ -1046,7 +1122,7 @@ An event of several clips shows its motion once, then each clip with its own sec
 | File | What it is |
 | --- | --- |
 | `event.ser` | The frames as the camera delivered them, untouched, each with its time. This is the evidence. |
-| `event.txt` | Everything known about the clip: the camera and its settings, the site and instrument, the clock check, each trigger and its measurements (for a flash, what the frames show at its place and the mark that follows), the patches the detector passed on each frame and which of them it followed from one frame to the next (`patch:` lines), the mask, guiding, each frame's time and any gap, whether it holds a test signal, and its group. |
+| `event.txt` | Everything known about the clip: the camera and its settings, the site and instrument, the clock check, each trigger and its measurements (for a flash, what the frames show at its place and the mark that follows), the patches the detector passed on each frame and which of them it followed from one frame to the next (`patch:` lines), the mask, guiding, each frame's time and any gap, whether it holds a test signal, `collab_origin:` when promoted from a collaborative recovery check, and its group. |
 | `00_overview.png` | The overview picture: what changed and where, the frames around it, and what was measured. The row of crops follows the light the detector followed from the strongest trigger. For viewing only. |
 | `01_baseline.png`, `02_event_peak.png`, `03_diff_annotated.png` | The frame before, the strongest frame, and the difference. For viewing only. |
 | `04_event_preview.gif` | A short animation from just before to just after, at most 10 frames. For viewing only. |
@@ -1106,6 +1182,7 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | **Time-lapses** | Automated tests of stacking, alignment, rotation, planets, FITS files, processing and export, recordings of the Moon and planets from 2010 to 2019, and **Moon time-lapses at the telescope** |
 | **Shadows crossing the Moon** | Automated tests; test shadows added to five recordings of the sunlit Moon (no false trigger at K 12); test ISS silhouettes at their real size and speed on two of them (caught 23 times out of 24 with one frame, the default since then; never with two); public-domain NASA lunar and solar ISS transit sequences replayed at K 12 (both saved as Moving crossings). **Waiting for a real crossing at the telescope** and a predicted transit recorded on schedule |
 | **Impact flashes** | Automated tests, test flashes added to real lunar recordings to measure the faintest caught, and NASA MSFC's public-domain 17 March 2013 Mare Imbrium lunar impact flash recording replayed through the flashes watch (detected across 12 frames, 81.3 σ). **Waiting for a calibrated night on the earthshine** |
+| **Watch lunar flashes together** | Go server conformance tests (7 golden vectors, stale-notice quota isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export), local 6-node `SeleneWatchTestNode.exe` simulator fleet, live notice-burst simulation, C++ `collab_cache/` scratch disk-hold & 4-guard recovery check on synthetic drifting frames (raw SER round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and end-to-end Host/Client/nightly report generation with zero leaked bearer tokens. **Waiting for a real multi-site night at separate telescopes** |
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (`Moon_171311.ser`, full-disk lunar captures) |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
