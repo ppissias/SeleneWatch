@@ -255,6 +255,48 @@ struct AtlasAnchorMatch
 // solver dimensions are bounded while native dimensions anchor the overlay.
 [[nodiscard]] MoonSolveStack buildMoonSolveImage(const QImage& image);
 
+// Streaming float accumulator for building a deep aligned lunar solve stack
+// (e.g. 90-150 earthshine frames) using only ~5 MB RAM instead of holding raw
+// FramePtr buffers in memory. Uses externally measured sub-pixel drift shifts
+// (from FrameStabilizer / FeatureLock) relative to the first added frame.
+class LunarFloatStacker
+{
+public:
+    explicit LunarFloatStacker(int maxFrames = 120);
+    ~LunarFloatStacker();
+
+    void reset(int maxFrames = 120);
+    // Aligns and accumulates one incoming frame shifted by (shiftDx, shiftDy)
+    // relative to the stabilizer origin. Returns false once full or on layout mismatch.
+    bool addFrame(const Frame& frame, double shiftDx, double shiftDy);
+
+    [[nodiscard]] int count() const { return count_; }
+    [[nodiscard]] int targetFrames() const { return maxFrames_; }
+    [[nodiscard]] bool isFull() const { return count_ >= maxFrames_; }
+    [[nodiscard]] int width() const { return width_; }
+    [[nodiscard]] int height() const { return height_; }
+    [[nodiscard]] std::chrono::system_clock::time_point referenceUtc() const { return refUtc_; }
+    [[nodiscard]] bool referenceTimestampKnown() const { return refTimeKnown_; }
+    [[nodiscard]] double baseShiftDx() const { return baseDx_; }
+    [[nodiscard]] double baseShiftDy() const { return baseDy_; }
+
+    // Encodes the accumulated float mean into natural, CLAHE, and glare-flattened
+    // dark-side JPEGs ready for LocalLunarSolver::solve().
+    [[nodiscard]] MoonSolveStack finalize(bool includeGlareFlat = true) const;
+
+private:
+    int maxFrames_{120};
+    int count_{0};
+    int width_{0};
+    int height_{0};
+    double baseDx_{0.0};
+    double baseDy_{0.0};
+    std::chrono::system_clock::time_point refUtc_{};
+    bool refTimeKnown_{false};
+    std::vector<float> sum_;
+    std::vector<uint16_t> weights_;
+};
+
 // Reads one TIFF raster through the shipped OpenCV codec, preserving dimensions
 // and 8- or 16-bit samples in a Qt image. Reports an error on unsupported TIFFs.
 [[nodiscard]] QImage readLunarAtlasTiff(const QString& path, QString& error);

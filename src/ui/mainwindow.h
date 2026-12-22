@@ -2,6 +2,7 @@
 
 #include "display/lunar_atlas.h"
 #include "recording/event_writer.h"
+#include "recording/flash_photometry.h"
 #include "core/frame.h"
 #include "session/session_end.h"
 #include "sky/point_spread.h"
@@ -407,7 +408,13 @@ private:
     uint64_t testedRun_ = 0;
     bool testPassed_ = false;
     void onCandidateStarted();
+    void onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected);
+    void onFlashSolveFinished(const FlashSolveOutcome& outcome);
     void onClipWritten(const ClipWriteResult& result);
+    void onDetermineLunarCoordsClicked();
+    void invalidateFlashesLunarSolve(const QString& reason, bool warnUser);
+    void updateFlashesLunarCoordsUi();
+    void flushImmediateCollabEpisode();
     void onPlaybackEnded();
     void onSourceFailed(const QString& message);
 
@@ -755,6 +762,38 @@ private:
     RemoteStatusDialog* remoteDialog_{nullptr};
     // Feature-93: modeless collaborative lunar flash watching window.
     CollabDialog* collabDialog_{nullptr};
+
+    // Flashes mode "before solve" ("Determine Lunar Coordinates") state.
+    LunarFloatStacker flashesSolveStacker_{120};
+    bool flashesSolveCollecting_{false};
+    bool flashesSolveRunning_{false};
+    std::atomic<uint64_t> flashesSolveGen_{0};
+    uint64_t flashesSolveStabGen_{0};
+    std::optional<LockedLunarSolve> flashesLockedSolve_;
+    bool flashesSolveWasLost_{false};
+    double flashesLastCumDx_{0.0};
+    double flashesLastCumDy_{0.0};
+    QString flashesLastSolveNote_;
+
+    // Immediate collaborative flash episode accumulator (Option A: send full
+    // solved report as soon as the brief flash episode ends, before quiet tail).
+    struct PendingCollabFlashEpisode
+    {
+        bool active{false};
+        std::chrono::system_clock::time_point onsetUtc{};
+        bool onsetUtcKnown{false};
+        qint64 onsetSteadyMs{0};
+        qint64 lastFrameSteadyMs{0};
+        int peakX{0};
+        int peakY{0};
+        double peakSigma{0.0};
+        double cumDx{0.0};
+        double cumDy{0.0};
+        int frameCount{0};
+        double exposureMs{33.0};
+    };
+    PendingCollabFlashEpisode flashesEpisode_;
+    QTimer* flashesEpisodeTimer_{nullptr};
     struct RemoteCounts
     {
         int candidates{0};

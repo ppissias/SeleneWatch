@@ -614,6 +614,12 @@ QWidget* CollabDialog::buildClientTab()
     clientStatsLabel_ = new QLabel(QStringLiteral("Not connected."), joinGroup);
     clientStatsLabel_->setWordWrap(true);
     joinLayout->addWidget(clientStatsLabel_);
+
+    clientCoordsStatusLabel_ = new QLabel(
+        QStringLiteral("Lunar coordinates: Not locked (falls back to early notice + post-clip solve)"), joinGroup);
+    clientCoordsStatusLabel_->setObjectName(QStringLiteral("collabClientCoordsStatus"));
+    clientCoordsStatusLabel_->setWordWrap(true);
+    joinLayout->addWidget(clientCoordsStatusLabel_);
     lay->addWidget(joinGroup);
 
     // Manual test report sender for quick live verification from Client screen.
@@ -1761,6 +1767,49 @@ void CollabDialog::notifyLocalFlashCandidate(const QString& captureUtcIso, doubl
     if (!observerClient_->isLive() || observerClient_->role() == CollabRole::Follow) return;
     activeNoticeObsId_ = QStringLiteral("sw-%1-%2").arg(QDateTime::currentMSecsSinceEpoch()).arg(localObsSeq_++);
     observerClient_->postNotice(activeNoticeObsId_, captureUtcIso, std::max(1.0, exposureMs), 50.0, 120);
+}
+
+void CollabDialog::notifyImmediateFlashReport(const QString& captureUtcIso, double exposureMs,
+    double durationMs, int frameCount, double latDeg, double lonDeg,
+    double positionErrorKm, double peakSigma)
+{
+    if (!clientShareLiveCheck_ || !clientShareLiveCheck_->isChecked()) return;
+    if (!observerClient_->isLive() || observerClient_->role() == CollabRole::Follow) return;
+
+    CollabReport rep;
+    rep.observationId = QStringLiteral("sw-imm-%1-%2").arg(QDateTime::currentMSecsSinceEpoch()).arg(localObsSeq_++);
+    rep.captureUtc = captureUtcIso;
+    rep.timeBasis = QStringLiteral("host_arrival_estimated");
+    rep.exposureMs = std::max(1.0, exposureMs);
+    rep.durationMs = std::max(exposureMs, durationMs);
+    rep.frameCount = std::max(1, frameCount);
+    rep.timeErrorMs = 50.0;
+    rep.latitudeDeg = latDeg;
+    rep.longitudeDeg = lonDeg;
+    rep.positionErrorKm = std::max(2.0, positionErrorKm);
+    rep.peakSigma = std::max(3.0, peakSigma);
+    observerClient_->postReport(rep);
+}
+
+void CollabDialog::setLunarCoordsLockStatus(bool locked, const QString& summary)
+{
+    if (!clientCoordsStatusLabel_) return;
+    clientCoordsStatusLabel_->setText(QStringLiteral("Lunar coordinates: ") + summary);
+    const UiTheme t = theme_;
+    if (locked)
+    {
+        clientCoordsStatusLabel_->setStyleSheet(t == UiTheme::NightRed
+            ? QStringLiteral("color:#ff9e9e; font-weight:600;")
+            : (t == UiTheme::System ? QStringLiteral("color:#0a7f49; font-weight:600;")
+                                    : QStringLiteral("color:#34d399; font-weight:600;")));
+    }
+    else
+    {
+        clientCoordsStatusLabel_->setStyleSheet(t == UiTheme::NightRed
+            ? QStringLiteral("color:#b35c5c;")
+            : (t == UiTheme::System ? QStringLiteral("color:#5b6b7d;")
+                                    : QStringLiteral("color:#93a4b8;")));
+    }
 }
 
 void CollabDialog::notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,

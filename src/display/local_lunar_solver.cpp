@@ -109,18 +109,22 @@ cv::Mat decodeBase64Gray(const QByteArray& b64)
 }
 
 // Normalized cross-correlation of a camera image and a warped render, over the
-// pixels lit in both. Empty when fewer than minOverlap pixels are.
-std::optional<double> litDiskNcc(const cv::Mat& cam, const cv::Mat& syn, uint8_t synMinLit, int minOverlap)
+// pixels lit in both (and inside optional camMask when provided). Empty when
+// fewer than minOverlap pixels qualify.
+std::optional<double> litDiskNcc(const cv::Mat& cam, const cv::Mat& syn, uint8_t synMinLit,
+    int minOverlap, const cv::Mat& camMask = {})
 {
+    const bool useMask = !camMask.empty() && camMask.size() == cam.size();
     double sum1 = 0.0, sum2 = 0.0;
     int overlap = 0;
     for (int y = 0; y < cam.rows; ++y)
     {
         const uint8_t* r1 = cam.ptr<uint8_t>(y);
         const uint8_t* r2 = syn.ptr<uint8_t>(y);
+        const uint8_t* rm = useMask ? camMask.ptr<uint8_t>(y) : nullptr;
         for (int x = 0; x < cam.cols; ++x)
         {
-            if (r2[x] > synMinLit && r1[x] > 5)
+            if (r2[x] > synMinLit && r1[x] > 5 && (!rm || rm[x] != 0))
             {
                 sum1 += r1[x];
                 sum2 += r2[x];
@@ -138,9 +142,10 @@ std::optional<double> litDiskNcc(const cv::Mat& cam, const cv::Mat& syn, uint8_t
     {
         const uint8_t* r1 = cam.ptr<uint8_t>(y);
         const uint8_t* r2 = syn.ptr<uint8_t>(y);
+        const uint8_t* rm = useMask ? camMask.ptr<uint8_t>(y) : nullptr;
         for (int x = 0; x < cam.cols; ++x)
         {
-            if (r2[x] > synMinLit && r1[x] > 5)
+            if (r2[x] > synMinLit && r1[x] > 5 && (!rm || rm[x] != 0))
             {
                 const double d1 = r1[x] - mean1;
                 const double d2 = r2[x] - mean2;
@@ -803,8 +808,11 @@ try
 
     cv::Mat nat8 = decodeBase64Gray(stack.naturalJpegB64);
     cv::Mat clahe8 = decodeBase64Gray(stack.claheJpegB64);
+    cv::Mat flat8 = decodeBase64Gray(stack.flatJpegB64);
     if (nat8.empty())
         nat8 = clahe8;
+    if (nat8.empty())
+        nat8 = flat8;
     if (nat8.empty() || nat8.cols < 32 || nat8.rows < 32)
     {
         out.error = QStringLiteral("Empty lunar stack image.");
@@ -814,6 +822,48 @@ try
     {
         auto clahe = cv::createCLAHE(3.0, cv::Size(8, 8));
         clahe->apply(nat8, clahe8);
+    }
+
+    // Detect blown-out sunlit crescent pixels so dark-side SIFT & albedo NCC
+    // can focus strictly on the unsaturated earthshine disk.
+    cv::Mat unsatNccMask;
+    cv::Mat darkKpMask;
+    {
+        int satPixels = 0;
+        const int totalPx = nat8.rows * nat8.cols;
+        for (int y = 0; y < nat8.rows; ++y)
+        {
+            const uint8_t* r = nat8.ptr<uint8_t>(y);
+            for (int x = 0; x < nat8.cols; ++x)
+                if (r[x] >= 242) ++satPixels;
+        }
+        const bool hasSatCrescent = (double(satPixels) / std::max(1, totalPx)) >= 0.004;
+        if (hasSatCrescent)
+        {
+            unsatNccMask.create(nat8.rows, nat8.cols, CV_8UC1);
+            for (int y = 0; y < nat8.rows; ++y)
+            {
+                const uint8_t* r = nat8.ptr<uint8_t>(y);
+                uint8_t* m = unsatNccMask.ptr<uint8_t>(y);
+                for (int x = 0; x < nat8.cols; ++x)
+                    m[x] = (r[x] < 238) ? 255 : 0;
+            }
+            const int erodeR = std::clamp(std::min(nat8.rows, nat8.cols) / 80, 6, 14);
+            cv::Mat k = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(2 * erodeR + 1, 2 * erodeR + 1));
+            cv::erode(unsatNccMask, darkKpMask, k);
+        }
+        if (!flat8.empty() && flat8.size() == nat8.size())
+        {
+            if (darkKpMask.empty())
+                darkKpMask.create(flat8.rows, flat8.cols, CV_8UC1), darkKpMask.setTo(255);
+            for (int y = 0; y < flat8.rows; ++y)
+            {
+                const uint8_t* f = flat8.ptr<uint8_t>(y);
+                uint8_t* m = darkKpMask.ptr<uint8_t>(y);
+                for (int x = 0; x < flat8.cols; ++x)
+                    if (f[x] <= 8 || f[x] >= 248) m[x] = 0;
+            }
+        }
     }
 
     const int stackW = nat8.cols;
@@ -903,7 +953,10 @@ try
                              const cv::Mat& camImg, const std::vector<double>& camScales,
                              const QString& pathTag, const QString& variantTag,
                              bool softFeatures = false, CandidateMatch* trialBest = nullptr,
-                             int onlyParity = 0) {
+                             int onlyParity = 0,
+                             const cv::Mat& camKpMask = {},
+                             const cv::Mat& camNccMask = {},
+                             double expectedRStack = 0.0) {
         if (isCancelled())
             return;
         // With a capture UTC the shaded render shows the Sun's real shadows. Rendered
@@ -934,6 +987,12 @@ try
             cv::Mat camScaled;
             cv::resize(camImg, camScaled, cv::Size(cw, ch), 0.0, 0.0,
                 cs < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR);
+            cv::Mat kpMaskScaled;
+            if (!camKpMask.empty() && camKpMask.size() == camImg.size())
+                cv::resize(camKpMask, kpMaskScaled, cv::Size(cw, ch), 0.0, 0.0, cv::INTER_NEAREST);
+            cv::Mat nccMaskScaled;
+            if (!camNccMask.empty() && camNccMask.size() == camImg.size())
+                cv::resize(camNccMask, nccMaskScaled, cv::Size(cw, ch), 0.0, 0.0, cv::INTER_NEAREST);
             cv::Mat natScaled;
             if (!shadedCheck.empty())
                 cv::resize(nat8, natScaled, cv::Size(cw, ch), 0.0, 0.0,
@@ -946,14 +1005,24 @@ try
                 if (onlyParity != 0 && parity != onlyParity)
                     continue;
                 cv::Mat cImg;
+                cv::Mat cKpMask;
+                cv::Mat cNccMask;
                 if (parity == 1)
+                {
                     cImg = camScaled;
+                    cKpMask = kpMaskScaled;
+                    cNccMask = nccMaskScaled;
+                }
                 else
+                {
                     cv::flip(camScaled, cImg, 1);
+                    if (!kpMaskScaled.empty()) cv::flip(kpMaskScaled, cKpMask, 1);
+                    if (!nccMaskScaled.empty()) cv::flip(nccMaskScaled, cNccMask, 1);
+                }
 
                 std::vector<cv::KeyPoint> kpC;
                 cv::Mat desC;
-                camDetector->detectAndCompute(cImg, cv::noArray(), kpC, desC);
+                camDetector->detectAndCompute(cImg, cKpMask, kpC, desC);
                 if (desC.empty() || kpC.size() < 10)
                     continue;
 
@@ -987,16 +1056,19 @@ try
                 const double sFit = std::hypot(a, c);
                 if (!std::isfinite(sFit) || sFit < 0.45 || sFit > 2.30)
                     continue;
+                const double rStackCheck = (syn.synR / sFit) / cs;
+                if (expectedRStack > 0.0 && (rStackCheck < 0.78 * expectedRStack || rStackCheck > 1.28 * expectedRStack))
+                    continue;
 
                 cv::Mat Minv;
                 cv::invertAffineTransform(M, Minv);
                 const int minOverlap = std::max(1200, std::min(static_cast<int>(0.03 * cw * ch), 6000));
-                const auto verify = [&](const cv::Mat& cam, const cv::Mat& synImage) {
+                const auto verify = [&](const cv::Mat& cam, const cv::Mat& synImage, const cv::Mat& mask) {
                     cv::Mat warped;
                     cv::warpAffine(synImage, warped, Minv, cv::Size(cw, ch), cv::INTER_LINEAR);
-                    return litDiskNcc(cam, warped, synMinLit, minOverlap);
+                    return litDiskNcc(cam, warped, synMinLit, minOverlap, mask);
                 };
-                const std::optional<double> matchNcc = verify(cImg, syn.image);
+                const std::optional<double> matchNcc = verify(cImg, syn.image, cNccMask);
                 if (!matchNcc)
                     continue;
                 double ncc = *matchNcc;
@@ -1009,7 +1081,7 @@ try
                         natImg = natScaled;
                     else
                         cv::flip(natScaled, natImg, 1);
-                    ncc = std::max(ncc, verify(natImg, shadedCheck).value_or(0.0));
+                    ncc = std::max(ncc, verify(natImg, shadedCheck, {}).value_or(0.0));
                 }
                 if (ncc < 0.30)
                     continue;
@@ -1099,22 +1171,530 @@ try
         }
     }
 
-    // Pass 2: Albedo + CLAHE fallback (Full Moon, near-full small disks, earthshine, and blind-date clips).
+    // Pass 2: Albedo + CLAHE + dark-side glare-flattened fallback (Full Moon,
+    // near-full small disks, earthshine with saturated crescent or close-up dark limb).
     if (options.allowAlbedoFallback && (!best.valid || best.ncc < 0.50))
     {
+        double expRStack = 0.0;
         if (options.arcsecPerPixel && *options.arcsecPerPixel > 0.0)
         {
             const double expKmPerPx = (*options.arcsecPerPixel) * baseEph.kmPerArcsec * nativeScaleAvg;
-            const double expRStack = kMoonRadiusKm / std::max(0.02, expKmPerPx);
-            const double synR = std::clamp(expRStack, 240.0, 480.0);
-            const double cs = std::clamp(synR / expRStack, 0.12, 1.8);
-            tryPass(baseEph, synR, false, clahe8, {cs}, QStringLiteral("local-albedo"), QStringLiteral("clahe"));
+            expRStack = kMoonRadiusKm / std::max(0.02, expKmPerPx);
         }
+        const bool hasFlat = !flat8.empty() && flat8.size() == nat8.size();
+
+        // 2a: Optics-guided glare-flattened & CLAHE passes (supports close-ups up to synR=1100).
+        if (expRStack > 0.0)
+        {
+            const double synR = std::clamp(expRStack, 240.0, 1100.0);
+            const double cs = std::clamp(synR / expRStack, 0.12, 1.8);
+            if (hasFlat)
+            {
+                tryPass(baseEph, synR, false, flat8, {cs}, QStringLiteral("local-albedo"), QStringLiteral("flat"),
+                    false, nullptr, 0, darkKpMask, unsatNccMask, expRStack);
+                if (!isStrong(best) || best.ncc < 0.55)
+                    tryPass(baseEph, synR, false, flat8, {cs}, QStringLiteral("local-albedo"), QStringLiteral("flat-soft"),
+                        true, nullptr, 0, darkKpMask, unsatNccMask, expRStack);
+            }
+            if (!isStrong(best) || best.ncc < 0.55)
+                tryPass(baseEph, std::min(synR, 480.0), false, clahe8, {std::clamp(std::min(synR, 480.0) / expRStack, 0.12, 1.8)},
+                    QStringLiteral("local-albedo"), QStringLiteral("clahe"), false, nullptr, 0, darkKpMask, unsatNccMask, expRStack);
+        }
+
+        // 2b: Blind multi-scale dark-side flattened earthshine passes (regular + seeing-softened).
+        // Pass expectedRStack = 0.0 so a stale Site Settings focal length (e.g., forgotten Barlow)
+        // never vetoes a valid SIFT match; LunarView::scaleConsistentWith() warns separately.
+        if (hasFlat && (!isStrong(best) || best.ncc < 0.60))
+        {
+            tryPass(baseEph, 480.0, false, flat8, {1.0, 0.55, 0.30},
+                QStringLiteral("local-albedo"), QStringLiteral("flat"),
+                false, nullptr, 0, darkKpMask, unsatNccMask, 0.0);
+            if (!isStrong(best) || best.ncc < 0.55)
+                tryPass(baseEph, 480.0, false, flat8, {1.0, 0.55, 0.30},
+                    QStringLiteral("local-albedo"), QStringLiteral("flat-soft"),
+                    true, nullptr, 0, darkKpMask, unsatNccMask, 0.0);
+            if (!isStrong(best) || best.ncc < 0.50)
+                tryPass(baseEph, 240.0, false, flat8, {1.0, 0.65},
+                    QStringLiteral("local-albedo"), QStringLiteral("flat-soft"),
+                    true, nullptr, 0, darkKpMask, unsatNccMask, 0.0);
+        }
+
+        // 2c: Standard CLAHE albedo passes (Full Moon, unmasked bright earthshine, small disks).
         if (!best.valid || best.ncc < 0.65)
-            tryPass(baseEph, 480.0, false, clahe8, {1.0, 0.55, 0.30}, QStringLiteral("local-albedo"), QStringLiteral("clahe"));
-        // Compact template pass covers smaller full disks down to ~210 px diameter cleanly.
+            tryPass(baseEph, 480.0, false, clahe8, {1.0, 0.55, 0.30},
+                QStringLiteral("local-albedo"), QStringLiteral("clahe"),
+                false, nullptr, 0, darkKpMask, unsatNccMask, 0.0);
         if (!best.valid || best.ncc < 0.48 || best.inliers < 10)
-            tryPass(baseEph, 240.0, false, clahe8, {1.0}, QStringLiteral("local-albedo"), QStringLiteral("clahe"));
+            tryPass(baseEph, 240.0, false, clahe8, {1.0},
+                QStringLiteral("local-albedo"), QStringLiteral("clahe"),
+                false, nullptr, 0, darkKpMask, unsatNccMask, 0.0);
+
+        // 2d: Unconstrained dark-limb gradient circle + normalized band-pass albedo 1D rotation
+        // NCC fallback for ultra-faint earthshine close-ups with low SIFT feature density.
+        if (!isStrong(best) && hasGoodTime && !isCancelled())
+        {
+            cv::Mat work;
+            nat8.convertTo(work, CV_32FC1);
+            // Solver-only 1D vertical column destriping (skip saturated pixels >= 245).
+            if (work.cols >= 64 && work.rows >= 32)
+            {
+                std::vector<float> colMed(static_cast<size_t>(work.cols), 0.0f);
+                std::vector<uint8_t> colValid(static_cast<size_t>(work.cols), 0);
+                std::vector<float> colSamples;
+                const int yStep = std::max(1, work.rows / 160);
+                colSamples.reserve(static_cast<size_t>(work.rows / yStep + 2));
+                for (int x = 0; x < work.cols; ++x)
+                {
+                    colSamples.clear();
+                    for (int y = 0; y < work.rows; y += yStep)
+                    {
+                        const float v = work.at<float>(y, x);
+                        if (v < 245.0f) colSamples.push_back(v);
+                    }
+                    if (colSamples.size() >= 12)
+                    {
+                        const size_t mid = colSamples.size() / 2;
+                        std::nth_element(colSamples.begin(), colSamples.begin() + mid, colSamples.end());
+                        colMed[static_cast<size_t>(x)] = colSamples[mid];
+                        colValid[static_cast<size_t>(x)] = 1;
+                    }
+                }
+                std::vector<float> residual(static_cast<size_t>(work.cols), 0.0f);
+                std::vector<float> absRes;
+                absRes.reserve(static_cast<size_t>(work.cols));
+                constexpr int kWin = 15;
+                std::vector<float> nbr;
+                nbr.reserve(2 * kWin + 1);
+                for (int x = 0; x < work.cols; ++x)
+                {
+                    if (!colValid[static_cast<size_t>(x)]) continue;
+                    nbr.clear();
+                    for (int nx = std::max(0, x - kWin); nx <= std::min(work.cols - 1, x + kWin); ++nx)
+                        if (colValid[static_cast<size_t>(nx)]) nbr.push_back(colMed[static_cast<size_t>(nx)]);
+                    if (nbr.size() < 7) continue;
+                    const size_t mid = nbr.size() / 2;
+                    std::nth_element(nbr.begin(), nbr.begin() + mid, nbr.end());
+                    const float r = colMed[static_cast<size_t>(x)] - nbr[mid];
+                    residual[static_cast<size_t>(x)] = r;
+                    absRes.push_back(std::abs(r));
+                }
+                if (absRes.size() >= 16)
+                {
+                    const size_t mid = absRes.size() / 2;
+                    std::nth_element(absRes.begin(), absRes.begin() + mid, absRes.end());
+                    const float mad = absRes[mid] * 1.4826f;
+                    const float clampLim = std::max(1.5f, 4.0f * mad);
+                    if (mad > 1e-4f)
+                    {
+                        for (int y = 0; y < work.rows; ++y)
+                        {
+                            float* row = work.ptr<float>(y);
+                            for (int x = 0; x < work.cols; ++x)
+                                if (row[x] < 245.0f)
+                                    row[x] -= std::clamp(residual[static_cast<size_t>(x)], -clampLim, clampLim);
+                        }
+                    }
+                }
+            }
+
+            const double scale = std::min(1.0, 320.0 / std::max(stackW, stackH));
+            const int sw = std::max(64, static_cast<int>(std::lround(stackW * scale)));
+            const int sh = std::max(48, static_cast<int>(std::lround(stackH * scale)));
+            cv::Mat imgS;
+            cv::resize(work, imgS, cv::Size(sw, sh), 0.0, 0.0, cv::INTER_AREA);
+            cv::GaussianBlur(imgS, imgS, cv::Size(0, 0), 1.8);
+
+            // Orientation-independent NMS gradient limb extraction.
+            cv::Mat gx, gy, gmag;
+            cv::Sobel(imgS, gx, CV_32F, 1, 0, 3);
+            cv::Sobel(imgS, gy, CV_32F, 0, 1, 3);
+            cv::magnitude(gx, gy, gmag);
+
+            std::vector<float> validG;
+            validG.reserve(static_cast<size_t>(sw) * sh);
+            for (int y = 5; y < sh - 5; ++y)
+            {
+                const float* iv = imgS.ptr<float>(y);
+                const float* gm = gmag.ptr<float>(y);
+                for (int x = 5; x < sw - 5; ++x)
+                    if (iv[x] < 245.0f) validG.push_back(gm[x]);
+            }
+
+            struct LimbPt { double x, y, ux, uy; };
+            std::vector<LimbPt> pts;
+            if (validG.size() >= 200)
+            {
+                const size_t p96 = std::min(validG.size() - 1, static_cast<size_t>(0.96 * validG.size()));
+                std::nth_element(validG.begin(), validG.begin() + p96, validG.end());
+                const float thr = validG[p96];
+                if (thr > 1.0f)
+                {
+                    pts.reserve(1024);
+                    for (int y = 5; y < sh - 5; ++y)
+                    {
+                        const float* iv = imgS.ptr<float>(y);
+                        const float* gm = gmag.ptr<float>(y);
+                        const float* gxp = gx.ptr<float>(y);
+                        const float* gyp = gy.ptr<float>(y);
+                        for (int x = 5; x < sw - 5; ++x)
+                        {
+                            const float g = gm[x];
+                            if (iv[x] >= 245.0f || g < thr) continue;
+                            const double ux = double(gxp[x]) / g;
+                            const double uy = double(gyp[x]) / g;
+                            const int x1 = std::clamp(static_cast<int>(std::lround(x + ux)), 0, sw - 1);
+                            const int y1 = std::clamp(static_cast<int>(std::lround(y + uy)), 0, sh - 1);
+                            const int x2 = std::clamp(static_cast<int>(std::lround(x - ux)), 0, sw - 1);
+                            const int y2 = std::clamp(static_cast<int>(std::lround(y - uy)), 0, sh - 1);
+                            if (g >= gmag.at<float>(y1, x1) && g >= gmag.at<float>(y2, x2))
+                                pts.push_back({double(x), double(y), ux, uy});
+                        }
+                    }
+                }
+            }
+
+            if (pts.size() >= 40 && pts.size() <= 4000)
+            {
+                const double rMin = 0.25 * std::max(sw, sh);
+                const double rMax = 2.6 * std::max(sw, sh);
+                cv::RNG rng(kMatchSeed);
+                int bestLimbInl = 0;
+                double bestCx = 0.0, bestCy = 0.0, bestR = 0.0;
+
+                const auto countInliers = [&](double cx, double cy, double r) -> int {
+                    int inl = 0;
+                    for (const auto& pt : pts)
+                    {
+                        const double vx = pt.x - cx;
+                        const double vy = pt.y - cy;
+                        const double dist = std::hypot(vx, vy);
+                        if (std::abs(dist - r) > 2.2 || dist < 1e-3) continue;
+                        const double dot = -(pt.ux * vx + pt.uy * vy) / dist;
+                        if (dot > 0.85) ++inl;
+                    }
+                    return inl;
+                };
+
+                const int nPts = static_cast<int>(pts.size());
+                for (int it = 0; it < 1200; ++it)
+                {
+                    const int i1 = rng.uniform(0, nPts);
+                    const int i2 = rng.uniform(0, nPts);
+                    const int i3 = rng.uniform(0, nPts);
+                    if (i1 == i2 || i2 == i3 || i1 == i3) continue;
+                    const auto& p1 = pts[static_cast<size_t>(i1)];
+                    const auto& p2 = pts[static_cast<size_t>(i2)];
+                    const auto& p3 = pts[static_cast<size_t>(i3)];
+                    if (std::hypot(p2.x - p1.x, p2.y - p1.y) < 22.0
+                        || std::hypot(p3.x - p2.x, p3.y - p2.y) < 22.0
+                        || std::hypot(p3.x - p1.x, p3.y - p1.y) < 22.0)
+                        continue;
+                    const double det = 2.0 * ((p2.x - p1.x) * (p3.y - p1.y) - (p2.y - p1.y) * (p3.x - p1.x));
+                    if (std::abs(det) < 1e-2) continue;
+                    const double b1 = p2.x * p2.x + p2.y * p2.y - p1.x * p1.x - p1.y * p1.y;
+                    const double b2 = p3.x * p3.x + p3.y * p3.y - p1.x * p1.x - p1.y * p1.y;
+                    const double cx = (b1 * (p3.y - p1.y) - b2 * (p2.y - p1.y)) / det;
+                    const double cy = ((p2.x - p1.x) * b2 - (p3.x - p1.x) * b1) / det;
+                    const double r = std::hypot(p1.x - cx, p1.y - cy);
+                    if (!std::isfinite(r) || r < rMin || r > rMax) continue;
+                    const int inl = countInliers(cx, cy, r);
+                    if (inl > bestLimbInl)
+                    {
+                        bestLimbInl = inl;
+                        bestCx = cx;
+                        bestCy = cy;
+                        bestR = r;
+                    }
+                }
+
+                // Also evaluate gradient-directed votes at the configured optics radius if within bounds.
+                if (expRStack > 80.0)
+                {
+                    const double rExp = expRStack * scale;
+                    if (rExp >= rMin && rExp <= rMax)
+                    {
+                        const size_t step = std::max<size_t>(1, pts.size() / 120);
+                        for (size_t i = 0; i < pts.size(); i += step)
+                        {
+                            const double cx = pts[i].x + rExp * pts[i].ux;
+                            const double cy = pts[i].y + rExp * pts[i].uy;
+                            const int inl = countInliers(cx, cy, rExp);
+                            if (inl > bestLimbInl)
+                            {
+                                bestLimbInl = inl;
+                                bestCx = cx;
+                                bestCy = cy;
+                                bestR = rExp;
+                            }
+                        }
+                    }
+                }
+
+                if (bestLimbInl >= std::max(30, static_cast<int>(0.22 * pts.size())))
+                {
+                    // Kasa algebraic least-squares refinement on all gradient-aligned inliers.
+                    std::vector<size_t> inlIdx;
+                    inlIdx.reserve(pts.size());
+                    for (size_t i = 0; i < pts.size(); ++i)
+                    {
+                        const double vx = pts[i].x - bestCx;
+                        const double vy = pts[i].y - bestCy;
+                        const double dist = std::hypot(vx, vy);
+                        if (std::abs(dist - bestR) > 2.8 || dist < 1e-3) continue;
+                        if (-(pts[i].ux * vx + pts[i].uy * vy) / dist > 0.80)
+                            inlIdx.push_back(i);
+                    }
+                    double cxS = bestCx, cyS = bestCy, rS = bestR;
+                    if (inlIdx.size() >= 12)
+                    {
+                        cv::Mat A(static_cast<int>(inlIdx.size()), 3, CV_64F);
+                        cv::Mat B(static_cast<int>(inlIdx.size()), 1, CV_64F);
+                        for (size_t k = 0; k < inlIdx.size(); ++k)
+                        {
+                            const auto& pt = pts[inlIdx[k]];
+                            A.at<double>(static_cast<int>(k), 0) = 2.0 * pt.x;
+                            A.at<double>(static_cast<int>(k), 1) = 2.0 * pt.y;
+                            A.at<double>(static_cast<int>(k), 2) = 1.0;
+                            B.at<double>(static_cast<int>(k), 0) = pt.x * pt.x + pt.y * pt.y;
+                        }
+                        cv::Mat sol;
+                        if (cv::solve(A, B, sol, cv::DECOMP_SVD))
+                        {
+                            const double nCx = sol.at<double>(0, 0);
+                            const double nCy = sol.at<double>(1, 0);
+                            const double radSq = sol.at<double>(2, 0) + nCx * nCx + nCy * nCy;
+                            if (radSq > 0.0)
+                            {
+                                const double nR = std::sqrt(radSq);
+                                if (std::isfinite(nR) && nR >= rMin && nR <= rMax)
+                                {
+                                    cxS = nCx;
+                                    cyS = nCy;
+                                    rS = nR;
+                                }
+                            }
+                        }
+                    }
+
+                    // Reuse cached 480 px albedo render and compare via normalized band-pass filtering.
+                    CachedSynthetic& syn = impl_->getOrRender(baseEph, 480.0, false);
+                    auto normBandPass = [](const cv::Mat& imgF, const cv::Mat& maskF,
+                                           double sigHi, double sigLo) -> cv::Mat {
+                        cv::Mat masked = imgF.mul(maskF);
+                        cv::Mat n1, d1, n2, d2;
+                        cv::GaussianBlur(masked, n1, cv::Size(0, 0), sigHi);
+                        cv::GaussianBlur(maskF, d1, cv::Size(0, 0), sigHi);
+                        cv::GaussianBlur(masked, n2, cv::Size(0, 0), sigLo);
+                        cv::GaussianBlur(maskF, d2, cv::Size(0, 0), sigLo);
+                        cv::Mat out(imgF.rows, imgF.cols, CV_32FC1, cv::Scalar(0.0f));
+                        for (int y = 0; y < imgF.rows; ++y)
+                        {
+                            const float* m = maskF.ptr<float>(y);
+                            const float* p1 = n1.ptr<float>(y);
+                            const float* q1 = d1.ptr<float>(y);
+                            const float* p2 = n2.ptr<float>(y);
+                            const float* q2 = d2.ptr<float>(y);
+                            float* o = out.ptr<float>(y);
+                            for (int x = 0; x < imgF.cols; ++x)
+                            {
+                                if (m[x] > 0.5f)
+                                    o[x] = (p1[x] / (q1[x] + 1e-4f)) - (p2[x] / (q2[x] + 1e-4f));
+                            }
+                        }
+                        return out;
+                    };
+
+                    cv::Mat camDiskMask(sh, sw, CV_32FC1, cv::Scalar(0.0f));
+                    for (int y = 0; y < sh; ++y)
+                    {
+                        const float* iv = imgS.ptr<float>(y);
+                        float* m = camDiskMask.ptr<float>(y);
+                        for (int x = 0; x < sw; ++x)
+                        {
+                            if (iv[x] < 235.0f && std::hypot(x - cxS, y - cyS) < rS - 4.0)
+                                m[x] = 1.0f;
+                        }
+                    }
+                    const cv::Mat camBp = normBandPass(imgS, camDiskMask,
+                        std::max(1.2, 0.005 * rS), std::max(10.0, 0.055 * rS));
+
+                    cv::Mat synF;
+                    syn.image.convertTo(synF, CV_32FC1);
+                    cv::Mat synMaskF(syn.image.rows, syn.image.cols, CV_32FC1, cv::Scalar(0.0f));
+                    for (int y = 0; y < syn.image.rows; ++y)
+                    {
+                        const uint8_t* src = syn.image.ptr<uint8_t>(y);
+                        float* dst = synMaskF.ptr<float>(y);
+                        for (int x = 0; x < syn.image.cols; ++x)
+                            if (src[x] > 6) dst[x] = 1.0f;
+                    }
+                    const cv::Mat synBp = normBandPass(synF, synMaskF,
+                        std::max(1.2, 0.005 * syn.synR), std::max(10.0, 0.055 * syn.synR));
+
+                    struct Sample { double dx, dy; float v; };
+                    std::vector<Sample> camSamples;
+                    camSamples.reserve(5500);
+                    const int stepPx = std::max(2, static_cast<int>(std::lround(std::sqrt((sw * sh) / 5000.0))));
+                    for (int y = 6; y < sh - 6; y += stepPx)
+                    {
+                        const float* iv = imgS.ptr<float>(y);
+                        const float* bp = camBp.ptr<float>(y);
+                        for (int x = 6; x < sw - 6; x += stepPx)
+                        {
+                            if (iv[x] >= 230.0f) continue;
+                            const double dx = x - cxS;
+                            const double dy = -(y - cyS); // lunar Y up
+                            if (std::hypot(dx, dy) < rS - 8.0)
+                                camSamples.push_back({dx, dy, bp[x]});
+                        }
+                    }
+
+                    auto scoreAt = [&](double cX, double cY, double radS, double rhoDeg, int parity) -> double {
+                        const double rho = rhoDeg * kDegToRad;
+                        const double cr = std::cos(rho);
+                        const double sr = std::sin(rho);
+                        const double invR = 1.0 / radS;
+                        double sum1 = 0.0, sum2 = 0.0, s11 = 0.0, s22 = 0.0, s12 = 0.0;
+                        int cnt = 0;
+                        for (const auto& sp : camSamples)
+                        {
+                            const double dx = sp.dx + (cxS - cX);
+                            const double dy = sp.dy - (cyS - cY);
+                            const double px = dx * invR;
+                            const double py = dy * invR;
+                            const double xs = px * cr + py * sr;
+                            const double ys = -px * sr + py * cr;
+                            const int sx = static_cast<int>(std::lround(syn.scx + parity * xs * syn.synR));
+                            const int sy = static_cast<int>(std::lround(syn.scy - ys * syn.synR));
+                            if (sx < 0 || sx >= synBp.cols || sy < 0 || sy >= synBp.rows) continue;
+                            if (synMaskF.at<float>(sy, sx) <= 0.5f) continue;
+                            const float sv = synBp.at<float>(sy, sx);
+                            sum1 += sp.v;
+                            sum2 += sv;
+                            s11 += double(sp.v) * sp.v;
+                            s22 += double(sv) * sv;
+                            s12 += double(sp.v) * sv;
+                            ++cnt;
+                        }
+                        if (cnt < 250) return -1.0;
+                        const double v1 = s11 - (sum1 * sum1) / cnt;
+                        const double v2 = s22 - (sum2 * sum2) / cnt;
+                        const double den = std::sqrt(std::max(0.0, v1 * v2));
+                        return den > 1e-6 ? ((s12 - (sum1 * sum2) / cnt) / den) : -1.0;
+                    };
+
+                    if (camSamples.size() >= 300)
+                    {
+                        struct Peak { double rhoDeg; int parity; double ncc; };
+                        std::vector<Peak> peaks;
+                        for (int parity : {1, -1})
+                        {
+                            for (double rho = -180.0; rho < 180.0; rho += 2.0)
+                            {
+                                const double ncc = scoreAt(cxS, cyS, rS, rho, parity);
+                                if (ncc > 0.12) peaks.push_back({rho, parity, ncc});
+                            }
+                        }
+                        std::sort(peaks.begin(), peaks.end(), [](const Peak& a, const Peak& b) {
+                            return a.ncc > b.ncc;
+                        });
+                        std::vector<Peak> topDistinct;
+                        for (const auto& pk : peaks)
+                        {
+                            bool dup = false;
+                            for (const auto& ex : topDistinct)
+                            {
+                                if (ex.parity == pk.parity && angularDiffDeg(ex.rhoDeg, pk.rhoDeg) < 12.0)
+                                { dup = true; break; }
+                            }
+                            if (!dup) topDistinct.push_back(pk);
+                            if (topDistinct.size() >= 4) break;
+                        }
+
+                        double bestNcc2d = -1.0, runNcc2d = 0.0;
+                        double bestRho2d = 0.0, bestCx2d = cxS, bestCy2d = cyS, bestR2d = rS;
+                        int bestPar2d = 1;
+                        const double vxLimb = sw * 0.5 - cxS;
+                        const double vyLimb = sh * 0.5 - cyS;
+                        const double vnLimb = std::max(1.0, std::hypot(vxLimb, vyLimb));
+                        for (size_t i = 0; i < topDistinct.size(); ++i)
+                        {
+                            double pRho = topDistinct[i].rhoDeg;
+                            double pCx = cxS, pCy = cyS, pR = rS;
+                            double pNcc = topDistinct[i].ncc;
+                            const int pPar = topDistinct[i].parity;
+                            for (double dr = -2.5; dr <= 2.51; dr += 0.5)
+                            {
+                                const double sc = scoreAt(pCx, pCy, pR, pRho + dr, pPar);
+                                if (sc > pNcc) { pNcc = sc; pRho = norm180(pRho + dr); }
+                            }
+                            for (double rf : {0.94, 0.97, 1.0, 1.03, 1.06})
+                            {
+                                const double rNew = rS * rf;
+                                const double cXn = cxS - (vxLimb / vnLimb) * (rNew - rS);
+                                const double cYn = cyS - (vyLimb / vnLimb) * (rNew - rS);
+                                const double sc = scoreAt(cXn, cYn, rNew, pRho, pPar);
+                                if (sc > pNcc) { pNcc = sc; pCx = cXn; pCy = cYn; pR = rNew; }
+                            }
+                            const double baseCx = pCx, baseCy = pCy;
+                            for (double oy = -4.0; oy <= 4.01; oy += 2.0)
+                            {
+                                for (double ox = -4.0; ox <= 4.01; ox += 2.0)
+                                {
+                                    const double sc = scoreAt(baseCx + ox, baseCy + oy, pR, pRho, pPar);
+                                    if (sc > pNcc) { pNcc = sc; pCx = baseCx + ox; pCy = baseCy + oy; }
+                                }
+                            }
+                            const double baseRho = pRho;
+                            for (double dr = -1.5; dr <= 1.51; dr += 0.25)
+                            {
+                                const double sc = scoreAt(pCx, pCy, pR, baseRho + dr, pPar);
+                                if (sc > pNcc) { pNcc = sc; pRho = norm180(baseRho + dr); }
+                            }
+                            if (pNcc > bestNcc2d)
+                            {
+                                if (bestNcc2d > 0.0) runNcc2d = std::max(runNcc2d, bestNcc2d);
+                                bestNcc2d = pNcc;
+                                bestRho2d = pRho;
+                                bestCx2d = pCx;
+                                bestCy2d = pCy;
+                                bestR2d = pR;
+                                bestPar2d = pPar;
+                            }
+                            else
+                            {
+                                runNcc2d = std::max(runNcc2d, pNcc);
+                            }
+                        }
+
+                        if (bestNcc2d >= 0.45 && (runNcc2d <= 0.0 || (bestNcc2d >= 1.25 * runNcc2d && (bestNcc2d - runNcc2d) >= 0.08)))
+                        {
+                            LunarEphemeris matchedEph = baseEph;
+                            matchedEph.lon0Deg = syn.lon0Deg;
+                            matchedEph.lat0Deg = syn.lat0Deg;
+                            CandidateMatch cand;
+                            cand.valid = true;
+                            cand.ncc = bestNcc2d;
+                            cand.inliers = 14; // Verified by gradient-aligned limb circle + band-pass albedo NCC
+                            cand.score = bestNcc2d;
+                            cand.cx = (bestCx2d / scale) * nativeSx;
+                            cand.cy = (bestCy2d / scale) * nativeSy;
+                            cand.radiusPx = (bestR2d / scale) * nativeScaleAvg;
+                            cand.rhoDeg = norm180(bestRho2d);
+                            cand.parity = bestPar2d;
+                            cand.eph = matchedEph;
+                            cand.shaded = false;
+                            cand.path = QStringLiteral("local-limb-albedo");
+                            cand.variant = QStringLiteral("bandpass-ncc");
+                            cand.synR = syn.synR;
+                            cand.camScale = scale;
+                            best = cand;
+                            runnerUpNcc = runNcc2d;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Pass 3: When source has no real UTC timestamp (e.g. legacy AVI) and albedo didn't lock,

@@ -111,6 +111,7 @@ class EventWriter
 {
 public:
     using Finished = std::function<void(const ClipWriteResult& result)>;
+    using FlashSolveFinished = std::function<void(const FlashSolveOutcome& outcome)>;
     // The free bytes on the drive holding a folder, or none when unknown.
     using FreeSpace = std::function<std::optional<uint64_t>(const QString& folder)>;
 
@@ -122,7 +123,7 @@ public:
     EventWriter& operator=(const EventWriter&) = delete;
 
     // Any thread. Takes the clip, or drops its frames and logs it as not saved.
-    void submit(EventClip clip);
+    void submit(EventClip clip, std::optional<LockedLunarSolve> lockedSolve = std::nullopt);
 
     // Any thread. Queues the session_start line for a stream that starts now,
     // with the site and the last clock check (Feature-14). Only a failure to
@@ -167,6 +168,8 @@ public:
     // Shares an offline LocalLunarSolver instance with the main window so NASA
     // reference maps are loaded at most once across the process.
     void setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver);
+    // Optional callback posted on context_ when a queued post-clip offline solve finishes.
+    void setFlashSolveFinished(FlashSolveFinished finished);
     [[nodiscard]] WriterUsage usage() const;
 
 private:
@@ -197,6 +200,7 @@ private:
         std::optional<GuidePulseRecord> pulse;
         std::optional<GuideStateRecord> guideState;
         EventClip clip;
+        std::optional<LockedLunarSolve> lockedSolve;
         QString notSavedReason;
         bool containsTestSignal{false}; // Kept even when a refused clip drops its frames.
         QString recordId;
@@ -209,7 +213,8 @@ private:
     void deliver(const ClipWriteResult& result);
     void deliverReport(std::function<void(QString, QString)> done, const QString& path, const QString& error);
 
-    QString writeClip(EventClip& clip, QString& error, QString& group, QString& groupFacts);
+    QString writeClip(EventClip& clip, QString& error, QString& group, QString& groupFacts,
+        const LockedLunarSolve* lockedSolve = nullptr);
     OverviewRequest overviewRequest(const EventClip& clip) const;
     // Writer thread. Saves the clip's overview (Feature-12) in its folder and
     // returns its metadata line, or why it was not written. Gives the clip's
@@ -257,6 +262,7 @@ private:
     std::condition_variable flashSolveIdleCv_;
     std::deque<PendingFlashSolve> flashSolveQueue_;
     std::shared_ptr<LocalLunarSolver> localLunarSolver_;
+    FlashSolveFinished flashSolveFinished_;
     std::atomic<uint64_t> flashSolveGen_{0};
     bool flashSolveActive_{false};
     bool flashSolveEnded_{false};

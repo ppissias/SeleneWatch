@@ -52,9 +52,14 @@ public:
 
     // Optional hooks from MainWindow Moon Flashes monitoring (non-blocking, off frame path).
     void notifyLocalFlashCandidate(const QString& captureUtcIso, double exposureMs);
+    void notifyImmediateFlashReport(const QString& captureUtcIso, double exposureMs,
+        double durationMs, int frameCount, double latDeg, double lonDeg,
+        double positionErrorKm, double peakSigma);
     void notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
         double durationMs, int frameCount, std::optional<double> latDeg,
         std::optional<double> lonDeg, double positionErrorKm, double peakSigma);
+    // Updates the Client tab indicator showing whether Flashes has a locked "before solve".
+    void setLunarCoordsLockStatus(bool locked, const QString& summary);
 
     // Stops any locally launched test nodes, tunnel, and local server cleanly.
     void shutdownAll();
@@ -195,6 +200,7 @@ private:
     QPushButton* clientJoinBtn_{nullptr};
     QPushButton* clientDisconnectBtn_{nullptr};
     QLabel* verifyCodeBanner_{nullptr};
+    QLabel* clientCoordsStatusLabel_{nullptr};
     QLabel* clientStatsLabel_{nullptr};
     QTableWidget* clientRosterTable_{nullptr};
     QDoubleSpinBox* manualLatSpin_{nullptr};

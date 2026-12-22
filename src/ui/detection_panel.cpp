@@ -421,6 +421,36 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     collabLay->addWidget(collabButton_, 1);
     collabLay->addWidget(makeHelpIcon(collabButton_, collabRow_));
     outer->addWidget(collabRow_);
+
+    // Pre-solve ("before solve") lunar coordinates directly in Flashes mode.
+    lunarCoordsRow_ = new QWidget(this);
+    lunarCoordsRow_->setObjectName("detectionLunarCoordsRow");
+    auto* lcOuter = new QVBoxLayout(lunarCoordsRow_);
+    lcOuter->setContentsMargins(6, 0, 6, 4);
+    lcOuter->setSpacing(2);
+    auto* lcBtnRow = new QHBoxLayout;
+    lcBtnRow->setContentsMargins(0, 0, 0, 0);
+    lcBtnRow->setSpacing(4);
+    determineLunarCoordsButton_ = new QPushButton("Determine Lunar Coordinates", lunarCoordsRow_);
+    determineLunarCoordsButton_->setObjectName("determineLunarCoordsButton");
+    determineLunarCoordsButton_->setEnabled(false);
+    determineLunarCoordsButton_->setToolTip(
+        "Stack ~120 stabilized frames off the frame path and solve them locally against the bundled NASA LRO/LOLA "
+        "lunar maps (works on earthshine and sunlit crescent views, in Preview or Monitoring).\n\n"
+        "Requires active stabilization (mount guiding is optional — a manually drawn lock box or automatic "
+        "stabilization lock both work). While locked, detections and saved flash worksheets receive immediate "
+        "drift- and libration-adjusted selenographic coordinates (skipping slow post-clip solving). If "
+        "stabilization is lost, you are warned and SeleneWatch falls back to post-clip solving until you re-lock "
+        "and click this button again.");
+    connect(determineLunarCoordsButton_, &QPushButton::clicked, this, &DetectionPanel::determineLunarCoordsRequested);
+    lcBtnRow->addWidget(determineLunarCoordsButton_, 1);
+    lcBtnRow->addWidget(makeHelpIcon(determineLunarCoordsButton_, lunarCoordsRow_));
+    lcOuter->addLayout(lcBtnRow);
+    lunarCoordsStatus_ = new QLabel("Lunar coordinates: not solved (enable stabilization & lock first)", lunarCoordsRow_);
+    lunarCoordsStatus_->setObjectName("lunarCoordsStatusLabel");
+    lunarCoordsStatus_->setWordWrap(true);
+    lcOuter->addWidget(lunarCoordsStatus_);
+    outer->addWidget(lunarCoordsRow_);
     timeLapseBanner_ = new QLabel(this);
     timeLapseBanner_->setObjectName("detectionTimeLapseBanner");
     timeLapseBanner_->setWordWrap(true);
@@ -1090,6 +1120,7 @@ void DetectionPanel::setWatch(Watch watch)
     timelapseRow_->setVisible(watch == Watch::SkySlow);
     flashControls_->setVisible(watch == Watch::MoonFlashes);
     if (collabRow_) collabRow_->setVisible(watch == Watch::MoonFlashes);
+    if (lunarCoordsRow_) lunarCoordsRow_->setVisible(watch == Watch::MoonFlashes);
     darkControls_->setVisible(watch == Watch::MoonShadows);
     filterLunarArtifacts_->setVisible(watch == Watch::MoonShadows);
     stabilize_->setVisible(!isSky);
@@ -1626,6 +1657,27 @@ void DetectionPanel::setCollabStatus(const QString& text, bool active)
     }
 }
 
+void DetectionPanel::setLunarCoordsState(bool buttonEnabled, const QString& buttonText,
+    const QString& statusText, int statusTone)
+{
+    if (buttonEnabled == lunarCoordsBtnEnabled_ && statusTone == lunarCoordsTone_
+        && buttonText == lunarCoordsBtnText_ && statusText == lunarCoordsStatusText_)
+        return;
+    lunarCoordsBtnEnabled_ = buttonEnabled;
+    lunarCoordsTone_ = statusTone;
+    lunarCoordsBtnText_ = buttonText;
+    lunarCoordsStatusText_ = statusText;
+    if (determineLunarCoordsButton_)
+    {
+        determineLunarCoordsButton_->setEnabled(buttonEnabled);
+        if (!buttonText.isEmpty())
+            determineLunarCoordsButton_->setText(buttonText);
+    }
+    if (lunarCoordsStatus_)
+        lunarCoordsStatus_->setText(statusText);
+    refreshTheme();
+}
+
 void DetectionPanel::refreshTheme()
 {
     if (modeHeader_) modeHeader_->refreshTheme();
@@ -1642,6 +1694,40 @@ void DetectionPanel::refreshTheme()
         else
         {
             collabButton_->setStyleSheet({});
+        }
+    }
+    if (lunarCoordsStatus_)
+    {
+        const UiTheme t = currentUiTheme();
+        if (t == UiTheme::NightRed)
+        {
+            switch (lunarCoordsTone_)
+            {
+            case 2: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#ff9e9e; font-weight:600; font-size:11px;")); break;
+            case 3: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#ff7b5c; font-weight:600; font-size:11px;")); break;
+            case 1: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#e07878; font-size:11px;")); break;
+            default: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#a35252; font-size:11px;")); break;
+            }
+        }
+        else if (t == UiTheme::System)
+        {
+            switch (lunarCoordsTone_)
+            {
+            case 2: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#0a7f49; font-weight:600; font-size:11px;")); break;
+            case 3: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#b45309; font-weight:600; font-size:11px;")); break;
+            case 1: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#0369a1; font-size:11px;")); break;
+            default: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#5b6b7d; font-size:11px;")); break;
+            }
+        }
+        else
+        {
+            switch (lunarCoordsTone_)
+            {
+            case 2: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#34d399; font-weight:600; font-size:11px;")); break;
+            case 3: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#fbbf24; font-weight:600; font-size:11px;")); break;
+            case 1: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#38bdf8; font-size:11px;")); break;
+            default: lunarCoordsStatus_->setStyleSheet(QStringLiteral("color:#93a4b8; font-size:11px;")); break;
+            }
         }
     }
     if (timeLapseActive_ && timeLapseBanner_)

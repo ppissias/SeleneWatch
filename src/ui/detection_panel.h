@@ -49,6 +49,10 @@ public:
     void setTimeLapseState(bool active, bool watchingTransits, const QString& statusDetail = {});
     // Feature-93: live status label shown on the Watch together button in Flashes mode.
     void setCollabStatus(const QString& text, bool active);
+    // Updates the "Determine Lunar Coordinates" button and live status line in Flashes mode.
+    // tone: 0=neutral, 1=working, 2=locked, 3=lost/warning.
+    void setLunarCoordsState(bool buttonEnabled, const QString& buttonText,
+        const QString& statusText, int statusTone);
     void refreshTheme();
     [[nodiscard]] QImage overlayImage() const;
 
@@ -97,6 +101,8 @@ signals:
     void maskDrawingChanged(bool drawing);
     // Feature-93: open the collaborative lunar flash watching window from Flash Monitoring.
     void watchTogetherRequested();
+    // Request a deep stabilized offline lunar plate solve ("before solve") in Flashes mode.
+    void determineLunarCoordsRequested();
 
 private:
     void showWatchedChange();
@@ -112,6 +118,13 @@ private:
     QWidget* collabRow_{nullptr};
     QPushButton* collabButton_{nullptr};
     bool collabActive_{false};
+    QWidget* lunarCoordsRow_{nullptr};
+    QPushButton* determineLunarCoordsButton_{nullptr};
+    QLabel* lunarCoordsStatus_{nullptr};
+    int lunarCoordsTone_{0};
+    bool lunarCoordsBtnEnabled_{false};
+    QString lunarCoordsBtnText_;
+    QString lunarCoordsStatusText_;
     QLabel* timeLapseBanner_;
     QWidget* content_;
     MeterSlider* sigmaSlider_;

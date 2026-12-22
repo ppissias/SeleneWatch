@@ -1028,6 +1028,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         candidate.stabilizationState = summary_.stabilizationState;
         candidate.stabilizationMethod = summary_.stabilizationMethod;
         candidate.stabilizationSource = summary_.stabilizationSource;
+        candidate.sensorDx = summary_.sensorDx;
+        candidate.sensorDy = summary_.sensorDy;
         candidate.stabilizationDx = summary_.stabilizationDx;
         candidate.stabilizationDy = summary_.stabilizationDy;
         candidate.stabilizationMs = summary_.stabilizationMs;

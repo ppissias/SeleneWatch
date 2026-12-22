@@ -64,6 +64,8 @@ public:
         std::function<void()> cameraSettingsChanged;
         std::function<void(bool)> manualSaveHandled;
         std::function<void(const ClipWriteResult&)> clipWritten;
+        // Posted on context_ when a queued post-clip offline lunar solve finishes.
+        std::function<void(const FlashSolveOutcome&)> flashSolveFinished;
         // The guider has a new status. Read it with guider().status().
         std::function<void()> lockChanged;
         // A continuous recording started or ended. Read recordingStatus().
@@ -120,6 +122,7 @@ public:
     // Empty when a new capture can begin, otherwise the unfinished work for the window.
     [[nodiscard]] QString finishingWork() const;
     [[nodiscard]] uint64_t runId() const { return runId_.load(); }
+    [[nodiscard]] uint64_t stabilizerGeneration() const;
     [[nodiscard]] bool previewWatchChangePending() const;
     bool requestPreviewWatch(Watch watch, const DetectionSettings& detection, CaptureSettings capture);
     [[nodiscard]] Mode mode() const;
@@ -207,6 +210,8 @@ public:
         std::string lunarAtlasSkipReason = {});
     // Shares a single LocalLunarSolver instance with EventWriter so NASA maps load at most once.
     void setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver);
+    // Stores or clears the pre-solved locked lunar view used by Flashes clips to skip post-clip solving.
+    void setLockedLunarSolve(std::optional<LockedLunarSolve> solve);
     // Feature-62: offline replay helpers (never enabled for live cameras).
     void setOfflineBackpressure(bool enabled);
     void setFlashSolveEnabled(bool enabled);
@@ -336,8 +341,8 @@ private:
     // Source thread: computes optional sub-pixel shift and handles reset/recenter/logging.
     FrameShift stepStabilizer(const Frame& frame, bool enabled, const QString& logFolder,
         const DetectionMask* skyMask = nullptr);
-    void resetCapture(bool releaseDetectorBuffers = true);
-    void resetStabilizer();
+    void resetCapture(bool releaseDetectorBuffers = true, bool clearLocked = true);
+    void resetStabilizer(bool clearLocked = true);
 
     QObject* context_;
     Notifications notifications_;
@@ -413,6 +418,8 @@ private:
     ObservingSite site_;
     std::string clockRecord_;
     PointWidth pointWidth_;
+    std::optional<LockedLunarSolve> lockedLunarSolve_;
+    std::atomic<uint64_t> stabilizerGeneration_{0};
     bool clockCheck_{false};
     std::string ntpServer_;
     std::atomic<bool> clockBusy_{false};

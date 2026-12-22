@@ -83,8 +83,13 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
               if (recordingKnown_ && !clip.frames.empty() && clip.frames.front()->frameIndex <= recordingLastIndex_
                   && clip.frames.back()->frameIndex >= recordingFirstIndex_)
                   clip.duringRecording = recordingName_;
+               std::optional<LockedLunarSolve> locked;
+               {
+                   std::lock_guard lock(requestMutex_);
+                   if (watch_ == Watch::MoonFlashes) locked = lockedLunarSolve_;
+               }
                if (!transitFolder_.isEmpty()) ++transitWrites_;
-               writer_.submit(std::move(clip));
+               writer_.submit(std::move(clip), std::move(locked));
                if (!transitFolder_.isEmpty()) writer_.afterQueued([this] { --transitWrites_; });
           }, {}, memory_)
     , guider_(writer_, [this] { post(notifications_.lockChanged); })
@@ -114,6 +119,7 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
     // Feature-52: let the detector learn background and noise for one Reference
     // time (capped at 15 s) before scoring or triggering on any live/recorded stream.
     capture_.setDetectorWarmupEnabled(true);
+    writer_.setFlashSolveFinished(notifications_.flashSolveFinished);
 }
 
 void Session::setDetectorWarmupEnabled(bool enabled)
@@ -414,6 +420,17 @@ bool Session::requestRecording(bool record, uint64_t maxFrames,
 void Session::setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver)
 {
     writer_.setLocalLunarSolver(std::move(solver));
+}
+
+uint64_t Session::stabilizerGeneration() const
+{
+    return stabilizerGeneration_.load(std::memory_order_acquire);
+}
+
+void Session::setLockedLunarSolve(std::optional<LockedLunarSolve> solve)
+{
+    std::lock_guard lock(requestMutex_);
+    lockedLunarSolve_ = std::move(solve);
 }
 
 void Session::setOfflineBackpressure(bool enabled)
@@ -821,6 +838,7 @@ void Session::stop(std::string reason, bool resumeWatch)
     if (tl) tl->stop(reason);
     source_->stop();
     ++sourceGeneration_;
+    setLockedLunarSolve(std::nullopt);
     // Do not block the GUI thread on FFmpeg finalization here; tl stays alive
     // in finishingTimelapses_ until its queued finished callback cleans it up
     // (or ~Session / waitTimeLapseFinished joins it).
@@ -926,7 +944,8 @@ bool Session::applyPreviewWatch()
         if (!previewWatchRequest_) return true;
         const auto& next = *previewWatchRequest_;
         clearProcessingWindow();
-        resetCapture();
+        lockedLunarSolve_.reset();
+        resetCapture(true, false);
         (void)previewSlot_.take();
         // An older evidence job may still own buffers. Leave the change queued
         // until those readers drain if the observer chose a lower ceiling.
@@ -1371,18 +1390,24 @@ void Session::closeTransitWatch(const std::string& reason)
 }
 
 // The registration template and its clock belong to the same history as the detector.
-void Session::resetCapture(bool releaseDetectorBuffers)
+void Session::resetCapture(bool releaseDetectorBuffers, bool clearLocked)
 {
     capture_.reset(releaseDetectorBuffers);
-    resetStabilizer();
+    resetStabilizer(clearLocked);
 }
 
-void Session::resetStabilizer()
+void Session::resetStabilizer(bool clearLocked)
 {
     stabilizer_.reset();
     starDrift_.reset();
     prevStabilizeEnabled_ = false;
     lastStabilizerTime_ = {};
+    stabilizerGeneration_.fetch_add(1, std::memory_order_release);
+    if (clearLocked)
+    {
+        std::lock_guard lock(requestMutex_);
+        lockedLunarSolve_.reset();
+    }
 }
 
 FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QString& logFolder, const DetectionMask* skyMask)
@@ -1414,6 +1439,13 @@ FrameShift Session::stepStabilizer(const Frame& frame, bool enabled, const QStri
         capture_.resetDetector(false);
     else if (res.recenterStepX != 0 || res.recenterStepY != 0)
         capture_.recenterDetector(res.recenterStepX, res.recenterStepY, frame, res.shift);
+    if (res.resetDetector || (!skyMask && (res.shift.state == StabilizationState::LostFallback
+        || res.shift.state == StabilizationState::Off)))
+    {
+        stabilizerGeneration_.fetch_add(1, std::memory_order_release);
+        std::lock_guard lock(requestMutex_);
+        lockedLunarSolve_.reset();
+    }
 
     if (!res.logEvent.empty() && !logFolder.isEmpty())
         writer_.logRecord(captureUtcText(frame.timestamp, frame.timestampKnown) + " " + QString::fromStdString(res.logEvent)
@@ -1689,6 +1721,7 @@ void Session::onDiscontinuity()
     capture_.finishPartial("playback loop boundary");
     resetCapture();
     guider_.discontinuity();
+    setLockedLunarSolve(std::nullopt);
     // Feature-26: a repeated clip is not a longer observation.
     if (tuneWatch_.busy())
     {

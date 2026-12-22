@@ -178,6 +178,7 @@ private slots:
     void batchRerunsCandidatesWithReusedKAndFreshFolder();
     void shadowsUseTheLimitsAtTheTop();
     void everyControlHasHelp();
+    void determineLunarCoordsButtonVisibilityAndInitialState();
     void thePhoneStatusPageIsOffUntilAsked();
     void numberBoxesFitTheirWidestValue();
     void cameraSlidersSetTheBoxAndReachTheCameraOnce();
@@ -7119,6 +7120,43 @@ void UiTest::resharpenDialogSharesFitsBoundsRamAndProbesOffGuiThread()
     QCOMPARE(stackCombo->count(), 2);
     QCOMPARE(stackCombo->currentIndex(), 0);
     QCOMPARE(dlg.retainedFitsImageCount(), 1);
+}
+
+void UiTest::determineLunarCoordsButtonVisibilityAndInitialState()
+{
+    QTemporaryDir directory;
+    MainWindow window(nullptr, directory.path(), std::make_shared<FakeZwoApi>());
+    window.resize(1366, 768);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* btn = window.findChild<QPushButton*>("determineLunarCoordsButton");
+    auto* status = window.findChild<QLabel*>("lunarCoordsStatusLabel");
+    QVERIFY(btn && status);
+    QVERIFY(!btn->toolTip().isEmpty());
+    QVERIFY(!btn->whatsThis().isEmpty());
+
+    chooseWatch(window, Watch::MoonFlashes);
+    QCoreApplication::processEvents();
+    QVERIFY(btn->isVisible());
+    QVERIFY(status->isVisible());
+    QVERIFY(!btn->isEnabled());
+
+    chooseWatch(window, Watch::MoonShadows);
+    QCoreApplication::processEvents();
+    QVERIFY(!btn->isVisible());
+    QVERIFY(!status->isVisible());
+
+    chooseWatch(window, Watch::Sky);
+    QCoreApplication::processEvents();
+    QVERIFY(!btn->isVisible());
+    QVERIFY(!status->isVisible());
+
+    chooseWatch(window, Watch::MoonFlashes);
+    QCoreApplication::processEvents();
+    QVERIFY(btn->isVisible());
+    QVERIFY(status->isVisible());
+    QVERIFY(!btn->isEnabled());
 }
 
 int main(int argc, char** argv)

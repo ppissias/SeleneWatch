@@ -32,6 +32,7 @@ private slots:
     void jsonCodecsAndEventTiers();
     void liveServerHostAndClientWorkflow();
     void liveTestFleetAndDialogMoonMap();
+    void immediateFlashReportConfirmsWithoutNotice();
     void captureGuiGallery();
 };
 
@@ -304,6 +305,67 @@ void CollabTests::liveTestFleetAndDialogMoonMap()
     dialog.shutdownAll();
     QCOMPARE(dialog.testFleet()->runningCount(), 0);
     QVERIFY(!dialog.serverProcess()->isRunning());
+#endif
+}
+
+void CollabTests::immediateFlashReportConfirmsWithoutNotice()
+{
+#if !defined(SELENEWATCH_SERVER_EXE)
+    QSKIP("Go toolchain not configured; server binary not built");
+#else
+    ObservingSite site;
+    site.observer = "LocalObserver";
+    site.site = "athens";
+    site.apertureMm = 200.0;
+
+    CollabDialog dialog({}, site);
+    dialog.serverProcess()->setExecutableOverride(QStringLiteral(SELENEWATCH_SERVER_EXE));
+    QSignalSpy serverStarted(dialog.serverProcess(), &CollabServerProcess::started);
+    QVERIFY(dialog.serverProcess()->start(QStringLiteral("127.0.0.1:0"), QStringLiteral(":memory:"), 5));
+    QTRY_VERIFY_WITH_TIMEOUT(serverStarted.count() == 1, 8000);
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->isLive(), 6000);
+
+    const QString url = dialog.serverProcess()->localUrl();
+    QString invLocal, invBeta;
+    dialog.hostClient()->createInvite(30, QStringLiteral("local-scope"),
+        [&](bool ok, const CollabInviteResult& inv, const QString&) { if (ok) invLocal = inv.inviteCode; });
+    dialog.hostClient()->createInvite(30, QStringLiteral("patras-scope"),
+        [&](bool ok, const CollabInviteResult& inv, const QString&) { if (ok) invBeta = inv.inviteCode; });
+    QTRY_VERIFY_WITH_TIMEOUT(!invLocal.isEmpty() && !invBeta.isEmpty(), 5000);
+
+    // Join the dialog's observer client (default Recover role, live sharing enabled).
+    dialog.findChild<QLineEdit*>(QStringLiteral("collabClientUrl"))->setText(url);
+    dialog.findChild<QLineEdit*>(QStringLiteral("collabClientInvite"))->setText(invLocal);
+    dialog.findChild<QPushButton*>(QStringLiteral("collabClientJoinBtn"))->click();
+
+    CollabClient beta;
+    beta.requestJoin(url, invBeta, QStringLiteral("PatrasScope"), QStringLiteral("patras"), CollabRole::Compare, 200);
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->pendingJoins().size() == 2, 6000);
+    for (const auto& j : dialog.hostClient()->pendingJoins())
+        dialog.hostClient()->approveJoin(j.joinId, true);
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.observerClient()->isLive() && beta.isLive(), 6000);
+
+    // Send an immediate solved report via Option A (no prior early notice).
+    QSignalSpy betaNotice(&beta, &CollabClient::remoteNoticeReceived);
+    const QString capUtc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
+    dialog.notifyImmediateFlashReport(capUtc, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4);
+
+    CollabReport repBeta;
+    repBeta.observationId = QStringLiteral("obs-beta-imm");
+    repBeta.captureUtc = capUtc;
+    repBeta.latitudeDeg = 18.6;
+    repBeta.longitudeDeg = -23.9;
+    repBeta.positionErrorKm = 8.0;
+    repBeta.peakSigma = 10.8;
+    beta.postReport(repBeta);
+
+    QTRY_VERIFY_WITH_TIMEOUT(
+        dialog.hostClient()->snapshot().events.size() == 1
+        && dialog.hostClient()->snapshot().events.first().tier() == CollabEventTier::ConfirmedMultiSite, 6000);
+    QCOMPARE(betaNotice.count(), 0);
+
+    beta.disconnectSession();
+    dialog.shutdownAll();
 #endif
 }
 

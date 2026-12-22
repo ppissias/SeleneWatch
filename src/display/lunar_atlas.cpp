@@ -474,21 +474,117 @@ MoonSolveStack encodeMoonSolveStack(const cv::Mat& stack, int nativeWidth, int n
     }
     result.claheJpegB64 = encodeJpegB64(claheImg);
 
-    // Optional smooth scattered-light glow division + CLAHE for glare-heavy earthshine.
+    // Optional solver-only 1D column destripe + dark-side-only glow division + CLAHE
+    // for glare-heavy and ultra-faint earthshine views (never touches raw evidence).
     if (includeGlareFlat)
     {
-        const float sky = matPercentile(stack, {}, 2.0);
-        const float hi995 = std::max(sky + 1.0f, matPercentile(stack, {}, 99.5));
-        const float thr = sky + std::max(1.5f, 0.012f * (hi995 - sky));
-        cv::Mat diskMask(stack.rows, stack.cols, CV_8UC1);
+        double minV = 0.0, maxV = 0.0;
+        cv::minMaxLoc(stack, &minV, &maxV);
+        const float p50 = matPercentile(stack, {}, 50.0);
+        const float p995 = matPercentile(stack, {}, 99.5);
+        const bool hasSatCrescent = (maxV >= 220.0) && (p995 >= 0.85f * static_cast<float>(maxV))
+            && (p995 > p50 * 2.8f);
+
+        cv::Mat satRaw(stack.rows, stack.cols, CV_8UC1, cv::Scalar(0));
+        cv::Mat satMask(stack.rows, stack.cols, CV_8UC1, cv::Scalar(0));
+        if (hasSatCrescent)
+        {
+            const float satThr = 0.82f * static_cast<float>(maxV);
+            for (int y = 0; y < stack.rows; ++y)
+            {
+                const float* src = stack.ptr<float>(y);
+                uint8_t* dst = satRaw.ptr<uint8_t>(y);
+                for (int x = 0; x < stack.cols; ++x)
+                    if (src[x] >= satThr) dst[x] = 255;
+            }
+            const int dilR = std::clamp(std::min(stack.rows, stack.cols) / 100, 4, 12);
+            cv::Mat k = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(2 * dilR + 1, 2 * dilR + 1));
+            cv::dilate(satRaw, satMask, k);
+        }
+
+        // Solver-only 1D vertical column destriping removes narrow CMOS fixed-pattern
+        // column bias that can rival faint earthshine contrast (<15 ADU).
+        cv::Mat work = stack.clone();
+        if (stack.cols >= 64 && stack.rows >= 32)
+        {
+            std::vector<float> colMed(static_cast<size_t>(stack.cols), 0.0f);
+            std::vector<uint8_t> colValid(static_cast<size_t>(stack.cols), 0);
+            std::vector<float> colSamples;
+            const int yStep = std::max(1, stack.rows / 160);
+            colSamples.reserve(static_cast<size_t>(stack.rows / yStep + 2));
+            for (int x = 0; x < stack.cols; ++x)
+            {
+                colSamples.clear();
+                for (int y = 0; y < stack.rows; y += yStep)
+                {
+                    if (satMask.at<uint8_t>(y, x) == 0)
+                        colSamples.push_back(work.at<float>(y, x));
+                }
+                if (colSamples.size() >= 12)
+                {
+                    const size_t mid = colSamples.size() / 2;
+                    std::nth_element(colSamples.begin(), colSamples.begin() + mid, colSamples.end());
+                    colMed[static_cast<size_t>(x)] = colSamples[mid];
+                    colValid[static_cast<size_t>(x)] = 1;
+                }
+            }
+            std::vector<float> residual(static_cast<size_t>(stack.cols), 0.0f);
+            std::vector<float> absRes;
+            absRes.reserve(static_cast<size_t>(stack.cols));
+            constexpr int kWin = 15;
+            std::vector<float> nbr;
+            nbr.reserve(2 * kWin + 1);
+            for (int x = 0; x < stack.cols; ++x)
+            {
+                if (!colValid[static_cast<size_t>(x)]) continue;
+                nbr.clear();
+                for (int nx = std::max(0, x - kWin); nx <= std::min(stack.cols - 1, x + kWin); ++nx)
+                    if (colValid[static_cast<size_t>(nx)]) nbr.push_back(colMed[static_cast<size_t>(nx)]);
+                if (nbr.size() < 7) continue;
+                const size_t mid = nbr.size() / 2;
+                std::nth_element(nbr.begin(), nbr.begin() + mid, nbr.end());
+                const float r = colMed[static_cast<size_t>(x)] - nbr[mid];
+                residual[static_cast<size_t>(x)] = r;
+                absRes.push_back(std::abs(r));
+            }
+            if (absRes.size() >= 16)
+            {
+                const size_t mid = absRes.size() / 2;
+                std::nth_element(absRes.begin(), absRes.begin() + mid, absRes.end());
+                const float mad = absRes[mid] * 1.4826f;
+                const float clampLim = std::max(1.5f, 4.0f * mad);
+                if (mad > 1e-4f)
+                {
+                    for (int y = 0; y < work.rows; ++y)
+                    {
+                        float* row = work.ptr<float>(y);
+                        const uint8_t* sm = satMask.ptr<uint8_t>(y);
+                        for (int x = 0; x < work.cols; ++x)
+                        {
+                            if (sm[x] == 0)
+                                row[x] -= std::clamp(residual[static_cast<size_t>(x)], -clampLim, clampLim);
+                        }
+                    }
+                }
+            }
+        }
+
+        cv::Mat unsatMask(stack.rows, stack.cols, CV_8UC1);
+        cv::bitwise_not(satMask, unsatMask);
+
+        const float sky = matPercentile(work, unsatMask, 2.0);
+        const float unsatHi = std::max(sky + 1.0f, matPercentile(work, unsatMask, 98.5));
+        const float thr = sky + std::max(0.4f, 0.08f * (unsatHi - sky));
+        cv::Mat diskMask(stack.rows, stack.cols, CV_8UC1, cv::Scalar(0));
         int diskPixels = 0;
         for (int y = 0; y < stack.rows; ++y)
         {
-            const float* src = stack.ptr<float>(y);
+            const float* src = work.ptr<float>(y);
+            const uint8_t* um = unsatMask.ptr<uint8_t>(y);
             uint8_t* dst = diskMask.ptr<uint8_t>(y);
             for (int x = 0; x < stack.cols; ++x)
             {
-                const bool inDisk = src[x] > thr;
+                const bool inDisk = (um[x] != 0) && (src[x] > thr);
                 dst[x] = inDisk ? 255 : 0;
                 if (inDisk) ++diskPixels;
             }
@@ -497,14 +593,22 @@ MoonSolveStack encodeMoonSolveStack(const cv::Mat& stack, int nativeWidth, int n
         {
             cv::Mat df;
             diskMask.convertTo(df, CV_32FC1, 1.0 / 255.0);
-            const double sigma = std::max(3.0, 0.10 * std::max(stack.rows, stack.cols));
+            cv::Mat excess(stack.rows, stack.cols, CV_32FC1);
+            for (int y = 0; y < stack.rows; ++y)
+            {
+                const float* srow = work.ptr<float>(y);
+                float* erow = excess.ptr<float>(y);
+                for (int x = 0; x < stack.cols; ++x)
+                    erow[x] = std::max(0.0f, srow[x] - sky);
+            }
+            const double sigma = std::max(4.0, 0.09 * std::max(stack.rows, stack.cols));
             cv::Mat num, den;
-            cv::GaussianBlur(stack.mul(df), num, cv::Size(0, 0), sigma);
+            cv::GaussianBlur(excess.mul(df), num, cv::Size(0, 0), sigma);
             cv::GaussianBlur(df, den, cv::Size(0, 0), sigma);
             cv::Mat ratio(stack.rows, stack.cols, CV_32FC1, cv::Scalar(0.0f));
             for (int y = 0; y < stack.rows; ++y)
             {
-                const float* srow = stack.ptr<float>(y);
+                const float* erow = excess.ptr<float>(y);
                 const float* nrow = num.ptr<float>(y);
                 const float* drow = den.ptr<float>(y);
                 const uint8_t* mrow = diskMask.ptr<uint8_t>(y);
@@ -514,22 +618,34 @@ MoonSolveStack encodeMoonSolveStack(const cv::Mat& stack, int nativeWidth, int n
                     if (mrow[x])
                     {
                         const float glow = nrow[x] / (drow[x] + 1e-4f);
-                        rrow[x] = srow[x] / std::max(glow, 1.0f);
+                        rrow[x] = erow[x] / std::max(glow, 0.5f);
                     }
                 }
             }
-            const float rlo = matPercentile(ratio, diskMask, 1.0);
-            const float rhi = std::max(rlo + 1e-4f, matPercentile(ratio, diskMask, 99.5));
-            const float edgeLo = sky + 0.8f;
-            const float edgeSpan = std::max(2.5f, thr - sky);
+            const float rlo = matPercentile(ratio, diskMask, 2.0);
+            const float rhi = std::max(rlo + 1e-4f, matPercentile(ratio, diskMask, 98.5));
+            const float edgeLo = sky + 0.3f;
+            const float edgeSpan = std::max(1.2f, thr - sky);
             cv::Mat flatImg(stack.rows, stack.cols, CV_8UC1);
             for (int y = 0; y < stack.rows; ++y)
             {
-                const float* srow = stack.ptr<float>(y);
+                const float* srow = work.ptr<float>(y);
                 const float* rrow = ratio.ptr<float>(y);
+                const uint8_t* sr = satRaw.ptr<uint8_t>(y);
+                const uint8_t* sm = satMask.ptr<uint8_t>(y);
                 uint8_t* dst = flatImg.ptr<uint8_t>(y);
                 for (int x = 0; x < stack.cols; ++x)
                 {
+                    if (sr[x] != 0)
+                    {
+                        dst[x] = 255;
+                        continue;
+                    }
+                    if (sm[x] != 0)
+                    {
+                        dst[x] = 240;
+                        continue;
+                    }
                     if (srow[x] <= edgeLo)
                     {
                         dst[x] = 0;
@@ -537,7 +653,7 @@ MoonSolveStack encodeMoonSolveStack(const cv::Mat& stack, int nativeWidth, int n
                     }
                     const double rnorm = std::clamp(double(rrow[x] - rlo) / double(rhi - rlo), 0.0, 1.0);
                     const double edge = std::clamp(double(srow[x] - edgeLo) / double(edgeSpan), 0.0, 1.0);
-                    dst[x] = static_cast<uint8_t>(std::clamp(std::llround((0.18 + 0.82 * rnorm) * edge * 255.0), 0LL, 255LL));
+                    dst[x] = static_cast<uint8_t>(std::clamp(std::llround((0.14 + 0.80 * rnorm) * edge * 255.0), 0LL, 240LL));
                 }
             }
             if (stack.cols >= 16 && stack.rows >= 16)
@@ -546,10 +662,14 @@ MoonSolveStack encodeMoonSolveStack(const cv::Mat& stack, int nativeWidth, int n
                 clahe->apply(flatImg, flatImg);
                 for (int y = 0; y < stack.rows; ++y)
                 {
-                    const float* srow = stack.ptr<float>(y);
+                    const float* srow = work.ptr<float>(y);
+                    const uint8_t* sr = satRaw.ptr<uint8_t>(y);
                     uint8_t* dst = flatImg.ptr<uint8_t>(y);
                     for (int x = 0; x < stack.cols; ++x)
-                        if (srow[x] <= edgeLo) dst[x] = 0;
+                    {
+                        if (sr[x] != 0) dst[x] = 255;
+                        else if (srow[x] <= edgeLo) dst[x] = 0;
+                    }
                 }
             }
             result.flatJpegB64 = encodeJpegB64(flatImg);
@@ -559,6 +679,103 @@ MoonSolveStack encodeMoonSolveStack(const cv::Mat& stack, int nativeWidth, int n
 }
 
 } // namespace
+
+LunarFloatStacker::LunarFloatStacker(int maxFrames)
+{
+    reset(maxFrames);
+}
+
+LunarFloatStacker::~LunarFloatStacker() = default;
+
+void LunarFloatStacker::reset(int maxFrames)
+{
+    maxFrames_ = std::clamp(maxFrames, 4, 300);
+    count_ = 0;
+    width_ = 0;
+    height_ = 0;
+    baseDx_ = 0.0;
+    baseDy_ = 0.0;
+    refUtc_ = {};
+    refTimeKnown_ = false;
+    sum_.clear();
+    weights_.clear();
+}
+
+bool LunarFloatStacker::addFrame(const Frame& frame, double shiftDx, double shiftDy)
+{
+    if (count_ >= maxFrames_ || frame.width < 32 || frame.height < 32 || frame.data.empty())
+        return false;
+    cv::Mat gray = frameToFloatGray(frame);
+    if (gray.empty())
+        return false;
+
+    if (count_ == 0)
+    {
+        width_ = gray.cols;
+        height_ = gray.rows;
+        baseDx_ = shiftDx;
+        baseDy_ = shiftDy;
+        refUtc_ = frame.timestamp;
+        refTimeKnown_ = frame.timestampKnown;
+        sum_.assign(static_cast<size_t>(width_) * height_, 0.0f);
+        weights_.assign(static_cast<size_t>(width_) * height_, 0);
+    }
+    else if (gray.cols != width_ || gray.rows != height_)
+    {
+        return false;
+    }
+
+    const double dx = shiftDx - baseDx_;
+    const double dy = shiftDy - baseDy_;
+    cv::Mat aligned;
+    if (std::abs(dx) < 0.05 && std::abs(dy) < 0.05)
+    {
+        aligned = gray;
+    }
+    else
+    {
+        // Shift current frame back by (-dx, -dy) onto the reference frame coordinates.
+        cv::Mat M = cv::Mat::zeros(2, 3, CV_64F);
+        M.at<double>(0, 0) = 1.0;
+        M.at<double>(0, 2) = -dx;
+        M.at<double>(1, 1) = 1.0;
+        M.at<double>(1, 2) = -dy;
+        cv::warpAffine(gray, aligned, M, gray.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(-1.0f));
+    }
+
+    for (int y = 0; y < height_; ++y)
+    {
+        const float* src = aligned.ptr<float>(y);
+        float* acc = sum_.data() + static_cast<size_t>(y) * width_;
+        uint16_t* wgt = weights_.data() + static_cast<size_t>(y) * width_;
+        for (int x = 0; x < width_; ++x)
+        {
+            if (src[x] >= 0.0f)
+            {
+                acc[x] += src[x];
+                ++wgt[x];
+            }
+        }
+    }
+    ++count_;
+    return true;
+}
+
+MoonSolveStack LunarFloatStacker::finalize(bool includeGlareFlat) const
+{
+    if (count_ <= 0 || width_ < 32 || height_ < 32 || sum_.empty())
+        return {};
+    cv::Mat mean(height_, width_, CV_32FC1, cv::Scalar(0.0f));
+    for (int y = 0; y < height_; ++y)
+    {
+        const float* acc = sum_.data() + static_cast<size_t>(y) * width_;
+        const uint16_t* wgt = weights_.data() + static_cast<size_t>(y) * width_;
+        float* dst = mean.ptr<float>(y);
+        for (int x = 0; x < width_; ++x)
+            dst[x] = (wgt[x] > 0) ? (acc[x] / static_cast<float>(wgt[x])) : 0.0f;
+    }
+    return encodeMoonSolveStack(mean, width_, height_, count_, includeGlareFlat);
+}
 
 MoonSolveStack buildMoonSolveImage(const QImage& image)
 {

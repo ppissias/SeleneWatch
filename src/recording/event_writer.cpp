@@ -595,6 +595,12 @@ void EventWriter::setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver)
     localLunarSolver_ = std::move(solver);
 }
 
+void EventWriter::setFlashSolveFinished(FlashSolveFinished finished)
+{
+    std::lock_guard lock(flashSolveMutex_);
+    flashSolveFinished_ = std::move(finished);
+}
+
 void EventWriter::enqueueFlashSolve(PendingFlashSolve job)
 {
     if (job.htmlPaths.isEmpty())
@@ -645,6 +651,7 @@ void EventWriter::runFlashSolver(std::stop_token stopToken)
     {
         PendingFlashSolve job;
         std::shared_ptr<LocalLunarSolver> solver;
+        FlashSolveFinished doneCb;
         {
             std::unique_lock lock(flashSolveMutex_);
             flashSolveCv_.wait(lock, [&] {
@@ -655,6 +662,7 @@ void EventWriter::runFlashSolver(std::stop_token stopToken)
             job = std::move(flashSolveQueue_.front());
             flashSolveQueue_.pop_front();
             solver = localLunarSolver_;
+            doneCb = flashSolveFinished_;
             flashSolveActive_ = true;
         }
         struct ActiveGuard
@@ -675,7 +683,14 @@ void EventWriter::runFlashSolver(std::stop_token stopToken)
         {
             job.options.activeGeneration = &flashSolveGen_;
             job.options.expectedGeneration = flashSolveGen_.load(std::memory_order_acquire);
-            (void)applyOfflineFlashSolve(job, *solver);
+            FlashSolveOutcome outcome;
+            (void)applyOfflineFlashSolve(job, *solver, &outcome);
+            if (doneCb && context_)
+            {
+                QMetaObject::invokeMethod(context_, [cb = std::move(doneCb), outcome = std::move(outcome)]() mutable {
+                    cb(outcome);
+                }, Qt::QueuedConnection);
+            }
         }
     }
 }
@@ -703,7 +718,7 @@ WriterUsage EventWriter::usage() const
     return usage_;
 }
 
-void EventWriter::submit(EventClip clip)
+void EventWriter::submit(EventClip clip, std::optional<LockedLunarSolve> lockedSolve)
 {
     const bool testSignal = containsTestSignal(clip);
     // Frames of a refused clip are released after the lock is dropped.
@@ -734,6 +749,7 @@ void EventWriter::submit(EventClip clip)
         {
             Job job;
             job.containsTestSignal = testSignal;
+            job.lockedSolve = std::move(lockedSolve);
             clip.writerByteLimit = maxQueuedBytes_;
             job.recordId = QUuid::createUuid().toString(QUuid::WithoutBraces);
             job.payloadBytes = clipPayloadBytes;
@@ -1099,7 +1115,8 @@ ClipWriteResult EventWriter::process(Job& job)
         try
         {
             QString error;
-            const QString folder = writeClip(job.clip, error, result.group, result.groupFacts);
+            const QString folder = writeClip(job.clip, error, result.group, result.groupFacts,
+                job.lockedSolve ? &*job.lockedSolve : nullptr);
             if (error.isEmpty())
             {
                 result.folder = folder;
@@ -1154,7 +1171,8 @@ ClipWriteResult EventWriter::process(Job& job)
     return result;
 }
 
-QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, QString& groupFacts)
+QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, QString& groupFacts,
+    const LockedLunarSolve* lockedSolve)
 {
     if (clip.triggers.empty())
     {
@@ -1406,7 +1424,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     catch (const std::exception&) { comparisonNote = "could not render all frame comparisons"; }
     PendingFlashSolve pendingFlashSolve;
     QStringList flashSupport;
-    const QString photometryNote = writeFlashPhotometry(dir, clip, nullptr, &pendingFlashSolve, &flashSupport);
+    QString lockedCoordNote;
+    const QString photometryNote = writeFlashPhotometry(dir, clip, nullptr, &pendingFlashSolve, &flashSupport,
+        lockedSolve, &lockedCoordNote);
     if (!pendingFlashSolve.htmlPaths.isEmpty())
     {
         if (flashSolveEnabled_.load(std::memory_order_acquire))
@@ -1586,6 +1606,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         }
         out << "overview: " << overviewNote << "\n";
         if (!photometryNote.isEmpty()) out << "flash_photometry: " << photometryNote << "\n";
+        if (!lockedCoordNote.isEmpty()) out << "lunar_solve: " << lockedCoordNote << "\n";
         for (qsizetype i = 0; i < flashSupport.size(); ++i)
             if (!flashSupport[i].isEmpty())
                 out << "flash_support_" << i + 1 << ": " << flashSupport[i] << "\n";

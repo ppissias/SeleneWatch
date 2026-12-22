@@ -2528,6 +2528,214 @@ private slots:
             QTest::qWait(200);
         }
     }
+
+    void lunarFloatStackerAlignsDestripesAndSolves()
+    {
+        // Synthetic dark-side earthshine disk with bright saturated crescent,
+        // subtle sub-pixel drift, and vertical CMOS column banding.
+        const auto utc = std::chrono::system_clock::time_point{
+            std::chrono::milliseconds{QDateTime::fromString("2026-12-13T16:24:00Z", Qt::ISODate).toMSecsSinceEpoch()}};
+        LocalLunarSolver solver;
+        const LunarEphemeris eph = computeLunarEphemeris(utc);
+        const QByteArray albedoJpg = QByteArray::fromBase64(
+            solver.renderSyntheticMoonJpeg(eph, 230.0, 640, 480, false, 18.0, 1));
+        QVERIFY(!albedoJpg.isEmpty());
+        const QImage base = QImage::fromData(albedoJpg).convertToFormat(QImage::Format_Grayscale8);
+        QVERIFY(!base.isNull());
+
+        LunarFloatStacker stacker(16);
+        for (int i = 0; i < 16; ++i)
+        {
+            const double dx = 0.25 * (i - 8);
+            const double dy = -0.15 * (i - 8);
+            Frame f;
+            f.width = base.width();
+            f.height = base.height();
+            f.format = PixelFormat::Mono8;
+            f.significantBits = 8;
+            f.timestamp = utc + std::chrono::milliseconds(i * 33);
+            f.timestampKnown = true;
+            f.data.resize(static_cast<size_t>(f.width) * f.height);
+            for (int y = 0; y < f.height; ++y)
+            {
+                const int sy = std::clamp(static_cast<int>(std::lround(y - dy)), 0, f.height - 1);
+                const uint8_t* src = base.constScanLine(sy);
+                uint8_t* dst = f.data.data() + static_cast<size_t>(y) * f.width;
+                for (int x = 0; x < f.width; ++x)
+                {
+                    const int sx = std::clamp(static_cast<int>(std::lround(x - dx)), 0, f.width - 1);
+                    // Compress earthshine into [14..52] ADU, add CMOS column stripe + saturated crescent wedge.
+                    int v = 14 + (src[sx] * 38) / 255;
+                    if ((x % 17) == 0) v += 5;
+                    if ((x % 19) == 0) v -= 4;
+                    if (x < 95 && src[sx] > 5) v = 255;
+                    dst[x] = static_cast<uint8_t>(std::clamp(v, 0, 255));
+                }
+            }
+            QVERIFY(stacker.addFrame(f, dx, dy));
+        }
+        QVERIFY(stacker.isFull());
+        const MoonSolveStack stack = stacker.finalize(/*includeGlareFlat=*/true);
+        QVERIFY(!stack.flatJpegB64.isEmpty());
+        LocalLunarSolveOptions opts;
+        opts.utc = utc;
+        opts.timestampReliable = true;
+        opts.allowHighResShaded = false;
+        opts.allowAlbedoFallback = true;
+        opts.allowBlindPhaseFallback = false;
+        const LunarView lv = solver.solve(stack, opts);
+        QVERIFY2(lv.valid && isAcceptableLunarSolution(lv),
+            qPrintable(QString("expected valid solve, got err=%1 conf=%2 run=%3 path=%4 var=%5")
+                .arg(lv.error).arg(lv.confidence).arg(lv.runnerUp).arg(lv.path, lv.variant)));
+    }
+
+    void lockedLunarSolveSkipsPostClipAfterSolve()
+    {
+        QTemporaryDir flashDir;
+        QVERIFY(flashDir.isValid());
+        const auto utc = std::chrono::sys_days{std::chrono::year{2026} / 12 / 16}
+            + std::chrono::hours{16} + std::chrono::minutes{4};
+
+        EventClip clip;
+        clip.captureSettings.target = Target::Moon;
+        clip.site.latitudeDeg = 37.865;
+        clip.site.longitudeDeg = 23.755;
+        clip.stream.liveExposureSeconds = 0.030;
+        for (int i = 0; i < 10; ++i)
+        {
+            auto f = std::make_shared<Frame>();
+            f->width = 360;
+            f->height = 280;
+            f->format = PixelFormat::Mono8;
+            f->significantBits = 8;
+            f->frameIndex = static_cast<uint64_t>(i);
+            f->timestamp = utc + std::chrono::milliseconds(i * 30);
+            f->timestampKnown = true;
+            f->data.assign(static_cast<size_t>(f->width) * f->height, 25);
+            clip.frames.push_back(std::move(f));
+        }
+
+        ClipTrigger tp;
+        tp.kind = TriggerKind::Automatic;
+        tp.change = ChangeKind::Rise;
+        tp.onsetFrameIndex = 4;
+        tp.triggerFrameIndex = 5;
+        tp.triggerTime = clip.frames[5]->timestamp;
+        tp.peakX = 180;
+        tp.peakY = 140;
+        tp.boxX = 176;
+        tp.boxY = 136;
+        tp.boxWidth = 9;
+        tp.boxHeight = 9;
+        tp.stabilizationState = StabilizationState::Locked;
+        tp.sensorDx = 12.0;
+        tp.sensorDy = -3.0;
+        tp.stabilizationDx = 0.25;
+        tp.stabilizationDy = -0.25;
+        clip.triggers.push_back(tp);
+
+        LockedLunarSolve locked;
+        locked.view.valid = true;
+        locked.view.solved = true;
+        locked.view.path = QStringLiteral("local-albedo");
+        locked.view.confidence = 0.62;
+        locked.view.cx = 180.0;
+        locked.view.cy = 140.0;
+        locked.view.radiusPx = 400.0;
+        locked.view.rhoDeg = 12.0;
+        locked.view.parity = 1;
+        locked.view.scaleKmPerPx = 1737.4 / 400.0;
+        locked.baseSensorDx = 10.0;
+        locked.baseSensorDy = -5.0;
+        locked.solvedAtUtc = utc;
+
+        PendingFlashSolve pending;
+        QString lockedNote;
+        const QString photNote = writeFlashPhotometry(
+            QDir(flashDir.path()), clip, nullptr, &pending, nullptr, &locked, &lockedNote);
+        QVERIFY2(photNote.contains("1 candidate"), qPrintable(photNote));
+        QVERIFY2(pending.htmlPaths.isEmpty(), "Locked pre-solve must skip post-clip after-solve queue");
+        QVERIFY2(lockedNote.startsWith("locked lat=") && lockedNote.contains("lon="), qPrintable(lockedNote));
+
+        QFile htmlFile(QDir(flashDir.path()).filePath("flash-1.html"));
+        QVERIFY(htmlFile.open(QIODevice::ReadOnly));
+        const QString html = QString::fromUtf8(htmlFile.readAll());
+        QVERIFY2(html.contains("\"local_solve_status\":\"solved\""), "Expected solved status in flash-1.html");
+        QVERIFY2(html.contains("\"path\":\"local-locked\""), "Expected local-locked path in flash-1.html");
+    }
+
+    void benchmarkRealEarthshineSessions()
+    {
+        const QString s1 = qEnvironmentVariable("SELENEWATCH_BENCH_S1");
+        const QString s2 = qEnvironmentVariable("SELENEWATCH_BENCH_S2");
+        if (s1.isEmpty() && s2.isEmpty())
+            QSKIP("SELENEWATCH_BENCH_S1 / S2 not set");
+
+        LocalLunarSolver solver;
+        QVERIFY(solver.loadMaps());
+        auto benchDir = [&](const QString& clipsDir, const QString& tag, std::optional<double> arcsecPerPx) {
+            if (clipsDir.isEmpty()) return;
+            const QDir root(clipsDir);
+            const QStringList entries = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+            int tested = 0, solved = 0;
+            for (const QString& name : entries)
+            {
+                if (tested >= 5) break;
+                const QString serPath = root.filePath(name + "/event.ser");
+                if (!QFileInfo::exists(serPath)) continue;
+                std::string err;
+                auto reader = openRecordingReader(std::filesystem::path(serPath.toStdWString()), 30.0, err);
+                if (!reader) continue;
+                const int total = reader->frameCount();
+                const int take = std::min(120, total);
+                LunarFloatStacker stacker(take);
+                FramePtr ref;
+                for (int i = 0; i < take; ++i)
+                {
+                    auto f = std::make_shared<Frame>();
+                    f->data.resize(reader->frameBytes());
+                    if (!reader->readFrame(i, *f, err)) break;
+                    f->frameIndex = static_cast<uint64_t>(i);
+                    f->timestamp = reader->frameTime(i);
+                    f->timestampKnown = reader->hasAbsoluteTime();
+                    double dx = 0.0, dy = 0.0, corr = 1.0;
+                    if (!ref) ref = f;
+                    else (void)measureFrameShiftToReference(*ref, *f, dx, dy, corr);
+                    stacker.addFrame(*f, dx, dy);
+                }
+                const MoonSolveStack stack = stacker.finalize(true);
+                LocalLunarSolveOptions opts;
+                opts.utc = stacker.referenceUtc();
+                opts.timestampReliable = stacker.referenceTimestampKnown() && opts.utc.time_since_epoch().count() != 0;
+                opts.arcsecPerPixel = arcsecPerPx;
+                opts.allowHighResShaded = false;
+                opts.allowAlbedoFallback = true;
+                opts.allowBlindPhaseFallback = false;
+                QElapsedTimer timer;
+                timer.start();
+                const LunarView lv = solver.solve(stack, opts);
+                const bool ok = isAcceptableLunarSolution(lv);
+                if (ok) ++solved;
+                ++tested;
+                const QString ctr = lv.frameCenter ? formatSelenographicCoord(*lv.frameCenter) : QStringLiteral("-");
+                qInfo().noquote() << QString("[BENCH %1] %2: %3 ms=%4 path=%5/%6 conf=%7 run=%8 rho=%9 R=%10 par=%11 ctr=%12 err=%13")
+                    .arg(tag, name, ok ? "SOLVED" : "FAIL")
+                    .arg(timer.elapsed())
+                    .arg(lv.path, lv.variant)
+                    .arg(lv.confidence, 0, 'f', 3)
+                    .arg(lv.runnerUp, 0, 'f', 3)
+                    .arg(lv.rhoDeg, 0, 'f', 1)
+                    .arg(lv.radiusPx, 0, 'f', 1)
+                    .arg(lv.parity)
+                    .arg(ctr, lv.error);
+            }
+            qInfo().noquote() << QString("[BENCH %1] SUMMARY: %2/%3 solved").arg(tag).arg(solved).arg(tested);
+        };
+
+        benchDir(s1, QStringLiteral("20261213-noOptics"), std::nullopt);
+        benchDir(s2, QStringLiteral("20261216-600mm"), 206.264806 * 3.75 / 600.0);
+        benchDir(s2, QStringLiteral("20261216-noOptics"), std::nullopt);
+    }
 };
 
 QTEST_MAIN(LunarAtlasTest)
