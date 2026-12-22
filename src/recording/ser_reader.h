@@ -63,6 +63,9 @@ public:
     // The header's Instrument field, usually the camera. May be empty.
     [[nodiscard]] const std::string& instrument() const;
 
+    // True when SeleneWatch marked the file as test data.
+    [[nodiscard]] bool isTestData() const { return testSource_; }
+
     [[nodiscard]] StreamInfo describe() const override;
 
     // Reads one frame: its size, format, bits, Bayer pattern, and pixels.

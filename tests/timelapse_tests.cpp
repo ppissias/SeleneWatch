@@ -1,3 +1,6 @@
+#include "recording/avi_reader.h"
+#include "recording/avi_writer.h"
+#include "timelapse/clip_avi.h"
 #include "timelapse/clip_gif.h"
 #include "timelapse/fits_io.h"
 #include "timelapse/sky_timelapse.h"
@@ -55,6 +58,7 @@
 #include <functional>
 #include <memory>
 #include <random>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -440,6 +444,13 @@ private slots:
     void sharpeningProfilesKeepNewSettingsAndLoadEarlierOnes();
     void exportStretchLevelsComeFromTheUnsharpenedStack();
     void clipViewerToneMappingAndGifExport();
+    void aviWriterPartsReadBack();
+    void aviExportKeepsPixelsAndTimes_data();
+    void aviExportKeepsPixelsAndTimes();
+    void aviExportReducesDepthTheSameForEveryFrame_data();
+    void aviExportReducesDepthTheSameForEveryFrame();
+    void aviExportRangeGapsUndatedAndCancel();
+    void aviExportOfARealRecordingIfGiven();
     void sharpeningTimesOnARealStackIfGiven();
 };
 
@@ -5180,6 +5191,355 @@ void TimelapseTests::clipViewerToneMappingAndGifExport()
     QVERIFY(!exportSerClipGif(serPath, tmp.filePath("bad.gif"), options, result));
     QVERIFY(!result.error.isEmpty());
     QVERIFY(!QFileInfo::exists(tmp.filePath("bad.gif")));
+}
+
+namespace {
+
+// Writes frames 100 ms apart, with frame `gapAt` and those after it 300 ms late.
+void writeAviTestSer(const QString& path, Frame frame, int frames, const std::function<void(Frame&, int)>& fill,
+    int gapAt = -1, bool dated = true)
+{
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    frame.data.resize(frameBytes(frame.width, frame.height, frame.format));
+    frame.timestampKnown = dated;
+    SerWriter writer(file);
+    QString error;
+    const auto t0 = std::chrono::system_clock::time_point(std::chrono::seconds{dated ? 1796200000 : 0});
+    QVERIFY2(writer.start(frame, "TestCam", error), qPrintable(error));
+    for (int f = 0; f < frames; ++f)
+    {
+        frame.timestamp = t0 + std::chrono::milliseconds{f * 100 + (gapAt >= 0 && f >= gapAt ? 300 : 0)};
+        fill(frame, f);
+        QVERIFY2(writer.append(frame, error), qPrintable(error));
+    }
+    QVERIFY2(writer.finish(error), qPrintable(error));
+}
+
+QByteArray fileBytes(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// A grey picture as 24-bit colour holds it.
+std::vector<uint8_t> threeTimes(std::span<const uint8_t> grey)
+{
+    std::vector<uint8_t> out;
+    for (const uint8_t value : grey) out.insert(out.end(), 3, value);
+    return out;
+}
+
+void fillBytes(Frame& frame, int f)
+{
+    for (size_t i = 0; i < frame.data.size(); ++i) frame.data[i] = static_cast<uint8_t>(i * 7 + i / 31 + f * 13);
+}
+
+} // namespace
+
+// Feature-94: one RIFF part is AVI 1.0 with idx1; more parts use the OpenDML
+// index. Both read back with the same pixels, for widths that need padding.
+void TimelapseTests::aviWriterPartsReadBack()
+{
+    QTemporaryDir tmp;
+    for (const auto pixels : {AviWriter::Pixels::Grey8, AviWriter::Pixels::GreyAsRgb24, AviWriter::Pixels::Rgb888})
+        for (const uint64_t partBytes : {AviWriter::kRiffPartBytes, uint64_t{40'000}})
+        {
+            const int channels = pixels == AviWriter::Pixels::Rgb888 ? 3 : 1;
+            const QSize size(61, 33);
+            const auto pixelsOf = [&](int f) {
+                std::vector<uint8_t> out(static_cast<size_t>(size.width() * size.height() * channels));
+                for (size_t i = 0; i < out.size(); ++i) out[i] = static_cast<uint8_t>(i * 5 + i / 17 + f);
+                return out;
+            };
+            const QString path = tmp.filePath(QString("parts-%1-%2.avi").arg(int(pixels)).arg(partBytes));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            AviWriter writer(file, partBytes);
+            QString error;
+            QVERIFY2(writer.start(size, pixels, 29.97, "test", error), qPrintable(error));
+            constexpr int frames = 50;
+            for (int f = 0; f < frames; ++f) QVERIFY2(writer.append(pixelsOf(f), error), qPrintable(error));
+            QVERIFY(!writer.append(std::vector<uint8_t>(5), error));
+            error.clear();
+            QVERIFY2(writer.finish(error), qPrintable(error));
+            file.close();
+
+            AviReader reader;
+            std::string readError;
+            QVERIFY2(reader.open(std::filesystem::path(path.toStdWString()), 1.0, readError), readError.c_str());
+            QCOMPARE(reader.frameCount(), frames);
+            QCOMPARE(QString::fromStdString(reader.indexUsed()),
+                partBytes == AviWriter::kRiffPartBytes ? QString("idx1") : QString("OpenDML index"));
+            QVERIFY(QString::fromStdString(reader.describe().frameRate).startsWith("29.970 fps"));
+            Frame frame;
+            frame.data.resize(reader.frameBytes());
+            for (int f = 0; f < frames; ++f)
+            {
+                QVERIFY2(reader.readFrame(f, frame, readError), readError.c_str());
+                std::vector<uint8_t> expected = pixelsOf(f);
+                if (pixels == AviWriter::Pixels::GreyAsRgb24) expected = threeTimes(expected);
+                QVERIFY(std::ranges::equal(frame.data, expected));
+            }
+            QVERIFY(static_cast<uint64_t>(QFileInfo(path).size())
+                <= AviWriter::estimatedBytes(size, pixels, frames) + 3000);
+            // The parts and their sizes tile the file exactly.
+            const QByteArray bytes = fileBytes(path);
+            qsizetype at = 0;
+            int parts = 0;
+            while (at + 12 <= bytes.size())
+            {
+                QCOMPARE(bytes.mid(at, 4), QByteArray("RIFF"));
+                QCOMPARE(bytes.mid(at + 8, 4), QByteArray(parts == 0 ? "AVI " : "AVIX"));
+                at += 8 + qFromLittleEndian<quint32>(bytes.constData() + at + 4);
+                ++parts;
+            }
+            QCOMPARE(at, bytes.size());
+            QVERIFY(partBytes == AviWriter::kRiffPartBytes ? parts == 1 : parts > 2);
+        }
+}
+
+void TimelapseTests::aviExportKeepsPixelsAndTimes_data()
+{
+    QTest::addColumn<int>("format");
+    QTest::addColumn<int>("bayer");
+    QTest::newRow("mono") << int(PixelFormat::Mono8) << int(BayerPattern::None);
+    QTest::newRow("raw mosaic") << int(PixelFormat::Mono8) << int(BayerPattern::GRBG);
+    QTest::newRow("rgb") << int(PixelFormat::RGB888) << int(BayerPattern::None);
+}
+
+void TimelapseTests::aviExportKeepsPixelsAndTimes()
+{
+    QFETCH(int, format);
+    QFETCH(int, bayer);
+    QTemporaryDir tmp;
+    const QString ser = tmp.filePath("clip.ser");
+    const QString avi = tmp.filePath("clip_export.avi");
+    Frame layout;
+    layout.width = 61;
+    layout.height = 34;
+    layout.format = static_cast<PixelFormat>(format);
+    layout.bayer = static_cast<BayerPattern>(bayer);
+    writeAviTestSer(ser, layout, 5, fillBytes);
+    const QByteArray before = fileBytes(ser);
+    ClipAviExportOptions options;
+    options.rawMosaic = true;
+    options.compactGrey = true;
+    options.blackLevel = 0.2; // Not used for 8-bit recordings.
+    ClipAviExportResult result;
+    QVERIFY2(exportSerClipAvi(ser, avi, options, result), qPrintable(result.error));
+    QVERIFY(result.plan.identical);
+    QVERIFY(result.plan.conversion.startsWith("identical"));
+    QCOMPARE(result.plan.framesPerSecond, 10.0);
+    QCOMPARE(fileBytes(ser), before);
+
+    AviReader reader;
+    std::string error;
+    QVERIFY2(reader.open(std::filesystem::path(avi.toStdWString()), 1.0, error), error.c_str());
+    QCOMPARE(reader.frameCount(), 5);
+    Frame read, expected;
+    read.data.resize(reader.frameBytes());
+    expected.data.resize(reader.frameBytes());
+    for (int f = 0; f < 5; ++f)
+    {
+        QVERIFY2(reader.readFrame(f, read, error), error.c_str());
+        fillBytes(expected, f);
+        QVERIFY(read.data == expected.data);
+    }
+
+    // Grey as 24-bit, the default: the same values three times.
+    if (result.plan.pixels == AviWriter::Pixels::Grey8)
+    {
+        const QString wide = tmp.filePath("wide.avi");
+        options.compactGrey = false;
+        QVERIFY2(exportSerClipAvi(ser, wide, options, result), qPrintable(result.error));
+        QVERIFY(result.plan.identical);
+        AviReader wideReader;
+        QVERIFY2(wideReader.open(std::filesystem::path(wide.toStdWString()), 1.0, error), error.c_str());
+        Frame three;
+        three.data.resize(wideReader.frameBytes());
+        QVERIFY2(wideReader.readFrame(4, three, error), error.c_str());
+        QVERIFY(std::ranges::equal(three.data, threeTimes(expected.data)));
+    }
+
+    // Colour from the mosaic: calculated, and called so.
+    if (layout.bayer == BayerPattern::None) return;
+    writeAviTestSer(ser, layout, 2, [](Frame& frame, int) {
+        // GRBG: red at odd columns of even rows.
+        for (int y = 0; y < frame.height; ++y)
+            for (int x = 0; x < frame.width; ++x)
+                frame.data[static_cast<size_t>(y * frame.width + x)] = y % 2 == 0 && x % 2 == 1 ? 200 : 40;
+    });
+    // The reader above still holds the first AVI, which is then kept.
+    const QByteArray kept = fileBytes(avi);
+    QVERIFY(!exportSerClipAvi(ser, avi, {}, result));
+    QVERIFY2(result.error.contains("open in another program"), qPrintable(result.error));
+    QCOMPARE(fileBytes(avi), kept);
+    const QString colourAvi = tmp.filePath("colour_export.avi");
+    QVERIFY2(exportSerClipAvi(ser, colourAvi, {}, result), qPrintable(result.error));
+    QVERIFY(!result.plan.identical);
+    QVERIFY(result.plan.conversion.contains("GRBG"));
+    AviReader colour;
+    QVERIFY2(colour.open(std::filesystem::path(colourAvi.toStdWString()), 1.0, error), error.c_str());
+    read.data.resize(colour.frameBytes());
+    QVERIFY2(colour.readFrame(0, read, error), error.c_str());
+    QCOMPARE(int(read.format), int(PixelFormat::RGB888));
+    const size_t centre = static_cast<size_t>(16 * layout.width + 30) * 3;
+    QCOMPARE(int(read.data[centre]), 200);
+    QCOMPARE(int(read.data[centre + 1]), 40);
+    QCOMPARE(int(read.data[centre + 2]), 40);
+}
+
+void TimelapseTests::aviExportReducesDepthTheSameForEveryFrame_data()
+{
+    QTest::addColumn<int>("bits");
+    QTest::addColumn<bool>("high");
+    QTest::newRow("10 low") << 10 << false;
+    QTest::newRow("12 low") << 12 << false;
+    QTest::newRow("12 high") << 12 << true;
+    QTest::newRow("14 high") << 14 << true;
+    QTest::newRow("16") << 16 << false;
+}
+
+void TimelapseTests::aviExportReducesDepthTheSameForEveryFrame()
+{
+    QFETCH(int, bits);
+    QFETCH(bool, high);
+    QTemporaryDir tmp;
+    const QString ser = tmp.filePath("deep.ser");
+    const QString avi = tmp.filePath("deep_export.avi");
+    const int maxCode = (1 << bits) - 1;
+    Frame layout;
+    layout.width = 63;
+    layout.height = 20;
+    layout.format = PixelFormat::Mono16;
+    layout.significantBits = bits;
+    layout.alignment = high ? BitAlignment::High : BitAlignment::Low;
+    // The second frame is ten times fainter: a stretch per frame would hide it.
+    const auto codeAt = [&](int i, int f) { return static_cast<int>(int64_t{i} * maxCode / 1259) / (f == 0 ? 1 : 10); };
+    writeAviTestSer(ser, layout, 2, [&](Frame& frame, int f) {
+        for (int i = 0; i < 1260; ++i)
+        {
+            const auto code = static_cast<uint16_t>(codeAt(i, f) << (high ? 16 - bits : 0));
+            std::memcpy(frame.data.data() + 2 * i, &code, 2);
+        }
+    });
+    for (const auto& [black, white] : {std::pair{0.0, 1.0}, std::pair{0.05, 0.25}})
+    {
+        ClipAviExportOptions options;
+        options.compactGrey = true;
+        options.blackLevel = black;
+        options.whiteLevel = white;
+        ClipAviExportResult result;
+        QVERIFY2(exportSerClipAvi(ser, avi, options, result), qPrintable(result.error));
+        QVERIFY(!result.plan.identical);
+        QVERIFY(result.plan.conversion.contains(QString("from %1 to 8 bits").arg(bits)));
+        AviReader reader;
+        std::string error;
+        QVERIFY2(reader.open(std::filesystem::path(avi.toStdWString()), 1.0, error), error.c_str());
+        Frame read;
+        read.data.resize(reader.frameBytes());
+        for (int f = 0; f < 2; ++f)
+        {
+            QVERIFY2(reader.readFrame(f, read, error), error.c_str());
+            for (int i = 0; i < 1260; ++i)
+            {
+                const double exact = 255.0 * std::clamp((double(codeAt(i, f)) / maxCode - black) / (white - black), 0.0, 1.0);
+                QVERIFY2(std::abs(read.data[static_cast<size_t>(i)] - exact) <= 0.501,
+                    qPrintable(QString("frame %1 sample %2").arg(f).arg(i)));
+            }
+        }
+    }
+    ClipAviExportOptions inverted;
+    inverted.blackLevel = 0.5;
+    inverted.whiteLevel = 0.5;
+    ClipAviExportResult result;
+    QVERIFY(!exportSerClipAvi(ser, avi, inverted, result));
+}
+
+void TimelapseTests::aviExportRangeGapsUndatedAndCancel()
+{
+    QTemporaryDir tmp;
+    const QString ser = tmp.filePath("clip.ser");
+    const QString avi = tmp.filePath("clip_export.avi");
+    Frame layout;
+    layout.width = 32;
+    layout.height = 16;
+    layout.format = PixelFormat::Mono8;
+    writeAviTestSer(ser, layout, 12, fillBytes, 6);
+    ClipAviExportOptions options;
+    options.startFrame = 2;
+    options.endFrame = 9;
+    ClipAviExportResult result;
+    QVERIFY2(exportSerClipAvi(ser, avi, options, result), qPrintable(result.error));
+    QCOMPARE(result.plan.frames(), 8);
+    QCOMPARE(result.gaps, 1);
+    QCOMPARE(result.timesPath, tmp.filePath("clip_export_times.csv"));
+    const QStringList lines = QString::fromUtf8(fileBytes(result.timesPath)).split('\n', Qt::SkipEmptyParts);
+    const qsizetype head = lines.indexOf("avi_frame,ser_frame,utc,seconds_from_first,interval_seconds,gap");
+    QVERIFY(head > 0);
+    QCOMPARE(lines.size() - head - 1, 8);
+    const QStringList first = lines[head + 1].split(',');
+    QCOMPARE(first[0] + "/" + first[1], QString("1/3"));
+    const QString utc = QDateTime::fromSecsSinceEpoch(1796200000, QTimeZone::UTC).toString("yyyy-MM-ddTHH:mm:ss");
+    QCOMPARE(first[2], utc + ".2000000Z");
+    QVERIFY(lines[head + 5].startsWith("5,7,") && lines[head + 5].endsWith("0.4000000,yes"));
+    AviReader reader;
+    std::string error;
+    QVERIFY2(reader.open(std::filesystem::path(avi.toStdWString()), 1.0, error), error.c_str());
+    QCOMPARE(reader.frameCount(), 8);
+
+    // Cancelling, and a range outside the recording, leave the files as they were.
+    const QByteArray kept = fileBytes(avi);
+    std::atomic<bool> cancel{false};
+    QVERIFY(!exportSerClipAvi(ser, avi, {}, result, [&](int done, int) { if (done == 3) cancel = true; }, &cancel));
+    QVERIFY(result.cancelled);
+    QCOMPARE(fileBytes(avi), kept);
+    options.endFrame = 12;
+    QVERIFY(!exportSerClipAvi(ser, tmp.filePath("none.avi"), options, result));
+    QVERIFY(!exportSerClipAvi(ser, ser, {}, result));
+    QCOMPARE(QDir(tmp.path()).entryList(QDir::Files).size(), 3);
+
+    writeAviTestSer(ser, layout, 3, fillBytes, -1, false);
+    QVERIFY2(exportSerClipAvi(ser, tmp.filePath("undated.avi"), {}, result), qPrintable(result.error));
+    const QString undated = QString::fromUtf8(fileBytes(result.timesPath));
+    QVERIFY(undated.contains("capture UTC unknown"));
+    QVERIFY2(undated.contains("\n2,2,,0.1000000,0.1000000,\n"), qPrintable(undated));
+}
+
+// Feature-94, opt-in: set SELENEWATCH_AVI_SER to a recording and
+// SELENEWATCH_AVI_OUT to a new AVI in a scratch folder. Exports the whole
+// recording, compares every frame when the pixels are meant to be identical,
+// and keeps the AVI for trying in other programs. Only reads the SER.
+void TimelapseTests::aviExportOfARealRecordingIfGiven()
+{
+    const QString ser = qEnvironmentVariable("SELENEWATCH_AVI_SER");
+    const QString avi = qEnvironmentVariable("SELENEWATCH_AVI_OUT");
+    if (ser.isEmpty() || avi.isEmpty()) QSKIP("Set SELENEWATCH_AVI_SER and SELENEWATCH_AVI_OUT.");
+    ClipAviExportResult result;
+    QElapsedTimer timer;
+    timer.start();
+    QVERIFY2(exportSerClipAvi(ser, avi, {}, result), qPrintable(result.error));
+    qInfo().noquote() << result.plan.conversion << result.plan.frames() << "frames," << QFileInfo(avi).size()
+                      << "bytes in" << timer.elapsed() << "ms," << result.gaps << "gaps";
+    SerReader source;
+    AviReader copy;
+    std::string error;
+    QVERIFY2(source.open(std::filesystem::path(ser.toStdWString()), 30.0, error), error.c_str());
+    QVERIFY2(copy.open(std::filesystem::path(avi.toStdWString()), 30.0, error), error.c_str());
+    QCOMPARE(copy.frameCount(), source.frameCount());
+    qInfo().noquote() << QString::fromStdString(copy.indexUsed()) << QString::fromStdString(copy.describe().frameRate);
+    if (!result.plan.identical) return;
+    Frame from, to;
+    from.data.resize(source.frameBytes());
+    to.data.resize(copy.frameBytes());
+    for (int f = 0; f < source.frameCount(); ++f)
+    {
+        QVERIFY2(source.readFrame(f, from, error), error.c_str());
+        QVERIFY2(copy.readFrame(f, to, error), error.c_str());
+        const bool tripled = result.plan.pixels == AviWriter::Pixels::GreyAsRgb24;
+        QVERIFY2(tripled ? std::ranges::equal(threeTimes(from.data), to.data) : from.data == to.data, qPrintable(QString("frame %1").arg(f)));
+    }
 }
 
 // Feature-84, opt-in: set SELENEWATCH_SHARPEN_FITS to an unsharpened stack to

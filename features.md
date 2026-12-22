@@ -11,7 +11,6 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-93 — Watch lunar flashes together](#feature-93--watch-lunar-flashes-together) | Review the private flash collaboration protocol with other observers. |
-| Future enhancements | [Feature-94 — Export a SER recording to uncompressed AVI](#feature-94--export-a-ser-recording-to-uncompressed-avi) | Proposed; decide the open questions before implementation. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -677,77 +676,6 @@ Use UTC with fractional seconds. State `time_basis` explicitly (`gps_midpoint`, 
 
 **For colleagues to review.** Can your detector supply the exposure/duration timing, `time_basis` and position errors above? Are the `checked_negative` fields (coverage span, dropped frames, `limit_sigma`, `control_max_sigma`, `exposure_ms` and optional `aperture_mm`) enough to interpret a non-detection from another telescope? Before freezing v1, publish JSON schemas and test these exchanges with an independent Python client and the seeded randomized 5+ station simulation above.
 
-## Feature-94 — Export a SER recording to uncompressed AVI
-
-*Proposed on 22 December 2026. No code has been changed.*
-
-Some lunar impact flash programs read only AVI. SeleneWatch records SER. This feature converts a finished SER, or part of one, to an uncompressed AVI those programs can open.
-
-### Approach
-
-**Convert afterwards; do not record AVI beside SER.** A second uncompressed file would about double the disk writes for 8-bit video during capture and raise the risk of dropped frames. SER also keeps a UTC time for every frame and the full bit depth, so it remains the evidence and the AVI is a derived copy. Converting afterwards also works on existing recordings.
-
-### 1. Export AVI… in the recording viewer
-
-The report's **Open in SeleneWatch** link (`selenewatch:view`) already opens a SER in `ClipViewerDialog`, which has a Start/End frame range and GIF export. Add **Export AVI…** there.
-
-- It exports the selected frame range, which starts as the whole recording, at full frame size. The GIF crop and the display stretch are not applied.
-- The dialog states the pixel conversion, the frame rate, the estimated size and the number of files before writing.
-- The suggested name is `<stem>_export.avi` beside the SER. It must differ from the SER's stem: `AviReader` takes a FireCapture log from `<stem>.txt`, and that log describes the original recording. Existing files are not replaced without confirmation.
-- The export shows progress and can be cancelled. A cancelled or failed export leaves no file that looks complete. The SER is only read.
-
-A direct **Convert to AVI** report link and conversion of whole folders with `SeleneWatchCli` are possible later steps, outside this first version.
-
-### 2. Pixel formats
-
-| SER frames | AVI written | Pixel values |
-| --- | --- | --- |
-| Mono, 8-bit | 8-bit grey DIB | Identical |
-| Mono, 9–16 bits | 8-bit grey DIB | Reduced to 8 bits |
-| Raw Bayer, 8-bit | 8-bit grey DIB holding the mosaic | Identical, but shows the colour grid |
-| Raw Bayer, 9–16 bits | 8-bit grey DIB holding the mosaic | Reduced to 8 bits |
-| RGB, 8-bit | 24-bit DIB | Identical |
-
-The reduction is linear and the same for every frame, so relative brightness between frames is preserved apart from rounding and clipping. By default it maps the full range of the recording's significant bits and alignment to 0–255. The observer can instead use the viewer's **Black** and **White** levels, which keeps more steps for faint detail but clips values outside them; the dialog says so. Gamma and Asinh are never applied, and nothing is stretched per frame.
-
-The result is called lossless only where the table says Identical.
-
-### 3. Frame times
-
-Standard AVI stores a frame rate, not a time per frame. The rate is the mean measured from the exported frames' SER times, or the reader's nominal rate when the SER has none.
-
-A file `<stem>_export_times.csv` is written with the AVI. Its header lines name the source SER, the exported range, the conversion and levels, the frame rate and whether the times are recorded or nominal. Then one row per frame gives the AVI part, the frame in that part, the SER frame and its UTC time. Times the SER marks as undated are given as relative times, never as UTC. Test recordings are marked as test data.
-
-A frame missing from the SER is not invented in the AVI. The CSV reports intervals much longer than the median as gaps in time, without claiming how many frames were dropped.
-
-### 4. Long recordings
-
-Split long exports into separate AVI files (`_part01`, `_part02`, …), each playable by itself, below 1 GB each. NASA's old LunarScan guidance recommends segments under 1 GB. This also keeps every file inside the plain AVI 1.0 layout (`idx1` index), which is likely to be read by more old programs than OpenDML. Check free disk space before starting.
-
-### Implementation outline
-
-- `AviWriter` in `src/recording/`: a streaming writer for 8-bit grey and 24-bit DIB frames, tested without a window.
-- An export function reads through `SerReader`, converts, splits, and writes the CSV. The viewer runs it off the UI thread, and a later CLI command can reuse it.
-- No new dependency, and FFmpeg is not needed.
-- Update MANUAL.md, README.md, DEVELOPER.md and ReleaseNotes.md with the feature.
-
-### Decisions for the maintainer
-
-1. **Target programs.** Which must open the file (ALFI, LunarScan, others)? Their exact pixel format requirements are not confirmed. ALFI is described as accepting only monochrome AVI.
-2. **Colour cameras.** Export the raw mosaic only (proposed for the first version), or also offer a debayered mono version, whose pixel values are derived?
-3. **Reduction to 8 bits.** Full range as the default (proposed), or the viewer's levels?
-4. **Splitting.** Always below 1 GB (proposed), or a choice of size?
-
-### Acceptance
-
-- An 8-bit mono, an 8-bit Bayer and an RGB SER exported and read back with `AviReader` give identical pixels, the right way up, including widths that need row padding.
-- 10-, 12-, 14- and 16-bit SERs, low- and high-aligned, give the documented 8-bit values, with one mapping for all frames.
-- A frame range, a split export, a cancelled export, a full disk, an undated SER and a SER with a time gap behave as described. The source SER is byte-identical afterwards.
-- CSV rows match the SER's frame times and the AVI's frame positions across parts.
-- Before the documentation names a program as compatible, a sample export opens in it with the right size, orientation and frame count.
-
----
-
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
@@ -778,6 +706,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Mount indoors | Feature-8 | Connect through the ASCOM chooser in the window; EQMOD with the observer's mount. |
 | Mount indoors | Feature-32 | EQMOD stops tracking at a scheduled end and after guiding is lost; **Lock lost after** feels right for passing clouds. |
 | Mount, outdoors | Feature-78, Feature-82 | A live EQMOD run: check the driver's flip prediction against a planned view, the home check with the pole hidden behind a visibility-only map, the drift-aware home reading after waiting several minutes at home, and the new diagnostics for a site mismatch or a mount away from home. |
+| Indoors | Feature-94 | Open an exported AVI in the flash programs observers use (ALFI, LunarScan): size, orientation, frame count, and which **Grey format** each needs. Export a raw colour recording from a real camera and check its colours. |
 | Laptop | Feature-23, Feature-28 | Check the main window and Measure at 125% scaling on the observing laptop. Verify that box labels are readable. |
 | Moon, earthshine | Feature-73 | Measure the unsaturated lit limb, then trace the earthshine at observing exposure. Compare the readings with the recorded frames and check the width in the flash report. |
 | Moon, earthshine | Feature-5 | Auto-stretch shows earthshine detail on a 16-bit recording. |

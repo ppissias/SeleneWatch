@@ -66,6 +66,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-90 — Flash evidence: aligned background-removed and lunar-surface rows with shared stretches](#feature-90--flash-evidence-aligned-background-removed-and-lunar-surface-rows-with-shared-stretches)
 - [Feature-91 — Time-lapse processing: adjustable automatic alignment points, After histogram and removal of automatic blur matching](#feature-91--time-lapse-processing-adjustable-automatic-alignment-points-after-histogram-and-removal-of-automatic-blur-matching)
 - [Feature-92 — Flash classification: sensor hits by shape, sharpness without a width, light-curve shape, one trigger per clip cut, per-trigger counts and lines across the watch](#feature-92--flash-classification-sensor-hits-by-shape-sharpness-without-a-width-light-curve-shape-one-trigger-per-clip-cut-per-trigger-counts-and-lines-across-the-watch)
+- [Feature-94 — Export a SER recording to uncompressed AVI](#feature-94--export-a-ser-recording-to-uncompressed-avi)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -5834,3 +5835,93 @@ Keep **Estimate from typical seeing** with the optics and binning readout, **Off
 The maintainer requested full implementation after the field review. This retires the desktop camera and K wizard. Manual K, marked test flashes, the sky exposure follower and offline K tuning remain available. Automatic area expansion and a phase display are outside this change.
 
 Verified using known pixel values, a recorded crescent, simulated limbs, a marked flash saved from 12-bit replay, a 125% layout check and the Windows desktop workflow. The live telescope comparison remains on the field checklist.
+
+---
+
+## Feature-94 — Export a SER recording to uncompressed AVI
+
+*Proposed on 22 December 2026. No code has been changed.*
+
+Some lunar impact flash programs read only AVI. SeleneWatch records SER. This feature converts a finished SER, or part of one, to an uncompressed AVI those programs can open.
+
+### Approach
+
+**Convert afterwards; do not record AVI beside SER.** A second uncompressed file would about double the disk writes for 8-bit video during capture and raise the risk of dropped frames. SER also keeps a UTC time for every frame and the full bit depth, so it remains the evidence and the AVI is a derived copy. Converting afterwards also works on existing recordings.
+
+### 1. Export AVI… in the recording viewer
+
+The report's **Open in SeleneWatch** link (`selenewatch:view`) already opens a SER in `ClipViewerDialog`, which has a Start/End frame range and GIF export. Add **Export AVI…** there.
+
+- It exports the selected frame range, which starts as the whole recording, at full frame size. The GIF crop and the display stretch are not applied.
+- The dialog states the pixel conversion, the frame rate, the estimated size and the number of files before writing.
+- The suggested name is `<stem>_export.avi` beside the SER. It must differ from the SER's stem: `AviReader` takes a FireCapture log from `<stem>.txt`, and that log describes the original recording. Existing files are not replaced without confirmation.
+- The export shows progress and can be cancelled. A cancelled or failed export leaves no file that looks complete. The SER is only read.
+
+A direct **Convert to AVI** report link and conversion of whole folders with `SeleneWatchCli` are possible later steps, outside this first version.
+
+### 2. Pixel formats
+
+| SER frames | AVI written | Pixel values |
+| --- | --- | --- |
+| Mono, 8-bit | 8-bit grey DIB | Identical |
+| Mono, 9–16 bits | 8-bit grey DIB | Reduced to 8 bits |
+| Raw Bayer, 8-bit | 8-bit grey DIB holding the mosaic | Identical, but shows the colour grid |
+| Raw Bayer, 9–16 bits | 8-bit grey DIB holding the mosaic | Reduced to 8 bits |
+| RGB, 8-bit | 24-bit DIB | Identical |
+
+The reduction is linear and the same for every frame, so relative brightness between frames is preserved apart from rounding and clipping. By default it maps the full range of the recording's significant bits and alignment to 0–255. The observer can instead use the viewer's **Black** and **White** levels, which keeps more steps for faint detail but clips values outside them; the dialog says so. Gamma and Asinh are never applied, and nothing is stretched per frame.
+
+The result is called lossless only where the table says Identical.
+
+### 3. Frame times
+
+Standard AVI stores a frame rate, not a time per frame. The rate is the mean measured from the exported frames' SER times, or the reader's nominal rate when the SER has none.
+
+A file `<stem>_export_times.csv` is written with the AVI. Its header lines name the source SER, the exported range, the conversion and levels, the frame rate and whether the times are recorded or nominal. Then one row per frame gives the AVI part, the frame in that part, the SER frame and its UTC time. Times the SER marks as undated are given as relative times, never as UTC. Test recordings are marked as test data.
+
+A frame missing from the SER is not invented in the AVI. The CSV reports intervals much longer than the median as gaps in time, without claiming how many frames were dropped.
+
+### 4. Long recordings
+
+Split long exports into separate AVI files (`_part01`, `_part02`, …), each playable by itself, below 1 GB each. NASA's old LunarScan guidance recommends segments under 1 GB. This also keeps every file inside the plain AVI 1.0 layout (`idx1` index), which is likely to be read by more old programs than OpenDML. Check free disk space before starting.
+
+### Implementation outline
+
+- `AviWriter` in `src/recording/`: a streaming writer for 8-bit grey and 24-bit DIB frames, tested without a window.
+- An export function reads through `SerReader`, converts, splits, and writes the CSV. The viewer runs it off the UI thread, and a later CLI command can reuse it.
+- No new dependency, and FFmpeg is not needed.
+- Update MANUAL.md, README.md, DEVELOPER.md and ReleaseNotes.md with the feature.
+
+### Decisions for the maintainer
+
+1. **Target programs.** Which must open the file (ALFI, LunarScan, others)? Their exact pixel format requirements are not confirmed. ALFI is described as accepting only monochrome AVI.
+2. **Colour cameras.** Export the raw mosaic only (proposed for the first version), or also offer a debayered mono version, whose pixel values are derived?
+3. **Reduction to 8 bits.** Full range as the default (proposed), or the viewer's levels?
+4. **Splitting.** Always below 1 GB (proposed), or a choice of size?
+
+### Acceptance
+
+- An 8-bit mono, an 8-bit Bayer and an RGB SER exported and read back with `AviReader` give identical pixels, the right way up, including widths that need row padding.
+- 10-, 12-, 14- and 16-bit SERs, low- and high-aligned, give the documented 8-bit values, with one mapping for all frames.
+- A frame range, a split export, a cancelled export, a full disk, an undated SER and a SER with a time gap behave as described. The source SER is byte-identical afterwards.
+- CSV rows match the SER's frame times and the AVI's frame positions across parts.
+- Before the documentation names a program as compatible, a sample export opens in it with the right size, orientation and frame count.
+
+### Maintainer's decisions, 22 December 2026
+
+1. **Target program:** test with Windows' default media player.
+2. **Colour cameras:** convert to colour. The raw mosaic stays as a second choice, because ALFI is described as accepting only monochrome AVI.
+3. **Reduction to 8 bits:** the full range by default, with the viewer's levels as a choice.
+4. **Splitting:** do not split. The 1 GB advice is from about 2008. This replaces section 4 and the split items under Acceptance.
+
+### Implementation, 22 December 2026
+
+**Export AVI…** is in the recording viewer as specified, with these differences:
+
+- **One file of any length.** Up to 1 GB it is plain AVI 1.0 with an `idx1` index. A longer file continues in OpenDML parts, since AVI 1.0 cannot address more than about 2 GB.
+- **Grey as 24-bit by default.** Windows Media Foundation opened 8-bit grey AVIs but could not render a frame from them. The same happened with an 8-bit AVI from FFmpeg and one from FireCapture, so it is the format and not the file. The 24-bit form holds each grey value three times and is three times larger. **8-bit grey (smaller)** is a choice.
+- The CSV has no AVI part column, since there is one file.
+
+Checked by tests: pixels read back identical for mono, raw mosaic and RGB, with row padding; 10-, 12-, 14- and 16-bit samples, low- and high-aligned, within rounding of the exact value with one mapping for a bright and a ten times fainter frame; colour from a GRBG mosaic; frame ranges, a time gap, an undated SER, cancelling, and an existing AVI held open by another program. The disk space check has no test of its own.
+
+Checked on real recordings: every frame of the 8-bit ones was identical, up to 2.5 GB. Windows Media Foundation decoded a frame near the end of a NASA impact recording, a 16-bit earthshine recording, and files of 1.3 GB and 2.5 GB. Windows Media Player showed the NASA recording and the 2.5 GB file the right way up. Opening the files in ALFI and LunarScan, and a real colour recording, remain on the field checklist.

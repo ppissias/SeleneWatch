@@ -7038,6 +7038,26 @@ void UiTest::clipViewerPlaysStretchesCropsAndExportsGif()
     QCOMPARE(gif.size(), QSize(40, 24));
     QVERIFY(dlg.findChild<QLabel*>("clipViewerStatus")->text().contains("GIF saved"));
 
+    // Feature-94: the same frames as an AVI at full size, whatever the crop.
+    auto* aviColour = dlg.findChild<QComboBox*>("clipViewerAviColour");
+    auto* aviLevels = dlg.findChild<QCheckBox*>("clipViewerAviLevels");
+    auto* aviSummary = dlg.findChild<QLabel*>("clipViewerAviSummary");
+    QVERIFY(aviColour && aviLevels && aviSummary);
+    QVERIFY(!aviColour->isVisibleTo(&dlg) && !aviLevels->isVisibleTo(&dlg));
+    QVERIFY2(aviSummary->text().contains("identical") && aviSummary->text().contains("3 frames at 10.000 fps"),
+        qPrintable(aviSummary->text()));
+    const QString aviPath = tmp.filePath("event_export.avi");
+    QVERIFY2(dlg.exportAviToPath(aviPath, exportError), qPrintable(exportError));
+    QVERIFY(QFileInfo(aviPath).size() > 3 * 3 * 96 * 64);
+    const auto wideBytes = QFileInfo(aviPath).size();
+    auto* aviFormat = dlg.findChild<QComboBox*>("clipViewerAviFormat");
+    QVERIFY(aviFormat && aviFormat->isEnabled());
+    aviFormat->setCurrentIndex(1);
+    QVERIFY2(dlg.exportAviToPath(aviPath, exportError), qPrintable(exportError));
+    QVERIFY(QFileInfo(aviPath).size() < wideBytes);
+    QVERIFY(QFileInfo::exists(tmp.filePath("event_export_times.csv")));
+    QVERIFY(dlg.findChild<QLabel*>("clipViewerStatus")->text().contains("AVI saved"));
+
     // Clear removes the crop and restores the whole-frame status.
     clearCrop->click();
     QVERIFY(!clearCrop->isEnabled());

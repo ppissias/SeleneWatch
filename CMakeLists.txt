@@ -61,7 +61,7 @@ add_library(selenewatch_core STATIC
     src/cameras/playerone_source.cpp src/cameras/playerone_sdk.cpp src/cameras/touptek_source.cpp src/cameras/touptek_sdk.cpp
     src/capture/frame_ring_buffer.cpp src/capture/event_capture.cpp
     src/recording/firecapture_log.cpp src/recording/recording_reader.cpp src/recording/ser_reader.cpp src/recording/ser_writer.cpp
-    src/recording/avi_reader.cpp src/recording/event_writer.cpp src/recording/clip_overview.cpp src/recording/frame_comparison.cpp
+    src/recording/avi_reader.cpp src/recording/avi_writer.cpp src/recording/event_writer.cpp src/recording/clip_overview.cpp src/recording/frame_comparison.cpp
     src/recording/event_metadata.cpp src/recording/meteor_filter.cpp
     src/recording/metadata_text.cpp src/recording/output_paths.cpp src/recording/batch_summary.cpp src/recording/nightly_report.cpp src/recording/report_cards.cpp src/recording/ffmpeg_video.cpp
     src/recording/flash_photometry.cpp src/recording/flash_neighbours.cpp src/recording/flash_light_curve.cpp
@@ -76,7 +76,7 @@ add_library(selenewatch_core STATIC
     src/guiding/calibrator.cpp src/guiding/guide_controller.cpp
     src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_processor.cpp
     src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp
-    src/timelapse/clip_gif.cpp
+    src/timelapse/clip_gif.cpp src/timelapse/clip_avi.cpp
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
     src/settings/plate_solve_settings.cpp src/settings/site_settings.cpp
     src/session/processing_monitor.cpp src/session/polar_sequence.cpp

@@ -25,6 +25,8 @@
 #include <QtWidgets/QGroupBox>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QMessageBox>
+#include <QtWidgets/QProgressDialog>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSlider>
@@ -33,9 +35,11 @@
 #include <QtWidgets/QVBoxLayout>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <thread>
 
 namespace {
 
@@ -95,6 +99,12 @@ ClipViewerDialog::~ClipViewerDialog() = default;
 
 void ClipViewerDialog::closeEvent(QCloseEvent* event)
 {
+    // The progress dialog's Cancel ends an AVI export first.
+    if (exporting_)
+    {
+        event->ignore();
+        return;
+    }
     stopPlayback();
     QDialog::closeEvent(event);
 }
@@ -316,6 +326,37 @@ void ClipViewerDialog::buildUi()
     gifHint->setStyleSheet("color: #888888; font-size: 11px;");
     gifForm->addRow(gifHint);
     controls->addWidget(gifBox);
+
+    auto* aviBox = new QGroupBox("Uncompressed AVI", panel);
+    auto* aviForm = new QFormLayout(aviBox);
+    aviForm->setContentsMargins(8, 8, 8, 8);
+    aviForm->setSpacing(5);
+    aviColour_ = new QComboBox(aviBox);
+    aviColour_->setObjectName("clipViewerAviColour");
+    aviColour_->addItem("Colour", false);
+    aviColour_->addItem("Raw mosaic (grey)", true);
+    aviColour_->setToolTip("Colour calculates a colour picture from the camera's Bayer mosaic. Raw mosaic keeps the camera's own grid as a grey picture, for programs that read only monochrome AVI.");
+    aviForm->addRow("Colour camera", aviColour_);
+    aviFormat_ = new QComboBox(aviBox);
+    aviFormat_->setObjectName("clipViewerAviFormat");
+    aviFormat_->addItem("24-bit (most players)", false);
+    aviFormat_->addItem("8-bit grey (smaller)", true);
+    aviFormat_->setToolTip("Both hold the same grey values. 24-bit plays in Windows Media Player. 8-bit grey is a third of the size and is what planetary capture programs write; Windows Media Player does not show it.");
+    aviForm->addRow("Grey format", aviFormat_);
+    aviLevels_ = new QCheckBox("Use Black and White levels", aviBox);
+    aviLevels_->setObjectName("clipViewerAviLevels");
+    aviLevels_->setToolTip("AVI holds 8 bits. Off: the camera's full range is reduced to 8 bits. On: only the range between Black level and White level is, which keeps more steps in faint detail and clips everything outside.");
+    aviForm->addRow(aviLevels_);
+    aviSummary_ = new QLabel(aviBox);
+    aviSummary_->setObjectName("clipViewerAviSummary");
+    aviSummary_->setWordWrap(true);
+    aviSummary_->setStyleSheet("color: #888888; font-size: 11px;");
+    aviForm->addRow(aviSummary_);
+    aviExportBtn_ = new QPushButton("Export AVI…", aviBox);
+    aviExportBtn_->setObjectName("clipViewerExportAvi");
+    aviExportBtn_->setToolTip("Export the selected Start frame to End frame range at full size, without the crop, Gamma or Asinh, to one AVI file. A CSV beside it lists the time of each frame.");
+    aviForm->addRow(aviExportBtn_);
+    controls->addWidget(aviBox);
     controls->addStretch(1);
     scroll->setWidget(panel);
     outer->addWidget(scroll);
@@ -378,6 +419,12 @@ void ClipViewerDialog::buildUi()
     connect(drawCropBtn_, &QToolButton::toggled, this, [this] { updateDragTools(); });
     connect(clearCropBtn_, &QToolButton::clicked, this, &ClipViewerDialog::clearCrop);
     connect(exportBtn_, &QPushButton::clicked, this, &ClipViewerDialog::chooseGifOutput);
+    connect(aviColour_, &QComboBox::currentIndexChanged, this, &ClipViewerDialog::updateAviSummary);
+    connect(aviFormat_, &QComboBox::currentIndexChanged, this, &ClipViewerDialog::updateAviSummary);
+    connect(aviLevels_, &QCheckBox::toggled, this, &ClipViewerDialog::updateAviSummary);
+    for (QDoubleSpinBox* spin : {blackLevel_, whiteLevel_})
+        connect(spin, &QDoubleSpinBox::valueChanged, this, &ClipViewerDialog::updateAviSummary);
+    connect(aviExportBtn_, &QPushButton::clicked, this, &ClipViewerDialog::chooseAviOutput);
 }
 
 void ClipViewerDialog::setControlsEnabled(bool enabled)
@@ -391,7 +438,8 @@ void ClipViewerDialog::setControlsEnabled(bool enabled)
              static_cast<QWidget*>(autoStretch_), static_cast<QWidget*>(blackLevel_), static_cast<QWidget*>(whiteLevel_),
              static_cast<QWidget*>(blackSlider_), static_cast<QWidget*>(whiteSlider_), static_cast<QWidget*>(stretchCurve_),
              static_cast<QWidget*>(gamma_), static_cast<QWidget*>(asinhStretch_), static_cast<QWidget*>(gammaSlider_),
-             static_cast<QWidget*>(asinhSlider_), static_cast<QWidget*>(gifFps_), static_cast<QWidget*>(exportBtn_)})
+             static_cast<QWidget*>(asinhSlider_), static_cast<QWidget*>(gifFps_), static_cast<QWidget*>(exportBtn_),
+             static_cast<QWidget*>(aviColour_), static_cast<QWidget*>(aviFormat_), static_cast<QWidget*>(aviLevels_), static_cast<QWidget*>(aviExportBtn_)})
         if (w) w->setEnabled(enabled);
     if (enabled)
     {
@@ -464,6 +512,9 @@ bool ClipViewerDialog::openRecording()
     asinhStretch_->setValue(10.0);
     updatingTone_ = false;
     valid_ = true;
+    auto* aviForm = qobject_cast<QFormLayout*>(aviColour_->parentWidget()->layout());
+    aviForm->setRowVisible(aviColour_, isRawBayer(frame_));
+    aviForm->setRowVisible(aviLevels_, frame_.format == PixelFormat::Mono16);
     setControlsEnabled(true);
     infoLabel_->setToolTip(QDir::toNativeSeparators(serPath_));
     const QString bayer = frame_.bayer != BayerPattern::None ? " " + QString(bayerPatternName(frame_.bayer)) : QString();
@@ -566,6 +617,7 @@ void ClipViewerDialog::updateRangeControls()
         timeline_->setRange(rangeFirst_, rangeLast_);
     }
     updateCropStatus();
+    updateAviSummary();
 }
 
 void ClipViewerDialog::updateToneControls()
@@ -781,5 +833,110 @@ bool ClipViewerDialog::exportGifToPath(const QString& outputPath, QString& error
         statusLabel_->setText(QString("GIF saved: %1 (%2 frames, %3 × %4 px)")
             .arg(QDir::toNativeSeparators(outputPath)).arg(result.frames)
             .arg(result.size.width()).arg(result.size.height()));
+    return true;
+}
+
+ClipAviExportOptions ClipViewerDialog::aviOptions() const
+{
+    ClipAviExportOptions options;
+    options.startFrame = rangeFirst_;
+    options.endFrame = rangeLast_;
+    options.rawMosaic = aviColour_->currentData().toBool();
+    options.compactGrey = aviFormat_->currentData().toBool();
+    if (aviLevels_->isChecked())
+    {
+        options.blackLevel = blackLevel_->value();
+        options.whiteLevel = whiteLevel_->value();
+    }
+    return options;
+}
+
+void ClipViewerDialog::updateAviSummary()
+{
+    if (!valid_ || !reader_) return;
+    ClipAviPlan plan;
+    QString error;
+    const bool usable = planClipAvi(*reader_, frame_, aviOptions(), plan, error);
+    aviExportBtn_->setEnabled(usable);
+    aviFormat_->setEnabled(plan.pixels != AviWriter::Pixels::Rgb888);
+    aviSummary_->setText(usable
+        ? QString("Pixels: %1. %2 frames at %3 fps, about %4 MB. A CSV beside the AVI lists each frame's time.")
+              .arg(plan.conversion).arg(plan.frames()).arg(plan.framesPerSecond, 0, 'f', 3)
+              .arg(plan.bytes / 1e6, 0, 'f', plan.bytes < 10'000'000 ? 1 : 0)
+        : error);
+}
+
+void ClipViewerDialog::chooseAviOutput()
+{
+    if (!valid_ || exporting_) return;
+    stopPlayback();
+    const QFileInfo source(serPath_);
+    QString path = QFileDialog::getSaveFileName(this, "Export uncompressed AVI",
+        source.dir().filePath(source.completeBaseName() + "_export.avi"), "Uncompressed AVI (*.avi)");
+    if (path.isEmpty()) return;
+    // The Save dialog asked only about the name it returned.
+    const bool completed = !path.endsWith(QStringLiteral(".avi"), Qt::CaseInsensitive);
+    if (completed) path += ".avi";
+    QStringList existing;
+    if (completed && QFileInfo::exists(path)) existing << QFileInfo(path).fileName();
+    const QString times = clipAviTimesPath(path);
+    if (QFileInfo::exists(times)) existing << QFileInfo(times).fileName();
+    if (!existing.isEmpty()
+        && QMessageBox::question(this, "Export uncompressed AVI",
+               "Replace the existing " + existing.join(" and ") + "?") != QMessageBox::Yes)
+        return;
+    QString error;
+    if (!exportAviToPath(path, error)) statusLabel_->setText("AVI export: " + error);
+}
+
+bool ClipViewerDialog::exportAviToPath(const QString& outputPath, QString& error)
+{
+    error.clear();
+    if (!valid_ || exporting_)
+    {
+        error = valid_ ? QStringLiteral("An export is already running.") : errorText_;
+        return false;
+    }
+    stopPlayback();
+    const ClipAviExportOptions options = aviOptions();
+    exporting_ = true;
+    statusLabel_->setText("Exporting AVI…");
+
+    // The worker has its own reader; it shares only these two with the window.
+    std::atomic<bool> cancel{false};
+    std::atomic<int> done{0};
+    ClipAviExportResult result;
+    QProgressDialog progress("Exporting AVI…", "Cancel", 0, rangeLast_ - rangeFirst_ + 1, this);
+    progress.setObjectName("clipViewerAviProgress");
+    progress.setWindowTitle("Export uncompressed AVI");
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
+    connect(&progress, &QProgressDialog::canceled, this, [&cancel] { cancel = true; });
+    QTimer poll;
+    connect(&poll, &QTimer::timeout, this, [&] {
+        if (!cancel) progress.setValue(done);
+    });
+    poll.start(100);
+    QEventLoop loop;
+    {
+        const std::jthread worker([&, ser = serPath_] {
+            (void)exportSerClipAvi(ser, outputPath, options, result, [&done](int frames, int) { done = frames; }, &cancel);
+            QMetaObject::invokeMethod(&loop, &QEventLoop::quit, Qt::QueuedConnection);
+        });
+        loop.exec();
+    }
+    poll.stop();
+    exporting_ = false;
+    if (!result.ok)
+    {
+        error = result.error;
+        statusLabel_->setText("AVI export: " + error);
+        return false;
+    }
+    statusLabel_->setText(QString("AVI saved: %1 (%2 frames; pixels: %3). Frame times: %4%5")
+        .arg(QDir::toNativeSeparators(result.aviPath)).arg(result.plan.frames()).arg(result.plan.conversion)
+        .arg(QFileInfo(result.timesPath).fileName())
+        .arg(result.gaps > 0 ? QString(". %1 gaps in time are marked there.").arg(result.gaps) : QString()));
     return true;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/frame.h"
+#include "timelapse/clip_avi.h"
 #include "timelapse/timelapse_settings.h"
 
 #include <QtWidgets/QDialog>
@@ -27,6 +28,8 @@ class SerReader;
 // with Gamma or colour-preserving Asinh stretch, supports wheel zoom and drag
 // panning through PreviewWidget, lets the observer draw a GIF crop at the
 // current zoom, and exports the selected frame range to an animated GIF.
+// Feature-94 adds the selected frames as an uncompressed AVI, written by a
+// worker thread while a modal progress dialog shows.
 // The SER file is only read; exports go to the path the observer chooses.
 class ClipViewerDialog final : public QDialog
 {
@@ -45,6 +48,9 @@ public:
     // Exports the current range, stretch curve and crop to outputPath. Used by
     // the Export button after its Save dialog and by tests.
     [[nodiscard]] bool exportGifToPath(const QString& outputPath, QString& error);
+    // Exports the current range as an AVI with its CSV of frame times, and
+    // returns when it is finished or cancelled. The window stays alive.
+    [[nodiscard]] bool exportAviToPath(const QString& outputPath, QString& error);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -68,6 +74,9 @@ private:
     void onRegionSelected(const QRect& region);
     void clearCrop();
     void chooseGifOutput();
+    void chooseAviOutput();
+    void updateAviSummary();
+    [[nodiscard]] ClipAviExportOptions aviOptions() const;
     [[nodiscard]] VideoToneSettings currentTone() const;
     [[nodiscard]] QString suggestedGifPath() const;
     void setControlsEnabled(bool enabled);
@@ -126,4 +135,9 @@ private:
     QWidget* asinhRow_{nullptr};
     QSpinBox* gifFps_{nullptr};
     QPushButton* exportBtn_{nullptr};
+    QComboBox* aviColour_{nullptr};
+    QComboBox* aviFormat_{nullptr};
+    QCheckBox* aviLevels_{nullptr};
+    QLabel* aviSummary_{nullptr};
+    QPushButton* aviExportBtn_{nullptr};
 };

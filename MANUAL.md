@@ -1080,6 +1080,15 @@ An event of several clips shows its motion once, then each clip with its own sec
 - **Animated GIF:** tick **Draw GIF crop** and drag a rectangle on the preview, or leave it uncropped. The crop keeps the rectangle's size on screen at the zoom at which you drew it (at 200%, a 40-pixel crop becomes 80 pixels wide); the readout shows the crop and GIF sizes and warns if you drew it below 100% or changed the zoom afterwards. **Clear** removes the crop. Choose **GIF frame rate** and click **Export GIF…**; the Save dialog suggests a `*_clip.gif` file beside the recording, and you choose the final path. The GIF uses the selected Start–End frames, the current stretch and the crop. An uncropped GIF is limited to 800 pixels wide.
 
 **Coverage, setup and guiding.** The report also shows the camera, optics, detector, timing and stream health configuration, when monitoring was running, the night's timeline, any guiding summary and drift plot, any watch time-lapse, and any candidate that could not be saved. Clicking a preview image, thumbnail or file link opens it in a new browser tab.
+- **Uncompressed AVI:** some programs, including several that look for lunar impact flashes, read AVI and not SER. Click **Export AVI…** to copy the selected Start–End frames to one AVI file at full size. The Save dialog suggests a `*_export.avi` file beside the recording. The crop, **Gamma** and **Asinh** are not used. The line above the button says what happens to the pixels, how many frames there are and about how large the file will be. You can cancel while it is being written.
+
+  | Control | Starts at | What it does |
+  | --- | --- | --- |
+  | **Colour camera** (raw colour recordings) | **Colour** | **Colour** calculates a colour picture from the camera's Bayer grid. **Raw mosaic (grey)** keeps the camera's own values, with the grid visible, for programs that read only monochrome AVI. |
+  | **Grey format** (grey pictures) | **24-bit (most players)** | Both choices hold the same values. 24-bit plays in Windows' own player and is three times larger. **8-bit grey (smaller)** is what planetary capture programs write, but Windows' own player does not show it. |
+  | **Use Black and White levels** (recordings above 8 bits) | Off | AVI holds 8 bits. Off, the camera's full range is reduced to 8 bits. On, only the range between **Black level** and **White level** is, which keeps more steps in faint detail and clips everything outside it. Every frame is treated the same, so a flash keeps its brightness relative to the other frames. |
+
+  An 8-bit mono recording keeps every pixel value. AVI has no time for each frame, only a frame rate, so a `*_export_times.csv` file beside it lists each frame's UTC time and marks gaps. Keep the SER: it is the original record. Files above about 1 GB use the OpenDML form of AVI, which some old programs cannot read; export a shorter range for those.
 
 ### What is in the output folder
 
