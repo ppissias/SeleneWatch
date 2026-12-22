@@ -113,7 +113,7 @@ Before pressing **Start monitoring**:
 
 ### 2.2 Lunar & Planetary Time-Lapses (`Mode: Time-lapse`)
 
-- **Goal:** Freeze atmospheric seeing per frame (`1 – 15 ms`) with high dynamic range so stacks of the sharpest frames (`stacks/*.fits`) align cleanly and tolerate aggressive **Re-sharpen time-lapse…** deconvolution/USM without noise explosion or blown highlights.
+- **Goal:** Freeze atmospheric seeing per frame (`1 – 15 ms`) with high dynamic range so stacks of the sharpest frames (`stacks/*.fits`) align cleanly and tolerate aggressive **Process time-lapse…** deconvolution/USM without noise explosion or blown highlights.
 - **Histogram target:** **65 % – 85 %** on the brightest sunlit lunar highland/crater rim or Jupiter/Saturn cloud band, keeping **`At max code`** at **`0.00%`** (`0` clipped white pixels—clipped pixels cannot be recovered by sharpening).
 - **Exposure & Burst Window:**
   - **Moon:** `2 – 12 ms` exposure, **Interval** e.g. `60 s`, **Capture window** `10 – 20 s`, **Keep best** `25 %` (cap `100–150` frames). Set **Lunar anchor** on a crater that stays sunlit for the whole run.

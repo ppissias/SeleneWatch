@@ -223,13 +223,13 @@ Detection keeps running during a continuous recording. A candidate found during 
 
 Manual save is implemented across synthetic, recorded, and camera sources. Save now marks the latest source frame and extends the current clip or starts one from the ring while detection continues. Host request UTC and the applied source UTC/index are distinct, and manual marks remain identifiable through partial endings, continuation, and refusal.
 
-Continuous recording is implemented (Feature-14), by the Record button or a schedule by UTC frame time. It writes to `events/recordings/<UTC stamp>/` by default (or a folder chosen with **Session → Recordings folder…**) with its own writer thread and queue, and stops with its reason rather than drop a frame.
+Continuous recording is implemented (Feature-14), by the Record button or a schedule by UTC frame time. Recordings started during Monitoring go under the session's `recordings/<UTC stamp>/` folder, and recordings started in Preview go under `<output folder>/recordings/<UTC stamp>/`, with their own writer thread and queue that stop with a reason rather than drop a frame.
 
-Alongside the clips, `events/candidates.txt` keeps each candidate's time, frames, and measured values (Evidence rule 5). When the writer consumes a finished clip job, it flushes a pending line before writing pixels and appends the saved/not-saved outcome afterwards, associated by a record ID. An interrupted write can leave a pending line without an outcome. An open clip and jobs still waiting in RAM can be lost in a crash; the journal is not an immediate durable record of the trigger. Clips can overlap in time; that is accepted, because losing frames is worse than storing some twice. In memory the overlapping frames are shared; on disk they are written twice.
+Alongside the clips, `candidates.txt` keeps each candidate's time, frames, and measured values (Evidence rule 5). When the writer consumes a finished clip job, it flushes a pending line before writing pixels and appends the saved/not-saved outcome afterwards, associated by a record ID. An interrupted write can leave a pending line without an outcome. An open clip and jobs still waiting in RAM can be lost in a crash; the journal is not an immediate durable record of the trigger. Clips can overlap in time; that is accepted, because losing frames is worse than storing some twice. In memory the overlapping frames are shared; on disk they are written twice.
 
-While a feature lock is held, `events/guiding.txt` keeps the measured field offset once a second and every guide pulse sent to the mount (Evidence rule 9).
+While a feature lock is held, `guiding.txt` keeps the measured field offset once a second and every guide pulse sent to the mount (Evidence rule 9).
 
-Clips and session logs go to `events/` next to the executable for now (a Feature-4 decision); continuous recordings can already point to another drive or folder, and a broader configurable storage location belongs in a general settings page later.
+All outputs live under a single configurable **Output folder** (**Settings → Output folder…**, defaulting to `<user folder>/SeleneWatch/`): `events/moon/` and `events/sky/` (one folder per monitoring session with its clips, journals, and `report.html`), `recordings/`, `timelapses/`, and (when experimental collaborative watching is used) `collab/` logs/reports and auto-cleaned `collab_cache/` scratch holds.
 
 ## 8. Intended Runtime Workflow
 
@@ -246,17 +246,17 @@ Clips and session logs go to `events/` next to the executable for now (a Feature
 
 | Area | Choice | Notes |
 | --- | --- | --- |
-| Language | **C++20** | Native performance, memory control, camera SDK access. |
-| Desktop GUI | **Qt 6 Widgets** | LGPLv3, linked dynamically. Qt 6 is required; there is no Qt 5 path. |
+| Language | **C++20** (+ optional **Go 1.27+** for `server/`) | Native performance, memory control, camera SDK access; standalone pure-Go (`CGO_ENABLED=0`) `/v1` collaboration server with `modernc.org/sqlite`. |
+| Desktop GUI | **Qt 6 Widgets** (+ **Qt 6 Network**) | LGPLv3, linked dynamically. Qt 6 is required; there is no Qt 5 path. `Qt6::Network` serves startup release checks, opt-in SkySolver, the local phone status page (`remote/`), and the opt-in collaboration client (`collab/`). |
 | Development environment | **Visual Studio 2026 + MSVC** | Built with `/W4 /permissive- /utf-8`. |
-| Build system | **CMake + Ninja** | Presets in `CMakeUserPresets.json`. |
-| Testing | **Qt Test + CTest** | `SeleneWatchTests`; synthetic frames and written-then-read files instead of hardware. |
-| Image processing | **Plain C++ loops** | The flash trigger is a few passes over the pixels. OpenCV (Apache-2.0) is taken only when registration or tracking needs it, as argued in Feature-9. |
-| Evidence files | **SER, written and read by SeleneWatch** | A small, documented format; no dependency needed. PNG through Qt for preview images. |
-| Recorded input | **SER and uncompressed AVI, both with SeleneWatch's own readers** | Uncompressed AVI is lossless and is what planetary capture programs write. A compressed AVI is refused with its codec shown; a decoder through Windows Media Foundation is added only if the observer's files need one (Feature-6). |
-| Cameras | **Native vendor SDKs, one adapter per family** | ZWO ASI first (ASICamera2 SDK), then QHYCCD, Player One, and ToupTek-based families. SDKs are closed or vendor-licensed, are not stored in the repository, and are optional at build time (Section 6, Camera support). |
-| Mount | **ASCOM through late-bound COM, guide pulses only** | The driver is found at run time; no ASCOM code is copied or linked. Optional at build time. A simulated mount serves the tests. ASCOM Alpaca is the fallback if 32-bit in-process drivers prove common (Feature-8). |
-| Feature lock | **Plain C++ loops** | Normalised cross-correlation of a small template in a small window, a few times a second. No library is needed for it. |
+| Build system | **CMake + Ninja** | Presets in `CMakePresets.json` / `CMakeUserPresets.json`. |
+| Testing | **Qt Test + CTest** (+ Go `go test`) | 36 CTest suites covering core, detection, sky/polar, time-lapse, Lunar Atlas, CLI, camera fakes, offscreen UI, and collaboration server/client conformance. |
+| Image & video processing | **Plain C++ loops + OpenCV 4.14.0 + CFITSIO 4.7.0 + FFmpeg 9.0 (LGPL)** | Real-time detection and feature lock stay in plain C++ loops. OpenCV (Apache-2.0) powers time-lapse demosaicing, alignment, sharpening, and offline lunar plate solving; CFITSIO handles 32-bit float FITS stacks and stills; external LGPLv3 FFmpeg encodes MP4 and GIF outputs. |
+| Evidence files | **SER & uncompressed AVI, written and read by SeleneWatch** | Built-in SER v3 reader/writer and uncompressed AVI 1.0 / OpenDML 2.0 reader/writer (`AviReader`, `AviWriter`); PNG through Qt for overview/preview images. |
+| Recorded input | **SER and uncompressed AVI, both with SeleneWatch's own readers** | Uncompressed AVI is lossless and is what planetary capture programs write. A compressed AVI is refused with its codec shown. |
+| Cameras | **Native vendor SDKs, one adapter per family** | ZWO ASI (`ASICamera2`, shipped), QHYCCD, Player One, and ToupTek-based families (observer-installed runtimes). SDKs stay out of the repository and are optional at build time (Section 6, Camera support). |
+| Mount | **ASCOM through late-bound COM** | Guide pulses and end-of-session tracking stop during observing; supervised per-slew movement only inside the polar alignment assistant (Feature-78). No ASCOM code is copied or linked. Optional at build time; a simulated mount serves the tests. |
+| Feature lock | **Plain C++ loops** | Normalised cross-correlation of a small template in a small window, a few times a second. |
 | Version control | **Git** | |
 
 ### SER details that affect correctness
@@ -297,20 +297,25 @@ SeleneWatch/
 ├── src/
 │   ├── app/         # main.cpp and the Windows resource script
 │   ├── ui/          # The window, its docks and dialogs; ui/cameras/ and ui/widgets/
+│   ├── collab/      # Opt-in /v1 collaborative flash watching client, logger, and process managers
+│   ├── remote/      # Local read-only phone status page server and QR code generator link
+│   ├── cli/         # Headless batch scanner (SeleneWatchCli.exe)
 │   ├── session/     # Session: the frame path from source to capture, preview, and guider
 │   ├── settings/    # What is saved between launches
-│   ├── timelapse/   # Lunar and planetary time-lapses, the sky time-lapse
+│   ├── timelapse/   # Lunar and planetary time-lapses, sky time-lapse, viewer GIF/AVI export
 │   ├── guiding/     # Feature lock, guider, calibration
 │   ├── mounts/      # One adapter per mount family, and the simulated mount
-│   ├── autotune/    # Area statistics, brightness guides and batch K tuning
-│   ├── sky/         # Sun and Moon times, the exposure follower, plate solving, polar alignment
+│   ├── autotune/    # Area/brightness statistics and CLI/batch K tuning
+│   ├── sky/         # Sun and Moon times, exposure follower, plate solving, polar alignment, limb PSF
 │   ├── cameras/     # One adapter per camera family, each optional at build time
 │   ├── sources/     # Synthetic and recording sources
-│   ├── recording/   # SER and metadata writing, continuous recording, session logs, FFmpeg
+│   ├── recording/   # SER/AVI I/O, metadata, clip overviews, photometry, collab holds/checks, reports, FFmpeg
 │   ├── capture/     # Ring buffer, event capture, clip assembly
-│   ├── detection/   # Candidate detection, its settings and defaults
-│   ├── display/     # Frames to images for the screen and the clip overviews
+│   ├── detection/   # Candidate detection, shared PSF spot fitter, settings and defaults
+│   ├── display/     # Frames to screen images, Lunar Atlas projection, offline NASA lunar solver
 │   └── core/        # Frame, FramePool, and other shared plain types
+├── server/          # Optional standalone Go /v1 collaboration server, test-node CLI, OpenAPI & vectors
+├── data/            # Bundled public-domain NASA LRO/LOLA nearside lunar reference maps
 ├── tests/
 ├── tools/
 ├── packaging/
@@ -344,7 +349,13 @@ Dependencies point one way, down this list: `ui` depends on everything below it;
 | — | **A morning page and a phone page.** The nightly report groups clips by what was measured (brief, moving, wide, other), shows one crossing's clips as one event and opens a clip's SER in the observer's own player; a read-only status page for a phone on the local network, found with a QR code | Feature-46, Feature-47 | Built; a real report link in a browser and the page on a phone at the telescope are pending |
 | — | **Player One and ToupTek cameras** (ToupTek also for cameras it makes for other brands), with the observer's own vendor DLL | Feature-16 | Built and checked with deterministic camera tests and runtime DLL loading; physical cameras pending |
 | 11 | **The full session record.** Continuous recording, the time model, complete clip metadata | Feature-14 | Built; a predicted transit recorded with a schedule is pending |
-| 12 | **Later.** More camera families as observers bring the hardware; registration, transit tracking, event browser, export | To be written | Planned |
+| — | **Time-lapses, processing & export.** Burst stacking to 32-bit FITS, lunar anchor alignment, fixed-camera preset, idle-gap transit watch, deconvolution, six-layer wavelets, quality graph, exclusion zone, After histogram, MP4/GIF/SER export | Feature-18, 37, 68, 70, 84, 87, 91 | Built; Moon and Saturn time-lapses captured at the telescope |
+| — | **Stabilized detection & enhanced detectors.** Sub-pixel detection stabilization, lunar edge-artifact filter, enhanced shadow motion and enhanced flash PSF fitting (experimental), star-drift compensation, optional meteor-only filter | Feature-50, 54, 76, 80 | Built and tested on real/NASA/synthetic recordings; live telescope earthshine & transit checks pending |
+| — | **Lunar Atlas & offline plate solving.** Offline NASA LRO/LOLA orthographic solver (dated and undated), live drift tracking, still-image inspection, Flashes **Determine Lunar Coordinates** pre-solve + live overlay + 3-way solver selector, flash photometry worksheets (`flash-<n>.html`) | Feature-55, 63, 67 | Built and tested on real lunar recordings; live earthshine pre-solve lock check pending |
+| — | **Batch scanning, CLI, Measure & recording viewer.** Desktop batch scanner, `SeleneWatchCli.exe`, preview **Measure** (Area & Seeing), finding-card reports with event pages, in-app SER viewer with GIF and uncompressed AVI export | Feature-62, 65, 73, 79, 81, 86, 89, 90, 92, 94 | Built and tested; ALFI/LunarScan & real colour AVI check pending |
+| — | **Polar alignment assistant.** Local ASTAP/Watney star-field solving, site obstructions, recommended views, supervised per-slew ASCOM alignment, live knob-adjustment feedback | Feature-78, 82 | Built and tested on scripted mount & EQMOD Simulator; physical mount pending |
+| — | **Watch lunar flashes together (experimental).** Opt-in `/v1` private group protocol, bundled pure-Go `SeleneWatchServer.exe`, Follow/Compare/Recover roles, `collab_cache/` scratch holds & 4-guard recovery, live lunar map, 6-node test fleet, Host/Client/nightly reports | Feature-93 | Built and tested in software & 6-node simulation; real multi-site night pending |
+| 12 | **Later.** Alt-azimuth guiding, Moon acquisition after polar alignment, additional camera families as observers bring hardware | Feature-71, 78 (stage 5) | Planned |
 
 Each stage ends with something that can be used or measured, and one feature is one stage.
 

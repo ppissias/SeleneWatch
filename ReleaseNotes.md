@@ -4,6 +4,38 @@ The newest release comes first. Each release is tagged `vYYYY.MM-NN` and publish
 
 ---
 
+## 2026.12-04 (22 December 2026)
+
+This release re-enables the **polar alignment assistant** with rough-alignment and horizon fixes, replaces desktop Auto-tune with the live **Measure** (Area and Seeing) tool, adds **Determine Lunar Coordinates** pre-solving with a live overlay and 3-way solver selector in **Flashes**, introduces **Watch lunar flashes together (experimental)** for multi-site lunar flash coordination, and adds **uncompressed AVI export** to the in-app SER recording viewer.
+
+### Polar alignment assistant
+
+- **Re-enabled in Tools and Session.** **Tools → Polar alignment** and **Session → Polar alignment…** are active again for planning obstructed sky views, running supervised per-slew alignment on ASCOM equatorial mounts, and guiding altitude/azimuth knob adjustments. [Polar alignment assistant](MANUAL.md#polar-alignment-assistant)
+- **Rough-start, home handoff, horizon, and slow-driver fixes.** Live runs now tolerate up to an 8° gap between mount-reported and camera-solved coordinates (keeping the 1° settlement check against the mount's own commanded destination), hint View 2+ solves from the solved sky rather than an unsynced mount, offer an opt-in **Search blind on retry** checkbox after a failed live solve, preserve the planner's verified pole-home reading across waiting time via sidereal-drift tracking, pad horizon azimuth and altitude clearances independently, and allow slow serial ASCOM preflight reads. **Tested** with a scripted mount and EQMOD Simulator; **waiting for a physical mount**.
+
+### Measure (Area and Seeing)
+
+- **Preview area histogram and limb seeing (Feature-73).** Replaces the desktop camera/K Auto-tune wizard with the live **Measure** tool above the preview (working in Preview and Monitoring without touching camera settings or K):
+  - **Area:** drag a rectangle or draw a polygon up to 32 corners to inspect a separate pre-stretch histogram (median, middle 90%, zero and saturation shares) against each watch's guide band.
+  - **Seeing:** **Measure on the Moon's limb** (with a saved **Draw limb box** of at least 72 × 24 px, warning without deleting saved coordinates when a box lies outside a smaller crop) or **Estimate from typical seeing** sets tonight's point-light width for the flash sharpness check. A completed limb width and Measure area carry across the live Preview → Monitoring switch on the same camera layout, and a failed re-measurement keeps the previous valid width. [Measure](MANUAL.md#17-measure)
+
+### Lunar impact flashes
+
+- **Determine Lunar Coordinates (pre-solve) & live overlay.** In **Flashes** (Preview or Monitoring) with **Stabilize detection against drift/shake** locked (even with a manually drawn lock box and no active mount guiding), click **Determine Lunar Coordinates** to stack 120 stabilized frames off the frame path and lock selenographic coordinates for flash worksheets and instant collaborative reports. Tick **Overlay** beside the button to show or hide the fitted lunar limb, 15° grid, and major landmarks live over the Flashes preview. Choose the **Solver** underneath: **Local only** (default; offline NASA LRO/LOLA maps, zero network traffic), **Local -> SkySolver fallback**, or **SkySolver only** (sends only the stretched stacked JPEG, never raw frames). If stabilization breaks, SeleneWatch warns and falls back to post-clip solving. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
+- **Dark-side earthshine solver improvements.** The offline lunar solver now masks saturated sunlit crescents, suppresses vertical camera-column striping on the solver copy only, flattens smooth glare, and can fall back to matching the curved dark limb and maria patterns when optics scale is missing or mismatched.
+
+### Watch lunar flashes together (experimental, Feature-93)
+
+- **Opt-in multi-site flash coordination.** Open **Watch together (experimental)…** in the **Flashes** panel or **Session → Watch lunar flashes together (experimental)…** to host a private watch group using the bundled pure-Go `SeleneWatchServer.exe` (with persistent SQLite or in-memory storage, single-use invites, out-of-band verification codes, and optional external `cloudflared` Quick Tunnel if installed on `PATH`) or join an existing group in **Follow**, **Compare**, or **Recover** mode. Nothing connects automatically, and raw video frames, exact GPS coordinates, camera serials, invite codes, and bearer tokens are never uploaded or logged. [Watch lunar flashes together (experimental)](MANUAL.md#watch-lunar-flashes-together-experimental) · [Protocol and handling guide](COLLABORATIVE_WATCHING.md)
+- **Live lunar map, disk holds & 4-guard recovery.** Events appear on the bundled NASA nearside lunar map with multi-site **Confirmed (≥2 sites)**, **+Recovery**, **Co-located**, and **Single-site** tiers. While Monitoring **Flashes** with **Determine Lunar Coordinates** locked, **Compare**/**Recover** stations send instant solved reports, and **Recover** stations spill overlapping raw notice holds into `<output>/collab_cache/` (respecting **Cache cap**, default 5.0 GiB, and **Disk reserve**, auto-cleaned on stop or exit) and run 4-guard recovery checks (shared PSF-matched spot fit, trials-corrected floor, quiet control windows, and fixed-sensor-pixel drift rejection), promoting qualifying raw clips into `events/` marked `collab_origin:`.
+- **Offline reports & local 6-node Test Lab.** Both Host and Client tabs generate offline HTML/CSV/JSON reports (including **Feedback Received on My Submitted Observations** and a nightly `report.html` summary link when a Flashes watch is active) without copying videos. The **Test Lab** tab launches a 6-node local `SeleneWatchTestNode.exe` simulator fleet to exercise the protocol without real cameras. **Experimental: waiting for a real multi-site night at separate telescopes.**
+
+### Recording viewer — uncompressed AVI export (Feature-94)
+
+- **Export AVI…** in **Open in SeleneWatch** copies the selected Start–End frame range at full resolution to one uncompressed AVI file (plain AVI 1.0 up to 1 GB, continuing in OpenDML parts above 1 GB) alongside a `*_export_times.csv` file of per-frame UTC times and gaps, without altering the source SER. 8-bit mono, RGB, and raw mosaics copy pixel-for-pixel; deeper bit depths map uniformly across all frames (full range by default, or **Use Black and White levels**); raw colour offers **Colour** or **Raw mosaic (grey)**; grey offers **24-bit (most players)** (default for Windows Media Player compatibility) or **8-bit grey (smaller)**. *Tested* on real 8-bit SERs up to 2.5 GB verified frame-for-frame identical and played in Windows Media Player; **waiting for checks in ALFI / LunarScan and a real colour camera recording**. [The recording viewer](MANUAL.md#the-nightly-report)
+
+---
+
 ## 2026.12-03 (19 December 2026)
 
 This release redesigns **reports** around finding cards with a page for every event, one-click evidence and an in-app SER recording viewer with GIF export. **Lunar flash** reports classify each trigger from its measured shape and light curve. **Time-lapse processing** gains deconvolution, six-layer wavelets with a measured noise floor, a quality graph, an absolute quality filter, adjustable alignment points and an After histogram. The fast sky watch can optionally keep only meteors. Users of 2026.12-02 see a notice about this release the next time they start the app.

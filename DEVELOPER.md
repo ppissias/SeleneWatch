@@ -219,28 +219,31 @@ The README, the MANUAL and the website are read by observers, most of them not p
 
 | Area | Choice |
 | --- | --- |
-| Language | C++20 (`/W4 /permissive- /utf-8` on MSVC) |
-| User interface | Qt 6 Widgets (`Core`, `Gui`, `Widgets`; dynamically linked under LGPLv3); UI-only Qt `Network` for release checks |
+| Language | C++20 (`/W4 /permissive- /utf-8` on MSVC); optional pure Go 1.27+ (`CGO_ENABLED=0`) for `SeleneWatchServer` / `SeleneWatchTestNode` |
+| User interface | Qt 6 Widgets (`Core`, `Gui`, `Widgets`; dynamically linked under LGPLv3); `Qt6::Network` for startup release checks, opt-in SkySolver, phone status (`selenewatch_remote`), and opt-in collaborative watching (`selenewatch_collab`) |
 | Platform | Windows x64 |
 | IDE / compiler | Visual Studio (2026 / MSVC v14.51 toolset) |
 | Build system | CMake + Ninja (`CMakePresets.json` + `CMakeUserPresets.json`) |
-| Testing | Qt Test + CTest (`Qt6::Test`, offscreen platform for window/UI tests) |
-| Evidence & recorded input | Built-in SER reader/writer, uncompressed AVI reader/writer, Qt PNG previews |
+| Testing | Qt Test + CTest (`Qt6::Test`, offscreen platform for window/UI tests) + Go `go test` (`collab_server`) |
+| Evidence & recorded input | Built-in SER reader/writer, uncompressed AVI 1.0 / OpenDML 2.0 reader/writer, CFITSIO 4.7.0 (32-bit float FITS stacks & stills), Qt PNG previews |
 | Cameras | Optional per-family vendor SDK adapters (`cameras/`) behind `CameraFamilyPanel` |
 | Mount | Late-bound Windows COM against installed ASCOM Platform (`SELENEWATCH_WITH_ASCOM`); simulated mount for tests |
-| Image processing | Plain C++ loops for detection and feature lock (OpenCV deferred unless registration/tracking requires it) |
+| Image & video processing | Plain C++ loops for real-time detection and feature lock; OpenCV 4.14.0 (Apache-2.0) for time-lapse demosaicing/alignment/sharpening and offline lunar plate solving; external LGPLv3 FFmpeg 9.0 for MP4 and GIF export |
+| Collaboration server | Optional pure-Go `/v1` HTTP/JSON server (`server/`) with `modernc.org/sqlite` persistence (Feature-93) |
 
-The processing core (`selenewatch_core`) links only `Qt6::Core` and `Qt6::Gui`, with no dependency on Qt Widgets, so it builds and tests without a window.
+The processing core (`selenewatch_core`) links only `Qt6::Core` and `Qt6::Gui`, with no dependency on Qt Widgets or Qt Network, so it builds and tests without a window.
 
 ---
 
 ## 6. Prerequisites
 
 1. **Visual Studio** with the **Desktop development with C++** workload and CMake support.
-2. **Qt 6** built for your **MSVC 64-bit** toolchain, including **Qt Widgets** (do not use a MinGW Qt kit).
+2. **Qt 6** built for your **MSVC 64-bit** toolchain, including **Qt Widgets** and **Qt Network** (do not use a MinGW Qt kit).
 3. **Ninja** (supplied with Visual Studio or Qt Tools).
-4. **Optional camera SDKs** (kept outside the repository; see [Section 8](#8-camera-sdk-and-mount-build-options)). Without any camera SDK configured, SeleneWatch still builds and runs with the Synthetic source and SER/AVI recordings.
-5. **Optional WiX Toolset 3** binaries (`bin\candle.exe`, `bin\light.exe`), required only to generate the `.msi` installer during release packaging.
+4. **OpenCV 4.14.0**, **CFITSIO 4.7.0**, and **FFmpeg 9.0 LGPL shared** (`SELENEWATCH_OPENCV_DIR`, `SELENEWATCH_CFITSIO_DIR`, `SELENEWATCH_FFMPEG_DIR`; see [Section 8](#8-camera-sdk-and-mount-build-options)).
+5. **Optional camera SDKs** (kept outside the repository; see [Section 8](#8-camera-sdk-and-mount-build-options)). Without any camera SDK configured, SeleneWatch still builds and runs with the Synthetic source and SER/AVI recordings.
+6. **Optional Go 1.27+ toolchain** (`SELENEWATCH_GO_ROOT`), required to build `SeleneWatchServer.exe`, `SeleneWatchTestNode.exe`, and run the `collab_server` Go conformance tests.
+7. **Optional WiX Toolset 3** binaries (`bin\candle.exe`, `bin\light.exe`), required only to generate the `.msi` installer during release packaging.
 
 ---
 
@@ -303,6 +306,7 @@ Camera SDKs stay outside the repository. Each adapter is enabled when its CMake 
 | `SELENEWATCH_CFITSIO_DIR` | `include/fitsio.h`, `lib/cmake/cfitsio/cfitsioConfig.cmake`, `bin/cfitsio.dll` | Required for 32-bit float FITS reading/writing (`CFITSIO::cfitsio`); copies `cfitsio.dll` into build and release outputs. |
 | `SELENEWATCH_FFMPEG_DIR` | `bin/ffmpeg.exe` + LGPL shared DLLs, `LICENSE.txt` | Bundles external LGPLv3 `ffmpeg.exe` + shared DLLs for time-lapse MP4 (`libopenh264`) and GIF export. |
 | `SELENEWATCH_WITH_ASCOM` | Boolean (default `ON` on Windows) | Links `ole32` and `oleaut32` for late-bound COM against the installed ASCOM Platform. Requires no ASCOM SDK at build time. |
+| `SELENEWATCH_GO_ROOT` | Folder holding `bin/go.exe` (also checks `$ENV{GOROOT}/bin` and `C:/dev/tools/go/bin`) | Builds pure-Go `SeleneWatchServer.exe` (shipped in Release packages with `licenses/Go-and-sqlite-LICENSE.txt`) and local dev tool `SeleneWatchTestNode.exe`, and registers `collab_server` in CTest. |
 | `SELENEWATCH_WIX_ROOT` | Folder holding `bin/candle.exe` | Enables `.msi` generation in Release packaging (also reads `$ENV{WIX}`). Without it, packaging creates only the `.zip`. |
 
 See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the license analysis explaining why `ASICamera2.dll` ships with builds while QHY, Player One, and ToupTek DLLs remain user-installed runtimes.
@@ -359,7 +363,7 @@ With Qt's `bin` directory on `PATH` and `QT_PLUGIN_PATH` set:
 ctest --test-dir out/build/debug --output-on-failure
 ```
 
-- [CMakeLists.txt](CMakeLists.txt) registers Qt Test suites for the source folders' dependency directions (`dependency_rules`), each watch's saved settings (`watch_settings`), core/session/ring/memory (`core`, `display_capture`, `manual_capture`, `session_record`), file formats (`ser`), detection (`detection`, `overview`, `sky`, `darkening`, `sky_extras`, `registration`, `auto_tune`), sky setup (`plate_solve`, `horizon`, `polar_alignment`), time-lapse (`timelapse`), guiding and simulator turns (`guiding`, `setup_turn`), Lunar Atlas (`lunar_atlas`), camera boundaries and runtime discovery (`zwo`, `qhy`, `playerone`, `touptek`, `vendor_runtime`, `camera_probe`), GUI widgets (`preview`, `ui`), the status page for a phone (`remote`; its server listens on the loopback only, so no firewall asks), and the offline command-line scanner (`cli`).
+- [CMakeLists.txt](CMakeLists.txt) registers 36 CTest suites covering source dependency directions (`dependency_rules`), saved watch settings (`watch_settings`), core/session/ring/memory (`core`, `display_capture`, `manual_capture`, `session_record`), file formats (`ser`), detection (`detection`, `overview`, `sky`, `darkening`, `sky_extras`, `registration`, `auto_tune`), sky setup (`plate_solve`, `horizon`, `polar_alignment`), time-lapse and AVI/GIF export (`timelapse`), guiding and simulator turns (`guiding`, `setup_turn`), Lunar Atlas (`lunar_atlas`), camera boundaries and runtime discovery (`zwo`, `qhy`, `playerone`, `touptek`, `vendor_runtime`, `camera_probe`), GUI widgets and DPI scaling (`preview`, `preview_scaled_125`, `preview_scaled_150`, `ui`), startup release check (`release_check`), phone status page (`remote`; listens on loopback only, so no firewall asks), offline CLI scanner (`cli`), and collaborative lunar flash watching (`collab`, plus `collab_server` Go conformance tests when Go is configured).
 - Feature-55 writes an offline read-only light curve and CSV export page (`flash-<n>.html`) per localized lunar flash trigger after the SER closes. The event writer measures native channel samples with a sigma-clipped annulus background, separates aperture and annulus ceiling flags, embeds an aligned stretched clip stack (CLAHE + glare-flattened JPEGs) and runs the bundled offline local lunar solver (`display/local_lunar_solver`, NASA LRO/LOLA nearside maps) when applicable, while retaining optional client-side SkySolver fallback (`skysolver.app/api/v1/solve/moon`) with scale-mismatch checking and crater overlay verification, streams the measurements into the embedded HTML template, and records errors in the clip metadata. Feature-88 moved the light curve and its headline numbers (baseline, excess and its noise, the 3σ range, peak, integrated excess and the flags) from the page's script to [flash_light_curve](src/recording/flash_light_curve.cpp): the writer stores them per channel under `photometry` in the page's data, the page only shows them and builds the CSV files from them, and the report reads them, or works them out with the same function for a worksheet saved before. The sums keep the order the page's script used, so the CSV files are unchanged. The nightly report links available pages in numeric trigger order. The manual capture suite checks injected counts, embedded solve stacks, hot-pixel clipping and separate ceiling flags, multi-trigger baselines, provenance fields, Mono16 alignment, Bayer and RGB channels, frame gaps and test marks.
 - `manual_capture` checks that a Moon time-lapse saves a transit in an idle gap, delays the next burst for its clip, and finishes an open clip at Stop, and includes it in the Feature-37 nightly transit report. The report counts the intervals watched between bursts. The suite also checks that ending before the first burst produces an empty report. `timelapse` covers grace expiry and cadence. `ui` covers live Preview watch changes, settings, and the Moon-only transit controls.
 - Camera tests run against deterministic boundary implementations (`FakeZwoApi`, `FakeQhyApi`, `FakePlayerOneApi`, `FakeToupTekApi`) and never open physical hardware.
@@ -465,6 +469,10 @@ Feature-83, counted per trigger since Feature-92: `viewOf` in [report_cards](src
 
 **AVI export (Feature-94).** The viewer's **Export AVI…** calls `exportSerClipAvi` in [clip_avi](src/timelapse/clip_avi.cpp) on a worker with its own `SerReader`; `planClipAvi` decides the pixel conversion, rate and size for both the viewer's summary and the export. 8-bit mono, RGB and raw mosaics are copied; deeper samples and Bayer colour go through `toneMapFrameToImage` with gamma 1 and fixed levels. `AviWriter` in [avi_writer](src/recording/avi_writer.cpp) writes plain AVI 1.0 (`idx1`) while the file fits in one 1 GB RIFF part and OpenDML parts beyond it. Windows Media Foundation opens an 8-bit palette AVI but cannot render it (also FireCapture's and FFmpeg's), so grey is stored as 24-bit unless the observer chooses 8-bit. The AVI and its times CSV are `QSaveFile`s, so a cancelled export leaves nothing. To try a real recording, set `SELENEWATCH_AVI_SER` and `SELENEWATCH_AVI_OUT` (a scratch path) and run `SeleneWatchTimelapseTests aviExportOfARealRecordingIfGiven`; it compares every frame that should be identical.
 
+**Flashes pre-solve & dark-side earthshine solver.** In **Flashes** (Preview or Monitoring) with **Stabilize detection against drift/shake** locked (even without mount guiding), **Determine Lunar Coordinates** stacks 120 stabilized frames off the frame path and solves them via the selected **Solver** (`Local only`, `Local -> SkySolver fallback`, or `SkySolver only`, stored in `flashes/lunarSolverMode`), keeping a live `LockedLunarSolve` that tracks cumulative drift and recomputes libration at flash onset. The **Overlay** toggle beside the button draws the fitted limb, 15° grid, and major landmarks over the Flashes preview. Inside `LocalLunarSolver` (`display/local_lunar_solver.cpp`), dark-side earthshine stacks mask saturated sunlit crescents, suppress vertical column striping on the solver copy only, flatten smooth glare, and fall back to curved dark-limb + maria matching when optics scale is missing or mismatched. While locked, flash worksheets and immediate collaborative `report` messages use the locked coordinates directly without waiting for a post-clip solve; losing stabilization lock marks the coordinates **Lost** and falls back cleanly to post-clip solving.
+
+**Polar alignment rough-start & Measure stability fixes.** `PolarSequence` allows up to an 8° difference between mount-reported and camera-solved positions while keeping the 1° arrival check against the mount's own commanded destination, hints View 2+ live solves from the solved sky (`nextPolarField`) with an opt-in **Search blind on retry** checkbox on failed live solves, hands `HorizonDialog`'s verified pole-home reading into `PolarSequenceDialog` so sidereal-drift acceptance survives planner dwell, pads horizon azimuth and altitude separately in `Horizon::opening`, and allows slow serial ASCOM preflight in `Guider::performSetupTurn`. In **Measure**, a completed limb seeing width and Measure area carry across the Preview → Monitoring live-camera reopen when frame layout and scale are unchanged, failed re-measurements keep the previous valid width, and `limbBoxProblem` enforces the 72 × 24 px minimum without deleting out-of-bounds saved boxes.
+
 The offline report saves the selected view, open details and scroll position in the address hash (Feature-86; `#view=…&y=…&open=…`), so refresh and Back restore them offline. After changing the report script, load the report with a state hash, click a filter, an index row and a card's Play GIF, and reload. Check the highlighted button, visible cards, count, expanded details and scroll position. The `manual_capture` suite covers overlapping views, track sources and sensor warnings.
 
 ### Meteor filter
@@ -497,17 +505,17 @@ All application code is under `src/`, one folder per job (Design-2). `src/` is t
 | Folder | Job | May use |
 | --- | --- | --- |
 | `core/` | `Frame`, `FramePool`, `MemoryBudget`, the test-signal mark (`blip.h`), stream and site descriptions, what is watched (`Target`, `Watch`, `CaptureSettings`) | — |
-| `display/` | Frames to images for the screen and the clip overviews (`preview_image`, `display_settings`) | core |
+| `display/` | Frames to images for the screen and clip overviews (`preview_image`, `display_settings`), plus Lunar Atlas projection, ephemeris/libration, and offline local lunar plate solver (`lunar_atlas`, `local_lunar_solver`) | core |
 | `detection/` | `FlashDetector`, shared 9×9 PSF spot fitter (`flash_spot_fit.h`), its settings, results and mask, each watch's defaults (`target_defaults.h`) | core |
 | `capture/` | `FrameRingBuffer`, clip assembly (`EventCapture`), the clip (`event_clip.h`) | core, detection |
-| `recording/` | SER/AVI readers, FireCapture `.txt` log reader, SER event & continuous writers, `output_paths`, `metadata_text`, `frame_timing`, `clip_overview`, `clip_groups` (a clip's measured group and events), `spot_checks` (what a flash clip's frames show at each trigger, Feature-79), collaborative scratch disk holds (`collab_hold_store`) and 4-guard recovery checker (`collab_recovery_checker`, Feature-93), the nightly report and its `report_links`, FFmpeg encoding (`ffmpeg_video`) | core, capture, detection, display |
+| `recording/` | SER/AVI readers, `AviWriter` (Feature-94), FireCapture `.txt` log reader, SER event & continuous writers, `output_paths`, `metadata_text`, `frame_timing`, `clip_overview`, `clip_groups` (a clip's measured group and events), `spot_checks` (what a flash clip's frames show at each trigger, Feature-79), collaborative scratch disk holds (`collab_hold_store`) and 4-guard recovery checker (`collab_recovery_checker`, Feature-93), the nightly report and its `report_links`, FFmpeg encoding (`ffmpeg_video`) | core, capture, detection, display |
 | `sources/` | `FrameSource` interface, `SyntheticFrameSource`, `RecordingSource` | core, recording |
 | `cameras/` | Per-vendor SDK wrappers (`*_sdk.cpp`), sources (`*_source.cpp`), `vendor_runtime` DLL discovery, and shared `raw_camera_layout.h` | core, sources |
 | `sky/` | Sun and Moon directions and times (`sky_schedule`), site visibility (`horizon`), the exposure follower (`sky_exposure`), local star-field solving (`plate_solve`), polar alignment geometry (`polar_alignment`) and the width of a point of light from the Moon's limb (`point_spread`, Feature-79) | core, detection |
-| `autotune/` | Auto-tune's decisions (`auto_tune`) and its measuring watches (`auto_tune_watch`) | core, detection, sky |
+| `autotune/` | Shared area/brightness statistics (`auto_tune`) and CLI/batch K-tuning measuring watches (`auto_tune_watch`) | core, detection, sky |
 | `mounts/` | The `Mount` boundary, `SimulatedMount`, `AscomMount` | core |
 | `guiding/` | `FeatureLock`, `LockTracker`, `Calibrator`, `Guider`, `GuideController` | core, mounts, recording |
-| `timelapse/` | `TimelapseSession`, CFITSIO 32-bit float FITS I/O (`fits_io`), OpenCV burst stacking/alignment/sharpening (`stack_processor`), saved stack processing and export (`video_exporter`), `timelapse_settings`, the slow sky's `SkyTimelapse` | core, display, guiding, recording |
+| `timelapse/` | `TimelapseSession`, CFITSIO 32-bit float FITS I/O (`fits_io`), OpenCV burst stacking/alignment/sharpening (`stack_processor`), saved stack processing and export (`video_exporter`), viewer GIF/AVI export (`clip_gif`, `clip_avi`), `timelapse_settings`, the slow sky's `SkyTimelapse` | core, display, guiding, recording |
 | `settings/` | Each watch's settings and the watch chosen last (`watch_settings`, the only code that knows their QSettings keys), observing site, named site presets and NTP clock-check settings (`site_settings`), named detection profiles and shared plate-solving preferences | core, detection |
 | `session/` | `Session` (the frame path from source to capture, preview and guider), test-signal injection, the clock check, the end of a session | all of the above |
 | `cli/` | Offline CLI argument parser, recording discovery, batch runner, batch JSON/CSV/HTML reports, and `SeleneWatchCli.exe` entry point (Feature-62) | core, display, detection, autotune, recording, sources, settings, session |
@@ -515,7 +523,7 @@ All application code is under `src/`, one folder per job (Design-2). `src/` is t
 | `collab/` | Collaborative lunar flash watching `/v1` types, event confirmation tiers, asynchronous HTTP/long-poll client, session audit logger and offline HTML/CSV/JSON report generator (`collab_session_log`), and local `SeleneWatchServer` / `SeleneWatchTestNode` process managers (Feature-93; see [COLLABORATIVE_WATCHING.md](COLLABORATIVE_WATCHING.md) and [docs/collab-protocol-v1.md](docs/collab-protocol-v1.md)) | core |
 | `ui/widgets/` | Small reusable widgets (`ElidedLabel`, `FlowLayout`, `ReadoutLabel`, `WheelGuard`, control help) | core |
 | `ui/cameras/` | `CameraFamilyPanel` and one panel per family, the shared settings editor, the runtime chooser | core, sources, cameras, ui/widgets |
-| `ui/` | `MainWindow` (with `mainwindow_measure.cpp`, `mainwindow_session_end.cpp` and `mainwindow_remote.cpp`), its docks and dialogs | everything except app |
+| `ui/` | `MainWindow` (with `mainwindow_atlas.cpp`, `mainwindow_measure.cpp`, `mainwindow_session_end.cpp` and `mainwindow_remote.cpp`), its docks and dialogs | everything except app |
 | `app/` | `main.cpp` and `selenewatch.rc` | core, recording, session, ui |
 
 The `dependency_rules` test reads every `#include` under `src/` and fails on one the table does not allow, on a folder that is not in it, and on Qt Widgets outside `ui/` and `app/`; its table and this one change together. Outside `src/`:
@@ -568,7 +576,7 @@ Both packages contain:
 - Visual C++ runtime DLLs (`InstallRequiredSystemLibraries`; Universal CRT comes from Windows 10/11)
 - `ASICamera2.dll` (when configured with `SELENEWATCH_ZWO_SDK_DIR`)
 - `opencv_world4140.dll`, `cfitsio.dll`, and external LGPLv3 `ffmpeg.exe` + FFmpeg shared DLLs (`avcodec-63.dll`, `avdevice-63.dll`, `avfilter-12.dll`, `avformat-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll`)
-- `LICENSE.txt`, `README.md`, `MANUAL.md`, `CAMERA_SETTINGS_GUIDE.md`, `THIRD_PARTY_LICENSES.md`
+- `LICENSE.txt`, `README.md`, `MANUAL.md`, `CAMERA_SETTINGS_GUIDE.md`, `COLLABORATIVE_WATCHING.md`, `THIRD_PARTY_LICENSES.md`
 - `icons/selenewatch-256.png` and `docs/images/` (logo and documentation screenshots referenced by `README.md` and `MANUAL.md`)
 - `licenses/` contains Qt's LGPLv3/GPLv3 license text (`Qt-LICENSE.txt`), generated third-party notices for shipped Qt libraries (`Qt-third-party-notices.txt`), `ZWO-ASI-SDK.txt` (when built with ZWO), `OpenCV-LICENSE.txt`, `OpenCV-third-party/` (the notices of the libraries built into OpenCV, from its `etc/licenses`, without its FFmpeg plugin's), `CFITSIO-LICENSE.txt`, `FFmpeg-LICENSE.txt`, `QR-Code-generator-LICENSE.txt`, and `Go-and-sqlite-LICENSE.txt` (when built with Go).
 

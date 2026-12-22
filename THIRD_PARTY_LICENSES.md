@@ -18,7 +18,7 @@ This document tracks all external libraries, frameworks, SDKs, and third-party c
   - `Qt6Core`
   - `Qt6Gui`
   - `Qt6Widgets`
-  - `Qt6Network` — the asynchronous public GitHub release check and opt-in SkySolver lunar plate-solve client (`ui/lunar_atlas_client`) in the UI library (HTTPS uses Qt's Windows Schannel TLS plugin and Windows certificate verification), and the status page for a phone on the local network (`QTcpServer`, Feature-47). Qt's HTTP Server module is not used: its open-source license is GPLv3 only.
+  - `Qt6Network` — the asynchronous public GitHub release check and opt-in SkySolver lunar plate-solve client (`ui/lunar_atlas_client`) in the UI library (HTTPS uses Qt's Windows Schannel TLS plugin and Windows certificate verification), the status page for a phone on the local network (`QTcpServer`, Feature-47), and the opt-in collaborative lunar flash watching client (`selenewatch_collab`, Feature-93). Qt's HTTP Server module is not used: its open-source license is GPLv3 only.
   - `Qt6Test` — linked only by the test executables. The application does not link it, and a release of the app does not need `Qt6Test.dll`.
 - **Linkage / Integration:** **Dynamic linking** via shared libraries (`Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Network.dll`). The test target also links `Qt6Test.dll`. SeleneWatch does not statically link Qt.
 - **Compliance Obligations:**
@@ -194,11 +194,13 @@ When proposing or introducing any new third-party dependency into SeleneWatch:
 ### 12. SkySolver (Optional External Online Service)
 
 - **Service:** [SkySolver](https://skysolver.app) (`https://skysolver.app/api/v1/solve/moon`).
-- **Integration & Distribution:** No third-party library or code is bundled. SeleneWatch contacts the anonymous HTTPS REST API only when the observer explicitly chooses **Local → SkySolver fallback** or **SkySolver (online)** in **Lunar Atlas**, or clicks **Solve with SkySolver** inside a saved `flash-<n>.html` report. The default **Local (offline)** solver operates completely without network access.
+- **Integration & Distribution:** No third-party library or code is bundled. SeleneWatch contacts the anonymous HTTPS REST API only when the observer explicitly chooses **Local → SkySolver fallback** or **SkySolver (online)** in **Lunar Atlas**, chooses **Local -> SkySolver fallback** or **SkySolver only** under **Determine Lunar Coordinates** in **Flashes**, or clicks **Solve lunar position (SkySolver)** inside a saved `flash-<n>.html` report. The default **Local (offline)** / **Local only** solver operates completely without network access.
 
 ### 13. Star-field solvers (optional, installed by the observer)
 
 - [ASTAP](https://www.hnsky.org/astap.htm) by Han Kleijn. Tested with the Windows CLI 2026.09.01 (MPL-2.0) and D50 star database.
+- [Watney Astrometry](https://github.com/Jusas/WatneyAstrometry/releases/tag/v2.0.1) by Jussi Saarivirta. Tested with the Windows x64 CLI 2.0.1 (Apache-2.0) and [Gaia2 quad database v3](https://github.com/Jusas/WatneyAstrometry/releases/tag/watneyqdb3), passes 00–07.
+- SeleneWatch runs the chosen executable as an independent local process. No solver code, binaries or catalogues are included. Install each program and its data under their own terms. Retain the supplied notices and Gaia data credits. Any future redistribution requires a separate review of the software, catalogue terms, notices and corresponding source obligations.
 
 ### 14. Go Standard Library & `modernc.org/sqlite` (Collaboration Server, Feature-93)
 
@@ -207,5 +209,3 @@ When proposing or introducing any new third-party dependency into SeleneWatch:
 - **License:** BSD-3-Clause (Go runtime/stdlib and `modernc.org/sqlite`) + Public Domain (SQLite). Compatible with BSD-2-Clause.
 - **Obligations:** Preserve copyright and BSD-3-Clause notices alongside binary distributions in `licenses/Go-and-sqlite-LICENSE.txt` (`packaging/licenses/Go-and-sqlite-LICENSE.txt`). All original SeleneWatch Go code under `server/` remains BSD-2-Clause.
 - **Optional external tunnel:** Users who want temporary public HTTPS access to a locally hosted watch group may optionally install Cloudflare's `cloudflared` separately on their `PATH`. SeleneWatch never bundles or downloads `cloudflared`.
-- [Watney Astrometry](https://github.com/Jusas/WatneyAstrometry/releases/tag/v2.0.1) by Jussi Saarivirta. Tested with the Windows x64 CLI 2.0.1 (Apache-2.0) and [Gaia2 quad database v3](https://github.com/Jusas/WatneyAstrometry/releases/tag/watneyqdb3), passes 00–07.
-- SeleneWatch runs the chosen executable as an independent local process. No solver code, binaries or catalogues are included. Install each program and its data under their own terms. Retain the supplied notices and Gaia data credits. Any future redistribution requires a separate review of the software, catalogue terms, notices and corresponding source obligations.
