@@ -11,6 +11,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Fix Critical, High, Medium, and Low issues identified in the 22 December 2026 code review. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
+| Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed; review the specification and its open decisions. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -691,6 +692,122 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 
 ---
 
+## Feature-96 — Tile alignment for steadier, sharper lunar time-lapses
+
+*Requested by the observer on 22 December 2026, who finds lunar time-lapses shaky, most visibly in small crops, and the stacks soft. Specification only. No code has been changed.*
+
+### What happens today
+
+- **Inside a burst,** `stackBurst` moves each video frame as a whole, by one shift measured in the lunar anchor or guiding box when there is one.
+- **Between stacks,** the capture and **Process time-lapse** fit one shift and rotation. **Auto multi-point** measures about 30 points (at most 120), but only to fit that single transform. It does not correct tiles.
+- Automatic points sit where contrast is strongest in each grid cell. On the Moon that is often the edge of a shadow. Points that disagree by more than about 1.5 px are rejected, so a slowly creeping shadow can stay in the fit.
+
+### What was measured
+
+Prototype scripts outside the repository, reading the observer's files from 16 December 2026 (ZWO ASI120MM Mini, 1280 × 960, 1.289″/px).
+
+**Shake between stacks.** 114 stacks over two hours (`20261216-184356-436`), 505 places tracked in every stack. Shake is the RMS distance of a place from its own median over five neighbouring stacks.
+
+| Alignment | Shake |
+| --- | ---: |
+| Saved stacks | 0.42 px |
+| One new shift and rotation from all places | 0.32 px |
+| Plus smooth local correction, tested on places not used for it | 0.13–0.17 px |
+
+The last row is somewhat optimistic, because the measuring boxes of neighbouring places overlap.
+
+**A small crop is a separate case.** In a 150 px crop inside the anchor the saved stacks shook by 0.19 px. The whole-image fit made that crop worse (0.27 px), and a shift measured in the crop gave 0.17 px.
+
+**Slow changes.** After shift and rotation, places still moved by a median of 1.35 px from the start of the session to the end. Allowing stretch and skew left 0.22 px, so most of this is the changing view of the whole Moon and not shadows. Only 9 of 505 places then moved by more than 1 px, nearly all in or beside shadows near the terminator.
+
+**Sharpness inside a burst.** Three standalone recordings from the same night, using the first 450 frames (15 s) and the sharpest 25%, as the time-lapse does. Change in fine detail (about 1–2 px) against today's single shift from the anchor box:
+
+| Recording | Whole-frame shift | Tiles every 96 px | Tiles every 32 px | Tiles every 24 px |
+| --- | ---: | ---: | ---: | ---: |
+| `20261216-153828-565` | +5% | +14% | +23% | +26% |
+| `20261216-154430-097` | +12% | +29% | +38% | +41% |
+| `20261216-184037-867` | +7% | +23% | +30% | +31% |
+
+- Different parts of a frame moved by 2–3.5 px RMS relative to the whole. Most of the gain is reached with tiles every 32 px. A second pass added almost nothing.
+- In the third recording, a whole-frame shift made the area inside the anchor 11% softer than today, while 32 px tiles made it 13% sharper.
+- The observer's own multi-point stack of the third recording from another program (285 points, 150 frames) showed +20% by the same measure. It had been enlarged 1.5 times and was scaled back, which costs some fine detail, so this shows similar quality and not a ranking.
+- The measure is the contrast of fine detail and can also rise with noise. The frames were the same, coarser detail rose too, and the pictures were compared by eye.
+- The prototype took about 4 s for 112 frames with six threads. A whole period takes 1.7 s in the program today.
+
+### Part A. Tile alignment between stacks
+
+Add **Tile alignment (Moon)** to **Re-align** in **Process time-lapse**. **Auto multi-point** stays, renamed **Whole image, multi-point** so that the two are not confused. It works on sessions already recorded.
+
+1. **Whole image first.** Fit shift and rotation from all accepted points, as now. Then allow slight stretch and skew when enough well-spread points support it, for the slowly changing view of the Moon.
+2. **Then tiles.** Measure what movement is left at each point. Reject poor matches and points that disagree with their neighbours. Interpolate the rest into a smooth field that fades to the whole-image fit where there are no points, such as the dark side and smooth ground.
+3. **Shadow protection.** Measure every stack before warping any. Seeing moves a place about at random, while a shadow creeps steadily. A point whose movement drifts steadily away from its neighbours' is left out for the whole session, and its area follows its neighbours. The shadow then moves naturally over still ground.
+4. **Resample once.** Combine all steps into one map and interpolate the stack once. Stacks on disk were already interpolated once during capture.
+5. **Steady crop.** When an export crop is drawn, **Steady the crop** (on) also removes the movement the crop's points have in common. It says so when the crop has too few usable points.
+6. **Show the result.** Report the shake before and after in pixels, for the frame and the crop, measured on points held back from the correction. Name the stacks that could not be aligned well.
+
+The files in `stacks/` are never changed.
+
+### Part B. Tile alignment inside each burst
+
+- `stackBurst` gains the same measuring and smoothing steps: one shift for the whole frame, then tiles against the mean of the sharpest frames, then one interpolation per frame. The code is shared with Part A.
+- In the **Time-lapse** panel, **Align tiles in each burst** applies to the Moon preset. The start value is an open decision.
+- **Capture comes first.** Tile stacking runs on the existing time-lapse worker, within its memory budget. If a burst cannot be finished before the next one, that burst uses the single shift, and this is recorded and shown. No frame is dropped for it.
+- **Rebuild stacks from raw SER** in **Process time-lapse** makes new stacks in a new folder for sessions saved with **Also save raw SER bursts**. Other existing sessions cannot gain sharpness this way, because their frames were not kept.
+- A bird, aircraft or satellite in a burst must not bend the ground. The neighbour check rejects its points, and the existing sigma clipping still applies.
+
+### Part C. Alignment points
+
+These controls serve both **Whole image, multi-point** and **Tile alignment**.
+
+- **Number of points** replaces **Point spacing**: **Auto**, or up to 2000. The preview shows how many were found. The whole-image fit compares every pair of points, so it needs a bounded search before it can take that many.
+- **Rectangle size** stays. The whole square is matched, so near a crater a smaller one keeps the shadow out.
+- **Edit points** on the **Before** preview: click to add, click a point to remove it, **Undo**, **Clear all** and **Back to automatic**. There is no limit on manual points below the total. A point stays exactly where it is placed.
+- Points with too little detail to match are marked, as are points that shadow protection leaves out. Hovering over a point gives the reason.
+- **Several exclusion zones,** each removable. No point's square may overlap one, including a point placed by hand.
+- **No silent fallback with manual points.** Today, too few matches fall back to the whole image, shadows included. With edited points, that stack keeps its existing alignment and is listed.
+- Points belong to the reference stack. Changing the reference asks before clearing them.
+- The points, zones and settings are saved with the result and can be loaded again.
+
+### Records
+
+- `timelapse.txt` and the FITS header name the burst alignment used, the number of points used and any fallback.
+- The processed folder records the method, reference, points, zones, points left out as shadows, and shake before and after.
+
+### Limits
+
+- Moon only. A planet turns under its features, and a fixed camera has nothing to align.
+- Measured with one small mono camera at one image scale. Auto tile and rectangle sizes for other scales, colour cameras and larger sensors need their own checks. Points are measured on luminance and applied to all channels.
+- Better alignment cannot recover detail that seeing blurred within a single exposure.
+- The sharpening controls stay as they are. Their starting values are reviewed after Part B, because sharper stacks need less sharpening.
+
+### Order of work
+
+1. A probe in `tools/` that repeats the measurements above with the program's own code, and synthetic tests with known distortion.
+2. Part A with automatic points.
+3. Part C.
+4. Part B, then **Rebuild stacks from raw SER**.
+5. Review the sharpening starting values on the new stacks.
+
+### Decisions for the maintainer
+
+1. **Start value of tile alignment in bursts.** Proposed: off until it has run through one real session, then on for the Moon.
+2. **Default in Process time-lapse.** Proposed: **Re-align** stays **Off** until Part A has been compared on several sessions, then **Tile alignment** for the Moon.
+3. **Number of points instead of Point spacing.** Proposed: replace it, since both set the same thing.
+4. **Stretch and skew in the whole-image step.** Proposed: always on for **Tile alignment**, and never for **Whole image, multi-point**, whose results stay as they are.
+
+### Acceptance
+
+- **Synthetic:** a lunar picture with known shift, rotation, stretch and smooth local distortion is recovered to within 0.1 px RMS where there is detail. Undistorted input is left unchanged to within 0.05 px. Dark and featureless areas are not bent.
+- **Shadows:** on synthetic frames with a creeping shadow, the ground beside it stays still to within 0.1 px, and the shadow keeps its own movement.
+- **Session `20261216-184356-436`:** shake on held-back points is at most 0.2 px (0.42 px today). A small crop is no shakier than its saved stacks, and steadier with **Steady the crop**. The shadow places keep their slow movement.
+- **The three recordings:** at least 20% more fine detail than today's method on each, no loss inside the anchor, and no visible seams, doubled edges or bent limb.
+- **Capture:** a one-hour run at 1280 × 960 with the transit watch on loses no frames to tile stacking. A forced overload falls back, is recorded, and loses none either.
+- **Points:** adding, removing, undo, zones, a changed reference, saving and loading work, and too few manual points never fall back to the whole image.
+- Whole image, multi-point with unchanged settings gives the same result as before.
+- The observer compares old and new animations of this session, whole frame and small crop, side by side.
+
+---
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
@@ -704,7 +821,7 @@ Work that earlier features set aside. None is designed yet; each would become a 
 | One machine-readable clip record beside `event.txt` | [Project description](PROJECT_DESCRIPTION.md), open decisions | A decision on the format |
 | Predicted ISS and satellite transits, and a transit tracker | Feature-13, Feature-5 | Review of a recorded transit before designing tracking |
 | Leave out a fresh detector's first seconds when Monitoring starts without a Preview before it (on a recording, Feature-48's runs saved a clip in the first second) | Feature-48 | Whether it happens at the telescope, where Monitoring follows Preview |
-| Time-lapse: local de-warping and automatic PNG copies of stacks | Feature-18 | — |
+| Time-lapse: automatic PNG copies of stacks (local de-warping is now Feature-96) | Feature-18 | — |
 | More camera families | Project description, stage 12 | An observer with the hardware |
 
 ---
