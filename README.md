@@ -64,7 +64,9 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
   </tr>
 </table>
 
-**Articles:** [ScopeTrader article on SeleneWatch](https://scopetrader.com/lunar-impact-flash-monitor-selenewatch/) (21 December 2026)
+**Articles**
+
+- [ScopeTrader article on SeleneWatch](https://scopetrader.com/lunar-impact-flash-monitor-selenewatch/) (21 December 2026)
 
 ---
 
