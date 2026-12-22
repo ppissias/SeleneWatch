@@ -412,8 +412,12 @@ private:
     void onFlashSolveFinished(const FlashSolveOutcome& outcome);
     void onClipWritten(const ClipWriteResult& result);
     void onDetermineLunarCoordsClicked();
+    void onFlashesSkySolverFinished(const LunarView& lv);
+    void acceptFlashesLunarSolveResult(uint64_t gen, double baseDx, double baseDy,
+        std::chrono::system_clock::time_point refUtc, const LunarView& lv);
     void invalidateFlashesLunarSolve(const QString& reason, bool warnUser);
     void updateFlashesLunarCoordsUi();
+    void updateFlashesLunarOverlay(bool force = false);
     void flushImmediateCollabEpisode();
     void onPlaybackEnded();
     void onSourceFailed(const QString& message);
@@ -769,7 +773,20 @@ private:
     bool flashesSolveRunning_{false};
     std::atomic<uint64_t> flashesSolveGen_{0};
     uint64_t flashesSolveStabGen_{0};
+    LunarAtlasClient* flashesLunarClient_{nullptr};
+    struct PendingFlashesSkySolve
+    {
+        uint64_t gen{0};
+        double baseDx{0.0};
+        double baseDy{0.0};
+        std::chrono::system_clock::time_point refUtc{};
+    };
+    std::optional<PendingFlashesSkySolve> flashesPendingSkySolve_;
+    QString flashesSolveStatusText_;
     std::optional<LockedLunarSolve> flashesLockedSolve_;
+    bool flashesOverlayActive_{false};
+    double flashesOverlayDriftDx_{0.0};
+    double flashesOverlayDriftDy_{0.0};
     bool flashesSolveWasLost_{false};
     double flashesLastCumDx_{0.0};
     double flashesLastCumDy_{0.0};

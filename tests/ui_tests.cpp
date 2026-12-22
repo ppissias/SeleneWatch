@@ -7131,32 +7131,53 @@ void UiTest::determineLunarCoordsButtonVisibilityAndInitialState()
     QCoreApplication::processEvents();
 
     auto* btn = window.findChild<QPushButton*>("determineLunarCoordsButton");
+    auto* overlay = window.findChild<QCheckBox*>("showLunarCoordsOverlayCheck");
+    auto* solverCombo = window.findChild<QComboBox*>("flashesLunarSolverCombo");
     auto* status = window.findChild<QLabel*>("lunarCoordsStatusLabel");
-    QVERIFY(btn && status);
+    QVERIFY(btn && overlay && solverCombo && status);
     QVERIFY(!btn->toolTip().isEmpty());
     QVERIFY(!btn->whatsThis().isEmpty());
+    QVERIFY(!overlay->toolTip().isEmpty());
+    QVERIFY(!overlay->whatsThis().isEmpty());
+    QVERIFY(overlay->isChecked());
+    QCOMPARE(solverCombo->count(), 3);
+    QCOMPARE(solverCombo->currentData().toInt(), static_cast<int>(LunarAtlasSolverMode::LocalOffline));
+    QVERIFY(!solverCombo->toolTip().isEmpty());
+    QVERIFY(!solverCombo->whatsThis().isEmpty());
 
     chooseWatch(window, Watch::MoonFlashes);
     QCoreApplication::processEvents();
     QVERIFY(btn->isVisible());
+    QVERIFY(overlay->isVisible());
+    QVERIFY(solverCombo->isVisible());
     QVERIFY(status->isVisible());
     QVERIFY(!btn->isEnabled());
 
     chooseWatch(window, Watch::MoonShadows);
     QCoreApplication::processEvents();
     QVERIFY(!btn->isVisible());
+    QVERIFY(!overlay->isVisible());
+    QVERIFY(!solverCombo->isVisible());
     QVERIFY(!status->isVisible());
 
     chooseWatch(window, Watch::Sky);
     QCoreApplication::processEvents();
     QVERIFY(!btn->isVisible());
+    QVERIFY(!overlay->isVisible());
+    QVERIFY(!solverCombo->isVisible());
     QVERIFY(!status->isVisible());
 
     chooseWatch(window, Watch::MoonFlashes);
     QCoreApplication::processEvents();
     QVERIFY(btn->isVisible());
+    QVERIFY(overlay->isVisible());
+    QVERIFY(solverCombo->isVisible());
     QVERIFY(status->isVisible());
     QVERIFY(!btn->isEnabled());
+
+    solverCombo->setCurrentIndex(solverCombo->findData(static_cast<int>(LunarAtlasSolverMode::LocalWithSkySolverFallback)));
+    QCOMPARE(QSettings().value("flashes/lunarSolverMode").toInt(),
+        static_cast<int>(LunarAtlasSolverMode::LocalWithSkySolverFallback));
 }
 
 int main(int argc, char** argv)

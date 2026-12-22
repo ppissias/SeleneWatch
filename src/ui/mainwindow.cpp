@@ -1156,6 +1156,9 @@ void MainWindow::setupDetectionPanel()
     connect(detectionPanel_, &DetectionPanel::watchRequested, this, &MainWindow::onWatchRequested);
     connect(detectionPanel_, &DetectionPanel::watchTogetherRequested, this, &MainWindow::openCollabDialog);
     connect(detectionPanel_, &DetectionPanel::determineLunarCoordsRequested, this, &MainWindow::onDetermineLunarCoordsClicked);
+    connect(detectionPanel_, &DetectionPanel::showLunarCoordsOverlayChanged, this, [this](bool) {
+        updateFlashesLunarOverlay(true);
+    });
     flashesEpisodeTimer_ = new QTimer(this);
     flashesEpisodeTimer_->setSingleShot(true);
     connect(flashesEpisodeTimer_, &QTimer::timeout, this, &MainWindow::flushImmediateCollabEpisode);
@@ -1772,7 +1775,7 @@ void MainWindow::selectWorkspace(Workspace workspace)
     if (!tlActive && tlViewMode_ != TimelapseViewMode::Live)
         setTimelapseViewMode(TimelapseViewMode::Live);
     if (!atlasActive)
-        ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
+        updateFlashesLunarOverlay(true);
     else
         updateLunarAtlasOverlay(true);
     syncLunarAtlasPreviewMode();
@@ -1888,7 +1891,7 @@ void MainWindow::applyTarget()
         refreshWorkspaceVisuals();
     }
     if (workspace_ != Workspace::LunarAtlas)
-        ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
+        updateFlashesLunarOverlay(true);
     syncLunarAtlasPreviewMode();
     updateTimelapseWorkspaceUi();
     syncToolButtons();
@@ -2845,7 +2848,8 @@ void MainWindow::openPolarAlignment()
             updated.latitudeDeg = latitude;
             updated.longitudeDeg = longitude;
             QString error;
-            if (const auto map = loadHorizon(site_,error)) saveHorizon(updated,*map);
+            if (const auto map = loadHorizon(site_, error); map && !saveHorizon(updated, *map))
+                showMessage("Could not copy the saved horizon map to the updated site coordinates.", 6000);
             const auto clock = savedClockCheckSettings();
             applySite(updated,clock.ntpEnabled,clock.ntpServer);
             reopen = true;
@@ -5255,6 +5259,8 @@ void MainWindow::showLatestFrame()
             {
                 flashesLastCumDx_ = cumDx;
                 flashesLastCumDy_ = cumDy;
+                if (flashesLockedSolve_)
+                    updateFlashesLunarOverlay(false);
             }
             if ((flashesLockedSolve_ || flashesSolveCollecting_ || flashesSolveRunning_)
                 && (!stabEnabled || st == StabilizationState::LostFallback || st == StabilizationState::Off
@@ -5281,62 +5287,79 @@ void MainWindow::showLatestFrame()
                         const bool refTimeKnown = flashesSolveStacker_.referenceTimestampKnown();
                         MoonSolveStack stack = flashesSolveStacker_.finalize(/*includeGlareFlat=*/true);
                         const ObservingSite site = effectiveObservingSite();
-                        auto solver = lunarAtlasLocalSolver_;
-                        updateFlashesLunarCoordsUi();
-                        queueLunarAtlasJob([this, gen, baseDx, baseDy, refUtc, refTimeKnown, site, solver,
-                                            stack = std::move(stack)]() mutable {
-                            LunarView lv;
-                            if (solver && flashesSolveGen_.load(std::memory_order_acquire) == gen)
+                        const LunarAtlasSolverMode solverMode = detectionPanel_
+                            ? detectionPanel_->lunarCoordsSolverMode()
+                            : LunarAtlasSolverMode::LocalOffline;
+                        if (solverMode == LunarAtlasSolverMode::SkySolverOnline)
+                        {
+                            if (flashesLunarClient_)
                             {
-                                LocalLunarSolveOptions opts;
-                                opts.utc = refUtc;
-                                opts.timestampReliable = refTimeKnown && refUtc.time_since_epoch().count() != 0;
-                                opts.arcsecPerPixel = site.arcsecPerPixel();
-                                opts.observerLatDeg = site.latitudeDeg;
-                                opts.observerLonDeg = site.longitudeDeg;
-                                opts.allowHighResShaded = false;
-                                opts.allowAlbedoFallback = true;
-                                opts.allowBlindPhaseFallback = false;
-                                opts.activeGeneration = &flashesSolveGen_;
-                                opts.expectedGeneration = gen;
-                                lv = solver->solve(stack, opts);
-                            }
-                            QMetaObject::invokeMethod(this, [this, gen, baseDx, baseDy, refUtc, lv = std::move(lv)]() {
-                                if (flashesSolveGen_.load(std::memory_order_acquire) != gen) return;
-                                flashesSolveRunning_ = false;
-                                const StabilizationState cur = latestDetection_.stabilizationState;
-                                if (!session_->isRunning() || watch_ != Watch::MoonFlashes
-                                    || cur == StabilizationState::LostFallback || cur == StabilizationState::Off
-                                    || session_->stabilizerGeneration() != flashesSolveStabGen_)
-                                {
-                                    invalidateFlashesLunarSolve(
-                                        session_->stabilizerGeneration() != flashesSolveStabGen_
-                                            ? QStringLiteral("stabilization reset during solve")
-                                            : QStringLiteral("stabilization lost during solve"),
-                                        true);
-                                    return;
-                                }
-                                if (isAcceptableLunarSolution(lv))
-                                {
-                                    LockedLunarSolve locked{lv, baseDx, baseDy, refUtc};
-                                    flashesLockedSolve_ = locked;
-                                    flashesSolveWasLost_ = false;
-                                    flashesLastSolveNote_.clear();
-                                    session_->setLockedLunarSolve(locked);
-                                    const QString centerStr = lv.frameCenter
-                                        ? formatSelenographicCoord(*lv.frameCenter) : QStringLiteral("solved");
-                                    showMessage(QString("Lunar coordinates locked (%1, %2 km/px).").arg(centerStr).arg(lv.scaleKmPerPx, 0, 'f', 2), 6000);
-                                }
-                                else
-                                {
-                                    flashesLastSolveNote_ = lv.error.isEmpty()
-                                        ? QStringLiteral("No confident match — check focus/framing or enter focal length in Site settings.")
-                                        : lv.error;
-                                    showMessage("Could not determine lunar coordinates: " + flashesLastSolveNote_, 7000);
-                                }
+                                flashesSolveStatusText_ = QStringLiteral("Querying SkySolver (stacked earthshine)…");
+                                flashesPendingSkySolve_ = PendingFlashesSkySolve{gen, baseDx, baseDy, refUtc};
                                 updateFlashesLunarCoordsUi();
-                            }, Qt::QueuedConnection);
-                        });
+                                flashesLunarClient_->solve(stack, site.arcsecPerPixel(), /*preferEarthshineFlat=*/true);
+                            }
+                            else
+                            {
+                                LunarView err;
+                                err.error = QStringLiteral("SkySolver client is unavailable.");
+                                acceptFlashesLunarSolveResult(gen, baseDx, baseDy, refUtc, err);
+                            }
+                        }
+                        else
+                        {
+                            flashesSolveStatusText_ = QStringLiteral("Matching stacked frames against NASA LRO/LOLA maps…");
+                            auto solver = lunarAtlasLocalSolver_;
+                            updateFlashesLunarCoordsUi();
+                            queueLunarAtlasJob([this, gen, baseDx, baseDy, refUtc, refTimeKnown, site, solverMode, solver,
+                                                stack = std::move(stack)]() mutable {
+                                LunarView lv;
+                                if (solver && flashesSolveGen_.load(std::memory_order_acquire) == gen)
+                                {
+                                    LocalLunarSolveOptions opts;
+                                    opts.utc = refUtc;
+                                    opts.timestampReliable = refTimeKnown && refUtc.time_since_epoch().count() != 0;
+                                    opts.arcsecPerPixel = site.arcsecPerPixel();
+                                    opts.observerLatDeg = site.latitudeDeg;
+                                    opts.observerLonDeg = site.longitudeDeg;
+                                    opts.allowHighResShaded = false;
+                                    opts.allowAlbedoFallback = true;
+                                    opts.allowBlindPhaseFallback = false;
+                                    opts.activeGeneration = &flashesSolveGen_;
+                                    opts.expectedGeneration = gen;
+                                    lv = solver->solve(stack, opts);
+                                }
+                                QMetaObject::invokeMethod(this, [this, gen, baseDx, baseDy, refUtc, site, solverMode,
+                                                                 stack = std::move(stack), lv = std::move(lv)]() mutable {
+                                    if (flashesSolveGen_.load(std::memory_order_acquire) != gen) return;
+                                    const StabilizationState cur = latestDetection_.stabilizationState;
+                                    if (!session_->isRunning() || watch_ != Watch::MoonFlashes
+                                        || cur == StabilizationState::LostFallback || cur == StabilizationState::Off
+                                        || session_->stabilizerGeneration() != flashesSolveStabGen_)
+                                    {
+                                        invalidateFlashesLunarSolve(
+                                            session_->stabilizerGeneration() != flashesSolveStabGen_
+                                                ? QStringLiteral("stabilization reset during solve")
+                                                : QStringLiteral("stabilization lost during solve"),
+                                            true);
+                                        return;
+                                    }
+                                    if (isAcceptableLunarSolution(lv) || solverMode == LunarAtlasSolverMode::LocalOffline
+                                        || !flashesLunarClient_)
+                                    {
+                                        acceptFlashesLunarSolveResult(gen, baseDx, baseDy, refUtc, lv);
+                                    }
+                                    else
+                                    {
+                                        flashesSolveRunning_ = true;
+                                        flashesSolveStatusText_ = QStringLiteral("Local match unclear — falling back to SkySolver…");
+                                        flashesPendingSkySolve_ = PendingFlashesSkySolve{gen, baseDx, baseDy, refUtc};
+                                        updateFlashesLunarCoordsUi();
+                                        flashesLunarClient_->solve(stack, site.arcsecPerPixel(), /*preferEarthshineFlat=*/true);
+                                    }
+                                }, Qt::QueuedConnection);
+                            });
+                        }
                     }
                     else if (flashesSolveStacker_.count() % 10 == 0 || flashesSolveStacker_.count() == 1)
                     {
@@ -5511,14 +5534,69 @@ void MainWindow::onDetermineLunarCoordsClicked()
     updateFlashesLunarCoordsUi();
 }
 
+void MainWindow::onFlashesSkySolverFinished(const LunarView& lv)
+{
+    if (!flashesPendingSkySolve_) return;
+    const PendingFlashesSkySolve pending = *flashesPendingSkySolve_;
+    flashesPendingSkySolve_.reset();
+    if (pending.gen != flashesSolveGen_.load(std::memory_order_acquire)) return;
+    acceptFlashesLunarSolveResult(pending.gen, pending.baseDx, pending.baseDy, pending.refUtc, lv);
+}
+
+void MainWindow::acceptFlashesLunarSolveResult(uint64_t gen, double baseDx, double baseDy,
+    std::chrono::system_clock::time_point refUtc, const LunarView& lv)
+{
+    if (gen != flashesSolveGen_.load(std::memory_order_acquire)) return;
+    const StabilizationState cur = latestDetection_.stabilizationState;
+    if (!session_->isRunning() || watch_ != Watch::MoonFlashes
+        || cur == StabilizationState::LostFallback || cur == StabilizationState::Off
+        || session_->stabilizerGeneration() != flashesSolveStabGen_)
+    {
+        invalidateFlashesLunarSolve(
+            session_->stabilizerGeneration() != flashesSolveStabGen_
+                ? QStringLiteral("stabilization reset during solve")
+                : QStringLiteral("stabilization lost during solve"),
+            true);
+        return;
+    }
+
+    flashesSolveRunning_ = false;
+    flashesSolveStatusText_.clear();
+    if (isAcceptableLunarSolution(lv))
+    {
+        LockedLunarSolve locked{lv, baseDx, baseDy, refUtc};
+        flashesLockedSolve_ = locked;
+        flashesSolveWasLost_ = false;
+        flashesLastSolveNote_.clear();
+        session_->setLockedLunarSolve(locked);
+        updateFlashesLunarOverlay(true);
+        const QString centerStr = lv.frameCenter
+            ? formatSelenographicCoord(*lv.frameCenter) : QStringLiteral("solved");
+        showMessage(QString("Lunar coordinates locked (%1 · %2, %3 km/px).")
+            .arg(lv.solverShortName(), centerStr).arg(lv.scaleKmPerPx, 0, 'f', 2), 6000);
+    }
+    else
+    {
+        flashesLastSolveNote_ = lv.error.isEmpty()
+            ? QStringLiteral("No confident match — check focus/framing or enter focal length in Site settings.")
+            : lv.error;
+        showMessage("Could not determine lunar coordinates: " + flashesLastSolveNote_, 7000);
+    }
+    updateFlashesLunarCoordsUi();
+}
+
 void MainWindow::invalidateFlashesLunarSolve(const QString& reason, bool warnUser)
 {
     const bool hadActive = flashesLockedSolve_.has_value() || flashesSolveCollecting_ || flashesSolveRunning_;
     ++flashesSolveGen_;
     flashesSolveCollecting_ = false;
     flashesSolveRunning_ = false;
+    flashesPendingSkySolve_.reset();
+    flashesSolveStatusText_.clear();
+    if (flashesLunarClient_) flashesLunarClient_->cancel();
     flashesSolveStacker_.reset(120);
     flashesLockedSolve_.reset();
+    updateFlashesLunarOverlay(true);
     if (flashesEpisodeTimer_) flashesEpisodeTimer_->stop();
     flashesEpisode_ = {};
     if (session_) session_->setLockedLunarSolve(std::nullopt);
@@ -5554,7 +5632,9 @@ void MainWindow::updateFlashesLunarCoordsUi()
     else if (flashesSolveRunning_)
     {
         btnText = QStringLiteral("Solving…");
-        statusText = QStringLiteral("Matching stacked frames against NASA LRO/LOLA maps…");
+        statusText = !flashesSolveStatusText_.isEmpty()
+            ? flashesSolveStatusText_
+            : QStringLiteral("Matching stacked frames against NASA LRO/LOLA maps…");
         tone = 1;
     }
     else if (flashesLockedSolve_)
@@ -5564,9 +5644,11 @@ void MainWindow::updateFlashesLunarCoordsUi()
             flashesLastCumDy_ - flashesLockedSolve_->baseSensorDy);
         const QString centerStr = flashesLockedSolve_->view.frameCenter
             ? formatSelenographicCoord(*flashesLockedSolve_->view.frameCenter) : QStringLiteral("locked");
-        btnText = QStringLiteral("Re-determine Lunar Coordinates");
-        statusText = QStringLiteral("Locked (%1 · %2 km/px · drift %3 px)")
-            .arg(centerStr).arg(flashesLockedSolve_->view.scaleKmPerPx, 0, 'f', 2).arg(driftPx, 0, 'f', 1);
+        btnText = QStringLiteral("Re-determine Coordinates");
+        statusText = QStringLiteral("Locked (%1 · %2 · %3 km/px · drift %4 px)")
+            .arg(flashesLockedSolve_->view.solverShortName(), centerStr)
+            .arg(flashesLockedSolve_->view.scaleKmPerPx, 0, 'f', 2)
+            .arg(driftPx, 0, 'f', 1);
         tone = 2;
         if (collabDialog_)
             collabDialog_->setLunarCoordsLockStatus(true, statusText + QStringLiteral(" — instant full reports active"));
@@ -5607,6 +5689,50 @@ void MainWindow::updateFlashesLunarCoordsUi()
     }
 
     detectionPanel_->setLunarCoordsState(btnEnabled, btnText, statusText, tone);
+}
+
+void MainWindow::updateFlashesLunarOverlay(bool force)
+{
+    const bool show = workspace_ == Workspace::Flashes && watch_ == Watch::MoonFlashes
+        && flashesLockedSolve_.has_value() && flashesLockedSolve_->view.valid
+        && detectionPanel_ && detectionPanel_->showLunarCoordsOverlay()
+        && lastFrameWidth_ > 0 && lastFrameHeight_ > 0
+        && tlViewMode_ == TimelapseViewMode::Live;
+    if (!show)
+    {
+        if (workspace_ != Workspace::LunarAtlas && (flashesOverlayActive_ || force))
+        {
+            ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
+            flashesOverlayActive_ = false;
+        }
+        return;
+    }
+
+    const double dx = flashesLastCumDx_ - flashesLockedSolve_->baseSensorDx;
+    const double dy = flashesLastCumDy_ - flashesLockedSolve_->baseSensorDy;
+    if (!force && flashesOverlayActive_
+        && std::hypot(dx - flashesOverlayDriftDx_, dy - flashesOverlayDriftDy_) < 0.35)
+    {
+        return;
+    }
+
+    LunarAtlasOverlay overlay;
+    overlay.view = flashesLockedSolve_->view;
+    overlay.shiftDx = dx;
+    overlay.shiftDy = dy;
+    overlay.filter.showCraters = true;
+    overlay.filter.showMaria = true;
+    overlay.filter.showMountainsAndValleys = false;
+    overlay.filter.showLandingSites = false;
+    overlay.filter.showGrid = true;
+    overlay.filter.showCraterRings = true;
+    overlay.filter.showLimb = true;
+    overlay.features = projectVisibleLunarFeatures(
+        overlay.view, lastFrameWidth_, lastFrameHeight_, overlay.filter, dx, dy, 28);
+    flashesOverlayDriftDx_ = dx;
+    flashesOverlayDriftDy_ = dy;
+    flashesOverlayActive_ = true;
+    ui_->previewWidget->setLunarAtlasOverlay(std::move(overlay));
 }
 
 void MainWindow::onSaveNowClicked()

@@ -2,6 +2,7 @@
 
 #include "core/capture_settings.h"
 #include "detection/detection_result.h"
+#include "display/lunar_atlas.h"
 #include "settings/watch_settings.h"
 
 #include <QtCore/QRect>
@@ -83,6 +84,9 @@ public:
     [[nodiscard]] WatchTimelapse watchTimelapse() const;
     void setWatchTimelapse(const WatchTimelapse& timelapse);
     void setWatchTimelapseEditable(bool editable);
+    [[nodiscard]] bool showLunarCoordsOverlay() const;
+    [[nodiscard]] LunarAtlasSolverMode lunarCoordsSolverMode() const;
+    void setLunarCoordsSolverMode(LunarAtlasSolverMode mode);
 
     // Named detection profiles (saved per target; Sky horizon mask is optional).
     void reloadProfiles();
@@ -103,6 +107,8 @@ signals:
     void watchTogetherRequested();
     // Request a deep stabilized offline lunar plate solve ("before solve") in Flashes mode.
     void determineLunarCoordsRequested();
+    // Toggle the visual-confirmation lunar coordinate overlay on the Flashes preview.
+    void showLunarCoordsOverlayChanged(bool visible);
 
 private:
     void showWatchedChange();
@@ -120,6 +126,8 @@ private:
     bool collabActive_{false};
     QWidget* lunarCoordsRow_{nullptr};
     QPushButton* determineLunarCoordsButton_{nullptr};
+    QCheckBox* showLunarCoordsOverlayCheck_{nullptr};
+    QComboBox* lunarCoordsSolverCombo_{nullptr};
     QLabel* lunarCoordsStatus_{nullptr};
     int lunarCoordsTone_{0};
     bool lunarCoordsBtnEnabled_{false};

@@ -10,6 +10,7 @@
 #include "sky/sky_exposure.h"
 #include "detection/target_defaults.h"
 
+#include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QStringList>
 #include <QtGui/QPainter>
@@ -445,7 +446,46 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     connect(determineLunarCoordsButton_, &QPushButton::clicked, this, &DetectionPanel::determineLunarCoordsRequested);
     lcBtnRow->addWidget(determineLunarCoordsButton_, 1);
     lcBtnRow->addWidget(makeHelpIcon(determineLunarCoordsButton_, lunarCoordsRow_));
+    showLunarCoordsOverlayCheck_ = new QCheckBox("Overlay", lunarCoordsRow_);
+    showLunarCoordsOverlayCheck_->setObjectName("showLunarCoordsOverlayCheck");
+    showLunarCoordsOverlayCheck_->setChecked(true);
+    const QString overlayTip =
+        "Show or hide the fitted lunar limb, 15° selenographic grid, and major named craters/maria over the "
+        "Flashes preview to visually confirm the locked lunar coordinates. Tracks live drift and stabilized "
+        "view automatically without altering raw saved frames.";
+    showLunarCoordsOverlayCheck_->setToolTip(overlayTip);
+    showLunarCoordsOverlayCheck_->setWhatsThis(overlayTip);
+    connect(showLunarCoordsOverlayCheck_, &QCheckBox::toggled, this, &DetectionPanel::showLunarCoordsOverlayChanged);
+    lcBtnRow->addWidget(showLunarCoordsOverlayCheck_);
     lcOuter->addLayout(lcBtnRow);
+    auto* lcSolverRow = new QHBoxLayout;
+    lcSolverRow->setContentsMargins(0, 0, 0, 0);
+    lcSolverRow->setSpacing(4);
+    auto* solverLbl = new QLabel("Solver:", lunarCoordsRow_);
+    lunarCoordsSolverCombo_ = new QComboBox(lunarCoordsRow_);
+    lunarCoordsSolverCombo_->setObjectName("flashesLunarSolverCombo");
+    lunarCoordsSolverCombo_->addItem("Local only", static_cast<int>(LunarAtlasSolverMode::LocalOffline));
+    lunarCoordsSolverCombo_->addItem("Local -> SkySolver fallback", static_cast<int>(LunarAtlasSolverMode::LocalWithSkySolverFallback));
+    lunarCoordsSolverCombo_->addItem("SkySolver only", static_cast<int>(LunarAtlasSolverMode::SkySolverOnline));
+    const QString solverTip =
+        "Choose how Determine Lunar Coordinates solves the stacked frames:\n"
+        "- Local only: matches offline against bundled NASA LRO/LOLA maps (default; nothing leaves this computer).\n"
+        "- Local -> SkySolver fallback: tries the local offline solver first, then sends only the stretched stacked JPEG to skysolver.app if needed.\n"
+        "- SkySolver only: sends only the stretched stacked JPEG directly to skysolver.app/api/v1/solve/moon.\n"
+        "Raw video frames are never uploaded.";
+    lunarCoordsSolverCombo_->setToolTip(solverTip);
+    lunarCoordsSolverCombo_->setWhatsThis(solverTip);
+    const int savedFlashesSolver = QSettings().value(
+        "flashes/lunarSolverMode", static_cast<int>(LunarAtlasSolverMode::LocalOffline)).toInt();
+    const int savedFlashesIdx = lunarCoordsSolverCombo_->findData(savedFlashesSolver);
+    lunarCoordsSolverCombo_->setCurrentIndex(savedFlashesIdx >= 0 ? savedFlashesIdx : 0);
+    connect(lunarCoordsSolverCombo_, &QComboBox::currentIndexChanged, this, [this](int) {
+        QSettings().setValue("flashes/lunarSolverMode", static_cast<int>(lunarCoordsSolverMode()));
+    });
+    lcSolverRow->addWidget(solverLbl);
+    lcSolverRow->addWidget(lunarCoordsSolverCombo_, 1);
+    lcSolverRow->addWidget(makeHelpIcon(lunarCoordsSolverCombo_, lunarCoordsRow_));
+    lcOuter->addLayout(lcSolverRow);
     lunarCoordsStatus_ = new QLabel("Lunar coordinates: not solved (enable stabilization & lock first)", lunarCoordsRow_);
     lunarCoordsStatus_->setObjectName("lunarCoordsStatusLabel");
     lunarCoordsStatus_->setWordWrap(true);
@@ -1655,6 +1695,27 @@ void DetectionPanel::setCollabStatus(const QString& text, bool active)
         collabButton_->setText(text.isEmpty() ? QStringLiteral("Watch together…") : text);
         refreshTheme();
     }
+}
+
+bool DetectionPanel::showLunarCoordsOverlay() const
+{
+    return showLunarCoordsOverlayCheck_ && showLunarCoordsOverlayCheck_->isChecked();
+}
+
+LunarAtlasSolverMode DetectionPanel::lunarCoordsSolverMode() const
+{
+    if (!lunarCoordsSolverCombo_)
+        return LunarAtlasSolverMode::LocalOffline;
+    return static_cast<LunarAtlasSolverMode>(lunarCoordsSolverCombo_->currentData().toInt());
+}
+
+void DetectionPanel::setLunarCoordsSolverMode(LunarAtlasSolverMode mode)
+{
+    if (!lunarCoordsSolverCombo_)
+        return;
+    const int idx = lunarCoordsSolverCombo_->findData(static_cast<int>(mode));
+    if (idx >= 0)
+        lunarCoordsSolverCombo_->setCurrentIndex(idx);
 }
 
 void DetectionPanel::setLunarCoordsState(bool buttonEnabled, const QString& buttonText,

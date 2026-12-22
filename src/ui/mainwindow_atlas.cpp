@@ -51,6 +51,7 @@ void MainWindow::setupLunarAtlasPanel()
         viewMenu_->addAction(lunarAtlasDock_->toggleViewAction());
 
     lunarAtlasClient_ = new LunarAtlasClient(this);
+    lunarAtlasClient_->setObjectName("lunarAtlasClient");
     lunarAtlasLocalSolver_ = std::make_shared<LocalLunarSolver>();
     if (session_)
         session_->setLocalLunarSolver(lunarAtlasLocalSolver_);
@@ -116,6 +117,18 @@ void MainWindow::setupLunarAtlasPanel()
             lunarAtlasPanel_->setStatus("Solving…", status);
     });
     connect(lunarAtlasClient_, &LunarAtlasClient::solveFinished, this, &MainWindow::onLunarAtlasSolveFinished);
+    // Separate client for Flashes "Determine Lunar Coordinates" (created after
+    // lunarAtlasClient_ so existing findChild<LunarAtlasClient*>() tests stay bound to Atlas).
+    flashesLunarClient_ = new LunarAtlasClient(this);
+    flashesLunarClient_->setObjectName("flashesLunarClient");
+    connect(flashesLunarClient_, &LunarAtlasClient::solveStatusChanged, this, [this](const QString& status) {
+        if (flashesSolveRunning_ && flashesPendingSkySolve_)
+        {
+            flashesSolveStatusText_ = status;
+            updateFlashesLunarCoordsUi();
+        }
+    });
+    connect(flashesLunarClient_, &LunarAtlasClient::solveFinished, this, &MainWindow::onFlashesSkySolverFinished);
     ui_->previewWidget->installEventFilter(this);
     connect(ui_->previewWidget, &PreviewWidget::cursorFrameMoved, this, &MainWindow::onLunarAtlasCursorMoved);
     connect(ui_->previewWidget, &PreviewWidget::atlasFeatureHovered, this, &MainWindow::onLunarAtlasFeatureHovered);
@@ -393,7 +406,8 @@ void MainWindow::clearLunarAtlas(bool keepOverlay)
         lunarAtlasLastCursorFramePos_.reset();
         if (lunarAtlasPopup_)
             lunarAtlasPopup_->hide();
-        ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
+        if (workspace_ == Workspace::LunarAtlas)
+            ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
         if (lunarAtlasPanel_)
         {
             lunarAtlasPanel_->setStatus(lunarAtlasImage_ ? "Image ready" : "Open a Moon image or start preview.");
@@ -845,7 +859,8 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
         lunarAtlasHoveredIndex_ = -1;
         if (lunarAtlasPopup_)
             lunarAtlasPopup_->hide();
-        ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
+        if (workspace_ == Workspace::LunarAtlas)
+            ui_->previewWidget->setLunarAtlasOverlay(std::nullopt);
         if (lunarAtlasPanel_)
         {
             lunarAtlasPanel_->setStatus("View changed while solving",
@@ -902,9 +917,10 @@ void MainWindow::onLunarAtlasSolveFinished(const LunarView& view)
 
 void MainWindow::updateLunarAtlasOverlay(bool rebuildFeatureList)
 {
+    if (workspace_ != Workspace::LunarAtlas)
+        return;
     const QSize size = lunarAtlasImage_ ? lunarAtlasImage_->pixels.size() : QSize(lastFrameWidth_, lastFrameHeight_);
-    if (workspace_ != Workspace::LunarAtlas || lunarAtlasOverlayHidden_
-        || !lunarAtlasView_ || !lunarAtlasView_->valid || size.isEmpty())
+    if (lunarAtlasOverlayHidden_ || !lunarAtlasView_ || !lunarAtlasView_->valid || size.isEmpty())
     {
         if (lunarAtlasPopup_)
             lunarAtlasPopup_->hide();

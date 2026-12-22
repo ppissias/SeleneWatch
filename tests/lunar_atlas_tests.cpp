@@ -151,6 +151,7 @@ public:
 
     int requests{0};
     QString lastUserAgent;
+    std::vector<QByteArray> requestBodies;
 
 protected:
     QNetworkReply* createRequest(Operation op, const QNetworkRequest& req, QIODevice* outgoingData) override
@@ -158,7 +159,7 @@ protected:
         Q_UNUSED(op);
         lastUserAgent = req.header(QNetworkRequest::UserAgentHeader).toString();
         if (outgoingData)
-            (void)outgoingData->readAll();
+            requestBodies.push_back(outgoingData->readAll());
         const Response resp = requests < static_cast<int>(responses_.size())
             ? responses_[static_cast<size_t>(requests)]
             : Response{QByteArray("{\"solved\":false,\"error\":\"none\"}"), 200, {}};
@@ -588,6 +589,30 @@ private slots:
         QVERIFY(net.lastUserAgent.startsWith("SeleneWatch/"));
         QVERIFY(finishedView.valid && finishedView.solved);
         QCOMPARE(finishedView.variant, QString("clahe"));
+
+        // Verify preferEarthshineFlat sends flatJpegB64 first, then falls back to claheJpegB64.
+        FakeSkySolverNetwork flatNet({kUnsolvedMoonJson, kSolvedMoonJson});
+        LunarAtlasClient flatClient(nullptr, &flatNet);
+        LunarView flatView;
+        int flatDone = 0;
+        connect(&flatClient, &LunarAtlasClient::solveFinished, this, [&](const LunarView& v) {
+            flatView = v;
+            ++flatDone;
+        });
+        MoonSolveStack flatStack;
+        flatStack.width = flatStack.nativeWidth = 1080;
+        flatStack.height = flatStack.nativeHeight = 1280;
+        flatStack.naturalJpegB64 = "TkFUVVJBTA==";
+        flatStack.claheJpegB64 = "Q0xBSEU=";
+        flatStack.flatJpegB64 = "RkxBVA==";
+        flatClient.solve(flatStack, std::nullopt, /*preferEarthshineFlat=*/true);
+        QTRY_COMPARE_WITH_TIMEOUT(flatDone, 1, 3000);
+        QCOMPARE(flatNet.requests, 2);
+        QVERIFY(flatNet.requestBodies.size() == 2);
+        QVERIFY(flatNet.requestBodies[0].contains("RkxBVA=="));
+        QVERIFY(flatNet.requestBodies[1].contains("Q0xBSEU="));
+        QVERIFY(flatView.valid && flatView.solved);
+        QCOMPARE(flatView.variant, QString("clahe"));
 
         // Offscreen UI smoke test: panel + PreviewWidget painting overlay with zero crashes.
         LunarAtlasPanel panel;

@@ -34,8 +34,10 @@ public:
 
     // Starts an asynchronous Moon plate solve on stack. Cancels any in-flight
     // request first. Expected optics scale (optional) is used to decide whether
-    // to fall back from natural stretch to CLAHE.
-    void solve(const MoonSolveStack& stack, std::optional<double> arcsecPerPixel = std::nullopt);
+    // to fall back between stretch variants. When preferEarthshineFlat is true,
+    // starts with the glare-flattened earthshine JPEG before CLAHE/natural.
+    void solve(const MoonSolveStack& stack, std::optional<double> arcsecPerPixel = std::nullopt,
+        bool preferEarthshineFlat = false);
 
     // Aborts any active network request without emitting solveFinished.
     void cancel();
@@ -62,6 +64,8 @@ private:
     std::optional<double> pendingArcsecPerPx_;
     LunarView firstAttempt_;
     bool tryingFallback_{false};
+    QByteArray fallbackJpegB64_;
+    QString fallbackVariant_;
     int maxRequestsPerWindow_{kDefaultMaxRequestsPerWindow};
     std::chrono::milliseconds rateWindow_{std::chrono::seconds(kDefaultWindowSeconds)};
     mutable std::deque<std::chrono::steady_clock::time_point> requestTimes_;

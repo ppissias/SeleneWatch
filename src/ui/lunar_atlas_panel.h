@@ -23,14 +23,6 @@ class QPushButton;
 class QToolButton;
 class ModeHeaderBadge;
 
-// Solver backend choice for the Lunar Atlas workspace.
-enum class LunarAtlasSolverMode
-{
-    LocalOffline,
-    LocalWithSkySolverFallback,
-    SkySolverOnline
-};
-
 // Complete inspection payload for a selected lunar feature, combining catalog
 // attributes, live plate-solve geometry/solar angles, neighboring catalog
 // features, and local NASA LRO/LOLA topography and shaded imagery.

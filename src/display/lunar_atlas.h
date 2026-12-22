@@ -30,6 +30,14 @@ enum class LunarFeatureKind
     LandingSite
 };
 
+// Solver backend choice shared by Lunar Atlas and Flashes coordinate solving.
+enum class LunarAtlasSolverMode
+{
+    LocalOffline,
+    LocalWithSkySolverFallback,
+    SkySolverOnline
+};
+
 // One public-domain IAU/USGS lunar feature or historic landing site.
 struct LunarFeature
 {

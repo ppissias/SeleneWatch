@@ -1067,7 +1067,7 @@ void PreviewWidget::mouseMoveEvent(QMouseEvent* event)
         }
         return;
     }
-    if (lunarAtlasOverlay_ && lunarAtlasOverlay_->view.valid)
+    if (atlasInspectMode_ && lunarAtlasOverlay_ && lunarAtlasOverlay_->view.valid)
     {
         const int hit = hitTestAtlasFeatureAtWidgetPos(event->position());
         const bool overFeature = (hit >= 0);

@@ -39,9 +39,12 @@ void LunarAtlasClient::cancel()
     }
     tryingFallback_ = false;
     firstAttempt_ = {};
+    fallbackJpegB64_.clear();
+    fallbackVariant_.clear();
 }
 
-void LunarAtlasClient::solve(const MoonSolveStack& stack, std::optional<double> arcsecPerPixel)
+void LunarAtlasClient::solve(const MoonSolveStack& stack, std::optional<double> arcsecPerPixel,
+    bool preferEarthshineFlat)
 {
     cancel();
     pendingStack_ = stack;
@@ -49,14 +52,63 @@ void LunarAtlasClient::solve(const MoonSolveStack& stack, std::optional<double> 
     firstAttempt_ = {};
     tryingFallback_ = false;
 
-    if (!stack.naturalJpegB64.isEmpty())
+    QByteArray primaryJpeg;
+    QString primaryVariant;
+    if (preferEarthshineFlat)
     {
-        submitAttempt(stack.naturalJpegB64, QStringLiteral("natural"));
+        if (!stack.flatJpegB64.isEmpty())
+        {
+            primaryJpeg = stack.flatJpegB64;
+            primaryVariant = QStringLiteral("flat");
+            if (!stack.claheJpegB64.isEmpty())
+            {
+                fallbackJpegB64_ = stack.claheJpegB64;
+                fallbackVariant_ = QStringLiteral("clahe");
+            }
+            else if (!stack.naturalJpegB64.isEmpty())
+            {
+                fallbackJpegB64_ = stack.naturalJpegB64;
+                fallbackVariant_ = QStringLiteral("natural");
+            }
+        }
+        else if (!stack.claheJpegB64.isEmpty())
+        {
+            primaryJpeg = stack.claheJpegB64;
+            primaryVariant = QStringLiteral("clahe");
+            if (!stack.naturalJpegB64.isEmpty())
+            {
+                fallbackJpegB64_ = stack.naturalJpegB64;
+                fallbackVariant_ = QStringLiteral("natural");
+            }
+        }
+        else if (!stack.naturalJpegB64.isEmpty())
+        {
+            primaryJpeg = stack.naturalJpegB64;
+            primaryVariant = QStringLiteral("natural");
+        }
     }
-    else if (!stack.claheJpegB64.isEmpty())
+    else
     {
-        tryingFallback_ = true;
-        submitAttempt(stack.claheJpegB64, QStringLiteral("clahe"));
+        if (!stack.naturalJpegB64.isEmpty())
+        {
+            primaryJpeg = stack.naturalJpegB64;
+            primaryVariant = QStringLiteral("natural");
+            if (!stack.claheJpegB64.isEmpty())
+            {
+                fallbackJpegB64_ = stack.claheJpegB64;
+                fallbackVariant_ = QStringLiteral("clahe");
+            }
+        }
+        else if (!stack.claheJpegB64.isEmpty())
+        {
+            primaryJpeg = stack.claheJpegB64;
+            primaryVariant = QStringLiteral("clahe");
+        }
+    }
+
+    if (!primaryJpeg.isEmpty())
+    {
+        submitAttempt(primaryJpeg, primaryVariant);
     }
     else
     {
@@ -116,9 +168,18 @@ void LunarAtlasClient::submitAttempt(const QByteArray& jpegB64, const QString& v
 
     requestTimes_.push_back(std::chrono::steady_clock::now());
 
-    emit solveStatusChanged(variant == QStringLiteral("natural")
-        ? QStringLiteral("Querying SkySolver (stacked Moon)…")
-        : QStringLiteral("Retrying SkySolver (enhanced earthshine)…"));
+    QString statusMsg;
+    if (variant == QStringLiteral("flat"))
+        statusMsg = QStringLiteral("Querying SkySolver (glare-flattened earthshine)…");
+    else if (variant == QStringLiteral("natural"))
+        statusMsg = tryingFallback_
+            ? QStringLiteral("Retrying SkySolver (stacked Moon)…")
+            : QStringLiteral("Querying SkySolver (stacked Moon)…");
+    else
+        statusMsg = tryingFallback_
+            ? QStringLiteral("Retrying SkySolver (enhanced earthshine)…")
+            : QStringLiteral("Querying SkySolver (enhanced earthshine)…");
+    emit solveStatusChanged(statusMsg);
 
     QNetworkRequest request(solveMoonUrl());
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
@@ -192,11 +253,11 @@ void LunarAtlasClient::onReplyFinished(QNetworkReply* reply, const QString& vari
     const bool scaleOk = result.scaleConsistentWith(pendingArcsecPerPx_);
     const bool strongSolve = result.valid && result.solved && scaleOk;
 
-    if (!tryingFallback_ && !strongSolve && !pendingStack_.claheJpegB64.isEmpty())
+    if (!tryingFallback_ && !strongSolve && !fallbackJpegB64_.isEmpty())
     {
         firstAttempt_ = result;
         tryingFallback_ = true;
-        submitAttempt(pendingStack_.claheJpegB64, QStringLiteral("clahe"));
+        submitAttempt(fallbackJpegB64_, fallbackVariant_);
         return;
     }
 
