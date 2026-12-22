@@ -54,7 +54,7 @@ find_package(cfitsio CONFIG REQUIRED)
 add_library(selenewatch_core STATIC
     src/core/frame_pool.cpp src/core/memory_budget.cpp
     src/display/preview_image.cpp src/display/lunar_atlas.cpp src/display/local_lunar_solver.cpp
-    src/detection/flash_detector.cpp src/detection/flash_match.cpp src/detection/shadow_motion.cpp src/detection/detection_mask.cpp src/detection/lunar_limb.cpp
+    src/detection/flash_detector.cpp src/detection/flash_match.cpp src/detection/flash_spot_fit.h src/detection/shadow_motion.cpp src/detection/detection_mask.cpp src/detection/lunar_limb.cpp
     src/sources/fine_sleep.cpp src/sources/synthetic_scene.cpp
     src/sources/synthetic_frame_source.cpp src/sources/recording_source.cpp
     src/cameras/zwo_source.cpp src/cameras/zwo_sdk.cpp src/cameras/qhy_source.cpp src/cameras/qhy_sdk.cpp src/cameras/vendor_runtime.cpp
@@ -66,6 +66,8 @@ add_library(selenewatch_core STATIC
     src/recording/metadata_text.cpp src/recording/output_paths.cpp src/recording/batch_summary.cpp src/recording/nightly_report.cpp src/recording/report_cards.cpp src/recording/ffmpeg_video.cpp
     src/recording/flash_photometry.cpp src/recording/flash_neighbours.cpp src/recording/flash_light_curve.cpp
     src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp src/recording/spot_checks.cpp
+    src/recording/collab_hold_store.h src/recording/collab_hold_store.cpp
+    src/recording/collab_recovery_checker.h src/recording/collab_recovery_checker.cpp
     src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp src/sky/point_spread.cpp
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp

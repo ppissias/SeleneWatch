@@ -448,13 +448,24 @@ void CollabClient::connectStation(const QString& baseUrl, const QString& station
     fetchSnapshot(true);
 }
 
+void CollabClient::setAcceptsNotices(bool accepts)
+{
+    const bool prev = acceptsNoticesOverride_.value_or(role_ == CollabRole::Recover);
+    acceptsNoticesOverride_ = accepts;
+    if (isLive() && !isHost_ && prev != accepts)
+        sendPresence();
+}
+
 void CollabClient::sendPresence(const QString& status)
 {
     if (isHost_ || bearerToken_.isEmpty()) return;
     const quint64 gen = sessionGen_;
+    const bool accepts = acceptsNoticesOverride_.has_value()
+        ? (*acceptsNoticesOverride_ && role_ == CollabRole::Recover)
+        : (role_ == CollabRole::Recover);
     QJsonObject payload{
         {QStringLiteral("status"), status},
-        {QStringLiteral("accepts_notices"), role_ == CollabRole::Recover},
+        {QStringLiteral("accepts_notices"), accepts},
         {QStringLiteral("aperture_mm"), apertureMm_},
     };
     QNetworkReply* reply = nam_.put(makeRequest(QStringLiteral("/v1/presence"), bearerToken_, 6000),
@@ -792,6 +803,8 @@ void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
             }), state_.activeNotices.end());
         pushActivity(QStringLiteral("notice"), who,
             QStringLiteral("Cancelled notice %1 (%2)").arg(obsId, reason));
+        if (env.stationId != stationId_)
+            emit remoteNoticeCancelled(env.stationId, obsId);
         return;
     }
 

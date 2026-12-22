@@ -1,6 +1,8 @@
 #include "collab/collab_client.h"
 #include "collab/collab_process.h"
 #include "collab/collab_types.h"
+#include "recording/collab_hold_store.h"
+#include "recording/collab_recovery_checker.h"
 #include "recording/nightly_report.h"
 #include "ui/collab_dialog.h"
 #include "ui/collab_moon_map.h"
@@ -22,6 +24,7 @@
 #include <QtWidgets/QTabWidget>
 
 #include <cmath>
+#include <random>
 
 // Feature-93 tests covering JSON codecs, event confirmation tiers (Rule 4
 // self-check exclusion), real SeleneWatchServer.exe + CollabClient host/client
@@ -37,6 +40,7 @@ private slots:
     void liveTestFleetAndDialogMoonMap();
     void immediateFlashReportConfirmsWithoutNotice();
     void hostAndClientLoggingAndReportGeneration();
+    void diskHoldAndRecoveryCheckPipeline();
     void captureGuiGallery();
 };
 
@@ -437,23 +441,26 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
     });
 
     const QString url = dialog.serverProcess()->localUrl();
-    QString invLocal, invBeta;
+    QString invLocal, invBeta, invGamma;
     dialog.hostClient()->createInvite(30, QStringLiteral("local-scope"),
         [&](bool ok, const CollabInviteResult& inv, const QString&) { if (ok) invLocal = inv.inviteCode; });
     dialog.hostClient()->createInvite(30, QStringLiteral("patras-scope"),
         [&](bool ok, const CollabInviteResult& inv, const QString&) { if (ok) invBeta = inv.inviteCode; });
-    QTRY_VERIFY_WITH_TIMEOUT(!invLocal.isEmpty() && !invBeta.isEmpty(), 5000);
+    dialog.hostClient()->createInvite(30, QStringLiteral("crete-scope"),
+        [&](bool ok, const CollabInviteResult& inv, const QString&) { if (ok) invGamma = inv.inviteCode; });
+    QTRY_VERIFY_WITH_TIMEOUT(!invLocal.isEmpty() && !invBeta.isEmpty() && !invGamma.isEmpty(), 5000);
 
     dialog.findChild<QLineEdit*>(QStringLiteral("collabClientUrl"))->setText(url);
     dialog.findChild<QLineEdit*>(QStringLiteral("collabClientInvite"))->setText(invLocal);
     dialog.findChild<QPushButton*>(QStringLiteral("collabClientJoinBtn"))->click();
 
-    CollabClient beta;
+    CollabClient beta, gamma;
     beta.requestJoin(url, invBeta, QStringLiteral("PatrasScope"), QStringLiteral("patras"), CollabRole::Compare, 250);
-    QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->pendingJoins().size() == 2, 6000);
+    gamma.requestJoin(url, invGamma, QStringLiteral("CreteScope"), QStringLiteral("crete"), CollabRole::Recover, 180);
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->pendingJoins().size() == 3, 6000);
     for (const auto& j : dialog.hostClient()->pendingJoins())
         dialog.hostClient()->approveJoin(j.joinId, true);
-    QTRY_VERIFY_WITH_TIMEOUT(dialog.observerClient()->isLive() && beta.isLive(), 6000);
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.observerClient()->isLive() && beta.isLive() && gamma.isLive(), 6000);
 
     const QString hostToken = dialog.hostClient()->hostToken();
     const QString obsToken = dialog.observerClient()->stationToken();
@@ -476,6 +483,18 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
         dialog.hostClient()->snapshot().events.size() == 1
         && dialog.hostClient()->snapshot().events.first().tier() == CollabEventTier::ConfirmedMultiSite
         && dialog.observerClient()->snapshot().events.size() == 1, 6000);
+
+    // Partner recovery check feedback on Event 1 from CreteScope.
+    CollabCheck chkGamma;
+    chkGamma.eventId = dialog.hostClient()->snapshot().events.first().eventId;
+    chkGamma.result = QStringLiteral("checked_negative");
+    chkGamma.peakSigma = 2.1;
+    chkGamma.limitSigma = 4.3;
+    chkGamma.controlMaxSigma = 2.4;
+    gamma.postCheck(chkGamma);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        dialog.observerClient()->snapshot().events.size() == 1
+        && dialog.observerClient()->snapshot().events.first().effectiveNegativeChecks() == 1, 6000);
 
     // Event 2: remote-only flash reported by beta inside local locked FOV -> predicted pixel (320, 240).
     CollabReport repBeta2;
@@ -533,6 +552,12 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
     QVERIFY(clientHtml.contains(QStringLiteral("TEST / PLAYBACK SESSION")));
     QVERIFY(clientHtml.contains(QStringLiteral("flash-1.html")));
     QVERIFY(clientHtml.contains(QStringLiteral("Predicted pixel (320, 240)")));
+    QVERIFY(clientHtml.contains(QStringLiteral("Feedback Received on My Submitted Observations")));
+    QVERIFY(clientHtml.contains(QStringLiteral("PatrasScope")));
+    QVERIFY(clientHtml.contains(QStringLiteral("CreteScope")));
+    QVERIFY(clientHtml.contains(QStringLiteral("checked_negative")));
+    const QString clientCsv = readAllText(QDir(clientDir).filePath(QStringLiteral("my_evidence.csv")));
+    QVERIFY(clientCsv.contains(QStringLiteral("feedback_summary")));
     QVERIFY(!readAllText(QDir(clientDir).filePath(QStringLiteral("client_session.jsonl"))).contains(obsToken));
 
     // Verify nightly report picks up <watchFolder>/collab_summary.json.
@@ -545,9 +570,181 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
     QVERIFY(nightlyHtml.contains(QStringLiteral("Open Collaborative Evidence Report")));
     QVERIFY(nightlyHtml.contains(QStringLiteral("Collaborative watch report")));
 
+    gamma.disconnectSession();
     beta.disconnectSession();
     dialog.shutdownAll();
 #endif
+}
+
+void CollabTests::diskHoldAndRecoveryCheckPipeline()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    CollabHoldStore store;
+    store.configure(tmp.path(), uint64_t{5} * 1024 * 1024 * 1024, 0);
+    store.setEnabled(true);
+
+    // Locked solve centered at (80, 80) on a 160x160 Mono8 frame.
+    LockedLunarSolve locked;
+    locked.view.valid = true;
+    locked.view.solved = true;
+    locked.view.path = QStringLiteral("local");
+    locked.view.cx = 80.0;
+    locked.view.cy = 80.0;
+    locked.view.radiusPx = 400.0;
+    locked.view.lon0Deg = 0.0;
+    locked.view.lat0Deg = 0.0;
+    locked.view.parity = 1;
+    locked.view.rhoDeg = 0.0;
+    locked.view.scaleKmPerPx = 4.3435;
+    locked.baseSensorDx = 0.0;
+    locked.baseSensorDy = 0.0;
+    locked.solvedAtUtc = std::chrono::system_clock::now();
+
+    // E. Unlocked solve must refuse notice hold and write zero files.
+    LockedLunarSolve unlocked;
+    const auto t0 = std::chrono::system_clock::now() - std::chrono::seconds(4);
+    QVERIFY(!store.requestNoticeHold(QStringLiteral("S1:unlocked"), t0, t0 + std::chrono::seconds(60), unlocked, 1, 1.0));
+    QCOMPARE(store.status().activeHolds, 0);
+
+    // D. Overlapping notices merge into 1 hold, extending endUtc; cancel deletes immediately.
+    const auto now = std::chrono::system_clock::now();
+    QVERIFY(store.requestNoticeHold(QStringLiteral("A:1"), now, now + std::chrono::seconds(60), locked, 7, 1.0));
+    QVERIFY(store.requestNoticeHold(QStringLiteral("B:1"), now + std::chrono::milliseconds(1800), now + std::chrono::seconds(70), locked, 7, 1.0));
+    QCOMPARE(store.status().activeHolds, 1);
+    store.cancelNoticeHold(QStringLiteral("A:1"));
+    QCOMPARE(store.status().activeHolds, 1);
+    store.cancelNoticeHold(QStringLiteral("B:1"));
+    store.waitIdle();
+    QCOMPARE(store.status().activeHolds, 0);
+
+    // Feed 120 raw Mono8 frames (30 fps, 4 s) with linear lunar drift (+0.08, +0.05 px/frame).
+    // Inject: (1) a 2D Gaussian flash (FWHM 3 px) moving with lunar coord (0, 0) on frames 58..60,
+    //         (2) a 1-pixel cosmic ray spike at (45, 45) on frame 60,
+    //         (3) a persistent fixed-sensor hot pixel at (110, 110) on every frame.
+    const auto capTarget = now + std::chrono::milliseconds(2000);
+    QVERIFY(store.requestNoticeHold(QStringLiteral("P:flash"), capTarget, now + std::chrono::seconds(90), locked, 9, 0.75));
+
+    std::mt19937 rng(42);
+    std::normal_distribution<double> noise(0.0, 2.0);
+    const double gSigma = 3.0 / 2.35482;
+    StreamInfo stream;
+    stream.camera = "TestCam";
+    stream.liveExposureSeconds = 1.0 / 30.0;
+    ObservingSite site;
+    site.site = "athens-test";
+    site.apertureMm = 200.0;
+
+    uint8_t expectedFlashCenterByte = 0;
+    for (int i = 0; i < 120; ++i)
+    {
+        auto f = std::make_shared<Frame>();
+        f->width = 160;
+        f->height = 160;
+        f->format = PixelFormat::Mono8;
+        f->significantBits = 8;
+        f->frameIndex = static_cast<uint64_t>(100 + i);
+        const auto t = now + std::chrono::milliseconds(static_cast<qint64>(std::llround(i * 1000.0 / 30.0)));
+        f->timestamp = t;
+        f->timestampKnown = true;
+        f->data.resize(static_cast<size_t>(f->width * f->height));
+
+        const double dx = i * 0.08;
+        const double dy = i * 0.05;
+        for (int y = 0; y < f->height; ++y)
+        {
+            for (int x = 0; x < f->width; ++x)
+            {
+                double val = 80.0 + noise(rng);
+                if (i >= 58 && i <= 60)
+                {
+                    const double fx = 80.0 + dx;
+                    const double fy = 80.0 + dy;
+                    const double r2 = (x - fx) * (x - fx) + (y - fy) * (y - fy);
+                    val += 14.0 * std::exp(-0.5 * r2 / (gSigma * gSigma));
+                }
+                if (i == 60 && x == 45 && y == 45)
+                    val += 80.0; // 1-pixel cosmic ray
+                if (x == 110 && y == 110)
+                    val += 24.0; // fixed-sensor hot pixel
+                f->data[static_cast<size_t>(y) * f->width + x] =
+                    static_cast<uint8_t>(std::clamp(std::lround(val), 0l, 255l));
+            }
+        }
+        if (i == 60)
+        {
+            const int fx = static_cast<int>(std::lround(80.0 + dx));
+            const int fy = static_cast<int>(std::lround(80.0 + dy));
+            expectedFlashCenterByte = f->data[static_cast<size_t>(fy) * f->width + fx];
+        }
+        store.onFrame(f, t, dx, dy, 9, StabilizationState::Locked, stream, site);
+    }
+    store.waitIdle();
+
+    // Force reading from collab_cache/ disk hold (liveLocked = nullptr skips live RAM ring).
+    const CollabAcquiredFrames diskFrames = store.acquireFramesForCheck(
+        QStringLiteral("P:flash"), capTarget, 0.5, 1.0, nullptr, 9, stream, site);
+    QVERIFY2(diskFrames.ok, qPrintable(diskFrames.failReason));
+    QVERIFY(diskFrames.sourceLabel.startsWith(QStringLiteral("collab_cache/")));
+    QVERIFY(diskFrames.frames.size() >= 100);
+    // Verify raw pixel bytes round-tripped unmodified through hold.ser!
+    const auto& frame60 = diskFrames.frames[60].frame;
+    const int fx60 = static_cast<int>(std::lround(80.0 + 60 * 0.08));
+    const int fy60 = static_cast<int>(std::lround(80.0 + 60 * 0.05));
+    QCOMPARE(frame60->data[static_cast<size_t>(fy60) * frame60->width + fx60], expectedFlashCenterByte);
+
+    // A. Faint lunar Gaussian flash -> supporting_signal + promoted raw clip.
+    CollabRecoveryRequest reqFlash;
+    reqFlash.eventId = QStringLiteral("2001");
+    reqFlash.senderStationId = QStringLiteral("P");
+    reqFlash.observationId = QStringLiteral("flash");
+    reqFlash.captureUtc = capTarget;
+    reqFlash.latitudeDeg = 0.0;
+    reqFlash.longitudeDeg = 0.0;
+    reqFlash.positionErrorKm = 4.0;
+    reqFlash.configuredHalfWinSec = 0.5;
+    reqFlash.apertureMm = 200;
+    const CollabRecoveryOutcome outFlash = evaluateCollabRecovery(reqFlash, diskFrames);
+    QVERIFY2(outFlash.result == QStringLiteral("supporting_signal"),
+        qPrintable(QStringLiteral("%1 (%2) peak=%3 lim=%4 ctrl=%5")
+            .arg(outFlash.result, outFlash.reason)
+            .arg(outFlash.peakSigma).arg(outFlash.limitSigma).arg(outFlash.controlMaxSigma)));
+    QVERIFY(outFlash.peakSigma >= outFlash.limitSigma);
+    QVERIFY(outFlash.peakSigma >= 1.3 * std::max(1.5, outFlash.controlMaxSigma));
+    QVERIFY(outFlash.promotedClip.has_value());
+    QVERIFY(!outFlash.promotedClip->frames.empty());
+    QVERIFY(outFlash.promotedClip->collabOrigin.find("2001") != std::string::npos);
+
+    // B. Quiet lunar patch -> checked_negative (no promoted clip).
+    CollabRecoveryRequest reqQuiet = reqFlash;
+    reqQuiet.eventId = QStringLiteral("2002");
+    reqQuiet.longitudeDeg = -4.0;
+    const CollabRecoveryOutcome outQuiet = evaluateCollabRecovery(reqQuiet, diskFrames);
+    QCOMPARE(outQuiet.result, QStringLiteral("checked_negative"));
+    QVERIFY(!outQuiet.promotedClip.has_value());
+
+    // C1. Single-pixel cosmic ray at (45, 45) on frame 60 -> rejected by fitFlashSpot.
+    const auto crCoord = locked.view.unproject(45.0, 45.0, 60 * 0.08, 60 * 0.05);
+    QVERIFY(crCoord.has_value());
+    CollabRecoveryRequest reqCr = reqFlash;
+    reqCr.eventId = QStringLiteral("2003");
+    reqCr.latitudeDeg = crCoord->latDeg;
+    reqCr.longitudeDeg = crCoord->lonDeg;
+    const CollabRecoveryOutcome outCr = evaluateCollabRecovery(reqCr, diskFrames);
+    QVERIFY(outCr.result != QStringLiteral("supporting_signal"));
+
+    // C2. Persistent fixed-sensor hot pixel at (110, 110) -> rejected.
+    const auto hotCoord = locked.view.unproject(110.0, 110.0, 60 * 0.08, 60 * 0.05);
+    QVERIFY(hotCoord.has_value());
+    CollabRecoveryRequest reqHot = reqFlash;
+    reqHot.eventId = QStringLiteral("2004");
+    reqHot.latitudeDeg = hotCoord->latDeg;
+    reqHot.longitudeDeg = hotCoord->lonDeg;
+    const CollabRecoveryOutcome outHot = evaluateCollabRecovery(reqHot, diskFrames);
+    QVERIFY(outHot.result != QStringLiteral("supporting_signal"));
+
+    store.shutdown();
 }
 
 void CollabTests::captureGuiGallery()

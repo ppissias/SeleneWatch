@@ -14,6 +14,7 @@
 #include <QtNetwork/QNetworkReply>
 
 #include <functional>
+#include <optional>
 
 // Live connection lifecycle state for a host or observer collaboration client.
 enum class CollabConnectionState
@@ -74,6 +75,7 @@ public:
         const QString& siteGroup, CollabRole role, int apertureMm);
     void connectStation(const QString& baseUrl, const QString& stationId, const QString& stationToken,
         CollabRole role, const QString& nickname = {}, const QString& siteGroup = {}, int apertureMm = 200);
+    void setAcceptsNotices(bool accepts);
     void sendPresence(const QString& status = QStringLiteral("monitoring"));
     void postNotice(const QString& observationId, const QString& captureUtc,
         double exposureMs, double timeErrorMs, int ttlSec = 120);
@@ -97,6 +99,7 @@ signals:
     void eventUpdated(const QString& eventId, bool newlyConfirmed);
     void activityAdded(const CollabActivityItem& item);
     void remoteNoticeReceived(const CollabNotice& notice);
+    void remoteNoticeCancelled(const QString& stationId, const QString& observationId);
     void remoteReportReceived(const QString& eventId, const CollabReport& report);
     void localReportAcknowledged(const QString& observationId, const QString& eventId,
         bool ambiguous, const QStringList& relatedEventIds);
@@ -129,6 +132,7 @@ private:
     QString nickname_;
     QString siteGroup_;
     CollabRole role_{CollabRole::Follow};
+    std::optional<bool> acceptsNoticesOverride_;
     int apertureMm_{200};
     int reconnectBackoffMs_{1000};
     quint64 sessionGen_{0};

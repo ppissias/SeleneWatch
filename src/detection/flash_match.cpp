@@ -1,4 +1,5 @@
 #include "detection/flash_detector.h"
+#include "detection/flash_spot_fit.h"
 
 #include "core/frame_intensity.h"
 
@@ -10,9 +11,9 @@
 
 namespace {
 
-constexpr int radius = 4;
-constexpr int side = 2 * radius + 1;
-constexpr int count = side * side;
+constexpr int radius = kFlashSpotRadius;
+constexpr int side = kFlashSpotSide;
+constexpr int count = kFlashSpotCount;
 constexpr int centre = count / 2;
 constexpr size_t maxFits = 128;
 using Samples = std::array<double, count>;
@@ -40,10 +41,12 @@ const auto spots = [] {
     return templates;
 }();
 
+} // namespace
+
 // Weighted least squares over one camera neighbourhood. A constant, a slope
 // in each axis and the two reference derivatives model local background and
 // first-order registration error. Project them out of BOTH data and templates.
-FlashFit fitSpot(Samples data, const Samples& background, const Samples& weight)
+FlashFit fitFlashSpot(Samples data, const Samples& background, const Samples& weight)
 {
     std::array<Samples, 5> nuisance{};
     for (int i = 0; i < count; ++i)
@@ -107,8 +110,6 @@ FlashFit fitSpot(Samples data, const Samples& background, const Samples& weight)
     }
     return best;
 }
-
-} // namespace
 
 FlashFits FlashDetector::matchedFlashes(const Frame& frame, double minimumScore) const
 {
@@ -216,7 +217,7 @@ FlashFits FlashDetector::fitFlashes(const Frame& frame, double minimumScore, boo
         }
         if (!valid) continue;
         ++result.evaluated;
-        auto fit = fitSpot(data, background, weight);
+        auto fit = fitFlashSpot(data, background, weight);
         result.bestScore = std::max(result.bestScore, fit.score);
         if (fit.score < minimumScore) continue;
         fit.x = nx;

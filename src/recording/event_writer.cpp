@@ -1233,6 +1233,8 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
             clip.frames.front()->steadyTimestamp != std::chrono::steady_clock::time_point{})) << "\n";
         if (!clip.duringRecording.empty())
             out << "during_recording: " << QString::fromStdString(clip.duringRecording) << "\n";
+        if (!clip.collabOrigin.empty())
+            out << "collab_origin: " << QString::fromStdString(clip.collabOrigin) << "\n";
         writeTestSignalLines(out, clip);
         out << "triggers: " << clip.triggers.size() << "\n";
         // Feature-79: a flash trigger's place on the frames around it.

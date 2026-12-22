@@ -13,6 +13,8 @@
 #include "collab/collab_types.h"
 #include "core/observing_site.h"
 #include "display/local_lunar_solver.h"
+#include "recording/collab_hold_store.h"
+#include "recording/collab_recovery_checker.h"
 #include "ui/widgets/theme.h"
 
 #include <QtCore/QPointer>
@@ -36,6 +38,21 @@ class QTextBrowser;
 class QToolButton;
 class CollabMoonMapWidget;
 
+// Callbacks bridging CollabDialog (UI) to Session's disk-hold store and
+// 4-guard recovery worker without coupling collab/ to session/.
+struct CollabRecoveryBridge
+{
+    std::function<void(bool enabled, uint64_t cacheBudgetBytes)> configure;
+    std::function<bool(const QString& ownerKey,
+        std::chrono::system_clock::time_point captureUtc,
+        std::chrono::system_clock::time_point expiresAt,
+        double halfWinSec)> requestNoticeHold;
+    std::function<void(const QString& ownerKey)> cancelNoticeHold;
+    std::function<void(CollabRecoveryRequest req)> requestRecoveryCheck;
+    std::function<void(EventClip clip, std::optional<LockedLunarSolve> lockedSolve)> promoteClip;
+    std::function<CollabHoldStoreStatus()> holdStatus;
+};
+
 // Live collaborative flash-watching workspace housing the Server (Host),
 // Client (Observer), Live Events, and Test Nodes Lab screens alongside the
 // interactive NASA lunar map and real-time protocol feed.
@@ -54,6 +71,12 @@ public:
     void setLocalContextProvider(std::function<CollabLocalContext()> provider);
     // Supplies live locked lunar FOV projection for remote-event manual-inspection hints.
     void setFovProjector(std::function<std::optional<QPointF>(double lonDeg, double latDeg, int& frameW, int& frameH)> projector);
+    // Connects Session's collab_cache/ disk-hold store and 4-guard recovery checker.
+    void setRecoveryBridge(CollabRecoveryBridge bridge);
+    // Updates whether Recover-mode notice holds & recovery checks may run (Monitoring Flashes + locked solve).
+    void setRecoveryReadiness(bool monitoringFlashes, bool lunarCoordsLocked);
+    // Receives completed background recovery check outcomes from Session.
+    void onRecoveryCheckFinished(const CollabRecoveryOutcome& outcome);
 
     // Updates default station nickname / coarse site group when Site settings change.
     void syncObservingSite(const ObservingSite& site);
@@ -155,6 +178,10 @@ private:
     void writeHostReportWithExport(bool openBrowser, bool fetchExport);
     void finalizeHostSession(bool fetchExport = false);
     void finalizeClientSession();
+    void syncRecoveryReadiness();
+    [[nodiscard]] bool isRecoveryReady() const;
+    [[nodiscard]] uint64_t recoveryCacheBudgetBytes() const;
+    [[nodiscard]] double recoveryHalfWinSec() const;
 
     std::shared_ptr<LocalLunarSolver> solver_;
     UiTheme theme_{UiTheme::Dark};
@@ -167,6 +194,10 @@ private:
     CollabSessionLogger clientLogger_{CollabSessionLogger::Mode::Client};
     std::function<CollabLocalContext()> localContextProvider_;
     std::function<std::optional<QPointF>(double lonDeg, double latDeg, int& frameW, int& frameH)> fovProjector_;
+    CollabRecoveryBridge recoveryBridge_;
+    bool monitoringFlashes_{false};
+    bool lunarCoordsLocked_{false};
+    QSet<QString> checkedOrScheduledEvents_;
     bool hostHasSimulatedNodes_{false};
     bool clientHasSimulatedNodes_{false};
     QJsonObject lastHostExport_;
@@ -239,6 +270,8 @@ private:
     QLineEdit* clientSiteEdit_{nullptr};
     QComboBox* clientRoleCombo_{nullptr};
     QSpinBox* clientApertureSpin_{nullptr};
+    QDoubleSpinBox* clientRecoveryHalfWinSpin_{nullptr};
+    QDoubleSpinBox* clientCacheLimitSpin_{nullptr};
     QCheckBox* clientShareLiveCheck_{nullptr};
     QPushButton* clientJoinBtn_{nullptr};
     QPushButton* clientDisconnectBtn_{nullptr};
@@ -246,6 +279,7 @@ private:
     QPushButton* clientFolderBtn_{nullptr};
     QLabel* verifyCodeBanner_{nullptr};
     QLabel* clientCoordsStatusLabel_{nullptr};
+    QLabel* clientRecoveryStatusLabel_{nullptr};
     QLabel* clientStatsLabel_{nullptr};
     QTableWidget* clientRosterTable_{nullptr};
     QDoubleSpinBox* manualLatSpin_{nullptr};

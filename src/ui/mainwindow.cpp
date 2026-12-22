@@ -227,7 +227,19 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     notifications.flashSolveFinished = [this](const FlashSolveOutcome& outcome) {
         onFlashSolveFinished(outcome);
     };
-    notifications.modeChanged = [this] { updateControls(); updateStatusLabel(); };
+    notifications.collabCheckFinished = [this](const CollabRecoveryOutcome& outcome) {
+        if (collabDialog_) collabDialog_->onRecoveryCheckFinished(outcome);
+    };
+    notifications.modeChanged = [this] {
+        updateControls();
+        updateStatusLabel();
+        if (collabDialog_)
+        {
+            collabDialog_->setRecoveryReadiness(
+                watch_ == Watch::MoonFlashes && session_->mode() == Session::Mode::Monitoring,
+                flashesLockedSolve_.has_value() && flashesLockedSolve_->view.valid);
+        }
+    };
     notifications.cameraSettingsChanged = [this] {
         if (session_->mode()!=Session::Mode::Preview) return;
         CameraFamilyPanel* camera=activeCamera();
@@ -3061,6 +3073,31 @@ void MainWindow::openCollabDialog()
                 flashesLastCumDx_ - flashesLockedSolve_->baseSensorDx,
                 flashesLastCumDy_ - flashesLockedSolve_->baseSensorDy);
         });
+        CollabRecoveryBridge bridge;
+        bridge.configure = [this](bool enabled, uint64_t cacheBudgetBytes) {
+            session_->configureCollabRecovery(enabled, cacheBudgetBytes);
+        };
+        bridge.requestNoticeHold = [this](const QString& ownerKey,
+            std::chrono::system_clock::time_point captureUtc,
+            std::chrono::system_clock::time_point expiresAt, double halfWinSec) {
+            return session_->requestCollabNoticeHold(ownerKey, captureUtc, expiresAt, halfWinSec);
+        };
+        bridge.cancelNoticeHold = [this](const QString& ownerKey) {
+            session_->cancelCollabNoticeHold(ownerKey);
+        };
+        bridge.requestRecoveryCheck = [this](CollabRecoveryRequest req) {
+            session_->requestCollabRecoveryCheck(std::move(req));
+        };
+        bridge.promoteClip = [this](EventClip clip, std::optional<LockedLunarSolve> lockedSolve) {
+            session_->promoteCollabRecoveryClip(std::move(clip), std::move(lockedSolve));
+        };
+        bridge.holdStatus = [this]() {
+            return session_->collabHoldStatus();
+        };
+        collabDialog_->setRecoveryBridge(std::move(bridge));
+        collabDialog_->setRecoveryReadiness(
+            watch_ == Watch::MoonFlashes && session_->mode() == Session::Mode::Monitoring,
+            flashesLockedSolve_.has_value() && flashesLockedSolve_->view.valid);
         connect(collabDialog_, &CollabDialog::statusBadgeChanged, this, [this](const QString& text, bool active) {
             if (detectionPanel_) detectionPanel_->setCollabStatus(text, active);
         });
@@ -5536,7 +5573,8 @@ void MainWindow::flushImmediateCollabEpisode()
     const auto coord = projView.unproject(ep.peakX, ep.peakY, deltaDx, deltaDy);
     if (!coord) return;
 
-    const QDateTime dt = ep.onsetUtcKnown ? utcDateTime(ep.onsetUtc) : QDateTime::currentDateTimeUtc();
+    const bool playbackMode = !activeCamera() || (latestFrame_ && (latestFrame_->replayed || !latestFrame_->timestampKnown));
+    const QDateTime dt = (playbackMode || !ep.onsetUtcKnown) ? QDateTime::currentDateTimeUtc() : utcDateTime(ep.onsetUtc);
     const double durationMs = std::max(ep.exposureMs, ep.frameCount * ep.exposureMs);
     const double errorKm = std::max(4.0, projView.scaleKmPerPx * 4.0);
     collabDialog_->notifyImmediateFlashReport(
@@ -5549,7 +5587,8 @@ void MainWindow::onFlashSolveFinished(const FlashSolveOutcome& outcome)
 {
     if (outcome.runId && outcome.runId != session_->runId()) return;
     if (watch_ != Watch::MoonFlashes || !collabDialog_ || !collabDialog_->isActiveSession()) return;
-    const QDateTime dt = outcome.captureUtc ? utcDateTime(*outcome.captureUtc) : QDateTime::currentDateTimeUtc();
+    const bool playbackMode = !activeCamera() || (latestFrame_ && (latestFrame_->replayed || !latestFrame_->timestampKnown));
+    const QDateTime dt = (playbackMode || !outcome.captureUtc) ? QDateTime::currentDateTimeUtc() : utcDateTime(*outcome.captureUtc);
     std::optional<double> lat;
     std::optional<double> lon;
     if (outcome.solved)
@@ -5740,6 +5779,12 @@ void MainWindow::updateFlashesLunarCoordsUi()
     }
 
     detectionPanel_->setLunarCoordsState(btnEnabled, btnText, statusText, tone);
+    if (collabDialog_)
+    {
+        collabDialog_->setRecoveryReadiness(
+            watch_ == Watch::MoonFlashes && session_->mode() == Session::Mode::Monitoring,
+            flashesLockedSolve_.has_value() && flashesLockedSolve_->view.valid);
+    }
 }
 
 void MainWindow::updateFlashesLunarOverlay(bool force)
@@ -5809,7 +5854,8 @@ void MainWindow::onClipWritten(const ClipWriteResult& result)
         remoteCounts_.lastClipFrame = QSize(lastFrameWidth_, lastFrameHeight_);
         if (watch_ == Watch::MoonFlashes && collabDialog_ && collabDialog_->isActiveSession())
         {
-            const QDateTime dt = result.captureUtc ? utcDateTime(*result.captureUtc) : QDateTime::currentDateTimeUtc();
+            const bool playbackMode = !activeCamera() || (latestFrame_ && (latestFrame_->replayed || !latestFrame_->timestampKnown));
+            const QDateTime dt = (playbackMode || !result.captureUtc) ? QDateTime::currentDateTimeUtc() : utcDateTime(*result.captureUtc);
             collabDialog_->notifyLocalClipSaved(
                 result.folder, dt.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ")));
         }

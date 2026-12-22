@@ -92,6 +92,31 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
                writer_.submit(std::move(clip), std::move(locked));
                if (!transitFolder_.isEmpty()) writer_.afterQueued([this] { --transitWrites_; });
           }, {}, memory_)
+    , collabChecker_(
+          [this](const CollabRecoveryRequest& req) {
+              std::optional<LockedLunarSolve> liveLocked;
+              StreamInfo liveStream;
+              ObservingSite liveSite;
+              {
+                  std::lock_guard lock(requestMutex_);
+                  liveLocked = lockedLunarSolve_;
+                  liveStream = streamInfo_;
+                  liveSite = site_;
+              }
+              return collabHolds_.acquireFramesForCheck(
+                  req.senderStationId + QLatin1Char(':') + req.observationId,
+                  req.captureUtc,
+                  std::clamp(req.configuredHalfWinSec, 0.25, 2.0),
+                  req.controlSpanSec,
+                  liveLocked ? &(*liveLocked) : nullptr,
+                  stabilizerGeneration_.load(std::memory_order_acquire),
+                  liveStream,
+                  liveSite);
+          },
+          [this](const CollabRecoveryOutcome& outcome) {
+              if (auto cb = notifications_.collabCheckFinished)
+                  post([cb, outcome] { cb(outcome); });
+          })
     , guider_(writer_, [this] { post(notifications_.lockChanged); })
     , outputRoot_(std::move(outputRoot))
     , recorder_([this](const RecordingWriter::Status& status) {
@@ -120,6 +145,66 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
     // time (capped at 15 s) before scoring or triggering on any live/recorded stream.
     capture_.setDetectorWarmupEnabled(true);
     writer_.setFlashSolveFinished(notifications_.flashSolveFinished);
+    collabHolds_.configure(outputRoot_, collabCacheBudgetBytes_, captureSettings_.diskReserveBytes);
+}
+
+void Session::configureCollabRecovery(bool enabled, uint64_t cacheBudgetBytes)
+{
+    collabCacheBudgetBytes_ = cacheBudgetBytes;
+    collabHolds_.configure(outputRoot_, collabCacheBudgetBytes_, captureSettings_.diskReserveBytes);
+    collabRecoveryEnabled_.store(enabled, std::memory_order_release);
+    collabHolds_.setEnabled(enabled);
+}
+
+bool Session::requestCollabNoticeHold(const QString& ownerKey,
+    std::chrono::system_clock::time_point captureUtc,
+    std::chrono::system_clock::time_point expiresAt, double halfWinSec)
+{
+    if (!collabRecoveryEnabled_.load(std::memory_order_acquire) || watch_ != Watch::MoonFlashes)
+        return false;
+    std::optional<LockedLunarSolve> locked;
+    {
+        std::lock_guard lock(requestMutex_);
+        locked = lockedLunarSolve_;
+    }
+    if (!locked || !locked->view.valid) return false;
+    return collabHolds_.requestNoticeHold(
+        ownerKey, captureUtc, expiresAt, *locked,
+        stabilizerGeneration_.load(std::memory_order_acquire), halfWinSec);
+}
+
+void Session::cancelCollabNoticeHold(const QString& ownerKey)
+{
+    collabHolds_.cancelNoticeHold(ownerKey);
+}
+
+void Session::requestCollabRecoveryCheck(CollabRecoveryRequest req)
+{
+    if (!collabRecoveryEnabled_.load(std::memory_order_acquire)) return;
+    {
+        std::lock_guard lock(requestMutex_);
+        if (req.clockRecord.isEmpty())
+            req.clockRecord = QString::fromStdString(clockRecord_);
+    }
+    collabChecker_.enqueue(std::move(req));
+}
+
+void Session::promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLunarSolve> lockedSolve)
+{
+    if (clip.stream.camera.empty() && clip.stream.source.empty())
+    {
+        std::lock_guard lock(requestMutex_);
+        clip.stream = streamInfo_;
+        clip.site = site_;
+        if (clip.clockRecord.empty()) clip.clockRecord = clockRecord_;
+    }
+    clip.runId = runId_.load();
+    writer_.submit(std::move(clip), std::move(lockedSolve));
+}
+
+CollabHoldStoreStatus Session::collabHoldStatus() const
+{
+    return collabHolds_.status();
 }
 
 void Session::setDetectorWarmupEnabled(bool enabled)
@@ -139,6 +224,8 @@ Session::~Session()
     recorder_.stop("the program closed");
     recorder_.waitIdle();
     if (clockThread_.joinable()) clockThread_.join();
+    collabChecker_.shutdown();
+    collabHolds_.shutdown();
     writer_.shutdown();
 }
 
@@ -247,6 +334,7 @@ void Session::closeWatch(const QString& reason, bool resume)
         watchDetectionLogged_ = false;
     }
     if (resume) return;
+    collabHolds_.clearAll();
     ++reportsPending_;
     finishing_.store(true);
     skyTimelapse_.finish(reason);
@@ -359,6 +447,7 @@ void Session::setOutputRoot(const QString& outputRoot)
     if (running_) throw std::logic_error("output folder must be changed while stopped");
     outputRoot_ = outputRoot;
     writer_.setOutputRoot(::eventsFolder(outputRoot_, captureSettings_.target));
+    collabHolds_.configure(outputRoot_, collabCacheBudgetBytes_, captureSettings_.diskReserveBytes);
 }
 
 QString Session::recordingFolder() const
@@ -1635,6 +1724,22 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
             ++watchStabFallbackFrames_;
     }
     capture_.onFrame(published, display, shift);
+    if (monitoring && watch_ == Watch::MoonFlashes && collabRecoveryEnabled_.load(std::memory_order_acquire))
+    {
+        const auto& det = capture_.detectionSummary();
+        const double cumDx = (det.sensorDx - std::lround(det.stabilizationDx)) + det.stabilizationDx;
+        const double cumDy = (det.sensorDy - std::lround(det.stabilizationDy)) + det.stabilizationDy;
+        const auto collabUtc = (published->replayed || !published->timestampKnown)
+            ? std::chrono::system_clock::now()
+            : published->timestamp;
+        ObservingSite siteSnap;
+        {
+            std::lock_guard lock(requestMutex_);
+            siteSnap = site_;
+        }
+        collabHolds_.onFrame(published, collabUtc, cumDx, cumDy,
+            stabilizerGeneration_.load(std::memory_order_acquire), shift.state, streamInfo_, siteSnap);
+    }
     const auto& flash = capture_.detectionSummary().flash;
     if (capture_.detectionSummary().motionSkipped)
     {

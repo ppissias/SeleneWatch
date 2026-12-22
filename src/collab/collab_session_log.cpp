@@ -960,12 +960,31 @@ QString CollabSessionLogger::writeClientReport(const CollabSnapshot& snap, const
         }
     }
 
-    QByteArray csv = "event_id,bucket,tier,capture_utc,lat_deg,lon_deg,my_contribution,in_my_fov,predicted_x,predicted_y,clip_folder,worksheet_path,ser_path,continuous_ser_path\n";
+    QByteArray csv = "event_id,bucket,tier,capture_utc,lat_deg,lon_deg,my_contribution,in_my_fov,predicted_x,predicted_y,other_reports,supporting_checks,negative_checks,inconclusive_checks,feedback_summary,clip_folder,worksheet_path,ser_path,continuous_ser_path\n";
     auto appendBucketCsv = [&](const QList<CollabEvent>& list, const QString& bucket) {
         for (const auto& ev : list)
         {
             const auto l = byEventId_.value(ev.eventId);
-            csv += QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14\n")
+            int otherRep = 0;
+            QStringList fbParts;
+            for (const auto& r : ev.reports)
+            {
+                if (myStationId.isEmpty() || r.stationId != myStationId)
+                {
+                    ++otherRep;
+                    fbParts.append(QStringLiteral("report:%1(%2,%3s)")
+                        .arg(r.nickname, r.siteGroup).arg(r.peakSigma, 0, 'f', 1));
+                }
+            }
+            for (const auto& c : ev.checks)
+            {
+                if (myStationId.isEmpty() || c.stationId != myStationId)
+                {
+                    fbParts.append(QStringLiteral("check:%1=%2(%3s)")
+                        .arg(c.nickname, c.result).arg(c.peakSigma, 0, 'f', 1));
+                }
+            }
+            csv += QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19\n")
                 .arg(csvEsc(ev.eventId), csvEsc(bucket), csvEsc(tierKeyString(ev)),
                      csvEsc(l.captureUtc),
                      l.hasCoord ? QString::number(l.latDeg, 'f', 4) : QString(),
@@ -973,7 +992,12 @@ QString CollabSessionLogger::writeClientReport(const CollabSnapshot& snap, const
                      csvEsc(l.myContribution),
                      l.fovChecked ? (l.inMyFov ? QStringLiteral("yes") : QStringLiteral("no")) : QStringLiteral("unknown"),
                      l.inMyFov ? QString::number(l.predictedX, 'f', 1) : QString(),
-                     l.inMyFov ? QString::number(l.predictedY, 'f', 1) : QString(),
+                     l.inMyFov ? QString::number(l.predictedY, 'f', 1) : QString())
+                .arg(otherRep)
+                .arg(ev.effectivePositiveChecks())
+                .arg(ev.effectiveNegativeChecks())
+                .arg(ev.effectiveInconclusiveChecks())
+                .arg(csvEsc(fbParts.join(QStringLiteral("; "))),
                      csvEsc(l.clipFolder), csvEsc(l.worksheetPath), csvEsc(l.serPath), csvEsc(l.continuousSerPath))
                 .toUtf8();
         }
@@ -1081,6 +1105,116 @@ QString CollabSessionLogger::writeClientReport(const CollabSnapshot& snap, const
     renderBucket(QStringLiteral("4. Outside My FOV / Offline / Unchecked"),
         QStringLiteral("Other group events outside your locked lunar field or with no locked FOV geometry."),
         outsideOrOther, false);
+
+    // Per-observation feedback summary for every flash report submitted by this station.
+    QList<CollabEvent> mySubmitted;
+    for (const auto& ev : snap.events)
+    {
+        const auto l = byEventId_.value(ev.eventId);
+        bool mine = (l.myContribution == QStringLiteral("reported"));
+        if (!mine && !myStationId.isEmpty())
+        {
+            for (const auto& r : ev.reports)
+                if (r.stationId == myStationId) { mine = true; break; }
+        }
+        if (mine) mySubmitted.append(ev);
+    }
+    html += QStringLiteral("<h2>Feedback Received on My Submitted Observations (%1)</h2>"
+        "<p class='muted'>All confirming reports and recovery checks received from partner stations for every observation you submitted.</p>")
+        .arg(mySubmitted.size());
+    if (mySubmitted.isEmpty())
+    {
+        html += QStringLiteral("<div class='card muted'>You did not submit any flash observations during this session.</div>");
+    }
+    else
+    {
+        for (const auto& ev : mySubmitted)
+        {
+            const auto l = byEventId_.value(ev.eventId);
+            const CollabReport* myRep = nullptr;
+            QSet<QString> repStations;
+            for (const auto& r : ev.reports)
+            {
+                repStations.insert(r.stationId);
+                if (!myStationId.isEmpty() && r.stationId == myStationId && !myRep)
+                    myRep = &r;
+            }
+            const QDateTime myDt = myRep ? parseIsoUtc(myRep->captureUtc) : parseIsoUtc(l.captureUtc);
+            const double myLat = myRep ? myRep->latitudeDeg : l.latDeg;
+            const double myLon = myRep ? myRep->longitudeDeg : l.lonDeg;
+            QStringList localLinks;
+            if (!l.worksheetPath.isEmpty()) localLinks.append(fileLink(l.worksheetPath, QStringLiteral("flash-1.html")));
+            if (!l.serPath.isEmpty()) localLinks.append(fileLink(l.serPath, QStringLiteral("event.ser")));
+
+            int otherReports = 0;
+            for (const auto& r : ev.reports)
+                if (myStationId.isEmpty() || r.stationId != myStationId) ++otherReports;
+
+            html += QStringLiteral("<div class='card'><h3>EV-%1 <span class='badge' style='background:%2'>%3</span></h3>"
+                "<p class='muted'>My observation: %4 · %5 · %6σ · Partner reports: %7 · Checks: +%8 supporting / -%9 negative / ?%10 inconclusive%11</p>")
+                .arg(htmlEsc(ev.eventId), tierBadgeColor(ev), htmlEsc(ev.tierLabel()),
+                     htmlEsc(myRep ? myRep->captureUtc : l.captureUtc),
+                     l.hasCoord ? htmlEsc(formatLatLon(myLat, myLon)) : QStringLiteral("—"))
+                .arg(myRep ? myRep->peakSigma : l.peakSigma, 0, 'f', 1)
+                .arg(otherReports)
+                .arg(ev.effectivePositiveChecks())
+                .arg(ev.effectiveNegativeChecks())
+                .arg(ev.effectiveInconclusiveChecks())
+                .arg(localLinks.isEmpty() ? QString() : QStringLiteral(" · ") + localLinks.join(QStringLiteral(" · ")));
+
+            bool anyPartnerFeedback = false;
+            for (const auto& r : ev.reports)
+                if (myStationId.isEmpty() || r.stationId != myStationId) { anyPartnerFeedback = true; break; }
+            for (const auto& c : ev.checks)
+                if (myStationId.isEmpty() || c.stationId != myStationId) { anyPartnerFeedback = true; break; }
+
+            if (!anyPartnerFeedback)
+            {
+                html += QStringLiteral("<p class='muted'>No partner reports or recovery checks received yet for this observation.</p>");
+            }
+            else
+            {
+                html += QStringLiteral("<table><tr><th>Partner</th><th>Site</th><th>Feedback Type</th><th>Timing / Δt</th><th>Offset / Detail</th><th>Peak σ (Limit / Ctrl)</th></tr>");
+                for (const auto& r : ev.reports)
+                {
+                    if (!myStationId.isEmpty() && r.stationId == myStationId) continue;
+                    const QDateTime rDt = parseIsoUtc(r.captureUtc);
+                    const QString dtStr = (myDt.isValid() && rDt.isValid())
+                        ? QStringLiteral("%1 (%2 ms)").arg(r.captureUtc).arg(myDt.msecsTo(rDt))
+                        : r.captureUtc;
+                    const double distKm = l.hasCoord ? lunarDistKm(myLat, myLon, r.latitudeDeg, r.longitudeDeg) : 0.0;
+                    const auto* mem = snap.findMember(r.stationId);
+                    const QString apStr = (mem && mem->apertureMm > 0) ? QStringLiteral(" (%1 mm)").arg(mem->apertureMm) : QString();
+                    html += QStringLiteral("<tr><td>%1%2</td><td>%3</td><td><b>Independent report</b></td><td class='mono'>%4</td><td>%5 km · %6 (%7)</td><td><b>%8σ</b></td></tr>")
+                        .arg(htmlEsc(r.nickname), htmlEsc(apStr), htmlEsc(r.siteGroup),
+                             htmlEsc(dtStr))
+                        .arg(distKm, 0, 'f', 1)
+                        .arg(htmlEsc(formatLatLon(r.latitudeDeg, r.longitudeDeg)), htmlEsc(r.timeBasis))
+                        .arg(r.peakSigma, 0, 'f', 1);
+                }
+                for (const auto& c : ev.checks)
+                {
+                    if (!myStationId.isEmpty() && c.stationId == myStationId) continue;
+                    const bool superseded = repStations.contains(c.stationId);
+                    const auto* mem = snap.findMember(c.stationId);
+                    const QString apStr = (mem && mem->apertureMm > 0) ? QStringLiteral(" (%1 mm)").arg(mem->apertureMm) : QString();
+                    const QString detail = !c.reason.isEmpty()
+                        ? c.reason
+                        : (superseded ? QStringLiteral("superseded by partner's own report") : QStringLiteral("effective recovery check"));
+                    html += QStringLiteral("<tr><td>%1%2</td><td>%3</td><td><code>%4</code></td><td class='mono'>%5</td><td>%6</td><td>%7σ (lim %8σ · ctrl %9σ)</td></tr>")
+                        .arg(htmlEsc(c.nickname), htmlEsc(apStr), htmlEsc(c.siteGroup),
+                             htmlEsc(c.result),
+                             htmlEsc(c.measuredUtc.isEmpty() ? c.captureUtc : c.measuredUtc),
+                             htmlEsc(detail))
+                        .arg(c.peakSigma, 0, 'f', 1)
+                        .arg(c.limitSigma, 0, 'f', 1)
+                        .arg(c.controlMaxSigma, 0, 'f', 1);
+                }
+                html += QStringLiteral("</table>");
+            }
+            html += QStringLiteral("</div>");
+        }
+    }
 
     html += QStringLiteral("</main></body></html>");
     const QString htmlPath = dir.filePath(QStringLiteral("client_report.html"));

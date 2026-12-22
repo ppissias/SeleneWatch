@@ -133,4 +133,6 @@ struct EventClip
     // Feature-79: how wide a point of light is tonight, when known.
     PointWidth pointWidth;
     std::string duringRecording;
+    // Feature-93: provenance tag when promoted from a collaborative recovery check.
+    std::string collabOrigin;
 };

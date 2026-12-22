@@ -9,6 +9,8 @@
 #include "guiding/guider.h"
 #include "core/observing_site.h"
 #include "core/point_width.h"
+#include "recording/collab_hold_store.h"
+#include "recording/collab_recovery_checker.h"
 #include "recording/event_writer.h"
 #include "recording/recording_writer.h"
 #include "core/frame.h"
@@ -66,6 +68,8 @@ public:
         std::function<void(const ClipWriteResult&)> clipWritten;
         // Posted on context_ when a queued post-clip offline lunar solve finishes.
         std::function<void(const FlashSolveOutcome&)> flashSolveFinished;
+        // Posted on context_ when a collaborative recovery check finishes.
+        std::function<void(const CollabRecoveryOutcome&)> collabCheckFinished;
         // The guider has a new status. Read it with guider().status().
         std::function<void()> lockChanged;
         // A continuous recording started or ended. Read recordingStatus().
@@ -146,6 +150,16 @@ public:
     [[nodiscard]] bool blipBusy() const;
     bool requestManualSave();
     [[nodiscard]] bool manualSavePending() const;
+
+    // Feature-93: collaborative disk-hold (collab_cache/) and recovery-check pipeline.
+    void configureCollabRecovery(bool enabled, uint64_t cacheBudgetBytes);
+    bool requestCollabNoticeHold(const QString& ownerKey,
+        std::chrono::system_clock::time_point captureUtc,
+        std::chrono::system_clock::time_point expiresAt, double halfWinSec);
+    void cancelCollabNoticeHold(const QString& ownerKey);
+    void requestCollabRecoveryCheck(CollabRecoveryRequest req);
+    void promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLunarSolve> lockedSolve);
+    [[nodiscard]] CollabHoldStoreStatus collabHoldStatus() const;
 
     // Context thread. Copied by the source before the next frame.
     void setDetectionSettings(const DetectionSettings& settings);
@@ -364,6 +378,11 @@ private:
 
     EventWriter writer_;
     EventCapture capture_;
+    // Feature-93: disk-backed scratch holds and 4-guard recovery worker for Recover mode.
+    CollabHoldStore collabHolds_;
+    CollabRecoveryChecker collabChecker_;
+    std::atomic<bool> collabRecoveryEnabled_{false};
+    uint64_t collabCacheBudgetBytes_{CollabHoldStore::kDefaultCacheBudgetBytes};
     // Source thread only (Feature-50): shift estimator for stabilized detection.
     FrameStabilizer stabilizer_;
     StarDriftTracker starDrift_{memory_};

@@ -8,6 +8,7 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
 #include <QtCore/QRandomGenerator>
+#include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
@@ -177,6 +178,74 @@ void CollabDialog::setFovProjector(
     std::function<std::optional<QPointF>(double lonDeg, double latDeg, int& frameW, int& frameH)> projector)
 {
     fovProjector_ = std::move(projector);
+}
+
+void CollabDialog::setRecoveryBridge(CollabRecoveryBridge bridge)
+{
+    recoveryBridge_ = std::move(bridge);
+    syncRecoveryReadiness();
+}
+
+void CollabDialog::setRecoveryReadiness(bool monitoringFlashes, bool lunarCoordsLocked)
+{
+    const bool changed = (monitoringFlashes_ != monitoringFlashes || lunarCoordsLocked_ != lunarCoordsLocked);
+    monitoringFlashes_ = monitoringFlashes;
+    lunarCoordsLocked_ = lunarCoordsLocked;
+    if (changed) syncRecoveryReadiness();
+    else refreshClientControls();
+}
+
+bool CollabDialog::isRecoveryReady() const
+{
+    return observerClient_ && observerClient_->isLive()
+        && observerClient_->role() == CollabRole::Recover
+        && monitoringFlashes_ && lunarCoordsLocked_;
+}
+
+uint64_t CollabDialog::recoveryCacheBudgetBytes() const
+{
+    const double gib = clientCacheLimitSpin_ ? clientCacheLimitSpin_->value() : 5.0;
+    return static_cast<uint64_t>(std::llround(std::clamp(gib, 0.5, 50.0) * 1024.0 * 1024.0 * 1024.0));
+}
+
+double CollabDialog::recoveryHalfWinSec() const
+{
+    return clientRecoveryHalfWinSpin_ ? std::clamp(clientRecoveryHalfWinSpin_->value(), 0.5, 2.0) : 1.0;
+}
+
+void CollabDialog::syncRecoveryReadiness()
+{
+    const bool ready = isRecoveryReady();
+    if (observerClient_) observerClient_->setAcceptsNotices(ready);
+    if (recoveryBridge_.configure) recoveryBridge_.configure(ready, recoveryCacheBudgetBytes());
+    refreshClientControls();
+}
+
+void CollabDialog::onRecoveryCheckFinished(const CollabRecoveryOutcome& outcome)
+{
+    if (outcome.result == QStringLiteral("supporting_signal") && outcome.promotedClip && recoveryBridge_.promoteClip)
+        recoveryBridge_.promoteClip(*outcome.promotedClip, outcome.promotedLockedSolve);
+
+    if (observerClient_ && observerClient_->isLive() && observerClient_->role() == CollabRole::Recover)
+    {
+        CollabCheck chk;
+        chk.eventId = outcome.eventId;
+        chk.result = outcome.result;
+        chk.peakSigma = outcome.peakSigma;
+        chk.limitSigma = outcome.limitSigma;
+        chk.controlMaxSigma = outcome.controlMaxSigma;
+        chk.captureUtc = outcome.peakUtc;
+        chk.measuredUtc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
+        chk.positionErrorKm = outcome.positionErrorKm;
+        chk.reason = outcome.reason;
+        observerClient_->postCheck(chk);
+    }
+    appendBannerNote(QStringLiteral("Recovery check EV-%1: %2 (%3σ, ctrl %4σ%5)")
+        .arg(outcome.eventId, outcome.result)
+        .arg(outcome.peakSigma, 0, 'f', 1)
+        .arg(outcome.controlMaxSigma, 0, 'f', 1)
+        .arg(outcome.reason.isEmpty() ? QString() : QStringLiteral(", ") + outcome.reason));
+    refreshClientControls();
 }
 
 void CollabDialog::syncObservingSite(const ObservingSite& site)
@@ -616,6 +685,37 @@ QWidget* CollabDialog::buildClientTab()
     roleRow->addWidget(new QLabel(QStringLiteral("Aperture"), joinGroup));
     roleRow->addWidget(clientApertureSpin_);
     form->addRow(QStringLiteral("Mode / Optics"), roleRow);
+
+    QSettings settings;
+    auto* recRow = new QHBoxLayout;
+    clientRecoveryHalfWinSpin_ = new QDoubleSpinBox(joinGroup);
+    clientRecoveryHalfWinSpin_->setObjectName(QStringLiteral("collabClientHalfWinSpin"));
+    clientRecoveryHalfWinSpin_->setRange(0.5, 2.0);
+    clientRecoveryHalfWinSpin_->setSingleStep(0.25);
+    clientRecoveryHalfWinSpin_->setDecimals(2);
+    clientRecoveryHalfWinSpin_->setValue(std::clamp(settings.value(QStringLiteral("collab/recoveryHalfWinSec"), 1.0).toDouble(), 0.5, 2.0));
+    clientRecoveryHalfWinSpin_->setSuffix(QStringLiteral(" s"));
+    clientRecoveryHalfWinSpin_->setToolTip(QStringLiteral(
+        "Search half-window (+/- seconds) around a partner's reported UTC when checking held frames in Recover mode. "
+        "Narrows automatically to +/- 0.25 s when both stations have calibrated timing."));
+    clientCacheLimitSpin_ = new QDoubleSpinBox(joinGroup);
+    clientCacheLimitSpin_->setObjectName(QStringLiteral("collabClientCacheLimitSpin"));
+    clientCacheLimitSpin_->setRange(0.5, 50.0);
+    clientCacheLimitSpin_->setSingleStep(0.5);
+    clientCacheLimitSpin_->setDecimals(1);
+    clientCacheLimitSpin_->setValue(std::clamp(settings.value(QStringLiteral("collab/cacheBudgetGiB"), 5.0).toDouble(), 0.5, 50.0));
+    clientCacheLimitSpin_->setSuffix(QStringLiteral(" GiB"));
+    clientCacheLimitSpin_->setToolTip(QStringLiteral(
+        "Maximum temporary disk space used by <output>/collab_cache/ for raw scratch holds (default 5.0 GiB). "
+        "Also respects your Disk reserve and is automatically cleaned on stop/exit. Never touches events/."));
+    recRow->addWidget(new QLabel(QStringLiteral("Window ±"), joinGroup));
+    recRow->addWidget(clientRecoveryHalfWinSpin_);
+    recRow->addWidget(makeHelpIcon(clientRecoveryHalfWinSpin_, joinGroup));
+    recRow->addWidget(new QLabel(QStringLiteral("Cache cap"), joinGroup));
+    recRow->addWidget(clientCacheLimitSpin_);
+    recRow->addWidget(makeHelpIcon(clientCacheLimitSpin_, joinGroup));
+    recRow->addStretch();
+    form->addRow(QStringLiteral("Recover cache"), recRow);
     joinLayout->addLayout(form);
 
     auto* optRow = new QHBoxLayout;
@@ -666,6 +766,12 @@ QWidget* CollabDialog::buildClientTab()
     clientCoordsStatusLabel_->setObjectName(QStringLiteral("collabClientCoordsStatus"));
     clientCoordsStatusLabel_->setWordWrap(true);
     joinLayout->addWidget(clientCoordsStatusLabel_);
+
+    clientRecoveryStatusLabel_ = new QLabel(
+        QStringLiteral("Recovery holds: Standby (requires Recover mode + Monitoring Moon Flashes + locked coordinates)"), joinGroup);
+    clientRecoveryStatusLabel_->setObjectName(QStringLiteral("collabClientRecoveryStatus"));
+    clientRecoveryStatusLabel_->setWordWrap(true);
+    joinLayout->addWidget(clientRecoveryStatusLabel_);
     lay->addWidget(joinGroup);
 
     // Manual test report sender for quick live verification from Client screen.
@@ -993,6 +1099,7 @@ void CollabDialog::wireSignals()
     });
     connect(observerClient_, &CollabClient::joinApproved, this, [this](const CollabJoinStatus& st) {
         verifyCodeBanner_->hide();
+        checkedOrScheduledEvents_.clear();
         clientHasSimulatedNodes_ = (testFleet_ && testFleet_->runningCount() > 0);
         ensureClientLoggerStarted();
         clientLogger_.appendRecord(QStringLiteral("join_approved"), QJsonObject{
@@ -1000,6 +1107,7 @@ void CollabDialog::wireSignals()
             {QStringLiteral("station_id"), st.stationId},
             {QStringLiteral("role"), collabRoleToString(st.role)},
         });
+        syncRecoveryReadiness();
         appendBannerNote(QStringLiteral("Joined watch group as %1 (%2)").arg(collabRoleLabel(st.role), st.stationId));
         refreshClientControls();
         refreshAllViews();
@@ -1061,11 +1169,107 @@ void CollabDialog::wireSignals()
     });
     connect(observerClient_, &CollabClient::connectionStateChanged, this, [this](CollabConnectionState state, const QString&) {
         if (state == CollabConnectionState::Live)
+        {
             ensureClientLoggerStarted();
+            syncRecoveryReadiness();
+        }
         else if (state == CollabConnectionState::Closed || state == CollabConnectionState::Revoked)
+        {
+            syncRecoveryReadiness();
             finalizeClientSession();
+        }
         refreshAllViews();
         refreshClientControls();
+    });
+    connect(observerClient_, &CollabClient::remoteNoticeReceived, this, [this](const CollabNotice& n) {
+        if (!isRecoveryReady() || !recoveryBridge_.requestNoticeHold) return;
+        QDateTime capDt = QDateTime::fromString(n.captureUtc.trimmed(), Qt::ISODateWithMs);
+        if (!capDt.isValid()) capDt = QDateTime::fromString(n.captureUtc.trimmed(), Qt::ISODate);
+        if (!capDt.isValid()) return;
+        QDateTime expDt = QDateTime::fromString(n.expiresUtc.trimmed(), Qt::ISODateWithMs);
+        if (!expDt.isValid()) expDt = QDateTime::fromString(n.expiresUtc.trimmed(), Qt::ISODate);
+        if (!expDt.isValid()) expDt = QDateTime::currentDateTimeUtc().addSecs(120);
+        const auto capTp = std::chrono::system_clock::time_point{std::chrono::milliseconds{capDt.toUTC().toMSecsSinceEpoch()}};
+        const auto expTp = std::chrono::system_clock::time_point{std::chrono::milliseconds{expDt.toUTC().toMSecsSinceEpoch()}};
+        const QString ownerKey = n.stationId + QLatin1Char(':') + n.observationId;
+        (void)recoveryBridge_.requestNoticeHold(ownerKey, capTp, expTp, recoveryHalfWinSec());
+        refreshClientControls();
+    });
+    connect(observerClient_, &CollabClient::remoteNoticeCancelled, this, [this](const QString& stationId, const QString& obsId) {
+        if (recoveryBridge_.cancelNoticeHold)
+            recoveryBridge_.cancelNoticeHold(stationId + QLatin1Char(':') + obsId);
+        refreshClientControls();
+    });
+    connect(observerClient_, &CollabClient::remoteReportReceived, this, [this](const QString& eventId, const CollabReport& rep) {
+        if (!isRecoveryReady() || !recoveryBridge_.requestRecoveryCheck) return;
+        if (rep.stationId == observerClient_->stationId() || eventId.isEmpty()) return;
+        if (checkedOrScheduledEvents_.contains(eventId)) return;
+
+        // Rule 2: skip duplicate recovery check if we already reported or checked any related event.
+        const CollabSnapshot& snap = observerClient_->snapshot();
+        const int idx = snap.findEventIndex(eventId);
+        if (idx >= 0)
+        {
+            const CollabEvent& ev = snap.events[idx];
+            for (const auto& r : ev.reports)
+                if (r.stationId == observerClient_->stationId()) return;
+            if (ev.checks.contains(observerClient_->stationId())) return;
+            for (const QString& rel : ev.relatedEventIds)
+            {
+                if (checkedOrScheduledEvents_.contains(rel)) return;
+                const int ridx = snap.findEventIndex(rel);
+                if (ridx >= 0)
+                {
+                    const CollabEvent& rev = snap.events[ridx];
+                    for (const auto& r : rev.reports)
+                        if (r.stationId == observerClient_->stationId()) return;
+                    if (rev.checks.contains(observerClient_->stationId())) return;
+                }
+            }
+        }
+
+        QDateTime capDt = QDateTime::fromString(rep.captureUtc.trimmed(), Qt::ISODateWithMs);
+        if (!capDt.isValid()) capDt = QDateTime::fromString(rep.captureUtc.trimmed(), Qt::ISODate);
+        if (!capDt.isValid()) return;
+
+        checkedOrScheduledEvents_.insert(eventId);
+        CollabRecoveryRequest req;
+        req.eventId = eventId;
+        req.senderStationId = rep.stationId;
+        req.observationId = rep.observationId;
+        req.captureUtc = std::chrono::system_clock::time_point{std::chrono::milliseconds{capDt.toUTC().toMSecsSinceEpoch()}};
+        req.latitudeDeg = rep.latitudeDeg;
+        req.longitudeDeg = rep.longitudeDeg;
+        req.positionErrorKm = std::max(2.0, rep.positionErrorKm);
+        req.exposureMs = std::max(1.0, rep.exposureMs);
+        req.senderTimeBasis = rep.timeBasis;
+        req.localTimeBasis = QStringLiteral("host_arrival_estimated");
+        req.configuredHalfWinSec = recoveryHalfWinSec();
+        req.controlSpanSec = 1.5;
+        req.apertureMm = clientApertureSpin_ ? clientApertureSpin_->value() : 200;
+
+        // Rule 7: wait for post-event search + control window on fresh immediate reports.
+        const qint64 readyAtMs = capDt.toUTC().toMSecsSinceEpoch()
+            + static_cast<qint64>(std::llround((req.configuredHalfWinSec + req.controlSpanSec + 0.5) * 1000.0));
+        const qint64 delayMs = readyAtMs - QDateTime::currentMSecsSinceEpoch();
+        if (delayMs > 50 && delayMs <= 12000)
+        {
+            QTimer::singleShot(static_cast<int>(delayMs), this, [this, req = std::move(req)]() mutable {
+                if (isRecoveryReady() && recoveryBridge_.requestRecoveryCheck)
+                    recoveryBridge_.requestRecoveryCheck(std::move(req));
+            });
+        }
+        else
+        {
+            recoveryBridge_.requestRecoveryCheck(std::move(req));
+        }
+    });
+    connect(clientRecoveryHalfWinSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [](double v) {
+        QSettings().setValue(QStringLiteral("collab/recoveryHalfWinSec"), v);
+    });
+    connect(clientCacheLimitSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+        QSettings().setValue(QStringLiteral("collab/cacheBudgetGiB"), v);
+        syncRecoveryReadiness();
     });
     connect(observerClient_, &CollabClient::eventUpdated, this, [this, syncClientSnapshot](const QString& evId, bool confirmed) {
         if (clientLogger_.isActive())
@@ -1672,6 +1876,27 @@ void CollabDialog::refreshClientControls()
         clientStatsLabel_->setText(QStringLiteral("Status: %1")
             .arg(CollabClient::connectionStateLabel(st)));
     }
+    if (clientRecoveryStatusLabel_)
+    {
+        if (isRecoveryReady())
+        {
+            const CollabHoldStoreStatus hs = recoveryBridge_.holdStatus ? recoveryBridge_.holdStatus() : CollabHoldStoreStatus{};
+            const double mib = static_cast<double>(hs.cachedBytes) / (1024.0 * 1024.0);
+            clientRecoveryStatusLabel_->setText(QStringLiteral(
+                "Recovery holds: Active — RAM ring %1 frames · %2 disk hold(s) (%3 MiB / %4 GiB cap)")
+                .arg(hs.liveRingFrames).arg(hs.activeHolds)
+                .arg(mib, 0, 'f', 1).arg(clientCacheLimitSpin_ ? clientCacheLimitSpin_->value() : 5.0, 0, 'f', 1));
+        }
+        else
+        {
+            QString why;
+            if (!observerClient_->isLive()) why = QStringLiteral("not connected");
+            else if (observerClient_->role() != CollabRole::Recover) why = QStringLiteral("role is not Recover");
+            else if (!monitoringFlashes_) why = QStringLiteral("start Moon Flashes Monitoring");
+            else if (!lunarCoordsLocked_) why = QStringLiteral("lock Determine Lunar Coordinates");
+            clientRecoveryStatusLabel_->setText(QStringLiteral("Recovery holds: Standby (%1)").arg(why));
+        }
+    }
 }
 
 void CollabDialog::appendBannerNote(const QString& text, bool isError)
@@ -1771,8 +1996,10 @@ void CollabDialog::onJoinGroupClicked()
 void CollabDialog::onDisconnectClientClicked()
 {
     finalizeClientSession();
+    checkedOrScheduledEvents_.clear();
     verifyCodeBanner_->hide();
     observerClient_->disconnectSession();
+    syncRecoveryReadiness();
     refreshClientControls();
     refreshAllViews();
 }
