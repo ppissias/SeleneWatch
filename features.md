@@ -1489,6 +1489,8 @@ Both real false triggers stay events of one station. Nothing else was detected i
 - **The 8-inch needs a lock box drawn by hand.** Without one, **Stabilize detection** loses the automatic patch on this earthshine, and the coordinates cannot be determined. The manual says so. The scenario draws the box of that night with the mouse; the 80 mm uses the automatic patch.
 - **The stated error is a rule, not a measurement:** 4 pixels, and at least 4 km. This is about right for the 8-inch now, but it knows nothing about how good a particular match is.
 
+**Measured afterwards, for the maintainer to decide:** [could live detection find fainter flashes?](docs/fainter-live-detection.md) On these two watches, a search for the shape of a flash in the whole picture finds flashes about three times fainter than the live detection. How many false alarms it would bring in a night is not known yet. Nothing has been changed.
+
 **Left as it is:**
 
 - The spot test wants at least 4 of the 9 central pixels above 2.5 times the noise, as a protection against cosmic rays. It now decides most misses between 4 and 6 times the noise.
