@@ -179,6 +179,7 @@ private slots:
     void shadowsUseTheLimitsAtTheTop();
     void everyControlHasHelp();
     void determineLunarCoordsButtonVisibilityAndInitialState();
+    void aFailedStartClearsTheLunarCoordinates();
     void thePhoneStatusPageIsOffUntilAsked();
     void numberBoxesFitTheirWidestValue();
     void cameraSlidersSetTheBoxAndReachTheCameraOnce();
@@ -7198,6 +7199,54 @@ void UiTest::determineLunarCoordsButtonVisibilityAndInitialState()
     solverCombo->setCurrentIndex(solverCombo->findData(static_cast<int>(LunarAtlasSolverMode::LocalWithSkySolverFallback)));
     QCOMPARE(QSettings().value("flashes/lunarSolverMode").toInt(),
         static_cast<int>(LunarAtlasSolverMode::LocalWithSkySolverFallback));
+}
+
+// Start monitoring opens the camera again. When that fails, nothing of the
+// lunar coordinates may stay on the screen.
+void UiTest::aFailedStartClearsTheLunarCoordinates()
+{
+    QTemporaryDir dir;
+    auto api = std::make_shared<FakeZwoApi>();
+    constexpr int w = 320, h = 240;
+    api->camera.width = api->settings.width = w;
+    api->camera.height = api->settings.height = h;
+    // Craters of different sizes, at places that do not repeat.
+    std::vector<uint8_t> craters(w * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            double value = 60;
+            for (int i = 0; i < 12; ++i)
+            {
+                const double r = std::hypot(x - (37 * i * i + 41) % w, y - (53 * i * i + 29 * i + 31) % h);
+                value += 90 * std::exp(-r * r / (2.0 * (16 + 6 * i)));
+            }
+            craters[static_cast<size_t>(y) * w + x] = static_cast<uint8_t>(std::min(value, 250.0));
+        }
+    api->customFrame = [craters](std::span<uint8_t> bytes, int, int, PixelFormat) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{30});
+        if (bytes.size() == craters.size()) std::copy(craters.begin(), craters.end(), bytes.begin());
+    };
+    auto detection = savedDetectionSettings(Watch::MoonFlashes);
+    detection.stabilizeDetection = true;
+    saveDetectionSettings(Watch::MoonFlashes, detection);
+    MainWindow window(nullptr, dir.path(), api);
+    window.show();
+    chooseSource(window, "zwo");
+    chooseWatch(window, Watch::MoonFlashes);
+    auto* determine = window.findChild<QPushButton*>("determineLunarCoordsButton");
+    window.findChild<QPushButton*>("startButton")->click();
+    auto* status = window.findChild<QLabel*>("lunarCoordsStatusLabel");
+    QVERIFY(status);
+    QTRY_VERIFY2_WITH_TIMEOUT(determine->isEnabled(), qPrintable(status->text()), 8000);
+    determine->click();
+    QCOMPARE(determine->text(), QString("Stacking…"));
+
+    api->failOperation = "open";
+    window.findChild<QPushButton*>("monitoringButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!window.findChild<QPushButton*>("stopButton")->isEnabled(), 3000);
+    QCOMPARE(determine->text(), QString("Determine Lunar Coordinates"));
+    QVERIFY(!determine->isEnabled());
 }
 
 int main(int argc, char** argv)

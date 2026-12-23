@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -107,5 +111,39 @@ func TestConsumeHoldReleasesOwnerAcrossOverlappingHolds(t *testing.T) {
 	}
 	if len(n.holds["h-1"].owners) != 1 {
 		t.Fatalf("A:1 lease in h-1 should remain untouched")
+	}
+}
+
+// SeleneWatch ends a node by closing its input, also when SeleneWatch crashes.
+func TestAWaitingNodeStopsWithItsWindow(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"status":"pending","pending_token":"p"}`)
+	}))
+	defer server.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	n := &testNode{cfg: nodeConfig{serverURL: server.URL}, client: server.Client()}
+	commands, window := io.Pipe()
+	go n.readCommands(ctx, stop, commands)
+	joined := make(chan error, 1)
+	go func() { joined <- n.joinIfNeeded(ctx) }()
+
+	// Nobody has approved the node, so it sees no flash.
+	_, _ = io.WriteString(window, `{"cmd":"sky_flash","flux_sigma":20}`+"\n")
+	select {
+	case err := <-joined:
+		t.Fatalf("stopped too early: %v", err)
+	case <-time.After(600 * time.Millisecond):
+	}
+	_ = window.Close()
+	select {
+	case <-joined:
+	case <-time.After(time.Second):
+		t.Fatal("still waiting for approval after the window has gone")
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.skyTruth) != 0 {
+		t.Fatal("a node that was not approved has observed")
 	}
 }

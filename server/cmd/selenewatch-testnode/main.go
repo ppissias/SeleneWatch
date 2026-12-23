@@ -757,6 +757,51 @@ func (n *testNode) handleSkyFlash(ctx context.Context, cmd stdinCommand) {
 	})
 }
 
+// readCommands carries out the JSON commands of the window, one in each line.
+// The node stops when they end, because the window has gone or wants it to.
+func (n *testNode) readCommands(ctx context.Context, stop func(), commands io.Reader) {
+	defer stop()
+	sc := bufio.NewScanner(commands)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var cmd stdinCommand
+		if err := json.Unmarshal(line, &cmd); err != nil {
+			continue
+		}
+		switch cmd.Cmd {
+		case "sky_flash":
+			n.mu.Lock()
+			joined := n.cfg.stationToken != ""
+			n.mu.Unlock()
+			if joined { // Nobody observes before the host has approved.
+				go n.handleSkyFlash(ctx, cmd)
+			}
+		case "pause_network":
+			n.mu.Lock()
+			n.netPaused = true
+			n.connState = "OUTAGE_OFFLINE"
+			n.emitStatusLocked("state", "network paused")
+			n.mu.Unlock()
+		case "resume_network":
+			n.mu.Lock()
+			n.netPaused = false
+			n.connState = "RECONNECTING_BACKOFF"
+			n.emitStatusLocked("state", "network resumed")
+			n.mu.Unlock()
+		case "random_mode":
+			n.mu.Lock()
+			n.randomEnabled = cmd.RandomEnable
+			n.emitStatusLocked("state", fmt.Sprintf("random=%v", cmd.RandomEnable))
+			n.mu.Unlock()
+		case "quit":
+			return
+		}
+	}
+}
+
 func main() {
 	var cfg nodeConfig
 	flag.StringVar(&cfg.serverURL, "server", "http://127.0.0.1:8787", "Collaboration server base URL")
@@ -795,7 +840,13 @@ func main() {
 		node.obsState = "FOLLOWING"
 	}
 
+	// From the start: SeleneWatch can also end a node that waits for approval.
+	go node.readCommands(ctx, stop, os.Stdin)
+
 	if err := node.joinIfNeeded(ctx); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		fmt.Fprintf(os.Stderr, "SeleneWatchTestNode: %v\n", err)
 		os.Exit(1)
 	}
@@ -855,57 +906,18 @@ func main() {
 			}
 			lat := -55 + node.rng.Float64()*110
 			lon := -60 + node.rng.Float64()*120
+			fluxSigma := 8.5 + node.rng.Float64()*3.0
 			failSolve := node.rng.Float64() < 0.15
 			node.mu.Unlock()
 			node.handleSkyFlash(ctx, stdinCommand{
 				Cmd:        "sky_flash",
 				LatDeg:     lat,
 				LonDeg:     lon,
-				FluxSigma:  8.5 + node.rng.Float64()*3.0,
+				FluxSigma:  fluxSigma,
 				SiteFilter: node.cfg.siteGroup,
 				FailSolve:  failSolve,
 			})
 		}
-	}()
-
-	// Stdin JSON command reader (closes cleanly when parent GUI closes stdin).
-	go func() {
-		sc := bufio.NewScanner(os.Stdin)
-		for sc.Scan() {
-			line := bytes.TrimSpace(sc.Bytes())
-			if len(line) == 0 {
-				continue
-			}
-			var cmd stdinCommand
-			if err := json.Unmarshal(line, &cmd); err != nil {
-				continue
-			}
-			switch cmd.Cmd {
-			case "sky_flash":
-				go node.handleSkyFlash(ctx, cmd)
-			case "pause_network":
-				node.mu.Lock()
-				node.netPaused = true
-				node.connState = "OUTAGE_OFFLINE"
-				node.emitStatusLocked("state", "network paused")
-				node.mu.Unlock()
-			case "resume_network":
-				node.mu.Lock()
-				node.netPaused = false
-				node.connState = "RECONNECTING_BACKOFF"
-				node.emitStatusLocked("state", "network resumed")
-				node.mu.Unlock()
-			case "random_mode":
-				node.mu.Lock()
-				node.randomEnabled = cmd.RandomEnable
-				node.emitStatusLocked("state", fmt.Sprintf("random=%v", cmd.RandomEnable))
-				node.mu.Unlock()
-			case "quit":
-				stop()
-				return
-			}
-		}
-		stop()
 	}()
 
 	node.pollLoop(ctx)

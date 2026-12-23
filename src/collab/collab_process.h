@@ -26,15 +26,14 @@ public:
 
     // Locates SeleneWatchServer.exe beside the application binary (or explicit override).
     [[nodiscard]] static QString findServerExecutable();
-    // Locates optional user-installed cloudflared binary on PATH.
-    [[nodiscard]] static QString findCloudflaredExecutable();
+    // Why the server cannot use this address and port of the PC, in words for
+    // the host. Empty when it can.
+    [[nodiscard]] static QString whyNotAvailable(const QString& address, quint16 port);
 
     void setExecutableOverride(const QString& path) { exeOverride_ = path; }
     [[nodiscard]] bool isRunning() const;
     [[nodiscard]] QString localUrl() const { return localUrl_; }
     [[nodiscard]] QString serverVersion() const { return version_; }
-    [[nodiscard]] bool isTunnelRunning() const;
-    [[nodiscard]] QString publicTunnelUrl() const { return tunnelUrl_; }
 
     // Starts SeleneWatchServer with -listen, -db, optional -audit-log, and -shutdown-on-stdin-eof.
     bool start(const QString& listenAddr = QStringLiteral("127.0.0.1:8787"),
@@ -43,22 +42,15 @@ public:
         const QString& auditLogPath = {});
     void stop(bool emitStopped = true);
 
-    // Optional external cloudflared quick tunnel forwarding the running local URL.
-    bool startQuickTunnel(const QString& cloudflaredPath = {});
-    void stopQuickTunnel();
-
 signals:
     void started(const QString& url, const QString& version);
     void stopped(int exitCode);
     void failed(const QString& error);
     void logLine(const QString& line);
-    void tunnelUrlReady(const QString& publicUrl);
-    void tunnelStopped(const QString& note);
 
 private:
     void onServerStdout();
     void onServerStderr();
-    void onTunnelOutput();
 
     QString exeOverride_;
     std::unique_ptr<QProcess> proc_;
@@ -66,9 +58,7 @@ private:
     bool readyEmitted_{false};
     QString localUrl_;
     QString version_;
-
-    std::unique_ptr<QProcess> tunnelProc_;
-    QString tunnelUrl_;
+    QString lastError_; // What the server wrote last to its error output.
 };
 
 // Launches, tracks, and commands a local fleet of SeleneWatchTestNode.exe

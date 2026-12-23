@@ -32,6 +32,7 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QProgressDialog>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QSpinBox>
 #include <QtWidgets/QTableWidget>
 
 #include <algorithm>
@@ -259,7 +260,7 @@ struct Station
     }
     bool startHosting()
     {
-        dialog->findChild<QLineEdit*>(QStringLiteral("collabHostListen"))->setText(QStringLiteral("127.0.0.1:0"));
+        dialog->findChild<QSpinBox*>(QStringLiteral("collabHostPort"))->setValue(0);
         button("collabHostStartBtn")->click();
         return QTest::qWaitFor([this] { return dialog->hostClient()->isLive(); }, 10000);
     }
@@ -1421,7 +1422,7 @@ void HostWatchEndTests::closingTheProgramFinishesTheWatch()
         auto* dialog = window.findChild<CollabDialog*>();
         QVERIFY(dialog);
         dialog->serverProcess()->setExecutableOverride(QStringLiteral(SELENEWATCH_SERVER_EXE));
-        dialog->findChild<QLineEdit*>(QStringLiteral("collabHostListen"))->setText(QStringLiteral("127.0.0.1:0"));
+        dialog->findChild<QSpinBox*>(QStringLiteral("collabHostPort"))->setValue(0);
         dialog->findChild<QPushButton*>(QStringLiteral("collabHostStartBtn"))->click();
         QTRY_VERIFY_WITH_TIMEOUT(dialog->hostClient()->isLive(), 10000);
         QVERIFY(joinPartner(partner, *dialog->hostClient(), dialog->serverProcess()->localUrl()));

@@ -170,11 +170,8 @@ Replayed SER/AVI recordings are allowed in `Recover` mode for local two-window t
 ## 6. Hosting, Networking, and Persistence
 
 - **Local Go server (`SeleneWatchServer.exe`):** Standalone pure-Go (`CGO_ENABLED=0`) executable with embedded SQLite (`modernc.org/sqlite`).
-- **Bind addresses:**
-  - `127.0.0.1:8787` (default local testing or behind a tunnel / reverse proxy),
-  - `127.0.0.1:0` (automatic free local port, used by Test Lab),
-  - `0.0.0.0:8787` (LAN observers on a trusted local network).
-- **Optional public HTTPS tunnel:** If you install `cloudflared` separately on your `PATH`, the Host tab can launch a temporary `trycloudflare.com` quick tunnel forwarding to the local server. SeleneWatch never bundles `cloudflared`.
+- **One address of this PC:** The host chooses `127.0.0.1` (default: this PC, or a tunnel that runs on it) or another IPv4 address of the PC, and a port (default 8787). The server listens on that address only. When the address is gone or the port is in use, hosting does not start and says why. The Test Lab uses `127.0.0.1` with any free port.
+- **Observers outside the network:** The host sets up a VPN, a tunnel or a forwarded port outside SeleneWatch. The server speaks plain HTTP, so a forwarded port alone is not encrypted. See [Which address to use](MANUAL.md#which-address-to-use).
 - **Database default:** Persistent `server.sqlite` inside `<output>/collab/host/host-YYYYMMDD-HHMMSS/` (configurable to **In-memory (fast)**).
 - **Server audit log:** Append-only `-audit-log` JSONL file (`server_audit.jsonl`) recording group, join, approval, presence transitions, notice, report, link, tier, and check events without any bearer tokens or invite codes.
 - **Unpruned host export:** `GET /v1/groups/{id}/export` (host token required; `403` for stations) returns the full event summary, roster (no tokens), and unpruned chronological `audit_log` timeline even after cursor rotation.

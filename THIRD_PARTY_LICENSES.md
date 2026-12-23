@@ -208,4 +208,3 @@ When proposing or introducing any new third-party dependency into SeleneWatch:
 - **Versions:** Go 1.27.5 (`windows/amd64`, [go.dev](https://go.dev/)) and `modernc.org/sqlite` v1.64.0 ([pkg.go.dev/modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite)), translating SQLite C sources dedicated to the public domain.
 - **License:** BSD-3-Clause (Go runtime/stdlib and `modernc.org/sqlite`) + Public Domain (SQLite). Compatible with BSD-2-Clause.
 - **Obligations:** Preserve copyright and BSD-3-Clause notices alongside binary distributions in `licenses/Go-and-sqlite-LICENSE.txt` (`packaging/licenses/Go-and-sqlite-LICENSE.txt`). All original SeleneWatch Go code under `server/` remains BSD-2-Clause.
-- **Optional external tunnel:** Users who want temporary public HTTPS access to a locally hosted watch group may optionally install Cloudflare's `cloudflared` separately on their `PATH`. SeleneWatch never bundles or downloads `cloudflared`.

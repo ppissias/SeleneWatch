@@ -1,3 +1,4 @@
+#include "remote/phone_link.h"
 #include "collab/collab_client.h"
 #include "collab/collab_process.h"
 #include "collab/collab_types.h"
@@ -7,6 +8,10 @@
 #include "ui/collab_dialog.h"
 #include "ui/collab_moon_map.h"
 
+#include <QtCore/QSettings>
+#include <QtCore/QUuid>
+#include <QtCore/QPointer>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -17,13 +22,17 @@
 #include <QtGui/QPixmap>
 #include <QtTest/QSignalSpy>
 #include <QtTest/QtTest>
+#include <QtNetwork/QTcpServer>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QLineEdit>
+#include <QtWidgets/QLabel>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QSpinBox>
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QTableWidget>
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 
@@ -43,8 +52,30 @@ private slots:
     void immediateFlashReportConfirmsWithoutNotice();
     void hostAndClientLoggingAndReportGeneration();
     void diskHoldAndRecoveryCheckPipeline();
+    void theHostChoosesAnAddressOfThisPc();
+    void aSlowClickOnApproveCounts();
+    void waitingTestNodesStopAtOnce();
     void captureGuiGallery();
 };
+
+#ifdef SELENEWATCH_SERVER_EXE
+namespace {
+
+bool says(const CollabDialog& dialog, const QString& text)
+{
+    const auto labels = dialog.findChildren<QLabel*>();
+    return std::any_of(labels.begin(), labels.end(), [&](const QLabel* label) { return label->text().contains(text); });
+}
+
+QPushButton* visibleButton(const QWidget& parent, const QString& text)
+{
+    for (auto* button : parent.findChildren<QPushButton*>())
+        if (button->text() == text && button->isVisible()) return button;
+    return nullptr;
+}
+
+} // namespace
+#endif
 
 void CollabTests::jsonCodecsAndEventTiers()
 {
@@ -459,7 +490,7 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
     QVERIFY(dbCombo != nullptr);
     QCOMPARE(dbCombo->currentData().toString(), QStringLiteral("file"));
 
-    dialog.findChild<QLineEdit*>(QStringLiteral("collabHostListen"))->setText(QStringLiteral("127.0.0.1:0"));
+    dialog.findChild<QSpinBox*>(QStringLiteral("collabHostPort"))->setValue(0);
     dialog.findChild<QPushButton*>(QStringLiteral("collabHostStartBtn"))->click();
     QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->isLive(), 10000);
 
@@ -854,6 +885,134 @@ void CollabTests::diskHoldAndRecoveryCheckPipeline()
     QVERIFY(outHot.result != QStringLiteral("supporting_signal"));
 
     store.shutdown();
+}
+
+void CollabTests::theHostChoosesAnAddressOfThisPc()
+{
+#ifndef SELENEWATCH_SERVER_EXE
+    QSKIP("Go toolchain not configured; server not built");
+#else
+    QTemporaryDir out;
+    QCoreApplication::setOrganizationName(QStringLiteral("SeleneWatchTests"));
+    QCoreApplication::setApplicationName(QStringLiteral("CollabHost-") + QUuid::createUuid().toString(QUuid::WithoutBraces));
+    QSettings().setValue(QStringLiteral("collab/hostAddress"), QStringLiteral("203.0.113.7")); // For documentation, never real.
+    QSettings().setValue(QStringLiteral("collab/hostPort"), 8787);
+    CollabDialog dialog({}, {}, nullptr, out.path());
+    dialog.serverProcess()->setExecutableOverride(QStringLiteral(SELENEWATCH_SERVER_EXE));
+    dialog.show();
+    auto* address = dialog.findChild<QComboBox*>(QStringLiteral("collabHostAddress"));
+    auto* port = dialog.findChild<QSpinBox*>(QStringLiteral("collabHostPort"));
+    auto* start = dialog.findChild<QPushButton*>(QStringLiteral("collabHostStartBtn"));
+    QCOMPARE(port->value(), 8787);
+    QVERIFY(address->findData(QStringLiteral("127.0.0.1")) == 0);
+    for (const StatusAddress& own : computerAddresses()) QVERIFY(address->findData(own.host) > 0);
+    QCOMPARE(address->findData(QStringLiteral("0.0.0.0")), -1);
+
+    // The network of last time is gone: hosting does not move to another address.
+    QCOMPARE(address->currentText(), QStringLiteral("203.0.113.7 (not available now)"));
+    start->click();
+    QVERIFY(!dialog.serverProcess()->isRunning());
+    QVERIFY(says(dialog, QStringLiteral("does not have the address 203.0.113.7")));
+
+    // Another program has the port.
+    QTcpServer other;
+    QVERIFY(other.listen(QHostAddress::LocalHost));
+    address->setCurrentIndex(0);
+    port->setValue(other.serverPort());
+    start->click();
+    QVERIFY(!dialog.serverProcess()->isRunning());
+    QVERIFY(says(dialog, QStringLiteral("Port %1 is already in use").arg(other.serverPort())));
+    QVERIFY(!QDir(out.filePath(QStringLiteral("collab/host"))).exists()); // No empty log folders.
+
+    // Another address than 127.0.0.1. This one is never offered, but no firewall asks about it.
+    address->addItem(QStringLiteral("test"), QStringLiteral("127.0.0.2"));
+    address->setCurrentIndex(address->count() - 1);
+    other.close();
+    const int freePort = port->value();
+    start->click();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->isLive(), 10000);
+    QCOMPARE(dialog.serverProcess()->localUrl(), QStringLiteral("http://127.0.0.2:%1").arg(freePort));
+    QCOMPARE(QSettings().value(QStringLiteral("collab/hostAddress")).toString(), QStringLiteral("127.0.0.2"));
+    QVERIFY(!address->isEnabled() && !port->isEnabled());
+    dialog.shutdownAll();
+    QSettings().clear();
+#endif
+}
+
+void CollabTests::aSlowClickOnApproveCounts()
+{
+#ifndef SELENEWATCH_SERVER_EXE
+    QSKIP("Go toolchain not configured; server not built");
+#else
+    QTemporaryDir out;
+    CollabDialog dialog({}, {}, nullptr, out.path());
+    dialog.serverProcess()->setExecutableOverride(QStringLiteral(SELENEWATCH_SERVER_EXE));
+    dialog.show();
+    dialog.findChild<QTabWidget*>(QStringLiteral("collabTabs"))->setCurrentIndex(1);
+    QVERIFY(dialog.serverProcess()->start(QStringLiteral("127.0.0.1:0"), QStringLiteral(":memory:"), 5));
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->isLive(), 10000);
+    QString invite;
+    dialog.hostClient()->createInvite(30, QStringLiteral("guest"),
+        [&](bool ok, const CollabInviteResult& made, const QString&) { if (ok) invite = made.inviteCode; });
+    QTRY_VERIFY_WITH_TIMEOUT(!invite.isEmpty(), 5000);
+    CollabClient guest;
+    guest.requestJoin(dialog.serverProcess()->localUrl(), invite, QStringLiteral("Guest"), QStringLiteral("crete"),
+        CollabRole::Compare, 200);
+
+    // The list is loaded again every 1.5 s, here at least twice while the button is down.
+    QTRY_VERIFY_WITH_TIMEOUT(visibleButton(dialog, QStringLiteral("Approve")), 5000);
+    QPointer<QPushButton> approve = visibleButton(dialog, QStringLiteral("Approve"));
+    QTest::mousePress(approve, Qt::LeftButton);
+    QSignalSpy loaded(dialog.hostClient(), &CollabClient::pendingJoinsUpdated);
+    QTRY_VERIFY_WITH_TIMEOUT(loaded.count() >= 2, 6000);
+    QVERIFY(approve);
+    QTest::mouseRelease(approve, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(guest.isLive(), 6000);
+
+    // The buttons of a row follow its station.
+    QTRY_VERIFY_WITH_TIMEOUT(!visibleButton(dialog, QStringLiteral("Approve")), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(visibleButton(dialog, QStringLiteral("Revoke")), 5000);
+    visibleButton(dialog, QStringLiteral("Revoke"))->click();
+    QTRY_COMPARE_WITH_TIMEOUT(guest.connectionState(), CollabConnectionState::Revoked, 6000);
+    guest.disconnectSession();
+    dialog.shutdownAll();
+#endif
+}
+
+void CollabTests::waitingTestNodesStopAtOnce()
+{
+#if !defined(SELENEWATCH_SERVER_EXE) || !defined(SELENEWATCH_TESTNODE_EXE)
+    QSKIP("Go toolchain not configured; server/testnode binaries not built");
+#else
+    CollabServerProcess server;
+    server.setExecutableOverride(QStringLiteral(SELENEWATCH_SERVER_EXE));
+    QVERIFY(server.start(QStringLiteral("127.0.0.1:0"), QStringLiteral(":memory:"), 5));
+    QTRY_VERIFY_WITH_TIMEOUT(!server.localUrl().isEmpty(), 8000);
+    CollabClient host;
+    host.createGroup(server.localUrl(), QStringLiteral("nodes"),
+        QDateTime::currentDateTimeUtc().addSecs(3600).toString(QStringLiteral("yyyy-MM-ddTHH:mm:ssZ")));
+    QTRY_VERIFY_WITH_TIMEOUT(host.isLive(), 6000);
+    CollabTestFleet fleet;
+    fleet.setExecutableOverride(QStringLiteral(SELENEWATCH_TESTNODE_EXE));
+    for (int i = 0; i < 6; ++i)
+        host.createInvite(30, QStringLiteral("node"), [&, i](bool ok, const CollabInviteResult& invite, const QString&) {
+            if (!ok) return;
+            CollabTestNodeConfig node;
+            node.serverUrl = server.localUrl();
+            node.nickname = QStringLiteral("waiting-%1").arg(i);
+            node.inviteCode = invite.inviteCode;
+            fleet.spawnNode(node);
+        });
+    QTRY_VERIFY_WITH_TIMEOUT((host.refreshPendingJoins(), host.pendingJoins().size() == 6), 10000);
+    fleet.triggerSkyFlash(10.0, 10.0, 20.0); // Ignored: nobody has been approved.
+    QElapsedTimer timer;
+    timer.start();
+    fleet.stopAll();
+    QVERIFY2(timer.elapsed() < 1400, qPrintable(QString::number(timer.elapsed()))); // One that does not listen takes 2.3 s.
+    QVERIFY(host.snapshot().events.isEmpty());
+    host.disconnectSession();
+    server.stop();
+#endif
 }
 
 void CollabTests::captureGuiGallery()

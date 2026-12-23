@@ -16,9 +16,12 @@ struct StatusAddress
     QString adapter;
 };
 
-// The IPv4 addresses a phone on the local network can reach, the likeliest
-// first: Wi-Fi, then wired, then overlays such as Tailscale, then virtual
-// adapters (Hyper-V, WSL, VirtualBox, VMware), which a phone cannot reach.
+// This computer's IPv4 addresses, except 127.0.0.1: Wi-Fi first, then wired,
+// then overlays such as Tailscale, then virtual adapters (Hyper-V, WSL,
+// VirtualBox, VMware).
+[[nodiscard]] std::vector<StatusAddress> computerAddresses();
+
+// Those that a phone on the local network can use.
 [[nodiscard]] std::vector<StatusAddress> statusAddresses();
 
 // "http://host:port/?key=key".

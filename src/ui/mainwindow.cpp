@@ -5004,6 +5004,9 @@ void MainWindow::startStream(Session::Mode mode, bool preserveMeasurements)
         synthetic_ = nullptr;
         recording_ = nullptr;
         for (const auto& family : cameraFamilies_) family.panel->forgetSource();
+        invalidateFlashesLunarSolve(QStringLiteral("stream could not start"), false);
+        flashesSolveWasLost_ = false;
+        updateFlashesLunarCoordsUi();
         syncEffectiveSite();
         updateMeasure();
         showMessage(QString("Cannot start: %1").arg(error));

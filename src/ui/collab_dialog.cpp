@@ -2,6 +2,8 @@
 #include "ui/collab_moon_map.h"
 #include "ui/widgets/control_help.h"
 
+#include "remote/phone_link.h"
+
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
@@ -37,8 +39,49 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <vector>
 
 namespace {
+
+// Changes the text of a cell only when it is different.
+QTableWidgetItem* setCell(QTableWidget* table, int row, int column, const QString& text)
+{
+    QTableWidgetItem* item = table->item(row, column);
+    if (!item) table->setItem(row, column, item = new QTableWidgetItem);
+    if (item->text() != text) item->setText(text);
+    return item;
+}
+
+struct RowButton
+{
+    QString text;
+    std::function<void()> clicked;
+};
+
+constexpr const char* kButtonsFor = "buttonsFor";
+
+bool hasButtonsFor(const QTableWidget* table, int row, int column, const QString& id)
+{
+    const QWidget* cell = table->cellWidget(row, column);
+    return cell && cell->property(kButtonsFor).toString() == id;
+}
+
+void setButtons(QTableWidget* table, int row, int column, const QString& id, const std::vector<RowButton>& buttons)
+{
+    auto* cell = new QWidget(table);
+    cell->setProperty(kButtonsFor, id);
+    auto* layout = new QHBoxLayout(cell);
+    layout->setContentsMargins(2, 1, 2, 1);
+    layout->setSpacing(4);
+    for (const RowButton& button : buttons)
+    {
+        auto* widget = new QPushButton(button.text, cell);
+        QObject::connect(widget, &QPushButton::clicked, table, button.clicked);
+        layout->addWidget(widget);
+    }
+    table->setCellWidget(row, column, cell);
+}
 
 QString sanitizeSiteTag(const ObservingSite& site)
 {
@@ -423,11 +466,19 @@ QWidget* CollabDialog::buildServerTab()
     form->addRow(QStringLiteral("Group name"), hostGroupNameEdit_);
 
     auto* listenRow = new QHBoxLayout;
-    hostListenEdit_ = new QLineEdit(QStringLiteral("127.0.0.1:8787"), cfgGroup);
-    hostListenEdit_->setObjectName(QStringLiteral("collabHostListen"));
-    hostListenEdit_->setToolTip(QStringLiteral(
-        "Bind address for the local Go collaboration server. Use 127.0.0.1:8787 for local testing or a tunnel, "
-        "127.0.0.1:0 for an automatic free port, or 0.0.0.0:8787 for LAN observers."));
+    hostAddressCombo_ = new QComboBox(cfgGroup);
+    hostAddressCombo_->setObjectName(QStringLiteral("collabHostAddress"));
+    hostAddressCombo_->setToolTip(QStringLiteral(
+        "The address of this PC that the server uses. 127.0.0.1 is reached only from this PC, for example by a tunnel "
+        "that runs on it. Choose another address for observers in your network or VPN, or for a port that your router forwards."));
+    hostPortSpin_ = new QSpinBox(cfgGroup);
+    hostPortSpin_->setObjectName(QStringLiteral("collabHostPort"));
+    hostPortSpin_->setRange(0, 65535);
+    hostPortSpin_->setSpecialValueText(QStringLiteral("Any free port"));
+    hostPortSpin_->setValue(std::clamp(QSettings().value(QStringLiteral("collab/hostPort"), 8787).toInt(), 0, 65535));
+    hostPortSpin_->setToolTip(QStringLiteral(
+        "The port of the server. A tunnel or a router that forwards a port needs this number, so keep it the same."));
+    refreshHostAddresses();
     hostDurationSpin_ = new QSpinBox(cfgGroup);
     hostDurationSpin_->setRange(1, 24);
     hostDurationSpin_->setValue(6);
@@ -440,11 +491,13 @@ QWidget* CollabDialog::buildServerTab()
     hostDbCombo_->setToolTip(QStringLiteral(
         "Store group state in a persistent server.sqlite file inside this session's collab/host folder "
         "(default), or in memory for fast temporary runs. No raw video is ever copied into the folder."));
-    listenRow->addWidget(hostListenEdit_, 2);
+    listenRow->addWidget(hostAddressCombo_, 2);
+    listenRow->addWidget(new QLabel(QStringLiteral("Port"), cfgGroup));
+    listenRow->addWidget(hostPortSpin_);
     listenRow->addWidget(new QLabel(QStringLiteral("Duration"), cfgGroup));
     listenRow->addWidget(hostDurationSpin_);
     listenRow->addWidget(hostDbCombo_, 1);
-    form->addRow(QStringLiteral("Listen / DB"), listenRow);
+    form->addRow(QStringLiteral("Address / DB"), listenRow);
     cfgLayout->addLayout(form);
 
     auto* btnRow = new QHBoxLayout;
@@ -482,28 +535,18 @@ QWidget* CollabDialog::buildServerTab()
     hostUrlEdit_ = new QLineEdit(cfgGroup);
     hostUrlEdit_->setReadOnly(true);
     hostUrlEdit_->setPlaceholderText(QStringLiteral("Server URL will appear here once running"));
-    hostUrlEdit_->setToolTip(QStringLiteral("Address to share with observers joining this watch group."));
+    hostUrlEdit_->setToolTip(QStringLiteral("The server's address, for observers who can reach this PC directly."));
     hostCopyUrlBtn_ = new QPushButton(QStringLiteral("Copy URL"), cfgGroup);
     urlRow->addWidget(new QLabel(QStringLiteral("Server URL"), cfgGroup));
     urlRow->addWidget(hostUrlEdit_, 1);
     urlRow->addWidget(hostCopyUrlBtn_);
     cfgLayout->addLayout(urlRow);
 
-    auto* tunnelRow = new QHBoxLayout;
-    const QString cf = CollabServerProcess::findCloudflaredExecutable();
-    tunnelStatusLabel_ = new QLabel(cf.isEmpty()
-        ? QStringLiteral("Public HTTPS tunnel: cloudflared not found on PATH (LAN / VPN / reverse proxy still work).")
-        : QStringLiteral("Public HTTPS tunnel ready (external cloudflared detected)."), cfgGroup);
-    tunnelStatusLabel_->setWordWrap(true);
-    tunnelToggleBtn_ = new QPushButton(QStringLiteral("Start Quick Tunnel"), cfgGroup);
-    tunnelToggleBtn_->setEnabled(false);
-    tunnelToggleBtn_->setToolTip(QStringLiteral(
-        "Uses your externally installed cloudflared binary to publish an ephemeral trycloudflare.com HTTPS address "
-        "pointing at the local collaboration server. SeleneWatch never bundles cloudflared."));
-    tunnelRow->addWidget(tunnelStatusLabel_, 1);
-    tunnelRow->addWidget(tunnelToggleBtn_);
-    tunnelRow->addWidget(makeHelpIcon(tunnelToggleBtn_, cfgGroup));
-    cfgLayout->addLayout(tunnelRow);
+    auto* outsideNote = new QLabel(QStringLiteral(
+        "Observers outside your network need the address of your VPN, tunnel or forwarded port instead. "
+        "A forwarded port alone is not encrypted."), cfgGroup);
+    outsideNote->setWordWrap(true);
+    cfgLayout->addWidget(outsideNote);
     lay->addWidget(cfgGroup);
 
     // 2. Invites & Pending Join Approvals.
@@ -974,18 +1017,6 @@ void CollabDialog::wireSignals()
         refreshServerControls();
         refreshAllViews();
     });
-    connect(serverProc_, &CollabServerProcess::tunnelUrlReady, this, [this](const QString& pubUrl) {
-        hostUrlEdit_->setText(pubUrl);
-        tunnelStatusLabel_->setText(QStringLiteral("Public HTTPS tunnel live: %1").arg(pubUrl));
-        tunnelToggleBtn_->setText(QStringLiteral("Stop Quick Tunnel"));
-        appendBannerNote(QStringLiteral("Public quick tunnel active: %1").arg(pubUrl));
-    });
-    connect(serverProc_, &CollabServerProcess::tunnelStopped, this, [this](const QString& note) {
-        if (!serverProc_->localUrl().isEmpty()) hostUrlEdit_->setText(serverProc_->localUrl());
-        tunnelStatusLabel_->setText(note);
-        tunnelToggleBtn_->setText(QStringLiteral("Start Quick Tunnel"));
-    });
-
     // Host client signals.
     connect(hostClient_, &CollabClient::groupCreated, this, [this](const CollabCreateGroupResult& res) {
         hostLogger_.appendRecord(QStringLiteral("group_created"), QJsonObject{
@@ -1154,7 +1185,7 @@ void CollabDialog::wireSignals()
             appendBannerNote(QStringLiteral("Copied server URL to clipboard."));
         }
     });
-    connect(tunnelToggleBtn_, &QPushButton::clicked, this, &CollabDialog::onQuickTunnelClicked);
+    connect(tabs_, &QTabWidget::currentChanged, this, [this] { refreshHostAddresses(); });
     connect(generateInviteBtn_, &QPushButton::clicked, this, &CollabDialog::onGenerateInviteClicked);
     connect(copyInviteBtn_, &QPushButton::clicked, this, [this] {
         if (!inviteCodeEdit_->text().isEmpty())
@@ -1563,54 +1594,49 @@ void CollabDialog::refreshHostTables()
 {
     if (!pendingJoinsTable_ || !hostRosterTable_) return;
 
+    // The buttons of a row stay while it shows the same station: a button that
+    // is replaced between press and release loses the click.
     const auto& joins = hostClient_->pendingJoins();
     pendingJoinsTable_->setRowCount(joins.size());
     for (int i = 0; i < joins.size(); ++i)
     {
         const CollabPendingJoin& j = joins[i];
-        pendingJoinsTable_->setItem(i, 0, new QTableWidgetItem(j.nickname));
-        pendingJoinsTable_->setItem(i, 1, new QTableWidgetItem(j.siteGroup));
-        pendingJoinsTable_->setItem(i, 2, new QTableWidgetItem(collabRoleToString(j.role)));
-        pendingJoinsTable_->setItem(i, 3, new QTableWidgetItem(QStringLiteral("%1 mm").arg(j.apertureMm)));
-        auto* vc = new QTableWidgetItem(j.verificationCode);
-        QFont vf = vc->font();
-        vf.setBold(true);
-        vc->setFont(vf);
-        pendingJoinsTable_->setItem(i, 4, vc);
+        setCell(pendingJoinsTable_, i, 0, j.nickname);
+        setCell(pendingJoinsTable_, i, 1, j.siteGroup);
+        setCell(pendingJoinsTable_, i, 2, collabRoleToString(j.role));
+        setCell(pendingJoinsTable_, i, 3, QStringLiteral("%1 mm").arg(j.apertureMm));
+        QTableWidgetItem* code = setCell(pendingJoinsTable_, i, 4, j.verificationCode);
+        QFont bold = code->font();
+        bold.setBold(true);
+        code->setFont(bold);
 
-        auto* cell = new QWidget(pendingJoinsTable_);
-        auto* h = new QHBoxLayout(cell);
-        h->setContentsMargins(2, 1, 2, 1);
-        h->setSpacing(4);
-        auto* okBtn = new QPushButton(QStringLiteral("Approve"), cell);
-        auto* noBtn = new QPushButton(QStringLiteral("Reject"), cell);
         const QString jid = j.joinId;
-        connect(okBtn, &QPushButton::clicked, this, [this, jid] { hostClient_->approveJoin(jid, true); });
-        connect(noBtn, &QPushButton::clicked, this, [this, jid] { hostClient_->approveJoin(jid, false); });
-        h->addWidget(okBtn);
-        h->addWidget(noBtn);
-        pendingJoinsTable_->setCellWidget(i, 5, cell);
+        if (hasButtonsFor(pendingJoinsTable_, i, 5, jid)) continue;
+        setButtons(pendingJoinsTable_, i, 5, jid, {
+            {QStringLiteral("Approve"), [this, jid] { hostClient_->approveJoin(jid, true); }},
+            {QStringLiteral("Reject"), [this, jid] { hostClient_->approveJoin(jid, false); }}});
     }
 
     const auto& roster = hostClient_->snapshot().roster;
     hostRosterTable_->setRowCount(roster.size());
     for (int i = 0; i < roster.size(); ++i)
     {
-        const CollabRosterMember& m = roster[i];
-        hostRosterTable_->setItem(i, 0, new QTableWidgetItem(m.nickname));
-        hostRosterTable_->setItem(i, 1, new QTableWidgetItem(m.siteGroup));
-        hostRosterTable_->setItem(i, 2, new QTableWidgetItem(collabRoleToString(m.role)));
-        hostRosterTable_->setItem(i, 3, new QTableWidgetItem(QStringLiteral("%1 mm").arg(m.apertureMm)));
-        auto* onItem = new QTableWidgetItem(m.online ? QStringLiteral("● Online") : QStringLiteral("○ Idle"));
-        onItem->setForeground(m.online ? tierForeground(CollabEventTier::ConfirmedMultiSite, theme_) : QColor(140, 150, 165));
-        hostRosterTable_->setItem(i, 4, onItem);
-        hostRosterTable_->setItem(i, 5, new QTableWidgetItem(QStringLiteral("%1 / %2").arg(m.reportCount).arg(m.checkCount)));
-
-        auto* revBtn = new QPushButton(QStringLiteral("Revoke"), hostRosterTable_);
-        const QString sid = m.stationId;
-        connect(revBtn, &QPushButton::clicked, this, [this, sid] { hostClient_->revokeMember(sid); });
-        hostRosterTable_->setCellWidget(i, 6, revBtn);
+        setRosterRow(hostRosterTable_, i, roster[i]);
+        const QString sid = roster[i].stationId;
+        if (hasButtonsFor(hostRosterTable_, i, 6, sid)) continue;
+        setButtons(hostRosterTable_, i, 6, sid, {{QStringLiteral("Revoke"), [this, sid] { hostClient_->revokeMember(sid); }}});
     }
+}
+
+void CollabDialog::setRosterRow(QTableWidget* table, int row, const CollabRosterMember& m)
+{
+    setCell(table, row, 0, m.nickname);
+    setCell(table, row, 1, m.siteGroup);
+    setCell(table, row, 2, collabRoleToString(m.role));
+    setCell(table, row, 3, QStringLiteral("%1 mm").arg(m.apertureMm));
+    setCell(table, row, 4, m.online ? QStringLiteral("● Online") : QStringLiteral("○ Idle"))
+        ->setForeground(m.online ? tierForeground(CollabEventTier::ConfirmedMultiSite, theme_) : QColor(140, 150, 165));
+    setCell(table, row, 5, QStringLiteral("%1 / %2").arg(m.reportCount).arg(m.checkCount));
 }
 
 void CollabDialog::refreshClientRoster()
@@ -1618,18 +1644,7 @@ void CollabDialog::refreshClientRoster()
     if (!clientRosterTable_) return;
     const auto& roster = observerClient_->snapshot().roster;
     clientRosterTable_->setRowCount(roster.size());
-    for (int i = 0; i < roster.size(); ++i)
-    {
-        const CollabRosterMember& m = roster[i];
-        clientRosterTable_->setItem(i, 0, new QTableWidgetItem(m.nickname));
-        clientRosterTable_->setItem(i, 1, new QTableWidgetItem(m.siteGroup));
-        clientRosterTable_->setItem(i, 2, new QTableWidgetItem(collabRoleToString(m.role)));
-        clientRosterTable_->setItem(i, 3, new QTableWidgetItem(QStringLiteral("%1 mm").arg(m.apertureMm)));
-        auto* onItem = new QTableWidgetItem(m.online ? QStringLiteral("● Online") : QStringLiteral("○ Idle"));
-        onItem->setForeground(m.online ? tierForeground(CollabEventTier::ConfirmedMultiSite, theme_) : QColor(140, 150, 165));
-        clientRosterTable_->setItem(i, 4, onItem);
-        clientRosterTable_->setItem(i, 5, new QTableWidgetItem(QStringLiteral("%1 / %2").arg(m.reportCount).arg(m.checkCount)));
-    }
+    for (int i = 0; i < roster.size(); ++i) setRosterRow(clientRosterTable_, i, roster[i]);
 }
 
 void CollabDialog::refreshTestNodesTable()
@@ -1656,36 +1671,26 @@ void CollabDialog::refreshTestNodesTable()
             if (raw == QStringLiteral("RECOVERY_CHECK")) return QStringLiteral("Checking…");
             return raw;
         };
-        testNodesTable_->setItem(i, 0, new QTableWidgetItem(n.nickname));
-        testNodesTable_->setItem(i, 1, new QTableWidgetItem(n.siteGroup));
-        testNodesTable_->setItem(i, 2, new QTableWidgetItem(collabRoleToString(n.role)));
+        setCell(testNodesTable_, i, 0, n.nickname);
+        setCell(testNodesTable_, i, 1, n.siteGroup);
+        setCell(testNodesTable_, i, 2, collabRoleToString(n.role));
         const QString connText = prettyConn(n.connState, n.netPaused);
-        auto* connItem = new QTableWidgetItem(connText);
-        if (n.netPaused) connItem->setForeground(tierForeground(CollabEventTier::CoLocatedOnly, theme_));
-        else if (connText.startsWith(QStringLiteral("●"))) connItem->setForeground(tierForeground(CollabEventTier::ConfirmedMultiSite, theme_));
-        testNodesTable_->setItem(i, 3, connItem);
-        testNodesTable_->setItem(i, 4, new QTableWidgetItem(prettyObs(n.obsState)));
-        testNodesTable_->setItem(i, 5, new QTableWidgetItem(QString::number(n.holds)));
-        testNodesTable_->setItem(i, 6, new QTableWidgetItem(QStringLiteral("%1/%2").arg(n.reportsSent).arg(n.checksSent)));
-        testNodesTable_->setItem(i, 7, new QTableWidgetItem(n.lastNote));
+        setCell(testNodesTable_, i, 3, connText)->setForeground(
+            n.netPaused ? QBrush(tierForeground(CollabEventTier::CoLocatedOnly, theme_))
+            : connText.startsWith(QStringLiteral("●")) ? QBrush(tierForeground(CollabEventTier::ConfirmedMultiSite, theme_))
+            : QBrush());
+        setCell(testNodesTable_, i, 4, prettyObs(n.obsState));
+        setCell(testNodesTable_, i, 5, QString::number(n.holds));
+        setCell(testNodesTable_, i, 6, QStringLiteral("%1/%2").arg(n.reportsSent).arg(n.checksSent));
+        setCell(testNodesTable_, i, 7, n.lastNote);
 
-        auto* cell = new QWidget(testNodesTable_);
-        auto* h = new QHBoxLayout(cell);
-        h->setContentsMargins(2, 1, 2, 1);
-        h->setSpacing(3);
-        auto* netBtn = new QPushButton(n.netPaused ? QStringLiteral("Resume") : QStringLiteral("Pause"), cell);
-        auto* stopBtn = new QPushButton(QStringLiteral("Stop"), cell);
         const QString nid = n.nodeId;
         const bool paused = n.netPaused;
-        connect(netBtn, &QPushButton::clicked, this, [this, nid, paused] {
-            testFleet_->setNodeNetworkPaused(nid, !paused);
-        });
-        connect(stopBtn, &QPushButton::clicked, this, [this, nid] {
-            testFleet_->stopNode(nid);
-        });
-        h->addWidget(netBtn);
-        h->addWidget(stopBtn);
-        testNodesTable_->setCellWidget(i, 8, cell);
+        const QString pauseText = paused ? QStringLiteral("Resume") : QStringLiteral("Pause");
+        if (hasButtonsFor(testNodesTable_, i, 8, nid + pauseText)) continue;
+        setButtons(testNodesTable_, i, 8, nid + pauseText, {
+            {pauseText, [this, nid, paused] { testFleet_->setNodeNetworkPaused(nid, !paused); }},
+            {QStringLiteral("Stop"), [this, nid] { testFleet_->stopNode(nid); }}});
     }
 
     const bool hasNodes = testFleet_->runningCount() > 0;
@@ -1709,7 +1714,8 @@ void CollabDialog::refreshServerControls()
     refreshReportButton(hostReportBtn_, hostWatch_, hostReportPath());
     hostFolderBtn_->setEnabled(!hostLogger_.sessionDir().isEmpty() && QDir(hostLogger_.sessionDir()).exists());
     generateInviteBtn_->setEnabled(hostReady);
-    tunnelToggleBtn_->setEnabled(running && !CollabServerProcess::findCloudflaredExecutable().isEmpty());
+    hostAddressCombo_->setEnabled(!running);
+    hostPortSpin_->setEnabled(!running);
 }
 
 void CollabDialog::refreshClientControls()
@@ -1807,14 +1813,42 @@ QString CollabDialog::startHostLog(const QString& category, const QString& liste
     return sessionDir;
 }
 
+// A network can appear or go while the window is open. The chosen address
+// stays in the list, so that hosting never moves to another one unnoticed.
+void CollabDialog::refreshHostAddresses()
+{
+    if (serverProc_->isRunning()) return;
+    const QString thisPcOnly = QStringLiteral("127.0.0.1");
+    const QString chosen = hostAddressCombo_->count() > 0 ? hostAddressCombo_->currentData().toString()
+        : QSettings().value(QStringLiteral("collab/hostAddress"), thisPcOnly).toString();
+    hostAddressCombo_->clear();
+    hostAddressCombo_->addItem(QStringLiteral("127.0.0.1 (this PC only)"), thisPcOnly);
+    for (const StatusAddress& address : computerAddresses())
+        hostAddressCombo_->addItem(QStringLiteral("%1 (%2)").arg(address.host, address.adapter), address.host);
+    if (hostAddressCombo_->findData(chosen) < 0)
+        hostAddressCombo_->addItem(QStringLiteral("%1 (not available now)").arg(chosen), chosen);
+    hostAddressCombo_->setCurrentIndex(hostAddressCombo_->findData(chosen));
+}
+
 void CollabDialog::onStartHostingClicked()
 {
+    refreshHostAddresses();
+    const QString address = hostAddressCombo_->currentData().toString();
+    const int port = hostPortSpin_->value();
+    if (const QString problem = CollabServerProcess::whyNotAvailable(address, static_cast<quint16>(port)); !problem.isEmpty())
+    {
+        appendBannerNote(problem, true);
+        return;
+    }
     if (!settleUnsavedReport(hostWatch_)) return;
+    QSettings settings;
+    settings.setValue(QStringLiteral("collab/hostAddress"), address);
+    settings.setValue(QStringLiteral("collab/hostPort"), port);
     pendingHostGroupName_ = hostGroupNameEdit_->text().trimmed();
     if (pendingHostGroupName_.isEmpty()) pendingHostGroupName_ = QStringLiteral("Lunar Flash Watch");
     pendingHostDurationHrs_ = hostDurationSpin_->value();
     const bool useFile = (hostDbCombo_->currentData().toString() == QStringLiteral("file"));
-    const QString listenAddr = hostListenEdit_->text().trimmed();
+    const QString listenAddr = QStringLiteral("%1:%2").arg(address).arg(port);
     const QString sessionDir = startHostLog(QStringLiteral("host"), listenAddr, useFile);
     const QString dbPath = useFile
         ? QDir(sessionDir).filePath(QStringLiteral("server.sqlite"))
@@ -1837,20 +1871,6 @@ void CollabDialog::onCloseGroupClicked()
 void CollabDialog::onGenerateInviteClicked()
 {
     hostClient_->createInvite(inviteTtlSpin_->value(), inviteLabelEdit_->text().trimmed());
-}
-
-void CollabDialog::onQuickTunnelClicked()
-{
-    if (serverProc_->isTunnelRunning())
-    {
-        serverProc_->stopQuickTunnel();
-        tunnelToggleBtn_->setText(QStringLiteral("Start Quick Tunnel"));
-    }
-    else
-    {
-        tunnelStatusLabel_->setText(QStringLiteral("Starting cloudflared quick tunnel…"));
-        serverProc_->startQuickTunnel();
-    }
 }
 
 void CollabDialog::onJoinGroupClicked()
@@ -2160,6 +2180,12 @@ QString CollabDialog::statusBadgeText() const
 bool CollabDialog::isActiveSession() const
 {
     return hostClient_->isLive() || observerClient_->isLive() || serverProc_->isRunning() || endingTimer_->isActive();
+}
+
+void CollabDialog::showEvent(QShowEvent* event)
+{
+    refreshHostAddresses();
+    QDialog::showEvent(event);
 }
 
 void CollabDialog::closeEvent(QCloseEvent* event)

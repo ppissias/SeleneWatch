@@ -9,7 +9,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Moon pointing remains open. |
 | Known issues | [Feature-27 — Sensitivity trace and capture status](#feature-27--sensitivity-trace-and-capture-status) | Explain the peak trace and distinguish automatic clips from continuous recording. |
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
-| Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 6 and 10 are done, with `H7d`, `H8a`, `H9a`, `H9d` and `L6a`. Fix 7 is discussed, and waits for the three-station test of Feature-97. Measure `M1` and `M3` before changing them. |
+| Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7 and 10 are done, with `H7d`, `H8a`, `H8d-coloc`, `H8e`, `H9a`, `H9d`, `L6a` and `L7a`. `H8c` is left out. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 and 2 are done: three simulated stations with a real server, checked from the camera to the report. Two faults were found and fixed. Steps 3 to 5 follow after the remaining fixes of Feature-95. |
@@ -729,6 +729,19 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 **`H8c` is left out** (decided by the maintainer on 23 December 2026). SeleneWatch never sends a check from a station that is not in Recover, so it takes another or an altered program.
 
+#### What was built for fix 7, `H8d-coloc`, `H8e` and `L7a`
+
+*23 December 2026.*
+
+- **Address** (`H9b`). The host chooses `127.0.0.1` or another IPv4 address of this PC from a list, and a port. Both are remembered. Before anything is created, SeleneWatch tries whether the server can use them. When the address is gone or the port is taken, it says which of the two it is and does not start. When the server itself fails to start, its last message is shown.
+- **Tunnel** (`M6`, part of `H9c`). The button, the status line and the code are gone. A line under **Server URL** says that observers outside the network need another address, and that a forwarded port alone is not encrypted. The manual compares VPN, tunnel and forwarded port.
+- **Test nodes** (rest of `H9c`, `H8e`). A node reads its commands from its start, so it also stops while it waits for approval, and when SeleneWatch has crashed. A flash is ignored until the host has approved the node.
+- **One site** (`H8d-coloc`). The server compares site tags without capitals and outer spaces. A check from a site that has reported the flash itself is no recovery.
+- **Buttons** (`L7a`). The buttons of a row stay while it shows the same station, in the two tables of the host and in the Test Lab. Only text that is different is changed.
+- **Lunar coordinates** (`L7a`). They are cleared when the camera cannot be opened again.
+
+**Measured again:** stopping six test nodes that wait for approval took 13.9 s and now takes 3 ms. After SeleneWatch is ended by force, no server and no test node stays. **Still to try by a person:** joining from a second PC, with the question of the Windows firewall, and a real VPN, tunnel or forwarded port.
+
 #### Fix 8 — Polar alignment must check where the telescope really points
 
 *`H1`. This protects equipment.*
@@ -790,13 +803,13 @@ Real, but rare or with little effect. Do each one together with the essential fi
 | `H7d` Bright feature taken for a hot pixel (done) | A faint flash falls on a small bright feature, such as Aristarchus, while the image moves by 2 px or more. Put a test flash there, with and without movement, and compare it with a real hot pixel. | Compare only with frames that have moved at least 2 px from the flash frame. If there are too few, do not reject (`collab_recovery_checker.cpp:350–384`). | Real flashes on bright features pass; hot pixels are still rejected. |
 | `H8a` Errors when the server stops (done) | At every server stop with observers connected. The database is closed before the open requests end. | Release waiting observers, finish the open requests, then close the database once (`selenewatch-server/main.go:69–84`). | Observers disconnect cleanly, and a last export can finish. |
 | `H8c` Check from the wrong role (left out) | Reproduced on the server. SeleneWatch itself never sends one. | Refuse checks from stations that are not in the Recover role (`store.go:1679`). | The server applies the same rule as the program. |
-| `H8d-coloc` Same-site check counted as recovery | Reproduced: one station reports and another at the same site checks. Only the server's log and export are wrong. | Compare registered sites, ignoring capitals and spaces, before calling it a recovery (`store.go:651–705, 1703–1727`). | The screen, log and export give the same verdict. |
-| `H8e` Race in the simulator | Test Lab only, with random detections switched on. | Draw the random brightness before releasing the lock (`selenewatch-testnode/main.go:859–866`). | Reliable test runs. |
+| `H8d-coloc` Same-site check counted as recovery (done) | Reproduced: one station reports and another at the same site checks. Only the server's log and export are wrong. | Compare registered sites, ignoring capitals and spaces, before calling it a recovery (`store.go:651–705, 1703–1727`). | The screen, log and export give the same verdict. |
+| `H8e` Race in the simulator (done) | Test Lab only, with random detections switched on. | Draw the random brightness before releasing the lock (`selenewatch-testnode/main.go:859–866`). | Reliable test runs. |
 | `H9a` Event missed on screen (done) | (a) A flash arrives in the moment when the list of stations is reloaded. (b) A web page arrives instead of data. Test both orders of arrival and an invalid reply. | Ignore older snapshots, and keep the present data when a reply is not valid (`collab_client.cpp:615–735`). | Each report gives exactly one notification, and a bad reply loses nothing. |
 | `H9d` Links fail with an apostrophe (done) | Reproduced: the folder path contains an apostrophe, such as `O'Brien`. | Use double quotes for links in the reports (`collab_session_log.cpp:33–60`, `nightly_report.cpp:924–1077`). | Links work for every folder name. |
 | `H10` Escape during an AVI export | Escape within the first four seconds, before the progress window appears. The export continues out of sight and finishes correctly. | Show progress at once, and make Escape cancel the export (`clip_viewer_dialog.cpp:100–110, 892–932`). | There is always a visible way to cancel. |
 | `L6a` Old notices stay on screen (done) | A partner's connection ends before they cancel. On a slow connection, two approval requests can also overlap. | Allow one approval request at a time, remove expired notices from the screen and reset the counters on disconnect (`collab_client.cpp:122–149, 368–420`). | The Client tab shows only current notices. |
-| `L7a` Approve needs a second click | While hosting, the buttons are rebuilt about every 1.5 s. Hold a click across a rebuild. | Leave unchanged rows alone. Clear the lunar lock if the camera cannot be reopened (`collab_dialog.cpp:1661–1729`, `mainwindow.cpp:4892–4906`). | One click, one action. |
+| `L7a` Approve needs a second click (done) | While hosting, the buttons are rebuilt about every 1.5 s. Hold a click across a rebuild. | Leave unchanged rows alone. Clear the lunar lock if the camera cannot be reopened (`collab_dialog.cpp:1661–1729`, `mainwindow.cpp:4892–4906`). | One click, one action. |
 | `M10a` "Measuring the limb…" stays | **Start Monitoring** during a limb measurement. No measurement is lost. | Clear the message when a running measurement is cancelled, and keep a finished width (`mainwindow.cpp:4867–4873`). | The Seeing tab shows the real state. |
 
 Two rare parts of `M7a` belong here too (done). A message sent just as the group closes shows "Revoked" instead of "Closed". The server also still accepts invites and approvals for a closed group (reproduced). **Fix:** tell the two answers apart, and refuse both after closing or after the closing time. **After the fix:** a closed group is shown as closed and admits nobody.
@@ -855,7 +868,7 @@ Two notes for later. Use separate output folders when testing with two SeleneWat
 1. **Reports:** fixes 1 and 2, with `H8a` and `H9d`. *Done on 23 December 2026.*
 2. **Checks and test flashes:** fixes 3, 4 and 6, with `L6a`, `H9a` and the rest of `M7a`. *Done on 23 December 2026.*
 3. **Recover's frame store:** fixes 5 and 10 together, with `H7d`. *Done on 23 December 2026.*
-4. **Hosting:** fix 7, with `H8d-coloc`, `H8e` and `L7a`; see [the decisions](#decisions-on-fix-7-23-december-2026). `H8c` is left out. *The maintainer wants the three-station test of Feature-97 first.*
+4. **Hosting:** fix 7, with `H8d-coloc`, `H8e` and `L7a`; see [the decisions](#decisions-on-fix-7-23-december-2026). `H8c` is left out. *Done on 23 December 2026.*
 5. **Polar alignment:** fix 8, with `H2`.
 6. **Responsive window:** fix 9, with `C5`, `H10` and `M10a`.
 
@@ -1349,7 +1362,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Mount indoors | Feature-32 | EQMOD stops tracking at a scheduled end and after guiding is lost; **Lock lost after** feels right for passing clouds. |
 | Mount, outdoors | Feature-78, Feature-82 | A live EQMOD run: check the driver's flip prediction against a planned view, the home check with the pole hidden behind a visibility-only map, the drift-aware home reading after waiting several minutes at home, and the new diagnostics for a site mismatch or a mount away from home. |
 | Indoors | Feature-94 | Open an exported AVI in the flash programs observers use (ALFI, LunarScan): size, orientation, frame count, and which **Grey format** each needs. Export a raw colour recording from a real camera and check its colours. |
-| Moon, earthshine (multi-site) | Feature-93 | Run a real multi-site **Watch lunar flashes together (experimental)** session across separate telescopes: check host/invite/approval flow (over LAN/VPN or external cloudflared), instant solved reports with **Determine Lunar Coordinates** locked, collab_cache/ scratch holds and 4-guard recovery checks on real earthshine, and Host/Client offline reports. |
+| Moon, earthshine (multi-site) | Feature-93 | Run a real multi-site **Watch lunar flashes together (experimental)** session across separate telescopes: check host/invite/approval flow (over LAN, VPN, tunnel or forwarded port), instant solved reports with **Determine Lunar Coordinates** locked, collab_cache/ scratch holds and 4-guard recovery checks on real earthshine, and Host/Client offline reports. |
 | Moon, earthshine | Feature-93 (pre-solve) | Test **Determine Lunar Coordinates** (live **Overlay** + **Local only** / **Local -> SkySolver fallback**) on live earthshine in Preview and Monitoring, confirming drift/libration tracking and clean fallback to post-clip solving if stabilization breaks. |
 | Laptop | Feature-23, Feature-28 | Check the main window and Measure at 125% scaling on the observing laptop. Verify that box labels are readable. |
 | Moon, earthshine | Feature-73 | Measure the unsaturated lit limb, then trace the earthshine at observing exposure. Compare the readings with the recorded frames and check the width in the flash report. |

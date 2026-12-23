@@ -5,8 +5,8 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
-#include <QtCore/QRegularExpression>
-#include <QtCore/QStandardPaths>
+#include <QtNetwork/QHostAddress>
+#include <QtNetwork/QTcpSocket>
 
 #include <algorithm>
 
@@ -58,7 +58,6 @@ CollabServerProcess::CollabServerProcess(QObject* parent)
 
 CollabServerProcess::~CollabServerProcess()
 {
-    stopQuickTunnel();
     stop(false);
 }
 
@@ -67,19 +66,22 @@ QString CollabServerProcess::findServerExecutable()
     return findSiblingExe(QStringLiteral("SeleneWatchServer"));
 }
 
-QString CollabServerProcess::findCloudflaredExecutable()
+QString CollabServerProcess::whyNotAvailable(const QString& address, quint16 port)
 {
-    return QStandardPaths::findExecutable(QStringLiteral("cloudflared"));
+    // Bound as the server does it, but never listening, so no firewall asks.
+    QTcpSocket probe;
+    if (probe.bind(QHostAddress(address), port)) return {};
+    if (probe.error() == QAbstractSocket::AddressInUseError)
+        return QStringLiteral("Port %1 is already in use at %2, perhaps by another SeleneWatch. "
+            "Stop that program, or choose another port.").arg(port).arg(address);
+    if (probe.error() == QAbstractSocket::SocketAddressNotAvailableError)
+        return QStringLiteral("This PC does not have the address %1 now. Check the network, or choose another address.").arg(address);
+    return QStringLiteral("The server cannot use %1:%2: %3").arg(address).arg(port).arg(probe.errorString());
 }
 
 bool CollabServerProcess::isRunning() const
 {
     return proc_ && proc_->state() != QProcess::NotRunning;
-}
-
-bool CollabServerProcess::isTunnelRunning() const
-{
-    return tunnelProc_ && tunnelProc_->state() != QProcess::NotRunning;
 }
 
 bool CollabServerProcess::start(const QString& listenAddr, const QString& dbPath, int pollTimeoutSec,
@@ -95,6 +97,7 @@ bool CollabServerProcess::start(const QString& listenAddr, const QString& dbPath
 
     proc_ = std::make_unique<QProcess>(this);
     stdoutBuf_.clear();
+    lastError_.clear();
     readyEmitted_ = false;
     localUrl_.clear();
     version_.clear();
@@ -121,9 +124,8 @@ bool CollabServerProcess::start(const QString& listenAddr, const QString& dbPath
             const bool wasReady = readyEmitted_;
             readyEmitted_ = false;
             localUrl_.clear();
-            stopQuickTunnel();
             if (!wasReady)
-                emit failed(QStringLiteral("SeleneWatchServer exited before becoming ready (code %1)").arg(exitCode));
+                emit failed(QStringLiteral("SeleneWatchServer exited before becoming ready (code %1). %2").arg(exitCode).arg(lastError_));
             emit stopped(exitCode);
         });
 
@@ -140,7 +142,6 @@ bool CollabServerProcess::start(const QString& listenAddr, const QString& dbPath
 
 void CollabServerProcess::stop(bool emitStopped)
 {
-    stopQuickTunnel();
     if (!proc_) return;
     proc_->disconnect(this);
     shutdownProcessCleanly(proc_.get());
@@ -182,65 +183,9 @@ void CollabServerProcess::onServerStderr()
 {
     if (!proc_) return;
     const QString text = QString::fromUtf8(proc_->readAllStandardError()).trimmed();
-    if (!text.isEmpty()) emit logLine(text);
-}
-
-bool CollabServerProcess::startQuickTunnel(const QString& cloudflaredPath)
-{
-    stopQuickTunnel();
-    if (localUrl_.isEmpty())
-    {
-        emit tunnelStopped(QStringLiteral("Start the local collaboration server before starting a tunnel."));
-        return false;
-    }
-    const QString exe = cloudflaredPath.trimmed().isEmpty() ? findCloudflaredExecutable() : cloudflaredPath.trimmed();
-    if (exe.isEmpty() || !QFileInfo::exists(exe))
-    {
-        emit tunnelStopped(QStringLiteral("cloudflared was not found on PATH."));
-        return false;
-    }
-
-    tunnelProc_ = std::make_unique<QProcess>(this);
-    tunnelProc_->setProcessChannelMode(QProcess::MergedChannels);
-    tunnelUrl_.clear();
-    connect(tunnelProc_.get(), &QProcess::readyReadStandardOutput, this, &CollabServerProcess::onTunnelOutput);
-    connect(tunnelProc_.get(), qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-        [this](int code, QProcess::ExitStatus) {
-            tunnelUrl_.clear();
-            emit tunnelStopped(QStringLiteral("Quick tunnel stopped (code %1)").arg(code));
-        });
-
-    tunnelProc_->start(exe, {QStringLiteral("tunnel"), QStringLiteral("--url"), localUrl_, QStringLiteral("--no-autoupdate")});
-    if (!tunnelProc_->waitForStarted(3000))
-    {
-        const QString err = tunnelProc_->errorString();
-        tunnelProc_.reset();
-        emit tunnelStopped(QStringLiteral("Could not start cloudflared: ") + err);
-        return false;
-    }
-    return true;
-}
-
-void CollabServerProcess::stopQuickTunnel()
-{
-    if (!tunnelProc_) return;
-    tunnelProc_->disconnect(this);
-    shutdownProcessCleanly(tunnelProc_.get());
-    tunnelProc_.reset();
-    tunnelUrl_.clear();
-}
-
-void CollabServerProcess::onTunnelOutput()
-{
-    if (!tunnelProc_) return;
-    const QString text = QString::fromUtf8(tunnelProc_->readAllStandardOutput());
-    static const QRegularExpression kTryCloudflare(QStringLiteral(R"(https://[A-Za-z0-9\-]+\.trycloudflare\.com)"));
-    const QRegularExpressionMatch m = kTryCloudflare.match(text);
-    if (m.hasMatch() && tunnelUrl_.isEmpty())
-    {
-        tunnelUrl_ = m.captured(0);
-        emit tunnelUrlReady(tunnelUrl_);
-    }
+    if (text.isEmpty()) return;
+    lastError_ = text;
+    emit logLine(text);
 }
 
 // ---------------------------------------------------------------------------

@@ -699,3 +699,79 @@ func TestStaleNoticesDoNotConsumeFreshRateLimit(t *testing.T) {
 		t.Fatalf("report during notice throttle: expected 200, got %d %s", code, raw)
 	}
 }
+
+// Two instruments at one site are not two sites, however the tag is written.
+func TestOneSiteStaysOneSite(t *testing.T) {
+	env := newTestEnv(t, 0)
+	first := env.addStation("Athens-A", "Athens", "recover", 200)
+	second := env.addStation("Athens-B", " athens ", "recover", 100)
+	third := env.addStation("Crete", "crete", "recover", 100)
+	at := env.clock.now.Format(time.RFC3339Nano)
+	report := func(token, id string) string {
+		code, body := env.do("POST", "/v1/messages", token, map[string]any{
+			"type": "report", "observation_id": id, "capture_utc": at, "time_basis": "host_arrival_estimated",
+			"exposure_ms": 33, "duration_ms": 66, "frame_count": 2, "time_error_ms": 50,
+			"latitude_deg": 12.0, "longitude_deg": -20.0, "position_error_km": 8.0, "peak_sigma": 11.2,
+		})
+		var ack store.PostMessageAck
+		_ = json.Unmarshal(body, &ack)
+		if code != 200 || ack.EventID == "" {
+			t.Fatalf("report failed: %d %s", code, body)
+		}
+		return ack.EventID
+	}
+	check := func(token, event string) {
+		if code, body := env.do("POST", "/v1/messages", token, map[string]any{
+			"type": "check", "event_id": event, "result": "supporting_signal", "peak_sigma": 11.0, "limit_sigma": 4.3,
+		}); code != 200 {
+			t.Fatalf("check failed: %d %s", code, body)
+		}
+	}
+	tiers := func() []string {
+		_, raw := env.do("GET", "/v1/groups/"+env.groupID+"/export", env.hostToken, nil)
+		var export struct {
+			Timeline []struct {
+				Kind    string `json:"kind"`
+				Payload struct {
+					Tier string `json:"tier"`
+				} `json:"payload"`
+			} `json:"timeline"`
+		}
+		if err := json.Unmarshal(raw, &export); err != nil || len(export.Timeline) == 0 {
+			t.Fatalf("no timeline: %v %.200s", err, raw)
+		}
+		var found []string
+		for _, line := range export.Timeline {
+			if line.Payload.Tier != "" {
+				found = append(found, line.Payload.Tier)
+			}
+		}
+		return found
+	}
+	has := func(tier string) bool {
+		for _, t := range tiers() {
+			if t == tier {
+				return true
+			}
+		}
+		return false
+	}
+
+	event := report(first, "a1")
+	check(second, event)
+	if has("faint_recovery") {
+		t.Fatalf("a check at the reporting site counts as a recovery: %v", tiers())
+	}
+	check(third, event)
+	if !has("faint_recovery") {
+		t.Fatalf("a check at another site is a recovery: %v", tiers())
+	}
+
+	env.clock.now = env.clock.now.Add(30 * time.Second)
+	at = env.clock.now.Format(time.RFC3339Nano)
+	report(first, "a2")
+	report(second, "b2")
+	if has("confirmed_multi_site") || !has("co_located") {
+		t.Fatalf("two instruments at one site: %v", tiers())
+	}
+}

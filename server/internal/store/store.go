@@ -665,6 +665,12 @@ func (s *Store) flushAuditLinesLocked(lines ...string) {
 	_ = s.auditFile.Sync()
 }
 
+// siteKey makes site tags comparable, as the window does: capitals and outer
+// spaces do not make another site.
+func siteKey(siteGroup string) string {
+	return strings.ToLower(strings.TrimSpace(siteGroup))
+}
+
 func (s *Store) computeEventTierLocked(tx *sql.Tx, groupID, eventID string) string {
 	var amb int
 	_ = tx.QueryRow(`SELECT ambiguous FROM events WHERE group_id = ? AND event_id = ?`, groupID, eventID).Scan(&amb)
@@ -678,7 +684,7 @@ func (s *Store) computeEventTierLocked(tx *sql.Tx, groupID, eventID string) stri
 			var sid, sg string
 			if err := rows.Scan(&sid, &sg); err == nil {
 				repStations[sid] = struct{}{}
-				repSites[sg] = struct{}{}
+				repSites[siteKey(sg)] = struct{}{}
 			}
 		}
 		rows.Close()
@@ -688,10 +694,12 @@ func (s *Store) computeEventTierLocked(tx *sql.Tx, groupID, eventID string) stri
 	}
 	hasSupport := false
 	hasNeg := false
-	if rows, err := tx.Query(`SELECT station_id, payload_json FROM checks WHERE group_id = ? AND event_id = ?`, groupID, eventID); err == nil {
+	if rows, err := tx.Query(`SELECT c.station_id, m.site_group, c.payload_json FROM checks c
+		 JOIN members m ON m.group_id = c.group_id AND m.station_id = c.station_id
+		 WHERE c.group_id = ? AND c.event_id = ?`, groupID, eventID); err == nil {
 		for rows.Next() {
-			var sid, pj string
-			if err := rows.Scan(&sid, &pj); err != nil {
+			var sid, sg, pj string
+			if err := rows.Scan(&sid, &sg, &pj); err != nil {
 				continue
 			}
 			// Rule 4: exclude self-checks from stations already in reports.
@@ -703,7 +711,10 @@ func (s *Store) computeEventTierLocked(tx *sql.Tx, groupID, eventID string) stri
 			}
 			if json.Unmarshal([]byte(pj), &ck) == nil {
 				if ck.Result == "supporting_signal" {
-					hasSupport = true
+					// Another instrument at the reporting site is no second site.
+					if _, sameSite := repSites[siteKey(sg)]; !sameSite {
+						hasSupport = true
+					}
 				} else if ck.Result == "checked_negative" {
 					hasNeg = true
 				}

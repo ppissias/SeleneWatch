@@ -26,7 +26,7 @@ int rankOf(const QNetworkInterface& adapter, const QHostAddress& address)
 
 } // namespace
 
-std::vector<StatusAddress> statusAddresses()
+std::vector<StatusAddress> computerAddresses()
 {
     std::vector<std::pair<int, StatusAddress>> found;
     for (const QNetworkInterface& adapter : QNetworkInterface::allInterfaces())
@@ -38,13 +38,20 @@ std::vector<StatusAddress> statusAddresses()
         for (const QNetworkAddressEntry& entry : adapter.addressEntries())
         {
             const QHostAddress address = entry.ip();
-            if (address.protocol() != QAbstractSocket::IPv4Protocol || address.isLinkLocal() || !allowedPeer(address)) continue;
+            if (address.protocol() != QAbstractSocket::IPv4Protocol || address.isLinkLocal()) continue;
             found.push_back({rankOf(adapter, address), {address.toString(), adapter.humanReadableName()}});
         }
     }
     std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<StatusAddress> addresses;
     for (auto& [rank, address] : found) addresses.push_back(std::move(address));
+    return addresses;
+}
+
+std::vector<StatusAddress> statusAddresses()
+{
+    std::vector<StatusAddress> addresses = computerAddresses();
+    std::erase_if(addresses, [](const StatusAddress& address) { return !allowedPeer(QHostAddress(address.host)); });
     return addresses;
 }
 

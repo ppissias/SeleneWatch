@@ -171,6 +171,7 @@ signals:
     void watchesEnded();
 
 protected:
+    void showEvent(QShowEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -205,6 +206,7 @@ private:
     void refreshEventDetail();
     void refreshActivityTable();
     void refreshHostTables();
+    void setRosterRow(QTableWidget* table, int row, const CollabRosterMember& member);
     void refreshClientRoster();
     void refreshTestNodesTable();
     void refreshServerControls();
@@ -216,7 +218,7 @@ private:
     void onStopServerClicked();
     void onCloseGroupClicked();
     void onGenerateInviteClicked();
-    void onQuickTunnelClicked();
+    void refreshHostAddresses();
 
     // Client actions.
     void onJoinGroupClicked();
@@ -385,7 +387,8 @@ private:
 
     // Tab 2: Server (Host).
     QLineEdit* hostGroupNameEdit_{nullptr};
-    QLineEdit* hostListenEdit_{nullptr};
+    QComboBox* hostAddressCombo_{nullptr};
+    QSpinBox* hostPortSpin_{nullptr};
     QSpinBox* hostDurationSpin_{nullptr};
     QComboBox* hostDbCombo_{nullptr};
     QPushButton* hostStartBtn_{nullptr};
@@ -395,8 +398,6 @@ private:
     QPushButton* hostFolderBtn_{nullptr};
     QLineEdit* hostUrlEdit_{nullptr};
     QPushButton* hostCopyUrlBtn_{nullptr};
-    QLabel* tunnelStatusLabel_{nullptr};
-    QPushButton* tunnelToggleBtn_{nullptr};
     QLineEdit* inviteLabelEdit_{nullptr};
     QSpinBox* inviteTtlSpin_{nullptr};
     QPushButton* generateInviteBtn_{nullptr};

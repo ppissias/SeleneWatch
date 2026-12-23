@@ -816,12 +816,31 @@ For the full `/v1` protocol specification, matching rules, disk-hold limits, and
 
 **To host a watch group:**
 1. Open the **Server (Host)** tab, enter a **Group name**, keep **SQLite file (persistent)** selected (or pick **In-memory (fast)** for a throwaway run), and click **Start Hosting**.
-2. Click **Generate Invite** for each observer you want to admit and share the **Server URL** and single-use code (if you have installed `cloudflared` separately on your `PATH`, you can also click **Start Quick Tunnel** for a temporary public HTTPS address; SeleneWatch never bundles `cloudflared`).
+2. Click **Generate Invite** for each observer you want to admit and share the **Server URL** and the single-use code. Observers outside your network need another address; see [Which address to use](#which-address-to-use).
 3. As each observer joins, match their short **Verify Code** out-of-band and click **Approve** (or **Reject**). Click **Revoke** at any time to remove an observer.
 4. To end the watch for everyone, click **Close Group**, or **Stop Server** to stop the server as well. See [How a watch ends](#how-a-watch-ends).
 
+##### Which address to use
+
+Under **Address / DB**, choose the address of your PC that the server uses, before you click **Start Hosting**. SeleneWatch remembers the address and the port.
+
+- **`127.0.0.1 (this PC only)`** is reached only by programs on this PC: your own station, simulated stations, or a tunnel that runs here.
+- **Another address of this PC**, for example `192.168.1.20 (Wi-Fi)`, is for observers in the same network or VPN, or for a port that your router forwards. Windows may ask once whether `SeleneWatchServer.exe` may use the network. Your own station uses this address too: click **Use in client**.
+
+If the address is no longer there (another Wi-Fi, for example) or another program uses the port, SeleneWatch says so and does not start. It never moves to another address or port by itself.
+
+Observers in other places can reach you in three ways. You set them up outside SeleneWatch:
+
+| Way | Address to choose | What you share | Encrypted |
+| --- | --- | --- | --- |
+| **VPN** (such as Tailscale) that all observers join | This PC's address in the VPN | The **Server URL** | Yes, by the VPN |
+| **Tunnel program** on this PC that gives an HTTPS address | `127.0.0.1` | The HTTPS address of the tunnel | Yes, up to the tunnel provider |
+| **Port forwarded** by your router to this PC | This PC's address in your network | `http://`, your public address and the forwarded port | **No** |
+
+A forwarded port sends everything as plain text, including invite codes, access keys and messages. Anyone who can read the traffic on the way can use them. Prefer a VPN or an HTTPS tunnel over the internet.
+
 **To join as an observer:**
-1. Open the **Client** tab, paste the **Server URL** and your single-use **Invite code**, enter a **Nickname** and a coarse **Site tag** (such as a city name, never exact GPS coordinates), pick your role (**Recover**, **Compare**, or **Follow**), and enter your **Aperture**.
+1. Open the **Client** tab, paste the **Server URL** and your single-use **Invite code**, enter a **Nickname** and a coarse **Site tag** (such as a city name, never exact GPS coordinates). Two telescopes at one place use the **same** site tag and different nicknames, because they do not confirm each other. Then pick your role (**Recover**, **Compare**, or **Follow**), and enter your **Aperture**.
 2. Click **Join Group** and share the verification code with the host until approved.
 3. In **Flashes**, enable stabilization, lock **Determine Lunar Coordinates**, and start Monitoring so **Recover** mode and instant solved reports are active.
 4. In **Live Events**, the **My field** column shows whether each flash fell inside your image, and at which pixel (x, y). It says **Unknown** until the lunar coordinates are locked. When you lock them, earlier flashes are filled in too, as long as stabilization has held since then.
@@ -928,7 +947,7 @@ Your report keeps apart what you saw, what you looked for and did not see, and w
 | --- | --- | --- |
 | **Phase + Earthshine** / **Grid** / **Landmarks** / **Error circles** | Toggle lunar phase shading, 30° lat/lon grid, crater/maria labels, and 95% error circles on the live map | All on |
 | **Map: Auto** | Choose whether the map and event list follow the **Server view**, **Client view**, or whichever is active | Map: Auto |
-| **Listen / DB** (Host) | Server bind address (`127.0.0.1:8787`, `127.0.0.1:0`, or `0.0.0.0:8787`), group **Duration**, and database (**SQLite file (persistent)** or **In-memory (fast)**) | `127.0.0.1:8787`, `6 h`, SQLite file (persistent) |
+| **Address / DB** (Host) | [Address of this PC](#which-address-to-use) and **Port** of the server (`0` takes any free port), group **Duration**, and database (**SQLite file (persistent)** or **In-memory (fast)**) | `127.0.0.1`, port `8787`, `6 h`, SQLite file (persistent) |
 | **Generate Invite** / **Approve** / **Reject** / **Revoke** (Host) | Issue single-use expiring invite codes, approve joining stations by verification code, or revoke access immediately | `60 min` invite TTL |
 | **Mode / Optics** (Client) | Join role (**Recover**, **Compare**, or **Follow**) and telescope **Aperture** (`40–2000 mm`) | Recover, `200 mm` |
 | **Window ±** (Client) | Recovery search half-window (`0.50–2.00 s`; narrows to `±0.25 s` when both stations are calibrated) | `1.00 s` |
