@@ -39,6 +39,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include <random>
 #include <cmath>
 #include <vector>
 
@@ -2689,6 +2690,82 @@ private slots:
                 QVERIFY(expected && found);
                 const double off = std::hypot(found->x() - expected->x(), found->y() - expected->y());
                 QVERIFY2(off < 3.0, qPrintable(QString("%1 px at %2, %3").arg(off).arg(lon).arg(lat)));
+            }
+        }
+    }
+
+    // Faint earthshine at the limb through a long telescope, where the solver
+    // finds the limb first. A place must be right within the error that a
+    // report states, whatever the exact scale of the picture is.
+    void aCloseUpAtTheLimbIsAsExactAsItsReportsSay()
+    {
+        const auto utc = std::chrono::system_clock::time_point{
+            std::chrono::milliseconds{QDateTime::fromString("2026-12-16T16:54:00Z", Qt::ISODate).toMSecsSinceEpoch()}};
+        LocalLunarSolver solver;
+        const LunarEphemeris eph = computeLunarEphemeris(utc);
+        constexpr int side = 3700, width = 1280, height = 960;
+        for (const double radius : {1655.0, 1680.0, 1705.0})
+        {
+            const QImage moon = QImage::fromData(QByteArray::fromBase64(
+                solver.renderSyntheticMoonJpeg(eph, radius, side, side, false, 78.4))).convertToFormat(QImage::Format_Grayscale8);
+            QCOMPARE(moon.size(), QSize(side, side));
+            const QPoint corner(side / 2 - 695, side / 2 + static_cast<int>(radius) - 872);
+            std::mt19937 random(7);
+            std::normal_distribution<float> noise(0.0f, 4.0f);
+            // The sky, the faint earthlit disk, the glare of the sunlit side and
+            // the stripes of a camera, about as in a real recording, and a limb
+            // that is soft from the moving air.
+            std::vector<float> stripes(width), picture(static_cast<size_t>(width) * height);
+            for (float& stripe : stripes) stripe = noise(random) / 4.0f;
+            for (int y = 0; y < height; ++y)
+            {
+                const uint8_t* line = moon.constScanLine(corner.y() + y) + corner.x();
+                for (int x = 0; x < width; ++x)
+                    picture[static_cast<size_t>(y) * width + x] = 23.0f + (line[x] > 6 ? 1.5f + 0.008f * line[x] : 0.0f)
+                        + 7.0f * std::exp(-std::hypot(x - 850.0f, static_cast<float>(y)) / 500.0f) + stripes[x] + noise(random) / 4.0f;
+            }
+            cv::Mat soft(height, width, CV_32F, picture.data());
+            cv::GaussianBlur(soft, soft, cv::Size(), 4.0);
+            LunarFloatStacker stacker(40);
+            for (int i = 0; i < 40; ++i)
+            {
+                Frame f;
+                f.width = width;
+                f.height = height;
+                f.format = PixelFormat::Mono8;
+                f.significantBits = 8;
+                f.timestamp = utc;
+                f.timestampKnown = true;
+                f.data.resize(static_cast<size_t>(width) * height);
+                for (int y = 0; y < height; ++y)
+                {
+                    for (int x = 0; x < width; ++x)
+                        f.data[static_cast<size_t>(y) * width + x] = static_cast<uint8_t>(std::clamp(picture[static_cast<size_t>(y) * width + x] + noise(random), 0.0f, 255.0f));
+                }
+                QVERIFY(stacker.addFrame(f, 0, 0));
+            }
+            LocalLunarSolveOptions opts;
+            opts.utc = utc;
+            opts.timestampReliable = true;
+            opts.allowHighResShaded = false;
+            opts.allowBlindPhaseFallback = false;
+            opts.arcsecPerPixel = 0.545;
+            const LunarView found = solver.solve(stacker.finalize(true), opts);
+            QVERIFY2(isAcceptableLunarSolution(found), qPrintable(found.error));
+            QCOMPARE(found.path, QString("local-limb-albedo"));
+            LunarView drawn = found;
+            drawn.cx = side / 2 - corner.x();
+            drawn.cy = side / 2 - corner.y();
+            drawn.radiusPx = radius;
+            drawn.rhoDeg = 78.4;
+            drawn.lon0Deg = eph.lon0Deg;
+            drawn.lat0Deg = eph.lat0Deg;
+            for (const QPoint at : {QPoint(266, 261), QPoint(144, 111), QPoint(640, 480), QPoint(1150, 100), QPoint(1150, 480)})
+            {
+                const auto is = drawn.unproject(at.x(), at.y()), said = found.unproject(at.x(), at.y());
+                QVERIFY(is && said);
+                const double off = lunarSurfaceDistanceKm(is->lonDeg, is->latDeg, said->lonDeg, said->latDeg);
+                QVERIFY2(off <= lunarPositionErrorKm(found), qPrintable(QString("%1 km off at %2, %3 with a radius of %4 px").arg(off).arg(at.x()).arg(at.y()).arg(radius)));
             }
         }
     }

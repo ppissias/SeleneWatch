@@ -1549,7 +1549,9 @@ try
                         }
                     }
 
-                    auto scoreAt = [&](double cX, double cY, double radS, double rhoDeg, int parity) -> double {
+                    // fine reads the template between its pixels, so that a small
+                    // change of the geometry changes the score smoothly.
+                    auto scoreAt = [&](double cX, double cY, double radS, double rhoDeg, int parity, bool fine = false) -> double {
                         const double rho = rhoDeg * kDegToRad;
                         const double cr = std::cos(rho);
                         const double sr = std::sin(rho);
@@ -1564,11 +1566,23 @@ try
                             const double py = dy * invR;
                             const double xs = px * cr + py * sr;
                             const double ys = -px * sr + py * cr;
-                            const int sx = static_cast<int>(std::lround(syn.scx + parity * xs * syn.synR));
-                            const int sy = static_cast<int>(std::lround(syn.scy - ys * syn.synR));
+                            const double tx = syn.scx + parity * xs * syn.synR;
+                            const double ty = syn.scy - ys * syn.synR;
+                            const int sx = static_cast<int>(std::lround(tx));
+                            const int sy = static_cast<int>(std::lround(ty));
                             if (sx < 0 || sx >= synBp.cols || sy < 0 || sy >= synBp.rows) continue;
                             if (synMaskF.at<float>(sy, sx) <= 0.5f) continue;
-                            const float sv = synBp.at<float>(sy, sx);
+                            float sv = synBp.at<float>(sy, sx);
+                            if (fine)
+                            {
+                                const int x0 = static_cast<int>(std::floor(tx)), y0 = static_cast<int>(std::floor(ty));
+                                if (x0 < 0 || x0 + 1 >= synBp.cols || y0 < 0 || y0 + 1 >= synBp.rows) continue;
+                                const float fx = static_cast<float>(tx - x0), fy = static_cast<float>(ty - y0);
+                                const float* above = synBp.ptr<float>(y0);
+                                const float* below = synBp.ptr<float>(y0 + 1);
+                                sv = (1 - fy) * ((1 - fx) * above[x0] + fx * above[x0 + 1])
+                                    + fy * ((1 - fx) * below[x0] + fx * below[x0 + 1]);
+                            }
                             sum1 += sp.v;
                             sum2 += sv;
                             s11 += double(sp.v) * sp.v;
@@ -1669,6 +1683,42 @@ try
 
                         if (bestNcc2d >= 0.45 && (runNcc2d <= 0.0 || (bestNcc2d >= 1.25 * runNcc2d && (bestNcc2d - runNcc2d) >= 0.08)))
                         {
+                            // The steps above are coarse: 3% in the radius moves a place
+                            // near the limb by 10 km and more. Go on from the accepted
+                            // match in ever smaller steps. The confidence stays that of
+                            // the coarse match, so what is accepted does not change.
+                            double fineNcc = scoreAt(bestCx2d, bestCy2d, bestR2d, bestRho2d, bestPar2d, true);
+                            for (double step = 1.0; step > 0.02 && !isCancelled();)
+                            {
+                                struct Move { double along, across, radius, rho; };
+                                // A larger radius also moves the centre away from the limb,
+                                // which stays where it is in the picture.
+                                static constexpr Move kMoves[] = {{2, 0, 0, 0}, {0, 2, 0, 0}, {-1, 0, 1, 0}, {0, 0, 0, 0.5}};
+                                bool better = false;
+                                for (const Move& move : kMoves)
+                                {
+                                    for (const double by : {step, -step})
+                                    {
+                                        const double dR = by * move.radius * 0.015 * rS;
+                                        const double along = move.radius != 0 ? -dR : by * move.along;
+                                        const double ux = vxLimb / vnLimb, uy = vyLimb / vnLimb;
+                                        const double cX = bestCx2d + along * ux - by * move.across * uy;
+                                        const double cY = bestCy2d + along * uy + by * move.across * ux;
+                                        const double rho = norm180(bestRho2d + by * move.rho);
+                                        const double sc = scoreAt(cX, cY, bestR2d + dR, rho, bestPar2d, true);
+                                        if (sc <= fineNcc) continue;
+                                        fineNcc = sc;
+                                        bestCx2d = cX;
+                                        bestCy2d = cY;
+                                        bestR2d += dR;
+                                        bestRho2d = rho;
+                                        better = true;
+                                        break;
+                                    }
+                                }
+                                if (!better) step *= 0.5;
+                            }
+
                             LunarEphemeris matchedEph = baseEph;
                             matchedEph.lon0Deg = syn.lon0Deg;
                             matchedEph.lat0Deg = syn.lat0Deg;
@@ -1677,8 +1727,9 @@ try
                             cand.ncc = bestNcc2d;
                             cand.inliers = 14; // Verified by gradient-aligned limb circle + band-pass albedo NCC
                             cand.score = bestNcc2d;
-                            cand.cx = (bestCx2d / scale) * nativeSx;
-                            cand.cy = (bestCy2d / scale) * nativeSy;
+                            // Positions are those of pixel centres in both pictures.
+                            cand.cx = ((bestCx2d + 0.5) / scale - 0.5) * nativeSx;
+                            cand.cy = ((bestCy2d + 0.5) / scale - 0.5) * nativeSy;
                             cand.radiusPx = (bestR2d / scale) * nativeScaleAvg;
                             cand.rhoDeg = norm180(bestRho2d);
                             cand.parity = bestPar2d;
