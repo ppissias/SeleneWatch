@@ -497,7 +497,7 @@ Feature-80 runs the [read-only classifier](src/recording/meteor_filter.cpp) afte
 `SeleneWatchScenario` plays a short group watch from the camera to the report (Feature-97). It is not part of `ctest`. Run it after changes to Watch together, detection or clips, and before every release. Do not run it during an observing run or beside a build.
 
 ```powershell
-out\build\release\SeleneWatchScenario.exe three out\watch-scenario    # three stations, about 2 minutes
+out\build\release\SeleneWatchScenario.exe three out\watch-scenario    # three stations, about 90 seconds
 out\build\release\SeleneWatchScenario.exe camera out\watch-scenario   # from which brightness a flash is detected, or found when told
 out\build\release\SeleneWatchScenario.exe check out\watch-scenario\<run>   # examines the files of a run again
 ```

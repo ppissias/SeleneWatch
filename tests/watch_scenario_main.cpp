@@ -301,7 +301,7 @@ int play(const QList<ScenarioTelescope>& telescopes, const std::function<QList<P
     run.show(flashes);
     if (!plan.save(folder)) { print("The plan could not be saved."); return 3; }
     // The last clip, its solve and the partners' answers.
-    waitFor([&] { return nowMs() > flashes.last().utcMs + 40000; }, 1000'000);
+    waitFor([&] { return nowMs() > flashes.last().utcMs + 25000; }, 1000'000);
 
     QList<CheckedFact> more;
     more.append({run.end(), {}, {}, "Every station ends its watch with a report, and its process ends", "one did not"});
@@ -319,8 +319,10 @@ int play(const QList<ScenarioTelescope>& telescopes, const std::function<QList<P
 int watchWithThreeStations(const QString& folder)
 {
     const QList<ScenarioTelescope> telescopes{
-        {.name = "Patras-250", .site = "patras", .apertureMm = 250, .moonRadiusPx = 420, .rotationDeg = 8,
-            .centreX = 450, .centreY = 230, .noise = 1.3, .seed = 21},
+        // Wider than the 1280 px to which frames are reduced for the lunar solve.
+        // An ASI120 needs width x height to be a multiple of 1024.
+        {.name = "Patras-250", .site = "patras", .apertureMm = 250, .width = 1920, .height = 1088, .moonRadiusPx = 960,
+            .rotationDeg = 8, .centreX = 1400, .centreY = 525, .noise = 1.3, .seed = 21},
         {.name = "Volos-200", .site = "volos", .apertureMm = 200, .moonRadiusPx = 380, .rotationDeg = -20,
             .centreX = 300, .centreY = 250, .noise = 1.5, .locksCoordinates = false, .postSeconds = 12, .seed = 22},
         {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
@@ -334,7 +336,7 @@ int watchWithThreeStations(const QString& folder)
         const auto [lonA, latA] = at(-18, 15);
         const auto [lonB, latB] = at(42, -3);
         return {{{"2", first, lonA, latA, 100, 3}, "confirmed_multi_site"},
-            {{"4", first + 40000, lonB, latB, 36, 3}, "faint_recovery"}};
+            {{"4", first + 28000, lonB, latB, 36, 3}, "faint_recovery"}};
     }, folder);
 }
 

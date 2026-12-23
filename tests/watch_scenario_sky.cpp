@@ -11,6 +11,8 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -210,6 +212,8 @@ void ScenarioCamera::setFlashes(const QList<ScenarioFlash>& flashes)
 void ScenarioCamera::draw(std::span<uint8_t> pixels)
 {
     using namespace std::chrono;
+    if (pixels.size() != static_cast<size_t>(telescope_.width) * telescope_.height)
+        throw std::runtime_error("The window asked for a frame of " + std::to_string(pixels.size()) + " bytes, not the whole TEST camera in 8 bits");
     const auto interval = duration_cast<steady_clock::duration>(duration<double>(1.0 / kFps));
     auto now = steady_clock::now();
     if (first_ == steady_clock::time_point{}) first_ = now;
