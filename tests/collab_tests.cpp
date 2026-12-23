@@ -1175,6 +1175,11 @@ void CollabTests::captureGuiGallery()
     dialog.findChild<QPushButton*>(QStringLiteral("collabGenerateInviteBtn"))->click();
     QTest::qWait(400);
 
+    // Windows does not paint a window outside the screen, so the Moon is first
+    // asked for here. It is drawn in the background.
+    (void)dialog.moonMap()->grab();
+    QTest::qWait(2000);
+
     auto snapTab = [&](int tabIndex, const QString& fileName) {
         tabs->setCurrentIndex(tabIndex);
         QTest::qWait(200);

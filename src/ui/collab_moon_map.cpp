@@ -64,6 +64,9 @@ QColor tierColor(CollabEventTier tier, UiTheme theme)
     return QColor(129, 169, 248);
 }
 
+// The Moon as the group watches it: the whole disk in dim, blue-grey earthlight,
+// with the sunlit part only a little brighter. Flashes are seen on the dark side,
+// and their markers must stand out.
 QImage tintImageForTheme(const QImage& shaded, const QImage& albedo, bool useShaded, UiTheme theme)
 {
     const QImage& primary = useShaded && !shaded.isNull() ? shaded : albedo;
@@ -91,37 +94,25 @@ QImage tintImageForTheme(const QImage& shaded, const QImage& albedo, bool useSha
                 dst[x] = 0;
                 continue;
             }
-            const int pVal = qGray(primary.pixel(x, y));
-            int v = pVal;
-            if (useShaded && !albedo.isNull() && albedo.size() == primary.size())
-            {
-                // Soft earthshine underlayer so the dark hemisphere shows authentic
-                // lunar maria/craters where impact flashes occur.
-                const int aVal = qGray(albedo.pixel(x, y));
-                const double blended = 0.78 * pVal + 0.24 * aVal + 8.0;
-                v = std::clamp(static_cast<int>(std::lround(blended)), 0, 255);
-            }
+            const bool earthlit = useShaded && !albedo.isNull() && albedo.size() == primary.size();
+            // Without the shading, the disk is lit evenly.
+            const double earthlight = earthlit ? 0.32 * qGray(albedo.pixel(x, y)) + 6.0 : 0.42 * qGray(primary.pixel(x, y)) + 6.0;
+            const double sunlight = earthlit ? 0.28 * qGray(primary.pixel(x, y)) : 0.0;
             // Anti-alias edge pixel smoothly at the limb.
             const double edgeAlpha = std::clamp(rLim - dist, 0.0, 1.0);
             const int alpha = static_cast<int>(std::lround(edgeAlpha * 255.0));
 
-            int r = v;
-            int g = v;
-            int b = v;
+            double r = 0.84 * earthlight + 1.02 * sunlight;
+            double g = 0.96 * earthlight + sunlight;
+            double b = 1.16 * earthlight + 0.96 * sunlight;
             if (theme == UiTheme::NightRed)
             {
-                r = static_cast<int>(v * 0.74);
-                g = static_cast<int>(v * 0.14);
-                b = static_cast<int>(v * 0.12);
+                r = 0.74 * (earthlight + sunlight);
+                g = 0.14 * (earthlight + sunlight);
+                b = 0.12 * (earthlight + sunlight);
             }
-            else
-            {
-                // Subtle cool-silver moonlight tint.
-                r = std::clamp(static_cast<int>(v * 0.96), 0, 255);
-                g = std::clamp(static_cast<int>(v * 0.98), 0, 255);
-                b = std::clamp(static_cast<int>(v * 1.03), 0, 255);
-            }
-            dst[x] = qPremultiply(qRgba(r, g, b, alpha));
+            const auto level = [](double value) { return std::clamp(static_cast<int>(std::lround(value)), 0, 255); };
+            dst[x] = qPremultiply(qRgba(level(r), level(g), level(b), alpha));
         }
     }
     return out;
@@ -342,8 +333,8 @@ void CollabMoonMapWidget::paintEvent(QPaintEvent*)
     else
     {
         QRadialGradient moonGrad(geom.center - QPointF(geom.radius * 0.28, geom.radius * 0.25), geom.radius * 1.2);
-        moonGrad.setColorAt(0.0, nightRed ? QColor(120, 26, 22) : QColor(140, 148, 160));
-        moonGrad.setColorAt(1.0, nightRed ? QColor(36, 8, 8) : QColor(34, 40, 50));
+        moonGrad.setColorAt(0.0, nightRed ? QColor(80, 18, 15) : QColor(66, 76, 92));
+        moonGrad.setColorAt(1.0, nightRed ? QColor(30, 7, 7) : QColor(24, 29, 38));
         p.setBrush(moonGrad);
         p.setPen(Qt::NoPen);
         p.drawEllipse(geom.center, geom.radius, geom.radius);

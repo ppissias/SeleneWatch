@@ -461,14 +461,6 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     recommendation_ = paragraph();
     recommendation_->setObjectName("recommendedPlan");
     form->addRow(recommendation_);
-    visibilityAction_ = new QPushButton("My map is visibility only…");
-    visibilityAction_->setObjectName("visibilityOnlyAction");
-    visibilityAction_->setAutoDefault(false);
-    visibilityAction_->setToolTip("Explain what changes and allow the telescope to leave pole home and move between "
-        "views through hidden sky. Every exposure field must still be in open sky.");
-    visibilityAction_->hide();
-    form->addRow(visibilityAction_);
-    connect(visibilityAction_,&QPushButton::clicked,this,&HorizonDialog::askVisibilityOnly);
     manual_ = new CollapsibleSection("Adjust views");
     auto* manualFields = new QWidget;
     auto* fields = new QFormLayout(manualFields);
@@ -635,17 +627,10 @@ HorizonDialog::HorizonDialog(const ObservingSite& site, const QString& clockReco
     auto* editor = new QVBoxLayout(edit);
     tabs_->addTab(edit, "Obstructions (walls, roofs, trees)");
     auto* explain = paragraph("Mark where buildings, the balcony, trees or walls block your view. "
-        "Polar alignment only uses star fields in the open sky.");
+        "Polar alignment only takes images in the open sky. On its way there, the telescope may pass behind "
+        "what you mark. Check yourself that it cannot touch anything.");
     explain->setObjectName("obstructionsIntro");
     editor->addWidget(explain);
-    visibilityOnly_ = new QCheckBox("Allow the telescope to move through hidden sky (this map is about what the camera can see)");
-    visibilityOnly_->setObjectName("visibilityOnly");
-    visibilityOnly_->setChecked(saved->visibilityOnly);
-    editor->addWidget(visibilityOnly_);
-    editor->addWidget(paragraph("Tick only if the map describes what the camera can see. With this ticked, pole home "
-        "and moves between views may pass through hidden sky; every exposure field must still be in open sky. "
-        "Leave it unticked if any entry restricts travel. Always verify physical clearance."));
-    connect(visibilityOnly_,&QCheckBox::toggled,this,&HorizonDialog::readDraft);
     editor->addWidget(paragraph("Drag the two blue handles on the chart to the edges of your open view. Then choose "
         "Lower edge and click the chart along a railing or wall top, Upper edge along a roof, or Blocked sectors for "
         "a tree or building that hides everything at those azimuths."));
@@ -1004,25 +989,6 @@ void HorizonDialog::updateChecklist()
     }
 }
 
-void HorizonDialog::askVisibilityOnly()
-{
-    QMessageBox ask(QMessageBox::Question,"Obstructions and travel",
-        "This obstruction map hides pole home or the route from the mount.\n\n"
-        "Does this map describe only what the camera can see?\n\n"
-        "If yes, the telescope may leave pole home and move between views through hidden sky. "
-        "Every planned view and every settled exposure field must still be in open sky. "
-        "The Sun, altitude, meridian, mount limit, stop and approval checks stay in force.\n\n"
-        "Leave it off if any entry restricts where the telescope may travel.",
-        QMessageBox::NoButton,this);
-    ask.setTextFormat(Qt::PlainText);
-    auto* allow = ask.addButton("Yes, allow travel through hidden sky",QMessageBox::AcceptRole);
-    ask.addButton("No, keep travel restrictions",QMessageBox::RejectRole);
-    ask.exec();
-    tabs_->setCurrentIndex(1);
-    if (ask.clickedButton() == allow) visibilityOnly_->setChecked(true);
-    visibilityOnly_->setFocus();
-}
-
 void HorizonDialog::readDraft()
 {
     QString error;
@@ -1032,7 +998,6 @@ void HorizonDialog::readDraft()
     {
         chart_->draft->fromAz = fromAz_->value();
         chart_->draft->toAz = toAz_->value();
-        chart_->draft->visibilityOnly = visibilityOnly_->isChecked();
     }
     auto* save = buttons_->button(QDialogButtonBox::Save);
     save->setText("Save obstructions");
@@ -1173,7 +1138,7 @@ void HorizonDialog::preview()
         : obstructed ? "Try Find another plan or adjust the views."
         : horizon.lower.empty() && horizon.upper.empty() && horizon.sectors.empty() && horizon.fromAz == 0 && horizon.toAz == 360
             ? "No obstructions entered. Check the actual view."
-        : horizon.visibilityOnly && !blockedReason(horizon,poleHomeField(plan(),0)).isEmpty()
+        : !blockedReason(horizon,poleHomeField(plan(),0)).isEmpty()
             ? "Home is outside the observing window. The first exposure is at View 1."
             : "Every planned view is in open sky.");
     const auto route = checkPolarRoute(plan(), at);
@@ -1186,9 +1151,6 @@ void HorizonDialog::preview()
     start_->setEnabled(reason.isEmpty());
     startReason_->setText(reason.isEmpty() ? "Ready. The next window shows the start position and asks before each slew."
         : reason);
-    const bool mapBlocksHome = !visibilityOnly_->isChecked() &&
-        !blockedReason(*chart_->draft, poleHomeField(plan(), 0)).isEmpty();
-    visibilityAction_->setVisible(mapBlocksHome || (!visibilityOnly_->isChecked() && planIssue_.contains("Home route blocked")));
     chart_->update();
     updateChecklist();
 }

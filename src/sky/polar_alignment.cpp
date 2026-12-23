@@ -229,16 +229,24 @@ QString checkPolarPlan(const PolarPlan& plan, Time start)
 }
 
 namespace {
-QString fieldClearance(const PolarPlan& plan, SkyDirection field, bool transit)
+constexpr double kFieldRadius = 1.0 + 0.1; // pointing allowance plus half a segment
+
+// The limits for every position, also on the way between two views.
+QString altitudeProblem(SkyDirection field)
 {
-    constexpr double radius = 1.0 + 0.1; // pointing allowance plus half a segment
-    if (field.altitude < 15+radius || field.altitude >= 90-radius)
+    if (field.altitude < 15+kFieldRadius || field.altitude >= 90-kFieldRadius)
         return "Too low or too close to overhead";
-    if (transit && plan.horizon.visibilityOnly) return {};
+    return {};
+}
+
+// The limits for a position where the camera takes images.
+QString viewProblem(const PolarPlan& plan, SkyDirection field)
+{
+    if (auto issue = altitudeProblem(field); !issue.isEmpty()) return issue;
     // A spherical cap spans more azimuth near the zenith. Expand only the
-    // azimuth search by halfWidth; keep vertical altitude clearance at radius.
-    const double halfWidth = std::asin(std::sin(radius*rad)/std::cos(field.altitude*rad))/rad;
-    return plan.horizon.opening(field.azimuth, plan.horizon.margin + halfWidth, plan.horizon.margin + radius)
+    // azimuth search by halfWidth; keep vertical altitude clearance at the field radius.
+    const double halfWidth = std::asin(std::sin(kFieldRadius*rad)/std::cos(field.altitude*rad))/rad;
+    return plan.horizon.opening(field.azimuth, plan.horizon.margin + halfWidth, plan.horizon.margin + kFieldRadius)
         .obstruction(field.altitude);
 }
 } // namespace
@@ -279,9 +287,8 @@ PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time n
     if (!errors.empty()) return {"View 1 — check "+errors.join(" and ")+". "};
     if (auto issue = checkPolarRoute(plan,now); !issue.isEmpty()) return {issue};
     if (auto issue = checkPolarRoute(plan,now+kPolarDepartureLimit); !issue.isEmpty()) return {issue};
-    if (plan.horizon.visibilityOnly)
-        if (auto issue = checkPolarArc(plan,plan.first,0,now,kPolarDepartureLimit); !issue.isEmpty())
-            return {"View 1 — "+issue};
+    if (auto issue = checkPolarArc(plan,plan.first,0,now,kPolarDepartureLimit); !issue.isEmpty())
+        return {"View 1 — "+issue};
     const auto target = local(plan.first);
     const auto pole = local({0,plan.latitude});
     const double dec = 90-separation(pole,target);
@@ -293,14 +300,7 @@ PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time n
 
     // Both axes may move together or in either order. Cover all combinations
     // of their progress plus a minute of tracking. A 0.14° grid puts every
-    // point within 0.1° of a sample, inside the fieldClearance allowance.
-    if (!plan.horizon.visibilityOnly)
-    {
-        const auto home = poleHomeField(plan,0);
-        if (!fieldClearance(plan,home,true).isEmpty())
-            return {"Home route blocked at pole home. Check the travel limits. If the map only describes "
-                    "visibility, confirm this under Obstructions."};
-    }
+    // point within 0.1° of a sample, inside the field radius.
     const double lo = std::min(0.,-step), hi = std::max(0.,-step)+drift(now+kPolarDepartureLimit,now);
     const int rows = int(std::ceil(std::abs(std::copysign(90.,plan.latitude)-dec)/0.14));
     const int columns = int(std::ceil((hi-lo)/0.14));
@@ -310,8 +310,8 @@ PolarDeparture polarDeparture(const PolarPlan& plan, double hourAngleDeg, Time n
         for (int j = 0; j <= columns; ++j)
         {
             const auto v = trialField(field,plan.latitude,std::lerp(lo,hi,double(j)/columns),0s);
-            if (const auto issue = fieldClearance(plan,v,true); !issue.isEmpty())
-                return {QString("Home route blocked near azimuth %1°, altitude %2°. %3.")
+            if (const auto issue = altitudeProblem(v); !issue.isEmpty())
+                return {QString("Route from home not possible near azimuth %1°, altitude %2°. %3.")
                     .arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1).arg(issue)};
         }
     }
@@ -331,9 +331,9 @@ QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double step, Tim
         if (sunAltitudeDegrees(plan.latitude,plan.longitude,start+elapsed) >= -6)
             return "Wait until the Sun is more than 6° below the horizon.";
 
-    // A visibility-only map still applies while waiting at either endpoint.
+    // The camera takes images at both ends, so they need open sky.
     // Include tracking during a delayed turn or a late arrival.
-    if (step != 0 && plan.horizon.visibilityOnly)
+    if (step != 0)
     {
         for (const double offset : {0.,step})
         {
@@ -347,16 +347,15 @@ QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double step, Tim
     // possible sums even if an eastward turn starts late or ends early.
     const double lo = std::min(0.,step), hi = std::max(0.,step)+drift(start+duration,start);
     const int segments = std::max(1, static_cast<int>(std::ceil((hi-lo)/0.2)));
-    const double radius = 1.0 + 0.1; // pointing allowance plus half a segment
     const auto first = local(from);
     for (int i = 0; i <= segments; ++i)
     {
         const auto v = trialField(from,plan.latitude,std::lerp(lo,hi,double(i)/segments),0s);
         const auto centre = local(v);
         QString issue;
-        if (acrossMeridian(first,centre) || std::abs(centre.x) <= std::sin(radius*rad))
+        if (acrossMeridian(first,centre) || std::abs(centre.x) <= std::sin(kFieldRadius*rad))
             issue = "Too close to the meridian";
-        else issue = fieldClearance(plan,v,step != 0);
+        else issue = step != 0 ? altitudeProblem(v) : viewProblem(plan,v);
         if (!issue.isEmpty())
             return QString("%1 near azimuth %2°, altitude %3°.").arg(issue)
                 .arg(v.azimuth,0,'f',1).arg(v.altitude,0,'f',1);
@@ -385,9 +384,6 @@ PolarChoices recommendedPolarViews(PolarPlan plan, Time start, std::optional<dou
         return {{}, "Wait for the Sun to be more than 6° below the horizon or preview a later start."};
     if (int(plan.views()-1)*plan.interval + plan.adjustment > 30min)
         return {{}, "Shorten the plan to 30 minutes including adjustment."};
-    const auto home = poleHomeField(plan,0);
-    if (!plan.horizon.visibilityOnly && !fieldClearance(plan,home,true).isEmpty())
-        return {{}, "Home route blocked. Check the travel limits and the map use under Obstructions."};
 
     // Rank inexpensive samples first. Only the short list needs the full
     // swept departure check. Never return an unchecked grid point.
@@ -401,7 +397,7 @@ PolarChoices recommendedPolarViews(PolarPlan plan, Time start, std::optional<dou
         const double hour = std::atan2(-v.x,v.z*std::cos(plan.latitude*rad)-v.y*std::sin(plan.latitude*rad))/rad;
         const double origin = homeHour.value_or(std::copysign(90.,hour));
         if (std::abs(hour-origin) > 80 || (hour-origin)*origin > 0) continue;
-        if (!fieldClearance(plan,first,false).isEmpty()) continue;
+        if (!viewProblem(plan,first).isEmpty()) continue;
         for (int half = 45; half >= 10; half -= 1)
         for (int sign : {-1,1})
         {
@@ -416,7 +412,7 @@ PolarChoices recommendedPolarViews(PolarPlan plan, Time start, std::optional<dou
                 const auto field = trialField(first,plan.latitude,n*step,t);
                 const auto centre = local(field);
                 if (acrossMeridian(v,centre) || (n == turns && poorFinalView(centre)) ||
-                    !fieldClearance(plan,field,false).isEmpty())
+                    !viewProblem(plan,field).isEmpty())
                 {
                     valid = false;
                     break;

@@ -761,7 +761,13 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 `H2` is left out too. A live run already needs the pole within 0.1°, an hour angle that fits uninterrupted tracking within 1°, the same connection and pier side, and the observer's tick that the mount is at pole home. Moving the mount by hand with open clutches is what remains, and no time limit can detect that.
 
-**Open question:** by default, SeleneWatch does assume that the telescope must not travel through the marked zones. Only the box **Allow the telescope to move through hidden sky** changes this.
+**The question behind it is settled as well.** SeleneWatch used to assume that the telescope must not travel through the marked zones, unless the observer ticked **Allow the telescope to move through hidden sky**. The maintainer's rule is now the only one: **the obstruction map says what the camera can see, and does not limit travel.**
+
+- **Removed:** the box, the question **My map is visibility only…**, and the checks of the way from home, of a turn and during a turn against the map.
+- **Kept:** open sky for every planned view, before each exposure and while the knobs are adjusted. The limits for the Sun, the altitude and the meridian on the whole way, the approval of each slew, and the observer's confirmation of the full travel of both axes.
+- **What is lost:** whoever marked something that the telescope could really hit is no longer stopped by the map. The Obstructions tab, the run window and the manual say so.
+- **Saved maps** stay as they are. A map saved without the tick now allows travel.
+- **What is left of `H1`:** the limits of altitude and meridian along the way still follow the position that the mount reports.
 
 #### Fix 9 — The window must stay responsive during a lunar solve
 
@@ -1361,7 +1367,7 @@ Steps 1 and 2 are in `tests/watch_scenario_*`; [DEVELOPER.md](DEVELOPER.md#the-g
 
 ## Feature-98 — What this station is doing
 
-*Requested by the maintainer on 23 December 2026. Specification only. Work starts when the seven-station test of Feature-97 is finished.*
+*Requested by the maintainer on 23 December 2026. Specification only. Work starts when the seven-station test of Feature-97 is finished. Done before it, on the same day: the Moon in the map of Watch together is darker, a dim blue-grey disk as in earthlight with the sunlit part a little brighter.*
 
 **In short.** Watch together gets a **My Station** tab. It shows what this station is doing now, what it has done tonight, and the highlights: flashes confirmed by several sites, and faint flashes that were found only because another station reported them. The map of the whole group stays beside it.
 
@@ -1465,7 +1471,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Camera indoors | Feature-25 | A slider drag in Preview reaches the camera once per pause. |
 | Mount indoors | Feature-8 | Connect through the ASCOM chooser in the window; EQMOD with the observer's mount. |
 | Mount indoors | Feature-32 | EQMOD stops tracking at a scheduled end and after guiding is lost; **Lock lost after** feels right for passing clouds. |
-| Mount, outdoors | Feature-78, Feature-82 | A live EQMOD run: check the driver's flip prediction against a planned view, the home check with the pole hidden behind a visibility-only map, the drift-aware home reading after waiting several minutes at home, and the new diagnostics for a site mismatch or a mount away from home. |
+| Mount, outdoors | Feature-78, Feature-82 | A live EQMOD run: check the driver's flip prediction against a planned view, the home check with the pole hidden on the obstruction map, the drift-aware home reading after waiting several minutes at home, and the new diagnostics for a site mismatch or a mount away from home. |
 | Indoors | Feature-94 | Open an exported AVI in the flash programs observers use (ALFI, LunarScan): size, orientation, frame count, and which **Grey format** each needs. Export a raw colour recording from a real camera and check its colours. |
 | Moon, earthshine (multi-site) | Feature-93 | Run a real multi-site **Watch lunar flashes together (experimental)** session across separate telescopes: check host/invite/approval flow (over LAN, VPN, tunnel or forwarded port), instant solved reports with **Determine Lunar Coordinates** locked, collab_cache/ scratch holds and 4-guard recovery checks on real earthshine, and Host/Client offline reports. |
 | Moon, earthshine | Feature-93 (pre-solve) | Test **Determine Lunar Coordinates** (live **Overlay** + **Local only** / **Local -> SkySolver fallback**) on live earthshine in Preview and Monitoring, confirming drift/libration tracking and clean fallback to post-clip solving if stabilization breaks. |

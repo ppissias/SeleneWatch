@@ -94,11 +94,9 @@ void PolarSequence::poll()
             if (move_.wait_for(0s) == std::future_status::ready) return arrived(move_.get());
             if (state_ == State::Stopping) return;
             const auto status = guider_.status().guide;
-            if (status.mountNotResponding || steady_clock::now()-started_ > 30min ||
-                (status.setupPosition && !plan_.horizon.visibilityOnly && !plan_.horizon.opening(status.setupPosition->azimuth,
-                    plan_.horizon.margin).obstruction(status.setupPosition->altitude).isEmpty()))
+            if (status.mountNotResponding || steady_clock::now()-started_ > 30min)
             {
-                message_ = "Driver timeout, expired plan or blocked sight line.";
+                message_ = "Driver timeout or expired plan.";
                 stop();
             }
         }

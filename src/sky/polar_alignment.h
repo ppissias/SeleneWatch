@@ -65,8 +65,10 @@ struct PolarPath
 // Approximate amplification of a transverse offset in the middle view.
 [[nodiscard]] double polarSensitivity(const PolarPlan& plan);
 [[nodiscard]] QString checkPolarPlan(const PolarPlan& plan, std::chrono::system_clock::time_point start);
-// Conservative sight-line check along an ideal mechanical RA turn and
-// sidereal drift, including a one-degree allowance. A nonzero turn always
+// Conservative check along an ideal mechanical RA turn and sidereal drift,
+// including a one-degree allowance. Both ends need open sky, because the camera
+// takes images there. The way between them only keeps the limits of altitude and
+// meridian: the telescope may pass behind an obstruction. A nonzero turn always
 // covers at least the movement time limit. No driver path inference.
 [[nodiscard]] QString checkPolarArc(const PolarPlan& plan, SkyDirection from, double turn,
     std::chrono::system_clock::time_point start, std::chrono::seconds duration);
@@ -76,7 +78,7 @@ struct PolarPath
 [[nodiscard]] SkyDirection poleHomeField(const PolarPlan& plan, double fraction);
 // Approach from the visible pole (used by the mount sequence and simulator
 // test path). Angles in degrees, west positive. No usable command when the
-// plan or swept sight lines fail validation.
+// plan or the route fails validation.
 struct PolarDeparture
 {
     QString problem;

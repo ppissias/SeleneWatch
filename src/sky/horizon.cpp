@@ -200,6 +200,7 @@ std::optional<Horizon> loadHorizon(const ObservingSite& site, QString& error)
     const auto value = saved.value(key(site));
     if (!value.isValid()) return Horizon{};
     const auto data = QJsonDocument::fromJson(value.toByteArray()).array();
+    // Older versions stored a seventh value: whether the telescope may move through hidden sky.
     const int from = data.size() == 4 ? 0 : data.at(4).toInt(-1);
     const int to = data.size() == 4 ? 360 : data.at(5).toInt(-1);
     if ((data.size() != 4 && data.size() != 6 && data.size() != 7) || !data[0].isString() || !data[1].isString() || !data[2].isString()
@@ -212,7 +213,6 @@ std::optional<Horizon> loadHorizon(const ObservingSite& site, QString& error)
     if (!horizon) return {};
     horizon->fromAz = from;
     horizon->toAz = to;
-    horizon->visibilityOnly = data.size() == 7 && data[6].toBool(false);
     return horizon;
 }
 
@@ -220,7 +220,7 @@ bool saveHorizon(const ObservingSite& site, const Horizon& horizon)
 {
     if (!validHorizonSite(site) || horizon.fromAz == horizon.toAz) return false;
     const QJsonArray data{Horizon::pairs(horizon.lower), Horizon::pairs(horizon.upper),
-        horizon.sectorPairs(), horizon.margin, horizon.fromAz, horizon.toAz, horizon.visibilityOnly};
+        horizon.sectorPairs(), horizon.margin, horizon.fromAz, horizon.toAz};
     QSettings saved;
     saved.setValue(key(site), QJsonDocument(data).toJson(QJsonDocument::Compact));
     saved.sync();

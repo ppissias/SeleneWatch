@@ -23,7 +23,8 @@ struct SkyOpening
     [[nodiscard]] QString obstruction(double altitude) const;
 };
 
-// Independent cyclic profiles for the railing and roof. The margin is in
+// What hides the sky from the camera. It does not limit where the telescope
+// may move. Independent cyclic profiles for the railing and roof. The margin is in
 // each chart coordinate, not angular distance on the sphere or slew safety.
 struct Horizon
 {
@@ -34,7 +35,6 @@ struct Horizon
     // Visible clockwise interval, in whole degrees. The default opens
     // the full circle. Reversing the ends keeps the view across north.
     int fromAz = 0, toAz = 360;
-    bool visibilityOnly = false; // Existing maps constrain travel until explicitly confirmed.
 
     [[nodiscard]] SkyOpening opening(double azimuth, double padding) const { return opening(azimuth, padding, padding); }
     [[nodiscard]] SkyOpening opening(double azimuth, double azPadding, double altPadding) const;

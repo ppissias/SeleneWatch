@@ -230,12 +230,19 @@ private slots:
         QVERIFY(std::abs(leg.westDeg-20) < 1e-6 && std::abs(leg.decDeg-50) < 1e-6);
         QVERIFY(!polarDeparture(plan,90,now).problem.isEmpty());
         QVERIFY(!polarDeparture(plan,-75,now).problem.isEmpty());
-        // A railing spike leaves the planned views clear but blocks a mount
-        // which moves in declination before changing RA on its way from home.
+        // A railing spike hides the way of a mount which moves in declination
+        // before changing RA. The telescope may pass behind it.
         auto railing = plan;
         railing.horizon.lower = {{29.9,0},{30,38},{30.1,0}};
         QVERIFY(checkPolarRoute(railing,now).isEmpty());
-        QVERIFY(polarDeparture(railing,-90,now).problem.contains("Home route blocked"));
+        QVERIFY(!railing.horizon.opening(30,railing.horizon.margin).obstruction(40).isEmpty());
+        QVERIFY2(polarDeparture(railing,-90,now).problem.isEmpty(),qPrintable(polarDeparture(railing,-90,now).problem));
+        // The limit of altitude holds on the whole way: this home is below 15°.
+        auto low = plan;
+        low.latitude = 12;
+        low.first = trialField({0,78},12,-70,0s);
+        QVERIFY2(polarDeparture(low,-90,now).problem.contains("Route from home not possible"),
+            qPrintable(polarDeparture(low,-90,now).problem));
         auto south = plan;
         south.latitude = -40;
         south.first = trialField({180,80},-40,70,0s);
@@ -246,13 +253,10 @@ private slots:
         auto p = f.guider.requestPointing().get();
         p.decDeg = 80;
         QCOMPARE(f.guider.requestSetupDeparture(p,20,50).get().state,State::Refused);
-        plan.horizon.sectors.push_back({15,15.1});
-        QVERIFY(checkPolarRoute(plan,now).isEmpty());
-        QVERIFY(plan.horizon.opening(0,plan.horizon.margin).obstruction(40).isEmpty());
-        PolarSequence blocked(f.guider,plan);
+        PolarSequence blocked(f.guider,low);
         blocked.approve();
         QTRY_VERIFY((blocked.poll(),blocked.state() == Phase::Failed));
-        QVERIFY2(blocked.message().contains("Home route blocked"),qPrintable(blocked.message()));
+        QVERIFY(!blocked.message().isEmpty());
         QCOMPARE(f.script.sent.load(),0);
     }
 
@@ -437,8 +441,6 @@ private slots:
         f.start(Script::Sequence);
         auto plan = sequencePlan(f.script.longitude);
         plan.horizon.sectors.push_back({355,5});
-        QVERIFY(!polarDeparture(plan,-90,system_clock::now()).problem.isEmpty());
-        plan.horizon.visibilityOnly = true;
         PolarSequence run(f.guider,plan,false,f.guider.status().guide.liveConnection);
         for (int i = 0; i < 3; ++i)
         {
@@ -778,9 +780,9 @@ private slots:
             qPrintable(message));
     }
 
-    // A visibility-only map frees travel through hidden sky but still checks
-    // every settled field, and never bypasses stop or driver protections.
-    void visibilityOnlyChecks()
+    // The telescope may move through hidden sky, but every settled field needs
+    // open sky, and stop and driver protections hold.
+    void travelThroughHiddenSky()
     {
         Fixture f;
         f.start(Script::Sequence);
@@ -789,34 +791,26 @@ private slots:
         auto hiddenPole = plan;
         hiddenPole.horizon.sectors.push_back({355,5});
         QVERIFY(checkPolarRoute(hiddenPole,start).isEmpty()); // The planned views are visible.
-        const auto blocked = polarDeparture(hiddenPole,-90,start);
-        QVERIFY2(blocked.problem.contains("Home route blocked at pole home"),qPrintable(blocked.problem));
         auto home = f.guider.requestPointing().get();
-        QCOMPARE(checkedPolarDeparture(hiddenPole,home,start).problem,blocked.problem);
-        auto choices = recommendedPolarViews(hiddenPole,start,-90);
-        QVERIFY(choices.views.empty() && choices.problem.contains("Home route blocked"));
-        hiddenPole.horizon.visibilityOnly = true;
         const auto allowed = polarDeparture(hiddenPole,-90,start);
         QVERIFY2(allowed.problem.isEmpty(),qPrintable(allowed.problem));
         const auto verified = checkedPolarDeparture(hiddenPole,home,start);
         QVERIFY2(verified.problem.isEmpty(),qPrintable(verified.problem));
+        const auto choices = recommendedPolarViews(hiddenPole,start,-90);
+        QVERIFY2(!choices.views.empty(),qPrintable(choices.problem));
         // A narrow blocked sector crossed only in transit is allowed...
         auto transit = plan;
         const double middle = plan.first.azimuth/2;
         transit.horizon.sectors.push_back({middle-1,middle+1});
-        QVERIFY(polarDeparture(transit,-90,start).problem.contains("Home route blocked"));
-        transit.horizon.visibilityOnly = true;
         QVERIFY2(polarDeparture(transit,-90,start).problem.isEmpty(),
             qPrintable(polarDeparture(transit,-90,start).problem));
-        // ...but a blocked view is refused even on a visibility-only map.
+        // ...but a blocked view is refused.
         auto blockedView = plan;
         blockedView.horizon.sectors.push_back({plan.first.azimuth-2,plan.first.azimuth+2});
-        blockedView.horizon.visibilityOnly = true;
         const auto target = polarDeparture(blockedView,-90,start);
         QVERIFY2(!target.problem.isEmpty() && target.problem.contains("Blocked sector"),qPrintable(target.problem));
         // A final field that drifts behind an edge during adjustment fails.
         PolarPlan arc{40,0,{110,30},15,2min,3min,{}};
-        arc.horizon.visibilityOnly = true;
         const auto night = sys_days{2026y/March/20};
         const auto atTwo = trialField(arc.first,40,15,2min);
         const auto atThree = trialField(arc.first,40,15,3min);
@@ -826,25 +820,23 @@ private slots:
         QVERIFY2(checkPolarArc(arc,atTwo,0,night,0s).isEmpty(),qPrintable(checkPolarArc(arc,atTwo,0,night,0s)));
         QVERIFY(!checkPolarArc(arc,atTwo,0,night,60s).isEmpty());
         QVERIFY(!checkPolarArc(arc,atThree,0,night,0s).isEmpty());
-        // A prohibited route sends no command even when the map is visibility-only.
+        // A blocked view sends no command.
         Fixture g;
         g.start(Script::Sequence);
         auto targetPlan = sequencePlan(g.script.longitude);
-        targetPlan.horizon.visibilityOnly = true;
         targetPlan.horizon.sectors.push_back({targetPlan.first.azimuth-2,targetPlan.first.azimuth+2});
         PolarSequence blockedRun(g.guider,targetPlan,false);
         blockedRun.approve();
         QTRY_VERIFY((blockedRun.poll(),blockedRun.state() == Phase::Failed));
         QVERIFY2(blockedRun.message().contains("Blocked sector"),qPrintable(blockedRun.message()));
         QCOMPARE(g.script.sent.load(),0);
-        // Stop and driver failure during motion still end a visibility-only run.
+        // Stop and driver failure end a run that moves through hidden sky.
         for (auto fault : {Script::LeavingHome, Script::Dropped})
         {
             Fixture h;
             h.script.sequenceFields = true;
             h.start(fault);
             auto runPlan = sequencePlan(h.script.longitude);
-            runPlan.horizon.visibilityOnly = true;
             runPlan.horizon.sectors.push_back({355,5});
             PolarSequence run(h.guider,runPlan,false);
             run.approve();

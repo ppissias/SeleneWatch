@@ -50,7 +50,6 @@ private:
     void checkChoice();
     void editViews();
     void updateChecklist();
-    void askVisibilityOnly();
     [[nodiscard]] QString planKey() const;
     [[nodiscard]] PolarPlan plan() const;
     void chartClick(SkyDirection point);
@@ -63,9 +62,7 @@ private:
     Guider* guider_;
     QTimer* debounce_ = nullptr;
     CollapsibleSection* manual_;
-    QCheckBox* visibilityOnly_;
     QPushButton* recommend_;
-    QPushButton* visibilityAction_ = nullptr;
     QLabel* recommendation_;
     QWidget* siteActions_ = nullptr;
     QPushButton *copySite_ = nullptr, *useMountSite_ = nullptr;

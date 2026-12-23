@@ -141,7 +141,8 @@ PolarSequenceDialog::PolarSequenceDialog(PolarPlan plan, Guider& guider, Guider:
     confirm_ = new QCheckBox(live_ ? "I checked the full travel of both axes, the clearance to stop, the independent stop and the active mount limits. I will supervise." :
         "I checked the site, UTC and route. The simulator is at pole home.");
     confirm_->setObjectName("sequenceConfirm");
-    confirm_->setToolTip("Your check of the whole route. Sky checks cannot establish mechanical clearance, "
+    confirm_->setToolTip("Your check of the whole route. The telescope may pass behind marked obstructions on its way. "
+        "Sky checks cannot establish mechanical clearance, "
         "the tripod, the pier or how far the mount travels while stopping.");
     if (live_)
     {

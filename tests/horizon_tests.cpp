@@ -155,20 +155,18 @@ private slots:
         bad.append(180);
         settings.setValue(key, QJsonDocument(bad).toJson());
         QVERIFY(!loadHorizon(site, error));
-        // Six-element maps keep restricting travel; the seventh stores the
-        // visibility-only confirmation.
-        const QJsonArray six{"0 25", "0 60", "225 315", 3, 50, 160};
-        settings.setValue(key, QJsonDocument(six).toJson());
-        const auto restrictive = loadHorizon(site, error);
-        QVERIFY(restrictive && restrictive->fromAz == 50 && restrictive->toAz == 160 && !restrictive->visibilityOnly);
-        Horizon mapped = *restrictive;
-        mapped.visibilityOnly = true;
-        QVERIFY(saveHorizon(site, mapped));
-        const auto stored = QJsonDocument::fromJson(settings.value(key).toByteArray()).array();
-        QCOMPARE(stored.size(), 7);
-        QVERIFY(stored.at(6).toBool());
-        const auto reloaded = loadHorizon(site, error);
-        QVERIFY(reloaded && reloaded->visibilityOnly);
+        // Older versions stored a seventh value: whether the telescope may move
+        // through hidden sky. The map still loads, and the value is not kept.
+        for (const bool travel : {false, true})
+        {
+            settings.setValue(key, QJsonDocument(QJsonArray{"0 25", "0 60", "225 315", 3, 50, 160, travel}).toJson());
+            const auto map = loadHorizon(site, error);
+            QVERIFY(map && map->fromAz == 50 && map->toAz == 160 && map->lower.at(0) == 25);
+            QVERIFY(saveHorizon(site, *map));
+            const auto stored = QJsonDocument::fromJson(settings.value(key).toByteArray()).array();
+            QCOMPARE(stored.size(), 6);
+            QCOMPARE(stored.at(5).toInt(), 160);
+        }
     }
 
     void editor()
@@ -331,9 +329,9 @@ private slots:
         QVERIFY(loadHorizon(site, error)->lower.empty());
     }
 
-    // The planner checklist covers the mount, home and site; a blocked map
-    // offers the visibility-only confirmation; site mismatch actions only
-    // read or copy values, and a predicted flip is skipped with its reason.
+    // The planner checklist covers the mount, home and site; a map that hides
+    // the pole still gives a plan; site mismatch actions only read or copy
+    // values, and a predicted flip is skipped with its reason.
     void assistantChecks()
     {
         ObservingSite site;
@@ -357,28 +355,11 @@ private slots:
         auto* chart = dialog.findChild<QWidget*>("skyChart");
         QVERIFY(chart && std::abs(chart->property("homeAltitude").toDouble()-40) < 1e-9);
         QVERIFY(std::abs(chart->property("homeAzimuth").toDouble()) < 1e-9);
-        auto* visibility = dialog.findChild<QCheckBox*>("visibilityOnly");
-        auto* tabs = dialog.findChild<QTabWidget*>("horizonTabs");
         auto* recommendation = dialog.findChild<QLabel*>("recommendedPlan");
-        auto* action = dialog.findChild<QPushButton*>("visibilityOnlyAction");
-        QVERIFY(visibility && tabs && recommendation && action);
-        QVERIFY(visibility->text().contains("move through hidden sky"));
-        QVERIFY(!visibility->isChecked() && !action->isHidden());
-        // The map hides the pole. The action explains the difference and
-        // confirms before the map becomes visibility-only.
-        bool explained = false;
-        QTimer::singleShot(0, [&] {
-            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-            if (!box) return;
-            explained = box->text().contains("Does this map describe only what the camera can see?") &&
-                box->text().contains("still be in open sky");
-            for (auto* button : box->buttons())
-                if (box->buttonRole(button) == QMessageBox::AcceptRole) { button->click(); break; }
-        });
-        action->click();
-        QVERIFY(explained);
-        QVERIFY(visibility->isChecked());
-        QCOMPARE(tabs->currentIndex(), 1);
+        QVERIFY(recommendation);
+        // The map hides the pole. The telescope may still start there.
+        QVERIFY(open.opening(0, open.margin).blocked);
+        QVERIFY(dialog.findChild<QLabel*>("obstructionsIntro")->text().contains("may pass behind"));
         QTRY_VERIFY_WITH_TIMEOUT(recommendation->text().contains("Plan 1 of"),15000);
         QTRY_VERIFY(dialog.findChild<QLabel*>("horizonMessage")->text().contains("Home is outside the observing window"));
         QVERIFY(dialog.findChild<QLabel*>("horizonMessage")->text().contains("The first exposure is at View 1."));

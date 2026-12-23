@@ -365,14 +365,18 @@ private slots:
         const auto issue = checkPolarRoute(plan,start);
         QVERIFY2(issue.isEmpty(),qPrintable(issue));
         QVERIFY(checkPolarRoute(balcony(true),start).isEmpty());
-        plan.horizon.sectors.push_back({116,116.01});
-        QVERIFY(checkPolarPlan(plan,start).isEmpty());
+        // The telescope may pass behind a pillar or a low beam between two views.
+        auto pillar = plan;
+        pillar.horizon.sectors.push_back({116,116.01});
+        QVERIFY2(checkPolarRoute(pillar,start).isEmpty(),qPrintable(checkPolarRoute(pillar,start)));
+        auto beam = plan;
+        beam.horizon.upper[116] = 28;
+        beam.horizon.upper[115] = beam.horizon.upper[117] = 60;
+        QVERIFY2(checkPolarRoute(beam,start).isEmpty(),qPrintable(checkPolarRoute(beam,start)));
+        // A view behind the pillar is refused.
+        const auto second = trialField(plan.first,plan.latitude,plan.step,plan.interval);
+        plan.horizon.sectors.push_back({second.azimuth-0.1,second.azimuth+0.1});
         QVERIFY(checkPolarRoute(plan,start).contains("Blocked sector"));
-        plan.horizon.sectors.clear();
-        plan.horizon.upper[116] = 28;
-        plan.horizon.upper[115] = plan.horizon.upper[117] = 60;
-        QVERIFY(checkPolarPlan(plan,start).isEmpty());
-        QVERIFY(!checkPolarRoute(plan,start).isEmpty());
         QVERIFY(!checkPolarRoute(balcony(),start+12h).isEmpty());
     }
 
