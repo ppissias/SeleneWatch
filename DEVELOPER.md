@@ -199,6 +199,18 @@ These apply to everyone, including coding agents.
 - **Diagnostic programs and test output** go in a scratch folder or the ignored `out\`, never in tracked files. Manual probes that are kept belong in `tools/`.
 - **Commits:** descriptive messages with the validation in the body; stage only your own changes; never put private details or the observer's location in a commit message, a screenshot or a tracked file.
 
+### Reporting issues and code reviews
+
+The maintainer prefers issues reported in this way, in a review, in `features.md` and in conversation. Feature-95 in [features.md](features.md) is an example.
+
+- **Describe each issue in the same four parts,** in plain words:
+  - **When it happens:** the situation in which an observer meets it, and how likely that is.
+  - **What happens:** the effect on the observation, the saved files or the partners, not only on the code.
+  - **How to reproduce it:** the steps or the test. Say whether it was reproduced or found by reading the code.
+  - **Fix:** the proposed change, and how SeleneWatch behaves afterwards.
+- **Check whether each case is realistic, and leave out those that are not.** Ask whether an observer could meet it with real equipment and normal use. Do not propose a fix for a case that is only theoretical. List it in one line with the reason, so that it is not reported again.
+- **Group a large review by functional area,** such as reports, recovery checks, hosting or polar alignment, not by file or by severity alone. Merge issues that share a cause into one fix, and give the order in which to do the work.
+
 ### Writing the user documentation
 
 The README, the MANUAL and the website are read by observers, most of them not programmers. They should be able to read them with pleasure and understand them the first time.
