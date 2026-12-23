@@ -418,6 +418,69 @@ func jsonNumber(n int64) string {
 	return string(b)
 }
 
+// A group that is closed, or past its planned end, takes no new observers.
+// The planned end does not stop a running watch.
+func TestClosedGroupAdmitsNobody(t *testing.T) {
+	for _, how := range []string{"closed", "planned end"} {
+		t.Run(how, func(t *testing.T) {
+			env := newTestEnv(t, 0)
+			invite := func() (int, string, string) {
+				code, body := env.do("POST", "/v1/groups/"+env.groupID+"/invites", env.hostToken, map[string]any{"expires_minutes": 720})
+				var answer struct {
+					Code  string `json:"invite_code"`
+					Error string `json:"error"`
+				}
+				_ = json.Unmarshal(body, &answer)
+				return code, answer.Code, answer.Error
+			}
+			join := func(invite string) (int, []byte) {
+				return env.do("POST", "/v1/joins", "", map[string]any{"invite_code": invite, "nickname": "N", "site_group": "s", "role": "compare"})
+			}
+			_, first, _ := invite()
+			_, second, _ := invite()
+			_, third, _ := invite()
+			var pending [2]store.JoinSubmitted
+			for i, code := range []string{first, second} {
+				status, body := join(code)
+				if status != 200 {
+					t.Fatalf("join before the end: %d %s", status, body)
+				}
+				_ = json.Unmarshal(body, &pending[i])
+			}
+			_, body := env.do("POST", "/v1/joins/"+pending[0].JoinID+"/approve", env.hostToken, map[string]any{"approved": true})
+			var member store.JoinStatus
+			_ = json.Unmarshal(body, &member)
+
+			if how == "closed" {
+				env.do("POST", "/v1/groups/"+env.groupID+"/close", env.hostToken, map[string]any{})
+			} else {
+				env.clock.now = env.clock.now.Add(5 * time.Hour)
+			}
+			if status, _, reason := invite(); status != 403 || reason != "group_closed" {
+				t.Errorf("invite after the end: %d %q", status, reason)
+			}
+			if status, body := join(third); status != 403 {
+				t.Errorf("join after the end: %d %s", status, body)
+			}
+			approve := "/v1/joins/" + pending[1].JoinID + "/approve"
+			if status, body := env.do("POST", approve, env.hostToken, map[string]any{"approved": true}); status != 403 {
+				t.Errorf("approval after the end: %d %s", status, body)
+			}
+			if status, body := env.do("POST", approve, env.hostToken, map[string]any{"approved": false}); status != 200 {
+				t.Errorf("a request can still be refused: %d %s", status, body)
+			}
+			want := 200
+			if how == "closed" {
+				want = 403
+			}
+			cancel := map[string]any{"type": "notice_cancel", "observation_id": "x", "reason": "test"}
+			if status, body := env.do("POST", "/v1/messages", member.StationToken, cancel); status != want {
+				t.Errorf("message from a member: %d %s", status, body)
+			}
+		})
+	}
+}
+
 func TestGroupExportAndAuditLog(t *testing.T) {
 	clk := &testClock{now: time.Date(2026, 12, 22, 21, 0, 0, 0, time.UTC)}
 	auditPath := filepath.Join(t.TempDir(), "server_audit.jsonl")

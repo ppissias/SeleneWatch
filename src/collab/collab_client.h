@@ -125,6 +125,8 @@ private:
     void startUpdatesLongPoll();
     void scheduleReconnect();
     void applyUpdateEnvelope(const CollabUpdateEnvelope& env);
+    void groupHasClosed();
+    void dropExpiredNotices();
     void postMessageWithRetry(const QJsonObject& payload, const QString& kindLabel, int attempt = 0);
 
     QNetworkAccessManager nam_;
@@ -145,6 +147,10 @@ private:
     quint64 sessionGen_{0};
 
     CollabSnapshot state_;
+    // The last update handled. A snapshot can already show later updates; each
+    // of those is still announced once, when it arrives as an update.
+    qint64 handledCursor_{0};
+    bool joinPollRunning_{false};
     QList<CollabPendingJoin> pendingJoins_;
     QList<CollabActivityItem> activityLog_;
     int localNoticesSent_{0};
@@ -157,4 +163,5 @@ private:
     QTimer hostJoinsTimer_;
     QTimer presenceTimer_;
     QTimer reconnectTimer_;
+    QTimer noticeTimer_;
 };

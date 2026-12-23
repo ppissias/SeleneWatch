@@ -651,6 +651,12 @@ add_test(NAME collab COMMAND SeleneWatchCollabTests -o -,tap)
 set_tests_properties(collab PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Feature-95: how a group watch ends, and what the final report says.
+# How the group connection handles late, repeated and invalid answers (Feature-95).
+add_executable(SeleneWatchCollabClientTests tests/collab_client_tests.cpp)
+target_link_libraries(SeleneWatchCollabClientTests PRIVATE selenewatch_ui Qt6::Network Qt6::Test)
+selenewatch_compile_options(SeleneWatchCollabClientTests)
+add_test(NAME collab_client COMMAND SeleneWatchCollabClientTests -o -,tap)
+
 add_executable(SeleneWatchCollabEndTests tests/collab_watch_end_tests.cpp)
 target_link_libraries(SeleneWatchCollabEndTests PRIVATE selenewatch_ui Qt6::Test)
 if(SELENEWATCH_GO)

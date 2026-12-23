@@ -807,6 +807,21 @@ func (s *Store) CloseGroup(groupID, hostToken string) error {
 	return nil
 }
 
+// admitsLocked tells whether the group still takes new observers. Closing it
+// or reaching its planned end stops that; a running watch goes on.
+func (s *Store) admitsLocked(tx *sql.Tx, groupID string) error {
+	var closed int
+	var closesStr string
+	if err := tx.QueryRow(`SELECT closed, closes_utc FROM groups WHERE group_id = ?`, groupID).Scan(&closed, &closesStr); err != nil || closed != 0 {
+		return ErrGroupClosed
+	}
+	closes, err := parseUTC(closesStr)
+	if err != nil || s.opts.Now().After(closes) {
+		return ErrGroupClosed
+	}
+	return nil
+}
+
 func (s *Store) CreateInvite(groupID, hostToken string, expiresMinutes int, label string) (InviteResult, error) {
 	if expiresMinutes <= 0 {
 		expiresMinutes = 60
@@ -824,6 +839,9 @@ func (s *Store) CreateInvite(groupID, hostToken string, expiresMinutes int, labe
 	auth, err := s.authLocked(tx, hostToken)
 	if err != nil || !auth.IsHost || auth.GroupID != groupID {
 		return InviteResult{}, ErrForbidden
+	}
+	if err := s.admitsLocked(tx, groupID); err != nil {
+		return InviteResult{}, err
 	}
 	code := "inv_" + randomHex(8)
 	exp := formatUTC(s.opts.Now().Add(time.Duration(expiresMinutes) * time.Minute))
@@ -864,9 +882,8 @@ func (s *Store) RequestJoin(inviteCode, nickname, siteGroup, role string, apertu
 	if err != nil || s.opts.Now().After(exp) {
 		return JoinSubmitted{}, fmt.Errorf("%w: invite expired", ErrBadRequest)
 	}
-	var closed int
-	if err := tx.QueryRow(`SELECT closed FROM groups WHERE group_id = ?`, groupID).Scan(&closed); err != nil || closed != 0 {
-		return JoinSubmitted{}, ErrGroupClosed
+	if err := s.admitsLocked(tx, groupID); err != nil {
+		return JoinSubmitted{}, err
 	}
 	if _, err := tx.Exec(`UPDATE invites SET used = 1 WHERE invite_code = ?`, inviteCode); err != nil {
 		return JoinSubmitted{}, err
@@ -1002,6 +1019,9 @@ func (s *Store) ApproveJoin(joinID, hostToken string, approved bool, grantedRole
 		}
 		s.flushAuditLinesLocked(auditLn)
 		return JoinStatus{JoinID: joinID, Status: "rejected", GroupID: groupID}, nil
+	}
+	if err := s.admitsLocked(tx, groupID); err != nil {
+		return JoinStatus{}, err
 	}
 	role := reqRole
 	if grantedRole != "" {

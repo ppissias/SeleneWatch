@@ -48,7 +48,7 @@ A private observing group has one **host** (organiser) and any number of approve
 ### Status Codes
 - `200 OK`: Accepted (including idempotent retries and ignored stale notices).
 - `400 Bad Request`: Malformed JSON or out-of-range fields.
-- `403 Forbidden`: Invalid/revoked token, wrong group, or `follow` station attempting to publish.
+- `403 Forbidden`: Invalid/revoked token, wrong group, or `follow` station attempting to publish. The error `group_closed` means that the group has ended instead: every message after the host closed it, and every invite, join request or approval after that or after `closes_utc`. `closes_utc` does not end a running watch.
 - `404 Not Found`: Unknown group, invite, join, or `event_id`.
 - `409 Conflict`: Reused `observation_id` (or `(station_id, event_id)` for `check`) with a **different** payload.
 - `410 Gone`: Requested `after` cursor fell behind the server's retained update log; client **MUST** reload `GET /v1/snapshot`.

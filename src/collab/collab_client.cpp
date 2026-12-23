@@ -7,12 +7,15 @@
 #include <QtNetwork/QNetworkRequest>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 
 constexpr int kMaxActivityItems = 300;
 constexpr int kLongPollTransferTimeoutMs = 35000;
 constexpr int kMaxReportRetryAttempts = 5;
+// The server's answer to a message or an invite for a group that has ended.
+const QLatin1String kGroupClosedError("group_closed");
 
 QString normalizeBaseUrl(QString url)
 {
@@ -29,11 +32,20 @@ QString extractErrorText(const QByteArray& body, QNetworkReply* reply)
         const QJsonObject o = doc.object();
         const QString err = o.value(QStringLiteral("error")).toString();
         const QString detail = o.value(QStringLiteral("detail")).toString();
+        if (err == kGroupClosedError) return QStringLiteral("the group is closed");
         if (!err.isEmpty() && !detail.isEmpty()) return err + QStringLiteral(": ") + detail;
         if (!err.isEmpty()) return err;
     }
     if (reply && reply->error() != QNetworkReply::NoError) return reply->errorString();
     return QStringLiteral("HTTP %1").arg(reply ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0);
+}
+
+// Some networks answer with a web page of their own, for example to ask for a
+// login. An empty object means that this is not the server's answer.
+QJsonObject serverAnswer(const QByteArray& body, QLatin1String requiredField)
+{
+    const QJsonObject answer = QJsonDocument::fromJson(body).object();
+    return answer.contains(requiredField) ? answer : QJsonObject{};
 }
 
 QString formatCoordShort(double latDeg, double lonDeg)
@@ -64,6 +76,9 @@ CollabClient::CollabClient(QObject* parent)
         if (connState_ == CollabConnectionState::Reconnecting || connState_ == CollabConnectionState::Connecting)
             fetchSnapshot(true);
     });
+
+    noticeTimer_.setInterval(2000);
+    connect(&noticeTimer_, &QTimer::timeout, this, &CollabClient::dropExpiredNotices);
 }
 
 CollabClient::~CollabClient()
@@ -137,6 +152,7 @@ void CollabClient::disconnectSession(bool emitSignals)
     hostJoinsTimer_.stop();
     presenceTimer_.stop();
     reconnectTimer_.stop();
+    noticeTimer_.stop();
     abortActiveReplies();
     isHost_ = false;
     bearerToken_.clear();
@@ -146,7 +162,10 @@ void CollabClient::disconnectSession(bool emitSignals)
     stationId_.clear();
     pendingJoins_.clear();
     state_ = {};
+    handledCursor_ = 0;
+    joinPollRunning_ = false;
     reconnectBackoffMs_ = 1000;
+    localNoticesSent_ = localReportsSent_ = localChecksSent_ = 0;
     unsentMessages_ = 0;
     if (emitSignals)
     {
@@ -395,6 +414,8 @@ void CollabClient::pollPendingJoinStatus()
         joinPollTimer_.stop();
         return;
     }
+    if (joinPollRunning_) return; // Two answers would join the group twice.
+    joinPollRunning_ = true;
     const quint64 gen = sessionGen_;
     QNetworkReply* reply = nam_.get(makeRequest(QStringLiteral("/v1/join"), pendingToken_, 6000));
     connect(reply, &QNetworkReply::finished, this, [this, reply, gen] {
@@ -402,6 +423,7 @@ void CollabClient::pollPendingJoinStatus()
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         reply->deleteLater();
         if (gen != sessionGen_) return;
+        joinPollRunning_ = false;
         if (status == 403 || status == 404)
         {
             joinPollTimer_.stop();
@@ -537,12 +559,13 @@ void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QStrin
         reply->deleteLater();
         if (gen != sessionGen_) return;
 
+        const QJsonObject ack = serverAnswer(body, QLatin1String("ok"));
+        const bool accepted = status == 200 && ack.value(QStringLiteral("ok")).toBool();
         const bool tryAgain = kindLabel == QStringLiteral("report") && attempt + 1 < kMaxReportRetryAttempts
-            && status != 200 && status != 400 && status != 403 && status != 409 && status != 429;
+            && !accepted && status != 400 && status != 403 && status != 409 && status != 429;
         if (!tryAgain) --unsentMessages_;
-        if (status == 200)
+        if (accepted)
         {
-            const QJsonObject ack = QJsonDocument::fromJson(body).object();
             if (kindLabel == QStringLiteral("notice")) ++localNoticesSent_;
             else if (kindLabel == QStringLiteral("report"))
             {
@@ -560,11 +583,17 @@ void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QStrin
             emit localMessageAccepted(kindLabel, payload, ack);
             return;
         }
+        if (status == 403 && QJsonDocument::fromJson(body).object().value(QStringLiteral("error")) == kGroupClosedError)
+        {
+            emit errorOccurred(QStringLiteral("The group was closed before this %1 arrived.").arg(kindLabel));
+            groupHasClosed();
+            return;
+        }
         if (status == 403)
         {
             presenceTimer_.stop();
             abortActiveReplies();
-            setConnectionState(CollabConnectionState::Revoked, QStringLiteral("Access revoked or group closed"));
+            setConnectionState(CollabConnectionState::Revoked, QStringLiteral("Access revoked"));
             emit errorOccurred(QStringLiteral("Message rejected (403): ") + errText);
             return;
         }
@@ -638,7 +667,7 @@ void CollabClient::fetchSnapshot(bool startLoopAfter, std::function<void()> fini
     }
     const quint64 gen = sessionGen_;
     QNetworkReply* reply = nam_.get(makeRequest(QStringLiteral("/v1/snapshot"), bearerToken_, 12000));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, gen, startLoopAfter, finished = std::move(finished)] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gen, startLoopAfter, finished = std::move(finished)]() mutable {
         // Last of all, whatever the answer was.
         const auto atExit = qScopeGuard([&finished] { if (finished) finished(); });
         const QByteArray body = reply->readAll();
@@ -655,9 +684,18 @@ void CollabClient::fetchSnapshot(bool startLoopAfter, std::function<void()> fini
             setConnectionState(CollabConnectionState::Revoked, QStringLiteral("Revoked or unauthorized"));
             return;
         }
-        if (status != 200)
+        const QJsonObject answer = serverAnswer(body, QLatin1String("group"));
+        if (status != 200 || answer.isEmpty())
         {
             if (startLoopAfter) scheduleReconnect();
+            return;
+        }
+        CollabSnapshot loaded = parseCollabSnapshot(answer);
+        // An update that arrived meanwhile is newer than this. Ask again, for
+        // what else has changed.
+        if (!startLoopAfter && loaded.cursor < state_.cursor)
+        {
+            fetchSnapshot(false, std::exchange(finished, {}));
             return;
         }
 
@@ -665,7 +703,9 @@ void CollabClient::fetchSnapshot(bool startLoopAfter, std::function<void()> fini
         QMap<QString, qint64> prevUpdated;
         for (const auto& ev : state_.events) prevUpdated.insert(ev.eventId, ev.lastUpdatedMs);
 
-        state_ = parseCollabSnapshot(QJsonDocument::fromJson(body).object());
+        state_ = std::move(loaded);
+        if (startLoopAfter) handledCursor_ = state_.cursor;
+        noticeTimer_.start();
         for (auto& ev : state_.events)
         {
             if (prevUpdated.contains(ev.eventId)) ev.lastUpdatedMs = prevUpdated.value(ev.eventId);
@@ -696,7 +736,7 @@ void CollabClient::startUpdatesLongPoll()
     if (bearerToken_.isEmpty() || baseUrl_.isEmpty() || state_.group.closed) return;
     abortActiveReplies();
     const quint64 gen = sessionGen_;
-    const QString path = QStringLiteral("/v1/updates?after=%1").arg(state_.cursor);
+    const QString path = QStringLiteral("/v1/updates?after=%1").arg(handledCursor_);
     QNetworkReply* reply = nam_.get(makeRequest(path, bearerToken_, kLongPollTransferTimeoutMs));
     updatesReply_ = reply;
 
@@ -723,26 +763,29 @@ void CollabClient::startUpdatesLongPoll()
             setConnectionState(CollabConnectionState::Revoked, QStringLiteral("Access revoked"));
             return;
         }
-        if (status != 200)
+        const QJsonObject obj = serverAnswer(body, QLatin1String("updates"));
+        if (status != 200 || obj.isEmpty())
         {
             scheduleReconnect();
             return;
         }
 
         reconnectBackoffMs_ = 1000;
-        const QJsonObject obj = QJsonDocument::fromJson(body).object();
         const QJsonArray arr = obj.value(QStringLiteral("updates")).toArray();
         const qint64 nextCursor = static_cast<qint64>(obj.value(QStringLiteral("next_cursor")).toDouble());
         bool rosterChanged = false;
         for (const QJsonValue& v : arr)
         {
             const CollabUpdateEnvelope env = parseCollabUpdateEnvelope(v.toObject());
+            if (env.cursor <= handledCursor_) continue;
+            handledCursor_ = env.cursor;
             if (env.cursor > state_.cursor) state_.cursor = env.cursor;
             const QString msgType = env.message.value(QStringLiteral("type")).toString();
             if (msgType == QStringLiteral("member_joined") || msgType == QStringLiteral("member_revoked"))
                 rosterChanged = true;
             applyUpdateEnvelope(env);
         }
+        handledCursor_ = std::max(handledCursor_, nextCursor);
         if (nextCursor > state_.cursor) state_.cursor = nextCursor;
         if (connState_ != CollabConnectionState::Live && !state_.group.closed)
         {
@@ -766,6 +809,27 @@ void CollabClient::scheduleReconnect()
     reconnectBackoffMs_ = std::min(reconnectBackoffMs_ * 2, 8000);
 }
 
+void CollabClient::groupHasClosed()
+{
+    if (state_.group.closed) return;
+    state_.group.closed = true;
+    hostJoinsTimer_.stop();
+    presenceTimer_.stop();
+    pushActivity(QStringLiteral("system"), QStringLiteral("Server"), QStringLiteral("Watch group closed"));
+    setConnectionState(CollabConnectionState::Closed, QStringLiteral("Watch group closed"));
+}
+
+// A partner whose connection ends cannot cancel its notice.
+void CollabClient::dropExpiredNotices()
+{
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const auto removed = state_.activeNotices.removeIf([&now](const CollabNotice& notice) {
+        const QDateTime expires = QDateTime::fromString(notice.expiresUtc.trimmed(), Qt::ISODateWithMs);
+        return expires.isValid() && expires < now;
+    });
+    if (removed > 0) emit snapshotUpdated();
+}
+
 void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
 {
     const QString type = env.message.value(QStringLiteral("type")).toString();
@@ -774,11 +838,7 @@ void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
 
     if (type == QStringLiteral("group_closed"))
     {
-        state_.group.closed = true;
-        hostJoinsTimer_.stop();
-        presenceTimer_.stop();
-        pushActivity(QStringLiteral("system"), QStringLiteral("Server"), QStringLiteral("Watch group closed"));
-        setConnectionState(CollabConnectionState::Closed, QStringLiteral("Watch group closed"));
+        groupHasClosed();
         return;
     }
 
@@ -858,7 +918,12 @@ void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
         }
         else
         {
-            beforeTier = state_.events[idx].tier();
+            // Without this report, which a snapshot can already contain.
+            CollabEvent before = state_.events[idx];
+            before.reports.removeIf([&r](const CollabReport& existing) {
+                return existing.stationId == r.stationId && existing.observationId == r.observationId;
+            });
+            beforeTier = before.tier();
         }
         CollabEvent& ev = state_.events[idx];
         bool duplicateObs = false;
