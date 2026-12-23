@@ -11,7 +11,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 6 and 10 are done, with `H7d`, `H8a`, `H9a`, `H9d` and `L6a`. Fix 7 is discussed, and waits for the three-station test of Feature-97. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
-| Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [open decisions](#feature-96-decisions-for-the-maintainer). |
+| Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Specified, not started; the order with Feature-95 is open. Seven simulated stations with a real server, checked from the camera to the report. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -873,19 +873,27 @@ Each step gets automated tests for its cases, and an update of [MANUAL.md](MANUA
 
 [Consolidated review](#consolidated-review-23-december-2026) · [Decisions for the maintainer](#feature-96-decisions-for-the-maintainer) · [Acceptance](#feature-96-acceptance)
 
-**Review recommendation.** Test the small crop offline first. Two findings matter even before tiles are built. [Rebuilding video can restore a rejected stack with a black border](#5-rebuilding-video-can-bring-back-a-rejected-stack-with-a-black-edge) and [the manual overstates transit coverage](#12-protect-transit-coverage-and-the-next-burst). Parts A–C describe the proposal. The alternatives below await a decision.
+**Review recommendation.** Test the small crop offline first. Two findings matter even before tiles are built. [Rebuilding video can restore a rejected stack with a black border](#5-rebuilding-video-can-bring-back-a-rejected-stack-with-a-black-edge) and [the manual overstates transit coverage](#12-protect-transit-coverage-and-the-next-burst).
 
 ### Feature-96 decisions for the maintainer
 
-| Choice | Original proposal | Review recommendation |
+The maintainer answered four of the five review questions on 23 December 2026. The numbers here follow those questions. Question 4 remains open.
+
+| Question | Decision | Reason and review points |
 | --- | --- | --- |
-| 1. Burst default | Off until one successful real session, then on for the Moon | Keep opt-in until memory, cadence and coverage are checked at the intended sizes and rates. Decide the acceptable extra pause before enabling tiles with transit watch (11–12). |
-| 2. Processing default | Off until several comparisons, then tiles for the Moon | Keep **Re-align** off pending consistent gains across several sessions, including a short run and a small crop beside the terminator (1, 3, 6). |
-| 3. Density | Replace spacing with count | Keep spacing, show actual coverage and cap tiles separately (2). |
-| 4. Stretch and skew | Always in tile mode, never in whole-image mode | Compare with and without it. Require independent improvement and adequate support. Keep the existing whole-image method unchanged (3). |
-| Crop adjustment | On when a crop is drawn | Measure the added benefit after tiles before committing to a second output path (6). |
-| Point editor | Full manual editing | Try automatic points with removable zones and rejection reasons first (8). |
-| Rebuild and live use | Live bursts before the rebuild action | Exercise the shared burst code offline first. Defer the dialog action and live use until reconstruction and resource checks pass (9–12). |
+| 1C. Point density | Offer both **Point spacing (px)** and **Number of points**. | Spacing sets an approximate distance. A maximum count limits how many points to seek. Show how many were found and used (2). |
+| 2B. Point editor | Include the full editor from the start. | The observer wants to experiment with hand-placed points around moving shadows. Excluding whole areas alone would prevent that experiment (8). |
+| 3A. Stretch and skew, **Steady the crop** | Test each addition separately against tiles alone. Include each only if it improves the measured result. | A better whole-image fit can still make a small crop shake more (1, 3, 6). |
+| 4. Burst stacking and raw rebuild | **Open.** Decide how much of Part B belongs in the first version. | Existing FITS stacks can be steadied under every option. Rebuilding a burst needs its individual frames (9–12). |
+| 5. Transit watch | Keep the current pauses during capture and stacking. Allow both options together and explain the cost. | Longer stacking can leave less time to watch for transits even with no dropped frames (12). |
+
+**Question 4 concerns the order of work.** In all three options the observer can use Parts A and C to try different points around a moving shadow on the 114 saved stacks. That session has no raw bursts. It cannot be stacked again from individual frames.
+
+- **4A. Test burst alignment offline first (recommended).** Use a developer tool to compare ordinary and tile stacking on the same saved frames. Once verified, add the rebuild action and live stacking. The observer waits for the button while the method is tested.
+- **4B. Include the rebuild action in the first version.** The observer can experiment in **Process time-lapse** on suitable raw bursts before using tiles live. This brings file matching, missing bursts and crop checks into the first version.
+- **4C. Start with existing FITS stacks only.** Deliver the between-stack alignment and point editor first. Defer all work on improving sharpness inside a burst, including raw rebuilds and live stacking.
+
+**Starting values remain proposals.** The original plan was to enable burst tiles for the Moon after one successful real session and processing tiles after several comparisons. The review recommends starting both off. Check memory, cadence and coverage across the intended image sizes and rates before revisiting live use. Check processing on several runs including a short run and a small crop beside the terminator.
 
 ### What happens today
 
@@ -929,11 +937,11 @@ The last row is somewhat optimistic, because the measuring boxes of neighbouring
 
 Add **Tile alignment (Moon)** to **Re-align** in **Process time-lapse**. **Auto multi-point** stays, renamed **Whole image, multi-point** so that the two are not confused. It works on sessions already recorded.
 
-1. **Whole image first.** Fit shift and rotation from all accepted points, as now. Then allow slight stretch and skew when enough well-spread points support it, for the slowly changing view of the Moon.
+1. **Whole image first.** Fit a shift and, when enabled, rotation from accepted points. Compare tiles with and without slight stretch and skew offline. Include that extra fit only if it improves independent measurements. Require well-spread support in each stack.
 2. **Then tiles.** Measure what movement is left at each point. Reject poor matches and points that disagree with their neighbours. Interpolate the rest into a smooth field that fades to the whole-image fit where there are no points, such as the dark side and smooth ground.
 3. **Shadow protection.** Measure every stack before warping any. Seeing moves a place about at random, while a shadow creeps steadily. A point whose movement drifts steadily away from its neighbours' is left out for the whole session, and its area follows its neighbours. The shadow then moves naturally over still ground.
 4. **Resample once.** Combine all steps into one map and interpolate the stack once. Capture already shifts the frames and can resample the combined stack again to align it to the session reference.
-5. **Steady crop.** When an export crop is drawn, **Steady the crop** (on) also removes the movement the crop's points have in common. It says so when the crop has too few usable points.
+5. **Steady crop.** Test **Steady the crop** separately. Include it only if removing the shared shift left after tile correction makes the crop measurably steadier. Report when there are too few usable points.
 6. **Show the result.** Report the shake before and after in pixels, for the frame and the crop, measured on points held back from the correction. Name the stacks that could not be aligned well.
 
 The files in `stacks/` are never changed.
@@ -942,15 +950,16 @@ The files in `stacks/` are never changed.
 
 - `stackBurst` gains the same measuring and smoothing steps: one shift for the whole frame, then tiles against the mean of the sharpest frames, then one interpolation per frame. The code is shared with Part A.
 - In the **Time-lapse** panel, **Align tiles in each burst** applies to the Moon preset. The start value is an open decision.
+- **Also watch for transits** stays available with burst tiles. Explain beside the control and in the manual, “Transit watching pauses during burst capture and stacking. Aligning tiles can take longer and leave less time to watch for transits.”
 - **Capture comes first.** Tile stacking runs on the existing time-lapse worker, within its memory budget. If a burst cannot be finished before the next one, that burst uses the single shift, and this is recorded and shown. No frame is dropped for it.
-- **Rebuild stacks from raw SER** in **Process time-lapse** makes new stacks in a new folder for sessions saved with **Also save raw SER bursts**. Other existing sessions cannot gain sharpness this way, because their frames were not kept.
+- **Rebuild stacks from raw SER** in **Process time-lapse** would use all the frames kept by **Also save raw SER bursts** and write new stacks to a separate folder. For example, if capture kept 113 of 450 frames, all 113 go into the rebuild. The other 337 are unavailable. Keep the original raw files and FITS stacks unchanged.
 - A bird, aircraft or satellite in a burst must not bend the ground. The neighbour check rejects its points, and the existing sigma clipping still applies.
 
 ### Part C. Alignment points
 
 These controls serve both **Whole image, multi-point** and **Tile alignment**.
 
-- **Number of points** replaces **Point spacing**: **Auto**, or up to 2000. The preview shows how many were found. The whole-image fit compares every pair of points, so it needs a bounded search before it can take that many.
+- Offer **Point spacing (px)** and **Number of points** alongside **Auto**. Spacing requests an approximate distance and count requests a maximum of up to 2,000. Show how many points were found and how many could be used. Bound the search for dense grids while preserving existing whole-image results.
 - **Rectangle size** stays. The whole square is matched, so near a crater a smaller one keeps the shadow out.
 - **Edit points** on the **Before** preview: click to add, click a point to remove it, **Undo**, **Clear all** and **Back to automatic**. There is no limit on manual points below the total. A point stays exactly where it is placed.
 - Points with too little detail to match are marked, as are points that shadow protection leaves out. Hovering over a point gives the reason.
@@ -975,10 +984,10 @@ These controls serve both **Whole image, multi-point** and **Tile alignment**.
 
 - **Synthetic:** a lunar picture with known shift, rotation, stretch and smooth local distortion is recovered to within 0.1 px RMS where there is detail. Undistorted input is left unchanged to within 0.05 px. Dark and featureless areas are not bent.
 - **Shadows:** on synthetic frames with a creeping shadow, the ground beside it stays still to within 0.1 px, and the shadow keeps its own movement.
-- **Session `20261216-184356-436`:** shake on held-back points is at most 0.2 px (0.42 px today). A small crop is no shakier than its saved stacks, and steadier with **Steady the crop**. The shadow places keep their slow movement.
+- **Session `20261216-184356-436`:** shake on held-back points is at most 0.2 px (0.42 px today). A small crop is no shakier than its saved stacks, and must be steadier with **Steady the crop** for that control to be included. The shadow places keep their slow movement.
 - **The three recordings:** at least 20% more fine detail than today's method on each, no loss inside the anchor, and no visible seams, doubled edges or bent limb.
-- **Capture:** a one-hour run at 1280 × 960 with the transit watch on loses no frames to tile stacking. A forced overload falls back, is recorded, and loses none either.
-- **Points:** adding, removing, undo, zones, a changed reference, saving and loading work, and too few manual points never fall back to the whole image.
+- **Capture:** a one-hour run at 1280 × 960 with the transit watch on loses no frames to tile stacking. A forced overload falls back, is recorded, and loses none either. Verify that both controls remain available together, the warning is visible and the recorded pauses cover capture and stacking. Compare time actually watched with burst tiles off and on.
+- **Points:** adding, removing, undo, zones, a changed reference, saving and loading work, and too few manual points never fall back to the whole image. Test both density controls and compare automatic points with a saved manual selection on stable terrain beside a moving shadow.
 - Whole image, multi-point with unchanged settings gives the same result as before.
 - The observer compares old and new animations of this session, whole frame and small crop, side by side.
 
@@ -991,11 +1000,11 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 | Area | Work | Earlier review topics and second review IDs |
 | --- | --- | --- |
 | Measurements | 1. Establish comparable results | Prototype, crop, timing, shake and detail tests |
-| Alignment | 2. Choose points · 3. Protect moving shadows | Part C density and search, Part A whole image and drift, decisions 3–4, 3.1 and 1.4 |
+| Alignment | 2. Choose points · 3. Protect moving shadows | Part C density and search, Part A whole image and drift, original decisions 3–4, 3.1 and 1.4 |
 | Exports | 4. Track coverage · 5. Reopen a result · 6. Steady a crop | Part A borders and crop, records, 1.1 and 1.3. Reopen test is new |
 | Process time-lapse | 7. Share the session measurement · 8. Edit on the reference | Part A first pass, Part C editing and fallback, 1.2 and 3.2 |
 | Bursts | 9. Rebuild the right frames · 10. Protect the ground · 11. Bound memory and work | Part B, records, offline before live, 2.2 and 2.1 |
-| Observing | 12. Protect transit coverage and the next burst | Capture acceptance, decisions 1–2 and 2.1. Manual discrepancy is new |
+| Observing | 12. Protect transit coverage and the next burst | Capture acceptance, original defaults 1–2 and 2.1. Manual discrepancy is new |
 
 **Checks made for this review.** Ran the current point selector on all 114 original FITS stacks, checked the capture and transit logs and the first 450 frame times in each standalone SER, and ran two synthetic checks against the existing Release core. Twelve selected cases in `tests/timelapse_tests.cpp` passed, covering existing alignment, clipping, cropping, quality filtering, reopening, raw SER, memory and scheduling. These tests do not exercise proposed tiles. The checks did not include live capture, desktop interaction or independent reproduction of the prototype’s image gains.
 
@@ -1015,8 +1024,8 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 - **When it happens.** Common when asking for dense points on a small crop, changing image size or working near the terminator.
 - **What happens.** A smaller requested spacing can produce fewer points. A count cannot specify their distance or guarantee usable terrain. Simply raising the cap makes rotation fitting expensive. At 2,000 matches there are 1,999,000 possible pairs, each surviving pair scored against all matches.
 - **How to reproduce it.** Reproduced at 1280 × 960 with each stack as reference and no exclusion. Auto starts with 6 × 5 cells and found 13–17 candidates (median 15). With automatic squares, 32 px spacing gave 10 × 11 cells and median 55 candidates, versus 13 × 9 and 59 at 96 px. These are candidates before matching. Read `timelapse/stack_processor.cpp:1345–1386,1525–1625` for the cap and search.
-- **Fix.** If offering a count, call it a maximum and specify burst spacing separately. Show found and accepted counts and positions. For dense grids test a repeatable, limited sample of well-separated pairs, time both rotation settings and keep the original grid and search order for unchanged whole-image settings.
-- **Simpler option.** Keep **Point spacing (px)** and **Rectangle size**, with Auto and a separate tile limit of 2,000. Show when the limit changes the grid. The observer loses direct count entry. Both tile passes can use one spacing convention. There is no old spacing field to migrate. The dialog resets it on open and passes it separately from the profile (`ui/resharpen_dialog.cpp:2119–2125,3628–3635`, `timelapse/timelapse_settings.cpp:540–555`).
+- **Fix.** Offer both controls, label the count as a maximum and specify burst spacing separately. Show found and accepted counts and positions. For dense grids test a repeatable, limited sample of well-separated pairs, time both rotation settings and keep the original grid and search order for unchanged whole-image settings.
+- **Simpler option declined (1C).** Keep **Point spacing (px)** and **Rectangle size**, with Auto and a separate tile limit of 2,000. Show when the limit changes the grid. The observer loses direct count entry. Both tile passes can use one spacing convention. There is no old spacing field to migrate. The dialog resets it on open and passes it separately from the profile (`ui/resharpen_dialog.cpp:2119–2125,3628–3635`, `timelapse/timelapse_settings.cpp:540–555`).
 
 ##### 3. Keep moving shadows out of both fits
 
@@ -1050,7 +1059,7 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 - **What happens.** The prototype compared saved, whole-image and crop-only shifts (0.19, 0.27 and 0.17 px). It did not measure a crop after tiles. Moving the shared sharpened image would move other outputs. Interpolating it again just for the GIF risks softening it.
 - **How to reproduce it.** Used a separate 150 × 150 square at zero-based (542, 307) centred in the recorded anchor. Auto put zero centres inside on 38 references and one on 76. No automatic square fit fully inside. With both controls at 32 px, two squares fit on every reference. That does not prove a good match or independent measurement. The shared export path is in `timelapse/video_exporter.cpp:436–485,702–756` and `timelapse/timelapse_settings.h:209–222`.
 - **Fix.** Test a denser crop grid. Measure tiles alone, then remove only the shared shift left in the crop. If useful, combine it with the sampling map for that output, check coverage and sample the padded crop from the unsharpened source before sharpening. Compare tone and edges and verify unchanged full-frame MP4, SER and FITS alongside the GIF.
-- **Simpler option.** If tiles alone meet the crop goal, omit **Steady the crop** by agreement. The observer loses the separate local adjustment. All formats can share one aligned and sharpened image.
+- **Simpler option.** Omit **Steady the crop** if it adds no measurable improvement over tiles alone (3A). The observer loses the separate local adjustment. All formats can share one aligned and sharpened image.
 
 #### Process time-lapse
 
@@ -1067,8 +1076,8 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 - **When it happens.** An observer steps away from the reference to inspect a shadow, draws a zone or later changes the reference. This already matters with one zone.
 - **What happens.** **Before** can show another stack. The dialog saves the drawn coordinates directly and the selector interprets them on the reference. A late automatic reference choice can also move the ground under a zone. Few matches can lead to a whole-image estimate. The fallback masks a zone in its refinement but the initial shift still sees it.
 - **How to reproduce it.** Found by inspection. Choose a shifted stack, draw a tight zone around a known crater, then return to the reference. Check which square is excluded and repeat during automatic reference selection (`ui/resharpen_dialog.cpp:1459–1502,1915–1934,2704–2715`, `timelapse/stack_processor.cpp:1000–1035,1320–1332,1437–1467`).
-- **Fix.** Show and pin the reference for edits. Confirm before clearing reference-bound choices. Recheck whole squares against every zone on resize and reload. Keep editing and validation testable outside the window. If manual editing is included, preserve exact positions, undo, **Clear all** as an empty selection and **Back to automatic** as a separate state. With insufficient manual matches, retain the saved alignment and list the stack. Show rejection reasons.
-- **Simpler option.** Start with automatic points, removable zones and rejection reasons. The observer cannot place or remove individual points, but there is no undo history or empty manual state. Revisit with examples that zones cannot handle. Reference handling is needed either way.
+- **Fix.** Show and pin the reference for edits. Confirm before clearing reference-bound choices. Recheck whole squares against every zone on resize and reload. Keep editing and validation testable outside the window. Preserve exact positions, undo, **Clear all** as an empty selection and **Back to automatic** as a separate state. With insufficient manual matches, retain the saved alignment and list the stack. Show rejection reasons.
+- **Simpler option declined (2B).** Automatic points with removable zones would avoid the editor and undo history. They would also prevent the observer from placing individual points beside moving shadows.
 
 #### Burst stacking and raw recordings
 
@@ -1103,8 +1112,8 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 - **When it happens.** Every burst with **Also watch for transits**. Slow stacking, raw writes or a burst delayed by a transit leave less time before the next period.
 - **What happens.** The manual says watching continues while stacking (`MANUAL.md:614` at the repository root). The panel and code pause it. A crossing can be missed with zero camera drops. Each extra second of pause per 60 s period costs a minute of coverage per hour. A busy worker at the next period with transit watching enabled can already cause a skip.
 - **How to reproduce it.** Checked all 114 periods and corresponding pause/resume pairs. Median processing was 1.6895 s, median pause 16.715 s including the 15 s burst, with zero skipped periods. The prototype's four seconds cover different work. See `ui/timelapse_panel.cpp:152,556–557`, `session/session.cpp:1422–1449,1635–1636` and `timelapse/timelapse_session.cpp:331–339,401–433,783–805,936–960`.
-- **Fix.** Correct the manual independently. Before starting tiles and during matching, reserve enough time for ordinary stacking, registration and writing. Reuse measured shifts on early fallback. Show and record requested and actual methods, counts, timing and reasons per period in the log and relevant FITS fields. Compare identical one-hour runs with and without tiles, raw saving on and off, and forced overload. Count drops, memory refusals, skipped periods and seconds actually watched separately. Test any proposal to resume detection during stacking against the shared memory limit, history reset and clip writing before changing that behaviour.
-- **Simpler option.** Keep single-shift stacking whenever transit watch is on. This gives up live tile sharpness in that combination and avoids competition with detection. Saved raw bursts could still be processed later.
+- **Fix.** Keep the existing pause. Correct the manual and warn that burst tiles can reduce transit watching time. Before starting tiles and during matching, reserve enough time for ordinary stacking, registration and writing. Reuse measured shifts on early fallback. Show and record requested and actual methods, counts, timing and reasons per period in the log and relevant FITS fields. Compare identical one-hour runs with and without tiles, raw saving on and off, and forced overload. Count drops, memory refusals, skipped periods and seconds actually watched separately.
+- **Alternative declined (5).** Forcing single-shift stacking whenever transit watch is on would avoid extra processing during the pause. The observer wants to retain the choice to use both.
 
 #### Cases checked and left out
 
@@ -1115,9 +1124,9 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 #### Suggested order of work
 
 1. Reproduce the benchmarks with the application's own code and known synthetic distortions. Compare the simpler alternatives for the global fit, crop and burst processing. Check the current export and manual findings independently of tile development.
-2. Build the shared matching and coverage steps, then Part A with automatic points, a cancellable measurement and consistent preview, export and reload.
-3. Review real failures with exclusion zones before deciding how much of Part C to add.
-4. Record the missing burst information. Test Part B offline on raw-enabled sessions before any live trial. Compare rebuilt and live stacks, time the full pauses and force overload before revisiting either default.
+2. Build the shared matching and coverage steps, then Part A with a cancellable measurement and consistent preview, export and reload.
+3. Include Part C in the first version. Test both density controls and the full manual editor around moving shadows.
+4. Follow the choice for question 4 once decided. For Part B, record the missing burst information, compare rebuilt and live stacks, time the full pauses and force overload before revisiting either default.
 5. Review sharpening starting values on the new stacks with the observer.
 
 ---
