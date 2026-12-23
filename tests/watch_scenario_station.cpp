@@ -46,13 +46,15 @@ class Station : public QObject
 public:
     Station(const ScenarioTelescope& telescope, const QString& folder)
         : telescope_(telescope), folder_(folder),
-          camera_(telescope, drawScenarioMoon(telescope, QDateTime::currentMSecsSinceEpoch()), folder + "/camera_frames.csv"),
-          window_(std::make_unique<MainWindow>(nullptr, folder + "/output", camera_.api()))
+          camera_(telescope.recording.isEmpty() ? std::make_unique<ScenarioCamera>(telescope,
+              drawScenarioMoon(telescope, QDateTime::currentMSecsSinceEpoch()), folder + "/camera_frames.csv") : nullptr),
+          window_(std::make_unique<MainWindow>(nullptr, folder + "/output", camera_ ? camera_->api() : std::make_shared<FakeZwoApi>()))
     {
         window_->setLunarMapDirectory(defaultLunarMapDirectory());
         window_->show();
         auto* source = child<QComboBox>("sourceComboBox");
-        source->setCurrentIndex(source->findData("zwo"));
+        if (camera_) source->setCurrentIndex(source->findData("zwo"));
+        else window_->selectRecording(telescope.recording);
         connect(&watch_, &QTimer::timeout, this, &Station::look);
         watch_.start(100);
         say("ready");
@@ -73,7 +75,7 @@ public:
         {
             QList<ScenarioFlash> flashes;
             for (const auto& flash : json["flashes"].toArray()) flashes.append(ScenarioFlash::fromJson(flash.toObject()));
-            camera_.setFlashes(flashes);
+            if (camera_) camera_->setFlashes(flashes); // A recording already has them.
         }
         else if (what == "blip")
         {
@@ -154,7 +156,14 @@ private:
         const QString coordinates = child<QLabel>("lunarCoordsStatusLabel")->text();
         tell("locked", coordinates.startsWith("Locked ("));
         if (coordinates.startsWith("Not solved:") || coordinates.startsWith("Lost")) sayOnce("lock_problem", coordinates);
-        if (auto* solve = child<QPushButton>("determineLunarCoordsButton"); lockWanted_ && wasMonitoring && monitoring() && solve->isEnabled())
+        const bool boxLocked = telescope_.lockBox.isEmpty() || child<QLabel>("lockStateLabel")->text().contains("Locked");
+        if (wasMonitoring && monitoring() && !boxLocked && !boxDrawn_ && !child<PreviewWidget>("previewWidget")->image().isNull())
+        {
+            boxDrawn_ = true;
+            drawLockBox();
+        }
+        if (auto* solve = child<QPushButton>("determineLunarCoordsButton");
+            lockWanted_ && boxLocked && wasMonitoring && monitoring() && solve->isEnabled())
         {
             lockWanted_ = false;
             solve->click();
@@ -175,6 +184,22 @@ private:
         if (finishing_) finish();
     }
 
+    // With the mouse, as an observer does.
+    void drawLockBox()
+    {
+        auto* preview = child<PreviewWidget>("previewWidget");
+        const QRectF shown = preview->imageRect();
+        const auto at = [&](QPoint pixel) {
+            return (shown.topLeft() + QPointF(pixel.x() * shown.width() / telescope_.width, pixel.y() * shown.height() / telescope_.height)).toPoint();
+        };
+        const QPoint from = at(telescope_.lockBox.topLeft()), to = at(telescope_.lockBox.bottomRight());
+        child<QPushButton>("drawLockBox")->click();
+        QTest::mousePress(preview, Qt::LeftButton, Qt::NoModifier, from);
+        QTest::mouseMove(preview, (from + to) / 2);
+        QTest::mouseMove(preview, to);
+        QTest::mouseRelease(preview, Qt::LeftButton, Qt::NoModifier, to);
+    }
+
     void finish()
     {
         if (monitoring())
@@ -189,7 +214,7 @@ private:
         saveMyStation();
         window_->close();
         window_.reset();
-        if (!camera_.frameListIsComplete()) say("problem", {{"text", "The list of frames could not be saved."}});
+        if (camera_ && !camera_->frameListIsComplete()) say("problem", {{"text", "The list of frames could not be saved."}});
         say("finished");
         QCoreApplication::exit(0);
     }
@@ -228,7 +253,7 @@ private:
 
     const ScenarioTelescope telescope_;
     const QString folder_;
-    ScenarioCamera camera_;
+    std::unique_ptr<ScenarioCamera> camera_; // None when it plays a recording.
     std::unique_ptr<MainWindow> window_;
     CollabDialog* dialog_{nullptr};
     QTimer watch_;
@@ -236,6 +261,7 @@ private:
     QMap<QString, QString> said_;
     bool monitoringWanted_{false};
     bool lockWanted_{false};
+    bool boxDrawn_{false};
     bool finishing_{false};
     bool stopClicked_{false};
     int ticksAfterStop_{0};
@@ -269,6 +295,8 @@ int runScenarioStation(int argc, char* argv[], const QString& folder)
     auto detection = savedDetectionSettings(Watch::MoonFlashes);
     detection.stabilizeDetection = true;
     detection.sigma = telescope.threshold;
+    detection.minPixels = telescope.minPixels;
+    detection.enhancedFlashes = telescope.enhancedFlashes;
     saveDetectionSettings(Watch::MoonFlashes, detection);
     auto capture = savedCaptureSettings(Watch::MoonFlashes);
     capture.postSeconds = telescope.postSeconds;

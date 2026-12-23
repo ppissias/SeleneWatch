@@ -1184,7 +1184,7 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 
 ## Feature-97 — A whole group watch as a regression test
 
-*Requested by the maintainer on 23 December 2026. Steps 1 to 4 are implemented; see [First results](#first-results-23-december-2026), [seven stations](#results-of-the-seven-stations-23-december-2026) and [things go wrong](#results-when-things-go-wrong-23-december-2026). Step 5 is open.*
+*Requested by the maintainer on 23 December 2026. All five steps are implemented; see [First results](#first-results-23-december-2026), [seven stations](#results-of-the-seven-stations-23-december-2026), [things go wrong](#results-when-things-go-wrong-23-december-2026) and [the real recordings](#results-with-the-real-recordings-23-december-2026). Open: ten nights in a row.*
 
 **In short.** One command plays a short observing night with seven stations. A real server runs, six stations run the real SeleneWatch window, and each has a simulated camera that looks at the same Moon through its own telescope. Flashes are drawn into the camera's frames at known times and places. Afterwards the test compares what was drawn with what every station detected, sent, searched, saved and wrote in its report.
 
@@ -1301,7 +1301,7 @@ A third, shorter scenario uses real earthshine in place of the drawn Moon. The m
 - **Satellites and false triggers.** A real satellite, or a real false trigger, in one station's recording must stay a single-site event and never become **Confirmed**.
 - **The telescope in the files is wrong for 16 December.** Its clips say 80 mm, 600 mm and 1.289″ per pixel, but the Moon is 2.3 times larger than on 13 December. The site settings were probably not changed with the telescope. The lunar solve is given this scale, so the scenario must enter the right one.
 - **The clips are short.** The detector's start, stacking and solving need longer than 8 s. Quiet clips without a guide pulse are played forwards and backwards. Clips with a pulse are not suitable, because reversing them caused false triggers ([replay notes](docs/moon-replay-20261213.md)).
-- **Not known yet:** whether **Determine Lunar Coordinates** locks on each of them, and which part of the Moon both show. This is tested first. `test_data/neliota/FDS_moon_1.avi`, whose position an existing test already solves offline, is the reserve.
+- **Tested first:** whether **Determine Lunar Coordinates** locks on each of them, and which part of the Moon both show (see [the results](#results-with-the-real-recordings-23-december-2026)). `test_data/neliota/FDS_moon_1.avi`, whose position an existing test already solves offline, is the reserve.
 
 The true place of a flash is less certain here, because it comes from the solver itself. The scenario therefore checks mainly that the stations agree with each other. The recordings are only read, and the copies stay on this PC, because the clip files name the observer and the site. The scenario is skipped where they are missing.
 
@@ -1415,7 +1415,7 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
 
 ### Results when things go wrong (23 December 2026)
 
-`SeleneWatchScenario wrong` plays scenario 2 in a little under four minutes, with 1,018 checks. Seven flashes, all bright. The window of Athens-200 hosts and observes; the test program only plays the sky and the accidents. Corfu uses K = 18, so that it always waits for a partner.
+`SeleneWatchScenario wrong` plays scenario 2 in a little under four minutes, with 1,022 checks. Seven flashes, all bright. The window of Athens-200 hosts and observes; the test program only plays the sky and the accidents. Corfu uses K = 18, so that it always waits for a partner.
 
 | What happens | What followed |
 | --- | --- |
@@ -1424,6 +1424,7 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
 | Crete is killed 1.8 s after a flash and started again | It observes again after 12 s. The others also confirm a flash that falls while Crete is away. Crete's report had been sent. Its earlier clips and its log can be read, and the copy it left is deleted. |
 | Corfu uses **Stop monitoring** while it waits for the frames of a check, and starts again 15 s later | The check is finished and its clip saved first. Both nightly pages have the group's section. |
 | The host removes Athens-B | Its report is written at once. Its next flash has a clip and reaches nobody. |
+| Corfu's line is cut for 10 s, with a flash of the others in between | Corfu searches its frames as soon as it is back, and finds the flash. (Until [Feature-98](#messages-missed-while-the-connection-was-lost) it never searched for it.) |
 | **Stop Server** without **Close Group** | Every station writes its report within two seconds |
 
 **Found and fixed:**
@@ -1445,7 +1446,7 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
 
 With the three of the first results, all six of the acceptance list have been tried. Ten nights in a row have not been played yet: "wrong" passed four times in a row.
 
-**One command for all regression tests** (agreed with the maintainer and built on 23 December 2026). The scenario stays a test tool and is not distributed. `tests/regression_test.ps1` runs the build, the normal tests, the desktop GUI test and the three nights one after the other, with one table and one result; see [DEVELOPER.md](DEVELOPER.md#which-tests-to-run-and-when).
+**One command for all regression tests** (agreed with the maintainer and built on 23 December 2026). The scenario stays a test tool and is not distributed. `tests/regression_test.ps1` runs the build, the normal tests, the desktop GUI test and the four nights one after the other, with one table and one result; see [DEVELOPER.md](DEVELOPER.md#which-tests-to-run-and-when).
 
 The desktop GUI test now joins the group a second time and covers monitoring in the group, a test flash that the group must not hear of, removing a station, **Close Group**, both reports and the group's section in the nightly report. It does not press **Open Report**, which would open pages in the observer's browser.
 
@@ -1457,6 +1458,36 @@ The desktop GUI test now joins the group a second time and covers monitoring in 
 - A program that is killed loses the clip it was recording at that moment. The frames are in memory until the clip is complete.
 - A killed run has its clips, `candidates.txt` and logs, but no nightly page and no report of the watch. Both are written at the end.
 - Lunar coordinates must be determined again after every **Start monitoring**. The window says so.
+
+### Results with the real recordings (23 December 2026)
+
+`SeleneWatchScenario real` plays two stations for a minute and a half: the 80 mm of 13 December and the 8-inch of 16 December, with the detection settings of those nights (K 12.9, at least 2 pixels, enhanced detection at 20). Each recording of 92 s is made from one clip.
+
+| Flash | 80 mm | 8-inch | The group's result |
+| --- | --- | --- | --- |
+| 1, drawn, bright | Reports it | Reports it | Confirmed by two sites |
+| 2, drawn, faint | Finds it when told, and saves a clip | Reports it | Faint recovery |
+| 3, real: two bright points on one frame, probably cosmic rays | Reports it | Searches, not seen | One station, not seen by the other |
+| 4, real: a satellite | Cannot check, the place is outside its field | Reports it | One station |
+
+Both real false triggers stay events of one station. Nothing else was detected in the 92 s of either recording. The coordinates lock on both, about 14 s after the start. The common part of the Moon is near the western limb, at longitudes from −60° to −45° and latitudes from 0° to 12°.
+
+**Found and fixed:**
+
+7. **A place in a close-up at the limb was up to 19 km off, and its report said 4 km.**
+   - *When:* **Determine Lunar Coordinates**, or the solve after a clip, with a long telescope that shows the limb and faint earthshine. The solver then finds the limb first and compares the surface second (`local-limb-albedo`).
+   - *What happened:* the search stopped at coarse steps: 3% in the Moon's radius, 8 camera pixels in the position. Seven solves of parts of the same 8 s of the 8-inch gave radii from 1,680 to 1,726 px, and places that differed by 13 to 19 km. In a group, a partner searches for a faint flash only within the error that the report states.
+   - *Reproduce:* the 8-inch clip of this scenario, or the new test `aCloseUpAtTheLimbIsAsExactAsItsReportsSay`, which draws such a picture. The old solver is 4 to 6 km off there, the new one 2 to 3 km.
+   - *Fix:* the solver goes on from the match that it has accepted, in ever smaller steps. What counts as a match has not changed. Positions are also taken from the small picture to the camera's pixels without the half pixel that was lost, which was 1.5 px here. The seven radii now lie between 1,691 and 1,695 px.
+
+**What the scenario allows for.** The true places come from the solver itself, so they were checked at a crater: Crüger lies 3 km from where the plan puts it in the 8-inch. The scenario adds these 3 km to the stated error. In the run of 23 December the 8-inch was 3.4 and 5.0 km off, with 4.1 km stated.
+
+**Checked on 23 December 2026 (Release build)** with `tests\regression_test.ps1`, in 16 minutes: all 45 suites, the desktop test, and the four nights with 0 of 202, 0 of 1,134, 0 of 1,022 and 0 of 211 checks failed. Without the recordings, `real` ends with exit code 4.
+
+**Worth knowing:**
+
+- **The 8-inch needs a lock box drawn by hand.** Without one, **Stabilize detection** loses the automatic patch on this earthshine, and the coordinates cannot be determined. The manual says so. The scenario draws the box of that night with the mouse; the 80 mm uses the automatic patch.
+- **The stated error is a rule, not a measurement:** 4 pixels, and at least 4 km. This is about right for the 8-inch now, but it knows nothing about how good a particular match is.
 
 **Left as it is:**
 

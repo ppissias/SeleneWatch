@@ -77,8 +77,11 @@ QJsonObject ScenarioTelescope::toJson() const
 {
     return {{"name", name}, {"site", site}, {"aperture_mm", apertureMm}, {"width", width}, {"height", height},
         {"moon_radius_px", moonRadiusPx}, {"rotation_deg", rotationDeg}, {"centre_x", centreX}, {"centre_y", centreY},
-        {"noise", noise}, {"locks_coordinates", locksCoordinates}, {"post_seconds", postSeconds}, {"threshold", threshold}, {"role", role}, {"testing_tools", testingTools},
-        {"seed", static_cast<int>(seed)}};
+        {"noise", noise}, {"locks_coordinates", locksCoordinates}, {"post_seconds", postSeconds}, {"threshold", threshold},
+        {"min_pixels", minPixels}, {"enhanced_flashes", enhancedFlashes}, {"role", role}, {"testing_tools", testingTools},
+        {"seed", static_cast<int>(seed)}, {"fps", fps}, {"flash_fwhm_px", flashFwhmPx}, {"recording", recording},
+        {"arcsec_per_pixel", arcsecPerPixel}, {"lon0_deg", lon0Deg}, {"lat0_deg", lat0Deg}, {"known_within_km", knownWithinKm},
+        {"lock_box", QJsonArray{lockBox.x(), lockBox.y(), lockBox.width(), lockBox.height()}}};
 }
 
 ScenarioTelescope ScenarioTelescope::fromJson(const QJsonObject& json)
@@ -97,9 +100,20 @@ ScenarioTelescope ScenarioTelescope::fromJson(const QJsonObject& json)
     t.locksCoordinates = json["locks_coordinates"].toBool();
     t.postSeconds = json["post_seconds"].toDouble();
     t.threshold = json["threshold"].toDouble();
+    t.minPixels = json["min_pixels"].toInt(t.minPixels);
+    t.enhancedFlashes = json["enhanced_flashes"].toBool();
     t.role = json["role"].toString("recover");
     t.testingTools = json["testing_tools"].toBool();
     t.seed = static_cast<unsigned>(json["seed"].toInt());
+    t.fps = json["fps"].toDouble(t.fps);
+    t.flashFwhmPx = json["flash_fwhm_px"].toDouble(t.flashFwhmPx);
+    t.recording = json["recording"].toString();
+    t.arcsecPerPixel = json["arcsec_per_pixel"].toDouble();
+    t.lon0Deg = json["lon0_deg"].toDouble();
+    t.lat0Deg = json["lat0_deg"].toDouble();
+    t.knownWithinKm = json["known_within_km"].toDouble();
+    const QJsonArray box = json["lock_box"].toArray();
+    t.lockBox = QRect(box[0].toInt(), box[1].toInt(), box[2].toInt(), box[3].toInt());
     return t;
 }
 
@@ -112,14 +126,15 @@ LunarView ScenarioTelescope::trueView(qint64 utcMs) const
     view.cy = centreY;
     view.radiusPx = moonRadiusPx;
     view.rhoDeg = rotationDeg;
-    view.lon0Deg = moon.lon0Deg;
-    view.lat0Deg = moon.lat0Deg;
+    view.lon0Deg = recording.isEmpty() ? moon.lon0Deg : lon0Deg;
+    view.lat0Deg = recording.isEmpty() ? moon.lat0Deg : lat0Deg;
     view.scaleKmPerPx = kMoonRadiusKm / moonRadiusPx;
     return view;
 }
 
 double ScenarioTelescope::focalLengthMm(qint64 utcMs) const
 {
+    if (arcsecPerPixel > 0) return 206.264806 * kPixelUm / arcsecPerPixel;
     const double radiusArcsec = kMoonRadiusKm / ephemerisAt(utcMs).distanceKm * 206264.806;
     return 206.264806 * kPixelUm / (radiusArcsec / moonRadiusPx);
 }
@@ -128,14 +143,14 @@ QJsonObject ScenarioFlash::toJson() const
 {
     return {{"id", id}, {"utc_ms", static_cast<double>(utcMs)}, {"lon_deg", lonDeg}, {"lat_deg", latDeg},
         {"strength", strength}, {"frames", frames}, {"hidden_at", QJsonArray::fromStringList(hiddenAt)},
-        {"beside_radii", besideRadii}, {"beside_deg", besideDeg}};
+        {"beside_radii", besideRadii}, {"beside_deg", besideDeg}, {"real", real}};
 }
 
 ScenarioFlash ScenarioFlash::fromJson(const QJsonObject& json)
 {
     return {json["id"].toString(), static_cast<qint64>(json["utc_ms"].toDouble()), json["lon_deg"].toDouble(),
         json["lat_deg"].toDouble(), json["strength"].toDouble(), json["frames"].toInt(),
-        json["hidden_at"].toVariant().toStringList(), json["beside_radii"].toDouble(), json["beside_deg"].toDouble()};
+        json["hidden_at"].toVariant().toStringList(), json["beside_radii"].toDouble(), json["beside_deg"].toDouble(), json["real"].toBool()};
 }
 
 std::optional<QPointF> ScenarioFlash::pixelIn(const ScenarioTelescope& telescope, double dx, double dy) const
@@ -147,7 +162,8 @@ std::optional<QPointF> ScenarioFlash::pixelIn(const ScenarioTelescope& telescope
 
 double ScenarioFlash::strengthIn(const ScenarioTelescope& telescope) const
 {
-    return strength * (telescope.apertureMm / 200.0) * (telescope.apertureMm / 200.0);
+    const double light = telescope.apertureMm / 200.0, width = telescope.flashFwhmPx / 3.0;
+    return strength * light * light / (width * width);
 }
 
 FlashVisibility visibility(const ScenarioFlash& flash, const ScenarioTelescope& telescope)

@@ -435,15 +435,16 @@ The telescope records the sunlit crescent and the earthshine in the same frame, 
 
 ### Which tests to run, and when
 
-One command runs them all, one after the other, and ends with one table (about 15 minutes; measured on the maintainer's PC). Start it from the developer PowerShell:
+One command runs them all, one after the other, and ends with one table (about 16 minutes; measured on the maintainer's PC). Start it from the developer PowerShell:
 
 ```powershell
-tests\regression_test.ps1                     # build, ctest, the desktop test and three group watches
-tests\regression_test.ps1 -Only seven,wrong   # only these: build, tests, desktop, three, seven, wrong
+tests\regression_test.ps1                     # build, ctest, the desktop test and four group watches
+tests\regression_test.ps1 -Only seven,wrong   # only these: build, tests, desktop, three, seven, wrong, real
 ```
 
 - **Result:** `REGRESSION TEST PASSED` and exit code 0. 1: a part failed. 2: nothing failed, but the PC was too busy for a group watch, so that part is *not valid* and must run again. 3: not started, for example because SeleneWatch is running.
 - **A failed part** shows its first failed checks at once. Its whole log, the screenshots and `summary.txt` are in `out\regression\<time>\`; the pages of the group watches are named in the table.
+- **`real`** needs two recordings that are not in the repository (see [below](#the-group-watch-scenario)). Without them it says *not here*, which is no failure.
 - **Keep your hands off** the mouse and the keyboard while `desktop` runs, about a minute and a half.
 - **To add a test**, add it to one of the parts. A new part is one line in `$allParts` and one in the `switch`.
 
@@ -506,21 +507,23 @@ Feature-80 runs the [read-only classifier](src/recording/meteor_filter.cpp) afte
 
 ### The group watch scenario
 
-`SeleneWatchScenario` plays a short group watch from the camera to the report (Feature-97). It is not part of `ctest`. Run it after changes to Watch together, detection or clips, and before every release. Do not run it during an observing run or beside a build, and play one night at a time. `tests\regression_test.ps1` runs `three`, `seven` and `wrong`. The program is built with everything else when Go is installed, and is not in the packages.
+`SeleneWatchScenario` plays a short group watch from the camera to the report (Feature-97). It is not part of `ctest`. Run it after changes to Watch together, detection or clips, and before every release. Do not run it during an observing run or beside a build, and play one night at a time. `tests\regression_test.ps1` runs `three`, `seven`, `wrong` and `real`. The program is built with everything else when Go is installed, and is not in the packages.
 
 ```powershell
 out\build\release\SeleneWatchScenario.exe three out\watch-scenario    # three stations, about 90 seconds
 out\build\release\SeleneWatchScenario.exe seven out\watch-scenario    # a normal night with seven stations, a little over 3 minutes
 out\build\release\SeleneWatchScenario.exe wrong out\watch-scenario    # a night on which much goes wrong, a little under 4 minutes
+out\build\release\SeleneWatchScenario.exe real out\watch-scenario     # two telescopes with recordings of the real Moon, a little under 2 minutes
 out\build\release\SeleneWatchScenario.exe camera out\watch-scenario   # from which brightness a flash is detected, or found when told
 out\build\release\SeleneWatchScenario.exe check out\watch-scenario\<run>   # examines the files of a run again
 ```
 
-- **Result:** exit code 0 passed, 1 failed, 2 not valid (the PC was too busy, or a station was not ready), 3 wrong use. `result.html` in the run's folder has a row for each flash and a column for each station. Only the last three runs are kept.
+- **Result:** exit code 0 passed, 1 failed, 2 not valid (the PC was too busy, or a station was not ready), 3 wrong use, 4 the recordings of `real` are not here. `result.html` in the run's folder has a row for each flash and a column for each station. Only the last three runs are kept.
 - **Not valid is not a failure**, and says nothing about the program. Close other work and run it again.
 - **How it works:** the program starts the real server, and itself once for each station: the real window, offscreen, with a simulated camera, its own settings and its own output. The observer's settings and output are not used.
 - **To add a flash or a station**, extend `watchWithThreeStations`, `watchWithSevenStations` or `watchWhereMuchGoesWrong` in `tests/watch_scenario_main.cpp`. A flash's strength is the height of its brightest pixel in multiples of the noise, in a 200 mm telescope. What each station must do follows from that, its aperture and its field. The program refuses a flash whose outcome would depend on chance.
-- **What goes wrong** is a list of `PlannedTrouble` in the plan: a line that is silent or cut, a program that is killed, Monitoring stopped for a while, a station that the host removes. `ScenarioPlan::answer` says what each station must then do. In `wrong` the window of Athens-200 hosts; in the other two the test program does.
+- **What goes wrong** is a list of `PlannedTrouble` in the plan: a line that is silent or cut, a program that is killed, Monitoring stopped for a while, a station that the host removes. `ScenarioPlan::answer` says what each station must then do. In `wrong` the window of Athens-200 hosts; in the others the test program does.
+- **With the real Moon** (`real`): two clips of the maintainer's own watches, an 80 mm and an 8-inch telescope with the same camera, are in `test_data\group-watch\` on the maintainer's PC only, because they name the observer. The scenario makes a recording of 92 s from each: quiet frames forwards and backwards, the real event of the clip once at its planned time, and flashes drawn into copies. Two windows play them. The recordings (3.3 GB each) are deleted afterwards. The reports say TEST / PLAYBACK, use the PC's clock, and the Moon is solved for the date of the frames. For other clips, change the geometry, the quiet frames and the settings in `watchRealRecordings`. Times are compared within 0.7 s, because playback is not as exact as the simulated camera.
 - **My Station (Feature-98):** each station writes its highlights and history to `my_station.json` before its window closes. The checks compare them with the drawn flashes and with the session log.
 - **To add a check**, extend `tests/watch_scenario_checks.cpp`, and try it with `check` on a saved run.
 

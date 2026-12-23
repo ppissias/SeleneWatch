@@ -8,6 +8,7 @@
 #include <QtCore/QJsonObject>
 #include <QtCore/QList>
 #include <QtCore/QPointF>
+#include <QtCore/QRect>
 #include <QtCore/QStringList>
 
 #include <memory>
@@ -40,12 +41,28 @@ struct ScenarioTelescope
     // detected from 8 times the noise, where a told station only just finds it
     // every time; a higher K keeps the two apart.
     double threshold{6};
+    // The fewest pixels over K, and whether the experimental flash fit is on.
+    int minPixels{8};
+    bool enhancedFlashes{false};
     // How long a clip goes on after a flash. A long one delays the solve of a
     // station without locked coordinates.
     double postSeconds{3};
     QString role{"recover"}; // Or "compare".
     bool testingTools{false}; // Needed for Inject blip.
     unsigned seed{1};
+    double fps{25.0};
+    double flashFwhmPx{3.0};
+    // Set when the station plays a prepared recording of the real Moon instead
+    // of the drawn one: the file, its scale and the libration of its day.
+    QString recording{};
+    double arcsecPerPixel{0};
+    double lon0Deg{0};
+    double lat0Deg{0};
+    // How well the true places in the recording are known, measured at a crater.
+    double knownWithinKm{0};
+    // The lock box the observer draws for the stabilization, in frame pixels.
+    // Without one the program chooses its own patches.
+    QRect lockBox{};
 
     [[nodiscard]] QJsonObject toJson() const;
     [[nodiscard]] static ScenarioTelescope fromJson(const QJsonObject& json);
@@ -56,8 +73,8 @@ struct ScenarioTelescope
 };
 
 // A flash on the Moon. strength is the height of its brightest pixel, in
-// multiples of the noise, in a telescope of 200 mm; the light grows with the
-// square of the aperture.
+// multiples of the noise, in a telescope of 200 mm with spots 3 pixels wide.
+// The light grows with the square of the aperture, and a wider spot spreads it.
 struct ScenarioFlash
 {
     QString id;
@@ -73,6 +90,9 @@ struct ScenarioFlash
     // centre and at besideDeg, clockwise from the right.
     double besideRadii{0};
     double besideDeg{0};
+    // Not drawn: something that is really in the recording of one station, such
+    // as a satellite. Its place and length are only roughly known.
+    bool real{false};
 
     [[nodiscard]] QJsonObject toJson() const;
     [[nodiscard]] static ScenarioFlash fromJson(const QJsonObject& json);

@@ -23,6 +23,9 @@ namespace {
 constexpr double kFrameMs = 1000.0 / ScenarioCamera::kFps;
 // A time in a file may be one frame beside the drawn one.
 constexpr double kTimeToleranceMs = 100;
+// In a recording a flash comes at a certain frame, and when that frame is played
+// is known only from the moment when the window was told to start.
+constexpr double kPlaybackToleranceMs = 700;
 constexpr double kSameFlashMs = 1500;
 
 QByteArray readFile(const QString& path)
@@ -77,6 +80,11 @@ struct CameraFrame
     QByteArray checksum;
     QString flash;
 };
+
+double timeTolerance(const ScenarioTelescope& telescope)
+{
+    return telescope.recording.isEmpty() ? kTimeToleranceMs : kPlaybackToleranceMs;
+}
 
 std::vector<CameraFrame> cameraFrames(const QString& stationFolder)
 {
@@ -278,11 +286,11 @@ private:
         {
             const auto& r = reports[0];
             const double dt = utcMs(r["capture_utc"]) - flash.utcMs;
-            say(std::abs(dt) <= kTimeToleranceMs, "The time is right", QString("%1 ms off").arg(dt));
+            say(std::abs(dt) <= timeTolerance(telescope), "The time is right", QString("%1 ms off").arg(dt));
             const double km = lunarDistanceKm(r["longitude_deg"].toDouble(), r["latitude_deg"].toDouble(), flash.lonDeg, flash.latDeg);
-            say(km <= r["position_error_km"].toDouble(), "The place is right within its stated error",
+            if (!flash.real) say(km <= r["position_error_km"].toDouble() + telescope.knownWithinKm, "The place is right within its stated error",
                 QString("%1 km off, stated %2 km").arg(km, 0, 'f', 1).arg(r["position_error_km"].toDouble(), 0, 'f', 1));
-            say(r["frame_count"].toInt() == flash.frames, "The number of frames with the flash is right",
+            if (!flash.real) say(r["frame_count"].toInt() == flash.frames, "The number of frames with the flash is right",
                 QString("%1 frames, %2 ms; drawn on %3 frames").arg(r["frame_count"].toInt()).arg(r["duration_ms"].toDouble()).arg(flash.frames));
         }
         if (looks && !checks.isEmpty())
@@ -298,8 +306,8 @@ private:
                 say(utcMs(c["checked_start_utc"]) <= flash.utcMs && utcMs(c["checked_end_utc"]) >= flash.utcMs + flash.frames * kFrameMs,
                     "The frames searched cover the flash", c["checked_start_utc"].toString() + " to " + c["checked_end_utc"].toString());
             if (wanted == Answer::FindsWhenTold)
-                say(utcMs(c["peak_utc"]) - flash.utcMs >= -kTimeToleranceMs
-                    && utcMs(c["peak_utc"]) - flash.utcMs <= flash.frames * kFrameMs + kTimeToleranceMs,
+                say(utcMs(c["peak_utc"]) - flash.utcMs >= -timeTolerance(telescope)
+                    && utcMs(c["peak_utc"]) - flash.utcMs <= flash.frames * kFrameMs + timeTolerance(telescope),
                     "What it found is the flash", c["peak_utc"].toString());
         }
     }
@@ -311,6 +319,18 @@ private:
         const auto frames = cameraFrames(home);
         QHash<QByteArray, size_t> byChecksum;
         for (size_t i = 0; i < frames.size(); ++i) byChecksum[frames[i].checksum] = i;
+        // The frames of a real clip come again and again, each time with another time.
+        const auto place = [&](const QByteArray& checksum, double utc) -> std::optional<size_t> {
+            if (telescope.recording.isEmpty())
+            {
+                const auto found = byChecksum.constFind(checksum);
+                return found == byChecksum.constEnd() ? std::nullopt : std::optional(*found);
+            }
+            const auto next = std::lower_bound(frames.begin(), frames.end(), utc - 0.5 * 1000 / telescope.fps,
+                [](const CameraFrame& f, double t) { return f.utc < t; });
+            if (next == frames.end() || next->checksum != checksum) return std::nullopt;
+            return static_cast<size_t>(next - frames.begin());
+        };
 
         // The clips, each with the camera's own frames.
         QHash<QString, QStringList> clipsOf;
@@ -337,12 +357,12 @@ private:
                 const QByteArray checksum = QCryptographicHash::hash(
                     QByteArrayView(reinterpret_cast<const char*>(frame.data.data()), static_cast<qsizetype>(frame.data.size())),
                     QCryptographicHash::Sha1);
-                const auto found = byChecksum.constFind(checksum);
-                if (found == byChecksum.constEnd()) { ++unknown; continue; }
-                if (i > 0 && *found != before + 1) ++outOfOrder;
-                before = *found;
                 const double stored = static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
                     reader.frameTime(i).time_since_epoch()).count());
+                const auto found = place(checksum, stored);
+                if (!found) { ++unknown; continue; }
+                if (i > 0 && *found != before + 1) ++outOfOrder;
+                before = *found;
                 wrongTime += std::abs(stored - frames[*found].utc) > kTimeToleranceMs;
                 if (!frames[*found].flash.isEmpty()) ++flashFrames[frames[*found].flash];
             }
@@ -439,6 +459,8 @@ private:
                 if (!QFileInfo::exists(url.toLocalFile())) broken.append(text);
             }
             say(html.contains("<section id='collab'>") || !page.endsWith("/report.html"), "The night's page tells of the group watch", page);
+            if (page.endsWith("/client_report.html") && !telescope.recording.isEmpty())
+                say(html.contains("TEST / PLAYBACK SESSION"), "The watch's page says that a recording was played", page);
             say(broken.isEmpty(), "Every link of " + QFileInfo(page).fileName() + " opens a file", broken.join(", "));
         }
         const auto earlier = std::count_if(plan_.flashes.begin(), plan_.flashes.end(),
@@ -610,6 +632,9 @@ std::optional<Answer> ScenarioPlan::answer(const PlannedFlash& planned, const Sc
         case PlannedTrouble::Kind::CutLine:
             // The report is kept, and sent when the connection is back.
             if (detected && after > 1000 && left > 2000) return Answer::Reports;
+            // Missed while the line was cut, and still in memory when it is back.
+            // The program notices the cut only after about 4 s.
+            if (seen == FlashVisibility::FoundWhenTold && after > 8000 && left > 800 && left < 1500) break;
             // It tries again after 1, 2, 4 and then every 8 s.
             if (after > -5000 && left > -10000) return std::nullopt;
             break;

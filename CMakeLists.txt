@@ -695,12 +695,13 @@ if(SELENEWATCH_GO)
     add_executable(SeleneWatchScenario
         tests/watch_scenario_main.cpp tests/bad_line.h
         tests/watch_scenario_checks.h tests/watch_scenario_checks.cpp
+        tests/watch_scenario_recording.h tests/watch_scenario_recording.cpp
         tests/watch_scenario_sky.h tests/watch_scenario_sky.cpp
         tests/watch_scenario_station.h tests/watch_scenario_station.cpp)
     target_include_directories(SeleneWatchScenario PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(SeleneWatchScenario PRIVATE selenewatch_ui Qt6::Network Qt6::Test)
     add_dependencies(SeleneWatchScenario SeleneWatchServer SeleneWatchTestNode)
-    target_compile_definitions(SeleneWatchScenario PRIVATE
+    target_compile_definitions(SeleneWatchScenario PRIVATE SELENEWATCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
         SELENEWATCH_SERVER_EXE="${SELENEWATCH_SERVER_EXE}" SELENEWATCH_TESTNODE_EXE="${SELENEWATCH_TESTNODE_EXE}")
     selenewatch_compile_options(SeleneWatchScenario)
 endif()

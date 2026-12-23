@@ -14,6 +14,7 @@
       three    a short group watch with three stations (SeleneWatchScenario)
       seven    a normal night with seven stations
       wrong    a night on which much goes wrong
+      real     two telescopes with recordings of the real Moon, when they are in test_data\group-watch
 
     A failed part does not stop the others, except the build. "Not valid" says
     that the PC was too busy for a group watch, and nothing about SeleneWatch.
@@ -26,7 +27,7 @@ param([string[]]$Only = @())
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$allParts = 'build', 'tests', 'desktop', 'three', 'seven', 'wrong'
+$allParts = 'build', 'tests', 'desktop', 'three', 'seven', 'wrong', 'real'
 $parts = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 if (-not $parts) { $parts = $allParts }
 $unknown = @($parts | Where-Object { $allParts -notcontains $_ })
@@ -81,14 +82,16 @@ foreach ($part in $allParts | Where-Object { $parts -contains $_ }) {
         $code = 1
         Add-Content -Path $log -Value $_.ToString()
     }
-    $night = 'three', 'seven', 'wrong' -contains $part
-    $result = if ($code -eq 0) { 'passed' } elseif ($night -and $code -eq 2) { 'not valid' } else { 'FAILED' }
+    $night = 'three', 'seven', 'wrong', 'real' -contains $part
+    $result = if ($code -eq 0) { 'passed' } elseif ($night -and $code -eq 2) { 'not valid' }
+        elseif ($part -eq 'real' -and $code -eq 4) { 'not here' } else { 'FAILED' }
     $lines = @(if (Test-Path $log) { Get-Content $log -Encoding UTF8 })
     $detail = switch ($part) {
         'tests' { $lines | Where-Object { $_ -match 'tests passed' } | Select-Object -Last 1 }
         'desktop' { if ($lines -match 'Skipped real-recording') { 'without the real recording, which is not in test_data' } }
         default {
-            if ($night -and "$($lines | Where-Object { $_ -match 'checks failed' } | Select-Object -Last 1)" -match '(\d+ of \d+ checks failed)\. (.*)') {
+            if ($code -eq 4) { 'the recordings are not in test_data\group-watch' }
+            elseif ($night -and "$($lines | Where-Object { $_ -match 'checks failed' } | Select-Object -Last 1)" -match '(\d+ of \d+ checks failed)\. (.*)') {
                 $Matches[1]
                 $page = $Matches[2]
             }
@@ -96,7 +99,7 @@ foreach ($part in $allParts | Where-Object { $parts -contains $_ }) {
     }
     if ($page) { $detail = "$detail, $page" }
     $results += [pscustomobject]@{ Part = $part; Result = $result; Minutes = '{0:N1}' -f $clock.Elapsed.TotalMinutes; Details = "$detail" }
-    if ($result -ne 'passed') {
+    if ('FAILED', 'not valid' -contains $result) {
         $lines + @(if (Test-Path "$log.errors") { Get-Content "$log.errors" -Encoding UTF8 }) |
             Where-Object { $_ -match 'FAILED|NOT VALID|ASSERTION|Timed out|error' } | Select-Object -First 15 |
             ForEach-Object { Write-Host "         $_" }
