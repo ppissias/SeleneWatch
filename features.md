@@ -924,21 +924,29 @@ Each step gets automated tests for its cases, and an update of [MANUAL.md](MANUA
 
 ### Feature-96 decisions for the maintainer
 
-The maintainer answered four of the five review questions on 23 December 2026. The numbers here follow those questions. Question 4 remains open.
+The maintainer answered all five review questions on 23 December 2026. The numbers here follow those questions.
 
 | Question | Decision | Reason and review points |
 | --- | --- | --- |
-| 1C. Point density | Offer both **Point spacing (px)** and **Number of points**. | Spacing sets an approximate distance. A maximum count limits how many points to seek. Show how many were found and used (2). |
+| 1C. Point density | Offer both **Point spacing (px)** and **Number of points**, with one explicit precedence rule when both are specified. | Spacing sets an approximate distance and count sets a maximum. Define clearly which wins when both are set (for example, build from spacing and thin evenly to the maximum without clustering by contrast) and show how many were found and used (2). |
 | 2B. Point editor | Include the full editor from the start. | The observer wants to experiment with hand-placed points around moving shadows. Excluding whole areas alone would prevent that experiment (8). |
 | 3A. Stretch and skew, **Steady the crop** | Test each addition separately against tiles alone. Include each only if it improves the measured result. | A better whole-image fit can still make a small crop shake more (1, 3, 6). |
-| 4. Burst stacking and raw rebuild | **Open.** Decide how much of Part B belongs in the first version. | Existing FITS stacks can be steadied under every option. Rebuilding a burst needs its individual frames (9–12). |
+| 4A. Burst stacking and raw rebuild | **4A. Test burst alignment offline first.** | Validate burst tile stacking in a `tools/` probe on the three standalone SERs first, deliver Parts A and C, then add the rebuild action and live stacking once verified. Record the missing `crop_roi`, `lock_region`, `period` and `raw_ser` metadata in `timelapse.txt` early so future raw-SER runs are rebuild-ready (9–12). |
 | 5. Transit watch | Keep the current pauses during capture and stacking. Allow both options together and explain the cost. | Longer stacking can leave less time to watch for transits even with no dropped frames (12). |
 
-**Question 4 concerns the order of work.** In all three options the observer can use Parts A and C to try different points around a moving shadow on the 114 saved stacks. That session has no raw bursts. It cannot be stacked again from individual frames.
+**Question 4 decision (`4A`).** In all three options considered, the observer can use Parts A and C to try different points around a moving shadow on the 114 saved stacks (which have no raw bursts). The maintainer chose **4A**:
 
-- **4A. Test burst alignment offline first (recommended).** Use a developer tool to compare ordinary and tile stacking on the same saved frames. Once verified, add the rebuild action and live stacking. The observer waits for the button while the method is tested.
-- **4B. Include the rebuild action in the first version.** The observer can experiment in **Process time-lapse** on suitable raw bursts before using tiles live. This brings file matching, missing bursts and crop checks into the first version.
-- **4C. Start with existing FITS stacks only.** Deliver the between-stack alignment and point editor first. Defer all work on improving sharpness inside a burst, including raw rebuilds and live stacking.
+- **4A. Test burst alignment offline first (decided).** Use a developer tool to compare ordinary and tile stacking on the same saved frames. Once verified, add the rebuild action and live stacking. Record the missing burst metadata (`crop_roi`, `lock_region`, `period`, `raw_ser`) in `timelapse.txt` early so new raw-SER sessions can be rebuilt cleanly later.
+- **4B. Include the rebuild action in the first version (not chosen).** Would bring file matching, missing bursts and crop checks into the first version before the burst method is verified.
+- **4C. Start with existing FITS stacks only (not chosen).** Would defer even offline validation of burst stacking.
+
+**Additional maintainer feedback (23 December 2026):**
+
+- **Point density precedence (1C).** Both **Point spacing (px)** and **Number of points** remain available; the design must state one clear rule for which wins when both are entered, and show when the limit applies.
+- **Point editing and session scanning (Item 7, open discussion).** The maintainer asked to clarify why adding or removing a point would need to scan all frames before settling the preview workflow. Removing an already-measured point needs no disk rescan (only dropping its cached track and refitting in memory); only newly added points lack tracks across the remaining stacks, so per-point track caching and batching edits (or an explicit **Measure session** trigger) should be discussed before implementation.
+- **Acceptance guide and late-session blur.** Treat the 20% fine-detail target on the first recording (`20261216-153828-565`) as a guide rather than a hard floor to over-tune toward. On `20261216-184356-436`, stack quality visibly drops past roughly halfway through the session (likely lower altitude and/or focus drift leaving later stacks blurrier); take that degradation into account when measuring shake, drift and acceptance.
+- **Original `stacks/` stay unsharpened and untouched.** Confirmed as a strict invariant: live capture writes only unsharpened stacks (`stacks/` with `sharpeningProfile = "none"` and no capture-time sharpening option), and **Process time-lapse** never modifies `stacks/`, always writing processed outputs to separate folders.
+- **Apparent lunar disc size change in reports (separate idea).** Logged under [Ideas not yet proposed](#ideas-not-yet-proposed) so time-lapse reports and lunar flash/shadow reports can eventually show measured vs predicted lunar disc size change (Earth rotation topocentric distance, orbital motion and differential atmospheric refraction) with images.
 
 **Starting values remain proposals.** The original plan was to enable burst tiles for the Moon after one successful real session and processing tiles after several comparisons. The review recommends starting both off. Check memory, cadence and coverage across the intended image sizes and rates before revisiting live use. Check processing on several runs including a short run and a small crop beside the terminator.
 
@@ -1031,8 +1039,8 @@ These controls serve both **Whole image, multi-point** and **Tile alignment**.
 
 - **Synthetic:** a lunar picture with known shift, rotation, stretch and smooth local distortion is recovered to within 0.1 px RMS where there is detail. Undistorted input is left unchanged to within 0.05 px. Dark and featureless areas are not bent.
 - **Shadows:** on synthetic frames with a creeping shadow, the ground beside it stays still to within 0.1 px, and the shadow keeps its own movement.
-- **Session `20261216-184356-436`:** shake on held-back points is at most 0.2 px (0.42 px today). A small crop is no shakier than its saved stacks, and must be steadier with **Steady the crop** for that control to be included. The shadow places keep their slow movement.
-- **The three recordings:** at least 20% more fine detail than today's method on each, no loss inside the anchor, and no visible seams, doubled edges or bent limb.
+- **Session `20261216-184356-436`:** shake on held-back points is at most 0.2 px (0.42 px today). A small crop is no shakier than its saved stacks, and must be steadier with **Steady the crop** for that control to be included. The shadow places keep their slow movement. Take into account that stacks past roughly halfway through this session become noticeably blurrier (lower altitude and/or focus drift).
+- **The three recordings:** around 20% more fine detail than today's method on each (treat 20% on the first recording `20261216-153828-565` as a guide rather than a hard floor to over-tune toward), no loss inside the anchor, and no visible seams, doubled edges or bent limb.
 - **Capture:** a one-hour run at 1280 × 960 with the transit watch on loses no frames to tile stacking. A forced overload falls back, is recorded, and loses none either. Verify that both controls remain available together, the warning is visible and the recorded pauses cover capture and stacking. Compare time actually watched with burst tiles off and on.
 - **Points:** adding, removing, undo, zones, a changed reference, saving and loading work, and too few manual points never fall back to the whole image. Test both density controls and compare automatic points with a saved manual selection on stable terrain beside a moving shadow.
 - Whole image, multi-point with unchanged settings gives the same result as before.
@@ -1539,6 +1547,7 @@ Work that earlier features set aside. None is designed yet; each would become a 
 | Predicted ISS and satellite transits, and a transit tracker | Feature-13, Feature-5 | Review of a recorded transit before designing tracking |
 | Leave out a fresh detector's first seconds when Monitoring starts without a Preview before it (on a recording, Feature-48's runs saved a clip in the first second) | Feature-48 | Whether it happens at the telescope, where Monitoring follows Preview |
 | Time-lapse: automatic PNG copies of stacks (local de-warping is now Feature-96) | Feature-18 | — |
+| Apparent lunar disc size change in reports (measured vs predicted shrinkage/growth from Earth-rotation topocentric distance, lunar orbital distance and differential atmospheric refraction, with comparison images in time-lapse reports and lunar flash/shadow reports) | Feature-96 review (23 Dec 2026) | Separate feature design after verifying measured vs predicted disc change on `20261216-184356-436` |
 | More camera families | Project description, stage 12 | An observer with the hardware |
 
 ---
