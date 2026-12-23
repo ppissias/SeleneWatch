@@ -513,6 +513,11 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 *`H7e`, `C3` (late results), `M4a`.*
 
+- **Decisions of the maintainer, 23 December 2026.**
+  - The fixes for `H7e` and `M4a` are agreed, with a wait of at most 60 s for our own report.
+  - **Early notices stay.** They are essential to this feature: a smaller telescope keeps its frames and later searches them at a known place and time, and so can support a flash that its own detection would never have reported. A proposal to remove notices, and one to skip a check instead of waiting, were rejected.
+  - For `C3` the maintainer proposes that **Stop monitoring**, a new run and a change of group wait until a running search has finished. The details are still being discussed.
+
 - **When it happens.**
   - `H7e`: two stations see the same flash, and the partner's report arrives before the server has answered ours. This is the main purpose of Watch together, so expect it. Rarely, the observer changes group while a check is waiting.
   - `C3`: a check finishes after **Stop monitoring**, after a change of target, or after a new watch has started.
