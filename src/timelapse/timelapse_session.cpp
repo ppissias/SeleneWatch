@@ -1,4 +1,6 @@
 #include "timelapse/timelapse_session.h"
+
+#include "timelapse/burst_tiles.h"
 #include "recording/output_paths.h"
 
 #include "recording/metadata_text.h"
@@ -8,6 +10,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QSaveFile>
 #include <QtCore/QMetaObject>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QTextStream>
 
 #ifdef _MSC_VER
@@ -111,6 +114,11 @@ TimelapseSession::TimelapseSession(QObject* context, Config config)
         effectiveCropRoi_ = QRect(std::max(0, lr.x - padX), std::max(0, lr.y - padY),
             lr.width + 2 * padX, lr.height + 2 * padY);
     }
+
+    // The anchor in the pixels of the stacks, which the crop may have cut out.
+    std::optional<QRect> anchor = config_.settings.lunarAnchor;
+    if (anchor && effectiveCropRoi_) anchor->translate(-effectiveCropRoi_->topLeft());
+    registration_ = StackRegistration(config_.settings.preset, anchor);
 
     const QString stamp = utcStamp(std::chrono::system_clock::now());
     sessionDir_ = createUniqueOutputFolder(config_.timelapsesRoot, stamp, initError_);
@@ -491,6 +499,7 @@ void TimelapseSession::finishCurrentWindowLocked(bool allowAfterStop)
     job.ramRefused = currentRamRefused_;
     job.frames = std::move(currentHeap_);
     job.chargedBytes = keptBytes;
+    job.handedOver = std::chrono::steady_clock::now();
     currentHeap_.clear();
     currentBurstBytes_ = 0;
 
@@ -802,15 +811,8 @@ void TimelapseSession::processBurst(BurstJob& job)
         stackedArea_ = QRect(f.rawRegion.x() + f.innerOffsetX, f.rawRegion.y() + f.innerOffsetY, f.width, f.height);
     }
 
-    std::optional<QRect> alignRoi;
-    if (!effectiveCropRoi_ && config_.settings.lunarAnchor && config_.settings.lunarAnchor->isValid())
-        alignRoi = config_.settings.lunarAnchor;
-    else if (!effectiveCropRoi_ && config_.lockRegion)
-        alignRoi = QRect(config_.lockRegion->x, config_.lockRegion->y,
-            config_.lockRegion->width, config_.lockRegion->height);
-
     const bool fixedCamera = config_.settings.preset == TimelapsePreset::FixedCamera;
-    BurstStackResult stacked = stackBurst(job.frames, alignRoi, nullptr, !fixedCamera);
+    BurstStackResult stacked = stackFrames(job);
     if (!stacked.ok)
     {
         skipBurstAfterError(job, QString("stacking failed: %1").arg(stacked.error));
@@ -821,49 +823,11 @@ void TimelapseSession::processBurst(BurstJob& job)
     for (const auto& f : job.frames) avgSharp += f.sharpness;
     avgSharp /= static_cast<double>(job.frames.size());
 
-    // Shift lunar anchor into cropped space if crop ROI is active.
-    std::optional<QRect> anchor = config_.settings.lunarAnchor;
-    if (anchor && effectiveCropRoi_)
-        anchor = anchor->translated(-effectiveCropRoi_->x(), -effectiveCropRoi_->y());
-
-    // The burst's own borders move with the stack when it is aligned.
-    stacked.stack.meta.validArea = stacked.validOverlap;
-    SessionAlignResult aligned;
-    if (fixedCamera)
-    {
-        aligned.aligned = std::move(stacked.stack);
-        aligned.validOverlap = stacked.validOverlap;
-        commonOverlap_ = stacked.validOverlap;
-    }
-    else if (!referenceStack_)
-    {
-        aligned.aligned = stacked.stack;
-        aligned.validOverlap = stacked.validOverlap;
-        referenceStack_ = stacked.stack;
-        referenceQuality_ = avgSharp;
-        commonOverlap_ = stacked.validOverlap;
-        baselineQuality_ = avgSharp;
-    }
-    else
-    {
-        aligned = alignStackToReference(stacked.stack, *referenceStack_, config_.settings.preset, anchor);
-        const QRect stepOverlap = aligned.validOverlap;
-        if (commonOverlap_.isEmpty()) commonOverlap_ = stepOverlap;
-        else
-        {
-            const QRect inter = commonOverlap_.intersected(stepOverlap);
-            if (inter.width() >= 16 && inter.height() >= 16) commonOverlap_ = inter;
-        }
-        // If an early stack (within the first few intervals) is substantially sharper
-        // than a cloudy/smeared opening reference, promote its already-aligned image
-        // to be the session alignment reference so later stacks lock onto crisp detail
-        // without introducing any coordinate jump relative to stack 1.
-        if (stackLogs_.size() < 4 && avgSharp > std::max(referenceQuality_ * 2.0, 1e-4))
-        {
-            referenceStack_ = aligned.aligned;
-            referenceQuality_ = avgSharp;
-        }
-    }
+    const QString burstAlignment = stacked.alignmentName();
+    const QString burstFields = stacked.logFields();
+    const QString tilesNotUsed = stacked.tilesNotUsed;
+    const int burstPoints = stacked.tilesUsed ? stacked.tilePoints : 0;
+    SessionAlignResult aligned = registration_.add(std::move(stacked), avgSharp);
 
     // Track running median quality so an early cloudy stack does not permanently
     // depress the cloud-detection baseline.
@@ -901,6 +865,8 @@ void TimelapseSession::processBurst(BurstJob& job)
     meta.shiftY = aligned.shiftY;
     meta.rotationDeg = aligned.rotationDeg;
     meta.validArea = aligned.validOverlap;
+    meta.burstAlignment = burstAlignment.toStdString();
+    meta.burstPoints = burstPoints;
     meta.sharpeningProfile = "none";
     meta.softwareVersion = config_.softwareVersion;
     meta.rawMaxAdu = aligned.aligned.meta.rawMaxAdu;
@@ -935,9 +901,9 @@ void TimelapseSession::processBurst(BurstJob& job)
         const auto tone = defaultTimelapseTone(config_.settings.preset);
         bool useChBlack = aligned.aligned.channels == 3;
         if (fixedCamera)
-            useChBlack = resolveStretchLevels(aligned.aligned, tone, commonOverlap_, b, w, chBlack);
+            useChBlack = resolveStretchLevels(aligned.aligned, tone, registration_.commonOverlap(), b, w, chBlack);
         else
-            computeAutoStretchLevels(aligned.aligned, b, w, commonOverlap_, &chBlack);
+            computeAutoStretchLevels(aligned.aligned, b, w, registration_.commonOverlap(), &chBlack);
         thumb = toneMapFitsToImage(aligned.aligned, b, w, tone.gamma, 1.0, {}, 512,
             nullptr, BrightnessLevellingMode::Off, true, useChBlack ? &chBlack : nullptr, &tone);
     }
@@ -950,7 +916,7 @@ void TimelapseSession::processBurst(BurstJob& job)
 
     stackLogs_.push_back({stackIdx, fitsName, meta.dateObs, meta.dateEnd, job.windowTimestampKnown,
         meta.framesCaptured, meta.framesKept, avgSharp, aligned.shiftX, aligned.shiftY, aligned.rotationDeg,
-        procSec, job.ramRefused, job.periodIndex, rawSer});
+        procSec, job.ramRefused, job.periodIndex, rawSer, burstFields});
 
     TimelapseStatus snap;
     {
@@ -963,6 +929,8 @@ void TimelapseSession::processBurst(BurstJob& job)
         status_.lastShiftY = aligned.shiftY;
         status_.lastRotationDeg = aligned.rotationDeg;
         status_.lastProcessingSeconds = procSec;
+        status_.lastBurstAlignment = !config_.settings.alignTiles ? QString()
+            : tilesNotUsed.isEmpty() ? QString("tiles") : "one shift per frame (" + tilesNotUsed + ")";
         status_.latestThumbnail = thumb;
         status_.cloudWarning = cloudDrop;
         if (procSec > config_.settings.intervalSeconds * 0.9)
@@ -980,6 +948,39 @@ void TimelapseSession::processBurst(BurstJob& job)
         snap = status_;
     }
     postStatusSnapshot(std::move(snap));
+}
+
+BurstStackResult TimelapseSession::stackFrames(const BurstJob& job) const
+{
+    const TimelapseSettings& settings = config_.settings;
+    BurstAlignment alignment;
+    alignment.frames = settings.preset != TimelapsePreset::FixedCamera;
+    if (!effectiveCropRoi_ && settings.lunarAnchor && settings.lunarAnchor->isValid())
+        alignment.area = settings.lunarAnchor;
+    else if (!effectiveCropRoi_ && config_.lockRegion)
+        alignment.area = QRect(config_.lockRegion->x, config_.lockRegion->y,
+            config_.lockRegion->width, config_.lockRegion->height);
+    if (!settings.alignTiles) return stackBurst(job.frames, alignment);
+
+    // OpenCV's pictures lie outside the burst's own bytes, so they are reserved here.
+    const size_t bytes = BurstTiles::workingBytes(job.frames.front().width, job.frames.front().height);
+    if (!budgetHasRoomFor(bytes) || !config_.memory.acquire(bytes))
+    {
+        BurstStackResult single = stackBurst(job.frames, alignment);
+        single.tilesNotUsed = "not enough memory";
+        return single;
+    }
+    const auto giveBack = qScopeGuard([&] { config_.memory.release(bytes); });
+    alignment.tiles = true;
+    // The next burst must find the worker free: with the transit watch when its
+    // window opens, otherwise when its frames are handed over. A fifth of that
+    // time is left for registering, writing and a busy computer.
+    const double untilNext = settings.intervalSeconds - (settings.watchTransits ? settings.captureWindowSeconds : 0);
+    alignment.timeForTiles = [&job, limit = 0.8 * untilNext](double secondsNeeded) {
+        const double gone = std::chrono::duration<double>(std::chrono::steady_clock::now() - job.handedOver).count();
+        return gone + secondsNeeded < limit;
+    };
+    return stackBurst(job.frames, alignment);
 }
 
 QString TimelapseSession::writeRawSer(BurstJob& job, QString& error)
@@ -1042,8 +1043,8 @@ void TimelapseSession::finalizeSession(const std::string& reason)
     QString error;
     if (!sessionDir_.isEmpty())
     {
-        const std::optional<QRect> overlap = commonOverlap_.isValid()
-            ? std::optional<QRect>(commonOverlap_) : std::nullopt;
+        const std::optional<QRect> overlap = registration_.commonOverlap().isValid()
+            ? std::optional<QRect>(registration_.commonOverlap()) : std::nullopt;
         (void)saveProfileJson(QDir(sessionDir_).filePath("sharpening_profile.json"),
             sharpeningForPreset(SharpeningPreset::Off), defaultTimelapseTone(config_.settings.preset), error, overlap);
     }
@@ -1125,15 +1126,17 @@ bool TimelapseSession::writeMetadataLog(const QString& reason, const std::vector
     out << "interval_seconds: " << config_.settings.intervalSeconds << "\n";
     out << "capture_window_seconds: " << config_.settings.captureWindowSeconds << "\n";
     if (config_.settings.watchTransits) out << "transit_watch: transits/session.txt\n";
+    out << "burst_alignment: " << (config_.settings.preset == TimelapsePreset::FixedCamera ? "fixed"
+        : config_.settings.alignTiles ? "tiles" : "single shift") << "\n";
     out << "keep_percent: " << config_.settings.keepPercent << "\n";
     out << "max_frames_per_period: " << config_.settings.maxFramesPerPeriod << "\n";
     out << "stop_reason: " << reason << "\n";
     out << "stacks_completed: " << stackLogs_.size() << "\n";
     out << "periods_skipped: " << skippedLogs.size() << "\n";
-    if (commonOverlap_.isValid() && !commonOverlap_.isEmpty())
+    if (const QRect& overlap = registration_.commonOverlap(); !overlap.isEmpty())
     {
-        out << "common_overlap: x=" << commonOverlap_.x() << " y=" << commonOverlap_.y()
-            << " width=" << commonOverlap_.width() << " height=" << commonOverlap_.height() << "\n";
+        out << "common_overlap: x=" << overlap.x() << " y=" << overlap.y()
+            << " width=" << overlap.width() << " height=" << overlap.height() << "\n";
     }
     writeSiteLines(out, config_.site);
     writeStreamLines(out, config_.stream, nullptr);
@@ -1152,12 +1155,11 @@ bool TimelapseSession::writeMetadataLog(const QString& reason, const std::vector
             << " dy=" << QString::number(e.shiftY, 'f', 2)
             << " rot_deg=" << QString::number(e.rotationDeg, 'f', 3)
             << " proc_s=" << QString::number(e.processSeconds, 'f', 3);
-        out << " period=" << e.period;
+        out << e.burstAlignment << " period=" << e.period;
         if (!e.rawSer.isEmpty()) out << " raw_ser=" << e.rawSer;
         if (e.ramRefused > 0) out << " ram_refused=" << e.ramRefused;
         out << "\n";
     }
-    out.flush();
     out.flush();
     return out.status() == QTextStream::Ok && file.commit();
 }

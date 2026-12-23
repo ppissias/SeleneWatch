@@ -1,5 +1,7 @@
 #include "timelapse/stack_processor.h"
 
+#include "timelapse/burst_tiles.h"
+
 #ifdef _MSC_VER
 #pragma warning(push, 0)
 #endif
@@ -15,6 +17,7 @@
 #include "timelapse/tile_alignment.h"
 
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFileInfo>
 
 #include <algorithm>
@@ -329,12 +332,29 @@ RawBurstFrame scoreRawBurstFrame(const Frame& raw,
     return out;
 }
 
-BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
-    const std::optional<QRect>& alignRoi,
-    std::atomic<bool>* cancel,
-    bool alignFrames)
+QString BurstStackResult::alignmentName() const
 {
+    return fixed ? "fixed" : tilesUsed ? "tiles" : "single shift";
+}
+
+QString BurstStackResult::logFields() const
+{
+    QString out = QString(" burst_alignment=\"%1\"").arg(alignmentName());
+    if (tilesUsed)
+        out += QString(" burst_points=%1 burst_points_used_percent=%2 single_shift_frames=%3")
+            .arg(tilePoints).arg(100 * tileUsedShare, 0, 'f', 0).arg(singleShiftFrames);
+    else if (!tilesNotUsed.isEmpty())
+        out += QString(" tiles_not_used=\"%1\"").arg(tilesNotUsed);
+    return out;
+}
+
+BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
+    const BurstAlignment& alignment,
+    std::atomic<bool>* cancel)
+{
+    const bool alignFrames = alignment.frames;
     BurstStackResult result;
+    result.fixed = !alignFrames;
     const size_t count = kept.size();
     if (count == 0)
     {
@@ -375,7 +395,10 @@ BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
     };
 
     cv::Rect cvRoi;
-    cv::Mat hann, meanRefPatch;
+    cv::Mat hann, meanRefLum, tileReference;
+    QElapsedTimer pass1;
+    pass1.start();
+    double secondsPerFrame = 0; // to read, shift and add one frame
     if (alignFrames)
     {
         // Pass 1: align a subset of the sharpest frames to build a low-noise reference.
@@ -384,7 +407,7 @@ BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
         std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
             return kept[a].sharpness > kept[b].sharpness;
         });
-        const QRect roi = alignRoi ? clampRect(*alignRoi, w, h) : QRect(0, 0, w, h);
+        const QRect roi = alignment.area ? clampRect(*alignment.area, w, h) : QRect(0, 0, w, h);
         cvRoi = cv::Rect(roi.x(), roi.y(), roi.width(), roi.height());
         cv::createHanningWindow(hann, cvRoi.size(), CV_32F);
         const cv::Mat bestLum = matLuminance(matOf(order.front()));
@@ -392,6 +415,7 @@ BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
 
         const size_t refCount = std::min(count, std::max<size_t>(4, count / 4));
         cv::Mat refAccum = cv::Mat::zeros(h, w, CV_32FC1);
+        TrimmedMean forTiles;
         for (size_t i = 0; i < refCount; ++i)
         {
             if (cancel && cancel->load())
@@ -407,21 +431,73 @@ BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
                 if (std::abs(delta.x) > cvRoi.width * 0.4 || std::abs(delta.y) > cvRoi.height * 0.4)
                     delta = {0.0, 0.0};
             }
-            refAccum += warpFrame(lum, delta, cv::INTER_LINEAR);
+            const cv::Mat shifted = warpFrame(lum, delta, cv::INTER_LINEAR);
+            refAccum += shifted;
+            if (alignment.tiles) forTiles.add(shifted);
         }
-        const cv::Mat meanRefLum = refAccum * (1.0 / static_cast<double>(refCount));
-        meanRefPatch = meanRefLum(cvRoi);
+        meanRefLum = refAccum * (1.0 / static_cast<double>(refCount));
+        if (alignment.tiles) tileReference = forTiles.mean();
+        secondsPerFrame = static_cast<double>(pass1.elapsed()) / 1000 / static_cast<double>(refCount);
     }
 
-    // Pass 2a: sum the kept frames, measuring and correcting shifts when enabled.
+    // Every frame's shift, and with tiles how each part of it moves beyond that.
+    std::vector<cv::Point2d> shifts(count);
+    std::optional<BurstTiles> tiles;
+    if (alignFrames && alignment.tiles)
+    {
+        tiles.emplace(tileReference);
+        result.tilePoints = tiles->points();
+        if (tiles->points() < StackAlignment::kFewestPoints) { tiles.reset(); result.tilesNotUsed = "too little lit ground"; }
+    }
+    QElapsedTimer matching;
+    matching.start();
+    for (size_t i = 0; alignFrames && i < count; ++i)
+    {
+        if (cancel && cancel->load())
+        {
+            result.error = "cancelled";
+            return result;
+        }
+        const cv::Mat lum = matLuminance(matOf(i));
+        cv::Point2d delta = estimateShiftPhase(meanRefLum(cvRoi), lum(cvRoi), hann);
+        if (std::abs(delta.x) > cvRoi.width * 0.4 || std::abs(delta.y) > cvRoi.height * 0.4)
+            delta = {0.0, 0.0};
+        shifts[i] = delta;
+        if (!tiles) continue;
+        // Bending costs about twice as much as shifting, in both passes.
+        const double matchingLeft = i == 0 ? 0
+            : static_cast<double>(matching.elapsed()) / 1000 / static_cast<double>(i) * static_cast<double>(count - i);
+        if (alignment.timeForTiles && !alignment.timeForTiles(matchingLeft + 4 * secondsPerFrame * static_cast<double>(count)))
+        {
+            tiles.reset();
+            result.tilesNotUsed = "not enough time before the next burst";
+            continue;
+        }
+        tiles->measure(lum, delta);
+    }
+    if (tiles && !tiles->finish()) { tiles.reset(); result.tilesNotUsed = "too few squares matched"; }
+    if (tiles)
+    {
+        result.tilesUsed = true;
+        result.tileUsedShare = tiles->usedShare();
+        result.singleShiftFrames = tiles->singleShiftFrames();
+    }
+
+    // Pass 2a: sum the kept frames.
     const int cvType = ch == 3 ? CV_32FC3 : CV_32FC1;
     cv::Mat sum = cv::Mat::zeros(h, w, cvType);
     cv::Mat sumSq = cv::Mat::zeros(h, w, cvType);
-    std::vector<cv::Point2d> shifts(count);
+    cv::Mat tileMap;
     const auto alignedFrame = [&](const cv::Mat& frame, size_t i) {
         if (!alignFrames) return frame;
         // Replicate the border so Lanczos-4 does not pull black into the valid area.
-        cv::Mat warped = warpFrame(frame, shifts[i], cv::INTER_LANCZOS4);
+        cv::Mat warped;
+        if (tiles)
+        {
+            tiles->frameMap(i, tileMap);
+            cv::remap(frame, warped, tileMap, {}, cv::INTER_LANCZOS4, cv::BORDER_REPLICATE);
+        }
+        else warped = warpFrame(frame, shifts[i], cv::INTER_LANCZOS4);
         cv::max(warped, 0.0f, warped);
         return warped;
     };
@@ -433,22 +509,26 @@ BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
             result.error = "cancelled";
             return result;
         }
-        const cv::Mat frameMat = matOf(i);
-        if (alignFrames)
+        const cv::Mat warped = alignedFrame(matOf(i), i);
+        if (tiles)
         {
-            const cv::Mat lum = matLuminance(frameMat);
-            cv::Point2d delta = estimateShiftPhase(meanRefPatch, lum(cvRoi), hann);
-            if (std::abs(delta.x) > cvRoi.width * 0.4 || std::abs(delta.y) > cvRoi.height * 0.4)
-                delta = {0.0, 0.0};
-            shifts[i] = delta;
-            if (i == 0) { minDx = maxDx = delta.x; minDy = maxDy = delta.y; }
-            else
+            // How far the frame's own edges came in, all along them.
+            for (int y = 0; y < h; ++y)
             {
-                minDx = std::min(minDx, delta.x); maxDx = std::max(maxDx, delta.x);
-                minDy = std::min(minDy, delta.y); maxDy = std::max(maxDy, delta.y);
+                maxDx = std::max(maxDx, -static_cast<double>(tileMap.at<cv::Point2f>(y, 0).x));
+                minDx = std::min(minDx, w - 1.0 - tileMap.at<cv::Point2f>(y, w - 1).x);
+            }
+            for (int x = 0; x < w; ++x)
+            {
+                maxDy = std::max(maxDy, -static_cast<double>(tileMap.at<cv::Point2f>(0, x).y));
+                minDy = std::min(minDy, h - 1.0 - tileMap.at<cv::Point2f>(h - 1, x).y);
             }
         }
-        const cv::Mat warped = alignedFrame(frameMat, i);
+        else
+        {
+            minDx = std::min(minDx, shifts[i].x); maxDx = std::max(maxDx, shifts[i].x);
+            minDy = std::min(minDy, shifts[i].y); maxDy = std::max(maxDy, shifts[i].y);
+        }
         sum += warped;
         sumSq += warped.mul(warped);
     }

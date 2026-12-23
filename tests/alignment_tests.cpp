@@ -1,4 +1,5 @@
 #include "timelapse/alignment_points.h"
+#include "timelapse/burst_tiles.h"
 #include "timelapse/fits_io.h"
 #include "timelapse/processing_record.h"
 #include "timelapse/stack_image.h"
@@ -91,6 +92,27 @@ StackAlignment tiles()
     return out;
 }
 
+// The picture as a camera frame of the burst, ready to stack.
+RawBurstFrame burstFrame(const FitsImage& image, int index)
+{
+    Frame frame;
+    frame.width = image.width;
+    frame.height = image.height;
+    frame.format = PixelFormat::Mono16;
+    frame.significantBits = 16;
+    frame.frameIndex = static_cast<uint64_t>(index);
+    frame.data.resize(image.pixels.size() * 2);
+    for (size_t i = 0; i < image.pixels.size(); ++i)
+    {
+        const auto value = static_cast<uint16_t>(std::lround(image.pixels[i] * 65535.0f));
+        frame.data[2 * i] = static_cast<uint8_t>(value & 0xff);
+        frame.data[2 * i + 1] = static_cast<uint8_t>(value >> 8);
+    }
+    RawBurstFrame out = scoreRawBurstFrame(frame);
+    out.copyPixels(frame);
+    return out;
+}
+
 // RMS distance, in px, between the ground of two stacks at places chosen by
 // keep. Found from brightness differences and slopes, without the code under test.
 double movementLeft(const FitsImage& stack, const FitsImage& reference, const std::function<bool(cv::Point2f)>& keep = {})
@@ -145,6 +167,10 @@ private slots:
     void validAreaSurvivesFitsAndHidesAWideBlackBorder();
     void rebuiltVideoKeepsHandMadeChoicesAndHasNoBlackEdge();
     void stacksWithNothingInCommonAreReported();
+    void tilesInABurstStraightenEveryFrame();
+    void aBirdDoesNotBendTheGround_data();
+    void aBirdDoesNotBendTheGround();
+    void aBurstWithoutTimeKeepsItsSingleShifts();
     void aRealSessionIfGiven();
 };
 
@@ -553,6 +579,123 @@ void AlignmentTests::stacksWithNothingInCommonAreReported()
 // Set SELENEWATCH_ALIGN_SESSION to a copy of a Moon session (output goes into
 // it), and optionally SELENEWATCH_ALIGN_REFERENCE to a file name in stacks/ and
 // SELENEWATCH_ALIGN_CROP to x,y,width,height.
+void AlignmentTests::tilesInABurstStraightenEveryFrame()
+{
+    // Every frame is moved as a whole and bent by the air in its own way; over
+    // the burst the bending averages out, as it does through a telescope.
+    std::vector<RawBurstFrame> bent, still;
+    for (int i = 0; i < 12; ++i)
+    {
+        const double phase = 6.283185 * i / 12;
+        bent.push_back(burstFrame(picture(420, 360, [phase](double x, double y) {
+            return QPointF(x + 3 * std::sin(phase) + 1.6 * std::sin(x / 45.0 + phase) * std::cos(y / 52.0),
+                y - 2 * std::cos(phase) + 1.6 * std::cos(x / 50.0 - y / 60.0 + phase));
+        }, {}, static_cast<unsigned>(10 + i)), i));
+        still.push_back(burstFrame(picture(420, 360, unbent, {}, static_cast<unsigned>(50 + i)), i));
+    }
+    const FitsImage truth = picture(420, 360, unbent);
+    // Contrast against the true picture: 1 when no detail was lost. A stack lies
+    // where its sharpest frame lay, so it is first shifted onto the true picture.
+    const auto detail = [&](const FitsImage& stacked) {
+        StackAlignment whole;
+        whole.mode = StackRealignMode::AutoMultiPoint;
+        const FitsImage stack = realignStackToReference(stacked, truth, whole).aligned;
+        const cv::Rect inner(40, 40, 340, 280);
+        const auto fine = [&](const FitsImage& image) {
+            cv::Mat smooth;
+            const cv::Mat all = fitsToMat(image);
+            cv::GaussianBlur(all, smooth, {}, 2.0);
+            return cv::Mat((all - smooth)(inner)).clone();
+        };
+        const cv::Mat a = fine(stack), b = fine(truth);
+        return a.dot(b) / b.dot(b);
+    };
+    const BurstStackResult single = stackBurst(bent), tiled = stackBurst(bent, {.tiles = true});
+    QVERIFY(single.ok && !single.tilesUsed && single.alignmentName() == "single shift");
+    QVERIFY2(tiled.ok && tiled.tilesUsed, qPrintable(tiled.tilesNotUsed));
+    qInfo("fine detail kept: single shift %.3f, tiles %.3f, points %d used %.0f%%", detail(single.stack), detail(tiled.stack),
+        tiled.tilePoints, 100 * tiled.tileUsedShare);
+    QVERIFY(detail(tiled.stack) > 0.93 && detail(tiled.stack) > detail(single.stack) + 0.05);
+    QCOMPARE(tiled.singleShiftFrames, 0);
+    // Frames moved by up to 3 px and bent by up to 1.6 px more, with 4 px for the
+    // interpolation: the usable area loses that and not much more, on any side.
+    const QRect r = tiled.validOverlap;
+    for (const int lost : {r.left(), r.top(), 419 - r.right(), 359 - r.bottom()})
+        QVERIFY2(lost >= 5 && lost <= 12, qPrintable(QString("%1,%2 %3 x %4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())));
+
+    // Frames that were never bent lose nothing and move nowhere.
+    const BurstStackResult stillTiled = stackBurst(still, {.tiles = true});
+    QVERIFY(stillTiled.tilesUsed);
+    const double moved = movementLeft(stillTiled.stack, truth);
+    QVERIFY2(moved <= 0.05, qPrintable(QString::number(moved)));
+}
+
+void AlignmentTests::aBirdDoesNotBendTheGround_data()
+{
+    QTest::addColumn<int>("frames");
+    QTest::newRow("5 frames, too few for clipping") << 5;
+    QTest::newRow("6 frames") << 6;
+    QTest::newRow("113 frames") << 113;
+}
+
+void AlignmentTests::aBirdDoesNotBendTheGround()
+{
+    QFETCH(int, frames);
+    // A dark bird crosses still ground and is in every frame, so also in the
+    // frames that make the reference.
+    std::vector<cv::Mat> pictures;
+    TrimmedMean reference;
+    // The sharpest quarter, at least four, is spread over the burst.
+    const int inReference = std::max(4, frames / 4);
+    const auto birdAt = [frames](int i) { return QPointF(60 + 280.0 * i / (frames - 1), 110 + 60.0 * i / (frames - 1)); };
+    for (int i = 0; i < frames; ++i)
+    {
+        const QPointF bird = birdAt(i);
+        const FitsImage image = picture(400, 300, unbent, [bird](double x, double y) {
+            const bool body = std::pow((x - bird.x()) / 22, 2) + std::pow((y - bird.y()) / 6, 2) < 1;
+            const bool wing = std::pow((x - bird.x()) / 6, 2) + std::pow((y - bird.y()) / 20, 2) < 1;
+            return body || wing ? 0.15 : 1.0;
+        }, static_cast<unsigned>(100 + i));
+        pictures.push_back(fitsToMat(image).clone());
+        if (i * inReference / frames != (i - 1) * inReference / frames || i == 0) reference.add(pictures.back());
+    }
+    BurstTiles burst(reference.mean());
+    for (const cv::Mat& p : pictures) burst.measure(p, {});
+    QVERIFY(burst.finish());
+    double worst = 0;
+    for (int i = 0; i < frames; ++i)
+    {
+        cv::Mat map;
+        burst.frameMap(static_cast<size_t>(i), map);
+        for (int y = 40; y < 260; y += 4)
+            for (int x = 40; x < 360; x += 4)
+            {
+                const cv::Point2f to = map.at<cv::Point2f>(y, x);
+                worst = std::max(worst, static_cast<double>(std::hypot(to.x - static_cast<float>(x), to.y - static_cast<float>(y))));
+            }
+    }
+    qInfo("%d frames: ground moved by at most %.3f px, points used %.0f%%, frames with one shift %d", frames, worst,
+        100 * burst.usedShare(), burst.singleShiftFrames());
+    QVERIFY2(worst <= 0.1, qPrintable(QString::number(worst)));
+}
+
+void AlignmentTests::aBurstWithoutTimeKeepsItsSingleShifts()
+{
+    std::vector<RawBurstFrame> burst;
+    for (int i = 0; i < 8; ++i)
+        burst.push_back(burstFrame(picture(240, 200, [i](double x, double y) { return QPointF(x + 0.7 * i, y - 0.4 * i); },
+            {}, static_cast<unsigned>(i + 1)), i));
+    int asked = 0;
+    const BurstStackResult late = stackBurst(burst, {.tiles = true, .timeForTiles = [&asked](double) { return ++asked < 4; }});
+    QVERIFY(late.ok && !late.tilesUsed);
+    QCOMPARE(late.tilesNotUsed, QString("not enough time before the next burst"));
+    QVERIFY(late.logFields().contains("tiles_not_used=\"not enough time before the next burst\""));
+    // The same stack as without tiles, with no frame left out.
+    const BurstStackResult single = stackBurst(burst);
+    QVERIFY(late.stack.pixels == single.stack.pixels);
+    QCOMPARE(late.validOverlap, single.validOverlap);
+}
+
 void AlignmentTests::aRealSessionIfGiven()
 {
     const QString session = qEnvironmentVariable("SELENEWATCH_ALIGN_SESSION");

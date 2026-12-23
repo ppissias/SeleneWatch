@@ -802,6 +802,9 @@ try {
         Start-Sleep -Milliseconds 250
         $tlPreset = Find-UiaElement -Root $mainWin -IdSuffix "timelapsePreset"
         Select-UiaComboItem -Combo $tlPreset -ItemText "Moon" -ProcessId $proc.Id
+        # Feature-96: tiles inside each burst. This run is far too fast for them on a slow PC;
+        # either way the log must say what every burst used.
+        Set-UiaCheckBox (Find-UiaElement -Root $mainWin -IdSuffix "timelapseAlignTiles") $true
         $null = Start-StreamUi "Start real lunar AVI preview for time-lapse"
         $toolbarTlBtn = Find-UiaElement -Root $mainWin -IdSuffix "toolbarTimelapseButton" -TimeoutMs 5000
         Wait-Until { $toolbarTlBtn.Current.IsEnabled } "Toolbar Start time-lapse enabled in Preview" -TimeoutMs 5000
@@ -862,6 +865,13 @@ try {
         $aligned = @($record.stacks | Where-Object { $_.pointsUsed -ge 3 })
         Assert-True ($aligned.Count -ge $realFits.Count - 1) "Tiles aligned only $($aligned.Count) of $($realFits.Count) real stacks"
         Write-Host "  Tile alignment: $($aligned.Count) stacks aligned to $($record.referenceFile)"
+        $burstLog = Get-ChildItem -Path $tlRoot -Directory | Sort-Object Name | Select-Object -Last 1 |
+            ForEach-Object { Get-Content -LiteralPath (Join-Path $_.FullName "timelapse.txt") }
+        Assert-True ($burstLog -contains "burst_alignment: tiles") "Tiles in each burst are recorded"
+        $burstLines = @($burstLog | Where-Object { $_ -like "stack: *" })
+        $told = @($burstLines | Where-Object { $_ -match 'burst_alignment="tiles" burst_points=|burst_alignment="single shift" tiles_not_used="' })
+        Assert-True ($burstLines.Count -gt 0 -and $told.Count -eq $burstLines.Count) "Every stack says how its burst was aligned"
+        Write-Host "  Bursts with tiles: $(@($burstLines | Where-Object { $_ -match 'burst_alignment="tiles"' }).Count) of $($burstLines.Count)"
         Invoke-UiaClick (Find-UiaElement -Root $moonDlg -IdSuffix "resharpenClose" -ControlType ([System.Windows.Automation.ControlType]::Button)) "Close the Moon processing"
         Start-Sleep -Milliseconds 300
     } else {

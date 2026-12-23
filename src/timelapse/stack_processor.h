@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -51,6 +52,30 @@ struct BurstStackResult
     QRect validOverlap;
     bool ok{false};
     QString error;
+    // Feature-96: set when tiles were asked for and used; otherwise why not.
+    bool tilesUsed{false};
+    QString tilesNotUsed;
+    int tilePoints{0};
+    double tileUsedShare{0};  // of the points, over all frames
+    int singleShiftFrames{0}; // frames in which too much was uncertain, by a bird for example
+
+    // For the log and the FITS header: "tiles", "single shift" or "fixed".
+    [[nodiscard]] QString alignmentName() const;
+    // The fields of a stack's line in timelapse.txt, from a space on.
+    [[nodiscard]] QString logFields() const;
+    bool fixed{false};
+};
+
+// How the frames of a burst are put onto each other before averaging.
+struct BurstAlignment
+{
+    bool frames{true};          // false: a fixed camera, nothing moves
+    std::optional<QRect> area;  // where the one shift of a frame is measured; the whole frame when empty
+    bool tiles{false};          // then every part of the frame by itself
+    // Asked before every frame with the seconds still needed for tiles and the
+    // stack. False gives up the tiles, and the burst keeps its single shifts.
+    // Empty: there is always time.
+    std::function<bool(double secondsNeeded)> timeForTiles;
 };
 
 // One alignment point of the reference stack and what became of it: on the
@@ -106,9 +131,8 @@ struct SessionAlignResult
 // floating-point averaging over kept burst frames (<= 200). Fixed camera
 // bursts average samples at their original coordinates.
 [[nodiscard]] BurstStackResult stackBurst(const std::vector<RawBurstFrame>& kept,
-    const std::optional<QRect>& alignRoi = {},
-    std::atomic<bool>* cancel = nullptr,
-    bool alignFrames = true);
+    const BurstAlignment& alignment = {},
+    std::atomic<bool>* cancel = nullptr);
 
 // Aligns a finished stack to the session reference stack:
 // - Planet: intensity centroid / limb centering (robust against surface rotation)

@@ -199,6 +199,7 @@ bool TimelapseSettings::valid() const
     if (maxFramesPerPeriod < 1 || maxFramesPerPeriod > kMaxFramesCap) return false;
     if (stopKind == StopConditionKind::StackCount && targetStacks < 1) return false;
     if (preset == TimelapsePreset::FixedCamera && watchTransits) return false;
+    if (preset != TimelapsePreset::Moon && alignTiles) return false;
     return true;
 }
 

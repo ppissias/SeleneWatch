@@ -8,6 +8,7 @@
 #include "core/stream_info.h"
 #include "timelapse/fits_io.h"
 #include "timelapse/stack_processor.h"
+#include "timelapse/stack_registration.h"
 #include "timelapse/timelapse_settings.h"
 
 #include <QtCore/QObject>
@@ -54,6 +55,8 @@ struct TimelapseStatus
     double lastShiftX{0};
     double lastShiftY{0};
     double lastRotationDeg{0};
+    // Feature-96, with "Align tiles in each burst": "tiles", or why not.
+    QString lastBurstAlignment;
     QImage latestThumbnail;
 
     // Warnings (empty when clear).
@@ -152,6 +155,7 @@ private:
         uint64_t framesCaptured{0};
         std::vector<RawBurstFrame> frames;
         size_t chargedBytes{0};
+        std::chrono::steady_clock::time_point handedOver{}; // when the worker could start on it
         uint64_t ramRefused{0}; // Frames not admitted because of the RAM budget
     };
 
@@ -174,11 +178,14 @@ private:
         // the numbers of the stack and of the period differ.
         int period{0};
         QString rawSer; // file in raw/, or why there is none; empty when not asked for
+        QString burstAlignment; // fields for the log: what was used, and why not tiles
     };
 
     void workerLoop(std::stop_token stopToken);
     void processBurst(BurstJob& job);
     void processBurstGuarded(BurstJob& job);
+    // Aligns and averages the frames, with tiles when asked for and time and memory allow.
+    [[nodiscard]] BurstStackResult stackFrames(const BurstJob& job) const;
     void skipBurstAfterError(const BurstJob& job, const QString& reason);
     void stopAfterInternalError(const BurstJob* job, const QString& what);
     void requestStopLocked(const std::string& reason, bool discardPending);
@@ -249,9 +256,7 @@ private:
 
     // Worker-only session state.
     QString sessionDir_;
-    std::optional<FitsImage> referenceStack_;
-    double referenceQuality_{0};
-    QRect commonOverlap_;
+    StackRegistration registration_;
     double baselineQuality_{0};
     std::vector<double> qualityHistory_;
     std::vector<StackLogEntry> stackLogs_;

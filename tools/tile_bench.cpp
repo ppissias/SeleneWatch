@@ -1,9 +1,13 @@
 #include "tools/tile_bench.h"
 
 #include "recording/recording_reader.h"
+#include "session/session.h"
+#include "sources/recording_source.h"
 #include "timelapse/stack_image.h"
 #include "timelapse/stack_processor.h"
 #include "timelapse/tile_alignment.h"
+#include "timelapse/burst_tiles.h"
+#include "timelapse/raw_rebuild.h"
 
 #ifdef _MSC_VER
 #pragma warning(push, 0)
@@ -13,6 +17,7 @@
 #pragma warning(pop)
 #endif
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
@@ -310,12 +315,13 @@ int runBurst(const QStringList& args)
         }
         return maps;
     };
-    const auto stacked = [&](const std::vector<cv::Matx23d>& whole, const std::vector<TileField>* fields, size_t count, cv::Mat* even, cv::Mat* odd) {
+    const auto stacked = [&](const std::vector<cv::Matx23d>& whole, const std::vector<TileField>* fields, size_t count, cv::Mat* even, cv::Mat* odd, const BurstTiles* program = nullptr) {
         cv::Mat sums[2] = {cv::Mat::zeros(size, CV_32F), cv::Mat::zeros(size, CV_32F)}, map;
         const TileField none(size, {}, {}, {});
         for (size_t i = 0; i < count; ++i)
         {
-            (fields ? (*fields)[i] : none).pictureMap(whole[i], map);
+            if (program) program->frameMap(i, map);
+            else (fields ? (*fields)[i] : none).pictureMap(whole[i], map);
             sums[i % 2] += throughMap(pictures[i], map);
         }
         if (even) *even = sums[0] * (2.0 / static_cast<double>(count + count % 2));
@@ -337,9 +343,9 @@ int runBurst(const QStringList& args)
     inAnchor(cv::Rect(anchor.x(), anchor.y(), anchor.width(), anchor.height())).setTo(255);
 
     Detail base, baseAnchor;
-    const auto report = [&](const QString& name, const std::vector<cv::Matx23d>& whole, const std::vector<TileField>* fields, double seconds) {
+    const auto report = [&](const QString& name, const std::vector<cv::Matx23d>& whole, const std::vector<TileField>* fields, double seconds, const BurstTiles* program = nullptr) {
         cv::Mat even, odd;
-        const cv::Mat all = stacked(whole, fields, pictures.size(), &even, &odd);
+        const cv::Mat all = stacked(whole, fields, pictures.size(), &even, &odd, program);
         const Detail d = detailOf(even, odd, lit), a = detailOf(even, odd, inAnchor);
         if (base.fine == 0) { base = d; baseAnchor = a; }
         const auto change = [](double now, double then) { return QString("%1%").arg(100 * (now / then - 1), 0, 'f', 1); };
@@ -353,6 +359,33 @@ int runBurst(const QStringList& args)
     report("anchor shift (today)", twoPass(cv::Rect(anchor.x(), anchor.y(), anchor.width(), anchor.height())).second, nullptr, 0);
     const auto [first, whole] = twoPass(everything);
     report("whole-frame shift", whole, nullptr, 0);
+    // The program's own burst tiles, starting from the anchor's shift or from the whole frame's.
+    const auto [anchorFirst, anchorShifts] = twoPass(cv::Rect(anchor.x(), anchor.y(), anchor.width(), anchor.height()));
+    for (const bool fromAnchor : {true, false})
+    {
+        QElapsedTimer clock;
+        clock.start();
+        BurstTiles program(fromAnchor ? anchorFirst : first);
+        for (size_t i = 0; i < pictures.size(); ++i)
+        {
+            const cv::Matx23d& map = (fromAnchor ? anchorShifts : whole)[i];
+            program.measure(pictures[i], {-map(0, 2), -map(1, 2)});
+        }
+        const bool usable = program.finish();
+        report(fromAnchor ? "program tiles, anchor shift first" : "program tiles, whole shift first", whole, nullptr,
+            static_cast<double>(clock.elapsed()) / 1000, &program);
+        say(QString("    usable %1 points %2 used %3% frames with one shift %4").arg(usable).arg(program.points())
+                .arg(100 * program.usedShare(), 0, 'f', 0).arg(program.singleShiftFrames()));
+    }
+    for (const bool withTiles : {false, true})
+    {
+        QElapsedTimer clock;
+        clock.start();
+        const BurstStackResult result = stackBurst(kept, {.area = anchor, .tiles = withTiles});
+        say(QString("stackBurst %1: %2 s%3").arg(withTiles ? "with tiles" : "single shift").arg(static_cast<double>(clock.elapsed()) / 1000, 0, 'f', 1).arg(result.logFields() + QString(" valid %1,%2 %3 x %4").arg(result.validOverlap.x()).arg(result.validOverlap.y()).arg(result.validOverlap.width()).arg(result.validOverlap.height())));
+        QString failed;
+        if (!writeFitsFloat(dir.filePath(withTiles ? "stackburst_tiles.fits" : "stackburst_single.fits"), result.stack, failed)) say(failed);
+    }
     for (const auto& [spacing, side, reach] : std::vector<std::tuple<int, int, std::vector<float>>>{
              {32, 40, {1.0f}}, {32, 40, {0.7f}}, {32, 40, {3.0f, 1.0f}}, {32, 40, {3.0f, 1.5f, 0.75f}}, {24, 40, {0.7f}}, {24, 40, {3.0f, 1.5f, 0.75f}}, {24, 32, {3.0f, 1.5f, 0.75f}}, {24, 40, {3.0f, 1.5f, 0.75f, 0.75f}}})
     {
@@ -382,9 +415,58 @@ int runBurst(const QStringList& args)
     return 0;
 }
 
+// Plays a recording forward and back at its own speed through the program's
+// capture path, as a time-lapse of the Moon with the transit watch on.
+int runCapture(const QStringList& args)
+{
+    if (args.size() < 5) throw std::invalid_argument("tile-capture needs RECORDING OUT_DIR MINUTES");
+    const bool withTiles = !args.contains("--single");
+    const int at = static_cast<int>(args.indexOf("--interval"));
+    const auto minutes = std::chrono::duration<double, std::ratio<60>>(args[4].toDouble());
+    TimelapseSettings settings = defaultTimelapseSettings(TimelapsePreset::Moon);
+    settings.lunarAnchor = QRect(493, 264, 248, 236);
+    settings.watchTransits = true;
+    settings.alignTiles = withTiles;
+    settings.saveRawSer = args.contains("--raw");
+    if (at > 0) settings.intervalSeconds = args.value(at + 1).toDouble();
+
+    QDir().mkpath(args[3]);
+    QObject context;
+    std::optional<TimelapseFinishResult> finished;
+    Session::Notifications notices;
+    notices.timeLapseFinished = [&](const TimelapseFinishResult& result) { finished = result; };
+    Session session(&context, args[3], std::move(notices));
+    auto source = std::make_unique<RecordingSource>(args[2].toStdWString());
+    source->setLoopSeconds(1e6);
+    source->setLoopMode(RecordingSource::LoopMode::ContinuousPingPong);
+    session.setSource(std::move(source));
+    QString error;
+    if (!session.startTimeLapse(settings, error)) throw std::runtime_error(error.toStdString());
+    QElapsedTimer clock;
+    clock.start();
+    while (clock.durationElapsed() < minutes && session.isRunning())
+        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 200);
+    const uint64_t frames = session.acquiredFrames();
+    const double seconds = static_cast<double>(clock.elapsed()) / 1000;
+    session.stopTimeLapse();
+    while (!finished) QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 200);
+    session.stop();
+    QTextStream(stdout) << finished->sessionDir << "\nseconds " << seconds << " frames " << frames
+        << " stacks " << finished->stacksCompleted << " skipped " << finished->periodsSkipped << '\n';
+    return 0;
+}
+
 } // namespace
 
 int runTileBench(const QStringList& args)
 {
+    if (args[1] == "tile-capture") return runCapture(args);
+    if (args[1] == "tile-rebuild")
+    {
+        const RawRebuildResult made = rebuildStacksFromRaw(args[2], !args.contains("--single"));
+        QTextStream(stdout) << (made.ok ? made.folder : made.error) << "\nstacks " << made.stacks << " with tiles " << made.withTiles
+            << '\n' << made.leftOut.join('\n') << '\n';
+        return made.ok ? 0 : 1;
+    }
     return args[1] == "tile-burst" ? runBurst(args) : runStacks(args);
 }

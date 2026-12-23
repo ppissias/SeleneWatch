@@ -1,5 +1,6 @@
 #include "recording/avi_reader.h"
 #include "recording/avi_writer.h"
+#include "timelapse/raw_rebuild.h"
 #include "timelapse/clip_avi.h"
 #include "timelapse/clip_gif.h"
 #include "timelapse/fits_io.h"
@@ -437,6 +438,8 @@ private slots:
     void realArchiveRecordingsIfPresent();
     void rawSerCopiesFramesWithinRamHeadroom();
     void captureLogNamesTheAreasAndTheRawFiles();
+    void burstTilesFallBackAndSaySo();
+    void rawRecordingsGiveTheSameStacksAgain();
     void rejectedBurstReplacementPreservesOldFrame();
     void memoryRefusedBurstsAreLogged_data();
     void memoryRefusedBurstsAreLogged();
@@ -971,7 +974,7 @@ void TimelapseTests::debayerBayerPatternsAndNormalizedSharpness()
         return f;
     };
 
-    const auto red = stackBurst({captureRawBurstFrame(*makeBayerFrame(BayerPattern::RGGB, 220, 20, 45))}, {}, nullptr, false);
+    const auto red = stackBurst({captureRawBurstFrame(*makeBayerFrame(BayerPattern::RGGB, 220, 20, 45))}, {.frames = false});
     QVERIFY2(red.ok, qPrintable(red.error));
     const auto& rggb = red.stack;
     QCOMPARE(rggb.channels, 3);
@@ -981,7 +984,7 @@ void TimelapseTests::debayerBayerPatternsAndNormalizedSharpness()
     QVERIFY(rggb.pixels[plane + mid] < 0.2f);      // G
     QVERIFY(rggb.pixels[2 * plane + mid] < 0.3f);  // B
 
-    const auto blue = stackBurst({captureRawBurstFrame(*makeBayerFrame(BayerPattern::BGGR, 40, 20, 220))}, {}, nullptr, false);
+    const auto blue = stackBurst({captureRawBurstFrame(*makeBayerFrame(BayerPattern::BGGR, 40, 20, 220))}, {.frames = false});
     QVERIFY2(blue.ok, qPrintable(blue.error));
     const auto& bggr = blue.stack;
     QCOMPARE(bggr.channels, 3);
@@ -2338,7 +2341,7 @@ void TimelapseTests::bayerGrbgGbrgAnd12BitHighAlignedStacking()
     // An odd crop must preserve the sensor's colour phase through padding.
     {
         const auto raw = captureRawBurstFrame(*makeBayer(BayerPattern::GRBG, 230, 30, 50), QRect(5, 7, 17, 15));
-        const auto result = stackBurst({raw}, {}, nullptr, false);
+        const auto result = stackBurst({raw}, {.frames = false});
         QVERIFY2(result.ok, qPrintable(result.error));
         QCOMPARE(result.stack.width, 17);
         QCOMPARE(result.stack.height, 15);
@@ -3147,6 +3150,130 @@ void TimelapseTests::captureLogNamesTheAreasAndTheRawFiles()
     QVERIFY2(log.contains("crop_roi: x=20 y=10 width=44 height=40 in frame pixels\n"), qPrintable(log));
     QVERIFY2(log.contains("lock_region: none\n"), qPrintable(log));
     QVERIFY2(log.contains("period=0 raw_ser=" + raw.first() + "\n"), qPrintable(log));
+}
+
+// Feature-96: too little time or memory costs the tiles, never a frame or a stack.
+void TimelapseTests::burstTilesFallBackAndSaySo()
+{
+    const auto field = makeLunarCraterField(256, 256);
+    enum Case { Fits, TooSlow, TooLittleMemory };
+    for (const Case c : {Fits, TooSlow, TooLittleMemory})
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QObject ctx;
+        TimelapseSession::Config cfg;
+        cfg.timelapsesRoot = tmp.path();
+        cfg.settings = quickSettings();
+        cfg.settings.intervalSeconds = c == TooSlow ? 2.0 : 60.0;
+        cfg.settings.alignTiles = true;
+        cfg.stream.playback = "tiles.ser";
+        cfg.memory = MemoryBudget(c == TooLittleMemory ? 1024ULL * 1024 : 64ULL * 1024 * 1024);
+        TimelapseSession session(&ctx, cfg);
+        if (c == TooSlow) session.setStackDelay(std::chrono::milliseconds(1700)); // of the 1.6 s it may take
+        for (int i = 0; i < 6; ++i)
+            session.onFrame(makeMono8Frame(256, 256, field, static_cast<uint64_t>(i), utcPoint(0, i * 100)));
+        session.stop("done");
+        session.waitFinished();
+        const TimelapseStatus st = session.status();
+        QCOMPARE(st.stacksCompleted, 1);
+        QCOMPARE(st.lastKeptFrames, uint64_t{6});
+        QCOMPARE(cfg.memory.usage().used, size_t{0});
+        const QString log = readTextFile(QDir(st.sessionDir).filePath("timelapse.txt"));
+        QVERIFY2(log.contains("burst_alignment: tiles\n"), qPrintable(log));
+        const QString why = c == TooSlow ? "not enough time before the next burst" : "not enough memory";
+        QVERIFY2(log.contains(c == Fits ? QString("burst_alignment=\"tiles\" burst_points=")
+            : QString("burst_alignment=\"single shift\" tiles_not_used=\"%1\"").arg(why)), qPrintable(log));
+        QCOMPARE(st.lastBurstAlignment, c == Fits ? QString("tiles") : "one shift per frame (" + why + ")");
+        FitsMetadata meta;
+        int w = 0, h = 0, ch = 0;
+        QString error;
+        const QDir stacks(QDir(st.sessionDir).filePath("stacks"));
+        QVERIFY(readFitsMetadata(stacks.filePath(stacks.entryList({"*.fits"}).value(0)), meta, w, h, ch, error));
+        QCOMPARE(meta.burstAlignment, std::string(c == Fits ? "tiles" : "single shift"));
+        QCOMPARE(meta.burstPoints > 0, c == Fits);
+    }
+}
+
+// Feature-96: the same frames, crop and areas give the same stacks. Stack and
+// period numbers differ after a skipped period, and one recording is missing.
+void TimelapseTests::rawRecordingsGiveTheSameStacksAgain()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const int w = 240, h = 200;
+    const auto field = makeLunarCraterField(w, h);
+    const auto bayerFrame = [&](uint64_t index, std::chrono::system_clock::time_point utc) {
+        const auto moved = warpFloatField(field, w, h, 0.6 * static_cast<double>(index % 5), -0.4 * static_cast<double>(index % 3), 0);
+        auto frame = std::make_shared<Frame>(*makeMono8Frame(w, h, moved, index, utc));
+        frame->bayer = BayerPattern::RGGB;
+        return frame;
+    };
+    QObject ctx;
+    TimelapseSession::Config cfg;
+    cfg.timelapsesRoot = tmp.path();
+    cfg.settings = quickSettings();
+    cfg.settings.keepPercent = 50;
+    cfg.settings.saveRawSer = true;
+    cfg.settings.region = QRect(21, 13, 181, 151); // an odd corner in the colour pattern
+    cfg.settings.lunarAnchor = QRect(60, 50, 90, 80);
+    cfg.stream.playback = "again.ser";
+    TimelapseSession session(&ctx, cfg);
+    uint64_t index = 0;
+    for (const int period : {0, 2, 3}) // nothing arrives in period 1
+    {
+        for (int i = 0; i < 12; ++i, ++index) session.onFrame(bayerFrame(index, utcPoint(2 * period, i * 50)));
+        session.onFrame(bayerFrame(index++, utcPoint(2 * period + 1, 500)));
+        QTRY_COMPARE_WITH_TIMEOUT(session.status().stacksCompleted, period == 0 ? 1 : period, 10000);
+    }
+    session.stop("done");
+    session.waitFinished();
+    const QDir original(session.sessionDir());
+    QVERIFY(rawRebuildObstacle(original.path()).isEmpty() && rawRebuildOffersTiles(original.path()));
+    const QStringList names = QDir(original.filePath("stacks")).entryList({"*.fits"}, QDir::Files, QDir::Name);
+    QCOMPARE(names.size(), 3);
+    const QByteArray logBefore = readTextFile(original.filePath("timelapse.txt")).toUtf8();
+
+    const RawRebuildResult again = rebuildStacksFromRaw(original.path(), false);
+    QVERIFY2(again.ok, qPrintable(again.error));
+    QCOMPARE(again.stacks, 3);
+    QVERIFY(again.leftOut.isEmpty() && again.folder != original.path());
+    for (const QString& name : names)
+    {
+        FitsImage live, rebuilt;
+        QString error;
+        QVERIFY2(readFitsFloat(original.filePath("stacks/" + name), live, error), qPrintable(error));
+        QVERIFY2(readFitsFloat(QDir(again.folder).filePath("stacks/" + name), rebuilt, error), qPrintable(error));
+        QVERIFY2(live.pixels == rebuilt.pixels, qPrintable(name));
+        QCOMPARE(rebuilt.meta.dateObs, live.meta.dateObs);
+        QCOMPARE(rebuilt.meta.validArea, live.meta.validArea);
+        QCOMPARE(rebuilt.meta.qualityScore, live.meta.qualityScore);
+        QCOMPARE(rebuilt.meta.framesCaptured, live.meta.framesCaptured);
+    }
+    // The new folder has no recordings, and says so.
+    QVERIFY(!rawRebuildObstacle(again.folder).isEmpty());
+
+    // With tiles, and one recording gone.
+    const QDir raw(original.filePath("raw"));
+    const QStringList recordings = raw.entryList({"*.ser"}, QDir::Files, QDir::Name);
+    QCOMPARE(recordings.size(), 3);
+    QVERIFY(QFile::remove(raw.filePath(recordings[1])));
+    const RawRebuildResult tiled = rebuildStacksFromRaw(original.path(), true);
+    QVERIFY2(tiled.ok, qPrintable(tiled.error));
+    QCOMPARE(tiled.stacks, 2);
+    QCOMPARE(tiled.withTiles, 2);
+    QCOMPARE(tiled.leftOut, QStringList{names[1] + ": no raw recording"});
+    QCOMPARE(QDir(QDir(tiled.folder).filePath("stacks")).entryList({"*.fits"}, QDir::Files, QDir::Name), (QStringList{names[0], names[2]}));
+    const QString log = readTextFile(QDir(tiled.folder).filePath("timelapse.txt"));
+    QVERIFY2(log.contains("rebuilt_from: " + original.dirName()) && log.contains("not_rebuilt: " + names[1])
+        && log.contains("stacks_completed: 2\n") && log.count("burst_alignment=\"tiles\"") == 2, qPrintable(log));
+    QCOMPARE(readTextFile(original.filePath("timelapse.txt")).toUtf8(), logBefore);
+
+    // Cancelling leaves no folder behind.
+    std::atomic<bool> cancel{true};
+    const int folders = static_cast<int>(QDir(tmp.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size());
+    QCOMPARE(rebuildStacksFromRaw(original.path(), true, {}, &cancel).error, QString("cancelled"));
+    QCOMPARE(static_cast<int>(QDir(tmp.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size()), folders);
 }
 
 // Issue 4: a burst queued behind the stack that reaches the target is not stacked.

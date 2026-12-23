@@ -74,7 +74,7 @@ add_library(selenewatch_core STATIC
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp
     src/guiding/feature_lock.cpp src/guiding/lock_tracker.cpp src/guiding/guider.cpp
     src/guiding/calibrator.cpp src/guiding/guide_controller.cpp
-    src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_image.cpp src/timelapse/tile_alignment.cpp src/timelapse/alignment_points.cpp
+    src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_image.cpp src/timelapse/tile_alignment.cpp src/timelapse/alignment_points.cpp src/timelapse/burst_tiles.cpp src/timelapse/stack_registration.cpp src/timelapse/raw_rebuild.cpp
     src/timelapse/processing_record.cpp
     src/timelapse/stack_processor.cpp
     src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp

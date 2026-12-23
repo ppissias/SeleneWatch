@@ -28,6 +28,9 @@ struct TileMatch
 {
     cv::Point2f shift{0, 0};
     AlignmentPointState state{AlignmentPointState::NoMatch};
+    // How unlike the two squares still are where they match best, in grey levels
+    // of the matching picture. Only for comparing the same point over frames.
+    float difference{0};
 };
 
 // The picture's luminance prepared for matching: broad brightness taken out and

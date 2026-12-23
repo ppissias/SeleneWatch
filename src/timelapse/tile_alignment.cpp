@@ -183,17 +183,18 @@ std::vector<TileMatch> TileReference::match(const cv::Mat& lum, const cv::Matx23
     std::vector<cv::Mat> pyramid;
     cv::buildOpticalFlowPyramid(picture, pyramid, window, kPyramidLevels);
     std::vector<uchar> ok, okBack;
-    std::vector<float> detail, unused;
+    std::vector<float> detail, difference;
     cv::calcOpticalFlowPyrLK(pyramid_, pyramid, points_, found, ok, detail, window, kPyramidLevels, until,
         cv::OPTFLOW_USE_INITIAL_FLOW | cv::OPTFLOW_LK_GET_MIN_EIGENVALS, 1e-6);
     std::vector<cv::Point2f> back = points_;
-    cv::calcOpticalFlowPyrLK(pyramid, pyramid_, found, back, okBack, unused, window, 0, until,
+    cv::calcOpticalFlowPyrLK(pyramid, pyramid_, found, back, okBack, difference, window, 0, until,
         cv::OPTFLOW_USE_INITIAL_FLOW, 1e-6);
     for (size_t i = 0; i < points_.size(); ++i)
     {
         if (out[i].state == AlignmentPointState::OutsidePicture) continue;
         const cv::Point2f away = back[i] - points_[i];
         out[i].shift = found[i] - begin[i];
+        out[i].difference = difference[i];
         if (detail[i] < kLeastDetail) out[i].state = AlignmentPointState::TooLittleDetail;
         else if (!ok[i] || !okBack[i] || std::hypot(away.x, away.y) > kBothWaysTolerance) out[i].state = AlignmentPointState::NoMatch;
         else out[i].state = AlignmentPointState::Used;
@@ -294,26 +295,29 @@ TileField::TileField(cv::Size size, const std::vector<cv::Point2f>& points,
     nodes_ = cv::Mat::zeros(rows, cols, CV_32FC2);
     cv::Mat sum(rows, cols, CV_32FC2), weights(rows, cols, CV_32F);
     std::vector<cv::Point2f> left(points.size());
+    std::vector<float> across(static_cast<size_t>(cols));
     for (const float reach : reaches)
     {
         // What the wider passes have not explained yet.
         for (size_t i = 0; i < points.size(); ++i) left[i] = matches[i].shift - at(points[i]);
         sum.setTo(cv::Scalar::all(0));
         weights.setTo(0);
+        const auto weight = [reach](float d) { return std::exp(-d * d / (2 * reach * reach)); };
         for (size_t i = 0; i < points.size(); ++i)
         {
             if (matches[i].state != AlignmentPointState::Used) continue;
             const cv::Point2f p = points[i];
             const int x0 = std::max(0, static_cast<int>((p.x - 3 * reach) / step_)), x1 = std::min(cols - 1, static_cast<int>((p.x + 3 * reach) / step_) + 1);
             const int y0 = std::max(0, static_cast<int>((p.y - 3 * reach) / step_)), y1 = std::min(rows - 1, static_cast<int>((p.y + 3 * reach) / step_) + 1);
+            for (int x = x0; x <= x1; ++x) across[static_cast<size_t>(x)] = weight(static_cast<float>(x * step_) - p.x);
             for (int y = y0; y <= y1; ++y)
             {
                 auto* v = sum.ptr<cv::Point2f>(y);
                 auto* w = weights.ptr<float>(y);
+                const float down = weight(static_cast<float>(y * step_) - p.y);
                 for (int x = x0; x <= x1; ++x)
                 {
-                    const float dx = static_cast<float>(x * step_) - p.x, dy = static_cast<float>(y * step_) - p.y;
-                    const float g = std::exp(-(dx * dx + dy * dy) / (2 * reach * reach));
+                    const float g = down * across[static_cast<size_t>(x)];
                     v[x] += g * left[i];
                     w[x] += g;
                 }

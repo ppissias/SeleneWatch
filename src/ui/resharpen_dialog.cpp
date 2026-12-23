@@ -1,5 +1,6 @@
 #include "ui/resharpen_dialog.h"
 
+#include "timelapse/raw_rebuild.h"
 #include "timelapse/stack_processor.h"
 #include "ui/histogram_plot.h"
 #include "ui/preview_widget.h"
@@ -291,7 +292,11 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     topRow->addWidget(sessionLabel_, 1);
     topRow->addWidget(previewStackLabel);
     topRow->addWidget(stackCombo_);
+    rebuildRawBtn_ = new QPushButton("Rebuild stacks from raw SER…", this);
+    rebuildRawBtn_->setObjectName("resharpenRebuildRaw");
+    rebuildRawBtn_->setEnabled(false);
     topRow->addWidget(browseBtn_);
+    topRow->addWidget(rebuildRawBtn_);
     root->addLayout(topRow);
 
     auto* mainSplitter = new QSplitter(Qt::Horizontal, this);
@@ -1430,6 +1435,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         const QString chosen = QFileDialog::getExistingDirectory(this, "Open time-lapse session folder", start);
         if (!chosen.isEmpty()) openSession(chosen);
     });
+    connect(rebuildRawBtn_, &QPushButton::clicked, this, &ResharpenDialog::rebuildFromRaw);
     connect(stackCombo_, &QComboBox::currentIndexChanged, this, [this] {
         userChangedStackSinceOpen_ = true;
         loadSelectedStack();
@@ -2147,6 +2153,13 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     lastOutputDir_ = sessionDir_;
     sessionLabel_->setText(QDir::toNativeSeparators(sessionDir_));
     openDirBtn_->setEnabled(QDir(sessionDir_).exists());
+    const QString obstacle = rawRebuildObstacle(sessionDir_);
+    canRebuildRaw_ = obstacle.isEmpty();
+    rebuildRawBtn_->setEnabled(canRebuildRaw_);
+    rebuildRawBtn_->setToolTip(canRebuildRaw_
+        ? "Makes the stacks again from the raw recordings of this session, with or without tile alignment inside each burst. "
+          "They go to a new session folder. The recordings and the stacks of this one stay as they are."
+        : obstacle);
 
     sessionOverlap_.reset();
     manualRegion_.reset();
@@ -3504,6 +3517,7 @@ void ResharpenDialog::setBusy(bool busy)
     updateExportCropControls();
     applyBtn_->setEnabled(!busy && !stackFiles_.empty());
     browseBtn_->setEnabled(!busy);
+    rebuildRawBtn_->setEnabled(!busy && canRebuildRaw_);
     stackCombo_->setEnabled(!busy);
     if (workflowMoonBtn_) workflowMoonBtn_->setEnabled(!busy);
     if (workflowPlanetBtn_) workflowPlanetBtn_->setEnabled(!busy);
@@ -3686,6 +3700,62 @@ void ResharpenDialog::setWorkflow(TimelapsePreset preset, bool fromUser, bool de
     updateSharpeningControls();
     if (fromUser && loadedRaw_)
         updatePreview();
+}
+
+void ResharpenDialog::rebuildFromRaw()
+{
+    if (exportBusy_ || !canRebuildRaw_) return;
+    QMessageBox box(this);
+    box.setObjectName("resharpenRebuildPrompt");
+    box.setIcon(QMessageBox::Question);
+    box.setWindowTitle("Rebuild stacks from raw SER");
+    box.setText("Make new stacks from the raw recordings of this session?");
+    box.setInformativeText("All the frames that were saved are used. The new stacks go to a new session folder beside this one, "
+        "which then opens here. Nothing in this session is changed.");
+    const bool offerTiles = rawRebuildOffersTiles(sessionDir_);
+    QPushButton* tilesButton = offerTiles ? box.addButton("Align tiles in each burst", QMessageBox::AcceptRole) : nullptr;
+    QPushButton* singleButton = box.addButton(offerTiles ? "One shift per frame" : "Rebuild", QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(tilesButton ? tilesButton : singleButton);
+    box.exec();
+    const bool tiles = tilesButton && box.clickedButton() == tilesButton;
+    if (!tiles && box.clickedButton() != singleButton) return;
+
+    if (worker_.joinable()) worker_.join();
+    cancelReferenceProbe();
+    cancelFlag_.store(false);
+    releaseTransientPreviewBuffers();
+    setBusy(true);
+    progressBar_->setValue(0);
+    statusLabel_->setText("Rebuilding stacks from the raw recordings…");
+    worker_ = std::jthread([this, session = sessionDir_, tiles] {
+        const auto progress = [this](int done, int total) {
+            QMetaObject::invokeMethod(this, [this, done, total] {
+                progressBar_->setRange(0, std::max(1, total));
+                progressBar_->setValue(done);
+                statusLabel_->setText(QString("Rebuilding stacks from the raw recordings: %1 of %2").arg(done).arg(total));
+            }, Qt::QueuedConnection);
+        };
+        RawRebuildResult made;
+        try { made = rebuildStacksFromRaw(session, tiles, progress, &cancelFlag_); }
+        catch (const std::exception& ex) { made = {}; made.error = QString::fromUtf8(ex.what()).trimmed(); }
+        QMetaObject::invokeMethod(this, [this, made, tiles] {
+            setBusy(false);
+            if (!made.ok)
+            {
+                statusLabel_->setText(made.error == "cancelled" ? QString("Rebuilding cancelled.") : "Failed: " + made.error);
+                loadSelectedStack();
+                return;
+            }
+            openSession(made.folder);
+            QString text = made.stacks == 1 ? QString("1 stack rebuilt") : QString("%1 stacks rebuilt").arg(made.stacks);
+            if (tiles) text += QString(", %1 of them with tiles").arg(made.withTiles);
+            text += ". Saved to " + QDir::toNativeSeparators(made.folder) + ".";
+            if (!made.leftOut.isEmpty())
+                text += QString("\n%1 left out, listed in timelapse.txt. The first: %2").arg(made.leftOut.size()).arg(made.leftOut.front());
+            statusLabel_->setText(text);
+        }, Qt::QueuedConnection);
+    });
 }
 
 void ResharpenDialog::onApplyAll()

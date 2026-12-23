@@ -152,6 +152,7 @@ void useSynthetic(MainWindow& window)
 #include "ui/clip_viewer_dialog.h"
 #include "ui/widgets/clip_timeline.h"
 #include "timelapse/processing_record.h"
+#include "timelapse/timelapse_session.h"
 #include "timelapse/timelapse_settings.h"
 #include "ui/timelapse_panel.h"
 
@@ -233,6 +234,8 @@ private slots:
     void outputFolderSafetyAndMigration();
     void timelapsePanelAndResharpenWorkflow();
     void rawSerNeedsConfirmationAndIsNotRemembered();
+    void burstTilesAreForTheMoonAndCanRunWithTheTransitWatch();
+    void stacksAreRebuiltFromRawSerInTheWindow();
     void closingDuringTimelapseWaitsForTheCaptureLog();
     void userManualAndStartupTipsWorkflow();
     void recreateFolderWhilePreviewRunningAndWheelGuard();
@@ -4479,6 +4482,99 @@ void UiTest::rawSerNeedsConfirmationAndIsNotRemembered()
     // A new run starts with it off again, even though it was left on.
     TimelapsePanel again;
     QVERIFY(!again.findChild<QCheckBox*>("timelapseSaveSer")->isChecked());
+}
+
+// Feature-96: off at first, remembered, only for the Moon, and never in the way
+// of the transit watch, whose lost time is explained.
+void UiTest::burstTilesAreForTheMoonAndCanRunWithTheTransitWatch()
+{
+    {
+        TimelapsePanel panel;
+        panel.setTransitOptions(true, true, true, true);
+        auto* tiles = panel.findChild<QCheckBox*>("timelapseAlignTiles");
+        auto* transits = panel.findChild<QCheckBox*>("timelapseWatchTransits");
+        auto* preset = panel.findChild<QComboBox*>("timelapsePreset");
+        QVERIFY(tiles && transits && preset);
+        QVERIFY(!tiles->isChecked() && !panel.settings().alignTiles);
+        tiles->click();
+        transits->click();
+        const TimelapseSettings both = panel.settings();
+        QVERIFY(both.alignTiles && both.watchTransits && both.valid());
+        const QString warning = "Transit watching pauses during burst capture and stacking. Aligning tiles can take longer and "
+            "leave less time to watch for transits.";
+        const auto labels = panel.findChildren<QLabel*>();
+        QVERIFY(std::any_of(labels.begin(), labels.end(), [&](const QLabel* label) { return !label->isHidden() && label->text().contains(warning); }));
+        QVERIFY(tiles->toolTip().contains(warning));
+        preset->setCurrentIndex(preset->findData(static_cast<int>(TimelapsePreset::Planet)));
+        QVERIFY(tiles->isHidden() && !panel.settings().alignTiles && panel.settings().valid());
+        preset->setCurrentIndex(preset->findData(static_cast<int>(TimelapsePreset::Moon)));
+        QVERIFY(!tiles->isHidden() && panel.settings().alignTiles);
+        TimelapseStatus status;
+        status.active = true;
+        status.stacksCompleted = 3;
+        status.lastBurstAlignment = "one shift per frame (not enough time before the next burst)";
+        panel.updateStatus(status);
+        QVERIFY(std::any_of(labels.begin(), labels.end(), [&](const QLabel* label) { return label->text().contains(status.lastBurstAlignment); }));
+    }
+    TimelapsePanel again;
+    QVERIFY(again.findChild<QCheckBox*>("timelapseAlignTiles")->isChecked());
+}
+
+// Feature-96: Rebuild stacks from raw SER opens the new stacks and leaves the old.
+void UiTest::stacksAreRebuiltFromRawSerInTheWindow()
+{
+    QTemporaryDir tmp;
+    QObject context;
+    TimelapseSession::Config cfg;
+    cfg.timelapsesRoot = tmp.path();
+    cfg.settings = defaultTimelapseSettings(TimelapsePreset::Moon);
+    cfg.settings.keepPercent = 100;
+    cfg.settings.saveRawSer = true;
+    cfg.stream.playback = "window.ser";
+    TimelapseSession session(&context, cfg);
+    for (int i = 0; i < 6; ++i)
+    {
+        auto frame = std::make_shared<Frame>();
+        frame->width = 240;
+        frame->height = 200;
+        frame->frameIndex = static_cast<uint64_t>(i);
+        frame->timestamp = std::chrono::sys_days{std::chrono::year{2026} / 12 / 16} + std::chrono::milliseconds(100 * i);
+        frame->data.resize(240 * 200);
+        for (int y = 0; y < 200; ++y)
+            for (int x = 0; x < 240; ++x)
+                frame->data[static_cast<size_t>(y) * 240 + x] = static_cast<uint8_t>(120 + 40 * std::sin((x + i) / 6.0) + 40 * std::cos((y - x / 3.0) / 7.0));
+        session.onFrame(frame);
+    }
+    session.stop("done");
+    session.waitFinished();
+    QCOMPARE(session.status().stacksCompleted, 1);
+
+    ResharpenDialog dlg(tmp.path(), session.sessionDir());
+    dlg.show();
+    auto* rebuild = dlg.findChild<QPushButton*>("resharpenRebuildRaw");
+    auto* folder = dlg.findChild<QLabel*>("resharpenSessionLabel");
+    QVERIFY(rebuild && rebuild->isEnabled());
+    const auto answer = [&](const QString& button) {
+        QTimer::singleShot(200, &dlg, [button] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            QVERIFY(box && box->objectName() == "resharpenRebuildPrompt");
+            for (QAbstractButton* b : box->buttons())
+                if (b->text().remove('&') == button) { b->click(); return; }
+            box->reject();
+            QFAIL("no such button");
+        });
+        rebuild->click();
+    };
+    answer("Cancel");
+    QCOMPARE(QDir(tmp.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 1);
+    answer("Align tiles in each burst");
+    const QString expected = QFileInfo(session.sessionDir()).fileName() + "_rebuilt_tiles";
+    QTRY_VERIFY_WITH_TIMEOUT(folder->text().endsWith(expected), 20000);
+    QCOMPARE(dlg.findChild<QComboBox*>("resharpenStackCombo")->count(), 1);
+    QVERIFY(!rebuild->isEnabled() && rebuild->toolTip().contains("no raw recordings"));
+    const QString status = dlg.findChild<QLabel*>("resharpenStatus")->text();
+    QVERIFY2(status.contains("1 stack rebuilt, 1 of them with tiles"), qPrintable(status));
+    QCOMPARE(QDir(session.sessionDir() + "/raw").entryList({"*.ser"}).size(), 1);
 }
 
 void UiTest::closingDuringTimelapseWaitsForTheCaptureLog()

@@ -11,7 +11,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 remains, before the next release. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
-| Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
+| Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | [Built](#built-parts-a-b-and-c-23-december-2026), waiting for the observer's comparison and the starting values for sharpening. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 to 4 are done: a normal night with seven simulated stations and a real server, and a night on which much goes wrong, checked from the camera to the report. Six faults were found and fixed. Step 5 (real recordings) follows. |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
@@ -1180,9 +1180,9 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 4. Follow the choice for question 4 once decided. For Part B, record the missing burst information, compare rebuilt and live stacks, time the full pauses and force overload before revisiting either default.
 5. Review sharpening starting values on the new stacks with the observer.
 
-### Built so far: Parts A and C (23 December 2026)
+### Built: Parts A, B and C (23 December 2026)
 
-Steps 1 to 3 of the order above are done, and the missing records of step 4. Part B (tiles inside bursts and **Rebuild stacks from raw SER**) follows separately.
+Steps 1 to 4 of the order above are done. What is left is the observer's own comparison and the starting values for sharpening.
 
 **Measured with the program's own code** (`SeleneWatchProbe tile-stacks` and `tile-burst`). Shake is the RMS distance of a place from its own median over five stacks, at places whose squares share no pixels with the points used for the correction.
 
@@ -1200,15 +1200,15 @@ Session `20261216-184356-436`, 114 stacks, reference 43:
 - **Whole image, multi-point** gives the same numbers as before the change (0.374, crop 0.339).
 - Squares of 32 px instead of 40 px were not better on the stacks (0.19 px), and points every 64 px were worse than the saved stacks (0.52 px and more). In the bursts, points every 16 px were only slightly better than every 24 px.
 
-Bursts, first 450 frames, sharpest 25%, gain in fine detail against today's shift from the anchor box (offline only, Part B is not built):
+Bursts, first 450 frames, sharpest 25%, gain in fine detail against today's shift from the anchor box, with the program's own burst code:
 
 | Recording | Whole-frame shift | Tiles every 24 px | Inside the anchor box |
 | --- | ---: | ---: | ---: |
-| `20261216-153828-565` | +5% | +30% | +31% |
-| `20261216-154430-097` | +6% | +36% | +16% |
+| `20261216-153828-565` | +5% | +30% | +30% |
+| `20261216-154430-097` | +6% | +37% | +17% |
 | `20261216-184037-867` | +9% | +36% | +11% |
 
-These were measured with three smoothing passes. A fourth, added since, gave 36.4% instead of 35.6% on the third recording and has not been run on the other two. Noise fell in all three.
+Noise fell in all three. The usable area is within a few pixels of today's. No seams, doubled edges or bent limb were seen in the first and the third stack, compared side by side with today's.
 
 **Decided by these measurements:**
 
@@ -1218,9 +1218,32 @@ These were measured with three smoothing passes. A fourth, added since, gave 36.
 - **Automatic points** stand on an even grid over the lit ground and do not look for contrast. On this session the grid leaves out most of the dim strip beside the terminator, where shadows creep.
 - **Precedence of the two density controls (1C).** Points are never closer than the spacing and never more than the number. If the spacing gives too many, it is widened evenly until they fit. With only a number, the spacing follows from it.
 
+**Part B as built:**
+
+- `stackBurst` measures every kept frame against the mean of the sharpest quarter, taken without the darkest and brightest value of every pixel, so that a bird leaves no ghost in it. The mean and the clipping pass then read the original pixels through one map per frame. Starting from the anchor's shift was as good as starting from a whole-frame shift, so a burst that gives up tiles is exactly today's stack.
+- The movement that all frames share at a place is taken out. It is the bending of the reference itself, and the stack gets the average shape of the burst.
+- **A bird** (point 10): its squares look unlike the same squares in the other frames. They and the squares around them take no part. A dark bird crossing still ground in every frame moved that ground by at most 0.02 px with 5, 6 and 113 frames. A frame with fewer than half of its points usable keeps one shift.
+- **Time and memory** (points 11 and 12): the working memory is reserved from the session's budget. Before every frame the worker checks that it will be free for the next burst, with a fifth of the time to spare. Otherwise the burst keeps one shift per frame, and the panel and the log say why.
+- **Rebuild stacks from raw SER** (point 9) uses all saved frames, the areas in `timelapse.txt` and the times of the saved stacks, and writes a new session folder. Missing or incomplete recordings are left out and listed. Sessions without the new records are refused. Rebuilt and live stacks were identical in every pixel, for a synthetic session with one shift per frame, a skipped period and a colour crop with an odd corner, and for four real bursts with tiles.
+
+**Capture with the transit watch on**, a 1280 × 960 recording played forward and back at its own speed (`SeleneWatchProbe tile-capture`), a burst of 15 s every 60 s:
+
+| | One shift per frame, 8 minutes | Tiles, 60 minutes |
+| --- | ---: | ---: |
+| Frames received | 14,266 (29.7 a second) | 107,691 (29.9 a second) |
+| Frames in each burst | 448 or 449 | 448 or 449 |
+| Bursts stacked | 8 | 57, all with tiles |
+| Processing, median and longest | 1.9 s, 2.1 s | 5.1 s, 5.9 s |
+| Pause of the transit watch, median | 17.0 s | 20.1 s |
+
+- So tiles cost the transit watch about 3 s in every minute, or 3 minutes in an hour.
+- In the hour, three bursts were skipped because a crossing clip was still being saved when they were due. That is the existing rule and not the stacking. The clips came just as often without tiles; they were not examined further.
+- **Forced overload**, a burst every 20 s: all 10 bursts kept one shift per frame, said so, and none was skipped.
+- Not measured: a run at a real telescope, raw saving on and off over an hour, and larger pictures.
+
 **Open for the maintainer:** which stack is the reference by default. It is still the sharpest clear stack, which was number 43 of 114 here, near the middle.
 
-**Review points settled:** 1 (offline comparison), 2 (both density controls, bounded search), 4 (valid area carried from the burst into the FITS header and through every step), 5 (a rebuilt video keeps the choices made by hand and has no black edge), 6 (crop), 7 (one set of choices for preview, export and record), 8 (zones and points only on the reference, asked before clearing), and from 9 the records: `crop_roi`, `lock_region`, `period` and `raw_ser` in `timelapse.txt`. From 12, the manual no longer says that the transit watch continues while stacking.
+**Review points settled:** 1 (offline comparison), 2 (both density controls, bounded search), 4 (valid area carried from the burst into the FITS header and through every step), 5 (a rebuilt video keeps the choices made by hand and has no black edge), 6 (crop), 7 (one set of choices for preview, export and record), 8 (zones and points only on the reference, asked before clearing), and from 9 the records: `crop_roi`, `lock_region`, `period` and `raw_ser` in `timelapse.txt`. Part B settled the rest of 9, and 10, 11 and 12; the manual no longer says that the transit watch continues while stacking.
 
 **Limits found:**
 
@@ -1228,7 +1251,7 @@ These were measured with three smoothing passes. A fourth, added since, gave 36.
 - The interpolation (Lanczos, also used by the earlier methods) places detail up to about 0.05 px off by itself.
 - An export crop of 150 px holds too few separate places to report its shake. The program says so.
 
-**Still to do in Parts A and C:** the observer compares old and new animations of this session, whole frame and small crop, and tries zones and hand-placed points on its creeping shadows.
+**Still to do:** the starting values of the sharpening are reviewed with the observer, because sharper stacks need less. The observer compares old and new animations of this session, whole frame and small crop, and tries zones and hand-placed points on its creeping shadows.
 
 ---
 

@@ -147,6 +147,15 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
         "one night. Turning it on asks for confirmation, and it is off again each time SeleneWatch starts.");
     form->addRow(saveRawSer_);
 
+    alignTiles_ = new QCheckBox("Align tiles in each burst", body);
+    alignTiles_->setObjectName("timelapseAlignTiles");
+    alignTiles_->setToolTip("Sharper Moon stacks: the air bends every part of a frame differently, so each part is put in place by "
+        "itself before the frames are averaged. Stacking takes longer. When there is not enough time before the next "
+        "burst, that burst uses one shift for the whole frame, and the log says so.\n\n"
+        "Transit watching pauses during burst capture and stacking. Aligning tiles can take longer and leave less time to "
+        "watch for transits.");
+    form->addRow(alignTiles_);
+
     watchTransits_ = new QCheckBox("Also watch for transits", body);
     watchTransits_->setObjectName("timelapseWatchTransits");
     watchTransits_->setToolTip("Watch for crossings between time-lapse bursts and save triggered clips in native SER. Watching pauses during burst capture and stacking.");
@@ -278,10 +287,11 @@ TimelapsePanel::TimelapsePanel(QWidget* parent) : QWidget(parent)
     connect(saveRawSer_, &QCheckBox::clicked, this, [this](bool checked) {
         if (checked && !confirmRawSer()) saveRawSer_->setChecked(false);
     });
-    connect(watchTransits_, &QCheckBox::toggled, this, [this] {
-        if (!updating_) saveToQSettings();
-        updateTransitControls();
-    });
+    for (QCheckBox* option : {watchTransits_, alignTiles_})
+        connect(option, &QCheckBox::toggled, this, [this] {
+            if (!updating_) saveToQSettings();
+            updateTransitControls();
+        });
     connect(configureTransits_, &QPushButton::clicked, this, &TimelapsePanel::configureTransitsRequested);
 
     connect(selectAnchor_, &QToolButton::toggled, this, &TimelapsePanel::anchorSelectionChanged);
@@ -332,6 +342,7 @@ TimelapseSettings TimelapsePanel::settings() const
     s.targetStacks = targetStacks_->value();
     s.saveRawSer = saveRawSer_->isChecked();
     s.watchTransits = moonWatch_ && !fixedCamera && watchTransits_->isChecked();
+    s.alignTiles = preset == TimelapsePreset::Moon && alignTiles_->isChecked();
     return s;
 }
 
@@ -349,6 +360,7 @@ void TimelapsePanel::setSettings(const TimelapseSettings& s)
     targetStacks_->setValue(s.targetStacks);
     saveRawSer_->setChecked(s.saveRawSer);
     watchTransits_->setChecked(s.watchTransits);
+    alignTiles_->setChecked(s.alignTiles);
     updating_ = false;
     updateTransitControls();
     updateEstimates();
@@ -376,7 +388,11 @@ void TimelapsePanel::updateTransitControls()
     const QString watchText = transitSettingsSaved_
         ? QString("Between bursts: saved shadows watch (%1).").arg(transitStabilized_ ? "stabilized" : "unstabilized")
         : QString("Between bursts: default shadows watch (%1).").arg(transitStabilized_ ? "stabilized" : "unstabilized");
-    transitHelp_->setText(stackingText + " " + watchText + " Watching pauses during bursts and stacking.");
+    const bool moon = selectedPreset() == TimelapsePreset::Moon;
+    alignTiles_->setVisible(moon);
+    transitHelp_->setText(stackingText + " " + watchText + (moon && alignTiles_->isChecked()
+        ? " Transit watching pauses during burst capture and stacking. Aligning tiles can take longer and leave less time to watch for transits."
+        : " Watching pauses during bursts and stacking."));
     configureTransits_->setVisible(selected);
     configureTransits_->setEnabled(transitEditable_);
 }
@@ -400,7 +416,7 @@ void TimelapsePanel::setStreamInfo(bool running, bool monitoring, bool recording
     const bool busy = timeLapsing_ || finalizing;
     const bool editable = !busy;
     for (QWidget* w : std::initializer_list<QWidget*>{preset_, interval_, window_, keepPercent_, maxFrames_,
-             stopKind_, targetStacks_, saveRawSer_})
+             stopKind_, targetStacks_, saveRawSer_, alignTiles_})
     {
         w->setEnabled(editable);
     }
@@ -587,7 +603,8 @@ void TimelapsePanel::updateStatus(const TimelapseStatus& s)
         statsLabel_->setText(QString("Stacks: %1 (skipped: %2) · Last: %3/%4 frames · Q=%5 · Shift (%6, %7) px, %8° · %9 s")
             .arg(s.stacksCompleted).arg(s.periodsSkipped).arg(s.lastKeptFrames).arg(s.lastCapturedFrames)
             .arg(s.lastQuality, 0, 'g', 3).arg(s.lastShiftX, 0, 'f', 1).arg(s.lastShiftY, 0, 'f', 1)
-            .arg(s.lastRotationDeg, 0, 'f', 2).arg(s.lastProcessingSeconds, 0, 'f', 1));
+            .arg(s.lastRotationDeg, 0, 'f', 2).arg(s.lastProcessingSeconds, 0, 'f', 1)
+            + (s.lastBurstAlignment.isEmpty() ? QString() : " · Burst: " + s.lastBurstAlignment));
     }
 
     if (!s.warningText.isEmpty())
@@ -660,6 +677,7 @@ void TimelapsePanel::loadFromQSettings()
     // saved choice is dropped).
     saveRawSer_->setChecked(false);
     watchTransits_->setChecked(saved.value("watchTransits", false).toBool());
+    alignTiles_->setChecked(saved.value("alignTiles", false).toBool());
     saved.remove("saveRawSer");
     saved.endGroup();
     updating_ = false;
@@ -676,6 +694,7 @@ void TimelapsePanel::saveToQSettings() const
     saved.setValue("stopKind", stopKind_->currentData().toInt());
     saved.setValue("targetStacks", targetStacks_->value());
     saved.setValue("watchTransits", watchTransits_->isChecked());
+    saved.setValue("alignTiles", alignTiles_->isChecked());
     if (selectedPreset() == TimelapsePreset::FixedCamera) saved.beginGroup("fixedCamera");
     saved.setValue("interval", interval_->value());
     saved.setValue("window", window_->value());

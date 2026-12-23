@@ -109,6 +109,7 @@ private:
 
     QCheckBox* saveRawSer_{nullptr};
     QCheckBox* watchTransits_{nullptr};
+    QCheckBox* alignTiles_{nullptr};
     QLabel* transitHelp_{nullptr};
     QPushButton* configureTransits_{nullptr};
     QLabel* estimateLabel_{nullptr};

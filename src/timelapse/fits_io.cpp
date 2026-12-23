@@ -128,6 +128,9 @@ void readMetadataKeys(fitsfile* fptr, FitsMetadata& m)
     if (readDoubleKey(fptr, "VALIDX", x) && readDoubleKey(fptr, "VALIDY", y)
         && readDoubleKey(fptr, "VALIDW", w) && readDoubleKey(fptr, "VALIDH", h) && w >= 1 && h >= 1)
         m.validArea = QRect(static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h));
+    m.burstAlignment = readStrKey(fptr, "BURSTALN");
+    double burstPoints = 0;
+    if (readDoubleKey(fptr, "BURSTPTS", burstPoints)) m.burstPoints = static_cast<int>(burstPoints);
     m.sharpeningProfile = readStrKey(fptr, "SHARPPRO");
     if (m.sharpeningProfile.empty()) m.sharpeningProfile = "none";
     (void)readDoubleKey(fptr, "RAWSCALE", m.rawMaxAdu);
@@ -280,6 +283,10 @@ bool writeFitsFloat(const QString& path, const FitsImage& image, QString& error)
         writeLongKey(fptr, "VALIDW", m.validArea->width(), "Valid area: width", status);
         writeLongKey(fptr, "VALIDH", m.validArea->height(), "Valid area: height", status);
     }
+    if (!m.burstAlignment.empty())
+        writeStrKey(fptr, "BURSTALN", m.burstAlignment, "How the frames of the burst were aligned", status);
+    if (m.burstPoints > 0)
+        writeLongKey(fptr, "BURSTPTS", m.burstPoints, "Alignment points inside the burst", status);
     writeStrKey(fptr, "SHARPPRO", m.sharpeningProfile, "Sharpening profile applied", status);
     writeDoubleKey(fptr, "RAWSCALE", m.rawMaxAdu, "Native full-scale ADU corresponding to 1.0", status);
 

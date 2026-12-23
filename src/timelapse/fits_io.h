@@ -35,6 +35,11 @@ struct FitsMetadata
     // The rectangle without black or made-up borders. Unknown in stacks saved
     // before Feature-96, which have only their shift and rotation.
     std::optional<QRect> validArea;
+    // Feature-96: how the frames of the burst were put onto each other ("tiles",
+    // "single shift", "fixed"), and how many points the tiles had. Empty in
+    // stacks saved before.
+    std::string burstAlignment;
+    int burstPoints{0};
     std::string sharpeningProfile{"none"};
     std::string softwareVersion;
     double rawMaxAdu{255.0};

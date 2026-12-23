@@ -245,6 +245,7 @@ struct TimelapseSettings
     int targetStacks{60};
     bool saveRawSer{false};
     bool watchTransits{false};
+    bool alignTiles{false}; // Moon only: every part of a frame by itself inside a burst
     [[nodiscard]] bool valid() const;
 };
 

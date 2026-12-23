@@ -71,6 +71,8 @@ private:
     [[nodiscard]] VideoToneSettings currentTone() const;
     void setControlsFromSettings(const SharpeningSettings& sharp, const VideoToneSettings& tone);
     void onApplyAll();
+    // Feature-96: new stacks from the raw recordings, into a folder of their own.
+    void rebuildFromRaw();
     void cancelPendingExport();
     void setBusy(bool busy);
     void syncPreviewView(PreviewWidget* target, bool fitToWindow, double zoom, QPointF pan);
@@ -368,5 +370,7 @@ private:
     std::jthread probeWorker_;
 
     std::atomic<bool> cancelFlag_{false};
+    QPushButton* rebuildRawBtn_{nullptr};
+    bool canRebuildRaw_{false};
     std::jthread worker_;
 };
