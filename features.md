@@ -956,6 +956,102 @@ These controls serve both **Whole image, multi-point** and **Tile alignment**.
 - Whole image, multi-point with unchanged settings gives the same result as before.
 - The observer compares old and new animations of this session, whole frame and small crop, side by side.
 
+### Second review (23 December 2026)
+
+*Specification-only review from reading Feature-96 and the current code under `src/timelapse/`, `src/session/` and `src/ui/`. No prototype scripts or real SER/FITS recordings were run. These findings build on the earlier 23 December inline review without repeating it; code references below are under `src/`.*
+
+#### 1. Between-stack tile alignment and Process time-lapse (Part A)
+
+##### 1.1 Crescent and quarter-Moon stacks lose their black-border validity mask
+
+- **When it happens.** Any lunar time-lapse where more than 35% of the frame is dark sky or unlit hemisphere (thin crescents, quarter Moons or wide framing)—a common lunar shadow setup.
+- **What happens.** Capture-time `alignStackToReference()` fills rotated and shifted borders with exact zero (`BORDER_CONSTANT`, `timelapse/stack_processor.cpp:801`). When Part A reloads those stacks, `buildSourceValidMask()` gives up whenever `zeroCount > 0.35 * total` and returns **all valid** (`timelapse/stack_processor.cpp:750–780`). `selectAutoPoints()` (`timelapse/stack_processor.cpp:1320`) can then place tiles across the sharp artificial warp edge, Lanczos-4 tile remapping pulls zero-border ringing into lit terrain, and `validOverlap` reports the whole frame instead of the true common overlap, leaving black wedges in cropped exports.
+- **How to reproduce it.** From reading the code (`timelapse/stack_processor.cpp:759–760, 801, 1320`). Take a quarter-Moon FITS stack with more than 35% zero sky or shadow and rotate it by 2°; `buildSourceValidMask()` marks every border pixel valid.
+- **Fix.** Stop relying on zero-pixel flood fill alone when dark sky is present. Derive each stack's valid source polygon from its recorded `SHIFTX`/`SHIFTY`/`ROTDEG` (or save explicit border/overlap metadata at capture time), erode by the Lanczos-4 radius before point selection and overlap intersection, and fall back to the zero-mask heuristic only when no transform metadata exists. Afterwards, crescent and quarter-Moon stacks never place tiles on artificial borders or expose black wedges.
+
+##### 1.2 The whole-session alignment pass has no preview responsiveness plan
+
+- **When it happens.** Every time an observer selects **Tile alignment (Moon)** in **Process time-lapse** on a typical 1–3 hour run (60–200 stacks) and changes points, box size, exclusion zones, reference stack or quality-filter overrides.
+- **What happens.** Today `ResharpenDialog::updatePreview()` calls `realignStackToReference()` synchronously on the window's thread for one stack (`ui/resharpen_dialog.cpp:2456–2472`). Part A step 3 requires measuring every stack before warping any (for shadow-drift rejection) and invalidating that session solution on any point, zone, reference or kept-stack change. Reading 100+ FITS files and matching hundreds of tiles takes many seconds; triggering it on every edit would freeze the dialog or queue repeated multi-second stalls on every click or quality-threshold drag.
+- **How to reproduce it.** From reading the code and specification (`ui/resharpen_dialog.cpp:2456–2472`, Part A step 3).
+- **Fix.** Run the session-wide measurement pass on a cancellable background worker with visible progress, and keep live editing fast by either showing a single-pair preview until the observer clicks **Measure session** (running it automatically at export if stale) or debouncing clearly after edits complete. Reuse the cached session solution across preview and export. Afterwards, editing controls stays responsive on multi-hour runs.
+
+##### 1.3 **Steady the crop** clashes with the single-pass FITS → video pipeline
+
+- **When it happens.** Whenever an observer draws an export crop, keeps **Steady the crop** on, and exports a cropped GIF alongside a full-frame MP4/SER or saved aligned FITS (`cropGifOnly` defaults to `true`, `timelapse/timelapse_settings.h:204`).
+- **What happens.** `resharpenTimelapseSession()` aligns and sharpens each stack once into `sharpened/<name>.fits`, and `exportTimelapseFromFits()` takes only an integer crop from those already-sharpened files (`timelapse/video_exporter.cpp:440–465, 702–756`). Adding a separate sub-pixel crop-only shift means either resampling already-sharpened pixels a fourth time during encoding (softening the crop and adding halo ringing) or running a second remap-and-sharpen pass per stack solely for the cropped export. Meanwhile, *What was measured* never tested the 150 px crop *after tile alignment*—only saved stacks (0.19 px), whole-frame rigid (0.27 px) and crop-only shift (0.17 px).
+- **How to reproduce it.** From reading the code and specification (`timelapse/video_exporter.cpp:440–465, 702–756`).
+- **Fix.**
+  - **Direct fix:** When a cropped export needs a distinct sub-pixel shift, remap and sharpen only the padded crop ROI from the unsharpened source stack rather than resampling the sharpened full-frame FITS.
+  - **Simpler alternative (measure first in the Step 1 probe):** Measure the 150 px crop's shake after Part A's tile alignment alone (with dense tiles covering the crop). If tile alignment already reaches about 0.13–0.17 px inside the crop, drop **Steady the crop**. *What the observer loses:* no separate crop-only sub-pixel post-shift. *What becomes simpler:* one remap-and-sharpen pipeline in `timelapse/video_exporter.cpp`, no divergence between cropped GIF and full-frame MP4/FITS, no shifted-crop boundary failure cases and one fewer control in **Process time-lapse**.
+
+##### 1.4 Stretch and skew (affine) in Part A step 1 duplicates what the tile field already handles
+
+- **When it happens.** On a thin crescent or half-Moon where points cluster on one side, or whenever **Correct rotation** is off.
+- **What happens.** Adding a 6-parameter affine fit before tiles requires extra bounds, spatial-spread checks, held-out acceptance checks and skew constraints when **Correct rotation** is off, and extrapolates linearly across dark sky and the unlit limb. Yet over two hours the whole-frame non-rigid drift was only 1.35 px median—smaller than the 2–3.5 px distortion the smooth tile field already removes inside a burst.
+- **How to reproduce it.** From reading the specification (Part A step 1 and Decision 4).
+- **Fix.**
+  - **Direct fix:** Add a bounded, spread-checked affine stage with fallback to rigid, constrained so skew cannot reintroduce rotation when **Correct rotation** is off.
+  - **Simpler alternative (measure in the Step 1 probe):** Keep step 1 strictly rigid (shift + rotation) and let step 2's smooth tile field absorb the ~1.35 px libration/refraction drift where terrain exists, fading safely to rigid on dark or featureless ground. Compare rigid + tiles against affine + tiles in the Step 1 probe. Shadow protection in step 3 still works because neighbouring terrain points share almost identical libration drift. *What the observer loses:* at most ~0.1–0.2 px residual across very large, completely featureless maria on multi-hour sessions. *What becomes simpler:* removes affine fitting, spread/conditioning heuristics, no-rotation skew math and Decision 4—one rigid pre-fit shared across both modes.
+
+#### 2. Burst tile stacking, capture overhead and raw SER rebuild (Part B)
+
+##### 2.1 `stackBurst` decodes, debayers and warps every kept frame twice, capture warps the stack again, and OpenCV buffers bypass `MemoryBudget`
+
+- **When it happens.** Every burst of every Moon time-lapse with 6 or more kept frames (virtually all sessions), with the highest cost on Bayer colour cameras, large sensors or when **Watch for transits** is enabled.
+- **What happens.**
+  1. In `stackBurst()` (`timelapse/stack_processor.cpp:646–711`), Pass 2a decodes, debayers and warps all ~113 kept frames with `INTER_LANCZOS4` to compute the mean and variance, and Pass 2b decodes, debayers and warps all 113 frames a second time (`timelapse/stack_processor.cpp:708`) for sigma clipping. With dense `cv::remap` tile fields, doing 226 full-frame Lanczos-4 remaps and demosaics per burst nearly doubles burst processing time.
+  2. `Session::updateTransitWatch()` pauses transit detection throughout `TimelapseWork::Stacking`, not only `Capturing` (`session/session.cpp:1443–1452`, `timelapse/timelapse_session.cpp:328`), even though stacking runs on `TimelapseSession`'s background worker. Every extra second in `stackBurst()` therefore directly cuts transit-watch time.
+  3. Right after `stackBurst()`, `TimelapseSession` runs `alignStackToReference()` (`timelapse/timelapse_session.cpp:855`), interpolating every stack after stack 1 a second time during capture. Part A step 4 currently understates this when it says stacks on disk were interpolated once. That second warp softens part of the fine detail Part B just gained.
+  4. OpenCV's stacking buffers (`sum`, `sumSq`, `clipSumCh`, `clipWeightCh`, remap maps and demosaiced frames) are not charged to `MemoryBudget` (`timelapse/timelapse_session.cpp:160–175`). That is minor at 1280 × 960 mono (~30 MB), but on a 4K or 16 MP colour camera it adds hundreds of MB outside the RAM ceiling.
+- **How to reproduce it.** From reading the code (`timelapse/stack_processor.cpp:646–711`, `timelapse/timelapse_session.cpp:160–175, 328, 855`, `session/session.cpp:1443–1452`).
+- **Fix.**
+  - Process tile warping and sigma clipping in horizontal bands (or reuse debayered luminance for matching and warp each band once across kept frames) so each kept frame is remapped once instead of twice while keeping working RAM small, and reserve/check working memory against `MemoryBudget` before starting tile mode.
+  - Check whether `Session::updateTransitWatch()` actually needs to pause during `TimelapseWork::Stacking` on a multi-core machine; resuming transit detection as soon as `Capturing` finishes would prevent slower burst stacking from reducing transit coverage.
+  - Correct the note in Part A step 4 (two capture-time interpolations today) and decide in Part B whether to compose the session rigid alignment into the burst remap when possible so capture interpolates each frame only once.
+
+##### 2.2 **Rebuild stacks from raw SER** lacks the metadata it needs in `timelapse.txt` and faces mismatched file numbering
+
+- **When it happens.** Whenever an observer runs **Rebuild stacks from raw SER** on a session that used a capture **Region** / **Crop to lock**, relied on the guiding lock box as its alignment ROI without a lunar anchor, or skipped any period.
+- **What happens.**
+  1. `writeRawSer()` saves full uncropped frames (`rawFullFrame`, `timelapse/timelapse_session.cpp:181–208, 975–1010`), while `writeMetadataLog()` (`timelapse/timelapse_session.cpp:1084–1138`) writes neither `effectiveCropRoi_` (`region`/`cropToLock`, `timelapse/timelapse_session.cpp:104–116`) nor `config_.lockRegion` (the fallback `alignRoi` at `timelapse/timelapse_session.cpp:791–797`) into `timelapse.txt`.
+  2. FITS files in `stacks/` are numbered sequentially by `stackIdx` (`1, 2, 3…`, `timelapse/timelapse_session.cpp:922`), whereas raw SER files in `raw/` are numbered by `job.periodIndex + 1` (`timelapse/timelapse_session.cpp:995`), and `timelapse.txt` records neither `period=` nor `raw_ser=`. After any skipped period, `stacks/0005_*.fits` corresponds to `raw/0006_*.ser`, not `0005`.
+- **How to reproduce it.** From reading the code (`timelapse/timelapse_session.cpp:104–116, 181–208, 791–797, 922, 975–1010, 1084–1138`).
+- **Fix.**
+  - **Direct fix:** Start writing `crop_roi:`, `lock_region:` and per-stack `period=` and `raw_ser=` into `timelapse.txt`. For older raw-SER sessions lacking those fields, match by capture timestamp and default cleanly to the full frame with a clear note. Also avoid double-interpolation by either leaving between-stack alignment to Part A or composing it into the burst remap.
+  - **Simpler alternative:** Keep raw SER rebuilding in the `tools/` probe while validating Part B, and add **Rebuild stacks from raw SER** to **Process time-lapse** only once Part B is proven and new sessions carry the complete `timelapse.txt` metadata. *What the observer loses:* rebuilding older raw-SER runs uses a command-line probe initially rather than a button in **Process time-lapse**. *What becomes simpler:* avoids adding a second session-generation workflow and legacy-matching heuristics inside `ResharpenDialog`.
+
+#### 3. Alignment points and UI design (Part C and Decision 3)
+
+##### 3.1 Replacing **Point spacing** with **Number of points** breaks consistency across sensors, phases and saved profiles
+
+- **When it happens.** Any time an observer switches between sensors (1280 × 960 vs 4K), images a thin crescent vs a full Moon, or opens a profile saved with Feature-91's `autoPointSpacing`.
+- **What happens.** A target count such as "500 points" yields ~48 px spacing on a 1280 × 960 full Moon, ~145 px spacing on a 4K full Moon and only ~75 actual points on a crescent covering 15% of the frame—leaving observers wondering why "500" produced "75", breaking direct mapping to saved Feature-91 profiles and still forcing Part B to specify tile pitch separately.
+- **How to reproduce it.** From reading `selectAutoPoints()` (`timelapse/stack_processor.cpp:1345–1357`), Part C and Decision 3.
+- **Fix (simpler than the proposal).** Keep **Point spacing (px)** (`Auto`, or pixel pitch such as 32 / 48 / 64 px), lift the `kMaxCells = 120` cap for **Tile alignment** (keeping a safety cap of 2,000 points and preserving 120 only for unchanged **Whole image, multi-point** profiles), and show "Found N points" in the preview. *What the observer loses:* cannot type a target point count directly. *What becomes simpler:* one physical parameter (tile pitch in pixels) shared across Part A, Part B and Feature-91 profiles, with no confusing count mismatch on crescents and no profile migration path.
+
+##### 3.2 Per-point manual editing (up to 2,000 points) adds major UI complexity for a problem Part A aims to solve automatically
+
+- **When it happens.** Whenever an observer edits points, changes the reference stack, resizes boxes, hovers over dense grids or saves/reloads manual selections inside `ResharpenDialog`.
+- **What happens.** Part C asks for a full interactive point editor: click-to-add, click-to-remove, Undo stack, **Clear all** vs **Back to automatic** (persisted distinctly so an empty manual selection stays empty), per-point status colouring and hover reasons over up to 2,000 boxes, Before/After coordinate switching, reference-change confirmation and a separate no-fallback rule for edited points. Yet manual point placement was mainly needed because today's rigid ~15-point finder is fooled by shadows—which Part A's dense grid + neighbour outlier rejection + session-wide shadow-drift rejection is specifically built to solve automatically.
+- **How to reproduce it.** From reading Part C and `ui/resharpen_dialog.cpp:2706–2735`.
+- **Fix.**
+  - **Direct fix:** Implement Part C as specified, keeping the point/zone model, validation and hit-testing in a dedicated testable core helper under `src/timelapse/` rather than embedding more state inside `ResharpenDialog`.
+  - **Simpler alternative (recommended to evaluate after Part A):** Ship Part A with automatic points and multiple removable exclusion zones (plus status markers and hover reasons for low-detail and shadow-rejected points), and defer per-point add/remove/undo editing unless real sessions after Part A show cases that exclusion zones cannot handle. *What the observer loses:* cannot hand-place or delete individual points one by one. *What becomes simpler:* removes the interactive point editor, Undo stack, Clear-all-vs-Auto persistence, Before-preview reference switching for clicks, reference-change prompts and the manual-only no-fallback branch.
+
+#### Cases checked and left out
+
+- **Per-channel colour tile warping (atmospheric dispersion):** left out; measuring on luminance and warping R, G and B together avoids tripling work and destabilizing colour balance.
+- **Sub-8 px rectangles or more than 2,000 manual points:** left out; already bounded by the 8 px floor in `selectAutoPoints()` (`timelapse/stack_processor.cpp:1307`) and the 2,000 cap.
+
+#### Suggested order of work
+
+1. **Step 1 probe in `tools/`:** reproduce the prototype's numbers on `20261216-184356-436` and the three SERs, and settle three decisions before writing UI or session code: rigid + tiles vs affine + tiles (1.4), 150 px crop shake after tile alignment alone vs with **Steady the crop** (1.3), and single-warp banded `stackBurst` timing and memory vs today's two-pass `stackBurst` (2.1).
+2. **Shared tile core and validity mask fix (1.1):** handle crescent and quarter-Moon stacks cleanly from the start.
+3. **Part A in Process time-lapse:** background session-wide measurement pass (1.2), keeping **Point spacing** (3.1) and adding multiple removable exclusion zones.
+4. **Decide on Part C's per-point editor (3.2):** review whether real Part A sessions leave cases that exclusion zones cannot handle.
+5. **Part B and raw SER metadata (2.1, 2.2):** single-warp `stackBurst`, `MemoryBudget` accounting, checking whether transit watch needs to pause during `Stacking`, and writing `crop_roi:`, `lock_region:`, `period=` and `raw_ser=` into `timelapse.txt` before adding any UI **Rebuild stacks from raw SER** flow.
+
 ---
 
 ## Ideas not yet proposed
