@@ -132,3 +132,217 @@ A `supporting_signal` **MUST** pass all four checks: PSF-matched `fitSpot` scori
 ## 6. Conformance Vectors
 
 Both `go test ./server/...` and SeleneWatch's C++ collaboration tests execute the 12 golden vectors in [server/testdata/vectors/v1_conformance.json](../server/testdata/vectors/v1_conformance.json) against [server/openapi.yaml](../server/openapi.yaml).
+
+---
+
+## 7. Example Interactions (Informative)
+
+These diagrams show typical exchanges between the nodes. They are examples: sections 2–5 are the rules.
+
+- Stations never talk to each other directly. Everything goes through the server.
+- Every station and the host keep one `GET /v1/updates?after=<N>` open. A dashed arrow marked **update** is the server's answer to that waiting request. The client handles it and at once asks again with the new `next_cursor`. These repeated requests are not drawn.
+- An accepted message goes to every station, including its sender. The diagrams show only the updates that matter to the example.
+- `notice`, `notice_cancel`, `report` and `check` are sent with `POST /v1/messages`. The two numbers in a `report` are the latitude and longitude in degrees.
+- Only the important fields are shown. Names, times and numbers are made up or taken from the conformance vectors.
+
+### 7.1 Joining a Group
+
+The verification code travels outside the protocol, for example by phone. This is how the host knows who is asking to join.
+
+```mermaid
+sequenceDiagram
+    participant H as Host
+    participant S as Server
+    participant A as Station A
+
+    H->>S: POST /v1/groups {name, closes_utc}
+    S-->>H: 200 {group_id, host_token}
+    H->>S: POST /v1/groups/{id}/invites
+    S-->>H: 200 {invite_code, expires_utc}
+    H-)A: Invite code (outside the protocol)
+
+    A->>S: POST /v1/joins<br/>{invite_code, nickname, site_group, role: "recover"}
+    S-->>A: 200 {join_id, verification_code, pending_token}
+    A-)H: Verification code (outside the protocol)
+    A->>S: GET /v1/join (pending token)
+    S-->>A: 200 {status: "pending"}
+
+    H->>S: GET /v1/groups/{id}/joins
+    S-->>H: 200 {joins: [nickname, role, verification_code, ...]}
+    Note over H: Both codes are the same
+    H->>S: POST /v1/joins/{join_id}/approve<br/>{approved: true, role: "recover"}
+    S-->>H: 200
+
+    A->>S: GET /v1/join (pending token)
+    S-->>A: 200 {status: "approved", station_id, station_token}
+    A->>S: GET /v1/snapshot (station token)
+    S-->>A: 200 {cursor: 41, group, roster, active_notices, events}
+    A->>S: PUT /v1/presence<br/>{status: "monitoring", accepts_notices: true}
+    S-->>A: 200
+
+    loop Until the watch ends
+        A->>S: GET /v1/updates?after=N (first 41, then next_cursor)
+        S-->>A: 200 {updates, next_cursor} at once, or empty after 25 s
+    end
+```
+
+### 7.2 Two Stations Report a Flash, a Third Checks Its Frames
+
+A and B know where they look on the Moon, so they report at once, without a `notice`. C did not detect the flash, but finds it in its own frames.
+
+```mermaid
+sequenceDiagram
+    participant A as Station A<br/>(recover, Athens)
+    participant B as Station B<br/>(compare, Thessaloniki)
+    participant S as Server
+    participant C as Station C<br/>(recover, Patras)
+
+    Note over A,C: Flash on the Moon at 21:32:10.1 UTC
+    A->>S: report {observation_id: "a-1", 12.30, -8.40}
+    Note over S: No event fits: create event 1001
+    S-->>A: 200 {event_id: "1001"}
+    S-->>C: update 42: report from A, event 1001
+    Note over C: Save the frames around the flash now,<br/>before they leave memory (Rules 1 and 7)
+
+    B->>S: report {observation_id: "b-1", 12.31, -8.42}
+    Note over S: Agrees with every report in 1001: join it
+    S-->>B: 200 {event_id: "1001"}
+    S-->>A: update 43: report from B, event 1001
+    S-->>C: update 43: report from B, event 1001
+    Note over A: Reported it itself:<br/>no check (Rule 6)
+
+    Note over C: Wait until the frames after the flash<br/>are in too (Rule 7), then search
+    C->>S: check {event_id: "1001", result: "supporting_signal", ...}
+    S-->>C: 200 {event_id: "1001"}
+    S-->>A: update 44: check from C
+    S-->>B: update 44: check from C
+    Note over A,C: Event 1001: two independent reports and one supporting check.<br/>A check never starts another check.
+```
+
+### 7.3 Early Notice While the Position Is Being Solved
+
+A sees a flash but does not know yet where it is on the Moon. The `notice` asks the partners to keep their frames in the meantime.
+
+```mermaid
+sequenceDiagram
+    participant A as Station A
+    participant S as Server
+    participant C as Station C<br/>(recover)
+
+    Note over A: Possible flash, position not known yet
+    A->>S: notice {observation_id: "a-7", capture_utc, expires_utc}
+    S-->>A: 200 {observation_id: "a-7"}
+    S-->>C: update 51: notice from A
+    Note over C: Save the frames around capture_utc<br/>with the lease (A, a-7)
+    Note over A: Solve the position
+
+    alt Position found
+        A->>S: report {observation_id: "a-7", ...}
+        S-->>A: 200 {event_id: "1002"}
+        S-->>C: update 52: report from A, event 1002
+        Note over C: Search the saved frames:<br/>nothing found
+        C->>S: check {event_id: "1002", result: "checked_negative", ...}
+        S-->>C: 200 {event_id: "1002"}
+        S-->>A: update 53: check from C
+        Note over C: Remove the lease, delete the copy
+    else No position, or not a flash
+        A->>S: notice_cancel {observation_id: "a-7", reason: "solve_failed"}
+        S-->>A: 200 {observation_id: "a-7"}
+        S-->>C: update 52: notice_cancel from A
+        Note over C: Remove the lease, delete the copy
+    else A is not heard from again
+        Note over C: Delete the copy after at most 120 s
+    end
+```
+
+### 7.4 A Report Arrives While the Partner Is Still Solving
+
+B saw the same flash, but A is faster. B waits for its own result, because an independent report is worth more than a check (Rule 3).
+
+```mermaid
+sequenceDiagram
+    participant A as Station A
+    participant S as Server
+    participant B as Station B<br/>(recover)
+
+    Note over A,B: Both detect the same flash
+    B->>S: notice {observation_id: "b-4", ...}
+    S-->>B: 200 {observation_id: "b-4"}
+    Note over B: Solve the position
+    A->>S: report {observation_id: "a-9", ...}
+    S-->>A: 200 {event_id: "1003"}
+    S-->>B: update 62: report from A, event 1003
+    Note over B: Same moment as my own flash:<br/>hold the check back
+
+    alt B finds its position
+        B->>S: report {observation_id: "b-4", ...}
+        S-->>B: 200 {event_id: "1003"}
+        Note over B: Drop the check
+    else B finds no position
+        B->>S: notice_cancel {observation_id: "b-4", reason: "solve_failed"}
+        S-->>B: 200 {observation_id: "b-4"}
+        Note over B: Search my own frames<br/>at A's position
+        B->>S: check {event_id: "1003", result, ...}
+        S-->>B: 200 {event_id: "1003"}
+    end
+```
+
+### 7.5 Reports That Agree Only in Part
+
+This is the vector `nontransitive_clique_and_event_link`. The three reports have the same time, and two of them agree when they are at most 18 km apart. A and B are 10.3 km apart, and so are B and C, but A and C are 20.6 km apart.
+
+```mermaid
+sequenceDiagram
+    participant A as Station A
+    participant B as Station B
+    participant C as Station C
+    participant S as Server
+    participant D as Station D<br/>(recover)
+
+    A->>S: report {observation_id: "a-nt", 0.00, 0.00}
+    S-->>A: 200 {event_id: "1004"}
+    S-->>D: update 71: report from A, event 1004
+    B->>S: report {observation_id: "b-nt", 0.00, 0.34}
+    S-->>B: 200 {event_id: "1004"}
+    S-->>D: update 72: report from B, event 1004
+    D->>S: check {event_id: "1004", ...}
+    S-->>D: 200 {event_id: "1004"}
+
+    C->>S: report {observation_id: "c-nt", 0.00, 0.68}
+    Note over S: Agrees with B but not with A:<br/>create event 1005 and link both events
+    S-->>C: 200 {event_id: "1005", ambiguous: true,<br/>related_event_ids: ["1004"]}
+    S-->>D: update 74: report from C, event 1005, related to 1004
+    S-->>D: update 75: event_link {event_id: "1004",<br/>related_event_ids: ["1005"], ambiguous: true}
+    Note over D: Mark both events as ambiguous.<br/>1004 is already checked:<br/>do not check 1005 (Rule 2)
+```
+
+### 7.6 Lost Connection, Retry and Catching Up
+
+The server stored the report, but A never got the answer. A sends exactly the same message again, and the server counts it once.
+
+```mermaid
+sequenceDiagram
+    participant A as Station A
+    participant S as Server
+
+    A->>S: report {observation_id: "a-12", ...}
+    Note over S: Stored in event 1006, update 81
+    S--xA: 200 {event_id: "1006"} is lost
+    Note over A: Offline. Local recording goes on.<br/>Keep the report, drop old notices (Rule 4).
+
+    A->>S: the identical report again
+    S-->>A: 200 {event_id: "1006"}, no new update
+
+    A->>S: GET /v1/updates?after=80
+    alt The server still has the updates after 80
+        S-->>A: 200 {updates: [81, 82, 83], next_cursor: 83}
+    else They are no longer kept
+        S-->>A: 410 Gone
+        A->>S: GET /v1/snapshot
+        S-->>A: 200 {cursor: 640, roster, active_notices, events}
+        Note over A: Check only events whose frames<br/>still exist here (Rule 5)
+    end
+    A->>S: GET /v1/updates?after=(the new cursor)
+```
+
+The same `observation_id` with a **different** payload gets `409 Conflict` instead.
