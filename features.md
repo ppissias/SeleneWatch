@@ -707,6 +707,8 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 - **Address (`H9b`).** The host chooses from a list: `127.0.0.1`, or one of the other IP addresses of this PC. An address of the PC is also needed to forward a port from the router directly to it. `0.0.0.0` is no longer offered.
 - **Reaching the host from outside (`M6`, tunnel part of `H9c`).** How this is set up is the observer's own matter: a forwarded port, a VPN or a tunnel. SeleneWatch does not care which one it is.
+- **The tunnel button goes.** The **Start Quick Tunnel** button, which starts `cloudflared` when it is installed, is removed with its status line and code. All tunnel problems above go with it, and no Windows job object is needed.
+- **Two instruments at one site (`H8d-coloc`).** One site tag stands for one place, and both instruments use it. Their nicknames tell them apart. The server compares sites as the screen does, ignoring capitals and outer spaces.
 - **Test nodes (rest of `H9c`, `H8e`).** Agreed as proposed: a node listens for the stop signal from its start, also while it waits for approval, and the simulator's random numbers are drawn before the lock is released.
 - **Buttons and lunar lock (`L7a`).** Agreed as proposed: the buttons stay, and only text that is different changes. The lunar lock is cleared when the camera cannot be reopened.
 
@@ -715,11 +717,10 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 - The server listens on the chosen address only, and the host's own station and the test nodes use that same address. Two separate addresses are not needed.
 - The port stays visible and fixed, 8787 unless changed, because a forwarded port or a tunnel needs a known one. When it is in use, SeleneWatch says so and does not take another one.
 - The router can give the PC another address later. When the chosen address is gone, SeleneWatch says so and does not start on another one.
-- Today the **Server (Host)** tab has a **Start Quick Tunnel** button that starts `cloudflared` when it is installed. The button, its status line and its code go. All tunnel problems above go with it, and no Windows job object is needed.
 - SeleneWatch cannot know the public address, so a line beside **Server URL** says that observers outside the network need the address of the forwarded port, VPN or tunnel. [MANUAL.md](MANUAL.md) describes the three ways briefly.
 - The server speaks plain HTTP. With a directly forwarded port, invite codes, access tokens and messages cross the internet unencrypted. A VPN or an HTTPS tunnel encrypts them. The manual must say this.
 
-**Open: two instruments at one site (`H8d-coloc`).** The maintainer suggests that a site tag should be used only once, and that two instruments at one site join as variations, such as `athens-A` and `athens-B`. The assessment by Claude Opus 5.6 is to keep one tag for one place:
+**Why one tag for one place (`H8d-coloc`).** Using each tag only once, with variations such as `athens-A` and `athens-B`, was considered and not chosen:
 
 - The number of sites is what makes an event **Confirmed**. `athens-A` and `athens-B` would count as two sites, so a satellite glint seen by two telescopes side by side would be shown as confirmed.
 - Telescopes far apart see a satellite in front of different places on the Moon. For a satellite at 36,000 km and sites 100 km apart, the difference is about 0.16°, a third of the Moon's width (calculated). Telescopes side by side see it in the same place.
@@ -854,7 +855,7 @@ Two notes for later. Use separate output folders when testing with two SeleneWat
 1. **Reports:** fixes 1 and 2, with `H8a` and `H9d`. *Done on 23 December 2026.*
 2. **Checks and test flashes:** fixes 3, 4 and 6, with `L6a`, `H9a` and the rest of `M7a`. *Done on 23 December 2026.*
 3. **Recover's frame store:** fixes 5 and 10 together, with `H7d`. *Done on 23 December 2026.*
-4. **Hosting:** fix 7, with `H8d-coloc`, `H8e` and `L7a`; see [the decisions](#decisions-on-fix-7-23-december-2026). `H8c` and the way to handle `H8d-coloc` are open. *The maintainer wants the three-station test of Feature-97 first.*
+4. **Hosting:** fix 7, with `H8d-coloc`, `H8e` and `L7a`; see [the decisions](#decisions-on-fix-7-23-december-2026). Only `H8c` is open. *The maintainer wants the three-station test of Feature-97 first.*
 5. **Polar alignment:** fix 8, with `H2`.
 6. **Responsive window:** fix 9, with `C5`, `H10` and `M10a`.
 
