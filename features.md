@@ -943,10 +943,11 @@ The maintainer answered all five review questions on 23 December 2026. The numbe
 **Additional maintainer feedback (23 December 2026):**
 
 - **Point density precedence (1C).** Both **Point spacing (px)** and **Number of points** remain available; the design must state one clear rule for which wins when both are entered, and show when the limit applies.
-- **Point editing and session scanning (Item 7, open discussion).** The maintainer asked to clarify why adding or removing a point would need to scan all frames before settling the preview workflow. Removing an already-measured point needs no disk rescan (only dropping its cached track and refitting in memory); only newly added points lack tracks across the remaining stacks, so per-point track caching and batching edits (or an explicit **Measure session** trigger) should be discussed before implementation.
+- **Remove automatic shadow protection.** The maintainer decided to drop automatic cross-session shadow-drift detection. Instead, keep the per-stack neighbour consistency check for bad matches and isolated outliers, and let the observer handle advancing shadows near the terminator by drawing exclusion zones or removing points manually, with a clear note in the UI and manual. Removing cross-session shadow tracking also removes the need for a whole-session measurement pass before previewing or editing, so adding or removing a point updates the current preview immediately.
+- **Reference stack selection (open question).** Today **Process time-lapse** defaults to the sharpest clear kept stack (`bestStackIndex_`, stack #43 on `20261216-184356-436`) and lets the observer pick any stack manually. Decide whether to keep that default or add a gentle preference for a sharp stack near the middle of the kept run when sharpness is close, to halve worst-case shadow, libration and scale differences.
 - **Acceptance guide and late-session blur.** Treat the 20% fine-detail target on the first recording (`20261216-153828-565`) as a guide rather than a hard floor to over-tune toward. On `20261216-184356-436`, stack quality visibly drops past roughly halfway through the session (likely lower altitude and/or focus drift leaving later stacks blurrier); take that degradation into account when measuring shake, drift and acceptance.
 - **Original `stacks/` stay unsharpened and untouched.** Confirmed as a strict invariant: live capture writes only unsharpened stacks (`stacks/` with `sharpeningProfile = "none"` and no capture-time sharpening option), and **Process time-lapse** never modifies `stacks/`, always writing processed outputs to separate folders.
-- **Apparent lunar disc size change in reports (separate idea).** Logged under [Ideas not yet proposed](#ideas-not-yet-proposed) so time-lapse reports and lunar flash/shadow reports can eventually show measured vs predicted lunar disc size change (Earth rotation topocentric distance, orbital motion and differential atmospheric refraction) with images.
+- **Apparent lunar disc size change in reports (separate feature).** Promoted to [Feature-99](#feature-99--lunar-distance-apparent-size-and-atmospheric-flattening-in-reports).
 
 **Starting values remain proposals.** The original plan was to enable burst tiles for the Moon after one successful real session and processing tiles after several comparisons. The review recommends starting both off. Check memory, cadence and coverage across the intended image sizes and rates before revisiting live use. Check processing on several runs including a short run and a small crop beside the terminator.
 
@@ -994,7 +995,7 @@ Add **Tile alignment (Moon)** to **Re-align** in **Process time-lapse**. **Auto 
 
 1. **Whole image first.** Fit a shift and, when enabled, rotation from accepted points. Compare tiles with and without slight stretch and skew offline. Include that extra fit only if it improves independent measurements. Require well-spread support in each stack.
 2. **Then tiles.** Measure what movement is left at each point. Reject poor matches and points that disagree with their neighbours. Interpolate the rest into a smooth field that fades to the whole-image fit where there are no points, such as the dark side and smooth ground.
-3. **Shadow protection.** Measure every stack before warping any. Seeing moves a place about at random, while a shadow creeps steadily. A point whose movement drifts steadily away from its neighbours' is left out for the whole session, and its area follows its neighbours. The shadow then moves naturally over still ground.
+3. **Shadows handled by the observer.** Automatic cross-session shadow protection is removed (maintainer decision, 23 December 2026). Each stack aligns directly against the reference stack without a whole-session pre-scan. The per-stack neighbour check still rejects poor matches and isolated outliers, and the UI and manual clearly advise observers to draw exclusion zones over advancing terminator shadows or remove points sitting on shadow edges.
 4. **Resample once.** Combine all steps into one map and interpolate the stack once. Capture already shifts the frames and can resample the combined stack again to align it to the session reference.
 5. **Steady crop.** Test **Steady the crop** separately. Include it only if removing the shared shift left after tile correction makes the crop measurably steadier. Report when there are too few usable points.
 6. **Show the result.** Report the shake before and after in pixels, for the frame and the crop, measured on points held back from the correction. Name the stacks that could not be aligned well.
@@ -1017,7 +1018,7 @@ These controls serve both **Whole image, multi-point** and **Tile alignment**.
 - Offer **Point spacing (px)** and **Number of points** alongside **Auto**. Spacing requests an approximate distance and count requests a maximum of up to 2,000. Show how many points were found and how many could be used. Bound the search for dense grids while preserving existing whole-image results.
 - **Rectangle size** stays. The whole square is matched, so near a crater a smaller one keeps the shadow out.
 - **Edit points** on the **Before** preview: click to add, click a point to remove it, **Undo**, **Clear all** and **Back to automatic**. There is no limit on manual points below the total. A point stays exactly where it is placed.
-- Points with too little detail to match are marked, as are points that shadow protection leaves out. Hovering over a point gives the reason.
+- Points with too little detail to match (or that fail matching / neighbour checks on the previewed stack) are marked, and hovering over a point gives the reason.
 - **Several exclusion zones,** each removable. No point's square may overlap one, including a point placed by hand.
 - **No silent fallback with manual points.** Today the whole-image starting shift can include an excluded shadow even when the subsequent refinement masks it. With edited points, that stack keeps its existing alignment and is listed.
 - Points belong to the reference stack. Changing the reference asks before clearing them.
@@ -1026,7 +1027,7 @@ These controls serve both **Whole image, multi-point** and **Tile alignment**.
 ### Records
 
 - `timelapse.txt` and the FITS header name the burst alignment used, the number of points used and any fallback.
-- The processed folder records the method, reference, points, zones, points left out as shadows, and shake before and after.
+- The processed folder records the method, reference, points, zones, accepted/rejected counts, and shake before and after.
 
 ### Limits
 
@@ -1038,8 +1039,8 @@ These controls serve both **Whole image, multi-point** and **Tile alignment**.
 ### Feature-96 acceptance
 
 - **Synthetic:** a lunar picture with known shift, rotation, stretch and smooth local distortion is recovered to within 0.1 px RMS where there is detail. Undistorted input is left unchanged to within 0.05 px. Dark and featureless areas are not bent.
-- **Shadows:** on synthetic frames with a creeping shadow, the ground beside it stays still to within 0.1 px, and the shadow keeps its own movement.
-- **Session `20261216-184356-436`:** shake on held-back points is at most 0.2 px (0.42 px today). A small crop is no shakier than its saved stacks, and must be steadier with **Steady the crop** for that control to be included. The shadow places keep their slow movement. Take into account that stacks past roughly halfway through this session become noticeably blurrier (lower altitude and/or focus drift).
+- **Shadows:** on synthetic frames with a creeping shadow, removing points on the shadow edge (or covering it with an exclusion zone) keeps the ground beside it still to within 0.1 px while the shadow keeps its own movement; single isolated bad matches are still rejected by the per-stack neighbour check.
+- **Session `20261216-184356-436`:** shake on held-back points is at most 0.2 px (0.42 px today). A small crop is no shakier than its saved stacks, and must be steadier with **Steady the crop** for that control to be included. Excluding or removing points on creeping shadow edges lets the shadow keep its slow movement. Take into account that stacks past roughly halfway through this session become noticeably blurrier (lower altitude and/or focus drift).
 - **The three recordings:** around 20% more fine detail than today's method on each (treat 20% on the first recording `20261216-153828-565` as a guide rather than a hard floor to over-tune toward), no loss inside the anchor, and no visible seams, doubled edges or bent limb.
 - **Capture:** a one-hour run at 1280 × 960 with the transit watch on loses no frames to tile stacking. A forced overload falls back, is recorded, and loses none either. Verify that both controls remain available together, the warning is visible and the recorded pauses cover capture and stacking. Compare time actually watched with burst tiles off and on.
 - **Points:** adding, removing, undo, zones, a changed reference, saving and loading work, and too few manual points never fall back to the whole image. Test both density controls and compare automatic points with a saved manual selection on stable terrain beside a moving shadow.
@@ -1082,13 +1083,11 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 - **Fix.** Offer both controls, label the count as a maximum and specify burst spacing separately. Show found and accepted counts and positions. For dense grids test a repeatable, limited sample of well-separated pairs, time both rotation settings and keep the original grid and search order for unchanged whole-image settings.
 - **Simpler option declined (1C).** Keep **Point spacing (px)** and **Rectangle size**, with Auto and a separate tile limit of 2,000. Show when the limit changes the grid. The observer loses direct count entry. Both tile passes can use one spacing convention. There is no old spacing field to migrate. The dialog resets it on open and passes it separately from the profile (`ui/resharpen_dialog.cpp:2119–2125,3628–3635`, `timelapse/timelapse_settings.cpp:540–555`).
 
-##### 3. Keep moving shadows out of both fits
+##### 3. Keep moving shadows out of both fits *(simplified on 23 December 2026: automatic shadow protection removed)*
 
-- **When it happens.** Likely over long runs beside the terminator. Short runs, cloud gaps and detail concentrated on one side make drift harder to judge.
-- **What happens.** Several adjacent squares can follow the same shadow. Removing them only from the tile stage leaves their motion in the whole-image fit. An unconstrained stretch can bend poorly supported ground. The prototype's drop from 1.35 to 0.22 px describes a fit and cannot identify the cause of the motion.
-- **How to reproduce it.** Design risk from reading `timelapse/stack_processor.cpp:1464–1516,1525–1625`. Today the initial shift and rotation consensus use 1.75 px, with a tighter 1.5 px rotation refinement. Test moving a shadow across several squares on stationary ground, then remove periods and restrict the lit area to one side. Repeat with **Correct rotation** off.
-- **Fix.** Compare tracks against independent stable terrain over elapsed capture time, preserving gaps. Use consistent source-relative times when UTC is unknown (`timelapse/fits_io.cpp:107–112,248–255`). Mark insufficient timing or support as uncertain. Reject drifting tracks across the session and refit both stages. Fade local shifts to the whole-image fit where support ends. Allow bounded stretch and skew only with well-spread support and independent improvement. Respect the rotation setting in the combined correction.
-- **Simpler option.** Compare shift and optional rotation plus tiles with the same method plus stretch and skew. Keeping the former avoids a second global model. It may leave more slow drift in sparse areas. The size of that loss is unknown.
+- **Decision.** Automatic cross-session shadow-drift detection and two-pass session refitting are removed. Observers exclude advancing terminator shadows with exclusion zones or manual point removal, and the UI and manual explain this clearly.
+- **Still applies.** Keep the per-stack neighbour check for isolated outliers, fade local shifts to the whole-image fit where support ends, allow bounded stretch and skew only with well-spread support and independent improvement (3A), and respect **Correct rotation** in the combined correction.
+- **Simpler option.** Compare shift and optional rotation plus tiles with the same method plus stretch and skew in the Step 1 probe. Keeping the former avoids a second global model.
 
 #### Exports and saved results
 
@@ -1118,13 +1117,10 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 
 #### Process time-lapse
 
-##### 7. Use one session measurement for preview, export and the saved record
+##### 7. Keep preview, export and the saved record consistent *(simplified on 23 December 2026: no whole-session pre-scan)*
 
-- **When it happens.** Every long run with shadow protection, especially during repeated edits or a drag on the quality graph.
-- **What happens.** Preview currently fits one pair on the window thread. Repeating that for a session on each edit could stall the window. Export can fit again to set brightness. A stale fit could show different terrain in preview, export and the reopened result.
-- **How to reproduce it.** Found by reading `ui/resharpen_dialog.cpp:2444–2475,2948–2960,3628–3650` and `timelapse/video_exporter.cpp:630–663,708–756`. Test with the 114 stacks. Change the reference, rotation, points, rectangle size, zones, crop or kept stacks mid-measurement, cancel and export. Change sharpening alone as a control.
-- **Fix.** Measure compact tracks on a cancellable worker with progress. Discard superseded results. Use the same completed solution for preview, export and unsharpened brightness measurements. Recompute affected steps when inputs change. Record source and reference identities, dimensions, settings, accepted and rejected points with reasons, zones, version, grids or reproducible inputs, coverage, before/after shake and failures. Keep processing choices separate from capture. Check reload against the actual inputs.
-- **Simpler option.** Offer **Measure session** and measure automatically before export if stale. Label any single-pair preview as provisional. This costs a click to see the final preview and avoids scheduling a session pass per edit.
+- **Decision.** With automatic shadow protection removed, each stack aligns directly against the reference stack. Adding or removing points updates the currently previewed stack immediately without scanning the whole session.
+- **Still applies.** Keep single-pair tile preview responsive (avoid stalling the window on dense grids), avoid re-running alignment a second time during export just to compute unsharpened brightness levels (`timelapse/video_exporter.cpp:708–756`), and record source and reference identities, dimensions, settings, points, zones, version, coverage, before/after shake and failures cleanly on disk. Keep processing choices separate from capture and check reload against the actual inputs.
 
 ##### 8. Draw zones and edit points on the intended terrain
 
@@ -1179,7 +1175,7 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 #### Suggested order of work
 
 1. Reproduce the benchmarks with the application's own code and known synthetic distortions. Compare the simpler alternatives for the global fit, crop and burst processing. Check the current export and manual findings independently of tile development.
-2. Build the shared matching and coverage steps, then Part A with a cancellable measurement and consistent preview, export and reload.
+2. Build the shared matching and coverage steps, then Part A with direct stack-to-reference alignment and consistent preview, export and reload (no whole-session pre-scan).
 3. Include Part C in the first version. Test both density controls and the full manual editor around moving shadows.
 4. Follow the choice for question 4 once decided. For Part B, record the missing burst information, compare rebuilt and live stacks, time the full pauses and force overload before revisiting either default.
 5. Review sharpening starting values on the new stacks with the observer.
@@ -1533,6 +1529,74 @@ Small decisions made while building:
 
 ---
 
+## Feature-99 — Lunar distance, apparent size and atmospheric flattening in reports
+
+*Proposed by the observer on 23 December 2026 after noticing that the Moon's apparent disc shrank by a few pixels across a two-hour lunar time-lapse (`20261216-184356-436`). Specification only. No code has been changed.*
+
+### Why it happens and why it is worth showing
+
+During a lunar observing session of one to several hours, the Moon's apparent size changes measurably for three real physical reasons:
+
+1. **Earth's rotation (topocentric distance).** As the Moon rises or sets, the observer on Earth's surface rotates up to several thousand kilometres closer to or further from the Moon.
+2. **Lunar orbital motion (geocentric distance).** The Moon slowly approaches perigee or recedes toward apogee along its elliptical orbit.
+3. **Differential atmospheric refraction.** As the Moon's altitude changes, Earth's atmosphere flattens the lunar disc along the vertical (altitude) axis more strongly near the horizon than high in the sky.
+
+For example, calculated offline for the observer's 1h 53m time-lapse on 16 December 2026 (`18:43:56Z → 20:37:11Z`, Glyfada `37.865° N, 23.755° E`, `1.289″/px`, altitude `35.2° → 16.0°`):
+
+| Effect | Physical change | Apparent change across the full lunar diameter |
+| --- | ---: | ---: |
+| Earth's rotation (topocentric distance) | `+1,928 km` further | `−7.04 px` (isotropic) |
+| Moon's orbit (geocentric distance) | `−416 km` closer | `+1.50 px` (isotropic) |
+| **Net true distance change** (`388,964 → 390,476 km`) | **`+1,511 km` further** | **`−5.53 px`** (`1429.5 → 1424.0 px` full disc) |
+| Differential atmospheric refraction (`35.2° → 16.0°`) | vertical squeeze `1.58″ → 6.47″` | **`−3.79 px`** extra (vertical axis only) |
+
+Showing what physically happened to the Moon during the observer's own night—and comparing the offline calculation against what the camera actually recorded—turns a subtle geometric drift into an engaging, educational observation result.
+
+### Part 1. Offline lunar geometry calculation (`src/sky/`)
+
+SeleneWatch already computes lunar direction, horizontal parallax, topocentric altitude (`moonDirection`) and Saemundsson atmospheric refraction (`refractionDegrees`) offline in `src/sky/sky_schedule.cpp`.
+
+- Add a pure, offline core function in `src/sky/` (no network, no new third-party dependencies) extending `moonDirection` with standard Meeus Ch. 47 geocentric distance terms (accurate to ~10 km, or < 0.05 px across the full Moon) and exact topocentric distance from site latitude, longitude, elevation (`site_height_m`) and capture UTC.
+- For a given site and start/end UTC, compute:
+  - Start and end Moon topocentric altitude and azimuth.
+  - Start and end geocentric and topocentric distance (km), with the net change split cleanly into **Earth's rotation** and **lunar orbit**.
+  - Start and end apparent angular diameter (arcseconds) and percentage change (horizontal / isotropic from distance, and vertical including differential Saemundsson refraction under standard atmosphere).
+  - Predicted change in **pixels** across the full lunar diameter (and across the frame) whenever image scale (`″/px`) is known.
+- When capture UTC or site coordinates are missing, omit the ephemeris calculation cleanly rather than guessing.
+
+### Part 2. Time-lapse offline HTML report (with predicted vs measured comparison and images)
+
+Today `src/timelapse/` writes `timelapse.txt` and `sharpening_profile.json`, but no HTML report.
+
+- Generate a self-contained offline `report.html` in processed lunar time-lapse folders (using the same dark/light style conventions as SeleneWatch's existing nightly reports), leaving original `stacks/` completely untouched.
+- Include:
+  - Session overview (capture window, stacks kept/dropped, exposure/gain, alignment and sharpening summary, links to MP4/GIF/SER).
+  - **The Moon during this time-lapse:** the offline ephemeris numbers above, plus **Measured from stacks** (isotropic scale change and directional stretch/flattening measured between early and late kept stacks) shown **side by side** with the prediction.
+  - Visual comparison images derived from start and end stacks (for example, side-by-side start vs end thumbnails or an offline toggle/blink comparison highlighting the measured size/flattening change and shadow progression).
+- Always label **Calculated (from site and UTC)** and **Measured (from images)** separately, so stale or missing optics metadata (focal length / pixel size) never corrupts the astronomical numbers.
+
+### Part 3. Moon flashes and Moon shadows nightly reports (`report.html`)
+
+- Add a compact **The Moon during this watch** section to Moon flashes and Moon shadows nightly reports whenever valid capture UTC and site coordinates exist in `session.txt` / clips.
+- Always show the offline ephemeris summary (altitude change, topocentric distance change split into Earth's rotation vs orbit, apparent angular diameter change, and vertical refraction flattening; plus predicted pixels when scale is known).
+- When a watch also has usable start and end lunar plate solves (or locked coordinate frames spanning enough time), optionally show the measured change and start/end preview thumbnails alongside the prediction.
+
+### Open decisions for the maintainer
+
+1. **Time-lapse report generation:** Write `report.html` automatically during **Process time-lapse** (with an **Open report** button) or also right after live time-lapse capture finishes?
+2. **Comparison visual style:** Side-by-side start vs end images with scale annotations, an interactive offline start/end blink toggle (like existing report cards), or both?
+3. **Image scale source:** When a lunar plate solve is available, prefer its measured scale over the site's entered focal length/pixel size (and warn if they disagree)?
+4. **Short watches:** Minimum duration (for example, 15–20 minutes) below which the report shows only a compact snapshot (distance and altitude) instead of a start-to-end change comparison.
+
+### Acceptance
+
+- Unit tests verify the offline distance, angular diameter and differential refraction calculations against independent ephemeris reference values (JPL Horizons / Astropy) for rising and setting Moons, both hemispheres, and perigee/apogee conditions (within ~20 km and 0.1 px).
+- Tested on `20261216-184356-436`: the generated time-lapse `report.html` opens offline, shows predicted vs measured shrinkage and vertical flattening with start/end comparison images, and never modifies `stacks/`.
+- Tested on Moon flashes and Moon shadows nightly reports for dated + site, undated, and missing-site sessions, with clean fallback and no unintended private-path leaks.
+- Works completely offline; `MANUAL.md` updated.
+
+---
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
@@ -1547,7 +1611,6 @@ Work that earlier features set aside. None is designed yet; each would become a 
 | Predicted ISS and satellite transits, and a transit tracker | Feature-13, Feature-5 | Review of a recorded transit before designing tracking |
 | Leave out a fresh detector's first seconds when Monitoring starts without a Preview before it (on a recording, Feature-48's runs saved a clip in the first second) | Feature-48 | Whether it happens at the telescope, where Monitoring follows Preview |
 | Time-lapse: automatic PNG copies of stacks (local de-warping is now Feature-96) | Feature-18 | — |
-| Apparent lunar disc size change in reports (measured vs predicted shrinkage/growth from Earth-rotation topocentric distance, lunar orbital distance and differential atmospheric refraction, with comparison images in time-lapse reports and lunar flash/shadow reports) | Feature-96 review (23 Dec 2026) | Separate feature design after verifying measured vs predicted disc change on `20261216-184356-436` |
 | More camera families | Project description, stage 12 | An observer with the hardware |
 
 ---
