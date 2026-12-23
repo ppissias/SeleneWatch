@@ -688,8 +688,9 @@ if(SELENEWATCH_GO)
         tests/watch_scenario_sky.h tests/watch_scenario_sky.cpp
         tests/watch_scenario_station.h tests/watch_scenario_station.cpp)
     target_include_directories(SeleneWatchScenario PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(SeleneWatchScenario PRIVATE selenewatch_ui Qt6::Network)
-    add_dependencies(SeleneWatchScenario SeleneWatchServer)
-    target_compile_definitions(SeleneWatchScenario PRIVATE SELENEWATCH_SERVER_EXE="${SELENEWATCH_SERVER_EXE}")
+    target_link_libraries(SeleneWatchScenario PRIVATE selenewatch_ui Qt6::Network Qt6::Test)
+    add_dependencies(SeleneWatchScenario SeleneWatchServer SeleneWatchTestNode)
+    target_compile_definitions(SeleneWatchScenario PRIVATE
+        SELENEWATCH_SERVER_EXE="${SELENEWATCH_SERVER_EXE}" SELENEWATCH_TESTNODE_EXE="${SELENEWATCH_TESTNODE_EXE}")
     selenewatch_compile_options(SeleneWatchScenario)
 endif()

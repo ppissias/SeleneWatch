@@ -25,6 +25,7 @@
 // program in a process of its own, against the real server.
 //
 //   SeleneWatchScenario three OUTPUT    the watch with three stations
+//   SeleneWatchScenario seven OUTPUT    a normal night with seven stations
 //   SeleneWatchScenario camera OUTPUT   measures from which brightness a
 //                                       flash is detected, or found when told
 //   SeleneWatchScenario check RUN       examines the files of a run again
@@ -172,10 +173,23 @@ struct Run
     const QString folder;
     Group group;
     std::vector<std::unique_ptr<StationProcess>> stations;
+    QProcess visitor; // The small test node of the server, which only follows.
 
     [[nodiscard]] bool all(const std::function<bool(StationProcess&)>& test)
     {
         return std::all_of(stations.begin(), stations.end(), [&](const auto& s) { return test(*s); });
+    }
+
+    bool inviteVisitor()
+    {
+        visitor.setStandardErrorFile(folder + "/visitor.log");
+        visitor.setStandardOutputFile(folder + "/visitor.jsonl");
+        visitor.start(QStringLiteral(SELENEWATCH_TESTNODE_EXE), {"-server", group.server.localUrl(), "-invite", group.invite("Visitor"),
+            "-name", "Visitor", "-site", "rhodes", "-role", "follow"});
+        return group.approveUntil([&] {
+            const auto& roster = group.host.snapshot().roster;
+            return std::any_of(roster.begin(), roster.end(), [](const auto& m) { return m.nickname == "Visitor"; });
+        }, 15000);
     }
 
     // Every station joins, monitors and, if it should, locks its coordinates.
@@ -202,14 +216,19 @@ struct Run
         for (const auto& flash : flashes) list.append(flash.toJson());
         for (auto& s : stations) s->send({{"cmd", "flashes"}, {"flashes", list}});
     }
+    void closeGroup() { group.host.closeGroup([](bool, const QString&) {}); }
     // Ends the watch as a host does, and then every station.
     bool end()
     {
-        const QJsonObject everything = group.exportAll();
-        QFile file(folder + "/group_export.json");
-        if (file.open(QIODevice::WriteOnly)) file.write(QJsonDocument(everything).toJson());
-        group.host.closeGroup([](bool, const QString&) {});
+        closeGroup();
         const bool reports = waitFor([&] { return all([](auto& s) { return !s.reportPath.isEmpty(); }); }, 75000);
+        QFile file(folder + "/group_export.json");
+        if (file.open(QIODevice::WriteOnly)) file.write(QJsonDocument(group.exportAll()).toJson());
+        if (visitor.state() != QProcess::NotRunning)
+        {
+            visitor.write("{\"cmd\":\"quit\"}\n");
+            visitor.waitForFinished(5000);
+        }
         for (auto& s : stations) s->send({{"cmd", "finish"}});
         const bool finished = waitFor([&] { return all([](auto& s) { return s.states["finished"] && s.process->state() == QProcess::NotRunning; }); }, 60000);
         return reports && finished;
@@ -234,7 +253,7 @@ int measureCamera(const QString& folder)
     partner.requestJoin(run.group.server.localUrl(), run.group.invite("partner"), "Partner", "p", CollabRole::Compare, 200);
     if (!run.group.approveUntil([&] { return partner.isLive(); }, 15000)) return 2;
 
-    const double strengths[] = {3, 5, 6.5, 8, 9, 11, 13, 15, 18, 6.5, 8, 9, 13, 15, 18, 6.5, 8, 9};
+    const double strengths[] = {2, 3, 5, 7, 8, 9, 11, 13, 15, 2, 7, 8, 9, 13, 18, 2, 7, 9};
     const std::pair<double, double> places[] = {{-20, 10}, {15, -12}, {-5, 25}, {25, 15}};
     QList<ScenarioFlash> flashes;
     const qint64 first = nowMs() + 18000;
@@ -287,21 +306,30 @@ int judge(const ScenarioPlan& plan, const QString& folder, const QStringList& se
     return !result.notValid.isEmpty() ? 2 : result.failed() ? 1 : 0;
 }
 
-int play(const QList<ScenarioTelescope>& telescopes, const std::function<QList<PlannedFlash>(qint64 first)>& sky, const QString& folder)
+// night makes the plan for a first flash at that time.
+int play(const std::function<ScenarioPlan(qint64 first)>& night, bool withVisitor, const QString& folder)
 {
-    ScenarioPlan plan{telescopes, sky(nowMs())};
+    ScenarioPlan plan = night(nowMs());
     if (const QString problem = plan.problem(); !problem.isEmpty()) { print(problem); return 3; }
     Run run(folder);
-    if (!run.prepare(telescopes)) { print("NOT VALID: the stations were not ready."); return 2; }
+    if (!run.prepare(plan.telescopes) || (withVisitor && !run.inviteVisitor()))
+    {
+        print("NOT VALID: the stations were not ready.");
+        return 2;
+    }
 
     // The detectors need some seconds to learn the picture.
-    plan.flashes = sky(nowMs() + 20000);
+    plan = night(nowMs() + 20000);
     QList<ScenarioFlash> flashes;
     for (const auto& planned : plan.flashes) flashes.append(planned.flash);
     run.show(flashes);
     if (!plan.save(folder)) { print("The plan could not be saved."); return 3; }
-    // The last clip, its solve and the partners' answers.
-    waitFor([&] { return nowMs() > flashes.last().utcMs + 25000; }, 1000'000);
+    for (auto& s : run.stations)
+        if (s->telescope.name == plan.blipStation)
+            QTimer::singleShot(static_cast<int>(plan.blipUtcMs - nowMs()), s->process.get(), [station = s.get()] { station->send({{"cmd", "blip"}}); });
+    // Without a planned end: the last clip, its solve and the partners' answers.
+    const qint64 closeMs = plan.closeUtcMs > 0 ? plan.closeUtcMs : flashes.last().utcMs + 25000;
+    waitFor([&] { return nowMs() >= closeMs; }, 1000'000);
 
     QList<CheckedFact> more;
     more.append({run.end(), {}, {}, "Every station ends its watch with a report, and its process ends", "one did not"});
@@ -328,16 +356,66 @@ int watchWithThreeStations(const QString& folder)
         {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
             .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .seed = 23},
     };
-    return play(telescopes, [&](qint64 first) -> QList<PlannedFlash> {
+    return play([&](qint64 first) -> ScenarioPlan {
         // Places are counted from the middle of the visible side, so that the
         // same telescopes have them in the field at every libration.
         const LunarView middle = telescopes[0].trueView(first);
         const auto at = [&](double lon, double lat) { return std::pair(middle.lon0Deg + lon, middle.lat0Deg + lat); };
         const auto [lonA, latA] = at(-18, 15);
         const auto [lonB, latB] = at(42, -3);
-        return {{{"2", first, lonA, latA, 100, 3}, "confirmed_multi_site"},
-            {{"4", first + 28000, lonB, latB, 36, 3}, "faint_recovery"}};
-    }, folder);
+        return {telescopes, {{{"2", first, lonA, latA, 100, 3}, "confirmed_multi_site"},
+            {{"4", first + 28000, lonB, latB, 36, 3}, "faint_recovery"}}};
+    }, false, folder);
+}
+
+// Step 3. A normal night with seven stations. The numbers of the flashes are
+// those of features.md, Feature-97, scenario 1.
+int watchWithSevenStations(const QString& folder)
+{
+    const QList<ScenarioTelescope> telescopes{
+        {.name = "Athens-200", .site = "athens", .apertureMm = 200, .moonRadiusPx = 400, .rotationDeg = -5,
+            .centreX = 450, .centreY = 240, .noise = 1.5, .seed = 31},
+        {.name = "Patras-250", .site = "patras", .apertureMm = 250, .moonRadiusPx = 420, .rotationDeg = 8,
+            .centreX = 450, .centreY = 230, .noise = 1.3, .testingTools = true, .seed = 32},
+        {.name = "Volos-200", .site = "volos", .apertureMm = 200, .moonRadiusPx = 320, .rotationDeg = -20,
+            .centreX = 300, .centreY = 250, .noise = 1.5, .locksCoordinates = false, .postSeconds = 12, .seed = 33},
+        {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
+            .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .seed = 34},
+        {.name = "Corfu-45", .site = "corfu", .apertureMm = 45, .moonRadiusPx = 260, .rotationDeg = 3,
+            .centreX = 320, .centreY = 240, .noise = 1.5, .seed = 35},
+        // The same site, written as another observer might write it.
+        {.name = "Athens-B", .site = "Athens ", .apertureMm = 200, .moonRadiusPx = 370, .rotationDeg = 12,
+            .centreX = 480, .centreY = 250, .noise = 1.5, .role = "compare", .seed = 36},
+    };
+    return play([&](qint64 first) {
+        const LunarView middle = telescopes[0].trueView(first);
+        const auto flash = [&](const char* id, double second, double lon, double lat, double strength, const QStringList& hiddenAt = {}) {
+            return ScenarioFlash{QLatin1String(id), first + static_cast<qint64>(second * 1000), middle.lon0Deg + lon, middle.lat0Deg + lat,
+                strength, 3, hiddenAt};
+        };
+        const auto allBut = [&](const QString& name) {
+            QStringList others;
+            for (const auto& t : telescopes) if (!t.name.startsWith(name)) others.append(t.name);
+            return others;
+        };
+        ScenarioFlash beside = flash("5", 60, 0, 0, 60, allBut("Volos"));
+        beside.besideRadii = 1.09;
+        beside.besideDeg = -35;
+        ScenarioPlan plan{telescopes, {
+            {flash("2", 0, -18, 15, 300), "confirmed_multi_site"},
+            {flash("3", 20, -30, -10, 36), "confirmed_multi_site"},
+            {flash("4", 40, 42, -3, 36), "faint_recovery"},
+            {beside, {}},
+            {flash("6", 80, -10, -20, 60, allBut("Athens")), "co_located"},
+            // Both are in one clip of Volos, which reports only the first.
+            {flash("7a", 100, -25, 20, 36), "confirmed_multi_site"},
+            {flash("7b", 102.5, 10, -25, 36), "confirmed_multi_site"},
+            {flash("9", 135, -5, 5, 300), "confirmed_multi_site"}}};
+        plan.blipStation = "Patras-250";
+        plan.blipUtcMs = first + 120000;
+        plan.closeUtcMs = first + 137000;
+        return plan;
+    }, true, folder);
 }
 
 } // namespace
@@ -347,9 +425,9 @@ int main(int argc, char* argv[])
     if (argc == 3 && QByteArrayView(argv[1]) == "--station") return runScenarioStation(argc, argv, QString::fromLocal8Bit(argv[2]));
     QCoreApplication app(argc, argv);
     const QStringList args = app.arguments();
-    if (args.size() != 3 || (args[1] != "camera" && args[1] != "three" && args[1] != "check"))
+    if (args.size() != 3 || (args[1] != "camera" && args[1] != "three" && args[1] != "seven" && args[1] != "check"))
     {
-        print("Usage: SeleneWatchScenario three|camera OUTPUT, or check RUN");
+        print("Usage: SeleneWatchScenario three|seven|camera OUTPUT, or check RUN");
         return 3;
     }
     if (args[1] == "check")
@@ -362,5 +440,6 @@ int main(int argc, char* argv[])
     if (!QDir().mkpath(folder)) return 3;
     print("Files: " + folder);
     removeOldRuns(QDir(args[2]).absolutePath());
-    return args[1] == "camera" ? measureCamera(folder) : watchWithThreeStations(folder);
+    if (args[1] == "camera") return measureCamera(folder);
+    return args[1] == "seven" ? watchWithSevenStations(folder) : watchWithThreeStations(folder);
 }

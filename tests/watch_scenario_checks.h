@@ -14,14 +14,34 @@
 struct PlannedFlash
 {
     ScenarioFlash flash;
-    QString tier; // What the group must make of it, in the server's words.
+    QString tier; // What the group must make of it, in the server's words. Empty: no event.
+};
+
+// What one station must do about one flash.
+enum class Answer
+{
+    Reports,
+    FindsWhenTold,
+    DoesNotSee,
+    OutsideField,
+    Silent,         // Its role or its missing coordinates do not let it check.
+    CancelsNotice,  // It saw something that is not on the Moon.
+    ReportsTooLate, // The group closed before its position was known.
+    KeepsOnly,      // A second flash in one clip, without locked coordinates: only the first is reported.
 };
 
 struct ScenarioPlan
 {
     QList<ScenarioTelescope> telescopes;
     QList<PlannedFlash> flashes;
+    // When the host closes the group; 0 is after everything.
+    qint64 closeUtcMs{0};
+    // Inject blip at one station. The group must not hear of it.
+    QString blipStation{};
+    qint64 blipUtcMs{0};
 
+    // Nothing when it would depend on chance.
+    [[nodiscard]] std::optional<Answer> answer(const PlannedFlash& planned, const ScenarioTelescope& telescope) const;
     // Empty when every outcome follows from the plan and none from chance.
     [[nodiscard]] QString problem() const;
     [[nodiscard]] bool save(const QString& folder) const;

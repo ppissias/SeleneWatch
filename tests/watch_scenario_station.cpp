@@ -6,6 +6,7 @@
 #include "tests/watch_scenario_sky.h"
 #include "ui/collab_dialog.h"
 #include "ui/mainwindow.h"
+#include "ui/preview_widget.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -15,8 +16,10 @@
 #include <QtCore/QSettings>
 #include <QtCore/QTimer>
 #include <QtGui/QAction>
+#include <QtTest/QTest>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMessageBox>
@@ -58,13 +61,30 @@ public:
     {
         const QString what = json["cmd"].toString();
         if (what == "join") join(json["url"].toString(), json["invite"].toString());
-        else if (what == "monitor") child<QPushButton>("startButton")->click();
+        else if (what == "monitor")
+        {
+            // Can be changed only while nothing runs.
+            if (telescope_.testingTools) child<QAction>("testingToolsAction")->setChecked(true);
+            child<QPushButton>("startButton")->click();
+        }
         else if (what == "lock") lockWanted_ = true;
         else if (what == "flashes")
         {
             QList<ScenarioFlash> flashes;
             for (const auto& flash : json["flashes"].toArray()) flashes.append(ScenarioFlash::fromJson(flash.toObject()));
             camera_.setFlashes(flashes);
+        }
+        else if (what == "blip")
+        {
+            auto* preview = child<PreviewWidget>("previewWidget");
+            QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, preview->rect().center());
+            child<QDoubleSpinBox>("blipAmplitudeSpinBox")->setValue(150);
+            auto* inject = child<QPushButton>("injectBlipButton");
+            const auto place = preview->selectedPosition();
+            if (!inject->isEnabled())
+                say("problem", {{"text", QString("The test flash cannot be used. Place chosen: %1").arg(place ? "yes" : "no")}});
+            inject->click();
+            say("blip", {{"text", child<QLabel>("blipPositionLabel")->text()}});
         }
         else if (what == "finish") finishing_ = true;
         else say("problem", {{"text", "Unknown command " + what}});
@@ -83,6 +103,8 @@ private:
         edit("collabClientInvite")->setText(invite);
         edit("collabClientNickname")->setText(telescope_.name);
         edit("collabClientSite")->setText(telescope_.site);
+        auto* role = dialog_->findChild<QComboBox*>("collabClientRole");
+        role->setCurrentIndex(role->findData(static_cast<int>(telescope_.role == "compare" ? CollabRole::Compare : CollabRole::Recover)));
         dialog_->findChild<QPushButton*>("collabClientJoinBtn")->click();
     }
 

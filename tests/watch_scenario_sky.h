@@ -6,10 +6,12 @@
 #include <QtCore/QByteArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QList>
-#include <QtCore/QString>
+#include <QtCore/QPointF>
+#include <QtCore/QStringList>
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 // Feature-97: the sky that all simulated stations share, and the camera behind
@@ -40,6 +42,8 @@ struct ScenarioTelescope
     // How long a clip goes on after a flash. A long one delays the solve of a
     // station without locked coordinates.
     double postSeconds{3};
+    QString role{"recover"}; // Or "compare".
+    bool testingTools{false}; // Needed for Inject blip.
     unsigned seed{1};
 
     [[nodiscard]] QJsonObject toJson() const;
@@ -61,10 +65,20 @@ struct ScenarioFlash
     double latDeg{0};
     double strength{0};
     int frames{3};
+    // Stations that do not have it in the sky: a cloud there, or a glint that
+    // was only elsewhere.
+    QStringList hiddenAt{};
+    // Above 1: not on the Moon but beside it, at this many of its radii from the
+    // centre and at besideDeg, clockwise from the right.
+    double besideRadii{0};
+    double besideDeg{0};
 
     [[nodiscard]] QJsonObject toJson() const;
     [[nodiscard]] static ScenarioFlash fromJson(const QJsonObject& json);
     [[nodiscard]] double strengthIn(const ScenarioTelescope& telescope) const;
+    // The pixel, when the picture has drifted by dx and dy. It can be outside
+    // the picture. Empty on the far side of the Moon.
+    [[nodiscard]] std::optional<QPointF> pixelIn(const ScenarioTelescope& telescope, double dx = 0, double dy = 0) const;
 };
 
 // What a telescope can do with a flash. Between the ranges the outcome would
@@ -121,6 +135,7 @@ private:
     std::vector<Delivered> delivered_;
     std::chrono::steady_clock::time_point due_{};
     std::chrono::steady_clock::time_point first_{};
+    std::chrono::system_clock::time_point firstUtc_{};
 };
 
 // The lunar maps drawn once at a telescope's scale and rotation, without

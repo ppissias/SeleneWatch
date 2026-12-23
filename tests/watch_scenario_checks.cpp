@@ -85,27 +85,39 @@ std::vector<CameraFrame> cameraFrames(const QString& stationFolder)
     return frames;
 }
 
-QString contribution(FlashVisibility seen)
+// The words of my_evidence.csv.
+QString contribution(Answer answer)
 {
-    switch (seen)
+    switch (answer)
     {
-    case FlashVisibility::Detected: return "reported";
-    case FlashVisibility::FoundWhenTold: return "supporting_signal";
-    case FlashVisibility::NotVisible: return "checked_negative";
-    default: return "unable_to_check";
+    case Answer::Reports: return "reported";
+    case Answer::FindsWhenTold: return "supporting_signal";
+    case Answer::DoesNotSee: return "checked_negative";
+    case Answer::OutsideField: return "unable_to_check";
+    default: return "none";
     }
 }
 
-QString inWords(FlashVisibility seen)
+QString inWords(Answer answer)
 {
-    switch (seen)
+    switch (answer)
     {
-    case FlashVisibility::Detected: return "Detects and reports it";
-    case FlashVisibility::FoundWhenTold: return "Finds it when told";
-    case FlashVisibility::NotVisible: return "Does not see it, even when told";
-    case FlashVisibility::OutsideField: return "Says that the place is outside its field";
-    default: return "Not certain";
+    case Answer::Reports: return "Detects and reports it";
+    case Answer::FindsWhenTold: return "Finds it when told";
+    case Answer::DoesNotSee: return "Does not see it, even when told";
+    case Answer::OutsideField: return "Says that the place is outside its field";
+    case Answer::Silent: return "Says nothing";
+    case Answer::CancelsNotice: return "Sends a notice and cancels it";
+    case Answer::ReportsTooLate: return "Keeps it, too late for the group";
+    case Answer::KeepsOnly: return "Keeps it, and does not tell the group";
     }
+    return {};
+}
+
+bool keepsClip(Answer answer)
+{
+    return answer == Answer::Reports || answer == Answer::FindsWhenTold || answer == Answer::CancelsNotice
+        || answer == Answer::ReportsTooLate || answer == Answer::KeepsOnly;
 }
 
 class Checker
@@ -156,7 +168,8 @@ private:
         }
         const auto timeline = all["timeline"].toArray();
         const auto events = all["events"].toArray();
-        fact(events.size() == plan_.flashes.size(), {}, {}, "One event for every flash and no other",
+        const auto expectedEvents = std::count_if(plan_.flashes.begin(), plan_.flashes.end(), [](const auto& f) { return !f.tier.isEmpty(); });
+        fact(events.size() == expectedEvents, {}, {}, QString("%1 events and no other").arg(expectedEvents),
             QString("%1 events").arg(events.size()));
 
         for (const auto& planned : plan_.flashes)
@@ -172,31 +185,45 @@ private:
                 event = candidate;
                 ++matching;
             }
-            fact(matching == 1, {}, flash.id, "One event", QString("%1 events").arg(matching));
+            const bool wanted = !planned.tier.isEmpty();
+            fact(matching == (wanted ? 1 : 0), {}, flash.id, wanted ? "One event" : "No event", QString("%1 events").arg(matching));
             const QString id = event["event_id"].toString();
             eventIds_[flash.id] = id;
             QString tier;
             for (const auto& value : timeline)
                 if (const auto entry = value.toObject(); entry["kind"].toString() == "event_tier_changed" && entry["event_id"].toString() == id)
                     tier = entry["payload"].toObject()["tier"].toString();
-            fact(tier == planned.tier, {}, flash.id, "Its result is " + planned.tier, tier);
-            for (const auto& telescope : plan_.telescopes) messages(flash, telescope, id, timeline, names);
+            if (wanted) fact(tier == planned.tier, {}, flash.id, "Its result is " + planned.tier, tier);
+            for (const auto& telescope : plan_.telescopes) messages(planned, telescope, id, timeline, names);
         }
+        // Whatever else was sent. Reports and checks belong to events, which are counted above.
         int notices = 0, planned = 0;
-        for (const auto& entry : timeline) notices += entry.toObject()["kind"].toString().startsWith("notice");
+        QStringList strangers;
+        for (const auto& value : timeline)
+        {
+            const auto entry = value.toObject();
+            const QString kind = entry["kind"].toString(), name = names.value(entry["station_id"].toString());
+            notices += kind.startsWith("notice");
+            if ((kind.startsWith("notice") || kind == "report_received" || kind == "check_received")
+                && std::none_of(plan_.telescopes.begin(), plan_.telescopes.end(), [&](const auto& t) { return t.name == name; }))
+                strangers.append(name);
+        }
         for (const auto& telescope : plan_.telescopes)
             for (const auto& flash : plan_.flashes)
-                planned += !telescope.locksCoordinates && visibility(flash.flash, telescope) == FlashVisibility::Detected;
-        fact(notices == planned, {}, {}, "No notice that was not expected, and none cancelled or refused",
+                if (!telescope.locksCoordinates && keepsClip(answer(flash, telescope)) && answer(flash, telescope) != Answer::KeepsOnly)
+                    planned += answer(flash, telescope) == Answer::CancelsNotice ? 2 : 1;
+        fact(notices == planned, {}, {}, "No other notice, and none cancelled or refused without a reason",
             QString("%1 messages about notices, %2 expected").arg(notices).arg(planned));
+        fact(strangers.isEmpty(), {}, {}, "Who only follows sends nothing", strangers.join(", "));
     }
 
     // What one station sent about one flash, from the server's own record.
-    void messages(const ScenarioFlash& flash, const ScenarioTelescope& telescope, const QString& eventId,
+    void messages(const PlannedFlash& planned, const ScenarioTelescope& telescope, const QString& eventId,
         const QJsonArray& timeline, const QHash<QString, QString>& names)
     {
-        const FlashVisibility seen = visibility(flash, telescope);
-        QList<QJsonObject> notices, reports, checks;
+        const ScenarioFlash& flash = planned.flash;
+        const Answer wanted = answer(planned, telescope);
+        QList<QJsonObject> notices, cancelled, reports, checks;
         double noticeAt = 0, reportAt = 0, checkAt = 0, firstReportAt = 0;
         for (const auto& value : timeline)
         {
@@ -204,22 +231,29 @@ private:
             const auto payload = entry["payload"].toObject();
             const QString kind = entry["kind"].toString();
             const double at = utcMs(entry["server_utc"]);
-            if (kind == "report_received" && entry["event_id"].toString() == eventId && firstReportAt == 0) firstReportAt = at;
+            const bool sameEvent = !eventId.isEmpty() && entry["event_id"].toString() == eventId;
+            if (kind == "report_received" && sameEvent && firstReportAt == 0) firstReportAt = at;
             if (names.value(entry["station_id"].toString()) != telescope.name) continue;
             if (kind == "notice_received" && std::abs(utcMs(payload["capture_utc"]) - flash.utcMs) < kSameFlashMs)
             {
                 notices.append(payload);
                 noticeAt = at;
             }
-            if (kind == "report_received" && entry["event_id"].toString() == eventId) { reports.append(payload); reportAt = at; }
-            if (kind == "check_received" && entry["event_id"].toString() == eventId) { checks.append(payload); checkAt = at; }
+            if (kind == "notice_cancelled" && !notices.isEmpty() && payload["observation_id"] == notices[0]["observation_id"])
+                cancelled.append(payload);
+            if (kind == "report_received" && sameEvent) { reports.append(payload); reportAt = at; }
+            if (kind == "check_received" && sameEvent) { checks.append(payload); checkAt = at; }
         }
         const auto say = [&](bool ok, const QString& what, const QString& found) { fact(ok, telescope.name, flash.id, what, found); };
-        const bool detects = seen == FlashVisibility::Detected;
+        const bool detects = wanted == Answer::Reports;
+        const bool looks = wanted == Answer::FindsWhenTold || wanted == Answer::DoesNotSee || wanted == Answer::OutsideField;
         say(reports.size() == (detects ? 1 : 0), detects ? "One report" : "No report", QString("%1 reports").arg(reports.size()));
-        say(checks.size() == (detects ? 0 : 1), detects ? "No check of its own flash" : "One check", QString("%1 checks").arg(checks.size()));
-        const bool noticed = detects && !telescope.locksCoordinates;
+        say(checks.size() == (looks ? 1 : 0), looks ? "One check" : "No check", QString("%1 checks").arg(checks.size()));
+        const bool noticed = keepsClip(wanted) && wanted != Answer::KeepsOnly && !telescope.locksCoordinates;
         say(notices.size() == (noticed ? 1 : 0), noticed ? "One early notice" : "No notice", QString("%1 notices").arg(notices.size()));
+        const bool cancels = wanted == Answer::CancelsNotice;
+        say(cancelled.size() == (cancels ? 1 : 0), cancels ? "It cancels the notice" : "No notice is cancelled",
+            QString("%1 cancelled").arg(cancelled.size()));
 
         if (noticed && !notices.isEmpty() && !reports.isEmpty())
         {
@@ -241,19 +275,19 @@ private:
             say(r["frame_count"].toInt() == flash.frames, "The number of frames with the flash is right",
                 QString("%1 frames, %2 ms; drawn on %3 frames").arg(r["frame_count"].toInt()).arg(r["duration_ms"].toDouble()).arg(flash.frames));
         }
-        if (!detects && !checks.isEmpty())
+        if (looks && !checks.isEmpty())
         {
             const auto& c = checks[0];
             const QString result = c["result"].toString();
-            say(result == contribution(seen), "The answer is " + contribution(seen), result + ' ' + c["reason"].toString());
+            say(result == contribution(wanted), "The answer is " + contribution(wanted), result + ' ' + c["reason"].toString());
             say(checkAt - firstReportAt < 10000, "The answer comes within 10 s of the position",
                 QString("%1 ms").arg(checkAt - firstReportAt));
-            if (seen == FlashVisibility::OutsideField)
+            if (wanted == Answer::OutsideField)
                 say(c["reason"].toString() == "outside_fov", "The reason is the field", c["reason"].toString());
             else
                 say(utcMs(c["checked_start_utc"]) <= flash.utcMs && utcMs(c["checked_end_utc"]) >= flash.utcMs + flash.frames * kFrameMs,
                     "The frames searched cover the flash", c["checked_start_utc"].toString() + " to " + c["checked_end_utc"].toString());
-            if (seen == FlashVisibility::FoundWhenTold)
+            if (wanted == Answer::FindsWhenTold)
                 say(utcMs(c["peak_utc"]) - flash.utcMs >= -kTimeToleranceMs
                     && utcMs(c["peak_utc"]) - flash.utcMs <= flash.frames * kFrameMs + kTimeToleranceMs,
                     "What it found is the flash", c["peak_utc"].toString());
@@ -270,6 +304,7 @@ private:
 
         // The clips, each with the camera's own frames.
         QHash<QString, QStringList> clipsOf;
+        int testClips = 0;
         const QStringList clips = files(home + "/output", {"*.ser"});
         for (const QString& clip : clips)
         {
@@ -301,11 +336,19 @@ private:
                 wrongTime += std::abs(stored - frames[*found].utc) > kTimeToleranceMs;
                 if (!frames[*found].flash.isEmpty()) ++flashFrames[frames[*found].flash];
             }
+            if (reader.isTestData())
+            {
+                // SeleneWatch drew the test flash into some of its frames.
+                ++testClips;
+                say(unknown > 0 && unknown < 30 && flashFrames.isEmpty(), "The test flash is alone in its clip",
+                    QString("%1: %2 frames changed, %3 drawn flashes").arg(name).arg(unknown).arg(flashFrames.size()));
+                continue;
+            }
             say(reader.frameCount() > 0 && unknown == 0, "Every frame in a clip is a frame that the camera delivered",
                 QString("%1: %2 of %3 frames are not").arg(name).arg(unknown).arg(reader.frameCount()));
             say(outOfOrder == 0, "The frames of a clip are complete and in order", QString("%1: %2 breaks").arg(name).arg(outOfOrder));
             say(wrongTime == 0, "The frames keep their times", QString("%1: %2 frames").arg(name).arg(wrongTime));
-            say(flashFrames.size() == 1, "A clip shows one drawn flash", QString("%1 shows %2").arg(name).arg(flashFrames.size()));
+            say(!flashFrames.isEmpty(), "Every clip shows a drawn flash", name);
             for (auto it = flashFrames.cbegin(); it != flashFrames.cend(); ++it) clipsOf[it.key()].append(clip);
             for (const auto& planned : plan_.flashes)
                 if (flashFrames.contains(planned.flash.id))
@@ -313,32 +356,51 @@ private:
                         "The clip has the whole flash", QString("%1 frames").arg(flashFrames[planned.flash.id]));
         }
 
+        const int wantedTestClips = plan_.blipStation == telescope.name ? 1 : 0;
+        say(testClips == wantedTestClips, wantedTestClips ? "The test flash has a clip" : "No clip of a test flash",
+            QString("%1 clips").arg(testClips));
+
         // Its own report of the watch.
         const QStringList tables = files(home + "/output/collab/client", {"my_evidence.csv"});
         say(tables.size() == 1, "One report of the watch", QString("%1 found").arg(tables.size()));
         const auto rows = tables.isEmpty() ? QList<QHash<QString, QString>>{} : csvRows(tables[0]);
-        say(rows.size() == plan_.flashes.size(), "Its list has every event of the group once", QString("%1 rows").arg(rows.size()));
+        const auto wantedRows = std::count_if(plan_.flashes.begin(), plan_.flashes.end(), [](const auto& f) { return !f.tier.isEmpty(); })
+            + std::count_if(plan_.flashes.begin(), plan_.flashes.end(),
+                [&](const auto& f) { return answer(f, telescope) == Answer::ReportsTooLate; });
+        say(rows.size() == wantedRows, "Its list has every event of the group once, and what came too late",
+            QString("%1 rows, %2 expected").arg(rows.size()).arg(wantedRows));
         for (const auto& planned : plan_.flashes)
         {
-            const FlashVisibility seen = visibility(planned.flash, telescope);
+            const Answer wanted = answer(planned, telescope);
             const auto about = [&](bool ok, const QString& what, const QString& found) {
                 fact(ok, telescope.name, planned.flash.id, what, found);
             };
-            const bool keeps = seen == FlashVisibility::Detected || seen == FlashVisibility::FoundWhenTold;
+            const bool keeps = keepsClip(wanted);
             const QStringList saved = clipsOf.value(planned.flash.id);
             about(saved.size() == (keeps ? 1 : 0), keeps ? "One clip" : "No clip", QString("%1 clips").arg(saved.size()));
+            if (wanted == Answer::ReportsTooLate)
+            {
+                QHash<QString, QString> late;
+                for (const auto& candidate : rows) if (candidate["bucket"] == "not_received_by_group") late = candidate;
+                about(!saved.isEmpty() && !late["ser_path"].isEmpty() && QFileInfo(late["ser_path"]) == QFileInfo(saved[0]),
+                    "Its list says that the group did not receive it, and leads to the clip", late["ser_path"]);
+            }
+            if (planned.tier.isEmpty()) continue;
             QHash<QString, QString> row;
             for (const auto& candidate : rows) if (candidate["event_id"] == eventIds_.value(planned.flash.id)) row = candidate;
             about(row["tier"] == planned.tier, "Its list gives the group's result", row["tier"]);
-            about(row["my_contribution"] == contribution(seen), "Its list says what it did", row["my_contribution"]);
+            about(row["my_contribution"] == contribution(wanted), "Its list says what it did", row["my_contribution"]);
             QHash<QString, int> partners;
             for (const auto& other : plan_.telescopes)
-                if (other.name != telescope.name) ++partners[contribution(visibility(planned.flash, other))];
+                if (other.name != telescope.name) ++partners[contribution(answer(planned, other))];
             const QString counted = QStringList{row["other_reports"], row["supporting_checks"], row["negative_checks"],
                 row["inconclusive_checks"], row["unable_checks"]}.join('/');
             const QString right = QString("%1/%2/%3/0/%4").arg(partners["reported"]).arg(partners["supporting_signal"])
                 .arg(partners["checked_negative"]).arg(partners["unable_to_check"]);
             about(counted == right, "Its list counts the partners' answers (" + right + ')', counted);
+            // Whether the report should lead to the clip of a second flash is
+            // an open question in features.md, Feature-97.
+            if (wanted == Answer::ReportsTooLate || wanted == Answer::KeepsOnly) continue;
             about(keeps == !row["ser_path"].isEmpty()
                     && (!keeps || (!saved.isEmpty() && QFileInfo(row["ser_path"]) == QFileInfo(saved[0]))),
                 keeps ? "Its list leads to the clip" : "Its list names no clip", row["ser_path"]);
@@ -378,6 +440,12 @@ private:
         fact(leaks.isEmpty(), {}, {}, "No invite code is in any file", leaks.join(", "));
     }
 
+    // The plan was refused if this depended on chance.
+    [[nodiscard]] Answer answer(const PlannedFlash& planned, const ScenarioTelescope& telescope) const
+    {
+        return plan_.answer(planned, telescope).value_or(Answer::Silent);
+    }
+
     const ScenarioPlan& plan_;
     const QString folder_;
     const QStringList secrets_;
@@ -387,16 +455,38 @@ private:
 
 } // namespace
 
+std::optional<Answer> ScenarioPlan::answer(const PlannedFlash& planned, const ScenarioTelescope& telescope) const
+{
+    const FlashVisibility seen = visibility(planned.flash, telescope);
+    const bool closing = closeUtcMs > 0 && planned.flash.utcMs + 15000 > closeUtcMs;
+    if (seen == FlashVisibility::Uncertain) return std::nullopt;
+    if (seen == FlashVisibility::Detected)
+    {
+        if (planned.flash.besideRadii > 1)
+            return telescope.locksCoordinates ? std::nullopt : std::optional(Answer::CancelsNotice);
+        const bool sameClip = std::any_of(flashes.begin(), flashes.end(), [&](const PlannedFlash& other) {
+            const qint64 later = planned.flash.utcMs - other.flash.utcMs;
+            return later > 0 && later < telescope.postSeconds * 1000 && visibility(other.flash, telescope) == FlashVisibility::Detected;
+        });
+        if (sameClip && !telescope.locksCoordinates) return Answer::KeepsOnly;
+        return closing && !telescope.locksCoordinates ? Answer::ReportsTooLate : Answer::Reports;
+    }
+    if (planned.tier.isEmpty() || !telescope.locksCoordinates || telescope.role == "compare") return Answer::Silent;
+    if (closing) return std::nullopt; // Its check may or may not be in time.
+    switch (seen)
+    {
+    case FlashVisibility::FoundWhenTold: return Answer::FindsWhenTold;
+    case FlashVisibility::NotVisible: return Answer::DoesNotSee;
+    default: return Answer::OutsideField;
+    }
+}
+
 QString ScenarioPlan::problem() const
 {
     for (const auto& planned : flashes)
         for (const auto& telescope : telescopes)
-        {
-            const FlashVisibility seen = visibility(planned.flash, telescope);
-            // A station without locked coordinates cannot answer.
-            if (seen == FlashVisibility::Uncertain || (!telescope.locksCoordinates && seen != FlashVisibility::Detected))
+            if (!answer(planned, telescope))
                 return QString("What %1 does with flash %2 would depend on chance.").arg(telescope.name, planned.flash.id);
-        }
     return {};
 }
 
@@ -411,7 +501,8 @@ bool ScenarioPlan::save(const QString& folder) const
         f.append(flash);
     }
     QFile file(folder + "/scenario.json");
-    return file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(QJsonObject{{"telescopes", t}, {"flashes", f}}).toJson()) > 0;
+    return file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(QJsonObject{{"telescopes", t}, {"flashes", f},
+        {"close_utc_ms", static_cast<double>(closeUtcMs)}, {"blip_station", blipStation}, {"blip_utc_ms", static_cast<double>(blipUtcMs)}}).toJson()) > 0;
 }
 
 std::optional<ScenarioPlan> ScenarioPlan::load(const QString& folder)
@@ -420,6 +511,9 @@ std::optional<ScenarioPlan> ScenarioPlan::load(const QString& folder)
     ScenarioPlan plan;
     for (const auto& telescope : json["telescopes"].toArray()) plan.telescopes.append(ScenarioTelescope::fromJson(telescope.toObject()));
     for (const auto& flash : json["flashes"].toArray()) plan.flashes.append({ScenarioFlash::fromJson(flash.toObject()), flash.toObject()["tier"].toString()});
+    plan.closeUtcMs = static_cast<qint64>(json["close_utc_ms"].toDouble());
+    plan.blipStation = json["blip_station"].toString();
+    plan.blipUtcMs = static_cast<qint64>(json["blip_utc_ms"].toDouble());
     if (plan.telescopes.isEmpty() || plan.flashes.isEmpty()) return std::nullopt;
     return plan;
 }
@@ -467,9 +561,9 @@ bool ScenarioResult::savePage(const ScenarioPlan& plan, const QString& folder) c
     {
         html += QString("<tr><th>%1<br>%2</th><td>%3<br>%4</td>").arg(planned.flash.id.toHtmlEscaped(),
             QDateTime::fromMSecsSinceEpoch(planned.flash.utcMs, QTimeZone::UTC).toString("HH:mm:ss.zzz 'UTC'"),
-            planned.tier, list({}, planned.flash.id));
+            planned.tier.isEmpty() ? QString("no event") : planned.tier, list({}, planned.flash.id));
         for (const auto& t : plan.telescopes)
-            html += "<td>" + inWords(visibility(planned.flash, t)) + "<br>" + list(t.name, planned.flash.id) + "</td>";
+            html += "<td>" + inWords(plan.answer(planned, t).value_or(Answer::Silent)) + "<br>" + list(t.name, planned.flash.id) + "</td>";
         html += "</tr>";
     }
     html += "<tr><th>Whole watch</th><td>" + list({}, {}) + "</td>";

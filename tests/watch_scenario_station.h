@@ -7,10 +7,11 @@
 // It is told what to do by JSON lines on standard input, one command to a
 // line, and answers with JSON lines on standard output:
 //
-//   {"cmd":"join","url":…,"invite":…}   joins the group in the Recover role
+//   {"cmd":"join","url":…,"invite":…}   joins the group in the station's role
 //   {"cmd":"monitor"}                   starts the camera and Monitoring
 //   {"cmd":"lock"}                      Determine Lunar Coordinates
 //   {"cmd":"flashes","flashes":[…]}     what will appear in the sky
+//   {"cmd":"blip"}                      Inject blip, a test flash
 //   {"cmd":"finish"}                    stops Monitoring and ends the process
 //
 // The end of standard input ends the process too, so that no station is left

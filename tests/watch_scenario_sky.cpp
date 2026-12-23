@@ -5,6 +5,7 @@
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
 #include <QtCore/QFile>
+#include <QtCore/QJsonArray>
 #include <QtGui/QImage>
 
 #include <algorithm>
@@ -76,7 +77,7 @@ QJsonObject ScenarioTelescope::toJson() const
 {
     return {{"name", name}, {"site", site}, {"aperture_mm", apertureMm}, {"width", width}, {"height", height},
         {"moon_radius_px", moonRadiusPx}, {"rotation_deg", rotationDeg}, {"centre_x", centreX}, {"centre_y", centreY},
-        {"noise", noise}, {"locks_coordinates", locksCoordinates}, {"post_seconds", postSeconds}, {"threshold", threshold},
+        {"noise", noise}, {"locks_coordinates", locksCoordinates}, {"post_seconds", postSeconds}, {"threshold", threshold}, {"role", role}, {"testing_tools", testingTools},
         {"seed", static_cast<int>(seed)}};
 }
 
@@ -96,6 +97,8 @@ ScenarioTelescope ScenarioTelescope::fromJson(const QJsonObject& json)
     t.locksCoordinates = json["locks_coordinates"].toBool();
     t.postSeconds = json["post_seconds"].toDouble();
     t.threshold = json["threshold"].toDouble();
+    t.role = json["role"].toString("recover");
+    t.testingTools = json["testing_tools"].toBool();
     t.seed = static_cast<unsigned>(json["seed"].toInt());
     return t;
 }
@@ -124,13 +127,22 @@ double ScenarioTelescope::focalLengthMm(qint64 utcMs) const
 QJsonObject ScenarioFlash::toJson() const
 {
     return {{"id", id}, {"utc_ms", static_cast<double>(utcMs)}, {"lon_deg", lonDeg}, {"lat_deg", latDeg},
-        {"strength", strength}, {"frames", frames}};
+        {"strength", strength}, {"frames", frames}, {"hidden_at", QJsonArray::fromStringList(hiddenAt)},
+        {"beside_radii", besideRadii}, {"beside_deg", besideDeg}};
 }
 
 ScenarioFlash ScenarioFlash::fromJson(const QJsonObject& json)
 {
     return {json["id"].toString(), static_cast<qint64>(json["utc_ms"].toDouble()), json["lon_deg"].toDouble(),
-        json["lat_deg"].toDouble(), json["strength"].toDouble(), json["frames"].toInt()};
+        json["lat_deg"].toDouble(), json["strength"].toDouble(), json["frames"].toInt(),
+        json["hidden_at"].toVariant().toStringList(), json["beside_radii"].toDouble(), json["beside_deg"].toDouble()};
+}
+
+std::optional<QPointF> ScenarioFlash::pixelIn(const ScenarioTelescope& telescope, double dx, double dy) const
+{
+    if (besideRadii <= 1) return telescope.trueView(utcMs).project(lonDeg, latDeg, dx, dy);
+    const double angle = besideDeg * std::numbers::pi / 180.0, radius = besideRadii * telescope.moonRadiusPx;
+    return QPointF(telescope.centreX + radius * std::cos(angle) + dx, telescope.centreY + radius * std::sin(angle) + dy);
 }
 
 double ScenarioFlash::strengthIn(const ScenarioTelescope& telescope) const
@@ -142,15 +154,15 @@ FlashVisibility visibility(const ScenarioFlash& flash, const ScenarioTelescope& 
 {
     // Clear of the border for the search as well, whatever the drift.
     constexpr double border = 40;
-    const auto at = telescope.trueView(flash.utcMs).project(flash.lonDeg, flash.latDeg);
+    const auto at = flash.pixelIn(telescope);
     if (!at || at->x() < -border || at->y() < -border || at->x() > telescope.width + border || at->y() > telescope.height + border)
         return FlashVisibility::OutsideField;
     if (at->x() < border || at->y() < border || at->x() > telescope.width - border || at->y() > telescope.height - border)
         return FlashVisibility::Uncertain;
-    const double strength = flash.strengthIn(telescope);
-    if (strength <= 3) return FlashVisibility::NotVisible;
+    const double strength = flash.hiddenAt.contains(telescope.name) ? 0 : flash.strengthIn(telescope);
+    if (strength <= 2) return FlashVisibility::NotVisible;
     if (strength >= 2.4 * telescope.threshold) return FlashVisibility::Detected;
-    if (strength >= 8 && strength <= 0.95 * telescope.threshold) return FlashVisibility::FoundWhenTold;
+    if (strength >= 8.5 && strength <= 0.95 * telescope.threshold) return FlashVisibility::FoundWhenTold;
     return FlashVisibility::Uncertain;
 }
 
@@ -216,12 +228,18 @@ void ScenarioCamera::draw(std::span<uint8_t> pixels)
         throw std::runtime_error("The window asked for a frame of " + std::to_string(pixels.size()) + " bytes, not the whole TEST camera in 8 bits");
     const auto interval = duration_cast<steady_clock::duration>(duration<double>(1.0 / kFps));
     auto now = steady_clock::now();
-    if (first_ == steady_clock::time_point{}) first_ = now;
+    if (first_ == steady_clock::time_point{})
+    {
+        first_ = now;
+        firstUtc_ = system_clock::now();
+    }
     // A camera that was closed and opened again starts a new rhythm.
     if (due_ == steady_clock::time_point{} || now - due_ > seconds{1}) due_ = now;
     due_ += interval;
 
-    const qint64 utcMs = QDateTime::currentMSecsSinceEpoch() + duration_cast<milliseconds>(due_ - now).count();
+    // Counted from the first frame. The PC's clock read for every frame would
+    // give a flash two or four frames instead of three.
+    const auto utc = firstUtc_ + duration_cast<system_clock::duration>(due_ - first_);
     const double t = duration<double>(due_ - first_).count();
     const double driftX = kDriftPx * std::sin(2 * std::numbers::pi * t / 60.0);
     const double driftY = 0.7 * kDriftPx * std::sin(2 * std::numbers::pi * t / 47.0 + 1.0);
@@ -237,12 +255,12 @@ void ScenarioCamera::draw(std::span<uint8_t> pixels)
     int spotX = 0, spotY = 0;
     {
         std::lock_guard lock(mutex_);
-        const double frameMs = 1000.0 / kFps;
         for (const ScenarioFlash& flash : flashes_)
         {
-            if (utcMs < flash.utcMs || utcMs >= flash.utcMs + flash.frames * frameMs) continue;
-            const auto at = telescope_.trueView(flash.utcMs).project(flash.lonDeg, flash.latDeg, driftX, driftY);
-            if (!at) continue;
+            const system_clock::time_point begins{milliseconds{flash.utcMs}};
+            if (utc < begins || utc >= begins + flash.frames * interval) continue;
+            const auto at = flash.pixelIn(telescope_, driftX, driftY);
+            if (!at || flash.hiddenAt.contains(telescope_.name)) continue;
             spotX = static_cast<int>(std::lround(at->x()));
             spotY = static_cast<int>(std::lround(at->y()));
             if (spotX < 0 || spotY < 0 || spotX >= telescope_.width || spotY >= telescope_.height) continue;
@@ -279,7 +297,7 @@ void ScenarioCamera::draw(std::span<uint8_t> pixels)
     const double lateMs = duration<double, std::milli>(now - due_).count();
     if (lateMs < 0) std::this_thread::sleep_until(due_);
     std::lock_guard lock(mutex_);
-    delivered_.push_back({QDateTime::currentMSecsSinceEpoch(), std::max(0.0, lateMs), std::move(checksum), drawnFlash});
+    delivered_.push_back({duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count(), std::max(0.0, lateMs), std::move(checksum), drawnFlash});
 }
 
 bool ScenarioCamera::saveFrameList(const QString& path) const

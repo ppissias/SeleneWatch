@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 remains, before the next release. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
-| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 and 2 are done: three simulated stations with a real server, checked from the camera to the report. Two faults were found and fixed. Steps 3 to 5 follow after the remaining fixes of Feature-95. |
+| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 to 3 are done: a normal night with seven simulated stations and a real server, checked from the camera to the report. Four faults were found and fixed. One question is open for the maintainer. Steps 4 (things go wrong) and 5 (real recordings) follow. |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Proposed. A live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Starts when the seven-station test of Feature-97 is finished. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -1204,7 +1204,7 @@ No test takes a flash from the camera through detection, notice, a partner's fra
 - **The network.** Each station reaches the server through a small relay in the test program. The relay can delay or cut one station's connection.
 - **The test operates the window's own controls:** join, approve, **Determine Lunar Coordinates**, **Start monitoring**, **Close Group**.
 
-**Three kinds of flash for each telescope.** The search found every drawn flash whose brightest pixel was 5.5 times the noise and none at 4 times (Feature-95, fix 5; spots 3 px wide). Step 1 measured both on the drawn Moon, with flashes on 3 frames, K = 6 and three telescopes:
+**Three kinds of flash for each telescope.** *(These are the first measurements. The search was repaired later, and the ranges in use now are under [Results of the seven stations](#results-of-the-seven-stations-23-december-2026).)* The search found every drawn flash whose brightest pixel was 5.5 times the noise and none at 4 times (Feature-95, fix 5; spots 3 px wide). Step 1 measured both on the drawn Moon, with flashes on 3 frames, K = 6 and three telescopes:
 
 | Brightest pixel | Detected by itself | Found when told, if not detected |
 | --- | --- | --- |
@@ -1232,7 +1232,7 @@ The test refuses a flash that falls between these ranges for any station that co
 | Patras-250 | patras | 250 mm | Recover | Locked | Sends reports at once |
 | Volos-200 | volos | 200 mm | Recover | **Not locked** | Sends early notices, and the report after the clip is solved |
 | Crete-100 | crete | 100 mm | Recover | Locked | The small telescope that finds flashes only when told |
-| Corfu-60 | corfu | 60 mm | Recover | Locked | Too small for the faint flashes: must answer "not seen" |
+| Corfu-45 | corfu | 45 mm (first planned with 60) | Recover | Locked | Too small for the faint flashes: must answer "not seen" |
 | Athens-B | athens | 200 mm | Compare | Locked | Same site as the host |
 | Visitor | rhodes | — | Follow | — | The existing `SeleneWatchTestNode`, a second and independent client |
 
@@ -1355,6 +1355,52 @@ Steps 1 and 2 are in `tests/watch_scenario_*`; [DEVELOPER.md](DEVELOPER.md#the-g
    - *When:* a partner answers `unable_to_check`, for example because the place is outside its field.
    - *What happened:* the observer's report said "?1 inconclusive", as if the partner had looked without a clear result.
    - *Fix:* the report page and the map's tooltip count "unable to check" separately, and `my_evidence.csv` has a new column `unable_checks`. The event list's `?` counts only inconclusive checks.
+
+### Results of the seven stations (23 December 2026)
+
+`SeleneWatchScenario seven` plays scenario 1 in a little over three minutes, with about 800 checks. The first complete run passed. The second failed: Crete, the small telescope, answered "not seen" twice about flashes that were in its frames, once in the central case. That led to two faults in Recover's search, which had hidden each other.
+
+3. **A partner's check missed faint flashes, and said "not seen" with a limit it did not have.**
+   - *When:* the brightest pixel of a flash is less than about 8 times the noise. This is the flash that a small telescope can add.
+   - *What happened:* the check stated a limit near 4.4σ, but no spot below 10.6σ was ever accepted. Feature-95 had noticed that "the shape test decides, not the limit", and left it as outside that work.
+   - *Why:* a spot had to explain 60% of everything in its square of 9 × 9 pixels. Noise alone leaves about 75 there, and it was counted against the flash.
+   - *Fix:* the noise that must be left over is subtracted first (`fitFlashSpot`, `expectedNoise`). Only Recover uses this. **The live detection is unchanged**; its optional **Enhanced flash detection** has the same limit.
+4. **The noise was estimated too low when the Moon drifts.**
+   - *When:* every check, because the Moon always drifts by parts of a pixel.
+   - *What happened:* with fault 3 repaired, Corfu "found" a flash in pure noise, 34 km from the real one. The spot had 4.3σ, below the limit, and was reported with 6.0σ. All strengths sent to the group were too high in this way.
+   - *Why:* the quiet frames are read between their pixels, which smooths their noise by up to a half. The frame that is searched is not smoothed.
+   - *Fix:* the smoothing is known exactly for each frame and is taken back.
+
+**Measured on real frames.** The clips of the two real Moon watches below were read, never changed. A flash 3 px wide was drawn into 3 frames of a copy in memory, at places on the earthlit side, and the real check searched for it. 112 clips with 5 places each for every brightness; for "none", 167 clips with 20 places each.
+
+| Brightest pixel | Found before | Found now |
+| --- | --- | --- |
+| No flash | 0 of 560 | 0 of 3,340 |
+| 3 times the noise | not measured | 9% |
+| 4 times | 2% | 49% |
+| 5 times | 27% | 89% |
+| 6 times | 73% | 99% |
+| 7 times | not measured | 100% |
+
+With only fault 3 repaired, 2 of the 3,340 searches without a flash found one.
+
+**What the stations must do now** is chosen with more margin, because one run has several such checks:
+
+| Brightest pixel | What the station should do |
+| --- | --- |
+| At least 2.4 × K | Detect it by itself |
+| 8.5 times the noise up to 0.95 × K | Miss it, and find it after a partner's notice or report |
+| At most 2 times | Not find it even then |
+
+At 60 mm Corfu would now find some of the faint flashes by chance, so it has 45 mm.
+
+**In the test itself:** the simulated camera took the time of each frame from the PC's coarse clock, so a flash could be drawn on 2 or 4 frames instead of 3. It now counts from its first frame.
+
+**The host** is the test program for now, not the window of Athens. A window that hosts comes with scenario 2, which stops the server in different ways.
+
+**Open question for the maintainer: a second flash in the same clip.** A station *without* locked coordinates sends one notice for each clip and reports only the first flash in it. This was decided in Feature-95. In flash 7, Volos saves both flashes, but the group never hears of the second from Volos, and Volos's own report lists that event as "outside my field or offline" without a link to the clip. With a clip that ends 12 s after a flash, every other flash in that time is lost to the group in this way. Nobody is told to keep frames for it, so a small telescope cannot support it either. Stations with locked coordinates report both. The test states this behaviour and does not hide it. Possible changes: a notice for each flash, or at least the link in the station's own report.
+
+**Also left as it is:** the spot test wants at least 4 of the 9 central pixels above 2.5 times the noise, as a protection against cosmic rays. It now decides most misses between 4 and 6 times the noise.
 
 ### Acceptance
 
