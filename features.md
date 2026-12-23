@@ -1445,7 +1445,11 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
 
 With the three of the first results, all six of the acceptance list have been tried. Ten nights in a row have not been played yet: "wrong" passed four times in a row.
 
-**Agreed with the maintainer on 23 December 2026, not yet built:** the scenario stays a test tool and is not distributed. A script `tests/regression_test.ps1` will run the normal tests, the desktop GUI test and the three nights one after the other, with one result. The desktop GUI test will also cover monitoring in a group, **Close Group** with the group report, removing a station and opening the reports.
+**One command for all regression tests** (agreed with the maintainer and built on 23 December 2026). The scenario stays a test tool and is not distributed. `tests/regression_test.ps1` runs the build, the normal tests, the desktop GUI test and the three nights one after the other, with one table and one result; see [DEVELOPER.md](DEVELOPER.md#which-tests-to-run-and-when).
+
+The desktop GUI test now joins the group a second time and covers monitoring in the group, a test flash that the group must not hear of, removing a station, **Close Group**, both reports and the group's section in the nightly report. It does not press **Open Report**, which would open pages in the observer's browser.
+
+*Found on the way, in the tests only:* the desktop test counted the column title "Online" as a station, so five stations passed for six. Started from PowerShell 7 or Git Bash, it stopped at `Get-FileHash`, because Windows PowerShell got the modules of PowerShell 7; `regression_test.ps1` prevents that.
 
 **Worth knowing:**
 

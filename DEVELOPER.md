@@ -195,7 +195,7 @@ These apply to everyone, including coding agents.
 - **Separate refactoring from behaviour changes.** A refactoring keeps behaviour, saved settings and file formats; a change to them needs an explicit decision and its own commit.
 - **Document every new type** with a header comment covering its responsibility, and any ownership, units or threading contract; update it when behaviour changes.
 - **Keep documentation current in the same change:** behaviour in MANUAL.md, design in this guide or PROJECT_DESCRIPTION.md, pending work only in features.md or DESIGN-IMPROVEMENTS.md.
-- **Run the full test suite — including GUI E2E — after significant changes and before releases:** after implementing significant changes and before every release, run the full Release build, the complete `ctest` suite (`packaging\make_release.ps1`), and the real Windows GUI end-to-end test (`tests\gui_e2e_test.ps1`) and inspect its screenshots in `out\gui-e2e\` (checking first that no live observing run is using `out\build\release` or the desktop).
+- **Run the full test suite — including GUI E2E — after significant changes and before releases:** after implementing significant changes and before every release, run `tests\regression_test.ps1` (the Release build, the complete `ctest` suite, the real Windows GUI end-to-end test and the group watches) and inspect the screenshots in its log folder (checking first that no live observing run is using `out\build\release` or the desktop).
 - **Diagnostic programs and test output** go in a scratch folder or the ignored `out\`, never in tracked files. Manual probes that are kept belong in `tools/`.
 - **Commits:** descriptive messages with the validation in the body; stage only your own changes; never put private details or the observer's location in a commit message, a screenshot or a tracked file.
 
@@ -384,7 +384,7 @@ ctest --test-dir out/build/debug --output-on-failure
 - Window and offscreen rendering tests set `QT_QPA_PLATFORM=offscreen` and isolate QSettings under a test namespace.
 - CTest invokes Qt Test targets with `-o -,tap` so test output reaches stdout on Windows even when launched without an attached console.
 - **Optional real archive data (`test_data/`, gitignored):** Placing real `.avi` / `.ser` recordings and matching FireCapture `.txt` logs (`Moon_221449.avi`, `Mars_222831.avi`, `Moon_171311.ser`) into `test_data/` at the repository root enables `TimelapseTest::realArchiveRecordingsIfPresent()`; when `test_data/` is absent, the test skips cleanly via `QSKIP`.
-- **Real Windows GUI end-to-end test (`tests/gui_e2e_test.ps1`):** Launches the real built `out\build\release\SeleneWatch.exe` visibly on Windows using Windows UI Automation with isolated settings (`SELENEWATCH_SETTINGS_NAME=SeleneWatchGuiE2ETest`) and a temporary output folder. It exercises Moon Preview, profile saving, bright and darkening clips, Sky area measurements and clips, Fixed camera capture, processing and video rebuild, Moon time-lapse on a real lunar AVI, and a group watch on this PC with the simulated stations of the Test Lab (join, a bright and a faint flash, the highlights and history of **My Station**, and the end of the watch). It saves verification screenshots to `out\gui-e2e\`.
+- **Real Windows GUI end-to-end test (`tests/gui_e2e_test.ps1`):** Launches the real built `out\build\release\SeleneWatch.exe` visibly on Windows using Windows UI Automation with isolated settings (`SELENEWATCH_SETTINGS_NAME=SeleneWatchGuiE2ETest`) and a temporary output folder. It exercises Moon Preview, profile saving, bright and darkening clips, Sky area measurements and clips, Fixed camera capture, processing and video rebuild, Moon time-lapse on a real lunar AVI, and a group watch on this PC with the simulated stations of the Test Lab (join, a bright and a faint flash, the highlights and history of **My Station**, and leaving the group; then joining again, monitoring in the group, removing a station and **Close Group** with both reports and the group's section in the nightly report). It checks that **Open Report** can be used, but does not press it, because that opens a page in your browser; `collab_end_observer` tests what it opens. It saves verification screenshots to `out\gui-e2e\`.
 
 #### Flash170201 replay regression
 
@@ -435,6 +435,18 @@ The telescope records the sunlit crescent and the earthshine in the same frame, 
 
 ### Which tests to run, and when
 
+One command runs them all, one after the other, and ends with one table (about 15 minutes; measured on the maintainer's PC). Start it from the developer PowerShell:
+
+```powershell
+tests\regression_test.ps1                     # build, ctest, the desktop test and three group watches
+tests\regression_test.ps1 -Only seven,wrong   # only these: build, tests, desktop, three, seven, wrong
+```
+
+- **Result:** `REGRESSION TEST PASSED` and exit code 0. 1: a part failed. 2: nothing failed, but the PC was too busy for a group watch, so that part is *not valid* and must run again. 3: not started, for example because SeleneWatch is running.
+- **A failed part** shows its first failed checks at once. Its whole log, the screenshots and `summary.txt` are in `out\regression\<time>\`; the pages of the group watches are named in the table.
+- **Keep your hands off** the mouse and the keyboard while `desktop` runs, about a minute and a half.
+- **To add a test**, add it to one of the parts. A new part is one line in `$allParts` and one in the `switch`.
+
 There are two levels of GUI testing:
 
 | Level | What it is | Runs | When |
@@ -448,7 +460,7 @@ cmake --build --preset Release-x64
 powershell -ExecutionPolicy Bypass -File tests\gui_e2e_test.ps1
 ```
 
-The E2E script prints `GUI E2E TEST PASSED` and leaves screenshots in `out\gui-e2e\`; look at them, because a screenshot can show a layout problem that no assertion checks. Its settings and output folder are temporary, so your own settings are not touched.
+The E2E script prints `GUI E2E TEST PASSED` and leaves screenshots in `out\gui-e2e\`, or in the log folder of `regression_test.ps1`; look at them, because a screenshot can show a layout problem that no assertion checks. Its settings and output folder are temporary, so your own settings are not touched.
 
 ### Manual CLI probes
 
@@ -494,7 +506,7 @@ Feature-80 runs the [read-only classifier](src/recording/meteor_filter.cpp) afte
 
 ### The group watch scenario
 
-`SeleneWatchScenario` plays a short group watch from the camera to the report (Feature-97). It is not part of `ctest`. Run it after changes to Watch together, detection or clips, and before every release. Do not run it during an observing run or beside a build.
+`SeleneWatchScenario` plays a short group watch from the camera to the report (Feature-97). It is not part of `ctest`. Run it after changes to Watch together, detection or clips, and before every release. Do not run it during an observing run or beside a build, and play one night at a time. `tests\regression_test.ps1` runs `three`, `seven` and `wrong`. The program is built with everything else when Go is installed, and is not in the packages.
 
 ```powershell
 out\build\release\SeleneWatchScenario.exe three out\watch-scenario    # three stations, about 90 seconds
@@ -642,7 +654,7 @@ packaging\make_release.ps1
 
 1. Update `SELENEWATCH_RELEASE` in [CMakeLists.txt](CMakeLists.txt), verify feature status in [README.md](README.md) / [PROJECT_DESCRIPTION.md](PROJECT_DESCRIPTION.md) / [MANUAL.md](MANUAL.md), and commit.
 2. Run `packaging\make_release.ps1` (it runs the full CTest suite, including the offscreen UI tests).
-3. Run the real Windows GUI E2E test, `tests\gui_e2e_test.ps1`, on the Release build with `test_data\` present, and check its screenshots (see [Which tests to run, and when](#which-tests-to-run-and-when)).
+3. Run `tests\regression_test.ps1` with `test_data\` present, and check the screenshots of the desktop test (see [Which tests to run, and when](#which-tests-to-run-and-when)).
 4. Install the generated `.msi` once on a machine, launch SeleneWatch from the Start menu, and verify **Help → About SeleneWatch** and **Help → Acknowledgements**.
 5. Tag the release commit (`git tag vYYYY.MM-NN`) and publish both packages with their SHA-256 checksums.
 

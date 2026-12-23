@@ -14,7 +14,8 @@
       4. Real lunar recording (test_data\Moon_221449.avi, if present) -> Preview + blip -> Monitoring clip on disk
          -> Fast playback Time-lapse -> MP4 build.
       5. Watch together on 127.0.0.1 with the simulated stations of the Test Lab: join, a bright and a faint flash,
-         the highlights and the history of My Station, and the end of the watch.
+         the highlights and the history of My Station, and leaving the group. Then join again, monitor in the
+         group, remove a station and use Close Group: both reports, and the group's section in the nightly report.
 
     Saves screenshots of each stage into out\gui-e2e\ for visual verification.
 #>
@@ -854,20 +855,26 @@ try {
     Select-DockTab $collabWin "Test Lab"
     Invoke-UiaClick (Get-Collab "collabLaunchDemoBtn") "Launch the simulated stations"
     Select-DockTab $collabWin "Server (Host)"
-    Wait-Until { @(Get-CollabRows "collabHostRosterTable" "Online").Count -ge 6 } "Six simulated stations online" -TimeoutMs 30000
-    Invoke-UiaClick (Get-Collab "collabGenerateInviteBtn") "Generate an invite"
-    $useInvite = Get-Collab "collabUseInviteBtn"
-    Start-Sleep -Milliseconds 800
-    Invoke-UiaClick $useInvite "Use the invite in the Client tab"
-    Invoke-UiaClick (Get-Collab "collabClientJoinBtn") "Join the group"
-    Select-DockTab $collabWin "Server (Host)"
-    # Qt does not show the buttons inside a table cell to UI Automation. Approve is the left one in the last cell.
-    $pendingJoins = Get-Collab "collabPendingJoinsTable"
-    $cellCond = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
-    Wait-Until { $pendingJoins.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cellCond).Count -eq 6 } "This station asks to join" -TimeoutMs 15000
-    Click-ElementAtFraction ($pendingJoins.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cellCond)[5]) 0.25 0.5
-    Select-DockTab $collabWin "My Station"
+    Wait-Until { @(Get-CollabRows "collabHostRosterTable" "^\S Online$").Count -ge 6 } "Six simulated stations online" -TimeoutMs 30000
+    function Get-CollabCells([string]$Id) {
+        $cellCond = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
+        return @((Get-Collab $Id).FindAll([System.Windows.Automation.TreeScope]::Descendants, $cellCond))
+    }
+    function Join-HostedGroup {
+        Select-DockTab $collabWin "Server (Host)"
+        Invoke-UiaClick (Get-Collab "collabGenerateInviteBtn") "Generate an invite"
+        $useInvite = Get-Collab "collabUseInviteBtn"
+        Start-Sleep -Milliseconds 800
+        Invoke-UiaClick $useInvite "Use the invite in the Client tab"
+        Invoke-UiaClick (Get-Collab "collabClientJoinBtn") "Join the group"
+        Select-DockTab $collabWin "Server (Host)"
+        # Qt does not show the buttons inside a table cell to UI Automation. Approve is the left one in the last cell.
+        Wait-Until { (Get-CollabCells "collabPendingJoinsTable").Count -eq 6 } "This station asks to join" -TimeoutMs 15000
+        Click-ElementAtFraction (Get-CollabCells "collabPendingJoinsTable")[5] 0.25 0.5
+        Select-DockTab $collabWin "My Station"
+    }
+    Join-HostedGroup
     $stationStatus = Get-Collab "collabStationStatus"
     Wait-Until { $stationStatus.Current.Name -like "Cannot check partners' flashes: Moon Flashes monitoring is not running*" } "My Station says why it cannot check" -TimeoutMs 15000
 
@@ -892,6 +899,45 @@ try {
     Invoke-UiaClick (Get-Collab "collabClientDisconnectBtn") "Leave the group"
     Wait-Until { (Get-Collab "collabClientJoinBtn").Current.IsEnabled } "The watch has ended" -TimeoutMs 30000
     Assert-True (@(Get-ChildItem -Path (Join-Path $TempOut "collab\client") -Filter "client_report.html" -Recurse).Count -eq 1) "Expected one report of the group watch"
+
+    # Again in the group, now with Monitoring. Test flashes stay on this PC.
+    Write-Host "  Join again, monitor in the group, remove a station, Close Group..."
+    Select-UiaComboItem -Combo $sourceCombo -ItemText "Synthetic" -ProcessId $proc.Id
+    $null = Start-StreamUi "Start synthetic Moon preview for the group watch"
+    Wait-DetectorAdapted "Preview for the group watch"
+    Join-HostedGroup
+    Start-MonitoringUi "Monitoring in the group"
+    Wait-Until { (Get-Collab "collabStationStatus").Current.Name -match "^Cannot check partners' flashes: .*lunar coordinates" } "My Station asks for the lunar coordinates" -TimeoutMs 15000
+    $groupNight = (Get-ChildItem -LiteralPath (Join-Path $TempOut "events\moon") -Directory -Filter "session-*" | Sort-Object Name | Select-Object -Last 1).FullName
+    Click-ElementAtFraction $previewEl 0.5 0.5
+    Wait-Until { $injectBtn.Current.IsEnabled } "Inject blip ready in the group"
+    Start-Sleep -Milliseconds 700
+    Invoke-UiaClick $injectBtn "Inject a test flash in the group"
+    Wait-Until { @(Get-ChildItem -Path "$groupNight\clips\*\event.txt" -File -ErrorAction SilentlyContinue).Count -ge 1 } "Clip of the test flash" -TimeoutMs 15000
+
+    # Revoke is the only button in the last of the seven cells of a row.
+    Select-DockTab $collabWin "Server (Host)"
+    $roster = Get-CollabCells "collabHostRosterTable"
+    $removed = $roster[0].Current.Name
+    Click-ElementAtFraction $roster[6] 0.5 0.5
+    Wait-Until {
+        $names = @(Get-CollabCells "collabHostRosterTable" | ForEach-Object { $_.Current.Name })
+        $names.Count -gt 0 -and $names -notcontains $removed
+    } "The host has removed $removed" -TimeoutMs 10000
+    Write-Host "  Removed by the host: $removed"
+
+    Invoke-UiaClick (Get-Collab "collabHostCloseGroupBtn") "Close Group"
+    Wait-Until { (Get-Collab "collabHostReportBtn").Current.IsEnabled } "The group report can be opened" -TimeoutMs 60000
+    Assert-True (@(Get-ChildItem -Path (Join-Path $TempOut "collab") -Filter "group_report.html" -Recurse).Count -eq 1) "Expected one group report"
+    Save-WindowScreenshot $collabWin (Join-Path $ScreenshotDir "07_watch_together_closed_group.png")
+    Select-DockTab $collabWin "Client"
+    Wait-Until { (Get-Collab "collabClientReportBtn").Current.IsEnabled } "This station's report can be opened" -TimeoutMs 30000
+    $watches = @(Get-ChildItem -Path (Join-Path $TempOut "collab\client") -Filter "client_report.html" -Recurse | Sort-Object LastWriteTime)
+    Assert-True ($watches.Count -eq 2) "Expected a report for each of the two group watches, found $($watches.Count)"
+    $watchLog = Get-Content -LiteralPath (Join-Path $watches[-1].DirectoryName "client_session.jsonl") -Raw
+    Assert-True ($watchLog -notmatch "local_report_made|local_notice_accepted") "A test flash was told to the group"
+    Stop-StreamUi "Stop Monitoring after the group watch"
+    Wait-Until { (Get-Content -LiteralPath "$groupNight\report.html" -Raw -ErrorAction SilentlyContinue) -match "<section id='collab'>" } "The nightly report has the group's section" -TimeoutMs 30000
     Select-DockTab $collabWin "Server (Host)"
     Invoke-UiaClick (Get-Collab "collabHostStopBtn") "Stop the server"
     Wait-Until { (Get-Collab "collabHostStartBtn").Current.IsEnabled } "The server has stopped" -TimeoutMs 30000
