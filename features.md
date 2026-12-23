@@ -1435,8 +1435,21 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
 
 **Decided by the maintainer on 23 December 2026, not yet built:** reports and results of checks that become ready while the connection is lost are kept, and sent when it returns. Early notices that are too old are still dropped. Until then the scenario accepts both outcomes for the second row, if every file agrees.
 
+**It notices real faults.** Three more protections were switched off, one at a time, in copies of the program, and the normal night was played with each:
+
+| Switched off | What failed |
+| --- | --- |
+| The block on test flashes | The group had 9 events instead of 8, and every station's list one row too many |
+| The cancellation of notices | Flash 5 at Volos: the notice beside the Moon was not cancelled, and My Station called it unfinished |
+| The wait at the end of the watch | Flash 9: its clip and page were missing from the stations' lists |
+
+With the three of the first results, all six of the acceptance list have been tried. Ten nights in a row have not been played yet: "wrong" passed four times in a row.
+
+**Agreed with the maintainer on 23 December 2026, not yet built:** the scenario stays a test tool and is not distributed. A script `tests/regression_test.ps1` will run the normal tests, the desktop GUI test and the three nights one after the other, with one result. The desktop GUI test will also cover monitoring in a group, **Close Group** with the group report, removing a station and opening the reports.
+
 **Worth knowing:**
 
+- One night at a time. Three side by side need more memory than a PC with 16 GB can spare beside other programs.
 - A program that is killed loses the clip it was recording at that moment. The frames are in memory until the clip is complete.
 - A killed run has its clips, `candidates.txt` and logs, but no nightly page and no report of the watch. Both are written at the end.
 - Lunar coordinates must be determined again after every **Start monitoring**. The window says so.
