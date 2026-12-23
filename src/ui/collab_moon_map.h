@@ -19,6 +19,7 @@
 #include <QtGui/QImage>
 #include <QtWidgets/QWidget>
 
+#include <future>
 #include <memory>
 #include <optional>
 
@@ -72,7 +73,8 @@ private:
         LunarView view;
     };
 
-    void ensureBaseMoonRendered();
+    void startDrawingBaseMoon();
+    void takeBaseMoon();
     [[nodiscard]] DiskGeometry computeDiskGeometry() const;
     [[nodiscard]] QString hitTestEvent(const QPointF& widgetPos, const DiskGeometry& geom) const;
     void updateAnimationTimer();
@@ -88,7 +90,8 @@ private:
     LunarEphemeris ephemeris_;
     QImage baseMoonImage_;
     bool baseMoonDirty_{true};
-    bool mapsLoadedOk_{false};
+    std::future<QImage> baseMoonJob_;
+    QTimer baseMoonTimer_;
 
     CollabSnapshot snapshot_;
     QString selectedEventId_;

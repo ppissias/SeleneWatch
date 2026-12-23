@@ -323,6 +323,13 @@ bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
 namespace
 {
 
+// Raw colour has a pattern of 2 x 2 pixels, which is no detail of the Moon.
+void smoothRawColour(cv::Mat& gray, const Frame& frame)
+{
+    if (frame.bayer != BayerPattern::None && frame.format != PixelFormat::RGB888)
+        cv::blur(gray, gray, cv::Size(2, 2));
+}
+
 constexpr int kMaxSolveImageSide = 1280;
 
 bool limitSolveImageSize(cv::Mat& image)
@@ -415,8 +422,7 @@ MoonSolveStack buildMoonSolveStack(const std::vector<FramePtr>& frames,
     }
 
     cv::Mat stack = acc / static_cast<float>(count);
-    if (refFrame.bayer != BayerPattern::None && refFrame.format != PixelFormat::RGB888)
-        cv::blur(stack, stack, cv::Size(2, 2));
+    smoothRawColour(stack, refFrame);
     if (!limitSolveImageSize(stack))
         return {};
     return encodeMoonSolveStack(stack, refFrame.width, refFrame.height, count, includeGlareFlat);
@@ -685,14 +691,14 @@ LunarFloatStacker::LunarFloatStacker(int maxFrames)
     reset(maxFrames);
 }
 
-LunarFloatStacker::~LunarFloatStacker() = default;
-
 void LunarFloatStacker::reset(int maxFrames)
 {
     maxFrames_ = std::clamp(maxFrames, 4, 300);
     count_ = 0;
     width_ = 0;
     height_ = 0;
+    nativeWidth_ = 0;
+    nativeHeight_ = 0;
     baseDx_ = 0.0;
     baseDy_ = 0.0;
     refUtc_ = {};
@@ -705,12 +711,17 @@ bool LunarFloatStacker::addFrame(const Frame& frame, double shiftDx, double shif
 {
     if (count_ >= maxFrames_ || frame.width < 32 || frame.height < 32 || frame.data.empty())
         return false;
+    if (count_ > 0 && (frame.width != nativeWidth_ || frame.height != nativeHeight_))
+        return false;
     cv::Mat gray = frameToFloatGray(frame);
-    if (gray.empty())
+    smoothRawColour(gray, frame);
+    if (!limitSolveImageSize(gray))
         return false;
 
     if (count_ == 0)
     {
+        nativeWidth_ = frame.width;
+        nativeHeight_ = frame.height;
         width_ = gray.cols;
         height_ = gray.rows;
         baseDx_ = shiftDx;
@@ -720,13 +731,10 @@ bool LunarFloatStacker::addFrame(const Frame& frame, double shiftDx, double shif
         sum_.assign(static_cast<size_t>(width_) * height_, 0.0f);
         weights_.assign(static_cast<size_t>(width_) * height_, 0);
     }
-    else if (gray.cols != width_ || gray.rows != height_)
-    {
-        return false;
-    }
 
-    const double dx = shiftDx - baseDx_;
-    const double dy = shiftDy - baseDy_;
+    // The shifts are measured in pixels of the camera.
+    const double dx = (shiftDx - baseDx_) * width_ / nativeWidth_;
+    const double dy = (shiftDy - baseDy_) * height_ / nativeHeight_;
     cv::Mat aligned;
     if (std::abs(dx) < 0.05 && std::abs(dy) < 0.05)
     {
@@ -774,7 +782,7 @@ MoonSolveStack LunarFloatStacker::finalize(bool includeGlareFlat) const
         for (int x = 0; x < width_; ++x)
             dst[x] = (wgt[x] > 0) ? (acc[x] / static_cast<float>(wgt[x])) : 0.0f;
     }
-    return encodeMoonSolveStack(mean, width_, height_, count_, includeGlareFlat);
+    return encodeMoonSolveStack(mean, nativeWidth_, nativeHeight_, count_, includeGlareFlat);
 }
 
 MoonSolveStack buildMoonSolveImage(const QImage& image)

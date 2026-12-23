@@ -273,14 +273,14 @@ struct AtlasAnchorMatch
 [[nodiscard]] MoonSolveStack buildMoonSolveImage(const QImage& image);
 
 // Streaming float accumulator for building a deep aligned lunar solve stack
-// (e.g. 90-150 earthshine frames) using only ~5 MB RAM instead of holding raw
-// FramePtr buffers in memory. Uses externally measured sub-pixel drift shifts
+// (e.g. 90-150 earthshine frames) using at most ~10 MB RAM instead of holding raw
+// FramePtr buffers in memory. Frames are reduced to the size limit of the solver,
+// so large sensors cost no more memory or preparation time. Uses externally measured sub-pixel drift shifts
 // (from FrameStabilizer / FeatureLock) relative to the first added frame.
 class LunarFloatStacker
 {
 public:
     explicit LunarFloatStacker(int maxFrames = 120);
-    ~LunarFloatStacker();
 
     void reset(int maxFrames = 120);
     // Aligns and accumulates one incoming frame shifted by (shiftDx, shiftDy)
@@ -306,6 +306,8 @@ private:
     int count_{0};
     int width_{0};
     int height_{0};
+    int nativeWidth_{0};
+    int nativeHeight_{0};
     double baseDx_{0.0};
     double baseDy_{0.0};
     std::chrono::system_clock::time_point refUtc_{};

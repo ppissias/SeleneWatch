@@ -2614,6 +2614,68 @@ private slots:
                 .arg(lv.error).arg(lv.confidence).arg(lv.runnerUp).arg(lv.path, lv.variant)));
     }
 
+    // A large sensor is stacked at the size limit of the solver. Its positions
+    // still are pixels of the camera, also when the Moon drifts meanwhile.
+    void aLargeSensorIsStackedSmallAndKeepsItsPositions()
+    {
+        const auto utc = std::chrono::system_clock::time_point{
+            std::chrono::milliseconds{QDateTime::fromString("2026-12-13T16:24:00Z", Qt::ISODate).toMSecsSinceEpoch()}};
+        LocalLunarSolver solver;
+        const LunarEphemeris eph = computeLunarEphemeris(utc);
+        const QImage moon = QImage::fromData(QByteArray::fromBase64(
+            solver.renderSyntheticMoonJpeg(eph, 800.0, 2700, 2100, false))).convertToFormat(QImage::Format_Grayscale8);
+        QCOMPARE(moon.size(), QSize(2700, 2100));
+        for (const auto bayer : {BayerPattern::None, BayerPattern::RGGB})
+        {
+            LunarFloatStacker stacker(8);
+            for (int i = 0; i < 8; ++i)
+            {
+                Frame f;
+                f.width = 2560;
+                f.height = 1920;
+                f.format = PixelFormat::Mono8;
+                f.significantBits = 8;
+                f.bayer = bayer;
+                f.timestamp = utc;
+                f.timestampKnown = true;
+                f.data.resize(static_cast<size_t>(f.width) * f.height);
+                const int drift = 6 * i; // To the right and down, on the camera.
+                for (int y = 0; y < f.height; ++y)
+                    for (int x = 0; x < f.width; ++x)
+                    {
+                        int v = moon.constScanLine(y + 130 - drift)[x + 90 - drift];
+                        if (bayer != BayerPattern::None && (x + y) % 2 == 0) v = v * (x % 2 ? 5 : 7) / 10;
+                        f.data[static_cast<size_t>(y) * f.width + x] = static_cast<uint8_t>(v);
+                    }
+                QVERIFY(stacker.addFrame(f, drift, drift));
+            }
+            const MoonSolveStack stack = stacker.finalize();
+            QCOMPARE(QSize(stack.width, stack.height), QSize(1280, 960));
+            QCOMPARE(QSize(stack.nativeWidth, stack.nativeHeight), QSize(2560, 1920));
+            LocalLunarSolveOptions opts;
+            opts.utc = utc;
+            opts.timestampReliable = true;
+            opts.allowHighResShaded = false;
+            const LunarView lv = solver.solve(stack, opts);
+            QVERIFY2(isAcceptableLunarSolution(lv), qPrintable(lv.error));
+            // Where a crater is drawn, and where the solution puts it.
+            LunarView drawn = lv;
+            drawn.cx = 1350 - 90;
+            drawn.cy = 1050 - 130;
+            drawn.radiusPx = 800;
+            drawn.rhoDeg = 0;
+            drawn.lon0Deg = eph.lon0Deg;
+            drawn.lat0Deg = eph.lat0Deg;
+            for (const auto& [lon, lat] : {std::pair{-20.1, 9.6}, std::pair{-11.2, -43.3}, std::pair{59.1, 17.0}})
+            {
+                const auto expected = drawn.project(lon, lat), found = lv.project(lon, lat);
+                QVERIFY(expected && found);
+                const double off = std::hypot(found->x() - expected->x(), found->y() - expected->y());
+                QVERIFY2(off < 3.0, qPrintable(QString("%1 px at %2, %3").arg(off).arg(lon).arg(lat)));
+            }
+        }
+    }
+
     void lockedLunarSolveSkipsPostClipAfterSolve()
     {
         QTemporaryDir flashDir;

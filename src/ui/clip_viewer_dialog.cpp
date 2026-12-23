@@ -109,6 +109,11 @@ void ClipViewerDialog::closeEvent(QCloseEvent* event)
     QDialog::closeEvent(event);
 }
 
+void ClipViewerDialog::reject()
+{
+    if (!exporting_) QDialog::reject();
+}
+
 void ClipViewerDialog::buildUi()
 {
     auto* outer = new QHBoxLayout(this);
@@ -912,12 +917,15 @@ bool ClipViewerDialog::exportAviToPath(const QString& outputPath, QString& error
     progress.setWindowModality(Qt::WindowModal);
     progress.setAutoClose(false);
     progress.setAutoReset(false);
+    progress.setMinimumDuration(0);
     connect(&progress, &QProgressDialog::canceled, this, [&cancel] { cancel = true; });
+    connect(&progress, &QDialog::rejected, this, [&cancel] { cancel = true; });
     QTimer poll;
     connect(&poll, &QTimer::timeout, this, [&] {
         if (!cancel) progress.setValue(done);
     });
     poll.start(100);
+    progress.show(); // From the start, so that Escape cancels the export.
     QEventLoop loop;
     {
         const std::jthread worker([&, ser = serPath_] {

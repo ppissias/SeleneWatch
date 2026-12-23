@@ -33,8 +33,10 @@
 #include <QtWidgets/QTableWidget>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <random>
+#include <thread>
 
 // Feature-93 tests covering JSON codecs, event confirmation tiers (Rule 4
 // self-check exclusion), real SeleneWatchServer.exe + CollabClient host/client
@@ -55,6 +57,7 @@ private slots:
     void theHostChoosesAnAddressOfThisPc();
     void aSlowClickOnApproveCounts();
     void waitingTestNodesStopAtOnce();
+    void theMoonMapDoesNotWaitForASolve();
     void captureGuiGallery();
 };
 
@@ -1013,6 +1016,55 @@ void CollabTests::waitingTestNodesStopAtOnce()
     host.disconnectSession();
     server.stop();
 #endif
+}
+
+void CollabTests::theMoonMapDoesNotWaitForASolve()
+{
+    auto solver = std::make_shared<LocalLunarSolver>();
+    QVERIFY(solver->loadMaps());
+    MoonSolveStack noise; // Nothing to find in it, which takes the solver longest.
+    {
+        std::mt19937 random(3);
+        LunarFloatStacker stacker(4);
+        Frame frame;
+        frame.width = 1280;
+        frame.height = 960;
+        frame.format = PixelFormat::Mono8;
+        frame.significantBits = 8;
+        QImage seeds(320, 240, QImage::Format_Grayscale8);
+        for (int y = 0; y < 240; ++y)
+            for (int x = 0; x < 320; ++x) seeds.scanLine(y)[x] = static_cast<uint8_t>(random() % 256);
+        const QImage spots = seeds.scaled(1280, 960, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+            .convertToFormat(QImage::Format_Grayscale8);
+        frame.data.assign(spots.constBits(), spots.constBits() + spots.sizeInBytes());
+        QVERIFY(stacker.addFrame(frame, 0, 0));
+        noise = stacker.finalize();
+    }
+    std::atomic<bool> solved{false};
+    std::jthread solve([&] {
+        LocalLunarSolveOptions options;
+        options.utc = std::chrono::system_clock::now();
+        options.timestampReliable = true;
+        (void)solver->solve(noise, options);
+        solved = true;
+    });
+    QTest::qWait(100);
+
+    CollabMoonMapWidget map(solver);
+    map.resize(480, 460);
+    QElapsedTimer timer;
+    timer.start();
+    const auto moon = [&map] { return map.grab().toImage().copy(200, 180, 80, 80); };
+    const QImage plain = moon();
+    QVERIFY(!solved);
+    QVERIFY2(timer.elapsed() < 300, qPrintable(QString::number(timer.elapsed())));
+    // The Moon follows when the solver is free. Then the shading changes.
+    QTRY_VERIFY_WITH_TIMEOUT(solved, 60000);
+    QTRY_VERIFY_WITH_TIMEOUT(moon() != plain, 10000);
+    const QImage shaded = moon();
+    map.setPhaseShaded(false);
+    QCOMPARE(moon(), shaded); // The previous picture meanwhile.
+    QTRY_VERIFY_WITH_TIMEOUT(moon() != shaded, 10000);
 }
 
 void CollabTests::captureGuiGallery()

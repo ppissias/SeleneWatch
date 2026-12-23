@@ -430,6 +430,7 @@ private:
     void updateCollabRecoveryReadiness();
     void onClipWritten(const ClipWriteResult& result);
     void onDetermineLunarCoordsClicked();
+    void solveFlashesStack();
     void onFlashesSkySolverFinished(const LunarView& lv);
     void acceptFlashesLunarSolveResult(uint64_t gen, double baseDx, double baseDy,
         std::chrono::system_clock::time_point refUtc, const LunarView& lv);

@@ -140,6 +140,9 @@ CollabMoonMapWidget::CollabMoonMapWidget(std::shared_ptr<LocalLunarSolver> share
 
     ephemeris_ = computeLunarEphemeris(std::chrono::system_clock::now());
 
+    baseMoonTimer_.setInterval(50);
+    connect(&baseMoonTimer_, &QTimer::timeout, this, &CollabMoonMapWidget::takeBaseMoon);
+
     animTimer_.setInterval(33);
     connect(&animTimer_, &QTimer::timeout, this, [this] {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -219,38 +222,28 @@ void CollabMoonMapWidget::updateAnimationTimer()
         animTimer_.start();
 }
 
-void CollabMoonMapWidget::ensureBaseMoonRendered()
+// The solver draws the Moon, and may be busy with a solve. The window shows the
+// previous picture until the new one is ready.
+void CollabMoonMapWidget::startDrawingBaseMoon()
 {
-    if (!baseMoonDirty_) return;
+    if (!baseMoonDirty_ || baseMoonJob_.valid()) return;
     baseMoonDirty_ = false;
+    baseMoonJob_ = std::async(std::launch::async, [solver = solver_, ephemeris = ephemeris_, shaded = phaseShaded_, theme = theme_] {
+        const auto draw = [&](bool withShadows) {
+            return QImage::fromData(QByteArray::fromBase64(solver->renderSyntheticMoonJpeg(
+                ephemeris, kRenderRadiusPx, kRenderSizePx, kRenderSizePx, withShadows)), "JPEG");
+        };
+        return tintImageForTheme(shaded ? draw(true) : QImage(), draw(false), shaded, theme);
+    });
+    baseMoonTimer_.start();
+}
 
-    if (!solver_->isReady())
-        mapsLoadedOk_ = solver_->loadMaps();
-    else
-        mapsLoadedOk_ = true;
-
-    if (!mapsLoadedOk_)
-    {
-        baseMoonImage_ = QImage();
-        return;
-    }
-
-    QImage shadedImg;
-    QImage albedoImg;
-    const QByteArray albedoB64 = solver_->renderSyntheticMoonJpeg(
-        ephemeris_, kRenderRadiusPx, kRenderSizePx, kRenderSizePx, false);
-    if (!albedoB64.isEmpty())
-        albedoImg.loadFromData(QByteArray::fromBase64(albedoB64), "JPEG");
-
-    if (phaseShaded_)
-    {
-        const QByteArray shadedB64 = solver_->renderSyntheticMoonJpeg(
-            ephemeris_, kRenderRadiusPx, kRenderSizePx, kRenderSizePx, true);
-        if (!shadedB64.isEmpty())
-            shadedImg.loadFromData(QByteArray::fromBase64(shadedB64), "JPEG");
-    }
-
-    baseMoonImage_ = tintImageForTheme(shadedImg, albedoImg, phaseShaded_, theme_);
+void CollabMoonMapWidget::takeBaseMoon()
+{
+    if (baseMoonJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    baseMoonTimer_.stop();
+    baseMoonImage_ = baseMoonJob_.get();
+    update(); // Draws again when the theme or the shading has changed meanwhile.
 }
 
 CollabMoonMapWidget::DiskGeometry CollabMoonMapWidget::computeDiskGeometry() const
@@ -306,7 +299,7 @@ QString CollabMoonMapWidget::hitTestEvent(const QPointF& widgetPos, const DiskGe
 
 void CollabMoonMapWidget::paintEvent(QPaintEvent*)
 {
-    ensureBaseMoonRendered();
+    startDrawingBaseMoon();
 
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);

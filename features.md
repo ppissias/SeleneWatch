@@ -9,7 +9,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Moon pointing remains open. |
 | Known issues | [Feature-27 — Sensitivity trace and capture status](#feature-27--sensitivity-trace-and-capture-status) | Explain the peak trace and distinguish automatic clips from continuous recording. |
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
-| Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7 and 10 are done, with `H7d`, `H8a`, `H8d-coloc`, `H8e`, `H9a`, `H9d`, `L6a` and `L7a`. `H8c` is left out. Measure `M1` and `M3` before changing them. |
+| Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 remains, before the next release. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 and 2 are done: three simulated stations with a real server, checked from the camera to the report. Two faults were found and fixed. Steps 3 to 5 follow after the remaining fixes of Feature-95. |
@@ -754,6 +754,14 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 - **Test.** Offsets of 0°, 3°, 6° and 8°, with obstructions at the ends, between them, and near the meridian and zenith. Then a supervised check on the mount.
 - **Code.** `polar_sequence.cpp:95–97, 148–159, 174–185`, `polar_alignment.cpp:187–197, 225–237, 327–337`.
 
+##### Decision on fix 8 (23 December 2026)
+
+**Not implemented.** The maintainer accepts this limitation. The telescope may move through a blocked zone. It only must not take pictures there, because walls hide the sky. The observer approves and watches every slew.
+
+`H2` is left out too. A live run already needs the pole within 0.1°, an hour angle that fits uninterrupted tracking within 1°, the same connection and pier side, and the observer's tick that the mount is at pole home. Moving the mount by hand with open clutches is what remains, and no time limit can detect that.
+
+**Open question:** by default, SeleneWatch does assume that the telescope must not travel through the marked zones. Only the box **Allow the telescope to move through hidden sky** changes this.
+
 #### Fix 9 — The window must stay responsive during a lunar solve
 
 *`H5`, `H6`.*
@@ -767,6 +775,25 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 - **After the fix.** The window responds during every solve, and uploads to SkySolver are small.
 - **Test.** The longest pause before and after with a small mono and a large Bayer recording. A known crater must land on the same camera pixel as before.
 - **Code.** `mainwindow.cpp:5374–5401`, `lunar_atlas.cpp:367–372, 418–420, 552–555, 722–793`, `collab_moon_map.cpp:200–247, 307–309`, `local_lunar_solver.cpp:644–647, 893, 1889–1890`.
+
+#### What was built for fix 9, `C5`, `H10` and `M10a`
+
+*23 December 2026. Agreed with the maintainer after timing the solve with a drawn Moon.*
+
+- **Small pictures** (`H5`). Each frame is reduced to at most 1280 px when it is stacked, and raw colour is smoothed, as in the Lunar Atlas. Shifts and results stay in pixels of the camera.
+- **No freeze** (`H5`). The picture is prepared in the solver's thread.
+
+  | Camera picture | Window frozen before | Preparation now, in the background | Window's time for each of the 120 frames, before and now | Size of the pictures, before and now |
+  | --- | --- | --- | --- | --- |
+  | 1280 × 960 | 0.5 s | 0.4 s | 4 and 3 ms | 1.5 and 1.5 MB |
+  | 3008 × 3008 | 4.4 s | 0.6 s | 24 and 11 ms | 8.7 and 1.6 MB |
+  | 3008 × 3008, raw colour | 4.3 s | 0.6 s | 23 and 29 ms | 12.4 and 1.5 MB |
+  | 6248 × 4176 | 43 s | 0.4 s | 72 and 26 ms | 25 and 0.9 MB |
+
+- **Watch together map** (`H6`). It is drawn in the background with the same code as before, and the previous picture stays until the new one is ready. A second way of drawing it, as first proposed, is not needed.
+- **Closing** (`C5`). The crash was already fixed with fix 1. Closing now also cancels a running solve instead of waiting for it.
+- **AVI export** (`H10`). The progress window appears at once, and Escape cancels the export.
+- **Limb measurement** (`M10a`). "Measuring the limb…" disappears when Monitoring starts. A width measured earlier is kept.
 
 #### Fix 10 — Playback must keep real times and honest labels
 
@@ -798,8 +825,8 @@ Real, but rare or with little effect. Do each one together with the essential fi
 
 | Issue | When it happens and how to reproduce it | Fix | After the fix |
 | --- | --- | --- | --- |
-| `C5` Crash while closing | SeleneWatch ends without the normal close, or a report failed to save while closing. Destroy the main window directly in a test. | Shut down and delete the Watch together window first, while the session still exists, and cancel a running Flashes solve (`mainwindow.cpp:1082–1143`). | Every way of closing is safe. |
-| `H2` Old pole-home confirmation | The polar window stays open for hours, or the mount is parked, moved or stops tracking meanwhile. The turn limit, route check and pier-side check still apply. | Let the confirmation expire after a set time, and cancel it when tracking is interrupted. The driver's position cannot prove mechanical home (`polar_turn.cpp:41–67`). | After a long wait or an interruption, SeleneWatch asks for home again. |
+| `C5` Crash while closing (done) | SeleneWatch ends without the normal close, or a report failed to save while closing. Destroy the main window directly in a test. | Shut down and delete the Watch together window first, while the session still exists, and cancel a running Flashes solve (`mainwindow.cpp:1082–1143`). | Every way of closing is safe. |
+| `H2` Old pole-home confirmation (left out) | The polar window stays open for hours, or the mount is parked, moved or stops tracking meanwhile. The turn limit, route check and pier-side check still apply. | Let the confirmation expire after a set time, and cancel it when tracking is interrupted. The driver's position cannot prove mechanical home (`polar_turn.cpp:41–67`). | After a long wait or an interruption, SeleneWatch asks for home again. |
 | `H7d` Bright feature taken for a hot pixel (done) | A faint flash falls on a small bright feature, such as Aristarchus, while the image moves by 2 px or more. Put a test flash there, with and without movement, and compare it with a real hot pixel. | Compare only with frames that have moved at least 2 px from the flash frame. If there are too few, do not reject (`collab_recovery_checker.cpp:350–384`). | Real flashes on bright features pass; hot pixels are still rejected. |
 | `H8a` Errors when the server stops (done) | At every server stop with observers connected. The database is closed before the open requests end. | Release waiting observers, finish the open requests, then close the database once (`selenewatch-server/main.go:69–84`). | Observers disconnect cleanly, and a last export can finish. |
 | `H8c` Check from the wrong role (left out) | Reproduced on the server. SeleneWatch itself never sends one. | Refuse checks from stations that are not in the Recover role (`store.go:1679`). | The server applies the same rule as the program. |
@@ -807,10 +834,10 @@ Real, but rare or with little effect. Do each one together with the essential fi
 | `H8e` Race in the simulator (done) | Test Lab only, with random detections switched on. | Draw the random brightness before releasing the lock (`selenewatch-testnode/main.go:859–866`). | Reliable test runs. |
 | `H9a` Event missed on screen (done) | (a) A flash arrives in the moment when the list of stations is reloaded. (b) A web page arrives instead of data. Test both orders of arrival and an invalid reply. | Ignore older snapshots, and keep the present data when a reply is not valid (`collab_client.cpp:615–735`). | Each report gives exactly one notification, and a bad reply loses nothing. |
 | `H9d` Links fail with an apostrophe (done) | Reproduced: the folder path contains an apostrophe, such as `O'Brien`. | Use double quotes for links in the reports (`collab_session_log.cpp:33–60`, `nightly_report.cpp:924–1077`). | Links work for every folder name. |
-| `H10` Escape during an AVI export | Escape within the first four seconds, before the progress window appears. The export continues out of sight and finishes correctly. | Show progress at once, and make Escape cancel the export (`clip_viewer_dialog.cpp:100–110, 892–932`). | There is always a visible way to cancel. |
+| `H10` Escape during an AVI export (done) | Escape within the first four seconds, before the progress window appears. The export continues out of sight and finishes correctly. | Show progress at once, and make Escape cancel the export (`clip_viewer_dialog.cpp:100–110, 892–932`). | There is always a visible way to cancel. |
 | `L6a` Old notices stay on screen (done) | A partner's connection ends before they cancel. On a slow connection, two approval requests can also overlap. | Allow one approval request at a time, remove expired notices from the screen and reset the counters on disconnect (`collab_client.cpp:122–149, 368–420`). | The Client tab shows only current notices. |
 | `L7a` Approve needs a second click (done) | While hosting, the buttons are rebuilt about every 1.5 s. Hold a click across a rebuild. | Leave unchanged rows alone. Clear the lunar lock if the camera cannot be reopened (`collab_dialog.cpp:1661–1729`, `mainwindow.cpp:4892–4906`). | One click, one action. |
-| `M10a` "Measuring the limb…" stays | **Start Monitoring** during a limb measurement. No measurement is lost. | Clear the message when a running measurement is cancelled, and keep a finished width (`mainwindow.cpp:4867–4873`). | The Seeing tab shows the real state. |
+| `M10a` "Measuring the limb…" stays (done) | **Start Monitoring** during a limb measurement. No measurement is lost. | Clear the message when a running measurement is cancelled, and keep a finished width (`mainwindow.cpp:4867–4873`). | The Seeing tab shows the real state. |
 
 Two rare parts of `M7a` belong here too (done). A message sent just as the group closes shows "Revoked" instead of "Closed". The server also still accepts invites and approvals for a closed group (reproduced). **Fix:** tell the two answers apart, and refuse both after closing or after the closing time. **After the fix:** a closed group is shown as closed and admits nobody.
 
@@ -869,8 +896,8 @@ Two notes for later. Use separate output folders when testing with two SeleneWat
 2. **Checks and test flashes:** fixes 3, 4 and 6, with `L6a`, `H9a` and the rest of `M7a`. *Done on 23 December 2026.*
 3. **Recover's frame store:** fixes 5 and 10 together, with `H7d`. *Done on 23 December 2026.*
 4. **Hosting:** fix 7, with `H8d-coloc`, `H8e` and `L7a`; see [the decisions](#decisions-on-fix-7-23-december-2026). `H8c` is left out. *Done on 23 December 2026.*
-5. **Polar alignment:** fix 8, with `H2`.
-6. **Responsive window:** fix 9, with `C5`, `H10` and `M10a`.
+5. **Polar alignment:** fix 8 and `H2` are not implemented; see [the decision](#decision-on-fix-8-23-december-2026).
+6. **Responsive window:** fix 9, with `C5`, `H10` and `M10a`. *Done on 23 December 2026.*
 
 Fix 11 can be done at any time, but must be finished before the next release. Measure `M1` early, because it concerns positions that are already being reported.
 

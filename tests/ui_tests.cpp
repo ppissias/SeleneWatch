@@ -34,6 +34,7 @@
 #include "detection/target_defaults.h"
 #include "ui/release_checker.h"
 #include "recording/output_paths.h"
+#include "display/lunar_atlas.h"
 #include "recording/ser_reader.h"
 #include "recording/ser_writer.h"
 #include "sources/synthetic_scene.h"
@@ -89,6 +90,8 @@
 #include <QtWidgets/QStyleFactory>
 #include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
+
+#include <random>
 
 namespace {
 QString text(const QString& path)
@@ -180,6 +183,8 @@ private slots:
     void everyControlHasHelp();
     void determineLunarCoordsButtonVisibilityAndInitialState();
     void aFailedStartClearsTheLunarCoordinates();
+    void aLunarSolveDoesNotStopTheWindow();
+    void escapeCancelsAnAviExport();
     void thePhoneStatusPageIsOffUntilAsked();
     void numberBoxesFitTheirWidestValue();
     void cameraSlidersSetTheBoxAndReachTheCameraOnce();
@@ -2184,7 +2189,10 @@ void UiTest::liveCameraPreservesMeasureAndLimbBoxValidation()
     const int opensBefore = api->opened.load();
     auto* monitor = window.findChild<QPushButton*>("monitoringButton");
     QTRY_VERIFY_WITH_TIMEOUT(monitor->isEnabled(), 5000);
+    measure->click();
+    QVERIFY(result->text().startsWith("Measuring the limb"));
     monitor->click();
+    QVERIFY2(!result->text().contains("Measuring"), qPrintable(result->text())); // Monitoring ended it.
     QTRY_VERIFY_WITH_TIMEOUT(monitor->text().contains("Stop monitoring") && api->opened.load() > opensBefore, 5000);
 
     // Issue 2.1: limb width and Measure area both survived the live camera Monitoring reopen.
@@ -7199,6 +7207,111 @@ void UiTest::determineLunarCoordsButtonVisibilityAndInitialState()
     solverCombo->setCurrentIndex(solverCombo->findData(static_cast<int>(LunarAtlasSolverMode::LocalWithSkySolverFallback)));
     QCOMPARE(QSettings().value("flashes/lunarSolverMode").toInt(),
         static_cast<int>(LunarAtlasSolverMode::LocalWithSkySolverFallback));
+}
+
+// The picture for the solver is prepared in the solver's thread, and closing
+// SeleneWatch does not wait until a solve has finished.
+void UiTest::aLunarSolveDoesNotStopTheWindow()
+{
+    QTemporaryDir dir;
+    constexpr int w = 1280, h = 960;
+    auto api = std::make_shared<FakeZwoApi>();
+    api->camera.width = api->settings.width = w;
+    api->camera.height = api->settings.height = h;
+    // Spots at random places: enough to hold on to, but no Moon.
+    QImage seeds(w / 10, h / 10, QImage::Format_Grayscale8);
+    std::mt19937 random(3);
+    for (int y = 0; y < seeds.height(); ++y)
+        for (int x = 0; x < seeds.width(); ++x) seeds.scanLine(y)[x] = static_cast<uint8_t>(20 + random() % 200);
+    const QImage spots = seeds.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+    QCOMPARE(spots.sizeInBytes(), qsizetype(w) * h);
+    api->customFrame = [spots](std::span<uint8_t> bytes, int, int, PixelFormat) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        if (std::ssize(bytes) == spots.sizeInBytes()) std::copy_n(spots.constBits(), bytes.size(), bytes.begin());
+    };
+    Frame frame;
+    frame.width = w;
+    frame.height = h;
+    frame.format = PixelFormat::Mono8;
+    frame.significantBits = 8;
+    frame.data.assign(spots.constBits(), spots.constBits() + spots.sizeInBytes());
+    LunarFloatStacker stacker(4);
+    QVERIFY(stacker.addFrame(frame, 0, 0));
+    QElapsedTimer timer;
+    timer.start();
+    QVERIFY(!stacker.finalize().naturalJpegB64.isEmpty());
+    const qint64 preparation = timer.elapsed();
+
+    auto detection = savedDetectionSettings(Watch::MoonFlashes);
+    detection.stabilizeDetection = true;
+    saveDetectionSettings(Watch::MoonFlashes, detection);
+    auto window = std::make_unique<MainWindow>(nullptr, dir.path(), api);
+    window->show();
+    chooseSource(*window, "zwo");
+    chooseWatch(*window, Watch::MoonFlashes);
+    auto* determine = window->findChild<QPushButton*>("determineLunarCoordsButton");
+    window->findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(determine->isEnabled(), 15000);
+
+    qint64 longestPause = 0;
+    QElapsedTimer sinceTick;
+    QTimer tick;
+    connect(&tick, &QTimer::timeout, this, [&] { longestPause = std::max(longestPause, sinceTick.restart()); });
+    determine->click();
+    sinceTick.start();
+    tick.start(5);
+    QTRY_COMPARE_WITH_TIMEOUT(determine->text(), QString("Solving…"), 60000);
+    timer.restart();
+    QTRY_VERIFY_WITH_TIMEOUT(determine->isEnabled(), 60000);
+    const qint64 solve = timer.elapsed();
+    tick.stop();
+    QVERIFY2(longestPause < preparation * 2 / 3,
+        qPrintable(QString("paused %1 ms, preparation takes %2 ms").arg(longestPause).arg(preparation)));
+
+    determine->click();
+    QTRY_COMPARE_WITH_TIMEOUT(determine->text(), QString("Solving…"), 60000);
+    QTest::qWait(static_cast<int>(preparation * 3 / 2)); // Until it is being matched.
+    timer.restart();
+    window.reset();
+    QVERIFY2(timer.elapsed() < solve / 2, qPrintable(QString("closing %1 ms, solve %2 ms").arg(timer.elapsed()).arg(solve)));
+}
+
+// Escape works from the first moment, not only when the export takes long.
+void UiTest::escapeCancelsAnAviExport()
+{
+    QTemporaryDir tmp;
+    const QString serPath = tmp.filePath("long.ser");
+    {
+        QFile file(serPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        SerWriter writer(file);
+        QString error;
+        Frame f;
+        f.width = 640;
+        f.height = 480;
+        f.format = PixelFormat::Mono8;
+        f.significantBits = 8;
+        f.data.assign(640 * 480, 80);
+        QVERIFY2(writer.start(f, "TestCam", error, true), qPrintable(error));
+        for (int i = 0; i < 300; ++i) QVERIFY2(writer.append(f, error), qPrintable(error));
+        QVERIFY2(writer.finish(error), qPrintable(error));
+    }
+    ClipViewerDialog viewer(serPath);
+    viewer.show();
+    QVERIFY(viewer.isValid());
+    bool pressed = false;
+    QTimer::singleShot(0, &viewer, [&] {
+        auto* progress = viewer.findChild<QProgressDialog*>("clipViewerAviProgress");
+        if (!progress || !progress->isVisible()) return;
+        QTest::keyClick(progress, Qt::Key_Escape);
+        QTest::keyClick(&viewer, Qt::Key_Escape); // The viewer waits until the export has ended.
+        pressed = viewer.isVisible();
+    });
+    QString error;
+    QVERIFY(!viewer.exportAviToPath(tmp.filePath("long.avi"), error));
+    QVERIFY(pressed);
+    QVERIFY2(error.contains("cancelled"), qPrintable(error));
+    QVERIFY(viewer.isVisible());
 }
 
 // Start monitoring opens the camera again. When that fails, nothing of the
