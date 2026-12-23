@@ -124,6 +124,10 @@ void readMetadataKeys(fitsfile* fptr, FitsMetadata& m)
     (void)readDoubleKey(fptr, "ALIGNDX", m.shiftX);
     (void)readDoubleKey(fptr, "ALIGNDY", m.shiftY);
     (void)readDoubleKey(fptr, "ALIGNROT", m.rotationDeg);
+    double x = 0, y = 0, w = 0, h = 0;
+    if (readDoubleKey(fptr, "VALIDX", x) && readDoubleKey(fptr, "VALIDY", y)
+        && readDoubleKey(fptr, "VALIDW", w) && readDoubleKey(fptr, "VALIDH", h) && w >= 1 && h >= 1)
+        m.validArea = QRect(static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h));
     m.sharpeningProfile = readStrKey(fptr, "SHARPPRO");
     if (m.sharpeningProfile.empty()) m.sharpeningProfile = "none";
     (void)readDoubleKey(fptr, "RAWSCALE", m.rawMaxAdu);
@@ -269,6 +273,13 @@ bool writeFitsFloat(const QString& path, const FitsImage& image, QString& error)
     writeDoubleKey(fptr, "ALIGNDX", m.shiftX, "Session alignment X shift (px)", status);
     writeDoubleKey(fptr, "ALIGNDY", m.shiftY, "Session alignment Y shift (px)", status);
     writeDoubleKey(fptr, "ALIGNROT", m.rotationDeg, "Session alignment rotation (deg)", status);
+    if (m.validArea)
+    {
+        writeLongKey(fptr, "VALIDX", m.validArea->x(), "Valid area: left (px, from 0)", status);
+        writeLongKey(fptr, "VALIDY", m.validArea->y(), "Valid area: top, in saved row order", status);
+        writeLongKey(fptr, "VALIDW", m.validArea->width(), "Valid area: width", status);
+        writeLongKey(fptr, "VALIDH", m.validArea->height(), "Valid area: height", status);
+    }
     writeStrKey(fptr, "SHARPPRO", m.sharpeningProfile, "Sharpening profile applied", status);
     writeDoubleKey(fptr, "RAWSCALE", m.rawMaxAdu, "Native full-scale ADU corresponding to 1.0", status);
 

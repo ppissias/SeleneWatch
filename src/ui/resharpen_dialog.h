@@ -88,6 +88,16 @@ private:
     [[nodiscard]] std::map<QString, bool> currentStackOverrides() const;
     [[nodiscard]] StackRealignMode currentRealignMode() const;
     [[nodiscard]] bool isRealignActive() const;
+    // Every choice under Re-align, as the preview and the export use it.
+    [[nodiscard]] StackAlignment currentAlignment() const;
+    // Points and zones belong to the reference: shows it before one is drawn,
+    // and keeps the automatic choice from replacing it afterwards.
+    void showReferenceForEditing();
+    void afterPointEdit();
+    void loadAlignmentChoices();
+    // Takes over the choices of an earlier result. False, with the reason, when
+    // its reference is not among these stacks.
+    bool applyAlignmentChoices(const ProcessingRecord& record, QString& error);
     [[nodiscard]] int effectiveRealignRefIndex() const;
     [[nodiscard]] const FitsImage* ensureBestRawLoaded();
     [[nodiscard]] const FitsImage* ensureLoadedSharpened(int idx);
@@ -149,29 +159,21 @@ private:
     std::optional<TimelapseExportCrop> exportCrop_; // Full coordinates of the After stack.
 
     std::optional<QRect> realignBox_;
-    // Feature-87: area whose moving shadows must not become control points.
-    std::optional<QRect> realignExclusion_;
+    AlignmentPointEditor pointEditor_; // hand-placed points and exclusion zones
     int realignRefIndex_{-1};
     int realignRefRawIdx_{-1};
     SharedFits realignRefRaw_;
     bool cachedAlignedValid_{false};
     int cachedAlignedStackIdx_{-1};
     int cachedAlignedRefIdx_{-1};
-    StackRealignMode cachedAlignedMode_{StackRealignMode::Off};
-    bool cachedAlignedAllowRot_{true};
-    std::optional<QRect> cachedAlignedBox_;
-    std::optional<QRect> cachedAlignedExclusion_;
-    int cachedAlignedSpacing_{0};
-    int cachedAlignedRectSize_{0};
+    StackAlignment cachedAlignment_;
     uint64_t realignRevision_{0};
     SessionAlignResult cachedAlignedResult_;
 
-    // Feature-91: reference control-point rectangles shown on the previews.
-    std::vector<QRect> realignRefPoints_;
+    // The reference's alignment points, and the choices they were made with.
+    AlignmentPoints realignRefPoints_;
+    StackAlignment realignPointsFor_;
     int realignPointsRefIdx_{-1};
-    int realignPointsSpacing_{0};
-    int realignPointsRectangleSize_{0};
-    std::optional<QRect> realignPointsExclusion_;
     bool realignPointsValid_{false};
 
     QTimer* previewTimer_{nullptr};
@@ -206,11 +208,18 @@ private:
     QToolButton* drawExclusionBtn_{nullptr};
     QToolButton* clearExclusionBtn_{nullptr};
     QWidget* realignPointsRow_{nullptr};
+    QToolButton* editPointsBtn_{nullptr};
+    QToolButton* undoPointsBtn_{nullptr};
+    QToolButton* clearPointsBtn_{nullptr};
+    QToolButton* automaticPointsBtn_{nullptr};
+    QToolButton* loadChoicesBtn_{nullptr};
+    QSpinBox* autoPointCount_{nullptr};
     QSpinBox* autoPointSpacing_{nullptr};
     QSpinBox* autoPointRectangleSize_{nullptr};
     QWidget* realignRefRow_{nullptr};
     QToolButton* setRealignRefBtn_{nullptr};
     QWidget* realignOptsBox_{nullptr};
+    QWidget* correctRotationRow_{nullptr};
     QCheckBox* correctRotation_{nullptr};
     QCheckBox* saveAlignedStacks_{nullptr};
     QLabel* realignStatus_{nullptr};

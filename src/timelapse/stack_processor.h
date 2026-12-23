@@ -1,9 +1,11 @@
 #pragma once
 
 #include "core/frame.h"
+#include "timelapse/alignment_points.h"
 #include "timelapse/fits_io.h"
 #include "timelapse/timelapse_settings.h"
 
+#include <QtCore/QPointF>
 #include <QtCore/QRect>
 #include <QtGui/QImage>
 
@@ -51,11 +53,27 @@ struct BurstStackResult
     QString error;
 };
 
-enum class StackRealignMode
+// One alignment point of the reference stack and what became of it: on the
+// reference itself, or in the stack that was aligned to it.
+struct AlignmentPoint
 {
-    Off,
-    FeatureBox,
-    AutoMultiPoint
+    QPoint centre;
+    AlignmentPointState state{AlignmentPointState::Used};
+    // Where the point is in the stack that was aligned, in its own pixels:
+    // found there when used, or else where it was looked for.
+    QPoint inStack;
+    // Tile alignment only, in px: how far the place was from the reference
+    // before, and, for some well-separated points, how far it still would be if
+    // the correction were made without them (for the shake measurement).
+    QPointF movedBefore;
+    std::optional<QPointF> leftWithoutIt;
+};
+// The points of one stack, or of the reference itself.
+struct AlignmentPoints
+{
+    int side{0}; // of the square matched around each point
+    std::vector<AlignmentPoint> points;
+    [[nodiscard]] int used() const;
 };
 
 // Outcome of aligning or re-aligning a stack onto the session reference stack:
@@ -70,9 +88,12 @@ struct SessionAlignResult
     bool usedFallback{false};
     int inliers{0};
     int totalPoints{0};
-    // Feature-91: AutoMultiPoint control-point patches in the aligned stack's
-    // own coordinates (the matched inliers), for drawing on the preview.
-    std::vector<QRect> sourceControlPoints;
+    // Feature-96: every point with what became of it, in the order of alignmentPoints().
+    AlignmentPoints points;
+    // Too few usable points: the stack is unchanged, with the alignment it was
+    // saved with. Tile alignment and hand-placed points never fall back to the
+    // whole image, which could follow a shadow the observer left out.
+    bool keptSavedAlignment{false};
 };
 
 // Scores the source samples and calculates the padded region without retaining
@@ -103,35 +124,22 @@ struct SessionAlignResult
 // - Off: returns stack unchanged.
 // - FeatureBox: aligns using featureBox (rigid shift + rotation via ECC when
 //   allowRotation is true, or sub-pixel shift-only inside featureBox when false).
-// - AutoMultiPoint: automatically selects high-contrast lunar control points across
-//   reference, tracks local sub-pixel patch shifts, rejects moving-shadow or cloud
-//   outliers via deterministic 2D rigid RANSAC, and fits a global rigid transform
-//   (shift + rotation when allowRotation is true, shift-only when false).
-//   Feature-87: exclusionZone, in reference stack pixels, hides that area from
-//   control-point selection (each grid cell picks its strongest point whose
-//   patch stays clear of it). With fewer than 4 points, the fallback aligns by
-//   ECC with the zone masked out.
-//   Feature-91: pointSpacing > 0 sets the approximate distance between grid
-//   control points in reference pixels; pointRectangleSize > 0 sets the square
-//   patch side in pixels. 0 keeps the automatic grid and patch size.
+// - AutoMultiPoint: tracks alignment points of the reference by sub-pixel patch
+//   shifts, rejects moving-shadow or cloud outliers via deterministic 2D rigid
+//   RANSAC, and fits a global rigid transform (shift + rotation when
+//   allowRotation is true, shift-only when false). With fewer than 4 automatic
+//   points it aligns the whole image by ECC with the exclusion zones masked out.
+// - Tiles (Feature-96): fits shift, rotation and slight stretch to many points,
+//   then bends every part of the stack onto the reference by the movement left
+//   at the points around it. The stack is interpolated once.
 [[nodiscard]] SessionAlignResult realignStackToReference(const FitsImage& stack,
     const FitsImage& reference,
-    StackRealignMode mode,
-    bool allowRotation,
-    const std::optional<QRect>& featureBox = {},
-    const std::optional<QRect>& exclusionZone = {},
-    int pointSpacing = 0,
-    int pointRectangleSize = 0);
+    const StackAlignment& alignment);
 
-// Feature-91: the control-point patches AutoMultiPoint selects on the reference
-// stack, in reference pixels, for showing them on the preview. spacing > 0 sets
-// the approximate distance between points in pixels; rectangleSize > 0 sets the
-// square patch side (rounded down to an even number); 0 keeps the automatic
-// choice. Patches that overlap exclusionZone are skipped.
-[[nodiscard]] std::vector<QRect> autoMultiPointControlPoints(const FitsImage& reference,
-    const std::optional<QRect>& exclusionZone = {},
-    int spacing = 0,
-    int rectangleSize = 0);
+// The alignment points of the reference stack for these choices: placed by hand,
+// or chosen automatically. Whole image takes the strongest contrast of each grid
+// cell; tiles take an even grid over the lit ground.
+[[nodiscard]] AlignmentPoints alignmentPoints(const FitsImage& reference, const StackAlignment& alignment);
 
 // Returns the largest inscribed rectangle excluding any border-connected zero-filled
 // warp margins already present in a saved FITS stack.

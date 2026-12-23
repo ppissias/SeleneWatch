@@ -68,6 +68,7 @@
 #include <QtWidgets/QGroupBox>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QListWidget>
+#include <QtWidgets/QFileDialog>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMenuBar>
@@ -150,6 +151,7 @@ void useSynthetic(MainWindow& window)
 #include "ui/widgets/stack_quality_plot.h"
 #include "ui/clip_viewer_dialog.h"
 #include "ui/widgets/clip_timeline.h"
+#include "timelapse/processing_record.h"
 #include "timelapse/timelapse_settings.h"
 #include "ui/timelapse_panel.h"
 
@@ -260,6 +262,7 @@ private slots:
     void resharpenAutoReferenceAtApply();
     void resharpenCancelWhileChoosingReference();
     void resharpenQualityGraphAlignmentPointsAndHistogram();
+    void resharpenTilePointsZonesAndSavedChoices();
     void clipViewerPlaysStretchesCropsAndExportsGif();
 };
 
@@ -6687,6 +6690,140 @@ void UiTest::resharpenCancelWhileChoosingReference()
     QVERIFY(session.entryList({"realigned_*"}, QDir::Dirs).isEmpty());
 }
 
+// Feature-96: points added and removed by clicking on the reference, several
+// zones, undo, the question before a new reference, and choices loaded again.
+void UiTest::resharpenTilePointsZonesAndSavedChoices()
+{
+    QTemporaryDir tmp;
+    const QString sessionDir = tmp.filePath("session");
+    QVERIFY(QDir().mkpath(sessionDir + "/stacks"));
+    constexpr int w = 320, h = 240;
+    for (int i = 0; i < 3; ++i)
+    {
+        FitsImage img;
+        img.width = w;
+        img.height = h;
+        img.channels = 1;
+        img.meta.qualityScore = 9.0 - i;
+        img.meta.targetPreset = "moon";
+        img.pixels.resize(static_cast<size_t>(w) * h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const double u = x + 1.3 * i, v = y - 0.8 * i;
+                img.pixels[static_cast<size_t>(y) * w + x] = static_cast<float>(0.45 + 0.12 * std::sin(u * 0.41 + v * 0.13)
+                    + 0.11 * std::sin(v * 0.37 - u * 0.09) + 0.1 * std::sin(u * 0.19 + v * 0.23));
+            }
+        QString error;
+        QVERIFY2(writeFitsFloat(QString("%1/stacks/000%2_stack.fits").arg(sessionDir).arg(i + 1), img, error), qPrintable(error));
+    }
+    ResharpenDialog dlg(tmp.path(), sessionDir);
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    auto* mode = dlg.findChild<QComboBox*>("resharpenRealignMode");
+    auto* stackCombo = dlg.findChild<QComboBox*>("resharpenStackCombo");
+    auto* before = dlg.findChild<PreviewWidget*>("resharpenBefore");
+    auto* count = dlg.findChild<QSpinBox*>("resharpenAutoPointCount");
+    const auto tool = [&](const char* name) { return dlg.findChild<QToolButton*>(name); };
+    auto* edit = tool("resharpenEditPoints");
+    auto* undo = tool("resharpenUndoPoints");
+    auto* clear = tool("resharpenClearPoints");
+    auto* automatic = tool("resharpenAutomaticPoints");
+    auto* drawZone = tool("resharpenDrawExclusion");
+    auto* clearZones = tool("resharpenClearExclusion");
+    QVERIFY(mode && stackCombo && before && count && edit && undo && clear && automatic && drawZone && clearZones);
+    mode->setCurrentIndex(mode->findData(static_cast<int>(StackRealignMode::Tiles)));
+    QTRY_VERIFY(!before->controlPoints().empty());
+    const size_t all = before->controlPoints().size();
+    count->setValue(20);
+    QVERIFY(before->controlPoints().size() <= 20 && before->controlPoints().size() >= 8);
+    count->setValue(0);
+    QCOMPARE(before->controlPoints().size(), all);
+    QVERIFY(!undo->isEnabled() && !automatic->isEnabled());
+
+    // Editing starts on the reference, whichever stack was shown.
+    stackCombo->setCurrentIndex(2);
+    QVERIFY(edit->isEnabled());
+    edit->click();
+    QVERIFY(edit->isChecked());
+    QCOMPARE(stackCombo->currentIndex(), 0);
+    const QPoint first = before->controlPoints().front().center();
+    emit before->pointClicked(first, 5); // on a point: removes it
+    QCOMPARE(before->controlPoints().size(), all - 1);
+    QVERIFY(undo->isEnabled() && automatic->isEnabled() && !count->isEnabled());
+    clear->click();
+    QVERIFY(before->controlPoints().empty());
+    for (const QPoint p : {QPoint(60, 60), QPoint(250, 70), QPoint(150, 180), QPoint(200, 120)}) emit before->pointClicked(p, 5);
+    QCOMPARE(before->controlPoints().size(), size_t(4));
+    undo->click();
+    QCOMPARE(before->controlPoints().size(), size_t(3));
+
+    // A zone over a placed point leaves it on the picture, marked with the reason.
+    drawZone->click();
+    QVERIFY(!edit->isChecked());
+    emit before->regionSelected(QRect(230, 50, 40, 40));
+    drawZone->click();
+    emit before->regionSelected(QRect(10, 200, 30, 30));
+    QCOMPARE(before->exclusionZones().size(), size_t(2));
+    QVERIFY(!before->controlPointNotes().at(1).used && before->controlPointNotes().at(1).text.contains("zone"));
+    QVERIFY(before->controlPointNotes().at(0).used);
+    // With the mouse: a click on a zone removes it while the tool is on.
+    const auto onWidget = [&](QPoint p) {
+        const QRectF shown = before->imageRect();
+        return QPoint(static_cast<int>(shown.x() + (p.x() + 0.5) * shown.width() / w), static_cast<int>(shown.y() + (p.y() + 0.5) * shown.height() / h));
+    };
+    drawZone->click();
+    QTest::mouseClick(before, Qt::LeftButton, Qt::NoModifier, onWidget(QPoint(25, 215)));
+    QCOMPARE(before->exclusionZones(), std::vector<QRect>{QRect(230, 50, 40, 40)});
+    drawZone->click();
+    edit->click();
+    QTest::mouseClick(before, Qt::LeftButton, Qt::NoModifier, onWidget(QPoint(100, 120)));
+    QCOMPARE(before->controlPoints().size(), size_t(4));
+    QVERIFY((before->controlPoints().back().center() - QPoint(100, 120)).manhattanLength() <= 4);
+    QTest::mouseClick(before, Qt::LeftButton, Qt::NoModifier, onWidget(QPoint(100, 120)));
+    QCOMPARE(before->controlPoints().size(), size_t(3));
+    clearZones->click();
+    QVERIFY(before->exclusionZones().empty() && before->controlPointNotes().at(1).used);
+
+    // Another stack shows where its points were found.
+    stackCombo->setCurrentIndex(1);
+    QTRY_COMPARE(before->controlPoints().size(), size_t(3));
+    QVERIFY(!edit->isChecked());
+
+    // A new reference would leave the points on other ground: asked first.
+    auto* setReference = tool("resharpenSetRealignRef");
+    QVERIFY(setReference);
+    answerMessageBox("resharpenReferencePrompt", false);
+    setReference->click();
+    QVERIFY(automatic->isEnabled());
+    answerMessageBox("resharpenReferencePrompt", true);
+    setReference->click();
+    QVERIFY(!automatic->isEnabled());
+
+    // An earlier result of these stacks gives its points, zones and sizes back.
+    ProcessingRecord record;
+    record.alignment.mode = StackRealignMode::Tiles;
+    record.alignment.rectangleSize = 32;
+    record.alignment.exclusionZones = {QRect(20, 20, 50, 40)};
+    record.alignment.placedPoints = std::vector<QPoint>{{120, 60}, {250, 70}, {150, 180}};
+    record.referenceFile = "0002_stack.fits";
+    const QString earlier = sessionDir + "/realigned_earlier";
+    QString error;
+    QVERIFY(QDir().mkpath(earlier));
+    QVERIFY2(saveProcessingRecord(earlier, record, error), qPrintable(error));
+    QTimer::singleShot(300, &dlg, [&] {
+        auto* files = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        if (!files) return;
+        files->setDirectory(earlier);
+        QMetaObject::invokeMethod(files, "accept");
+    });
+    tool("resharpenLoadChoices")->click();
+    QCOMPARE(stackCombo->currentIndex(), 1);
+    QCOMPARE(before->controlPoints().size(), size_t(3));
+    QCOMPARE(before->controlPoints().front().width(), 32);
+    QCOMPARE(before->exclusionZones(), record.alignment.exclusionZones);
+}
+
 // Feature-87 quality graph and absolute threshold; Feature-91 alignment point
 // spacing/size with their preview overlay, exclusion zone, and After histogram.
 void UiTest::resharpenQualityGraphAlignmentPointsAndHistogram()
@@ -6856,8 +6993,8 @@ void UiTest::resharpenQualityGraphAlignmentPointsAndHistogram()
     QCoreApplication::processEvents();
     QVERIFY(!drawExclusion->isChecked());
     QVERIFY(clearExclusion->isEnabled());
-    QCOMPARE(beforeView->anchorBoxLabel(), QString("Exclusion zone"));
-    QCOMPARE(afterView->anchorBoxLabel(), QString("Exclusion zone"));
+    QCOMPARE(beforeView->exclusionZones(), std::vector<QRect>{zone});
+    QCOMPARE(afterView->exclusionZones(), std::vector<QRect>{zone});
     QVERIFY(!beforeView->controlPoints().empty());
     for (const QRect& r : beforeView->controlPoints())
         QVERIFY2(!r.intersects(zone), qPrintable(QString("point %1,%2 intersects zone").arg(r.x()).arg(r.y())));

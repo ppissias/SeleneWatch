@@ -783,16 +783,24 @@ void TimelapseSession::processBurst(BurstJob& job)
     // Write optional raw SER strictly from the kept frames in chronological order,
     // releasing the raw copies immediately afterwards. A failure costs only the
     // SER; it is recorded and the stack is still made.
+    QString rawSer;
     if (config_.settings.saveRawSer && !sessionDir_.isEmpty())
     {
         QString serError;
-        if (!writeRawSer(job, serError))
+        rawSer = writeRawSer(job, serError);
+        if (rawSer.isEmpty())
         {
+            rawSer = "failed";
             problemLogs_.push_back(QString("raw_ser_error period=%1 %2 error=\"%3\"")
                 .arg(job.periodIndex).arg(captureTimeFields(job.windowStartUtc, job.windowTimestampKnown), serError));
         }
     }
     for (auto& f : job.frames) f.rawFullFrame.reset();
+    if (stackedArea_.isEmpty() && !job.frames.empty())
+    {
+        const RawBurstFrame& f = job.frames.front();
+        stackedArea_ = QRect(f.rawRegion.x() + f.innerOffsetX, f.rawRegion.y() + f.innerOffsetY, f.width, f.height);
+    }
 
     std::optional<QRect> alignRoi;
     if (!effectiveCropRoi_ && config_.settings.lunarAnchor && config_.settings.lunarAnchor->isValid())
@@ -818,10 +826,13 @@ void TimelapseSession::processBurst(BurstJob& job)
     if (anchor && effectiveCropRoi_)
         anchor = anchor->translated(-effectiveCropRoi_->x(), -effectiveCropRoi_->y());
 
+    // The burst's own borders move with the stack when it is aligned.
+    stacked.stack.meta.validArea = stacked.validOverlap;
     SessionAlignResult aligned;
     if (fixedCamera)
     {
         aligned.aligned = std::move(stacked.stack);
+        aligned.validOverlap = stacked.validOverlap;
         commonOverlap_ = stacked.validOverlap;
     }
     else if (!referenceStack_)
@@ -836,7 +847,7 @@ void TimelapseSession::processBurst(BurstJob& job)
     else
     {
         aligned = alignStackToReference(stacked.stack, *referenceStack_, config_.settings.preset, anchor);
-        const QRect stepOverlap = stacked.validOverlap.intersected(aligned.validOverlap);
+        const QRect stepOverlap = aligned.validOverlap;
         if (commonOverlap_.isEmpty()) commonOverlap_ = stepOverlap;
         else
         {
@@ -889,6 +900,7 @@ void TimelapseSession::processBurst(BurstJob& job)
     meta.shiftX = aligned.shiftX;
     meta.shiftY = aligned.shiftY;
     meta.rotationDeg = aligned.rotationDeg;
+    meta.validArea = aligned.validOverlap;
     meta.sharpeningProfile = "none";
     meta.softwareVersion = config_.softwareVersion;
     meta.rawMaxAdu = aligned.aligned.meta.rawMaxAdu;
@@ -938,7 +950,7 @@ void TimelapseSession::processBurst(BurstJob& job)
 
     stackLogs_.push_back({stackIdx, fitsName, meta.dateObs, meta.dateEnd, job.windowTimestampKnown,
         meta.framesCaptured, meta.framesKept, avgSharp, aligned.shiftX, aligned.shiftY, aligned.rotationDeg,
-        procSec, job.ramRefused});
+        procSec, job.ramRefused, job.periodIndex, rawSer});
 
     TimelapseStatus snap;
     {
@@ -970,7 +982,7 @@ void TimelapseSession::processBurst(BurstJob& job)
     postStatusSnapshot(std::move(snap));
 }
 
-bool TimelapseSession::writeRawSer(BurstJob& job, QString& error)
+QString TimelapseSession::writeRawSer(BurstJob& job, QString& error)
 {
     std::vector<FramePtr> rawKept;
     rawKept.reserve(job.frames.size());
@@ -979,7 +991,7 @@ bool TimelapseSession::writeRawSer(BurstJob& job, QString& error)
     if (rawKept.empty())
     {
         error = "no raw frames kept";
-        return false;
+        return {};
     }
     std::sort(rawKept.begin(), rawKept.end(), [](const FramePtr& a, const FramePtr& b) {
         return a->frameIndex < b->frameIndex;
@@ -991,7 +1003,7 @@ bool TimelapseSession::writeRawSer(BurstJob& job, QString& error)
     if (!serFile.open(QIODevice::WriteOnly))
     {
         error = QString("raw/%1: %2").arg(serName, serFile.errorString());
-        return false;
+        return {};
     }
     SerWriter sw(serFile);
     QString err;
@@ -1002,9 +1014,9 @@ bool TimelapseSession::writeRawSer(BurstJob& job, QString& error)
     if (!ok)
     {
         error = QString("raw/%1 (%2 of %3 frames): %4").arg(serName).arg(sw.frames()).arg(rawKept.size()).arg(err);
-        return false;
+        return {};
     }
-    return true;
+    return serName;
 }
 
 void TimelapseSession::finalizeSession(const std::string& reason)
@@ -1100,6 +1112,16 @@ bool TimelapseSession::writeMetadataLog(const QString& reason, const std::vector
             << " height=" << anchor->height() << " in frame pixels\n";
     else
         out << "lunar_anchor: none (alignment fitted over the whole frame)\n";
+    // Feature-96: the areas a later rebuild from the raw recordings needs.
+    const auto area = [&out](const char* name, const QRect& r) {
+        out << name << ": x=" << r.x() << " y=" << r.y() << " width=" << r.width() << " height=" << r.height()
+            << " in frame pixels\n";
+    };
+    if (effectiveCropRoi_ && !stackedArea_.isEmpty()) area("crop_roi", stackedArea_);
+    else if (!effectiveCropRoi_) out << "crop_roi: none (whole frame)\n";
+    if (config_.lockRegion)
+        area("lock_region", QRect(config_.lockRegion->x, config_.lockRegion->y, config_.lockRegion->width, config_.lockRegion->height));
+    else out << "lock_region: none\n";
     out << "interval_seconds: " << config_.settings.intervalSeconds << "\n";
     out << "capture_window_seconds: " << config_.settings.captureWindowSeconds << "\n";
     if (config_.settings.watchTransits) out << "transit_watch: transits/session.txt\n";
@@ -1130,6 +1152,8 @@ bool TimelapseSession::writeMetadataLog(const QString& reason, const std::vector
             << " dy=" << QString::number(e.shiftY, 'f', 2)
             << " rot_deg=" << QString::number(e.rotationDeg, 'f', 3)
             << " proc_s=" << QString::number(e.processSeconds, 'f', 3);
+        out << " period=" << e.period;
+        if (!e.rawSer.isEmpty()) out << " raw_ser=" << e.rawSer;
         if (e.ramRefused > 0) out << " ram_refused=" << e.ramRefused;
         out << "\n";
     }

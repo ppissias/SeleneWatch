@@ -74,7 +74,9 @@ add_library(selenewatch_core STATIC
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp
     src/guiding/feature_lock.cpp src/guiding/lock_tracker.cpp src/guiding/guider.cpp
     src/guiding/calibrator.cpp src/guiding/guide_controller.cpp
-    src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_processor.cpp
+    src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_image.cpp src/timelapse/tile_alignment.cpp src/timelapse/alignment_points.cpp
+    src/timelapse/processing_record.cpp
+    src/timelapse/stack_processor.cpp
     src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp
     src/timelapse/clip_gif.cpp src/timelapse/clip_avi.cpp
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
@@ -583,7 +585,7 @@ set_tests_properties(lunar_atlas PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscre
 # Run by hand, with an explicit input and output path; never part of CTest.
 add_executable(SeleneWatchProbe tools/recording_probe.cpp tools/detection_probe.cpp tools/rearming_probe.cpp tools/translation_estimator.cpp
     tools/lock_probe.cpp tools/guide_probe.cpp tools/pulse_probe.cpp tools/overview_probe.cpp tools/darkening_probe.cpp
-    tools/stabilize_bench.cpp tools/star_drift_probe.cpp tools/flash_bench.cpp)
+    tools/stabilize_bench.cpp tools/star_drift_probe.cpp tools/flash_bench.cpp tools/tile_bench.cpp)
 # The probes include each other as "tools/…", from the repository root.
 target_include_directories(SeleneWatchProbe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(SeleneWatchProbe SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS})
@@ -620,6 +622,12 @@ target_link_libraries(SeleneWatchTimelapseTests PRIVATE selenewatch_core CFITSIO
 selenewatch_compile_options(SeleneWatchTimelapseTests)
 add_test(NAME timelapse COMMAND SeleneWatchTimelapseTests -o -,tap)
 set_tests_properties(timelapse PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Feature-96: tile alignment, alignment points and zones, processed folders.
+add_executable(SeleneWatchAlignmentTests tests/alignment_tests.cpp)
+target_link_libraries(SeleneWatchAlignmentTests PRIVATE selenewatch_core Qt6::Test opencv_world)
+selenewatch_compile_options(SeleneWatchAlignmentTests)
+add_test(NAME alignment COMMAND SeleneWatchAlignmentTests -o -,tap)
 
 # Feature-47: the status page, its server on a free port, and the QR code.
 add_executable(SeleneWatchRemoteTests tests/remote_tests.cpp)

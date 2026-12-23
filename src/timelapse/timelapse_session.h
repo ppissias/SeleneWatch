@@ -170,6 +170,10 @@ private:
         double rotationDeg{0};
         double processSeconds{0};
         uint64_t ramRefused{0};
+        // Feature-96: what finding the burst again needs. A skipped period makes
+        // the numbers of the stack and of the period differ.
+        int period{0};
+        QString rawSer; // file in raw/, or why there is none; empty when not asked for
     };
 
     void workerLoop(std::stop_token stopToken);
@@ -178,7 +182,8 @@ private:
     void skipBurstAfterError(const BurstJob& job, const QString& reason);
     void stopAfterInternalError(const BurstJob* job, const QString& what);
     void requestStopLocked(const std::string& reason, bool discardPending);
-    bool writeRawSer(BurstJob& job, QString& error);
+    // The file name in raw/, or empty with the reason.
+    QString writeRawSer(BurstJob& job, QString& error);
     void finalizeSession(const std::string& reason);
     [[nodiscard]] bool writeMetadataLog(const QString& reason, const std::vector<QString>& skippedLogs) const;
     void postStatusSnapshot(TimelapseStatus snap) const;
@@ -200,6 +205,7 @@ private:
     Config config_;
     bool useSourceTime_{false};
     std::optional<QRect> effectiveCropRoi_;
+    QRect stackedArea_; // of the camera frame, as the first burst was really cut
     QString initError_;
 
     // Collector state (protected by collectorMutex_; never touched by worker thread).

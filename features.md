@@ -1180,6 +1180,56 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 4. Follow the choice for question 4 once decided. For Part B, record the missing burst information, compare rebuilt and live stacks, time the full pauses and force overload before revisiting either default.
 5. Review sharpening starting values on the new stacks with the observer.
 
+### Built so far: Parts A and C (23 December 2026)
+
+Steps 1 to 3 of the order above are done, and the missing records of step 4. Part B (tiles inside bursts and **Rebuild stacks from raw SER**) follows separately.
+
+**Measured with the program's own code** (`SeleneWatchProbe tile-stacks` and `tile-burst`). Shake is the RMS distance of a place from its own median over five stacks, at places whose squares share no pixels with the points used for the correction.
+
+Session `20261216-184356-436`, 114 stacks, reference 43:
+
+| Method | Shake, px | 90% of places below | Slow drift, 90% below | Shake in the 150 px crop |
+| --- | ---: | ---: | ---: | ---: |
+| Stacks as saved | 0.44 | 0.59 | 3.2 | 0.17 |
+| **Whole image, multi-point** | 0.37 | 0.48 | 2.9 | 0.34 |
+| Tiles every 32 px, without stretch and skew | 0.19 | 0.28 | 1.0 | 0.14 |
+| Tiles every 32 px, with stretch and skew | 0.19 | 0.30 | 0.5 | 0.14 |
+| **Tile alignment** as built: every 24 px, square 40 px | 0.18 | 0.26 | 0.5 | 0.12 |
+
+- **Process time-lapse** itself reports 0.45 px before and 0.18 px after, at 25 places. All 114 stacks were aligned, with at least 583 of 946 points used in each, and the run took about 20 s with mild sharpening and a SER export.
+- **Whole image, multi-point** gives the same numbers as before the change (0.374, crop 0.339).
+- Squares of 32 px instead of 40 px were not better on the stacks (0.19 px), and points every 64 px were worse than the saved stacks (0.52 px and more). In the bursts, points every 16 px were only slightly better than every 24 px.
+
+Bursts, first 450 frames, sharpest 25%, gain in fine detail against today's shift from the anchor box (offline only, Part B is not built):
+
+| Recording | Whole-frame shift | Tiles every 24 px | Inside the anchor box |
+| --- | ---: | ---: | ---: |
+| `20261216-153828-565` | +5% | +30% | +31% |
+| `20261216-154430-097` | +6% | +36% | +16% |
+| `20261216-184037-867` | +9% | +36% | +11% |
+
+These were measured with three smoothing passes. A fourth, added since, gave 36.4% instead of 35.6% on the third recording and has not been run on the other two. Noise fell in all three.
+
+**Decided by these measurements:**
+
+- **Stretch and skew: included (3A).** They cut the slow drift from 1.0 to 0.5 px and leave the shake as it is. They are fitted only with at least 20 well-spread points and limited to 2%.
+- **Steady the crop: left out (3A).** After tiles the crop is steadier than its saved stacks (0.12 against 0.17 px). Removing the shared shift as well gave 0.11 px. A gain of 0.01 px at four places is not a measurable one.
+- **Correct rotation** is not shown for tiles, which always follow rotation.
+- **Automatic points** stand on an even grid over the lit ground and do not look for contrast. On this session the grid leaves out most of the dim strip beside the terminator, where shadows creep.
+- **Precedence of the two density controls (1C).** Points are never closer than the spacing and never more than the number. If the spacing gives too many, it is widened evenly until they fit. With only a number, the spacing follows from it.
+
+**Open for the maintainer:** which stack is the reference by default. It is still the sharpest clear stack, which was number 43 of 114 here, near the middle.
+
+**Review points settled:** 1 (offline comparison), 2 (both density controls, bounded search), 4 (valid area carried from the burst into the FITS header and through every step), 5 (a rebuilt video keeps the choices made by hand and has no black edge), 6 (crop), 7 (one set of choices for preview, export and record), 8 (zones and points only on the reference, asked before clearing), and from 9 the records: `crop_roi`, `lock_region`, `period` and `raw_ser` in `timelapse.txt`. From 12, the manual no longer says that the transit watch continues while stacking.
+
+**Limits found:**
+
+- Where the picture is bent strongly within a few squares, part of the movement stays: about 0.08 px for a bend of 0.7 px RMS, and 0.11 px for one of 1.2 px.
+- The interpolation (Lanczos, also used by the earlier methods) places detail up to about 0.05 px off by itself.
+- An export crop of 150 px holds too few separate places to report its shake. The program says so.
+
+**Still to do in Parts A and C:** the observer compares old and new animations of this session, whole frame and small crop, and tries zones and hand-placed points on its creeping shadows.
+
 ---
 
 ## Feature-97 — A whole group watch as a regression test

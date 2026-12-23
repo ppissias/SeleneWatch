@@ -2,11 +2,13 @@
 
 #include "display/lunar_atlas_painter.h"
 
+#include <QtGui/QHelpEvent>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
 #include <QtGui/QResizeEvent>
 #include <QtGui/QWheelEvent>
+#include <QtWidgets/QToolTip>
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +52,9 @@ void PreviewWidget::clear()
     autoStabilizeLabel_.clear();
     controlPoints_.clear();
     controlPointsLabel_.clear();
+    controlPointNotes_.clear();
+    hoveredPoint_ = -1;
+    exclusionZones_.clear();
     exportCropBox_.reset();
     guidingLockLabel_ = QStringLiteral("Guiding lock");
     stabilizedBorderShift_ = {0.0, 0.0};
@@ -240,11 +245,58 @@ void PreviewWidget::setAnchorBox(std::optional<QRect> anchor, QString label)
     update();
 }
 
-void PreviewWidget::setControlPoints(std::vector<QRect> points, QString label)
+void PreviewWidget::setControlPoints(std::vector<QRect> points, QString label, std::vector<PointNote> notes)
 {
     controlPoints_ = std::move(points);
     controlPointsLabel_ = std::move(label);
+    controlPointNotes_ = notes.size() == controlPoints_.size() ? std::move(notes) : std::vector<PointNote>{};
+    hoveredPoint_ = -1;
+    if (!controlPointNotes_.empty()) setMouseTracking(true);
     update();
+}
+
+int PreviewWidget::controlPointAt(QPointF widgetPosition) const
+{
+    constexpr double kNear = 8.0;
+    int nearest = -1;
+    double best = kNear * kNear;
+    if (image_.isNull()) return nearest;
+    for (size_t i = 0; i < controlPoints_.size(); ++i)
+    {
+        const QPointF d = toWidget(QRectF(controlPoints_[i])).center() - widgetPosition;
+        const double distance = d.x() * d.x() + d.y() * d.y();
+        if (distance > best) continue;
+        best = distance;
+        nearest = static_cast<int>(i);
+    }
+    return nearest;
+}
+
+void PreviewWidget::setPointEditing(bool on)
+{
+    if (pointEditing_ == on) return;
+    pointEditing_ = on;
+    updateIdleCursor();
+}
+
+void PreviewWidget::setExclusionZones(std::vector<QRect> zones)
+{
+    exclusionZones_ = std::move(zones);
+    update();
+}
+
+bool PreviewWidget::event(QEvent* event)
+{
+    if (event->type() == QEvent::ToolTip && !controlPointNotes_.empty())
+    {
+        const auto* help = static_cast<QHelpEvent*>(event);
+        if (const int i = controlPointAt(help->pos()); i >= 0)
+        {
+            QToolTip::showText(help->globalPos(), controlPointNotes_[static_cast<size_t>(i)].text, this);
+            return true;
+        }
+    }
+    return QWidget::event(event);
 }
 
 void PreviewWidget::setMask(std::vector<QPolygon> mask)
@@ -517,7 +569,7 @@ bool PreviewWidget::canPan() const
 void PreviewWidget::updateIdleCursor()
 {
     if (panning_ || leftPanning_) setCursor(Qt::ClosedHandCursor);
-    else if (dragMode_ == DragMode::Region) setCursor(Qt::CrossCursor);
+    else if (dragMode_ == DragMode::Region || pointEditing_) setCursor(Qt::CrossCursor);
     else if (atlasInspectMode_ && hoveringAtlasFeature_) setCursor(Qt::PointingHandCursor);
     else if (canPan()) setCursor(Qt::OpenHandCursor);
     else if (atlasInspectMode_) setCursor(Qt::ArrowCursor);
@@ -741,26 +793,53 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         painter.restore();
     }
     if (lockBox_ || foundBox_ || autoStabilizeBox_ || anchorBox_ || exportCropBox_ || dragging_
-        || !controlPoints_.empty())
+        || !controlPoints_.empty() || !exclusionZones_.empty())
     {
         painter.save();
         painter.setClipRect(visibleImage);
         if (!controlPoints_.empty())
         {
-            const QColor col("#9aff6b");
-            for (const QRect& point : controlPoints_)
+            const QColor usedColour("#9aff6b"), unusedColour("#ff8f5c");
+            constexpr size_t kMostSquares = 120; // more would hide the picture
+            const double dot = controlPoints_.size() > kMostSquares && layoutScale() < 1.0 ? 1.0 : 2.0;
+            for (size_t i = 0; i < controlPoints_.size(); ++i)
             {
-                const QRectF r = toWidget(QRectF(point));
-                painter.setPen(QPen(QColor(0, 0, 0, 170), 2.6));
-                painter.drawRect(r);
-                painter.setPen(QPen(col, 1.2));
-                painter.drawRect(r);
+                const QRectF r = toWidget(QRectF(controlPoints_[i]));
+                const bool used = controlPointNotes_.empty() || controlPointNotes_[i].used;
+                const QColor colour = used ? usedColour : unusedColour;
+                if (controlPoints_.size() <= kMostSquares || static_cast<int>(i) == hoveredPoint_)
+                {
+                    painter.setPen(QPen(QColor(0, 0, 0, 170), 2.6));
+                    painter.drawRect(r);
+                    painter.setPen(QPen(colour, 1.2));
+                    painter.drawRect(r);
+                }
                 const QPointF center = r.center();
-                painter.setBrush(col);
-                painter.setPen(QPen(QColor(0, 0, 0, 170), 1.0));
-                painter.drawEllipse(center, 2.0, 2.0);
-                painter.setBrush(Qt::NoBrush);
+                if (used)
+                {
+                    painter.setBrush(colour);
+                    painter.setPen(dot < 2.0 ? QPen(Qt::NoPen) : QPen(QColor(0, 0, 0, 170), 1.0));
+                    painter.drawEllipse(center, dot, dot);
+                    painter.setBrush(Qt::NoBrush);
+                }
+                else
+                {
+                    // A cross, so that the colour is not the only difference.
+                    painter.setPen(QPen(QColor(0, 0, 0, 170), 3.0));
+                    painter.drawLine(center - QPointF(3, 3), center + QPointF(3, 3));
+                    painter.drawLine(center - QPointF(3, -3), center + QPointF(3, -3));
+                    painter.setPen(QPen(colour, 1.4));
+                    painter.drawLine(center - QPointF(3, 3), center + QPointF(3, 3));
+                    painter.drawLine(center - QPointF(3, -3), center + QPointF(3, -3));
+                }
             }
+        }
+        for (const QRect& zone : exclusionZones_)
+        {
+            const QRectF r = toWidget(QRectF(zone));
+            painter.fillRect(r, QBrush(QColor(224, 122, 95, 90), Qt::BDiagPattern));
+            painter.setPen(QPen(QColor("#e07a5f"), 1.5, Qt::DashDotLine));
+            painter.drawRect(r);
         }
         if (anchorBox_ && anchorBox_->isValid())
         {
@@ -826,6 +905,9 @@ void PreviewWidget::paintEvent(QPaintEvent* /*event*/)
         if (!controlPoints_.empty())
             legend.push_back({QColor("#9aff6b"), SwatchKind::SolidBox,
                 controlPointsLabel_.isEmpty() ? QString("Alignment points") : controlPointsLabel_});
+        if (!exclusionZones_.empty())
+            legend.push_back({QColor("#e07a5f"), SwatchKind::DashDotBox,
+                exclusionZones_.size() == 1 ? QString("Exclusion zone") : QString("Exclusion zones (%1)").arg(exclusionZones_.size())});
         if (exportCropBox_ && exportCropBox_->isValid())
             legend.push_back({QColor(kExportCropColour), SwatchKind::DashedBox, QString("Export crop")});
         if (!measureArea_.isEmpty())
@@ -994,7 +1076,7 @@ void PreviewWidget::mousePressEvent(QMouseEvent* event)
     }
     if (event->button() == Qt::LeftButton && (framePosition(event->position()) || (atlasInspectMode_ && dragMode_ == DragMode::Pan)))
     {
-        if (dragMode_ == DragMode::Pan && !pixelSelectionEnabled_ && !atlasInspectMode_ && canPan())
+        if (dragMode_ == DragMode::Pan && !pixelSelectionEnabled_ && !atlasInspectMode_ && !pointEditing_ && canPan())
         {
             leftPanning_ = true;
             panLastPos_ = event->position();
@@ -1013,6 +1095,11 @@ void PreviewWidget::mousePressEvent(QMouseEvent* event)
 
 void PreviewWidget::mouseMoveEvent(QMouseEvent* event)
 {
+    if (!controlPoints_.empty() && !event->buttons())
+    {
+        const int under = controlPointAt(event->position());
+        if (under != hoveredPoint_) { hoveredPoint_ = under; update(); }
+    }
     const bool middleOrRightPan = panning_ && (event->buttons() & (Qt::MiddleButton | Qt::RightButton));
     const bool activeLeftPan = leftPanning_ && (event->buttons() & Qt::LeftButton);
     if (middleOrRightPan || activeLeftPan)
@@ -1123,6 +1210,12 @@ void PreviewWidget::mouseReleaseEvent(QMouseEvent* event)
     {
         const int hit = hitTestAtlasFeatureAtWidgetPos(event->position());
         emit atlasInspectClicked(framePosition(event->position()), event->position(), hit);
+        return;
+    }
+    if (pointEditing_ && dragMode_ == DragMode::Pan)
+    {
+        if (const auto place = framePosition(press))
+            emit pointClicked(*place, std::max(1, static_cast<int>(std::lround(8.0 / std::max(0.01, layoutScale())))));
         return;
     }
     if (!pixelSelectionEnabled_ && dragMode_ == DragMode::Pan) return;

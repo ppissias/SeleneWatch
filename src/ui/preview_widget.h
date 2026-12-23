@@ -89,9 +89,27 @@ public:
     void setAnchorBox(std::optional<QRect> anchor, QString label = {});
     [[nodiscard]] QString anchorBoxLabel() const { return anchorBoxLabel_; }
     // Feature-91: square control-point patches in frame pixels for automatic
-    // alignment, drawn on the preview and listed in its legend.
-    void setControlPoints(std::vector<QRect> points, QString label = {});
+    // alignment, drawn on the preview and listed in its legend. Feature-96:
+    // notes gives a text per point, shown while the mouse rests on it; a point
+    // that is not used is drawn apart. Where squares are many, only the points'
+    // centres are drawn, and the square of the one under the mouse.
+    struct PointNote
+    {
+        bool used{true};
+        QString text;
+        [[nodiscard]] bool operator==(const PointNote&) const = default;
+    };
+    void setControlPoints(std::vector<QRect> points, QString label = {}, std::vector<PointNote> notes = {});
     [[nodiscard]] const std::vector<QRect>& controlPoints() const { return controlPoints_; }
+    [[nodiscard]] const std::vector<PointNote>& controlPointNotes() const { return controlPointNotes_; }
+    // The point whose centre is nearest to a place on the widget, within a few
+    // screen pixels; -1 when there is none.
+    [[nodiscard]] int controlPointAt(QPointF widgetPosition) const;
+    // While on, a click on the image reports its place through pointClicked.
+    void setPointEditing(bool on);
+    // Feature-96: areas in which no alignment point may lie.
+    void setExclusionZones(std::vector<QRect> zones);
+    [[nodiscard]] const std::vector<QRect>& exclusionZones() const { return exclusionZones_; }
     // Display-only export crop in the coordinates of the displayed image.
     static constexpr const char* kExportCropColour = "#ffd36a";
     void setExportCropBox(std::optional<QRect> box);
@@ -128,6 +146,9 @@ public:
 signals:
     void positionSelected(QPoint position);
     void regionSelected(QRect frameRegion);
+    // Point editing: the place clicked, and how many image pixels a few screen
+    // pixels are, within which a click means the point that is there.
+    void pointClicked(QPoint position, int reach);
     // A double-click on the image, which closes a mask shape being drawn.
     void shapeClosed();
     void zoomChanged(double effectiveZoom, bool fitToWindow);
@@ -139,6 +160,7 @@ signals:
     void atlasFeatureHovered(int featureIndex);
 
 protected:
+    bool event(QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
@@ -178,6 +200,10 @@ private:
     QString anchorBoxLabel_;
     std::vector<QRect> controlPoints_;
     QString controlPointsLabel_;
+    std::vector<PointNote> controlPointNotes_;
+    int hoveredPoint_{-1};
+    bool pointEditing_{false};
+    std::vector<QRect> exclusionZones_;
     std::optional<QRect> exportCropBox_;
     bool foundValid_{false};
     std::vector<QPolygon> mask_;

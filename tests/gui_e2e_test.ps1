@@ -836,6 +836,34 @@ try {
         if ($stopBtn -and $stopBtn.Current.IsEnabled) {
             Invoke-UiaClick $stopBtn "Stop real lunar stream"
         }
+
+        # Feature-96: process the real stacks with tile alignment, with one point fewer and an undo.
+        Wait-Until { $processBtn.Current.IsEnabled } "Process time-lapse button enabled for the Moon run"
+        Invoke-UiaClick $processBtn "Process the real lunar time-lapse"
+        $moonDlg = Find-TopWindow -ProcessId $proc.Id -TitleContains "Process time-lapse" -OwnerWindow $mainWin -TimeoutMs 10000
+        $realign = Find-UiaElement -Root $moonDlg -IdSuffix "resharpenRealignMode"
+        Select-UiaComboItem -Combo $realign -ItemText "Tile alignment (Moon)" -ProcessId $proc.Id
+        $editPoints = Find-UiaElement -Root $moonDlg -IdSuffix "resharpenEditPoints"
+        $undoPoints = Find-UiaElement -Root $moonDlg -IdSuffix "resharpenUndoPoints"
+        Wait-Until { $editPoints.Current.IsEnabled } "Edit points enabled for tile alignment"
+        Invoke-UiaClick $editPoints "Edit points"
+        Click-ElementAtFraction (Find-UiaElement -Root $moonDlg -IdSuffix "resharpenBefore") 0.5 0.5
+        Wait-Until { $undoPoints.Current.IsEnabled } "A click on Before changed the points"
+        Save-WindowScreenshot $moonDlg (Join-Path $ScreenshotDir "06_tile_alignment_points.png")
+        Invoke-UiaClick $undoPoints "Undo the point"
+        Invoke-UiaClick (Find-UiaElement -Root $moonDlg -IdSuffix "resharpenApply") "Process with tile alignment"
+        $moonDone = Find-TopWindow -ProcessId $proc.Id -TitleContains "Time-lapse ready" -OwnerWindow $moonDlg -TimeoutMs 60000
+        Invoke-UiaClick (Find-UiaElement -Root $moonDone -Name "Not now" -ControlType ([System.Windows.Automation.ControlType]::Button)) "Not now (tiles)"
+        $tileRun = @(Get-ChildItem -Path $realSession -Directory -Filter "realigned_*")
+        Assert-True ($tileRun.Count -eq 1) "Expected 1 realigned_* folder"
+        $record = Get-Content (Join-Path $tileRun[0].FullName "processing.json") -Raw | ConvertFrom-Json
+        Assert-True ($record.alignment.mode -eq "tiles") "processing.json does not name tile alignment"
+        Assert-True ($record.stacks.Count -eq $realFits.Count) "processing.json does not list every stack"
+        $aligned = @($record.stacks | Where-Object { $_.pointsUsed -ge 3 })
+        Assert-True ($aligned.Count -ge $realFits.Count - 1) "Tiles aligned only $($aligned.Count) of $($realFits.Count) real stacks"
+        Write-Host "  Tile alignment: $($aligned.Count) stacks aligned to $($record.referenceFile)"
+        Invoke-UiaClick (Find-UiaElement -Root $moonDlg -IdSuffix "resharpenClose" -ControlType ([System.Windows.Automation.ControlType]::Button)) "Close the Moon processing"
+        Start-Sleep -Milliseconds 300
     } else {
         Write-Host "`n[2/2] Skipped real-recording scenario (test_data\Moon_221449.avi not present or -SkipRealData)."
     }

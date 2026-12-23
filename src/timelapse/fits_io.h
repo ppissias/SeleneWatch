@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QtCore/QRect>
 #include <QtCore/QString>
 
 #include <chrono>
@@ -31,6 +32,9 @@ struct FitsMetadata
     double shiftX{0};
     double shiftY{0};
     double rotationDeg{0};
+    // The rectangle without black or made-up borders. Unknown in stacks saved
+    // before Feature-96, which have only their shift and rotation.
+    std::optional<QRect> validArea;
     std::string sharpeningProfile{"none"};
     std::string softwareVersion;
     double rawMaxAdu{255.0};

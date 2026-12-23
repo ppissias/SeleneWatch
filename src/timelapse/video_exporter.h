@@ -1,6 +1,7 @@
 #pragma once
 
 #include "timelapse/fits_io.h"
+#include "timelapse/processing_record.h"
 #include "timelapse/stack_processor.h"
 #include "timelapse/timelapse_settings.h"
 
@@ -45,6 +46,11 @@ struct TimelapseExportResult
     int stacksUsed{0};
     int stacksDropped{0};
     QString error;
+    // Feature-96, re-aligned runs: kept stacks with too few usable points, which
+    // kept their saved alignment, and how much the picture shook before and after.
+    QStringList notAligned;
+    ShakeMeasurement shake;
+    ShakeMeasurement cropShake;
 };
 
 // Processing area shared by the preview, crop checks, and encoders. Pass an
@@ -105,6 +111,8 @@ using UnsharpenedStackReader = std::function<bool(const QString& fileName, FitsI
 // Feature-84: when unsharpenedStack reads the reference stack's unsharpened
 // copy, the stretch levels come from it, so the strength of the sharpening
 // does not change the video's brightness; otherwise from the reference itself.
+// Feature-96: with a record, the valid overlap is that of the stacks kept now,
+// which may differ from those kept when commonOverlap was saved.
 [[nodiscard]] TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     const QString& outputDir,
     const VideoToneSettings& tone,
@@ -112,22 +120,14 @@ using UnsharpenedStackReader = std::function<bool(const QString& fileName, FitsI
     std::function<void(int done, int total)> progress = {},
     std::atomic<bool>* cancel = nullptr,
     const std::map<QString, bool>& stackOverrides = {},
-    const UnsharpenedStackReader& unsharpenedStack = {});
+    const UnsharpenedStackReader& unsharpenedStack = {},
+    const ProcessingRecord* record = nullptr);
 
 // Optional post-capture stack re-alignment settings applied non-destructively
 // during ResharpenDialog / resharpenTimelapseSession() before sharpening.
 struct RealignOptions
 {
-    StackRealignMode mode{StackRealignMode::Off};
-    bool allowRotation{true};
-    std::optional<QRect> featureBox;
-    // Feature-87: AutoMultiPoint control points whose patch overlaps this
-    // rectangle (in reference stack pixels) are skipped.
-    std::optional<QRect> exclusionZone;
-    // Feature-91: AutoMultiPoint grid spacing and square patch side in pixels;
-    // 0 keeps the automatic choice.
-    int autoPointSpacing{0};
-    int autoPointRectangleSize{0};
+    StackAlignment alignment;
     QString referenceFileName;
     bool saveAlignedStacks{false};
 };

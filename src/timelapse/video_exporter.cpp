@@ -5,6 +5,8 @@
 #include "recording/ser_writer.h"
 #include "timelapse/stack_processor.h"
 
+#include "selenewatch_version.h"
+
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -303,7 +305,8 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     std::function<void(int done, int total)> progress,
     std::atomic<bool>* cancel,
     const std::map<QString, bool>& stackOverrides,
-    const UnsharpenedStackReader& unsharpenedStack)
+    const UnsharpenedStackReader& unsharpenedStack,
+    const ProcessingRecord* record)
 {
     TimelapseExportResult res;
     if (!tone.writeMp4 && !tone.writeGif && !tone.writeSer)
@@ -383,7 +386,20 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
         else ++res.stacksDropped;
     }
 
-    const QRect crop = timelapseProcessingArea(QSize(frameW, frameH), tone.cropToOverlap ? commonOverlap : QRect{});
+    QRect overlap = commonOverlap;
+    if (record && tone.cropToOverlap && !record->stacks.empty())
+    {
+        std::vector<QString> names;
+        for (const QString& path : keptPaths) names.push_back(QFileInfo(path).fileName());
+        overlap = record->commonArea(names);
+        if (overlap.width() < 2 || overlap.height() < 2)
+        {
+            res.error = "The kept stacks have no valid area in common. Drop the stacks that are far off, "
+                "or turn off Crop to valid overlap.";
+            return res;
+        }
+    }
+    const QRect crop = timelapseProcessingArea(QSize(frameW, frameH), tone.cropToOverlap ? overlap : QRect{});
     const auto framing = croppedVideoExports(tone, crop);
     res.error = framing.error();
     if (!res.error.isEmpty()) return res;
@@ -535,7 +551,7 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
 {
     TimelapseExportResult res;
 
-    const bool doRealign = (realign.mode != StackRealignMode::Off);
+    const bool doRealign = (realign.alignment.mode != StackRealignMode::Off);
     if (doRealign) rebuildVideoOnly = false;
 
     // Load persisted commonOverlap from the session profile (if present) so
@@ -570,6 +586,7 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
         if (!saveProfileJson(QDir(outTargetDir).filePath("sharpening_profile.json"),
                 sharpening, tone, res.error, savedOverlap))
             return res;
+        const std::optional<ProcessingRecord> record = loadProcessingRecord(parentBase);
         if (progress) progress(0, 1, "Encoding video…");
         // The unsharpened stacks beside the sharpened ones, when their names match.
         const QDir unsharpenedDir(QDir(parentBase).filePath("stacks"));
@@ -579,7 +596,7 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
         };
         res = exportTimelapseFromFits(fitsDir, outTargetDir, tone, overlapRect, [&](int d, int t) {
             if (progress) progress(d, t, "Encoding video…");
-        }, cancel, stackOverrides, unsharpened);
+        }, cancel, stackOverrides, unsharpened, record ? &*record : nullptr);
         return res;
     }
 
@@ -686,6 +703,25 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
         }
     }
 
+    // What reopening the output needs. A run that only sharpens an already
+    // processed folder passes on what is known about its stacks.
+    ProcessingRecord record;
+    std::optional<ProcessingRecord> earlier;
+    if (doRealign)
+    {
+        record.alignment = realign.alignment;
+        record.referenceFile = QFileInfo(files[refIdx]).fileName();
+    }
+    else if ((earlier = loadProcessingRecord(sessionDir)))
+    {
+        record = *earlier;
+        record.alignment = {}; // its points belong to the stacks before that alignment
+        record.referenceFile.clear();
+    }
+    record.software = QStringLiteral("SeleneWatch " SELENEWATCH_VERSION);
+    record.chosenByHand = stackOverrides;
+    std::vector<std::vector<ShakeSample>> shakeSamples;
+
     std::optional<QRect> newOverlap;
     for (int i = 0; i < total; ++i)
     {
@@ -696,21 +732,35 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
         if (doRealign)
         {
             QRect stackValid;
+            const QString name = QFileInfo(files[i]).fileName();
+            ProcessedStack done{name, decisions[static_cast<size_t>(i)].kept, {}, 0, 0, false};
             if (i == refIdx)
             {
+                stackValid = fitsValidOverlapRect(work);
                 work.meta.shiftX = 0.0;
                 work.meta.shiftY = 0.0;
                 work.meta.rotationDeg = 0.0;
-                stackValid = fitsValidOverlapRect(work);
             }
             else
             {
                 SessionAlignResult aligned = realignStackToReference(
-                    work, refStack, realign.mode, realign.allowRotation, realign.featureBox,
-                    realign.exclusionZone, realign.autoPointSpacing, realign.autoPointRectangleSize);
+                    work, refStack, realign.alignment);
                 work = std::move(aligned.aligned);
-                stackValid = aligned.validOverlap;
+                // An unchanged stack still has the borders of its saved alignment.
+                stackValid = aligned.keptSavedAlignment ? fitsValidOverlapRect(work) : aligned.validOverlap;
+                done.points = aligned.totalPoints;
+                done.pointsUsed = aligned.inliers;
+                done.keptSavedAlignment = aligned.keptSavedAlignment;
+                if (done.kept && done.keptSavedAlignment) res.notAligned.push_back(name);
+                if (done.kept && realign.alignment.mode == StackRealignMode::Tiles)
+                {
+                    std::vector<ShakeSample>& samples = shakeSamples.emplace_back();
+                    for (const AlignmentPoint& p : aligned.points.points)
+                        if (p.leftWithoutIt) samples.push_back({p.centre, p.movedBefore, *p.leftWithoutIt});
+                }
             }
+            done.valid = stackValid;
+            record.stacks.push_back(done);
             if (decisions[static_cast<size_t>(i)].kept && stackValid.isValid() && !stackValid.isEmpty())
             {
                 newOverlap = newOverlap ? newOverlap->intersected(stackValid) : stackValid;
@@ -723,6 +773,8 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
         }
 
         const QString fileName = QFileInfo(files[static_cast<size_t>(i)]).fileName();
+        if (!doRealign && !earlier && work.meta.validArea)
+            record.stacks.push_back({fileName, true, *work.meta.validArea, 0, 0, false});
         const FitsImage sharpened = applyLinearSharpening(work, sharpening, &tone);
         const QString outFile = QDir(sharpOut).filePath(fileName);
         if (!writeFitsFloat(outFile, sharpened, res.error)) return res;
@@ -738,7 +790,13 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
             finalOverlap = newOverlap;
         else
             finalOverlap = QRect(0, 0, refStack.width, refStack.height);
+        record.shake = measureShake(shakeSamples);
+        if (tone.exportCrop) record.cropShake = measureShake(shakeSamples, tone.exportCrop->region);
     }
+    // Stacks written before Feature-96 name no valid area, and an area for only
+    // some of them says nothing about the rest.
+    if (record.stacks.size() != static_cast<size_t>(total)) record.stacks.clear();
+    if (!saveProcessingRecord(outTargetDir, record, res.error)) return res;
 
     if (!saveProfileJson(QDir(outTargetDir).filePath("sharpening_profile.json"),
             sharpening, tone, res.error, finalOverlap))
@@ -751,14 +809,16 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
             return readFitsFloat(QDir(alignedStacksOut).filePath(name), image, error);
         if (!readFitsFloat(QDir(stacksDir).filePath(name), image, error)) return false;
         if (doRealign && name != QFileInfo(files[static_cast<size_t>(refIdx)]).fileName())
-            image = realignStackToReference(image, refStack, realign.mode, realign.allowRotation,
-                realign.featureBox, realign.exclusionZone, realign.autoPointSpacing,
-                realign.autoPointRectangleSize).aligned;
+            image = realignStackToReference(image, refStack, realign.alignment).aligned;
         return true;
     };
+    const QStringList notAligned = res.notAligned;
     res = exportTimelapseFromFits(sharpOut, outTargetDir, tone, finalOverlap.value_or(QRect{}), [&](int d, int t) {
         if (progress) progress(d, t, "Encoding video…");
-    }, cancel, stackOverrides, unsharpened);
+    }, cancel, stackOverrides, unsharpened, &record);
+    res.notAligned = notAligned;
+    res.shake = record.shake;
+    res.cropShake = record.cropShake;
     if (res.ok && !tone.writeMp4 && !tone.writeGif && !tone.writeSer) res.stacksUsed = total;
     return res;
 }

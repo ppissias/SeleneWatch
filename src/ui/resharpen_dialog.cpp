@@ -52,6 +52,23 @@
 
 namespace {
 
+// What a tile-aligned run measured, and the stacks it could not align.
+QString alignmentSummary(const TimelapseExportResult& res, bool cropped)
+{
+    QStringList lines;
+    const auto shake = [](const ShakeMeasurement& s) { return QString("%1 px before, %2 px after").arg(s.before, 0, 'f', 2).arg(s.after, 0, 'f', 2); };
+    if (res.shake.known()) lines << QString("Shake from stack to stack: %1 (%2 places).").arg(shake(res.shake)).arg(res.shake.places);
+    if (res.cropShake.known()) lines << QString("In the export crop: %1 (%2 places).").arg(shake(res.cropShake)).arg(res.cropShake.places);
+    else if (cropped && res.shake.known()) lines << "The export crop is too small to measure its shake separately.";
+    if (!res.notAligned.isEmpty())
+    {
+        constexpr int kNamed = 5;
+        lines << QString("%1 stacks had too few usable points and keep their saved alignment: %2%3").arg(res.notAligned.size())
+            .arg(res.notAligned.mid(0, kNamed).join(", "), res.notAligned.size() > kNamed ? ", …" : ".");
+    }
+    return lines.join('\n');
+}
+
 QWidget* makeSliderRow(QWidget* parent, QDoubleSpinBox* spin, QSlider*& outSlider,
     const QString& sliderObjectName, double sliderMin, double sliderMax, double scale)
 {
@@ -618,43 +635,64 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     drawExclusionBtn_->setText("Draw exclusion zone");
     drawExclusionBtn_->setCheckable(true);
     drawExclusionBtn_->setToolTip("Click, then drag a box on the Before preview around an area whose shadow or "
-        "brightness changes between stacks, such as the moving terminator. Auto multi-point skips control points "
-        "whose patch overlaps this zone. It does not change the alignment reference.");
+        "brightness changes between stacks, such as the moving terminator. No alignment point's square may touch a "
+        "zone. Several zones are possible. While this is on, click a zone to remove it.");
     clearExclusionBtn_ = new QToolButton(realignExclusionRow_);
     clearExclusionBtn_->setObjectName("resharpenClearExclusion");
-    clearExclusionBtn_->setText("Clear");
+    clearExclusionBtn_->setText("Clear zones");
     clearExclusionBtn_->setEnabled(false);
-    clearExclusionBtn_->setToolTip("Clear the exclusion zone.");
+    clearExclusionBtn_->setToolTip("Remove every exclusion zone.");
     realignExclusionLay->addWidget(drawExclusionBtn_);
     realignExclusionLay->addWidget(clearExclusionBtn_);
     realignExclusionLay->addStretch(1);
     realignLay->addWidget(realignExclusionRow_);
 
-    // Feature-91: spacing and rectangle size of the automatic alignment points.
+    // Feature-91 and Feature-96: how dense the automatic alignment points are,
+    // and the points the observer places.
     realignPointsRow_ = new QWidget(realignGroupWidget_);
     auto* realignPointsForm = new QFormLayout(realignPointsRow_);
     realignPointsForm->setContentsMargins(0, 0, 0, 0);
     realignPointsForm->setSpacing(4);
-    autoPointSpacing_ = new QSpinBox(realignPointsRow_);
-    autoPointSpacing_->setObjectName("resharpenAutoPointSpacing");
-    autoPointSpacing_->setRange(0, 2000);
-    autoPointSpacing_->setSingleStep(10);
-    autoPointSpacing_->setSpecialValueText("Auto");
-    autoPointSpacing_->setValue(0);
-    autoPointSpacing_->setToolTip("Approximate distance between automatic alignment points, in pixels. "
-        "Auto uses a grid of about six across and five down on a large frame (four or five on a smaller one). "
-        "Very small values are limited to 120 points. The points are drawn on the Before preview.");
-    autoPointRectangleSize_ = new QSpinBox(realignPointsRow_);
-    autoPointRectangleSize_->setObjectName("resharpenAutoPointSize");
-    autoPointRectangleSize_->setRange(0, 256);
-    autoPointRectangleSize_->setSingleStep(2);
-    autoPointRectangleSize_->setSpecialValueText("Auto");
-    autoPointRectangleSize_->setValue(0);
-    autoPointRectangleSize_->setToolTip("Side of the square patch around each automatic alignment point, in pixels "
-        "(8–256; odd values round down to even, and very large values are limited to fit the frame). "
-        "Auto picks 32–64 px from the frame size. The rectangles are drawn on the Before preview.");
+    const auto pointSpin = [this](const char* name, int maximum, int step, const QString& tip) {
+        auto* spin = new QSpinBox(realignPointsRow_);
+        spin->setObjectName(name);
+        spin->setRange(0, maximum);
+        spin->setSingleStep(step);
+        spin->setSpecialValueText("Auto");
+        spin->setValue(0);
+        spin->setToolTip(tip);
+        return spin;
+    };
+    autoPointSpacing_ = pointSpin("resharpenAutoPointSpacing", 2000, 8, "Distance between automatic alignment points, in "
+        "pixels. Auto is 24 px for Tile alignment. For Whole image, multi-point it is a grid of about six across and five "
+        "down, and a chosen spacing gives at most 120 points unless Number of points allows more.");
+    autoPointCount_ = pointSpin("resharpenAutoPointCount", StackAlignment::kMaxPoints, 50, "The most automatic alignment "
+        "points to use, up to 2,000. If the spacing gives more, it is widened evenly until they fit. With the spacing on "
+        "Auto, the spacing follows from this number. Fewer points can be found, because dark ground gets none.");
+    autoPointRectangleSize_ = pointSpin("resharpenAutoPointSize", 256, 2, "Side of the square matched around each "
+        "alignment point, in pixels (8–256, even). Auto is 40 px for Tile alignment, and 32–64 px depending on the picture "
+        "for Whole image, multi-point. The whole square is matched, so beside a crater a smaller one keeps the shadow out.");
     realignPointsForm->addRow("Point spacing (px)", autoPointSpacing_);
+    realignPointsForm->addRow("Number of points", autoPointCount_);
     realignPointsForm->addRow("Rectangle size (px)", autoPointRectangleSize_);
+    auto* editRow = new QHBoxLayout();
+    editRow->setSpacing(4);
+    const auto pointButton = [this, editRow](const char* name, const QString& text, const QString& tip) {
+        auto* button = new QToolButton(realignPointsRow_);
+        button->setObjectName(name);
+        button->setText(text);
+        button->setToolTip(tip);
+        editRow->addWidget(button);
+        return button;
+    };
+    editPointsBtn_ = pointButton("resharpenEditPoints", "Edit points", "Shows the reference on Before. Click to add a "
+        "point exactly there, or click a point to remove it; drag with the right button to pan. Stacks with fewer than 3 usable points then keep their saved alignment.");
+    editPointsBtn_->setCheckable(true);
+    undoPointsBtn_ = pointButton("resharpenUndoPoints", "Undo", "Takes back the last change of the points or zones.");
+    clearPointsBtn_ = pointButton("resharpenClearPoints", "Clear all", "Removes every point, to start from none.");
+    automaticPointsBtn_ = pointButton("resharpenAutomaticPoints", "Back to automatic", "Drops the points placed by hand. The exclusion zones stay.");
+    editRow->addStretch(1);
+    realignPointsForm->addRow(editRow);
     realignLay->addWidget(realignPointsRow_);
 
     realignRefRow_ = new QWidget(realignGroupWidget_);
@@ -666,6 +704,11 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     setRealignRefBtn_->setText("Use current stack as reference");
     setRealignRefBtn_->setToolTip("Align all stacks to the stack currently selected in Preview stack.");
     realignRefRowLay->addWidget(setRealignRefBtn_);
+    loadChoicesBtn_ = new QToolButton(realignRefRow_);
+    loadChoicesBtn_->setObjectName("resharpenLoadChoices");
+    loadChoicesBtn_->setText("Load from a result…");
+    loadChoicesBtn_->setToolTip("Takes the reference, points, exclusion zones and sizes from an earlier processed folder of these stacks.");
+    realignRefRowLay->addWidget(loadChoicesBtn_);
     realignRefRowLay->addStretch(1);
     realignLay->addWidget(realignRefRow_);
 
@@ -687,7 +730,10 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     realignStatus_->setObjectName("resharpenRealignStatus");
     realignStatus_->setWordWrap(true);
     realignStatus_->setStyleSheet("color: #888888;");
-    realignOptsLay->addLayout(checkboxRowWithHelp(correctRotation_, realignOptsBox_));
+    correctRotationRow_ = new QWidget(realignOptsBox_);
+    correctRotationRow_->setLayout(checkboxRowWithHelp(correctRotation_, correctRotationRow_));
+    correctRotationRow_->layout()->setContentsMargins(0, 0, 0, 0);
+    realignOptsLay->addWidget(correctRotationRow_);
     realignOptsLay->addLayout(checkboxRowWithHelp(saveAlignedStacks_, realignOptsBox_));
     realignOptsLay->addWidget(realignStatus_);
     realignLay->addWidget(realignOptsBox_);
@@ -1405,23 +1451,24 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
             bestSharpened_.reset();
             bestSharpenedIdx_ = -1;
         }
-        if (currentRealignMode() == StackRealignMode::AutoMultiPoint && realignRefIndex_ < 0)
+        if (currentAlignment().usesPoints() && realignRefIndex_ < 0)
             realignRefIndex_ = bestStackIndex_;
         updateRealignControls();
         updatePreview();
     });
-    const auto drawButtons = {drawFeatureBoxBtn_, drawExclusionBtn_, drawRegionBtn_, drawExportCropBtn_};
+    const auto drawButtons = {drawFeatureBoxBtn_, drawExclusionBtn_, editPointsBtn_, drawRegionBtn_, drawExportCropBtn_};
     for (QToolButton* button : drawButtons)
     {
         connect(button, &QToolButton::toggled, this, [this, button](bool on) {
             if (on)
             {
-                for (QToolButton* other : {drawFeatureBoxBtn_, drawExclusionBtn_, drawRegionBtn_, drawExportCropBtn_})
+                for (QToolButton* other : {drawFeatureBoxBtn_, drawExclusionBtn_, editPointsBtn_, drawRegionBtn_, drawExportCropBtn_})
                 {
                     if (other == button) continue;
                     const QSignalBlocker block(other);
                     other->setChecked(false);
                 }
+                if (button == editPointsBtn_ || button == drawExclusionBtn_) showReferenceForEditing();
             }
             updatePreviewDragTools();
         });
@@ -1451,16 +1498,49 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         updateRealignControls();
         updatePreview();
     });
-    connect(clearExclusionBtn_, &QToolButton::clicked, this, [this] {
-        realignExclusion_.reset();
-        invalidateRealignCache();
-        updateRealignControls();
-        updatePreview();
+    connect(clearExclusionBtn_, &QToolButton::clicked, this, [this] { pointEditor_.clearZones(); afterPointEdit(); });
+    connect(undoPointsBtn_, &QToolButton::clicked, this, [this] { pointEditor_.undo(); afterPointEdit(); });
+    connect(clearPointsBtn_, &QToolButton::clicked, this, [this] {
+        showReferenceForEditing();
+        pointEditor_.clearAllPoints();
+        afterPointEdit();
+    });
+    connect(automaticPointsBtn_, &QToolButton::clicked, this, [this] { pointEditor_.backToAutomatic(); afterPointEdit(); });
+    connect(loadChoicesBtn_, &QToolButton::clicked, this, &ResharpenDialog::loadAlignmentChoices);
+    connect(beforeView_, &PreviewWidget::pointClicked, this, [this](QPoint place, int reach) {
+        if (!editPointsBtn_->isChecked() || !loadedRaw_ || !realignPointsValid_) return;
+        std::vector<QPoint> shown;
+        for (const AlignmentPoint& p : realignRefPoints_.points) shown.push_back(p.centre);
+        // Zoomed out, a few screen pixels can span several points: then a click
+        // between them would always remove one and never add one.
+        reach = std::min(reach, std::max(1, realignRefPoints_.side / 4));
+        QString reason;
+        if (pointEditor_.click(place, reach, realignRefPoints_.side, QSize(loadedRaw_->width, loadedRaw_->height), shown, reason))
+            afterPointEdit();
+        else
+            statusLabel_->setText(reason);
+    });
+    connect(beforeView_, &PreviewWidget::positionSelected, this, [this](QPoint place) {
+        if (drawExclusionBtn_->isChecked() && pointEditor_.removeZoneAt(place)) afterPointEdit();
     });
     connect(setRealignRefBtn_, &QToolButton::clicked, this, [this] {
         const int cur = stackCombo_->currentIndex();
         if (cur >= 0 && cur < static_cast<int>(stackFiles_.size()))
         {
+            if (pointEditor_.touched())
+            {
+                QMessageBox box(this);
+                box.setObjectName("resharpenReferencePrompt");
+                box.setIcon(QMessageBox::Question);
+                box.setWindowTitle("Change the reference");
+                box.setText("Your points and exclusion zones belong to the present reference.");
+                box.setInformativeText("On another stack the ground lies elsewhere. Changing the reference clears them.");
+                QPushButton* clear = box.addButton("Clear them and change", QMessageBox::AcceptRole);
+                box.setDefaultButton(box.addButton("Keep the reference", QMessageBox::RejectRole));
+                box.exec();
+                if (box.clickedButton() != clear) return;
+                pointEditor_.reset();
+            }
             userChangedRealignRefSinceOpen_ = true;
             realignRefIndex_ = cur;
             if (loadedRaw_ && loadedRawIdx_ == cur)
@@ -1495,11 +1575,9 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
             if (!loadedRaw_) return;
             const QRect clamped = region.intersected(QRect(0, 0, loadedRaw_->width, loadedRaw_->height));
             if (clamped.width() < 8 || clamped.height() < 8) return;
-            realignExclusion_ = clamped;
+            pointEditor_.addZone(clamped);
             drawExclusionBtn_->setChecked(false);
-            invalidateRealignCache();
-            updateRealignControls();
-            updatePreview();
+            afterPointEdit();
             return;
         }
         if (!drawFeatureBoxBtn_->isChecked() || !loadedRaw_) return;
@@ -1564,7 +1642,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     });
     for (QCheckBox* box : {waveletSharedThreshold_, luminanceOnly_, deconvDeringing_})
         connect(box, &QCheckBox::toggled, this, [this] { if (!updating_) updatePreview(); });
-    for (QSpinBox* spin : {autoPointSpacing_, autoPointRectangleSize_})
+    for (QSpinBox* spin : {autoPointSpacing_, autoPointCount_, autoPointRectangleSize_})
         connect(spin, &QSpinBox::valueChanged, this, [this] {
             if (updating_) return;
             invalidateRealignCache();
@@ -1922,7 +2000,7 @@ void ResharpenDialog::startReferenceProbe(const QRect& statsCrop)
                 cachedBestAppliedValid_ = false;
                 if (loadedRaw_ && loadedRawIdx_ == bestStackIndex_)
                     bestRaw_ = loadedRaw_;
-                if (!userChangedRealignRefSinceOpen_ && !realignBox_.has_value())
+                if (!userChangedRealignRefSinceOpen_ && !realignBox_.has_value() && !pointEditor_.touched())
                 {
                     realignRefIndex_ = bestStackIndex_;
                     realignRefRaw_.reset();
@@ -2107,11 +2185,11 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     cachedBestAppliedValid_ = false;
     cachedBeforeImg_ = {};
     realignBox_.reset();
-    realignExclusion_.reset();
+    pointEditor_.reset();
     realignRefIndex_ = -1;
     realignRefRaw_.reset();
     realignRefRawIdx_ = -1;
-    realignRefPoints_.clear();
+    realignRefPoints_ = {};
     realignPointsValid_ = false;
     realignPointsRefIdx_ = -1;
     invalidateRealignCache();
@@ -2119,14 +2197,19 @@ void ResharpenDialog::openSession(const QString& sessionDir)
         const QSignalBlocker br(realignMode_);
         realignMode_->setCurrentIndex(0);
         const QSignalBlocker bs(autoPointSpacing_);
+        const QSignalBlocker bn(autoPointCount_);
         const QSignalBlocker bz(autoPointRectangleSize_);
         autoPointSpacing_->setValue(0);
+        autoPointCount_->setValue(0);
         autoPointRectangleSize_->setValue(0);
     }
     drawFeatureBoxBtn_->setChecked(false);
     drawExclusionBtn_->setChecked(false);
+    editPointsBtn_->setChecked(false);
     drawRegionBtn_->setChecked(false);
     drawExportCropBtn_->setChecked(false);
+    beforeView_->setExclusionZones({});
+    afterView_->setExclusionZones({});
     beforeView_->setAnchorBox(std::nullopt);
     afterView_->setAnchorBox(std::nullopt);
     beforeView_->setControlPoints({}, {});
@@ -2173,6 +2256,12 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     }
     stackQualities_ = qualities;
     stackManualOverrides_.assign(stackFiles_.size(), std::nullopt);
+    // A processed folder remembers what was kept and dropped by hand, so that a
+    // rebuilt video has the same stacks.
+    if (const auto record = loadProcessingRecord(sessionDir_))
+        for (size_t i = 0; i < stackFiles_.size(); ++i)
+            if (const auto chosen = record->chosenByHand.find(names[static_cast<qsizetype>(i)]); chosen != record->chosenByHand.end())
+                stackManualOverrides_[i] = chosen->second;
     refreshQualityFilter();
     if (!stackFiles_.empty())
     {
@@ -2403,8 +2492,7 @@ void ResharpenDialog::updatePreview()
     const StackRealignMode realignMode = currentRealignMode();
     const bool realignActive = isRealignActive();
     const bool rebuildOnly = rebuildVideoOnly_->isChecked() && !realignActive;
-    const int pointSpacing = autoPointSpacing_ ? autoPointSpacing_->value() : 0;
-    const int pointRectSize = autoPointRectangleSize_ ? autoPointRectangleSize_->value() : 0;
+    const StackAlignment alignment = currentAlignment();
 
     // Match exportTimelapseFromFits overlap cropping (even dimensions).
     // When re-aligning, show the full uncropped frame so drawn feature-box
@@ -2437,37 +2525,23 @@ void ResharpenDialog::updatePreview()
             }
             else
             {
-                realignStatus_->setText(QString("Reference: %1 (auto multi-point). Switch Preview stack to check alignment.")
-                    .arg(refName));
+                realignStatus_->setText(QString("Reference: %1. Switch Preview stack to check alignment.").arg(refName));
             }
         }
         else
         {
-            const bool allowRot = correctRotation_->isChecked();
             const bool cacheHit = cachedAlignedValid_
                 && cachedAlignedStackIdx_ == curIdx
                 && cachedAlignedRefIdx_ == refIdx
-                && cachedAlignedMode_ == realignMode
-                && cachedAlignedAllowRot_ == allowRot
-                && cachedAlignedBox_ == realignBox_
-                && cachedAlignedExclusion_ == realignExclusion_
-                && cachedAlignedSpacing_ == pointSpacing
-                && cachedAlignedRectSize_ == pointRectSize;
+                && cachedAlignment_ == alignment;
             if (!cacheHit)
             {
                 if (const FitsImage* refImg = ensureRealignReferenceLoaded(refIdx))
                 {
-                    cachedAlignedResult_ = realignStackToReference(
-                        *loadedRaw_, *refImg, realignMode, allowRot, realignBox_, realignExclusion_,
-                        pointSpacing, pointRectSize);
+                    cachedAlignedResult_ = realignStackToReference(*loadedRaw_, *refImg, alignment);
                     cachedAlignedStackIdx_ = curIdx;
                     cachedAlignedRefIdx_ = refIdx;
-                    cachedAlignedMode_ = realignMode;
-                    cachedAlignedAllowRot_ = allowRot;
-                    cachedAlignedBox_ = realignBox_;
-                    cachedAlignedExclusion_ = realignExclusion_;
-                    cachedAlignedSpacing_ = pointSpacing;
-                    cachedAlignedRectSize_ = pointRectSize;
+                    cachedAlignment_ = alignment;
                     cachedAlignedValid_ = true;
                 }
             }
@@ -2480,20 +2554,23 @@ void ResharpenDialog::updatePreview()
                     .arg(cachedAlignedResult_.shiftX, 0, 'f', 1)
                     .arg(cachedAlignedResult_.shiftY >= 0 ? "+" : "")
                     .arg(cachedAlignedResult_.shiftY, 0, 'f', 1);
-                if (allowRot)
+                if (alignment.allowRotation || realignMode == StackRealignMode::Tiles)
                 {
                     msg += QString(", rot %1%2°")
                         .arg(cachedAlignedResult_.rotationDeg >= 0 ? "+" : "")
                         .arg(cachedAlignedResult_.rotationDeg, 0, 'f', 2);
                 }
-                if (realignMode == StackRealignMode::AutoMultiPoint && cachedAlignedResult_.totalPoints > 0)
+                if (alignment.usesPoints() && cachedAlignedResult_.totalPoints > 0)
                 {
-                    msg += QString(" (%1/%2 pts)")
+                    msg += QString(" (%1 of %2 points used)")
                         .arg(cachedAlignedResult_.inliers)
                         .arg(cachedAlignedResult_.totalPoints);
                 }
                 if (cachedAlignedResult_.usedFallback)
                     msg += " [fallback]";
+                if (cachedAlignedResult_.keptSavedAlignment)
+                    msg = QString("Only %1 of %2 points can be used in this stack, and %3 are needed. It keeps its saved alignment.")
+                        .arg(cachedAlignedResult_.inliers).arg(cachedAlignedResult_.totalPoints).arg(StackAlignment::kFewestPoints);
                 realignStatus_->setText(msg);
             }
         }
@@ -2506,11 +2583,12 @@ void ResharpenDialog::updatePreview()
             realignStatus_->setText("Pick a reference stack above, then click Draw feature box and drag on Before.");
     }
     updateRealignPointOverlay();
-    if (realignActive && realignMode == StackRealignMode::AutoMultiPoint && curIdx == refIdx
+    if (realignActive && alignment.usesPoints() && curIdx == refIdx
         && realignPointsValid_ && realignStatus_ && refIdx >= 0 && refIdx < static_cast<int>(stackFiles_.size()))
     {
-        realignStatus_->setText(QString("Reference: %1 (auto multi-point, %2 points). Switch Preview stack to check alignment.")
-            .arg(QFileInfo(stackFiles_[static_cast<size_t>(refIdx)]).fileName()).arg(realignRefPoints_.size()));
+        realignStatus_->setText(QString("Reference: %1 (%2 points%3). Switch Preview stack to see which of them it can use.")
+            .arg(QFileInfo(stackFiles_[static_cast<size_t>(refIdx)]).fileName()).arg(realignRefPoints_.points.size())
+            .arg(alignment.placedPoints ? ", edited by hand" : ""));
     }
 
     // Build the exact linear After stack (loading sharpened/ on demand only when Rebuild video only is checked).
@@ -2676,7 +2754,8 @@ void ResharpenDialog::updateAfterHistogram()
 void ResharpenDialog::updateRealignPointOverlay()
 {
     if (!beforeView_ || !afterView_) return;
-    if (currentRealignMode() != StackRealignMode::AutoMultiPoint || !isRealignActive())
+    const StackAlignment alignment = currentAlignment();
+    if (!alignment.usesPoints() || !isRealignActive())
     {
         beforeView_->setControlPoints({}, {});
         afterView_->setControlPoints({}, {});
@@ -2684,33 +2763,37 @@ void ResharpenDialog::updateRealignPointOverlay()
     }
     const int refIdx = effectiveRealignRefIndex();
     const int curIdx = stackCombo_->currentIndex();
-    const int spacing = autoPointSpacing_ ? autoPointSpacing_->value() : 0;
-    const int rectSize = autoPointRectangleSize_ ? autoPointRectangleSize_->value() : 0;
-    if (!realignPointsValid_ || realignPointsRefIdx_ != refIdx || realignPointsSpacing_ != spacing
-        || realignPointsRectangleSize_ != rectSize || realignPointsExclusion_ != realignExclusion_)
+    if (!realignPointsValid_ || realignPointsRefIdx_ != refIdx || realignPointsFor_ != alignment)
     {
-        realignRefPoints_.clear();
+        realignRefPoints_ = {};
         realignPointsValid_ = false;
         if (const FitsImage* refImg = ensureRealignReferenceLoaded(refIdx))
         {
-            realignRefPoints_ = autoMultiPointControlPoints(*refImg, realignExclusion_, spacing, rectSize);
+            realignRefPoints_ = alignmentPoints(*refImg, alignment);
             realignPointsRefIdx_ = refIdx;
-            realignPointsSpacing_ = spacing;
-            realignPointsRectangleSize_ = rectSize;
-            realignPointsExclusion_ = realignExclusion_;
+            realignPointsFor_ = alignment;
             realignPointsValid_ = true;
         }
     }
-    const QString label = realignRefPoints_.empty() ? QString()
-        : QString("Alignment points (%1)").arg(realignRefPoints_.size());
-    afterView_->setControlPoints(realignRefPoints_, label);
-    if (curIdx == refIdx)
-        beforeView_->setControlPoints(realignRefPoints_, label);
-    else if (cachedAlignedValid_ && cachedAlignedStackIdx_ == curIdx
-        && cachedAlignedMode_ == StackRealignMode::AutoMultiPoint)
-        beforeView_->setControlPoints(cachedAlignedResult_.sourceControlPoints, label);
-    else
-        beforeView_->setControlPoints({}, {});
+    const auto show = [](PreviewWidget* view, const AlignmentPoints& points, bool inStack) {
+        std::vector<QRect> squares;
+        std::vector<PreviewWidget::PointNote> notes;
+        for (const AlignmentPoint& p : points.points)
+        {
+            squares.push_back(alignmentSquare(inStack ? p.inStack : p.centre, points.side));
+            notes.push_back({p.state == AlignmentPointState::Used, alignmentPointReason(p.state)});
+        }
+        const size_t all = points.points.size();
+        const int used = points.used();
+        view->setControlPoints(std::move(squares), all == 0 ? QString()
+            : static_cast<size_t>(used) == all ? QString("Alignment points (%1)").arg(all)
+            : QString("Alignment points (%1 of %2 used)").arg(used).arg(all), std::move(notes));
+    };
+    const bool aligned = cachedAlignedValid_ && cachedAlignedStackIdx_ == curIdx && curIdx != refIdx;
+    show(afterView_, aligned ? cachedAlignedResult_.points : realignRefPoints_, false);
+    if (curIdx == refIdx) show(beforeView_, realignRefPoints_, false);
+    else if (aligned) show(beforeView_, cachedAlignedResult_.points, true);
+    else beforeView_->setControlPoints({}, {});
 }
 
 void ResharpenDialog::syncPreviewView(PreviewWidget* target, bool fitToWindow, double zoom, QPointF pan)
@@ -3077,9 +3160,76 @@ StackRealignMode ResharpenDialog::currentRealignMode() const
 bool ResharpenDialog::isRealignActive() const
 {
     const StackRealignMode mode = currentRealignMode();
-    if (mode == StackRealignMode::AutoMultiPoint) return !stackFiles_.empty();
+    if (mode == StackRealignMode::AutoMultiPoint || mode == StackRealignMode::Tiles) return !stackFiles_.empty();
     if (mode == StackRealignMode::FeatureBox) return !stackFiles_.empty() && realignBox_.has_value();
     return false;
+}
+
+StackAlignment ResharpenDialog::currentAlignment() const
+{
+    StackAlignment out;
+    out.mode = currentRealignMode();
+    out.allowRotation = correctRotation_->isChecked();
+    out.featureBox = realignBox_;
+    out.exclusionZones = pointEditor_.zones();
+    out.pointSpacing = autoPointSpacing_->value();
+    out.maxPoints = autoPointCount_->value();
+    out.rectangleSize = autoPointRectangleSize_->value();
+    out.placedPoints = pointEditor_.placed();
+    return out;
+}
+
+void ResharpenDialog::showReferenceForEditing()
+{
+    const int reference = effectiveRealignRefIndex();
+    if (reference < 0) return;
+    realignRefIndex_ = reference;
+    userChangedRealignRefSinceOpen_ = true;
+    if (stackCombo_->currentIndex() != reference) stackCombo_->setCurrentIndex(reference);
+}
+
+void ResharpenDialog::afterPointEdit()
+{
+    invalidateRealignCache();
+    updateRealignControls();
+    updatePreview();
+}
+
+void ResharpenDialog::loadAlignmentChoices()
+{
+    const QString folder = QFileDialog::getExistingDirectory(this, "Choose a processed folder of these stacks", sessionDir_);
+    if (folder.isEmpty()) return;
+    const std::optional<ProcessingRecord> record = loadProcessingRecord(folder);
+    QString error;
+    if (!record) statusLabel_->setText("This folder has no saved alignment choices.");
+    else if (!applyAlignmentChoices(*record, error)) statusLabel_->setText(error);
+    else statusLabel_->setText(QString("Alignment choices loaded from %1.").arg(QDir::toNativeSeparators(folder)));
+}
+
+bool ResharpenDialog::applyAlignmentChoices(const ProcessingRecord& record, QString& error)
+{
+    const StackAlignment& from = record.alignment;
+    int reference = -1;
+    for (size_t i = 0; i < stackFiles_.size(); ++i)
+        if (QFileInfo(stackFiles_[i]).fileName() == record.referenceFile) reference = static_cast<int>(i);
+    const int mode = realignMode_->findData(static_cast<int>(from.mode));
+    if (from.mode == StackRealignMode::Off || mode < 0) error = "This result was not re-aligned, or not as a Moon time-lapse.";
+    else if (reference < 0) error = QString("The reference of this result, %1, is not among these stacks.").arg(record.referenceFile);
+    if (!error.isEmpty()) return false;
+    {
+        const QSignalBlocker a(realignMode_), b(autoPointSpacing_), c(autoPointCount_), d(autoPointRectangleSize_), e(correctRotation_);
+        realignMode_->setCurrentIndex(mode);
+        autoPointSpacing_->setValue(from.pointSpacing);
+        autoPointCount_->setValue(from.maxPoints);
+        autoPointRectangleSize_->setValue(from.rectangleSize);
+        correctRotation_->setChecked(from.allowRotation);
+    }
+    realignBox_ = from.featureBox;
+    pointEditor_.reset(from.placedPoints, from.exclusionZones);
+    realignRefIndex_ = reference;
+    showReferenceForEditing();
+    afterPointEdit();
+    return true;
 }
 
 int ResharpenDialog::effectiveRealignRefIndex() const
@@ -3193,7 +3343,7 @@ void ResharpenDialog::updateRealignControls()
     const StackRealignMode mode = currentRealignMode();
     const bool isOff = (mode == StackRealignMode::Off);
     const bool isBox = (mode == StackRealignMode::FeatureBox);
-    const bool isAuto = (mode == StackRealignMode::AutoMultiPoint);
+    const bool isAuto = (mode == StackRealignMode::AutoMultiPoint || mode == StackRealignMode::Tiles);
     const bool hasStacks = !stackFiles_.empty();
 
     realignBoxRow_->setVisible(isBox);
@@ -3201,26 +3351,36 @@ void ResharpenDialog::updateRealignControls()
     realignPointsRow_->setVisible(isAuto);
     realignRefRow_->setVisible(isAuto);
     realignOptsBox_->setVisible(!isOff);
+    // Tiles bend the ground onto the reference, which includes any rotation.
+    correctRotationRow_->setVisible(mode != StackRealignMode::Tiles);
 
     drawFeatureBoxBtn_->setEnabled(hasStacks);
     clearFeatureBoxBtn_->setEnabled(realignBox_.has_value());
     if (!isBox && drawFeatureBoxBtn_->isChecked())
         drawFeatureBoxBtn_->setChecked(false);
-    drawExclusionBtn_->setEnabled(hasStacks && isAuto);
-    clearExclusionBtn_->setEnabled(realignExclusion_.has_value());
-    if (!isAuto && drawExclusionBtn_->isChecked())
-        drawExclusionBtn_->setChecked(false);
-    autoPointSpacing_->setEnabled(hasStacks && isAuto && !exportBusy_);
-    autoPointRectangleSize_->setEnabled(hasStacks && isAuto && !exportBusy_);
-
     const int refIdx = effectiveRealignRefIndex();
+    // Points and zones are drawn on the reference only.
+    for (QToolButton* tool : {drawExclusionBtn_, editPointsBtn_})
+        if (tool->isChecked() && (!isAuto || stackCombo_->currentIndex() != refIdx)) tool->setChecked(false);
+    const bool canEdit = hasStacks && isAuto && !exportBusy_;
+    clearExclusionBtn_->setEnabled(canEdit && !pointEditor_.zones().empty());
+    for (QWidget* control : std::initializer_list<QWidget*>{drawExclusionBtn_, autoPointRectangleSize_, editPointsBtn_, clearPointsBtn_, loadChoicesBtn_})
+        control->setEnabled(canEdit);
+    // The density belongs to automatic points; placed ones stay where they are.
+    autoPointSpacing_->setEnabled(canEdit && !pointEditor_.placed());
+    autoPointCount_->setEnabled(canEdit && !pointEditor_.placed());
+    undoPointsBtn_->setEnabled(canEdit && pointEditor_.canUndo());
+    automaticPointsBtn_->setEnabled(canEdit && pointEditor_.placed().has_value());
     setRealignRefBtn_->setEnabled(hasStacks && stackCombo_->currentIndex() >= 0 && stackCombo_->currentIndex() != refIdx);
 
-    // Feature-87: in auto multi-point mode the anchor overlay shows the exclusion zone.
-    const std::optional<QRect> shownBox = isBox ? realignBox_ : isAuto ? realignExclusion_ : std::nullopt;
-    const QString boxLabel = isBox ? featureBoxLegendLabel() : QStringLiteral("Exclusion zone");
-    beforeView_->setAnchorBox(shownBox, boxLabel);
-    afterView_->setAnchorBox(shownBox, boxLabel);
+    const std::optional<QRect> shownBox = isBox ? realignBox_ : std::nullopt;
+    beforeView_->setAnchorBox(shownBox, featureBoxLegendLabel());
+    afterView_->setAnchorBox(shownBox, featureBoxLegendLabel());
+    // The zones lie where they were drawn: on the reference, and on every
+    // stack once it is aligned to it.
+    const std::vector<QRect> zones = isAuto ? pointEditor_.zones() : std::vector<QRect>{};
+    beforeView_->setExclusionZones(stackCombo_->currentIndex() == refIdx ? zones : std::vector<QRect>{});
+    afterView_->setExclusionZones(zones);
 
     if (afterBox_)
     {
@@ -3244,6 +3404,7 @@ void ResharpenDialog::updatePreviewDragTools()
     const bool targetRegion = drawRegionBtn_->isChecked();
     const bool exportRegion = drawExportCropBtn_->isChecked();
     const bool drawOnBefore = feature || exclusion || (targetRegion && !isRealignActive());
+    beforeView_->setPointEditing(editPointsBtn_->isChecked());
     beforeView_->setDragMode(drawOnBefore ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
     afterView_->setDragMode(targetRegion || exportRegion ? PreviewWidget::DragMode::Region : PreviewWidget::DragMode::Pan);
     if (drawOnBefore) beforeView_->setDragColour(QColor(exclusion ? "#e07a5f" : PreviewWidget::kLockColour));
@@ -3337,7 +3498,9 @@ void ResharpenDialog::updateExportCropControls()
 void ResharpenDialog::setBusy(bool busy)
 {
     exportBusy_ = busy;
-    if (busy) drawExportCropBtn_->setChecked(false);
+    if (busy)
+        for (QToolButton* tool : {drawExportCropBtn_, drawExclusionBtn_, editPointsBtn_}) tool->setChecked(false);
+    updateRealignControls();
     updateExportCropControls();
     applyBtn_->setEnabled(!busy && !stackFiles_.empty());
     browseBtn_->setEnabled(!busy);
@@ -3352,13 +3515,6 @@ void ResharpenDialog::setBusy(bool busy)
     rebuildVideoOnly_->setEnabled(!busy && !isRealignActive() && hasOriginalStacks_ && hasSharpenedStacks_);
     drawFeatureBoxBtn_->setEnabled(!busy && !stackFiles_.empty());
     clearFeatureBoxBtn_->setEnabled(!busy && realignBox_.has_value());
-    drawExclusionBtn_->setEnabled(!busy && !stackFiles_.empty()
-        && currentRealignMode() == StackRealignMode::AutoMultiPoint);
-    clearExclusionBtn_->setEnabled(!busy && realignExclusion_.has_value());
-    autoPointSpacing_->setEnabled(!busy && !stackFiles_.empty()
-        && currentRealignMode() == StackRealignMode::AutoMultiPoint);
-    autoPointRectangleSize_->setEnabled(!busy && !stackFiles_.empty()
-        && currentRealignMode() == StackRealignMode::AutoMultiPoint);
     setRealignRefBtn_->setEnabled(!busy && !stackFiles_.empty()
         && stackCombo_->currentIndex() >= 0 && stackCombo_->currentIndex() != effectiveRealignRefIndex());
     correctRotation_->setEnabled(!busy);
@@ -3432,7 +3588,10 @@ void ResharpenDialog::rebuildRealignOptions(StackRealignMode preferred)
     realignMode_->addItem("Off (keep existing alignment)", static_cast<int>(StackRealignMode::Off));
     realignMode_->addItem("Feature box (draw on Before)", static_cast<int>(StackRealignMode::FeatureBox));
     if (workflow_ == TimelapsePreset::Moon)
-        realignMode_->addItem("Auto multi-point (rigid, Moon)", static_cast<int>(StackRealignMode::AutoMultiPoint));
+    {
+        realignMode_->addItem("Tile alignment (Moon)", static_cast<int>(StackRealignMode::Tiles));
+        realignMode_->addItem("Whole image, multi-point (Moon)", static_cast<int>(StackRealignMode::AutoMultiPoint));
+    }
 
     const int idx = realignMode_->findData(static_cast<int>(preferred));
     if (idx >= 0)
@@ -3535,7 +3694,7 @@ void ResharpenDialog::onApplyAll()
     const StackRealignMode mode = currentRealignMode();
     if (mode == StackRealignMode::FeatureBox && !realignBox_.has_value())
     {
-        statusLabel_->setText("Draw a feature box on the Before preview first, or switch Re-align mode to Off / Auto multi-point.");
+        statusLabel_->setText("Draw a feature box on the Before preview first, or switch Re-align to another choice.");
         return;
     }
     const VideoToneSettings preTone = currentTone();
@@ -3599,15 +3758,18 @@ void ResharpenDialog::onApplyAll()
                 progressBar_->setValue(progressBar_->maximum());
                 const QString droppedNote = res.stacksDropped > 0
                     ? QString(" (%1 dropped)").arg(res.stacksDropped) : QString();
-                statusLabel_->setText(QString("Done: %1 stacks processed%2. Saved to %3.")
-                    .arg(res.stacksUsed).arg(droppedNote, QDir::toNativeSeparators(lastOutputDir_)));
+                const QString aligned = alignmentSummary(res, currentTone().exportCrop.has_value());
+                statusLabel_->setText(QString("Done: %1 stacks processed%2. Saved to %3.%4")
+                    .arg(res.stacksUsed).arg(droppedNote, QDir::toNativeSeparators(lastOutputDir_),
+                        aligned.isEmpty() ? QString() : "\n" + aligned));
                 if (!lastOutputDir_.isEmpty() && qEnvironmentVariable("QT_QPA_PLATFORM") != "offscreen")
                 {
                     QMessageBox box(this);
                     box.setObjectName("resharpenDonePrompt");
                     box.setIcon(QMessageBox::Information);
                     box.setWindowTitle("Time-lapse ready");
-                    box.setText(QString("Processed time-lapse from %1 stacks%2.").arg(res.stacksUsed).arg(droppedNote));
+                    box.setText(QString("Processed time-lapse from %1 stacks%2.%3").arg(res.stacksUsed).arg(droppedNote,
+                        aligned.isEmpty() ? QString() : "\n\n" + aligned));
                     box.setInformativeText(QString("Saved to:\n%1\n\nWould you like to open the output folder?")
                         .arg(QDir::toNativeSeparators(lastOutputDir_)));
                     QPushButton* openBtn = box.addButton("Open output folder", QMessageBox::AcceptRole);
@@ -3626,12 +3788,7 @@ void ResharpenDialog::onApplyAll()
     };
 
     RealignOptions realign;
-    realign.mode = mode;
-    realign.allowRotation = correctRotation_->isChecked();
-    realign.featureBox = realignBox_;
-    realign.exclusionZone = realignExclusion_;
-    realign.autoPointSpacing = autoPointSpacing_->value();
-    realign.autoPointRectangleSize = autoPointRectangleSize_->value();
+    realign.alignment = currentAlignment();
     realign.saveAlignedStacks = saveAlignedStacks_->isChecked();
     auto startExport = [this, process = std::move(process), realign]() mutable {
         const int refIdx = effectiveRealignRefIndex();
@@ -3642,7 +3799,7 @@ void ResharpenDialog::onApplyAll()
         statusLabel_->setText("Starting…");
         worker_ = std::jthread(std::move(process), std::move(realign));
     };
-    if (probeRunning_ && mode == StackRealignMode::AutoMultiPoint && !userChangedRealignRefSinceOpen_)
+    if (probeRunning_ && realign.alignment.usesPoints() && !userChangedRealignRefSinceOpen_)
     {
         pendingAutoExport_ = std::move(startExport);
         setBusy(true);

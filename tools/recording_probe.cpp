@@ -13,6 +13,7 @@
 #include "tools/darkening_probe.h"
 #include "tools/stabilize_bench.h"
 #include "tools/star_drift_probe.h"
+#include "tools/tile_bench.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
@@ -41,7 +42,7 @@ int main(int argc, char** argv)
     if (args.size() < 3)
     {
         err << "Usage: SeleneWatchProbe flash-bench INPUT OUTPUT.json PLAN.json [--matched SCORE | --enhanced SCORE]\n";
-        err << "Usage: SeleneWatchProbe capture INPUT OUTPUT | sample INPUT OUTPUT | write-benchmark INPUT OUTPUT | fixtures OUTPUT | crash OUTPUT | survey LIST OUTPUT | profile INPUT OUTPUT.json [CONFIG.json] | measure INPUT CSV [CONFIG.json] | measure-batch INPUT OUTPUT CONFIG.json | register INPUT OUTPUT [CONFIG.json] | rearm INPUT OUTPUT.json CONFIG.json | lock INPUT OUTPUT.csv [X Y WIDTH HEIGHT] | guide-sim OUTPUT [SECONDS] | ascom PROGID OUTPUT.txt | guide-pulses INPUT OUTPUT.json K[,K...] [FRAME_LIMIT] | overview INPUT OUTPUT.png [FIRST [COUNT [K]]] | darkening INPUT OUTPUT.json K[,K...] [FRAME_LIMIT] | iss INPUT OUTPUT.json LENGTH[,LENGTH...] [FRAME_LIMIT] | star-drift INPUT OUTPUT.json [STARS_DRIFT [FRAME_LIMIT]] [--slow] | inject-clip INPUT OUTPUT_ROOT CONFIG.json\n";
+        err << "Usage: SeleneWatchProbe capture INPUT OUTPUT | sample INPUT OUTPUT | write-benchmark INPUT OUTPUT | fixtures OUTPUT | crash OUTPUT | survey LIST OUTPUT | profile INPUT OUTPUT.json [CONFIG.json] | measure INPUT CSV [CONFIG.json] | measure-batch INPUT OUTPUT CONFIG.json | register INPUT OUTPUT [CONFIG.json] | rearm INPUT OUTPUT.json CONFIG.json | lock INPUT OUTPUT.csv [X Y WIDTH HEIGHT] | guide-sim OUTPUT [SECONDS] | ascom PROGID OUTPUT.txt | guide-pulses INPUT OUTPUT.json K[,K...] [FRAME_LIMIT] | overview INPUT OUTPUT.png [FIRST [COUNT [K]]] | darkening INPUT OUTPUT.json K[,K...] [FRAME_LIMIT] | iss INPUT OUTPUT.json LENGTH[,LENGTH...] [FRAME_LIMIT] | star-drift INPUT OUTPUT.json [STARS_DRIFT [FRAME_LIMIT]] [--slow] | tile-stacks SESSION OUTPUT.txt [REFERENCE] | tile-burst INPUT OUTPUT_DIR [FRAMES [KEEP_PERCENT]] | inject-clip INPUT OUTPUT_ROOT CONFIG.json\n";
         return 2;
     }
     const QString mode = args[1];
@@ -51,12 +52,13 @@ int main(int argc, char** argv)
         catch (const std::exception& ex) { err << ex.what() << '\n'; return 1; }
     }
     if (mode == "overview" || mode == "darkening" || mode == "iss" || mode == "stabilize-bench" || mode == "star-drift"
-        || mode == "flash-bench")
+        || mode == "flash-bench" || mode == "tile-stacks" || mode == "tile-burst")
     {
         try
         {
             return mode == "overview" ? runOverviewProbe(args)
                 : mode == "flash-bench" ? runFlashBench(args)
+                : mode.startsWith("tile-") ? runTileBench(args)
                 : mode == "iss" ? runIssProbe(args)
                 : mode == "star-drift" ? runStarDriftProbe(args)
                 : mode == "stabilize-bench" ? runStabilizeBench(args)
