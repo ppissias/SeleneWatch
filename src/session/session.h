@@ -159,8 +159,9 @@ public:
     void configureCollabRecovery(bool enabled, uint64_t cacheBudgetBytes);
     bool requestCollabNoticeHold(const QString& ownerKey,
         std::chrono::system_clock::time_point captureUtc,
-        std::chrono::system_clock::time_point expiresAt, double halfWinSec);
+        std::chrono::system_clock::time_point expiresAt, double spanSec);
     void cancelCollabNoticeHold(const QString& ownerKey);
+    QString keepCollabFramesUntilWatchEnds(const QString& ownerKey);
     // False when recovery is off, so no outcome will follow.
     bool requestCollabRecoveryCheck(CollabRecoveryRequest req);
     // False when monitoring has ended, so that the clip has no watch to go to.

@@ -1,9 +1,8 @@
 #pragma once
 
 // Offline 4-guard collaborative lunar flash recovery checker (Feature-93).
-// Evaluates prompted reports against unmodified raw frames retrieved from
-// CollabHoldStore (live RAM ring or collab_cache/ scratch SER) using the
-// shared PSF-matched fitFlashSpot() scorer, trials-corrected threshold,
+// Evaluates prompted reports against the unmodified raw frames that
+// CollabHoldStore kept on disk, using the shared PSF-matched fitFlashSpot() scorer, trials-corrected threshold,
 // empirical off-time control windows, and fixed-sensor-pixel drift rejection.
 
 #include "capture/event_clip.h"
@@ -28,6 +27,7 @@ struct CollabRecoveryRequest
     QString eventId;
     QString senderStationId;
     QString observationId;
+    QString frameOwner; // Under which CollabHoldStore keeps the frames.
     std::chrono::system_clock::time_point captureUtc{};
     double latitudeDeg{0.0};
     double longitudeDeg{0.0};
@@ -42,7 +42,7 @@ struct CollabRecoveryRequest
 };
 
 // Result of evaluating one prompted recovery check, optionally carrying a
-// lossless raw EventClip ready to promote into events/ on supporting_signal.
+// lossless raw EventClip ready to be saved in events/.
 struct CollabRecoveryOutcome
 {
     uint64_t checkId{0};
@@ -67,6 +67,9 @@ struct CollabRecoveryOutcome
     std::optional<double> offsetKm;
     double exposureMs{0.0}; // This station's; 0 when unknown.
     int apertureMm{200};
+    // A flash was found, or a spot that may be one. Its clip must be saved;
+    // without promotedClip the frames could not be loaded.
+    bool clipWanted{false};
     std::optional<EventClip> promotedClip;
     std::optional<LockedLunarSolve> promotedLockedSolve;
 };
@@ -74,14 +77,14 @@ struct CollabRecoveryOutcome
 // Pure deterministic 4-guard recovery evaluation over acquired raw frames.
 // Exposed for direct unit testing against synthetic lunar drift scenes.
 [[nodiscard]] CollabRecoveryOutcome evaluateCollabRecovery(
-    const CollabRecoveryRequest& req, const CollabAcquiredFrames& acquired);
+    const CollabRecoveryRequest& req, const CollabKeptFrames& kept);
 
 // Background worker queue that fetches frames from CollabHoldStore and runs
 // evaluateCollabRecovery off the source thread and GUI thread.
 class CollabRecoveryChecker
 {
 public:
-    using AcquireFn = std::function<CollabAcquiredFrames(const CollabRecoveryRequest& req)>;
+    using AcquireFn = std::function<CollabKeptFrames(const CollabRecoveryRequest& req)>;
     using FinishedFn = std::function<void(const CollabRecoveryOutcome& outcome)>;
 
     CollabRecoveryChecker(AcquireFn acquire, FinishedFn finished);

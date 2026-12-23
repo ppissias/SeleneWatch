@@ -49,8 +49,10 @@ struct CollabRecoveryBridge
     std::function<bool(const QString& ownerKey,
         std::chrono::system_clock::time_point captureUtc,
         std::chrono::system_clock::time_point expiresAt,
-        double halfWinSec)> requestNoticeHold;
+        double spanSec)> requestNoticeHold;
     std::function<void(const QString& ownerKey)> cancelNoticeHold;
+    // For a clip that could not be saved. Returns the folder of the temporary copy.
+    std::function<QString(const QString& ownerKey)> keepUntilWatchEnds;
     // False when no outcome will follow.
     std::function<bool(CollabRecoveryRequest req)> requestRecoveryCheck;
     // False when the monitoring run has ended, so that the clip has no watch to go to.
@@ -84,8 +86,9 @@ public:
     void setFieldProvider(CollabSessionLogger::FieldOf provider);
     // Connects Session's collab_cache/ disk-hold store and 4-guard recovery checker.
     void setRecoveryBridge(CollabRecoveryBridge bridge);
-    // Updates whether Recover-mode notice holds & recovery checks may run (Monitoring Flashes + locked solve).
-    void setRecoveryReadiness(bool monitoringFlashes, bool lunarCoordsLocked);
+    // Updates whether Recover-mode notice holds & recovery checks may run: Monitoring
+    // Flashes with a locked solve, and a camera without a raw colour grid.
+    void setRecoveryReadiness(bool monitoringFlashes, bool lunarCoordsLocked, bool rawColour = false);
     // Receives completed background recovery check outcomes from Session.
     void onRecoveryCheckFinished(const CollabRecoveryOutcome& outcome);
 
@@ -113,7 +116,7 @@ public:
     void notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
         double durationMs, int frameCount, std::optional<double> latDeg,
         std::optional<double> lonDeg, double positionErrorKm, double peakSigma,
-        const QString& clipFolder, uint64_t clipNumber);
+        uint64_t clipNumber);
     // Links a finished clip to its report, or to the event its recovery check
     // was for. The folder is empty when the clip was not saved.
     void notifyLocalClipFinished(const QString& clipFolder, const QString& captureUtcIso,
@@ -247,7 +250,6 @@ private:
         qint64 captureMs{0};
         qint64 framesReadyMs{0};
         qint64 waitForOwnUntilMs{0};
-        bool framesKept{false};
         bool searching{false};
     };
     struct OwnNotice
@@ -260,6 +262,9 @@ private:
     void onPartnerNoticeCancelled(const QString& stationId, const QString& observationId);
     void onPartnerReport(const QString& eventId, const CollabReport& report);
     void continueChecks();
+    void keepFrames(const CollabRecoveryRequest& request, qint64 untilMs);
+    void releaseFrames(const QString& owner);
+    void tellClipNotSaved(const QString& eventId, const QString& owner);
     void dropCheck(const QString& eventId, const QString& reason);
     void dropChecks(const QString& reason);
     // This station has reported or checked the event, or one linked to it.
@@ -267,7 +272,7 @@ private:
     [[nodiscard]] bool ownReportOnItsWay(qint64 captureMs) const;
     [[nodiscard]] bool sharesOwnFlashes() const;
     [[nodiscard]] QString newObservationId(const QString& prefix);
-    void sendOwnReport(const CollabReport& report, const QString& mode, const QString& clipFolder = {});
+    void sendOwnReport(const CollabReport& report, const QString& mode, uint64_t clipNumber);
     void cancelOwnNotice(uint64_t clipNumber, const QString& reason);
 
     // The end of a group watch (collab_dialog_watch_end.cpp).
@@ -307,6 +312,7 @@ private:
     CollabRecoveryBridge recoveryBridge_;
     bool monitoringFlashes_{false};
     bool lunarCoordsLocked_{false};
+    bool rawColour_{false};
     bool hostHasSimulatedNodes_{false};
     bool clientHasSimulatedNodes_{false};
 
@@ -322,7 +328,7 @@ private:
     QMap<QString, PartnerCheck> checks_;    // By event ID, until the result is sent or dropped.
     QSet<QString> checkedEvents_;           // Every event that had a check in this watch.
     QHash<QString, qint64> partnerNotices_; // Frames kept for a flash without a position yet, until this time.
-    QSet<QString> pendingRecoveredClips_;   // Event IDs whose recovered clip is being saved.
+    QHash<QString, QString> pendingRecoveredClips_; // By event ID: the owner of the frames, while the clip is being saved.
     uint64_t lastCheckId_{0};
     QTimer* checkTimer_{nullptr};
     bool finishingChecks_{false};

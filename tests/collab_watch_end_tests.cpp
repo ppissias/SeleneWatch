@@ -208,6 +208,7 @@ struct Station
     std::function<void()> lastFlash;
     QList<CollabRecoveryRequest> checks;
     QSet<QString> held; // Whose frames are kept.
+    QStringList heldUntilTheEnd;
     std::optional<EventClip> promoted;
     bool monitoringEnded{false};
     std::unique_ptr<CollabDialog> dialog;
@@ -240,6 +241,7 @@ struct Station
         };
         bridge.requestNoticeHold = [this](const QString& owner, auto, auto, double) { held.insert(owner); return true; };
         bridge.cancelNoticeHold = [this](const QString& owner) { held.remove(owner); };
+        bridge.keepUntilWatchEnds = [this](const QString& owner) { heldUntilTheEnd.append(owner); return QStringLiteral("cache/hold-1"); };
         dialog->setRecoveryBridge(std::move(bridge));
     }
     [[nodiscard]] QPushButton* button(const char* name) const { return dialog->findChild<QPushButton*>(QLatin1String(name)); }
@@ -270,7 +272,7 @@ struct Station
     {
         const QString folder = makeClip(watchFolder, QStringLiteral("clip-%1").arg(number));
         dialog->notifyLocalClipFinished(folder, utc, number);
-        dialog->notifyLocalFlashClip(utc, 33.0, 99.0, 3, lat, lon, 8.0, 12.0, folder, number);
+        dialog->notifyLocalFlashClip(utc, 33.0, 99.0, 3, lat, lon, 8.0, 12.0, number);
         pendingClip.clear();
     }
     [[nodiscard]] QString clientFile(const char* name) const { return dialog->clientSessionDir() + QLatin1Char('/') + QLatin1String(name); }
@@ -356,6 +358,9 @@ private slots:
     void aCheckWaitsForAnOwnClip();
     void aLateResultIsDropped_data();
     void aLateResultIsDropped();
+    void theFramesStayUntilTheClipIsSaved_data();
+    void theFramesStayUntilTheClipIsSaved();
+    void aRawColourCameraOnlyReports();
     void everyClipHasItsOwnNotice();
     void aFlashReportedAtOnceIsNotReportedAgain();
 };
@@ -489,11 +494,13 @@ void CollabReportTests::aRecoveredClipBelongsToItsOwnEvent()
     const QString own = makeClip(watchFolder, QStringLiteral("own"));
 
     // An own flash one second from the partner's faint one that a check found.
-    logger.recordOutgoingReport(QStringLiteral("mine"), QStringLiteral("immediate_locked"), isoUtc(1000), true, 1.0, 1.0, 9.0);
+    logger.recordOutgoingReport(QStringLiteral("mine"), QStringLiteral("immediate_locked"), isoUtc(1000), true, 1.0, 1.0, 9.0, 7);
     logger.recordReportAck(QStringLiteral("mine"), QStringLiteral("1"), false, {});
     logger.recordCheckResult(finishedCheck(QStringLiteral("2"), QStringLiteral("supporting_signal")));
-    logger.recordLocalClipSaved(recovered, isoUtc(), QStringLiteral("2"));
-    logger.recordLocalClipSaved(own, isoUtc(1000));
+    logger.recordLocalClipSaved(recovered, isoUtc(), 0, QStringLiteral("2"));
+    logger.recordLocalClipSaved(own, isoUtc(9000), 7); // Playback: dated when it was saved.
+    // Another flash of the same second, which was not reported.
+    logger.recordLocalClipSaved(makeClip(watchFolder, QStringLiteral("other")), isoUtc(1000), 8);
 
     CollabWatchRecord watch;
     for (const char* id : {"1", "2"})
@@ -692,8 +699,8 @@ void LastWorkTests::aFlashJustBeforeTheEndIsInTheReport()
         QVERIFY(dialog.observerClient()->isLive());
         // Clips that do not belong to this watch: one from before it, and one
         // begun after its end.
-        dialog.notifyLocalFlashClip(utc, 33, 99, 3, 1.0, 1.0, 8, 12, makeClip(station.watchFolder, "clip-4"), 4);
-        dialog.notifyLocalFlashClip(utc, 33, 99, 3, 2.0, 2.0, 8, 12, makeClip(station.watchFolder, "clip-6"), 6);
+        dialog.notifyLocalFlashClip(utc, 33, 99, 3, 1.0, 1.0, 8, 12, 4);
+        dialog.notifyLocalFlashClip(utc, 33, 99, 3, 2.0, 2.0, 8, 12, 6);
         QTest::qWait(700);
         QCOMPARE(ready.count(), 0);
         if (solve == "slow") station.finishClip(5, utc, 18.5, -24.0);
@@ -749,6 +756,7 @@ void LastWorkTests::aCheckAndItsClipAreWaitedFor()
     outcome.peakSigma = 6.0;
     outcome.limitSigma = 4.0;
     outcome.controlMaxSigma = 2.0;
+    outcome.clipWanted = true;
     outcome.promotedClip = EventClip{};
     dialog.onRecoveryCheckFinished(outcome);
     QVERIFY(station.promoted.has_value());
@@ -792,6 +800,7 @@ struct SharedWatch
         outcome.eventId = request.eventId;
         outcome.result = QStringLiteral("supporting_signal");
         outcome.peakSigma = 6.0;
+        outcome.clipWanted = true;
         outcome.promotedClip = EventClip{};
         return outcome;
     }
@@ -860,7 +869,7 @@ void PartnerCheckTests::aCheckWaitsForAnOwnClip()
     }
     else
     {
-        station.dialog->notifyLocalFlashClip(utc, 33.0, 99.0, 3, {}, {}, 8.0, 12.0, {}, 1);
+        station.dialog->notifyLocalFlashClip(utc, 33.0, 99.0, 3, {}, {}, 8.0, 12.0, 1);
         QTRY_COMPARE_WITH_TIMEOUT(station.checks.size(), 1, 2000);
     }
 }
@@ -925,6 +934,73 @@ void PartnerCheckTests::aLateResultIsDropped()
     QCOMPARE(watch.checksSent(), 0);
 }
 
+void PartnerCheckTests::theFramesStayUntilTheClipIsSaved_data()
+{
+    QTest::addColumn<QString>("result");
+    QTest::addColumn<QString>("clip"); // What becomes of it.
+    QTest::newRow("nothing found") << "checked_negative" << "none";
+    QTest::newRow("a flash, saved") << "supporting_signal" << "saved";
+    QTest::newRow("a possible flash, saved") << "inconclusive" << "saved";
+    QTest::newRow("a flash, not saved") << "supporting_signal" << "not saved";
+    QTest::newRow("a flash, not loaded") << "supporting_signal" << "not loaded";
+}
+
+void PartnerCheckTests::theFramesStayUntilTheClipIsSaved()
+{
+    QFETCH(QString, result);
+    QFETCH(QString, clip);
+    SharedWatch watch;
+    QVERIFY(watch.open());
+    Station& station = watch.station;
+    const QString utc = isoUtc();
+    watch.partnerReports("p-1", utc);
+    // At once, three seconds before the search.
+    QTRY_COMPARE_WITH_TIMEOUT(station.held.size(), 1, 2500);
+    QCOMPARE(station.checks.size(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(station.checks.size(), 1, 5000);
+    const QString frames = *station.held.cbegin();
+    QCOMPARE(station.checks.first().frameOwner, frames);
+
+    CollabRecoveryOutcome outcome = watch.found(station.checks.first());
+    outcome.result = result;
+    outcome.clipWanted = clip != "none";
+    if (clip == "none" || clip == "not loaded") outcome.promotedClip.reset();
+    station.dialog->onRecoveryCheckFinished(outcome);
+    QCOMPARE(station.promoted.has_value(), clip == "saved" || clip == "not saved");
+    QCOMPARE(station.held.contains(frames), clip != "none");
+    if (clip == "saved" || clip == "not saved")
+    {
+        const QString folder = clip == "saved" ? makeClip(station.watchFolder, QStringLiteral("recovered")) : QString{};
+        station.dialog->notifyLocalClipFinished(folder, utc, 0, outcome.eventId);
+        QCOMPARE(station.held.contains(frames), clip == "not saved");
+    }
+    const bool lost = clip == "not saved" || clip == "not loaded";
+    QCOMPARE(station.heldUntilTheEnd, lost ? QStringList{frames} : QStringList{});
+    QCOMPARE(readFile(station.clientFile("client_session.jsonl")).contains("recovered_clip_not_saved"), lost);
+    // The partners hear the result in any case, and only a clear one confirms.
+    QCOMPARE(watch.checksSent(), 1);
+    const CollabEvent event = watch.group.host.snapshot().events.first();
+    QCOMPARE(event.checks.first().result, result);
+}
+
+void PartnerCheckTests::aRawColourCameraOnlyReports()
+{
+    SharedWatch watch;
+    QVERIFY(watch.open());
+    Station& station = watch.station;
+    station.dialog->setRecoveryReadiness(true, true, true);
+    const auto labels = station.dialog->findChildren<QLabel*>();
+    QVERIFY(std::any_of(labels.begin(), labels.end(), [](const QLabel* label) {
+        return label->text().contains(QStringLiteral("not available for raw colour cameras")); }));
+    watch.partnerReports("p-1", isoUtc(-5000));
+    QTRY_COMPARE_WITH_TIMEOUT(station.dialog->observerClient()->snapshot().events.size(), 1, 5000);
+    QTest::qWait(600);
+    QCOMPARE(station.checks.size(), 0);
+    QVERIFY(station.held.isEmpty());
+    station.report(isoUtc(-9000), 40.0, 40.0);
+    QTRY_COMPARE_WITH_TIMEOUT(watch.partner.snapshot().events.size(), 2, 5000);
+}
+
 void PartnerCheckTests::everyClipHasItsOwnNotice()
 {
     SharedWatch watch;
@@ -947,7 +1023,7 @@ void PartnerCheckTests::everyClipHasItsOwnNotice()
     const auto id = [&byTime](int i) { return std::next(byTime.begin(), i)->second; };
 
     // Clip 3 cannot be solved, clip 2 is solved, and clip 1 is not saved.
-    dialog.notifyLocalFlashClip(isoUtc(-3000), 33.0, 99.0, 3, {}, {}, 8.0, 12.0, {}, 3);
+    dialog.notifyLocalFlashClip(isoUtc(-3000), 33.0, 99.0, 3, {}, {}, 8.0, 12.0, 3);
     QTRY_COMPARE_WITH_TIMEOUT(cancelled.count(), 1, 5000);
     QCOMPARE(cancelled.last().at(1).toString(), id(2));
     watch.station.finishClip(2, second, 10.0, -10.0);

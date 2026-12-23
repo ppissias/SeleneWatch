@@ -242,6 +242,12 @@ void RecordingWriter::afterQueued(std::function<void()> callback)
     ready_.notify_one();
 }
 
+bool RecordingWriter::fallingBehind() const
+{
+    std::lock_guard lock(mutex_);
+    return accepting_ && queuedBytes_ > allowance_ / 2;
+}
+
 bool RecordingWriter::busy() const
 {
     std::lock_guard lock(mutex_);

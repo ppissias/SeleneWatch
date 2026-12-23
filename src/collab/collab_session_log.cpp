@@ -197,8 +197,6 @@ EventStats computeEventStats(const CollabEvent& ev)
     return st;
 }
 
-// How near in time a clip must be to a report to be its clip.
-constexpr qint64 kClipMatchMs = 2500;
 
 bool isReported(const CollabLocalEvidenceLink& link)
 {
@@ -540,19 +538,9 @@ void CollabSessionLogger::addReportToEvent(const CollabLocalEvidenceLink& report
     for (const auto& clip : clips) addClip(event, clip.folder);
 }
 
-void CollabSessionLogger::unlinkClip(const QString& clipFolder)
-{
-    const auto remove = [folder = QDir(clipFolder).absolutePath()](QMap<QString, CollabLocalEvidenceLink>& links) {
-        for (auto& link : links)
-            link.clips.removeIf([&folder](const CollabClipFiles& clip) { return clip.folder == folder; });
-    };
-    remove(byObsId_);
-    remove(byEventId_);
-}
-
 void CollabSessionLogger::recordOutgoingReport(const QString& observationId, const QString& mode,
     const QString& captureUtc, bool hasCoord, double latDeg, double lonDeg,
-    double peakSigma, const QString& clipFolder)
+    double peakSigma, uint64_t clipNumber)
 {
     if (!active_ || observationId.isEmpty()) return;
     CollabLocalEvidenceLink link = newLink();
@@ -564,32 +552,10 @@ void CollabSessionLogger::recordOutgoingReport(const QString& observationId, con
     link.lonDeg = lonDeg;
     link.peakSigma = peakSigma;
     link.myContribution = QStringLiteral("reported");
-    if (!clipFolder.isEmpty())
-    {
-        // The report was solved from this clip, so it belongs to no other.
-        unlinkClip(clipFolder);
-        for (auto& saved : savedLocalClips_)
-            if (QDir(saved.folder) == QDir(clipFolder)) saved.linked = true;
-        addClip(link, clipFolder);
-    }
-    else if (const QDateTime reported = parseIsoUtc(captureUtc); reported.isValid())
-    {
-        // The clip can be saved before its report is made.
-        SavedClip* nearest = nullptr;
-        qint64 nearestMs = kClipMatchMs + 1;
-        for (auto& saved : savedLocalClips_)
-        {
-            const QDateTime clipTime = parseIsoUtc(saved.captureUtc);
-            if (saved.linked || !clipTime.isValid()) continue;
-            const qint64 apart = std::abs(reported.msecsTo(clipTime));
-            if (apart < nearestMs) { nearest = &saved; nearestMs = apart; }
-        }
-        if (nearest)
-        {
-            nearest->linked = true;
-            addClip(link, nearest->folder);
-        }
-    }
+    link.clipNumber = clipNumber;
+    // The clip can be saved before its report is made.
+    for (const SavedClip& saved : savedLocalClips_)
+        if (saved.number == clipNumber) addClip(link, saved.folder);
     byObsId_.insert(observationId, link);
     appendRecord(QStringLiteral("local_report_sent"), linkToJson(link));
 }
@@ -613,37 +579,25 @@ void CollabSessionLogger::recordReportAck(const QString& observationId, const QS
 }
 
 void CollabSessionLogger::recordLocalClipSaved(const QString& clipFolder, const QString& captureUtcIso,
-    const QString& eventId)
+    uint64_t clipNumber, const QString& eventId)
 {
     if (!active_ || clipFolder.isEmpty()) return;
     QString linkedEventId = eventId;
-    bool linked = false;
-    if (!eventId.isEmpty())
+    bool linked = !eventId.isEmpty();
+    if (linked) addClip(eventLink(eventId), clipFolder);
+    else if (clipNumber != 0)
     {
-        addClip(eventLink(eventId), clipFolder);
-        linked = true;
-    }
-    else if (const QDateTime clipTime = parseIsoUtc(captureUtcIso); clipTime.isValid())
-    {
-        CollabLocalEvidenceLink* nearest = nullptr;
-        qint64 nearestMs = kClipMatchMs + 1;
+        savedLocalClips_.append({clipFolder, clipNumber});
+        // One clip can have several flashes, each with its own report.
         for (auto& report : byObsId_)
         {
-            const QDateTime reported = parseIsoUtc(report.captureUtc);
-            if (!report.clips.isEmpty() || !reported.isValid()) continue;
-            const qint64 apart = std::abs(reported.msecsTo(clipTime));
-            if (apart < nearestMs) { nearest = &report; nearestMs = apart; }
-        }
-        if (nearest)
-        {
-            addClip(*nearest, clipFolder);
-            linkedEventId = nearest->eventId;
-            if (!linkedEventId.isEmpty()) addReportToEvent(*nearest);
+            if (report.clipNumber != clipNumber) continue;
+            addClip(report, clipFolder);
+            linkedEventId = report.eventId;
+            if (!linkedEventId.isEmpty()) addReportToEvent(report);
             linked = true;
         }
     }
-    savedLocalClips_.append({clipFolder, captureUtcIso, linked});
-    while (savedLocalClips_.size() > 64) savedLocalClips_.removeFirst();
     appendRecord(QStringLiteral("local_clip_saved"), QJsonObject{
         {QStringLiteral("clip_folder"), clipFolder},
         {QStringLiteral("capture_utc"), captureUtcIso},

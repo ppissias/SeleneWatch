@@ -53,6 +53,7 @@ struct CollabLocalEvidenceLink
     QString eventId;
     QString mode; // "immediate_locked", "post_clip_solved", "manual", "remote_only"
     QString captureUtc;
+    uint64_t clipNumber{0}; // Of the clip with this flash; 0 when none.
     bool hasCoord{false};
     double latDeg{0.0};
     double lonDeg{0.0};
@@ -128,12 +129,13 @@ public:
     void updateLocalContext(const CollabLocalContext& ctx);
     void recordOutgoingReport(const QString& observationId, const QString& mode,
         const QString& captureUtc, bool hasCoord, double latDeg, double lonDeg,
-        double peakSigma, const QString& clipFolder = {});
+        double peakSigma, uint64_t clipNumber);
     void recordReportAck(const QString& observationId, const QString& eventId,
         bool ambiguous, const QStringList& relatedEventIds);
     // A clip saved by a recovery check carries its event ID and belongs to that
-    // event. Any other clip goes to the nearest report within 2.5 s that has none.
-    void recordLocalClipSaved(const QString& clipFolder, const QString& captureUtcIso, const QString& eventId = {});
+    // event. Any other clip goes to the reports of its number, made before or after it.
+    void recordLocalClipSaved(const QString& clipFolder, const QString& captureUtcIso, uint64_t clipNumber,
+        const QString& eventId = {});
     // What this station's own recovery check found, whether or not it could be sent.
     void recordCheckResult(const CollabCheck& check);
     // Where an event falls in this station's image. Asked again while unknown;
@@ -154,12 +156,11 @@ public:
     QString writeClientReport(const CollabWatchRecord& watch, QStringList* updatedWatchFoldersOut, QString& error);
 
 private:
-    // One clip saved during the watch, and whether a report or event has it.
+    // One of this station's own clips saved during the watch.
     struct SavedClip
     {
         QString folder;
-        QString captureUtc;
-        bool linked{false};
+        uint64_t number{0};
     };
 
     // An entry with the local context of this moment.
@@ -169,7 +170,6 @@ private:
     void addClip(CollabLocalEvidenceLink& link, const QString& clipFolder) const;
     // Adds this station's report to its event's entry, which keeps its field and clips.
     void addReportToEvent(const CollabLocalEvidenceLink& report);
-    void unlinkClip(const QString& clipFolder);
     [[nodiscard]] bool writeAtomicFile(const QString& path, const QByteArray& bytes, QString* errorOut) const;
     [[nodiscard]] bool writeWatchFolderSummary(const QString& watchFolder, const CollabWatchRecord& watch,
         QString* errorOut) const;

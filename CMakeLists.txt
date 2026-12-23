@@ -650,6 +650,12 @@ selenewatch_compile_options(SeleneWatchCollabTests)
 add_test(NAME collab COMMAND SeleneWatchCollabTests -o -,tap)
 set_tests_properties(collab PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# Which frames Recover keeps for a partner's flash, and what its search says (Feature-95).
+add_executable(SeleneWatchCollabRecoverTests tests/collab_recover_tests.cpp)
+target_link_libraries(SeleneWatchCollabRecoverTests PRIVATE selenewatch_core Qt6::Test)
+selenewatch_compile_options(SeleneWatchCollabRecoverTests)
+add_test(NAME collab_recover COMMAND SeleneWatchCollabRecoverTests -o -,tap)
+
 # Feature-95: how a group watch ends, and what the final report says.
 # How the group connection handles late, repeated and invalid answers (Feature-95).
 add_executable(SeleneWatchCollabClientTests tests/collab_client_tests.cpp)

@@ -7,6 +7,7 @@
 #include "ui/collab_dialog.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QDir>
 #include <QtCore/QTimer>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QDoubleSpinBox>
@@ -102,10 +103,12 @@ void CollabDialog::setRecoveryBridge(CollabRecoveryBridge bridge)
     syncRecoveryReadiness();
 }
 
-void CollabDialog::setRecoveryReadiness(bool monitoringFlashes, bool lunarCoordsLocked)
+void CollabDialog::setRecoveryReadiness(bool monitoringFlashes, bool lunarCoordsLocked, bool rawColour)
 {
-    const bool changed = (monitoringFlashes_ != monitoringFlashes || lunarCoordsLocked_ != lunarCoordsLocked);
+    const bool changed = monitoringFlashes_ != monitoringFlashes || lunarCoordsLocked_ != lunarCoordsLocked
+        || rawColour_ != rawColour;
     monitoringFlashes_ = monitoringFlashes;
+    rawColour_ = rawColour;
     lunarCoordsLocked_ = lunarCoordsLocked;
     if (!monitoringFlashes) dropChecks(QStringLiteral("monitoring_ended"));
     if (changed)
@@ -123,7 +126,7 @@ bool CollabDialog::isRecoveryReady() const
 {
     return clientWatch_.phase == WatchPhase::Running && observerClient_->isLive()
         && observerClient_->role() == CollabRole::Recover
-        && monitoringFlashes_ && lunarCoordsLocked_ && !finishingChecks_;
+        && monitoringFlashes_ && lunarCoordsLocked_ && !rawColour_ && !finishingChecks_;
 }
 
 uint64_t CollabDialog::recoveryCacheBudgetBytes() const
@@ -155,7 +158,7 @@ void CollabDialog::onPartnerNotice(const CollabNotice& notice)
     if (!isRecoveryReady() || !recoveryBridge_.requestNoticeHold || !captureMs) return;
     const qint64 expiresMs = std::min(utcMs(notice.expiresUtc).value_or(nowMs() + kNoticeLimitMs), nowMs() + kNoticeLimitMs);
     const QString owner = frameOwner(notice.stationId, notice.observationId);
-    if (recoveryBridge_.requestNoticeHold(owner, timePoint(*captureMs), timePoint(expiresMs), recoveryHalfWinSec()))
+    if (recoveryBridge_.requestNoticeHold(owner, timePoint(*captureMs), timePoint(expiresMs), recoveryHalfWinSec() + kControlSpanSec))
         partnerNotices_.insert(owner, expiresMs);
     refreshClientControls();
 }
@@ -164,8 +167,20 @@ void CollabDialog::onPartnerNoticeCancelled(const QString& stationId, const QStr
 {
     const QString owner = frameOwner(stationId, observationId);
     partnerNotices_.remove(owner);
-    if (recoveryBridge_.cancelNoticeHold) recoveryBridge_.cancelNoticeHold(owner);
+    releaseFrames(owner);
     refreshClientControls();
+}
+
+void CollabDialog::keepFrames(const CollabRecoveryRequest& request, qint64 untilMs)
+{
+    if (recoveryBridge_.requestNoticeHold)
+        (void)recoveryBridge_.requestNoticeHold(request.frameOwner, request.captureUtc, timePoint(untilMs),
+            request.configuredHalfWinSec + request.controlSpanSec);
+}
+
+void CollabDialog::releaseFrames(const QString& owner)
+{
+    if (recoveryBridge_.cancelNoticeHold) recoveryBridge_.cancelNoticeHold(owner);
 }
 
 void CollabDialog::onPartnerReport(const QString& eventId, const CollabReport& report)
@@ -173,10 +188,14 @@ void CollabDialog::onPartnerReport(const QString& eventId, const CollabReport& r
     const QString owner = frameOwner(report.stationId, report.observationId);
     const bool announced = partnerNotices_.remove(owner);
     // While monitoring is about to stop, only a flash announced before counts.
-    if (!isRecoveryReady() && !(finishingChecks_ && announced)) return;
-    if (!recoveryBridge_.requestRecoveryCheck || eventId.isEmpty() || report.stationId == observerClient_->stationId()) return;
     const auto captureMs = utcMs(report.captureUtc);
-    if (!captureMs || checkedEvents_.contains(eventId) || answeredByThisStation(eventId)) return;
+    if ((!isRecoveryReady() && !(finishingChecks_ && announced)) || !recoveryBridge_.requestRecoveryCheck
+        || eventId.isEmpty() || report.stationId == observerClient_->stationId() || !captureMs
+        || checkedEvents_.contains(eventId) || answeredByThisStation(eventId))
+    {
+        if (announced) releaseFrames(owner);
+        return;
+    }
 
     checkedEvents_.insert(eventId);
     PartnerCheck check;
@@ -185,6 +204,7 @@ void CollabDialog::onPartnerReport(const QString& eventId, const CollabReport& r
     req.eventId = eventId;
     req.senderStationId = report.stationId;
     req.observationId = report.observationId;
+    req.frameOwner = owner;
     req.captureUtc = timePoint(*captureMs);
     req.latitudeDeg = report.latitudeDeg;
     req.longitudeDeg = report.longitudeDeg;
@@ -200,6 +220,8 @@ void CollabDialog::onPartnerReport(const QString& eventId, const CollabReport& r
         + static_cast<qint64>(std::llround((req.configuredHalfWinSec + kControlSpanSec + kArrivalSec) * 1000.0));
     if (check.framesReadyMs > nowMs() + kLongestWaitForFramesMs) check.framesReadyMs = nowMs();
     check.waitForOwnUntilMs = nowMs() + kOwnReportLimitMs;
+    // At once: memory holds only the last seconds, and fast cameras fewer still.
+    keepFrames(req, check.waitForOwnUntilMs + kFramesKeptAfterMs);
     checks_.insert(eventId, std::move(check));
     checkTimer_->start();
     continueChecks();
@@ -249,15 +271,7 @@ void CollabDialog::continueChecks()
             continue;
         }
         if (now < check.framesReadyMs) continue;
-        if (now < check.waitForOwnUntilMs && ownReportOnItsWay(check.captureMs))
-        {
-            // Memory holds only the last seconds, so the frames are kept on disk.
-            if (!check.framesKept && recoveryBridge_.requestNoticeHold)
-                (void)recoveryBridge_.requestNoticeHold(frameOwner(check.request.senderStationId, check.request.observationId),
-                    check.request.captureUtc, timePoint(check.waitForOwnUntilMs + kFramesKeptAfterMs), recoveryHalfWinSec());
-            check.framesKept = true;
-            continue;
-        }
+        if (now < check.waitForOwnUntilMs && ownReportOnItsWay(check.captureMs)) continue;
         check.searching = true;
         if (!recoveryBridge_.requestRecoveryCheck(check.request)) dropCheck(eventId, QStringLiteral("frames_no_longer_kept"));
     }
@@ -272,9 +286,7 @@ void CollabDialog::continueChecks()
 void CollabDialog::dropCheck(const QString& eventId, const QString& reason)
 {
     const PartnerCheck check = checks_.take(eventId);
-    // A search that has begun releases its frames itself.
-    if (!check.searching && recoveryBridge_.cancelNoticeHold)
-        recoveryBridge_.cancelNoticeHold(frameOwner(check.request.senderStationId, check.request.observationId));
+    releaseFrames(check.request.frameOwner);
     clientLogger_.appendRecord(QStringLiteral("local_check_dropped"), QJsonObject{
         {QStringLiteral("event_id"), eventId},
         {QStringLiteral("reason"), reason},
@@ -320,15 +332,19 @@ void CollabDialog::onRecoveryCheckFinished(const CollabRecoveryOutcome& outcome)
         dropCheck(outcome.eventId, QStringLiteral("own_report"));
         return;
     }
-    if (outcome.result == QStringLiteral("supporting_signal") && outcome.promotedClip && recoveryBridge_.promoteClip)
+    const QString owner = it->request.frameOwner;
+    // Also a spot that is only a possible flash is saved, though it confirms nothing.
+    if (outcome.promotedClip && recoveryBridge_.promoteClip)
     {
         if (!recoveryBridge_.promoteClip(*outcome.promotedClip, outcome.promotedLockedSolve))
         {
             dropCheck(outcome.eventId, QStringLiteral("monitoring_ended"));
             return;
         }
-        pendingRecoveredClips_.insert(outcome.eventId);
+        // The temporary copy stays until the clip is on the disk.
+        pendingRecoveredClips_.insert(outcome.eventId, owner);
     }
+    else if (!outcome.clipWanted) releaseFrames(owner);
     checks_.erase(it);
     const CollabCheck check = checkMessage(outcome);
     clientLogger_.recordCheckResult(check);
@@ -336,8 +352,22 @@ void CollabDialog::onRecoveryCheckFinished(const CollabRecoveryOutcome& outcome)
     appendBannerNote(QStringLiteral("Recovery check EV-%1: %2 · %3%4")
         .arg(check.eventId, check.result, checkMeasurementText(check),
             check.reason.isEmpty() ? QString() : QStringLiteral(" · ") + check.reason));
+    if (outcome.clipWanted && !outcome.promotedClip) tellClipNotSaved(outcome.eventId, owner);
     if (clientWatch_.phase == WatchPhase::Finishing) syncRecoveryReadiness();
     refreshClientControls();
+}
+
+void CollabDialog::tellClipNotSaved(const QString& eventId, const QString& owner)
+{
+    const QString folder = recoveryBridge_.keepUntilWatchEnds ? recoveryBridge_.keepUntilWatchEnds(owner) : QString{};
+    clientLogger_.appendRecord(QStringLiteral("recovered_clip_not_saved"), QJsonObject{
+        {QStringLiteral("event_id"), eventId},
+        {QStringLiteral("temporary_copy"), folder},
+    });
+    appendBannerNote(folder.isEmpty()
+        ? QStringLiteral("The clip of EV-%1 could not be saved.").arg(eventId)
+        : QStringLiteral("The clip of EV-%1 could not be saved. Its frames stay in %2 until Monitoring stops.")
+            .arg(eventId, QDir::toNativeSeparators(folder)), true);
 }
 
 bool CollabDialog::sharesOwnFlashes() const
@@ -350,11 +380,11 @@ QString CollabDialog::newObservationId(const QString& prefix)
     return QStringLiteral("%1-%2-%3").arg(prefix).arg(nowMs()).arg(localObsSeq_++);
 }
 
-void CollabDialog::sendOwnReport(const CollabReport& report, const QString& mode, const QString& clipFolder)
+void CollabDialog::sendOwnReport(const CollabReport& report, const QString& mode, uint64_t clipNumber)
 {
     refreshClientLocalContext();
     clientLogger_.recordOutgoingReport(report.observationId, mode, report.captureUtc, true,
-        report.latitudeDeg, report.longitudeDeg, report.peakSigma, clipFolder);
+        report.latitudeDeg, report.longitudeDeg, report.peakSigma, clipNumber);
     if (!observerClient_->isLive()) return;
     unansweredReports_.insert(report.observationId, utcMs(report.captureUtc).value_or(nowMs()));
     observerClient_->postReport(report);
@@ -382,13 +412,13 @@ void CollabDialog::notifyImmediateFlashReport(const QString& captureUtcIso, doub
     if (!sharesOwnFlashes() || !acceptsNewDetections()) return;
     reportedClips_.insert(clipNumber);
     sendOwnReport(ownReport(newObservationId(QStringLiteral("sw-imm")), captureUtcIso, exposureMs, durationMs, frameCount,
-        latDeg, lonDeg, positionErrorKm, peakSigma), QStringLiteral("immediate_locked"));
+        latDeg, lonDeg, positionErrorKm, peakSigma), QStringLiteral("immediate_locked"), clipNumber);
 }
 
 void CollabDialog::notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
     double durationMs, int frameCount, std::optional<double> latDeg,
     std::optional<double> lonDeg, double positionErrorKm, double peakSigma,
-    const QString& clipFolder, uint64_t clipNumber)
+    uint64_t clipNumber)
 {
     if (!latDeg || !lonDeg || reportedClips_.contains(clipNumber) || !sharesOwnFlashes() || !acceptsClip(clipNumber))
     {
@@ -400,5 +430,5 @@ void CollabDialog::notifyLocalFlashClip(const QString& captureUtcIso, double exp
     const bool announced = !notice.observationId.isEmpty();
     sendOwnReport(ownReport(announced ? notice.observationId : newObservationId(QStringLiteral("sw")),
         announced ? notice.captureUtc : captureUtcIso, exposureMs, durationMs, frameCount,
-        *latDeg, *lonDeg, positionErrorKm, peakSigma), QStringLiteral("post_clip_solved"), clipFolder);
+        *latDeg, *lonDeg, positionErrorKm, peakSigma), QStringLiteral("post_clip_solved"), clipNumber);
 }

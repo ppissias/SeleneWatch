@@ -60,6 +60,12 @@ struct SelenographicCoord
 // The distance along the Moon's surface.
 [[nodiscard]] double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg);
 
+struct LunarView;
+// How wrong a position of this station can be: four of its pixels, and at least
+// 4 km. An estimate, not a measurement of this solve. Reports give it, and a
+// search for a partner's flash allows for it.
+[[nodiscard]] double lunarPositionErrorKm(const LunarView& view);
+
 // Orthographic lunar plate-solve geometry returned by SkySolver /api/v1/solve/moon,
 // converted into the native camera frame's pixel coordinates.
 struct LunarView

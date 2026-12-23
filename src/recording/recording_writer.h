@@ -116,6 +116,8 @@ public:
     // Waits until everything queued is written and finished.
     void waitIdle();
     [[nodiscard]] bool busy() const;
+    // More than half of the allowance waits for the disk. When all of it does, the recording ends.
+    [[nodiscard]] bool fallingBehind() const;
     // Run on the writer thread after all preceding recordings have finished.
     void afterQueued(std::function<void()> callback);
 

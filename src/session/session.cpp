@@ -94,24 +94,7 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
           }, {}, memory_)
     , collabChecker_(
           [this](const CollabRecoveryRequest& req) {
-              std::optional<LockedLunarSolve> liveLocked;
-              StreamInfo liveStream;
-              ObservingSite liveSite;
-              {
-                  std::lock_guard lock(requestMutex_);
-                  liveLocked = lockedLunarSolve_;
-                  liveStream = streamInfo_;
-                  liveSite = site_;
-              }
-              return collabHolds_.acquireFramesForCheck(
-                  req.senderStationId + QLatin1Char(':') + req.observationId,
-                  req.captureUtc,
-                  std::clamp(req.configuredHalfWinSec, 0.25, 2.0),
-                  req.controlSpanSec,
-                  liveLocked ? &(*liveLocked) : nullptr,
-                  stabilizerGeneration_.load(std::memory_order_acquire),
-                  liveStream,
-                  liveSite);
+              return collabHolds_.acquireFrames(req.frameOwner);
           },
           [this](const CollabRecoveryOutcome& outcome) {
               if (auto cb = notifications_.collabCheckFinished)
@@ -158,7 +141,7 @@ void Session::configureCollabRecovery(bool enabled, uint64_t cacheBudgetBytes)
 
 bool Session::requestCollabNoticeHold(const QString& ownerKey,
     std::chrono::system_clock::time_point captureUtc,
-    std::chrono::system_clock::time_point expiresAt, double halfWinSec)
+    std::chrono::system_clock::time_point expiresAt, double spanSec)
 {
     if (!collabRecoveryEnabled_.load(std::memory_order_acquire) || watch_ != Watch::MoonFlashes)
         return false;
@@ -170,12 +153,17 @@ bool Session::requestCollabNoticeHold(const QString& ownerKey,
     if (!locked || !locked->view.valid) return false;
     return collabHolds_.requestNoticeHold(
         ownerKey, captureUtc, expiresAt, *locked,
-        stabilizerGeneration_.load(std::memory_order_acquire), halfWinSec);
+        stabilizerGeneration_.load(std::memory_order_acquire), spanSec);
 }
 
 void Session::cancelCollabNoticeHold(const QString& ownerKey)
 {
     collabHolds_.cancelNoticeHold(ownerKey);
+}
+
+QString Session::keepCollabFramesUntilWatchEnds(const QString& ownerKey)
+{
+    return collabHolds_.keepUntilWatchEnds(ownerKey);
 }
 
 bool Session::requestCollabRecoveryCheck(CollabRecoveryRequest req)
@@ -238,6 +226,7 @@ Session::~Session()
     recorder_.stop("the program closed");
     recorder_.waitIdle();
     if (clockThread_.joinable()) clockThread_.join();
+    collabHolds_.setEnabled(false); // A check may be waiting for frames.
     collabChecker_.shutdown();
     collabHolds_.shutdown();
     writer_.shutdown();
@@ -1598,6 +1587,9 @@ void Session::prepareCaptureBudget(const Frame& frame)
         // A recording's backlog mostly shares its frames with the ring; past
         // the ring's allowance the disk is not keeping up (Feature-14).
         recordingQueueBytes_ = half / 2;
+        // Recover shares most of its frames with the clip. What it holds beyond
+        // that comes out of what the capture does not use at the moment.
+        collabHolds_.setMemory(memory_, captureSettings_.memoryBytes / 4, working);
         tuneSpareBytes_.store(working > sized ? working - sized : 0);
         budgetPrepared_ = true;
     }
@@ -1745,6 +1737,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     if (monitoring && watch_ == Watch::MoonFlashes && collabRecoveryEnabled_.load(std::memory_order_acquire))
     {
         const auto& det = capture_.detectionSummary();
+        if (recording_ && recorder_.fallingBehind()) collabHolds_.giveWayToRecording();
         const double cumDx = (det.sensorDx - std::lround(det.stabilizationDx)) + det.stabilizationDx;
         const double cumDy = (det.sensorDy - std::lround(det.stabilizationDy)) + det.stabilizationDy;
         const auto collabUtc = (published->replayed || !published->timestampKnown)

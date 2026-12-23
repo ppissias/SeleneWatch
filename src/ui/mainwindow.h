@@ -425,6 +425,8 @@ private:
     // The time a flash has for the group: its own, or now for a replay and
     // for a frame without a known time.
     [[nodiscard]] QString collabCaptureUtc(std::optional<std::chrono::system_clock::time_point> capture) const;
+    // Tells the group watch what decides whether Recover can work.
+    void updateCollabRecoveryReadiness();
     void onClipWritten(const ClipWriteResult& result);
     void onDetermineLunarCoordsClicked();
     void onFlashesSkySolverFinished(const LunarView& lv);
@@ -819,6 +821,7 @@ private:
         uint64_t clip{0};
         std::chrono::system_clock::time_point onsetUtc{};
         bool onsetUtcKnown{false};
+        QString captureUtc; // As reported. In playback this is the PC's time at the onset.
         qint64 onsetSteadyMs{0};
         qint64 lastFrameSteadyMs{0};
         int peakX{0};

@@ -26,7 +26,6 @@ struct LockedLunarSolve
 // detector, also when there is nothing to report: solved is then false.
 struct FlashSolveOutcome
 {
-    QString clipFolder;
     bool solved{false};
     double latitudeDeg{0.0};
     double longitudeDeg{0.0};

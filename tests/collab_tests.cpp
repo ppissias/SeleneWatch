@@ -654,10 +654,10 @@ void CollabTests::diskHoldAndRecoveryCheckPipeline()
     QVERIFY(!store.requestNoticeHold(QStringLiteral("S1:unlocked"), t0, t0 + std::chrono::seconds(60), unlocked, 1, 1.0));
     QCOMPARE(store.status().activeHolds, 0);
 
-    // D. Overlapping notices merge into 1 hold, extending endUtc; cancel deletes immediately.
+    // D. Notices of the same flash share a copy; the last release deletes it.
     const auto now = std::chrono::system_clock::now();
     QVERIFY(store.requestNoticeHold(QStringLiteral("A:1"), now, now + std::chrono::seconds(60), locked, 7, 1.0));
-    QVERIFY(store.requestNoticeHold(QStringLiteral("B:1"), now + std::chrono::milliseconds(1800), now + std::chrono::seconds(70), locked, 7, 1.0));
+    QVERIFY(store.requestNoticeHold(QStringLiteral("B:1"), now + std::chrono::milliseconds(400), now + std::chrono::seconds(70), locked, 7, 1.0));
     QCOMPARE(store.status().activeHolds, 1);
     store.cancelNoticeHold(QStringLiteral("A:1"));
     QCOMPARE(store.status().activeHolds, 1);
@@ -682,7 +682,7 @@ void CollabTests::diskHoldAndRecoveryCheckPipeline()
     early->data.assign(160 * 160, 80);
     store.onFrame(early, early->timestamp, 0, 0, 9, StabilizationState::Locked, stream, site);
     const auto capTarget = now + std::chrono::milliseconds(2000);
-    QVERIFY(store.requestNoticeHold(QStringLiteral("P:flash"), capTarget, now + std::chrono::seconds(90), locked, 9, 0.75));
+    QVERIFY(store.requestNoticeHold(QStringLiteral("P:flash"), capTarget, now + std::chrono::seconds(90), locked, 9, 2.0));
 
     std::mt19937 rng(42);
     std::normal_distribution<double> noise(0.0, 2.0);
@@ -736,21 +736,18 @@ void CollabTests::diskHoldAndRecoveryCheckPipeline()
         if (i == 3) f->blip.emplace();
         store.onFrame(f, t, dx, dy, 9, StabilizationState::Locked, stream, site);
     }
-    store.waitIdle();
-
-    // Force reading from collab_cache/ disk hold (liveLocked = nullptr skips live RAM ring).
-    const CollabAcquiredFrames diskFrames = store.acquireFramesForCheck(
-        QStringLiteral("P:flash"), capTarget, 0.5, 1.0, nullptr, 9, stream, site);
+    const CollabKeptFrames diskFrames = store.acquireFrames(QStringLiteral("P:flash"));
     QVERIFY2(diskFrames.ok, qPrintable(diskFrames.failReason));
     QVERIFY(diskFrames.sourceLabel.startsWith(QStringLiteral("collab_cache/")));
     QVERIFY(diskFrames.frames.size() >= 100);
     // Verify raw pixel bytes round-tripped unmodified through hold.ser!
-    const auto& frame60 = diskFrames.frames[60].frame;
+    const FramePtr frame60 = diskFrames.load(60);
+    QVERIFY(frame60);
     const int fx60 = static_cast<int>(std::lround(80.0 + 60 * 0.08));
     const int fy60 = static_cast<int>(std::lround(80.0 + 60 * 0.05));
     QCOMPARE(frame60->data[static_cast<size_t>(fy60) * frame60->width + fx60], expectedFlashCenterByte);
 
-    QVERIFY(hasTestFlash(*diskFrames.frames[3].frame));
+    QVERIFY(hasTestFlash(diskFrames.frames[3].info));
     QVERIFY(!isTestFrame(*frame60));
     QCOMPARE(frame60->sourceDroppedFrames, std::optional<uint64_t>(5));
 
@@ -807,18 +804,13 @@ void CollabTests::diskHoldAndRecoveryCheckPipeline()
         qPrintable(QString::number(outBeside.offsetKm.value_or(-1))));
 
     // A fine image scale: the search stops at 20 pixels and says so.
-    CollabAcquiredFrames fine = diskFrames;
+    CollabKeptFrames fine = diskFrames;
     fine.lockedSolve.view.scaleKmPerPx = 0.3;
     QCOMPARE(evaluateCollabRecovery(reqFlash, fine).searchRadiusKm, 6.0);
 
     // The same spot drawn in by Inject blip is evidence of nothing.
-    CollabAcquiredFrames drawn = diskFrames;
-    for (int i = 58; i <= 60; ++i)
-    {
-        auto copy = std::make_shared<Frame>(*drawn.frames[i].frame);
-        copy->blip.emplace();
-        drawn.frames[i].frame = copy;
-    }
+    CollabKeptFrames drawn = diskFrames;
+    for (int i = 58; i <= 60; ++i) drawn.frames[i].info.blip.emplace();
     const CollabRecoveryOutcome outDrawn = evaluateCollabRecovery(reqFlash, drawn);
     QCOMPARE(outDrawn.result, QStringLiteral("inconclusive"));
     QCOMPARE(outDrawn.reason, QStringLiteral("test_flash_in_window"));

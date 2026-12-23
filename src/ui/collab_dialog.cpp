@@ -1752,9 +1752,12 @@ void CollabDialog::refreshClientControls()
         {
             const CollabHoldStoreStatus hs = recoveryBridge_.holdStatus ? recoveryBridge_.holdStatus() : CollabHoldStoreStatus{};
             const double mib = static_cast<double>(hs.cachedBytes) / (1024.0 * 1024.0);
+            const QString memory = hs.memorySeconds > 0.0
+                ? QStringLiteral("memory holds the last %1 s").arg(hs.memorySeconds, 0, 'f', 1)
+                : QStringLiteral("waiting for frames");
             clientRecoveryStatusLabel_->setText(QStringLiteral(
-                "Recovery holds: Active — RAM ring %1 frames · %2 disk hold(s) (%3 MiB / %4 GiB cap)")
-                .arg(hs.liveRingFrames).arg(hs.activeHolds)
+                "Recovery holds: Active — %1 · %2 temporary copies (%3 MiB / %4 GiB cap)")
+                .arg(memory).arg(hs.activeHolds)
                 .arg(mib, 0, 'f', 1).arg(clientCacheLimitSpin_ ? clientCacheLimitSpin_->value() : 5.0, 0, 'f', 1));
         }
         else
@@ -1763,6 +1766,7 @@ void CollabDialog::refreshClientControls()
             if (finishing) why = QStringLiteral("the watch is finishing");
             else if (!observerClient_->isLive()) why = QStringLiteral("not connected");
             else if (observerClient_->role() != CollabRole::Recover) why = QStringLiteral("role is not Recover");
+            else if (rawColour_) why = QStringLiteral("not available for raw colour cameras; your own flashes are still reported");
             else if (!monitoringFlashes_) why = QStringLiteral("start Moon Flashes Monitoring");
             else if (!lunarCoordsLocked_) why = QStringLiteral("lock Determine Lunar Coordinates");
             clientRecoveryStatusLabel_->setText(QStringLiteral("Recovery holds: Standby (%1)").arg(why));
@@ -1902,7 +1906,7 @@ void CollabDialog::onSendManualReportClicked()
     rep.longitudeDeg = manualLonSpin_->value();
     rep.positionErrorKm = 8.0;
     rep.peakSigma = manualSigmaSpin_->value();
-    sendOwnReport(rep, QStringLiteral("manual"));
+    sendOwnReport(rep, QStringLiteral("manual"), 0);
     appendBannerNote(QStringLiteral("Submitted test flash report at %1 (%2σ).")
         .arg(formatCoordPair(rep.latitudeDeg, rep.longitudeDeg)).arg(rep.peakSigma, 0, 'f', 1));
 }
@@ -2068,13 +2072,18 @@ void CollabDialog::notifyLocalClipFinished(const QString& clipFolder, const QStr
     uint64_t clipNumber, const QString& recoveryEventId)
 {
     // A recovered clip has no number of its own; its check belonged to this watch.
-    const bool belongsToWatch = recoveryEventId.isEmpty()
-        ? acceptsClip(clipNumber) : pendingRecoveredClips_.remove(recoveryEventId);
+    const QString frames = pendingRecoveredClips_.take(recoveryEventId);
+    const bool belongsToWatch = recoveryEventId.isEmpty() ? acceptsClip(clipNumber) : !frames.isEmpty();
+    if (!frames.isEmpty())
+    {
+        if (clipFolder.isEmpty()) tellClipNotSaved(recoveryEventId, frames);
+        else releaseFrames(frames);
+    }
     // A clip that was not saved is not solved either, so no report follows.
     if (clipFolder.isEmpty()) cancelOwnNotice(clipNumber, QStringLiteral("clip_not_saved"));
     if (!belongsToWatch || clipFolder.isEmpty()) return;
     refreshClientLocalContext();
-    clientLogger_.recordLocalClipSaved(clipFolder, captureUtcIso, recoveryEventId);
+    clientLogger_.recordLocalClipSaved(clipFolder, captureUtcIso, clipNumber, recoveryEventId);
 }
 
 QString CollabDialog::effectiveOutputRoot() const

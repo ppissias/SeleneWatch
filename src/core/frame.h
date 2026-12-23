@@ -43,13 +43,9 @@ enum class BayerPattern
     BGGR
 };
 
-// Represents a single image frame acquired from a camera or test source.
-//
-// A frame from a pool keeps whatever its previous user left in every field,
-// so a source sets all of them for each frame it fills.
-struct Frame
+// Everything known about a frame except its pixels.
+struct FrameInfo
 {
-    explicit Frame(MemoryBudget budget = {}) : data(BudgetAllocator<uint8_t>(std::move(budget))) {}
     int width = 0;
     int height = 0;
     PixelFormat format = PixelFormat::Mono8;
@@ -95,6 +91,15 @@ struct Frame
     // Not a hardware exposure counter; absent for recordings/synthetic data,
     // or when telemetry failed (the live source then ends visibly).
     std::optional<uint64_t> sourceDroppedFrames;
+};
+
+// Represents a single image frame acquired from a camera or test source.
+//
+// A frame from a pool keeps whatever its previous user left in every field,
+// so a source sets all of them for each frame it fills.
+struct Frame : FrameInfo
+{
+    explicit Frame(MemoryBudget budget = {}) : data(BudgetAllocator<uint8_t>(std::move(budget))) {}
 
     // The samples as delivered, row by row from the top.
     BudgetVector<uint8_t> data;
@@ -126,7 +131,7 @@ using FramePtr = std::shared_ptr<const Frame>;
         * static_cast<size_t>(bytesPerPixel(format));
 }
 
-[[nodiscard]] inline bool isRawBayer(const Frame& frame)
+[[nodiscard]] inline bool isRawBayer(const FrameInfo& frame)
 {
     return frame.format != PixelFormat::RGB888 && frame.bayer != BayerPattern::None;
 }
@@ -135,7 +140,7 @@ using FramePtr = std::shared_ptr<const Frame>;
 // It is never sent to a group and never counts as evidence for a partner. A
 // recording or camera that is a test as a whole can still be used to try
 // Watch together, so testSource is not part of this.
-[[nodiscard]] inline bool hasTestFlash(const Frame& frame)
+[[nodiscard]] inline bool hasTestFlash(const FrameInfo& frame)
 {
     return frame.syntheticFlash || frame.blip.has_value();
 }

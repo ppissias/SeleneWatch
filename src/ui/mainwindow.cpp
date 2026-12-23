@@ -233,12 +233,7 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     notifications.modeChanged = [this] {
         updateControls();
         updateStatusLabel();
-        if (collabDialog_)
-        {
-            collabDialog_->setRecoveryReadiness(
-                watch_ == Watch::MoonFlashes && session_->mode() == Session::Mode::Monitoring,
-                flashesLockedSolve_.has_value() && flashesLockedSolve_->view.valid);
-        }
+        updateCollabRecoveryReadiness();
     };
     notifications.cameraSettingsChanged = [this] {
         if (session_->mode()!=Session::Mode::Preview) return;
@@ -3168,11 +3163,14 @@ void MainWindow::openCollabDialog()
         };
         bridge.requestNoticeHold = [this](const QString& ownerKey,
             std::chrono::system_clock::time_point captureUtc,
-            std::chrono::system_clock::time_point expiresAt, double halfWinSec) {
-            return session_->requestCollabNoticeHold(ownerKey, captureUtc, expiresAt, halfWinSec);
+            std::chrono::system_clock::time_point expiresAt, double spanSec) {
+            return session_->requestCollabNoticeHold(ownerKey, captureUtc, expiresAt, spanSec);
         };
         bridge.cancelNoticeHold = [this](const QString& ownerKey) {
             session_->cancelCollabNoticeHold(ownerKey);
+        };
+        bridge.keepUntilWatchEnds = [this](const QString& ownerKey) {
+            return session_->keepCollabFramesUntilWatchEnds(ownerKey);
         };
         bridge.requestRecoveryCheck = [this](CollabRecoveryRequest req) {
             return session_->requestCollabRecoveryCheck(std::move(req));
@@ -3190,9 +3188,7 @@ void MainWindow::openCollabDialog()
         bridge.clipsBegun = [this] { return session_->clipsBegun(); };
         bridge.pendingClip = [this](uint64_t lastClip) { return session_->pendingClip(lastClip); };
         collabDialog_->setRecoveryBridge(std::move(bridge));
-        collabDialog_->setRecoveryReadiness(
-            watch_ == Watch::MoonFlashes && session_->mode() == Session::Mode::Monitoring,
-            flashesLockedSolve_.has_value() && flashesLockedSolve_->view.valid);
+        updateCollabRecoveryReadiness();
         connect(collabDialog_, &CollabDialog::statusBadgeChanged, this, [this](const QString& text, bool active) {
             if (detectionPanel_) detectionPanel_->setCollabStatus(text, active);
         });
@@ -5663,6 +5659,7 @@ void MainWindow::onFlashCandidatesDetected(const std::vector<DetectionSummary>& 
             flashesEpisode_.clip = clip;
             flashesEpisode_.onsetUtc = s.time;
             flashesEpisode_.onsetUtcKnown = s.timestampKnown;
+            flashesEpisode_.captureUtc = collabCaptureUtc(s.timestampKnown ? std::optional(s.time) : std::nullopt);
             flashesEpisode_.onsetSteadyMs = nowMs;
             flashesEpisode_.exposureMs = expMs;
             flashesEpisode_.peakX = s.peakX;
@@ -5724,10 +5721,8 @@ void MainWindow::flushImmediateCollabEpisode()
     if (!coord) return;
 
     const double durationMs = std::max(ep.exposureMs, ep.frameCount * ep.exposureMs);
-    const double errorKm = std::max(4.0, projView.scaleKmPerPx * 4.0);
-    collabDialog_->notifyImmediateFlashReport(
-        collabCaptureUtc(ep.onsetUtcKnown ? std::optional(ep.onsetUtc) : std::nullopt),
-        ep.exposureMs, durationMs, ep.frameCount,
+    const double errorKm = lunarPositionErrorKm(projView);
+    collabDialog_->notifyImmediateFlashReport(ep.captureUtc, ep.exposureMs, durationMs, ep.frameCount,
         coord->latDeg, coord->lonDeg, errorKm, std::max(3.0, ep.peakSigma), ep.clip);
 }
 
@@ -5743,8 +5738,7 @@ void MainWindow::onFlashSolveFinished(const FlashSolveOutcome& outcome)
     }
     collabDialog_->notifyLocalFlashClip(collabCaptureUtc(outcome.captureUtc),
         outcome.exposureMs, outcome.durationMs, outcome.frameCount,
-        lat, lon, outcome.positionErrorKm, outcome.peakSigma,
-        outcome.clipFolder, outcome.clipNumber);
+        lat, lon, outcome.positionErrorKm, outcome.peakSigma, outcome.clipNumber);
 }
 
 void MainWindow::onDetermineLunarCoordsClicked()
@@ -5923,12 +5917,16 @@ void MainWindow::updateFlashesLunarCoordsUi()
     }
 
     detectionPanel_->setLunarCoordsState(btnEnabled, btnText, statusText, tone);
-    if (collabDialog_)
-    {
-        collabDialog_->setRecoveryReadiness(
-            watch_ == Watch::MoonFlashes && session_->mode() == Session::Mode::Monitoring,
-            flashesLockedSolve_.has_value() && flashesLockedSolve_->view.valid);
-    }
+    updateCollabRecoveryReadiness();
+}
+
+void MainWindow::updateCollabRecoveryReadiness()
+{
+    if (!collabDialog_) return;
+    collabDialog_->setRecoveryReadiness(
+        watch_ == Watch::MoonFlashes && session_->mode() == Session::Mode::Monitoring,
+        flashesLockedSolve_.has_value() && flashesLockedSolve_->view.valid,
+        latestFrame_ && isRawBayer(*latestFrame_));
 }
 
 void MainWindow::updateFlashesLunarOverlay(bool force)

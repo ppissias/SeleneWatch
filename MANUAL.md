@@ -124,7 +124,7 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
     recordings/    recordings started in Preview
     timelapses/    one folder per time-lapse
     collab/        collaborative watch session logs and offline reports (when used)
-    collab_cache/  temporary Recover scratch holds (auto-cleaned on stop or exit)
+    collab_cache/  temporary copies for Recover (deleted after each check, on stop and on exit)
 ```
 
 ![The output folder dialog](docs/images/manual-output-folder.png)
@@ -809,7 +809,7 @@ For the full `/v1` protocol specification, matching rules, disk-hold limits, and
 
 - **Three observer roles:** **Follow** is read-only (live lunar map, roster, and event feed). **Compare** also sends your solved flash reports. **Recover** also saves temporary frames around partners' early notices and checks partners' reports for faint flashes you may have missed.
 - **Instant vs. delayed reporting:** While **Determine Lunar Coordinates** is locked in **Flashes**, SeleneWatch sends a full solved report as soon as the brief flash episode finishes (about 0.1–0.5 s) instead of waiting for the clip to close. When not locked (or if lock is lost), it sends an early notice first and follows with the post-clip solve (or cancels the notice if solving fails). Each clip has its own notice, and a flash is reported only once. Test flashes never leave your PC ([chapter 9](#9-test-signals)).
-- **Recover mode holds and four checks:** **Recover** mode activates (`accepts_notices: true`) only while you are Monitoring **Moon Flashes** with **Determine Lunar Coordinates** locked (including on replayed or test recordings for local testing). While unlocked, no temporary holds or recovery checks run. Incoming notices save unmodified raw frames—plus per-frame drift metadata and the locked lunar solution—into `<output>/collab_cache/` (capped by **Cache cap**, default **5.0 GiB**, respecting your **Disk reserve**, and cleaned up automatically on stop or exit). Overlapping notices share one hold up to 15 s; cancelling the last notice removes its hold immediately. Prompted checks search **Window ±** (default **1.00 s**, narrowing automatically to **±0.25 s** when both stations have calibrated timing) using shared PSF-matched spot fitting, a trials-corrected floor, quiet before/after control windows, and fixed-sensor-pixel drift rejection. A qualifying recovery copies the raw frames into `events/` marked `collab_origin:`.
+- **Recover mode holds and four checks:** **Recover** mode activates (`accepts_notices: true`) only while you are Monitoring **Moon Flashes** with **Determine Lunar Coordinates** locked (including on replayed or test recordings for local testing). While unlocked, no temporary holds or recovery checks run. When a partner announces or reports a flash, SeleneWatch at once saves the unmodified raw frames around it, about 3 s before and after, as a temporary copy in `<output>/collab_cache/` (capped by **Cache cap**, default **5.0 GiB**, respecting your **Disk reserve**). See [What happens to the frames](#what-happens-to-the-frames). Prompted checks search **Window ±** (default **1.00 s**, narrowing automatically to **±0.25 s** when both stations have calibrated timing) using shared PSF-matched spot fitting, a trials-corrected floor, quiet before/after control windows, and fixed-sensor-pixel drift rejection. The search also allows for both stations' position errors. When it finds a flash, the raw frames are saved as a clip in `events/`, marked `collab_origin:`. Recover does not work with raw colour cameras, because the search would mix the colours; they still detect and report flashes.
 - **Confirmation tiers on the lunar map:** Events show as **Confirmed (≥2 sites)** (emerald: independent reports from two or more separate site tags), **+Recovery** (cyan: one reporting site plus an effective supporting check from another site), **Co-located** (amber: multiple reports sharing only one site tag), or **Single-site** (blue). Events that overlap ambiguously with another event carry a dashed amber link for human review. A station that already reported an event never counts as its own recovery check.
 
 #### Step by step
@@ -845,7 +845,7 @@ All five pictures below come from a **simulated 6-node Test Lab run** (`Observer
 
 ![Client (Observer) tab showing locked lunar coordinates and active Recover readiness](docs/images/manual-collab-client.png)
 
-*Simulated test data (**Client**): `Observer-1` (`site-east`) connected in **Recover** mode (`235 mm`, **Window ±** `1.00 s`, **Cache cap** `5.0 GiB`), with **Determine Lunar Coordinates** locked and **Recovery holds: Active** ready to spill scratch holds or check reports.*
+*Simulated test data (**Client**): `Observer-1` (`site-east`) connected in **Recover** mode (`235 mm`, **Window ±** `1.00 s`, **Cache cap** `5.0 GiB`), with **Determine Lunar Coordinates** locked and **Recovery holds: Active** ready to check partners' reports.*
 
 ![Test Lab tab running 6 local SeleneWatchTestNode simulator processes](docs/images/manual-collab-testlab.png)
 
@@ -889,6 +889,24 @@ In **Live Events** and in the reports, each check says what was searched and wha
 - **nothing above the noise**: the place was searched, and nothing stood out.
 - **not measured**: there was nothing to search, for example because the place was outside the image. The reason is given.
 
+A flash counts as not seen only when your camera has frames of the whole search time. Otherwise the answer is **unable_to_check**, with the reason.
+
+The search finds fainter flashes than **Sensitivity K** 6 with a **Minimum patch** of 8, because it looks for the shape of a point of light in one small place. In drawn test frames, with a spot three pixels wide, it found all flashes whose brightest pixel was 5.5 times the noise, about half of them at 5 times, and none at 4 times.
+
+#### What happens to the frames
+
+| Result of the check | Your frames |
+| --- | --- |
+| A flash was found (**supporting_signal**) | Saved as a clip |
+| A spot stands out, but the quiet frames are too noisy to be sure (**inconclusive**) | Saved as a clip. It does not count as a confirmation |
+| Nothing was found, or it was a hot pixel | Deleted |
+| Your own detector had already reported the flash | Deleted. Your own clip stays |
+| The check was not possible | Deleted, and the reason is shown |
+
+A clip has up to 2 s before and after the flash, and less with very large or fast cameras. The temporary copy is deleted only after the clip is on the disk. If the clip cannot be saved, SeleneWatch says so and keeps the copy until Monitoring stops.
+
+Your own capture always comes first. If the memory or the disk is needed for it, or for a continuous recording, Recover gives up its copy, and the check says why. The **Client** tab shows how many of the last seconds are in memory. A partner's report that arrives later than that cannot be checked, unless a notice came before it.
+
 #### Session logs and offline reports
 
 The report is written once, when the watch ends. **Open Report** then opens it, in the **Server (Host)** tab for the group report and in the **Client** tab for your own; the status bar offers it too. Opening a report never changes it. During a watch, follow **Live Events** instead. **Open Log Folder** is always available, and the reports of earlier watches are in there.
@@ -914,7 +932,7 @@ Your report keeps apart what you saw, what you looked for and did not see, and w
 | **Generate Invite** / **Approve** / **Reject** / **Revoke** (Host) | Issue single-use expiring invite codes, approve joining stations by verification code, or revoke access immediately | `60 min` invite TTL |
 | **Mode / Optics** (Client) | Join role (**Recover**, **Compare**, or **Follow**) and telescope **Aperture** (`40–2000 mm`) | Recover, `200 mm` |
 | **Window ±** (Client) | Recovery search half-window (`0.50–2.00 s`; narrows to `±0.25 s` when both stations are calibrated) | `1.00 s` |
-| **Cache cap** (Client) | Maximum disk space in `<output>/collab_cache/` for temporary raw scratch holds (`0.5–50.0 GiB`, respecting **Disk reserve**) | `5.0 GiB` |
+| **Cache cap** (Client) | Maximum disk space in `<output>/collab_cache/` for the temporary copies (`0.5–50.0 GiB`, respecting **Disk reserve**) | `5.0 GiB` |
 | **Automatically share live Moon Flashes detections** (Client) | Share live detections in **Compare** or **Recover** mode off the frame path | On |
 | **Close Group** / **Stop Server** (Host) | End the watch for everyone and save the group report. **Stop Server** then also stops the server. | Enabled while hosting |
 | **Disconnect** (Client) | End the watch for your station, save your report and leave the group | Enabled while connected |
@@ -1163,7 +1181,7 @@ An event of several clips shows its motion once, then each clip with its own sec
         host/host-<UTC>/             Host runs (server.sqlite, server_audit.jsonl, host_session.jsonl, group_report.html, CSV/JSON)
         test-runs/host-<UTC>/        Test Lab demo fleet host runs (marked simulated; no videos)
         client/watch-<UTC>-<group>/  Client runs (client_session.jsonl, evidence_index.json, my_evidence.csv, client_report.html)
-    collab_cache/                    temporary Recover scratch holds (auto-cleaned on stop/exit)
+    collab_cache/                    temporary copies for Recover (deleted after each check, on stop and on exit)
     recordings/<UTC>/                recordings made in Preview (`recording.ser`, `frames.txt`, `recording.txt`; plus `lunar_atlas_overlay.png`, `lunar_atlas.txt`, `lunar_atlas.json` when recorded in Lunar Atlas with an active solve). Replaying an undated file names the folder with the current UTC time (`recorded_at_utc`), keeps the source frame intervals in `recording.ser` anchored at save time, and records capture UTC as `unknown` in `recording.txt`.
     timelapses/<UTC start>/
         stacks/                      each stack, as 32-bit FITS
@@ -1278,6 +1296,7 @@ SeleneWatch keeps raw evidence files untouched and debayers only for viewing and
 
 - **Detection** runs directly on the raw Bayer mosaic without debayering. Each pixel is compared with its own history, so the fixed brightness differences between adjacent red, green and blue pixels cancel out.
 - **Stabilization** shifts and recenters the detector's reference in even (2-pixel) steps on raw Bayer frames, keeping red, green and blue pixels aligned with the learned background.
+- **Watch together:** a raw colour camera detects and reports flashes, but cannot search for a partner's flash (**Recover**), and has no **Enhanced flash detection**. Both compare neighbouring pixels, which here have different colours.
 - **Feature lock** bins a raw Bayer mosaic 2×2 before measuring image shift, so the colour grid does not disturb subpixel tracking.
 - **Compensate for star drift** finds each star in whole 2×2 colour cells, then measures its position separately in the red, the two green and the blue pixels and averages the four. The colour balance of the sky and of the star does not move the result. In simulated raw colour sequences this placed the stars as precisely as on a mono camera (about 0.01 pixel spread in steady seeing).
 

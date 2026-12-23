@@ -126,28 +126,27 @@ A station that submitted an independent `report` for an event is excluded from t
 
 Active only in **Recover** mode while Monitoring **Moon Flashes** with **Determine Lunar Coordinates** locked:
 
-- **Zero-copy 10 s live RAM ring:** Holds recent `FramePtr` references paired with cumulative stabilization shift `(cumDx, cumDy)` and `stabGen` so fresh immediate reports (after the post-window wait) can be checked directly in RAM with zero disk spill.
-- **Lossless raw disk spills:** Incoming notices spill **unmodified raw frames** to `<output>/collab_cache/hold-<n>/`:
-  - `hold.ser` — untouched lossless frames (`SerWriter`),
-  - `hold_frames.txt` — per-frame index, collaborative UTC, cumulative drift `(cum_dx, cum_dy)`, stabilization state, source UTC/flags, test marks, and the camera's dropped-frame count,
-  - `hold_solve.json` — locked `LunarView`, base sensor drift, and `stab_gen`.
-- **Interval merging & rollover:** Overlapping notices with matching `stab_gen` merge into one open scratch hold, extending `startUtc`/`endUtc` up to a **15 s** maximum span before rolling over to a new hold file.
-- **Ref-counted leases & cleanup:**
-  - `notice_cancel` removes `sender:obsID` across all holds and deletes the hold directory **immediately** once no owner remains (freeing scratch disk right away on false alarms).
-  - Post-report checks remove `sender:obsID` across all holds (no early break) and keep a **35 s** simultaneous-flash grace window once empty, always bounded by the **120 s** hard cap.
-  - Enforces the configurable **Cache cap** (default **5.0 GiB**, range `0.5–50.0 GiB`) and your **Disk reserve**. Stale `hold-*` folders are purged on configure, watch close, and shutdown. `events/` is never modified.
+- **The last seconds in memory:** Recent frames stay in memory for at most **10 s**, shared with the rest of the program, together with their stabilization shift. They may take a quarter of the **RAM ceiling**. At the default 2 GiB that is 10 s of a 1280 × 960, 8-bit, 30 fps camera, and about 2 s of a 1920 × 1080, 16-bit, 60 fps one.
+- **One flash, one copy:** Every notice, and every report without a notice, at once saves the unmodified raw frames around the flash to `<output>/collab_cache/hold-<n>/hold.ser`: `halfWin + 1.5 s` on each side, and 0.5 s more to spare. A notice or report that needs only frames which an existing copy covers shares it, as with two partners who saw the same flash. Otherwise it gets its own copy. Copies are never merged or extended.
+- **A check always reads the copy.** The exact frame times, the drift, the marks and the camera's dropped-frame count stay in memory beside it, so nothing is rounded. Only a small square of each frame is kept during the search. Full frames are loaded only for a clip that is saved.
+- **The capture comes first.** The camera's thread never waits for the disk. Frames that wait to be written count as frames in memory. Recover gives up its copy when its memory is full, when the capture needs the memory, or when more than half of a continuous recording's allowance waits for the disk.
+- **When a copy is deleted:** when the check ends without a find, on `notice_cancel`, or when this station reports the flash itself, unless another partner's flash still needs it. After a find it stays until the clip is on the disk. If the clip cannot be saved, it stays until Monitoring stops. Without any of this it expires **120 s** after it was last asked for.
+- **Limits:** **Cache cap** (default **5.0 GiB**, range `0.5–50.0 GiB`) and **Disk reserve** are checked with the expected size before a copy is opened, and again while it is written. Copies left by an earlier run are deleted at the start.
+- **Raw colour cameras:** Recover is off, `accepts_notices` is `false`, and no frames are kept, because a search between the pixels would mix the colours.
 
 ### 5.3 Four-Guard Recovery Check (`CollabRecoveryChecker`)
 
 When a partner `report` arrives on a ready `Recover` station:
 
-1. **Duplicate suppression (Rules 2 and 3):** Skip if this station already reported or checked `event_id` or any event in `related_event_ids`. This is looked at again just before the search and before its result is sent. While a report of this station from within 2 s of the flash is unanswered, or a clip from then is being solved, the check waits, at most **60 s**, and its frames are kept on disk.
+1. **Duplicate suppression (Rules 2 and 3):** Skip if this station already reported or checked `event_id` or any event in `related_event_ids`. This is looked at again just before the search and before its result is sent. While a report of this station from within 2 s of the flash is unanswered, or a clip from then is being solved, the check waits, at most **60 s**.
 2. **Post-window wait (Rule 7):** Defer fresh immediate reports until `capture_utc + halfWin + controlSpan (1.5 s) + 0.5 s` so symmetric post-event frames finish arriving.
-3. **Best-coverage frame lookup:** Prefer the 10 s live RAM ring (zero disk I/O), then the best-covering `collab_cache/` hold.
+3. **Search radius:** the partner's stated position error plus our own, between 6 and 35 km and between 4 and 20 pixels. Ours is the one that our reports state: four of our pixels, and at least 4 km. It is an estimate, not a measurement of the solve.
 4. **Search half-window (`halfWin`):** Configurable **Window ±** (`0.5–2.0 s`, default **1.0 s**); narrows automatically to **±0.25 s** when both stations report calibrated timing.
 5. **Lunar-aligned inverse-mapped photometry:** Projects `(lon, lat)` into each frame using `(cumDx - baseDx, cumDy - baseDy)`. Builds per-pixel median and robust `1.4826 × MAD` noise from **control frames only** (never smoothing the raw target frames).
 
 Frames with a test flash (**Inject blip**, or drawn by a synthetic scene) are left out of the search and of the quiet frames. If one falls inside the search, a flash that was not found is `inconclusive` (`test_flash_in_window`) instead of `checked_negative`.
+
+`checked_negative` needs frames of the place during the whole search time, without a hole longer than 0.1 s or three frames. Otherwise the answer is `unable_to_check` (`frames_missing_in_window`). Other reasons for `unable_to_check` are `frames_expired_before_report`, `frames_not_kept`, `insufficient_frames`, `not_enough_memory`, `recording_needs_the_disk`, `disk_too_slow`, `disk_reserve`, `cache_limit`, `disk_write_failed`, `temporary_copy_unreadable`, `check_failed`, `raw_bayer_unsupported` and `outside_fov`.
 
 A check belongs to one group watch and one monitoring run. When either ends, waiting checks and late results are dropped, and `client_session.jsonl` gets a `local_check_dropped` line with the reason. **Stop monitoring** therefore waits for running checks and announced flashes, at most 60 s.
 
@@ -156,11 +155,11 @@ The result says what was really done: the times of the first and last frame sear
 A **`supporting_signal`** check must pass all four guards:
 
 1. **PSF-matched spot fit (`fitFlashSpot`):** Shared 9×9 weighted least-squares fitter ([src/detection/flash_spot_fit.h](src/detection/flash_spot_fit.h)) projecting out local background offset, linear slopes, and sub-pixel shift derivatives, testing 2D Gaussian templates (FWHM 2–4 px) against single-pixel impulses.
-2. **Trials-corrected threshold:** Scales `limit_sigma` to `trials_tested` (independent PSF patches × target frames) for a target false-alarm rate `α = 0.005`, clamped to **3.5–5.2σ**.
+2. **Trials-corrected threshold:** Scales `limit_sigma` to `trials_tested` (independent PSF patches × target frames) for a target false-alarm rate `α = 0.005`, clamped to **3.5–5.2σ**. In practice the shape test of guard 1 decides first: in drawn frames with a spot 3 px wide, no accepted spot scored below 10σ, and the faintest ones had a brightest pixel of about 5 times the noise.
 3. **Off-time control windows:** Runs the identical scorer across all control frames (`control_max_sigma`). If `control_max_sigma >= limit_sigma` (for example boiling seeing or passing cloud), returns **`inconclusive` (`elevated_control_noise`)**. Otherwise requires `peak_sigma >= 1.3 × max(1.5, control_max_sigma)`.
-4. **Fixed-sensor-pixel drift guard:** When cumulative drift across the hold is `>= 2.0 px`, verifies the candidate sensor pixel is not elevated (`>= 3.0σ`) above its 5×5 surrounding ring in `>= 50%` of control frames; rejects persistent hot pixels as `checked_negative` (`fixed_sensor_pixel_rejected`).
+4. **Hot pixel guard:** a hot pixel stays on the sensor while the Moon moves. In the quiet frames that have moved at least 2 px from the frame of the flash, the same sensor pixel must not be `>= 3.0σ` above its 5×5 surrounding ring in half of them or more; otherwise the answer is `checked_negative` (`fixed_sensor_pixel_rejected`). With fewer than four such frames nothing is rejected, because a small bright feature of the Moon would look the same.
 
-Qualifying `supporting_signal` checks promote the unmodified raw frames around the peak into `<output>/events/moon/session-<UTC>/clips/` with `collab_origin: recovery event_id=<id> station=<st>` recorded in `event.txt`. Such a clip follows the settings of its watch, including **Disk reserve**. It never leads to a report of its own, because it is not a second observation.
+A `supporting_signal` saves the unmodified raw frames, up to 2 s before and after the peak, in `<output>/events/moon/session-<UTC>/clips/` with `collab_origin: recovery event_id=<id> station=<st> result=<result>` recorded in `event.txt`. Such a clip follows the settings of its watch, including **Disk reserve**. It never leads to a report of its own, because it is not a second observation. A spot that passes the limit and is stronger than everything in the quiet frames, but not clearly enough, is saved in the same way and stays `inconclusive`: this station keeps the evidence, and the group gets no confirmation.
 
 ### 5.4 Playback and Test Video Sources
 
@@ -203,8 +202,8 @@ No raw videos are ever copied into `collab/`. All reports are self-contained off
             evidence_index.json           event -> local clip / FOV mapping
             my_evidence.csv               buckets + feedback summary columns
             client_report.html            4 evidence buckets + partner feedback section
-    collab_cache/hold-<n>/                Temporary Recover scratch holds (auto-purged)
-        hold.ser, hold_frames.txt, hold_solve.json
+    collab_cache/hold-<n>/                Temporary copies for Recover (deleted after each check)
+        hold.ser
     events/moon/session-<UTC start>/
         collab_summary.json               Sidecar linking the nightly report.html
 ```
@@ -218,7 +217,7 @@ No raw videos are ever copied into `collab/`. All reports are self-contained off
 
 **My Reports That Did Not Reach the Group** follows when there are any: flashes that were solved after the group was closed, or while the connection was lost.
 
-**What counts as evidence.** Only a report, or a check with `supporting_signal`, puts an event under *My Evidence*. The other check results keep their own words. `my_evidence.csv`, the HTML page and `collab_summary.json` use the same rules, and none of them counts this station as its own partner. A clip saved by a recovery check is linked by the event's ID; any other clip is linked to the report solved from it, or to the nearest report within 2.5 s that has none.
+**What counts as evidence.** Only a report, or a check with `supporting_signal`, puts an event under *My Evidence*. The other check results keep their own words. `my_evidence.csv`, the HTML page and `collab_summary.json` use the same rules, and none of them counts this station as its own partner. A clip saved by a recovery check is linked by the event's ID; any other clip is linked by its number to the reports of the flashes in it.
 
 **Inside my field.** The expected pixel needs the locked lunar coordinates and the shift of the image at the time of the flash. While stabilization runs, SeleneWatch keeps that shift once a second for the last 12 hours, so a later lock can still place an earlier flash. When stabilization has found a new reference since then, or held no image at that time, the answer stays `unknown`.
 
@@ -239,5 +238,6 @@ A report that was written before everything had finished says what is missing. *
 - **Automated suites:**
   - `collab_server` (`go test -count=1 ./...`): 7 golden conformance vectors, stale-notice rate-limit isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export, and test-node hold merging / span cap / cancel / overlap cleanup tests.
   - `collab` (`SeleneWatchCollabTests`): JSON codecs and Rule 4 self-check exclusion, live server host/client workflow, live test-node fleet + Moon map across all 3 UI themes, Option-A immediate flash report confirmation, end-to-end Host/Client logging + nightly report + partner feedback verification (zero leaked bearer tokens), and `diskHoldAndRecoveryCheckPipeline()` covering raw `hold.ser` round-trip, drifting faint Gaussian flash recovery, quiet `checked_negative`, 1-pixel cosmic-ray rejection, fixed-sensor hot-pixel rejection, notice merging/immediate cancel deletion, and unlocked refusal.
+  - `collab_recover` (`SeleneWatchCollabRecoverTests`): which frames are kept for a partner's flash with five cameras, a slow or full disk and little memory, and what the search says about missing frames, uncertain spots, bright features and hot pixels (drawn frames).
   - `collab_end_*` (`SeleneWatchCollabEndTests`): every way in which a watch can end for an observer, a host and a host who also observes, with a real server; flashes, checks and clips that finish just before, during and after the wait; failed saves; what each check result means in the report; links in folders with an apostrophe; checks that wait for an own report or belong to another group or run (`collab_end_checks`); and, with the real window, **Stop monitoring** during a check and a test flash followed by a drawn flash in a recording (`collab_end_window`).
 - **Not yet tested:** A real multi-observer night with separate telescopes running over the internet.

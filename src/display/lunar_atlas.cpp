@@ -1190,6 +1190,11 @@ const std::vector<LunarFeature>& lunarCatalog()
     return kCatalog;
 }
 
+double lunarPositionErrorKm(const LunarView& view)
+{
+    return std::max(4.0, 4.0 * view.scaleKmPerPx);
+}
+
 double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg)
 {
     const double lat1 = lat1Deg * kDegToRad, lon1 = lon1Deg * kDegToRad;

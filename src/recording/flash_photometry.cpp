@@ -193,7 +193,7 @@ void setFlashPosition(FlashSolveOutcome& outcome, const LunarView& view, QPoint 
     outcome.solved = true;
     outcome.latitudeDeg = coord->latDeg;
     outcome.longitudeDeg = coord->lonDeg;
-    outcome.positionErrorKm = std::max(4.0, view.scaleKmPerPx * 4.0);
+    outcome.positionErrorKm = lunarPositionErrorKm(view);
 }
 
 QJsonObject localSolveToJson(const LunarView& lv, const MoonSolveStack& solveStack)
@@ -238,7 +238,6 @@ try
     if (pendingSolveOut)
     {
         *pendingSolveOut = {};
-        pendingSolveOut->outcome.clipFolder = folder.absolutePath();
         pendingSolveOut->outcome.runId = clip.runId;
         pendingSolveOut->outcome.clipNumber = clip.number;
     }
