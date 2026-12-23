@@ -2,6 +2,7 @@
 
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QScopeGuard>
 #include <QtCore/QUrl>
 #include <QtNetwork/QNetworkRequest>
 
@@ -146,6 +147,7 @@ void CollabClient::disconnectSession(bool emitSignals)
     pendingJoins_.clear();
     state_ = {};
     reconnectBackoffMs_ = 1000;
+    unsentMessages_ = 0;
     if (emitSignals)
     {
         if (connState_ != CollabConnectionState::Offline)
@@ -206,13 +208,17 @@ void CollabClient::createGroup(const QString& baseUrl, const QString& groupName,
     });
 }
 
-void CollabClient::closeGroup()
+void CollabClient::closeGroup(std::function<void(bool ok, const QString& error)> callback)
 {
-    if (!isHost_ || groupId_.isEmpty() || bearerToken_.isEmpty()) return;
+    if (!isHost_ || groupId_.isEmpty() || bearerToken_.isEmpty())
+    {
+        callback(false, QStringLiteral("Not hosting a group"));
+        return;
+    }
     const quint64 gen = sessionGen_;
     QNetworkReply* reply = nam_.post(
         makeRequest(QStringLiteral("/v1/groups/%1/close").arg(groupId_), bearerToken_), QByteArray("{}"));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, gen] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gen, callback = std::move(callback)] {
         const QByteArray body = reply->readAll();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QString errText = extractErrorText(body, reply);
@@ -221,6 +227,7 @@ void CollabClient::closeGroup()
         if (status != 200)
         {
             emit errorOccurred(QStringLiteral("Could not close group: ") + errText);
+            callback(false, errText);
             return;
         }
         state_.group.closed = true;
@@ -228,6 +235,7 @@ void CollabClient::closeGroup()
         pushActivity(QStringLiteral("system"), QStringLiteral("Host"), QStringLiteral("Watch group closed"));
         setConnectionState(CollabConnectionState::Closed, QStringLiteral("Watch group closed"));
         emit snapshotUpdated();
+        callback(true, {});
     });
 }
 
@@ -519,6 +527,7 @@ void CollabClient::postCheck(const CollabCheck& check)
 void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QString& kindLabel, int attempt)
 {
     const quint64 gen = sessionGen_;
+    if (attempt == 0) ++unsentMessages_;
     QNetworkReply* reply = nam_.post(makeRequest(QStringLiteral("/v1/messages"), bearerToken_, 10000),
         QJsonDocument(payload).toJson(QJsonDocument::Compact));
     connect(reply, &QNetworkReply::finished, this, [this, reply, gen, payload, kindLabel, attempt] {
@@ -528,6 +537,9 @@ void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QStrin
         reply->deleteLater();
         if (gen != sessionGen_) return;
 
+        const bool tryAgain = kindLabel == QStringLiteral("report") && attempt + 1 < kMaxReportRetryAttempts
+            && status != 200 && status != 400 && status != 403 && status != 409 && status != 429;
+        if (!tryAgain) --unsentMessages_;
         if (status == 200)
         {
             const QJsonObject ack = QJsonDocument::fromJson(body).object();
@@ -561,7 +573,7 @@ void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QStrin
             emit errorOccurred(QStringLiteral("Message %1 rejected (%2): %3").arg(kindLabel).arg(status).arg(errText));
             return;
         }
-        if (kindLabel == QStringLiteral("report") && attempt + 1 < kMaxReportRetryAttempts)
+        if (tryAgain)
         {
             const int delayMs = 1000 * (1 << std::min(attempt, 3));
             QTimer::singleShot(delayMs, this, [this, gen, payload, kindLabel, next = attempt + 1] {
@@ -612,12 +624,23 @@ void CollabClient::fetchHostExport(
     });
 }
 
-void CollabClient::fetchSnapshot(bool startLoopAfter)
+void CollabClient::refreshSnapshot(std::function<void()> callback)
 {
-    if (bearerToken_.isEmpty() || baseUrl_.isEmpty()) return;
+    fetchSnapshot(false, std::move(callback));
+}
+
+void CollabClient::fetchSnapshot(bool startLoopAfter, std::function<void()> finished)
+{
+    if (bearerToken_.isEmpty() || baseUrl_.isEmpty())
+    {
+        if (finished) finished();
+        return;
+    }
     const quint64 gen = sessionGen_;
     QNetworkReply* reply = nam_.get(makeRequest(QStringLiteral("/v1/snapshot"), bearerToken_, 12000));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, gen, startLoopAfter] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gen, startLoopAfter, finished = std::move(finished)] {
+        // Last of all, whatever the answer was.
+        const auto atExit = qScopeGuard([&finished] { if (finished) finished(); });
         const QByteArray body = reply->readAll();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QString errText = extractErrorText(body, reply);

@@ -58,10 +58,13 @@ public:
     [[nodiscard]] int localNoticesSent() const { return localNoticesSent_; }
     [[nodiscard]] int localReportsSent() const { return localReportsSent_; }
     [[nodiscard]] int localChecksSent() const { return localChecksSent_; }
+    // Reports, checks and notices still on their way to the server, retries included.
+    [[nodiscard]] int unsentMessages() const { return unsentMessages_; }
 
     // Host operations.
     void createGroup(const QString& baseUrl, const QString& groupName, const QString& closesUtc);
-    void closeGroup();
+    // The callback learns whether the server has closed the group.
+    void closeGroup(std::function<void(bool ok, const QString& error)> callback);
     void createInvite(int expiresMinutes, const QString& label,
         std::function<void(bool ok, const CollabInviteResult& invite, const QString& error)> callback = {});
     void refreshPendingJoins();
@@ -82,6 +85,10 @@ public:
     void postNoticeCancel(const QString& observationId, const QString& reason = QStringLiteral("solve_failed"));
     void postReport(const CollabReport& report);
     void postCheck(const CollabCheck& check);
+
+    // Loads the group's state again, for example before the final report. The
+    // callback runs when the server has answered or the request has failed.
+    void refreshSnapshot(std::function<void()> callback);
 
     // Resets timers, aborts in-flight long-poll/requests, and clears session tokens.
     void disconnectSession(bool emitSignals = true);
@@ -114,7 +121,7 @@ private:
     void abortActiveReplies();
 
     void pollPendingJoinStatus();
-    void fetchSnapshot(bool startLoopAfter = true);
+    void fetchSnapshot(bool startLoopAfter = true, std::function<void()> finished = {});
     void startUpdatesLongPoll();
     void scheduleReconnect();
     void applyUpdateEnvelope(const CollabUpdateEnvelope& env);
@@ -143,6 +150,7 @@ private:
     int localNoticesSent_{0};
     int localReportsSent_{0};
     int localChecksSent_{0};
+    int unsentMessages_{0};
 
     QPointer<QNetworkReply> updatesReply_;
     QTimer joinPollTimer_;

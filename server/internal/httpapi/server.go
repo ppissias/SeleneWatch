@@ -334,7 +334,8 @@ func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request) {
 				writeStoreError(w, err)
 				return
 			}
-			if len(batch.Updates) > 0 {
+			// A stopping server answers at once, with or without news.
+			if len(batch.Updates) > 0 || s.store.Stopping() {
 				writeJSON(w, http.StatusOK, batch)
 				return
 			}

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "collab/collab_field.h"
 #include "display/lunar_atlas.h"
 #include "recording/event_writer.h"
 #include "recording/flash_photometry.h"
@@ -152,6 +153,10 @@ private:
     // recording), the Record button, and the saved site and clock check.
     void setupSessionMenu();
     QWidget* reportOffer_{nullptr};
+    // The saved reports of a group watch that has ended (Feature-95).
+    QWidget* collabReportOffer_{nullptr};
+    QPushButton* openCollabReport_{nullptr};
+    QPushButton* openGroupReport_{nullptr};
     void setupHelpMenu();
     void showAcknowledgements();
     void showAbout();
@@ -353,6 +358,12 @@ private:
     void showEvent(QShowEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void showClosingProgress();
+    // Feature-95: a group watch is finished before the program closes.
+    void showCollabClosingProgress();
+    void closeAfterCollabWatch();
+    void offerCollabReport(const QString& path, bool hostReport);
+    // Where an event of the group watch fell in this camera's image.
+    [[nodiscard]] CollabFieldAnswer collabFieldOf(const QString& eventUtc, double lonDeg, double latDeg) const;
     void onProcessTimeLapse(const QString& sessionDir = {});
     void onLockChanged();
     void onLockAtSelection();
@@ -551,6 +562,7 @@ private:
     TimelapsePanel* timelapsePanel_{nullptr};
     QDockWidget* timelapseDock_{nullptr};
     QProgressDialog* closingProgress_{nullptr};
+    QProgressDialog* collabClosingProgress_{nullptr};
     bool closeAfterTimeLapse_{false};
     double measuredFps_{30.0};
     double currentFps_{};
@@ -790,6 +802,7 @@ private:
     bool flashesSolveWasLost_{false};
     double flashesLastCumDx_{0.0};
     double flashesLastCumDy_{0.0};
+    CollabImageTrack flashesTrack_;
     QString flashesLastSolveNote_;
 
     // Immediate collaborative flash episode accumulator (Option A: send full

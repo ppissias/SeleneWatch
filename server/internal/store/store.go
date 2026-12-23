@@ -235,8 +235,8 @@ type Store struct {
 	noticeHits      map[string][]time.Time
 	staleNoticeHits map[string][]time.Time
 	waiters         map[string]map[chan struct{}]struct{} // groupID -> set of notify channels
-	revokedCh  map[string]map[chan struct{}]struct{} // stationID -> set of revoke channels
-	closed     bool
+	revokedCh       map[string]map[chan struct{}]struct{} // stationID -> set of revoke channels
+	stopping        bool                                  // The server is stopping: nobody waits for updates any more.
 }
 
 func Open(dsn string, opts Options) (*Store, error) {
@@ -301,15 +301,32 @@ func Open(dsn string, opts Options) (*Store, error) {
 	}, nil
 }
 
-func (s *Store) Close() error {
+// ReleaseWaiters answers every waiting long-poll now and lets no new one wait,
+// so that the open requests can finish before the store is closed.
+func (s *Store) ReleaseWaiters() {
 	s.mu.Lock()
-	s.closed = true
+	defer s.mu.Unlock()
+	s.stopping = true
 	for _, set := range s.waiters {
 		for ch := range set {
 			closeNonBlocking(ch)
 		}
 	}
 	s.waiters = make(map[string]map[chan struct{}]struct{})
+}
+
+// Stopping reports whether ReleaseWaiters was called.
+func (s *Store) Stopping() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopping
+}
+
+// Close closes the audit log and the database. Call it once, after the last
+// request has been answered.
+func (s *Store) Close() error {
+	s.ReleaseWaiters()
+	s.mu.Lock()
 	if s.auditFile != nil {
 		_ = s.auditFile.Close()
 		s.auditFile = nil
@@ -537,7 +554,7 @@ func (s *Store) Subscribe(groupID, stationID string) (updateCh chan struct{}, re
 	defer s.mu.Unlock()
 	updateCh = make(chan struct{})
 	revokeCh = make(chan struct{})
-	if s.closed {
+	if s.stopping {
 		close(updateCh)
 		return updateCh, revokeCh, func() {}
 	}

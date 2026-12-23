@@ -570,6 +570,20 @@ QString EventWriter::pendingWork() const
     return {};
 }
 
+QString EventWriter::pendingClip(uint64_t lastClip) const
+{
+    const auto included = [lastClip](uint64_t number) { return number != 0 && number <= lastClip; };
+    std::scoped_lock lock(mutex_, flashSolveMutex_);
+    if (included(activeClip_)
+        || std::any_of(queue_.begin(), queue_.end(), [&](const Job& job) { return included(job.clip.number); }))
+        return QStringLiteral("saving a flash clip");
+    if ((flashSolveActive_ && included(activeSolveClip_))
+        || std::any_of(flashSolveQueue_.begin(), flashSolveQueue_.end(),
+            [&](const PendingFlashSolve& job) { return included(job.clipNumber); }))
+        return QStringLiteral("finding the lunar position of a saved flash clip");
+    return {};
+}
+
 void EventWriter::setOutputRoot(QString outputRoot, bool sessionLayout)
 {
     {
@@ -664,6 +678,7 @@ void EventWriter::runFlashSolver(std::stop_token stopToken)
             solver = localLunarSolver_;
             doneCb = flashSolveFinished_;
             flashSolveActive_ = true;
+            activeSolveClip_ = job.clipNumber;
         }
         struct ActiveGuard
         {
@@ -971,6 +986,7 @@ void EventWriter::run(std::stop_token stopToken)
         std::lock_guard<std::mutex> lock(mutex_);
         ended_ = true;
         busy_ = false;
+        activeClip_ = 0;
         abandoned.swap(queue_);
         usage_.retainedBytes = 0;
         usage_.outstandingClips = 0;
@@ -992,6 +1008,7 @@ void EventWriter::writeQueuedJobs(std::stop_token stopToken)
         {
             std::unique_lock<std::mutex> lock(mutex_);
             busy_ = false;
+            activeClip_ = 0;
             ready_.wait(lock, [&] {
                 return stopToken.stop_requested() || !queue_.empty();
             });
@@ -1002,6 +1019,7 @@ void EventWriter::writeQueuedJobs(std::stop_token stopToken)
             job = std::move(queue_.front());
             queue_.pop_front();
             busy_ = true;
+            activeClip_ = job.clip.number;
         }
 
         if (job.drained)
@@ -1088,6 +1106,8 @@ ClipWriteResult EventWriter::process(Job& job)
 {
     ClipWriteResult result;
     result.runId = job.clip.runId;
+    result.clipNumber = job.clip.number;
+    result.collabEventId = QString::fromStdString(job.clip.collabEventId);
     result.memoryLimited = job.clip.endReason == "clip memory allowance";
 
     if (job.sessionStart)

@@ -396,6 +396,7 @@ CollabRecoveryOutcome evaluateCollabRecovery(
     clip.endReason = "collab recovery";
     clip.collabOrigin = QStringLiteral("recovery event_id=%1 station=%2")
         .arg(req.eventId, req.senderStationId).toStdString();
+    clip.collabEventId = req.eventId.toStdString();
 
     const auto winStart = peakMeta.collabUtc - std::chrono::seconds(2);
     const auto winEnd = peakMeta.collabUtc + std::chrono::seconds(2);

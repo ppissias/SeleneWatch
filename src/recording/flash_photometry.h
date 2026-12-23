@@ -35,6 +35,7 @@ struct FlashSolveOutcome
     int frameCount{1};
     double peakSigma{5.0};
     uint64_t runId{0};
+    uint64_t clipNumber{0}; // EventClip::number
 };
 
 // Deferred offline lunar plate-solve job emitted by writeFlashPhotometry when
@@ -53,6 +54,7 @@ struct PendingFlashSolve
     int frameCount{1};
     double peakSigma{5.0};
     uint64_t runId{0};
+    uint64_t clipNumber{0}; // EventClip::number
 };
 
 // Writes one offline research worksheet per localized lunar flash trigger from native frames.

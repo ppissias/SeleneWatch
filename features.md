@@ -398,6 +398,8 @@ The maintainer agreed to these changes on 23 December 2026. All other earlier de
 
 *`H9g`, `H13`. Do this first. Design agreed with the maintainer on 23 December 2026.*
 
+**Status: implemented on 23 December 2026**, together with fix 2, `H8a` and `H9d`. See [what was built](#what-was-built-for-fixes-1-and-2).
+
 **Decision.** A Watch together report is created once, when the group watch ends, just as the nightly report is created when monitoring ends. It can no longer be created or opened during the watch. Nothing in the Feature-93 specification asked for that. **Live Events** already shows events, reports and checks, and the logs are saved continuously. The one useful thing that only the report shows, which events were inside my field, moves to **Live Events**.
 
 - **When it happens.**
@@ -452,6 +454,8 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 *`H9f`, `H9e`, `M8a`.*
 
+**Status: implemented on 23 December 2026.** See [what was built](#what-was-built-for-fixes-1-and-2).
+
 - **When it happens.**
   - `H9f`: a station in the Recover role answers a check with "not seen", "inconclusive" or "unable to check", or it saves a recovered clip.
   - `H9e`: an event arrives before **Determine Lunar Coordinates** has locked, or after the lock is lost, while a camera or recording is running.
@@ -485,6 +489,25 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
   - `onDisconnectClientClicked()` currently clears live state immediately after `finalizeClientSession()`. Keep a frozen copy of the final snapshot, map image and `lastHostExport_` until writing succeeds, so retrying after a failed save does not produce an empty report.
 - **Backfilling the field of view on a later lock (`collab_session_log.h:40–63`, `mainwindow.cpp:3067–3075`, `mainwindow.h:775`).** `CollabLocalEvidenceLink` does not yet store the stabilization generation (`session_->stabilizerGeneration()`) or sensor drift (`flashesLastCumDx_`, `flashesLastCumDy_`) active when an unlocked event arrives. Calling `fovProjector_` after a later lock would project using the *current* drift instead of where the Moon stood during the flash. Snapshot `(eventStabGen, eventCumDx, eventCumDy, frameW, frameH)` on arrival when stabilization is active, project on a later lock only if `eventStabGen == flashesSolveStabGen_` using `(eventCumDx - baseSensorDx, eventCumDy - baseSensorDy)`, and otherwise keep the field of view "unknown".
 - **Linking recovered clips by event ID without wiping the field of view (`collab_session_log.cpp:427–445`, `mainwindow.cpp:5852–5860`).** Carry an optional `collabEventId` through `EventClip` → `EventWriter` → `ClipWriteResult` → `onClipWritten()` → `notifyLocalClipSaved()`. Merge only the clip paths into the existing `byEventId_[eventId]` record (preserving `fovChecked` and `inMyFov`), track already-claimed clip folders so one clip cannot bind to two reports, and reuse the same field when implementing fix 4.
+
+**Evaluation of these notes (Claude, 23 December 2026).** Checked against the code: all five are real, and all five are included. Three details differ from the text above.
+
+- *Clips finishing during the wait.* Telling "accepts new" from "finishing" is not enough, because a clip begun after the end also finishes during the wait. Every clip now has a number, and the watch takes the clips between its first and its last number. This also keeps a clip of a monitoring run that was stopped meanwhile.
+- *Finish now.* SkySolver cannot hold up this wait: saved clips are always solved on this PC. What can is a queue of clips to solve, or a host PC that is gone, because a report is sent again for up to about a minute.
+- *A later lock.* The drift when the event arrives is not the drift when the flash happened: a report arrives 5–30 s later when it was solved from a clip. SeleneWatch therefore keeps the image shift once a second and looks up the time of the flash.
+
+#### What was built for fixes 1 and 2
+
+*23 December 2026.*
+
+- **The end of a watch** (`collab_dialog_watch_end.cpp`). This station and the host each have a watch that is running, finishing or ended. A timer looks four times a second at what is still pending, so nothing blocks the window. The report is made from one record of the last data, which is kept until it is saved. A watch folder that cannot be created no longer lets the next report replace the last one.
+- **A lost connection** ends nothing. When the hosting PC's own server stops by itself, its group cannot return, so the group report is written at once and says so.
+- **Closing SeleneWatch** shows a progress window with **Finish now**. An unsaved report is tried once more, and then the observer decides.
+- **The nightly report** of every monitoring run in the watch gets its section. It is written again in the writer's own queue, not in the window's thread.
+- **What this station saw** (`collab_session_log.cpp`). One rule places an event in the report, and the page, `my_evidence.csv` and `collab_summary.json` all use it. Reports that never reached the group have their own section. A continuous recording that was started after a flash is no longer linked to it.
+- **`H8a`.** The server first closes its open requests, then the database, at most 2 s later.
+- **`H9d`.** All links to local files in the collaborative reports and in the nightly report's Watch together section use double quotes.
+- **Tests.** `collab_end_*` covers the rows of the tables above with a real server, `core` covers the clip numbers, and a Go test covers the server's stop. The wait of 60 s itself is shortened in the tests. No camera, mount or second PC was used; that is left for the supervised session at the end of this plan.
 
 #### Fix 3 — A check must belong to one event, one group and one watch
 
@@ -674,12 +697,12 @@ Real, but rare or with little effect. Do each one together with the essential fi
 | `C5` Crash while closing | SeleneWatch ends without the normal close, or a report failed to save while closing. Destroy the main window directly in a test. | Shut down and delete the Watch together window first, while the session still exists, and cancel a running Flashes solve (`mainwindow.cpp:1082–1143`). | Every way of closing is safe. |
 | `H2` Old pole-home confirmation | The polar window stays open for hours, or the mount is parked, moved or stops tracking meanwhile. The turn limit, route check and pier-side check still apply. | Let the confirmation expire after a set time, and cancel it when tracking is interrupted. The driver's position cannot prove mechanical home (`polar_turn.cpp:41–67`). | After a long wait or an interruption, SeleneWatch asks for home again. |
 | `H7d` Bright feature taken for a hot pixel | A faint flash falls on a small bright feature, such as Aristarchus, while the image moves by 2 px or more. Put a test flash there, with and without movement, and compare it with a real hot pixel. | Compare only with frames that have moved at least 2 px from the flash frame. If there are too few, do not reject (`collab_recovery_checker.cpp:350–384`). | Real flashes on bright features pass; hot pixels are still rejected. |
-| `H8a` Errors when the server stops | At every server stop with observers connected. The database is closed before the open requests end. | Release waiting observers, finish the open requests, then close the database once (`selenewatch-server/main.go:69–84`). | Observers disconnect cleanly, and a last export can finish. |
+| `H8a` Errors when the server stops (done) | At every server stop with observers connected. The database is closed before the open requests end. | Release waiting observers, finish the open requests, then close the database once (`selenewatch-server/main.go:69–84`). | Observers disconnect cleanly, and a last export can finish. |
 | `H8c` Check from the wrong role | Reproduced on the server. SeleneWatch itself never sends one. | Refuse checks from stations that are not in the Recover role (`store.go:1679`). | The server applies the same rule as the program. |
 | `H8d-coloc` Same-site check counted as recovery | Reproduced: one station reports and another at the same site checks. Only the server's log and export are wrong. | Compare registered sites, ignoring capitals and spaces, before calling it a recovery (`store.go:651–705, 1703–1727`). | The screen, log and export give the same verdict. |
 | `H8e` Race in the simulator | Test Lab only, with random detections switched on. | Draw the random brightness before releasing the lock (`selenewatch-testnode/main.go:859–866`). | Reliable test runs. |
 | `H9a` Event missed on screen | (a) A flash arrives in the moment when the list of stations is reloaded. (b) A web page arrives instead of data. Test both orders of arrival and an invalid reply. | Ignore older snapshots, and keep the present data when a reply is not valid (`collab_client.cpp:615–735`). | Each report gives exactly one notification, and a bad reply loses nothing. |
-| `H9d` Links fail with an apostrophe | Reproduced: the folder path contains an apostrophe, such as `O'Brien`. | Use double quotes for links in the reports (`collab_session_log.cpp:33–60`, `nightly_report.cpp:924–1077`). | Links work for every folder name. |
+| `H9d` Links fail with an apostrophe (done) | Reproduced: the folder path contains an apostrophe, such as `O'Brien`. | Use double quotes for links in the reports (`collab_session_log.cpp:33–60`, `nightly_report.cpp:924–1077`). | Links work for every folder name. |
 | `H10` Escape during an AVI export | Escape within the first four seconds, before the progress window appears. The export continues out of sight and finishes correctly. | Show progress at once, and make Escape cancel the export (`clip_viewer_dialog.cpp:100–110, 892–932`). | There is always a visible way to cancel. |
 | `L6a` Old notices stay on screen | A partner's connection ends before they cancel. On a slow connection, two approval requests can also overlap. | Allow one approval request at a time, remove expired notices from the screen and reset the counters on disconnect (`collab_client.cpp:122–149, 368–420`). | The Client tab shows only current notices. |
 | `L7a` Approve needs a second click | While hosting, the buttons are rebuilt about every 1.5 s. Hold a click across a rebuild. | Leave unchanged rows alone. Clear the lunar lock if the camera cannot be reopened (`collab_dialog.cpp:1661–1729`, `mainwindow.cpp:4892–4906`). | One click, one action. |
@@ -738,7 +761,7 @@ Two notes for later. Use separate output folders when testing with two SeleneWat
 
 ### Order of work
 
-1. **Reports:** fixes 1 and 2, with `H8a` and `H9d`.
+1. **Reports:** fixes 1 and 2, with `H8a` and `H9d`. *Done on 23 December 2026.*
 2. **Checks and test flashes:** fixes 3, 4 and 6, with `L6a`, `H9a` and the rest of `M7a`.
 3. **Recover's frame store:** fixes 5 and 10 together, with `H7d`.
 4. **Hosting:** fix 7, with `H8c`, `H8d-coloc`, `H8e` and `L7a`.

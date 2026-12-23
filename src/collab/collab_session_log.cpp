@@ -56,7 +56,7 @@ QString fileHref(const QString& path)
 QString fileLink(const QString& path, const QString& label)
 {
     if (path.isEmpty() || !QFileInfo::exists(path)) return {};
-    return QStringLiteral("<a href='%1'>%2</a>").arg(htmlEsc(fileHref(path)), htmlEsc(label));
+    return QStringLiteral("<a href=\"%1\">%2</a>").arg(htmlEsc(fileHref(path)), htmlEsc(label));
 }
 
 double lunarDistKm(double lat1Deg, double lon1Deg, double lat2Deg, double lon2Deg)
@@ -191,9 +191,156 @@ EventStats computeEventStats(const CollabEvent& ev)
     return st;
 }
 
+// How near in time a clip must be to a report to be its clip.
+constexpr qint64 kClipMatchMs = 2500;
+
+bool isReported(const CollabLocalEvidenceLink& link)
+{
+    return link.myContribution == QStringLiteral("reported");
+}
+
+// Only a report, or a check that found the flash, is this station's evidence.
+bool iSawIt(const CollabLocalEvidenceLink& link)
+{
+    return isReported(link) || link.myContribution == QStringLiteral("supporting_signal");
+}
+
+QString myRoleText(const CollabLocalEvidenceLink& link)
+{
+    if (isReported(link)) return QStringLiteral("I reported it");
+    if (link.myContribution == QStringLiteral("supporting_signal")) return QStringLiteral("I found it in a check");
+    if (link.myContribution == QStringLiteral("checked_negative")) return QStringLiteral("I looked and did not see it");
+    if (link.myContribution == QStringLiteral("inconclusive")) return QStringLiteral("I looked, without a clear result");
+    if (link.myContribution == QStringLiteral("unable_to_check")) return QStringLiteral("I could not check");
+    return QStringLiteral("No report or check");
+}
+
+// A flash that this station's camera saw was in its image, also when its
+// expected pixel is not known. A report typed in by hand says nothing about that.
+CollabFieldAnswer fieldAnswer(const CollabLocalEvidenceLink& link)
+{
+    if (!iSawIt(link) || link.mode == QStringLiteral("manual")) return link.field;
+    return {true, true, link.field.pixel};
+}
+
+QString fieldKey(const CollabLocalEvidenceLink& link)
+{
+    const CollabFieldAnswer field = fieldAnswer(link);
+    if (!field.known) return QStringLiteral("unknown");
+    return field.inside ? QStringLiteral("yes") : QStringLiteral("no");
+}
+
+QString fieldLabel(const CollabLocalEvidenceLink& link)
+{
+    const CollabFieldAnswer field = fieldAnswer(link);
+    if (!field.known) return QStringLiteral("Unknown");
+    if (!field.inside) return QStringLiteral("Outside my field");
+    if (!field.pixel) return QStringLiteral("In my field");
+    return QStringLiteral("In my field (%1, %2)")
+        .arg(field.pixel->x(), 0, 'f', 0).arg(field.pixel->y(), 0, 'f', 0);
+}
+
+// The section of the observer's report that an event belongs to. The page, the
+// tables and collab_summary.json all use this.
+enum class ReportSection
+{
+    ConfirmedWithMyEvidence,
+    InMyField,
+    MyEvidenceOnly,
+    Other,
+};
+
+ReportSection reportSection(const CollabEvent& ev, const CollabLocalEvidenceLink& link)
+{
+    if (iSawIt(link))
+    {
+        const auto tier = ev.tier();
+        return tier == CollabEventTier::ConfirmedMultiSite || tier == CollabEventTier::RecoveredSupport || ev.ambiguous
+            ? ReportSection::ConfirmedWithMyEvidence : ReportSection::MyEvidenceOnly;
+    }
+    const CollabFieldAnswer field = fieldAnswer(link);
+    return field.known && field.inside ? ReportSection::InMyField : ReportSection::Other;
+}
+
+// What the partners answered about an event: their reports, and the checks they
+// did not replace by a report of their own. This station is not in it.
+struct PartnerResults
+{
+    QList<CollabReport> reports;
+    QList<CollabCheck> checks;
+    int supporting{0};
+    int negative{0};
+    int inconclusive{0};
+};
+
+PartnerResults partnerResults(const CollabEvent& ev, const QString& myStationId)
+{
+    PartnerResults out;
+    QSet<QString> reported;
+    for (const auto& r : ev.reports)
+    {
+        reported.insert(r.stationId);
+        if (r.stationId != myStationId) out.reports.append(r);
+    }
+    for (const auto& c : ev.checks)
+    {
+        if (c.stationId == myStationId || reported.contains(c.stationId)) continue;
+        out.checks.append(c);
+        if (c.result == QStringLiteral("supporting_signal")) ++out.supporting;
+        else if (c.result == QStringLiteral("checked_negative")) ++out.negative;
+        else ++out.inconclusive;
+    }
+    return out;
+}
+
+// The watch folder of a clip saved as <watch folder>/clips/<clip>, or empty.
+QString clipWatchFolder(const QString& clipFolder)
+{
+    const QDir clips = QFileInfo(clipFolder).dir();
+    return clips.dirName() == QStringLiteral("clips")
+        ? QDir::cleanPath(clips.absoluteFilePath(QStringLiteral(".."))) : QString{};
+}
+
+// One path of every clip, for a table cell.
+QString clipPaths(const CollabLocalEvidenceLink& link, QString CollabClipFiles::* path)
+{
+    QStringList out;
+    for (const auto& clip : link.clips)
+        if (!(clip.*path).isEmpty()) out.append(clip.*path);
+    return out.join(QStringLiteral("; "));
+}
+
+// Links to an event's local files that exist, or a note that there are none.
+QString evidenceLinksHtml(const CollabLocalEvidenceLink& link)
+{
+    QStringList links;
+    for (const auto& clip : link.clips)
+        links << fileLink(clip.worksheetPath, QStringLiteral("flash-1.html"))
+              << fileLink(clip.overviewPath, QStringLiteral("overview"))
+              << fileLink(clip.serPath, QStringLiteral("event.ser"));
+    links << fileLink(link.continuousSerPath, QStringLiteral("recording.ser"));
+    links.removeAll(QString{});
+    return links.isEmpty() ? QStringLiteral("<span class='muted'>No local clip</span>") : links.join(QStringLiteral(" · "));
+}
+
+QString unfinishedHtml(const QStringList& unfinished)
+{
+    if (unfinished.isEmpty()) return {};
+    return QStringLiteral("<div class='banner-sim'>This report was written before everything had finished. "
+        "Not included: %1.</div>").arg(htmlEsc(unfinished.join(QStringLiteral("; "))));
+}
+
 QJsonObject linkToJson(const CollabLocalEvidenceLink& l)
 {
-    return QJsonObject{
+    QJsonArray clips;
+    for (const auto& clip : l.clips)
+        clips.append(QJsonObject{
+            {QStringLiteral("clip_folder"), clip.folder},
+            {QStringLiteral("ser_path"), clip.serPath},
+            {QStringLiteral("worksheet_path"), clip.worksheetPath},
+            {QStringLiteral("overview_path"), clip.overviewPath},
+        });
+    QJsonObject out{
         {QStringLiteral("observation_id"), l.observationId},
         {QStringLiteral("event_id"), l.eventId},
         {QStringLiteral("mode"), l.mode},
@@ -203,20 +350,20 @@ QJsonObject linkToJson(const CollabLocalEvidenceLink& l)
         {QStringLiteral("longitude_deg"), l.lonDeg},
         {QStringLiteral("peak_sigma"), l.peakSigma},
         {QStringLiteral("watch_folder"), l.watchFolder},
-        {QStringLiteral("clip_folder"), l.clipFolder},
-        {QStringLiteral("ser_path"), l.serPath},
-        {QStringLiteral("worksheet_path"), l.worksheetPath},
-        {QStringLiteral("overview_path"), l.overviewPath},
+        {QStringLiteral("clips"), clips},
         {QStringLiteral("continuous_ser_path"), l.continuousSerPath},
-        {QStringLiteral("fov_checked"), l.fovChecked},
-        {QStringLiteral("in_my_fov"), l.inMyFov},
-        {QStringLiteral("predicted_x"), l.predictedX},
-        {QStringLiteral("predicted_y"), l.predictedY},
+        {QStringLiteral("in_my_fov"), fieldKey(l)},
         {QStringLiteral("my_contribution"), l.myContribution},
         {QStringLiteral("local_clock_note"), l.localClockNote},
         {QStringLiteral("simulated_or_playback"), l.simulatedOrPlayback},
         {QStringLiteral("source_summary"), l.sourceSummary},
     };
+    if (const auto pixel = fieldAnswer(l).pixel)
+    {
+        out.insert(QStringLiteral("predicted_x"), pixel->x());
+        out.insert(QStringLiteral("predicted_y"), pixel->y());
+    }
+    return out;
 }
 
 } // namespace
@@ -234,23 +381,29 @@ CollabSessionLogger::~CollabSessionLogger()
 bool CollabSessionLogger::startSession(const QString& sessionDir, const QJsonObject& header)
 {
     closeSession();
-    if (sessionDir.trimmed().isEmpty()) return false;
-    if (!QDir().mkpath(sessionDir)) return false;
+    // Forget the last watch first: when this one has no folder, its report must
+    // not overwrite the last one's.
+    sessionDir_.clear();
+    logFilePath_.clear();
+    lastReportPath_.clear();
+    byObsId_.clear();
+    byEventId_.clear();
+    savedLocalClips_.clear();
+    seenWatchFolders_.clear();
+    if (sessionDir.trimmed().isEmpty() || !QDir().mkpath(sessionDir)) return false;
 
     sessionDir_ = QDir(sessionDir).absolutePath();
     logFilePath_ = QDir(sessionDir_).filePath(
         mode_ == Mode::Host ? QStringLiteral("host_session.jsonl") : QStringLiteral("client_session.jsonl"));
     logFile_.setFileName(logFilePath_);
     if (!logFile_.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+    {
+        sessionDir_.clear();
+        logFilePath_.clear();
         return false;
+    }
 
     active_ = true;
-    lastReportPath_.clear();
-    byObsId_.clear();
-    eventToObsId_.clear();
-    byEventId_.clear();
-    savedLocalClips_.clear();
-    seenWatchFolders_.clear();
     if (!context_.watchFolder.isEmpty())
         seenWatchFolders_.append(QDir::cleanPath(context_.watchFolder));
 
@@ -279,11 +432,18 @@ QStringList CollabSessionLogger::linkedWatchFolders() const
         if (!f.isEmpty()) out.insert(QDir::cleanPath(f));
     if (!context_.watchFolder.isEmpty())
         out.insert(QDir::cleanPath(context_.watchFolder));
-    for (const auto& l : byEventId_)
-        if (!l.watchFolder.isEmpty()) out.insert(QDir::cleanPath(l.watchFolder));
-    for (const auto& l : byObsId_)
-        if (!l.watchFolder.isEmpty()) out.insert(QDir::cleanPath(l.watchFolder));
-    return out.values();
+    for (const auto* links : {&byEventId_, &byObsId_})
+    {
+        for (const auto& l : *links)
+        {
+            if (!l.watchFolder.isEmpty()) out.insert(QDir::cleanPath(l.watchFolder));
+            for (const auto& clip : l.clips)
+                if (const QString folder = clipWatchFolder(clip.folder); !folder.isEmpty()) out.insert(folder);
+        }
+    }
+    QStringList folders = out.values();
+    folders.sort();
+    return folders;
 }
 
 void CollabSessionLogger::appendRecord(const QString& kind, const QJsonObject& fields)
@@ -323,33 +483,73 @@ void CollabSessionLogger::updateLocalContext(const CollabLocalContext& ctx)
     }
 }
 
-void CollabSessionLogger::populateClipFiles(CollabLocalEvidenceLink& link, const QString& clipFolder) const
+CollabLocalEvidenceLink CollabSessionLogger::newLink() const
 {
-    if (clipFolder.isEmpty()) return;
-    const QDir dir(clipFolder);
-    link.clipFolder = dir.absolutePath();
-    if (link.watchFolder.isEmpty())
+    CollabLocalEvidenceLink link;
+    link.watchFolder = context_.watchFolder;
+    link.continuousSerPath = context_.activeContinuousSerPath;
+    link.localClockNote = context_.clockOffsetNote;
+    link.simulatedOrPlayback = context_.isPlaybackOrTestSource;
+    link.sourceSummary = context_.sourceName;
+    return link;
+}
+
+CollabLocalEvidenceLink& CollabSessionLogger::eventLink(const QString& eventId)
+{
+    if (!byEventId_.contains(eventId))
     {
-        // Expected layout: <watchFolder>/clips/<clipName>
-        const QDir clipsDir = QFileInfo(dir.absolutePath()).dir();
-        if (clipsDir.dirName() == QStringLiteral("clips"))
-            link.watchFolder = clipsDir.absoluteFilePath(QStringLiteral(".."));
-        link.watchFolder = QDir::cleanPath(link.watchFolder);
+        CollabLocalEvidenceLink link = newLink();
+        link.eventId = eventId;
+        link.mode = QStringLiteral("remote_only");
+        byEventId_.insert(eventId, link);
     }
-    const QString ser = dir.filePath(QStringLiteral("event.ser"));
-    if (QFileInfo::exists(ser)) link.serPath = ser;
-    const QString ws = dir.filePath(QStringLiteral("flash-1.html"));
-    if (QFileInfo::exists(ws)) link.worksheetPath = ws;
-    const QString ov = dir.filePath(QStringLiteral("00_overview.png"));
-    if (QFileInfo::exists(ov)) link.overviewPath = ov;
+    return byEventId_[eventId];
+}
+
+void CollabSessionLogger::addClip(CollabLocalEvidenceLink& link, const QString& clipFolder) const
+{
+    const QDir dir(clipFolder);
+    CollabClipFiles clip;
+    clip.folder = dir.absolutePath();
+    for (const auto& known : link.clips)
+        if (known.folder == clip.folder) return;
+    const auto existing = [&dir](const QString& name) {
+        const QString path = dir.filePath(name);
+        return QFileInfo::exists(path) ? path : QString{};
+    };
+    clip.serPath = existing(QStringLiteral("event.ser"));
+    clip.worksheetPath = existing(QStringLiteral("flash-1.html"));
+    clip.overviewPath = existing(QStringLiteral("00_overview.png"));
+    link.clips.append(clip);
+    if (link.watchFolder.isEmpty()) link.watchFolder = clipWatchFolder(clip.folder);
+}
+
+void CollabSessionLogger::addReportToEvent(const CollabLocalEvidenceLink& report)
+{
+    CollabLocalEvidenceLink& event = eventLink(report.eventId);
+    const CollabFieldAnswer field = event.field;
+    const QList<CollabClipFiles> clips = event.clips;
+    event = report;
+    event.field = field;
+    for (const auto& clip : clips) addClip(event, clip.folder);
+}
+
+void CollabSessionLogger::unlinkClip(const QString& clipFolder)
+{
+    const auto remove = [folder = QDir(clipFolder).absolutePath()](QMap<QString, CollabLocalEvidenceLink>& links) {
+        for (auto& link : links)
+            link.clips.removeIf([&folder](const CollabClipFiles& clip) { return clip.folder == folder; });
+    };
+    remove(byObsId_);
+    remove(byEventId_);
 }
 
 void CollabSessionLogger::recordOutgoingReport(const QString& observationId, const QString& mode,
     const QString& captureUtc, bool hasCoord, double latDeg, double lonDeg,
     double peakSigma, const QString& clipFolder)
 {
-    if (observationId.isEmpty()) return;
-    CollabLocalEvidenceLink link;
+    if (!active_ || observationId.isEmpty()) return;
+    CollabLocalEvidenceLink link = newLink();
     link.observationId = observationId;
     link.mode = mode;
     link.captureUtc = captureUtc;
@@ -357,31 +557,31 @@ void CollabSessionLogger::recordOutgoingReport(const QString& observationId, con
     link.latDeg = latDeg;
     link.lonDeg = lonDeg;
     link.peakSigma = peakSigma;
-    link.watchFolder = context_.watchFolder;
-    link.continuousSerPath = context_.activeContinuousSerPath;
     link.myContribution = QStringLiteral("reported");
-    link.localClockNote = context_.clockOffsetNote;
-    link.simulatedOrPlayback = context_.isPlaybackOrTestSource;
-    link.sourceSummary = context_.sourceName;
     if (!clipFolder.isEmpty())
     {
-        populateClipFiles(link, clipFolder);
+        // The report was solved from this clip, so it belongs to no other.
+        unlinkClip(clipFolder);
+        for (auto& saved : savedLocalClips_)
+            if (QDir(saved.folder) == QDir(clipFolder)) saved.linked = true;
+        addClip(link, clipFolder);
     }
-    else
+    else if (const QDateTime reported = parseIsoUtc(captureUtc); reported.isValid())
     {
-        // Check if clip already arrived just before the report ack.
-        const QDateTime repDt = parseIsoUtc(captureUtc);
-        if (repDt.isValid())
+        // The clip can be saved before its report is made.
+        SavedClip* nearest = nullptr;
+        qint64 nearestMs = kClipMatchMs + 1;
+        for (auto& saved : savedLocalClips_)
         {
-            for (const auto& sc : savedLocalClips_)
-            {
-                const QDateTime clipDt = parseIsoUtc(sc.second);
-                if (clipDt.isValid() && std::abs(repDt.msecsTo(clipDt)) <= 2500)
-                {
-                    populateClipFiles(link, sc.first);
-                    break;
-                }
-            }
+            const QDateTime clipTime = parseIsoUtc(saved.captureUtc);
+            if (saved.linked || !clipTime.isValid()) continue;
+            const qint64 apart = std::abs(reported.msecsTo(clipTime));
+            if (apart < nearestMs) { nearest = &saved; nearestMs = apart; }
+        }
+        if (nearest)
+        {
+            nearest->linked = true;
+            addClip(link, nearest->folder);
         }
     }
     byObsId_.insert(observationId, link);
@@ -391,13 +591,11 @@ void CollabSessionLogger::recordOutgoingReport(const QString& observationId, con
 void CollabSessionLogger::recordReportAck(const QString& observationId, const QString& eventId,
     bool ambiguous, const QStringList& relatedEventIds)
 {
-    if (eventId.isEmpty()) return;
-    if (byObsId_.contains(observationId))
+    if (!active_ || eventId.isEmpty()) return;
+    if (const auto report = byObsId_.find(observationId); report != byObsId_.end())
     {
-        CollabLocalEvidenceLink& link = byObsId_[observationId];
-        link.eventId = eventId;
-        eventToObsId_.insert(eventId, observationId);
-        byEventId_.insert(eventId, link);
+        report->eventId = eventId;
+        addReportToEvent(*report);
     }
     appendRecord(QStringLiteral("local_report_acked"), QJsonObject{
         {QStringLiteral("observation_id"), observationId},
@@ -408,63 +606,54 @@ void CollabSessionLogger::recordReportAck(const QString& observationId, const QS
     (void)writeEvidenceIndex();
 }
 
-void CollabSessionLogger::recordLocalClipSaved(const QString& clipFolder, const QString& captureUtcIso)
+void CollabSessionLogger::recordLocalClipSaved(const QString& clipFolder, const QString& captureUtcIso,
+    const QString& eventId)
 {
-    if (clipFolder.isEmpty()) return;
-    savedLocalClips_.append({clipFolder, captureUtcIso});
-    while (savedLocalClips_.size() > 64) savedLocalClips_.removeFirst();
-
-    const QDateTime clipDt = parseIsoUtc(captureUtcIso);
-    bool bound = false;
-    QString boundEventId;
-    if (clipDt.isValid())
+    if (!active_ || clipFolder.isEmpty()) return;
+    QString linkedEventId = eventId;
+    bool linked = false;
+    if (!eventId.isEmpty())
     {
-        for (auto it = byObsId_.begin(); it != byObsId_.end(); ++it)
+        addClip(eventLink(eventId), clipFolder);
+        linked = true;
+    }
+    else if (const QDateTime clipTime = parseIsoUtc(captureUtcIso); clipTime.isValid())
+    {
+        CollabLocalEvidenceLink* nearest = nullptr;
+        qint64 nearestMs = kClipMatchMs + 1;
+        for (auto& report : byObsId_)
         {
-            if (!it.value().clipFolder.isEmpty()) continue;
-            const QDateTime repDt = parseIsoUtc(it.value().captureUtc);
-            if (repDt.isValid() && std::abs(repDt.msecsTo(clipDt)) <= 2500)
-            {
-                populateClipFiles(it.value(), clipFolder);
-                if (!it.value().eventId.isEmpty())
-                {
-                    byEventId_.insert(it.value().eventId, it.value());
-                    boundEventId = it.value().eventId;
-                }
-                bound = true;
-                break;
-            }
+            const QDateTime reported = parseIsoUtc(report.captureUtc);
+            if (!report.clips.isEmpty() || !reported.isValid()) continue;
+            const qint64 apart = std::abs(reported.msecsTo(clipTime));
+            if (apart < nearestMs) { nearest = &report; nearestMs = apart; }
+        }
+        if (nearest)
+        {
+            addClip(*nearest, clipFolder);
+            linkedEventId = nearest->eventId;
+            if (!linkedEventId.isEmpty()) addReportToEvent(*nearest);
+            linked = true;
         }
     }
+    savedLocalClips_.append({clipFolder, captureUtcIso, linked});
+    while (savedLocalClips_.size() > 64) savedLocalClips_.removeFirst();
     appendRecord(QStringLiteral("local_clip_saved"), QJsonObject{
         {QStringLiteral("clip_folder"), clipFolder},
         {QStringLiteral("capture_utc"), captureUtcIso},
-        {QStringLiteral("bound_event_id"), boundEventId},
-        {QStringLiteral("bound"), bound},
+        {QStringLiteral("bound_event_id"), linkedEventId},
+        {QStringLiteral("bound"), linked},
     });
-    if (bound) (void)writeEvidenceIndex();
+    if (linked) (void)writeEvidenceIndex();
 }
 
-void CollabSessionLogger::recordCheckSent(const QString& eventId, const QString& result,
+void CollabSessionLogger::recordCheckResult(const QString& eventId, const QString& result,
     double peakSigma, double limitSigma, double controlMaxSigma)
 {
-    if (eventId.isEmpty()) return;
-    if (!byEventId_.contains(eventId))
-    {
-        CollabLocalEvidenceLink link;
-        link.eventId = eventId;
-        link.mode = QStringLiteral("remote_only");
-        link.watchFolder = context_.watchFolder;
-        link.continuousSerPath = context_.activeContinuousSerPath;
-        link.localClockNote = context_.clockOffsetNote;
-        link.simulatedOrPlayback = context_.isPlaybackOrTestSource;
-        link.sourceSummary = context_.sourceName;
-        byEventId_.insert(eventId, link);
-    }
-    CollabLocalEvidenceLink& link = byEventId_[eventId];
-    if (link.myContribution != QStringLiteral("reported"))
-        link.myContribution = result;
-    appendRecord(QStringLiteral("local_check_sent"), QJsonObject{
+    if (!active_ || eventId.isEmpty()) return;
+    CollabLocalEvidenceLink& link = eventLink(eventId);
+    if (!isReported(link)) link.myContribution = result;
+    appendRecord(QStringLiteral("local_check_finished"), QJsonObject{
         {QStringLiteral("event_id"), eventId},
         {QStringLiteral("result"), result},
         {QStringLiteral("peak_sigma"), peakSigma},
@@ -475,28 +664,14 @@ void CollabSessionLogger::recordCheckSent(const QString& eventId, const QString&
 }
 
 void CollabSessionLogger::syncEventsFromSnapshot(const CollabSnapshot& snap, const QString& myStationId,
-    const std::function<std::optional<QPointF>(double lonDeg, double latDeg)>& projectFov,
-    int frameW, int frameH)
+    const FieldOf& fieldOf)
 {
     if (!active_) return;
     bool dirty = false;
     for (const auto& ev : snap.events)
     {
-        if (!byEventId_.contains(ev.eventId))
-        {
-            CollabLocalEvidenceLink link;
-            link.eventId = ev.eventId;
-            link.mode = QStringLiteral("remote_only");
-            link.watchFolder = context_.watchFolder;
-            link.continuousSerPath = context_.activeContinuousSerPath;
-            link.localClockNote = context_.clockOffsetNote;
-            link.simulatedOrPlayback = context_.isPlaybackOrTestSource;
-            link.sourceSummary = context_.sourceName;
-            link.myContribution = QStringLiteral("none");
-            byEventId_.insert(ev.eventId, link);
-            dirty = true;
-        }
-        CollabLocalEvidenceLink& link = byEventId_[ev.eventId];
+        if (!byEventId_.contains(ev.eventId)) dirty = true;
+        CollabLocalEvidenceLink& link = eventLink(ev.eventId);
         if (!ev.reports.isEmpty())
         {
             if (link.captureUtc.isEmpty()) link.captureUtc = ev.reports.first().captureUtc;
@@ -511,47 +686,38 @@ void CollabSessionLogger::syncEventsFromSnapshot(const CollabSnapshot& snap, con
         }
         for (const auto& r : ev.reports)
         {
-            if (!myStationId.isEmpty() && r.stationId == myStationId)
+            if (myStationId.isEmpty() || r.stationId != myStationId || !link.observationId.isEmpty()) continue;
+            if (const auto report = byObsId_.find(r.observationId); report != byObsId_.end())
             {
-                link.myContribution = QStringLiteral("reported");
-                if (link.observationId.isEmpty()) link.observationId = r.observationId;
-                if (byObsId_.contains(r.observationId) && link.clipFolder.isEmpty() && !byObsId_[r.observationId].clipFolder.isEmpty())
-                {
-                    populateClipFiles(link, byObsId_[r.observationId].clipFolder);
-                    dirty = true;
-                }
+                // The server has the report, but its answer never arrived.
+                report->eventId = ev.eventId;
+                addReportToEvent(*report);
             }
+            else
+            {
+                link.observationId = r.observationId;
+                link.myContribution = QStringLiteral("reported");
+            }
+            dirty = true;
         }
         if (link.myContribution == QStringLiteral("none") && !myStationId.isEmpty() && ev.checks.contains(myStationId))
         {
             link.myContribution = ev.checks.value(myStationId).result;
             dirty = true;
         }
-        if (link.continuousSerPath.isEmpty() && !context_.activeContinuousSerPath.isEmpty())
+        if (!link.field.known && link.hasCoord && fieldOf)
         {
-            link.continuousSerPath = context_.activeContinuousSerPath;
-            dirty = true;
-        }
-        // Check FOV coverage once when lunar coordinates are locked.
-        if (!link.fovChecked && link.hasCoord && projectFov && frameW > 0 && frameH > 0)
-        {
-            link.fovChecked = true;
-            const auto pt = projectFov(link.lonDeg, link.latDeg);
-            if (pt && pt->x() >= 0.0 && pt->x() < frameW && pt->y() >= 0.0 && pt->y() < frameH)
-            {
-                link.inMyFov = true;
-                link.predictedX = pt->x();
-                link.predictedY = pt->y();
-            }
-            else
-            {
-                link.inMyFov = false;
-            }
-            dirty = true;
+            link.field = fieldOf(link.captureUtc, link.lonDeg, link.latDeg);
+            dirty = dirty || link.field.known;
         }
     }
     if (dirty)
         (void)writeEvidenceIndex();
+}
+
+QString CollabSessionLogger::fieldText(const QString& eventId) const
+{
+    return fieldLabel(byEventId_.value(eventId));
 }
 
 bool CollabSessionLogger::writeAtomicFile(const QString& path, const QByteArray& bytes, QString* errorOut) const
@@ -596,9 +762,7 @@ bool CollabSessionLogger::writeEvidenceIndex(QString* errorOut) const
         QJsonDocument(root).toJson(QJsonDocument::Indented), errorOut);
 }
 
-QString CollabSessionLogger::writeHostReport(const CollabSnapshot& snap,
-    const QJsonObject& serverExportJson, const QByteArray& mapPngB64,
-    bool hasSimulatedNodes, QString& error)
+QString CollabSessionLogger::writeHostReport(const CollabWatchRecord& watch, QString& error)
 {
     if (sessionDir_.isEmpty())
     {
@@ -609,6 +773,7 @@ QString CollabSessionLogger::writeHostReport(const CollabSnapshot& snap,
     QDir().mkpath(dir.absolutePath());
 
     // Sort events by priority tier, then earliest timestamp.
+    const CollabSnapshot& snap = watch.snapshot;
     QList<CollabEvent> events = snap.events;
     std::sort(events.begin(), events.end(), [](const CollabEvent& a, const CollabEvent& b) {
         const int ra = tierSortRank(a);
@@ -638,7 +803,8 @@ QString CollabSessionLogger::writeHostReport(const CollabSnapshot& snap,
         {QStringLiteral("group_id"), snap.group.groupId},
         {QStringLiteral("group_name"), snap.group.name},
         {QStringLiteral("closed"), snap.group.closed},
-        {QStringLiteral("has_simulated_nodes"), hasSimulatedNodes},
+        {QStringLiteral("has_simulated_nodes"), watch.hasSimulatedNodes},
+        {QStringLiteral("unfinished"), QJsonArray::fromStringList(watch.unfinished)},
         {QStringLiteral("stations"), snap.roster.size()},
         {QStringLiteral("distinct_sites"), sites.size()},
         {QStringLiteral("counts"), QJsonObject{
@@ -651,8 +817,8 @@ QString CollabSessionLogger::writeHostReport(const CollabSnapshot& snap,
             {QStringLiteral("checked_negative"), nNeg},
         }},
     };
-    if (!serverExportJson.isEmpty())
-        summary.insert(QStringLiteral("server_export"), serverExportJson);
+    if (!watch.serverExport.isEmpty())
+        summary.insert(QStringLiteral("server_export"), watch.serverExport);
     if (!writeAtomicFile(dir.filePath(QStringLiteral("group_summary.json")),
             QJsonDocument(summary).toJson(QJsonDocument::Indented), &error))
         return {};
@@ -703,7 +869,7 @@ QString CollabSessionLogger::writeHostReport(const CollabSnapshot& snap,
 
     // Extract unpruned server timeline per event when present.
     QMap<QString, QJsonArray> timelineByEvent;
-    const QJsonArray allTimeline = serverExportJson.value(QStringLiteral("timeline")).toArray();
+    const QJsonArray allTimeline = watch.serverExport.value(QStringLiteral("timeline")).toArray();
     for (const QJsonValue& tv : allTimeline)
     {
         const QJsonObject obj = tv.toObject();
@@ -721,7 +887,8 @@ QString CollabSessionLogger::writeHostReport(const CollabSnapshot& snap,
     html += QStringLiteral("<p class='sub'>Group <b>%1</b> (<span class='mono'>%2</span>) · %3 stations across %4 sites · Generated %5</p>")
         .arg(htmlEsc(snap.group.name), htmlEsc(snap.group.groupId))
         .arg(snap.roster.size()).arg(sites.size()).arg(htmlEsc(nowUtcIso()));
-    if (hasSimulatedNodes)
+    html += unfinishedHtml(watch.unfinished);
+    if (watch.hasSimulatedNodes)
     {
         html += QStringLiteral("<div class='banner-sim'>SIMULATED / TEST SESSION — One or more local SeleneWatchTestNode simulators participated in this group. Do not treat simulated detections as real lunar impacts.</div>");
     }
@@ -734,11 +901,11 @@ QString CollabSessionLogger::writeHostReport(const CollabSnapshot& snap,
         "<div class='stat'><span>Checked Negative</span><b>%6</b></div>"
         "</div>").arg(nConf).arg(nRec).arg(nAmb).arg(nColoc).arg(nSingle).arg(nNeg);
 
-    if (!mapPngB64.isEmpty())
+    if (!watch.mapPngB64.isEmpty())
     {
         html += QStringLiteral("<div class='mapWrap'><img alt='Collaborative lunar event map' src='data:image/png;base64,%1'>"
-            "<div class='muted'>Live lunar map snapshot at report generation time.</div></div>")
-            .arg(QString::fromLatin1(mapPngB64));
+            "<div class='muted'>The lunar map when the group watch ended.</div></div>")
+            .arg(QString::fromLatin1(watch.mapPngB64));
     }
 
     html += QStringLiteral("<h2>Downloads &amp; Logs</h2><div class='card'>%1 · %2 · %3 · %4</div>")
@@ -847,12 +1014,12 @@ QString CollabSessionLogger::writeHostReport(const CollabSnapshot& snap,
     return htmlPath;
 }
 
-bool CollabSessionLogger::writeWatchFolderSummary(const QString& watchFolder, const CollabSnapshot& snap,
-    const QString& myStationId, const QString& myNickname, const QString& mySiteGroup,
-    CollabRole myRole, bool hasSimulatedNodes, QString* errorOut) const
+bool CollabSessionLogger::writeWatchFolderSummary(const QString& watchFolder, const CollabWatchRecord& watch,
+    QString* errorOut) const
 {
     if (watchFolder.isEmpty() || !QDir(watchFolder).exists()) return true;
     const QString cleanWatch = QDir::cleanPath(watchFolder);
+    const CollabSnapshot& snap = watch.snapshot;
 
     int nConf = 0, nRec = 0, nAmb = 0, nColoc = 0, nSingle = 0, nNeg = 0;
     int myReports = 0, myChecks = 0, inFovMissed = 0;
@@ -867,23 +1034,24 @@ bool CollabSessionLogger::writeWatchFolderSummary(const QString& watchFolder, co
         else if (tk == QStringLiteral("checked_negative")) ++nNeg;
         else ++nSingle;
         const auto link = byEventId_.value(ev.eventId);
-        if (link.myContribution == QStringLiteral("reported")) ++myReports;
-        else if (link.myContribution != QStringLiteral("none") && !link.myContribution.isEmpty()) ++myChecks;
-        else if (link.fovChecked && link.inMyFov) ++inFovMissed;
+        if (isReported(link)) ++myReports;
+        else if (link.myContribution != QStringLiteral("none")) ++myChecks;
+        if (reportSection(ev, link) == ReportSection::InMyField) ++inFovMissed;
 
-        if (!link.clipFolder.isEmpty() && QDir::cleanPath(link.watchFolder) == cleanWatch)
+        for (const auto& clip : link.clips)
         {
+            if (clipWatchFolder(clip.folder) != cleanWatch) continue;
             QStringList stationLabels;
             for (const auto& r : ev.reports)
                 stationLabels.append(QStringLiteral("%1 (%2)").arg(r.nickname, r.siteGroup));
             clipArr.append(QJsonObject{
-                {QStringLiteral("clip_name"), QFileInfo(link.clipFolder).fileName()},
-                {QStringLiteral("clip_folder"), link.clipFolder},
+                {QStringLiteral("clip_name"), QFileInfo(clip.folder).fileName()},
+                {QStringLiteral("clip_folder"), clip.folder},
                 {QStringLiteral("event_id"), ev.eventId},
                 {QStringLiteral("tier"), tk},
                 {QStringLiteral("tier_label"), ev.tierLabel()},
                 {QStringLiteral("stations"), stationLabels.join(QStringLiteral(", "))},
-                {QStringLiteral("worksheet_path"), link.worksheetPath},
+                {QStringLiteral("worksheet_path"), clip.worksheetPath},
             });
         }
     }
@@ -893,14 +1061,14 @@ bool CollabSessionLogger::writeWatchFolderSummary(const QString& watchFolder, co
         {QStringLiteral("updated_utc"), nowUtcIso()},
         {QStringLiteral("group_id"), snap.group.groupId},
         {QStringLiteral("group_name"), snap.group.name},
-        {QStringLiteral("station_id"), myStationId},
-        {QStringLiteral("nickname"), myNickname},
-        {QStringLiteral("site_group"), mySiteGroup},
-        {QStringLiteral("role"), collabRoleToString(myRole)},
+        {QStringLiteral("station_id"), watch.stationId},
+        {QStringLiteral("nickname"), watch.nickname},
+        {QStringLiteral("site_group"), watch.siteGroup},
+        {QStringLiteral("role"), collabRoleToString(watch.role)},
         {QStringLiteral("client_report_path"), QDir(sessionDir_).filePath(QStringLiteral("client_report.html"))},
         {QStringLiteral("client_log_dir"), sessionDir_},
         {QStringLiteral("simulated_or_playback"), context_.isPlaybackOrTestSource},
-        {QStringLiteral("has_simulated_nodes"), hasSimulatedNodes},
+        {QStringLiteral("has_simulated_nodes"), watch.hasSimulatedNodes},
         {QStringLiteral("source_summary"), context_.sourceName},
         {QStringLiteral("counts"), QJsonObject{
             {QStringLiteral("confirmed_multi_site"), nConf},
@@ -919,9 +1087,7 @@ bool CollabSessionLogger::writeWatchFolderSummary(const QString& watchFolder, co
         QJsonDocument(summary).toJson(QJsonDocument::Indented), errorOut);
 }
 
-QString CollabSessionLogger::writeClientReport(const CollabSnapshot& snap, const QString& myStationId,
-    const QString& myNickname, const QString& mySiteGroup, CollabRole myRole,
-    const QByteArray& mapPngB64, bool hasSimulatedNodes,
+QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
     QStringList* updatedWatchFoldersOut, QString& error)
 {
     if (sessionDir_.isEmpty())
@@ -933,79 +1099,51 @@ QString CollabSessionLogger::writeClientReport(const CollabSnapshot& snap, const
     QDir().mkpath(dir.absolutePath());
     if (!writeEvidenceIndex(&error)) return {};
 
-    // Bucket events for actionable observer review.
-    QList<CollabEvent> confirmedMine, inFovMissed, mineSoloOrColoc, outsideOrOther;
+    const CollabSnapshot& snap = watch.snapshot;
+    QMap<ReportSection, QList<CollabEvent>> sections;
     for (const auto& ev : snap.events)
-    {
-        const auto link = byEventId_.value(ev.eventId);
-        const bool iReported = (link.myContribution == QStringLiteral("reported"));
-        const bool iChecked = (link.myContribution != QStringLiteral("none") && !link.myContribution.isEmpty() && !iReported);
-        const auto tier = ev.tier();
-        if ((iReported || iChecked) && (tier == CollabEventTier::ConfirmedMultiSite
-                || tier == CollabEventTier::RecoveredSupport || ev.ambiguous))
-        {
-            confirmedMine.append(ev);
-        }
-        else if (!iReported && !iChecked && link.fovChecked && link.inMyFov)
-        {
-            inFovMissed.append(ev);
-        }
-        else if (iReported || iChecked)
-        {
-            mineSoloOrColoc.append(ev);
-        }
-        else
-        {
-            outsideOrOther.append(ev);
-        }
-    }
+        sections[reportSection(ev, byEventId_.value(ev.eventId))].append(ev);
+    // Reports that this station made and the group never received: a flash
+    // solved after the group was closed, or while the connection was lost.
+    QList<CollabLocalEvidenceLink> notReceived;
+    for (const auto& report : byObsId_)
+        if (report.eventId.isEmpty()) notReceived.append(report);
 
     QByteArray csv = "event_id,bucket,tier,capture_utc,lat_deg,lon_deg,my_contribution,in_my_fov,predicted_x,predicted_y,other_reports,supporting_checks,negative_checks,inconclusive_checks,feedback_summary,clip_folder,worksheet_path,ser_path,continuous_ser_path\n";
-    auto appendBucketCsv = [&](const QList<CollabEvent>& list, const QString& bucket) {
-        for (const auto& ev : list)
-        {
-            const auto l = byEventId_.value(ev.eventId);
-            int otherRep = 0;
-            QStringList fbParts;
-            for (const auto& r : ev.reports)
-            {
-                if (myStationId.isEmpty() || r.stationId != myStationId)
-                {
-                    ++otherRep;
-                    fbParts.append(QStringLiteral("report:%1(%2,%3s)")
-                        .arg(r.nickname, r.siteGroup).arg(r.peakSigma, 0, 'f', 1));
-                }
-            }
-            for (const auto& c : ev.checks)
-            {
-                if (myStationId.isEmpty() || c.stationId != myStationId)
-                {
-                    fbParts.append(QStringLiteral("check:%1=%2(%3s)")
-                        .arg(c.nickname, c.result).arg(c.peakSigma, 0, 'f', 1));
-                }
-            }
-            csv += QStringLiteral("%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19\n")
-                .arg(csvEsc(ev.eventId), csvEsc(bucket), csvEsc(tierKeyString(ev)),
-                     csvEsc(l.captureUtc),
-                     l.hasCoord ? QString::number(l.latDeg, 'f', 4) : QString(),
-                     l.hasCoord ? QString::number(l.lonDeg, 'f', 4) : QString(),
-                     csvEsc(l.myContribution),
-                     l.fovChecked ? (l.inMyFov ? QStringLiteral("yes") : QStringLiteral("no")) : QStringLiteral("unknown"),
-                     l.inMyFov ? QString::number(l.predictedX, 'f', 1) : QString(),
-                     l.inMyFov ? QString::number(l.predictedY, 'f', 1) : QString())
-                .arg(otherRep)
-                .arg(ev.effectivePositiveChecks())
-                .arg(ev.effectiveNegativeChecks())
-                .arg(ev.effectiveInconclusiveChecks())
-                .arg(csvEsc(fbParts.join(QStringLiteral("; "))),
-                     csvEsc(l.clipFolder), csvEsc(l.worksheetPath), csvEsc(l.serPath), csvEsc(l.continuousSerPath))
-                .toUtf8();
-        }
+    const auto appendCsv = [&csv](const QString& bucket, const QString& tier, const CollabLocalEvidenceLink& l,
+        const PartnerResults& partners) {
+        QStringList feedback;
+        for (const auto& r : partners.reports)
+            feedback.append(QStringLiteral("report:%1(%2,%3s)").arg(r.nickname, r.siteGroup).arg(r.peakSigma, 0, 'f', 1));
+        for (const auto& c : partners.checks)
+            feedback.append(QStringLiteral("check:%1=%2(%3s)").arg(c.nickname, c.result).arg(c.peakSigma, 0, 'f', 1));
+        const auto pixel = fieldAnswer(l).pixel;
+        const QStringList cells{
+            l.eventId, bucket, tier, l.captureUtc,
+            l.hasCoord ? QString::number(l.latDeg, 'f', 4) : QString(),
+            l.hasCoord ? QString::number(l.lonDeg, 'f', 4) : QString(),
+            l.myContribution, fieldKey(l),
+            pixel ? QString::number(pixel->x(), 'f', 1) : QString(),
+            pixel ? QString::number(pixel->y(), 'f', 1) : QString(),
+            QString::number(partners.reports.size()), QString::number(partners.supporting),
+            QString::number(partners.negative), QString::number(partners.inconclusive),
+            feedback.join(QStringLiteral("; ")),
+            clipPaths(l, &CollabClipFiles::folder), clipPaths(l, &CollabClipFiles::worksheetPath),
+            clipPaths(l, &CollabClipFiles::serPath), l.continuousSerPath,
+        };
+        QStringList escaped;
+        for (const QString& cell : cells) escaped.append(csvEsc(cell));
+        csv += escaped.join(QLatin1Char(',')).toUtf8() + '\n';
     };
-    appendBucketCsv(confirmedMine, QStringLiteral("confirmed_with_my_evidence"));
-    appendBucketCsv(inFovMissed, QStringLiteral("in_my_fov_inspect_manually"));
-    appendBucketCsv(mineSoloOrColoc, QStringLiteral("my_single_or_colocated"));
-    appendBucketCsv(outsideOrOther, QStringLiteral("outside_fov_or_offline"));
+    const auto appendSectionCsv = [&](ReportSection section, const QString& bucket) {
+        for (const auto& ev : sections.value(section))
+            appendCsv(bucket, tierKeyString(ev), byEventId_.value(ev.eventId), partnerResults(ev, watch.stationId));
+    };
+    appendSectionCsv(ReportSection::ConfirmedWithMyEvidence, QStringLiteral("confirmed_with_my_evidence"));
+    appendSectionCsv(ReportSection::InMyField, QStringLiteral("in_my_fov_inspect_manually"));
+    appendSectionCsv(ReportSection::MyEvidenceOnly, QStringLiteral("my_single_or_colocated"));
+    appendSectionCsv(ReportSection::Other, QStringLiteral("outside_fov_or_offline"));
+    for (const auto& report : notReceived) appendCsv(QStringLiteral("not_received_by_group"), {}, report, {});
     if (!writeAtomicFile(dir.filePath(QStringLiteral("my_evidence.csv")), csv, &error)) return {};
 
     QString html;
@@ -1016,15 +1154,16 @@ QString CollabSessionLogger::writeClientReport(const CollabSnapshot& snap, const
     html += QStringLiteral("<h1>My Collaborative Watch &amp; Evidence Report</h1>");
     html += QStringLiteral("<p class='sub'>Group <b>%1</b> (<span class='mono'>%2</span>) · Station <b>%3</b> (%4, %5, %6) · Generated %7</p>")
         .arg(htmlEsc(snap.group.name), htmlEsc(snap.group.groupId),
-             htmlEsc(myNickname), htmlEsc(myStationId), htmlEsc(mySiteGroup),
-             htmlEsc(collabRoleToString(myRole)), htmlEsc(nowUtcIso()));
+             htmlEsc(watch.nickname), htmlEsc(watch.stationId), htmlEsc(watch.siteGroup),
+             htmlEsc(collabRoleToString(watch.role)), htmlEsc(nowUtcIso()));
+    html += unfinishedHtml(watch.unfinished);
 
-    if (hasSimulatedNodes || context_.isPlaybackOrTestSource)
+    if (watch.hasSimulatedNodes || context_.isPlaybackOrTestSource)
     {
         QString reason;
-        if (hasSimulatedNodes && context_.isPlaybackOrTestSource)
+        if (watch.hasSimulatedNodes && context_.isPlaybackOrTestSource)
             reason = QStringLiteral("Simulated test nodes participated and this client used a playback / test source.");
-        else if (hasSimulatedNodes)
+        else if (watch.hasSimulatedNodes)
             reason = QStringLiteral("One or more local SeleneWatchTestNode simulators participated in this group.");
         else
             reason = QStringLiteral("This client used a playback / test video source (%1).").arg(context_.sourceName);
@@ -1036,89 +1175,92 @@ QString CollabSessionLogger::writeClientReport(const CollabSnapshot& snap, const
         "<div class='stat'><span>In My FOV (Inspect)</span><b>%2</b></div>"
         "<div class='stat'><span>My Single / Co-located</span><b>%3</b></div>"
         "<div class='stat'><span>Outside FOV / Other</span><b>%4</b></div>"
-        "</div>").arg(confirmedMine.size()).arg(inFovMissed.size())
-                 .arg(mineSoloOrColoc.size()).arg(outsideOrOther.size());
+        "</div>").arg(sections.value(ReportSection::ConfirmedWithMyEvidence).size())
+                 .arg(sections.value(ReportSection::InMyField).size())
+                 .arg(sections.value(ReportSection::MyEvidenceOnly).size())
+                 .arg(sections.value(ReportSection::Other).size());
 
+    QStringList watchFolders;
+    for (const QString& folder : linkedWatchFolders()) watchFolders.append(QDir::toNativeSeparators(folder));
     html += QStringLiteral("<div class='card'><h3>Local Observing Context (Private — Never Uploaded)</h3>"
-        "<p class='muted'>Source: %1 · Camera: %2<br>Clock check: %3<br>Lunar coordinates: %4<br>Watch folder: %5</p>"
+        "<p class='muted'>Source: %1 · Camera: %2<br>Clock check: %3<br>Lunar coordinates: %4<br>Watch folders: %5</p>"
         "<p class='muted'>Downloads: %6 · %7 · %8</p></div>")
         .arg(htmlEsc(context_.sourceName.isEmpty() ? QStringLiteral("unknown") : context_.sourceName),
              htmlEsc(context_.cameraSummary.isEmpty() ? QStringLiteral("—") : context_.cameraSummary),
              htmlEsc(context_.clockOffsetNote.isEmpty() ? QStringLiteral("not recorded") : context_.clockOffsetNote),
              htmlEsc(context_.lunarCoordsLocked ? context_.lunarCoordsSummary : QStringLiteral("not locked")),
-             htmlEsc(context_.watchFolder.isEmpty() ? QStringLiteral("none active") : context_.watchFolder),
+             htmlEsc(watchFolders.isEmpty() ? QStringLiteral("none") : watchFolders.join(QStringLiteral(" · "))),
              fileLink(dir.filePath(QStringLiteral("my_evidence.csv")), QStringLiteral("my_evidence.csv")),
              fileLink(dir.filePath(QStringLiteral("evidence_index.json")), QStringLiteral("evidence_index.json")),
              fileLink(logFilePath_, QStringLiteral("client_session.jsonl")));
 
-    if (!mapPngB64.isEmpty())
+    if (!watch.mapPngB64.isEmpty())
     {
         html += QStringLiteral("<div class='mapWrap'><img alt='Collaborative lunar event map' src='data:image/png;base64,%1'>"
-            "<div class='muted'>Live lunar map snapshot at report generation time.</div></div>")
-            .arg(QString::fromLatin1(mapPngB64));
+            "<div class='muted'>The lunar map when the group watch ended.</div></div>")
+            .arg(QString::fromLatin1(watch.mapPngB64));
     }
 
-    auto renderBucket = [&](const QString& title, const QString& hint, const QList<CollabEvent>& list, bool showFovHint) {
+    const auto renderSection = [&](const QString& title, const QString& hint, ReportSection section) {
+        const QList<CollabEvent> list = sections.value(section);
         html += QStringLiteral("<h2>%1 (%2)</h2><p class='muted'>%3</p>").arg(htmlEsc(title)).arg(list.size()).arg(htmlEsc(hint));
         if (list.isEmpty())
         {
             html += QStringLiteral("<div class='card muted'>None.</div>");
             return;
         }
-        html += QStringLiteral("<div class='card'><table><tr><th>Event</th><th>Verdict</th><th>UTC</th><th>Coords</th><th>My Role</th><th>Stations</th><th>Local Evidence / Hint</th></tr>");
+        html += QStringLiteral("<div class='card'><table><tr><th>Event</th><th>Verdict</th><th>UTC</th><th>Coords</th><th>What I did</th><th>My field (expected pixel)</th><th>Stations that reported it</th><th>Local Evidence</th></tr>");
         for (const auto& ev : list)
         {
             const auto l = byEventId_.value(ev.eventId);
             QStringList stNames;
             for (const auto& r : ev.reports)
                 stNames.append(QStringLiteral("%1 (%2)").arg(r.nickname, r.siteGroup));
-            QStringList links;
-            if (!l.worksheetPath.isEmpty()) links.append(fileLink(l.worksheetPath, QStringLiteral("flash-1.html")));
-            if (!l.overviewPath.isEmpty()) links.append(fileLink(l.overviewPath, QStringLiteral("overview")));
-            if (!l.serPath.isEmpty()) links.append(fileLink(l.serPath, QStringLiteral("event.ser")));
-            if (!l.continuousSerPath.isEmpty()) links.append(fileLink(l.continuousSerPath, QStringLiteral("recording.ser")));
-            if (showFovHint && l.inMyFov)
-                links.prepend(QStringLiteral("<b>Predicted pixel (%1, %2)</b>")
-                    .arg(l.predictedX, 0, 'f', 0).arg(l.predictedY, 0, 'f', 0));
-            const QString evLinks = links.isEmpty() ? QStringLiteral("<span class='muted'>No local clip bound</span>") : links.join(QStringLiteral(" · "));
             html += QStringLiteral("<tr><td class='mono'>EV-%1</td><td><span class='badge' style='background:%2'>%3</span></td>"
-                "<td class='mono'>%4</td><td>%5</td><td>%6</td><td>%7</td><td>%8</td></tr>")
+                "<td class='mono'>%4</td><td>%5</td><td>%6</td><td>%7</td><td>%8</td><td>%9</td></tr>")
                 .arg(htmlEsc(ev.eventId), tierBadgeColor(ev), htmlEsc(ev.tierLabel()),
                      htmlEsc(l.captureUtc),
                      l.hasCoord ? htmlEsc(formatLatLon(l.latDeg, l.lonDeg)) : QStringLiteral("—"),
-                     htmlEsc(l.myContribution),
+                     htmlEsc(myRoleText(l)), htmlEsc(fieldLabel(l)),
                      htmlEsc(stNames.join(QStringLiteral(", "))),
-                     evLinks);
+                     evidenceLinksHtml(l));
         }
         html += QStringLiteral("</table></div>");
     };
 
-    renderBucket(QStringLiteral("1. Confirmed / Corroborated Hits With My Evidence"),
-        QStringLiteral("Multi-site confirmations, faint recoveries, or ambiguous proximity events where you contributed a report or check."),
-        confirmedMine, false);
-    renderBucket(QStringLiteral("2. Group Hits Inside My FOV — Inspect Manually"),
-        QStringLiteral("Events reported by other stations that fell inside your locked lunar FOV where no local trigger fired. Check the predicted pixel around that UTC."),
-        inFovMissed, true);
-    renderBucket(QStringLiteral("3. My Single-Site & Co-Located Detections"),
-        QStringLiteral("Events where you reported or checked without independent multi-site confirmation yet."),
-        mineSoloOrColoc, false);
-    renderBucket(QStringLiteral("4. Outside My FOV / Offline / Unchecked"),
-        QStringLiteral("Other group events outside your locked lunar field or with no locked FOV geometry."),
-        outsideOrOther, false);
+    renderSection(QStringLiteral("1. Confirmed / Corroborated Hits With My Evidence"),
+        QStringLiteral("Flashes confirmed from more than one site, supported by a recovery check, or close to another event, "
+            "that this station reported or found in a check."),
+        ReportSection::ConfirmedWithMyEvidence);
+    renderSection(QStringLiteral("2. Group Hits Inside My FOV — Inspect Manually"),
+        QStringLiteral("Flashes from other stations that fell inside this station's image, and that it neither reported nor "
+            "found in a check. Look at the expected pixel around that UTC."),
+        ReportSection::InMyField);
+    renderSection(QStringLiteral("3. My Single-Site & Co-Located Detections"),
+        QStringLiteral("Flashes that this station reported or found in a check, without confirmation from another site."),
+        ReportSection::MyEvidenceOnly);
+    renderSection(QStringLiteral("4. Outside My FOV / Offline / Unchecked"),
+        QStringLiteral("All other flashes: outside this station's image, or its position in the image is unknown because the "
+            "lunar coordinates were not locked at that time."),
+        ReportSection::Other);
+
+    if (!notReceived.isEmpty())
+    {
+        html += QStringLiteral("<h2>My Reports That Did Not Reach the Group (%1)</h2>"
+            "<p class='muted'>This station found these flashes, but the group was already closed or could not be reached.</p>"
+            "<div class='card'><table><tr><th>UTC</th><th>Coords</th><th>Peak σ</th><th>Local Evidence</th></tr>")
+            .arg(notReceived.size());
+        for (const auto& l : notReceived)
+            html += QStringLiteral("<tr><td class='mono'>%1</td><td>%2</td><td>%3σ</td><td>%4</td></tr>")
+                .arg(htmlEsc(l.captureUtc), l.hasCoord ? htmlEsc(formatLatLon(l.latDeg, l.lonDeg)) : QStringLiteral("—"))
+                .arg(l.peakSigma, 0, 'f', 1).arg(evidenceLinksHtml(l));
+        html += QStringLiteral("</table></div>");
+    }
 
     // Per-observation feedback summary for every flash report submitted by this station.
     QList<CollabEvent> mySubmitted;
     for (const auto& ev : snap.events)
-    {
-        const auto l = byEventId_.value(ev.eventId);
-        bool mine = (l.myContribution == QStringLiteral("reported"));
-        if (!mine && !myStationId.isEmpty())
-        {
-            for (const auto& r : ev.reports)
-                if (r.stationId == myStationId) { mine = true; break; }
-        }
-        if (mine) mySubmitted.append(ev);
-    }
+        if (isReported(byEventId_.value(ev.eventId))) mySubmitted.append(ev);
     html += QStringLiteral("<h2>Feedback Received on My Submitted Observations (%1)</h2>"
         "<p class='muted'>All confirming reports and recovery checks received from partner stations for every observation you submitted.</p>")
         .arg(mySubmitted.size());
@@ -1132,52 +1274,31 @@ QString CollabSessionLogger::writeClientReport(const CollabSnapshot& snap, const
         {
             const auto l = byEventId_.value(ev.eventId);
             const CollabReport* myRep = nullptr;
-            QSet<QString> repStations;
             for (const auto& r : ev.reports)
-            {
-                repStations.insert(r.stationId);
-                if (!myStationId.isEmpty() && r.stationId == myStationId && !myRep)
-                    myRep = &r;
-            }
+                if (r.stationId == watch.stationId && !myRep) myRep = &r;
+            const PartnerResults partners = partnerResults(ev, watch.stationId);
             const QDateTime myDt = myRep ? parseIsoUtc(myRep->captureUtc) : parseIsoUtc(l.captureUtc);
             const double myLat = myRep ? myRep->latitudeDeg : l.latDeg;
             const double myLon = myRep ? myRep->longitudeDeg : l.lonDeg;
-            QStringList localLinks;
-            if (!l.worksheetPath.isEmpty()) localLinks.append(fileLink(l.worksheetPath, QStringLiteral("flash-1.html")));
-            if (!l.serPath.isEmpty()) localLinks.append(fileLink(l.serPath, QStringLiteral("event.ser")));
-
-            int otherReports = 0;
-            for (const auto& r : ev.reports)
-                if (myStationId.isEmpty() || r.stationId != myStationId) ++otherReports;
-
             html += QStringLiteral("<div class='card'><h3>EV-%1 <span class='badge' style='background:%2'>%3</span></h3>"
-                "<p class='muted'>My observation: %4 · %5 · %6σ · Partner reports: %7 · Checks: +%8 supporting / -%9 negative / ?%10 inconclusive%11</p>")
+                "<p class='muted'>My observation: %4 · %5 · %6σ · Partner reports: %7 · Checks: +%8 supporting / -%9 negative / ?%10 inconclusive · %11</p>")
                 .arg(htmlEsc(ev.eventId), tierBadgeColor(ev), htmlEsc(ev.tierLabel()),
                      htmlEsc(myRep ? myRep->captureUtc : l.captureUtc),
                      l.hasCoord ? htmlEsc(formatLatLon(myLat, myLon)) : QStringLiteral("—"))
                 .arg(myRep ? myRep->peakSigma : l.peakSigma, 0, 'f', 1)
-                .arg(otherReports)
-                .arg(ev.effectivePositiveChecks())
-                .arg(ev.effectiveNegativeChecks())
-                .arg(ev.effectiveInconclusiveChecks())
-                .arg(localLinks.isEmpty() ? QString() : QStringLiteral(" · ") + localLinks.join(QStringLiteral(" · ")));
+                .arg(partners.reports.size())
+                .arg(partners.supporting).arg(partners.negative).arg(partners.inconclusive)
+                .arg(evidenceLinksHtml(l));
 
-            bool anyPartnerFeedback = false;
-            for (const auto& r : ev.reports)
-                if (myStationId.isEmpty() || r.stationId != myStationId) { anyPartnerFeedback = true; break; }
-            for (const auto& c : ev.checks)
-                if (myStationId.isEmpty() || c.stationId != myStationId) { anyPartnerFeedback = true; break; }
-
-            if (!anyPartnerFeedback)
+            if (partners.reports.isEmpty() && partners.checks.isEmpty())
             {
-                html += QStringLiteral("<p class='muted'>No partner reports or recovery checks received yet for this observation.</p>");
+                html += QStringLiteral("<p class='muted'>No partner reported or checked this observation.</p>");
             }
             else
             {
                 html += QStringLiteral("<table><tr><th>Partner</th><th>Site</th><th>Feedback Type</th><th>Timing / Δt</th><th>Offset / Detail</th><th>Peak σ (Limit / Ctrl)</th></tr>");
-                for (const auto& r : ev.reports)
+                for (const auto& r : partners.reports)
                 {
-                    if (!myStationId.isEmpty() && r.stationId == myStationId) continue;
                     const QDateTime rDt = parseIsoUtc(r.captureUtc);
                     const QString dtStr = (myDt.isValid() && rDt.isValid())
                         ? QStringLiteral("%1 (%2 ms)").arg(r.captureUtc).arg(myDt.msecsTo(rDt))
@@ -1192,15 +1313,11 @@ QString CollabSessionLogger::writeClientReport(const CollabSnapshot& snap, const
                         .arg(htmlEsc(formatLatLon(r.latitudeDeg, r.longitudeDeg)), htmlEsc(r.timeBasis))
                         .arg(r.peakSigma, 0, 'f', 1);
                 }
-                for (const auto& c : ev.checks)
+                for (const auto& c : partners.checks)
                 {
-                    if (!myStationId.isEmpty() && c.stationId == myStationId) continue;
-                    const bool superseded = repStations.contains(c.stationId);
                     const auto* mem = snap.findMember(c.stationId);
                     const QString apStr = (mem && mem->apertureMm > 0) ? QStringLiteral(" (%1 mm)").arg(mem->apertureMm) : QString();
-                    const QString detail = !c.reason.isEmpty()
-                        ? c.reason
-                        : (superseded ? QStringLiteral("superseded by partner's own report") : QStringLiteral("effective recovery check"));
+                    const QString detail = c.reason.isEmpty() ? QStringLiteral("recovery check") : c.reason;
                     html += QStringLiteral("<tr><td>%1%2</td><td>%3</td><td><code>%4</code></td><td class='mono'>%5</td><td>%6</td><td>%7σ (lim %8σ · ctrl %9σ)</td></tr>")
                         .arg(htmlEsc(c.nickname), htmlEsc(apStr), htmlEsc(c.siteGroup),
                              htmlEsc(c.result),
@@ -1219,16 +1336,13 @@ QString CollabSessionLogger::writeClientReport(const CollabSnapshot& snap, const
     html += QStringLiteral("</main></body></html>");
     const QString htmlPath = dir.filePath(QStringLiteral("client_report.html"));
     if (!writeAtomicFile(htmlPath, html.toUtf8(), &error)) return {};
-    lastReportPath_ = htmlPath;
 
     // Decision 4: write collab_summary.json into every linked Moon Flashes watch folder.
-    const QStringList watches = linkedWatchFolders();
-    for (const QString& wf : watches)
+    for (const QString& wf : linkedWatchFolders())
     {
-        if (writeWatchFolderSummary(wf, snap, myStationId, myNickname, mySiteGroup, myRole, hasSimulatedNodes, nullptr))
-        {
-            if (updatedWatchFoldersOut) updatedWatchFoldersOut->append(wf);
-        }
+        if (!writeWatchFolderSummary(wf, watch, &error)) return {};
+        if (updatedWatchFoldersOut) updatedWatchFoldersOut->append(wf);
     }
+    lastReportPath_ = htmlPath;
     return htmlPath;
 }

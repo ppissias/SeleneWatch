@@ -23,6 +23,7 @@ void EventCapture::reset(bool releaseDetectorBuffers)
     ring_.clear(); detector_.reset(releaseDetectorBuffers); collecting_ = false; lastFiringTime_ = {};
     patchHistory_.clear();
     clip_ = {};
+    openClip_ = 0;
     manualTail_.reset();
 }
 
@@ -205,6 +206,8 @@ void EventCapture::beginClip(const ClipTrigger& trigger, bool withHistory)
 {
     collecting_ = true;
     clip_ = EventClip(budget_);
+    clip_.number = ++clipsBegun_;
+    openClip_ = clip_.number;
     clip_.captureSettings = captureSettings_;
     clip_.historyByteLimit = maxHistoryBytes_; clip_.collectionByteLimit = maxClipBytes_;
     clip_.availableHistorySeconds = withHistory ? ring_.usage().seconds : 0;
@@ -287,4 +290,5 @@ void EventCapture::handOff(std::string reason)
     clip_.endReason = std::move(reason);
     EventClip finished = std::move(clip_); clip_ = {};
     if (onClip_) onClip_(std::move(finished));
+    openClip_ = 0;
 }

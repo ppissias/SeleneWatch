@@ -205,12 +205,25 @@ No raw videos are ever copied into `collab/`. All reports are self-contained off
 
 **Client report (`client_report.html`) sections:**
 1. **Confirmed / Corroborated Hits With My Evidence**
-2. **Group Hits Inside My FOV — Inspect Manually** (with predicted `(x, y)` pixel coordinates when lunar coordinates were locked)
+2. **Group Hits Inside My FOV — Inspect Manually** (with the expected `(x, y)` pixel). A flash that this station checked and did not see is listed here too, with that result.
 3. **My Single-Site & Co-Located Detections**
 4. **Outside My FOV / Offline / Unchecked**
 5. **Feedback Received on My Submitted Observations** — every confirming partner report (nickname, aperture, site, Δt ms, distance km, coordinates, time basis, peak σ) and every recovery check (`supporting_signal`, `checked_negative`, `inconclusive`, `unable_to_check` with σ, limit, control max, aperture, and reason) for every observation you submitted.
 
-Reports are generated automatically on **Close Group**, **Stop Server**, **Disconnect**, and shutdown, and can be regenerated/opened at any time via **Generate / Open Report** / **Generate / Open My Report** and **Open Log Folder**. Whenever a Moon Flashes watch folder is linked, SeleneWatch writes `collab_summary.json` so the nightly `report.html` displays a **Collaborative Watch** summary card, matched-clips table, and footer link.
+**My Reports That Did Not Reach the Group** follows when there are any: flashes that were solved after the group was closed, or while the connection was lost.
+
+**What counts as evidence.** Only a report, or a check with `supporting_signal`, puts an event under *My Evidence*. The other check results keep their own words. `my_evidence.csv`, the HTML page and `collab_summary.json` use the same rules, and none of them counts this station as its own partner. A clip saved by a recovery check is linked by the event's ID; any other clip is linked to the report solved from it, or to the nearest report within 2.5 s that has none.
+
+**Inside my field.** The expected pixel needs the locked lunar coordinates and the shift of the image at the time of the flash. While stabilization runs, SeleneWatch keeps that shift once a second for the last 12 hours, so a later lock can still place an earlier flash. When stabilization has found a new reference since then, or held no image at that time, the answer stays `unknown`.
+
+**When reports are written.** Once, when the watch ends: on **Close Group**, **Stop Server**, **Disconnect**, removal by the host, or when SeleneWatch closes. A lost connection does not end a watch.
+
+1. New detections stop belonging to the watch. A brief flash that is still being measured is sent.
+2. SeleneWatch waits up to 60 s for flash clips that had already begun, their lunar solves, recovery checks and their clips, and reports not yet received by the server. **Finish Now** ends the wait.
+3. A host who also observes finishes the station's own watch first. The host then closes the group, loads the server's timeline (at most 15 s), and writes the group report.
+4. **Stop Server** keeps the server running for 2 more seconds, so that waiting observers learn that the group is closed.
+
+A report that was written before everything had finished says what is missing. **Open Report** only opens the saved file. For every monitoring run that took part, SeleneWatch writes `collab_summary.json` so the nightly `report.html` displays a **Collaborative Watch** summary card, matched-clips table, and footer link; the report of a run that has already ended is written again.
 
 ---
 
@@ -220,4 +233,5 @@ Reports are generated automatically on **Close Group**, **Stop Server**, **Disco
 - **Automated suites:**
   - `collab_server` (`go test -count=1 ./...`): 7 golden conformance vectors, stale-notice rate-limit isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export, and test-node hold merging / span cap / cancel / overlap cleanup tests.
   - `collab` (`SeleneWatchCollabTests`): JSON codecs and Rule 4 self-check exclusion, live server host/client workflow, live test-node fleet + Moon map across all 3 UI themes, Option-A immediate flash report confirmation, end-to-end Host/Client logging + nightly report + partner feedback verification (zero leaked bearer tokens), and `diskHoldAndRecoveryCheckPipeline()` covering raw `hold.ser` round-trip, drifting faint Gaussian flash recovery, quiet `checked_negative`, 1-pixel cosmic-ray rejection, fixed-sensor hot-pixel rejection, notice merging/immediate cancel deletion, and unlocked refusal.
+  - `collab_end_*` (`SeleneWatchCollabEndTests`): every way in which a watch can end for an observer, a host and a host who also observes, with a real server; flashes, checks and clips that finish just before, during and after the wait; failed saves; what each check result means in the report; and links in folders with an apostrophe.
 - **Not yet tested:** A real multi-observer night with separate telescopes running over the internet.

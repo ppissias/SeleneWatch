@@ -57,6 +57,9 @@ struct ClipWriteResult
     QString relativeSeconds;
     bool fallbackTiming{false};
     uint64_t runId{0};
+    // EventClip::number and EventClip::collabEventId, also for a clip that was not saved.
+    uint64_t clipNumber{0};
+    QString collabEventId;
 };
 
 // A guide pulse, kept by the writer to mark candidates that fall inside a
@@ -155,6 +158,10 @@ public:
     // Feature-62: waits until queued and active offline lunar solves finish.
     void waitForFlashSolves();
     [[nodiscard]] QString pendingWork() const;
+    // Any thread (Feature-95). What is still unfinished of the clips numbered
+    // 1 to lastClip, or empty when all of them are written and solved. A
+    // result posted just before may not have reached the context thread yet.
+    [[nodiscard]] QString pendingClip(uint64_t lastClip) const;
     // Any thread. Queues a folder switch so previously queued clips finish
     // writing to the old folder first.
     void setOutputRoot(QString outputRoot, bool sessionLayout = false);
@@ -244,6 +251,7 @@ private:
     WriterUsage usage_;
     bool ended_{false};
     bool busy_{false};
+    uint64_t activeClip_{0}; // The number of the clip being written.
     bool blockOnQueueFull_{false};
     std::atomic<bool> flashSolveEnabled_{true};
 
@@ -265,6 +273,7 @@ private:
     FlashSolveFinished flashSolveFinished_;
     std::atomic<uint64_t> flashSolveGen_{0};
     bool flashSolveActive_{false};
+    uint64_t activeSolveClip_{0}; // The number of the clip being solved.
     bool flashSolveEnded_{false};
     std::jthread flashSolveThread_;
 

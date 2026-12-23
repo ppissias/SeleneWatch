@@ -245,6 +245,7 @@ selenewatch_compile_options(selenewatch_remote)
 add_library(selenewatch_collab STATIC
     src/collab/collab_types.h src/collab/collab_types.cpp
     src/collab/collab_client.h src/collab/collab_client.cpp
+    src/collab/collab_field.h src/collab/collab_field.cpp
     src/collab/collab_process.h src/collab/collab_process.cpp
     src/collab/collab_session_log.h src/collab/collab_session_log.cpp)
 target_include_directories(selenewatch_collab PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -308,7 +309,7 @@ add_library(selenewatch_ui STATIC
     src/ui/release_checker.h src/ui/release_checker.cpp
     src/ui/remote_status_dialog.h src/ui/remote_status_dialog.cpp src/ui/mainwindow_remote.cpp
     src/ui/collab_moon_map.h src/ui/collab_moon_map.cpp
-    src/ui/collab_dialog.h src/ui/collab_dialog.cpp
+    src/ui/collab_dialog.h src/ui/collab_dialog.cpp src/ui/collab_dialog_watch_end.cpp
     src/ui/acknowledgements_dialog.h src/ui/acknowledgements_dialog.cpp
     src/ui/widgets/elided_label.h src/ui/widgets/elided_label.cpp src/ui/widgets/flow_layout.h src/ui/widgets/flow_layout.cpp
     src/ui/widgets/collapsible_section.h src/ui/widgets/collapsible_section.cpp
@@ -648,3 +649,20 @@ endif()
 selenewatch_compile_options(SeleneWatchCollabTests)
 add_test(NAME collab COMMAND SeleneWatchCollabTests -o -,tap)
 set_tests_properties(collab PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Feature-95: how a group watch ends, and what the final report says.
+add_executable(SeleneWatchCollabEndTests tests/collab_watch_end_tests.cpp)
+target_link_libraries(SeleneWatchCollabEndTests PRIVATE selenewatch_ui Qt6::Test)
+if(SELENEWATCH_GO)
+    add_dependencies(SeleneWatchCollabEndTests SeleneWatchServer)
+    target_compile_definitions(SeleneWatchCollabEndTests PRIVATE SELENEWATCH_SERVER_EXE="${SELENEWATCH_SERVER_EXE}")
+endif()
+selenewatch_compile_options(SeleneWatchCollabEndTests)
+set(COLLAB_END_PARTS report)
+if(SELENEWATCH_GO)
+    list(APPEND COLLAB_END_PARTS observer last_work host)
+endif()
+foreach(part IN LISTS COLLAB_END_PARTS)
+    add_test(NAME collab_end_${part} COMMAND SeleneWatchCollabEndTests ${part} -o -,tap)
+    set_tests_properties(collab_end_${part} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()

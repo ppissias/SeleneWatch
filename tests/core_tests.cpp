@@ -917,6 +917,7 @@ class EventCaptureTest : public QObject
 
 private slots:
     void oneClipPerFlash();
+    void clipsAreCountedFromTheirBeginning();
     void secondFlashJoinsTheOpenClip();
     void flashWhilePreviousClipWaitsStartsNewClip();
     void endlessTriggerSplitsAtTheCap();
@@ -3262,6 +3263,37 @@ void EventCaptureTest::stopWhileIdleSavesNothing()
     feed(capture, index, 3, false);
     capture.finishPartial();
     QVERIFY(clips.empty());
+}
+
+// Feature-95: the end of a group watch asks which clips had begun, and waits
+// until each has been written.
+void EventCaptureTest::clipsAreCountedFromTheirBeginning()
+{
+    QTemporaryDir root;
+    QObject context;
+    std::vector<ClipWriteResult> results;
+    EventWriter writer(&context, root.path(), 512 * 1024 * 1024, [&results](const ClipWriteResult& result) {
+        results.push_back(result);
+    });
+    auto capture = twoFrameCapture(50, [] {}, [&writer](EventClip clip) { writer.submit(std::move(clip)); });
+    QCOMPARE(capture.clipsBegun(), uint64_t{0});
+    uint64_t index = 0;
+    for (uint64_t number = 1; number <= 2; ++number)
+    {
+        runFlash(capture, index, kPostEventFrames - 1);
+        QCOMPARE(capture.clipsBegun(), number);
+        QCOMPARE(capture.openClip(), number);
+        feed(capture, index, 1, false);
+        QCOMPARE(capture.openClip(), uint64_t{0});
+        // The result can already be on its way here, so nothing pending means
+        // that it arrives in the next turn.
+        QTRY_VERIFY_WITH_TIMEOUT(writer.pendingClip(number).isEmpty(), 30000);
+        QCoreApplication::processEvents();
+        QCOMPARE(results.size(), static_cast<size_t>(number));
+        QCOMPARE(results.back().clipNumber, number);
+        // A clip begun after the end is not waited for.
+        QVERIFY(writer.pendingClip(number - 1).isEmpty());
+    }
 }
 
 // ------------------------------------------------------------- EventWriter

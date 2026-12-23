@@ -142,6 +142,9 @@ public:
     // (what the mount did at its end), after everything queued before it.
     // With rewriteReport, that session's nightly report is written again.
     void addToRecord(const QString& folder, const QString& fileName, const QString& line, bool rewriteReport);
+    // Writes a finished session's nightly report again, after everything
+    // queued before it, for example when its group watch has ended.
+    void rewriteReport(const QString& folder);
     void finishInterruptedWatch() { if (!running_) closeWatch("camera restart failed"); }
 
     // Context thread. One request at a time, while running only. Settings
@@ -157,9 +160,15 @@ public:
         std::chrono::system_clock::time_point captureUtc,
         std::chrono::system_clock::time_point expiresAt, double halfWinSec);
     void cancelCollabNoticeHold(const QString& ownerKey);
-    void requestCollabRecoveryCheck(CollabRecoveryRequest req);
+    // False when recovery is off, so no outcome will follow.
+    bool requestCollabRecoveryCheck(CollabRecoveryRequest req);
     void promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLunarSolve> lockedSolve);
     [[nodiscard]] CollabHoldStoreStatus collabHoldStatus() const;
+    // Feature-95: the number of the last flash clip begun, and what is still
+    // unfinished of the clips up to a number (empty when all are written and
+    // solved), so that the end of a group watch waits for exactly those.
+    [[nodiscard]] uint64_t clipsBegun() const { return capture_.clipsBegun(); }
+    [[nodiscard]] QString pendingClip(uint64_t lastClip) const;
 
     // Context thread. Copied by the source before the next frame.
     void setDetectionSettings(const DetectionSettings& settings);

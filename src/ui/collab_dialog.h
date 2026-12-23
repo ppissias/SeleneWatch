@@ -8,6 +8,7 @@
 // checks, and protocol activity.
 
 #include "collab/collab_client.h"
+#include "collab/collab_field.h"
 #include "collab/collab_process.h"
 #include "collab/collab_session_log.h"
 #include "collab/collab_types.h"
@@ -35,6 +36,7 @@ class QSpinBox;
 class QTabWidget;
 class QTableWidget;
 class QTextBrowser;
+class QTimer;
 class QToolButton;
 class CollabMoonMapWidget;
 
@@ -48,9 +50,16 @@ struct CollabRecoveryBridge
         std::chrono::system_clock::time_point expiresAt,
         double halfWinSec)> requestNoticeHold;
     std::function<void(const QString& ownerKey)> cancelNoticeHold;
-    std::function<void(CollabRecoveryRequest req)> requestRecoveryCheck;
+    // False when no outcome will follow.
+    std::function<bool(CollabRecoveryRequest req)> requestRecoveryCheck;
     std::function<void(EventClip clip, std::optional<LockedLunarSolve> lockedSolve)> promoteClip;
     std::function<CollabHoldStoreStatus()> holdStatus;
+    // For the end of a group watch (Feature-95): sends a flash still being
+    // measured, the number of the last clip begun, and what is unfinished of
+    // the clips up to a number (empty when all are saved and solved).
+    std::function<void()> sendPendingFlash;
+    std::function<uint64_t()> clipsBegun;
+    std::function<QString(uint64_t lastClip)> pendingClip;
 };
 
 // Live collaborative flash-watching workspace housing the Server (Host),
@@ -69,8 +78,8 @@ public:
     void setOutputRoot(const QString& root);
     // Supplies strictly local observing context (watch folder, camera, clock check, source).
     void setLocalContextProvider(std::function<CollabLocalContext()> provider);
-    // Supplies live locked lunar FOV projection for remote-event manual-inspection hints.
-    void setFovProjector(std::function<std::optional<QPointF>(double lonDeg, double latDeg, int& frameW, int& frameH)> projector);
+    // Supplies where an event falls in this station's image, for Live Events and the report.
+    void setFieldProvider(CollabSessionLogger::FieldOf provider);
     // Connects Session's collab_cache/ disk-hold store and 4-guard recovery checker.
     void setRecoveryBridge(CollabRecoveryBridge bridge);
     // Updates whether Recover-mode notice holds & recovery checks may run (Monitoring Flashes + locked solve).
@@ -88,27 +97,45 @@ public:
     void notifyImmediateFlashReport(const QString& captureUtcIso, double exposureMs,
         double durationMs, int frameCount, double latDeg, double lonDeg,
         double positionErrorKm, double peakSigma);
+    // clipNumber is EventClip::number. A clip begun before the end of the group
+    // watch still belongs to it; a later one does not.
     void notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
         double durationMs, int frameCount, std::optional<double> latDeg,
         std::optional<double> lonDeg, double positionErrorKm, double peakSigma,
-        const QString& clipFolder = {});
-    // Binds a freshly saved clip folder to an earlier immediate (Option A) flash report.
-    void notifyLocalClipSaved(const QString& clipFolder, const QString& captureUtcIso);
+        const QString& clipFolder = {}, uint64_t clipNumber = 0);
+    // Links a finished clip to its report, or to the event its recovery check
+    // was for. The folder is empty when the clip was not saved.
+    void notifyLocalClipFinished(const QString& clipFolder, const QString& captureUtcIso,
+        uint64_t clipNumber = 0, const QString& recoveryEventId = {});
     // Updates the Client tab indicator showing whether Flashes has a locked "before solve".
     void setLunarCoordsLockStatus(bool locked, const QString& summary);
 
-    // Manual or automated report generation (returns path to HTML report, or empty on failure).
-    QString generateHostReportNow(bool openBrowser = false);
-    QString generateClientReportNow(bool openBrowser = false);
+    // Ends this station's watch and the hosted group, and stops the server. The
+    // reports are written when the work already begun has finished, at most a
+    // minute later. True when that takes time; watchesEnded follows.
+    [[nodiscard]] bool endWatches();
+    // Writes the reports now, without what has not finished.
+    void finishWatchesNow();
+    // Tries once more to save a report that could not be saved, and asks when
+    // it fails again. False when the observer wants to keep it for another try.
+    [[nodiscard]] bool settleUnsavedReports();
+    // The saved report of the watch that ended last; empty during a watch.
+    [[nodiscard]] QString hostReportPath() const { return hostLogger_.lastReportPath(); }
+    [[nodiscard]] QString clientReportPath() const { return clientLogger_.lastReportPath(); }
     [[nodiscard]] QString hostSessionDir() const { return hostLogger_.sessionDir(); }
     [[nodiscard]] QString clientSessionDir() const { return clientLogger_.sessionDir(); }
 
-    // Stops any locally launched test nodes, tunnel, and local server cleanly.
+    // Stops everything at once, without waiting for unfinished work or partners.
     void shutdownAll();
 
     // Concise status label for the DetectionPanel "Watch together" badge.
     [[nodiscard]] QString statusBadgeText() const;
     [[nodiscard]] bool isActiveSession() const;
+    // This station is in a group watch that has not begun to end, so a new
+    // detection belongs to it.
+    [[nodiscard]] bool acceptsNewDetections() const { return clientWatch_.phase == WatchPhase::Running; }
+    // How long the end of a watch waits for unfinished work; tests shorten it.
+    void setFinishLimit(std::chrono::milliseconds limit) { finishLimit_ = limit; }
 
     // Accessors for automated verification tests.
     [[nodiscard]] CollabClient* hostClient() const { return hostClient_; }
@@ -120,11 +147,33 @@ public:
 signals:
     void statusBadgeChanged(const QString& text, bool active);
     void watchCollabSummaryUpdated(const QString& watchFolder);
+    // A group watch has ended and its report is saved.
+    void watchReportReady(const QString& path, bool hostReport);
+    // What the end of a watch is waiting for, about once a second.
+    void finishingChanged(const QString& text);
+    // After endWatches: everything is finished and the server has stopped.
+    void watchesEnded();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
+    // A group watch from its start until its final report is written. This
+    // station and the host each have one (collab_dialog_watch_end.cpp).
+    enum class WatchPhase
+    {
+        None,      // No watch yet.
+        Running,
+        Finishing, // Over; waiting for work that had already begun.
+        Ended,     // The report is saved, or unsaved holds what it is made from.
+    };
+    struct GroupWatch
+    {
+        WatchPhase phase{WatchPhase::None};
+        qint64 finishByMs{0};
+        std::optional<CollabWatchRecord> unsaved;
+    };
+
     void buildUi();
     QWidget* buildHeaderBanner();
     QWidget* buildEventsTab();
@@ -171,14 +220,32 @@ private:
     // Session logging & report helpers.
     [[nodiscard]] QString effectiveOutputRoot() const;
     [[nodiscard]] QString makeSessionFolder(const QString& category, const QString& suffix = {}) const;
-    [[nodiscard]] QByteArray captureMapPngBase64() const;
-    void ensureClientLoggerStarted();
+    [[nodiscard]] QByteArray captureMapPngBase64(const CollabSnapshot& snapshot);
     void refreshClientLocalContext();
     void openLocalPath(const QString& path);
-    void writeHostReportWithExport(bool openBrowser, bool fetchExport);
-    void finalizeHostSession(bool fetchExport = false);
-    void finalizeClientSession();
+    void syncClientEvents();
     void syncRecoveryReadiness();
+    void requestRecoveryCheck(CollabRecoveryRequest req);
+
+    // The end of a group watch (collab_dialog_watch_end.cpp).
+    void startClientWatch();
+    [[nodiscard]] QString startHostLog(const QString& category, const QString& listenAddr, bool useFile);
+    void endClientWatch(bool disconnectAfter);
+    void endHostWatch(bool stopServerAfter);
+    void continueEnding();
+    [[nodiscard]] QStringList clientPendingWork() const;
+    void finishClientWatch(const QStringList& unfinished);
+    void closeHostGroup();
+    void finishHostWatch(const QStringList& unfinished);
+    void stopServerWhenTold();
+    void stopServerNow();
+    void saveClientReport(CollabWatchRecord record);
+    void saveHostReport(CollabWatchRecord record);
+    [[nodiscard]] bool settleUnsavedReport(GroupWatch& watch);
+    [[nodiscard]] QString finishingText() const;
+    void refreshReportButton(QPushButton* button, const GroupWatch& watch, const QString& path);
+    [[nodiscard]] bool acceptsClip(uint64_t clipNumber) const;
+    [[nodiscard]] bool observesInHostedGroup() const;
     [[nodiscard]] bool isRecoveryReady() const;
     [[nodiscard]] uint64_t recoveryCacheBudgetBytes() const;
     [[nodiscard]] double recoveryHalfWinSec() const;
@@ -193,16 +260,35 @@ private:
     CollabSessionLogger hostLogger_{CollabSessionLogger::Mode::Host};
     CollabSessionLogger clientLogger_{CollabSessionLogger::Mode::Client};
     std::function<CollabLocalContext()> localContextProvider_;
-    std::function<std::optional<QPointF>(double lonDeg, double latDeg, int& frameW, int& frameH)> fovProjector_;
+    CollabSessionLogger::FieldOf fieldProvider_;
     CollabRecoveryBridge recoveryBridge_;
     bool monitoringFlashes_{false};
     bool lunarCoordsLocked_{false};
     QSet<QString> checkedOrScheduledEvents_;
     bool hostHasSimulatedNodes_{false};
     bool clientHasSimulatedNodes_{false};
-    QJsonObject lastHostExport_;
-    bool hostReportWrittenForSession_{false};
-    bool clientReportWrittenForSession_{false};
+
+    GroupWatch clientWatch_;
+    GroupWatch hostWatch_;
+    std::chrono::milliseconds finishLimit_{std::chrono::seconds{60}};
+    QTimer* endingTimer_{nullptr};
+    bool exiting_{false};
+    // This station's watch.
+    QString clientGroupId_;
+    uint64_t clipsBeforeWatch_{0};
+    uint64_t lastWatchClip_{0};
+    QSet<QString> pendingChecks_;         // Event IDs whose check has not answered.
+    QSet<QString> pendingRecoveredClips_; // Event IDs whose recovered clip is being saved.
+    bool disconnectAfterClient_{false};
+    int quietChecks_{0};
+    bool clientSnapshotAsked_{false};
+    bool clientSnapshotReady_{false};
+    // The hosted group.
+    bool stopServerAfterHost_{false};
+    bool hostCloseAsked_{false};
+    qint64 groupClosedMs_{0};
+    int hostEndId_{0};
+    QJsonObject hostExport_;
 
     QString pendingHostGroupName_;
     int pendingHostDurationHrs_{6};

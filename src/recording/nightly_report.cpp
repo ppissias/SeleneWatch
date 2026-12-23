@@ -944,12 +944,12 @@ QString writeNightlyReport(const QString& folder, QString& error)
             }
             out << "</table><p class='hint'>";
             if (!collabReportHref.isEmpty())
-                out << "<a href='" << h(collabReportHref) << "'>Open Collaborative Evidence Report</a>";
+                out << "<a href=\"" << h(collabReportHref) << "\">Open Collaborative Evidence Report</a>";
             if (!logDir.isEmpty() && QFileInfo::exists(logDir))
             {
                 const QString dirHref = QUrl::fromLocalFile(QFileInfo(logDir).absoluteFilePath()).toString(QUrl::FullyEncoded);
                 if (!collabReportHref.isEmpty()) out << " · ";
-                out << "<a href='" << h(dirHref) << "'>Open collab log folder</a>";
+                out << "<a href=\"" << h(dirHref) << "\">Open collab log folder</a>";
             }
             out << "</p></div></div>";
 
@@ -967,7 +967,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
                         << "</td><td>" << h(co.value(QStringLiteral("stations")).toString())
                         << "</td><td>";
                     if (!ws.isEmpty() && QFileInfo::exists(ws))
-                        out << "<a href='" << h(QUrl::fromLocalFile(QFileInfo(ws).absoluteFilePath()).toString(QUrl::FullyEncoded)) << "'>Open worksheet</a>";
+                        out << "<a href=\"" << h(QUrl::fromLocalFile(QFileInfo(ws).absoluteFilePath()).toString(QUrl::FullyEncoded)) << "\">Open worksheet</a>";
                     else
                         out << "—";
                     out << "</td></tr>";
@@ -1074,7 +1074,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
         << link(root, "session.txt", "Session record")
         << link(root, "guiding.txt", "Guiding log")
         << link(root, "autotune.txt", "Auto-tune log")
-        << (collabReportHref.isEmpty() ? QString() : QStringLiteral("<a href='%1'>Collaborative watch report</a>").arg(h(collabReportHref)))
+        << (collabReportHref.isEmpty() ? QString() : QStringLiteral("<a href=\"%1\">Collaborative watch report</a>").arg(h(collabReportHref)))
         << "</footer>";
     if (j.starts.size() > 1)
     {

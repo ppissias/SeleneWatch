@@ -5,6 +5,8 @@
 #include "core/frame.h"
 #include "capture/frame_ring_buffer.h"
 
+#include <atomic>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <optional>
@@ -72,6 +74,10 @@ public:
     [[nodiscard]] RingUsage historyUsage() const;
     // Source thread only. A clip is still collecting frames.
     [[nodiscard]] bool collectingClip() const { return collecting_; }
+    // Any thread (Feature-95). The number of the last clip begun, and of the
+    // clip still collecting frames or being handed over; zero without one.
+    [[nodiscard]] uint64_t clipsBegun() const { return clipsBegun_.load(); }
+    [[nodiscard]] uint64_t openClip() const { return openClip_.load(); }
 
 private:
     // Without history the clip starts empty and takes the next frames.
@@ -96,6 +102,8 @@ private:
     FlashDetector detector_;
     EventClip clip_;
     bool collecting_{false};
+    std::atomic<uint64_t> clipsBegun_{0};
+    std::atomic<uint64_t> openClip_{0};
     bool monitoring_{true};
     std::optional<ClipTrigger> manualTail_;
 

@@ -552,6 +552,7 @@ try
         pendingSolveOut->frameCount = firstTrigFrameCount;
         pendingSolveOut->peakSigma = firstTrigSigma;
         pendingSolveOut->runId = clip.runId;
+        pendingSolveOut->clipNumber = clip.number;
     }
     return written ? QString("%1 candidate worksheets").arg(written) : QString{};
 }
@@ -638,6 +639,7 @@ try
         outcomeOut->frameCount = job.frameCount;
         outcomeOut->peakSigma = job.peakSigma;
         outcomeOut->runId = job.runId;
+        outcomeOut->clipNumber = job.clipNumber;
     }
     if (job.htmlPaths.isEmpty())
         return false;

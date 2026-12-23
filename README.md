@@ -210,7 +210,7 @@ Click **Watch together (experimental)…** in the **Flashes** panel (or **Sessio
 
 ![Collaborative lunar flash watching window showing a simulated 6-node run on the live lunar map](docs/images/manual-collab-live.png)
 
-*Simulated test data: the **Watch Lunar Flashes Together (Experimental)** window running 6 local `SeleneWatchTestNode.exe` simulators alongside a local `Observer-1` station (no real impacts were recorded). One injected flash shows an emerald multi-site confirmation (`#1003`, 5 sites / 6 reports, 14.8σ max), a faint flash shows a cyan recovery confirmation (`#1002`, 1 reporting site with 2 supporting checks), and a co-located glint (`#1001`, 1 site / 2 reports with 2 negative checks) stays amber.*
+*Simulated test data: the **Watch Lunar Flashes Together (Experimental)** window running 6 local `SeleneWatchTestNode.exe` simulators alongside a local `Observer-1` station (no real impacts were recorded). One injected flash shows an emerald multi-site confirmation (`#1003`, 5 sites / 6 reports, 14.2σ max), a faint flash shows a cyan recovery confirmation (`#1002`, 1 reporting site with a supporting check from another site), and a co-located glint (`#1001`, 1 site / 2 reports with 2 negative checks) stays amber.*
 
 <p align="center">
   <img src="docs/images/flash-nasa-2013.gif" alt="Animated preview of the 17 March 2013 Mare Imbrium lunar impact flash on NASA MSFC telescope footage" width="420">

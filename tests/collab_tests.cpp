@@ -433,12 +433,10 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
         ctx.lunarCoordsSummary = QStringLiteral("Local offline · locked · 3.10 km/px");
         return ctx;
     });
-    dialog.setFovProjector([](double lonDeg, double latDeg, int& frameW, int& frameH) -> std::optional<QPointF> {
-        frameW = 640;
-        frameH = 480;
+    dialog.setFieldProvider([](const QString&, double lonDeg, double latDeg) -> CollabFieldAnswer {
         if (std::abs(lonDeg + 10.0) < 0.5 && std::abs(latDeg - 10.0) < 0.5)
-            return QPointF(320.0, 240.0);
-        return std::nullopt;
+            return {true, true, QPointF(320.0, 240.0)};
+        return {true, false, std::nullopt};
     });
 
     const QString url = dialog.serverProcess()->localUrl();
@@ -470,7 +468,7 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
     // Event 1: confirmed multi-site flash reported locally with bound local clip.
     const QString capUtc1 = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
     dialog.notifyImmediateFlashReport(capUtc1, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4);
-    dialog.notifyLocalClipSaved(clipFolder, capUtc1);
+    dialog.notifyLocalClipFinished(clipFolder, capUtc1);
 
     CollabReport repBeta1;
     repBeta1.observationId = QStringLiteral("obs-beta-ev1");
@@ -510,8 +508,12 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
     // Allow report ack to settle so local clip evidence links cleanly to Event 1.
     QTest::qWait(250);
 
-    const QString hostHtmlPath = dialog.generateHostReportNow(false);
-    const QString clientHtmlPath = dialog.generateClientReportNow(false);
+    // The reports are written once, when the watch ends.
+    QSignalSpy reports(&dialog, &CollabDialog::watchReportReady);
+    dialog.findChild<QPushButton*>(QStringLiteral("collabHostStopBtn"))->click();
+    QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 2, 10000);
+    const QString hostHtmlPath = dialog.hostReportPath();
+    const QString clientHtmlPath = dialog.clientReportPath();
     QVERIFY(!hostHtmlPath.isEmpty() && QFileInfo::exists(hostHtmlPath));
     QVERIFY(!clientHtmlPath.isEmpty() && QFileInfo::exists(clientHtmlPath));
 
@@ -552,7 +554,7 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
     const QString clientHtml = readAllText(clientHtmlPath);
     QVERIFY(clientHtml.contains(QStringLiteral("TEST / PLAYBACK SESSION")));
     QVERIFY(clientHtml.contains(QStringLiteral("flash-1.html")));
-    QVERIFY(clientHtml.contains(QStringLiteral("Predicted pixel (320, 240)")));
+    QVERIFY(clientHtml.contains(QStringLiteral("In my field (320, 240)")));
     QVERIFY(clientHtml.contains(QStringLiteral("Feedback Received on My Submitted Observations")));
     QVERIFY(clientHtml.contains(QStringLiteral("PatrasScope")));
     QVERIFY(clientHtml.contains(QStringLiteral("CreteScope")));
@@ -779,12 +781,10 @@ void CollabTests::captureGuiGallery()
         ctx.lunarCoordsSummary = QStringLiteral("Local offline · 12°N 18°W · 3.10 km/px");
         return ctx;
     });
-    dialog.setFovProjector([](double lonDeg, double latDeg, int& frameW, int& frameH) -> std::optional<QPointF> {
-        frameW = 1280;
-        frameH = 960;
+    dialog.setFieldProvider([](const QString&, double lonDeg, double latDeg) -> CollabFieldAnswer {
         if (std::abs(lonDeg + 44.0) < 2.0 && std::abs(latDeg + 11.5) < 2.0)
-            return QPointF(640.0, 480.0);
-        return std::nullopt;
+            return {true, true, QPointF(640.0, 480.0)};
+        return {true, false, std::nullopt};
     });
     dialog.resize(1320, 820);
     dialog.move(-3200, -3200);
@@ -869,7 +869,10 @@ void CollabTests::captureGuiGallery()
     snapTab(2, QStringLiteral("manual-collab-client.png"));
     snapTab(3, QStringLiteral("manual-collab-testlab.png"));
 
-    const QString clientHtml = dialog.generateClientReportNow(false);
+    QSignalSpy reports(&dialog, &CollabDialog::watchReportReady);
+    dialog.findChild<QPushButton*>(QStringLiteral("collabClientDisconnectBtn"))->click();
+    QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 1, 10000);
+    const QString clientHtml = dialog.clientReportPath();
     if (!clientHtml.isEmpty() && QFileInfo::exists(clientHtml))
     {
         const QString copyDest = QDir(outDir).filePath(QStringLiteral("sample_client_report.html"));

@@ -817,12 +817,15 @@ For the full `/v1` protocol specification, matching rules, disk-hold limits, and
 **To host a watch group:**
 1. Open the **Server (Host)** tab, enter a **Group name**, keep **SQLite file (persistent)** selected (or pick **In-memory (fast)** for a throwaway run), and click **Start Hosting**.
 2. Click **Generate Invite** for each observer you want to admit and share the **Server URL** and single-use code (if you have installed `cloudflared` separately on your `PATH`, you can also click **Start Quick Tunnel** for a temporary public HTTPS address; SeleneWatch never bundles `cloudflared`).
-3. As each observer joins, match their short **Verify Code** out-of-band and click **Approve** (or **Reject**). Click **Revoke**, **Close Group**, or **Stop Server** at any time.
+3. As each observer joins, match their short **Verify Code** out-of-band and click **Approve** (or **Reject**). Click **Revoke** at any time to remove an observer.
+4. To end the watch for everyone, click **Close Group**, or **Stop Server** to stop the server as well. See [How a watch ends](#how-a-watch-ends).
 
 **To join as an observer:**
 1. Open the **Client** tab, paste the **Server URL** and your single-use **Invite code**, enter a **Nickname** and a coarse **Site tag** (such as a city name, never exact GPS coordinates), pick your role (**Recover**, **Compare**, or **Follow**), and enter your **Aperture**.
 2. Click **Join Group** and share the verification code with the host until approved.
 3. In **Flashes**, enable stabilization, lock **Determine Lunar Coordinates**, and start Monitoring so **Recover** mode and instant solved reports are active.
+4. In **Live Events**, the **My field** column shows whether each flash fell inside your image, and at which pixel (x, y). It says **Unknown** until the lunar coordinates are locked. When you lock them, earlier flashes are filled in too, as long as stabilization has held since then.
+5. Click **Disconnect** when you want to leave the watch. Monitoring continues.
 
 **To try it without real cameras:**
 1. Open the **Test Lab** tab and click **Launch 6-Node Demo Fleet**. SeleneWatch starts a local server, creates single-use invites, launches 6 real `SeleneWatchTestNode.exe` simulator processes across all three roles (5 sites plus 1 co-located pair), and auto-approves them.
@@ -834,11 +837,11 @@ All five pictures below come from a **simulated 6-node Test Lab run** (`Observer
 
 ![Live Events and lunar map during a simulated 6-node collaborative watch](docs/images/manual-collab-live.png)
 
-*Simulated test data (**Live Events**): the waxing gibbous lunar map plots a confirmed multi-site event (`#1003`, emerald `✓ 5 sites`, 5 sites / 6 reports, 14.8σ max), a faint flash corroborated by recovery checks (`#1002`, cyan `+rec 3s`, 1 reporting site with 2 supporting checks, 7.4σ max), and an amber co-located glint (`#1001`, 1 site / 2 reports with 2 negative checks, 9.7σ max). The lower-right pane lists every station report for `#1003`, and the lower-left timeline records live protocol activity.*
+*Simulated test data (**Live Events**): the lunar map plots a confirmed multi-site event (`#1003`, emerald `✓ 5 sites`, 5 sites / 6 reports, 14.2σ max), a faint flash corroborated by a recovery check (`#1002`, cyan `+rec 2s`, 1 reporting site with 1 supporting and 1 negative check, 6.7σ max), and an amber co-located glint (`#1001`, 1 site / 2 reports with 2 negative checks, 11.0σ max). **My field** says where each flash fell in `Observer-1`'s image: `#1002` at pixel (640, 480), and `#1001` outside it. The lower-right pane lists every station report for `#1003`, and the lower-left timeline records live protocol activity.*
 
 ![Server (Host) tab with pending approval, invite code, and approved roster](docs/images/manual-collab-server.png)
 
-*Simulated test data (**Server (Host)**): hosting with **SQLite file (persistent)** selected, a freshly generated single-use invite code, one pending observer (`Guest-C11`, `site-west`, `recover`, `280 mm`) showing verification code `FEA-KWT` awaiting **Approve** / **Reject**, and all 7 approved stations online.*
+*Simulated test data (**Server (Host)**): hosting with **SQLite file (persistent)** selected, a freshly generated single-use invite code, one pending observer (`Guest-C11`, `site-west`, `recover`, `280 mm`) showing verification code `PHD-V3F` awaiting **Approve** / **Reject**, and all 7 approved stations online.*
 
 ![Client (Observer) tab showing locked lunar coordinates and active Recover readiness](docs/images/manual-collab-client.png)
 
@@ -846,18 +849,41 @@ All five pictures below come from a **simulated 6-node Test Lab run** (`Observer
 
 ![Test Lab tab running 6 local SeleneWatchTestNode simulator processes](docs/images/manual-collab-testlab.png)
 
-*Simulated test data (**Test Lab**): 6 live `SeleneWatchTestNode.exe` processes with scenario buttons above and live status below. `Athens-East` is shown **Paused** (amber) with a **Resume** button while the other nodes stay connected.*
+*Simulated test data (**Test Lab**): 6 live `SeleneWatchTestNode.exe` processes with scenario buttons above and live status below. `Visitor-Live` is shown **Paused** (amber) with a **Resume** button while the other nodes stay connected.*
 
 ![Offline Client Evidence Report showing the 4 buckets and partner feedback table](docs/images/manual-collab-report.png)
 
-*Simulated test data (`client_report.html`): self-contained offline report opened after the simulated run. Look at the **TEST / PLAYBACK SESSION** banner, summary counts, embedded lunar map, bucket **2. Group Hits Inside My FOV** flagging `EV-1002` at **Predicted pixel (640, 480)** for manual review, and **Feedback Received on My Submitted Observations** listing all 5 partner reports for `EV-1003` with aperture, Δt, distance, coordinates, and peak σ.*
+*Simulated test data (`client_report.html`): the observer's own report, written when `Observer-1` disconnected. Look at the **TEST / PLAYBACK SESSION** banner, summary counts, embedded lunar map, bucket **2. Group Hits Inside My FOV** listing `EV-1002` as **In my field (640, 480)** for you to look at, and **Feedback Received on My Submitted Observations** listing all 5 partner reports for `EV-1003` with aperture, Δt, distance, coordinates, and peak σ.*
+
+#### How a watch ends
+
+A group watch and monitoring are separate. You can stop monitoring to refocus or wait for clouds, and start again in the same group.
+
+| What happens | Monitoring on this PC | Group watch |
+| --- | --- | --- |
+| You click **Stop monitoring**, or the recording ends | Ends, with its nightly report | Continues |
+| You click **Disconnect** | Continues | Ends for you |
+| The host clicks **Close Group** or **Stop Server** | Continues | Ends for everyone. **Stop Server** closes the group first, so that the partners are told. |
+| The host clicks **Revoke** for your station | Continues | Ends for you |
+| You close SeleneWatch | Ends | Ends for you, and for everyone if you are the host |
+| The connection is lost | Continues | Continues. SeleneWatch keeps trying to reconnect until you disconnect. |
+
+When the watch ends, SeleneWatch shows **Finishing the watch** and waits for work that had already begun: a flash clip being saved or solved, a check of a partner's flash, and your last reports to the group. This takes at most a minute. New flashes no longer belong to the watch. If you do not want to wait, click **Finish Now** (it takes the place of **Disconnect** or **Stop Server**). If you are closing SeleneWatch, a progress window shows the same, and it closes by itself.
+
+If the host closes the group while your last flash is still being solved, that flash can no longer reach the group. It is in your own report, under **My Reports That Did Not Reach the Group**.
 
 #### Session logs and offline reports
 
-Both the **Server (Host)** and **Client** tabs include **Generate / Open Report** (**Generate / Open My Report**) and **Open Log Folder** buttons, and SeleneWatch also writes the reports automatically when you close a group, stop the server, disconnect, or exit. No videos are copied into `collab/`.
+The report is written once, when the watch ends. **Open Report** then opens it, in the **Server (Host)** tab for the group report and in the **Client** tab for your own; the status bar offers it too. Opening a report never changes it. During a watch, follow **Live Events** instead. **Open Log Folder** is always available, and the reports of earlier watches are in there.
+
+If something had not finished in time, the report says at the top what is missing. If the report cannot be saved, for example because the disk is full, SeleneWatch keeps its data and shows **Save Report**, so that you can try again.
+
+No videos are copied into `collab/`.
 
 - **Host runs** save to `<output>/collab/host/host-YYYYMMDD-HHMMSS/` (or `<output>/collab/test-runs/host-YYYYMMDD-HHMMSS/` for the Test Lab demo fleet, marked simulated): `server.sqlite`, `server_audit.jsonl`, `host_session.jsonl`, `group_summary.json`, `events.csv`, `observations.csv`, and `group_report.html`.
-- **Client runs** always save to `<output>/collab/client/watch-YYYYMMDD-HHMMSS-<group>/` (even in test or playback sessions, clearly labelled): `client_session.jsonl`, `evidence_index.json`, `my_evidence.csv` (with feedback summary columns), and `client_report.html` (4 evidence buckets plus **Feedback Received on My Submitted Observations**, with read-only links to existing clips). When a Moon Flashes watch folder is linked, `collab_summary.json` adds a **Collaborative Watch** section and footer link to the nightly `report.html`.
+- **Client runs** always save to `<output>/collab/client/watch-YYYYMMDD-HHMMSS-<group>/` (even in test or playback sessions, clearly labelled): `client_session.jsonl`, `evidence_index.json`, `my_evidence.csv` (with feedback summary columns), and `client_report.html` (4 evidence buckets plus **Feedback Received on My Submitted Observations**, with read-only links to existing clips). Every monitoring run that took part in the watch gets a `collab_summary.json`, which adds a **Collaborative Watch** section and footer link to its nightly `report.html`.
+
+Your report keeps apart what you saw, what you looked for and did not see, and what you could not check. Only a flash that you reported, or found in a check, counts as **My Evidence**. A clip saved by a check is linked to the event that was checked.
 
 `SeleneWatchTestNode.exe` writes no files itself.
 
@@ -873,7 +899,11 @@ Both the **Server (Host)** and **Client** tabs include **Generate / Open Report*
 | **Window ±** (Client) | Recovery search half-window (`0.50–2.00 s`; narrows to `±0.25 s` when both stations are calibrated) | `1.00 s` |
 | **Cache cap** (Client) | Maximum disk space in `<output>/collab_cache/` for temporary raw scratch holds (`0.5–50.0 GiB`, respecting **Disk reserve**) | `5.0 GiB` |
 | **Automatically share live Moon Flashes detections** (Client) | Share live detections in **Compare** or **Recover** mode off the frame path | On |
-| **Generate / Open Report** & **Open Log Folder** | Regenerate and open the offline HTML report or its log folder (both Host and Client tabs) | Enabled when active or saved |
+| **Close Group** / **Stop Server** (Host) | End the watch for everyone and save the group report. **Stop Server** then also stops the server. | Enabled while hosting |
+| **Disconnect** (Client) | End the watch for your station, save your report and leave the group | Enabled while connected |
+| **Finish Now** | Takes the place of **Disconnect** and **Stop Server** while a watch is finishing: save the report without what is still missing | Only while finishing |
+| **Open Report** | Open the saved report of the watch that ended last (both Host and Client tabs). It shows **Save Report** when saving failed. | Enabled after a watch, until the next one starts |
+| **Open Log Folder** | Open the folder with the logs and reports (both Host and Client tabs) | Enabled |
 | **Launch 6-Node Demo Fleet** / **Random background detections** (Test Lab) | Start a local server and 6 `SeleneWatchTestNode.exe` simulators, optionally emitting random solo false alarms | Random on |
 
 ---

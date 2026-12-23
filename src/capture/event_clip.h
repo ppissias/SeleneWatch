@@ -133,6 +133,12 @@ struct EventClip
     // Feature-79: how wide a point of light is tonight, when known.
     PointWidth pointWidth;
     std::string duringRecording;
-    // Feature-93: provenance tag when promoted from a collaborative recovery check.
+    // Feature-93: provenance tag when promoted from a collaborative recovery check,
+    // and the group event the check was for.
     std::string collabOrigin;
+    std::string collabEventId;
+    // Feature-95: counts the clips begun since the program started, from 1, so
+    // that the end of a group watch can wait for the clips begun before it.
+    // Zero for a clip that did not come from the live detector.
+    uint64_t number{0};
 };

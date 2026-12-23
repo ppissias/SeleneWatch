@@ -178,15 +178,16 @@ void Session::cancelCollabNoticeHold(const QString& ownerKey)
     collabHolds_.cancelNoticeHold(ownerKey);
 }
 
-void Session::requestCollabRecoveryCheck(CollabRecoveryRequest req)
+bool Session::requestCollabRecoveryCheck(CollabRecoveryRequest req)
 {
-    if (!collabRecoveryEnabled_.load(std::memory_order_acquire)) return;
+    if (!collabRecoveryEnabled_.load(std::memory_order_acquire)) return false;
     {
         std::lock_guard lock(requestMutex_);
         if (req.clockRecord.isEmpty())
             req.clockRecord = QString::fromStdString(clockRecord_);
     }
     collabChecker_.enqueue(std::move(req));
+    return true;
 }
 
 void Session::promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLunarSolve> lockedSolve)
@@ -205,6 +206,13 @@ void Session::promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLuna
 CollabHoldStoreStatus Session::collabHoldStatus() const
 {
     return collabHolds_.status();
+}
+
+QString Session::pendingClip(uint64_t lastClip) const
+{
+    const uint64_t open = capture_.openClip();
+    if (open != 0 && open <= lastClip) return QStringLiteral("recording the end of a flash clip");
+    return writer_.pendingClip(lastClip);
 }
 
 void Session::setDetectorWarmupEnabled(bool enabled)
@@ -373,17 +381,21 @@ void Session::addToRecord(const QString& folder, const QString& fileName, const 
 {
     if (folder.isEmpty()) return;
     // Behind the recorder, as closeWatch queues the report.
-    if (rewriteReport) ++reportsPending_;
     finishing_.store(true);
-    recorder_.afterQueued([this, folder, fileName, line, rewriteReport] {
-        writer_.logRecord(line, folder, fileName);
-        if (rewriteReport)
-        {
-            const QPointer<QObject> alive(&timeLapseCallbacks_);
-            writer_.finishReport(folder, [this, alive, folder](QString, QString error) {
-                if (alive) retryReport(folder, error, 5);
-            });
-        }
+    recorder_.afterQueued([this, folder, fileName, line] { writer_.logRecord(line, folder, fileName); });
+    if (rewriteReport) this->rewriteReport(folder);
+}
+
+void Session::rewriteReport(const QString& folder)
+{
+    if (folder.isEmpty()) return;
+    ++reportsPending_;
+    finishing_.store(true);
+    recorder_.afterQueued([this, folder] {
+        const QPointer<QObject> alive(&timeLapseCallbacks_);
+        writer_.finishReport(folder, [this, alive, folder](QString, QString error) {
+            if (alive) retryReport(folder, error, 5);
+        });
     });
 }
 
