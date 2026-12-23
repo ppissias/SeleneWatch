@@ -1583,7 +1583,18 @@ Small decisions made while building:
 
 **Checked on 23 December 2026 (Release build):** all 45 suites, with the 83 window tests and the 59 cases of the end of a watch run separately; the desktop test; and the group watch scenario on its three nights: "wrong" 0 of 1,022 checks failed, seven stations 0 of 1,134, three stations 0 of 202. In "wrong", a station's connection is cut for 15 s when its report becomes ready. A check result that waits is covered by a test with a real server, a partner and a connection that is cut.
 
-**Seen while reading the code, not changed:** after a lost connection, the station loads the state of the group. Partners' flashes that were reported in the meantime are then in the list and on the map, but no check is started for them. After a long interruption the frames are gone anyway. After one of a few seconds they could still be in memory.
+### Messages missed while the connection was lost
+
+*Found while reading the code for the part above, and agreed by the maintainer on 23 December 2026.*
+
+- *When:* the connection to the group is lost for a few seconds, and a partner reports a flash in that time.
+- *What happened:* when the connection was back, the flash was in the list and on the map, but this station did not search for it. The answer to the partner was missing, although the frames were still in memory.
+- *Reproduce:* join a group with the role **Recover** and locked coordinates, interrupt the network for about 7 seconds, and let a partner report a flash meanwhile.
+- *Fix:* `CollabClient` remembers the last update that it handled, also while it reconnects. It shows the state of the group at once as before, then asks the server for the updates after that one, and handles them as if they had just arrived. If the server no longer has them, it goes on from the present state.
+
+Frames stay in memory for 10 seconds, so this helps after a short interruption. After a longer one the answer is **Could not check**, which also is new: before, the partner got no answer at all.
+
+**Checked on 23 December 2026 (Release build):** two new tests of the client and one with a real server and a line that is cut. The two that show the fault failed before the change. All 45 suites pass, seven stations 0 of 1,134 and "wrong" 0 of 1,022 checks failed. In "wrong", Corfu's line is now cut for 10 s with a flash of the others in between, and Corfu finds the flash after the connection is back.
 
 ---
 

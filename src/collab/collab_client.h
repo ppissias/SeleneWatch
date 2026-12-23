@@ -159,9 +159,10 @@ private:
     quint64 sessionGen_{0};
 
     CollabSnapshot state_;
-    // The last update handled. A snapshot can already show later updates; each
-    // of those is still announced once, when it arrives as an update.
-    qint64 handledCursor_{0};
+    // The last update handled; empty until the first snapshot. A snapshot can
+    // already show later updates, above all after a lost connection. Each of
+    // those is still announced once, when it arrives as an update.
+    std::optional<qint64> handledCursor_;
     bool joinPollRunning_{false};
     QList<CollabPendingJoin> pendingJoins_;
     int localNoticesSent_{0};

@@ -912,6 +912,8 @@ A report or the result of a check that does not reach the server is sent again, 
 
 If the connection is lost when a report or result is ready, SeleneWatch keeps it and sends it when the connection returns. Until then the row says **waiting for the connection**. If the group has closed meanwhile, or your watch ends first, it cannot be sent: **Problems** says so, and the flash stays in your own report.
 
+When the connection returns, SeleneWatch also looks at what your partners sent in the meantime. It searches your frames for a flash that you missed in this way, if they are still in memory. That is at most the last 10 seconds, so it helps after a short interruption. After a longer one the result is **Could not check**.
+
 #### How a watch ends
 
 A group watch and monitoring are separate. You can stop monitoring to refocus or wait for clouds, and start again in the same group.
@@ -924,7 +926,7 @@ A group watch and monitoring are separate. You can stop monitoring to refocus or
 | The host clicks **Close Group** or **Stop Server** | Continues | Ends for everyone. **Stop Server** closes the group first, so that the partners are told. |
 | The host clicks **Revoke** for your station | Continues | Ends for you |
 | You close SeleneWatch | Ends | Ends for you, and for everyone if you are the host |
-| The connection is lost | Continues | Continues. SeleneWatch keeps trying to reconnect until you disconnect. Reports that were waiting are sent as soon as it succeeds. |
+| The connection is lost | Continues | Continues. SeleneWatch keeps trying to reconnect until you disconnect. Reports that were waiting are sent as soon as it succeeds, and flashes that partners reported meanwhile are checked. |
 
 When the watch ends, SeleneWatch shows **Finishing the watch** and waits for work that had already begun: a flash clip being saved or solved, a check of a partner's flash, and your last reports to the group. This takes at most a minute. New flashes no longer belong to the watch. If you do not want to wait, click **Finish Now** (it takes the place of **Disconnect** or **Stop Server**). If you are closing SeleneWatch, a progress window shows the same, and it closes by itself.
 

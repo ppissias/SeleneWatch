@@ -137,6 +137,8 @@ private slots:
     void aLostAnswerToAPartnerIsSentAgain();
     void whatIsReadyWithoutAConnectionIsKept_data();
     void whatIsReadyWithoutAConnectionIsKept();
+    void partnersMessagesMissedWithoutAConnectionAreHandled();
+    void afterALongInterruptionTheSnapshotIsEnough();
     void onlyCurrentNoticesAreShown();
     void aSlowApprovalJoinsOnce();
 
@@ -384,6 +386,75 @@ void CollabClientTests::whatIsReadyWithoutAConnectionIsKept()
         }
     }
     QCOMPARE(client.unsentMessages(), 0);
+}
+
+// The snapshot shows what was missed, and the updates after it start the checks.
+void CollabClientTests::partnersMessagesMissedWithoutAConnectionAreHandled()
+{
+    HeldServer server;
+    CollabClient client;
+    const QJsonArray before{QJsonObject{{"event_id", "1001"}, {"reports", QJsonArray{report("S2", "a")}}}};
+    QVERIFY(connectTo(server, client, snapshot(5, {}, before)));
+    QSignalSpy notices(&client, &CollabClient::remoteNoticeReceived);
+    QSignalSpy cancelled(&client, &CollabClient::remoteNoticeCancelled);
+    QSignalSpy reports(&client, &CollabClient::remoteReportReceived);
+
+    QVERIFY(server.answer(kUpdates, 502, QByteArray("no connection")));
+    QTRY_COMPARE_WITH_TIMEOUT(client.connectionState(), CollabConnectionState::Reconnecting, 3000);
+    const QJsonArray after{before.first(), QJsonObject{{"event_id", "1002"}, {"reports", QJsonArray{report("S2", "b")}}},
+        QJsonObject{{"event_id", "1003"}, {"reports", QJsonArray{report("S1", "own")}}}};
+    const QJsonObject waiting{{"type", "notice"}, {"station_id", "S3"}, {"observation_id", "c"}, {"capture_utc", utc()}, {"expires_utc", utc(60000)}};
+    QVERIFY(server.answer(kSnapshot, 200, snapshot(11, {}, after, {waiting})));
+    QTRY_COMPARE_WITH_TIMEOUT(server.waiting(kUpdates), 1, 3000);
+    QVERIFY2(server.firstLine(kUpdates).endsWith("after=5"), qPrintable(server.firstLine(kUpdates)));
+    QCOMPARE(client.snapshot().events.size(), 3); // Shown at once.
+
+    const auto notice = [](const QString& id) {
+        return QJsonObject{{"type", "notice"}, {"observation_id", id}, {"capture_utc", utc()}, {"expires_utc", utc(60000)}};
+    };
+    const QJsonArray missed{update(6, "S2", {}, notice("b")), update(7, "S2", "1002", report("S2", "b")),
+        update(8, "S1", "1003", report("S1", "own")), update(9, "S3", {}, notice("false")),
+        update(10, "S3", {}, {{"type", "notice_cancel"}, {"observation_id", "false"}, {"reason", "not_on_moon"}}),
+        update(11, "S3", {}, notice("c"))};
+    QVERIFY(server.answer(kUpdates, 200, updates(missed, 11)));
+    QTRY_COMPARE_WITH_TIMEOUT(server.waiting(kUpdates), 1, 3000);
+    QVERIFY2(server.firstLine(kUpdates).endsWith("after=11"), qPrintable(server.firstLine(kUpdates)));
+    QCOMPARE(notices.count(), 3);
+    QCOMPARE(cancelled.count(), 1);
+    QCOMPARE(reports.count(), 1); // Not the one from before, and not the own one.
+    QCOMPARE(reports.first().first().toString(), QStringLiteral("1002"));
+    // The same picture as before: nothing twice, and no notice that is over.
+    QCOMPARE(client.snapshot().events.size(), 3);
+    QCOMPARE(client.snapshot().events.at(1).reports.size(), 1);
+    QCOMPARE(client.snapshot().activeNotices.size(), 1);
+    QCOMPARE(client.snapshot().activeNotices.first().observationId, QStringLiteral("c"));
+
+    // A second interruption does not bring them again.
+    QVERIFY(server.answer(kUpdates, 502, QByteArray("no connection")));
+    QVERIFY(server.answer(kSnapshot, 200, snapshot(11, {}, after, {waiting})));
+    QTRY_COMPARE_WITH_TIMEOUT(server.waiting(kUpdates), 1, 3000);
+    QVERIFY2(server.firstLine(kUpdates).endsWith("after=11"), qPrintable(server.firstLine(kUpdates)));
+    QCOMPARE(reports.count(), 1);
+}
+
+// The server keeps a limited number of updates. When the missed ones are gone,
+// the station goes on from the snapshot.
+void CollabClientTests::afterALongInterruptionTheSnapshotIsEnough()
+{
+    HeldServer server;
+    CollabClient client;
+    QVERIFY(connectTo(server, client));
+    QSignalSpy reports(&client, &CollabClient::remoteReportReceived);
+    QVERIFY(server.answer(kUpdates, 502, QByteArray("no connection")));
+    const QJsonArray events{QJsonObject{{"event_id", "1001"}, {"reports", QJsonArray{report("S2", "a")}}}};
+    QVERIFY(server.answer(kSnapshot, 200, snapshot(900, {}, events)));
+    QVERIFY(server.answer(kUpdates, 410, QJsonObject{{"error", "cursor_expired"}}));
+    QVERIFY(server.answer(kSnapshot, 200, snapshot(901, {}, events)));
+    QTRY_COMPARE_WITH_TIMEOUT(server.waiting(kUpdates), 1, 3000);
+    QVERIFY2(server.firstLine(kUpdates).endsWith("after=901"), qPrintable(server.firstLine(kUpdates)));
+    QVERIFY(client.isLive());
+    QCOMPARE(client.snapshot().events.size(), 1);
+    QCOMPARE(reports.count(), 0);
 }
 
 void CollabClientTests::onlyCurrentNoticesAreShown()

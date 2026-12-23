@@ -371,6 +371,7 @@ private slots:
     void aRawColourCameraOnlyReports();
     void theTabShowsWhatIsDone();
     void whatIsReadyWithoutAConnectionIsSentLater();
+    void aFlashMissedWithoutAConnectionIsChecked();
     void everyClipHasItsOwnNotice();
     void everyMomentOfAClipIsTold();
     void aFlashReportedAtOnceIsNotReportedAgain();
@@ -1178,6 +1179,41 @@ void PartnerCheckTests::whatIsReadyWithoutAConnectionIsSentLater()
     QCOMPARE(log.count("\"local_message_not_sent\""), 0);
     QCOMPARE(log.count("\"local_report_acked\""), 1);
     QCOMPARE(log.count("\"local_check_sent\""), 1);
+    partner.disconnectSession();
+}
+
+// Two partners' flashes while the line is cut: one is reported in that time, the other only announced.
+void PartnerCheckTests::aFlashMissedWithoutAConnectionIsChecked()
+{
+    RemoteGroup group;
+    QVERIFY(group.open());
+    BadLine line;
+    QVERIFY(line.open(group.server.localUrl()));
+    CollabClient partner;
+    QVERIFY(joinPartner(partner, group.host, group.server.localUrl()));
+    Station station;
+    CollabDialog& dialog = *station.dialog;
+    QVERIFY(station.join(group.host, line.url()));
+    dialog.setRecoveryReadiness(true, true);
+    partner.postReport(flashReport(QStringLiteral("before"), isoUtc(-9000), 10.0, -10.0));
+    QTRY_COMPARE_WITH_TIMEOUT(station.checks.size(), 1, 8000);
+
+    QVERIFY(line.setState(BadLine::State::Cut));
+    QTRY_COMPARE_WITH_TIMEOUT(dialog.observerClient()->connectionState(), CollabConnectionState::Reconnecting, 5000);
+    partner.postReport(flashReport(QStringLiteral("p-1"), isoUtc(-4000), 40.0, 30.0));
+    const QString announced = isoUtc();
+    partner.postNotice(QStringLiteral("p-2"), announced, 33.0, 50.0);
+    QTRY_COMPARE_WITH_TIMEOUT(group.host.snapshot().events.size(), 2, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(partner.localNoticesSent(), 1, 5000);
+    QCOMPARE(station.checks.size(), 1);
+
+    QVERIFY(line.setState(BadLine::State::Good));
+    QTRY_COMPARE_WITH_TIMEOUT(station.checks.size(), 2, 12000);
+    QCOMPARE(station.checks.last().observationId, QStringLiteral("p-1"));
+    QVERIFY(station.held.contains(partner.stationId() + QStringLiteral(":p-2"))); // Its frames, until the position is known.
+    partner.postReport(flashReport(QStringLiteral("p-2"), announced, -20.0, 10.0));
+    QTRY_COMPARE_WITH_TIMEOUT(station.checks.size(), 3, 8000);
+    QCOMPARE(station.checks.last().observationId, QStringLiteral("p-2"));
     partner.disconnectSession();
 }
 

@@ -138,7 +138,7 @@ void CollabClient::disconnectSession(bool emitSignals)
     stationId_.clear();
     pendingJoins_.clear();
     state_ = {};
-    handledCursor_ = 0;
+    handledCursor_.reset();
     joinPollRunning_ = false;
     reconnectBackoffMs_ = 1000;
     localNoticesSent_ = localReportsSent_ = localChecksSent_ = 0;
@@ -695,7 +695,7 @@ void CollabClient::fetchSnapshot(bool startLoopAfter, std::function<void()> fini
         for (const auto& ev : state_.events) prevUpdated.insert(ev.eventId, ev.lastUpdatedMs);
 
         state_ = std::move(loaded);
-        if (startLoopAfter) handledCursor_ = state_.cursor;
+        if (startLoopAfter && !handledCursor_) handledCursor_ = state_.cursor;
         noticeTimer_.start();
         for (auto& ev : state_.events)
         {
@@ -727,7 +727,7 @@ void CollabClient::startUpdatesLongPoll()
     if (bearerToken_.isEmpty() || baseUrl_.isEmpty() || state_.group.closed) return;
     abortActiveReplies();
     const quint64 gen = sessionGen_;
-    const QString path = QStringLiteral("/v1/updates?after=%1").arg(handledCursor_);
+    const QString path = QStringLiteral("/v1/updates?after=%1").arg(handledCursor_.value_or(state_.cursor));
     QNetworkReply* reply = nam_.get(makeRequest(path, bearerToken_, kLongPollTransferTimeoutMs));
     updatesReply_ = reply;
 
@@ -740,6 +740,8 @@ void CollabClient::startUpdatesLongPoll()
 
         if (status == 410)
         {
+            // The server no longer has the updates that were missed.
+            handledCursor_.reset();
             fetchSnapshot(true);
             return;
         }
@@ -772,7 +774,7 @@ void CollabClient::startUpdatesLongPoll()
                 rosterChanged = true;
             applyUpdateEnvelope(env);
         }
-        handledCursor_ = std::max(handledCursor_, nextCursor);
+        handledCursor_ = std::max(handledCursor_.value_or(0), nextCursor);
         if (nextCursor > state_.cursor) state_.cursor = nextCursor;
         if (connState_ != CollabConnectionState::Live && !state_.group.closed)
         {
