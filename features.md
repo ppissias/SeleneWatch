@@ -12,6 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1, 2, 3, 4 and 6 are done, with `H8a`, `H9a`, `H9d` and `L6a`. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed; review the specification and its open decisions. |
+| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Proposed; three decisions open. Seven simulated stations with a real server, checked from the camera to the report. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1069,6 +1070,137 @@ These controls serve both **Whole image, multi-point** and **Tile alignment**.
 3. **Part A in Process time-lapse:** background session-wide measurement pass (1.2), keeping **Point spacing** (3.1) and adding multiple removable exclusion zones.
 4. **Decide on Part C's per-point editor (3.2):** review whether real Part A sessions leave cases that exclusion zones cannot handle.
 5. **Part B and raw SER metadata (2.1, 2.2):** single-warp `stackBurst`, `MemoryBudget` accounting, checking whether transit watch needs to pause during `Stacking`, and writing `crop_roi:`, `lock_region:`, `period=` and `raw_ser=` into `timelapse.txt` before adding any UI **Rebuild stacks from raw SER** flow.
+
+---
+
+## Feature-97 — A whole group watch as a regression test
+
+*Requested by the maintainer on 23 December 2026. Specification only. No code has been changed.*
+
+**In short.** One command plays a short observing night with seven stations. A real server runs, six stations run the real SeleneWatch window, and each has a simulated camera that looks at the same Moon through its own telescope. Flashes are drawn into the camera's frames at known times and places. Afterwards the test compares what was drawn with what every station detected, sent, searched, saved and wrote in its report.
+
+### What the present tests leave out
+
+| Present test | What is real | What is not |
+| --- | --- | --- |
+| `collab_server`, `collab_client` | The messages and the matching | No images |
+| `collab_recover` | The frame store and the search | One station, frames handed in directly |
+| `collab_end_*` | The window, the server and the partners' messages | The clips. In the two tests with the real window, the lunar coordinates cannot be locked. |
+| **Test Lab** and its 6-node fleet | The server and the messages | The nodes have no images. They work out a flash's strength from the aperture and make up the result of a check. |
+
+No test takes a flash from the camera through detection, notice, a partner's frame copy, search, clip and report. The idea at the centre of Watch together, that a small telescope finds a flash only because a partner told it where and when to look, is tested only in pieces.
+
+### How it works
+
+- **One process for each station.** The test program starts itself once for each station. Each has its own settings and output folder, as on separate PCs, so one can also be stopped or ended without the others. The windows are not shown (`QT_QPA_PLATFORM=offscreen`).
+- **A simulated camera, not a test flash.** `MainWindow` already accepts a test camera, and `FakeZwoApi::customFrame` can draw its frames. The stations therefore use the path of a live camera with current times. **Inject blip** cannot be used, because test flashes are never sent to the group (Feature-95, fix 6). No change to the program is expected.
+- **One sky.** All stations get the same list of flashes: UTC, longitude, latitude, brightness and duration. Each camera draws them where its own telescope would show them, with its own scale, rotation, drift and noise. The Moon is drawn from the bundled NASA maps, so the true position of every flash is known without asking the solver that is being tested.
+- **Aperture.** The light collected grows with the square of the aperture. 100 mm receives a quarter of the light of 200 mm.
+- **The network.** Each station reaches the server through a small relay in the test program. The relay can delay or cut one station's connection.
+- **The test operates the window's own controls:** join, approve, **Determine Lunar Coordinates**, **Start monitoring**, **Close Group**.
+
+**Three kinds of flash for each telescope.** The search found every drawn flash whose brightest pixel was 5.5 times the noise and none at 4 times (Feature-95, fix 5; spots 3 px wide). The detector needs 8 pixels above K = 6, which for such a spot means a peak of roughly 13 times the noise. This last number is calculated, not measured.
+
+| Brightest pixel | What the station should do |
+| --- | --- |
+| Above 18 times the noise | Detect it by itself |
+| 6.5 to 9 times | Miss it, and find it after a partner's notice or report |
+| Below 3 times | Not find it even then |
+
+The test refuses a flash that falls between these ranges for any station that could see it. Otherwise it would pass on some days and fail on others. The ranges are measured again in step 1.
+
+### The stations
+
+| Station | Site | Aperture | Role | Lunar coordinates | Why it is there |
+| --- | --- | ---: | --- | --- | --- |
+| Athens-200 | athens | 200 mm | Recover, also the host | Locked | A host who also observes |
+| Patras-250 | patras | 250 mm | Recover | Locked | Sends reports at once |
+| Volos-200 | volos | 200 mm | Recover | **Not locked** | Sends early notices, and the report after the clip is solved |
+| Crete-100 | crete | 100 mm | Recover | Locked | The small telescope that finds flashes only when told |
+| Corfu-60 | corfu | 60 mm | Recover | Locked | Too small for the faint flashes: must answer "not seen" |
+| Athens-B | athens | 200 mm | Compare | Locked | Same site as the host |
+| Visitor | rhodes | — | Follow | — | The existing `SeleneWatchTestNode`, a second and independent client |
+
+### Scenario 1: a normal night
+
+About five minutes in real time. The first minute is for joining, locking and the detector's start.
+
+| # | What happens in the sky | What must follow |
+| --- | --- | --- |
+| 1 | Nothing for 30 s | No notice, report or clip anywhere |
+| 2 | A bright flash, seen by all and overexposed in the largest telescopes | One event, **Confirmed**. Every observing station has a clip and one report. Volos sends a notice first. Nobody checks a flash that it reported. |
+| 3 | A fainter flash that the 200 and 250 mm telescopes detect | **Confirmed**. Crete finds it in its frames and saves a clip. Corfu answers "not seen" and keeps nothing. |
+| 4 | **The central case.** A faint flash in a part of the Moon that only Volos, Crete and Corfu have in their field | Volos sends a notice. Crete and Corfu copy their frames at once. Volos's clips are set long enough that the position comes more than 10 s later, when the flash is no longer in Crete's memory. Crete still finds it, and the event becomes **+Recovery**. The stations that do not have the place in their field say so. |
+| 5 | A spot beside the Moon, seen only by Volos | A notice, then its cancellation. The partners delete their copies. No event. |
+| 6 | A glint at the Athens site only | **Co-located**, not confirmed. Patras, Crete and Corfu answer "not seen". Volos cannot check without locked coordinates. |
+| 7 | Two flashes in different places, 3 s apart | Two events and two frame copies. No result is given to the wrong flash. |
+| 8 | **Inject blip** at Patras | A local clip. The group hears nothing. |
+| 9 | A bright flash 2 s before **Close Group** | It is in every station's own report, with its clip. The group report has it from every locked station. Volos's position may come after the group is closed; its own report then says that it did not reach the group. |
+
+### Scenario 2: things go wrong
+
+The same stations and shorter, with bright flashes.
+
+| # | What happens | What must follow |
+| --- | --- | --- |
+| 1 | Patras loses its connection for 15 s, with a flash in between | The clip is saved without interruption. The report arrives after the connection returns, and joins the right event. |
+| 2 | Crete's process is ended during a flash and started again | The other stations are not affected. Crete's files up to that moment can be read, and old copies are deleted at the start. |
+| 3 | Corfu uses **Stop monitoring** during a check, then starts again | The check is finished first. Both monitoring runs get their Watch together section. |
+| 4 | The host removes Athens-B | Its watch ends with a report. Its monitoring continues, and later flashes stay local. |
+| 5 | The host uses **Stop Server** without **Close Group** | Everyone learns that the watch is over and gets a report |
+
+### What is compared afterwards
+
+The list of drawn flashes is the truth. Everything else is checked against it, in the saved files and not only in the window.
+
+- **Raw frames.** The camera keeps a checksum of every frame it delivered. Every frame in `event.ser` and in a recovered clip must match one of them, in the right order. This checks the first [evidence rule](PROJECT_DESCRIPTION.md#4-evidence-rules) from the camera to the disk.
+- **Clips.** Each expected clip exists, contains the flash and opens. There are no others.
+- **Positions and times.** Each reported position lies within its own stated error of the true place, and each time within the tolerance that the server uses.
+- **Messages.** The server's log holds exactly the expected notices, cancellations, reports and checks, each once and in a possible order.
+- **Checks.** The result, and that the frames searched cover the time of the flash.
+- **Reports.** `client_report.html`, `my_evidence.csv`, `events.csv`, `collab_summary.json` and the nightly report agree with each other and with the server. Every link opens a file that exists.
+- **Left behind.** `collab_cache/` is empty and no process is still running.
+- **Private data.** No invite code, token or exact site position is in any log, report or message.
+
+**The result** is one page with a row for each flash and a column for each station, showing what was expected and what happened, with links to the clips and reports. It is saved with all files of the run in `out/watch-scenario/<time>/`. The runs are large, so only the last three are kept.
+
+**Not valid is not the same as failed.** If the PC was too busy to deliver frames on time, or a station was not ready before the first flash, the run says "not valid" and why. It is never repeated automatically until it passes.
+
+### With a real recording
+
+A third, shorter scenario uses real earthshine in place of the drawn Moon: `test_data/neliota/FDS_moon_1.avi` (1080 × 1280, 60 fps, 25 s). An existing test already solves its position offline. Three stations each get a copy with a different crop and added noise, extended by playing it forwards and backwards, with the flashes drawn in. This tests detection and search on real seeing and real glare, and the times used in playback.
+
+The true place of a flash is less certain here, because it comes from the solver itself. The scenario therefore checks mainly that the stations agree with each other. NELIOTA does not allow its material to be passed on, so the files stay on this PC, and the scenario is skipped where they are missing.
+
+### What it cannot show
+
+- All stations share one PC clock, so wrong clocks at different sites are not tested.
+- No internet, tunnel, real camera driver or mount is used. The supervised session at the end of Feature-95 is still needed.
+- Raw colour cameras are left out, because Recover is off for them.
+- Flashes at the same moment. From reading `MainWindow::onFlashCandidatesDetected`, a station with locked coordinates reports only the stronger of two flashes within about half a second, wherever they are. This is rare. The scenario keeps flashes 3 s apart, and does not decide whether this should change.
+
+### Order of work
+
+1. **Prove the camera.** One station with the drawn Moon: stabilization holds, **Determine Lunar Coordinates** locks to the right place, and the three brightness ranges behave as in the table. This is the main risk. The simulated camera has today's date, so the Moon must be drawn for today's libration, and it is not yet known whether the lock works at every phase. If it does not, the stations play recordings drawn for one fixed date instead. Those need more disk space and use the times of playback.
+2. **Three stations** (Patras, Volos, Crete) with flashes 2 and 4, and the comparison of the files. This already covers the central case.
+3. **All seven stations** and the rest of scenario 1, with the result page.
+4. **Scenario 2.**
+5. **The real recording.**
+
+Steps 1 and 2 are best done before the remaining fixes of Feature-95, because fixes 7 and 9 change hosting and the lunar solve.
+
+### Decisions for the maintainer
+
+1. **When it runs.** Proposed: by its own command, after changes to Watch together, detection or clips, and before every release. It takes minutes and much of the PC, so it is not part of the normal `ctest` run.
+2. **How many full stations.** Proposed: six real windows and one simple follower. Three windows would be lighter, but could not show a site with two telescopes beside a "not seen" and a recovery.
+3. **Problems it finds.** Proposed: each becomes an issue in this file and is discussed first. The test keeps failing until it is fixed or the maintainer accepts the behaviour. Expectations are never loosened only to make a run pass.
+
+### Acceptance
+
+- Scenarios 1 and 2 pass ten times in a row on the maintainer's PC, with no run "not valid" while the PC is otherwise idle.
+- It notices real faults. With each of these switched off in turn, the run fails and the result page names the right flash and station: early notices, the frame copy, the clip after a find, the block on test flashes, the cancellation of notices, and the wait at the end of the watch.
+- It never touches the observer's settings or output, and can be stopped at any time without leaving a process behind.
+- [DEVELOPER.md](DEVELOPER.md) and [COLLABORATIVE_WATCHING.md](COLLABORATIVE_WATCHING.md) say how to run it and how to add a flash or a station.
 
 ---
 
