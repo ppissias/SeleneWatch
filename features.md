@@ -9,7 +9,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Moon pointing remains open. |
 | Known issues | [Feature-27 — Sensitivity trace and capture status](#feature-27--sensitivity-trace-and-capture-status) | Explain the peak trace and distinguish automatic clips from continuous recording. |
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
-| Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, ready to start once the changed decisions are agreed. Measure `M1` and `M3` first. |
+| Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed and not started. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed; review the specification and its open decisions. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
@@ -366,7 +366,7 @@ The code of 21–22 December 2026 was reviewed three times: the first review (22
 
 ### Changes from the earlier decisions
 
-The maintainer's earlier decisions stand except for these proposals from the final review. **They need the maintainer's agreement before work starts.**
+The maintainer agreed to these changes on 23 December 2026. All other earlier decisions stand. On the same day the maintainer decided that a report is no longer created during a watch, and asked for clear end conditions; see [fix 1](#fix-1--one-final-report-when-the-watch-ends).
 
 | Issue | Earlier decision | Now | Why |
 | --- | --- | --- | --- |
@@ -382,7 +382,7 @@ The maintainer's earlier decisions stand except for these proposals from the fin
 
 | Fix | What goes wrong today | Issues |
 | --- | --- | --- |
-| [1](#fix-1--the-final-report-must-contain-the-whole-watch) | The final report can be empty or stop halfway through the night | `H9g`, `H13` |
+| [1](#fix-1--one-final-report-when-the-watch-ends) | The final report can be empty or stop halfway through the night, and the end of a watch is not clearly defined | `H9g`, `H13` |
 | [2](#fix-2--the-report-must-say-what-this-station-really-saw) | The report claims evidence the station does not have, or hides events it should inspect | `H9f`, `H9e`, `M8a` |
 | [3](#fix-3--a-check-must-belong-to-one-event-one-group-and-one-watch) | Duplicate clips and checks, or a clip in the wrong watch | `H7e`, `C3`, `M4a` |
 | [4](#fix-4--recovery-results-and-clips-must-be-correct) | Recovery checks and clips carry wrong or missing facts | `H4`, `H12`, `M5a`, `M7a`, `C3` |
@@ -394,25 +394,59 @@ The maintainer's earlier decisions stand except for these proposals from the fin
 | [10](#fix-10--playback-must-keep-real-times-and-honest-labels) | Playback tests of Watch together use wrong times and labels | `H7f` |
 | [11](#fix-11--licence-notices-before-the-next-release) | Licence notices are missing from the release package | `M9` |
 
-#### Fix 1 — The final report must contain the whole watch
+#### Fix 1 — One final report when the watch ends
 
-*`H9g`, `H13`. Do this first.*
+*`H9g`, `H13`. Do this first. Design agreed with the maintainer on 23 December 2026.*
+
+**Decision.** A Watch together report is created once, when the group watch ends, just as the nightly report is created when monitoring ends. It can no longer be created or opened during the watch. Nothing in the Feature-93 specification asked for that. **Live Events** already shows events, reports and checks, and the logs are saved continuously. The one useful thing that only the report shows, which events were inside my field, moves to **Live Events**.
 
 - **When it happens.**
   - `H13`: a host or observer opens a report during the watch, more events or clips arrive, and they then stop or disconnect without creating the report again.
   - `H9g`: after **Stop Server** or **Disconnect**, they click **Generate / Open Report** or **Generate / Open My Report**. A rarer case is **Close Group** followed at once by **Stop Server**, while the server's export is still on its way.
-- **What happens.** With `H13`, everything after the first report is missing. With `H9g`, the saved report and its tables are replaced by empty ones, and the watch's own `report.html` can lose its Watch together section.
+  - The last flash: the watch ends while its clip, solve or check is still unfinished.
+  - No end for partners: the host uses **Stop Server** without **Close Group**.
+- **What happens.**
+  - With `H13`, everything after the first report is missing. With `H9g`, the saved report and its tables are replaced by empty ones, and the watch's own `report.html` can lose its Watch together section.
+  - The report is written at once, so the last flash can be missing or have no clip. The nightly report does wait for its clips.
+  - Partners are not told that the watch is over. SeleneWatch keeps trying to reconnect until they disconnect.
 - **How to reproduce.** From reading the code; not yet run in the window.
   1. Receive event A, open the report, receive event B, then disconnect. The saved report has no event B.
   2. Click the report button again. The saved report now has no events.
+  3. Disconnect within a few seconds of a flash. Its clip is not linked.
+  4. Stop the server without closing the group. The partners' windows stay at "Reconnecting".
+
+**What ends a watch**
+
+| What happens | Monitoring on this PC | Group watch |
+| --- | --- | --- |
+| **Stop monitoring**, or the recording ends | Ends, with the normal nightly report | Continues. The observer may be refocusing or waiting for clouds, and can start again in the same group. |
+| The observer uses **Disconnect** | Continues | Ends for this observer |
+| The host uses **Close Group** | Continues | Ends for everyone |
+| The host uses **Stop Server** | Continues | Ends for everyone. SeleneWatch closes the group first, so that partners are told. |
+| The host removes an observer | Continues | Ends for that observer |
+| SeleneWatch is closed | Ends | Ends for this observer, and for everyone if this PC is the host |
+| The connection is lost, or the host's PC fails | Continues | **Does not end.** SeleneWatch keeps reconnecting until it succeeds or the observer disconnects. |
+
+The planned duration only stops new observers from joining (`M7a`). It does not end a running watch.
+
 - **Fix.**
-  - A report created during the watch is a preview. It never counts as the final one.
-  - Write the final report once, when the session ends (Stop, Disconnect, group closed or access removed) and before the session's data is cleared. If saving fails, keep the last data so it can be tried again.
-  - After that, the button opens the saved file and never rewrites it.
-  - Ignore a server export that arrives after its session has ended.
-- **After the fix.** The final report always covers the whole watch. Opening it later never changes it.
-- **Test.** Both steps above for host and observer, a failed save, and an export that arrives late. Compare the HTML, the CSV files and `collab_summary.json` before and after reopening.
-- **Code.** `collab_dialog.cpp:1920–1998, 2370–2489`, `collab_client.cpp:125–150, 572–600`, `collab_session_log.cpp:259–273`.
+  1. **No report during the watch.** Replace **Generate / Open Report** and **Generate / Open My Report** with **Open report**. It is available only after the group watch has ended, until the next one starts. **Open Log Folder** stays available throughout, and older reports are found there.
+  2. **Finish first.** At the end, show "Finishing the watch…" and wait for clips, solves and checks that had already begun, and for a server export already requested. New detections no longer belong to this group watch. Wait at most 60 s, because solves usually take 5–30 s. On **Disconnect**, stay connected during this time, so that the last report still reaches the group. The window stays usable, and closing SeleneWatch shows the same kind of progress window as a time-lapse does.
+  3. **Write once.** Write the report from the last data before that data is cleared, then offer **Open report** in the same way as the nightly report. If something was not finished in time, the report says what. If saving fails, keep the data, say so and let the observer try again.
+  4. **Never rewrite.** **Open report** only opens the saved file. An export that arrives later is ignored.
+  5. **Tell the partners.** **Stop Server** and closing SeleneWatch on the host's PC first close the group, and give connected observers a moment to receive this before the server stops. This needs `H8a`.
+  6. **In my field, live.** For each event, **Live Events** shows "in my field" with the expected pixel, "outside my field" or "unknown". It uses the same result as the report, with the rules of fix 2.
+- **After the fix.** Each group watch gives one report that covers all of it, including the last flash. Opening it never changes it. Everyone in the group knows when the watch is over.
+- **Known limit.** When the host closes the group, a partner's flash that is still being solved can no longer be sent. It appears in that partner's own report, but not in the group report.
+- **Test.**
+  - Every row of the table above, for the host and an observer, including a host who also observes.
+  - A flash just before the end, with a fast solve, a slow solve and one that takes longer than 60 s.
+  - A failed save followed by a second try, and an export that arrives late.
+  - Stopping and restarting monitoring within one group watch: both nightly reports get their Watch together section.
+  - The HTML, the CSV files and `collab_summary.json` are identical before and after **Open report**.
+  - The existing tests and the picture gallery create reports during a watch (`tests/collab_tests.cpp:513–514, 872`), so change them to end the watch first.
+- **Manual.** Update the Watch together section, its table of controls and its pictures of the Host and Client tabs.
+- **Code.** `collab_dialog.cpp:525–530, 738–743, 1072–1076, 1166–1183, 1838–1860, 1940–2005, 2370–2500`, `collab_client.cpp:125–150, 209–232, 572–600, 735–744`, `collab_session_log.cpp:259–273, 412–450`, `mainwindow.cpp:2322–2358, 3067–3110, 5852–5860`.
 
 #### Fix 2 — The report must say what this station really saw
 
@@ -691,10 +725,10 @@ Two notes for later. Use separate output folders when testing with two SeleneWat
 
 ### Order of work
 
-1. **Reports:** fixes 1 and 2, with `H9d`.
+1. **Reports:** fixes 1 and 2, with `H8a` and `H9d`.
 2. **Checks and test flashes:** fixes 3, 4 and 6, with `L6a`, `H9a` and the rest of `M7a`.
 3. **Recover's frame store:** fixes 5 and 10 together, with `H7d`.
-4. **Hosting:** fix 7, with `H8a`, `H8c`, `H8d-coloc`, `H8e` and `L7a`.
+4. **Hosting:** fix 7, with `H8c`, `H8d-coloc`, `H8e` and `L7a`.
 5. **Polar alignment:** fix 8, with `H2`.
 6. **Responsive window:** fix 9, with `C5`, `H10` and `M10a`.
 
