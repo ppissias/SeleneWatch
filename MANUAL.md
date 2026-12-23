@@ -852,15 +852,19 @@ A forwarded port sends everything as plain text, including invite codes, access 
 
 #### What it looks like
 
-All five pictures below come from a **simulated 6-node Test Lab run** (`Observer-1` joined locally alongside 6 `SeleneWatchTestNode.exe` processes; no real impact flashes were recorded). Three test flashes were injected: a co-located glint at one site (`#1001`, 10.3σ), a faint flash inside `Observer-1`'s locked FOV (`#1002`, 5.9σ), and a bright multi-site flash (`#1003`, 11.8σ) with an immediate report from `Observer-1`.
+All six pictures below come from a **simulated 6-node Test Lab run** (`Observer-1` joined locally alongside 6 `SeleneWatchTestNode.exe` processes; no real impact flashes were recorded). Four test flashes were injected: a co-located glint at one site (`#1001`, 10.3σ), a faint flash inside `Observer-1`'s locked FOV (`#1002`, 5.9σ), a flash that only Crete reported (`#1003`, 8.4σ), and a bright multi-site flash (`#1004`, 11.8σ) with an immediate report from `Observer-1`. `Observer-1` had no camera, so the answers of its own search are made up for the pictures.
 
 ![Live Events and lunar map during a simulated 6-node collaborative watch](docs/images/manual-collab-live.png)
 
-*Simulated test data (**Live Events**): the lunar map plots a confirmed multi-site event (`#1003`, emerald `✓ 5 sites`, 5 sites / 6 reports, 14.5σ max), a faint flash corroborated by a recovery check (`#1002`, cyan `+rec 2s`, 1 reporting site with 1 supporting and 1 negative check, 7.9σ max), and an amber co-located glint (`#1001`, 1 site / 2 reports with 2 negative checks, 11.1σ max). **My field** says where each flash fell in `Observer-1`'s image: `#1002` at pixel (640, 480), and `#1001` outside it. The lower-right pane lists every station report for `#1003`, and the lower-left timeline records live protocol activity.*
+*Simulated test data (**Live Events**): the lunar map plots a confirmed multi-site event (`#1004`, emerald `✓ 5 sites`, 5 sites / 6 reports, 14.5σ max), two faint finds (`#1002`, cyan `+rec 3s`, 1 reporting site with 2 supporting checks and 1 negative; `#1003`, cyan `+rec 2s`, with 1 supporting and 2 negative), and an amber co-located glint (`#1001`, 1 site / 2 reports with 3 negative checks). **My field** says where each flash fell in `Observer-1`'s image: `#1002` at pixel (640, 480), and `#1001` outside it. The lower-right pane lists every station report for `#1004`. The line under the map says what this station is doing.*
+
+![My Station tab with highlights, present tasks and history](docs/images/manual-collab-station.png)
+
+*Simulated test data (**My Station**): the highlights are one confirmed flash and two faint flashes that this station found because its partners reported them. Under **Now**, its own flash is reported and its clip is still being saved. See [My Station](#my-station).*
 
 ![Server (Host) tab with pending approval, invite code, and approved roster](docs/images/manual-collab-server.png)
 
-*Simulated test data (**Server (Host)**): hosting with **SQLite file (persistent)** selected, a freshly generated single-use invite code, one pending observer (`Guest-C11`, `site-west`, `recover`, `280 mm`) showing verification code `MUW-HF3` awaiting **Approve** / **Reject**, and all 7 approved stations online.*
+*Simulated test data (**Server (Host)**): hosting with **SQLite file (persistent)** selected, a freshly generated single-use invite code, one pending observer (`Guest-C11`, `site-west`, `recover`, `280 mm`) showing verification code `7CH-ZBU` awaiting **Approve** / **Reject**, and all 7 approved stations online.*
 
 ![Client (Observer) tab showing locked lunar coordinates and active Recover readiness](docs/images/manual-collab-client.png)
 
@@ -872,7 +876,39 @@ All five pictures below come from a **simulated 6-node Test Lab run** (`Observer
 
 ![Offline Client Evidence Report showing the 4 buckets and partner feedback table](docs/images/manual-collab-report.png)
 
-*Simulated test data (`client_report.html`): the observer's own report, written when `Observer-1` disconnected. Look at the **TEST / PLAYBACK SESSION** banner, summary counts, embedded lunar map, bucket **2. Group Hits Inside My FOV** listing `EV-1002` as **In my field (640, 480)** for you to look at, and **Feedback Received on My Submitted Observations** listing all 5 partner reports for `EV-1003` with aperture, Δt, distance, coordinates, and peak σ.*
+*Simulated test data (`client_report.html`): the observer's own report, written when `Observer-1` disconnected. Look at the **TEST / PLAYBACK SESSION** banner, summary counts, embedded lunar map, bucket **1. Confirmed / Corroborated Hits With My Evidence** with the flash it reported (`EV-1004`) and the two it found in a check (`EV-1002`, `EV-1003`), and **Feedback Received on My Submitted Observations** listing all 5 partner reports for `EV-1004` with aperture, Δt, distance, coordinates, and peak σ.*
+
+#### My Station
+
+This tab shows what your station is doing, what it has done in this watch, and the highlights of the night. The map of the whole group stays beside it. The line under the map shows the present task from every tab.
+
+**Highlights** has one line for each flash that several sites confirmed, and for each faint flash that a station found only because another one reported it. The newest flash is first. Click a line to select the flash in **Live Events** and on the map. The header counts both kinds, as **Confirmed** and **Faint finds**.
+
+**Now** has one row for each flash that your station is working on, with its present step and for how long. The result stays for 10 seconds.
+
+| Flash | Steps |
+| --- | --- |
+| Yours, coordinates locked | Sending the report → **Reported as EV-…**, saving the clip → clip saved |
+| Yours, not locked | Sending the notice → Saving the clip → Finding the position → Sending the report → **Reported as EV-…**, or **Notice cancelled** with the reason |
+| A partner's | Keeping our frames, waiting for its position → Waiting for our frames after the flash, or for our own report of this moment → Searching our frames → Sending the result → **Found**, **Possible (inconclusive)**, **Not seen** or **Could not check** with the reason. A clip of what was found is saved last. |
+
+Above the rows you see whether your station is ready to check partners' flashes, or what is missing, for example *lunar coordinates are not locked*.
+
+**History** lists everything of this group watch, the newest first. **Show** chooses what you see:
+
+| Show | Lines |
+| --- | --- |
+| **All** | Everything |
+| **Highlights** | When a flash was confirmed, or found by another station |
+| **My flashes** | Your notices and reports |
+| **Checks** | Partners' flashes that your station looked for, with the result, or why it did not look |
+| **Clips** | Saved, or not saved |
+| **Group** | What the others did, and the connection |
+| **Problems** | Not sent, not saved, check given up, connection lost |
+
+The tab keeps the last 2,000 lines, and they stay until you join another group. The session log has everything. If you host a group without observing in it, the tab shows the group's highlights and history.
+
+A report or the result of a check that does not reach the server is sent again, up to 5 times in all. An early notice is not repeated, because it helps only at once. If your station is not connected at the moment when a report or result is ready, that message is not sent. **Problems** says so, and the flash stays in your own report.
 
 #### How a watch ends
 

@@ -150,11 +150,31 @@ private:
         // The nightly report is written after the last clip.
         if (++ticksAfterStop_ < 30) return;
         watch_.stop();
+        saveMyStation();
         window_->close();
         window_.reset();
         if (!camera_.saveFrameList(folder_ + "/camera_frames.csv")) say("problem", {{"text", "The list of frames could not be saved."}});
         say("finished");
         QCoreApplication::exit(0);
+    }
+
+    // What the My Station tab holds at the end of the night (Feature-98).
+    void saveMyStation()
+    {
+        QJsonArray highlights, history;
+        if (dialog_)
+        {
+            const CollabStationActivity& activity = dialog_->stationActivity();
+            for (const auto& h : activity.highlights())
+                highlights.append(QJsonObject{{"event_id", h.eventId}, {"text", h.headline + " | " + h.details}});
+            for (const auto& line : activity.history())
+                history.append(QJsonObject{{"category", static_cast<int>(line.category)}, {"problem", line.problem},
+                    {"station", line.station}, {"what", line.what}, {"result", line.result}, {"event_id", line.eventId}});
+        }
+        QFile file(folder_ + "/my_station.json");
+        if (!file.open(QIODevice::WriteOnly)
+            || file.write(QJsonDocument(QJsonObject{{"highlights", highlights}, {"history", history}}).toJson()) < 0)
+            say("problem", {{"text", "What My Station shows could not be saved."}});
     }
 
     void tell(const QString& what, bool on)

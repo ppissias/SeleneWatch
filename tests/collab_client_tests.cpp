@@ -134,6 +134,7 @@ private slots:
     void aWebPageInsteadOfAnAnswerLosesNothing();
     void aMessageThatIsTooLateFindsAClosedGroup_data();
     void aMessageThatIsTooLateFindsAClosedGroup();
+    void aLostAnswerToAPartnerIsSentAgain();
     void onlyCurrentNoticesAreShown();
     void aSlowApprovalJoinsOnce();
 
@@ -267,6 +268,41 @@ void CollabClientTests::aMessageThatIsTooLateFindsAClosedGroup()
         update(7, "server", {}, {{"type", "group_closed"}})}, 7)));
     QTRY_COMPARE_WITH_TIMEOUT(client.snapshot().events.size(), 1, 3000);
     QCOMPARE(states.count(), 1);
+}
+
+// Feature-98: a check's result is tried again like a report. A notice is not,
+// because it is of use only at once.
+void CollabClientTests::aLostAnswerToAPartnerIsSentAgain()
+{
+    HeldServer server;
+    CollabClient client;
+    QVERIFY(connectTo(server, client));
+    QSignalSpy accepted(&client, &CollabClient::localMessageAccepted);
+    QSignalSpy notSent(&client, &CollabClient::localMessageNotSent);
+    CollabCheck check;
+    check.eventId = QStringLiteral("1001");
+    check.result = QStringLiteral("checked_negative");
+    client.postCheck(check);
+    QVERIFY(server.answer(kMessage, 500, QJsonObject{{"error", "busy"}}));
+    QVERIFY(server.answer(kMessage, 200, QJsonObject{{"ok", true}}));
+    QTRY_COMPARE_WITH_TIMEOUT(accepted.count(), 1, 3000);
+    QCOMPARE(client.localChecksSent(), 1);
+    QCOMPARE(notSent.count(), 0);
+
+    // What the server refuses is not tried again, and is told with the message.
+    client.postCheck(check);
+    QVERIFY(server.answer(kMessage, 409, QJsonObject{{"error", "too_late"}}));
+    QTRY_COMPARE_WITH_TIMEOUT(notSent.count(), 1, 3000);
+    QCOMPARE(notSent[0][0].toString(), QStringLiteral("check"));
+    QCOMPARE(notSent[0][1].toJsonObject()["event_id"].toString(), QStringLiteral("1001"));
+
+    client.postNotice(QStringLiteral("own"), utc(), 33.0, 50.0);
+    QVERIFY(server.answer(kMessage, 500, QJsonObject{{"error", "busy"}}));
+    QTRY_COMPARE_WITH_TIMEOUT(notSent.count(), 2, 3000);
+    QCOMPARE(client.unsentMessages(), 0);
+    client.postNotice(QStringLiteral("old"), utc(-20000), 33.0, 50.0);
+    QCOMPARE(notSent.count(), 3);
+    QCOMPARE(notSent[2][1].toJsonObject()["observation_id"].toString(), QStringLiteral("old"));
 }
 
 void CollabClientTests::onlyCurrentNoticesAreShown()

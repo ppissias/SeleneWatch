@@ -36,6 +36,7 @@ void CollabDialog::startClientWatch()
     clientWatch_ = {};
     clientWatch_.phase = WatchPhase::Running;
     clientGroupId_ = observerClient_->groupId();
+    startHistory(clientGroupId_);
     clipsBeforeWatch_ = recoveryBridge_.clipsBegun ? recoveryBridge_.clipsBegun() : 0;
     pendingRecoveredClips_.clear();
     checkedEvents_.clear();
@@ -71,10 +72,14 @@ bool CollabDialog::acceptsClip(uint64_t clipNumber) const
     return clientWatch_.phase == WatchPhase::Finishing && clipNumber > clipsBeforeWatch_ && clipNumber <= lastWatchClip_;
 }
 
+bool CollabDialog::observing() const
+{
+    return clientWatch_.phase == WatchPhase::Running || clientWatch_.phase == WatchPhase::Finishing;
+}
+
 bool CollabDialog::observesInHostedGroup() const
 {
-    return (clientWatch_.phase == WatchPhase::Running || clientWatch_.phase == WatchPhase::Finishing)
-        && !clientGroupId_.isEmpty() && clientGroupId_ == hostClient_->groupId();
+    return observing() && !clientGroupId_.isEmpty() && clientGroupId_ == hostClient_->groupId();
 }
 
 void CollabDialog::endClientWatch(bool disconnectAfter)
@@ -191,7 +196,7 @@ QString CollabDialog::finishingText() const
 
 void CollabDialog::finishClientWatch(const QStringList& unfinished)
 {
-    if (clientWatch_.phase != WatchPhase::Running && clientWatch_.phase != WatchPhase::Finishing) return;
+    if (!observing()) return;
     syncClientEvents();
     CollabWatchRecord record;
     record.snapshot = observerClient_->snapshot();
@@ -205,6 +210,7 @@ void CollabDialog::finishClientWatch(const QStringList& unfinished)
 
     clientWatch_.phase = WatchPhase::Ended;
     dropChecks(QStringLiteral("group_watch_ended"));
+    activity_.watchEnded();
     clientLogger_.closeSession();
     pendingRecoveredClips_.clear();
     saveClientReport(std::move(record));

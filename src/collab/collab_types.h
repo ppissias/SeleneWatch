@@ -201,6 +201,8 @@ struct CollabEvent
     [[nodiscard]] int effectiveChecks(const QString& result) const;
     // Classification tier used by the live lunar map, badges, and event list.
     [[nodiscard]] CollabEventTier tier() const;
+    // Not confirmed by reports, but another station found the flash when it was told where to look.
+    [[nodiscard]] bool isFaintFind() const;
     // Human-readable tier label (e.g., "Confirmed (3 sites)", "Single-site").
     [[nodiscard]] QString tierLabel() const;
 };
@@ -234,14 +236,15 @@ struct CollabUpdateEnvelope
     QJsonObject message;
 };
 
-// Timestamped human-readable item displayed in the live protocol activity timeline.
+// Something that happened in the group, in words, for the history of My Station.
 struct CollabActivityItem
 {
-    QDateTime utc;
-    QString kind; // "system", "join", "notice", "report", "check", "confirmed", "warning"
+    QString stationId; // Empty when it was not done by a station.
     QString stationLabel;
-    QString summary;
+    QString what;
+    QString result;
     QString eventId;
+    bool problem{false};
 };
 
 // Launch parameters for a local SeleneWatchTestNode simulator instance.
@@ -314,9 +317,17 @@ struct CollabTestNodeStatus
 // The result of a check in words, for the event list and the reports:
 // "nothing above the noise (limit 4.3σ)" and "not measured" are different.
 [[nodiscard]] QString checkMeasurementText(const CollabCheck& check);
+// The whole answer in one line: "Not seen · nothing above the noise (limit 4.3σ)".
+[[nodiscard]] QString checkResultText(const CollabCheck& check);
 // What the check searched, for example "2.0 s, 60 frames, 3 dropped, 12.0 km
 // around the reported place". Empty when nothing was searched.
 [[nodiscard]] QString checkSearchText(const CollabCheck& check);
+
+// The code of a result, or of the reason for one, in words.
+[[nodiscard]] QString collabResultText(const QString& result);
+[[nodiscard]] QString collabReasonText(const QString& reason);
+// A place on the Moon, for example "16.0°N, 21.0°W".
+[[nodiscard]] QString lunarPlaceText(double latDeg, double lonDeg, int decimals);
 
 // Wire JSON message builders for POST /v1/messages.
 [[nodiscard]] QJsonObject buildCollabNoticeJson(const QString& observationId, const QString& captureUtc,

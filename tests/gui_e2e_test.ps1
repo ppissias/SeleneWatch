@@ -13,6 +13,8 @@
       3. Synthetic stream -> Fixed camera capture -> Process time-lapse to MP4 -> Rebuild video only.
       4. Real lunar recording (test_data\Moon_221449.avi, if present) -> Preview + blip -> Monitoring clip on disk
          -> Fast playback Time-lapse -> MP4 build.
+      5. Watch together on 127.0.0.1 with the simulated stations of the Test Lab: join, a bright and a faint flash,
+         the highlights and the history of My Station, and the end of the watch.
 
     Saves screenshots of each stage into out\gui-e2e\ for visual verification.
 #>
@@ -836,6 +838,65 @@ try {
     } else {
         Write-Host "`n[2/2] Skipped real-recording scenario (test_data\Moon_221449.avi not present or -SkipRealData)."
     }
+
+    # --- Feature-98: Watch together, with the simulated stations of the Test Lab on this PC only ---
+    Write-Host "`n[+] Watch together: join the demo group, bright + faint flash, My Station highlights and history..."
+    Invoke-UiaClick (Find-UiaElement -Root $mainWin -IdSuffix "workspaceFlashesButton" -TimeoutMs 5000) "Flashes mode"
+    Invoke-UiaClick (Find-UiaElement -Root $mainWin -IdSuffix "watchTogetherButton" -TimeoutMs 5000) "Open Watch together"
+    $collabWin = Find-TopWindow -ProcessId $proc.Id -TitleContains "Watch Lunar Flashes Together" -OwnerWindow $mainWin
+    function Get-Collab([string]$Id, [int]$TimeoutMs = 5000) { return Find-UiaElement -Root $collabWin -IdSuffix $Id -TimeoutMs $TimeoutMs }
+    # The rows of a list or table that begin with a text, in the order shown.
+    function Get-CollabRows([string]$Id, [string]$Pattern) {
+        $table = Get-Collab $Id
+        $all = $table.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        return @($all | ForEach-Object { try { $_.Current.Name } catch {} } | Where-Object { $_ -match $Pattern })
+    }
+    Select-DockTab $collabWin "Test Lab"
+    Invoke-UiaClick (Get-Collab "collabLaunchDemoBtn") "Launch the simulated stations"
+    Select-DockTab $collabWin "Server (Host)"
+    Wait-Until { @(Get-CollabRows "collabHostRosterTable" "Online").Count -ge 6 } "Six simulated stations online" -TimeoutMs 30000
+    Invoke-UiaClick (Get-Collab "collabGenerateInviteBtn") "Generate an invite"
+    $useInvite = Get-Collab "collabUseInviteBtn"
+    Start-Sleep -Milliseconds 800
+    Invoke-UiaClick $useInvite "Use the invite in the Client tab"
+    Invoke-UiaClick (Get-Collab "collabClientJoinBtn") "Join the group"
+    Select-DockTab $collabWin "Server (Host)"
+    # Qt does not show the buttons inside a table cell to UI Automation. Approve is the left one in the last cell.
+    $pendingJoins = Get-Collab "collabPendingJoinsTable"
+    $cellCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
+    Wait-Until { $pendingJoins.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cellCond).Count -eq 6 } "This station asks to join" -TimeoutMs 15000
+    Click-ElementAtFraction ($pendingJoins.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cellCond)[5]) 0.25 0.5
+    Select-DockTab $collabWin "My Station"
+    $stationStatus = Get-Collab "collabStationStatus"
+    Wait-Until { $stationStatus.Current.Name -like "Cannot check partners' flashes: Moon Flashes monitoring is not running*" } "My Station says why it cannot check" -TimeoutMs 15000
+
+    Select-DockTab $collabWin "Test Lab"
+    Invoke-UiaClick (Get-Collab "collabTriggerBrightBtn") "Bright flash"
+    Select-DockTab $collabWin "My Station"
+    Wait-Until { @(Get-CollabRows "collabHighlights" "^EV-\d+ .* confirmed by \d sites").Count -ge 1 } "Highlight of the bright flash" -TimeoutMs 20000
+    Select-DockTab $collabWin "Test Lab"
+    Invoke-UiaClick (Get-Collab "collabTriggerFaintBtn") "Faint flash"
+    Select-DockTab $collabWin "My Station"
+    Wait-Until { @(Get-CollabRows "collabHighlights" "^EV-\d+ ").Count -ge 2 } "Highlight of the faint flash" -TimeoutMs 25000
+    Get-CollabRows "collabHighlights" "^EV-\d+ " | ForEach-Object { Write-Host "  Highlight: $_" }
+    $historyFilter = Get-Collab "collabHistoryFilter"
+    Select-UiaComboItem -Combo $historyFilter -ItemText "Highlights" -ProcessId $proc.Id
+    Wait-Until { @(Get-CollabRows "collabHistory" "^EV-\d+ ").Count -ge 2 } "The history shows the highlights" -TimeoutMs 5000
+    Select-UiaComboItem -Combo $historyFilter -ItemText "Checks" -ProcessId $proc.Id
+    Wait-Until { @(Get-CollabRows "collabHistory" "^Not checked: Moon Flashes monitoring is not running").Count -ge 2 } "The history says why nothing was checked" -TimeoutMs 5000
+    Select-UiaComboItem -Combo $historyFilter -ItemText "All" -ProcessId $proc.Id
+    Save-WindowScreenshot $collabWin (Join-Path $ScreenshotDir "06_watch_together_my_station.png")
+
+    Select-DockTab $collabWin "Client"
+    Invoke-UiaClick (Get-Collab "collabClientDisconnectBtn") "Leave the group"
+    Wait-Until { (Get-Collab "collabClientJoinBtn").Current.IsEnabled } "The watch has ended" -TimeoutMs 30000
+    Assert-True (@(Get-ChildItem -Path (Join-Path $TempOut "collab\client") -Filter "client_report.html" -Recurse).Count -eq 1) "Expected one report of the group watch"
+    Select-DockTab $collabWin "Server (Host)"
+    Invoke-UiaClick (Get-Collab "collabHostStopBtn") "Stop the server"
+    Wait-Until { (Get-Collab "collabHostStartBtn").Current.IsEnabled } "The server has stopped" -TimeoutMs 30000
+    $collabPat = $null
+    if ($collabWin.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$collabPat)) { $collabPat.Close() }
 
     # Close MainWindow cleanly.
     $winPat = $null

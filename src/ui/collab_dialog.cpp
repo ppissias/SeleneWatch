@@ -1,5 +1,7 @@
 #include "ui/collab_dialog.h"
 #include "ui/collab_moon_map.h"
+#include "ui/collab_station_panel.h"
+#include "ui/collab_table.h"
 #include "ui/widgets/control_help.h"
 
 #include "remote/phone_link.h"
@@ -43,15 +45,6 @@
 #include <vector>
 
 namespace {
-
-// Changes the text of a cell only when it is different.
-QTableWidgetItem* setCell(QTableWidget* table, int row, int column, const QString& text)
-{
-    QTableWidgetItem* item = table->item(row, column);
-    if (!item) table->setItem(row, column, item = new QTableWidgetItem);
-    if (item->text() != text) item->setText(text);
-    return item;
-}
 
 struct RowButton
 {
@@ -108,65 +101,12 @@ QString formatShortUtcTime(const QString& iso)
     return iso.right(12);
 }
 
-QString formatCoordPair(double latDeg, double lonDeg)
-{
-    const QChar ns = latDeg >= 0.0 ? QLatin1Char('N') : QLatin1Char('S');
-    const QChar ew = lonDeg >= 0.0 ? QLatin1Char('E') : QLatin1Char('W');
-    return QStringLiteral("%1°%2, %3°%4")
-        .arg(std::abs(latDeg), 0, 'f', 2).arg(ns)
-        .arg(std::abs(lonDeg), 0, 'f', 2).arg(ew);
-}
-
-QColor tierForeground(CollabEventTier tier, UiTheme theme)
-{
-    if (theme == UiTheme::NightRed)
-    {
-        switch (tier)
-        {
-        case CollabEventTier::ConfirmedMultiSite: return QColor(255, 125, 90);
-        case CollabEventTier::RecoveredSupport:   return QColor(235, 130, 85);
-        case CollabEventTier::CoLocatedOnly:      return QColor(210, 100, 65);
-        case CollabEventTier::SingleSite:         return QColor(180, 75, 75);
-        }
-    }
-    if (theme == UiTheme::System)
-    {
-        switch (tier)
-        {
-        case CollabEventTier::ConfirmedMultiSite: return QColor(10, 128, 72);
-        case CollabEventTier::RecoveredSupport:   return QColor(3, 105, 161);
-        case CollabEventTier::CoLocatedOnly:      return QColor(180, 83, 9);
-        case CollabEventTier::SingleSite:         return QColor(37, 99, 235);
-        }
-    }
-    switch (tier)
-    {
-    case CollabEventTier::ConfirmedMultiSite: return QColor(52, 211, 153);
-    case CollabEventTier::RecoveredSupport:   return QColor(56, 189, 248);
-    case CollabEventTier::CoLocatedOnly:      return QColor(251, 191, 36);
-    case CollabEventTier::SingleSite:         return QColor(147, 197, 253);
-    }
-    return QColor(147, 197, 253);
-}
-
 QString pillCss(const QColor& bg, const QColor& border, const QColor& fg)
 {
     return QStringLiteral(
         "QLabel { background:%1; border:1px solid %2; color:%3; border-radius:10px; "
         "padding:3px 10px; font-weight:600; font-size:11px; }")
         .arg(bg.name(QColor::HexArgb), border.name(QColor::HexArgb), fg.name());
-}
-
-void styleCompactTable(QTableWidget* tbl)
-{
-    tbl->setSelectionBehavior(QAbstractItemView::SelectRows);
-    tbl->setSelectionMode(QAbstractItemView::SingleSelection);
-    tbl->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    tbl->setAlternatingRowColors(true);
-    tbl->verticalHeader()->setVisible(false);
-    tbl->verticalHeader()->setDefaultSectionSize(25);
-    tbl->horizontalHeader()->setStretchLastSection(true);
-    tbl->setShowGrid(false);
 }
 
 } // namespace
@@ -183,6 +123,7 @@ CollabDialog::CollabDialog(std::shared_ptr<LocalLunarSolver> sharedSolver,
     , observerClient_(new CollabClient(this))
     , endingTimer_(new QTimer(this))
     , checkTimer_(new QTimer(this))
+    , stationTimer_(new QTimer(this))
 {
     setObjectName(QStringLiteral("collabDialog"));
     setWindowTitle(QStringLiteral("Watch Lunar Flashes Together (Experimental) — SeleneWatch"));
@@ -252,18 +193,9 @@ void CollabDialog::buildUi()
     mainSplit->setChildrenCollapsible(false);
 
     // -----------------------------------------------------------------------
-    // Left pane: Live Lunar Map + Live Protocol Timeline
+    // Left pane: the live lunar map, and what this station is doing
     // -----------------------------------------------------------------------
-    auto* leftPane = new QWidget(mainSplit);
-    auto* leftLayout = new QVBoxLayout(leftPane);
-    leftLayout->setContentsMargins(0, 0, 0, 0);
-    leftLayout->setSpacing(6);
-
-    auto* leftSplit = new QSplitter(Qt::Vertical, leftPane);
-    leftSplit->setChildrenCollapsible(false);
-
-    // Map card container.
-    auto* mapHost = new QWidget(leftSplit);
+    auto* mapHost = new QWidget(mainSplit);
     auto* mapLayout = new QVBoxLayout(mapHost);
     mapLayout->setContentsMargins(0, 0, 0, 0);
     mapLayout->setSpacing(4);
@@ -309,35 +241,27 @@ void CollabDialog::buildUi()
     mapLegendLabel_->setAlignment(Qt::AlignCenter);
     mapLayout->addWidget(mapLegendLabel_);
 
-    // Live activity log container.
-    auto* feedGroup = new QGroupBox(QStringLiteral("Live Protocol Timeline"), leftSplit);
-    auto* feedLayout = new QVBoxLayout(feedGroup);
-    feedLayout->setContentsMargins(6, 6, 6, 6);
-    activityTable_ = new QTableWidget(0, 3, feedGroup);
-    activityTable_->setObjectName(QStringLiteral("collabActivityTable"));
-    activityTable_->setHorizontalHeaderLabels({QStringLiteral("UTC"), QStringLiteral("Station"), QStringLiteral("Event / Status")});
-    styleCompactTable(activityTable_);
-    activityTable_->setColumnWidth(0, 82);
-    activityTable_->setColumnWidth(1, 108);
-    feedLayout->addWidget(activityTable_);
-
-    leftSplit->addWidget(mapHost);
-    leftSplit->addWidget(feedGroup);
-    leftSplit->setStretchFactor(0, 68);
-    leftSplit->setStretchFactor(1, 32);
-    leftLayout->addWidget(leftSplit, 1);
+    presentTaskLabel_ = new QLabel(mapHost);
+    presentTaskLabel_->setObjectName(QStringLiteral("collabPresentTask"));
+    presentTaskLabel_->setAlignment(Qt::AlignCenter);
+    presentTaskLabel_->setWordWrap(true);
+    presentTaskLabel_->setToolTip(QStringLiteral("What this station is doing now. The My Station tab shows all of it."));
+    mapLayout->addWidget(presentTaskLabel_);
 
     // -----------------------------------------------------------------------
-    // Right pane: Tabbed Live Events / Server / Client / Test Lab
+    // Right pane: Tabbed Live Events / My Station / Server / Client / Test Lab
     // -----------------------------------------------------------------------
     tabs_ = new QTabWidget(mainSplit);
     tabs_->setObjectName(QStringLiteral("collabTabs"));
     tabs_->addTab(buildEventsTab(), QStringLiteral("Live Events"));
+    stationPanel_ = new CollabStationPanel(activity_, this);
+    tabs_->addTab(stationPanel_, QStringLiteral("My Station"));
     tabs_->addTab(buildServerTab(), QStringLiteral("Server (Host)"));
-    tabs_->addTab(buildClientTab(), QStringLiteral("Client"));
+    clientTab_ = buildClientTab();
+    tabs_->addTab(clientTab_, QStringLiteral("Client"));
     tabs_->addTab(buildTestLabTab(), QStringLiteral("Test Lab"));
 
-    mainSplit->addWidget(leftPane);
+    mainSplit->addWidget(mapHost);
     mainSplit->addWidget(tabs_);
     mainSplit->setStretchFactor(0, 44);
     mainSplit->setStretchFactor(1, 56);
@@ -380,12 +304,17 @@ QWidget* CollabDialog::buildHeaderBanner()
     statePill_->setObjectName(QStringLiteral("collabStatePill"));
     pillStations_ = new QLabel(QStringLiteral("Stations: 0"), headerBanner_);
     pillConfirmed_ = new QLabel(QStringLiteral("Confirmed: 0"), headerBanner_);
+    pillFaint_ = new QLabel(QStringLiteral("Faint finds: 0"), headerBanner_);
+    pillFaint_->setObjectName(QStringLiteral("collabFaintFinds"));
+    pillFaint_->setToolTip(QStringLiteral(
+        "Flashes of one site that another station found in its own frames when it was told where to look."));
     pillPending_ = new QLabel(QStringLiteral("Single: 0"), headerBanner_);
     pillNotices_ = new QLabel(QStringLiteral("Notices: 0"), headerBanner_);
 
     lay->addWidget(statePill_);
     lay->addWidget(pillStations_);
     lay->addWidget(pillConfirmed_);
+    lay->addWidget(pillFaint_);
     lay->addWidget(pillPending_);
     lay->addWidget(pillNotices_);
 
@@ -579,6 +508,7 @@ QWidget* CollabDialog::buildServerTab()
     inviteCodeEdit_->setPlaceholderText(QStringLiteral("Generated single-use invite code"));
     copyInviteBtn_ = new QPushButton(QStringLiteral("Copy Code"), invGroup);
     useInviteInClientBtn_ = new QPushButton(QStringLiteral("Fill Client Tab"), invGroup);
+    useInviteInClientBtn_->setObjectName(QStringLiteral("collabUseInviteBtn"));
     useInviteInClientBtn_->setToolTip(QStringLiteral("Copy the server URL and this invite code into the Client (Observer) tab for quick local connection."));
     codeBar->addWidget(inviteCodeEdit_, 1);
     codeBar->addWidget(copyInviteBtn_);
@@ -961,7 +891,7 @@ void CollabDialog::wireSignals()
         }
         testFleet_->triggerSkyFlash(latDeg, lonDeg, 11.2);
         appendBannerNote(QStringLiteral("Injected coordinated sky flash at %1 across %2 test nodes.")
-            .arg(formatCoordPair(latDeg, lonDeg)).arg(testFleet_->runningCount()));
+            .arg(lunarPlaceText(latDeg, lonDeg, 2)).arg(testFleet_->runningCount()));
     });
 
     connect(viewSourceCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { refreshAllViews(); });
@@ -976,18 +906,16 @@ void CollabDialog::wireSignals()
             refreshEventDetail();
         }
     });
-    connect(activityTable_, &QTableWidget::cellClicked, this, [this](int row, int) {
-        if (auto* item = activityTable_->item(row, 2))
-        {
-            const QString evId = item->data(Qt::UserRole).toString();
-            if (!evId.isEmpty())
-            {
-                selectedEventId_ = evId;
-                moonMap_->setSelectedEventId(evId);
-                refreshEventDetail();
-            }
-        }
+    connect(stationPanel_, &CollabStationPanel::eventChosen, this, [this](const QString& eventId) {
+        selectedEventId_ = eventId;
+        moonMap_->setSelectedEventId(eventId);
+        refreshEventsTable();
+        refreshEventDetail();
     });
+    // How long a step takes is shown too.
+    stationTimer_->setInterval(500);
+    connect(stationTimer_, &QTimer::timeout, this, &CollabDialog::refreshStation);
+    stationTimer_->start();
 
     // Server process signals.
     connect(serverProc_, &CollabServerProcess::started, this, [this](const QString& url, const QString& ver) {
@@ -1026,6 +954,7 @@ void CollabDialog::wireSignals()
         });
         hostWatch_ = {};
         hostWatch_.phase = WatchPhase::Running;
+        if (!observing()) startHistory(res.groupId);
         appendBannerNote(QStringLiteral("Hosting watch group \"%1\" (%2)").arg(res.name, serverProc_->localUrl()));
         refreshServerControls();
         refreshAllViews();
@@ -1050,7 +979,10 @@ void CollabDialog::wireSignals()
         }
         refreshHostTables();
     });
-    connect(hostClient_, &CollabClient::snapshotUpdated, this, [this] { refreshAllViews(); });
+    connect(hostClient_, &CollabClient::snapshotUpdated, this, [this] {
+        if (historyFollows(hostClient_)) activity_.eventsChanged(hostClient_->snapshot().events, {});
+        refreshAllViews();
+    });
     connect(hostClient_, &CollabClient::connectionStateChanged, this, [this](CollabConnectionState state, const QString&) {
         if (state == CollabConnectionState::Closed && hostWatch_.phase == WatchPhase::Running) endHostWatch(false);
         refreshAllViews();
@@ -1065,8 +997,8 @@ void CollabDialog::wireSignals()
             moonMap_->pulseEvent(evId, confirmed);
         refreshAllViews();
     });
-    connect(hostClient_, &CollabClient::activityAdded, this, [this] {
-        if (activeViewClient() == hostClient_) refreshActivityTable();
+    connect(hostClient_, &CollabClient::activityAdded, this, [this](const CollabActivityItem& item) {
+        if (historyFollows(hostClient_)) activity_.groupActivity(item);
     });
     connect(hostClient_, &CollabClient::errorOccurred, this, [this](const QString& msg) { appendBannerNote(msg, true); });
 
@@ -1102,9 +1034,13 @@ void CollabDialog::wireSignals()
             clientLogger_.recordReportAck(obsId, eventId, ambiguous, relatedEventIds);
             unansweredReports_.remove(obsId);
             ownEvents_.insert(eventId);
+            activity_.ownReportAccepted(obsId, eventId);
         });
     connect(observerClient_, &CollabClient::localMessageAccepted, this,
         [this](const QString& kind, const QJsonObject& payload, const QJsonObject& ack) {
+            if (kind == QStringLiteral("check")) activity_.checkAccepted(payload.value(QStringLiteral("event_id")).toString());
+            else if (kind == QStringLiteral("notice"))
+                activity_.ownNoticeAccepted(payload.value(QStringLiteral("observation_id")).toString());
             if (!clientLogger_.isActive()) return;
             if (kind == QStringLiteral("check"))
             {
@@ -1121,12 +1057,20 @@ void CollabDialog::wireSignals()
                 });
             }
         });
+    connect(observerClient_, &CollabClient::localMessageNotSent, this,
+        [this](const QString& kind, const QJsonObject& payload, const QString& reason) {
+            const QString id = kind == QStringLiteral("check") ? QStringLiteral("event_id") : QStringLiteral("observation_id");
+            activity_.messageNotSent(kind, payload.value(id).toString(), reason);
+        });
     connect(observerClient_, &CollabClient::snapshotUpdated, this, [this] {
         syncClientEvents();
+        if (historyFollows(observerClient_))
+            activity_.eventsChanged(observerClient_->snapshot().events, observerClient_->stationId());
         refreshAllViews();
         refreshClientControls();
     });
     connect(observerClient_, &CollabClient::connectionStateChanged, this, [this](CollabConnectionState state, const QString&) {
+        if (historyFollows(observerClient_)) activity_.connectionChanged(state);
         if (state == CollabConnectionState::Live)
         {
             syncRecoveryReadiness();
@@ -1162,8 +1106,10 @@ void CollabDialog::wireSignals()
             moonMap_->pulseEvent(evId, confirmed);
         refreshAllViews();
     });
-    connect(observerClient_, &CollabClient::activityAdded, this, [this] {
-        if (activeViewClient() == observerClient_) refreshActivityTable();
+    connect(observerClient_, &CollabClient::activityAdded, this, [this](const CollabActivityItem& item) {
+        // This station's own messages are in the history already.
+        const bool own = !item.stationId.isEmpty() && item.stationId == observerClient_->stationId();
+        if (historyFollows(observerClient_) && !own) activity_.groupActivity(item);
     });
     connect(observerClient_, &CollabClient::errorOccurred, this, [this](const QString& msg) { appendBannerNote(msg, true); });
 
@@ -1197,7 +1143,7 @@ void CollabDialog::wireSignals()
     connect(useInviteInClientBtn_, &QPushButton::clicked, this, [this] {
         if (!hostUrlEdit_->text().isEmpty()) clientUrlEdit_->setText(hostUrlEdit_->text());
         if (!inviteCodeEdit_->text().isEmpty()) clientInviteEdit_->setText(inviteCodeEdit_->text());
-        tabs_->setCurrentIndex(2);
+        tabs_->setCurrentWidget(clientTab_);
     });
 
     // Client tab buttons.
@@ -1304,7 +1250,7 @@ void CollabDialog::refreshAllViews()
     refreshHeaderStats();
     refreshEventsTable();
     refreshEventDetail();
-    refreshActivityTable();
+    refreshStation();
     refreshHostTables();
     refreshClientRoster();
     refreshTestNodesTable();
@@ -1321,10 +1267,12 @@ void CollabDialog::refreshHeaderStats()
     for (const auto& m : snap.roster)
         if (m.online) ++online;
     int confirmed = 0;
+    int faint = 0;
     int single = 0;
     for (const auto& ev : snap.events)
     {
         if (ev.tier() == CollabEventTier::ConfirmedMultiSite) ++confirmed;
+        else if (ev.isFaintFind()) ++faint;
         else ++single;
     }
 
@@ -1395,6 +1343,10 @@ void CollabDialog::refreshHeaderStats()
     pillConfirmed_->setText(QStringLiteral("Confirmed: %1").arg(confirmed));
     pillConfirmed_->setStyleSheet(pillCss(pillBg, confirmed > 0 ? confCol : pillBorder, confCol));
 
+    const QColor faintCol = faint > 0 ? tierForeground(CollabEventTier::RecoveredSupport, theme_) : pillFg;
+    pillFaint_->setText(QStringLiteral("Faint finds: %1").arg(faint));
+    pillFaint_->setStyleSheet(pillCss(pillBg, faint > 0 ? faintCol : pillBorder, faintCol));
+
     pillPending_->setText(QStringLiteral("Other: %1").arg(single));
     pillPending_->setStyleSheet(pillCss(pillBg, pillBorder, pillFg));
 
@@ -1442,7 +1394,7 @@ void CollabDialog::refreshEventsTable()
         statusItem->setFont(f);
 
         auto* utcItem = new QTableWidgetItem(formatShortUtcTime(ev.earliestCaptureUtc()));
-        auto* coordItem = new QTableWidgetItem(formatCoordPair(ev.meanLatitudeDeg(), ev.meanLongitudeDeg()));
+        auto* coordItem = new QTableWidgetItem(lunarPlaceText(ev.meanLatitudeDeg(), ev.meanLongitudeDeg(), 2));
         auto* siteItem = new QTableWidgetItem(QString::number(ev.distinctReportingSites().size()));
         siteItem->setTextAlignment(Qt::AlignCenter);
         auto* repItem = new QTableWidgetItem(QString::number(ev.reports.size()));
@@ -1494,7 +1446,7 @@ void CollabDialog::refreshEventDetail()
         .arg(col.name(), ev.eventId.toHtmlEscaped(), ev.tierLabel().toHtmlEscaped());
     html += QStringLiteral("<p style='margin:2px 0 6px 0;'><b>Position:</b> %1 (±%2 km 95%) &nbsp;|&nbsp; "
         "<b>Distinct reporting sites:</b> %3 &nbsp;|&nbsp; <b>Max SNR:</b> %4σ</p>")
-        .arg(formatCoordPair(ev.meanLatitudeDeg(), ev.meanLongitudeDeg()).toHtmlEscaped())
+        .arg(lunarPlaceText(ev.meanLatitudeDeg(), ev.meanLongitudeDeg(), 2).toHtmlEscaped())
         .arg(ev.representativeErrorKm(), 0, 'f', 1)
         .arg(ev.distinctReportingSites().size())
         .arg(ev.maxPeakSigma(), 0, 'f', 1);
@@ -1519,7 +1471,7 @@ void CollabDialog::refreshEventDetail()
             .arg(r.nickname.toHtmlEscaped(), r.siteGroup.toHtmlEscaped(),
                 formatShortUtcTime(r.captureUtc).toHtmlEscaped(),
                 r.timeBasis.toHtmlEscaped(),
-                formatCoordPair(r.latitudeDeg, r.longitudeDeg).toHtmlEscaped())
+                lunarPlaceText(r.latitudeDeg, r.longitudeDeg, 2).toHtmlEscaped())
             .arg(r.positionErrorKm, 0, 'f', 1)
             .arg(r.peakSigma, 0, 'f', 1)
             .arg(r.frameCount)
@@ -1553,41 +1505,40 @@ void CollabDialog::refreshEventDetail()
     eventDetail_->setHtml(html);
 }
 
-void CollabDialog::refreshActivityTable()
+void CollabDialog::refreshStation()
 {
-    if (!activityTable_) return;
-    const auto& log = activeViewClient()->activityLog();
-    const int showCount = std::min(static_cast<int>(log.size()), 120);
-    activityTable_->setRowCount(showCount);
-    for (int i = 0; i < showCount; ++i)
-    {
-        // Newest at top.
-        const CollabActivityItem& item = log[log.size() - 1 - i];
-        auto* tItem = new QTableWidgetItem(item.utc.toString(QStringLiteral("HH:mm:ss.zzz")));
-        auto* sItem = new QTableWidgetItem(item.stationLabel);
-        auto* mItem = new QTableWidgetItem(item.summary);
-        mItem->setData(Qt::UserRole, item.eventId);
+    const QString status = stationStatusText();
+    const QString task = activity_.presentTask();
+    if (const QString text = task.isEmpty() ? status : task; presentTaskLabel_->text() != text) presentTaskLabel_->setText(text);
+    stationPanel_->refresh(status, theme_);
+}
 
-        if (item.kind == QStringLiteral("confirmed"))
-        {
-            const QColor c = tierForeground(CollabEventTier::ConfirmedMultiSite, theme_);
-            mItem->setForeground(c);
-            QFont f = mItem->font();
-            f.setBold(true);
-            mItem->setFont(f);
-        }
-        else if (item.kind == QStringLiteral("warning"))
-        {
-            mItem->setForeground(tierForeground(CollabEventTier::CoLocatedOnly, theme_));
-        }
-        else if (item.kind == QStringLiteral("check"))
-        {
-            mItem->setForeground(tierForeground(CollabEventTier::RecoveredSupport, theme_));
-        }
-        activityTable_->setItem(i, 0, tItem);
-        activityTable_->setItem(i, 1, sItem);
-        activityTable_->setItem(i, 2, mItem);
-    }
+QString CollabDialog::stationStatusText() const
+{
+    if (clientWatch_.phase == WatchPhase::Finishing) return finishingText();
+    if (clientWatch_.phase != WatchPhase::Running)
+        return hostClient_->isLive() ? QStringLiteral("This PC hosts the group. This station does not observe in it.")
+                                     : QStringLiteral("This station is not in a group watch.");
+    if (observerClient_->connectionState() == CollabConnectionState::Reconnecting)
+        return QStringLiteral("The connection to the group is lost. Trying again…");
+    if (!observerClient_->isLive()) return QStringLiteral("Connecting to the group…");
+    const QString why = whyNoChecks();
+    return why.isEmpty() ? QStringLiteral("Ready to check partners' flashes")
+                         : QStringLiteral("Cannot check partners' flashes: ") + why;
+}
+
+void CollabDialog::startHistory(const QString& groupId)
+{
+    if (historyGroupId_ == groupId) return;
+    historyGroupId_ = groupId;
+    activity_.clear();
+    stationPanel_->clear();
+}
+
+bool CollabDialog::historyFollows(const CollabClient* client) const
+{
+    return client == (observing() ? observerClient_ : hostClient_) && !historyGroupId_.isEmpty()
+        && client->groupId() == historyGroupId_;
 }
 
 void CollabDialog::refreshHostTables()
@@ -1769,14 +1720,7 @@ void CollabDialog::refreshClientControls()
         }
         else
         {
-            QString why;
-            if (finishing) why = QStringLiteral("the watch is finishing");
-            else if (!observerClient_->isLive()) why = QStringLiteral("not connected");
-            else if (observerClient_->role() != CollabRole::Recover) why = QStringLiteral("role is not Recover");
-            else if (rawColour_) why = QStringLiteral("not available for raw colour cameras; your own flashes are still reported");
-            else if (!monitoringFlashes_) why = QStringLiteral("start Moon Flashes Monitoring");
-            else if (!lunarCoordsLocked_) why = QStringLiteral("lock Determine Lunar Coordinates");
-            clientRecoveryStatusLabel_->setText(QStringLiteral("Recovery holds: Standby (%1)").arg(why));
+            clientRecoveryStatusLabel_->setText(QStringLiteral("Recovery holds: Standby (%1)").arg(whyNoChecks()));
         }
     }
 }
@@ -1929,7 +1873,7 @@ void CollabDialog::onSendManualReportClicked()
     rep.peakSigma = manualSigmaSpin_->value();
     sendOwnReport(rep, QStringLiteral("manual"), 0);
     appendBannerNote(QStringLiteral("Submitted test flash report at %1 (%2σ).")
-        .arg(formatCoordPair(rep.latitudeDeg, rep.longitudeDeg)).arg(rep.peakSigma, 0, 'f', 1));
+        .arg(lunarPlaceText(rep.latitudeDeg, rep.longitudeDeg, 2)).arg(rep.peakSigma, 0, 'f', 1));
 }
 
 void CollabDialog::onLaunchDemoFleetClicked()
@@ -2036,7 +1980,7 @@ void CollabDialog::onInjectBrightFlash()
     const double lon = -55.0 + rng->generateDouble() * 110.0;
     testFleet_->triggerSkyFlash(lat, lon, 11.4);
     appendBannerNote(QStringLiteral("Injected bright 11.4σ multi-site flash at %1 — watch notices & confirmation ripple!")
-        .arg(formatCoordPair(lat, lon)));
+        .arg(lunarPlaceText(lat, lon, 2)));
 }
 
 void CollabDialog::onInjectFaintFlash()
@@ -2046,7 +1990,7 @@ void CollabDialog::onInjectFaintFlash()
     const double lon = -50.0 + rng->generateDouble() * 100.0;
     testFleet_->triggerSkyFlash(lat, lon, 7.2);
     appendBannerNote(QStringLiteral("Injected faint 7.2σ flash at %1 — larger scopes report while Recover scopes check held frames.")
-        .arg(formatCoordPair(lat, lon)));
+        .arg(lunarPlaceText(lat, lon, 2)));
 }
 
 void CollabDialog::onInjectDualFlashes()
@@ -2065,7 +2009,7 @@ void CollabDialog::onInjectCoLocatedGlint()
     const double lon = -45.0 + rng->generateDouble() * 90.0;
     testFleet_->triggerSkyFlash(lat, lon, 10.2, QStringLiteral("athens"));
     appendBannerNote(QStringLiteral("Injected co-located glint (site 'athens' only) at %1 — should stay amber, not confirmed.")
-        .arg(formatCoordPair(lat, lon)));
+        .arg(lunarPlaceText(lat, lon, 2)));
 }
 
 void CollabDialog::setLunarCoordsLockStatus(bool locked, const QString& summary)
@@ -2087,24 +2031,6 @@ void CollabDialog::setLunarCoordsLockStatus(bool locked, const QString& summary)
             : (t == UiTheme::System ? QStringLiteral("color:#5b6b7d;")
                                     : QStringLiteral("color:#93a4b8;")));
     }
-}
-
-void CollabDialog::notifyLocalClipFinished(const QString& clipFolder, const QString& captureUtcIso,
-    uint64_t clipNumber, const QString& recoveryEventId)
-{
-    // A recovered clip has no number of its own; its check belonged to this watch.
-    const QString frames = pendingRecoveredClips_.take(recoveryEventId);
-    const bool belongsToWatch = recoveryEventId.isEmpty() ? acceptsClip(clipNumber) : !frames.isEmpty();
-    if (!frames.isEmpty())
-    {
-        if (clipFolder.isEmpty()) tellClipNotSaved(recoveryEventId, frames);
-        else releaseFrames(frames);
-    }
-    // A clip that was not saved is not solved either, so no report follows.
-    if (clipFolder.isEmpty()) cancelOwnNotices(clipNumber, QStringLiteral("clip_not_saved"));
-    if (!belongsToWatch || clipFolder.isEmpty()) return;
-    refreshClientLocalContext();
-    clientLogger_.recordLocalClipSaved(clipFolder, captureUtcIso, clipNumber, recoveryEventId);
 }
 
 QString CollabDialog::effectiveOutputRoot() const

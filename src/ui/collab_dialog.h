@@ -12,6 +12,7 @@
 #include "collab/collab_field.h"
 #include "collab/collab_process.h"
 #include "collab/collab_session_log.h"
+#include "collab/collab_station_activity.h"
 #include "collab/collab_types.h"
 #include "core/observing_site.h"
 #include "display/local_lunar_solver.h"
@@ -43,6 +44,7 @@ class QTextBrowser;
 class QTimer;
 class QToolButton;
 class CollabMoonMapWidget;
+class CollabStationPanel;
 
 // Callbacks bridging CollabDialog (UI) to Session's disk-hold store and
 // 4-guard recovery worker without coupling collab/ to session/.
@@ -70,8 +72,8 @@ struct CollabRecoveryBridge
 };
 
 // Live collaborative flash-watching workspace housing the Server (Host),
-// Client (Observer), Live Events, and Test Nodes Lab screens alongside the
-// interactive NASA lunar map and real-time protocol feed.
+// Client (Observer), Live Events, My Station, and Test Nodes Lab screens
+// alongside the interactive NASA lunar map.
 class CollabDialog : public QDialog
 {
     Q_OBJECT
@@ -162,6 +164,7 @@ public:
     [[nodiscard]] CollabServerProcess* serverProcess() const { return serverProc_; }
     [[nodiscard]] CollabTestFleet* testFleet() const { return testFleet_; }
     [[nodiscard]] CollabMoonMapWidget* moonMap() const { return moonMap_; }
+    [[nodiscard]] const CollabStationActivity& stationActivity() const { return activity_; }
 
 signals:
     void statusBadgeChanged(const QString& text, bool active);
@@ -209,7 +212,13 @@ private:
     void refreshHeaderStats();
     void refreshEventsTable();
     void refreshEventDetail();
-    void refreshActivityTable();
+    // My Station: the tasks, the history and the highlights, and the line under the map.
+    void refreshStation();
+    [[nodiscard]] QString stationStatusText() const;
+    // Empties the tab when this is another group than the one it shows.
+    void startHistory(const QString& groupId);
+    // The tab shows the group this station observes in, or else the hosted one.
+    [[nodiscard]] bool historyFollows(const CollabClient* client) const;
     void refreshHostTables();
     void setRosterRow(QTableWidget* table, int row, const CollabRosterMember& member);
     void refreshClientRoster();
@@ -278,6 +287,7 @@ private:
     [[nodiscard]] bool answeredByThisStation(const QString& eventId) const;
     [[nodiscard]] bool ownReportOnItsWay(qint64 captureMs) const;
     [[nodiscard]] bool sharesOwnFlashes() const;
+    [[nodiscard]] QString whyNotSent() const;
     [[nodiscard]] QString newObservationId(const QString& prefix);
     void sendOwnReport(const CollabReport& report, const QString& mode, uint64_t clipNumber);
     void cancelOwnNotices(uint64_t clipNumber, const QString& reason);
@@ -300,8 +310,11 @@ private:
     [[nodiscard]] QString finishingText() const;
     void refreshReportButton(QPushButton* button, const GroupWatch& watch, const QString& path);
     [[nodiscard]] bool acceptsClip(uint64_t clipNumber) const;
+    [[nodiscard]] bool observing() const; // In a group watch, until its report is written.
     [[nodiscard]] bool observesInHostedGroup() const;
     [[nodiscard]] bool isRecoveryReady() const;
+    // Why partners' flashes cannot be checked now. Empty when they can.
+    [[nodiscard]] QString whyNoChecks() const;
     [[nodiscard]] uint64_t recoveryCacheBudgetBytes() const;
     [[nodiscard]] double recoveryHalfWinSec() const;
 
@@ -317,6 +330,9 @@ private:
     std::function<CollabLocalContext()> localContextProvider_;
     CollabSessionLogger::FieldOf fieldProvider_;
     CollabRecoveryBridge recoveryBridge_;
+    CollabStationActivity activity_;
+    QString historyGroupId_;
+    QTimer* stationTimer_{nullptr};
     bool monitoringFlashes_{false};
     bool lunarCoordsLocked_{false};
     bool rawColour_{false};
@@ -369,6 +385,7 @@ private:
     QLabel* statePill_{nullptr};
     QLabel* pillStations_{nullptr};
     QLabel* pillConfirmed_{nullptr};
+    QLabel* pillFaint_{nullptr};
     QLabel* pillPending_{nullptr};
     QLabel* pillNotices_{nullptr};
     QComboBox* viewSourceCombo_{nullptr};
@@ -381,10 +398,12 @@ private:
     QCheckBox* mapLandmarksCheck_{nullptr};
     QCheckBox* mapErrorCheck_{nullptr};
     QLabel* mapLegendLabel_{nullptr};
-    QTableWidget* activityTable_{nullptr};
+    QLabel* presentTaskLabel_{nullptr};
 
     // Right tabbed workspace.
     QTabWidget* tabs_{nullptr};
+    CollabStationPanel* stationPanel_{nullptr};
+    QWidget* clientTab_{nullptr};
 
     // Tab 1: Live Events.
     QTableWidget* eventsTable_{nullptr};

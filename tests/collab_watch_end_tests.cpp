@@ -27,9 +27,11 @@
 #include <QtTest/QSignalSpy>
 #include <QtTest/QtTest>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
+#include <QtWidgets/QListWidget>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QProgressDialog>
 #include <QtWidgets/QPushButton>
@@ -364,6 +366,7 @@ private slots:
     void theFramesStayUntilTheClipIsSaved_data();
     void theFramesStayUntilTheClipIsSaved();
     void aRawColourCameraOnlyReports();
+    void theTabShowsWhatIsDone();
     void everyClipHasItsOwnNotice();
     void everyMomentOfAClipIsTold();
     void aFlashReportedAtOnceIsNotReportedAgain();
@@ -994,6 +997,92 @@ void PartnerCheckTests::theFramesStayUntilTheClipIsSaved()
     QCOMPARE(watch.checksSent(), 1);
     const CollabEvent event = watch.group.host.snapshot().events.first();
     QCOMPARE(event.checks.first().result, result);
+}
+
+// Feature-98: the My Station tab, with a real server and partner. Every step
+// of the tasks has its own test in collab_station_tests.
+void PartnerCheckTests::theTabShowsWhatIsDone()
+{
+    SharedWatch watch;
+    QVERIFY(watch.open());
+    Station& station = watch.station;
+    CollabDialog& dialog = *station.dialog;
+    auto* tasks = dialog.findChild<QTableWidget*>(QStringLiteral("collabTasks"));
+    auto* highlights = dialog.findChild<QListWidget*>(QStringLiteral("collabHighlights"));
+    auto* history = dialog.findChild<QTableWidget*>(QStringLiteral("collabHistory"));
+    auto* filter = dialog.findChild<QComboBox*>(QStringLiteral("collabHistoryFilter"));
+    auto* underMap = dialog.findChild<QLabel*>(QStringLiteral("collabPresentTask"));
+    QVERIFY(tasks && highlights && history && filter && underMap);
+    const auto step = [&](int row) { return row < tasks->rowCount() ? tasks->item(row, 1)->text() : QString{}; };
+    // The rows of one category, the newest first.
+    const auto shown = [&](const char* category) {
+        filter->setCurrentText(QLatin1String(category));
+        QStringList rows;
+        for (int row = 0; row < history->rowCount(); ++row)
+            rows.append(history->item(row, 2)->text() + QStringLiteral(" | ") + history->item(row, 3)->text());
+        return rows;
+    };
+    QTRY_COMPARE_WITH_TIMEOUT(underMap->text(), QStringLiteral("Ready to check partners' flashes"), 2000);
+    QCOMPARE(highlights->item(0)->text(), QStringLiteral("None yet"));
+
+    // A partner's faint flash, found in our frames.
+    const QString utc = isoUtc();
+    watch.partner.postNotice(QStringLiteral("p-1"), utc, 33.0, 50.0);
+    QTRY_COMPARE_WITH_TIMEOUT(step(0), QStringLiteral("Keeping our frames, waiting for its position"), 5000);
+    QVERIFY(underMap->text().startsWith(QStringLiteral("Flash of Partner, ")));
+    watch.partnerReports("p-1", utc);
+    QTRY_COMPARE_WITH_TIMEOUT(step(0), QStringLiteral("Waiting for our frames after the flash"), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(step(0), QStringLiteral("Searching our frames"), 5000);
+    CollabRecoveryOutcome found = watch.found(station.checks.first());
+    found.checkedStartUtc = isoUtc(-2000); // Without a search there is no strength either.
+    found.checkedEndUtc = isoUtc();
+    dialog.onRecoveryCheckFinished(found);
+    QTRY_COMPARE_WITH_TIMEOUT(step(0), QStringLiteral("Found, saving the clip"), 5000);
+    dialog.notifyLocalClipFinished(makeClip(station.watchFolder, QStringLiteral("recovered")), utc, 0, found.eventId);
+    QTRY_COMPARE_WITH_TIMEOUT(step(0), QStringLiteral("Found, clip saved"), 2000);
+    QCOMPARE(tasks->rowCount(), 1);
+    const QString find = QStringLiteral("EV-%1 · you found the faint flash of Partner · 6.0σ · clip saved").arg(found.eventId);
+    QTRY_COMPARE_WITH_TIMEOUT(highlights->item(0)->text(), find, 5000);
+    QCOMPARE(dialog.findChild<QLabel*>(QStringLiteral("collabFaintFinds"))->text(), QStringLiteral("Faint finds: 1"));
+
+    // Our own flash, which the partner reports too.
+    const QString second = isoUtc();
+    station.clips = 1;
+    dialog.notifyLocalFlashCandidate(second, 33.0, {1});
+    QTRY_COMPARE_WITH_TIMEOUT(step(1), QStringLiteral("Saving the clip"), 5000);
+    station.finishClip(1, second, 40.0, 30.0);
+    QTRY_VERIFY_WITH_TIMEOUT(step(1).startsWith(QStringLiteral("Reported as EV-")) && step(1).endsWith(QStringLiteral(", clip saved")), 5000);
+    watch.partnerReports("p-2", second, 40.0, 30.0);
+    QTRY_VERIFY_WITH_TIMEOUT(highlights->item(0)->text().contains(QStringLiteral("confirmed by 2 sites · 40.0°N, 30.0°E · you reported it")), 5000);
+    QCOMPARE(highlights->count(), 2);
+
+    QTRY_COMPARE_WITH_TIMEOUT(shown("Highlights").size(), 2, 2000);
+    QCOMPARE(shown("Checks").size(), 1);
+    QVERIFY2(shown("Checks").first().contains(QStringLiteral("flash of Partner | Found")), qPrintable(shown("Checks").first()));
+    QCOMPARE(shown("My flashes").size(), 2);
+    QCOMPARE(shown("Clips").size(), 2);
+    QCOMPARE(shown("Problems").size(), 0);
+    // Our own messages come back from the server. They are not listed twice.
+    const QStringList group = shown("Group");
+    QCOMPARE(group.filter(QStringLiteral("Reported EV-")).size(), 2);
+    QCOMPARE(group.filter(QStringLiteral("Announced a flash")).size(), 1);
+
+    // A click shows the flash in Live Events and on the map.
+    emit highlights->itemClicked(highlights->item(1));
+    auto* events = dialog.findChild<QTableWidget*>(QStringLiteral("collabEventsTable"));
+    QCOMPARE(events->item(events->selectionModel()->selectedRows().first().row(), 0)->data(Qt::UserRole).toString(), found.eventId);
+
+    // What was seen stays until the next group.
+    station.button("collabClientDisconnectBtn")->click();
+    QTRY_COMPARE_WITH_TIMEOUT(dialog.observerClient()->connectionState(), CollabConnectionState::Offline, 10000);
+    QTest::qWait(600);
+    QCOMPARE(highlights->item(1)->text(), find);
+    RemoteGroup next;
+    QVERIFY(next.open());
+    QVERIFY(station.join(next.host, next.server.localUrl()));
+    QTRY_COMPARE_WITH_TIMEOUT(highlights->item(0)->text(), QStringLiteral("None yet"), 2000);
+    QCOMPARE(highlights->count(), 1);
+    QCOMPARE(shown("Checks").size() + shown("Clips").size(), 0);
 }
 
 void PartnerCheckTests::aRawColourCameraOnlyReports()

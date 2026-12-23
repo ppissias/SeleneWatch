@@ -1,5 +1,6 @@
 #include "collab/collab_types.h"
 
+#include <QtCore/QHash>
 #include <QtCore/QJsonArray>
 #include <QtCore/QtMath>
 
@@ -170,6 +171,11 @@ CollabEventTier CollabEvent::tier() const
     if (supportSites >= 2) return CollabEventTier::RecoveredSupport;
     if (reports.size() >= 2) return CollabEventTier::CoLocatedOnly;
     return CollabEventTier::SingleSite;
+}
+
+bool CollabEvent::isFaintFind() const
+{
+    return tier() != CollabEventTier::ConfirmedMultiSite && effectivePositiveChecks() > 0;
 }
 
 QString CollabEvent::tierLabel() const
@@ -498,6 +504,54 @@ QJsonObject buildCollabCheckJson(const CollabCheck& check)
     return obj;
 }
 
+QString collabResultText(const QString& result)
+{
+    if (result == QStringLiteral("supporting_signal")) return QStringLiteral("Found");
+    if (result == QStringLiteral("inconclusive")) return QStringLiteral("Possible (inconclusive)");
+    if (result == QStringLiteral("checked_negative")) return QStringLiteral("Not seen");
+    if (result == QStringLiteral("unable_to_check")) return QStringLiteral("Could not check");
+    return result;
+}
+
+QString collabReasonText(const QString& reason)
+{
+    static const QHash<QString, QString> words{
+        // Why a search has no clear answer.
+        {QStringLiteral("elevated_control_noise"), QStringLiteral("the quiet frames are as noisy")},
+        {QStringLiteral("possible_flash"), QStringLiteral("a spot, but too weak to be sure")},
+        {QStringLiteral("fixed_sensor_pixel_rejected"), QStringLiteral("only a fixed bright pixel")},
+        {QStringLiteral("test_flash_in_window"), QStringLiteral("a test flash is in these frames")},
+        // Why nothing was searched.
+        {QStringLiteral("outside_fov"), QStringLiteral("the place is outside this station's image")},
+        {QStringLiteral("insufficient_frames"), QStringLiteral("too few frames")},
+        {QStringLiteral("frames_missing_in_window"), QStringLiteral("frames are missing at that time")},
+        {QStringLiteral("frames_not_kept"), QStringLiteral("the frames were not kept")},
+        {QStringLiteral("frames_no_longer_kept"), QStringLiteral("the frames are no longer kept")},
+        {QStringLiteral("frames_expired_before_report"), QStringLiteral("the position came too late")},
+        {QStringLiteral("frames_or_solve_unavailable"), QStringLiteral("no frames or no lunar coordinates")},
+        {QStringLiteral("raw_bayer_unsupported"), QStringLiteral("not available for raw colour cameras")},
+        {QStringLiteral("cache_limit"), QStringLiteral("the frames need more space than the cache cap")},
+        {QStringLiteral("disk_reserve"), QStringLiteral("the disk is almost full")},
+        {QStringLiteral("disk_too_slow"), QStringLiteral("the disk is too slow")},
+        // Why a check was given up.
+        {QStringLiteral("own_report"), QStringLiteral("this station reported the flash itself")},
+        {QStringLiteral("stopped_by_the_observer"), QStringLiteral("stopped by the observer")},
+        // Why a notice was cancelled.
+        {QStringLiteral("solve_unavailable"), QStringLiteral("no position was found")},
+        {QStringLiteral("solve_failed"), QStringLiteral("no position was found")},
+        {QStringLiteral("clip_not_saved"), QStringLiteral("the clip was not saved")},
+    };
+    // Every other code is readable as it is, for example "monitoring_ended".
+    return words.value(reason, QString(reason).replace(QLatin1Char('_'), QLatin1Char(' ')));
+}
+
+QString lunarPlaceText(double latDeg, double lonDeg, int decimals)
+{
+    return QStringLiteral("%1°%2, %3°%4")
+        .arg(std::abs(latDeg), 0, 'f', decimals).arg(latDeg >= 0.0 ? QLatin1Char('N') : QLatin1Char('S'))
+        .arg(std::abs(lonDeg), 0, 'f', decimals).arg(lonDeg >= 0.0 ? QLatin1Char('E') : QLatin1Char('W'));
+}
+
 QString checkMeasurementText(const CollabCheck& check)
 {
     if (!check.peakSigma) return QStringLiteral("not measured");
@@ -509,6 +563,14 @@ QString checkMeasurementText(const CollabCheck& check)
     const QString found = *check.peakSigma > 0.0
         ? QStringLiteral("strongest spot %1σ").arg(*check.peakSigma, 0, 'f', 1) : QStringLiteral("nothing above the noise");
     return context.isEmpty() ? found : QStringLiteral("%1 (%2)").arg(found, context.join(QStringLiteral(", ")));
+}
+
+QString checkResultText(const CollabCheck& check)
+{
+    QStringList parts{collabResultText(check.result)};
+    if (!check.reason.isEmpty()) parts.append(collabReasonText(check.reason));
+    if (check.peakSigma) parts.append(checkMeasurementText(check));
+    return parts.join(QStringLiteral(" · "));
 }
 
 QString checkSearchText(const CollabCheck& check)

@@ -951,7 +951,7 @@ void CollabTests::aSlowClickOnApproveCounts()
     CollabDialog dialog({}, {}, nullptr, out.path());
     dialog.serverProcess()->setExecutableOverride(QStringLiteral(SELENEWATCH_SERVER_EXE));
     dialog.show();
-    dialog.findChild<QTabWidget*>(QStringLiteral("collabTabs"))->setCurrentIndex(1);
+    dialog.findChild<QTabWidget*>(QStringLiteral("collabTabs"))->setCurrentIndex(2);
     QVERIFY(dialog.serverProcess()->start(QStringLiteral("127.0.0.1:0"), QStringLiteral(":memory:"), 5));
     QTRY_VERIFY_WITH_TIMEOUT(dialog.hostClient()->isLive(), 10000);
     QString invite;
@@ -1103,6 +1103,32 @@ void CollabTests::captureGuiGallery()
             return {true, true, QPointF(640.0, 480.0)};
         return {true, false, std::nullopt};
     });
+    // No camera runs here. The answers of the search are made up: only the
+    // faint flashes are found.
+    CollabRecoveryBridge bridge;
+    bridge.requestNoticeHold = [](const QString&, auto, auto, double) { return true; };
+    bridge.requestRecoveryCheck = [&dialog](const CollabRecoveryRequest& request) {
+        CollabRecoveryOutcome outcome;
+        outcome.checkId = request.checkId;
+        outcome.eventId = request.eventId;
+        outcome.checkedStartUtc = QDateTime::currentDateTimeUtc().addSecs(-2).toString(Qt::ISODateWithMs);
+        outcome.checkedEndUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        outcome.validFrames = 60;
+        outcome.limitSigma = 4.2;
+        const bool faint = request.latitudeDeg > -14.0 && request.latitudeDeg < 10.0;
+        outcome.result = faint ? QStringLiteral("supporting_signal") : QStringLiteral("checked_negative");
+        outcome.peakSigma = faint ? 5.6 : 0.0;
+        if (faint) outcome.promotedClip = EventClip{};
+        outcome.clipWanted = faint;
+        QTimer::singleShot(300, &dialog, [&dialog, outcome] {
+            dialog.onRecoveryCheckFinished(outcome);
+            if (outcome.clipWanted)
+                dialog.notifyLocalClipFinished(QStringLiteral("clip"), {}, 0, outcome.eventId);
+        });
+        return true;
+    };
+    bridge.promoteClip = [](EventClip, std::optional<LockedLunarSolve>) { return true; };
+    dialog.setRecoveryBridge(std::move(bridge));
     dialog.resize(1320, 820);
     dialog.move(-3200, -3200);
     dialog.show();
@@ -1155,6 +1181,9 @@ void CollabTests::captureGuiGallery()
     // 2) Faint flash (5.9 sigma -> inside Observer-1's locked FOV, triggers +Recovery!)
     dialog.testFleet()->triggerSkyFlash(-11.5, -44.0, 5.9);
     QTest::qWait(4400);
+    // Another one, which only one site reports.
+    dialog.testFleet()->triggerSkyFlash(8.0, 38.0, 8.4, QStringLiteral("crete"));
+    QTest::qWait(6000);
     // 3) Bright multi-site flash (11.8 sigma -> emerald Confirmed across sites + Observer-1 immediate report!)
     const QString brightUtc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
     dialog.testFleet()->triggerSkyFlash(16.0, -21.0, 11.8);
@@ -1187,9 +1216,10 @@ void CollabTests::captureGuiGallery()
     };
 
     snapTab(0, QStringLiteral("manual-collab-live.png"));
-    snapTab(1, QStringLiteral("manual-collab-server.png"));
-    snapTab(2, QStringLiteral("manual-collab-client.png"));
-    snapTab(3, QStringLiteral("manual-collab-testlab.png"));
+    snapTab(1, QStringLiteral("manual-collab-station.png"));
+    snapTab(2, QStringLiteral("manual-collab-server.png"));
+    snapTab(3, QStringLiteral("manual-collab-client.png"));
+    snapTab(4, QStringLiteral("manual-collab-testlab.png"));
 
     QSignalSpy reports(&dialog, &CollabDialog::watchReportReady);
     dialog.findChild<QPushButton*>(QStringLiteral("collabClientDisconnectBtn"))->click();

@@ -13,7 +13,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 to 3 are done: a normal night with seven simulated stations and a real server, checked from the camera to the report. Five faults were found and fixed. Steps 4 (things go wrong) and 5 (real recordings) follow. |
-| Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Proposed. A live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Starts when the seven-station test of Feature-97 is finished. |
+| Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. One question is open: what to do with a report that is made while the connection is lost. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1425,7 +1425,7 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
 
 ## Feature-98 — What this station is doing
 
-*Requested by the maintainer on 23 December 2026. Specification only. Work starts when the seven-station test of Feature-97 is finished. Done before it, on the same day: the Moon in the map of Watch together is darker, a dim blue-grey disk as in earthlight with the sunlit part a little brighter.*
+*Requested by the maintainer on 23 December 2026 and built on the same day, after the seven-station test of Feature-97. What was decided while building is under [As built](#as-built-feature-98). Done before it, on the same day: the Moon in the map of Watch together is darker, a dim blue-grey disk as in earthlight with the sunlit part a little brighter.*
 
 **In short.** Watch together gets a **My Station** tab. It shows what this station is doing now, what it has done tonight, and the highlights: flashes confirmed by several sites, and faint flashes that were found only because another station reported them. The map of the whole group stays beside it.
 
@@ -1497,6 +1497,31 @@ When nothing is going on, one line says whether the station is ready, or what is
 - What each partner is doing at this moment (it needs new messages from every station).
 - Sounds or notifications of Windows for a highlight. Possible later.
 - Showing it on the phone's status page. Possible later.
+
+### As built (Feature-98)
+
+The tab, the history, the count **Faint finds** and the line under the map are built as specified. `CollabStationActivity` in `collab/` holds the tasks, the history and the highlights; `CollabStationPanel` shows them. The **Live Protocol Timeline** is gone. A check result is now sent again like a report, up to 5 times in all.
+
+Small decisions made while building:
+
+- **One line for each flash in Highlights.** If a flash is confirmed and was also found in a check, it counts as confirmed, and the rest is in the same line (`also found by …`). **Faint finds** counts only flashes that are not confirmed.
+- **The order** is by event number, the newest first.
+- **The history tells once that a flash is confirmed.** Further sites appear only in **Highlights**.
+- **Own messages** that come back from the server are not listed a second time.
+- **The tab follows the group that this station observes in**, otherwise the group that it hosts. Its lines stay after the watch, until another group begins.
+- **A partner's flash that cannot be checked** gets one line with the reason, in the role **Recover** only.
+- **Invite codes** are no longer written on the screen as part of the history.
+- **The message at the bottom of the window** after a check uses the same words as the tab, for example `Checked EV-14: Found · strongest spot 5.6σ (limit 4.2σ)`. It showed the names of the protocol before.
+- **The desktop test joins the group of the Test Lab** instead of starting a group of its own first. It needs no camera, so it also checks that the history says why nothing was checked.
+
+**Checked on 23 December 2026 (Release build):** all 45 suites, with the 83 window tests and the 56 cases of the end of a watch run separately; the group watch scenario with three stations (0 of 184 checks failed) and with seven (0 of 1,098), where highlights and history are compared with the drawn flashes and the logs; and the whole desktop test with its new step. Not checked: a real group with separate telescopes.
+
+**Open question for the maintainer.**
+
+- *When:* the connection to the group is lost (**Reconnecting**), and at that moment a report or the result of a check becomes ready.
+- *What happens:* it is not sent, also not when the connection is back. It stays in this station's own report, and **Problems** now says `Not sent: not connected to the group`. Only a message that was already on its way is sent again. Feature-95 left it like this; Feature-98 did not change it.
+- *Reproduce:* join a group, stop the network for a minute, and let a flash be detected in that minute.
+- *Possible fix:* keep reports and check results, and send them when the connection is back. An early notice would still be dropped, because it helps only at once.
 
 ---
 

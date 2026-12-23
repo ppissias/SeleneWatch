@@ -11,9 +11,8 @@
 
 namespace {
 
-constexpr int kMaxActivityItems = 300;
 constexpr int kLongPollTransferTimeoutMs = 35000;
-constexpr int kMaxReportRetryAttempts = 5;
+constexpr int kMaxSendAttempts = 5;
 // The server's answer to a message or an invite for a group that has ended.
 const QLatin1String kGroupClosedError("group_closed");
 
@@ -46,15 +45,6 @@ QJsonObject serverAnswer(const QByteArray& body, QLatin1String requiredField)
 {
     const QJsonObject answer = QJsonDocument::fromJson(body).object();
     return answer.contains(requiredField) ? answer : QJsonObject{};
-}
-
-QString formatCoordShort(double latDeg, double lonDeg)
-{
-    const QChar ns = latDeg >= 0.0 ? QLatin1Char('N') : QLatin1Char('S');
-    const QChar ew = lonDeg >= 0.0 ? QLatin1Char('E') : QLatin1Char('W');
-    return QStringLiteral("%1%2, %3%4")
-        .arg(std::abs(latDeg), 0, 'f', 1).arg(ns)
-        .arg(std::abs(lonDeg), 0, 'f', 1).arg(ew);
 }
 
 } // namespace
@@ -105,21 +95,6 @@ void CollabClient::setConnectionState(CollabConnectionState state, const QString
 {
     connState_ = state;
     emit connectionStateChanged(state, detail);
-}
-
-void CollabClient::pushActivity(const QString& kind, const QString& stationLabel,
-    const QString& summary, const QString& eventId)
-{
-    CollabActivityItem item;
-    item.utc = QDateTime::currentDateTimeUtc();
-    item.kind = kind;
-    item.stationLabel = stationLabel;
-    item.summary = summary;
-    item.eventId = eventId;
-    activityLog_.append(item);
-    if (activityLog_.size() > kMaxActivityItems)
-        activityLog_.removeFirst();
-    emit activityAdded(item);
 }
 
 QNetworkRequest CollabClient::makeRequest(const QString& path, const QString& token, int timeoutMs) const
@@ -180,11 +155,6 @@ void CollabClient::disconnectSession(bool emitSignals)
     }
 }
 
-void CollabClient::clearActivityLog()
-{
-    activityLog_.clear();
-}
-
 void CollabClient::createGroup(const QString& baseUrl, const QString& groupName, const QString& closesUtc)
 {
     disconnectSession();
@@ -219,9 +189,8 @@ void CollabClient::createGroup(const QString& baseUrl, const QString& groupName,
         state_.group.name = res.name;
         state_.group.closesUtc = res.closesUtc;
         state_.group.closed = false;
-        pushActivity(QStringLiteral("system"), QStringLiteral("Host"),
-            QStringLiteral("Watch group \"%1\" opened").arg(res.name));
         emit groupCreated(res);
+        emit activityAdded({{}, QStringLiteral("Host"), QStringLiteral("Opened the group \"%1\"").arg(res.name)});
         hostJoinsTimer_.start();
         fetchSnapshot(true);
     });
@@ -251,7 +220,7 @@ void CollabClient::closeGroup(std::function<void(bool ok, const QString& error)>
         }
         state_.group.closed = true;
         hostJoinsTimer_.stop();
-        pushActivity(QStringLiteral("system"), QStringLiteral("Host"), QStringLiteral("Watch group closed"));
+        emit activityAdded({{}, QStringLiteral("Host"), QStringLiteral("Closed the group")});
         setConnectionState(CollabConnectionState::Closed, QStringLiteral("Watch group closed"));
         emit snapshotUpdated();
         callback(true, {});
@@ -287,8 +256,7 @@ void CollabClient::createInvite(int expiresMinutes, const QString& label,
             return;
         }
         const CollabInviteResult inv = parseCollabInviteResult(QJsonDocument::fromJson(body).object());
-        pushActivity(QStringLiteral("system"), QStringLiteral("Host"),
-            QStringLiteral("Created single-use invite %1").arg(inv.inviteCode));
+        emit activityAdded({{}, QStringLiteral("Host"), QStringLiteral("Created an invite")});
         emit inviteCreated(inv);
         if (callback) callback(true, inv, {});
     });
@@ -331,8 +299,8 @@ void CollabClient::approveJoin(const QString& joinId, bool approved, const QStri
             emit errorOccurred(QStringLiteral("Join decision failed: ") + errText);
             return;
         }
-        pushActivity(QStringLiteral("join"), QStringLiteral("Host"),
-            approved ? QStringLiteral("Approved station join request") : QStringLiteral("Rejected station join request"));
+        emit activityAdded({{}, QStringLiteral("Host"),
+            approved ? QStringLiteral("Approved a station") : QStringLiteral("Rejected a station")});
         refreshPendingJoins();
         fetchSnapshot(false);
     });
@@ -355,8 +323,6 @@ void CollabClient::revokeMember(const QString& stationId)
             emit errorOccurred(QStringLiteral("Could not revoke station: ") + errText);
             return;
         }
-        pushActivity(QStringLiteral("warning"), QStringLiteral("Host"),
-            QStringLiteral("Revoked station %1").arg(stationId));
         fetchSnapshot(false);
     });
 }
@@ -398,8 +364,6 @@ void CollabClient::requestJoin(const QString& baseUrl, const QString& inviteCode
         const CollabJoinSubmitted sub = parseCollabJoinSubmitted(QJsonDocument::fromJson(body).object());
         pendingToken_ = sub.pendingToken;
         verificationCode_ = sub.verificationCode;
-        pushActivity(QStringLiteral("join"), nickname_,
-            QStringLiteral("Waiting for host approval (verify code %1)").arg(sub.verificationCode));
         setConnectionState(CollabConnectionState::WaitingApproval,
             QStringLiteral("Verify code: %1").arg(sub.verificationCode));
         emit joinSubmitted(sub);
@@ -442,8 +406,6 @@ void CollabClient::pollPendingJoinStatus()
             stationId_ = js.stationId;
             bearerToken_ = js.stationToken;
             role_ = js.role;
-            pushActivity(QStringLiteral("join"), nickname_,
-                QStringLiteral("Approved as %1 (%2)").arg(collabRoleLabel(role_), stationId_));
             emit joinApproved(js);
             presenceTimer_.start();
             sendPresence();
@@ -453,7 +415,6 @@ void CollabClient::pollPendingJoinStatus()
         {
             joinPollTimer_.stop();
             pendingToken_.clear();
-            pushActivity(QStringLiteral("warning"), nickname_, QStringLiteral("Join request rejected by host"));
             setConnectionState(CollabConnectionState::Offline, QStringLiteral("Rejected by host"));
             emit joinRejected();
         }
@@ -520,12 +481,12 @@ void CollabClient::postNotice(const QString& observationId, const QString& captu
     // Rule 4: drop stale notices older than the 9 s RAM-ring horizon before hitting the wire.
     QDateTime capDt = QDateTime::fromString(captureUtc.trimmed(), Qt::ISODateWithMs);
     if (!capDt.isValid()) capDt = QDateTime::fromString(captureUtc.trimmed(), Qt::ISODate);
-    if (capDt.isValid() && capDt.toUTC().msecsTo(QDateTime::currentDateTimeUtc()) > 9000)
-        return;
+    const bool stale = capDt.isValid() && capDt.toUTC().msecsTo(QDateTime::currentDateTimeUtc()) > 9000;
     const QDateTime exp = QDateTime::currentDateTimeUtc().addSecs(std::clamp(ttlSec, 15, 120));
     const QJsonObject payload = buildCollabNoticeJson(observationId, captureUtc, exposureMs, timeErrorMs,
         exp.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ")));
-    postMessageWithRetry(payload, QStringLiteral("notice"), 0);
+    if (stale) emit localMessageNotSent(QStringLiteral("notice"), payload, QStringLiteral("the flash was noticed too late"));
+    else postMessageWithRetry(payload, QStringLiteral("notice"), 0);
 }
 
 void CollabClient::postNoticeCancel(const QString& observationId, const QString& reason)
@@ -561,7 +522,9 @@ void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QStrin
 
         const QJsonObject ack = serverAnswer(body, QLatin1String("ok"));
         const bool accepted = status == 200 && ack.value(QStringLiteral("ok")).toBool();
-        const bool tryAgain = kindLabel == QStringLiteral("report") && attempt + 1 < kMaxReportRetryAttempts
+        // The server counts the same report or result once. A notice is of use only at once.
+        const bool tryAgain = (kindLabel == QStringLiteral("report") || kindLabel == QStringLiteral("check"))
+            && attempt + 1 < kMaxSendAttempts
             && !accepted && status != 400 && status != 403 && status != 409 && status != 429;
         if (!tryAgain) --unsentMessages_;
         if (accepted)
@@ -583,6 +546,7 @@ void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QStrin
             emit localMessageAccepted(kindLabel, payload, ack);
             return;
         }
+        if (!tryAgain) emit localMessageNotSent(kindLabel, payload, errText);
         if (status == 403 && QJsonDocument::fromJson(body).object().value(QStringLiteral("error")) == kGroupClosedError)
         {
             emit errorOccurred(QStringLiteral("The group was closed before this %1 arrived.").arg(kindLabel));
@@ -749,8 +713,6 @@ void CollabClient::startUpdatesLongPoll()
 
         if (status == 410)
         {
-            pushActivity(QStringLiteral("warning"), QStringLiteral("Sync"),
-                QStringLiteral("Update cursor expired (410) — reloading full snapshot"));
             fetchSnapshot(true);
             return;
         }
@@ -758,8 +720,6 @@ void CollabClient::startUpdatesLongPoll()
         {
             presenceTimer_.stop();
             hostJoinsTimer_.stop();
-            pushActivity(QStringLiteral("warning"), QStringLiteral("Sync"),
-                QStringLiteral("Access revoked or group closed (403)"));
             setConnectionState(CollabConnectionState::Revoked, QStringLiteral("Access revoked"));
             return;
         }
@@ -815,7 +775,7 @@ void CollabClient::groupHasClosed()
     state_.group.closed = true;
     hostJoinsTimer_.stop();
     presenceTimer_.stop();
-    pushActivity(QStringLiteral("system"), QStringLiteral("Server"), QStringLiteral("Watch group closed"));
+    emit activityAdded({{}, QStringLiteral("Host"), QStringLiteral("Closed the group")});
     setConnectionState(CollabConnectionState::Closed, QStringLiteral("Watch group closed"));
 }
 
@@ -844,18 +804,17 @@ void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
 
     if (type == QStringLiteral("member_joined"))
     {
-        const QString nick = env.message.value(QStringLiteral("nickname")).toString(who);
         const QString role = env.message.value(QStringLiteral("role")).toString();
         const QString site = env.message.value(QStringLiteral("site_group")).toString();
-        pushActivity(QStringLiteral("join"), nick,
-            QStringLiteral("Joined as %1 (%2)").arg(role, site));
+        emit activityAdded({env.stationId, env.message.value(QStringLiteral("nickname")).toString(who),
+            QStringLiteral("Joined the group"), QStringLiteral("%1 · %2").arg(role, site)});
         return;
     }
 
     if (type == QStringLiteral("member_revoked"))
     {
-        const QString nick = env.message.value(QStringLiteral("nickname")).toString(who);
-        pushActivity(QStringLiteral("warning"), nick, QStringLiteral("Station revoked by host"));
+        emit activityAdded({env.stationId, env.message.value(QStringLiteral("nickname")).toString(who),
+            QStringLiteral("Removed from the group by the host")});
         return;
     }
 
@@ -869,8 +828,7 @@ void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
                 return existing.stationId == n.stationId && existing.observationId == n.observationId;
             }), state_.activeNotices.end());
         state_.activeNotices.append(n);
-        pushActivity(QStringLiteral("notice"), n.nickname,
-            QStringLiteral("Early notice %1 — holding buffer while solving").arg(n.observationId));
+        emit activityAdded({n.stationId, n.nickname, QStringLiteral("Announced a flash"), QStringLiteral("Its position follows")});
         if (n.stationId != stationId_)
             emit remoteNoticeReceived(n);
         return;
@@ -884,8 +842,7 @@ void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
             [&](const CollabNotice& existing) {
                 return existing.stationId == env.stationId && existing.observationId == obsId;
             }), state_.activeNotices.end());
-        pushActivity(QStringLiteral("notice"), who,
-            QStringLiteral("Cancelled notice %1 (%2)").arg(obsId, reason));
+        emit activityAdded({env.stationId, who, QStringLiteral("Cancelled its notice"), collabReasonText(reason)});
         if (env.stationId != stationId_)
             emit remoteNoticeCancelled(env.stationId, obsId);
         return;
@@ -959,20 +916,10 @@ void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
         const bool newlyConfirmed = (beforeTier != CollabEventTier::ConfirmedMultiSite
             && afterTier == CollabEventTier::ConfirmedMultiSite);
 
-        pushActivity(newlyConfirmed ? QStringLiteral("confirmed") : QStringLiteral("report"),
-            r.nickname,
-            newlyConfirmed
-                ? QStringLiteral("CONFIRMED ev#%1 (%2 sites) at %3 · %4σ")
-                      .arg(ev.eventId)
-                      .arg(ev.distinctReportingSites().size())
-                      .arg(formatCoordShort(r.latitudeDeg, r.longitudeDeg))
-                      .arg(r.peakSigma, 0, 'f', 1)
-                : QStringLiteral("Report ev#%1 at %2 (±%3 km, %4σ)")
-                      .arg(ev.eventId)
-                      .arg(formatCoordShort(r.latitudeDeg, r.longitudeDeg))
-                      .arg(r.positionErrorKm, 0, 'f', 0)
-                      .arg(r.peakSigma, 0, 'f', 1),
-            ev.eventId);
+        emit activityAdded({r.stationId, r.nickname, QStringLiteral("Reported EV-%1").arg(ev.eventId),
+            QStringLiteral("%1 ±%2 km · %3σ").arg(lunarPlaceText(r.latitudeDeg, r.longitudeDeg, 1))
+                .arg(r.positionErrorKm, 0, 'f', 0).arg(r.peakSigma, 0, 'f', 1),
+            ev.eventId});
 
         emit eventUpdated(ev.eventId, newlyConfirmed);
         if (r.stationId != stationId_)
@@ -1005,9 +952,7 @@ void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
                     break;
                 }
             }
-            QString summary = QStringLiteral("Checked ev#%1: %2 · %3").arg(evId, c.result, checkMeasurementText(c));
-            if (!c.reason.isEmpty()) summary += QStringLiteral(" · ") + c.reason;
-            pushActivity(QStringLiteral("check"), c.nickname, summary, evId);
+            emit activityAdded({c.stationId, c.nickname, QStringLiteral("Checked EV-%1").arg(evId), checkResultText(c), evId});
             emit eventUpdated(evId, false);
         }
         return;
@@ -1027,10 +972,9 @@ void CollabClient::applyUpdateEnvelope(const CollabUpdateEnvelope& env)
             for (const QString& r : rels)
                 if (!ev.relatedEventIds.contains(r)) ev.relatedEventIds.append(r);
             ev.lastUpdatedMs = nowMs;
-            pushActivity(QStringLiteral("warning"), QStringLiteral("Matcher"),
-                QStringLiteral("Ambiguous proximity link on ev#%1 <-> [%2]")
-                    .arg(evId, ev.relatedEventIds.join(QStringLiteral(", "))),
-                evId);
+            emit activityAdded({{}, QStringLiteral("Server"),
+                QStringLiteral("EV-%1 can be the same flash as EV-%2").arg(evId, ev.relatedEventIds.join(QStringLiteral(", EV-"))),
+                QStringLiteral("Kept as separate flashes"), evId});
             emit eventUpdated(evId, false);
         }
     }

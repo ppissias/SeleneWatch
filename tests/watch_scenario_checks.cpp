@@ -1,5 +1,6 @@
 #include "tests/watch_scenario_checks.h"
 
+#include "collab/collab_station_activity.h"
 #include "recording/ser_reader.h"
 
 #include <QtCore/QCryptographicHash>
@@ -420,8 +421,89 @@ private:
             }
             say(broken.isEmpty(), "Every link of " + QFileInfo(page).fileName() + " opens a file", broken.join(", "));
         }
+        myStation(telescope, static_cast<int>(clips.size()));
         const QStringList copies = files(home + "/output/collab_cache", {"*"});
         say(copies.isEmpty(), "No temporary copy is left", QString("%1 files").arg(copies.size()));
+    }
+
+    // Feature-98: what My Station showed must agree with the drawn flashes, and
+    // with the station's own log.
+    void myStation(const ScenarioTelescope& telescope, int clips)
+    {
+        const QString home = folder_ + '/' + telescope.name;
+        const auto tab = QJsonDocument::fromJson(readFile(home + "/my_station.json")).object();
+        QList<StationHistoryLine> history;
+        for (const auto& value : tab["history"].toArray())
+        {
+            const auto line = value.toObject();
+            history.append({0, static_cast<StationHistoryFilter>(line["category"].toInt()), line["problem"].toBool(), {},
+                line["what"].toString(), line["result"].toString(), line["event_id"].toString()});
+        }
+        // The results of one category that begin with these words, for one event or for all.
+        const auto lines = [&](StationHistoryFilter category, const QString& begin, const QString& event = {}) {
+            return static_cast<int>(std::count_if(history.begin(), history.end(), [&](const StationHistoryLine& line) {
+                return line.category == category && line.result.startsWith(begin) && (event.isEmpty() || line.eventId == event);
+            }));
+        };
+        const auto say = [&](bool ok, const QString& what, const QString& found) { fact(ok, telescope.name, {}, "My Station: " + what, found); };
+        int highlights = 0, cancelled = 0, late = 0;
+        for (const auto& planned : plan_.flashes)
+        {
+            const auto about = [&](bool ok, const QString& what, const QString& found) {
+                fact(ok, telescope.name, planned.flash.id, "My Station: " + what, found);
+            };
+            const Answer wanted = answer(planned, telescope);
+            cancelled += wanted == Answer::CancelsNotice;
+            late += wanted == Answer::ReportsTooLate;
+            if (planned.tier.isEmpty()) continue;
+            const QString event = eventIds_.value(planned.flash.id);
+            const int reported = lines(StationHistoryFilter::OwnFlashes, "Reported as", event);
+            about(reported == (wanted == Answer::Reports ? 1 : 0), wanted == Answer::Reports ? "one report" : "no report",
+                QString("%1 lines").arg(reported));
+            if (wanted == Answer::FindsWhenTold || wanted == Answer::DoesNotSee || wanted == Answer::OutsideField)
+            {
+                const QString words = collabResultText(contribution(wanted));
+                about(lines(StationHistoryFilter::Checks, words, event) == 1, "the check says " + words,
+                    QString("%1 lines").arg(lines(StationHistoryFilter::Checks, words, event)));
+            }
+
+            const bool confirmed = planned.tier == "confirmed_multi_site";
+            const bool found = std::any_of(plan_.telescopes.begin(), plan_.telescopes.end(),
+                [&](const auto& t) { return answer(planned, t) == Answer::FindsWhenTold; });
+            QString text;
+            for (const auto& value : tab["highlights"].toArray())
+                if (const auto highlight = value.toObject(); highlight["event_id"].toString() == event) text = highlight["text"].toString();
+            if (!confirmed && !found)
+            {
+                about(text.isEmpty(), "no highlight", text);
+                continue;
+            }
+            ++highlights;
+            const QString headline = confirmed ? "confirmed by" : wanted == Answer::FindsWhenTold ? "you found the faint flash of"
+                : wanted == Answer::Reports ? "found your flash" : "found the flash of";
+            about(text.contains(headline), "the highlight says \"" + headline + '"', text);
+            if (confirmed) about(text.contains("you reported it") == (wanted == Answer::Reports), "the highlight says who reported it", text);
+        }
+        const auto shown = tab["highlights"].toArray().size();
+        say(shown == highlights, QString("%1 highlights and no other").arg(highlights), QString("%1 highlights").arg(shown));
+        say(lines(StationHistoryFilter::OwnFlashes, "Notice cancelled") == cancelled, "every cancelled notice", "another number");
+        say(lines(StationHistoryFilter::OwnFlashes, "Not sent") == late, "every report that came too late", "another number");
+        say(lines(StationHistoryFilter::Clips, "Saved") == clips, "every clip", QString("%1 of %2 clips")
+            .arg(lines(StationHistoryFilter::Clips, "Saved")).arg(clips));
+        QStringList problems;
+        for (const auto& line : history) if (line.problem) problems.append(line.what + ": " + line.result);
+        say(problems.size() == late, "no other problem", problems.join("; "));
+
+        const QStringList logs = files(home + "/output/collab/client", {"client_session.jsonl"});
+        const QByteArray log = logs.isEmpty() ? QByteArray{} : readFile(logs[0]);
+        const auto agrees = [&](int inTab, const char* record, const QString& what) {
+            say(inTab == log.count(record), what + " as in the log", QString("%1, %2 in the log").arg(inTab).arg(log.count(record)));
+        };
+        agrees(lines(StationHistoryFilter::OwnFlashes, "Notice sent"), "local_notice_accepted", "the notices");
+        int checks = 0;
+        for (const char* result : {"supporting_signal", "checked_negative", "inconclusive", "unable_to_check"})
+            checks += lines(StationHistoryFilter::Checks, collabResultText(QString(result)));
+        agrees(checks, "local_check_sent", "the checks");
     }
 
     void privateData()

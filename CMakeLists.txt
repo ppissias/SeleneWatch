@@ -247,7 +247,8 @@ add_library(selenewatch_collab STATIC
     src/collab/collab_client.h src/collab/collab_client.cpp
     src/collab/collab_field.h src/collab/collab_field.cpp
     src/collab/collab_process.h src/collab/collab_process.cpp
-    src/collab/collab_session_log.h src/collab/collab_session_log.cpp)
+    src/collab/collab_session_log.h src/collab/collab_session_log.cpp
+    src/collab/collab_station_activity.h src/collab/collab_station_activity.cpp)
 target_include_directories(selenewatch_collab PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(selenewatch_collab PUBLIC selenewatch_core Qt6::Core Qt6::Network)
 selenewatch_compile_options(selenewatch_collab)
@@ -309,6 +310,8 @@ add_library(selenewatch_ui STATIC
     src/ui/release_checker.h src/ui/release_checker.cpp
     src/ui/remote_status_dialog.h src/ui/remote_status_dialog.cpp src/ui/mainwindow_remote.cpp
     src/ui/collab_moon_map.h src/ui/collab_moon_map.cpp
+    src/ui/collab_table.h src/ui/collab_table.cpp
+    src/ui/collab_station_panel.h src/ui/collab_station_panel.cpp
     src/ui/collab_dialog.h src/ui/collab_dialog.cpp src/ui/collab_dialog_checks.cpp src/ui/collab_dialog_watch_end.cpp
     src/ui/acknowledgements_dialog.h src/ui/acknowledgements_dialog.cpp
     src/ui/widgets/elided_label.h src/ui/widgets/elided_label.cpp src/ui/widgets/flow_layout.h src/ui/widgets/flow_layout.cpp
@@ -656,13 +659,19 @@ target_link_libraries(SeleneWatchCollabRecoverTests PRIVATE selenewatch_core Qt6
 selenewatch_compile_options(SeleneWatchCollabRecoverTests)
 add_test(NAME collab_recover COMMAND SeleneWatchCollabRecoverTests -o -,tap)
 
-# Feature-95: how a group watch ends, and what the final report says.
+# What the My Station tab shows (Feature-98).
+add_executable(SeleneWatchCollabStationTests tests/collab_station_tests.cpp)
+target_link_libraries(SeleneWatchCollabStationTests PRIVATE selenewatch_collab Qt6::Test)
+selenewatch_compile_options(SeleneWatchCollabStationTests)
+add_test(NAME collab_station COMMAND SeleneWatchCollabStationTests -o -,tap)
+
 # How the group connection handles late, repeated and invalid answers (Feature-95).
 add_executable(SeleneWatchCollabClientTests tests/collab_client_tests.cpp)
 target_link_libraries(SeleneWatchCollabClientTests PRIVATE selenewatch_ui Qt6::Network Qt6::Test)
 selenewatch_compile_options(SeleneWatchCollabClientTests)
 add_test(NAME collab_client COMMAND SeleneWatchCollabClientTests -o -,tap)
 
+# Feature-95: how a group watch ends, and what the final report says.
 add_executable(SeleneWatchCollabEndTests tests/collab_watch_end_tests.cpp)
 target_link_libraries(SeleneWatchCollabEndTests PRIVATE selenewatch_ui Qt6::Test)
 if(SELENEWATCH_GO)

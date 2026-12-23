@@ -54,7 +54,6 @@ public:
     [[nodiscard]] QString verificationCode() const { return verificationCode_; }
     [[nodiscard]] const CollabSnapshot& snapshot() const { return state_; }
     [[nodiscard]] const QList<CollabPendingJoin>& pendingJoins() const { return pendingJoins_; }
-    [[nodiscard]] const QList<CollabActivityItem>& activityLog() const { return activityLog_; }
     [[nodiscard]] int localNoticesSent() const { return localNoticesSent_; }
     [[nodiscard]] int localReportsSent() const { return localReportsSent_; }
     [[nodiscard]] int localChecksSent() const { return localChecksSent_; }
@@ -92,7 +91,6 @@ public:
 
     // Resets timers, aborts in-flight long-poll/requests, and clears session tokens.
     void disconnectSession(bool emitSignals = true);
-    void clearActivityLog();
 
 signals:
     void connectionStateChanged(CollabConnectionState state, const QString& detail);
@@ -104,6 +102,7 @@ signals:
     void pendingJoinsUpdated(const QList<CollabPendingJoin>& joins);
     void snapshotUpdated();
     void eventUpdated(const QString& eventId, bool newlyConfirmed);
+    // Something happened in the group. This client's own messages come back too.
     void activityAdded(const CollabActivityItem& item);
     void remoteNoticeReceived(const CollabNotice& notice);
     void remoteNoticeCancelled(const QString& stationId, const QString& observationId);
@@ -111,12 +110,12 @@ signals:
     void localReportAcknowledged(const QString& observationId, const QString& eventId,
         bool ambiguous, const QStringList& relatedEventIds);
     void localMessageAccepted(const QString& kind, const QJsonObject& payload, const QJsonObject& ack);
+    // A notice, report or check that the group does not get, after every try.
+    void localMessageNotSent(const QString& kind, const QJsonObject& payload, const QString& reason);
     void errorOccurred(const QString& message);
 
 private:
     void setConnectionState(CollabConnectionState state, const QString& detail = {});
-    void pushActivity(const QString& kind, const QString& stationLabel,
-        const QString& summary, const QString& eventId = {});
     [[nodiscard]] QNetworkRequest makeRequest(const QString& path, const QString& token = {}, int timeoutMs = 10000) const;
     void abortActiveReplies();
 
@@ -152,7 +151,6 @@ private:
     qint64 handledCursor_{0};
     bool joinPollRunning_{false};
     QList<CollabPendingJoin> pendingJoins_;
-    QList<CollabActivityItem> activityLog_;
     int localNoticesSent_{0};
     int localReportsSent_{0};
     int localChecksSent_{0};
