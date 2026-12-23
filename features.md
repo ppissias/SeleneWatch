@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 6 and 10 are done, with `H7d`, `H8a`, `H9a`, `H9d` and `L6a`. Fix 7 is discussed, and waits for the three-station test of Feature-97. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
-| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Specified, not started; the order with Feature-95 is open. Seven simulated stations with a real server, checked from the camera to the report. |
+| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 and 2 are done: three simulated stations with a real server, checked from the camera to the report. Two faults were found and fixed. Steps 3 to 5 follow after the remaining fixes of Feature-95. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1133,7 +1133,7 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 
 ## Feature-97 — A whole group watch as a regression test
 
-*Requested by the maintainer on 23 December 2026. Specification only. No code has been changed.*
+*Requested by the maintainer on 23 December 2026. Steps 1 and 2 are implemented; see [First results](#first-results-23-december-2026). Steps 3 to 5 are open.*
 
 **In short.** One command plays a short observing night with seven stations. A real server runs, six stations run the real SeleneWatch window, and each has a simulated camera that looks at the same Moon through its own telescope. Flashes are drawn into the camera's frames at known times and places. Afterwards the test compares what was drawn with what every station detected, sent, searched, saved and wrote in its report.
 
@@ -1157,15 +1157,25 @@ No test takes a flash from the camera through detection, notice, a partner's fra
 - **The network.** Each station reaches the server through a small relay in the test program. The relay can delay or cut one station's connection.
 - **The test operates the window's own controls:** join, approve, **Determine Lunar Coordinates**, **Start monitoring**, **Close Group**.
 
-**Three kinds of flash for each telescope.** The search found every drawn flash whose brightest pixel was 5.5 times the noise and none at 4 times (Feature-95, fix 5; spots 3 px wide). The detector needs 8 pixels above K = 6, which for such a spot means a peak of roughly 13 times the noise. This last number is calculated, not measured.
+**Three kinds of flash for each telescope.** The search found every drawn flash whose brightest pixel was 5.5 times the noise and none at 4 times (Feature-95, fix 5; spots 3 px wide). Step 1 measured both on the drawn Moon, with flashes on 3 frames, K = 6 and three telescopes:
+
+| Brightest pixel | Detected by itself | Found when told, if not detected |
+| --- | --- | --- |
+| 3 and 5 times the noise | 0 of 6 | 0 of 6 |
+| 6.5 times | 0 of 9 | 7 of 9 |
+| 8 times | 1 of 9 | 8 of 8 |
+| 9 times | 4 of 9 | 5 of 5 |
+| 11 to 18 times | 21 of 21 | — |
+
+With K = 6 there is no brightness at which a flash is certainly missed and certainly found when told. The small telescopes therefore use K = 10. The limit for detection grows with K, the search does not depend on it. The scenario uses:
 
 | Brightest pixel | What the station should do |
 | --- | --- |
-| Above 18 times the noise | Detect it by itself |
-| 6.5 to 9 times | Miss it, and find it after a partner's notice or report |
-| Below 3 times | Not find it even then |
+| At least 2.4 × K (14.4 for K = 6, 24 for K = 10) | Detect it by itself |
+| 8 times the noise up to 0.95 × K | Miss it, and find it after a partner's notice or report |
+| At most 3 times | Not find it even then |
 
-The test refuses a flash that falls between these ranges for any station that could see it. Otherwise it would pass on some days and fail on others. The ranges are measured again in step 1.
+The test refuses a flash that falls between these ranges for any station that could see it. Otherwise it would pass on some days and fail on others. `SeleneWatchScenario camera` measures the ranges again, for example after a change to the detector.
 
 ### The stations
 
@@ -1272,6 +1282,32 @@ The maintainer agreed to all three on 23 December 2026.
 1. **When it runs.** By its own command, after changes to Watch together, detection or clips, and before every release. It takes minutes and much of the PC, so it is not part of the normal `ctest` run.
 2. **How many full stations.** Six real windows and one simple follower. Three windows would be lighter, but could not show a site with two telescopes beside a "not seen" and a recovery.
 3. **Problems it finds.** Each becomes an issue in this file and is discussed first. The test keeps failing until it is fixed or the maintainer accepts the behaviour. Expectations are never loosened only to make a run pass.
+
+### First results (23 December 2026)
+
+Steps 1 and 2 are in `tests/watch_scenario_*`; [DEVELOPER.md](DEVELOPER.md#the-group-watch-scenario) says how to run them.
+
+- **The drawn Moon locks.** **Determine Lunar Coordinates** succeeded in the real window on every try, about 10 s after **Start monitoring**, for five telescopes with different scale, rotation and field. Reported places were 0.1 to 6.2 km from the true ones, with stated errors of 16 to 23 km. This was tested on one day only, so other phases and librations are still open.
+- **The central case works.** Volos sends its notice within a few hundredths of a second. Its position follows 14 s after the flash, when the flash is no longer in Crete's memory. Crete finds it in its copied frames within a tenth of a second, and the event becomes **+Recovery**. Patras answers that the place is outside its field.
+- **The raw frames are unchanged.** Every frame in every clip is byte for byte a frame that the camera delivered, complete and in order.
+- **The simulated camera is not marked as synthetic.** SeleneWatch does not solve the position on marked frames after a clip, so a marked Volos cancels its notices. The names of the camera, the telescope and the group say TEST instead.
+
+- **It notices real faults.** With the fixes below, the three stations passed four times in a row (136 checks each, about 2 minutes a run). Three parts of the program were then switched off, one at a time, and each time the run failed at flash 4 and named Crete:
+  - *Without early notices* the frames were gone before the position came (`frames_expired_before_report`), and the flash stayed single-site. The small telescope finds it only because of the notice.
+  - *Without the copy of the frames* the answer was `frames_not_kept`, with the same outcome.
+  - *Without the event's number in a recovered clip* the clip existed, but Crete's report did not lead to it.
+
+**Found and fixed.** The maintainer decided on 23 December 2026 that what this test finds is fixed directly.
+
+1. **A flash was always reported as one frame.**
+   - *When:* every report, with and without locked coordinates.
+   - *What happened:* a flash on 3 frames was sent as `frame_count` 1 and `duration_ms` 33. The partners and the reports showed that.
+   - *Why:* a flash is a candidate only on its first frame, and only candidates were counted.
+   - *Fix:* both ways of reporting count the frames on which the detector followed the flash. A report with locked coordinates is sent at most half a second after the flash begins, so it gives the length up to then.
+2. **"Did not look" was counted as "inconclusive".**
+   - *When:* a partner answers `unable_to_check`, for example because the place is outside its field.
+   - *What happened:* the observer's report said "?1 inconclusive", as if the partner had looked without a clear result.
+   - *Fix:* the report page and the map's tooltip count "unable to check" separately, and `my_evidence.csv` has a new column `unable_checks`. The event list's `?` counts only inconclusive checks.
 
 ### Acceptance
 

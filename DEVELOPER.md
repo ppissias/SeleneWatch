@@ -492,6 +492,22 @@ The offline report saves the selected view, open details and scroll position in 
 
 Feature-80 runs the [read-only classifier](src/recording/meteor_filter.cpp) after each new capture when **Only keep meteors** is ticked. The offline `--meteor-review` gallery that replayed the classifier on a past night was removed in Feature-88: the live filter is the only place the app runs it, and the nightly report shows its decisions. The classifier's `Review` decision (written so to `event.txt`) is shown in the report as *Uncertain*. The report and classifier share [event metadata parsing](src/recording/event_metadata.cpp) and the [sky track fit](src/recording/clip_groups.cpp). The live policy is sampled when the Fast sky watch opens. Only the writer can request removal, for a completed clip with successful pending and final journal entries. One worker reads from disk, with no pending queue. If busy, keep the clip. Report generation waits for that worker. The report distinguishes a committed rejection from actual removal by checking the SER. A retained clip without a review remains visible.
 
+### The group watch scenario
+
+`SeleneWatchScenario` plays a short group watch from the camera to the report (Feature-97). It is not part of `ctest`. Run it after changes to Watch together, detection or clips, and before every release. Do not run it during an observing run or beside a build.
+
+```powershell
+out\build\release\SeleneWatchScenario.exe three out\watch-scenario    # three stations, about 2 minutes
+out\build\release\SeleneWatchScenario.exe camera out\watch-scenario   # from which brightness a flash is detected, or found when told
+out\build\release\SeleneWatchScenario.exe check out\watch-scenario\<run>   # examines the files of a run again
+```
+
+- **Result:** exit code 0 passed, 1 failed, 2 not valid (the PC was too busy, or a station was not ready), 3 wrong use. `result.html` in the run's folder has a row for each flash and a column for each station. Only the last three runs are kept.
+- **Not valid is not a failure**, and says nothing about the program. Close other work and run it again.
+- **How it works:** the program starts the real server, and itself once for each station: the real window, offscreen, with a simulated camera, its own settings and its own output. The observer's settings and output are not used.
+- **To add a flash or a station**, extend `watchWithThreeStations` in `tests/watch_scenario_main.cpp`. A flash's strength is the height of its brightest pixel in multiples of the noise, in a 200 mm telescope. What each station must do follows from that, its aperture and its field. The program refuses a flash whose outcome would depend on chance.
+- **To add a check**, extend `tests/watch_scenario_checks.cpp`, and try it with `check` on a saved run.
+
 Run `ctest --test-dir out/build/release -R sky_extras --output-on-failure` for the synthetic retention cases and the optional [local Geminid replay](docs/sky-replay-20261214.md). The desktop E2E test opts in for the synthetic sky watch and checks that marked recordings survive.
 
 ## 10. Code organization and extension boundaries

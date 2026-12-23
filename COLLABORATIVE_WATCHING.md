@@ -234,6 +234,7 @@ A report that was written before everything had finished says what is missing. *
 
 ## 8. Testing, Simulation, and Current Status
 
+- **Group watch scenario (`SeleneWatchScenario`):** plays a short watch with a real server and three real SeleneWatch windows, each with a simulated telescope and camera. It compares the drawn flashes with every message, clip and report. See [DEVELOPER.md](DEVELOPER.md#the-group-watch-scenario).
 - **Local Test Lab (`SeleneWatchTestNode.exe`):** Launches real local simulator processes speaking HTTP `/v1` against your local `SeleneWatchServer.exe`, including a one-click **6-node demo fleet** across `follow`, `compare`, and `recover` roles (with realistic jitter, optional random background detections, network pause/resume, and coordinated bright/faint/dual/co-located flash injection). `SeleneWatchTestNode.exe` writes zero files itself; host logs from the demo fleet go to `collab/test-runs/` and are flagged as simulated.
 - **Automated suites:**
   - `collab_server` (`go test -count=1 ./...`): 7 golden conformance vectors, stale-notice rate-limit isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export, and test-node hold merging / span cap / cancel / overlap cleanup tests.
