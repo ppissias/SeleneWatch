@@ -727,7 +727,7 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 - The two instruments can already be told apart by their nicknames, such as `Athens-A` and `Athens-B`. The nickname is the natural place for the variation.
 - The screen and reports of SeleneWatch already handle this correctly. Only the server's log and export need the same comparison, which is a small change. Scenario 1 of Feature-97 also has two telescopes at one site.
 
-**Open: `H8c`.** Claude Opus 5.6 suggests leaving it out. SeleneWatch never sends a check from a station that is not in Recover, so it takes another or an altered program.
+**`H8c` is left out** (decided by the maintainer on 23 December 2026). SeleneWatch never sends a check from a station that is not in Recover, so it takes another or an altered program.
 
 #### Fix 8 — Polar alignment must check where the telescope really points
 
@@ -789,7 +789,7 @@ Real, but rare or with little effect. Do each one together with the essential fi
 | `H2` Old pole-home confirmation | The polar window stays open for hours, or the mount is parked, moved or stops tracking meanwhile. The turn limit, route check and pier-side check still apply. | Let the confirmation expire after a set time, and cancel it when tracking is interrupted. The driver's position cannot prove mechanical home (`polar_turn.cpp:41–67`). | After a long wait or an interruption, SeleneWatch asks for home again. |
 | `H7d` Bright feature taken for a hot pixel (done) | A faint flash falls on a small bright feature, such as Aristarchus, while the image moves by 2 px or more. Put a test flash there, with and without movement, and compare it with a real hot pixel. | Compare only with frames that have moved at least 2 px from the flash frame. If there are too few, do not reject (`collab_recovery_checker.cpp:350–384`). | Real flashes on bright features pass; hot pixels are still rejected. |
 | `H8a` Errors when the server stops (done) | At every server stop with observers connected. The database is closed before the open requests end. | Release waiting observers, finish the open requests, then close the database once (`selenewatch-server/main.go:69–84`). | Observers disconnect cleanly, and a last export can finish. |
-| `H8c` Check from the wrong role | Reproduced on the server. SeleneWatch itself never sends one. | Refuse checks from stations that are not in the Recover role (`store.go:1679`). | The server applies the same rule as the program. |
+| `H8c` Check from the wrong role (left out) | Reproduced on the server. SeleneWatch itself never sends one. | Refuse checks from stations that are not in the Recover role (`store.go:1679`). | The server applies the same rule as the program. |
 | `H8d-coloc` Same-site check counted as recovery | Reproduced: one station reports and another at the same site checks. Only the server's log and export are wrong. | Compare registered sites, ignoring capitals and spaces, before calling it a recovery (`store.go:651–705, 1703–1727`). | The screen, log and export give the same verdict. |
 | `H8e` Race in the simulator | Test Lab only, with random detections switched on. | Draw the random brightness before releasing the lock (`selenewatch-testnode/main.go:859–866`). | Reliable test runs. |
 | `H9a` Event missed on screen (done) | (a) A flash arrives in the moment when the list of stations is reloaded. (b) A web page arrives instead of data. Test both orders of arrival and an invalid reply. | Ignore older snapshots, and keep the present data when a reply is not valid (`collab_client.cpp:615–735`). | Each report gives exactly one notification, and a bad reply loses nothing. |
@@ -855,7 +855,7 @@ Two notes for later. Use separate output folders when testing with two SeleneWat
 1. **Reports:** fixes 1 and 2, with `H8a` and `H9d`. *Done on 23 December 2026.*
 2. **Checks and test flashes:** fixes 3, 4 and 6, with `L6a`, `H9a` and the rest of `M7a`. *Done on 23 December 2026.*
 3. **Recover's frame store:** fixes 5 and 10 together, with `H7d`. *Done on 23 December 2026.*
-4. **Hosting:** fix 7, with `H8d-coloc`, `H8e` and `L7a`; see [the decisions](#decisions-on-fix-7-23-december-2026). Only `H8c` is open. *The maintainer wants the three-station test of Feature-97 first.*
+4. **Hosting:** fix 7, with `H8d-coloc`, `H8e` and `L7a`; see [the decisions](#decisions-on-fix-7-23-december-2026). `H8c` is left out. *The maintainer wants the three-station test of Feature-97 first.*
 5. **Polar alignment:** fix 8, with `H2`.
 6. **Responsive window:** fix 9, with `C5`, `H10` and `M10a`.
 
