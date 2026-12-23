@@ -221,8 +221,8 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     Session::Notifications notifications;
     notifications.previewReady = [this] { showLatestFrame(); };
     notifications.candidateStarted = [this] { onCandidateStarted(); };
-    notifications.candidatesDetected = [this](std::vector<DetectionSummary> detected, uint64_t clip) {
-        onFlashCandidatesDetected(detected, clip);
+    notifications.candidatesDetected = [this](std::vector<DetectionSummary> detected, FlashMoment moment) {
+        onFlashCandidatesDetected(detected, moment);
     };
     notifications.patchesFollowed = [this](const std::vector<uint32_t>& tracks, uint64_t frameIndex) {
         onPatchesFollowed(tracks, frameIndex);
@@ -5557,7 +5557,7 @@ QString MainWindow::collabCaptureUtc(std::optional<std::chrono::system_clock::ti
     return utc.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
 }
 
-void MainWindow::onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected, uint64_t clip)
+void MainWindow::onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected, FlashMoment moment)
 {
     if (detected.empty()) return;
     if (watch_ != Watch::MoonFlashes || session_->mode() != Session::Mode::Monitoring) return;
@@ -5568,14 +5568,14 @@ void MainWindow::onFlashCandidatesDetected(const std::vector<DetectionSummary>& 
         ? session_->streamInfo().liveExposureSeconds * 1000.0 : 33.0;
     for (const DetectionSummary& s : detected)
     {
-        // Only a brightening is reported, and a test flash stays on this PC.
-        if (s.change != ChangeKind::Rise || !s.passed || s.testFlash) continue;
+        if (!isRealFlash(s)) continue;
+        if (flashesEpisode_.active && flashesEpisode_.moment != moment) flushImmediateCollabEpisode();
         if (!flashesLockedSolve_)
         {
             // The position is found after the clip is saved, 5 to 30 seconds
             // from now. The notice asks the partners to keep their frames.
             collabDialog_->notifyLocalFlashCandidate(
-                collabCaptureUtc(s.timestampKnown ? std::optional(s.time) : std::nullopt), expMs, clip);
+                collabCaptureUtc(s.timestampKnown ? std::optional(s.time) : std::nullopt), expMs, moment);
             continue;
         }
         const double cumDx = (s.sensorDx - std::lround(s.stabilizationDx)) + s.stabilizationDx;
@@ -5584,7 +5584,7 @@ void MainWindow::onFlashCandidatesDetected(const std::vector<DetectionSummary>& 
         {
             flashesEpisode_ = {};
             flashesEpisode_.active = true;
-            flashesEpisode_.clip = clip;
+            flashesEpisode_.moment = moment;
             flashesEpisode_.onsetUtc = s.time;
             flashesEpisode_.onsetUtcKnown = s.timestampKnown;
             flashesEpisode_.captureUtc = collabCaptureUtc(s.timestampKnown ? std::optional(s.time) : std::nullopt);
@@ -5664,22 +5664,19 @@ void MainWindow::flushImmediateCollabEpisode()
     const double durationMs = frameCount * ep.exposureMs;
     const double errorKm = lunarPositionErrorKm(projView);
     collabDialog_->notifyImmediateFlashReport(ep.captureUtc, ep.exposureMs, durationMs, frameCount,
-        coord->latDeg, coord->lonDeg, errorKm, std::max(3.0, ep.peakSigma), ep.clip);
+        coord->latDeg, coord->lonDeg, errorKm, std::max(3.0, ep.peakSigma), ep.moment);
 }
 
 void MainWindow::onFlashSolveFinished(const FlashSolveOutcome& outcome)
 {
     if (!collabDialog_) return;
-    std::optional<double> lat;
-    std::optional<double> lon;
-    if (outcome.solved)
-    {
-        lat = outcome.latitudeDeg;
-        lon = outcome.longitudeDeg;
-    }
-    collabDialog_->notifyLocalFlashClip(collabCaptureUtc(outcome.captureUtc),
-        outcome.exposureMs, outcome.durationMs, outcome.frameCount,
-        lat, lon, outcome.positionErrorKm, outcome.peakSigma, outcome.clipNumber);
+    for (const SolvedFlash& flash : outcome.flashes)
+        if (flash.solved)
+            collabDialog_->notifyLocalFlashClip(collabCaptureUtc(flash.captureUtc), flash.exposureMs, flash.durationMs,
+                flash.frameCount, flash.latitudeDeg, flash.longitudeDeg, flash.positionErrorKm, flash.peakSigma,
+                {outcome.clipNumber, flash.momentFrame},
+                std::chrono::duration_cast<std::chrono::milliseconds>(flash.delay).count());
+    collabDialog_->notifyLocalClipSolved(outcome.clipNumber);
 }
 
 void MainWindow::onDetermineLunarCoordsClicked()

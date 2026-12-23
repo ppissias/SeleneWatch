@@ -7,6 +7,7 @@
 // live static NASA lunar map showing confirmed multi-site hits, recovery
 // checks, and protocol activity.
 
+#include "capture/event_clip.h"
 #include "collab/collab_client.h"
 #include "collab/collab_field.h"
 #include "collab/collab_process.h"
@@ -24,8 +25,10 @@
 #include <QtWidgets/QDialog>
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 
 class QCheckBox;
 class QComboBox;
@@ -104,19 +107,21 @@ public:
     void finishChecksNow();
 
     // This station's own flashes, from MainWindow (non-blocking, off frame path).
-    // clipNumber is EventClip::number: one clip has one notice and one report.
-    // Without locked coordinates a notice comes first, and the report when the
-    // clip is solved. A notice is cancelled when no report can follow.
-    void notifyLocalFlashCandidate(const QString& captureUtcIso, double exposureMs, uint64_t clipNumber);
+    // Each moment of a clip has one notice and one report. Without locked
+    // coordinates the notice comes first, and the report when the clip is
+    // solved. A notice is cancelled when no report can follow.
+    void notifyLocalFlashCandidate(const QString& captureUtcIso, double exposureMs, FlashMoment moment);
     void notifyImmediateFlashReport(const QString& captureUtcIso, double exposureMs,
         double durationMs, int frameCount, double latDeg, double lonDeg,
-        double positionErrorKm, double peakSigma, uint64_t clipNumber);
-    // The clip is saved and solved, or cannot be solved. A clip begun before
-    // the end of the group watch still belongs to it; a later one does not.
+        double positionErrorKm, double peakSigma, FlashMoment moment);
+    // A flash of a clip that is saved and solved. A clip begun before the end
+    // of the group watch still belongs to it; a later one does not. delayMs is
+    // the time from the first flash of its moment, which the notice gave.
     void notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
-        double durationMs, int frameCount, std::optional<double> latDeg,
-        std::optional<double> lonDeg, double positionErrorKm, double peakSigma,
-        uint64_t clipNumber);
+        double durationMs, int frameCount, double latDeg, double lonDeg,
+        double positionErrorKm, double peakSigma, FlashMoment moment, qint64 delayMs = 0);
+    // Every report of this clip was made. Its other notices are cancelled.
+    void notifyLocalClipSolved(uint64_t clipNumber);
     // Links a finished clip to its report, or to the event its recovery check
     // was for. The folder is empty when the clip was not saved.
     void notifyLocalClipFinished(const QString& clipFolder, const QString& captureUtcIso,
@@ -275,7 +280,7 @@ private:
     [[nodiscard]] bool sharesOwnFlashes() const;
     [[nodiscard]] QString newObservationId(const QString& prefix);
     void sendOwnReport(const CollabReport& report, const QString& mode, uint64_t clipNumber);
-    void cancelOwnNotice(uint64_t clipNumber, const QString& reason);
+    void cancelOwnNotices(uint64_t clipNumber, const QString& reason);
 
     // The end of a group watch (collab_dialog_watch_end.cpp).
     void startClientWatch();
@@ -335,8 +340,8 @@ private:
     QTimer* checkTimer_{nullptr};
     bool finishingChecks_{false};
     qint64 finishChecksByMs_{0};
-    QHash<uint64_t, OwnNotice> ownNotices_;    // By clip number, until the clip is solved.
-    QSet<uint64_t> reportedClips_;             // Clips with a flash that was reported at once.
+    std::map<FlashMoment, OwnNotice> ownNotices_; // Until the clip is solved.
+    std::set<FlashMoment> reportedMoments_;       // With a flash that was reported at once.
     QHash<QString, qint64> unansweredReports_; // By observation ID: the time of the flash.
     QSet<QString> ownEvents_;                  // Events that the server gave to our reports.
     bool disconnectAfterClient_{false};

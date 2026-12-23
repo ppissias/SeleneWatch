@@ -405,9 +405,11 @@ int watchWithSevenStations(const QString& folder)
             {flash("2", 0, -18, 15, 300), "confirmed_multi_site"},
             {flash("3", 20, -30, -10, 36), "confirmed_multi_site"},
             {flash("4", 40, 42, -3, 36), "faint_recovery"},
+            // At Volos the false one and the real one after it are in one clip.
             {beside, {}},
+            {flash("5b", 62.5, 6, -20, 36), "confirmed_multi_site"},
             {flash("6", 80, -10, -20, 60, allBut("Athens")), "co_located"},
-            // Both are in one clip of Volos, which reports only the first.
+            // Both are in one clip of Volos, which tells the group about each.
             {flash("7a", 100, -25, 20, 36), "confirmed_multi_site"},
             {flash("7b", 102.5, 10, -25, 36), "confirmed_multi_site"},
             {flash("9", 135, -5, 5, 300), "confirmed_multi_site"}}};

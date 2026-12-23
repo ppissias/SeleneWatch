@@ -61,8 +61,8 @@ public:
         std::function<void()> candidateStarted;
         // Feature-62: every candidate fired on a frame (both Preview and
         // Monitoring), delivered in frame order before ended().
-        // While Monitoring, clip is the EventClip::number of the clip they are in.
-        std::function<void(std::vector<DetectionSummary>, uint64_t clip)> candidatesDetected;
+        // While Monitoring, the moment says which clip a real flash is in.
+        std::function<void(std::vector<DetectionSummary>, FlashMoment moment)> candidatesDetected;
         // The tracks of the patches on a frame while Monitoring, for the first
         // half second after a candidate: how long a flash lasts.
         std::function<void(std::vector<uint32_t> tracks, uint64_t frameIndex)> patchesFollowed;

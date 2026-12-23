@@ -30,7 +30,7 @@ void EventCapture::configure(CaptureSettings capture, size_t clipBytes, size_t h
 
 void EventCapture::reset(bool releaseDetectorBuffers)
 {
-    ring_.clear(); detector_.reset(releaseDetectorBuffers); collecting_ = false; lastFiringTime_ = {};
+    ring_.clear(); detector_.reset(releaseDetectorBuffers); collecting_ = false; lastFiringTime_ = {}; momentFrame_.reset();
     patchHistory_.clear();
     clip_ = {};
     openClip_ = 0;
@@ -68,6 +68,15 @@ void EventCapture::rememberPeak(const Frame& frame)
         clip_.peakDifference.clear();
         clip_.previewLimited = true;
     }
+}
+
+// A new clip starts a new moment, so handOff() ends the last one.
+void EventCapture::followMoment(const Frame& frame)
+{
+    const auto& candidates = detector_.candidates();
+    if (std::none_of(candidates.begin(), candidates.end(), isRealFlash)) return;
+    if (!momentFrame_ || frame.intervalTime() - lastFlashTime_ > kFlashMomentGap) momentFrame_ = frame.frameIndex;
+    lastFlashTime_ = frame.intervalTime();
 }
 
 // Feature-75: the frame's patches join the history, which keeps only the
@@ -113,6 +122,7 @@ void EventCapture::onFrame(const FramePtr& frame, DetectionDisplayRequest displa
                 carryManual = manualTailOpen(*frame);
                 handOff(full);
             }
+        followMoment(*frame);
         // A new clip takes the current frame from the ring. An open clip appends it here.
         const bool starting = !collecting_;
         if (collecting_)
@@ -247,6 +257,7 @@ ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, const
     trigger.motionOnly = measured.motionOnly;
     trigger.motionSkipped = measured.motionSkipped;
     trigger.track = measured.track;
+    trigger.momentFrame = momentFrame_.value_or(0);
     trigger.sensorDx = measured.sensorDx;
     trigger.sensorDy = measured.sensorDy;
     trigger.peakSigma = measured.peakSigma; trigger.noiseFloor = measured.noiseFloor;
@@ -297,7 +308,7 @@ ClipTrigger EventCapture::manualContinuation(const Frame& frame) const
 void EventCapture::handOff(std::string reason)
 {
     if (!collecting_) return;
-    collecting_ = false; lastFiringTime_ = {};
+    collecting_ = false; lastFiringTime_ = {}; momentFrame_.reset();
     clip_.endReason = std::move(reason);
     EventClip finished = std::move(clip_); clip_ = {};
     if (onClip_) onClip_(std::move(finished));

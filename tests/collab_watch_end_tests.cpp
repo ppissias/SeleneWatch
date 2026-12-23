@@ -10,6 +10,7 @@
 #include "ui/preview_widget.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QTimeZone>
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
 #include <QtCore/QFile>
@@ -266,14 +267,15 @@ struct Station
     }
     void report(const QString& utc, double lat, double lon)
     {
-        dialog->notifyImmediateFlashReport(utc, 33.0, 99.0, 3, lat, lon, 8.0, 11.4, 0);
+        dialog->notifyImmediateFlashReport(utc, 33.0, 99.0, 3, lat, lon, 8.0, 11.4, FlashMoment{});
     }
     // The clip is solved and saved, as the session tells the window.
     void finishClip(uint64_t number, const QString& utc, double lat, double lon)
     {
         const QString folder = makeClip(watchFolder, QStringLiteral("clip-%1").arg(number));
         dialog->notifyLocalClipFinished(folder, utc, number);
-        dialog->notifyLocalFlashClip(utc, 33.0, 99.0, 3, lat, lon, 8.0, 12.0, number);
+        dialog->notifyLocalFlashClip(utc, 33.0, 99.0, 3, lat, lon, 8.0, 12.0, {number});
+        dialog->notifyLocalClipSolved(number);
         pendingClip.clear();
     }
     [[nodiscard]] QString clientFile(const char* name) const { return dialog->clientSessionDir() + QLatin1Char('/') + QLatin1String(name); }
@@ -363,6 +365,7 @@ private slots:
     void theFramesStayUntilTheClipIsSaved();
     void aRawColourCameraOnlyReports();
     void everyClipHasItsOwnNotice();
+    void everyMomentOfAClipIsTold();
     void aFlashReportedAtOnceIsNotReportedAgain();
 };
 
@@ -709,8 +712,8 @@ void LastWorkTests::aFlashJustBeforeTheEndIsInTheReport()
         QVERIFY(dialog.observerClient()->isLive());
         // Clips that do not belong to this watch: one from before it, and one
         // begun after its end.
-        dialog.notifyLocalFlashClip(utc, 33, 99, 3, 1.0, 1.0, 8, 12, 4);
-        dialog.notifyLocalFlashClip(utc, 33, 99, 3, 2.0, 2.0, 8, 12, 6);
+        dialog.notifyLocalFlashClip(utc, 33, 99, 3, 1.0, 1.0, 8, 12, {4});
+        dialog.notifyLocalFlashClip(utc, 33, 99, 3, 2.0, 2.0, 8, 12, {6});
         QTest::qWait(700);
         QCOMPARE(ready.count(), 0);
         if (solve == "slow") station.finishClip(5, utc, 18.5, -24.0);
@@ -863,7 +866,7 @@ void PartnerCheckTests::aCheckWaitsForAnOwnClip()
     const QString utc = isoUtc(-5000);
     // Detected before the lock, so the clip is still being solved.
     station.clips = 1;
-    station.dialog->notifyLocalFlashCandidate(utc, 33.0, 1);
+    station.dialog->notifyLocalFlashCandidate(utc, 33.0, {1});
     watch.partnerReports("p-1", utc);
     QTRY_VERIFY_WITH_TIMEOUT(!station.dialog->observerClient()->snapshot().events.isEmpty(), 5000);
     QTest::qWait(600);
@@ -879,7 +882,7 @@ void PartnerCheckTests::aCheckWaitsForAnOwnClip()
     }
     else
     {
-        station.dialog->notifyLocalFlashClip(utc, 33.0, 99.0, 3, {}, {}, 8.0, 12.0, 1);
+        station.dialog->notifyLocalClipSolved(1);
         QTRY_COMPARE_WITH_TIMEOUT(station.checks.size(), 1, 2000);
     }
 }
@@ -1019,12 +1022,12 @@ void PartnerCheckTests::everyClipHasItsOwnNotice()
     QSignalSpy announced(&watch.partner, &CollabClient::remoteNoticeReceived);
     QSignalSpy cancelled(&watch.partner, &CollabClient::remoteNoticeCancelled);
     watch.station.clips = 4;
-    // Two spots in clip 1, and three clips before the first of them is solved.
-    dialog.notifyLocalFlashCandidate(isoUtc(-9000), 33.0, 1);
-    dialog.notifyLocalFlashCandidate(isoUtc(-8900), 33.0, 1);
+    // Two spots in one moment of clip 1, and three clips before the first of them is solved.
+    dialog.notifyLocalFlashCandidate(isoUtc(-9000), 33.0, {1});
+    dialog.notifyLocalFlashCandidate(isoUtc(-8900), 33.0, {1});
     const QString second = isoUtc(-6000);
-    dialog.notifyLocalFlashCandidate(second, 33.0, 2);
-    dialog.notifyLocalFlashCandidate(isoUtc(-3000), 33.0, 3);
+    dialog.notifyLocalFlashCandidate(second, 33.0, {2});
+    dialog.notifyLocalFlashCandidate(isoUtc(-3000), 33.0, {3});
     QTRY_COMPARE_WITH_TIMEOUT(announced.count(), 3, 5000);
     // The notices go out side by side, so they can arrive in another order.
     std::map<QString, QString> byTime;
@@ -1033,7 +1036,7 @@ void PartnerCheckTests::everyClipHasItsOwnNotice()
     const auto id = [&byTime](int i) { return std::next(byTime.begin(), i)->second; };
 
     // Clip 3 cannot be solved, clip 2 is solved, and clip 1 is not saved.
-    dialog.notifyLocalFlashClip(isoUtc(-3000), 33.0, 99.0, 3, {}, {}, 8.0, 12.0, 3);
+    dialog.notifyLocalClipSolved(3);
     QTRY_COMPARE_WITH_TIMEOUT(cancelled.count(), 1, 5000);
     QCOMPARE(cancelled.last().at(1).toString(), id(2));
     watch.station.finishClip(2, second, 10.0, -10.0);
@@ -1045,6 +1048,43 @@ void PartnerCheckTests::everyClipHasItsOwnNotice()
     QCOMPARE(cancelled.last().at(1).toString(), id(0));
 }
 
+void PartnerCheckTests::everyMomentOfAClipIsTold()
+{
+    SharedWatch watch;
+    QVERIFY(watch.open());
+    CollabDialog& dialog = *watch.station.dialog;
+    QSignalSpy announced(&watch.partner, &CollabClient::remoteNoticeReceived);
+    QSignalSpy cancelled(&watch.partner, &CollabClient::remoteNoticeCancelled);
+    watch.station.clips = 1;
+    // One clip: a spot beside the Moon, a flash with a weaker spot 200 ms
+    // before it, and a flash that was reported at once after a lock.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto at = [now](qint64 ms) {
+        return QDateTime::fromMSecsSinceEpoch(now + ms, QTimeZone::UTC).toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
+    };
+    dialog.notifyLocalFlashCandidate(at(-7000), 33.0, {1, 100});
+    dialog.notifyLocalFlashCandidate(at(-5000), 33.0, {1, 160});
+    QTRY_COMPARE_WITH_TIMEOUT(announced.count(), 2, 5000);
+    dialog.notifyImmediateFlashReport(at(-3000), 33.0, 99.0, 3, 40.0, 40.0, 8.0, 11.4, {1, 220});
+
+    dialog.notifyLocalFlashClip(at(-4800), 33.0, 99.0, 3, 10.0, -10.0, 8.0, 12.0, {1, 160}, 200);
+    dialog.notifyLocalFlashClip(at(-3000), 33.0, 99.0, 3, 40.0, 40.0, 8.0, 12.0, {1, 220});
+    dialog.notifyLocalClipSolved(1);
+    QTRY_COMPARE_WITH_TIMEOUT(watch.partner.snapshot().events.size(), 2, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(cancelled.count(), 1, 5000);
+    QTest::qWait(300);
+    QStringList times;
+    for (const auto& event : watch.partner.snapshot().events)
+    {
+        QCOMPARE(event.reports.size(), 1);
+        times << event.reports.first().captureUtc;
+        QVERIFY(event.reports.first().observationId != cancelled.first().at(1).toString());
+    }
+    times.sort();
+    QCOMPARE(times, (QStringList{at(-4800), at(-3000)}));
+    QCOMPARE(cancelled.count(), 1);
+}
+
 void PartnerCheckTests::aFlashReportedAtOnceIsNotReportedAgain()
 {
     SharedWatch watch;
@@ -1052,7 +1092,7 @@ void PartnerCheckTests::aFlashReportedAtOnceIsNotReportedAgain()
     Station& station = watch.station;
     station.clips = 2;
     const QString utc = isoUtc(-3000);
-    station.dialog->notifyImmediateFlashReport(utc, 33.0, 99.0, 3, 10.0, -10.0, 8.0, 11.4, 1);
+    station.dialog->notifyImmediateFlashReport(utc, 33.0, 99.0, 3, 10.0, -10.0, 8.0, 11.4, {1});
     station.finishClip(1, utc, 10.0, -10.0);
     // Detected before the lock, and written with it.
     station.finishClip(2, isoUtc(-500), 40.0, 40.0);

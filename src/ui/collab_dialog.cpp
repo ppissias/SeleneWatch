@@ -2101,7 +2101,7 @@ void CollabDialog::notifyLocalClipFinished(const QString& clipFolder, const QStr
         else releaseFrames(frames);
     }
     // A clip that was not saved is not solved either, so no report follows.
-    if (clipFolder.isEmpty()) cancelOwnNotice(clipNumber, QStringLiteral("clip_not_saved"));
+    if (clipFolder.isEmpty()) cancelOwnNotices(clipNumber, QStringLiteral("clip_not_saved"));
     if (!belongsToWatch || clipFolder.isEmpty()) return;
     refreshClientLocalContext();
     clientLogger_.recordLocalClipSaved(clipFolder, captureUtcIso, clipNumber, recoveryEventId);

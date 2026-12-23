@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <map>
 #include <vector>
 
 namespace
@@ -186,14 +187,17 @@ QByteArray markedFrame(const Frame& frame, int x, int y, int radius, int inner, 
     image.save(&buffer, "PNG");
     return bytes.toBase64();
 }
-void setFlashPosition(FlashSolveOutcome& outcome, const LunarView& view, QPoint pixel)
+void setFlashPositions(FlashSolveOutcome& outcome, const LunarView& view)
 {
-    const auto coord = view.unproject(pixel.x(), pixel.y());
-    if (!coord) return;
-    outcome.solved = true;
-    outcome.latitudeDeg = coord->latDeg;
-    outcome.longitudeDeg = coord->lonDeg;
-    outcome.positionErrorKm = lunarPositionErrorKm(view);
+    for (SolvedFlash& flash : outcome.flashes)
+    {
+        const auto coord = flash.stackPixel ? view.unproject(flash.stackPixel->x(), flash.stackPixel->y()) : std::nullopt;
+        if (!coord) continue;
+        flash.solved = true;
+        flash.latitudeDeg = coord->latDeg;
+        flash.longitudeDeg = coord->lonDeg;
+        flash.positionErrorKm = lunarPositionErrorKm(view);
+    }
 }
 
 QJsonObject localSolveToJson(const LunarView& lv, const MoonSolveStack& solveStack)
@@ -250,9 +254,18 @@ try
     // A group is not told about a test flash, nor about the rest of a flash
     // that the clip before already holds.
     const auto isReportable = [](const ClipTrigger& t) { return !t.testFlash && !t.continuesPreviousClip; };
-    // The stack is aligned on the frame of the flash that a group is told
-    // about: the first one. Any other is used only when there is none, and the
-    // clip's first frame when the trigger frames are missing.
+    // The strongest flash of each moment, with the first one of that moment.
+    struct Reported { const ClipTrigger* first; const ClipTrigger* strongest; };
+    std::vector<Reported> reported;
+    for (const auto& t : clip.triggers)
+    {
+        if (!isFlash(t) || !isReportable(t)) continue;
+        if (reported.empty() || reported.back().first->momentFrame != t.momentFrame) reported.push_back({&t, &t});
+        else if (t.peakSigma > reported.back().strongest->peakSigma) reported.back().strongest = &t;
+    }
+    // The stack is aligned on the frame of the first flash that a group is
+    // told about. Any other is used only when there is none, and the clip's
+    // first frame when the trigger frames are missing.
     const Frame* stackRef = &first;
     const ClipTrigger* reference = nullptr;
     int referenceRank = -1;
@@ -262,7 +275,8 @@ try
         const auto found = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) {
             return f->frameIndex == t.triggerFrameIndex;
         });
-        const int rank = (isReportable(t) ? 2 : 0) + (found != clip.frames.end() ? 1 : 0);
+        const bool told = std::any_of(reported.begin(), reported.end(), [&](const Reported& r) { return r.strongest == &t; });
+        const int rank = (told ? 2 : 0) + (found != clip.frames.end() ? 1 : 0);
         if (rank <= referenceRank) continue;
         referenceRank = rank;
         reference = &t;
@@ -276,6 +290,7 @@ try
     bool usedLockedSolve = false;
     LunarView lockedView;
     QStringList writtenHtmlPaths;
+    std::map<const ClipTrigger*, QPointF> stackShifts; // How far each trigger's frame lies from the stack.
     int written = 0;
     for (size_t i = 0; i < clip.triggers.size(); ++i)
     {
@@ -406,7 +421,8 @@ try
         double trigStackDy = 0.0;
         double trigStackCorr = 1.0;
         const bool trigRegistered = hasExactTriggerFrame
-            && measureFrameShiftToReference(*stackRef, trigRef, trigStackDx, trigStackDy, trigStackCorr);
+            && measureClipShiftToReference(clip.frames, *stackRef, trigRef, trigStackDx, trigStackDy, trigStackCorr);
+        if (trigRegistered) stackShifts.emplace(&t, QPointF(trigStackDx, trigStackDy));
         QFile page(":/src/recording/flash_review.html");
         if (!page.open(QIODevice::ReadOnly))
             return "flash review template unavailable";
@@ -551,13 +567,22 @@ try
     if (pendingSolveOut && reference)
     {
         FlashSolveOutcome& outcome = pendingSolveOut->outcome;
-        if (clip.stream.liveExposureSeconds > 0) outcome.exposureMs = clip.stream.liveExposureSeconds * 1000.0;
-        if (reference->timestampKnown) outcome.captureUtc = reference->triggerTime;
-        outcome.frameCount = framesFollowed(clip.patches, *reference);
-        outcome.durationMs = outcome.frameCount * outcome.exposureMs;
-        outcome.peakSigma = std::max(3.0, reference->peakSigma);
-        if (isReportable(*reference)) pendingSolveOut->flashPixel = QPoint(reference->peakX, reference->peakY);
-        if (usedLockedSolve && pendingSolveOut->flashPixel) setFlashPosition(outcome, lockedView, *pendingSolveOut->flashPixel);
+        for (const auto& [earliest, t] : reported)
+        {
+            SolvedFlash flash;
+            flash.momentFrame = t->momentFrame;
+            flash.delay = t->intervalTime - earliest->intervalTime;
+            if (clip.stream.liveExposureSeconds > 0) flash.exposureMs = clip.stream.liveExposureSeconds * 1000.0;
+            if (t->timestampKnown) flash.captureUtc = t->triggerTime;
+            flash.frameCount = framesFollowed(clip.patches, *t);
+            flash.durationMs = flash.frameCount * flash.exposureMs;
+            flash.peakSigma = std::max(3.0, t->peakSigma);
+            if (t == reference) flash.stackPixel = QPointF(t->peakX, t->peakY);
+            else if (const auto shift = stackShifts.find(t); shift != stackShifts.end())
+                flash.stackPixel = QPointF(t->peakX, t->peakY) - shift->second;
+            outcome.flashes.push_back(flash);
+        }
+        if (usedLockedSolve) setFlashPositions(outcome, lockedView);
         if (eligibleForOfflineSolve && !usedLockedSolve && !writtenHtmlPaths.isEmpty())
         {
             pendingSolveOut->htmlPaths = std::move(writtenHtmlPaths);
@@ -663,7 +688,7 @@ try
     const QJsonObject lsObj = localSolveToJson(lv, job.stack);
     if (!lsObj.isEmpty())
     {
-        if (outcomeOut && job.flashPixel) setFlashPosition(*outcomeOut, lv, *job.flashPixel);
+        if (outcomeOut) setFlashPositions(*outcomeOut, lv);
         return patchFlashSolveImagesJson(job.htmlPaths, &lsObj, QStringLiteral("solved"), {});
     }
     (void)patchFlashSolveImagesJson(job.htmlPaths, nullptr, QStringLiteral("no_match"),

@@ -37,6 +37,7 @@
 #include <QtWidgets/QToolButton>
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include <cmath>
 #include <vector>
@@ -1515,6 +1516,22 @@ private slots:
         double dxB = 0.0, dyB = 0.0, corrB = 0.0;
         QVERIFY(!measureFrameShiftToReference(*fTrig1, *fBlank, dxB, dyB, corrB));
 
+        // A faint Moon in strong noise: two single frames do not match, but
+        // the frames around them do.
+        std::mt19937 noiseRandom(97);
+        std::normal_distribution<double> strongNoise(0, 25);
+        std::vector<FramePtr> faint;
+        for (int i = 0; i < 40; ++i)
+        {
+            auto f = std::make_shared<Frame>(*(i < 20 ? fTrig1 : makeTexturedFrame(384, 288, 6, -4, 11)));
+            for (auto& pixel : f->data)
+                pixel = static_cast<uint8_t>(std::clamp(std::round(80 + 0.15 * pixel + strongNoise(noiseRandom)), 0.0, 255.0));
+            faint.push_back(f);
+        }
+        QVERIFY(!measureFrameShiftToReference(*faint[8], *faint[31], dxB, dyB, corrB) || std::abs(dxB - 6) > 5);
+        QVERIFY2(measureClipShiftToReference(faint, *faint[8], *faint[31], dxB, dyB, corrB), qPrintable(QString::number(corrB)));
+        QVERIFY2(std::abs(dxB - 6) < 1 && std::abs(dyB + 4) < 1, qPrintable(QString("dx=%1 dy=%2").arg(dxB).arg(dyB)));
+
         QTemporaryDir multiDir;
         QVERIFY(multiDir.isValid());
         EventClip multiClip;
@@ -2753,9 +2770,10 @@ private slots:
         QVERIFY2(html.contains("\"path\":\"local-locked\""), "Expected local-locked path in flash-1.html");
 
         // The clip's outcome is ready at once, with the position from the lock.
-        const FlashSolveOutcome& outcome = pending.outcome;
+        QCOMPARE(pending.outcome.clipNumber, uint64_t{7});
+        QCOMPARE(pending.outcome.flashes.size(), size_t{1});
+        const SolvedFlash outcome = pending.outcome.flashes.front();
         QVERIFY(outcome.solved);
-        QCOMPARE(outcome.clipNumber, uint64_t{7});
         QCOMPARE(outcome.captureUtc, std::optional(tp.triggerTime));
 
         // SkySolver's limits are lower than the local solver's, so its lock is
@@ -2771,20 +2789,20 @@ private slots:
         QTemporaryDir weakDir;
         QVERIFY(!writeFlashPhotometry(QDir(weakDir.path()), clip, nullptr, &withWeak, nullptr, &weak).isEmpty());
         QVERIFY(withWeak.htmlPaths.isEmpty());
-        QVERIFY(withWeak.outcome.solved);
+        QVERIFY(withWeak.outcome.flashes.size() == 1 && withWeak.outcome.flashes.front().solved);
         QFile weakFile(QDir(weakDir.path()).filePath("flash-1.html"));
         QVERIFY(weakFile.open(QIODevice::ReadOnly));
         const QByteArray weakHtml = weakFile.readAll();
         QVERIFY(weakHtml.contains("\"path\":\"skysolver-locked\""));
         QVERIFY(weakHtml.contains("\"service\":\"SkySolver\""));
 
-        // A group is told about the first real flash of the clip.
-        const auto outcomeOf = [&](std::vector<ClipTrigger> triggers) {
+        // A group is told about the strongest real flash of each moment.
+        const auto flashesOf = [&](std::vector<ClipTrigger> triggers) {
             clip.triggers = std::move(triggers);
             QTemporaryDir dir;
             PendingFlashSolve result;
             (void)writeFlashPhotometry(QDir(dir.path()), clip, nullptr, &result, nullptr, &locked);
-            return result.outcome;
+            return result.outcome.flashes;
         };
         ClipTrigger drawn = tp;
         drawn.testFlash = true;
@@ -2796,15 +2814,53 @@ private slots:
         continued.continuesPreviousClip = true;
         for (const ClipTrigger& other : {drawn, continued})
         {
-            QVERIFY(!outcomeOf({other}).solved);
+            QVERIFY(flashesOf({other}).empty());
             for (const auto& both : {std::vector{other, tp}, std::vector{tp, other}})
             {
-                const FlashSolveOutcome real = outcomeOf(both);
-                QVERIFY(real.solved);
-                QCOMPARE(real.captureUtc, std::optional(tp.triggerTime));
-                QCOMPARE(real.longitudeDeg, outcome.longitudeDeg);
+                const auto real = flashesOf(both);
+                QCOMPARE(real.size(), size_t{1});
+                QVERIFY(real[0].solved);
+                QCOMPARE(real[0].captureUtc, std::optional(tp.triggerTime));
+                QCOMPARE(real[0].longitudeDeg, outcome.longitudeDeg);
             }
         }
+
+        // The Moon moves by (6, 4) pixels between the moments, and the flash
+        // with it, so both have the same place. A weaker spot comes first.
+        std::mt19937 random(97);
+        cv::Mat ground(360, 460, CV_8U);
+        for (int y = 0; y < ground.rows; ++y)
+            for (int x = 0; x < ground.cols; ++x) ground.at<uchar>(y, x) = static_cast<uchar>(random() % 200);
+        cv::GaussianBlur(ground, ground, {}, 4);
+        for (size_t i = 0; i < clip.frames.size(); ++i)
+        {
+            auto moved = std::make_shared<Frame>(*clip.frames[i]);
+            const int dx = i < 7 ? 0 : 6, dy = i < 7 ? 0 : 4;
+            for (int y = 0; y < moved->height; ++y)
+                for (int x = 0; x < moved->width; ++x)
+                    moved->data[static_cast<size_t>(y) * moved->width + x] = ground.at<uchar>(y + 40 - dy, x + 50 - dx);
+            clip.frames[i] = moved;
+        }
+        const auto at = [&](size_t frame, uint64_t moment, int x, int y, double sigma) {
+            ClipTrigger t = tp;
+            t.triggerFrameIndex = frame;
+            t.momentFrame = moment;
+            t.triggerTime = clip.frames[frame]->timestamp;
+            t.intervalTime = clip.frames[frame]->intervalTime();
+            t.peakX = x;
+            t.peakY = y;
+            t.peakSigma = sigma;
+            return t;
+        };
+        const auto moments = flashesOf({at(4, 4, 100, 90, 8), at(5, 4, 180, 140, 12), at(8, 8, 186, 144, 9)});
+        QCOMPARE(moments.size(), size_t{2});
+        QVERIFY(moments[0].solved && moments[1].solved);
+        QCOMPARE(moments[0].momentFrame, uint64_t{4});
+        QCOMPARE(moments[1].momentFrame, uint64_t{8});
+        QCOMPARE(moments[0].delay, std::chrono::nanoseconds(std::chrono::milliseconds(30)));
+        QCOMPARE(moments[0].captureUtc, std::optional(clip.frames[5]->timestamp));
+        QVERIFY(std::abs(moments[0].latitudeDeg - moments[1].latitudeDeg) < 0.1);
+        QVERIFY(std::abs(moments[0].longitudeDeg - moments[1].longitudeDeg) < 0.1);
     }
 
     void benchmarkRealEarthshineSessions()

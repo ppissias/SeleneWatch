@@ -433,7 +433,7 @@ void CollabTests::immediateFlashReportConfirmsWithoutNotice()
     // Send an immediate solved report via Option A (no prior early notice).
     QSignalSpy betaNotice(&beta, &CollabClient::remoteNoticeReceived);
     const QString capUtc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
-    dialog.notifyImmediateFlashReport(capUtc, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4, 1);
+    dialog.notifyImmediateFlashReport(capUtc, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4, {1});
 
     CollabReport repBeta;
     repBeta.observationId = QStringLiteral("obs-beta-imm");
@@ -543,7 +543,7 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
 
     // Event 1: confirmed multi-site flash reported locally with bound local clip.
     const QString capUtc1 = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
-    dialog.notifyImmediateFlashReport(capUtc1, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4, 1);
+    dialog.notifyImmediateFlashReport(capUtc1, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4, {1});
     dialog.notifyLocalClipFinished(clipFolder, capUtc1, 1);
 
     CollabReport repBeta1;
@@ -1158,7 +1158,7 @@ void CollabTests::captureGuiGallery()
     // 3) Bright multi-site flash (11.8 sigma -> emerald Confirmed across sites + Observer-1 immediate report!)
     const QString brightUtc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
     dialog.testFleet()->triggerSkyFlash(16.0, -21.0, 11.8);
-    dialog.notifyImmediateFlashReport(brightUtc, 33.0, 99.0, 3, 16.0, -21.0, 6.0, 11.8, 1);
+    dialog.notifyImmediateFlashReport(brightUtc, 33.0, 99.0, 3, 16.0, -21.0, 6.0, 11.8, {1});
     QTest::qWait(4600);
 
     // Select the newest confirmed event so the Event Detail pane displays the multi-site dossier.

@@ -20,6 +20,7 @@
 #include <QtTest/QTest>
 
 #include <algorithm>
+#include <map>
 #include <random>
 #include <stdexcept>
 
@@ -131,6 +132,7 @@ private slots:
     void automaticTrackingKeepsTheShortFlashSearchable();
     void enhancedFlashAdmissionAndCapture();
     void enhancedShadowAdmissionAndCapture();
+    void flashesWithinHalfASecondAreOneMoment();
     void shadowMotionNeedsContinuousCoverage();
     void matchedFlashesSupplementOnlyCompactSignals();
     void matchedFlashesRespectCoverageAndBudget();
@@ -392,6 +394,44 @@ void DetectionTest::enhancedFlashAdmissionAndCapture()
     QVERIFY(trigger.flash.enhancedOnly && trigger.flash.score >= 20);
     QCOMPARE(trigger.triggerTime, input.timestamp);
     QVERIFY(clips.front().frames.back()->data == input.data);
+}
+
+void DetectionTest::flashesWithinHalfASecondAreOneMoment()
+{
+    DetectionSettings settings;
+    settings.minNoiseAdu = 2;
+    std::vector<EventClip> clips;
+    EventCapture capture({}, {}, [&](EventClip clip) { clips.push_back(std::move(clip)); }, settings);
+    capture.setMonitoring(true);
+    std::vector<FlashMoment> live;
+    // 33 ms for each frame. The gaps are 0.33 s twice, which is one moment
+    // of more than half a second, and then 0.66 s. The one at 52 is a test.
+    const std::map<uint64_t, int> flashes{{20, 6}, {30, 20}, {40, 34}, {52, 48}, {60, 6}};
+    for (uint64_t i = 0; i < 80; ++i)
+    {
+        auto frame = std::make_shared<Frame>(flat(i));
+        frame->testSource = false;
+        if (const auto flash = flashes.find(i); flash != flashes.end())
+        {
+            if (i == 52)
+            {
+                BlipInjector injector;
+                injector.request({50, 30, 5, 100, 1});
+                injector.apply(*frame);
+            }
+            else patch(*frame, flash->second, 10, 5, 100);
+        }
+        capture.onFrame(frame);
+        if (std::any_of(capture.detectionCandidates().begin(), capture.detectionCandidates().end(), isRealFlash))
+            live.push_back(capture.flashMoment());
+    }
+    capture.finishPartial();
+    QCOMPARE(clips.size(), size_t{1});
+    QCOMPARE(live, (std::vector<FlashMoment>{{1, 20}, {1, 20}, {1, 20}, {1, 60}}));
+    std::vector<uint64_t> kept;
+    for (const auto& trigger : clips.front().triggers)
+        if (!trigger.testFlash) kept.push_back(trigger.momentFrame);
+    QCOMPARE(kept, (std::vector<uint64_t>{20, 20, 20, 60}));
 }
 
 void DetectionTest::matchedFlashesSupplementOnlyCompactSignals()

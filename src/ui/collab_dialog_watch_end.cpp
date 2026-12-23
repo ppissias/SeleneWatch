@@ -40,7 +40,7 @@ void CollabDialog::startClientWatch()
     pendingRecoveredClips_.clear();
     checkedEvents_.clear();
     ownNotices_.clear();
-    reportedClips_.clear();
+    reportedMoments_.clear();
     unansweredReports_.clear();
     ownEvents_.clear();
     clientHasSimulatedNodes_ = testFleet_->runningCount() > 0;

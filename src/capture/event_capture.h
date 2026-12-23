@@ -80,12 +80,15 @@ public:
     // clip still collecting frames or being handed over; zero without one.
     [[nodiscard]] uint64_t clipsBegun() const { return clipsBegun_.load(); }
     [[nodiscard]] uint64_t openClip() const { return openClip_.load(); }
+    // Source thread, while a frame with a real flash is the last one.
+    [[nodiscard]] FlashMoment flashMoment() const { return {clipsBegun(), momentFrame_.value_or(0)}; }
 
 private:
     // Without history the clip starts empty and takes the next frames.
     void beginClip(const ClipTrigger& trigger, bool withHistory = true);
     void handOff(std::string reason);
     void rememberPeak(const Frame& frame);
+    void followMoment(const Frame& frame);
     [[nodiscard]] ClipTrigger currentTrigger(const DetectionSummary& measured, const Frame& frame, bool continuation) const;
     // Why the open clip is full once this frame joins it; empty while not.
     [[nodiscard]] std::string fullReason(const Frame& frame, size_t addedBytes) const;
@@ -110,6 +113,8 @@ private:
     std::optional<ClipTrigger> manualTail_;
 
     std::chrono::nanoseconds lastFiringTime_{};
+    std::optional<uint64_t> momentFrame_; // Of the open clip.
+    std::chrono::nanoseconds lastFlashTime_{};
     // Feature-75: the detector's patches on the frames still in the ring.
     std::deque<FramePatches> patchHistory_;
     void rememberPatches(const Frame& frame);

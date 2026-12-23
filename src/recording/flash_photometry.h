@@ -4,11 +4,12 @@
 #include "display/local_lunar_solver.h"
 #include "display/lunar_atlas.h"
 #include <QtCore/QDir>
-#include <QtCore/QPoint>
+#include <QtCore/QPointF>
 #include <QtCore/QStringList>
 
 #include <chrono>
 #include <optional>
+#include <vector>
 
 // Pre-solved lunar coordinates anchored to a stabilized reference frame during
 // Flashes mode ("Determine Lunar Coordinates"). Passed alongside EventClip so
@@ -21,11 +22,13 @@ struct LockedLunarSolve
     std::chrono::system_clock::time_point solvedAtUtc{};
 };
 
-// The first real flash of a clip and, when found, its place on the Moon, for the
-// group's report. The writer gives one outcome for each clip of the live
-// detector, also when there is nothing to report: solved is then false.
-struct FlashSolveOutcome
+// What a group's report says of one moment of a clip: its strongest real flash
+// and, when found, the place on the Moon.
+struct SolvedFlash
 {
+    uint64_t momentFrame{0};              // FlashMoment::frame
+    std::chrono::nanoseconds delay{};     // From the first flash of the moment to this one.
+    std::optional<QPointF> stackPixel;    // Its place in the stack that is solved, when known.
     bool solved{false};
     double latitudeDeg{0.0};
     double longitudeDeg{0.0};
@@ -35,23 +38,27 @@ struct FlashSolveOutcome
     double durationMs{66.0};
     int frameCount{1};
     double peakSigma{5.0};
+};
+
+// The writer gives one outcome for each clip of the live detector, also when
+// there is nothing to report. The flashes are in the order of their moments. A
+// test flash, and the rest of a flash that the clip before holds, are not in it.
+struct FlashSolveOutcome
+{
+    std::vector<SolvedFlash> flashes;
     uint64_t runId{0};
     uint64_t clipNumber{0}; // EventClip::number
 };
 
 // What writeFlashPhotometry leaves to do: the offline lunar solve, which runs
 // later so that the writer goes on. Without htmlPaths there is nothing to
-// solve and the outcome is final, with a position from locked coordinates or none.
+// solve and the outcome is final, with positions from locked coordinates or none.
 struct PendingFlashSolve
 {
     QStringList htmlPaths;
     MoonSolveStack stack;
     LocalLunarSolveOptions options;
-    // What is known of the flash before the solve, and its pixel in the stack.
-    // No pixel when the clip has nothing to report: only test flashes, or the
-    // rest of a flash that the clip before holds.
-    FlashSolveOutcome outcome;
-    std::optional<QPoint> flashPixel;
+    FlashSolveOutcome outcome; // What is known of the flashes before the solve.
 };
 
 // Writes one offline research worksheet per localized lunar flash trigger from native frames.

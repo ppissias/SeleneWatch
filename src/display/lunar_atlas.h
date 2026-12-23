@@ -260,6 +260,11 @@ struct AtlasAnchorMatch
 [[nodiscard]] bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
     double& dxOut, double& dyOut, double& corrOut);
 
+// The same for two frames of one clip. On a faint, noisy Moon two single frames
+// may not match, so the mean of up to 7 frames on each side of them is compared.
+[[nodiscard]] bool measureClipShiftToReference(const std::vector<FramePtr>& frames,
+    const Frame& refFrame, const Frame& frame, double& dxOut, double& dyOut, double& corrOut);
+
 // Builds an aligned mean stack from frames (referenced to refFrame) and encodes
 // natural, CLAHE, and optional glare-flattened JPEGs for solving.
 // When activeGeneration is supplied, aborts early and returns an empty stack if

@@ -1776,8 +1776,8 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     if (notifications_.candidatesDetected && !capture_.detectionCandidates().empty())
     {
         auto detected = capture_.detectionCandidates();
-        post([cb = notifications_.candidatesDetected, detected = std::move(detected), clip = capture_.clipsBegun()]() mutable {
-            cb(std::move(detected), clip);
+        post([cb = notifications_.candidatesDetected, detected = std::move(detected), moment = capture_.flashMoment()]() mutable {
+            cb(std::move(detected), moment);
         });
     }
     if (!capture_.detectionCandidates().empty()) lastCandidateTime_ = published->intervalTime();

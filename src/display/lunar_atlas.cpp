@@ -271,25 +271,11 @@ bool isAcceptableLunarSolution(const LunarView& view)
     return view.confidence >= 0.15 && view.confidence >= 2.2 * std::max(view.runnerUp, 0.001);
 }
 
-bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
-    double& dxOut, double& dyOut, double& corrOut)
+namespace
 {
-    dxOut = 0.0;
-    dyOut = 0.0;
-    corrOut = 0.0;
-    if (refFrame.width < 32 || refFrame.height < 32
-        || frame.width != refFrame.width || frame.height != refFrame.height)
-    {
-        return false;
-    }
-    if (&frame == &refFrame)
-    {
-        corrOut = 1.0;
-        return true;
-    }
-    const double alignScale = std::min(1.0, 512.0 / std::max(refFrame.width, refFrame.height));
-    cv::Mat refGray = frameToFloatGray(refFrame);
-    cv::Mat movGray = frameToFloatGray(frame);
+bool measureShift(const cv::Mat& refGray, const cv::Mat& movGray, double minResponse, double& dxOut, double& dyOut, double& corrOut)
+{
+    const double alignScale = std::min(1.0, 512.0 / std::max(refGray.cols, refGray.rows));
     cv::Mat refSmall, movSmall;
     if (alignScale < 1.0)
     {
@@ -307,8 +293,8 @@ bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
     const cv::Point2d shift = safePhaseCorrelate(refSmall, movSmall, hann, &response);
     const double dx = shift.x / alignScale;
     const double dy = shift.y / alignScale;
-    const double maxShift = 0.30 * std::min(refFrame.width, refFrame.height);
-    if (response < 0.06 || !std::isfinite(dx) || !std::isfinite(dy)
+    const double maxShift = 0.30 * std::min(refGray.cols, refGray.rows);
+    if (response < minResponse || !std::isfinite(dx) || !std::isfinite(dy)
         || std::abs(dx) > maxShift || std::abs(dy) > maxShift)
     {
         corrOut = response;
@@ -318,6 +304,62 @@ bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
     dyOut = dy;
     corrOut = response;
     return true;
+}
+
+// The mean of the frames up to radius before and after this one.
+cv::Mat averageAround(const std::vector<FramePtr>& frames, ptrdiff_t at, ptrdiff_t radius)
+{
+    const Frame& middle = *frames[at];
+    cv::Mat sum = cv::Mat::zeros(middle.height, middle.width, CV_32FC1);
+    int count = 0;
+    for (ptrdiff_t i = std::max<ptrdiff_t>(0, at - radius); i <= std::min(at + radius, std::ssize(frames) - 1); ++i)
+    {
+        if (frames[i]->width != middle.width || frames[i]->height != middle.height) continue;
+        sum += frameToFloatGray(*frames[i]);
+        ++count;
+    }
+    return sum / count;
+}
+} // namespace
+
+bool measureFrameShiftToReference(const Frame& refFrame, const Frame& frame,
+    double& dxOut, double& dyOut, double& corrOut)
+{
+    dxOut = 0.0;
+    dyOut = 0.0;
+    corrOut = 0.0;
+    if (refFrame.width < 32 || refFrame.height < 32
+        || frame.width != refFrame.width || frame.height != refFrame.height)
+    {
+        return false;
+    }
+    if (&frame == &refFrame)
+    {
+        corrOut = 1.0;
+        return true;
+    }
+    return measureShift(frameToFloatGray(refFrame), frameToFloatGray(frame), 0.06, dxOut, dyOut, corrOut);
+}
+
+bool measureClipShiftToReference(const std::vector<FramePtr>& frames, const Frame& refFrame, const Frame& frame,
+    double& dxOut, double& dyOut, double& corrOut)
+{
+    const auto indexOf = [&](const Frame& wanted) {
+        return std::find_if(frames.begin(), frames.end(), [&](const FramePtr& f) { return f.get() == &wanted; }) - frames.begin();
+    };
+    const ptrdiff_t ref = indexOf(refFrame), at = indexOf(frame);
+    const ptrdiff_t apart = std::abs(at - ref);
+    // Frames this close have no others that belong to only one of them.
+    if (ref == std::ssize(frames) || at == std::ssize(frames) || apart < 3 || refFrame.width < 32 || refFrame.height < 32
+        || frame.width != refFrame.width || frame.height != refFrame.height)
+        return measureFrameShiftToReference(refFrame, frame, dxOut, dyOut, corrOut);
+    // A frame in both averages would match itself, at no shift.
+    const ptrdiff_t radius = std::min<ptrdiff_t>(7, (apart - 1) / 2);
+    dxOut = dyOut = corrOut = 0.0;
+    // Two pictures of pure noise reach 0.13. Real clips of the earthlit Moon
+    // reach 0.5 and more when the frames are at least half a second apart.
+    constexpr double kMinResponse = 0.2;
+    return measureShift(averageAround(frames, ref, radius), averageAround(frames, at, radius), kMinResponse, dxOut, dyOut, corrOut);
 }
 
 namespace

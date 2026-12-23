@@ -299,7 +299,7 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
     QStringList writerErrors;
 
     Session::Notifications notify;
-    notify.candidatesDetected = [&](std::vector<DetectionSummary> detected, uint64_t) {
+    notify.candidatesDetected = [&](std::vector<DetectionSummary> detected, FlashMoment) {
         for (const DetectionSummary& s : detected)
         {
             CliCandidateRecord c;

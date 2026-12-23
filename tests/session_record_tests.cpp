@@ -509,7 +509,9 @@ void SessionRecordTest::everyOwnClipHasOneOutcome()
     QCOMPARE(outcomes.size(), size_t{2});
     QCOMPARE(outcomes[0].clipNumber, uint64_t{3});
     QCOMPARE(outcomes[1].clipNumber, uint64_t{4});
-    QVERIFY(!outcomes[0].solved && !outcomes[1].solved);
+    QCOMPARE(outcomes[0].flashes.size(), size_t{1});
+    QVERIFY(!outcomes[0].flashes[0].solved);
+    QVERIFY(outcomes[1].flashes.empty());
 }
 
 void SessionRecordTest::aStoppedScheduledRecordingStaysStopped_data()

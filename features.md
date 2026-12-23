@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 remains, before the next release. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
-| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 to 3 are done: a normal night with seven simulated stations and a real server, checked from the camera to the report. Four faults were found and fixed. One question is open for the maintainer. Steps 4 (things go wrong) and 5 (real recordings) follow. |
+| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 to 3 are done: a normal night with seven simulated stations and a real server, checked from the camera to the report. Five faults were found and fixed. Steps 4 (things go wrong) and 5 (real recordings) follow. |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Proposed. A live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Starts when the seven-station test of Feature-97 is finished. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -644,7 +644,7 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 - **One check for each event** (`collab_dialog_checks.cpp`). A timer looks ten times a second at the checks that wait. Before a search starts, and again before its result is sent, SeleneWatch looks whether it has reported or checked the event or a linked one. While its own report for that moment is on its way, the check waits, and its frames are kept on disk.
 - **Stop monitoring** waits as decided above. Every check has a number of its own, so a result of an earlier group is recognised although event numbers begin again. The session accepts a recovered clip only while the watch folder is open, under the same lock that closes it.
-- **One notice for each clip.** The detection carries the number of its clip. The clip's result, solved or not, ends exactly that notice.
+- **One notice for each clip.** *(Since Feature-97 one for each moment of a clip.)* The detection carries the number of its clip. The clip's result, solved or not, ends exactly that notice.
 - **One result for each own clip.** The writer now says for every clip whether it has a position, also when it was not solved. A flash detected before the lock whose clip was written with the lock used to be lost, and is now reported. The continuation of a long flash in the next clip is not reported again.
 - **What a check says** comes from the search itself. "Nothing above the noise" and "not measured" are different, on screen and in the reports.
 - **Dropped frames** are the larger of the gaps in the frame numbers and the camera's own count, because some cameras show the same loss in both.
@@ -1246,7 +1246,7 @@ About five minutes in real time. The first minute is for joining, locking and th
 | 2 | A bright flash, seen by all and overexposed in the largest telescopes | One event, **Confirmed**. Every observing station has a clip and one report. Volos sends a notice first. Nobody checks a flash that it reported. |
 | 3 | A fainter flash that the 200 and 250 mm telescopes detect | **Confirmed**. Crete finds it in its frames and saves a clip. Corfu answers "not seen" and keeps nothing. |
 | 4 | **The central case.** A faint flash in a part of the Moon that only Volos, Crete and Corfu have in their field | Volos sends a notice. Crete and Corfu copy their frames at once. Volos's clips are set long enough that the position comes more than 10 s later, when the flash is no longer in Crete's memory. Crete still finds it, and the event becomes **+Recovery**. The stations that do not have the place in their field say so. |
-| 5 | A spot beside the Moon, seen only by Volos | A notice, then its cancellation. The partners delete their copies. No event. |
+| 5 | A spot beside the Moon, seen only by Volos, and 2.5 s later a flash in the same clip | A notice for each. The first is cancelled and makes no event. The flash is **Confirmed**, and Crete finds it when told. |
 | 6 | A glint at the Athens site only | **Co-located**, not confirmed. Patras, Crete and Corfu answer "not seen". Volos cannot check without locked coordinates. |
 | 7 | Two flashes in different places, 3 s apart | Two events and two frame copies. No result is given to the wrong flash. |
 | 8 | **Inject blip** at Patras | A local clip. The group hears nothing. |
@@ -1358,7 +1358,7 @@ Steps 1 and 2 are in `tests/watch_scenario_*`; [DEVELOPER.md](DEVELOPER.md#the-g
 
 ### Results of the seven stations (23 December 2026)
 
-`SeleneWatchScenario seven` plays scenario 1 in a little over three minutes, with about 800 checks. The first complete run passed. The second failed: Crete, the small telescope, answered "not seen" twice about flashes that were in its frames, once in the central case. That led to two faults in Recover's search, which had hidden each other.
+`SeleneWatchScenario seven` plays scenario 1 in a little over three minutes, with about 900 checks. The first complete run passed. The second failed: Crete, the small telescope, answered "not seen" twice about flashes that were in its frames, once in the central case. That led to two faults in Recover's search, which had hidden each other.
 
 3. **A partner's check missed faint flashes, and said "not seen" with a limit it did not have.**
    - *When:* the brightest pixel of a flash is less than about 8 times the noise. This is the flash that a small telescope can add.
@@ -1398,9 +1398,21 @@ At 60 mm Corfu would now find some of the faint flashes by chance, so it has 45 
 
 **The host** is the test program for now, not the window of Athens. A window that hosts comes with scenario 2, which stops the server in different ways.
 
-**Open question for the maintainer: a second flash in the same clip.** A station *without* locked coordinates sends one notice for each clip and reports only the first flash in it. This was decided in Feature-95. In flash 7, Volos saves both flashes, but the group never hears of the second from Volos, and Volos's own report lists that event as "outside my field or offline" without a link to the clip. With a clip that ends 12 s after a flash, every other flash in that time is lost to the group in this way. Nobody is told to keep frames for it, so a small telescope cannot support it either. Stations with locked coordinates report both. The test states this behaviour and does not hide it. Possible changes: a notice for each flash, or at least the link in the station's own report.
+5. **Only the first flash of a clip was told to the group.** The maintainer decided on 23 December 2026 to change this; it had been a rule since Feature-95.
+   - *When:* a station *without* locked coordinates, and a second trigger more than half a second after the first in the same clip. The likely case is a false trigger, such as a satellite, and then a real flash. In the two real Moon watches 15 of 167 clips had such a later trigger.
+   - *What happened:* one notice and one report for each clip, both for the first trigger. The group never heard of the flash after it, so no small telescope could support it. The clip on the disk had both. The station's own report listed the event of the partners without a link to that clip.
+   - *Reproduced:* in flash 7, where Volos saw both flashes and told only the first.
+   - *Fix:* triggers that follow each other within half a second, wherever they are in the picture, are one **moment** (`FlashMoment`). Each moment has its own notice and its own report, with the strongest flash in it. The Moon is still solved once for each clip; the other flashes are placed by the measured shift between the frames.
+   - *Found while testing it:* in one of three nights the shift could not be measured, because two single frames of the noisy drawn Moon did not match, and the flash was lost. Now the mean of up to 15 frames around each flash is compared. In the two real watches the poorest match rose from 0.13 to 0.52, where 0.06 was the limit. The limit is now 0.2, because noise alone reaches 0.13 and a wrong place is worse than none.
+   - *What it costs:* 183 notices instead of 167 in those two watches.
+   - *What remains:* of two spots within half a second only the stronger is reported, as with locked coordinates.
 
-**Also left as it is:** the spot test wants at least 4 of the 9 central pixels above 2.5 times the noise, as a protection against cosmic rays. It now decides most misses between 4 and 6 times the noise.
+The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancels the first notice, and reports the flash after it.
+
+**Left as it is:**
+
+- The spot test wants at least 4 of the 9 central pixels above 2.5 times the noise, as a protection against cosmic rays. It now decides most misses between 4 and 6 times the noise.
+- A station's own report of the watch leads to the clip's first flash page, `flash-1.html`, also for a second flash in that clip, which has the page `flash-2.html` beside it.
 
 ### Acceptance
 

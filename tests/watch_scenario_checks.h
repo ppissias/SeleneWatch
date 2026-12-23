@@ -27,7 +27,6 @@ enum class Answer
     Silent,         // Its role or its missing coordinates do not let it check.
     CancelsNotice,  // It saw something that is not on the Moon.
     ReportsTooLate, // The group closed before its position was known.
-    KeepsOnly,      // A second flash in one clip, without locked coordinates: only the first is reported.
 };
 
 struct ScenarioPlan

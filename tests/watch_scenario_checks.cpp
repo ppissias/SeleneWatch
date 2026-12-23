@@ -109,7 +109,6 @@ QString inWords(Answer answer)
     case Answer::Silent: return "Says nothing";
     case Answer::CancelsNotice: return "Sends a notice and cancels it";
     case Answer::ReportsTooLate: return "Keeps it, too late for the group";
-    case Answer::KeepsOnly: return "Keeps it, and does not tell the group";
     }
     return {};
 }
@@ -117,7 +116,7 @@ QString inWords(Answer answer)
 bool keepsClip(Answer answer)
 {
     return answer == Answer::Reports || answer == Answer::FindsWhenTold || answer == Answer::CancelsNotice
-        || answer == Answer::ReportsTooLate || answer == Answer::KeepsOnly;
+        || answer == Answer::ReportsTooLate;
 }
 
 class Checker
@@ -210,7 +209,7 @@ private:
         }
         for (const auto& telescope : plan_.telescopes)
             for (const auto& flash : plan_.flashes)
-                if (!telescope.locksCoordinates && keepsClip(answer(flash, telescope)) && answer(flash, telescope) != Answer::KeepsOnly)
+                if (!telescope.locksCoordinates && keepsClip(answer(flash, telescope)))
                     planned += answer(flash, telescope) == Answer::CancelsNotice ? 2 : 1;
         fact(notices == planned, {}, {}, "No other notice, and none cancelled or refused without a reason",
             QString("%1 messages about notices, %2 expected").arg(notices).arg(planned));
@@ -249,7 +248,7 @@ private:
         const bool looks = wanted == Answer::FindsWhenTold || wanted == Answer::DoesNotSee || wanted == Answer::OutsideField;
         say(reports.size() == (detects ? 1 : 0), detects ? "One report" : "No report", QString("%1 reports").arg(reports.size()));
         say(checks.size() == (looks ? 1 : 0), looks ? "One check" : "No check", QString("%1 checks").arg(checks.size()));
-        const bool noticed = keepsClip(wanted) && wanted != Answer::KeepsOnly && !telescope.locksCoordinates;
+        const bool noticed = keepsClip(wanted) && !telescope.locksCoordinates;
         say(notices.size() == (noticed ? 1 : 0), noticed ? "One early notice" : "No notice", QString("%1 notices").arg(notices.size()));
         const bool cancels = wanted == Answer::CancelsNotice;
         say(cancelled.size() == (cancels ? 1 : 0), cancels ? "It cancels the notice" : "No notice is cancelled",
@@ -398,9 +397,7 @@ private:
             const QString right = QString("%1/%2/%3/0/%4").arg(partners["reported"]).arg(partners["supporting_signal"])
                 .arg(partners["checked_negative"]).arg(partners["unable_to_check"]);
             about(counted == right, "Its list counts the partners' answers (" + right + ')', counted);
-            // Whether the report should lead to the clip of a second flash is
-            // an open question in features.md, Feature-97.
-            if (wanted == Answer::ReportsTooLate || wanted == Answer::KeepsOnly) continue;
+            if (wanted == Answer::ReportsTooLate) continue;
             about(keeps == !row["ser_path"].isEmpty()
                     && (!keeps || (!saved.isEmpty() && QFileInfo(row["ser_path"]) == QFileInfo(saved[0]))),
                 keeps ? "Its list leads to the clip" : "Its list names no clip", row["ser_path"]);
@@ -464,11 +461,6 @@ std::optional<Answer> ScenarioPlan::answer(const PlannedFlash& planned, const Sc
     {
         if (planned.flash.besideRadii > 1)
             return telescope.locksCoordinates ? std::nullopt : std::optional(Answer::CancelsNotice);
-        const bool sameClip = std::any_of(flashes.begin(), flashes.end(), [&](const PlannedFlash& other) {
-            const qint64 later = planned.flash.utcMs - other.flash.utcMs;
-            return later > 0 && later < telescope.postSeconds * 1000 && visibility(other.flash, telescope) == FlashVisibility::Detected;
-        });
-        if (sameClip && !telescope.locksCoordinates) return Answer::KeepsOnly;
         return closing && !telescope.locksCoordinates ? Answer::ReportsTooLate : Answer::Reports;
     }
     if (planned.tier.isEmpty() || !telescope.locksCoordinates || telescope.role == "compare") return Answer::Silent;

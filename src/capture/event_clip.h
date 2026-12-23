@@ -65,6 +65,7 @@ struct ClipTrigger
     bool motionSkipped{};
     bool testFlash{false}; // hasTestFlash() of the trigger frame.
     uint32_t track{0}; // Links a continuation to its patches even without the preceding frame.
+    uint64_t momentFrame{0}; // FlashMoment::frame, for a real flash.
     int sensorDx{0}, sensorDy{0};
 };
 
@@ -88,6 +89,17 @@ struct FramePatches
 // The frames on which the detector followed the patch of this trigger, the
 // trigger's own included.
 [[nodiscard]] int framesFollowed(const std::vector<FramePatches>& patches, const ClipTrigger& trigger);
+
+// Flashes that follow each other within half a second are one moment of a clip,
+// wherever they are in the picture. A group watch is told about each moment
+// once. frame is the frame of its first flash.
+struct FlashMoment
+{
+    uint64_t clip{0}; // EventClip::number
+    uint64_t frame{0};
+    [[nodiscard]] auto operator<=>(const FlashMoment&) const = default;
+};
+inline constexpr std::chrono::milliseconds kFlashMomentGap{500};
 
 // Frames kept around one or more candidates, oldest first.
 // The frames are shared with the ring and with any overlapping clip.

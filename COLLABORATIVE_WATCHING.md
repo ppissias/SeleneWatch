@@ -120,7 +120,7 @@ A station that submitted an independent `report` for an event is excluded from t
 ### 5.1 Immediate vs. Delayed Reporting
 
 - **When Determine Lunar Coordinates is locked (recommended):** Once a brief flash episode finishes (~0.1–0.5 s), SeleneWatch unprojects the peak pixel using the locked `LunarView`, live cumulative stabilization drift, and onset-time libration, and sends a full solved `report` immediately — no prior `notice` needed.
-- **When unlocked (fallback):** SeleneWatch sends an early `notice` on candidate onset, waits for the clip's post-clip plate solve, and then sends either the solved `report` (reusing the same `observation_id`) or `notice_cancel` if the solve fails.
+- **When unlocked (fallback):** SeleneWatch sends an early `notice` on candidate onset, waits for the clip's post-clip plate solve, and then sends either the solved `report` (reusing the same `observation_id`) or `notice_cancel` if the solve fails or the place is not on the Moon. Each moment of a clip has its own notice and report: triggers that follow each other within 0.5 s are one moment, and its strongest flash is reported. The clip is solved once, and the shift between its frames gives the place of every flash in it.
 
 ### 5.2 Scratch Disk Holds (`CollabHoldStore`, `<output>/collab_cache/`)
 

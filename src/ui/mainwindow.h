@@ -420,7 +420,7 @@ private:
     uint64_t testedRun_ = 0;
     bool testPassed_ = false;
     void onCandidateStarted();
-    void onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected, uint64_t clip);
+    void onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected, FlashMoment moment);
     void onPatchesFollowed(const std::vector<uint32_t>& tracks, uint64_t frameIndex);
     void onFlashSolveFinished(const FlashSolveOutcome& outcome);
     // The time a flash has for the group: its own, or now for a replay and
@@ -821,7 +821,7 @@ private:
     struct PendingCollabFlashEpisode
     {
         bool active{false};
-        uint64_t clip{0};
+        FlashMoment moment;
         std::chrono::system_clock::time_point onsetUtc{};
         bool onsetUtcKnown{false};
         QString captureUtc; // As reported. In playback this is the PC's time at the onset.

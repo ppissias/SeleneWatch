@@ -175,6 +175,12 @@ struct DetectionHistoryPoint
     int brightPixels{0};
 };
 
+// Only a brightening is told to a group watch, and a test flash stays on this PC.
+[[nodiscard]] inline bool isRealFlash(const DetectionSummary& candidate)
+{
+    return candidate.passed && candidate.change == ChangeKind::Rise && !candidate.testFlash;
+}
+
 // A map of the exact pre-update reference/noise used for a frame's decision:
 // the change in sigma (a fall, with darkening), or the noise in ADU. The GUI
 // colours it without accessing detector state.

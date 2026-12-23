@@ -7,6 +7,7 @@
 #include "ui/collab_dialog.h"
 
 #include <QtCore/QDateTime>
+#include <QtCore/QTimeZone>
 #include <QtCore/QDir>
 #include <QtCore/QTimer>
 #include <QtWidgets/QCheckBox>
@@ -42,6 +43,11 @@ std::optional<qint64> utcMs(const QString& iso)
     QDateTime time = QDateTime::fromString(iso.trimmed(), Qt::ISODateWithMs);
     if (!time.isValid()) time = QDateTime::fromString(iso.trimmed(), Qt::ISODate);
     return time.isValid() ? std::optional(time.toMSecsSinceEpoch()) : std::nullopt;
+}
+
+QString isoUtc(qint64 utcMs)
+{
+    return QDateTime::fromMSecsSinceEpoch(utcMs, QTimeZone::UTC).toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
 }
 
 std::chrono::system_clock::time_point timePoint(qint64 utcMs)
@@ -253,7 +259,7 @@ bool CollabDialog::ownReportOnItsWay(qint64 captureMs) const
     const auto sameMoment = [captureMs](qint64 other) { return std::abs(other - captureMs) <= kSameMomentMs; };
     return std::any_of(unansweredReports_.begin(), unansweredReports_.end(), sameMoment)
         || std::any_of(ownNotices_.begin(), ownNotices_.end(),
-            [&](const OwnNotice& notice) { return sameMoment(notice.captureMs); });
+            [&](const auto& notice) { return sameMoment(notice.second.captureMs); });
 }
 
 void CollabDialog::continueChecks()
@@ -390,45 +396,52 @@ void CollabDialog::sendOwnReport(const CollabReport& report, const QString& mode
     observerClient_->postReport(report);
 }
 
-void CollabDialog::notifyLocalFlashCandidate(const QString& captureUtcIso, double exposureMs, uint64_t clipNumber)
+void CollabDialog::notifyLocalFlashCandidate(const QString& captureUtcIso, double exposureMs, FlashMoment moment)
 {
-    // One notice for each clip: only its first flash is reported.
-    if (!sharesOwnFlashes() || !acceptsNewDetections() || !observerClient_->isLive() || ownNotices_.contains(clipNumber)) return;
+    if (!sharesOwnFlashes() || !acceptsNewDetections() || !observerClient_->isLive() || ownNotices_.contains(moment)) return;
     const OwnNotice notice{newObservationId(QStringLiteral("sw")), captureUtcIso, utcMs(captureUtcIso).value_or(nowMs())};
-    ownNotices_.insert(clipNumber, notice);
+    ownNotices_.emplace(moment, notice);
     observerClient_->postNotice(notice.observationId, captureUtcIso, std::max(1.0, exposureMs), 50.0, 120);
 }
 
-void CollabDialog::cancelOwnNotice(uint64_t clipNumber, const QString& reason)
+void CollabDialog::cancelOwnNotices(uint64_t clipNumber, const QString& reason)
 {
-    const QString observationId = ownNotices_.take(clipNumber).observationId;
-    if (!observationId.isEmpty() && observerClient_->isLive()) observerClient_->postNoticeCancel(observationId, reason);
+    std::erase_if(ownNotices_, [&](const auto& entry) {
+        if (entry.first.clip != clipNumber) return false;
+        if (observerClient_->isLive()) observerClient_->postNoticeCancel(entry.second.observationId, reason);
+        return true;
+    });
 }
 
 void CollabDialog::notifyImmediateFlashReport(const QString& captureUtcIso, double exposureMs,
     double durationMs, int frameCount, double latDeg, double lonDeg,
-    double positionErrorKm, double peakSigma, uint64_t clipNumber)
+    double positionErrorKm, double peakSigma, FlashMoment moment)
 {
     if (!sharesOwnFlashes() || !acceptsNewDetections()) return;
-    reportedClips_.insert(clipNumber);
+    reportedMoments_.insert(moment);
     sendOwnReport(ownReport(newObservationId(QStringLiteral("sw-imm")), captureUtcIso, exposureMs, durationMs, frameCount,
-        latDeg, lonDeg, positionErrorKm, peakSigma), QStringLiteral("immediate_locked"), clipNumber);
+        latDeg, lonDeg, positionErrorKm, peakSigma), QStringLiteral("immediate_locked"), moment.clip);
 }
 
 void CollabDialog::notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
-    double durationMs, int frameCount, std::optional<double> latDeg,
-    std::optional<double> lonDeg, double positionErrorKm, double peakSigma,
-    uint64_t clipNumber)
+    double durationMs, int frameCount, double latDeg, double lonDeg,
+    double positionErrorKm, double peakSigma, FlashMoment moment, qint64 delayMs)
 {
-    if (!latDeg || !lonDeg || reportedClips_.contains(clipNumber) || !sharesOwnFlashes() || !acceptsClip(clipNumber))
+    if (reportedMoments_.contains(moment) || !sharesOwnFlashes() || !acceptsClip(moment.clip)) return;
+    // The report answers the notice, so it has the same number and counts its
+    // time from there.
+    QString observationId, captureUtc = captureUtcIso;
+    if (const auto announced = ownNotices_.extract(moment))
     {
-        cancelOwnNotice(clipNumber, QStringLiteral("solve_unavailable"));
-        return;
+        observationId = announced.mapped().observationId;
+        captureUtc = delayMs == 0 ? announced.mapped().captureUtc : isoUtc(announced.mapped().captureMs + delayMs);
     }
-    // The report answers the notice, so it has the same number and time.
-    const OwnNotice notice = ownNotices_.take(clipNumber);
-    const bool announced = !notice.observationId.isEmpty();
-    sendOwnReport(ownReport(announced ? notice.observationId : newObservationId(QStringLiteral("sw")),
-        announced ? notice.captureUtc : captureUtcIso, exposureMs, durationMs, frameCount,
-        *latDeg, *lonDeg, positionErrorKm, peakSigma), QStringLiteral("post_clip_solved"), clipNumber);
+    else observationId = newObservationId(QStringLiteral("sw"));
+    sendOwnReport(ownReport(observationId, captureUtc, exposureMs, durationMs, frameCount,
+        latDeg, lonDeg, positionErrorKm, peakSigma), QStringLiteral("post_clip_solved"), moment.clip);
+}
+
+void CollabDialog::notifyLocalClipSolved(uint64_t clipNumber)
+{
+    cancelOwnNotices(clipNumber, QStringLiteral("solve_unavailable"));
 }
