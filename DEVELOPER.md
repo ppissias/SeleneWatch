@@ -15,7 +15,7 @@ The user-facing feature name is **Time-lapse**. Introductions may describe plane
 1. [Principles and design rules](#1-principles-and-design-rules)
 2. [Design patterns in use](#2-design-patterns-in-use)
 3. [How to add](#3-how-to-add)
-4. [Working rules](#4-working-rules), including [Writing the user documentation](#writing-the-user-documentation)
+4. [Working rules](#4-working-rules), including [Reporting issues and code reviews](#reporting-issues-and-code-reviews) and [Writing the user documentation](#writing-the-user-documentation)
 5. [Technology stack](#5-technology-stack)
 6. [Prerequisites](#6-prerequisites)
 7. [Configuring and building](#7-configuring-and-building)
