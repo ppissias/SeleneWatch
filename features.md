@@ -13,6 +13,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 and 2 are done: three simulated stations with a real server, checked from the camera to the report. Two faults were found and fixed. Steps 3 to 5 follow after the remaining fixes of Feature-95. |
+| Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Proposed. A live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Starts when the seven-station test of Feature-97 is finished. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1355,6 +1356,83 @@ Steps 1 and 2 are in `tests/watch_scenario_*`; [DEVELOPER.md](DEVELOPER.md#the-g
 - It notices real faults. With each of these switched off in turn, the run fails and the result page names the right flash and station: early notices, the frame copy, the clip after a find, the block on test flashes, the cancellation of notices, and the wait at the end of the watch.
 - It never touches the observer's settings or output, and can be stopped at any time without leaving a process behind.
 - [DEVELOPER.md](DEVELOPER.md) and [COLLABORATIVE_WATCHING.md](COLLABORATIVE_WATCHING.md) say how to run it and how to add a flash or a station.
+
+---
+
+## Feature-98 — What this station is doing
+
+*Requested by the maintainer on 23 December 2026. Specification only. Work starts when the seven-station test of Feature-97 is finished.*
+
+**In short.** Watch together gets a **My Station** tab. It shows what this station is doing now, what it has done tonight, and the highlights: flashes confirmed by several sites, and faint flashes that were found only because another station reported them. The map of the whole group stays beside it.
+
+### What is missing today
+
+- **Tasks.** SeleneWatch announces, reports, keeps frames, searches and saves clips by itself. The observer sees single messages at the bottom of the window, and each one replaces the last.
+- **History.** The **Live Protocol Timeline** under the map shows the messages of the group, at most the last 120 lines, without a filter. This station's own steps are missing: that it waits for frames, that a search is running, why a check was dropped, or that a clip was saved. They are only in the log file.
+- **Highlights.** The header counts confirmed flashes, but puts a faint find under **Other**.
+
+### The tab
+
+**1. Highlights** (top). One line for each, the newest first. A click selects the flash in **Live Events** and on the map.
+
+| Highlight | Example |
+| --- | --- |
+| Confirmed by several sites | `EV-12 · confirmed by 3 sites · 16.0° N, 21.0° W · you reported it` |
+| This station found a partner's flash | `EV-14 · you found the faint flash of Crete-150 · 5.9σ · clip saved` |
+| A partner found this station's flash | `EV-15 · Patras-250 found your flash · 5.2σ` |
+| A partner found another partner's flash | `EV-16 · Volos-200 found the flash of Crete-150` |
+
+**2. Now** (middle). One row for each **flash**, not for each message, with its present step and since when. Most sending is too quick to be read, so a finished row stays for 10 seconds with its result.
+
+| Flash | Steps shown |
+| --- | --- |
+| Our own | Sending notice → Saving clip → Finding the position → Sending report → **Reported as EV-12**, or **Notice cancelled: no position** |
+| Our own, with locked coordinates | Sending report → **Reported as EV-12** → Saving clip |
+| A partner's | Keeping frames for Crete-150 → Waiting for its position → Waiting for frames, or for our own report → Searching our frames → Sending result → **Found**, **Possible (inconclusive)**, **Not seen** or **Could not check** with the reason → Saving clip |
+
+When nothing is going on, one line says whether the station is ready, or what is missing: `Ready to check partners' flashes`, or `Cannot check partners' flashes: lunar coordinates are not locked`. A lost connection is shown here too.
+
+**3. History** (below). Everything of this group watch, the newest first, with time, station, what happened and the result. A filter chooses one category:
+
+- **All**
+- **Highlights**
+- **My flashes**: notices and reports of this station
+- **Checks**: partners' flashes that this station has checked, with their result
+- **Clips**: saved, or not saved and why
+- **Group**: joins, reports and checks of the others
+- **Problems**: not sent, not saved, connection lost, check dropped
+
+### Simplifications
+
+- **One history.** It replaces the **Live Protocol Timeline**, so the map gets its space. Under the map stays one line with the present task, visible from every tab.
+- **One header count more.** **Faint finds** beside **Confirmed**, so that both kinds of highlight are always visible.
+- **No new messages to the server.** Each station shows its own work. What the partners are doing at this moment is not sent, only their notices, reports and results, as today.
+- **No second log.** The complete record stays in the session log, and the final report stays as it is. The history on the screen keeps the last 2,000 lines.
+
+### How it is built
+
+- A small class in `collab/` holds the tasks and the history, without any window code. `CollabDialog` tells it each step at the places where the step already happens, so that the screen cannot differ from what is done.
+- `CollabClient` reports a message that could not be sent together with the message itself. Today it gives only a text.
+- Rows are updated in place, as the tables of the host since fix 7 of Feature-95.
+- The states come from the steps that exist. The capture and the search are not changed.
+
+### Found while reading the code
+
+**A result is sent only once.** A report that does not arrive is sent again. A check result or a notice is not: after one failed attempt it is lost for the group, though it stays in this station's own report. The new history would show it as **not sent**. *Proposed:* send a check result again, as a report. A notice is not repeated, because it is of use only at once. The server already recognises the same result when it arrives twice and counts it once.
+
+### Tests
+
+- **The class:** each path of the table under **Now**, two flashes at the same time, a dropped check, a lost connection and the filter.
+- **The window:** with a real server and partners, each result appears in **Now** and then in **History**. A new watch starts with an empty tab.
+- **The group watch scenario (Feature-97):** the history and the highlights of every station must agree with the flashes that were drawn, and with its log. The scenario runs before every release.
+- **The desktop test (`tests/gui_e2e_test.ps1`):** it does **not** open Watch together today. A new step hosts a group on `127.0.0.1`, starts the simulated stations of the Test Lab, sends a bright and a faint flash, and reads the highlights and the history. It saves a picture. This is part of the test before every release.
+- **Documentation:** MANUAL.md, COLLABORATIVE_WATCHING.md, README.md where it lists the window's parts, and new pictures.
+
+### Left out
+
+- What each partner is doing at this moment (it needs new messages from every station).
+- Sounds or notifications of Windows for a highlight. Possible later.
+- Showing it on the phone's status page. Possible later.
 
 ---
 
