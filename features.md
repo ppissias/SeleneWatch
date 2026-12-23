@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1, 2, 3, 4 and 6 are done, with `H8a`, `H9a`, `H9d` and `L6a`. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [open decisions](#feature-96-decisions-for-the-maintainer). |
-| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Proposed; three decisions open. Seven simulated stations with a real server, checked from the camera to the report. |
+| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Specified, not started; the order with Feature-95 is open. Seven simulated stations with a real server, checked from the camera to the report. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1177,11 +1177,25 @@ The list of drawn flashes is the truth. Everything else is checked against it, i
 
 **Not valid is not the same as failed.** If the PC was too busy to deliver frames on time, or a station was not ready before the first flash, the run says "not valid" and why. It is never repeated automatically until it passes.
 
-### With a real recording
+### With real recordings
 
-A third, shorter scenario uses real earthshine in place of the drawn Moon: `test_data/neliota/FDS_moon_1.avi` (1080 × 1280, 60 fps, 25 s). An existing test already solves its position offline. Three stations each get a copy with a different crop and added noise, extended by playing it forwards and backwards, with the flashes drawn in. This tests detection and search on real seeing and real glare, and the times used in playback.
+A third, shorter scenario uses real earthshine in place of the drawn Moon. The maintainer offered two Moon watches of December 2026, made with the same camera (ASI120MM Mini, 1280 × 960, 8 bits, 30 fps) and two telescopes. Looked at on 23 December 2026, read-only:
 
-The true place of a flash is less certain here, because it comes from the solver itself. The scenario therefore checks mainly that the stations agree with each other. NELIOTA does not allow its material to be passed on, so the files stay on this PC, and the scenario is skipped where they are missing.
+| | 13 December | 16 December |
+| --- | --- | --- |
+| Telescope | 80 mm | 8″ with a 0.63 reducer |
+| Clips | 56, most of them 8 s | 111, most of them 8 s |
+| Moon's radius in the picture, from a circle through its dark limb | 701–706 px, about 1.3″ per pixel | 1641–1659 px, about 0.55″ per pixel |
+| Field | Most of the earthlit side, with an overexposed crescent (13% of the picture) | A part of the earthlit side at the limb, nothing overexposed |
+| Noise from frame to frame, median | 3.1–3.3 of 255 | 4.0 of 255 |
+
+- **Why they are useful.** They are a real small and a real larger telescope, with real seeing, glare, camera pattern and guiding. No other test data has this pair. Flashes are drawn into copies, stronger in the 8″ than in the 80 mm.
+- **Satellites and false triggers.** A real satellite, or a real false trigger, in one station's recording must stay a single-site event and never become **Confirmed**.
+- **The telescope in the files is wrong for 16 December.** Its clips say 80 mm, 600 mm and 1.289″ per pixel, but the Moon is 2.3 times larger than on 13 December. The site settings were probably not changed with the telescope. The lunar solve is given this scale, so the scenario must enter the right one.
+- **The clips are short.** The detector's start, stacking and solving need longer than 8 s. Quiet clips without a guide pulse are played forwards and backwards. Clips with a pulse are not suitable, because reversing them caused false triggers ([replay notes](docs/moon-replay-20261213.md)).
+- **Not known yet:** whether **Determine Lunar Coordinates** locks on each of them, and which part of the Moon both show. This is tested first. `test_data/neliota/FDS_moon_1.avi`, whose position an existing test already solves offline, is the reserve.
+
+The true place of a flash is less certain here, because it comes from the solver itself. The scenario therefore checks mainly that the stations agree with each other. The recordings are only read, and the copies stay on this PC, because the clip files name the observer and the site. The scenario is skipped where they are missing.
 
 ### What it cannot show
 
@@ -1196,15 +1210,21 @@ The true place of a flash is less certain here, because it comes from the solver
 2. **Three stations** (Patras, Volos, Crete) with flashes 2 and 4, and the comparison of the files. This already covers the central case.
 3. **All seven stations** and the rest of scenario 1, with the result page.
 4. **Scenario 2.**
-5. **The real recording.**
+5. **The real recordings.**
 
-Steps 1 and 2 are best done before the remaining fixes of Feature-95, because fixes 7 and 9 change hosting and the lunar solve.
+**Together with Feature-95** (proposed, for the maintainer to decide): steps 1 and 2 first, then the remaining fixes of Feature-95, then steps 3 to 5.
 
-### Decisions for the maintainer
+- Fixes 7 and 9 change hosting and the lunar solve. The small test shows whether they break anything, and what it finds can still be included in that work.
+- Scenario 2 tests how hosting stops, which fix 7 changes. Written earlier, it would have to be written twice.
+- Fixes 8 and 11 (polar alignment and licence notices) do not depend on this test.
 
-1. **When it runs.** Proposed: by its own command, after changes to Watch together, detection or clips, and before every release. It takes minutes and much of the PC, so it is not part of the normal `ctest` run.
-2. **How many full stations.** Proposed: six real windows and one simple follower. Three windows would be lighter, but could not show a site with two telescopes beside a "not seen" and a recovery.
-3. **Problems it finds.** Proposed: each becomes an issue in this file and is discussed first. The test keeps failing until it is fixed or the maintainer accepts the behaviour. Expectations are never loosened only to make a run pass.
+### Decisions
+
+The maintainer agreed to all three on 23 December 2026.
+
+1. **When it runs.** By its own command, after changes to Watch together, detection or clips, and before every release. It takes minutes and much of the PC, so it is not part of the normal `ctest` run.
+2. **How many full stations.** Six real windows and one simple follower. Three windows would be lighter, but could not show a site with two telescopes beside a "not seen" and a recovery.
+3. **Problems it finds.** Each becomes an issue in this file and is discussed first. The test keeps failing until it is fixed or the maintainer accepts the behaviour. Expectations are never loosened only to make a run pass.
 
 ### Acceptance
 
