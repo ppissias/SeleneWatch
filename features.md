@@ -521,6 +521,13 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
   - The station searches for its own flash. If the search succeeds, it saves a duplicate clip and sends a needless check.
   - A late clip is saved outside its watch, or inside a new watch that did not record it.
   - The first solve uses up or cancels the second detection's notice, so partners delete frames they still need.
+- **Found on 23 December 2026, from reading the code.**
+  - `H7e`: the station looks for its own report only when the partner's report arrives. It then waits about 3 s for the frames after the flash, and does not look again before it starts the check. By then its own report has usually been answered.
+  - `H7e`: Recover needs locked coordinates, and with them our own flash is reported within about half a second. The wait for our own report is therefore usually short. It is long only when the report has to be sent again, or when the flash came before the lock and its clip is still being solved.
+  - `C3`: **Stop monitoring** during those 3 s drops the check without a note in the log. Only a check that is already searching can deliver a late clip, so today the window is short. Waiting for our own report, as this fix does, would make it longer.
+  - `C3`: every group numbers its events from 1001. A late result from the previous group can therefore be sent to an event of the new group.
+  - `M4a`: a notice is sent for every new patch, not for every clip. Two spots in one clip send two notices, and the first is never cancelled.
+  - `M4a`: some detections never get a solve: a darkening, a large brightening, a clip that was not saved, and a solve that was dropped because more than four were waiting. Their notice is not cancelled, and its ID can be used for the next flash.
 - **How to reproduce.** From reading the code. Delay the server's answer to our report until the partner's report has arrived. For `C3`, hold back a check result until after Stop, and again until after a restart. For `M4a`, finish two unlocked solves in reverse order, with one of them failing.
 - **Fix.**
   - Give every check its group session, event and monitoring run when it is created. Verify them when the wait ends, before saving a clip and before sending the result.
@@ -533,32 +540,38 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 #### Fix 4 — Recovery results and clips must be correct
 
-*`H4`, `H12`, `M5a` (clip facts), `M7a` (check facts), `C3` (disk reserve).*
+*`H4`, `H12`, `M5a` (clip facts), `M7a` (check facts), `C3` (disk reserve). Agreed by the maintainer on 23 December 2026, with the additions below.*
 
 - **When it happens.**
   - `H12`: with every supporting check.
   - `M7a`: with every "not seen" or "unable to check" reply.
   - `M5a`: with every recovered clip.
   - `C3`: with every recovered clip, but it matters only when the drive is already near **Disk reserve**.
-  - `H4`: when the coordinates were locked by SkySolver. The wrong service name is written every time. The second report needs a lock with confidence below 0.35.
+  - `H4`: when the coordinates were locked by SkySolver. The wrong service name is written every time. The second report needs a lock with confidence below 0.35, or below 0.45 when SkySolver did not mark its match as verified.
 - **What happens.**
   - `offset_km` contains the sender's position uncertainty, not a measured distance. Search times, exposure, frame counts and the number of positions tried are not sent.
   - The time of the check, and a measured value of zero or below, are missing.
   - The clip's overview shows a meaningless "before the trigger" time, and trigger details are missing.
   - Recovered clips ignore **Disk reserve**.
   - A weaker SkySolver lock is rejected, so the recovered clip is solved again and sent as a second, independent report. That could wrongly confirm an event.
+- **Found on 23 December 2026, from reading the code.**
+  - `H4`: our own flashes are affected too. With such a lock a flash is reported at once, and again after its clip is solved. The two reports come from one station, so this is a duplicate and not a false confirmation.
+  - `M7a`: the search is limited to 20 pixels, but the calculated search radius ignores that limit. At 0.3 km per pixel it would say 12 km after a search of 6 km.
+  - `M5a`: `hold_frames.txt` does not record the camera's dropped-frame counts, so a clip recovered from the disk cache loses them.
 - **How to reproduce.**
   - `H12`, reproduced: with the flash exactly at the predicted place, changing only the sender's uncertainty from 4 to 10 km changed `offset_km` from 4 to 10.
   - `C3`, reproduced: a recovered clip had a disk reserve of zero.
   - `H4`: from reading the code. Lock with a SkySolver result of confidence 0.2, then recover a clip.
 - **Fix.**
   - Measure the distance on the Moon between the reported and the found position. Leave `offset_km` out when nothing was measured. Send the real search times, exposure, frame and drop counts, and positions tried.
-  - Always send the time of the check. Send zero and negative measurements, and mark "not measured" separately.
-  - Fill in the clip's trigger time, trigger details, frame times and dropped frames.
+  - Send the search radius that was really used, after the limit of 20 pixels.
+  - Send the search times whenever frames were searched. When nothing could be searched, send the reason and no times, because a time would suggest that a search was made.
+  - Send a measured value of zero, and show "nothing above the noise" and "not measured" as different results.
+  - Fill in the clip's trigger time, trigger details, frame times and dropped frames. Store the dropped-frame counts in the disk cache.
   - Give the clip the capture settings of its own watch, including **Disk reserve**.
-  - Keep the solver's name and its own acceptance rule with the lock. **A recovered clip never sends an independent report and never cancels a notice**, whatever its solve does.
+  - Keep the solver's name and its own acceptance rule with the lock. **A recovered clip never sends an independent report and never cancels a notice**, whatever its solve does. A flash that was already reported at once is not reported again after its clip is solved.
 - **After the fix.** Partners can judge how thorough a check was. Recovered clips are complete, respect the disk reserve, and never count as a second observation.
-- **Test.** A flash at the predicted place and one beside it; a check with a measured value of zero; clips from memory and from disk; a nearly full drive; SkySolver locks above and below 0.35.
+- **Test.** A flash at the predicted place and one beside it; a check with a measured value of zero; clips from memory and from disk; a nearly full drive; SkySolver locks above and below 0.35 and 0.45, for a recovered clip and for our own flash; a search cut short by the limit of 20 pixels; dropped frames in a clip from the disk cache.
 - **Code.** `collab_recovery_checker.cpp:109–112, 324–335, 386–439`, `collab_types.cpp:486–504`, `flash_photometry.cpp:189–207, 280–315`, `event_writer.cpp:280–292, 541–555`, `session.cpp:192–205`.
 
 #### Fix 5 — Recover must keep the right frames without endangering the capture
@@ -607,7 +620,7 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 #### Fix 6 — Test flashes must stay local
 
-*`H11`.*
+*`H11`. Agreed by the maintainer on 23 December 2026.*
 
 - **When it happens.** **Testing tools** are switched on (they are off by default), the station is connected with automatic sharing, and the observer uses **Inject blip** during Monitoring to check sensitivity.
 - **What happens.** Partners receive the test flash as an ordinary report and start checking it. A test spot in a recovery search can also be returned as a supporting signal.
