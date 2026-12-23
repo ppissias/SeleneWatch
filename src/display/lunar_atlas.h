@@ -57,6 +57,9 @@ struct SelenographicCoord
     double lonDeg{0.0};
 };
 
+// The distance along the Moon's surface.
+[[nodiscard]] double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg);
+
 // Orthographic lunar plate-solve geometry returned by SkySolver /api/v1/solve/moon,
 // converted into the native camera frame's pixel coordinates.
 struct LunarView

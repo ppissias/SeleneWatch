@@ -4,6 +4,7 @@
 #include "display/local_lunar_solver.h"
 #include "display/lunar_atlas.h"
 #include <QtCore/QDir>
+#include <QtCore/QPoint>
 #include <QtCore/QStringList>
 
 #include <chrono>
@@ -20,8 +21,9 @@ struct LockedLunarSolve
     std::chrono::system_clock::time_point solvedAtUtc{};
 };
 
-// Outcome reported when a background post-clip offline lunar solve finishes,
-// enabling unlocked collaboration sessions to publish a solved report or cancel.
+// The first real flash of a clip and, when found, its place on the Moon, for the
+// group's report. The writer gives one outcome for each clip of the live
+// detector, also when there is nothing to report: solved is then false.
 struct FlashSolveOutcome
 {
     QString clipFolder;
@@ -38,31 +40,27 @@ struct FlashSolveOutcome
     uint64_t clipNumber{0}; // EventClip::number
 };
 
-// Deferred offline lunar plate-solve job emitted by writeFlashPhotometry when
-// asynchronous post-clip solving is enabled, keeping EventWriter non-blocking.
+// What writeFlashPhotometry leaves to do: the offline lunar solve, which runs
+// later so that the writer goes on. Without htmlPaths there is nothing to
+// solve and the outcome is final, with a position from locked coordinates or none.
 struct PendingFlashSolve
 {
     QStringList htmlPaths;
     MoonSolveStack stack;
     LocalLunarSolveOptions options;
-    QString clipFolder;
-    int triggerX{0};
-    int triggerY{0};
-    std::optional<std::chrono::system_clock::time_point> captureUtc;
-    double exposureMs{33.0};
-    double durationMs{66.0};
-    int frameCount{1};
-    double peakSigma{5.0};
-    uint64_t runId{0};
-    uint64_t clipNumber{0}; // EventClip::number
+    // What is known of the flash before the solve, and its pixel in the stack.
+    // No pixel when the clip has nothing to report: only test flashes, or the
+    // rest of a flash that the clip before holds.
+    FlashSolveOutcome outcome;
+    std::optional<QPoint> flashPixel;
 };
 
 // Writes one offline research worksheet per localized lunar flash trigger from native frames.
 // When lockedSolve is supplied and valid for a stabilized trigger, stamps the drift- and
 // libration-adjusted LunarView directly and skips queued post-clip solving.
 // When pendingSolveOut is non-null, writes the worksheets immediately and populates
-// *pendingSolveOut so a low-priority worker can solve and atomically update the HTML
-// without delaying EventWriter. Otherwise solves synchronously using localSolver (if given).
+// *pendingSolveOut (its outcome always) so a low-priority worker can solve and
+// atomically update the HTML without delaying EventWriter. Otherwise solves synchronously using localSolver (if given).
 // The optional support list is indexed like clip.triggers. Only committed
 // worksheets contribute a measurement to the session report.
 // The returned note describes any failure independently of the immutable SER evidence.

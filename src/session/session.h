@@ -61,7 +61,8 @@ public:
         std::function<void()> candidateStarted;
         // Feature-62: every candidate fired on a frame (both Preview and
         // Monitoring), delivered in frame order before ended().
-        std::function<void(std::vector<DetectionSummary>)> candidatesDetected;
+        // While Monitoring, clip is the EventClip::number of the clip they are in.
+        std::function<void(std::vector<DetectionSummary>, uint64_t clip)> candidatesDetected;
         std::function<void()> modeChanged;
         std::function<void()> cameraSettingsChanged;
         std::function<void(bool)> manualSaveHandled;
@@ -162,7 +163,8 @@ public:
     void cancelCollabNoticeHold(const QString& ownerKey);
     // False when recovery is off, so no outcome will follow.
     bool requestCollabRecoveryCheck(CollabRecoveryRequest req);
-    void promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLunarSolve> lockedSolve);
+    // False when monitoring has ended, so that the clip has no watch to go to.
+    bool promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLunarSolve> lockedSolve);
     [[nodiscard]] CollabHoldStoreStatus collabHoldStatus() const;
     // Feature-95: the number of the last flash clip begun, and what is still
     // unfinished of the clips up to a number (empty when all are written and

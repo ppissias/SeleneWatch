@@ -360,6 +360,7 @@ private:
     void showClosingProgress();
     // Feature-95: a group watch is finished before the program closes.
     void showCollabClosingProgress();
+    void stopAfterPartnerChecks(std::function<void()> stop);
     void closeAfterCollabWatch();
     void offerCollabReport(const QString& path, bool hostReport);
     // Where an event of the group watch fell in this camera's image.
@@ -419,8 +420,11 @@ private:
     uint64_t testedRun_ = 0;
     bool testPassed_ = false;
     void onCandidateStarted();
-    void onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected);
+    void onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected, uint64_t clip);
     void onFlashSolveFinished(const FlashSolveOutcome& outcome);
+    // The time a flash has for the group: its own, or now for a replay and
+    // for a frame without a known time.
+    [[nodiscard]] QString collabCaptureUtc(std::optional<std::chrono::system_clock::time_point> capture) const;
     void onClipWritten(const ClipWriteResult& result);
     void onDetermineLunarCoordsClicked();
     void onFlashesSkySolverFinished(const LunarView& lv);
@@ -563,6 +567,8 @@ private:
     QDockWidget* timelapseDock_{nullptr};
     QProgressDialog* closingProgress_{nullptr};
     QProgressDialog* collabClosingProgress_{nullptr};
+    QProgressDialog* partnerCheckProgress_{nullptr};
+    std::function<void()> stopAfterPartnerChecks_;
     bool closeAfterTimeLapse_{false};
     double measuredFps_{30.0};
     double currentFps_{};
@@ -810,6 +816,7 @@ private:
     struct PendingCollabFlashEpisode
     {
         bool active{false};
+        uint64_t clip{0};
         std::chrono::system_clock::time_point onsetUtc{};
         bool onsetUtcKnown{false};
         qint64 onsetSteadyMs{0};

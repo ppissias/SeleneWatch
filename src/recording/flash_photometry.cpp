@@ -186,6 +186,16 @@ QByteArray markedFrame(const Frame& frame, int x, int y, int radius, int inner, 
     image.save(&buffer, "PNG");
     return bytes.toBase64();
 }
+void setFlashPosition(FlashSolveOutcome& outcome, const LunarView& view, QPoint pixel)
+{
+    const auto coord = view.unproject(pixel.x(), pixel.y());
+    if (!coord) return;
+    outcome.solved = true;
+    outcome.latitudeDeg = coord->latDeg;
+    outcome.longitudeDeg = coord->lonDeg;
+    outcome.positionErrorKm = std::max(4.0, view.scaleKmPerPx * 4.0);
+}
+
 QJsonObject localSolveToJson(const LunarView& lv, const MoonSolveStack& solveStack)
 {
     if (!isAcceptableLunarSolution(lv) || solveStack.nativeWidth <= 0 || solveStack.nativeHeight <= 0)
@@ -203,7 +213,8 @@ QJsonObject localSolveToJson(const LunarView& lv, const MoonSolveStack& solveSta
         {"lat0", lv.lat0Deg},
     };
     return QJsonObject{
-        {"service", QStringLiteral("local-offline (NASA LRO/LOLA)")},
+        {"service", lv.isLocalSolve() ? QStringLiteral("local-offline (NASA LRO/LOLA)") : QStringLiteral("SkySolver")},
+        {"is_local", lv.isLocalSolve()},
         {"solved", lv.solved},
         {"verdict", lv.verdict},
         {"path", lv.path},
@@ -225,46 +236,52 @@ try
 {
     if (support) support->clear();
     if (pendingSolveOut)
+    {
         *pendingSolveOut = {};
+        pendingSolveOut->outcome.clipFolder = folder.absolutePath();
+        pendingSolveOut->outcome.runId = clip.runId;
+        pendingSolveOut->outcome.clipNumber = clip.number;
+    }
     if (clip.captureSettings.target != Target::Moon || clip.frames.empty())
         return {};
     const auto& first = *clip.frames.front();
-    // Prefer the first qualifying trigger whose exact frame exists in the clip as
-    // the stack reference; fall back to clip.frames.front() only if none exist.
-    const Frame* preferredStackRef = &first;
+    const auto isFlash = [](const ClipTrigger& t) {
+        return t.kind == TriggerKind::Automatic && t.change == ChangeKind::Rise && !t.settings.darkening;
+    };
+    // A group is not told about a test flash, nor about the rest of a flash
+    // that the clip before already holds.
+    const auto isReportable = [](const ClipTrigger& t) { return !t.testFlash && !t.continuesPreviousClip; };
+    // The stack is aligned on the frame of the flash that a group is told
+    // about: the first one. Any other is used only when there is none, and the
+    // clip's first frame when the trigger frames are missing.
+    const Frame* stackRef = &first;
+    const ClipTrigger* reference = nullptr;
+    int referenceRank = -1;
     for (const auto& t : clip.triggers)
     {
-        if (t.kind != TriggerKind::Automatic || t.change != ChangeKind::Rise || t.settings.darkening)
-            continue;
+        if (!isFlash(t)) continue;
         const auto found = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) {
             return f->frameIndex == t.triggerFrameIndex;
         });
-        if (found != clip.frames.end())
-        {
-            preferredStackRef = found->get();
-            break;
-        }
+        const int rank = (isReportable(t) ? 2 : 0) + (found != clip.frames.end() ? 1 : 0);
+        if (rank <= referenceRank) continue;
+        referenceRank = rank;
+        reference = &t;
+        stackRef = found != clip.frames.end() ? found->get() : &first;
     }
     bool stackBuilt = false;
-    const Frame* stackRef = nullptr;
     MoonSolveStack solveStack;
     QByteArray solveImagesJson;
     LocalLunarSolveOptions solveOpts;
     bool eligibleForOfflineSolve = false;
     bool usedLockedSolve = false;
+    LunarView lockedView;
     QStringList writtenHtmlPaths;
-    int firstTrigX = 0;
-    int firstTrigY = 0;
-    std::optional<std::chrono::system_clock::time_point> firstTrigUtc;
-    double firstTrigSigma = 5.0;
-    double firstTrigDurationMs = 66.0;
-    int firstTrigFrameCount = 1;
     int written = 0;
     for (size_t i = 0; i < clip.triggers.size(); ++i)
     {
         const auto& t = clip.triggers[i];
-        if (t.kind != TriggerKind::Automatic || t.change != ChangeKind::Rise || t.settings.darkening)
-            continue;
+        if (!isFlash(t)) continue;
         const auto triggerFrame = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) {
             return f->frameIndex == t.triggerFrameIndex;
         });
@@ -272,7 +289,6 @@ try
         const Frame& trigRef = hasExactTriggerFrame ? **triggerFrame : first;
         if (!stackBuilt)
         {
-            stackRef = preferredStackRef;
             solveStack = buildMoonSolveStack(clip.frames, *stackRef, /*includeGlareFlat=*/true, 120);
             QJsonObject imgs{{"width", solveStack.width},
                              {"height", solveStack.height},
@@ -281,11 +297,11 @@ try
                              {"flat", QString::fromLatin1(solveStack.flatJpegB64)}};
             QString ineligibleReason;
             if (lockedSolve && lockedSolve->view.valid
-                && (t.stabilizationState == StabilizationState::Locked
-                    || t.stabilizationState == StabilizationState::GraceHold))
+                && (reference->stabilizationState == StabilizationState::Locked
+                    || reference->stabilizationState == StabilizationState::GraceHold))
             {
-                const double trigCumDx = (t.sensorDx - std::lround(t.stabilizationDx)) + t.stabilizationDx;
-                const double trigCumDy = (t.sensorDy - std::lround(t.stabilizationDy)) + t.stabilizationDy;
+                const double trigCumDx = (reference->sensorDx - std::lround(reference->stabilizationDx)) + reference->stabilizationDx;
+                const double trigCumDy = (reference->sensorDy - std::lround(reference->stabilizationDy)) + reference->stabilizationDy;
                 LunarView clipView = lockedSolve->view;
                 clipView.cx += (trigCumDx - lockedSolve->baseSensorDx);
                 clipView.cy += (trigCumDy - lockedSolve->baseSensorDy);
@@ -302,7 +318,8 @@ try
                     clipView.phaseName = eph.phaseName;
                     clipView.waxing = eph.waxing;
                 }
-                clipView.path = QStringLiteral("local-locked");
+                // The path also tells by whose limits the match is judged.
+                clipView.path = lockedSolve->view.isLocalSolve() ? QStringLiteral("local-locked") : QStringLiteral("skysolver-locked");
                 clipView.frameCenter = clipView.unproject(solveStack.nativeWidth * 0.5, solveStack.nativeHeight * 0.5);
                 const QJsonObject lsObj = localSolveToJson(clipView, solveStack);
                 if (!lsObj.isEmpty())
@@ -310,10 +327,11 @@ try
                     imgs.insert("local_solve", lsObj);
                     imgs.insert("local_solve_status", QStringLiteral("solved"));
                     usedLockedSolve = true;
+                    lockedView = clipView;
                     eligibleForOfflineSolve = false;
                     if (lockedCoordNoteOut)
                     {
-                        if (const auto coord = clipView.unproject(t.peakX, t.peakY))
+                        if (const auto coord = clipView.unproject(reference->peakX, reference->peakY))
                         {
                             *lockedCoordNoteOut = QStringLiteral("locked lat=%1 lon=%2 km_per_px=%3")
                                 .arg(coord->latDeg, 0, 'f', 3)
@@ -379,13 +397,6 @@ try
                     }
                 }
             }
-            firstTrigX = t.peakX;
-            firstTrigY = t.peakY;
-            if (t.timestampKnown) firstTrigUtc = t.triggerTime;
-            firstTrigSigma = std::max(3.0, t.peakSigma);
-            firstTrigFrameCount = std::max(1, static_cast<int>(t.triggerFrameIndex - t.onsetFrameIndex + 1));
-            const double expMs = clip.stream.liveExposureSeconds > 0 ? clip.stream.liveExposureSeconds * 1000.0 : 33.0;
-            firstTrigDurationMs = std::max(expMs, firstTrigFrameCount * expMs);
             solveImagesJson = QJsonDocument(imgs).toJson(QJsonDocument::Compact).replace("<", "\\u003c");
             stackBuilt = true;
         }
@@ -395,7 +406,7 @@ try
         double trigStackDx = 0.0;
         double trigStackDy = 0.0;
         double trigStackCorr = 1.0;
-        const bool trigRegistered = hasExactTriggerFrame && (stackRef != nullptr)
+        const bool trigRegistered = hasExactTriggerFrame
             && measureFrameShiftToReference(*stackRef, trigRef, trigStackDx, trigStackDy, trigStackCorr);
         QFile page(":/src/recording/flash_review.html");
         if (!page.open(QIODevice::ReadOnly))
@@ -538,21 +549,22 @@ try
         }
         ++written;
     }
-    if (pendingSolveOut && eligibleForOfflineSolve && !usedLockedSolve && !writtenHtmlPaths.isEmpty())
+    if (pendingSolveOut && reference)
     {
-        pendingSolveOut->htmlPaths = std::move(writtenHtmlPaths);
-        pendingSolveOut->stack = std::move(solveStack);
-        pendingSolveOut->options = solveOpts;
-        pendingSolveOut->clipFolder = folder.absolutePath();
-        pendingSolveOut->triggerX = firstTrigX;
-        pendingSolveOut->triggerY = firstTrigY;
-        pendingSolveOut->captureUtc = firstTrigUtc;
-        pendingSolveOut->exposureMs = clip.stream.liveExposureSeconds > 0 ? clip.stream.liveExposureSeconds * 1000.0 : 33.0;
-        pendingSolveOut->durationMs = firstTrigDurationMs;
-        pendingSolveOut->frameCount = firstTrigFrameCount;
-        pendingSolveOut->peakSigma = firstTrigSigma;
-        pendingSolveOut->runId = clip.runId;
-        pendingSolveOut->clipNumber = clip.number;
+        FlashSolveOutcome& outcome = pendingSolveOut->outcome;
+        if (clip.stream.liveExposureSeconds > 0) outcome.exposureMs = clip.stream.liveExposureSeconds * 1000.0;
+        if (reference->timestampKnown) outcome.captureUtc = reference->triggerTime;
+        outcome.frameCount = std::max(1, static_cast<int>(reference->triggerFrameIndex - reference->onsetFrameIndex + 1));
+        outcome.durationMs = outcome.frameCount * outcome.exposureMs;
+        outcome.peakSigma = std::max(3.0, reference->peakSigma);
+        if (isReportable(*reference)) pendingSolveOut->flashPixel = QPoint(reference->peakX, reference->peakY);
+        if (usedLockedSolve && pendingSolveOut->flashPixel) setFlashPosition(outcome, lockedView, *pendingSolveOut->flashPixel);
+        if (eligibleForOfflineSolve && !usedLockedSolve && !writtenHtmlPaths.isEmpty())
+        {
+            pendingSolveOut->htmlPaths = std::move(writtenHtmlPaths);
+            pendingSolveOut->stack = std::move(solveStack);
+            pendingSolveOut->options = solveOpts;
+        }
     }
     return written ? QString("%1 candidate worksheets").arg(written) : QString{};
 }
@@ -629,18 +641,7 @@ bool applyOfflineFlashSolve(const PendingFlashSolve& job, LocalLunarSolver& solv
     FlashSolveOutcome* outcomeOut)
 try
 {
-    if (outcomeOut)
-    {
-        outcomeOut->clipFolder = job.clipFolder;
-        outcomeOut->solved = false;
-        outcomeOut->captureUtc = job.captureUtc;
-        outcomeOut->exposureMs = job.exposureMs;
-        outcomeOut->durationMs = job.durationMs;
-        outcomeOut->frameCount = job.frameCount;
-        outcomeOut->peakSigma = job.peakSigma;
-        outcomeOut->runId = job.runId;
-        outcomeOut->clipNumber = job.clipNumber;
-    }
+    if (outcomeOut) *outcomeOut = job.outcome;
     if (job.htmlPaths.isEmpty())
         return false;
     const auto isCancelled = [&]() {
@@ -663,16 +664,7 @@ try
     const QJsonObject lsObj = localSolveToJson(lv, job.stack);
     if (!lsObj.isEmpty())
     {
-        if (outcomeOut)
-        {
-            if (const auto coord = lv.unproject(job.triggerX, job.triggerY))
-            {
-                outcomeOut->solved = true;
-                outcomeOut->latitudeDeg = coord->latDeg;
-                outcomeOut->longitudeDeg = coord->lonDeg;
-                outcomeOut->positionErrorKm = std::max(4.0, lv.scaleKmPerPx * 4.0);
-            }
-        }
+        if (outcomeOut && job.flashPixel) setFlashPosition(*outcomeOut, lv, *job.flashPixel);
         return patchFlashSolveImagesJson(job.htmlPaths, &lsObj, QStringLiteral("solved"), {});
     }
     (void)patchFlashSolveImagesJson(job.htmlPaths, nullptr, QStringLiteral("no_match"),

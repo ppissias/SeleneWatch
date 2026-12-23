@@ -392,6 +392,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     summary_.time = frame.timestamp;
     summary_.timestampKnown = frame.timestampKnown;
     summary_.fallbackTiming = frame.fallbackTiming;
+    summary_.testFlash = hasTestFlash(frame);
     summary_.probeX = display.probeX; summary_.probeY = display.probeY;
     summary_.stabilizationState = shift.state;
     summary_.stabilizationMethod = shift.method;

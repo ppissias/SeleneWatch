@@ -13,6 +13,7 @@
 #include <QtCore/QStringList>
 
 #include <cstdint>
+#include <optional>
 
 // Participation level of a station in a collaborative watch group.
 enum class CollabRole
@@ -144,13 +145,26 @@ struct CollabCheck
     QString siteGroup;
     QString eventId;
     QString result; // "supporting_signal", "checked_negative", "inconclusive", "unable_to_check"
-    double peakSigma{0.0};
-    double limitSigma{0.0};
-    double controlMaxSigma{0.0};
-    QString captureUtc;
-    QString measuredUtc;
-    double positionErrorKm{0.0};
     QString reason;
+    // What was searched. Empty and zero when nothing could be searched.
+    QString checkedStartUtc;
+    QString checkedEndUtc;
+    double searchRadiusKm{0.0};
+    int validFrames{0};
+    int droppedFrames{0};
+    int trialsTested{0};
+    double exposureMs{0.0};
+    int apertureMm{0};
+    // What was found. A peak of 0 means that nothing stood out from the noise;
+    // no peak means that nothing was measured.
+    std::optional<double> peakSigma;
+    std::optional<double> controlMaxSigma;
+    double limitSigma{0.0};
+    QString peakUtc;
+    std::optional<double> offsetKm; // From the reported place to the spot found.
+
+    // When the spot was seen, or else the end of the search.
+    [[nodiscard]] QString timeUtc() const { return peakUtc.isEmpty() ? checkedEndUtc : peakUtc; }
 };
 
 // Grouped lunar flash event combining reports, recovery checks, and ambiguity links.
@@ -293,6 +307,13 @@ struct CollabTestNodeStatus
 [[nodiscard]] CollabEvent parseCollabEvent(const QJsonObject& obj, const QList<CollabRosterMember>& roster = {});
 [[nodiscard]] CollabSnapshot parseCollabSnapshot(const QJsonObject& obj);
 [[nodiscard]] CollabUpdateEnvelope parseCollabUpdateEnvelope(const QJsonObject& obj);
+
+// The result of a check in words, for the event list and the reports:
+// "nothing above the noise (limit 4.3σ)" and "not measured" are different.
+[[nodiscard]] QString checkMeasurementText(const CollabCheck& check);
+// What the check searched, for example "2.0 s, 60 frames, 3 dropped, 12.0 km
+// around the reported place". Empty when nothing was searched.
+[[nodiscard]] QString checkSearchText(const CollabCheck& check);
 
 // Wire JSON message builders for POST /v1/messages.
 [[nodiscard]] QJsonObject buildCollabNoticeJson(const QString& observationId, const QString& captureUtc,

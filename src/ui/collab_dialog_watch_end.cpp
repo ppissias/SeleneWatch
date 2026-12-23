@@ -37,10 +37,12 @@ void CollabDialog::startClientWatch()
     clientWatch_.phase = WatchPhase::Running;
     clientGroupId_ = observerClient_->groupId();
     clipsBeforeWatch_ = recoveryBridge_.clipsBegun ? recoveryBridge_.clipsBegun() : 0;
-    pendingChecks_.clear();
     pendingRecoveredClips_.clear();
-    checkedOrScheduledEvents_.clear();
-    activeNoticeObsId_.clear();
+    checkedEvents_.clear();
+    ownNotices_.clear();
+    reportedClips_.clear();
+    unansweredReports_.clear();
+    ownEvents_.clear();
     clientHasSimulatedNodes_ = testFleet_->runningCount() > 0;
 
     refreshClientLocalContext();
@@ -65,7 +67,7 @@ void CollabDialog::startClientWatch()
 
 bool CollabDialog::acceptsClip(uint64_t clipNumber) const
 {
-    if (clientWatch_.phase == WatchPhase::Running) return clipNumber == 0 || clipNumber > clipsBeforeWatch_;
+    if (clientWatch_.phase == WatchPhase::Running) return clipNumber > clipsBeforeWatch_;
     return clientWatch_.phase == WatchPhase::Finishing && clipNumber > clipsBeforeWatch_ && clipNumber <= lastWatchClip_;
 }
 
@@ -116,7 +118,7 @@ QStringList CollabDialog::clientPendingWork() const
     QStringList pending;
     if (recoveryBridge_.pendingClip)
         if (const QString work = recoveryBridge_.pendingClip(lastWatchClip_); !work.isEmpty()) pending.append(work);
-    if (!pendingChecks_.isEmpty()) pending.append(QStringLiteral("checking a partner's flash"));
+    if (!checks_.isEmpty()) pending.append(QStringLiteral("checking a partner's flash"));
     if (!pendingRecoveredClips_.isEmpty()) pending.append(QStringLiteral("saving a recovered clip"));
     if (observerClient_->unsentMessages() > 0) pending.append(QStringLiteral("sending this station's last reports"));
     return pending;
@@ -202,8 +204,8 @@ void CollabDialog::finishClientWatch(const QStringList& unfinished)
     record.role = observerClient_->role();
 
     clientWatch_.phase = WatchPhase::Ended;
+    dropChecks(QStringLiteral("group_watch_ended"));
     clientLogger_.closeSession();
-    pendingChecks_.clear();
     pendingRecoveredClips_.clear();
     saveClientReport(std::move(record));
     if (disconnectAfterClient_) observerClient_->disconnectSession();

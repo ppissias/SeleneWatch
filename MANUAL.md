@@ -808,7 +808,7 @@ For the full `/v1` protocol specification, matching rules, disk-hold limits, and
 #### How it works
 
 - **Three observer roles:** **Follow** is read-only (live lunar map, roster, and event feed). **Compare** also sends your solved flash reports. **Recover** also saves temporary frames around partners' early notices and checks partners' reports for faint flashes you may have missed.
-- **Instant vs. delayed reporting:** While **Determine Lunar Coordinates** is locked in **Flashes**, SeleneWatch sends a full solved report as soon as the brief flash episode finishes (about 0.1–0.5 s) instead of waiting for the clip to close. When not locked (or if lock is lost), it sends an early notice first and follows with the post-clip solve (or cancels the notice if solving fails).
+- **Instant vs. delayed reporting:** While **Determine Lunar Coordinates** is locked in **Flashes**, SeleneWatch sends a full solved report as soon as the brief flash episode finishes (about 0.1–0.5 s) instead of waiting for the clip to close. When not locked (or if lock is lost), it sends an early notice first and follows with the post-clip solve (or cancels the notice if solving fails). Each clip has its own notice, and a flash is reported only once. Test flashes never leave your PC ([chapter 9](#9-test-signals)).
 - **Recover mode holds and four checks:** **Recover** mode activates (`accepts_notices: true`) only while you are Monitoring **Moon Flashes** with **Determine Lunar Coordinates** locked (including on replayed or test recordings for local testing). While unlocked, no temporary holds or recovery checks run. Incoming notices save unmodified raw frames—plus per-frame drift metadata and the locked lunar solution—into `<output>/collab_cache/` (capped by **Cache cap**, default **5.0 GiB**, respecting your **Disk reserve**, and cleaned up automatically on stop or exit). Overlapping notices share one hold up to 15 s; cancelling the last notice removes its hold immediately. Prompted checks search **Window ±** (default **1.00 s**, narrowing automatically to **±0.25 s** when both stations have calibrated timing) using shared PSF-matched spot fitting, a trials-corrected floor, quiet before/after control windows, and fixed-sensor-pixel drift rejection. A qualifying recovery copies the raw frames into `events/` marked `collab_origin:`.
 - **Confirmation tiers on the lunar map:** Events show as **Confirmed (≥2 sites)** (emerald: independent reports from two or more separate site tags), **+Recovery** (cyan: one reporting site plus an effective supporting check from another site), **Co-located** (amber: multiple reports sharing only one site tag), or **Single-site** (blue). Events that overlap ambiguously with another event carry a dashed amber link for human review. A station that already reported an event never counts as its own recovery check.
 
@@ -861,7 +861,8 @@ A group watch and monitoring are separate. You can stop monitoring to refocus or
 
 | What happens | Monitoring on this PC | Group watch |
 | --- | --- | --- |
-| You click **Stop monitoring**, or the recording ends | Ends, with its nightly report | Continues |
+| You click **Stop monitoring** | Ends, with its nightly report. It first [finishes a partner's check](#stopping-monitoring-during-a-check). | Continues |
+| The recording ends | Ends, with its nightly report | Continues |
 | You click **Disconnect** | Continues | Ends for you |
 | The host clicks **Close Group** or **Stop Server** | Continues | Ends for everyone. **Stop Server** closes the group first, so that the partners are told. |
 | The host clicks **Revoke** for your station | Continues | Ends for you |
@@ -871,6 +872,22 @@ A group watch and monitoring are separate. You can stop monitoring to refocus or
 When the watch ends, SeleneWatch shows **Finishing the watch** and waits for work that had already begun: a flash clip being saved or solved, a check of a partner's flash, and your last reports to the group. This takes at most a minute. New flashes no longer belong to the watch. If you do not want to wait, click **Finish Now** (it takes the place of **Disconnect** or **Stop Server**). If you are closing SeleneWatch, a progress window shows the same, and it closes by itself.
 
 If the host closes the group while your last flash is still being solved, that flash can no longer reach the group. It is in your own report, under **My Reports That Did Not Reach the Group**.
+
+#### Stopping Monitoring during a check
+
+In the **Recover** role, SeleneWatch may be checking a partner's flash when you click **Stop monitoring**. A check begins about 3 s after the flash, because it compares the flash with quiet frames before and after it. If your own station is still solving or reporting a flash from the same moment, the check waits for that first: when your report arrives, no check is needed.
+
+SeleneWatch then shows **Finishing a partner's check…** and keeps monitoring until the check is done, so that a flash it finds goes into the right watch and its nightly report. It also waits for a flash that a partner has announced but not yet placed. New flashes from partners are not taken any more. This takes at most a minute; **Stop now** ends it at once.
+
+A camera that disconnects, a recording that ends and a planned end of the session do not wait. A check that finishes later is dropped, with a note in the session log.
+
+#### What a check tells you
+
+In **Live Events** and in the reports, each check says what was searched and what was found:
+
+- **strongest spot 6.0σ**: the strongest spot near the reported place, with the limit it had to pass. For a supporting signal you also see how far it was from the reported place.
+- **nothing above the noise**: the place was searched, and nothing stood out.
+- **not measured**: there was nothing to search, for example because the place was outside the image. The reason is given.
 
 #### Session logs and offline reports
 
@@ -1190,7 +1207,7 @@ With **View → Testing tools** on, the **Test flash** bar adds a known signal t
 | **Blinking mover (aircraft)** | A slow light with a strobe |
 | **Lightning** | The whole frame brightening |
 
-Every frame a test signal touches is marked as test data, and so is every clip that contains it. Nothing is added while a recording runs. Turn testing tools off before observing for real.
+Every frame a test signal touches is marked as test data, and so is every clip that contains it. In a [group watch](#how-a-watch-ends), test flashes stay on your PC: partners get no notice and no report of them, and a check never counts them as evidence. You can therefore test your sensitivity during a watch. To try a group watch with invented flashes, use its **Test Lab**. Nothing is added while a recording runs. Turn testing tools off before observing for real.
 
 ---
 

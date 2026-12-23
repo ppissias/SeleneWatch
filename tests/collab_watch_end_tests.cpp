@@ -3,12 +3,15 @@
 #include "collab/collab_process.h"
 #include "collab/collab_session_log.h"
 #include "recording/nightly_report.h"
+#include "recording/ser_writer.h"
 #include "session/session.h"
 #include "ui/collab_dialog.h"
 #include "ui/mainwindow.h"
+#include "ui/preview_widget.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
+#include <QtCore/QDirIterator>
 #include <QtCore/QFile>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
@@ -23,6 +26,8 @@
 #include <QtTest/QSignalSpy>
 #include <QtTest/QtTest>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QDoubleSpinBox>
+#include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QProgressDialog>
@@ -31,12 +36,15 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <memory>
+#include <random>
 #include <utility>
 #include <vector>
 
-// Feature-95, fixes 1 and 2: one final report when a group watch ends, for
-// every way it can end, and a report that says what this station really saw.
+// Feature-95, fixes 1 to 3 and 6: one final report when a group watch ends, for
+// every way it can end; a report that says what this station really saw; checks
+// that belong to one event, group and monitoring run; and test flashes that stay here.
 // The windows, the server and the partners are real; the clips are not.
 
 namespace {
@@ -115,6 +123,20 @@ QStringList brokenFileLinks(const QString& htmlPath, int* found = nullptr)
     return broken;
 }
 
+CollabCheck finishedCheck(const QString& eventId, const QString& result)
+{
+    CollabCheck check;
+    check.eventId = eventId;
+    check.result = result;
+    check.checkedStartUtc = isoUtc(-1000);
+    check.checkedEndUtc = isoUtc(1000);
+    check.validFrames = 60;
+    check.limitSigma = 4.0;
+    check.peakSigma = 6.0;
+    check.controlMaxSigma = 2.0;
+    return check;
+}
+
 CollabReport flashReport(const QString& observationId, const QString& utc, double lat, double lon)
 {
     CollabReport report;
@@ -185,7 +207,9 @@ struct Station
     QString pendingClip;  // What the session is still doing for one of them.
     std::function<void()> lastFlash;
     QList<CollabRecoveryRequest> checks;
+    QSet<QString> held; // Whose frames are kept.
     std::optional<EventClip> promoted;
+    bool monitoringEnded{false};
     std::unique_ptr<CollabDialog> dialog;
 
     explicit Station(const QString& folder = QStringLiteral("output"))
@@ -209,7 +233,13 @@ struct Station
         bridge.clipsBegun = [this] { return clips; };
         bridge.pendingClip = [this](uint64_t) { return pendingClip; };
         bridge.requestRecoveryCheck = [this](CollabRecoveryRequest request) { checks.append(request); return true; };
-        bridge.promoteClip = [this](EventClip clip, std::optional<LockedLunarSolve>) { promoted = std::move(clip); };
+        bridge.promoteClip = [this](EventClip clip, std::optional<LockedLunarSolve>) {
+            if (monitoringEnded) return false;
+            promoted = std::move(clip);
+            return true;
+        };
+        bridge.requestNoticeHold = [this](const QString& owner, auto, auto, double) { held.insert(owner); return true; };
+        bridge.cancelNoticeHold = [this](const QString& owner) { held.remove(owner); };
         dialog->setRecoveryBridge(std::move(bridge));
     }
     [[nodiscard]] QPushButton* button(const char* name) const { return dialog->findChild<QPushButton*>(QLatin1String(name)); }
@@ -233,7 +263,7 @@ struct Station
     }
     void report(const QString& utc, double lat, double lon)
     {
-        dialog->notifyImmediateFlashReport(utc, 33.0, 99.0, 3, lat, lon, 8.0, 11.4);
+        dialog->notifyImmediateFlashReport(utc, 33.0, 99.0, 3, lat, lon, 8.0, 11.4, 0);
     }
     // The clip is solved and saved, as the session tells the window.
     void finishClip(uint64_t number, const QString& utc, double lat, double lon)
@@ -312,6 +342,35 @@ private slots:
     void aFlashJustBeforeTheEndIsInTheReport_data();
     void aFlashJustBeforeTheEndIsInTheReport();
     void aCheckAndItsClipAreWaitedFor();
+};
+
+// Fix 3: a check belongs to one event, one group and one monitoring run.
+class PartnerCheckTests : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void init() { clearSettings(); }
+    void anEventIsReportedOrCheckedOnce();
+    void aCheckWaitsForAnOwnClip_data();
+    void aCheckWaitsForAnOwnClip();
+    void aLateResultIsDropped_data();
+    void aLateResultIsDropped();
+    void everyClipHasItsOwnNotice();
+    void aFlashReportedAtOnceIsNotReportedAgain();
+};
+
+// Stopping Monitoring while a partner's flash is checked, and what the real
+// window tells a group about its own flashes.
+class WindowCheckTests : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void init() { clearSettings(); }
+    void stopWaitsForACheck_data();
+    void stopWaitsForACheck();
+    void onlyTheRealFlashIsAnnounced();
 };
 
 // Every way in which a hosted watch ends.
@@ -401,12 +460,10 @@ void CollabReportTests::theReportSaysWhatThisStationDid()
     }
     if (result != QStringLiteral("none"))
     {
-        logger.recordCheckResult(event.eventId, result, 6.0, 4.0, 2.0);
-        CollabCheck check;
-        check.eventId = event.eventId;
+        CollabCheck check = finishedCheck(event.eventId, result);
+        logger.recordCheckResult(check);
         check.stationId = watch.stationId;
         check.siteGroup = QStringLiteral("athens");
-        check.result = result;
         event.checks.insert(watch.stationId, check);
     }
     watch.snapshot.events.append(event);
@@ -434,7 +491,7 @@ void CollabReportTests::aRecoveredClipBelongsToItsOwnEvent()
     // An own flash one second from the partner's faint one that a check found.
     logger.recordOutgoingReport(QStringLiteral("mine"), QStringLiteral("immediate_locked"), isoUtc(1000), true, 1.0, 1.0, 9.0);
     logger.recordReportAck(QStringLiteral("mine"), QStringLiteral("1"), false, {});
-    logger.recordCheckResult(QStringLiteral("2"), QStringLiteral("supporting_signal"), 6.0, 4.0, 2.0);
+    logger.recordCheckResult(finishedCheck(QStringLiteral("2"), QStringLiteral("supporting_signal")));
     logger.recordLocalClipSaved(recovered, isoUtc(), QStringLiteral("2"));
     logger.recordLocalClipSaved(own, isoUtc(1000));
 
@@ -686,6 +743,7 @@ void LastWorkTests::aCheckAndItsClipAreWaitedFor()
     QTest::qWait(700);
     QCOMPARE(ready.count(), 0);
     CollabRecoveryOutcome outcome;
+    outcome.checkId = station.checks.first().checkId;
     outcome.eventId = station.checks.first().eventId;
     outcome.result = QStringLiteral("supporting_signal");
     outcome.peakSigma = 6.0;
@@ -704,6 +762,375 @@ void LastWorkTests::aCheckAndItsClipAreWaitedFor()
     QCOMPARE(QFileInfo(row.value("clip_folder")).fileName(), QStringLiteral("recovered"));
     QTRY_VERIFY_WITH_TIMEOUT(!group.host.snapshot().events.first().checks.isEmpty(), 3000);
     partner.disconnectSession();
+}
+
+// A partner and this station in one group, both ready.
+struct SharedWatch
+{
+    RemoteGroup group;
+    CollabClient partner;
+    Station station;
+
+    bool open()
+    {
+        if (!group.open() || !joinPartner(partner, group.host, group.server.localUrl())
+            || !station.join(group.host, group.server.localUrl())) return false;
+        station.dialog->setRecoveryReadiness(true, true);
+        return station.dialog->observerClient()->role() == CollabRole::Recover;
+    }
+    ~SharedWatch() { partner.disconnectSession(); }
+
+    // The flash is old enough for the check to begin at once.
+    void partnerReports(const char* id, const QString& utc, double lat = 10.0, double lon = -10.0)
+    {
+        partner.postReport(flashReport(QLatin1String(id), utc, lat, lon));
+    }
+    CollabRecoveryOutcome found(const CollabRecoveryRequest& request) const
+    {
+        CollabRecoveryOutcome outcome;
+        outcome.checkId = request.checkId;
+        outcome.eventId = request.eventId;
+        outcome.result = QStringLiteral("supporting_signal");
+        outcome.peakSigma = 6.0;
+        outcome.promotedClip = EventClip{};
+        return outcome;
+    }
+    bool dropped(const char* reason) const
+    {
+        const QByteArray log = readFile(station.clientFile("client_session.jsonl"));
+        return log.contains("local_check_dropped") && log.contains(reason);
+    }
+    // What the server has of this station's checks.
+    int checksSent()
+    {
+        group.host.refreshSnapshot([] {});
+        QTest::qWait(400);
+        int count = 0;
+        for (const auto& event : group.host.snapshot().events) count += static_cast<int>(event.checks.size());
+        return count;
+    }
+};
+
+void PartnerCheckTests::anEventIsReportedOrCheckedOnce()
+{
+    SharedWatch watch;
+    QVERIFY(watch.open());
+    // Both saw the flash. The partner's report is here first, and ours is
+    // answered during the three seconds in which the check waits for frames.
+    const QString utc = isoUtc();
+    watch.partnerReports("p-1", utc);
+    auto* client = watch.station.dialog->observerClient();
+    QTRY_COMPARE_WITH_TIMEOUT(client->snapshot().events.size(), 1, 5000);
+    watch.station.report(utc, 10.0, -10.0);
+    QTRY_VERIFY_WITH_TIMEOUT(watch.dropped("own_report"), 5000);
+    QTest::qWait(3200);
+    QCOMPARE(watch.station.checks.size(), 0);
+    QCOMPARE(watch.checksSent(), 0);
+}
+
+void PartnerCheckTests::aCheckWaitsForAnOwnClip_data()
+{
+    QTest::addColumn<bool>("solved");
+    QTest::newRow("the clip is solved") << true;
+    QTest::newRow("the clip cannot be solved") << false;
+}
+
+void PartnerCheckTests::aCheckWaitsForAnOwnClip()
+{
+    QFETCH(bool, solved);
+    SharedWatch watch;
+    QVERIFY(watch.open());
+    Station& station = watch.station;
+    const QString utc = isoUtc(-5000);
+    // Detected before the lock, so the clip is still being solved.
+    station.clips = 1;
+    station.dialog->notifyLocalFlashCandidate(utc, 33.0, 1);
+    watch.partnerReports("p-1", utc);
+    QTRY_VERIFY_WITH_TIMEOUT(!station.dialog->observerClient()->snapshot().events.isEmpty(), 5000);
+    QTest::qWait(600);
+    QCOMPARE(station.checks.size(), 0);
+    QCOMPARE(station.held.size(), 1); // The frames are kept while it waits.
+
+    if (solved)
+    {
+        station.finishClip(1, utc, 10.0, -10.0);
+        QTRY_VERIFY_WITH_TIMEOUT(watch.dropped("own_report"), 5000);
+        QCOMPARE(station.checks.size(), 0);
+        QCOMPARE(station.held.size(), 0);
+    }
+    else
+    {
+        station.dialog->notifyLocalFlashClip(utc, 33.0, 99.0, 3, {}, {}, 8.0, 12.0, {}, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(station.checks.size(), 1, 2000);
+    }
+}
+
+void PartnerCheckTests::aLateResultIsDropped_data()
+{
+    QTest::addColumn<QString>("how");
+    for (const char* how : {"Monitoring ended", "the clip has no watch", "another group", "an own report"})
+        QTest::newRow(how) << QString::fromLatin1(how);
+}
+
+void PartnerCheckTests::aLateResultIsDropped()
+{
+    QFETCH(QString, how);
+    SharedWatch watch;
+    QVERIFY(watch.open());
+    Station& station = watch.station;
+    const QString utc = isoUtc(-5000);
+    watch.partnerReports("p-1", utc);
+    QTRY_COMPARE_WITH_TIMEOUT(station.checks.size(), 1, 5000);
+    const CollabRecoveryOutcome late = watch.found(station.checks.first());
+
+    if (how == "another group")
+    {
+        // Every group numbers its events from the same number.
+        station.dialog->finishWatchesNow();
+        station.button("collabClientDisconnectBtn")->click();
+        station.button("collabClientDisconnectBtn")->click();
+        QTRY_COMPARE_WITH_TIMEOUT(station.dialog->observerClient()->connectionState(), CollabConnectionState::Offline, 5000);
+        RemoteGroup second;
+        CollabClient partner;
+        QVERIFY(second.open());
+        QVERIFY(joinPartner(partner, second.host, second.server.localUrl()));
+        QVERIFY(station.join(second.host, second.server.localUrl()));
+        station.dialog->setRecoveryReadiness(true, true);
+        partner.postReport(flashReport(QStringLiteral("q-1"), isoUtc(-5000), 40.0, 40.0));
+        QTRY_COMPARE_WITH_TIMEOUT(station.checks.size(), 2, 5000);
+        QCOMPARE(station.checks.last().eventId, late.eventId);
+        station.dialog->onRecoveryCheckFinished(late);
+        QVERIFY(!station.promoted);
+        second.host.refreshSnapshot([] {});
+        QTest::qWait(500);
+        QVERIFY(second.host.snapshot().events.first().checks.isEmpty());
+        // The check of this group still counts.
+        station.dialog->onRecoveryCheckFinished(watch.found(station.checks.last()));
+        QVERIFY(station.promoted.has_value());
+        QTRY_VERIFY_WITH_TIMEOUT(!second.host.snapshot().events.first().checks.isEmpty(), 5000);
+        partner.disconnectSession();
+        return;
+    }
+    if (how == "Monitoring ended") station.dialog->setRecoveryReadiness(false, true);
+    if (how == "the clip has no watch") station.monitoringEnded = true;
+    if (how == "an own report")
+    {
+        station.report(utc, 10.0, -10.0);
+        QTRY_VERIFY_WITH_TIMEOUT(watch.group.host.snapshot().events.first().reports.size() == 2, 5000);
+        QTest::qWait(300);
+    }
+    station.dialog->onRecoveryCheckFinished(late);
+    QVERIFY(!station.promoted);
+    QVERIFY(watch.dropped(how == "an own report" ? "own_report" : "monitoring_ended"));
+    QCOMPARE(watch.checksSent(), 0);
+}
+
+void PartnerCheckTests::everyClipHasItsOwnNotice()
+{
+    SharedWatch watch;
+    QVERIFY(watch.open());
+    CollabDialog& dialog = *watch.station.dialog;
+    QSignalSpy announced(&watch.partner, &CollabClient::remoteNoticeReceived);
+    QSignalSpy cancelled(&watch.partner, &CollabClient::remoteNoticeCancelled);
+    watch.station.clips = 4;
+    // Two spots in clip 1, and three clips before the first of them is solved.
+    dialog.notifyLocalFlashCandidate(isoUtc(-9000), 33.0, 1);
+    dialog.notifyLocalFlashCandidate(isoUtc(-8900), 33.0, 1);
+    const QString second = isoUtc(-6000);
+    dialog.notifyLocalFlashCandidate(second, 33.0, 2);
+    dialog.notifyLocalFlashCandidate(isoUtc(-3000), 33.0, 3);
+    QTRY_COMPARE_WITH_TIMEOUT(announced.count(), 3, 5000);
+    // The notices go out side by side, so they can arrive in another order.
+    std::map<QString, QString> byTime;
+    for (const auto& call : announced)
+        byTime.emplace(call.at(0).value<CollabNotice>().captureUtc, call.at(0).value<CollabNotice>().observationId);
+    const auto id = [&byTime](int i) { return std::next(byTime.begin(), i)->second; };
+
+    // Clip 3 cannot be solved, clip 2 is solved, and clip 1 is not saved.
+    dialog.notifyLocalFlashClip(isoUtc(-3000), 33.0, 99.0, 3, {}, {}, 8.0, 12.0, {}, 3);
+    QTRY_COMPARE_WITH_TIMEOUT(cancelled.count(), 1, 5000);
+    QCOMPARE(cancelled.last().at(1).toString(), id(2));
+    watch.station.finishClip(2, second, 10.0, -10.0);
+    QTRY_COMPARE_WITH_TIMEOUT(watch.partner.snapshot().events.size(), 1, 5000);
+    QCOMPARE(watch.partner.snapshot().events.first().reports.first().observationId, id(1));
+    QCOMPARE(cancelled.count(), 1);
+    dialog.notifyLocalClipFinished({}, isoUtc(-9000), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(cancelled.count(), 2, 5000);
+    QCOMPARE(cancelled.last().at(1).toString(), id(0));
+}
+
+void PartnerCheckTests::aFlashReportedAtOnceIsNotReportedAgain()
+{
+    SharedWatch watch;
+    QVERIFY(watch.open());
+    Station& station = watch.station;
+    station.clips = 2;
+    const QString utc = isoUtc(-3000);
+    station.dialog->notifyImmediateFlashReport(utc, 33.0, 99.0, 3, 10.0, -10.0, 8.0, 11.4, 1);
+    station.finishClip(1, utc, 10.0, -10.0);
+    // Detected before the lock, and written with it.
+    station.finishClip(2, isoUtc(-500), 40.0, 40.0);
+    QTRY_COMPARE_WITH_TIMEOUT(watch.partner.snapshot().events.size(), 2, 5000);
+    QTest::qWait(500);
+    for (const auto& event : watch.partner.snapshot().events) QCOMPARE(event.reports.size(), 1);
+}
+
+// Draws a grey field with noise. The flash is a spot of three frames.
+bool drawRecording(const QString& path, int frames, int flashFrame, int frameMs)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadWrite)) return false;
+    std::mt19937 random(95);
+    std::normal_distribution<double> noise(0, 1.5);
+    Frame frame;
+    frame.width = 160;
+    frame.height = 120;
+    frame.data.resize(160 * 120);
+    frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::seconds{1700000000};
+    QString error;
+    SerWriter writer(file);
+    for (int i = 0; i < frames; ++i)
+    {
+        const bool flash = i >= flashFrame && i < flashFrame + 3;
+        for (int y = 0; y < 120; ++y)
+            for (int x = 0; x < 160; ++x)
+            {
+                double value = 60 + noise(random);
+                if (flash) value += 150 * std::exp(-0.5 * ((x - 40) * (x - 40) + (y - 40) * (y - 40)) / 2.5);
+                frame.data[static_cast<size_t>(y) * 160 + x] = static_cast<uint8_t>(std::clamp(std::round(value), 0.0, 255.0));
+            }
+        if (i == 0 && !writer.start(frame, "TEST: drawn flash", error)) return false;
+        if (!writer.append(frame, error)) return false;
+        frame.timestamp += std::chrono::milliseconds{frameMs};
+        ++frame.frameIndex;
+    }
+    return writer.finish(error);
+}
+
+// The real window, as an observer of a group on another PC.
+struct ObservingWindow
+{
+    QTemporaryDir directory;
+    RemoteGroup group;
+    CollabClient partner;
+    std::unique_ptr<MainWindow> window;
+    CollabDialog* dialog{nullptr};
+
+    template <typename T> T* child(const char* name) const { return window->findChild<T*>(QLatin1String(name)); }
+    bool open(int frames, int flashFrame, int frameMs)
+    {
+        const QString recording = directory.filePath(QStringLiteral("flash.ser"));
+        if (!drawRecording(recording, frames, flashFrame, frameMs)) return false;
+        window = std::make_unique<MainWindow>(nullptr, directory.filePath(QStringLiteral("out")));
+        window->setTestingTools(true);
+        window->show();
+        window->selectRecording(recording);
+        if (!QTest::qWaitFor([&] { return child<QLabel>("fileLabel")->text().contains(QStringLiteral(" frames, ")); }, 5000)) return false;
+        if (!group.open() || !joinPartner(partner, group.host, group.server.localUrl())) return false;
+        child<QAction>("collabAction")->trigger();
+        dialog = window->findChild<CollabDialog*>();
+        dialog->findChild<QLineEdit*>(QStringLiteral("collabClientUrl"))->setText(group.server.localUrl());
+        dialog->findChild<QLineEdit*>(QStringLiteral("collabClientInvite"))->setText(inviteFor(group.host, QStringLiteral("local")));
+        dialog->findChild<QPushButton*>(QStringLiteral("collabClientJoinBtn"))->click();
+        if (!approveJoins(group.host, [this] { return dialog->acceptsNewDetections() && dialog->observerClient()->isLive(); })) return false;
+        child<QPushButton>("startButton")->click();
+        if (!QTest::qWaitFor([&] { return child<QPushButton>("monitoringButton")->isEnabled(); }, 5000)) return false;
+        child<QPushButton>("monitoringButton")->click();
+        return QTest::qWaitFor([&] { return monitoring(); }, 5000);
+    }
+    [[nodiscard]] bool monitoring() const { return child<QPushButton>("monitoringButton")->text().startsWith(QStringLiteral("Stop")); }
+    ~ObservingWindow() { partner.disconnectSession(); }
+};
+
+void WindowCheckTests::stopWaitsForACheck_data()
+{
+    QTest::addColumn<QString>("how");
+    for (const char* how : {"the check finishes", "Stop now", "the position does not come"})
+        QTest::newRow(how) << QString::fromLatin1(how);
+}
+
+void WindowCheckTests::stopWaitsForACheck()
+{
+    QFETCH(QString, how);
+    ObservingWindow observer;
+    QVERIFY(observer.open(200, 5000, 500));
+    CollabDialog& dialog = *observer.dialog;
+    // The search itself is replaced, so that the test decides when it ends.
+    QList<CollabRecoveryRequest> checks;
+    CollabRecoveryBridge bridge;
+    QString kept;
+    bridge.requestNoticeHold = [&kept](const QString& owner, auto, auto, double) { kept = owner; return true; };
+    bridge.requestRecoveryCheck = [&checks](CollabRecoveryRequest request) { checks.append(request); return true; };
+    dialog.setRecoveryBridge(std::move(bridge));
+
+    // A flash without a position yet. The drawn field cannot be locked, and the
+    // window says so with every frame, so the notice must arrive between two frames.
+    const QString utc = isoUtc(-3000);
+    QSignalSpy announced(dialog.observerClient(), &CollabClient::remoteNoticeReceived);
+    QString id;
+    for (int attempt = 1; attempt <= 10 && kept.isEmpty(); ++attempt)
+    {
+        id = QStringLiteral("p-%1").arg(attempt);
+        dialog.setRecoveryReadiness(true, true);
+        observer.partner.postNotice(id, utc, 33.0, 50.0, 120);
+        QTRY_COMPARE_WITH_TIMEOUT(announced.count(), attempt, 5000);
+    }
+    QVERIFY(kept.endsWith(id));
+    if (how == "the position does not come") dialog.setFinishLimit(std::chrono::milliseconds{1500});
+    observer.child<QPushButton>("monitoringButton")->click();
+    auto* progress = observer.child<QProgressDialog>("partnerCheckProgress");
+    QVERIFY(progress && progress->isVisible());
+    QVERIFY(progress->labelText().startsWith(QStringLiteral("Finishing a partner's check")));
+    QTest::qWait(500);
+    QVERIFY(observer.monitoring());
+
+    if (how == "the check finishes")
+    {
+        observer.partner.postReport(flashReport(id, utc, 10.0, -10.0));
+        QTRY_COMPARE_WITH_TIMEOUT(checks.size(), 1, 5000);
+        QTest::qWait(300);
+        QVERIFY(observer.monitoring());
+        CollabRecoveryOutcome outcome;
+        outcome.checkId = checks.first().checkId;
+        outcome.eventId = checks.first().eventId;
+        outcome.result = QStringLiteral("checked_negative");
+        dialog.onRecoveryCheckFinished(outcome);
+    }
+    else if (how == "Stop now") progress->findChild<QPushButton*>()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!observer.monitoring(), 3000);
+    QVERIFY(!progress->isVisible());
+    if (how == "the check finishes")
+        QTRY_VERIFY_WITH_TIMEOUT(!observer.group.host.snapshot().events.first().checks.isEmpty(), 5000);
+    // A progress dialog shows itself four seconds after it was made, unless
+    // it was reset.
+    QTest::qWait(4200);
+    QVERIFY(!progress->isVisible());
+}
+
+void WindowCheckTests::onlyTheRealFlashIsAnnounced()
+{
+    // Without a lock a detection sends a notice. The detector needs up to
+    // fifteen seconds before its first one.
+    ObservingWindow observer;
+    QVERIFY(observer.open(800, 660, 33));
+    QSignalSpy announced(&observer.partner, &CollabClient::remoteNoticeReceived);
+    QTest::qWait(16000);
+    auto* preview = observer.window->findChild<PreviewWidget*>(QStringLiteral("previewWidget"));
+    QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, preview->rect().center());
+    observer.child<QDoubleSpinBox>("blipAmplitudeSpinBox")->setValue(150);
+    observer.child<QPushButton>("injectBlipButton")->click();
+    const auto clips = [&observer] {
+        int count = 0;
+        for (QDirIterator it(observer.directory.path(), {QStringLiteral("event.txt")}, QDir::Files, QDirIterator::Subdirectories); it.hasNext(); it.next())
+            ++count;
+        return count;
+    };
+    // The test flash was detected and has a clip, and the group heard nothing.
+    QTRY_COMPARE_WITH_TIMEOUT(clips(), 1, 5000);
+    QCOMPARE(announced.count(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(announced.count(), 1, 8000);
+    QTRY_COMPARE_WITH_TIMEOUT(clips(), 2, 6000);
+    QCOMPARE(announced.count(), 1);
 }
 
 void HostWatchEndTests::theHostsWatchEndsOnce_data()
@@ -943,7 +1370,9 @@ int main(int argc, char** argv)
     ObserverWatchEndTests observer;
     LastWorkTests lastWork;
     HostWatchEndTests host;
-    parts.insert(parts.end(), {{"observer", &observer}, {"last_work", &lastWork}, {"host", &host}});
+    PartnerCheckTests checks;
+    WindowCheckTests window;
+    parts.insert(parts.end(), {{"observer", &observer}, {"last_work", &lastWork}, {"host", &host}, {"checks", &checks}, {"window", &window}});
 #endif
     QStringList arguments = app.arguments();
     const QByteArray wanted = arguments.value(1).toLatin1();

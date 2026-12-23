@@ -190,7 +190,7 @@ bool Session::requestCollabRecoveryCheck(CollabRecoveryRequest req)
     return true;
 }
 
-void Session::promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLunarSolve> lockedSolve)
+bool Session::promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLunarSolve> lockedSolve)
 {
     if (clip.stream.camera.empty() && clip.stream.source.empty())
     {
@@ -200,7 +200,13 @@ void Session::promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLuna
         if (clip.clockRecord.empty()) clip.clockRecord = clockRecord_;
     }
     clip.runId = runId_.load();
+    clip.captureSettings = captureSettings_; // Among them Disk reserve.
+    // closeWatch forgets the folder under this lock before it queues the
+    // report, so the clip comes before the report or is refused.
+    std::lock_guard lock(lastWatchMutex_);
+    if (activeWatchFolder_.isEmpty()) return false;
     writer_.submit(std::move(clip), std::move(lockedSolve));
+    return true;
 }
 
 CollabHoldStoreStatus Session::collabHoldStatus() const
@@ -255,11 +261,11 @@ void Session::openWatch(QString preparedFolder)
         watchFolder_ = std::move(preparedFolder);
         ++runId_;
     }
+    writer_.setOutputRoot(watchFolder_, true);
     {
         std::lock_guard lock(lastWatchMutex_);
         activeWatchFolder_ = watchFolder_;
     }
-    writer_.setOutputRoot(watchFolder_, true);
     watchIntervalOpen_ = true;
     watchStart_ = std::chrono::steady_clock::now();
     processing_.reset();
@@ -1776,8 +1782,8 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     if (notifications_.candidatesDetected && !capture_.detectionCandidates().empty())
     {
         auto detected = capture_.detectionCandidates();
-        post([cb = notifications_.candidatesDetected, detected = std::move(detected)]() mutable {
-            cb(std::move(detected));
+        post([cb = notifications_.candidatesDetected, detected = std::move(detected), clip = capture_.clipsBegun()]() mutable {
+            cb(std::move(detected), clip);
         });
     }
     // Feature-26: auto-tune measures after the live detector learned from the frame.

@@ -2659,6 +2659,8 @@ private slots:
         tp.stabilizationDy = -0.25;
         clip.triggers.push_back(tp);
 
+        clip.number = 7;
+
         LockedLunarSolve locked;
         locked.view.valid = true;
         locked.view.solved = true;
@@ -2687,6 +2689,60 @@ private slots:
         const QString html = QString::fromUtf8(htmlFile.readAll());
         QVERIFY2(html.contains("\"local_solve_status\":\"solved\""), "Expected solved status in flash-1.html");
         QVERIFY2(html.contains("\"path\":\"local-locked\""), "Expected local-locked path in flash-1.html");
+
+        // The clip's outcome is ready at once, with the position from the lock.
+        const FlashSolveOutcome& outcome = pending.outcome;
+        QVERIFY(outcome.solved);
+        QCOMPARE(outcome.clipNumber, uint64_t{7});
+        QCOMPARE(outcome.captureUtc, std::optional(tp.triggerTime));
+
+        // SkySolver's limits are lower than the local solver's, so its lock is
+        // good with a confidence that a local one would not be. Without the
+        // solver's own name the clip would be solved, and reported, again.
+        LockedLunarSolve weak = locked;
+        weak.view.confidence = 0.20;
+        weak.view.verdict = QStringLiteral("verified");
+        QVERIFY(!isAcceptableLunarSolution(weak.view));
+        weak.view.path = QStringLiteral("cascade");
+        QVERIFY(isAcceptableLunarSolution(weak.view));
+        PendingFlashSolve withWeak;
+        QTemporaryDir weakDir;
+        QVERIFY(!writeFlashPhotometry(QDir(weakDir.path()), clip, nullptr, &withWeak, nullptr, &weak).isEmpty());
+        QVERIFY(withWeak.htmlPaths.isEmpty());
+        QVERIFY(withWeak.outcome.solved);
+        QFile weakFile(QDir(weakDir.path()).filePath("flash-1.html"));
+        QVERIFY(weakFile.open(QIODevice::ReadOnly));
+        const QByteArray weakHtml = weakFile.readAll();
+        QVERIFY(weakHtml.contains("\"path\":\"skysolver-locked\""));
+        QVERIFY(weakHtml.contains("\"service\":\"SkySolver\""));
+
+        // A group is told about the first real flash of the clip.
+        const auto outcomeOf = [&](std::vector<ClipTrigger> triggers) {
+            clip.triggers = std::move(triggers);
+            QTemporaryDir dir;
+            PendingFlashSolve result;
+            (void)writeFlashPhotometry(QDir(dir.path()), clip, nullptr, &result, nullptr, &locked);
+            return result.outcome;
+        };
+        ClipTrigger drawn = tp;
+        drawn.testFlash = true;
+        drawn.triggerFrameIndex = 3;
+        drawn.triggerTime = clip.frames[3]->timestamp;
+        drawn.peakX = 60;
+        ClipTrigger continued = drawn;
+        continued.testFlash = false;
+        continued.continuesPreviousClip = true;
+        for (const ClipTrigger& other : {drawn, continued})
+        {
+            QVERIFY(!outcomeOf({other}).solved);
+            for (const auto& both : {std::vector{other, tp}, std::vector{tp, other}})
+            {
+                const FlashSolveOutcome real = outcomeOf(both);
+                QVERIFY(real.solved);
+                QCOMPARE(real.captureUtc, std::optional(tp.triggerTime));
+                QCOMPARE(real.longitudeDeg, outcome.longitudeDeg);
+            }
+        }
     }
 
     void benchmarkRealEarthshineSessions()

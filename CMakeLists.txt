@@ -309,7 +309,7 @@ add_library(selenewatch_ui STATIC
     src/ui/release_checker.h src/ui/release_checker.cpp
     src/ui/remote_status_dialog.h src/ui/remote_status_dialog.cpp src/ui/mainwindow_remote.cpp
     src/ui/collab_moon_map.h src/ui/collab_moon_map.cpp
-    src/ui/collab_dialog.h src/ui/collab_dialog.cpp src/ui/collab_dialog_watch_end.cpp
+    src/ui/collab_dialog.h src/ui/collab_dialog.cpp src/ui/collab_dialog_checks.cpp src/ui/collab_dialog_watch_end.cpp
     src/ui/acknowledgements_dialog.h src/ui/acknowledgements_dialog.cpp
     src/ui/widgets/elided_label.h src/ui/widgets/elided_label.cpp src/ui/widgets/flow_layout.h src/ui/widgets/flow_layout.cpp
     src/ui/widgets/collapsible_section.h src/ui/widgets/collapsible_section.cpp
@@ -666,7 +666,7 @@ endif()
 selenewatch_compile_options(SeleneWatchCollabEndTests)
 set(COLLAB_END_PARTS report)
 if(SELENEWATCH_GO)
-    list(APPEND COLLAB_END_PARTS observer last_work host)
+    list(APPEND COLLAB_END_PARTS observer last_work host checks window)
 endif()
 foreach(part IN LISTS COLLAB_END_PARTS)
     add_test(NAME collab_end_${part} COMMAND SeleneWatchCollabEndTests ${part} -o -,tap)

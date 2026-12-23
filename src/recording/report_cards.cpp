@@ -333,6 +333,8 @@ QString neighbourReading(const QJsonObject& n)
 QString lunarPositionNote(const QJsonObject& solve)
 {
     const QString status = solve.value("local_solve_status").toString();
+    if (status == "solved" && !solve.value("local_solve").toObject().value("is_local").toBool(true))
+        return "Position from the coordinates locked with SkySolver. The worksheet gives the place on the Moon; check its crater labels.";
     if (status == "solved")
         return "Offline match against the NASA LRO maps. The worksheet gives the place on the Moon; check its crater labels.";
     const QString note = solve.value("local_solve_note").toString();

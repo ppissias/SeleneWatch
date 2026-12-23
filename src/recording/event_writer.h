@@ -264,6 +264,7 @@ private:
 
     // Optional post-clip offline lunar solver thread so plate solving never delays evidence writing.
     void enqueueFlashSolve(PendingFlashSolve job);
+    void deliverFlashOutcome(FlashSolveOutcome outcome);
     void runFlashSolver(std::stop_token stopToken);
     mutable std::mutex flashSolveMutex_;
     std::condition_variable flashSolveCv_;

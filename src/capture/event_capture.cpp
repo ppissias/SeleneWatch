@@ -231,6 +231,7 @@ ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, const
     trigger.timestampKnown = frame.timestampKnown;
     trigger.intervalTime = frame.intervalTime();
     trigger.fallbackTiming = frame.fallbackTiming;
+    trigger.testFlash = measured.testFlash;
     trigger.settings = measured.settings;
     trigger.flash = measured.flash;
     trigger.motionOnly = measured.motionOnly;

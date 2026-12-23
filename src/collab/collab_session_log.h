@@ -135,8 +135,7 @@ public:
     // event. Any other clip goes to the nearest report within 2.5 s that has none.
     void recordLocalClipSaved(const QString& clipFolder, const QString& captureUtcIso, const QString& eventId = {});
     // What this station's own recovery check found, whether or not it could be sent.
-    void recordCheckResult(const QString& eventId, const QString& result,
-        double peakSigma, double limitSigma, double controlMaxSigma);
+    void recordCheckResult(const CollabCheck& check);
     // Where an event falls in this station's image. Asked again while unknown;
     // an answer is never changed.
     using FieldOf = std::function<CollabFieldAnswer(const QString& eventUtc, double lonDeg, double latDeg)>;

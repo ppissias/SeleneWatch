@@ -633,7 +633,7 @@ function renderSolveSummary(){
     addKvRow(tbl,"Trigger lunar coordinates",posText,!plateSolve.trigger_registered || plateSolve.undated_estimate===true);
     if(plateSolve.undated_estimate===true)
         addKvRow(tbl,"Coordinate accuracy","Estimated — capture UTC unknown; "+librationText(plateSolve),true);
-    else if(plateSolve.is_local===false)
+    else if(plateSolve.is_local===false && plateSolve.path!=="skysolver-locked")
         addKvRow(tbl,"Coordinate accuracy","Online service (timing provenance not reported by service)");
     addKvRow(tbl,"Nearest named feature",plateSolve.nearest_feature||"Unavailable");
     const scaleText=plateSolve.native_scale_km_px!=null
@@ -767,7 +767,7 @@ function initSolveSection(){
         const coord=trig.registered?unprojectFromImage(ls.view,trig.x,trig.y):null;
         const near=coord?nearestLandmark(coord.lon,coord.lat):null;
         plateSolve={
-            service:ls.service||"local-offline (NASA LRO/LOLA)",is_local:true,
+            service:ls.service||"local-offline (NASA LRO/LOLA)",is_local:ls.is_local!==false,
             variant:ls.variant||"clahe",solved:!!ls.solved,verdict:ls.verdict||"verified",path:ls.path||"local",
             undated_estimate:!!ls.undated_estimate,libration_fitted:!!ls.libration_fitted,
             accuracy:ls.undated_estimate?"estimated (no UTC; "+librationText({libration_fitted:!!ls.libration_fitted,view:ls.view})+")":"dated (ephemeris libration)",
@@ -785,7 +785,7 @@ function initSolveSection(){
         const unregMsg=data.trigger_frame_present===false
             ?"lunar disk matched, but trigger frame is missing from clip (coordinates unavailable)"
             :"lunar disk matched, but trigger frame could not be registered to clip stack (coordinates unavailable)";
-        text("solveStatus","Solved offline (NASA LRO/LOLA): "+(!plateSolve.trigger_registered
+        text("solveStatus",(plateSolve.is_local?"Solved offline (NASA LRO/LOLA): ":"Position from the coordinates locked with SkySolver: ")+(!plateSolve.trigger_registered
             ?unregMsg
             :(plateSolve.trigger_lat_deg!=null
                 ?fmtLat(plateSolve.trigger_lat_deg)+", "+fmtLon(plateSolve.trigger_lon_deg)+(plateSolve.nearest_feature?" near "+plateSolve.nearest_feature:"")

@@ -9,7 +9,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Moon pointing remains open. |
 | Known issues | [Feature-27 — Sensitivity trace and capture status](#feature-27--sensitivity-trace-and-capture-status) | Explain the peak trace and distinguish automatic clips from continuous recording. |
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
-| Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed and not started. Measure `M1` and `M3` before changing them. |
+| Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1, 2, 3, 4 and 6 are done, with `H8a`, `H9a`, `H9d` and `L6a`. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed; review the specification and its open decisions. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
@@ -511,12 +511,13 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 #### Fix 3 — A check must belong to one event, one group and one watch
 
-*`H7e`, `C3` (late results), `M4a`.*
+*`H7e`, `C3` (late results), `M4a`.* **Status: implemented on 23 December 2026.** See [what was built](#what-was-built-for-fixes-3-4-and-6).
 
 - **Decisions of the maintainer, 23 December 2026.**
   - The fixes for `H7e` and `M4a` are agreed, with a wait of at most 60 s for our own report.
   - **Early notices stay.** They are essential to this feature: a smaller telescope keeps its frames and later searches them at a known place and time, and so can support a flash that its own detection would never have reported. A proposal to remove notices, and one to skip a check instead of waiting, were rejected.
-  - For `C3` the maintainer proposes that **Stop monitoring**, a new run and a change of group wait until a running search has finished. The details are still being discussed.
+  - For `C3`, **Stop monitoring**, a new run and a change of group wait until the search has finished. Stop shows **Finishing a partner's check…**, and Monitoring continues, so that a clip lands in the right watch and report. It also waits for a flash that a partner has announced but not yet placed. The wait is at most 60 s, and **Stop now** ends it.
+  - Stops that cannot wait (the camera disconnects, the recording ends, a planned end parks the mount, or **Stop now**) have one small guard: if the monitoring run or the group has ended, the late result is dropped with a line in the log.
 
 - **When it happens.**
   - `H7e`: two stations see the same flash, and the partner's report arrives before the server has answered ours. This is the main purpose of Watch together, so expect it. Rarely, the observer changes group while a check is waiting.
@@ -545,7 +546,7 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 #### Fix 4 — Recovery results and clips must be correct
 
-*`H4`, `H12`, `M5a` (clip facts), `M7a` (check facts), `C3` (disk reserve). Agreed by the maintainer on 23 December 2026, with the additions below.*
+*`H4`, `H12`, `M5a` (clip facts), `M7a` (check facts), `C3` (disk reserve). Agreed by the maintainer on 23 December 2026, with the additions below.* **Status: implemented on 23 December 2026.** See [what was built](#what-was-built-for-fixes-3-4-and-6).
 
 - **When it happens.**
   - `H12`: with every supporting check.
@@ -625,7 +626,7 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 
 #### Fix 6 — Test flashes must stay local
 
-*`H11`. Agreed by the maintainer on 23 December 2026.*
+*`H11`. Agreed by the maintainer on 23 December 2026.* **Status: implemented on 23 December 2026.** See [what was built](#what-was-built-for-fixes-3-4-and-6).
 
 - **When it happens.** **Testing tools** are switched on (they are off by default), the station is connected with automatic sharing, and the observer uses **Inject blip** during Monitoring to check sensitivity.
 - **What happens.** Partners receive the test flash as an ordinary report and start checking it. A test spot in a recovery search can also be returned as a supporting signal.
@@ -634,6 +635,21 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 - **After the fix.** An observer can test sensitivity during a real watch without misleading anyone.
 - **Test.** A test flash with and without locked coordinates, then a clean flash in the same watch. Only the clean one is sent.
 - **Code.** `mainwindow.cpp:5239–5265, 5500–5580`, `flash_photometry.cpp:326–334`, `collab_recovery_checker.cpp:149–161, 386–439`, `core/frame.h:134–137`.
+
+#### What was built for fixes 3, 4 and 6
+
+*23 December 2026.*
+
+- **One check for each event** (`collab_dialog_checks.cpp`). A timer looks ten times a second at the checks that wait. Before a search starts, and again before its result is sent, SeleneWatch looks whether it has reported or checked the event or a linked one. While its own report for that moment is on its way, the check waits, and its frames are kept on disk.
+- **Stop monitoring** waits as decided above. Every check has a number of its own, so a result of an earlier group is recognised although event numbers begin again. The session accepts a recovered clip only while the watch folder is open, under the same lock that closes it.
+- **One notice for each clip.** The detection carries the number of its clip. The clip's result, solved or not, ends exactly that notice.
+- **One result for each own clip.** The writer now says for every clip whether it has a position, also when it was not solved. A flash detected before the lock whose clip was written with the lock used to be lost, and is now reported. The continuation of a long flash in the next clip is not reported again.
+- **What a check says** comes from the search itself. "Nothing above the noise" and "not measured" are different, on screen and in the reports.
+- **Dropped frames** are the larger of the gaps in the frame numbers and the camera's own count, because some cameras show the same loss in both.
+- **SkySolver locks** keep their name and their own limits. The position in a clip's worksheet says when it comes from SkySolver.
+- **Test flashes** are marked from the frame to the detection, the clip and the disk copy. A whole test source, such as a replayed recording or a manufacturer's test camera, can still be used to try Watch together; only flashes that are drawn in are blocked. A replayed recording read back from the disk copy is no longer marked TEST by mistake.
+- **Tests.** `collab_end_checks` and `collab_end_window` cover the cases above with a real server, the second one with the real window. `collab`, `session_record` and `lunar_atlas` cover the search, the disk copy, Disk reserve and the locks. Each protection was switched off once, and the matching test failed. The wait of 60 s is shortened in the tests. No camera, mount or second PC was used.
+- **Still open.** The search radius allows a fixed 4 km for our own position, whatever our image scale. With a coarse scale, our own reports state a larger uncertainty than that. The minimum of 4 pixels covers our own part, but not the partner's as well. A larger radius tests more places and so needs a stronger signal, so this is for the maintainer to decide.
 
 #### Fix 7 — Hosting must work on a local network and stop cleanly
 
@@ -780,7 +796,7 @@ Two notes for later. Use separate output folders when testing with two SeleneWat
 ### Order of work
 
 1. **Reports:** fixes 1 and 2, with `H8a` and `H9d`. *Done on 23 December 2026.*
-2. **Checks and test flashes:** fixes 3, 4 and 6, with `L6a`, `H9a` and the rest of `M7a`.
+2. **Checks and test flashes:** fixes 3, 4 and 6, with `L6a`, `H9a` and the rest of `M7a`. *Done on 23 December 2026.*
 3. **Recover's frame store:** fixes 5 and 10 together, with `H7d`.
 4. **Hosting:** fix 7, with `H8c`, `H8d-coloc`, `H8e` and `L7a`.
 5. **Polar alignment:** fix 8, with `H2`.

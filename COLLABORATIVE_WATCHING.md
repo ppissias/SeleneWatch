@@ -129,7 +129,7 @@ Active only in **Recover** mode while Monitoring **Moon Flashes** with **Determi
 - **Zero-copy 10 s live RAM ring:** Holds recent `FramePtr` references paired with cumulative stabilization shift `(cumDx, cumDy)` and `stabGen` so fresh immediate reports (after the post-window wait) can be checked directly in RAM with zero disk spill.
 - **Lossless raw disk spills:** Incoming notices spill **unmodified raw frames** to `<output>/collab_cache/hold-<n>/`:
   - `hold.ser` — untouched lossless frames (`SerWriter`),
-  - `hold_frames.txt` — per-frame index, collaborative UTC, cumulative drift `(cum_dx, cum_dy)`, stabilization state, and source UTC/flags,
+  - `hold_frames.txt` — per-frame index, collaborative UTC, cumulative drift `(cum_dx, cum_dy)`, stabilization state, source UTC/flags, test marks, and the camera's dropped-frame count,
   - `hold_solve.json` — locked `LunarView`, base sensor drift, and `stab_gen`.
 - **Interval merging & rollover:** Overlapping notices with matching `stab_gen` merge into one open scratch hold, extending `startUtc`/`endUtc` up to a **15 s** maximum span before rolling over to a new hold file.
 - **Ref-counted leases & cleanup:**
@@ -141,11 +141,17 @@ Active only in **Recover** mode while Monitoring **Moon Flashes** with **Determi
 
 When a partner `report` arrives on a ready `Recover` station:
 
-1. **Duplicate suppression (Rule 2):** Skip if this station already reported or checked `event_id` or any event in `related_event_ids`.
+1. **Duplicate suppression (Rules 2 and 3):** Skip if this station already reported or checked `event_id` or any event in `related_event_ids`. This is looked at again just before the search and before its result is sent. While a report of this station from within 2 s of the flash is unanswered, or a clip from then is being solved, the check waits, at most **60 s**, and its frames are kept on disk.
 2. **Post-window wait (Rule 7):** Defer fresh immediate reports until `capture_utc + halfWin + controlSpan (1.5 s) + 0.5 s` so symmetric post-event frames finish arriving.
 3. **Best-coverage frame lookup:** Prefer the 10 s live RAM ring (zero disk I/O), then the best-covering `collab_cache/` hold.
 4. **Search half-window (`halfWin`):** Configurable **Window ±** (`0.5–2.0 s`, default **1.0 s**); narrows automatically to **±0.25 s** when both stations report calibrated timing.
 5. **Lunar-aligned inverse-mapped photometry:** Projects `(lon, lat)` into each frame using `(cumDx - baseDx, cumDy - baseDy)`. Builds per-pixel median and robust `1.4826 × MAD` noise from **control frames only** (never smoothing the raw target frames).
+
+Frames with a test flash (**Inject blip**, or drawn by a synthetic scene) are left out of the search and of the quiet frames. If one falls inside the search, a flash that was not found is `inconclusive` (`test_flash_in_window`) instead of `checked_negative`.
+
+A check belongs to one group watch and one monitoring run. When either ends, waiting checks and late results are dropped, and `client_session.jsonl` gets a `local_check_dropped` line with the reason. **Stop monitoring** therefore waits for running checks and announced flashes, at most 60 s.
+
+The result says what was really done: the times of the first and last frame searched, the radius after the limit of 20 pixels, this station's exposure, the frames searched and dropped, and `offset_km`, the measured distance between the reported place and the spot found. A measured value of 0 is sent. When nothing could be searched, only the reason is sent.
 
 A **`supporting_signal`** check must pass all four guards:
 
@@ -154,7 +160,7 @@ A **`supporting_signal`** check must pass all four guards:
 3. **Off-time control windows:** Runs the identical scorer across all control frames (`control_max_sigma`). If `control_max_sigma >= limit_sigma` (for example boiling seeing or passing cloud), returns **`inconclusive` (`elevated_control_noise`)**. Otherwise requires `peak_sigma >= 1.3 × max(1.5, control_max_sigma)`.
 4. **Fixed-sensor-pixel drift guard:** When cumulative drift across the hold is `>= 2.0 px`, verifies the candidate sensor pixel is not elevated (`>= 3.0σ`) above its 5×5 surrounding ring in `>= 50%` of control frames; rejects persistent hot pixels as `checked_negative` (`fixed_sensor_pixel_rejected`).
 
-Qualifying `supporting_signal` checks promote the unmodified raw frames around the peak into `<output>/events/moon/session-<UTC>/clips/` with `collab_origin: recovery event_id=<id> station=<st>` recorded in `event.txt`.
+Qualifying `supporting_signal` checks promote the unmodified raw frames around the peak into `<output>/events/moon/session-<UTC>/clips/` with `collab_origin: recovery event_id=<id> station=<st>` recorded in `event.txt`. Such a clip follows the settings of its watch, including **Disk reserve**. It never leads to a report of its own, because it is not a second observation.
 
 ### 5.4 Playback and Test Video Sources
 
@@ -233,5 +239,5 @@ A report that was written before everything had finished says what is missing. *
 - **Automated suites:**
   - `collab_server` (`go test -count=1 ./...`): 7 golden conformance vectors, stale-notice rate-limit isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export, and test-node hold merging / span cap / cancel / overlap cleanup tests.
   - `collab` (`SeleneWatchCollabTests`): JSON codecs and Rule 4 self-check exclusion, live server host/client workflow, live test-node fleet + Moon map across all 3 UI themes, Option-A immediate flash report confirmation, end-to-end Host/Client logging + nightly report + partner feedback verification (zero leaked bearer tokens), and `diskHoldAndRecoveryCheckPipeline()` covering raw `hold.ser` round-trip, drifting faint Gaussian flash recovery, quiet `checked_negative`, 1-pixel cosmic-ray rejection, fixed-sensor hot-pixel rejection, notice merging/immediate cancel deletion, and unlocked refusal.
-  - `collab_end_*` (`SeleneWatchCollabEndTests`): every way in which a watch can end for an observer, a host and a host who also observes, with a real server; flashes, checks and clips that finish just before, during and after the wait; failed saves; what each check result means in the report; and links in folders with an apostrophe.
+  - `collab_end_*` (`SeleneWatchCollabEndTests`): every way in which a watch can end for an observer, a host and a host who also observes, with a real server; flashes, checks and clips that finish just before, during and after the wait; failed saves; what each check result means in the report; links in folders with an apostrophe; checks that wait for an own report or belong to another group or run (`collab_end_checks`); and, with the real window, **Stop monitoring** during a check and a test flash followed by a drawn flash in a recording (`collab_end_window`).
 - **Not yet tested:** A real multi-observer night with separate telescopes running over the internet.

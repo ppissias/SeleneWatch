@@ -2,6 +2,7 @@
 
 #include "core/frame_intensity.h"
 #include "detection/flash_spot_fit.h"
+#include "display/lunar_atlas.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QTimeZone>
@@ -13,6 +14,9 @@
 #include <vector>
 
 namespace {
+
+// A pixel this far above the noise is worth fitting a spot to.
+constexpr double kBrightPixelSigma = 2.5;
 
 QString isoUtc(std::chrono::system_clock::time_point tp)
 {
@@ -105,10 +109,10 @@ CollabRecoveryOutcome evaluateCollabRecovery(
     const CollabRecoveryRequest& req, const CollabAcquiredFrames& acquired)
 {
     CollabRecoveryOutcome out;
+    out.checkId = req.checkId;
     out.eventId = req.eventId;
-    out.exposureMs = std::max(1.0, req.exposureMs);
+    out.exposureMs = acquired.stream.liveExposureSeconds * 1000.0;
     out.apertureMm = req.apertureMm;
-    out.positionErrorKm = std::max(2.0, req.positionErrorKm);
     out.sourceLabel = acquired.sourceLabel;
 
     if (!acquired.ok || acquired.frames.size() < 6 || !acquired.lockedSolve.view.valid)
@@ -124,15 +128,13 @@ CollabRecoveryOutcome evaluateCollabRecovery(
     const double halfWinSec = bothCalibrated
         ? std::min(std::clamp(req.configuredHalfWinSec, 0.25, 2.0), 0.25)
         : std::clamp(req.configuredHalfWinSec, 0.5, 2.0);
-    out.checkedStartUtc = isoUtc(req.captureUtc - std::chrono::milliseconds{static_cast<qint64>(std::llround(halfWinSec * 1000.0))});
-    out.checkedEndUtc = isoUtc(req.captureUtc + std::chrono::milliseconds{static_cast<qint64>(std::llround(halfWinSec * 1000.0))});
 
     const LunarView& view = acquired.lockedSolve.view;
     const double baseDx = acquired.lockedSolve.baseSensorDx;
     const double baseDy = acquired.lockedSolve.baseSensorDy;
     const double searchRadiusKm = std::clamp(req.positionErrorKm + 4.0, 6.0, 35.0);
-    out.searchRadiusKm = searchRadiusKm;
-    const int rPx = std::clamp(static_cast<int>(std::ceil(searchRadiusKm / std::max(0.2, view.scaleKmPerPx))), 4, 20);
+    const double kmPerPx = std::max(0.2, view.scaleKmPerPx);
+    const int rPx = std::clamp(static_cast<int>(std::ceil(searchRadiusKm / kmPerPx)), 4, 20);
     const int roiR = rPx + kFlashSpotRadius + 2;
     const int gridSide = 2 * roiR + 1;
 
@@ -144,7 +146,10 @@ CollabRecoveryOutcome evaluateCollabRecovery(
     double minDy = std::numeric_limits<double>::max();
     double maxDy = -std::numeric_limits<double>::max();
     int droppedInTarget = 0;
+    bool testFlashInTarget = false;
     std::optional<uint64_t> prevTargetFrameIdx;
+    std::optional<uint64_t> cameraDropsBefore; // The camera counts from the start of the stream.
+    uint64_t cameraDrops = 0;
 
     for (size_t i = 0; i < acquired.frames.size(); ++i)
     {
@@ -173,14 +178,22 @@ CollabRecoveryOutcome evaluateCollabRecovery(
         maxDy = std::max(maxDy, m.cumDy);
 
         const double dtSec = std::chrono::duration<double>(m.collabUtc - req.captureUtc).count();
-        if (std::abs(dtSec) <= halfWinSec)
+        const bool inTarget = std::abs(dtSec) <= halfWinSec;
+        const bool testFlash = hasTestFlash(*m.frame); // Never evidence, for or against.
+        if (inTarget)
         {
-            targetIdx.push_back(i);
+            testFlashInTarget |= testFlash;
+            if (!testFlash) targetIdx.push_back(i);
             if (prevTargetFrameIdx && m.frame->frameIndex > *prevTargetFrameIdx + 1)
                 droppedInTarget += static_cast<int>(m.frame->frameIndex - *prevTargetFrameIdx - 1);
             prevTargetFrameIdx = m.frame->frameIndex;
+            if (const auto drops = m.frame->sourceDroppedFrames)
+            {
+                if (!cameraDropsBefore) cameraDropsBefore = drops;
+                cameraDrops = std::max(cameraDrops, *drops - std::min(*drops, *cameraDropsBefore));
+            }
         }
-        else
+        else if (!testFlash)
         {
             controlIdx.push_back(i);
         }
@@ -200,12 +213,16 @@ CollabRecoveryOutcome evaluateCollabRecovery(
             return out;
         }
         out.result = QStringLiteral("unable_to_check");
-        out.reason = QStringLiteral("insufficient_frames");
+        out.reason = testFlashInTarget ? QStringLiteral("test_flash_in_window") : QStringLiteral("insufficient_frames");
         return out;
     }
 
+    out.checkedStartUtc = isoUtc(acquired.frames[targetIdx.front()].collabUtc);
+    out.checkedEndUtc = isoUtc(acquired.frames[targetIdx.back()].collabUtc);
+    out.searchRadiusKm = rPx * kmPerPx; // After the limits in pixels.
     out.validFrames = static_cast<int>(targetIdx.size());
-    out.droppedFramesInWindow = droppedInTarget;
+    // Some cameras also leave a gap in the frame numbers for the same drops.
+    out.droppedFramesInWindow = std::max(droppedInTarget, static_cast<int>(cameraDrops));
 
     // Build lunar-aligned background median & robust MAD sigma map from control frames ONLY.
     const size_t gridCount = static_cast<size_t>(gridSide) * gridSide;
@@ -275,7 +292,7 @@ CollabRecoveryOutcome evaluateCollabRecovery(
                 const double cgy = (ny - p.y()) + roiR;
                 const double cBg = sampleGridBilinear(bgGrid, gridSide, cgx, cgy);
                 const double cSig = std::max(noiseFloor, sampleGridBilinear(sigmaGrid, gridSide, cgx, cgy));
-                if ((frameIntensity(f, nx, ny) - cBg) / cSig < 2.5) continue;
+                if ((frameIntensity(f, nx, ny) - cBg) / cSig < kBrightPixelSigma) continue;
 
                 for (int sy = -kFlashSpotRadius; sy <= kFlashSpotRadius; ++sy)
                 {
@@ -343,7 +360,9 @@ CollabRecoveryOutcome evaluateCollabRecovery(
 
     if (bestScore < out.limitSigma || bestScore < 1.3 * std::max(1.5, controlMax))
     {
-        out.result = QStringLiteral("checked_negative");
+        // The flash could be on a frame that was left out for its test flash.
+        out.result = testFlashInTarget ? QStringLiteral("inconclusive") : QStringLiteral("checked_negative");
+        if (testFlashInTarget) out.reason = QStringLiteral("test_flash_in_window");
         return out;
     }
 
@@ -387,6 +406,8 @@ CollabRecoveryOutcome evaluateCollabRecovery(
     const auto& peakMeta = acquired.frames[bestFrameIdx];
     out.result = QStringLiteral("supporting_signal");
     out.peakUtc = isoUtc(peakMeta.collabUtc);
+    if (const auto found = view.unproject(bestX, bestY, peakMeta.cumDx - baseDx, peakMeta.cumDy - baseDy))
+        out.offsetKm = lunarSurfaceDistanceKm(req.longitudeDeg, req.latitudeDeg, found->lonDeg, found->latDeg);
 
     EventClip clip;
     clip.captureSettings.target = Target::Moon;
@@ -411,6 +432,28 @@ CollabRecoveryOutcome evaluateCollabRecovery(
         for (const auto& m : acquired.frames)
             if (m.frame) clip.frames.push_back(m.frame);
     }
+    for (const auto& frame : clip.frames)
+    {
+        clip.payloadBytes += frame->data.capacity();
+        if (frame->frameIndex < peakMeta.frame->frameIndex) ++clip.framesBefore;
+        else if (frame->frameIndex > peakMeta.frame->frameIndex) ++clip.framesAfter;
+    }
+
+    // How bright the spot is, against the median and noise of the quiet frames.
+    double peakAdu = 0.0;
+    int brightPixels = 0;
+    for (int dy = -kFlashSpotRadius; dy <= kFlashSpotRadius; ++dy)
+    {
+        for (int dx = -kFlashSpotRadius; dx <= kFlashSpotRadius; ++dx)
+        {
+            const QPointF& p = *proj[bestFrameIdx];
+            const double gx = (bestX + dx - p.x()) + roiR;
+            const double gy = (bestY + dy - p.y()) + roiR;
+            const double excess = frameIntensity(*peakMeta.frame, bestX + dx, bestY + dy) - sampleGridBilinear(bgGrid, gridSide, gx, gy);
+            peakAdu = std::max(peakAdu, excess);
+            if (excess >= kBrightPixelSigma * sampleGridBilinear(sigmaGrid, gridSide, gx, gy)) ++brightPixels;
+        }
+    }
 
     ClipTrigger trig;
     trig.kind = TriggerKind::Automatic;
@@ -420,6 +463,9 @@ CollabRecoveryOutcome evaluateCollabRecovery(
     trig.triggerTime = peakMeta.frame->timestamp;
     trig.timestampKnown = peakMeta.frame->timestampKnown;
     trig.fallbackTiming = peakMeta.frame->fallbackTiming;
+    trig.intervalTime = peakMeta.frame->intervalTime();
+    trig.peakAdu = peakAdu;
+    trig.brightPixelCount = std::max(1, brightPixels);
     trig.peakSigma = bestScore;
     trig.noiseFloor = noiseFloor;
     trig.peakX = bestX;

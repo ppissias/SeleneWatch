@@ -500,6 +500,9 @@ CollabAcquiredFrames CollabHoldStore::readHoldFromDisk(
         bool timestampKnown{true};
         bool replayed{false};
         bool fallbackTiming{false};
+        bool testFlash{false};
+        bool testSource{false};
+        std::optional<uint64_t> sourceDroppedFrames;
     };
     std::map<int, SidecarRow> rows;
     QFile metaFile(QDir(dirPath).filePath(QStringLiteral("hold_frames.txt")));
@@ -511,7 +514,7 @@ CollabAcquiredFrames CollabHoldStore::readHoldFromDisk(
             const QString line = in.readLine().trimmed();
             if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
             const QStringList parts = line.split(QLatin1Char(','));
-            if (parts.size() < 6) continue;
+            if (parts.size() < 13) continue;
             const int idx = parts[0].toInt();
             SidecarRow r;
             r.frameIndex = static_cast<uint64_t>(parts[1].toULongLong());
@@ -519,13 +522,13 @@ CollabAcquiredFrames CollabHoldStore::readHoldFromDisk(
             r.cumDx = parts[3].toDouble();
             r.cumDy = parts[4].toDouble();
             r.stabState = static_cast<StabilizationState>(parts[5].toInt());
-            if (parts.size() >= 10)
-            {
-                r.sourceUtcMs = parts[6].toLongLong();
-                r.timestampKnown = (parts[7].toInt() != 0);
-                r.replayed = (parts[8].toInt() != 0);
-                r.fallbackTiming = (parts[9].toInt() != 0);
-            }
+            r.sourceUtcMs = parts[6].toLongLong();
+            r.timestampKnown = (parts[7].toInt() != 0);
+            r.replayed = (parts[8].toInt() != 0);
+            r.fallbackTiming = (parts[9].toInt() != 0);
+            r.testFlash = (parts[10].toInt() != 0);
+            r.testSource = (parts[11].toInt() != 0);
+            if (!parts[12].isEmpty()) r.sourceDroppedFrames = parts[12].toULongLong();
             rows[idx] = r;
         }
     }
@@ -563,6 +566,11 @@ CollabAcquiredFrames CollabHoldStore::readHoldFromDisk(
             f->timestampKnown = it->second.timestampKnown;
             f->replayed = it->second.replayed;
             f->fallbackTiming = it->second.fallbackTiming;
+            // The SER header marks a whole file as test data, also when it is
+            // only a replay. The rows say which frames really are.
+            f->syntheticFlash = it->second.testFlash;
+            f->testSource = it->second.testSource;
+            f->sourceDroppedFrames = it->second.sourceDroppedFrames;
             if (it->second.sourceUtcMs != 0)
                 f->timestamp = fromEpochMs(it->second.sourceUtcMs);
             else
@@ -716,7 +724,7 @@ void CollabHoldStore::workerLoop(std::stop_token stop)
                 {
                     w->ser = std::make_unique<SerWriter>(w->serFile);
                     QTextStream metaOut(&w->metaFile);
-                    metaOut << "# idx,frame_index,collab_utc_ms,cum_dx,cum_dy,stab_state,source_utc_ms,ts_known,replayed,fallback_timing\n";
+                    metaOut << "# idx,frame_index,collab_utc_ms,cum_dx,cum_dy,stab_state,source_utc_ms,ts_known,replayed,fallback_timing,test_flash,test_source,source_dropped\n";
                     metaOut.flush();
                 }
                 QFile solveFile(QDir(job.dirPath).filePath(QStringLiteral("hold_solve.json")));
@@ -755,7 +763,11 @@ void CollabHoldStore::workerLoop(std::stop_token stop)
                                 << toEpochMs(job.meta.frame->timestamp) << ','
                                 << (job.meta.frame->timestampKnown ? 1 : 0) << ','
                                 << (job.meta.frame->replayed ? 1 : 0) << ','
-                                << (job.meta.frame->fallbackTiming ? 1 : 0) << '\n';
+                                << (job.meta.frame->fallbackTiming ? 1 : 0) << ','
+                                << (hasTestFlash(*job.meta.frame) ? 1 : 0) << ','
+                                << (job.meta.frame->testSource ? 1 : 0) << ',';
+                        if (job.meta.frame->sourceDroppedFrames) metaOut << *job.meta.frame->sourceDroppedFrames;
+                        metaOut << '\n';
                         metaOut.flush();
                         std::lock_guard lock(mutex_);
                         if (auto h = holds_.value(job.holdId))

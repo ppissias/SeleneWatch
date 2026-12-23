@@ -91,6 +91,7 @@ struct DetectionSummary
     std::chrono::system_clock::time_point time{};
     bool timestampKnown{true};
     bool fallbackTiming{false};
+    bool testFlash{false}; // hasTestFlash() of the frame.
     double noiseFloor{0.5};
     double peakSigma{0};
     double peakAdu{0};

@@ -131,9 +131,18 @@ using FramePtr = std::shared_ptr<const Frame>;
     return frame.format != PixelFormat::RGB888 && frame.bayer != BayerPattern::None;
 }
 
+// A flash was drawn into this frame, by Inject blip or by a synthetic scene.
+// It is never sent to a group and never counts as evidence for a partner. A
+// recording or camera that is a test as a whole can still be used to try
+// Watch together, so testSource is not part of this.
+[[nodiscard]] inline bool hasTestFlash(const Frame& frame)
+{
+    return frame.syntheticFlash || frame.blip.has_value();
+}
+
 [[nodiscard]] inline bool isTestFrame(const Frame& frame)
 {
-    return frame.testSource || frame.syntheticFlash || frame.blip.has_value();
+    return frame.testSource || hasTestFlash(frame);
 }
 
 [[nodiscard]] constexpr int frameMaxCode(PixelFormat format, int bits)

@@ -47,6 +47,12 @@ QString csvEsc(const QString& s)
     return s;
 }
 
+QString searchedOrNothing(const CollabCheck& check)
+{
+    const QString searched = checkSearchText(check);
+    return searched.isEmpty() ? QStringLiteral("nothing") : searched;
+}
+
 QString fileHref(const QString& path)
 {
     if (path.isEmpty()) return {};
@@ -647,19 +653,14 @@ void CollabSessionLogger::recordLocalClipSaved(const QString& clipFolder, const 
     if (linked) (void)writeEvidenceIndex();
 }
 
-void CollabSessionLogger::recordCheckResult(const QString& eventId, const QString& result,
-    double peakSigma, double limitSigma, double controlMaxSigma)
+void CollabSessionLogger::recordCheckResult(const CollabCheck& check)
 {
-    if (!active_ || eventId.isEmpty()) return;
-    CollabLocalEvidenceLink& link = eventLink(eventId);
-    if (!isReported(link)) link.myContribution = result;
-    appendRecord(QStringLiteral("local_check_finished"), QJsonObject{
-        {QStringLiteral("event_id"), eventId},
-        {QStringLiteral("result"), result},
-        {QStringLiteral("peak_sigma"), peakSigma},
-        {QStringLiteral("limit_sigma"), limitSigma},
-        {QStringLiteral("control_max_sigma"), controlMaxSigma},
-    });
+    if (!active_ || check.eventId.isEmpty()) return;
+    CollabLocalEvidenceLink& link = eventLink(check.eventId);
+    if (!isReported(link)) link.myContribution = check.result;
+    QJsonObject record = buildCollabCheckJson(check);
+    record.remove(QStringLiteral("type"));
+    appendRecord(QStringLiteral("local_check_finished"), record);
     (void)writeEvidenceIndex();
 }
 
@@ -856,11 +857,13 @@ QString CollabSessionLogger::writeHostReport(const CollabWatchRecord& watch, QSt
         for (const auto& c : ev.checks)
         {
             const bool eff = !repStations.contains(c.stationId);
-            obsCsv += QStringLiteral("%1,check,%2,%3,%4,,%5,,,,,,,,%6,%7,%8\n")
-                .arg(csvEsc(ev.eventId), csvEsc(c.stationId), csvEsc(c.nickname), csvEsc(c.siteGroup),
-                     csvEsc(c.measuredUtc.isEmpty() ? c.captureUtc : c.measuredUtc))
-                .arg(c.peakSigma, 0, 'f', 2)
-                .arg(csvEsc(c.result), eff ? QStringLiteral("yes") : QStringLiteral("no"))
+            obsCsv += QStringLiteral("%1,check,%2,%3,%4,,%5,,%6,,%7,,,,%8,%9,%10\n")
+                .arg(csvEsc(ev.eventId), csvEsc(c.stationId), csvEsc(c.nickname), csvEsc(c.siteGroup), csvEsc(c.timeUtc()),
+                     c.exposureMs > 0.0 ? QString::number(c.exposureMs, 'f', 1) : QString(),
+                     c.validFrames > 0 ? QString::number(c.validFrames) : QString(),
+                     c.peakSigma ? QString::number(*c.peakSigma, 'f', 2) : QString(),
+                     csvEsc(c.result))
+                .arg(eff ? QStringLiteral("yes") : QStringLiteral("no"))
                 .toUtf8();
         }
     }
@@ -968,13 +971,14 @@ QString CollabSessionLogger::writeHostReport(const CollabWatchRecord& watch, QSt
             html += QStringLiteral("</table>");
             if (!ev.checks.isEmpty())
             {
-                html += QStringLiteral("<table><tr><th>Station</th><th>Site</th><th>Check Result</th><th>Peak σ</th><th>Limit σ</th><th>Control Max σ</th><th>Effective</th></tr>");
+                html += QStringLiteral("<table><tr><th>Station</th><th>Site</th><th>Check Result</th><th>Measured</th><th>Searched</th><th>Effective</th></tr>");
                 for (const auto& c : ev.checks)
                 {
                     const bool eff = !repStations.contains(c.stationId);
-                    html += QStringLiteral("<tr><td>%1 (%2)</td><td>%3</td><td>%4</td><td>%5σ</td><td>%6σ</td><td>%7σ</td><td>%8</td></tr>")
-                        .arg(htmlEsc(c.nickname), htmlEsc(c.stationId), htmlEsc(c.siteGroup), htmlEsc(c.result))
-                        .arg(c.peakSigma, 0, 'f', 1).arg(c.limitSigma, 0, 'f', 1).arg(c.controlMaxSigma, 0, 'f', 1)
+                    html += QStringLiteral("<tr><td>%1 (%2)</td><td>%3</td><td>%4</td><td>%5</td><td>%6</td><td>%7</td></tr>")
+                        .arg(htmlEsc(c.nickname), htmlEsc(c.stationId), htmlEsc(c.siteGroup),
+                             htmlEsc(c.reason.isEmpty() ? c.result : c.result + QStringLiteral(" · ") + c.reason),
+                             htmlEsc(checkMeasurementText(c)), htmlEsc(searchedOrNothing(c)))
                         .arg(eff ? QStringLiteral("Yes") : QStringLiteral("No (self-check)"));
                 }
                 html += QStringLiteral("</table>");
@@ -1116,7 +1120,8 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
         for (const auto& r : partners.reports)
             feedback.append(QStringLiteral("report:%1(%2,%3s)").arg(r.nickname, r.siteGroup).arg(r.peakSigma, 0, 'f', 1));
         for (const auto& c : partners.checks)
-            feedback.append(QStringLiteral("check:%1=%2(%3s)").arg(c.nickname, c.result).arg(c.peakSigma, 0, 'f', 1));
+            feedback.append(QStringLiteral("check:%1=%2(%3)").arg(c.nickname, c.result,
+                c.peakSigma ? QString::number(*c.peakSigma, 'f', 1) + QLatin1Char('s') : QStringLiteral("not measured")));
         const auto pixel = fieldAnswer(l).pixel;
         const QStringList cells{
             l.eventId, bucket, tier, l.captureUtc,
@@ -1296,7 +1301,7 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
             }
             else
             {
-                html += QStringLiteral("<table><tr><th>Partner</th><th>Site</th><th>Feedback Type</th><th>Timing / Δt</th><th>Offset / Detail</th><th>Peak σ (Limit / Ctrl)</th></tr>");
+                html += QStringLiteral("<table><tr><th>Partner</th><th>Site</th><th>Feedback Type</th><th>Timing / Δt</th><th>Offset / Detail</th><th>Measured</th></tr>");
                 for (const auto& r : partners.reports)
                 {
                     const QDateTime rDt = parseIsoUtc(r.captureUtc);
@@ -1317,15 +1322,12 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
                 {
                     const auto* mem = snap.findMember(c.stationId);
                     const QString apStr = (mem && mem->apertureMm > 0) ? QStringLiteral(" (%1 mm)").arg(mem->apertureMm) : QString();
-                    const QString detail = c.reason.isEmpty() ? QStringLiteral("recovery check") : c.reason;
-                    html += QStringLiteral("<tr><td>%1%2</td><td>%3</td><td><code>%4</code></td><td class='mono'>%5</td><td>%6</td><td>%7σ (lim %8σ · ctrl %9σ)</td></tr>")
+                    QString detail = QStringLiteral("Searched: ") + searchedOrNothing(c);
+                    if (!c.reason.isEmpty()) detail = c.reason + QStringLiteral(" · ") + detail;
+                    html += QStringLiteral("<tr><td>%1%2</td><td>%3</td><td><code>%4</code></td><td class='mono'>%5</td><td>%6</td><td>%7</td></tr>")
                         .arg(htmlEsc(c.nickname), htmlEsc(apStr), htmlEsc(c.siteGroup),
-                             htmlEsc(c.result),
-                             htmlEsc(c.measuredUtc.isEmpty() ? c.captureUtc : c.measuredUtc),
-                             htmlEsc(detail))
-                        .arg(c.peakSigma, 0, 'f', 1)
-                        .arg(c.limitSigma, 0, 'f', 1)
-                        .arg(c.controlMaxSigma, 0, 'f', 1);
+                             htmlEsc(c.result), htmlEsc(c.timeUtc()),
+                             htmlEsc(detail), htmlEsc(checkMeasurementText(c)));
                 }
                 html += QStringLiteral("</table>");
             }

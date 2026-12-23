@@ -579,7 +579,7 @@ QString EventWriter::pendingClip(uint64_t lastClip) const
         return QStringLiteral("saving a flash clip");
     if ((flashSolveActive_ && included(activeSolveClip_))
         || std::any_of(flashSolveQueue_.begin(), flashSolveQueue_.end(),
-            [&](const PendingFlashSolve& job) { return included(job.clipNumber); }))
+            [&](const PendingFlashSolve& job) { return included(job.outcome.clipNumber); }))
         return QStringLiteral("finding the lunar position of a saved flash clip");
     return {};
 }
@@ -619,14 +619,14 @@ void EventWriter::enqueueFlashSolve(PendingFlashSolve job)
 {
     if (job.htmlPaths.isEmpty())
         return;
-    std::vector<QStringList> evictedHtml;
+    std::vector<PendingFlashSolve> evicted;
     bool ended = false;
     {
         std::lock_guard lock(flashSolveMutex_);
         ended = flashSolveEnded_;
         if (ended)
         {
-            evictedHtml.push_back(job.htmlPaths);
+            evicted.push_back(std::move(job));
         }
         else
         {
@@ -636,7 +636,7 @@ void EventWriter::enqueueFlashSolve(PendingFlashSolve job)
             constexpr size_t kMaxPendingFlashSolves = 4;
             while (flashSolveQueue_.size() >= kMaxPendingFlashSolves)
             {
-                evictedHtml.push_back(std::move(flashSolveQueue_.front().htmlPaths));
+                evicted.push_back(std::move(flashSolveQueue_.front()));
                 flashSolveQueue_.pop_front();
             }
             flashSolveQueue_.push_back(std::move(job));
@@ -646,17 +646,35 @@ void EventWriter::enqueueFlashSolve(PendingFlashSolve job)
             }
         }
     }
-    if (!evictedHtml.empty())
+    if (!evicted.empty())
     {
         const QString status = ended ? QStringLiteral("cancelled") : QStringLiteral("skipped_queue_full");
         const QString note = ended
             ? QStringLiteral("Offline lunar solve was cancelled when SeleneWatch closed.")
             : QStringLiteral("Skipped during a clip burst to keep evidence writing responsive.");
-        for (const QStringList& paths : evictedHtml)
-            (void)updateFlashSolveStatus(paths, status, note);
+        for (const PendingFlashSolve& skipped : evicted)
+        {
+            (void)updateFlashSolveStatus(skipped.htmlPaths, status, note);
+            if (!ended) deliverFlashOutcome(skipped.outcome);
+        }
     }
     if (!ended)
         flashSolveCv_.notify_one();
+}
+
+void EventWriter::deliverFlashOutcome(FlashSolveOutcome outcome)
+{
+    // A clip without a number was recovered for a partner's flash. It is not an
+    // observation of this station's own, so nothing is reported.
+    if (outcome.clipNumber == 0 || !context_) return;
+    FlashSolveFinished finished;
+    {
+        std::lock_guard lock(flashSolveMutex_);
+        finished = flashSolveFinished_;
+    }
+    if (!finished) return;
+    QMetaObject::invokeMethod(context_, [finished = std::move(finished), outcome = std::move(outcome)] { finished(outcome); },
+        Qt::QueuedConnection);
 }
 
 void EventWriter::runFlashSolver(std::stop_token stopToken)
@@ -665,7 +683,6 @@ void EventWriter::runFlashSolver(std::stop_token stopToken)
     {
         PendingFlashSolve job;
         std::shared_ptr<LocalLunarSolver> solver;
-        FlashSolveFinished doneCb;
         {
             std::unique_lock lock(flashSolveMutex_);
             flashSolveCv_.wait(lock, [&] {
@@ -676,9 +693,8 @@ void EventWriter::runFlashSolver(std::stop_token stopToken)
             job = std::move(flashSolveQueue_.front());
             flashSolveQueue_.pop_front();
             solver = localLunarSolver_;
-            doneCb = flashSolveFinished_;
             flashSolveActive_ = true;
-            activeSolveClip_ = job.clipNumber;
+            activeSolveClip_ = job.outcome.clipNumber;
         }
         struct ActiveGuard
         {
@@ -700,12 +716,7 @@ void EventWriter::runFlashSolver(std::stop_token stopToken)
             job.options.expectedGeneration = flashSolveGen_.load(std::memory_order_acquire);
             FlashSolveOutcome outcome;
             (void)applyOfflineFlashSolve(job, *solver, &outcome);
-            if (doneCb && context_)
-            {
-                QMetaObject::invokeMethod(context_, [cb = std::move(doneCb), outcome = std::move(outcome)]() mutable {
-                    cb(outcome);
-                }, Qt::QueuedConnection);
-            }
+            deliverFlashOutcome(std::move(outcome));
         }
     }
 }
@@ -1449,13 +1460,13 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
     QString lockedCoordNote;
     const QString photometryNote = writeFlashPhotometry(dir, clip, nullptr, &pendingFlashSolve, &flashSupport,
         lockedSolve, &lockedCoordNote);
-    if (!pendingFlashSolve.htmlPaths.isEmpty())
+    if (!pendingFlashSolve.htmlPaths.isEmpty() && flashSolveEnabled_.load(std::memory_order_acquire))
+        enqueueFlashSolve(std::move(pendingFlashSolve));
+    else
     {
-        if (flashSolveEnabled_.load(std::memory_order_acquire))
-            enqueueFlashSolve(std::move(pendingFlashSolve));
-        else
-            (void)updateFlashSolveStatus(pendingFlashSolve.htmlPaths, QStringLiteral("disabled"),
-                QStringLiteral("Offline lunar plate solve disabled (--no-lunar-solve)."));
+        (void)updateFlashSolveStatus(pendingFlashSolve.htmlPaths, QStringLiteral("disabled"),
+            QStringLiteral("Offline lunar plate solve disabled (--no-lunar-solve)."));
+        deliverFlashOutcome(std::move(pendingFlashSolve.outcome));
     }
     group = groupName(description.group);
     groupFacts = description.facts;

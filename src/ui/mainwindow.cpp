@@ -221,8 +221,8 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     Session::Notifications notifications;
     notifications.previewReady = [this] { showLatestFrame(); };
     notifications.candidateStarted = [this] { onCandidateStarted(); };
-    notifications.candidatesDetected = [this](std::vector<DetectionSummary> detected) {
-        onFlashCandidatesDetected(detected);
+    notifications.candidatesDetected = [this](std::vector<DetectionSummary> detected, uint64_t clip) {
+        onFlashCandidatesDetected(detected, clip);
     };
     notifications.flashSolveFinished = [this](const FlashSolveOutcome& outcome) {
         onFlashSolveFinished(outcome);
@@ -2353,7 +2353,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         for (QWidget* w : std::initializer_list<QWidget*>{
                  measureWindow_, manualDialog_, tipsDialog_, acknowledgementsDialog_,
                  aboutDialog_, captureStorageDialog_, remoteDialog_, collabDialog_, closingProgress_,
-                 collabClosingProgress_})
+                 collabClosingProgress_, partnerCheckProgress_})
         {
             if (w) w->close();
         }
@@ -3178,7 +3178,7 @@ void MainWindow::openCollabDialog()
             return session_->requestCollabRecoveryCheck(std::move(req));
         };
         bridge.promoteClip = [this](EventClip clip, std::optional<LockedLunarSolve> lockedSolve) {
-            session_->promoteCollabRecoveryClip(std::move(clip), std::move(lockedSolve));
+            return session_->promoteCollabRecoveryClip(std::move(clip), std::move(lockedSolve));
         };
         bridge.holdStatus = [this]() {
             return session_->collabHoldStatus();
@@ -3207,6 +3207,15 @@ void MainWindow::openCollabDialog()
             if (collabClosingProgress_) collabClosingProgress_->setLabelText(text);
         });
         connect(collabDialog_, &CollabDialog::watchesEnded, this, &MainWindow::closeAfterCollabWatch);
+        connect(collabDialog_, &CollabDialog::checksFinished, this, [this] {
+            if (partnerCheckProgress_)
+            {
+                partnerCheckProgress_->reset(); // Or its own timer shows it again.
+                partnerCheckProgress_->hide();
+            }
+            const auto stop = std::exchange(stopAfterPartnerChecks_, {});
+            if (stop && session_->mode() == Session::Mode::Monitoring) stop();
+        });
     }
     collabDialog_->refreshTheme(currentUiTheme());
     collabDialog_->show();
@@ -5041,7 +5050,34 @@ void MainWindow::onStopClicked()
     // Feature-32: the observer's stop leaves the mount as it is.
     sessionRun_.reset();
     endNote_.clear();
-    finishStream();
+    stopAfterPartnerChecks([this] { finishStream(); });
+}
+
+// A partner's flash is searched for in the frames of this run, and what is
+// found belongs in this run's report, so the observer's stop waits for it. A
+// lost camera, the end of a recording and a planned end do not wait.
+void MainWindow::stopAfterPartnerChecks(std::function<void()> stop)
+{
+    if (session_->mode() != Session::Mode::Monitoring || !collabDialog_ || !collabDialog_->finishChecks())
+    {
+        stop();
+        return;
+    }
+    stopAfterPartnerChecks_ = std::move(stop);
+    if (!partnerCheckProgress_)
+    {
+        partnerCheckProgress_ = new QProgressDialog("Finishing a partner's check…\nMonitoring stops when it is done, at most a minute from now.",
+            "Stop now", 0, 0, this);
+        partnerCheckProgress_->setObjectName("partnerCheckProgress");
+        partnerCheckProgress_->setWindowTitle("Stopping Monitoring");
+        partnerCheckProgress_->setWindowModality(Qt::WindowModal);
+        partnerCheckProgress_->setAutoClose(false);
+        partnerCheckProgress_->setAutoReset(false);
+        partnerCheckProgress_->setMinimumDuration(0);
+        connect(partnerCheckProgress_, &QProgressDialog::canceled, collabDialog_, &CollabDialog::finishChecksNow);
+    }
+    partnerCheckProgress_->show();
+    partnerCheckProgress_->raise();
 }
 
 void MainWindow::onMonitoringClicked()
@@ -5066,9 +5102,17 @@ void MainWindow::onMonitoringClicked()
         if (session_->isRunning()) beginSessionRun(false);
         return;
     }
-    if (session_->requestMonitoring(!monitoring))
+    if (monitoring)
     {
-        if (!monitoring) beginSessionRun(false);
+        stopAfterPartnerChecks([this] {
+            (void)session_->requestMonitoring(false);
+            updateControls(); updateStatusLabel();
+        });
+        return;
+    }
+    if (session_->requestMonitoring(true))
+    {
+        beginSessionRun(false);
         updateControls(); updateStatusLabel();
     }
 }
@@ -5580,36 +5624,43 @@ void MainWindow::onCandidateStarted()
     ++remoteCounts_.candidates;
     updateCandidateReadout();
     showMessage(QString("Candidate %1 detected").arg(candidates_));
-    // When pre-solved ("before solve") lunar coordinates are locked, Option A sends
-    // the full solved report immediately after the brief flash episode finishes (~0.1-0.5 s),
-    // so skip the separate early notice.
-    if (watch_ == Watch::MoonFlashes && !flashesLockedSolve_ && collabDialog_ && collabDialog_->acceptsNewDetections())
-    {
-        const QString utc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
-        const double expMs = session_->streamInfo().liveExposureSeconds > 0
-            ? session_->streamInfo().liveExposureSeconds * 1000.0 : 33.0;
-        collabDialog_->notifyLocalFlashCandidate(utc, expMs);
-    }
 }
 
-void MainWindow::onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected)
+QString MainWindow::collabCaptureUtc(std::optional<std::chrono::system_clock::time_point> capture) const
+{
+    const bool playback = !activeCamera() || (latestFrame_ && (latestFrame_->replayed || !latestFrame_->timestampKnown));
+    const QDateTime utc = playback || !capture ? QDateTime::currentDateTimeUtc() : utcDateTime(*capture);
+    return utc.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
+}
+
+void MainWindow::onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected, uint64_t clip)
 {
     if (detected.empty()) return;
     if (watch_ != Watch::MoonFlashes || session_->mode() != Session::Mode::Monitoring) return;
-    if (!flashesLockedSolve_ || !collabDialog_ || !collabDialog_->acceptsNewDetections()) return;
+    if (!collabDialog_ || !collabDialog_->acceptsNewDetections()) return;
 
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     const double expMs = session_->streamInfo().liveExposureSeconds > 0
         ? session_->streamInfo().liveExposureSeconds * 1000.0 : 33.0;
     for (const DetectionSummary& s : detected)
     {
-        if (s.change != ChangeKind::Rise || !s.passed) continue;
+        // Only a brightening is reported, and a test flash stays on this PC.
+        if (s.change != ChangeKind::Rise || !s.passed || s.testFlash) continue;
+        if (!flashesLockedSolve_)
+        {
+            // The position is found after the clip is saved, 5 to 30 seconds
+            // from now. The notice asks the partners to keep their frames.
+            collabDialog_->notifyLocalFlashCandidate(
+                collabCaptureUtc(s.timestampKnown ? std::optional(s.time) : std::nullopt), expMs, clip);
+            continue;
+        }
         const double cumDx = (s.sensorDx - std::lround(s.stabilizationDx)) + s.stabilizationDx;
         const double cumDy = (s.sensorDy - std::lround(s.stabilizationDy)) + s.stabilizationDy;
         if (!flashesEpisode_.active)
         {
             flashesEpisode_ = {};
             flashesEpisode_.active = true;
+            flashesEpisode_.clip = clip;
             flashesEpisode_.onsetUtc = s.time;
             flashesEpisode_.onsetUtcKnown = s.timestampKnown;
             flashesEpisode_.onsetSteadyMs = nowMs;
@@ -5672,21 +5723,17 @@ void MainWindow::flushImmediateCollabEpisode()
     const auto coord = projView.unproject(ep.peakX, ep.peakY, deltaDx, deltaDy);
     if (!coord) return;
 
-    const bool playbackMode = !activeCamera() || (latestFrame_ && (latestFrame_->replayed || !latestFrame_->timestampKnown));
-    const QDateTime dt = (playbackMode || !ep.onsetUtcKnown) ? QDateTime::currentDateTimeUtc() : utcDateTime(ep.onsetUtc);
     const double durationMs = std::max(ep.exposureMs, ep.frameCount * ep.exposureMs);
     const double errorKm = std::max(4.0, projView.scaleKmPerPx * 4.0);
     collabDialog_->notifyImmediateFlashReport(
-        dt.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ")),
+        collabCaptureUtc(ep.onsetUtcKnown ? std::optional(ep.onsetUtc) : std::nullopt),
         ep.exposureMs, durationMs, ep.frameCount,
-        coord->latDeg, coord->lonDeg, errorKm, std::max(3.0, ep.peakSigma));
+        coord->latDeg, coord->lonDeg, errorKm, std::max(3.0, ep.peakSigma), ep.clip);
 }
 
 void MainWindow::onFlashSolveFinished(const FlashSolveOutcome& outcome)
 {
     if (!collabDialog_) return;
-    const bool playbackMode = !activeCamera() || (latestFrame_ && (latestFrame_->replayed || !latestFrame_->timestampKnown));
-    const QDateTime dt = (playbackMode || !outcome.captureUtc) ? QDateTime::currentDateTimeUtc() : utcDateTime(*outcome.captureUtc);
     std::optional<double> lat;
     std::optional<double> lon;
     if (outcome.solved)
@@ -5694,8 +5741,7 @@ void MainWindow::onFlashSolveFinished(const FlashSolveOutcome& outcome)
         lat = outcome.latitudeDeg;
         lon = outcome.longitudeDeg;
     }
-    collabDialog_->notifyLocalFlashClip(
-        dt.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ")),
+    collabDialog_->notifyLocalFlashClip(collabCaptureUtc(outcome.captureUtc),
         outcome.exposureMs, outcome.durationMs, outcome.frameCount,
         lat, lon, outcome.positionErrorKm, outcome.peakSigma,
         outcome.clipFolder, outcome.clipNumber);
@@ -5941,12 +5987,8 @@ void MainWindow::onClipWritten(const ClipWriteResult& result)
     // The group watch counts clips by number: a clip of the monitoring run
     // before this one can still belong to it.
     if (collabDialog_)
-    {
-        const bool playbackMode = !activeCamera() || (latestFrame_ && (latestFrame_->replayed || !latestFrame_->timestampKnown));
-        const QDateTime dt = (playbackMode || !result.captureUtc) ? QDateTime::currentDateTimeUtc() : utcDateTime(*result.captureUtc);
-        collabDialog_->notifyLocalClipFinished(result.folder,
-            dt.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ")), result.clipNumber, result.collabEventId);
-    }
+        collabDialog_->notifyLocalClipFinished(result.folder, collabCaptureUtc(result.captureUtc),
+            result.clipNumber, result.collabEventId);
     if (result.runId && result.runId != session_->runId()) return;
     if (result.memoryLimited) { ++clipsLimited_; updateCandidateReadout(); }
     // Feature-47: what the status page counts. A clip folder is named by its

@@ -1190,8 +1190,6 @@ const std::vector<LunarFeature>& lunarCatalog()
     return kCatalog;
 }
 
-namespace
-{
 double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg)
 {
     const double lat1 = lat1Deg * kDegToRad, lon1 = lon1Deg * kDegToRad;
@@ -1204,6 +1202,8 @@ double lunarSurfaceDistanceKm(double lon1Deg, double lat1Deg, double lon2Deg, do
     return ang * kMoonRadiusKm;
 }
 
+namespace
+{
 double sphericalBearingDeg(double lon1Deg, double lat1Deg, double lon2Deg, double lat2Deg)
 {
     const double lat1 = lat1Deg * kDegToRad;

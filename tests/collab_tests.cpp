@@ -37,6 +37,7 @@ class CollabTests : public QObject
 
 private slots:
     void jsonCodecsAndEventTiers();
+    void aCheckSaysWhatWasSearchedAndFound();
     void liveServerHostAndClientWorkflow();
     void liveTestFleetAndDialogMoonMap();
     void immediateFlashReportConfirmsWithoutNotice();
@@ -111,6 +112,46 @@ void CollabTests::jsonCodecsAndEventTiers()
     coloc.reports.append(r2);
     QCOMPARE(coloc.tier(), CollabEventTier::ConfirmedMultiSite);
     QCOMPARE(coloc.distinctReportingSites().size(), 2);
+}
+
+void CollabTests::aCheckSaysWhatWasSearchedAndFound()
+{
+    CollabCheck sent;
+    sent.eventId = QStringLiteral("1001");
+    sent.result = QStringLiteral("checked_negative");
+    sent.checkedStartUtc = QStringLiteral("2026-12-23T18:00:00.000Z");
+    sent.checkedEndUtc = QStringLiteral("2026-12-23T18:00:02.000Z");
+    sent.searchRadiusKm = 12.0;
+    sent.validFrames = 60;
+    sent.droppedFrames = 3;
+    sent.trialsTested = 480;
+    sent.exposureMs = 33.0;
+    sent.apertureMm = 200;
+    sent.limitSigma = 4.3;
+    sent.peakSigma = 0.0; // Measured, and nothing stood out.
+    sent.controlMaxSigma = 0.0;
+    const CollabCheck got = parseCollabCheck(QStringLiteral("st-2"), buildCollabCheckJson(sent));
+    QCOMPARE(got.peakSigma, std::optional(0.0));
+    QCOMPARE(got.controlMaxSigma, std::optional(0.0));
+    QVERIFY(!got.offsetKm);
+    QCOMPARE(got.checkedStartUtc, sent.checkedStartUtc);
+    QCOMPARE(got.timeUtc(), sent.checkedEndUtc);
+    QCOMPARE(got.trialsTested, 480);
+    QCOMPARE(got.exposureMs, 33.0);
+    QCOMPARE(checkMeasurementText(got), QStringLiteral("nothing above the noise (limit 4.3σ)"));
+    QCOMPARE(checkSearchText(got), QStringLiteral("2.0 s, 60 frames, 3 dropped, 12.0 km around the reported place"));
+
+    CollabCheck unable;
+    unable.eventId = QStringLiteral("1001");
+    unable.result = QStringLiteral("unable_to_check");
+    unable.reason = QStringLiteral("insufficient_frames");
+    const QJsonObject json = buildCollabCheckJson(unable);
+    for (const char* key : {"checked_start_utc", "checked_end_utc", "peak_sigma", "offset_km", "search_radius_km"})
+        QVERIFY2(!json.contains(QLatin1String(key)), key);
+    const CollabCheck gotUnable = parseCollabCheck(QStringLiteral("st-2"), json);
+    QCOMPARE(gotUnable.reason, unable.reason);
+    QCOMPARE(checkMeasurementText(gotUnable), QStringLiteral("not measured"));
+    QVERIFY(checkSearchText(gotUnable).isEmpty());
 }
 
 void CollabTests::liveServerHostAndClientWorkflow()
@@ -209,6 +250,7 @@ void CollabTests::liveServerHostAndClientWorkflow()
     CollabCheck negChk;
     negChk.eventId = soloEvId;
     negChk.result = QStringLiteral("checked_negative");
+    negChk.checkedStartUtc = negChk.checkedEndUtc = repSolo.captureUtc;
     negChk.peakSigma = 2.1;
     negChk.limitSigma = 4.3;
     negChk.controlMaxSigma = 2.4;
@@ -357,7 +399,7 @@ void CollabTests::immediateFlashReportConfirmsWithoutNotice()
     // Send an immediate solved report via Option A (no prior early notice).
     QSignalSpy betaNotice(&beta, &CollabClient::remoteNoticeReceived);
     const QString capUtc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
-    dialog.notifyImmediateFlashReport(capUtc, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4);
+    dialog.notifyImmediateFlashReport(capUtc, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4, 1);
 
     CollabReport repBeta;
     repBeta.observationId = QStringLiteral("obs-beta-imm");
@@ -467,8 +509,8 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
 
     // Event 1: confirmed multi-site flash reported locally with bound local clip.
     const QString capUtc1 = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
-    dialog.notifyImmediateFlashReport(capUtc1, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4);
-    dialog.notifyLocalClipFinished(clipFolder, capUtc1);
+    dialog.notifyImmediateFlashReport(capUtc1, 33.0, 99.0, 3, 18.5, -24.0, 8.0, 11.4, 1);
+    dialog.notifyLocalClipFinished(clipFolder, capUtc1, 1);
 
     CollabReport repBeta1;
     repBeta1.observationId = QStringLiteral("obs-beta-ev1");
@@ -487,6 +529,7 @@ void CollabTests::hostAndClientLoggingAndReportGeneration()
     CollabCheck chkGamma;
     chkGamma.eventId = dialog.hostClient()->snapshot().events.first().eventId;
     chkGamma.result = QStringLiteral("checked_negative");
+    chkGamma.checkedStartUtc = chkGamma.checkedEndUtc = capUtc1;
     chkGamma.peakSigma = 2.1;
     chkGamma.limitSigma = 4.3;
     chkGamma.controlMaxSigma = 2.4;
@@ -626,18 +669,24 @@ void CollabTests::diskHoldAndRecoveryCheckPipeline()
     // Inject: (1) a 2D Gaussian flash (FWHM 3 px) moving with lunar coord (0, 0) on frames 58..60,
     //         (2) a 1-pixel cosmic ray spike at (45, 45) on frame 60,
     //         (3) a persistent fixed-sensor hot pixel at (110, 110) on every frame.
-    const auto capTarget = now + std::chrono::milliseconds(2000);
-    QVERIFY(store.requestNoticeHold(QStringLiteral("P:flash"), capTarget, now + std::chrono::seconds(90), locked, 9, 0.75));
-
-    std::mt19937 rng(42);
-    std::normal_distribution<double> noise(0.0, 2.0);
-    const double gSigma = 3.0 / 2.35482;
     StreamInfo stream;
     stream.camera = "TestCam";
     stream.liveExposureSeconds = 1.0 / 30.0;
     ObservingSite site;
     site.site = "athens-test";
     site.apertureMm = 200.0;
+    // Monitoring had begun long before the notice.
+    auto early = std::make_shared<Frame>();
+    early->width = early->height = 160;
+    early->timestamp = now - std::chrono::minutes(1);
+    early->data.assign(160 * 160, 80);
+    store.onFrame(early, early->timestamp, 0, 0, 9, StabilizationState::Locked, stream, site);
+    const auto capTarget = now + std::chrono::milliseconds(2000);
+    QVERIFY(store.requestNoticeHold(QStringLiteral("P:flash"), capTarget, now + std::chrono::seconds(90), locked, 9, 0.75));
+
+    std::mt19937 rng(42);
+    std::normal_distribution<double> noise(0.0, 2.0);
+    const double gSigma = 3.0 / 2.35482;
 
     uint8_t expectedFlashCenterByte = 0;
     for (int i = 0; i < 120; ++i)
@@ -681,6 +730,10 @@ void CollabTests::diskHoldAndRecoveryCheckPipeline()
             const int fy = static_cast<int>(std::lround(80.0 + dy));
             expectedFlashCenterByte = f->data[static_cast<size_t>(fy) * f->width + fx];
         }
+        // The camera lost two frames during the search, and an early frame has a
+        // test flash; the disk keeps both facts.
+        f->sourceDroppedFrames = i < 62 ? 5 : 7;
+        if (i == 3) f->blip.emplace();
         store.onFrame(f, t, dx, dy, 9, StabilizationState::Locked, stream, site);
     }
     store.waitIdle();
@@ -697,6 +750,10 @@ void CollabTests::diskHoldAndRecoveryCheckPipeline()
     const int fy60 = static_cast<int>(std::lround(80.0 + 60 * 0.05));
     QCOMPARE(frame60->data[static_cast<size_t>(fy60) * frame60->width + fx60], expectedFlashCenterByte);
 
+    QVERIFY(hasTestFlash(*diskFrames.frames[3].frame));
+    QVERIFY(!isTestFrame(*frame60));
+    QCOMPARE(frame60->sourceDroppedFrames, std::optional<uint64_t>(5));
+
     // A. Faint lunar Gaussian flash -> supporting_signal + promoted raw clip.
     CollabRecoveryRequest reqFlash;
     reqFlash.eventId = QStringLiteral("2001");
@@ -712,12 +769,69 @@ void CollabTests::diskHoldAndRecoveryCheckPipeline()
     QVERIFY2(outFlash.result == QStringLiteral("supporting_signal"),
         qPrintable(QStringLiteral("%1 (%2) peak=%3 lim=%4 ctrl=%5")
             .arg(outFlash.result, outFlash.reason)
-            .arg(outFlash.peakSigma).arg(outFlash.limitSigma).arg(outFlash.controlMaxSigma)));
+            .arg(outFlash.peakSigma.value_or(-1)).arg(outFlash.limitSigma).arg(outFlash.controlMaxSigma.value_or(-1))));
     QVERIFY(outFlash.peakSigma >= outFlash.limitSigma);
-    QVERIFY(outFlash.peakSigma >= 1.3 * std::max(1.5, outFlash.controlMaxSigma));
+    QVERIFY(outFlash.peakSigma >= 1.3 * std::max(1.5, outFlash.controlMaxSigma.value_or(0.0)));
     QVERIFY(outFlash.promotedClip.has_value());
     QVERIFY(!outFlash.promotedClip->frames.empty());
     QVERIFY(outFlash.promotedClip->collabOrigin.find("2001") != std::string::npos);
+
+    // What the partners are told about the search is what was done.
+    QVERIFY(outFlash.offsetKm && *outFlash.offsetKm < 1.5 * locked.view.scaleKmPerPx);
+    QVERIFY(std::abs(outFlash.exposureMs - 1000.0 / 30.0) < 0.1);
+    QCOMPARE(outFlash.droppedFramesInWindow, 2);
+    const auto checkedStart = QDateTime::fromString(outFlash.checkedStartUtc, Qt::ISODateWithMs);
+    const auto checkedEnd = QDateTime::fromString(outFlash.checkedEndUtc, Qt::ISODateWithMs);
+    QVERIFY(std::abs(checkedStart.msecsTo(checkedEnd) - 1000) <= 40);
+    const ClipTrigger& found = outFlash.promotedClip->triggers.front();
+    QVERIFY(found.intervalTime.count() != 0);
+    QVERIFY(found.peakAdu > 8.0 && found.peakAdu < 24.0);
+    QVERIFY(found.brightPixelCount >= 3 && found.brightPixelCount < 40);
+    QVERIFY(outFlash.promotedClip->framesBefore > 0 && outFlash.promotedClip->framesAfter > 0);
+    QCOMPARE(outFlash.promotedClip->framesBefore + outFlash.promotedClip->framesAfter + 1,
+        static_cast<int>(outFlash.promotedClip->frames.size()));
+    QVERIFY(outFlash.promotedClip->payloadBytes > 0);
+
+    // The distance does not depend on the uncertainty that the partner gives.
+    CollabRecoveryRequest reqVague = reqFlash;
+    reqVague.positionErrorKm = 20.0;
+    const CollabRecoveryOutcome outVague = evaluateCollabRecovery(reqVague, diskFrames);
+    QCOMPARE(outVague.offsetKm.value_or(-1), *outFlash.offsetKm);
+    QVERIFY(outVague.searchRadiusKm > outFlash.searchRadiusKm);
+    // A flash two pixels beside the reported place.
+    CollabRecoveryRequest reqBeside = reqFlash;
+    reqBeside.longitudeDeg = 2.0 / 400.0 * 57.29578;
+    const CollabRecoveryOutcome outBeside = evaluateCollabRecovery(reqBeside, diskFrames);
+    QCOMPARE(outBeside.result, QStringLiteral("supporting_signal"));
+    QVERIFY2(outBeside.offsetKm && std::abs(*outBeside.offsetKm - 2.0 * locked.view.scaleKmPerPx) < 1.2 * locked.view.scaleKmPerPx,
+        qPrintable(QString::number(outBeside.offsetKm.value_or(-1))));
+
+    // A fine image scale: the search stops at 20 pixels and says so.
+    CollabAcquiredFrames fine = diskFrames;
+    fine.lockedSolve.view.scaleKmPerPx = 0.3;
+    QCOMPARE(evaluateCollabRecovery(reqFlash, fine).searchRadiusKm, 6.0);
+
+    // The same spot drawn in by Inject blip is evidence of nothing.
+    CollabAcquiredFrames drawn = diskFrames;
+    for (int i = 58; i <= 60; ++i)
+    {
+        auto copy = std::make_shared<Frame>(*drawn.frames[i].frame);
+        copy->blip.emplace();
+        drawn.frames[i].frame = copy;
+    }
+    const CollabRecoveryOutcome outDrawn = evaluateCollabRecovery(reqFlash, drawn);
+    QCOMPARE(outDrawn.result, QStringLiteral("inconclusive"));
+    QCOMPARE(outDrawn.reason, QStringLiteral("test_flash_in_window"));
+    QVERIFY(!outDrawn.promotedClip.has_value());
+
+    // Nothing to search: a reason, and nothing that suggests a search.
+    CollabRecoveryRequest reqLate = reqFlash;
+    reqLate.captureUtc = capTarget + std::chrono::minutes(5);
+    const CollabRecoveryOutcome outNothing = evaluateCollabRecovery(reqLate, diskFrames);
+    QCOMPARE(outNothing.result, QStringLiteral("unable_to_check"));
+    QVERIFY(!outNothing.reason.isEmpty());
+    QVERIFY(outNothing.checkedStartUtc.isEmpty() && outNothing.checkedEndUtc.isEmpty());
+    QVERIFY(!outNothing.peakSigma && !outNothing.offsetKm);
 
     // B. Quiet lunar patch -> checked_negative (no promoted clip).
     CollabRecoveryRequest reqQuiet = reqFlash;
@@ -841,7 +955,7 @@ void CollabTests::captureGuiGallery()
     // 3) Bright multi-site flash (11.8 sigma -> emerald Confirmed across sites + Observer-1 immediate report!)
     const QString brightUtc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
     dialog.testFleet()->triggerSkyFlash(16.0, -21.0, 11.8);
-    dialog.notifyImmediateFlashReport(brightUtc, 33.0, 99.0, 3, 16.0, -21.0, 6.0, 11.8);
+    dialog.notifyImmediateFlashReport(brightUtc, 33.0, 99.0, 3, 16.0, -21.0, 6.0, 11.8, 1);
     QTest::qWait(4600);
 
     // Select the newest confirmed event so the Event Detail pane displays the multi-site dossier.

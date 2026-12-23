@@ -363,13 +363,24 @@ CollabCheck parseCollabCheck(const QString& stationId, const QJsonObject& obj,
     c.siteGroup = obj.value(QStringLiteral("site_group")).toString();
     c.eventId = obj.value(QStringLiteral("event_id")).toString();
     c.result = obj.value(QStringLiteral("result")).toString();
-    c.peakSigma = obj.value(QStringLiteral("peak_sigma")).toDouble();
-    c.limitSigma = obj.value(QStringLiteral("limit_sigma")).toDouble();
-    c.controlMaxSigma = obj.value(QStringLiteral("control_max_sigma")).toDouble();
-    c.captureUtc = obj.value(QStringLiteral("peak_utc")).toString(obj.value(QStringLiteral("capture_utc")).toString());
-    c.measuredUtc = obj.value(QStringLiteral("checked_end_utc")).toString(obj.value(QStringLiteral("measured_utc")).toString());
-    c.positionErrorKm = obj.value(QStringLiteral("offset_km")).toDouble(obj.value(QStringLiteral("position_error_km")).toDouble());
+    const auto measured = [&obj](const QString& key) {
+        const QJsonValue value = obj.value(key);
+        return value.isDouble() ? std::optional(value.toDouble()) : std::nullopt;
+    };
     c.reason = obj.value(QStringLiteral("reason")).toString();
+    c.checkedStartUtc = obj.value(QStringLiteral("checked_start_utc")).toString();
+    c.checkedEndUtc = obj.value(QStringLiteral("checked_end_utc")).toString();
+    c.searchRadiusKm = obj.value(QStringLiteral("search_radius_km")).toDouble();
+    c.validFrames = obj.value(QStringLiteral("valid_frames")).toInt();
+    c.droppedFrames = obj.value(QStringLiteral("dropped_frames_in_window")).toInt();
+    c.trialsTested = obj.value(QStringLiteral("trials_tested")).toInt();
+    c.exposureMs = obj.value(QStringLiteral("exposure_ms")).toDouble();
+    c.apertureMm = obj.value(QStringLiteral("aperture_mm")).toInt();
+    c.peakSigma = measured(QStringLiteral("peak_sigma"));
+    c.controlMaxSigma = measured(QStringLiteral("control_max_sigma"));
+    c.limitSigma = obj.value(QStringLiteral("limit_sigma")).toDouble();
+    c.peakUtc = obj.value(QStringLiteral("peak_utc")).toString();
+    c.offsetKm = measured(QStringLiteral("offset_km"));
     if (c.nickname.isEmpty() || c.siteGroup.isEmpty())
     {
         for (const auto& m : roster)
@@ -494,11 +505,46 @@ QJsonObject buildCollabCheckJson(const CollabCheck& check)
         {QStringLiteral("event_id"), check.eventId},
         {QStringLiteral("result"), check.result},
     };
-    if (check.peakSigma > 0.0) obj.insert(QStringLiteral("peak_sigma"), check.peakSigma);
-    if (check.limitSigma > 0.0) obj.insert(QStringLiteral("limit_sigma"), check.limitSigma);
-    if (check.controlMaxSigma > 0.0) obj.insert(QStringLiteral("control_max_sigma"), check.controlMaxSigma);
-    if (!check.captureUtc.isEmpty()) obj.insert(QStringLiteral("peak_utc"), check.captureUtc);
-    if (check.positionErrorKm > 0.0) obj.insert(QStringLiteral("offset_km"), check.positionErrorKm);
     if (!check.reason.isEmpty()) obj.insert(QStringLiteral("reason"), check.reason);
+    if (check.apertureMm > 0) obj.insert(QStringLiteral("aperture_mm"), check.apertureMm);
+    if (check.exposureMs > 0.0) obj.insert(QStringLiteral("exposure_ms"), check.exposureMs);
+    // A time would say that a search was made.
+    if (check.checkedStartUtc.isEmpty()) return obj;
+    obj.insert(QStringLiteral("checked_start_utc"), check.checkedStartUtc);
+    obj.insert(QStringLiteral("checked_end_utc"), check.checkedEndUtc);
+    obj.insert(QStringLiteral("search_radius_km"), check.searchRadiusKm);
+    obj.insert(QStringLiteral("valid_frames"), check.validFrames);
+    obj.insert(QStringLiteral("dropped_frames_in_window"), check.droppedFrames);
+    obj.insert(QStringLiteral("trials_tested"), check.trialsTested);
+    obj.insert(QStringLiteral("limit_sigma"), check.limitSigma);
+    if (check.peakSigma) obj.insert(QStringLiteral("peak_sigma"), *check.peakSigma);
+    if (check.controlMaxSigma) obj.insert(QStringLiteral("control_max_sigma"), *check.controlMaxSigma);
+    if (!check.peakUtc.isEmpty()) obj.insert(QStringLiteral("peak_utc"), check.peakUtc);
+    if (check.offsetKm) obj.insert(QStringLiteral("offset_km"), *check.offsetKm);
     return obj;
+}
+
+QString checkMeasurementText(const CollabCheck& check)
+{
+    if (!check.peakSigma) return QStringLiteral("not measured");
+    QStringList context;
+    if (check.limitSigma > 0.0) context.append(QStringLiteral("limit %1σ").arg(check.limitSigma, 0, 'f', 1));
+    if (check.controlMaxSigma && *check.controlMaxSigma > 0.0)
+        context.append(QStringLiteral("quiet frames up to %1σ").arg(*check.controlMaxSigma, 0, 'f', 1));
+    if (check.offsetKm) context.append(QStringLiteral("%1 km from the reported place").arg(*check.offsetKm, 0, 'f', 1));
+    const QString found = *check.peakSigma > 0.0
+        ? QStringLiteral("strongest spot %1σ").arg(*check.peakSigma, 0, 'f', 1) : QStringLiteral("nothing above the noise");
+    return context.isEmpty() ? found : QStringLiteral("%1 (%2)").arg(found, context.join(QStringLiteral(", ")));
+}
+
+QString checkSearchText(const CollabCheck& check)
+{
+    const QDateTime start = QDateTime::fromString(check.checkedStartUtc, Qt::ISODateWithMs);
+    const QDateTime end = QDateTime::fromString(check.checkedEndUtc, Qt::ISODateWithMs);
+    if (!start.isValid() || !end.isValid()) return {};
+    QString text = QStringLiteral("%1 s, %2 frames").arg(start.msecsTo(end) / 1000.0, 0, 'f', 1).arg(check.validFrames);
+    if (check.droppedFrames > 0) text += QStringLiteral(", %1 dropped").arg(check.droppedFrames);
+    if (check.searchRadiusKm > 0.0)
+        text += QStringLiteral(", %1 km around the reported place").arg(check.searchRadiusKm, 0, 'f', 1);
+    return text;
 }

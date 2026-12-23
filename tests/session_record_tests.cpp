@@ -269,6 +269,8 @@ private slots:
     void nightlyReportShowsSetupStreamHealthTimelapseAndMultiHourGuiding();
     void eventWriterPreviewFailureStillSavesEvidenceAndMarksComplete();
     void recordingWriterLocalLunarAtlasOverlayUsesLocalAttribution();
+    void aRecoveredClipFollowsItsWatch();
+    void everyOwnClipHasOneOutcome();
 };
 
 // Done-when items 1 and 2: by frame time, on a played file, with a clip in it.
@@ -439,6 +441,75 @@ void SessionRecordTest::aScheduledRecordingTakesEveryFrameInItsSpan()
     for (const QString& clip : clips)
         named = named || contents(QDir(QDir(moonEvents + "/clips").filePath(clip)).filePath("event.txt")).contains("during_recording: " + folder.dirName() + "\n");
     QVERIFY(named);
+}
+
+// Feature-95, fix 4: a clip recovered for a partner respects Disk reserve and
+// goes only into the watch that is open.
+void SessionRecordTest::aRecoveredClipFollowsItsWatch()
+{
+    QTemporaryDir directory;
+    const QString input = makeRecording(directory.path(), 180, -1);
+    QObject context;
+    std::vector<ClipWriteResult> written;
+    Session::Notifications notifications;
+    notifications.clipWritten = [&](const ClipWriteResult& result) { written.push_back(result); };
+    Session session(&context, directory.filePath("events"), std::move(notifications));
+    session.setSource(std::make_unique<RecordingSource>(std::filesystem::path(input.toStdWString())));
+    CaptureSettings capture;
+    capture.diskReserveBytes = uint64_t{1} << 60; // More than any drive has.
+    session.setCaptureSettings(capture);
+    const auto recovered = [] {
+        std::mt19937 random(3);
+        EventClip clip;
+        clip.collabOrigin = "recovery event_id=1001";
+        clip.frames = {makeFrame(20, random), makeFrame(21, random)};
+        ClipTrigger trigger;
+        trigger.onsetFrameIndex = trigger.triggerFrameIndex = 21;
+        trigger.triggerTime = timeOf(21);
+        clip.triggers.push_back(trigger);
+        return clip;
+    };
+    QVERIFY(!session.promoteCollabRecoveryClip(recovered(), {}));
+    QString error;
+    QVERIFY2(session.start(error, Session::Mode::Monitoring), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(!session.activeWatchFolder().isEmpty(), 3000);
+    QVERIFY(session.promoteCollabRecoveryClip(recovered(), {}));
+    QTRY_COMPARE_WITH_TIMEOUT(written.size(), size_t{1}, 5000);
+    QVERIFY(written.front().folder.isEmpty());
+    QVERIFY2(written.front().notSaved.contains("reserve"), qPrintable(written.front().notSaved));
+    session.stop();
+    QVERIFY(!session.promoteCollabRecoveryClip(recovered(), {}));
+}
+
+void SessionRecordTest::everyOwnClipHasOneOutcome()
+{
+    QTemporaryDir directory;
+    QObject context;
+    int written = 0;
+    std::vector<FlashSolveOutcome> outcomes;
+    EventWriter writer(&context, directory.path(), 16 * 1024 * 1024, [&](const ClipWriteResult&) { ++written; });
+    writer.setFlashSolveEnabled(false);
+    writer.setFlashSolveFinished([&](const FlashSolveOutcome& outcome) { outcomes.push_back(outcome); });
+    std::mt19937 random(5);
+    for (const uint64_t number : {uint64_t{3}, uint64_t{0}, uint64_t{4}}) // 0 is a recovered clip.
+    {
+        EventClip clip;
+        clip.number = number;
+        clip.frames = {makeFrame(20, random), makeFrame(21, random)};
+        ClipTrigger trigger;
+        trigger.onsetFrameIndex = trigger.triggerFrameIndex = 21;
+        trigger.triggerTime = timeOf(21);
+        if (number == 4) trigger.change = ChangeKind::Fall; // Nothing to solve, yet its notice must end.
+        clip.triggers.push_back(trigger);
+        writer.submit(std::move(clip));
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(written, 3, 5000);
+    writer.shutdown();
+    QCoreApplication::processEvents();
+    QCOMPARE(outcomes.size(), size_t{2});
+    QCOMPARE(outcomes[0].clipNumber, uint64_t{3});
+    QCOMPARE(outcomes[1].clipNumber, uint64_t{4});
+    QVERIFY(!outcomes[0].solved && !outcomes[1].solved);
 }
 
 void SessionRecordTest::aStoppedScheduledRecordingStaysStopped_data()

@@ -23,6 +23,8 @@
 // Parameters describing one prompted collaborative recovery check.
 struct CollabRecoveryRequest
 {
+    // Tells this check from every other one; the outcome carries it back.
+    uint64_t checkId{0};
     QString eventId;
     QString senderStationId;
     QString observationId;
@@ -43,22 +45,27 @@ struct CollabRecoveryRequest
 // lossless raw EventClip ready to promote into events/ on supporting_signal.
 struct CollabRecoveryOutcome
 {
+    uint64_t checkId{0};
     QString eventId;
     QString result; // "supporting_signal", "checked_negative", "inconclusive", "unable_to_check"
     QString reason;
     QString sourceLabel;
+    // The frames searched for the flash. Everything below stays empty or zero
+    // when nothing could be searched.
     QString checkedStartUtc;
     QString checkedEndUtc;
-    QString peakUtc;
     int validFrames{0};
     int droppedFramesInWindow{0};
-    double exposureMs{33.0};
-    double searchRadiusKm{10.0};
-    int trialsTested{1};
-    double peakSigma{0.0};
-    double limitSigma{4.3};
-    double controlMaxSigma{0.0};
-    double positionErrorKm{0.0};
+    double searchRadiusKm{0.0};
+    int trialsTested{0};
+    // The strongest spot found; 0 when nothing stood out from the noise.
+    std::optional<double> peakSigma;
+    std::optional<double> controlMaxSigma;
+    double limitSigma{0.0};
+    // Only for a supporting signal: when it was, and how far from the reported place.
+    QString peakUtc;
+    std::optional<double> offsetKm;
+    double exposureMs{0.0}; // This station's; 0 when unknown.
     int apertureMm{200};
     std::optional<EventClip> promotedClip;
     std::optional<LockedLunarSolve> promotedLockedSolve;

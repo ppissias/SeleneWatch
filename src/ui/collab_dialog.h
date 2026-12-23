@@ -18,6 +18,7 @@
 #include "recording/collab_recovery_checker.h"
 #include "ui/widgets/theme.h"
 
+#include <QtCore/QHash>
 #include <QtCore/QPointer>
 #include <QtCore/QSet>
 #include <QtWidgets/QDialog>
@@ -52,7 +53,8 @@ struct CollabRecoveryBridge
     std::function<void(const QString& ownerKey)> cancelNoticeHold;
     // False when no outcome will follow.
     std::function<bool(CollabRecoveryRequest req)> requestRecoveryCheck;
-    std::function<void(EventClip clip, std::optional<LockedLunarSolve> lockedSolve)> promoteClip;
+    // False when the monitoring run has ended, so that the clip has no watch to go to.
+    std::function<bool(EventClip clip, std::optional<LockedLunarSolve> lockedSolve)> promoteClip;
     std::function<CollabHoldStoreStatus()> holdStatus;
     // For the end of a group watch (Feature-95): sends a flash still being
     // measured, the number of the last clip begun, and what is unfinished of
@@ -92,21 +94,30 @@ public:
     // Refreshes banner, pills, tables, and the lunar map for the active UI theme.
     void refreshTheme(UiTheme theme = currentUiTheme());
 
-    // Optional hooks from MainWindow Moon Flashes monitoring (non-blocking, off frame path).
-    void notifyLocalFlashCandidate(const QString& captureUtcIso, double exposureMs);
+    // Monitoring is about to stop. True while a partner's flash still has to be
+    // checked, or was announced and its position has not come yet;
+    // checksFinished follows, at most a minute later. No new ones are taken.
+    [[nodiscard]] bool finishChecks();
+    void finishChecksNow();
+
+    // This station's own flashes, from MainWindow (non-blocking, off frame path).
+    // clipNumber is EventClip::number: one clip has one notice and one report.
+    // Without locked coordinates a notice comes first, and the report when the
+    // clip is solved. A notice is cancelled when no report can follow.
+    void notifyLocalFlashCandidate(const QString& captureUtcIso, double exposureMs, uint64_t clipNumber);
     void notifyImmediateFlashReport(const QString& captureUtcIso, double exposureMs,
         double durationMs, int frameCount, double latDeg, double lonDeg,
-        double positionErrorKm, double peakSigma);
-    // clipNumber is EventClip::number. A clip begun before the end of the group
-    // watch still belongs to it; a later one does not.
+        double positionErrorKm, double peakSigma, uint64_t clipNumber);
+    // The clip is saved and solved, or cannot be solved. A clip begun before
+    // the end of the group watch still belongs to it; a later one does not.
     void notifyLocalFlashClip(const QString& captureUtcIso, double exposureMs,
         double durationMs, int frameCount, std::optional<double> latDeg,
         std::optional<double> lonDeg, double positionErrorKm, double peakSigma,
-        const QString& clipFolder = {}, uint64_t clipNumber = 0);
+        const QString& clipFolder, uint64_t clipNumber);
     // Links a finished clip to its report, or to the event its recovery check
     // was for. The folder is empty when the clip was not saved.
     void notifyLocalClipFinished(const QString& clipFolder, const QString& captureUtcIso,
-        uint64_t clipNumber = 0, const QString& recoveryEventId = {});
+        uint64_t clipNumber, const QString& recoveryEventId = {});
     // Updates the Client tab indicator showing whether Flashes has a locked "before solve".
     void setLunarCoordsLockStatus(bool locked, const QString& summary);
 
@@ -151,6 +162,8 @@ signals:
     void watchReportReady(const QString& path, bool hostReport);
     // What the end of a watch is waiting for, about once a second.
     void finishingChanged(const QString& text);
+    // After finishChecks: monitoring can stop.
+    void checksFinished();
     // After endWatches: everything is finished and the server has stopped.
     void watchesEnded();
 
@@ -225,7 +238,37 @@ private:
     void openLocalPath(const QString& path);
     void syncClientEvents();
     void syncRecoveryReadiness();
-    void requestRecoveryCheck(CollabRecoveryRequest req);
+
+    // Checks of partners' flashes, and this station's own notices and reports
+    // (collab_dialog_checks.cpp).
+    struct PartnerCheck
+    {
+        CollabRecoveryRequest request;
+        qint64 captureMs{0};
+        qint64 framesReadyMs{0};
+        qint64 waitForOwnUntilMs{0};
+        bool framesKept{false};
+        bool searching{false};
+    };
+    struct OwnNotice
+    {
+        QString observationId;
+        QString captureUtc;
+        qint64 captureMs{0};
+    };
+    void onPartnerNotice(const CollabNotice& notice);
+    void onPartnerNoticeCancelled(const QString& stationId, const QString& observationId);
+    void onPartnerReport(const QString& eventId, const CollabReport& report);
+    void continueChecks();
+    void dropCheck(const QString& eventId, const QString& reason);
+    void dropChecks(const QString& reason);
+    // This station has reported or checked the event, or one linked to it.
+    [[nodiscard]] bool answeredByThisStation(const QString& eventId) const;
+    [[nodiscard]] bool ownReportOnItsWay(qint64 captureMs) const;
+    [[nodiscard]] bool sharesOwnFlashes() const;
+    [[nodiscard]] QString newObservationId(const QString& prefix);
+    void sendOwnReport(const CollabReport& report, const QString& mode, const QString& clipFolder = {});
+    void cancelOwnNotice(uint64_t clipNumber, const QString& reason);
 
     // The end of a group watch (collab_dialog_watch_end.cpp).
     void startClientWatch();
@@ -264,7 +307,6 @@ private:
     CollabRecoveryBridge recoveryBridge_;
     bool monitoringFlashes_{false};
     bool lunarCoordsLocked_{false};
-    QSet<QString> checkedOrScheduledEvents_;
     bool hostHasSimulatedNodes_{false};
     bool clientHasSimulatedNodes_{false};
 
@@ -277,8 +319,18 @@ private:
     QString clientGroupId_;
     uint64_t clipsBeforeWatch_{0};
     uint64_t lastWatchClip_{0};
-    QSet<QString> pendingChecks_;         // Event IDs whose check has not answered.
-    QSet<QString> pendingRecoveredClips_; // Event IDs whose recovered clip is being saved.
+    QMap<QString, PartnerCheck> checks_;    // By event ID, until the result is sent or dropped.
+    QSet<QString> checkedEvents_;           // Every event that had a check in this watch.
+    QHash<QString, qint64> partnerNotices_; // Frames kept for a flash without a position yet, until this time.
+    QSet<QString> pendingRecoveredClips_;   // Event IDs whose recovered clip is being saved.
+    uint64_t lastCheckId_{0};
+    QTimer* checkTimer_{nullptr};
+    bool finishingChecks_{false};
+    qint64 finishChecksByMs_{0};
+    QHash<uint64_t, OwnNotice> ownNotices_;    // By clip number, until the clip is solved.
+    QSet<uint64_t> reportedClips_;             // Clips with a flash that was reported at once.
+    QHash<QString, qint64> unansweredReports_; // By observation ID: the time of the flash.
+    QSet<QString> ownEvents_;                  // Events that the server gave to our reports.
     bool disconnectAfterClient_{false};
     int quietChecks_{0};
     bool clientSnapshotAsked_{false};
@@ -296,7 +348,6 @@ private:
     QSet<QString> autoApproveNicknames_;
     QString selectedEventId_;
     int localObsSeq_{1};
-    QString activeNoticeObsId_;
 
     // Header banner & live KPI pills.
     QWidget* headerBanner_{nullptr};
