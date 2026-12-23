@@ -113,6 +113,17 @@ double sampleBilinear(const Patch& patch, double x, double y)
         + fy * ((1.0 - fx) * patch.at(x0, y0 + 1) + fx * patch.at(x0 + 1, y0 + 1));
 }
 
+// Reading between pixels averages up to four of them, so the values are quieter
+// than the pixels of the frame that is searched. This is by how much.
+double noiseLostBetweenPixels(const QPointF& place)
+{
+    const auto kept = [](double at) {
+        const double f = at - std::floor(at);
+        return (1.0 - f) * (1.0 - f) + f * f;
+    };
+    return 1.0 / std::sqrt(kept(place.x()) * kept(place.y()));
+}
+
 double sampleGridBilinear(const std::vector<double>& grid, int side, double gx, double gy)
 {
     const int x0 = std::clamp(static_cast<int>(std::floor(gx)), 0, side - 1);
@@ -321,6 +332,8 @@ CollabRecoveryOutcome evaluateCollabRecovery(
     std::vector<double> sigmaGrid(gridCount, 1.0);
     std::vector<double> samples;
     samples.reserve(controlIdx.size());
+    std::vector<double> noiseLost;
+    for (size_t ci : controlIdx) noiseLost.push_back(noiseLostBetweenPixels(*proj[ci]));
     std::vector<double> allMads;
     allMads.reserve(gridCount);
 
@@ -336,8 +349,9 @@ CollabRecoveryOutcome evaluateCollabRecovery(
                 const QPointF& p = *proj[ci];
                 samples.push_back(sampleBilinear(patches[ci], p.x() + lx, p.y() + ly));
             }
-            const double med = medianOf(samples);
-            for (double& s : samples) s = std::abs(s - med);
+            std::vector<double> sorted = samples;
+            const double med = medianOf(sorted);
+            for (size_t i = 0; i < samples.size(); ++i) samples[i] = std::abs(samples[i] - med) * noiseLost[i];
             const double madSigma = 1.4826 * medianOf(samples);
             const size_t k = static_cast<size_t>(gy) * gridSide + gx;
             bgGrid[k] = med;
@@ -400,7 +414,7 @@ CollabRecoveryOutcome evaluateCollabRecovery(
                         wt[idx] = 1.0 / sVal;
                     }
                 }
-                const FlashFit fit = fitFlashSpot(data, bg, wt);
+                const FlashFit fit = fitFlashSpot(data, bg, wt, kFlashSpotNoise);
                 if (fit.score > best.score)
                 {
                     best.score = fit.score;

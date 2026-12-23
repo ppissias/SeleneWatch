@@ -46,7 +46,7 @@ const auto spots = [] {
 // Weighted least squares over one camera neighbourhood. A constant, a slope
 // in each axis and the two reference derivatives model local background and
 // first-order registration error. Project them out of BOTH data and templates.
-FlashFit fitFlashSpot(Samples data, const Samples& background, const Samples& weight)
+FlashFit fitFlashSpot(Samples data, const Samples& background, const Samples& weight, double expectedNoise)
 {
     std::array<Samples, 5> nuisance{};
     for (int i = 0; i < count; ++i)
@@ -102,10 +102,10 @@ FlashFit fitFlashSpot(Samples data, const Samples& background, const Samples& we
         if (norm2 < 1e-12) continue;
         const double response = dot(data, model) / std::sqrt(norm2);
         const double gain = response * response;
-        if (response <= 0 || gain < 0.60 * energy || gain <= impulseGain) continue;
+        if (response <= 0 || gain < 0.60 * (energy - expectedNoise) || gain <= impulseGain) continue;
         // Interpolation, seeing and compression can make the detector's
         // per-pixel variance optimistic. Penalize excess local residuals.
-        const double score = response / std::sqrt(std::max(1.0, (energy - gain) / (count - 6)));
+        const double score = response / std::sqrt(std::max(1.0, (energy - gain) / kFlashSpotNoise));
         if (score > best.score) best = {0, 0, w, support, score};
     }
     return best;

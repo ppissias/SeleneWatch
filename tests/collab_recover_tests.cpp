@@ -175,6 +175,8 @@ private slots:
     void theSearchAllowsForBothPositions();
     void aSpotIsKeptWhenItMayBeAFlash_data();
     void aSpotIsKeptWhenItMayBeAFlash();
+    void aFaintFlashIsFound();
+    void aMovingMoonHasTheSameNoise();
     void missingFramesAreNotAnAnswer_data();
     void missingFramesAreNotAnAnswer();
     void aBrightFeatureIsNotAHotPixel_data();
@@ -447,6 +449,37 @@ void CollabRecoverTests::aSpotIsKeptWhenItMayBeAFlash()
     QVERIFY(QString::fromStdString(outcome.promotedClip->collabOrigin).endsWith("result=" + result));
     const ClipTrigger& trigger = outcome.promotedClip->triggers.front();
     QVERIFY(std::abs(trigger.peakX - 80) <= 1 && std::abs(trigger.peakY - 80) <= 1);
+}
+
+// The spot test used to count the noise in its square against the flash, so
+// that nothing below about 10.6 sigma was found, with a stated limit of 4.4.
+void CollabRecoverTests::aFaintFlashIsFound()
+{
+    constexpr int trials = 20;
+    int found = 0, invented = 0;
+    for (int seed = 1; seed <= trials; ++seed)
+    {
+        // Five times the noise on its brightest pixel.
+        const CollabRecoveryOutcome outcome = evaluateCollabRecovery(Scene::request(), Scene{.flash = 10.0, .seed = seed}.kept());
+        found += outcome.result == QStringLiteral("supporting_signal") && outcome.offsetKm.value_or(1e9) < 2 * kKmPerPixel;
+        invented += evaluateCollabRecovery(Scene::request(), Scene{.seed = seed}.kept()).result != QStringLiteral("checked_negative");
+    }
+    qInfo("%d of %d faint flashes found, %d invented", found, trials, invented);
+    QVERIFY(found >= trials * 8 / 10);
+    QCOMPARE(invented, 0);
+}
+
+// The quiet frames of a moving Moon are read between their pixels, which
+// smooths their noise. Compared with that, noise in the searched frames looked
+// like a flash.
+void CollabRecoverTests::aMovingMoonHasTheSameNoise()
+{
+    const CollabRecoveryOutcome outcome = evaluateCollabRecovery(Scene::request(),
+        Scene{.flash = 20.0, .driftPerSecond = 0.7}.kept());
+    QVERIFY(outcome.promotedClip);
+    // The floor is three quarters of the noise, which is drawn with 2.
+    const double floor = outcome.promotedClip->triggers.front().noiseFloor;
+    QVERIFY2(std::abs(floor - 1.5) < 0.1, qPrintable(QString::number(floor)));
 }
 
 void CollabRecoverTests::missingFramesAreNotAnAnswer_data()

@@ -910,7 +910,7 @@ In **Live Events** and in the reports, each check says what was searched and wha
 
 A flash counts as not seen only when your camera has frames of the whole search time. Otherwise the answer is **unable_to_check**, with the reason.
 
-The search finds fainter flashes than **Sensitivity K** 6 with a **Minimum patch** of 8, because it looks for the shape of a point of light in one small place. In drawn test frames, with a spot three pixels wide, it found all flashes whose brightest pixel was 5.5 times the noise, about half of them at 5 times, and none at 4 times.
+The search finds fainter flashes than **Sensitivity K** 6 with a **Minimum patch** of 8, because it looks for the shape of a point of light in one small place. We drew faint flashes, three pixels wide and three frames long, into copies of clips from two real Moon watches (80 mm and 8″ telescopes, 560 places for each brightness). The search found 99% of those whose brightest pixel was 6 times the noise, 89% at 5 times, about half at 4 times and 9% at 3 times. In 3,340 searches without a flash it found none.
 
 #### What happens to the frames
 
