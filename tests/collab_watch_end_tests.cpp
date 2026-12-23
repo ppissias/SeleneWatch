@@ -335,6 +335,7 @@ private slots:
     void init() { clearSettings(); }
     void theObserversWatchEndsOnce_data();
     void theObserversWatchEndsOnce();
+    void theLogSaysWhatWasNotSent();
     void aReportThatCannotBeSavedIsKept();
     void bothMonitoringRunsGetTheSection();
 };
@@ -620,6 +621,28 @@ void ObserverWatchEndTests::theObserversWatchEndsOnce_data()
     QTest::addColumn<QString>("how");
     for (const char* how : {"disconnect", "the host closes the group", "the host removes the station", "exit", "the host is gone"})
         QTest::newRow(how) << QString::fromLatin1(how);
+}
+
+// The group is closed, and a flash of its last moments is measured after that.
+void ObserverWatchEndTests::theLogSaysWhatWasNotSent()
+{
+    RemoteGroup group;
+    QVERIFY(group.open());
+    Station station;
+    QVERIFY(station.join(group.host, group.server.localUrl()));
+    QSignalSpy ready(station.dialog.get(), &CollabDialog::watchReportReady);
+    station.clips = 1;
+    station.pendingClip = QStringLiteral("saving a flash clip");
+    group.host.closeGroup([](bool, const QString&) {});
+    QTRY_COMPARE_WITH_TIMEOUT(station.dialog->observerClient()->connectionState(), CollabConnectionState::Closed, 5000);
+    station.finishClip(1, isoUtc(), 18.5, -24.0);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 9000);
+
+    const QByteArray log = readFile(station.clientFile("client_session.jsonl"));
+    QCOMPARE(log.count("\"local_report_made\""), 1);
+    QCOMPARE(log.count("\"local_message_not_sent\""), 1);
+    QVERIFY(log.contains("the group is closed"));
+    QVERIFY(!log.contains("local_report_acked"));
 }
 
 void ObserverWatchEndTests::theObserversWatchEndsOnce()

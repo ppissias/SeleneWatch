@@ -27,6 +27,29 @@ enum class Answer
     Silent,         // Its role or its missing coordinates do not let it check.
     CancelsNotice,  // It saw something that is not on the Moon.
     ReportsTooLate, // The group closed before its position was known.
+    // It was reconnecting when the report was ready. Whether the report should
+    // follow later is not decided (features.md, Feature-98), so both are right
+    // if every file agrees.
+    ReportsOffline,
+    ReportsWithoutClip, // The program ended before the clip was complete.
+    KeepsAlone,         // The host has removed it from the group.
+};
+
+// What goes wrong at one station, from one time to another.
+struct PlannedTrouble
+{
+    enum class Kind
+    {
+        SilentLine, // Nothing passes, and nobody is told: a bad connection.
+        CutLine,    // Every connection is refused: a router that starts again.
+        Killed,     // The process ends at once, and is started again by toUtcMs.
+        Paused,     // Stop monitoring, and Start again.
+        Removed,    // By the host, until the end.
+    };
+    Kind kind{Kind::SilentLine};
+    QString station;
+    qint64 fromUtcMs{0};
+    qint64 toUtcMs{0};
 };
 
 struct ScenarioPlan
@@ -38,7 +61,11 @@ struct ScenarioPlan
     // Inject blip at one station. The group must not hear of it.
     QString blipStation{};
     qint64 blipUtcMs{0};
+    // The station whose window hosts and stops the server; empty: the runner.
+    QString hostStation{};
+    QList<PlannedTrouble> troubles{};
 
+    [[nodiscard]] const PlannedTrouble* trouble(PlannedTrouble::Kind kind, const QString& station) const;
     // Nothing when it would depend on chance.
     [[nodiscard]] std::optional<Answer> answer(const PlannedFlash& planned, const ScenarioTelescope& telescope) const;
     // Empty when every outcome follows from the plan and none from chance.

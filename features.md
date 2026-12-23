@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 remains, before the next release. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
-| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 to 3 are done: a normal night with seven simulated stations and a real server, checked from the camera to the report. Five faults were found and fixed. Steps 4 (things go wrong) and 5 (real recordings) follow. |
+| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 to 4 are done: a normal night with seven simulated stations and a real server, and a night on which much goes wrong, checked from the camera to the report. Six faults were found and fixed. Step 5 (real recordings) follows. |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. One question is open: what to do with a report that is made while the connection is lost. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
@@ -1184,7 +1184,7 @@ This is a review of a proposal and the existing time-lapse code at `be83fc7`. Th
 
 ## Feature-97 — A whole group watch as a regression test
 
-*Requested by the maintainer on 23 December 2026. Steps 1 and 2 are implemented; see [First results](#first-results-23-december-2026). Steps 3 to 5 are open.*
+*Requested by the maintainer on 23 December 2026. Steps 1 to 4 are implemented; see [First results](#first-results-23-december-2026), [seven stations](#results-of-the-seven-stations-23-december-2026) and [things go wrong](#results-when-things-go-wrong-23-december-2026). Step 5 is open.*
 
 **In short.** One command plays a short observing night with seven stations. A real server runs, six stations run the real SeleneWatch window, and each has a simulated camera that looks at the same Moon through its own telescope. Flashes are drawn into the camera's frames at known times and places. Afterwards the test compares what was drawn with what every station detected, sent, searched, saved and wrote in its report.
 
@@ -1412,6 +1412,34 @@ At 60 mm Corfu would now find some of the faint flashes by chance, so it has 45 
    - *What remains:* of two spots within half a second only the stronger is reported, as with locked coordinates.
 
 The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancels the first notice, and reports the flash after it.
+
+### Results when things go wrong (23 December 2026)
+
+`SeleneWatchScenario wrong` plays scenario 2 in a little under four minutes, with 1,018 checks. Seven flashes, all bright. The window of Athens-200 hosts and observes; the test program only plays the sky and the accidents. Corfu uses K = 18, so that it always waits for a partner.
+
+| What happens | What followed |
+| --- | --- |
+| Nothing passes on Patras's line for 15 s, with a flash in between | The clip is complete. The report arrives when the line works again, once, and joins the right event. |
+| Patras's connections are refused for 15 s, with a flash in between | The clip is complete. The report is **not** sent, also not later. Patras's own list says so and leads to the clip. |
+| Crete is killed 1.8 s after a flash and started again | It observes again after 12 s. The others also confirm a flash that falls while Crete is away. Crete's report had been sent. Its earlier clips and its log can be read, and the copy it left is deleted. |
+| Corfu uses **Stop monitoring** while it waits for the frames of a check, and starts again 15 s later | The check is finished and its clip saved first. Both nightly pages have the group's section. |
+| The host removes Athens-B | Its report is written at once. Its next flash has a clip and reaches nobody. |
+| **Stop Server** without **Close Group** | Every station writes its report within two seconds |
+
+**Found and fixed:**
+
+6. **The log said "sent" for a report that never left.**
+   - *When:* a report is ready while the station has no connection, or after the group was closed.
+   - *What happened:* `client_session.jsonl` had `local_report_sent` for it. The report page and My Station were right.
+   - *Fix:* the line is now called `local_report_made`. As before, `local_report_acked` follows when the server has it. A notice, report or check that does not reach the group gets `local_message_not_sent` with the reason.
+
+**Decided by the maintainer on 23 December 2026, not yet built:** reports and results of checks that become ready while the connection is lost are kept, and sent when it returns. Early notices that are too old are still dropped. Until then the scenario accepts both outcomes for the second row, if every file agrees.
+
+**Worth knowing:**
+
+- A program that is killed loses the clip it was recording at that moment. The frames are in memory until the clip is complete.
+- A killed run has its clips, `candidates.txt` and logs, but no nightly page and no report of the watch. Both are written at the end.
+- Lunar coordinates must be determined again after every **Start monitoring**. The window says so.
 
 **Left as it is:**
 

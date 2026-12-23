@@ -195,7 +195,7 @@ No raw videos are ever copied into `collab/`. All reports are self-contained off
             group_report.html             offline group report + event dossiers + map
         test-runs/host-YYYYMMDD-HHMMSS/   Demo fleet host runs (marked SIMULATED; no videos)
         client/watch-YYYYMMDD-HHMMSS-<group>/  Always saved for client sessions
-            client_session.jsonl          local context + session events (no tokens)
+            client_session.jsonl          local context + session events (no tokens); a report is `local_report_made`, then `local_report_acked` or `local_message_not_sent`
             evidence_index.json           event -> local clip / FOV mapping
             my_evidence.csv               buckets + feedback summary columns
             client_report.html            4 evidence buckets + partner feedback section
@@ -231,7 +231,7 @@ A report that was written before everything had finished says what is missing. *
 
 ## 8. Testing, Simulation, and Current Status
 
-- **Group watch scenario (`SeleneWatchScenario`):** plays a short watch with a real server and three or six real SeleneWatch windows, each with a simulated telescope and camera. It compares the drawn flashes with every message, clip and report. See [DEVELOPER.md](DEVELOPER.md#the-group-watch-scenario).
+- **Group watch scenario (`SeleneWatchScenario`):** plays a short watch with a real server and three or six real SeleneWatch windows, each with a simulated telescope and camera: a normal night, or one with lost connections, a crash, a removed station and a stopped server. It compares the drawn flashes with every message, clip and report. See [DEVELOPER.md](DEVELOPER.md#the-group-watch-scenario).
 - **Local Test Lab (`SeleneWatchTestNode.exe`):** Launches real local simulator processes speaking HTTP `/v1` against your local `SeleneWatchServer.exe`, including a one-click **6-node demo fleet** across `follow`, `compare`, and `recover` roles (with realistic jitter, optional random background detections, network pause/resume, and coordinated bright/faint/dual/co-located flash injection). `SeleneWatchTestNode.exe` writes zero files itself; host logs from the demo fleet go to `collab/test-runs/` and are flagged as simulated.
 - **Automated suites:**
   - `collab_server` (`go test -count=1 ./...`): 7 golden conformance vectors, stale-notice rate-limit isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export, and test-node hold merging / span cap / cancel / overlap cleanup tests.

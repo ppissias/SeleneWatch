@@ -24,6 +24,7 @@
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QSpinBox>
 
 #include <cstdio>
 #include <iostream>
@@ -45,7 +46,7 @@ class Station : public QObject
 public:
     Station(const ScenarioTelescope& telescope, const QString& folder)
         : telescope_(telescope), folder_(folder),
-          camera_(telescope, drawScenarioMoon(telescope, QDateTime::currentMSecsSinceEpoch())),
+          camera_(telescope, drawScenarioMoon(telescope, QDateTime::currentMSecsSinceEpoch()), folder + "/camera_frames.csv"),
           window_(std::make_unique<MainWindow>(nullptr, folder + "/output", camera_.api()))
     {
         window_->setLunarMapDirectory(defaultLunarMapDirectory());
@@ -86,6 +87,20 @@ public:
             inject->click();
             say("blip", {{"text", child<QLabel>("blipPositionLabel")->text()}});
         }
+        else if (what == "pause") child<QPushButton>("monitoringButton")->click();
+        else if (what == "resume") { monitoringWanted_ = false; lockWanted_ = telescope_.locksCoordinates; }
+        else if (what == "host") host();
+        else if (what == "invite")
+            dialog_->hostClient()->createInvite(30, json["name"].toString(), [](bool ok, const CollabInviteResult& result, const QString& error) {
+                say("invite", {{"text", ok ? result.inviteCode : QString{}}});
+                if (!ok) say("problem", {{"text", "No invite code: " + error}});
+            });
+        else if (what == "remove")
+        {
+            for (const auto& member : dialog_->hostClient()->snapshot().roster)
+                if (member.nickname == json["name"].toString()) dialog_->hostClient()->revokeMember(member.stationId);
+        }
+        else if (what == "stop_server") dialog_->findChild<QPushButton*>("collabHostStopBtn")->click();
         else if (what == "finish") finishing_ = true;
         else say("problem", {{"text", "Unknown command " + what}});
     }
@@ -94,10 +109,26 @@ private:
     template <typename T> T* child(const char* name) const { return window_->findChild<T*>(QLatin1String(name)); }
     [[nodiscard]] bool monitoring() const { return child<QPushButton>("monitoringButton")->text().startsWith("Stop"); }
 
+    void openDialog()
+    {
+        if (!dialog_) child<QAction>("collabAction")->trigger();
+        dialog_ = window_->findChild<CollabDialog*>();
+    }
+
+    void host()
+    {
+        openDialog();
+        auto* client = dialog_->hostClient();
+        connect(client, &CollabClient::pendingJoinsUpdated, this, [client](const QList<CollabPendingJoin>& joins) {
+            for (const auto& join : joins) client->approveJoin(join.joinId, true);
+        });
+        dialog_->findChild<QSpinBox*>("collabHostPort")->setValue(0); // Any free one.
+        dialog_->findChild<QPushButton*>("collabHostStartBtn")->click();
+    }
+
     void join(const QString& url, const QString& invite)
     {
-        child<QAction>("collabAction")->trigger();
-        dialog_ = window_->findChild<CollabDialog*>();
+        openDialog();
         const auto edit = [this](const char* name) { return dialog_->findChild<QLineEdit*>(QLatin1String(name)); };
         edit("collabClientUrl")->setText(url);
         edit("collabClientInvite")->setText(invite);
@@ -112,8 +143,10 @@ private:
     // as soon as it can be pressed.
     void look()
     {
+        // Buttons are pressed one look later, when the window shows the new state.
+        const bool wasMonitoring = states_.value("monitoring");
         tell("monitoring", monitoring());
-        if (!monitoringWanted_ && child<QPushButton>("monitoringButton")->isEnabled())
+        if (!monitoringWanted_ && !monitoring() && child<QPushButton>("monitoringButton")->isEnabled())
         {
             monitoringWanted_ = true;
             child<QPushButton>("monitoringButton")->click();
@@ -121,17 +154,20 @@ private:
         const QString coordinates = child<QLabel>("lunarCoordsStatusLabel")->text();
         tell("locked", coordinates.startsWith("Locked ("));
         if (coordinates.startsWith("Not solved:") || coordinates.startsWith("Lost")) sayOnce("lock_problem", coordinates);
-        if (auto* solve = child<QPushButton>("determineLunarCoordsButton"); lockWanted_ && monitoring() && solve->isEnabled())
+        if (auto* solve = child<QPushButton>("determineLunarCoordsButton"); lockWanted_ && wasMonitoring && monitoring() && solve->isEnabled())
         {
             lockWanted_ = false;
             solve->click();
         }
         if (dialog_)
         {
+            if (dialog_->hostClient()->isLive()) sayOnce("hosting", dialog_->hostClient()->baseUrl());
+            if (!dialog_->hostReportPath().isEmpty()) sayOnce("host_report", dialog_->hostReportPath());
             tell("joined", dialog_->observerClient()->isLive() && dialog_->acceptsNewDetections());
             if (!dialog_->clientReportPath().isEmpty()) sayOnce("report", dialog_->clientReportPath());
         }
-        if (QWidget* box = QApplication::activeModalWidget())
+        // Stop monitoring shows how it waits for a check. It asks nothing.
+        if (QWidget* box = QApplication::activeModalWidget(); box && box->objectName() != "partnerCheckProgress")
         {
             const auto* message = qobject_cast<QMessageBox*>(box);
             sayOnce("problem", "A window waits for an answer: " + (message ? message->text() : box->windowTitle()));
@@ -153,7 +189,7 @@ private:
         saveMyStation();
         window_->close();
         window_.reset();
-        if (!camera_.saveFrameList(folder_ + "/camera_frames.csv")) say("problem", {{"text", "The list of frames could not be saved."}});
+        if (!camera_.frameListIsComplete()) say("problem", {{"text", "The list of frames could not be saved."}});
         say("finished");
         QCoreApplication::exit(0);
     }

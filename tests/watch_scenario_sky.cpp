@@ -175,9 +175,11 @@ QByteArray drawScenarioMoon(const ScenarioTelescope& telescope, qint64 utcMs)
         /*shaded=*/false, telescope.rotationDeg, 1));
 }
 
-ScenarioCamera::ScenarioCamera(const ScenarioTelescope& telescope, const QByteArray& moonPicture)
-    : telescope_(telescope), api_(std::make_shared<FakeZwoApi>()), random_(telescope.seed)
+ScenarioCamera::ScenarioCamera(const ScenarioTelescope& telescope, const QByteArray& moonPicture, const QString& frameList)
+    : telescope_(telescope), api_(std::make_shared<FakeZwoApi>()), random_(telescope.seed), frameList_(frameList)
 {
+    if (!frameList_.open(QIODevice::WriteOnly | QIODevice::Append)) throw std::runtime_error("The list of frames cannot be written.");
+    if (frameList_.size() == 0) frameList_.write("utc_ms,late_ms,sha1,flash\n");
     const QImage drawn = QImage::fromData(moonPicture).convertToFormat(QImage::Format_Grayscale8);
     moonWidth_ = telescope.width + 2 * kMargin;
     const int moonHeight = telescope.height + 2 * kMargin;
@@ -290,24 +292,21 @@ void ScenarioCamera::draw(std::span<uint8_t> pixels)
             out[x] = static_cast<uint8_t>(std::clamp(value + 0.5f, 0.0f, 255.0f));
         }
     }
-    QByteArray checksum = QCryptographicHash::hash(
+    const QByteArray checksum = QCryptographicHash::hash(
         QByteArrayView(reinterpret_cast<const char*>(pixels.data()), static_cast<qsizetype>(pixels.size())), QCryptographicHash::Sha1);
 
     now = steady_clock::now();
     const double lateMs = duration<double, std::milli>(now - due_).count();
     if (lateMs < 0) std::this_thread::sleep_until(due_);
     std::lock_guard lock(mutex_);
-    delivered_.push_back({duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count(), std::max(0.0, lateMs), std::move(checksum), drawnFlash});
+    // Written at once, so that the list is right when this process is killed.
+    frameList_.write(QByteArray::number(static_cast<qint64>(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count())) + ','
+        + QByteArray::number(std::max(0.0, lateMs), 'f', 1) + ',' + checksum.toHex() + ',' + drawnFlash.toUtf8() + '\n');
+    frameList_.flush();
 }
 
-bool ScenarioCamera::saveFrameList(const QString& path) const
+bool ScenarioCamera::frameListIsComplete() const
 {
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) return false;
     std::lock_guard lock(mutex_);
-    file.write("utc_ms,late_ms,sha1,flash\n");
-    for (const Delivered& frame : delivered_)
-        file.write(QByteArray::number(frame.utcMs) + ',' + QByteArray::number(frame.lateMs, 'f', 1) + ','
-            + frame.checksum.toHex() + ',' + frame.flash.toUtf8() + '\n');
-    return file.error() == QFileDevice::NoError;
+    return frameList_.error() == QFileDevice::NoError;
 }

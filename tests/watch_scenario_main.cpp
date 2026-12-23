@@ -15,6 +15,9 @@
 #include <QtCore/QProcess>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTimer>
+#include <QtCore/QUrl>
+#include <QtNetwork/QTcpServer>
+#include <QtNetwork/QTcpSocket>
 
 #include <cstdio>
 #include <functional>
@@ -26,6 +29,7 @@
 //
 //   SeleneWatchScenario three OUTPUT    the watch with three stations
 //   SeleneWatchScenario seven OUTPUT    a normal night with seven stations
+//   SeleneWatchScenario wrong OUTPUT    a night on which much goes wrong
 //   SeleneWatchScenario camera OUTPUT   measures from which brightness a
 //                                       flash is detected, or found when told
 //   SeleneWatchScenario check RUN       examines the files of a run again
@@ -58,6 +62,90 @@ bool waitFor(const std::function<bool()>& done, int limitMs)
     return true;
 }
 
+// The line between one station and the server, which can fail.
+class BadLine : public QObject
+{
+public:
+    enum class State { Good, Silent, Cut };
+
+    bool open(const QString& serverUrl)
+    {
+        serverPort_ = static_cast<quint16>(QUrl(serverUrl).port());
+        connect(&entrance_, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket* station = entrance_.nextPendingConnection())
+            {
+                auto* server = new QTcpSocket(this);
+                station->setParent(this);
+                calls_.append(Call{station, server});
+                for (QTcpSocket* end : {station, server})
+                {
+                    connect(end, &QTcpSocket::readyRead, this, &BadLine::pass);
+                    connect(end, &QTcpSocket::connected, this, &BadLine::pass);
+                    connect(end, &QTcpSocket::disconnected, this, &BadLine::pass);
+                }
+                server->connectToHost(QHostAddress::LocalHost, serverPort_);
+            }
+        });
+        if (!entrance_.listen(QHostAddress::LocalHost)) return false;
+        port_ = entrance_.serverPort();
+        return true;
+    }
+    [[nodiscard]] QString url() const { return QString("http://127.0.0.1:%1").arg(port_); }
+    bool setState(State state)
+    {
+        state_ = state;
+        if (state == State::Cut)
+        {
+            entrance_.close();
+            for (const Call& call : std::exchange(calls_, {}))
+                for (QTcpSocket* end : {call.station, call.server})
+                {
+                    end->disconnect(this);
+                    end->abort();
+                    end->deleteLater();
+                }
+            return true;
+        }
+        if (!entrance_.isListening() && !entrance_.listen(QHostAddress::LocalHost, port_)) return false;
+        pass(); // What waited while the line was silent.
+        return true;
+    }
+
+private:
+    struct Call { QTcpSocket* station; QTcpSocket* server; };
+
+    void pass()
+    {
+        if (state_ != State::Good) return;
+        QList<Call> ended;
+        for (const Call& call : std::as_const(calls_))
+        {
+            if (call.server->state() == QAbstractSocket::ConnectingState) continue;
+            for (const auto& [from, to] : {std::pair(call.station, call.server), std::pair(call.server, call.station)})
+                if (to->state() == QAbstractSocket::ConnectedState && from->bytesAvailable() > 0) to->write(from->readAll());
+            if (call.station->state() == QAbstractSocket::UnconnectedState || call.server->state() == QAbstractSocket::UnconnectedState)
+                ended.append(call);
+        }
+        for (const Call& call : ended)
+        {
+            calls_.removeIf([&](const Call& other) { return other.station == call.station; });
+            for (QTcpSocket* end : {call.station, call.server})
+            {
+                end->disconnect(this);
+                connect(end, &QTcpSocket::disconnected, end, &QObject::deleteLater);
+                if (end->state() == QAbstractSocket::UnconnectedState) end->deleteLater();
+                else end->disconnectFromHost(); // After what is still to be written.
+            }
+        }
+    }
+
+    QTcpServer entrance_;
+    quint16 serverPort_{0};
+    quint16 port_{0};
+    State state_{State::Good};
+    QList<Call> calls_;
+};
+
 // The runner's side of one station process.
 struct StationProcess
 {
@@ -65,6 +153,7 @@ struct StationProcess
     QString folder;
     std::unique_ptr<QProcess> process{std::make_unique<QProcess>()};
     QMap<QString, bool> states;
+    QMap<QString, QString> texts; // The last one of each event.
     QStringList problems;
     QString reportPath;
     bool finished{false};
@@ -82,10 +171,23 @@ struct StationProcess
         environment.insert("QT_QPA_PLATFORM", "offscreen");
         environment.insert("SELENEWATCH_SETTINGS_NAME", "WatchScenario");
         process->setProcessEnvironment(environment);
-        process->setStandardErrorFile(folder + "/station.log");
+        process->setStandardErrorFile(folder + "/station.log", QIODevice::Append);
         QObject::connect(process.get(), &QProcess::readyReadStandardOutput, process.get(), [this] { read(); });
         process->start(QCoreApplication::applicationFilePath(), {"--station", folder});
         return process->waitForStarted(10000);
+    }
+    // As a crash or a power cut ends it.
+    void kill()
+    {
+        process->kill();
+        process->waitForFinished(5000);
+    }
+    bool startAgain()
+    {
+        process = std::make_unique<QProcess>();
+        states.clear();
+        texts.clear();
+        return start(telescope, QFileInfo(folder).absolutePath());
     }
     void send(const QJsonObject& command) { process->write(QJsonDocument(command).toJson(QJsonDocument::Compact) + '\n'); }
     ~StationProcess()
@@ -106,10 +208,11 @@ private:
             if (event.isEmpty()) continue;
             if (line.contains("on")) states[event] = line["on"].toBool();
             else states[event] = true;
+            texts[event] = text;
             if (event == "problem") problems.append(text);
             if (event == "report") reportPath = text;
             print(telescope.name + ": " + event + (line.contains("on") && !line["on"].toBool() ? " no longer" : "")
-                + (text.isEmpty() ? QString{} : " — " + text));
+                + (text.isEmpty() || event == "invite" ? QString{} : " — " + text));
         }
     }
 };
@@ -173,11 +276,31 @@ struct Run
     const QString folder;
     Group group;
     std::vector<std::unique_ptr<StationProcess>> stations;
+    StationProcess* host{nullptr}; // Hosts with its window instead of the group above.
+    BadLine line;                  // Of the station lineTo.
+    QString lineTo;
     QProcess visitor; // The small test node of the server, which only follows.
 
     [[nodiscard]] bool all(const std::function<bool(StationProcess&)>& test)
     {
         return std::all_of(stations.begin(), stations.end(), [&](const auto& s) { return test(*s); });
+    }
+
+    [[nodiscard]] StationProcess* station(const QString& name)
+    {
+        for (auto& s : stations) if (s->telescope.name == name) return s.get();
+        return nullptr;
+    }
+    [[nodiscard]] QString serverUrl() const { return host ? host->texts["hosting"] : group.server.localUrl(); }
+    QString invite(const QString& name)
+    {
+        if (!host) return group.invite(name);
+        host->texts.remove("invite");
+        host->send({{"cmd", "invite"}, {"name", name}});
+        waitFor([&] { return host->texts.contains("invite"); }, 12000);
+        const QString code = host->texts.value("invite");
+        if (!code.isEmpty()) group.invites.append(code);
+        return code;
     }
 
     bool inviteVisitor()
@@ -192,38 +315,124 @@ struct Run
         }, 15000);
     }
 
-    // Every station joins, monitors and, if it should, locks its coordinates.
-    bool prepare(const QList<ScenarioTelescope>& telescopes)
+    // They join, monitor and, if they should, lock their coordinates.
+    bool bringIn(const QList<StationProcess*>& some)
     {
-        if (!group.open(folder)) { print("The server did not start."); return false; }
+        const auto each = [&](const std::function<bool(StationProcess&)>& test, int limitMs) {
+            return waitFor([&] { return std::all_of(some.begin(), some.end(), [&](auto* s) { return test(*s); }); }, limitMs);
+        };
+        for (auto* s : some)
+            s->send({{"cmd", "join"}, {"url", s->telescope.name == lineTo ? line.url() : serverUrl()}, {"invite", invite(s->telescope.name)}});
+        const auto joined = [&] { return each([](auto& s) { return s.states["joined"]; }, 30000); };
+        // A window that hosts approves by itself.
+        if (host ? !joined() : !group.approveUntil([&] { return std::all_of(some.begin(), some.end(), [](auto* s) { return s->states["joined"]; }); }, 30000))
+            return false;
+        for (auto* s : some) s->send({{"cmd", "monitor"}});
+        if (!each([](auto& s) { return s.states["monitoring"]; }, 20000)) return false;
+        for (auto* s : some) if (s->telescope.locksCoordinates) s->send({{"cmd", "lock"}});
+        return each([](auto& s) { return !s.telescope.locksCoordinates || s.states["locked"]; }, 90000);
+    }
+
+    // hostStation: whose window hosts; empty: this runner does.
+    bool prepare(const QList<ScenarioTelescope>& telescopes, const QString& hostStation = {})
+    {
+        if (hostStation.isEmpty() && !group.open(folder)) { print("The server did not start."); return false; }
         for (const auto& telescope : telescopes)
         {
             stations.push_back(std::make_unique<StationProcess>());
             if (!stations.back()->start(telescope, folder)) { print("A station did not start."); return false; }
         }
         if (!waitFor([&] { return all([](auto& s) { return s.states["ready"]; }); }, 40000)) return false;
-        for (auto& s : stations)
-            s->send({{"cmd", "join"}, {"url", group.server.localUrl()}, {"invite", group.invite(s->telescope.name)}});
-        if (!group.approveUntil([&] { return all([](auto& s) { return s.states["joined"]; }); }, 30000)) return false;
-        for (auto& s : stations) s->send({{"cmd", "monitor"}});
-        if (!waitFor([&] { return all([](auto& s) { return s.states["monitoring"]; }); }, 20000)) return false;
-        for (auto& s : stations) if (s->telescope.locksCoordinates) s->send({{"cmd", "lock"}});
-        return waitFor([&] { return all([](auto& s) { return !s.telescope.locksCoordinates || s.states["locked"]; }); }, 90000);
+        if (!hostStation.isEmpty())
+        {
+            host = station(hostStation);
+            host->send({{"cmd", "host"}});
+            if (!waitFor([&] { return host->texts.contains("hosting"); }, 20000)) { print("The window did not host."); return false; }
+        }
+        if (!lineTo.isEmpty() && !line.open(serverUrl())) { print("The line that fails could not be opened."); return false; }
+        QList<StationProcess*> everyone;
+        for (auto& s : stations) everyone.append(s.get());
+        return bringIn(everyone);
     }
     void show(const QList<ScenarioFlash>& flashes)
     {
         QJsonArray list;
         for (const auto& flash : flashes) list.append(flash.toJson());
-        for (auto& s : stations) s->send({{"cmd", "flashes"}, {"flashes", list}});
+        sky = {{"cmd", "flashes"}, {"flashes", list}};
+        for (auto& s : stations) s->send(sky);
     }
-    void closeGroup() { group.host.closeGroup([](bool, const QString&) {}); }
+    // A window that hosts uses Stop Server, without Close Group before it.
+    void closeGroup()
+    {
+        if (host) host->send({{"cmd", "stop_server"}});
+        else group.host.closeGroup([](bool, const QString&) {});
+    }
+
+    // What the program left when it was killed must be gone when it runs again.
+    void restart(StationProcess& station, qint64 readyByMs, QList<CheckedFact>& facts)
+    {
+        station.kill();
+        const QString name = station.telescope.name;
+        const auto copies = [&] {
+            const QDir cache(station.folder + "/output/collab_cache");
+            return cache.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        };
+        const QStringList left = copies();
+        print(QString("%1 is killed. It leaves %2 temporary copies.").arg(name).arg(left.size()));
+        if (!station.startAgain() || !waitFor([&] { return station.states["ready"]; }, 40000)) { print(name + " did not start again."); return; }
+        facts.append({waitFor([&] { return copies().isEmpty(); }, 5000), name, {},
+            "The copies left by the killed program are deleted at the next start", copies().join(", ")});
+        station.send(sky);
+        if (!bringIn({&station}) || nowMs() > readyByMs) late.append(name + " was not ready again in time");
+    }
+
+    void plan(const ScenarioPlan& plan, QList<CheckedFact>& facts)
+    {
+        using enum PlannedTrouble::Kind;
+        const auto at = [this](qint64 utcMs, std::function<void()> action) {
+            QTimer::singleShot(static_cast<int>(utcMs - nowMs()), &visitor, std::move(action));
+        };
+        const auto lineBecomes = [this](BadLine::State state, const char* text) {
+            print(lineTo + ": " + text);
+            if (!line.setState(state)) late.append("The line could not be opened again");
+        };
+        for (const PlannedTrouble& t : plan.troubles)
+        {
+            StationProcess* s = station(t.station);
+            switch (t.kind)
+            {
+            case SilentLine: at(t.fromUtcMs, [=] { lineBecomes(BadLine::State::Silent, "its line is silent"); }); break;
+            case CutLine: at(t.fromUtcMs, [=] { lineBecomes(BadLine::State::Cut, "its line is cut"); }); break;
+            case Killed: at(t.fromUtcMs, [this, s, t, &facts] { restart(*s, t.toUtcMs, facts); }); break;
+            case Paused:
+                at(t.fromUtcMs, [s] { s->send({{"cmd", "pause"}}); });
+                at(t.fromUtcMs + 15000, [s] { s->send({{"cmd", "resume"}}); });
+                at(t.toUtcMs, [this, s] { if (!s->states["locked"]) late.append(s->telescope.name + " was not locked again in time"); });
+                break;
+            case Removed: at(t.fromUtcMs, [this, s] { host->send({{"cmd", "remove"}, {"name", s->telescope.name}}); }); break;
+            }
+            if (t.kind == SilentLine || t.kind == CutLine) at(t.toUtcMs, [=] { lineBecomes(BadLine::State::Good, "its line works again"); });
+        }
+    }
+
+    QJsonObject sky;
+    QStringList late; // Reasons why the run is not valid.
     // Ends the watch as a host does, and then every station.
     bool end()
     {
         closeGroup();
         const bool reports = waitFor([&] { return all([](auto& s) { return !s.reportPath.isEmpty(); }); }, 75000);
         QFile file(folder + "/group_export.json");
-        if (file.open(QIODevice::WriteOnly)) file.write(QJsonDocument(group.exportAll()).toJson());
+        QJsonObject exported;
+        if (!host) exported = group.exportAll();
+        else
+        {
+            // The server has stopped. The window has written what it asked before.
+            waitFor([&] { return host->texts.contains("host_report"); }, 20000);
+            QFile summary(QFileInfo(host->texts.value("host_report")).absolutePath() + "/group_summary.json");
+            if (summary.open(QIODevice::ReadOnly)) exported = QJsonDocument::fromJson(summary.readAll()).object()["server_export"].toObject();
+        }
+        if (file.open(QIODevice::WriteOnly)) file.write(QJsonDocument(exported).toJson());
         if (visitor.state() != QProcess::NotRunning)
         {
             visitor.write("{\"cmd\":\"quit\"}\n");
@@ -293,10 +502,12 @@ void removeOldRuns(const QString& parent)
             QDir(old).removeRecursively();
 }
 
-int judge(const ScenarioPlan& plan, const QString& folder, const QStringList& secrets, const QList<CheckedFact>& more = {})
+int judge(const ScenarioPlan& plan, const QString& folder, const QStringList& secrets, const QList<CheckedFact>& more = {},
+    const QStringList& notValid = {})
 {
     ScenarioResult result = checkScenario(plan, folder, secrets);
     result.facts += more;
+    result.notValid += notValid;
     if (!result.savePage(plan, folder)) print("The result page could not be written.");
     for (const auto& f : result.facts)
         if (!f.ok) print(QString("FAILED  %1 · %2 · %3 — found: %4").arg(f.station.isEmpty() ? "group" : f.station,
@@ -312,7 +523,9 @@ int play(const std::function<ScenarioPlan(qint64 first)>& night, bool withVisito
     ScenarioPlan plan = night(nowMs());
     if (const QString problem = plan.problem(); !problem.isEmpty()) { print(problem); return 3; }
     Run run(folder);
-    if (!run.prepare(plan.telescopes) || (withVisitor && !run.inviteVisitor()))
+    for (const auto& trouble : plan.troubles)
+        if (trouble.kind == PlannedTrouble::Kind::SilentLine || trouble.kind == PlannedTrouble::Kind::CutLine) run.lineTo = trouble.station;
+    if (!run.prepare(plan.telescopes, plan.hostStation) || (withVisitor && !run.inviteVisitor()))
     {
         print("NOT VALID: the stations were not ready.");
         return 2;
@@ -327,11 +540,12 @@ int play(const std::function<ScenarioPlan(qint64 first)>& night, bool withVisito
     for (auto& s : run.stations)
         if (s->telescope.name == plan.blipStation)
             QTimer::singleShot(static_cast<int>(plan.blipUtcMs - nowMs()), s->process.get(), [station = s.get()] { station->send({{"cmd", "blip"}}); });
+    QList<CheckedFact> more;
+    run.plan(plan, more);
     // Without a planned end: the last clip, its solve and the partners' answers.
     const qint64 closeMs = plan.closeUtcMs > 0 ? plan.closeUtcMs : flashes.last().utcMs + 25000;
     waitFor([&] { return nowMs() >= closeMs; }, 1000'000);
 
-    QList<CheckedFact> more;
     more.append({run.end(), {}, {}, "Every station ends its watch with a report, and its process ends", "one did not"});
     for (const auto& s : run.stations)
     {
@@ -339,7 +553,7 @@ int play(const std::function<ScenarioPlan(qint64 first)>& night, bool withVisito
         more.append({s->process->exitStatus() == QProcess::NormalExit && s->process->exitCode() == 0, s->telescope.name, {},
             "The program ended normally", QString("exit code %1").arg(s->process->exitCode())});
     }
-    return judge(plan, folder, run.group.invites, more);
+    return judge(plan, folder, run.group.invites, more, run.late);
 }
 
 // Step 2. A bright flash that all three stations detect, and a faint one that
@@ -420,6 +634,40 @@ int watchWithSevenStations(const QString& folder)
     }, true, folder);
 }
 
+// Step 4. Lines fail, a program is killed, Monitoring is stopped for a while,
+// a station is removed, and the server stops without Close Group. A window hosts.
+int watchWhereMuchGoesWrong(const QString& folder)
+{
+    const QList<ScenarioTelescope> telescopes{
+        {.name = "Athens-200", .site = "athens", .apertureMm = 200, .moonRadiusPx = 400, .rotationDeg = -5,
+            .centreX = 450, .centreY = 240, .noise = 1.5, .seed = 41},
+        {.name = "Patras-250", .site = "patras", .apertureMm = 250, .moonRadiusPx = 420, .rotationDeg = 8,
+            .centreX = 450, .centreY = 230, .noise = 1.3, .seed = 42},
+        {.name = "Volos-200", .site = "volos", .apertureMm = 200, .moonRadiusPx = 320, .rotationDeg = -20,
+            .centreX = 300, .centreY = 250, .noise = 1.5, .locksCoordinates = false, .seed = 43},
+        {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
+            .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .seed = 44},
+        {.name = "Corfu-45", .site = "corfu", .apertureMm = 45, .moonRadiusPx = 260, .rotationDeg = 3,
+            .centreX = 320, .centreY = 240, .noise = 1.5, .threshold = 18, .seed = 45},
+        {.name = "Athens-B", .site = "Athens ", .apertureMm = 200, .moonRadiusPx = 370, .rotationDeg = 12,
+            .centreX = 480, .centreY = 250, .noise = 1.5, .role = "compare", .seed = 46},
+    };
+    return play([&](qint64 first) {
+        using enum PlannedTrouble::Kind;
+        const LunarView middle = telescopes[0].trueView(first);
+        const auto at = [&](double second) { return first + static_cast<qint64>(second * 1000); };
+        const auto flash = [&](const char* id, double second, double lon, double lat) {
+            return PlannedFlash{{QLatin1String(id), at(second), middle.lon0Deg + lon, middle.lat0Deg + lat, 300, 3}, "confirmed_multi_site"};
+        };
+        ScenarioPlan plan{telescopes, {flash("1", 0, -18, 15), flash("2", 30, -30, -10), flash("3", 55, -5, 5), flash("3b", 57.8, -18, 15),
+            flash("4", 90, -25, 20), flash("5", 135, 10, -25), flash("6", 156, -10, -20)}};
+        plan.hostStation = "Athens-200";
+        plan.troubles = {{SilentLine, "Patras-250", at(-7), at(8)}, {CutLine, "Patras-250", at(23), at(38)},
+            {Killed, "Crete-100", at(56.8), at(85)}, {Paused, "Corfu-45", at(91.5), at(130)}, {Removed, "Athens-B", at(151), at(1000)}};
+        return plan;
+    }, false, folder);
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -427,9 +675,9 @@ int main(int argc, char* argv[])
     if (argc == 3 && QByteArrayView(argv[1]) == "--station") return runScenarioStation(argc, argv, QString::fromLocal8Bit(argv[2]));
     QCoreApplication app(argc, argv);
     const QStringList args = app.arguments();
-    if (args.size() != 3 || (args[1] != "camera" && args[1] != "three" && args[1] != "seven" && args[1] != "check"))
+    if (args.size() != 3 || (args[1] != "camera" && args[1] != "three" && args[1] != "seven" && args[1] != "wrong" && args[1] != "check"))
     {
-        print("Usage: SeleneWatchScenario three|seven|camera OUTPUT, or check RUN");
+        print("Usage: SeleneWatchScenario three|seven|wrong|camera OUTPUT, or check RUN");
         return 3;
     }
     if (args[1] == "check")
@@ -443,5 +691,6 @@ int main(int argc, char* argv[])
     print("Files: " + folder);
     removeOldRuns(QDir(args[2]).absolutePath());
     if (args[1] == "camera") return measureCamera(folder);
+    if (args[1] == "wrong") return watchWhereMuchGoesWrong(folder);
     return args[1] == "seven" ? watchWithSevenStations(folder) : watchWithThreeStations(folder);
 }

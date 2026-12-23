@@ -4,6 +4,7 @@
 #include "tests/fake_zwo_api.h"
 
 #include <QtCore/QByteArray>
+#include <QtCore/QFile>
 #include <QtCore/QJsonObject>
 #include <QtCore/QList>
 #include <QtCore/QPointF>
@@ -103,24 +104,19 @@ public:
     static constexpr double kFps = 25.0;
     static constexpr double kFlashFwhmPx = 3.0;
 
-    ScenarioCamera(const ScenarioTelescope& telescope, const QByteArray& moonPicture);
+    // frameList gets one line for each frame delivered: time, how late it was in
+    // ms, checksum and the flash in it. The times are when the picture was
+    // finished. A station that was started again adds to its list.
+    ScenarioCamera(const ScenarioTelescope& telescope, const QByteArray& moonPicture, const QString& frameList);
 
     // For MainWindow. The camera must live longer than the window.
     [[nodiscard]] std::shared_ptr<FakeZwoApi> api() const { return api_; }
     // Any thread, also while frames are delivered.
     void setFlashes(const QList<ScenarioFlash>& flashes);
-    // One line for each frame delivered: time, how late it was in ms, checksum
-    // and the flash in it. The times are when the picture was finished.
-    [[nodiscard]] bool saveFrameList(const QString& path) const;
+    // Every line of the frame list is on the disk.
+    [[nodiscard]] bool frameListIsComplete() const;
 
 private:
-    struct Delivered
-    {
-        qint64 utcMs;
-        double lateMs;
-        QByteArray checksum;
-        QString flash;
-    };
     void draw(std::span<uint8_t> pixels);
 
     const ScenarioTelescope telescope_;
@@ -132,7 +128,7 @@ private:
 
     mutable std::mutex mutex_;
     QList<ScenarioFlash> flashes_;
-    std::vector<Delivered> delivered_;
+    QFile frameList_;
     std::chrono::steady_clock::time_point due_{};
     std::chrono::steady_clock::time_point first_{};
     std::chrono::system_clock::time_point firstUtc_{};

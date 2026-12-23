@@ -391,7 +391,7 @@ void CollabDialog::onRecoveryCheckFinished(const CollabRecoveryOutcome& outcome)
     clientLogger_.recordCheckResult(check);
     activity_.checkFinished(check, outcome.clipWanted);
     if (observerClient_->isLive() && observerClient_->role() == CollabRole::Recover) observerClient_->postCheck(check);
-    else activity_.messageNotSent(QStringLiteral("check"), check.eventId, whyNotSent());
+    else tellNotSent(QStringLiteral("check"), check.eventId, whyNotSent());
     appendBannerNote(QStringLiteral("Checked EV-%1: %2").arg(check.eventId, checkResultText(check)));
     if (outcome.clipWanted && !outcome.promotedClip) tellClipNotSaved(outcome.eventId, owner);
     if (clientWatch_.phase == WatchPhase::Finishing) syncRecoveryReadiness();
@@ -423,6 +423,17 @@ QString CollabDialog::whyNotSent() const
         ? QStringLiteral("the group is closed") : QStringLiteral("not connected to the group");
 }
 
+// The log and My Station say the same.
+void CollabDialog::tellNotSent(const QString& kind, const QString& id, const QString& reason)
+{
+    clientLogger_.appendRecord(QStringLiteral("local_message_not_sent"), QJsonObject{
+        {QStringLiteral("kind"), kind},
+        {kind == QStringLiteral("check") ? QStringLiteral("event_id") : QStringLiteral("observation_id"), id},
+        {QStringLiteral("reason"), reason},
+    });
+    activity_.messageNotSent(kind, id, reason);
+}
+
 QString CollabDialog::newObservationId(const QString& prefix)
 {
     return QStringLiteral("%1-%2-%3").arg(prefix).arg(nowMs()).arg(localObsSeq_++);
@@ -437,7 +448,7 @@ void CollabDialog::sendOwnReport(const CollabReport& report, const QString& mode
     activity_.ownReportMade(report.observationId, captureMs, clipNumber);
     if (!observerClient_->isLive())
     {
-        activity_.messageNotSent(QStringLiteral("report"), report.observationId, whyNotSent());
+        tellNotSent(QStringLiteral("report"), report.observationId, whyNotSent());
         return;
     }
     unansweredReports_.insert(report.observationId, captureMs);

@@ -12,6 +12,11 @@
 //   {"cmd":"lock"}                      Determine Lunar Coordinates
 //   {"cmd":"flashes","flashes":[…]}     what will appear in the sky
 //   {"cmd":"blip"}                      Inject blip, a test flash
+//   {"cmd":"pause"}, {"cmd":"resume"}   Stop monitoring, and Start again
+//   {"cmd":"host"}                      hosts a group, and approves who asks
+//   {"cmd":"invite","name":…}           as host, makes an invite code
+//   {"cmd":"remove","name":…}           as host, removes that station
+//   {"cmd":"stop_server"}               as host, Stop Server
 //   {"cmd":"finish"}                    stops Monitoring and ends the process
 //
 // The end of standard input ends the process too, so that no station is left

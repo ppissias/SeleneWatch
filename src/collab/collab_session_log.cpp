@@ -559,7 +559,7 @@ void CollabSessionLogger::recordOutgoingReport(const QString& observationId, con
     for (const SavedClip& saved : savedLocalClips_)
         if (saved.number == clipNumber) addClip(link, saved.folder);
     byObsId_.insert(observationId, link);
-    appendRecord(QStringLiteral("local_report_sent"), linkToJson(link));
+    appendRecord(QStringLiteral("local_report_made"), linkToJson(link));
 }
 
 void CollabSessionLogger::recordReportAck(const QString& observationId, const QString& eventId,

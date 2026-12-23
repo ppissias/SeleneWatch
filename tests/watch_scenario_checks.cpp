@@ -91,7 +91,8 @@ QString contribution(Answer answer)
 {
     switch (answer)
     {
-    case Answer::Reports: return "reported";
+    case Answer::Reports:
+    case Answer::ReportsWithoutClip: return "reported";
     case Answer::FindsWhenTold: return "supporting_signal";
     case Answer::DoesNotSee: return "checked_negative";
     case Answer::OutsideField: return "unable_to_check";
@@ -110,6 +111,9 @@ QString inWords(Answer answer)
     case Answer::Silent: return "Says nothing";
     case Answer::CancelsNotice: return "Sends a notice and cancels it";
     case Answer::ReportsTooLate: return "Keeps it, too late for the group";
+    case Answer::ReportsOffline: return "Keeps it, and has no connection when its report is ready";
+    case Answer::ReportsWithoutClip: return "Reports it, and is killed before the clip is complete";
+    case Answer::KeepsAlone: return "Keeps it, no longer in the group";
     }
     return {};
 }
@@ -117,7 +121,7 @@ QString inWords(Answer answer)
 bool keepsClip(Answer answer)
 {
     return answer == Answer::Reports || answer == Answer::FindsWhenTold || answer == Answer::CancelsNotice
-        || answer == Answer::ReportsTooLate;
+        || answer == Answer::ReportsTooLate || answer == Answer::KeepsAlone;
 }
 
 class Checker
@@ -128,8 +132,11 @@ public:
 
     ScenarioResult run()
     {
+        const auto exported = QJsonDocument::fromJson(readFile(folder_ + "/group_export.json")).object();
+        for (const auto& planned : plan_.flashes)
+            for (const auto& telescope : plan_.telescopes) settleOpenAnswer(planned, telescope, exported);
         keptUp();
-        group();
+        group(exported);
         for (const auto& telescope : plan_.telescopes) station(telescope);
         privateData();
         return result_;
@@ -149,7 +156,7 @@ private:
             double longest = 0;
             for (const auto& planned : plan_.flashes)
                 for (size_t i = 1; i < frames.size(); ++i)
-                    if (std::abs(frames[i].utc - planned.flash.utcMs) < 10000)
+                    if (std::abs(frames[i].utc - planned.flash.utcMs) < 10000 && !wasEnded(telescope, frames[i].utc))
                         longest = std::max(longest, frames[i].utc - frames[i - 1].utc);
             if (frames.empty()) result_.notValid.append(telescope.name + ": no list of its camera's frames");
             else if (longest > 4 * kFrameMs)
@@ -157,9 +164,30 @@ private:
         }
     }
 
-    void group()
+    // The frames begin again after a station was killed.
+    [[nodiscard]] bool wasEnded(const ScenarioTelescope& telescope, double utc) const
     {
-        const auto all = QJsonDocument::fromJson(readFile(folder_ + "/group_export.json")).object();
+        const auto* killed = plan_.trouble(PlannedTrouble::Kind::Killed, telescope.name);
+        return killed && utc > killed->fromUtcMs - 1000 && utc < killed->toUtcMs;
+    }
+
+    // Did a report that was ready while the station had no connection follow later?
+    void settleOpenAnswer(const PlannedFlash& planned, const ScenarioTelescope& telescope, const QJsonObject& exported)
+    {
+        if (answer(planned, telescope) != Answer::ReportsOffline) return;
+        bool arrived = false;
+        for (const auto& event : exported["events"].toArray())
+            for (const auto& value : event.toObject()["reports"].toArray())
+            {
+                const auto report = value.toObject();
+                arrived |= report["nickname"].toString() == telescope.name
+                    && std::abs(utcMs(report["capture_utc"]) - planned.flash.utcMs) < kSameFlashMs;
+            }
+        settled_[planned.flash.id + '|' + telescope.name] = arrived ? Answer::Reports : Answer::ReportsTooLate;
+    }
+
+    void group(const QJsonObject& all)
+    {
         QHash<QString, QString> names;
         for (const auto& value : all["roster"].toArray())
         {
@@ -245,7 +273,7 @@ private:
             if (kind == "check_received" && sameEvent) { checks.append(payload); checkAt = at; }
         }
         const auto say = [&](bool ok, const QString& what, const QString& found) { fact(ok, telescope.name, flash.id, what, found); };
-        const bool detects = wanted == Answer::Reports;
+        const bool detects = wanted == Answer::Reports || wanted == Answer::ReportsWithoutClip;
         const bool looks = wanted == Answer::FindsWhenTold || wanted == Answer::DoesNotSee || wanted == Answer::OutsideField;
         say(reports.size() == (detects ? 1 : 0), detects ? "One report" : "No report", QString("%1 reports").arg(reports.size()));
         say(checks.size() == (looks ? 1 : 0), looks ? "One check" : "No check", QString("%1 checks").arg(checks.size()));
@@ -364,7 +392,8 @@ private:
         const QStringList tables = files(home + "/output/collab/client", {"my_evidence.csv"});
         say(tables.size() == 1, "One report of the watch", QString("%1 found").arg(tables.size()));
         const auto rows = tables.isEmpty() ? QList<QHash<QString, QString>>{} : csvRows(tables[0]);
-        const auto wantedRows = std::count_if(plan_.flashes.begin(), plan_.flashes.end(), [](const auto& f) { return !f.tier.isEmpty(); })
+        const auto wantedRows = std::count_if(plan_.flashes.begin(), plan_.flashes.end(),
+                [&](const auto& f) { return !f.tier.isEmpty() && inItsWatch(f, telescope); })
             + std::count_if(plan_.flashes.begin(), plan_.flashes.end(),
                 [&](const auto& f) { return answer(f, telescope) == Answer::ReportsTooLate; });
         say(rows.size() == wantedRows, "Its list has every event of the group once, and what came too late",
@@ -385,28 +414,36 @@ private:
                 about(!saved.isEmpty() && !late["ser_path"].isEmpty() && QFileInfo(late["ser_path"]) == QFileInfo(saved[0]),
                     "Its list says that the group did not receive it, and leads to the clip", late["ser_path"]);
             }
-            if (planned.tier.isEmpty()) continue;
+            if (planned.tier.isEmpty() || !inItsWatch(planned, telescope)) continue;
+            // A station that was killed and joined again is a new one.
+            const bool before = beforeItsStart(planned, telescope);
             QHash<QString, QString> row;
             for (const auto& candidate : rows) if (candidate["event_id"] == eventIds_.value(planned.flash.id)) row = candidate;
             about(row["tier"] == planned.tier, "Its list gives the group's result", row["tier"]);
-            about(row["my_contribution"] == contribution(wanted), "Its list says what it did", row["my_contribution"]);
+            about(row["my_contribution"] == (before ? "none" : contribution(wanted)), "Its list says what it did", row["my_contribution"]);
             QHash<QString, int> partners;
             for (const auto& other : plan_.telescopes)
-                if (other.name != telescope.name) ++partners[contribution(answer(planned, other))];
+                if (other.name != telescope.name || before) ++partners[contribution(answer(planned, other))];
             const QString counted = QStringList{row["other_reports"], row["supporting_checks"], row["negative_checks"],
                 row["inconclusive_checks"], row["unable_checks"]}.join('/');
             const QString right = QString("%1/%2/%3/0/%4").arg(partners["reported"]).arg(partners["supporting_signal"])
                 .arg(partners["checked_negative"]).arg(partners["unable_to_check"]);
             about(counted == right, "Its list counts the partners' answers (" + right + ')', counted);
             if (wanted == Answer::ReportsTooLate) continue;
+            if (before)
+            {
+                about(row["ser_path"].isEmpty(), "Its list names no clip", row["ser_path"]);
+                continue;
+            }
             about(keeps == !row["ser_path"].isEmpty()
                     && (!keeps || (!saved.isEmpty() && QFileInfo(row["ser_path"]) == QFileInfo(saved[0]))),
                 keeps ? "Its list leads to the clip" : "Its list names no clip", row["ser_path"]);
             about(!keeps || QFileInfo::exists(row["worksheet_path"]), "Its list leads to the flash's page", row["worksheet_path"]);
         }
 
-        const QStringList pages = files(home + "/output", {"client_report.html", "report.html"});
-        say(pages.size() == 2, "The watch's page and the night's page", QString("%1 pages").arg(pages.size()));
+        const QStringList pages = files(home + "/output", {"client_report.html", "group_report.html", "report.html"});
+        const int nights = plan_.trouble(PlannedTrouble::Kind::Paused, telescope.name) ? 2 : 1;
+        say(pages.size() == 1 + nights + (plan_.hostStation == telescope.name ? 1 : 0), "The watch's page, and a page for each time of Monitoring", QString("%1 pages").arg(pages.size()));
         for (const QString& page : pages)
         {
             static const QRegularExpression link("(?:href|src)=\"([^\"#]+)\"");
@@ -419,9 +456,20 @@ private:
                 const QUrl url = QUrl::fromLocalFile(QFileInfo(page).absolutePath() + '/').resolved(QUrl(text));
                 if (!QFileInfo::exists(url.toLocalFile())) broken.append(text);
             }
+            say(html.contains("<section id='collab'>") || !page.endsWith("/report.html"), "The night's page tells of the group watch", page);
             say(broken.isEmpty(), "Every link of " + QFileInfo(page).fileName() + " opens a file", broken.join(", "));
         }
-        myStation(telescope, static_cast<int>(clips.size()));
+        const auto earlier = std::count_if(plan_.flashes.begin(), plan_.flashes.end(),
+            [&](const auto& f) { return beforeItsStart(f, telescope) && keepsClip(answer(f, telescope)); });
+        const auto afterRemoval = std::count_if(plan_.flashes.begin(), plan_.flashes.end(),
+            [&](const auto& f) { return answer(f, telescope) == Answer::KeepsAlone; });
+        myStation(telescope, static_cast<int>(clips.size() - earlier - afterRemoval));
+        // Also what a killed program wrote.
+        QStringList unreadable;
+        for (const QString& path : files(home + "/output", {"*.jsonl"}))
+            for (const QByteArray& line : readFile(path).split('\n'))
+                if (!line.trimmed().isEmpty() && !QJsonDocument::fromJson(line).isObject()) unreadable.append(path);
+        say(unreadable.isEmpty(), "Every line of its logs can be read", unreadable.join(", "));
         const QStringList copies = files(home + "/output/collab_cache", {"*"});
         say(copies.isEmpty(), "No temporary copy is left", QString("%1 files").arg(copies.size()));
     }
@@ -452,7 +500,8 @@ private:
             const auto about = [&](bool ok, const QString& what, const QString& found) {
                 fact(ok, telescope.name, planned.flash.id, "My Station: " + what, found);
             };
-            const Answer wanted = answer(planned, telescope);
+            if (!inItsWatch(planned, telescope)) continue;
+            const Answer wanted = beforeItsStart(planned, telescope) ? Answer::Silent : answer(planned, telescope);
             cancelled += wanted == Answer::CancelsNotice;
             late += wanted == Answer::ReportsTooLate;
             if (planned.tier.isEmpty()) continue;
@@ -491,15 +540,29 @@ private:
         say(lines(StationHistoryFilter::Clips, "Saved") == clips, "every clip", QString("%1 of %2 clips")
             .arg(lines(StationHistoryFilter::Clips, "Saved")).arg(clips));
         QStringList problems;
-        for (const auto& line : history) if (line.problem) problems.append(line.what + ": " + line.result);
+        int lost = 0, removed = 0;
+        for (const auto& line : history)
+        {
+            if (!line.problem) continue;
+            if (line.what == "Connection to the group lost") ++lost;
+            else if (line.what == "Removed from the group by the host") ++removed;
+            else problems.append(line.what + ": " + line.result);
+        }
         say(problems.size() == late, "no other problem", problems.join("; "));
+        using enum PlannedTrouble::Kind;
+        // Whether a silent line is noticed depends on when the last question was asked.
+        const int cut = plan_.trouble(CutLine, telescope.name) ? 1 : 0;
+        const int silent = plan_.trouble(SilentLine, telescope.name) ? 1 : 0;
+        say(lost >= cut && lost <= cut + silent, "every lost connection", QString("%1 lost").arg(lost));
+        say(removed == (plan_.trouble(Removed, telescope.name) ? 1 : 0), "whether the host removed it", QString("%1 lines").arg(removed));
 
         const QStringList logs = files(home + "/output/collab/client", {"client_session.jsonl"});
-        const QByteArray log = logs.isEmpty() ? QByteArray{} : readFile(logs[0]);
+        const QByteArray log = logs.isEmpty() ? QByteArray{} : readFile(logs.last());
         const auto agrees = [&](int inTab, const char* record, const QString& what) {
             say(inTab == log.count(record), what + " as in the log", QString("%1, %2 in the log").arg(inTab).arg(log.count(record)));
         };
         agrees(lines(StationHistoryFilter::OwnFlashes, "Notice sent"), "local_notice_accepted", "the notices");
+        agrees(lines(StationHistoryFilter::OwnFlashes, "Not sent"), "local_message_not_sent", "what was not sent");
         int checks = 0;
         for (const char* result : {"supporting_signal", "checked_negative", "inconclusive", "unable_to_check"})
             checks += lines(StationHistoryFilter::Checks, collabResultText(QString(result)));
@@ -519,9 +582,22 @@ private:
         fact(leaks.isEmpty(), {}, {}, "No invite code is in any file", leaks.join(", "));
     }
 
+    // Not after the host removed the station.
+    [[nodiscard]] bool inItsWatch(const PlannedFlash& planned, const ScenarioTelescope& telescope) const
+    {
+        const auto* removed = plan_.trouble(PlannedTrouble::Kind::Removed, telescope.name);
+        return !removed || planned.flash.utcMs < removed->fromUtcMs;
+    }
+    // Before the station was killed and started again.
+    [[nodiscard]] bool beforeItsStart(const PlannedFlash& planned, const ScenarioTelescope& telescope) const
+    {
+        const auto* killed = plan_.trouble(PlannedTrouble::Kind::Killed, telescope.name);
+        return killed && planned.flash.utcMs < killed->toUtcMs;
+    }
     // The plan was refused if this depended on chance.
     [[nodiscard]] Answer answer(const PlannedFlash& planned, const ScenarioTelescope& telescope) const
     {
+        if (const auto open = settled_.constFind(planned.flash.id + '|' + telescope.name); open != settled_.constEnd()) return *open;
         return plan_.answer(planned, telescope).value_or(Answer::Silent);
     }
 
@@ -530,6 +606,7 @@ private:
     const QStringList secrets_;
     ScenarioResult result_;
     QHash<QString, QString> eventIds_;
+    QHash<QString, Answer> settled_; // By flash and station.
 };
 
 } // namespace
@@ -538,8 +615,40 @@ std::optional<Answer> ScenarioPlan::answer(const PlannedFlash& planned, const Sc
 {
     const FlashVisibility seen = visibility(planned.flash, telescope);
     const bool closing = closeUtcMs > 0 && planned.flash.utcMs + 15000 > closeUtcMs;
+    const bool detected = seen == FlashVisibility::Detected;
     if (seen == FlashVisibility::Uncertain) return std::nullopt;
-    if (seen == FlashVisibility::Detected)
+    for (const PlannedTrouble& t : troubles)
+    {
+        if (t.station != telescope.name) continue;
+        const qint64 after = planned.flash.utcMs - t.fromUtcMs, left = t.toUtcMs - planned.flash.utcMs;
+        switch (t.kind)
+        {
+        case PlannedTrouble::Kind::SilentLine:
+            // A report waits 10 s for its answer, and passes when the line is back.
+            if (after > -5000 && left > -5000 && !(detected && after > 1000 && left > 2000 && left < 9000)) return std::nullopt;
+            break;
+        case PlannedTrouble::Kind::CutLine:
+            if (detected && after > 1000 && left > 2000) return Answer::ReportsOffline;
+            // It tries again after 1, 2, 4 and then every 8 s.
+            if (after > -5000 && left > -10000) return std::nullopt;
+            break;
+        case PlannedTrouble::Kind::Killed:
+            // The report comes within half a second, the clip after postSeconds.
+            if (detected && telescope.locksCoordinates && after < -1200 && after > -1000 * telescope.postSeconds + 500) return Answer::ReportsWithoutClip;
+            if (after > 0 && after < 1500) return Answer::Silent; // Its new start takes longer.
+            if (after > -15000 && left > 0) return std::nullopt;
+            break;
+        case PlannedTrouble::Kind::Paused:
+            // Before it, only a check that is still waiting for its frames.
+            if (after > -15000 && left > 0 && !(seen == FlashVisibility::FoundWhenTold && after > -2000 && after < -1000)) return std::nullopt;
+            break;
+        case PlannedTrouble::Kind::Removed:
+            if (after > 0) return detected ? Answer::KeepsAlone : Answer::Silent;
+            if (after > -15000) return std::nullopt;
+            break;
+        }
+    }
+    if (detected)
     {
         if (planned.flash.besideRadii > 1)
             return telescope.locksCoordinates ? std::nullopt : std::optional(Answer::CancelsNotice);
@@ -555,6 +664,13 @@ std::optional<Answer> ScenarioPlan::answer(const PlannedFlash& planned, const Sc
     }
 }
 
+const PlannedTrouble* ScenarioPlan::trouble(PlannedTrouble::Kind kind, const QString& station) const
+{
+    const auto it = std::find_if(troubles.begin(), troubles.end(),
+        [&](const PlannedTrouble& t) { return t.kind == kind && t.station == station; });
+    return it == troubles.end() ? nullptr : &*it;
+}
+
 QString ScenarioPlan::problem() const
 {
     for (const auto& planned : flashes)
@@ -566,7 +682,10 @@ QString ScenarioPlan::problem() const
 
 bool ScenarioPlan::save(const QString& folder) const
 {
-    QJsonArray t, f;
+    QJsonArray t, f, wrong;
+    for (const auto& trouble : troubles)
+        wrong.append(QJsonObject{{"kind", static_cast<int>(trouble.kind)}, {"station", trouble.station},
+            {"from_utc_ms", static_cast<double>(trouble.fromUtcMs)}, {"to_utc_ms", static_cast<double>(trouble.toUtcMs)}});
     for (const auto& telescope : telescopes) t.append(telescope.toJson());
     for (const auto& planned : flashes)
     {
@@ -576,7 +695,8 @@ bool ScenarioPlan::save(const QString& folder) const
     }
     QFile file(folder + "/scenario.json");
     return file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(QJsonObject{{"telescopes", t}, {"flashes", f},
-        {"close_utc_ms", static_cast<double>(closeUtcMs)}, {"blip_station", blipStation}, {"blip_utc_ms", static_cast<double>(blipUtcMs)}}).toJson()) > 0;
+        {"close_utc_ms", static_cast<double>(closeUtcMs)}, {"blip_station", blipStation}, {"blip_utc_ms", static_cast<double>(blipUtcMs)},
+        {"host_station", hostStation}, {"troubles", wrong}}).toJson()) > 0;
 }
 
 std::optional<ScenarioPlan> ScenarioPlan::load(const QString& folder)
@@ -586,6 +706,13 @@ std::optional<ScenarioPlan> ScenarioPlan::load(const QString& folder)
     for (const auto& telescope : json["telescopes"].toArray()) plan.telescopes.append(ScenarioTelescope::fromJson(telescope.toObject()));
     for (const auto& flash : json["flashes"].toArray()) plan.flashes.append({ScenarioFlash::fromJson(flash.toObject()), flash.toObject()["tier"].toString()});
     plan.closeUtcMs = static_cast<qint64>(json["close_utc_ms"].toDouble());
+    plan.hostStation = json["host_station"].toString();
+    for (const auto& value : json["troubles"].toArray())
+    {
+        const auto trouble = value.toObject();
+        plan.troubles.append({static_cast<PlannedTrouble::Kind>(trouble["kind"].toInt()), trouble["station"].toString(),
+            static_cast<qint64>(trouble["from_utc_ms"].toDouble()), static_cast<qint64>(trouble["to_utc_ms"].toDouble())});
+    }
     plan.blipStation = json["blip_station"].toString();
     plan.blipUtcMs = static_cast<qint64>(json["blip_utc_ms"].toDouble());
     if (plan.telescopes.isEmpty() || plan.flashes.isEmpty()) return std::nullopt;

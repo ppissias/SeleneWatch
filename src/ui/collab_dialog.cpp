@@ -1060,7 +1060,7 @@ void CollabDialog::wireSignals()
     connect(observerClient_, &CollabClient::localMessageNotSent, this,
         [this](const QString& kind, const QJsonObject& payload, const QString& reason) {
             const QString id = kind == QStringLiteral("check") ? QStringLiteral("event_id") : QStringLiteral("observation_id");
-            activity_.messageNotSent(kind, payload.value(id).toString(), reason);
+            tellNotSent(kind, payload.value(id).toString(), reason);
         });
     connect(observerClient_, &CollabClient::snapshotUpdated, this, [this] {
         syncClientEvents();

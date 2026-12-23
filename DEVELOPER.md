@@ -499,6 +499,7 @@ Feature-80 runs the [read-only classifier](src/recording/meteor_filter.cpp) afte
 ```powershell
 out\build\release\SeleneWatchScenario.exe three out\watch-scenario    # three stations, about 90 seconds
 out\build\release\SeleneWatchScenario.exe seven out\watch-scenario    # a normal night with seven stations, a little over 3 minutes
+out\build\release\SeleneWatchScenario.exe wrong out\watch-scenario    # a night on which much goes wrong, a little under 4 minutes
 out\build\release\SeleneWatchScenario.exe camera out\watch-scenario   # from which brightness a flash is detected, or found when told
 out\build\release\SeleneWatchScenario.exe check out\watch-scenario\<run>   # examines the files of a run again
 ```
@@ -506,7 +507,8 @@ out\build\release\SeleneWatchScenario.exe check out\watch-scenario\<run>   # exa
 - **Result:** exit code 0 passed, 1 failed, 2 not valid (the PC was too busy, or a station was not ready), 3 wrong use. `result.html` in the run's folder has a row for each flash and a column for each station. Only the last three runs are kept.
 - **Not valid is not a failure**, and says nothing about the program. Close other work and run it again.
 - **How it works:** the program starts the real server, and itself once for each station: the real window, offscreen, with a simulated camera, its own settings and its own output. The observer's settings and output are not used.
-- **To add a flash or a station**, extend `watchWithThreeStations` or `watchWithSevenStations` in `tests/watch_scenario_main.cpp`. A flash's strength is the height of its brightest pixel in multiples of the noise, in a 200 mm telescope. What each station must do follows from that, its aperture and its field. The program refuses a flash whose outcome would depend on chance.
+- **To add a flash or a station**, extend `watchWithThreeStations`, `watchWithSevenStations` or `watchWhereMuchGoesWrong` in `tests/watch_scenario_main.cpp`. A flash's strength is the height of its brightest pixel in multiples of the noise, in a 200 mm telescope. What each station must do follows from that, its aperture and its field. The program refuses a flash whose outcome would depend on chance.
+- **What goes wrong** is a list of `PlannedTrouble` in the plan: a line that is silent or cut, a program that is killed, Monitoring stopped for a while, a station that the host removes. `ScenarioPlan::answer` says what each station must then do. In `wrong` the window of Athens-200 hosts; in the other two the test program does.
 - **My Station (Feature-98):** each station writes its highlights and history to `my_station.json` before its window closes. The checks compare them with the drawn flashes and with the session log.
 - **To add a check**, extend `tests/watch_scenario_checks.cpp`, and try it with `check` on a saved run.
 
