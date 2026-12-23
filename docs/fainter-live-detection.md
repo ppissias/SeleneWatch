@@ -1,6 +1,6 @@
 # Could live detection find fainter flashes?
 
-*Measured on 23 December 2026 for Feature-97. Nothing in the program was changed. Whether anything changes is the maintainer's decision.*
+*Measured on 23 December 2026 for Feature-97, with a test script. On 24 December the maintainer had the search built into the program (Feature-100). [What the built search does on the same clips](#the-search-in-the-program-feature-100) is at the end.*
 
 In Watch together, a station that is told about a flash finds it in its own frames although it is too faint for its live detection. The question was whether the same kind of search could work live, on the whole picture and without being told, and how many false alarms that would bring.
 
@@ -43,3 +43,35 @@ The columns "from" give the height in brightness steps from which 9 of 10 one-fr
 ## If this is to be used
 
 The honest next step is a whole night in which the search only writes down what it would have found: no clips, no reports to a group. That gives the number of false alarms per hour and the computing time. Only then can a threshold be chosen.
+
+## The search in the program (Feature-100)
+
+*Measured on 24 December 2026 with `SeleneWatchProbe faint-search`, on all 167 clips of the same two watches, from start to end.*
+
+The built search uses one width (5.5 pixels), a score from 8, and one frame or the sum of three. It then sorts what it finds. Only what is left as **possible** goes to the nightly report.
+
+| | 80 mm, 6.5 min | 8-inch, 12.6 min |
+| --- | ---: | ---: |
+| Possible faint flashes | 1 | 1 |
+| Too sharp for light through the air (particles) | 57 | 147 |
+| Irregular (tracks) | 1 | 10 |
+| Moving in a line (satellites, one row for each part of a track) | 8 | 3 |
+| Stayed, or flickers before and after | 7 | 2 |
+
+Both possible ones are most likely flicker of bright ground. The 80 mm one is at a place that flickered through the whole clip.
+
+**Are real flashes thrown away with the rest?** Flashes of known height were drawn into 28 clips of the 80 mm and 27 of the 8-inch, half on one frame and half fading over three. They were 4, 5.5 or 7 pixels wide and lay on ground darker than the brightness limit.
+
+| Height, in brightness steps | 80 mm: listed | 8-inch: listed |
+| ---: | ---: | ---: |
+| 10 | 50 of 93 | 33 of 71 |
+| 13 | 77 of 92 | 57 of 88 |
+| 16 | 61 of 62 | 81 of 89 |
+| 20 | 96 of 96 | 66 of 66 |
+| 25 to 200 | 489 of 489 | 466 of 470 |
+
+So the built search is about as good as the script: 9 of 10 from a height of 16. The live detection with the settings of those nights needed 48 and 62 (measured with other drawn flashes, all on one frame). The narrowest flashes (4 pixels) are the ones missed first. The four bright ones missed on the 8-inch were taken for something else.
+
+One frame takes about 6 ms on the maintainer's PC, with six searches running at once. At 30 frames in a second there are 33 ms.
+
+**What this does not show.** The rules were made and adjusted on these same clips, so another night can bring more false finds. Two finds in 19 minutes can also mean anything from about 1 to 23 in an hour. The clips are not a random part of the night either: each was saved because something triggered. The drawn flashes have the ideal shape. A whole night with the search switched on is still needed.

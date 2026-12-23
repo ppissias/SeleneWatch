@@ -54,7 +54,7 @@ find_package(cfitsio CONFIG REQUIRED)
 add_library(selenewatch_core STATIC
     src/core/frame_pool.cpp src/core/memory_budget.cpp
     src/display/preview_image.cpp src/display/lunar_atlas.cpp src/display/local_lunar_solver.cpp
-    src/detection/flash_detector.cpp src/detection/flash_match.cpp src/detection/flash_spot_fit.h src/detection/shadow_motion.cpp src/detection/detection_mask.cpp src/detection/lunar_limb.cpp
+    src/detection/flash_detector.cpp src/detection/flash_match.cpp src/detection/faint_flash_search.cpp src/detection/flash_spot_fit.h src/detection/shadow_motion.cpp src/detection/detection_mask.cpp src/detection/lunar_limb.cpp
     src/sources/fine_sleep.cpp src/sources/synthetic_scene.cpp
     src/sources/synthetic_frame_source.cpp src/sources/recording_source.cpp
     src/cameras/zwo_source.cpp src/cameras/zwo_sdk.cpp src/cameras/qhy_source.cpp src/cameras/qhy_sdk.cpp src/cameras/vendor_runtime.cpp
@@ -85,6 +85,7 @@ add_library(selenewatch_core STATIC
     src/session/session.cpp src/session/blip_injector.cpp src/session/clock_check.cpp src/session/session_end.cpp
     src/session/frame_stabilizer.cpp
     src/session/star_drift_tracker.cpp
+    src/session/faint_flash_watch.cpp
 )
 qt_add_resources(selenewatch_core "flash_review" PREFIX "/" FILES src/recording/flash_review.html)
 target_include_directories(selenewatch_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -495,6 +496,12 @@ selenewatch_compile_options(SeleneWatchDarkeningTests)
 add_test(NAME darkening COMMAND SeleneWatchDarkeningTests -o -,tap)
 set_tests_properties(darkening PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(SeleneWatchFaintFlashTests tests/faint_flash_tests.cpp)
+target_link_libraries(SeleneWatchFaintFlashTests PRIVATE selenewatch_core Qt6::Test)
+selenewatch_compile_options(SeleneWatchFaintFlashTests)
+add_test(NAME faint_flashes COMMAND SeleneWatchFaintFlashTests -o -,tap)
+set_tests_properties(faint_flashes PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(SeleneWatchAutoTuneTests tests/auto_tune_tests.cpp)
 target_link_libraries(SeleneWatchAutoTuneTests PRIVATE selenewatch_core Qt6::Test)
 target_compile_definitions(SeleneWatchAutoTuneTests PRIVATE SELENEWATCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -585,7 +592,7 @@ set_tests_properties(lunar_atlas PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscre
 # Run by hand, with an explicit input and output path; never part of CTest.
 add_executable(SeleneWatchProbe tools/recording_probe.cpp tools/detection_probe.cpp tools/rearming_probe.cpp tools/translation_estimator.cpp
     tools/lock_probe.cpp tools/guide_probe.cpp tools/pulse_probe.cpp tools/overview_probe.cpp tools/darkening_probe.cpp
-    tools/stabilize_bench.cpp tools/star_drift_probe.cpp tools/flash_bench.cpp tools/tile_bench.cpp)
+    tools/stabilize_bench.cpp tools/star_drift_probe.cpp tools/flash_bench.cpp tools/tile_bench.cpp tools/faint_probe.cpp)
 # The probes include each other as "tools/…", from the repository root.
 target_include_directories(SeleneWatchProbe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(SeleneWatchProbe SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS})

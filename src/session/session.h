@@ -2,6 +2,7 @@
 
 #include "autotune/auto_tune_watch.h"
 #include "session/blip_injector.h"
+#include "session/faint_flash_watch.h"
 #include "session/processing_monitor.h"
 #include "session/frame_stabilizer.h"
 #include "session/star_drift_tracker.h"
@@ -208,6 +209,10 @@ public:
     // thread; taken when a watch folder opens.
     void setWatchTimelapse(double intervalSeconds);
     [[nodiscard]] SkyTimelapse::Status watchTimelapseStatus() const { return skyTimelapse_.status(); }
+    // Feature-100: while watching for flashes, also search for fainter ones
+    // for the nightly report. Context thread; taken when a watch folder opens.
+    void setFaintSearch(bool enabled);
+    [[nodiscard]] FaintFlashWatch::Status faintSearchStatus() const { return faintWatch_.status(); }
     // Feature-17. Context thread, while stopped only. Updates the single
     // output root used for events/<mode>/, recordings/, and timelapses/.
     void setOutputRoot(const QString& outputRoot);
@@ -453,6 +458,7 @@ private:
     bool testingTools_{false};
     Watch watch_{Watch::MoonFlashes};
     double watchTimelapseSeconds_{0};
+    bool faintSearch_{false};
     ObservingSite site_;
     std::string clockRecord_;
     PointWidth pointWidth_;
@@ -473,6 +479,8 @@ private:
     // Feature-36. After the recorder and the writer, which record its end;
     // finished before they shut down.
     SkyTimelapse skyTimelapse_;
+    // Feature-100. Finished before the nightly report, which reads what it wrote.
+    FaintFlashWatch faintWatch_;
     bool recording_{false};
     std::optional<uint64_t> recordingScheduleRevision_; // Schedule that started the recording.
     std::string recordingName_;

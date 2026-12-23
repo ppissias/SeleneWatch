@@ -793,6 +793,13 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     enhancedFlashes_->setToolTip("Also check small patches with a pixel above K for a round flash. "
         "May add false triggers and processing time. Raw Bayer frames use standard detection only.");
     layout->addWidget(enhancedFlashes_, 9, 0, 1, 2);
+    faintSearch_ = new QCheckBox("List possible faint flashes in the report (experimental)", essentialGrid);
+    faintSearch_->setObjectName("faintSearch");
+    faintSearch_->setToolTip("While Monitoring, also search the whole picture for spots too faint for the detection above, "
+        "and list them in the nightly report. They trigger no clip and are not sent to a group. Most of them will be noise. "
+        "For mono cameras. Set before Monitoring starts.");
+    layout->addWidget(faintSearch_, 15, 0, 1, 2);
+    connect(faintSearch_, &QCheckBox::toggled, this, [this](bool on) { if (!updating_) emit faintSearchChanged(on); });
     flashScore_ = new QDoubleSpinBox(essentialGrid);
     flashScore_->setObjectName("minFlashScore");
     flashScore_->setRange(0.01, 1000000);
@@ -1249,6 +1256,24 @@ void DetectionPanel::setWatchTimelapseEditable(bool editable)
     timelapseInterval_->setEnabled(editable);
 }
 
+bool DetectionPanel::faintSearch() const
+{
+    return faintSearch_->isChecked();
+}
+
+void DetectionPanel::setFaintSearch(bool on)
+{
+    const bool updating = updating_;
+    updating_ = true;
+    faintSearch_->setChecked(on);
+    updating_ = updating;
+}
+
+void DetectionPanel::setFaintSearchEditable(bool editable)
+{
+    faintSearch_->setEnabled(editable);
+}
+
 void DetectionPanel::showFollow(const QString& text)
 {
     followReading_->setText(text);
@@ -1282,6 +1307,7 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     enhancedShadows_->setVisible(watch_ == Watch::MoonShadows);
     enhancedShadows_->setChecked(settings.enhancedShadows);
     enhancedFlashes_->setVisible(watch_ == Watch::MoonFlashes);
+    faintSearch_->setVisible(watch_ == Watch::MoonFlashes);
     enhancedFlashes_->setChecked(settings.enhancedFlashes);
     flashScore_->setValue(settings.minFlashScore);
     flashScoreLabel_->setVisible(settings.enhancedFlashes);

@@ -1187,6 +1187,13 @@ void MainWindow::setupDetectionPanel()
         applyWatchTimelapse();
     });
     applyWatchTimelapse();
+    // Feature-100: the faint search of the flashes watch.
+    detectionPanel_->setFaintSearch(savedFaintSearch());
+    session_->setFaintSearch(detectionPanel_->faintSearch());
+    connect(detectionPanel_, &DetectionPanel::faintSearchChanged, this, [this](bool on) {
+        saveFaintSearch(on);
+        session_->setFaintSearch(on);
+    });
     connect(detectionPanel_, &DetectionPanel::meteorOnlyChanged, this,
         [this](bool on) { session_->setMeteorOnly(on); });
     connect(detectionPanel_, &DetectionPanel::skyExtrasChanged, this, [this] {
@@ -1291,6 +1298,16 @@ QString MainWindow::watchTimelapseReadout() const
     QString text = QString("Time-lapse: %1 frame%2 kept, one every %3 s.").arg(status.frames)
         .arg(status.frames == 1 ? "" : "s").arg(status.intervalSeconds, 0, 'g', 6);
     if (!status.problem.isEmpty()) text += " " + status.problem;
+    return text;
+}
+
+QString MainWindow::faintSearchReadout() const
+{
+    const FaintFlashWatch::Status status = session_->faintSearchStatus();
+    if (!status.active) return {};
+    QString text = QString("Faint search: %1 possible").arg(status.possible);
+    if (status.skipped) text += QString(", %1 frames skipped").arg(status.skipped);
+    if (!status.problem.isEmpty()) text += ". " + status.problem;
     return text;
 }
 
@@ -4395,6 +4412,7 @@ void MainWindow::updateControls()
     {
         detectionPanel_->setTargetEditable(watchEditable);
         detectionPanel_->setWatchTimelapseEditable(!monitoring);
+        detectionPanel_->setFaintSearchEditable(!monitoring);
         const bool tlTransits = timeLapsing && timelapsePanel_ && timelapsePanel_->settings().watchTransits;
         QString detail;
         if (tlTransits)
@@ -4799,6 +4817,8 @@ void MainWindow::updateStatusLabel()
         pill += " · " + timelapse;
         tip += "\n" + timelapse;
     }
+    // In the tooltip only: a number that grows by noise should not draw the eye.
+    if (const QString faint = faintSearchReadout(); !faint.isEmpty()) tip += "\n" + faint;
     modeLabel_->setText(pill);
     modeLabel_->setToolTip(tip);
 }

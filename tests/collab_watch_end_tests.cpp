@@ -1173,7 +1173,8 @@ void PartnerCheckTests::whatIsReadyWithoutAConnectionIsSentLater()
     QTRY_COMPARE_WITH_TIMEOUT(group.host.snapshot().events.size(), 2, 12000);
     QTRY_COMPARE_WITH_TIMEOUT(group.host.snapshot().events.first().checks.size(), 1, 5000);
     QTRY_VERIFY_WITH_TIMEOUT(step(1).startsWith(QStringLiteral("Reported as EV-")), 3000);
-    QCOMPARE(step(0), QStringLiteral("Not seen"));
+    // The server has the result a moment before its answer reaches the station.
+    QTRY_COMPARE_WITH_TIMEOUT(step(0), QStringLiteral("Not seen"), 3000);
     const QByteArray log = readFile(station.clientFile("client_session.jsonl"));
     QCOMPARE(log.count("\"local_message_waits_for_connection\""), 2);
     QCOMPARE(log.count("\"local_message_not_sent\""), 0);

@@ -61,6 +61,10 @@ void saveSkyExtras(Watch watch, const SkyExtras& extras);
 [[nodiscard]] WatchTimelapse savedWatchTimelapse();
 void saveWatchTimelapse(const WatchTimelapse& timelapse);
 
+// Feature-100: the search for faint flashes beside the watch for flashes. Off by default.
+[[nodiscard]] bool savedFaintSearch();
+void saveFaintSearch(bool on);
+
 // Auto-tune's longest exposure for a sky watch; a Moon watch always has its default.
 [[nodiscard]] double savedLongestExposureMs(Watch watch);
 void saveLongestExposureMs(Watch watch, double milliseconds);

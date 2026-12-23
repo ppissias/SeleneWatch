@@ -787,6 +787,7 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Sensitivity K** | How far above its own noise a pixel must rise | 6 |
 | **Minimum / Maximum patch** | Connected pixels above K for a standard trigger | 8 to 400 |
 | **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
+| **List possible faint flashes in the report (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection, and lists them in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | Off |
 | **Minimum flash score** | Appears when enhanced detection is on. Lower values accept more spots and may add false triggers | 20 |
 | **Maximum box / patch** | How long and thin a patch may be | 4 times |
 | **Allow a one-frame trigger** | A flash on a single frame triggers | On |
@@ -808,6 +809,27 @@ In **Flashes**, tick **Enhanced flash detection (experimental)** to try it in Pr
 Compare the same recording with the option off and on. In the nightly report, open the event with **Event details ↗** and look under **Triggers & evidence**. **Enhanced** means the spot passed only the extra test on the trigger frame. **Standard + enhanced** means both passed and produced one trigger. **Standard** means the ordinary test passed without a qualifying fit. The report gives the score and fitted width in pixels for a qualifying fit. Review the saved frames before drawing conclusions about an impact.
 
 The extra check works on monochrome and RGB frames. Raw Bayer frames use standard detection only. The detector considers at most 128 above-K samples for fits per frame, and skips the fits if the ordinary patch search is limited. The report flags affected frames. At high frame rates, check the detector time and dropped frames with your usual camera settings. A busy field and extra recordings can increase the load.
+
+### Possible faint flashes (experimental)
+
+The live detection starts from single bright pixels. A faint flash may have none: its light is spread over many pixels, and each of them stands out only a little. This search adds up the light of the whole spot, so it can find fainter flashes.
+
+Tick **List possible faint flashes in the report (experimental)** before you start Monitoring. Then watch as usual. The live detection, its clips and Watch together stay exactly as they are. The search only takes notes: it triggers no clip, gives no alarm and sends nothing to your group.
+
+After the session, open the nightly report and look for **Possible faint flashes**. Each entry has its time, its place in the picture, its score (how far the whole spot stands out from the noise), seven frames of the place side by side, and a small SER file with the raw frames around it.
+
+The search leaves out what cannot be a flash:
+
+- **Spots that are too sharp.** Air and telescope blur all light from the Moon. A cosmic ray hits only a few pixels.
+- **Spots that move in a line.** These are satellites.
+- **Light that stays** for most of a second or longer.
+- **Flicker at bright edges.** Moving air makes the Moon's edge and bright craters flicker. A spot there must stand out more.
+
+Spots that come back at the same place are folded away at the end of the list.
+
+**Expect false finds.** One telescope alone cannot tell a faint flash from noise. A find becomes interesting when a second telescope saw light at the same second and at the same place on the Moon.
+
+The search needs a mono camera and works beside the camera with low priority. If the computer is too busy, it skips frames, and the report says how many. If you have measured how wide a point of light is tonight ([Seeing](#seeing)), it looks for spots of that width. Otherwise it assumes 5.5 pixels.
 
 ### Watch lunar flashes together (experimental)
 
@@ -1250,6 +1272,7 @@ An event of several clips shows its motion once, then each clip with its own sec
             clips/<UTC>/             one clip: see below
             recordings/<UTC>/        recordings made while monitoring
             timelapse/               the slow sky watch's time-lapse
+            faint/                   possible faint flashes: faint.txt with all values, and a small raw SER and a picture for each (when used)
     collab/                          collaborative watching logs & offline reports (no videos copied)
         host/host-<UTC>/             Host runs (server.sqlite, server_audit.jsonl, host_session.jsonl, group_report.html, CSV/JSON)
         test-runs/host-<UTC>/        Test Lab demo fleet host runs (marked simulated; no videos)
@@ -1370,7 +1393,7 @@ SeleneWatch keeps raw evidence files untouched and debayers only for viewing and
 
 - **Detection** runs directly on the raw Bayer mosaic without debayering. Each pixel is compared with its own history, so the fixed brightness differences between adjacent red, green and blue pixels cancel out.
 - **Stabilization** shifts and recenters the detector's reference in even (2-pixel) steps on raw Bayer frames, keeping red, green and blue pixels aligned with the learned background.
-- **Watch together:** a raw colour camera detects and reports flashes, but cannot search for a partner's flash (**Recover**), and has no **Enhanced flash detection**. Both compare neighbouring pixels, which here have different colours.
+- **Watch together:** a raw colour camera detects and reports flashes, but cannot search for a partner's flash (**Recover**), and has no **Enhanced flash detection** and no search for possible faint flashes. All three compare neighbouring pixels, which here have different colours.
 - **Feature lock** bins a raw Bayer mosaic 2×2 before measuring image shift, so the colour grid does not disturb subpixel tracking.
 - **Compensate for star drift** finds each star in whole 2×2 colour cells, then measures its position separately in the red, the two green and the blue pixels and averages the four. The colour balance of the sky and of the star does not move the result. In simulated raw colour sequences this placed the stars as precisely as on a mono camera (about 0.01 pixel spread in steady seeing).
 

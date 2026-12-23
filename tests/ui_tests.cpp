@@ -178,6 +178,7 @@ private slots:
     void watchesCanChangeInPreviewAndTransitControlsFollowTheMoon();
     void diskReserveStartsAtTenGiBAndIsRemembered();
     void theSlowSkyKeepsATimelapseWhileMonitoring();
+    void theFaintSearchWritesItsListWhileMonitoring();
     void everyControlFitsOnASmallLaptopScreen();
     void darkeningIsForTheMoonOnly();
     void batchScansOnlyTheSelectedRecordings();
@@ -1249,6 +1250,42 @@ void UiTest::theSlowSkyKeepsATimelapseWhileMonitoring()
     QVERIFY(text(session).contains(" timelapse_start interval_s=1 folder=timelapse"));
     QVERIFY(text(session).contains("video=timelapse/timelapse.mp4"));
     window.findChild<QPushButton*>("stopButton")->click();
+}
+
+// Feature-100: with the search for possible faint flashes ticked, Monitoring the
+// Moon's flashes writes the list beside the clips. It starts off, and only
+// that watch has it.
+void UiTest::theFaintSearchWritesItsListWhileMonitoring()
+{
+    QTemporaryDir directory;
+    MainWindow window(nullptr, directory.path());
+    useSynthetic(window);
+    auto* panel = window.findChild<DetectionPanel*>();
+    auto* faint = panel->findChild<QCheckBox*>("faintSearch");
+    QVERIFY(faint);
+    chooseWatch(window, Watch::Sky);
+    QVERIFY(!faint->isVisibleTo(panel));
+    chooseWatch(window, Watch::MoonFlashes);
+    QVERIFY(faint->isVisibleTo(panel) && !faint->isChecked());
+    faint->setChecked(true);
+    QVERIFY(QSettings().value("moon/faintSearch").toBool());
+
+    window.findChild<QPushButton*>("startButton")->click();
+    auto* monitoring = window.findChild<QPushButton*>("monitoringButton");
+    QTRY_VERIFY_WITH_TIMEOUT(monitoring->isEnabled(), 5000);
+    monitoring->click();
+    auto* mode = window.findChild<QLabel*>("captureModeLabel");
+    // Set before Monitoring starts.
+    QTRY_VERIFY_WITH_TIMEOUT(mode->text().contains("MONITORING") && !faint->isEnabled(), 5000);
+    QTest::qWait(2500);
+    monitoring->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!mode->text().contains("MONITORING") && faint->isEnabled(), 5000);
+    window.findChild<QPushButton*>("stopButton")->click();
+
+    const QString watch = latestWatch(eventsFolder(directory.path(), Target::Moon));
+    QVERIFY(text(watch + "/session.txt").contains(" faint_search_start"));
+    const QString list = watch + "/faint/faint.txt";
+    QTRY_VERIFY_WITH_TIMEOUT(text(list).contains(" end searched_frames="), 10000);
 }
 
 // The disk reserve stops clips, recordings and time-lapses before the drive
@@ -3632,6 +3669,9 @@ void UiTest::timelapsePanelAndResharpenWorkflow()
     QVERIFY(!beforeView->image().isNull());
     QVERIFY(!afterView->image().isNull());
     QVERIFY(zoomFit->isChecked());
+
+    // The search for the clearest stack runs in the background and may show another stack when it ends.
+    QTRY_VERIFY_WITH_TIMEOUT(!statusLbl->text().contains("checking for clearest"), 10000);
 
     // Sharpening options carry clickable ⓘ help links.
     for (const char* labelPrefix : {"USM radius (px)", "USM amount", "Noise threshold", "Pre-denoise"})

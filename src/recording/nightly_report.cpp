@@ -469,6 +469,89 @@ void coverageStrip(QTextStream& out, const QStringList& lines)
 
 const std::vector<ClipGroup> kGroupOrder = {ClipGroup::Brief, ClipGroup::Wide, ClipGroup::Other, ClipGroup::Moving};
 
+// Feature-100: what the faint search listed. Spots that came back at one place
+// are the ground or the sensor, so they are folded away.
+struct FaintFinds
+{
+    QStringList single, repeated;
+    QString end;
+    bool present{false};
+};
+
+FaintFinds readFaintFinds(const QDir& root)
+{
+    FaintFinds finds;
+    QFile file(root.filePath("faint/faint.txt"));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return finds;
+    finds.present = true;
+    QStringList all;
+    while (!file.atEnd())
+    {
+        const QString line = QString::fromUtf8(file.readLine()).trimmed();
+        if (line.startsWith('#')) continue;
+        if (line.contains(" possible id=")) all << line;
+        else if (line.contains(" end searched_frames=")) finds.end = line;
+    }
+    const auto samePlace = [](const QString& a, const QString& b) {
+        return std::abs(field(a, "x").toInt() - field(b, "x").toInt()) <= 12 && std::abs(field(a, "y").toInt() - field(b, "y").toInt()) <= 12;
+    };
+    for (const QString& line : all)
+        (std::count_if(all.begin(), all.end(), [&](const QString& other) { return samePlace(line, other); }) > 1
+            ? finds.repeated : finds.single) << line;
+    // The strongest first.
+    for (QStringList* list : {&finds.single, &finds.repeated})
+        std::stable_sort(list->begin(), list->end(), [](const QString& a, const QString& b) {
+            return field(a, "score").toDouble() > field(b, "score").toDouble();
+        });
+    return finds;
+}
+
+void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds)
+{
+    constexpr qsizetype kMostShown = 40;
+    out << "<section id='faint'><h2>Possible faint flashes</h2><p class='hint'>Spots too faint for the live detection, with the shape "
+           "of a point of light. They triggered no clip and were not sent to anyone. One telescope alone cannot tell such a spot from "
+           "noise: ask whether a second one saw light at the same second and place.</p>";
+    const auto list = [&](const QStringList& lines) {
+        for (const QString& line : lines.mid(0, kMostShown))
+        {
+            const QString png = field(line, "png"), ser = field(line, "ser");
+            out << "<div class='configCard'><h3>" << h(readableTime(line.section(' ', 0, 0))) << "</h3><p>Score " << h(field(line, "score"))
+                << " · " << h(field(line, "height_adu")) << " ADU above a background of " << h(field(line, "background_adu"))
+                << " · pixel (" << h(field(line, "x")) << ", " << h(field(line, "y")) << ")"
+                << (field(line, "frames_summed") == "3" ? " · seen only in the sum of three frames" : "")
+                << (field(line, "contains_test_signal") == "yes" ? " · contains a test signal" : "") << "</p>";
+            if (!png.isEmpty())
+                out << "<img loading='lazy' style='max-width:100%' alt='The place on seven frames, from two before the flash to four after it' src='faint/"
+                    << h(png) << "'>";
+            if (!ser.isEmpty()) out << "<footer>" << link(root, "faint/" + ser, "Raw frames around it (SER)") << "</footer>";
+            out << "</div>";
+        }
+        if (lines.size() > kMostShown) out << "<p>" << lines.size() - kMostShown << " weaker ones are in faint.txt.</p>";
+    };
+    if (finds.single.isEmpty()) out << "<p>None at a place of its own.</p>";
+    list(finds.single);
+    if (!finds.repeated.isEmpty())
+    {
+        out << "<details class='folded'><summary>" << finds.repeated.size() << " came back at the same place, so they are "
+               "probably flickering ground</summary>";
+        list(finds.repeated);
+        out << "</details>";
+    }
+    if (!finds.end.isEmpty())
+    {
+        const auto count = [&](const char* key) { return field(finds.end, key); };
+        out << "<p class='hint'>" << h(count("searched_frames")) << " frames searched, " << h(count("skipped_frames"))
+            << " skipped because the computer was busy, " << h(count("disturbed_frames")) << " too disturbed to judge.<br>Spots left out: too sharp for light "
+               "through the telescope: " << h(count("sharp")) << "; irregular shape: " << h(count("irregular")) << "; moving in a line: "
+            << h(count("satellites")) << "; stayed or flickered: " << h(count("lasting")) << ".</p>";
+        const QString problem = finds.end.section(" problem=\"", 1).section('"', 0, 0);
+        if (!problem.isEmpty()) out << "<p class='warn'>The search stopped early: " << h(problem) << "</p>";
+    }
+    else out << "<p class='warn'>The search did not end properly, so this list may be incomplete.</p>";
+    out << "<p class='hint'>" << link(root, "faint/faint.txt", "All values (faint.txt)") << "</p></section>";
+}
+
 void flashFilters(QTextStream& out, const std::vector<ReportCards::Event>& events)
 {
     out << "<p class='hint'>An event can include a crossing and a separate flash. "
@@ -618,6 +701,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     const bool hasTimelapse = !timelapseStartLine.isEmpty() || !timelapseStopLine.isEmpty()
         || QFileInfo(root.filePath("timelapse/timelapse.mp4")).isFile()
         || QFileInfo(root.filePath("timelapse/timelapse.txt")).isFile();
+    const FaintFinds faint = readFaintFinds(root);
     const bool betweenBursts = root.dirName() == "transits";
     const bool shadowsOnly = gallery.shadowsOnly;
     const bool flashReport = gallery.flashReport;
@@ -691,6 +775,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     }
     out << "</div><nav><a href='#setup'>Setup</a><a href='#coverage'>Coverage</a><a href='#findings'>Events</a>";
     if (guiding.present) out << "<a href='#guiding'>Guiding</a>";
+    if (faint.present) out << "<a href='#faint'>Faint flashes</a>";
     if (hasTimelapse) out << "<a href='#timelapse'>Time-lapse</a>";
     if (!recordings.isEmpty()) out << "<a href='#recordings'>Recordings</a>";
     out << "<a href='#conditions'>Source files</a></nav>";
@@ -1030,6 +1115,8 @@ QString writeNightlyReport(const QString& folder, QString& error)
         writeGuidingChart(out, guiding);
         out << "<p class='hint'>" << link(root, "guiding.txt", "Open full guiding log") << "</p></section>";
     }
+
+    if (faint.present) writeFaintFinds(out, root, faint);
 
     if (hasTimelapse)
     {

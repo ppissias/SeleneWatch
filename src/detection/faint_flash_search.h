@@ -1,0 +1,148 @@
+#pragma once
+
+#include "core/frame.h"
+
+#include <chrono>
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <vector>
+
+// Feature-100: what the faint search made of a spot of light.
+// Possible: as wide as a point of light, in one place, for a short time.
+// TooSharp: narrower than the telescope and the air allow (a particle).
+// Irregular: a track or a shape no point of light has.
+// Moving: one of a row of spots along a line (a satellite).
+// Lasting: still there after a second, or flickering before and after (a star).
+enum class FaintVerdict { Possible, TooSharp, Irregular, Moving, Lasting };
+
+// One spot the search has decided about. Places are native sensor pixels.
+struct FaintFlash
+{
+    FaintVerdict verdict{FaintVerdict::Possible};
+    // The brightest frame.
+    uint64_t frameIndex{0};
+    std::chrono::system_clock::time_point timestamp{};
+    bool timestampKnown{true};
+    int x{0}, y{0};
+    // How far the whole spot stands out, in multiples of its noise.
+    double score{0};
+    // Found on one frame, or only in the sum of three.
+    int framesSummed{1};
+    // The height of the fitted spot over the background, and that background, in ADU.
+    double heightAdu{0}, backgroundAdu{0};
+    // The width that fits best, and the light on the frames from two before
+    // the brightest one, each in multiples of its noise.
+    double widthPixels{0};
+    std::vector<float> light;
+    // Earlier possible flashes of this run at the same place.
+    int samePlace{0};
+    // The square around the place, unchanged samples, from before the flash until after it.
+    std::vector<Frame> crops;
+    int cropX{0}, cropY{0};
+    size_t peakCrop{0};
+};
+
+// The search's own settings. pointWidthPixels is how wide a point of light is
+// tonight; ignoreAboveShare is the detector's Ignore brighter than.
+struct FaintSearchSettings
+{
+    double pointWidthPixels{5.5};
+    double minScore{8};
+    double ignoreAboveShare{0.15};
+};
+
+// Feature-100: looks in the whole picture for spots with the shape of a
+// flash that are too faint for FlashDetector, which starts from single
+// bright pixels. It adds up the light of the whole spot, so its noise test is
+// a different one and this is no second copy of the detector.
+//
+// It works on pictures of half the size. Each place has a learned mean and
+// noise. The difference in multiples of the noise is matched with a spot as
+// wide as a point of light, on one frame and in the sum of three. Where the
+// brightness changes steeply (the Moon's edge, a bright crater) moving air
+// makes flicker of the same shape, so a spot there must stand out more.
+//
+// A spot is decided about one second after it was seen, when the frames that
+// followed tell whether it moved or stayed. Nothing here triggers, writes or
+// changes a frame. One thread at a time; mono frames only.
+class FaintFlashSearch
+{
+public:
+    explicit FaintFlashSearch(FaintSearchSettings settings = {});
+
+    [[nodiscard]] static bool supports(const Frame& frame);
+    // Forgets the picture, for example after the camera was changed. Counts and places stay.
+    void restart();
+    // The spots that were decided with this frame, oldest first.
+    std::vector<FaintFlash> add(const FramePtr& frame);
+    // Decides about the spots still waiting.
+    std::vector<FaintFlash> finish();
+
+    struct Counts
+    {
+        uint64_t searched{0};  // Frames searched.
+        uint64_t learning{0};  // Frames used only to learn the background.
+        uint64_t disturbed{0}; // Frames with too many spots to judge: cloud, a slew, a jolt.
+        uint64_t sharp{0}, irregular{0}, satellites{0}, lasting{0}, possible{0};
+    };
+    [[nodiscard]] const Counts& counts() const { return counts_; }
+
+    // Frames a decision waits for, and the raw frames kept around a spot.
+    static constexpr int kDecisionFrames = 40;
+    static constexpr int kFramesBefore = 14;
+    static constexpr int kCropSide = 96;
+
+private:
+    // A picture of half the size, or a map over it.
+    using Map = std::vector<float>;
+    struct Seen
+    {
+        uint64_t frame;
+        int x, y;
+    };
+    struct Open
+    {
+        FaintFlash flash;
+        uint64_t first, last; // Counted by the search, not by the camera.
+        uint64_t peak;
+    };
+    // How the light around a place is spread on the last frames.
+    struct Shape
+    {
+        FaintVerdict verdict{FaintVerdict::Possible};
+        double width{0}, height{0}, background{0};
+    };
+
+    void halve(const Frame& frame);
+    void learn(double rate);
+    void prepare();
+    void match();
+    void collect(const FramePtr& frame);
+    void see(const FramePtr& frame, int column, int row, double score, int summed);
+    [[nodiscard]] Shape shapeAt(int x, int y, int summed) const;
+    [[nodiscard]] bool onLine(const Seen& spot) const;
+    void addCrop(FaintFlash& flash, const Frame& frame) const;
+    // The raw frames still show most of the light about a second later, or the
+    // place flickers more than its surroundings before and after the flash.
+    [[nodiscard]] static bool stays(const FaintFlash& flash);
+    std::vector<FaintFlash> decide(bool all);
+
+    FaintSearchSettings settings_;
+    Counts counts_;
+    int width_{0}, height_{0}; // Of the half-size picture.
+    uint64_t now_{0};          // Frames since the last restart.
+    int disturbedInARow_{0};
+    std::optional<std::chrono::nanoseconds> previousTime_;
+    Map half_, mean_, variance_, inverseNoise_, steepness_, score_, work_;
+    std::vector<uint8_t> watched_;
+    std::deque<Map> matched_;     // The last three frames' matched pictures.
+    std::deque<FramePtr> recent_; // The last frames, shared, never copied.
+    std::deque<Seen> seen_;       // Spots of the last seconds that are no particles.
+    std::vector<Open> open_;
+    std::vector<Seen> places_;    // Of every possible flash so far.
+    std::optional<uint64_t> lastMoving_;
+};
+
+// "possible", "sharp", "irregular", "moving" or "lasting", as faint.txt records it.
+[[nodiscard]] const char* faintVerdictName(FaintVerdict verdict);

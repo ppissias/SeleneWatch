@@ -223,6 +223,8 @@ Session::~Session()
     // A recording still being written is finished before the record closes.
     skyTimelapse_.finish("the program closed");
     skyTimelapse_.waitIdle();
+    faintWatch_.finish("the program closed");
+    faintWatch_.waitIdle();
     recorder_.stop("the program closed");
     recorder_.waitIdle();
     if (clockThread_.joinable()) clockThread_.join();
@@ -272,12 +274,19 @@ void Session::openWatch(QString preparedFolder)
     watchStabFallbackFrames_ = 0;
     Watch watch;
     double timelapseSeconds = 0;
+    std::optional<FaintSearchSettings> faintSearch;
     DetectionSettings initialDetection;
     QString pendingAutoTune;
     {
         std::lock_guard lock(requestMutex_);
         watch = watch_;
         timelapseSeconds = watchTimelapseSeconds_;
+        if (faintSearch_ && watch_ == Watch::MoonFlashes)
+        {
+            faintSearch.emplace();
+            if (pointWidth_.known()) faintSearch->pointWidthPixels = pointWidth_.fwhmPixels;
+            if (detectionSettings_.ignoreAboveShare > 0) faintSearch->ignoreAboveShare = detectionSettings_.ignoreAboveShare;
+        }
         initialDetection = detectionSettings_;
         if (pendingAutoTuneTarget_ == captureSettings_.target && !pendingAutoTune_.isEmpty())
         {
@@ -301,6 +310,13 @@ void Session::openWatch(QString preparedFolder)
         skyTimelapse_.start(watchFolder_, timelapseSeconds, captureSettings_.diskReserveBytes);
         writer_.logRecord(utcText(std::chrono::system_clock::now()) + " timelapse_start interval_s="
             + QString::number(timelapseSeconds, 'g', 6) + " folder=timelapse\n", watchFolder_, "session.txt");
+    }
+    // Feature-100: one search per watch folder, across its restarts.
+    if (newFolder && faintSearch)
+    {
+        faintWatch_.start(watchFolder_, *faintSearch, captureSettings_.diskReserveBytes);
+        writer_.logRecord(utcText(std::chrono::system_clock::now()) + QString(" faint_search_start min_score=%1 point_width_px=%2 folder=faint\n")
+            .arg(faintSearch->minScore, 0, 'g', 4).arg(faintSearch->pointWidthPixels, 0, 'f', 2), watchFolder_, "session.txt");
     }
     recordingKnown_ = false;
 }
@@ -342,6 +358,7 @@ void Session::closeWatch(const QString& reason, bool resume)
     ++reportsPending_;
     finishing_.store(true);
     skyTimelapse_.finish(reason);
+    faintWatch_.finish(reason);
     const QString folder = std::exchange(watchFolder_, QString{});
     {
         std::lock_guard lock(lastWatchMutex_);
@@ -351,6 +368,7 @@ void Session::closeWatch(const QString& reason, bool resume)
     // The recorder may still be flushing its SER. Its stop record and all
     // earlier clip outcomes must reach the event writer before finalization.
     recorder_.afterQueued([this, folder, done = notifications_.reportReady] {
+        faintWatch_.waitIdle(); // At most a few waiting frames.
         const QPointer<QObject> alive(&timeLapseCallbacks_);
         writer_.finishReport(folder, [this, alive, done](QString path, QString error) {
             if (!alive) return;
@@ -448,6 +466,12 @@ void Session::setWatchTimelapse(double intervalSeconds)
 {
     std::lock_guard lock(requestMutex_);
     watchTimelapseSeconds_ = std::max(0.0, intervalSeconds);
+}
+
+void Session::setFaintSearch(bool enabled)
+{
+    std::lock_guard lock(requestMutex_);
+    faintSearch_ = enabled;
 }
 
 void Session::setOutputRoot(const QString& outputRoot)
@@ -1502,6 +1526,7 @@ void Session::resetCapture(bool releaseDetectorBuffers, bool clearLocked)
 {
     capture_.reset(releaseDetectorBuffers);
     resetStabilizer(clearLocked);
+    faintWatch_.interrupted();
 }
 
 void Session::resetStabilizer(bool clearLocked)
@@ -1672,7 +1697,11 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     blip_.apply(*frame);
     const FramePtr published = std::move(frame);
     updateRecording(published);
-    if (mode_.load() == Mode::Monitoring) skyTimelapse_.offer(published);
+    if (mode_.load() == Mode::Monitoring)
+    {
+        skyTimelapse_.offer(published);
+        faintWatch_.offer(published);
+    }
 
     DetectionSettings settings;
     DetectionDisplayRequest display;

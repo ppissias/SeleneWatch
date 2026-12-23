@@ -14,6 +14,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | [Built](#built-parts-a-b-and-c-23-december-2026), waiting for the observer's comparison and the starting values for sharpening. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 to 4 are done: a normal night with seven simulated stations and a real server, and a night on which much goes wrong, checked from the camera to the report. Six faults were found and fixed. Step 5 (real recordings) follows. |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
+| Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, off by default: Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1772,6 +1773,38 @@ Today `src/timelapse/` writes `timelapse.txt` and `sharpening_profile.json`, but
 
 ---
 
+## Feature-100 — A search for faint flashes
+
+*Decided by the maintainer on 24 December 2026, after the [measurement of fainter live detection](docs/fainter-live-detection.md). Built the same day.*
+
+### What it is for
+
+In Watch together, a station that is told about a flash finds it in its own frames although it is too faint for its live detection. This feature uses the same kind of search on the whole picture, all the time, without being told. A small telescope can then keep a list of faint finds to compare with others.
+
+### What was decided
+
+- The search runs beside the live detection. Detection, its clips and the early notices of Watch together stay exactly as they are.
+- What it finds goes into the nightly report, in a list of its own: **Possible faint flashes**. No clip is triggered, no alarm is given and nothing is sent to a group.
+- It is off by default: **List possible faint flashes in the report (experimental)** in the Flashes watch.
+- Later, not now: when two stations of a group have a faint find at the same second and the same place on the Moon, show it as a candidate.
+
+### How it works
+
+- `FaintFlashSearch` (detection) works on pictures of half the size. It learns each place's brightness and noise, and looks for spots as wide as a point of light, on one frame and in the sum of three. A spot needs a score of 8.
+- About a second later it decides. Too sharp (a particle), irregular (a track), moving in a line (a satellite) and lasting or flickering (a star, bright ground) are counted but not listed.
+- `FaintFlashWatch` (session) runs it on a thread of its own at low priority. A camera never waits for it: when four frames are waiting, the next is skipped and counted. A recording does wait, so all its frames are searched.
+- Each find gets a line in `faint/faint.txt`, a small SER of the raw frames around it, and a picture of seven frames. At most 200 finds of a watch get files.
+- Mono cameras only.
+
+### What was measured
+
+On the 167 clips of two real watches (19 minutes), 2 possible finds were left, both most likely flicker of bright ground. Of flashes drawn into those clips, 9 of 10 were listed from a height of 16 brightness steps. The live detection with the settings of those nights needed about 50 to 60. One frame takes about 6 ms. The full table and its limits are in the [measurement](docs/fainter-live-detection.md#the-search-in-the-program-feature-100).
+
+### Still open
+
+- A whole night at the telescope with the search on: false finds per hour, skipped frames, and whether the live detection's time stays the same.
+- The candidates in Watch together (see above).
+
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
@@ -1810,6 +1843,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Moon, earthshine | Feature-5 | Auto-stretch shows earthshine detail on a 16-bit recording. |
 | Moon, earthshine | Feature-8, Feature-50 | Check guiding drift against `guiding.txt` and the mount's actual movement. If the lock score decays, check whether the template refresh preserves the measured drift. |
 | Moon, any phase | Feature-10 | An hour on the Moon with each camera: frame rate, drops, detector cost, candidates and write rate. |
+| Moon, dark side lit by the Earth | Feature-100 | A whole Flashes watch with **List possible faint flashes in the report (experimental)** on: how many false finds in an hour, and how many frames were skipped (both are in the report). |
 | Moon, any phase | Feature-40 | Guided lunar run with rough polar alignment and real Dec backlash: verify drift compensation, backlash take-up, and no false fruitless stops. |
 | Night sky | Feature-80 | Use **Only keep meteors** on independent nights with different lenses, frame rates and image scales. In each report, inspect **Filtered clips and reasons** and the kept previews of removed clips for faint continuations, edge crossings and simultaneous meteors. |
 | Night sky, fixed tripod | Feature-54 | Record a raw sequence at 400–800 mm on a tripod, with a mono and a raw colour camera. Replay the same span with **Compensate for star drift** off and on (`SeleneWatchProbe star-drift INPUT OUTPUT.json` counts both), count candidates and known trails, and check lock recovery through clouds and at slow-watch exposures. Include a bright masked foreground and compare the saved frame pixels to the source. Synthetic stars on capped-camera dark frames from both cameras already gave 0 false candidates with compensation on. |

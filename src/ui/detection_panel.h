@@ -84,6 +84,10 @@ public:
     [[nodiscard]] WatchTimelapse watchTimelapse() const;
     void setWatchTimelapse(const WatchTimelapse& timelapse);
     void setWatchTimelapseEditable(bool editable);
+    // Feature-100: the search for faint flashes, with the flashes watch only.
+    [[nodiscard]] bool faintSearch() const;
+    void setFaintSearch(bool on);
+    void setFaintSearchEditable(bool editable);
     [[nodiscard]] bool showLunarCoordsOverlay() const;
     [[nodiscard]] LunarAtlasSolverMode lunarCoordsSolverMode() const;
     void setLunarCoordsSolverMode(LunarAtlasSolverMode mode);
@@ -98,6 +102,7 @@ signals:
     void meteorOnlyChanged(bool enabled);
     void skyExtrasChanged();
     void watchTimelapseChanged();
+    void faintSearchChanged(bool on);
     void settingsChanged();
     void displayChanged();
     // The observer chose another watch in the choice box.
@@ -149,6 +154,7 @@ private:
     QDoubleSpinBox* minimumNoise_;
     QCheckBox* oneFrame_;
     QCheckBox* enhancedFlashes_;
+    QCheckBox* faintSearch_;
     QCheckBox* enhancedShadows_;
     QLabel* flashScoreLabel_;
     QDoubleSpinBox* flashScore_;

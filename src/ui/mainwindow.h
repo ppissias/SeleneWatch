@@ -244,6 +244,7 @@ private:
     // Feature-36: the slow sky's time-lapse setting, saved and given to the session.
     void applyWatchTimelapse();
     [[nodiscard]] QString watchTimelapseReadout() const;
+    [[nodiscard]] QString faintSearchReadout() const;
     // Feature-73: measure immutable frames independently of the detector.
     void setupMeasure();
     void updateMeasure();

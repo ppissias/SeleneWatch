@@ -122,6 +122,8 @@ void WatchSettingsTest::eachWatchKeepsItsOwnSettings()
     saveLongestExposureMs(Watch::SkySlow, 1500);
     saveLongestExposureMs(Watch::MoonFlashes, 99);
     saveWatchTimelapse({true, 60});
+    QVERIFY(!savedFaintSearch());
+    saveFaintSearch(true);
     saveWatch(Watch::SkySlow);
 
     sigma = 7;
@@ -146,6 +148,7 @@ void WatchSettingsTest::eachWatchKeepsItsOwnSettings()
     QCOMPARE(savedLongestExposureMs(Watch::SkySlow), 1500.0);
     QCOMPARE(savedLongestExposureMs(Watch::MoonFlashes), defaultLongestExposureMs(Watch::MoonFlashes));
     QCOMPARE(savedWatchTimelapse(), (WatchTimelapse{true, 60}));
+    QVERIFY(savedFaintSearch());
     QCOMPARE(savedWatch(), Watch::SkySlow);
     saveWatch(Watch::MoonShadows);
     QCOMPARE(savedWatch(), Watch::MoonShadows);
