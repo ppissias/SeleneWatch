@@ -209,6 +209,7 @@ The maintainer prefers issues reported in this way, in a review, in `features.md
   - **How to reproduce it:** the steps or the test. Say whether it was reproduced or found by reading the code.
   - **Fix:** the proposed change, and how SeleneWatch behaves afterwards.
 - **Check whether each case is realistic, and leave out those that are not.** Ask whether an observer could meet it with real equipment and normal use. Do not propose a fix for a case that is only theoretical. List it in one line with the reason, so that it is not reported again.
+- **Propose simpler functionality where it would solve the problem.** The maintainer is in favour of reducing complexity and wants to hear such proposals while a solution is being worked out. Before adding code for a special case, ask whether the feature could do less, or work in one way instead of several, so that the problem cannot occur. Say what the observer would lose and what would become simpler, and put it beside the direct fix. The maintainer decides; do not remove functionality without that decision.
 - **Group a large review by functional area,** such as reports, recovery checks, hosting or polar alignment, not by file or by severity alone. Merge issues that share a cause into one fix, and give the order in which to do the work.
 
 ### Writing the user documentation
