@@ -11,7 +11,7 @@ In Watch together, a station that is told about a flash finds it in its own fram
 - **Recordings:** the maintainer's earthshine clips of 13 December (80 mm, 56 clips) and 16 December (8-inch, 111 clips), ASI120MM Mini, 30 fps, 8 bits. Only read.
 - **Which part:** the 2.3 s before the first trigger of each clip, after 2 s of learning. Together that is 2.1 and 4.2 minutes.
 - **Drawn flashes:** on one frame each, 3, 4.5 or 7 pixels wide, at random places on the earthlit side, from 4 to 80 brightness steps (of 255) high. Different places were used for the two methods.
-- **Live detection:** the program's own detector (`SeleneWatchProbe flash-bench`) on every second clip.
+- **Live detection:** the program's own detector (`SeleneWatchProbe flash-bench`) on every second clip. No lock box was drawn, so on the 8-inch it ran without stabilization.
 - **The search for the shape:** a test script. It subtracts the learned background, divides by each pixel's noise, and compares every place with spots 3, 4.5 and 7 pixels wide. The score is the brightness of the whole spot in multiples of its noise. At least 3 of the 9 central pixels must stand out by 2.5 times the noise, against cosmic rays.
 - **Left out in both:** everything above 15% of full scale, as in the settings of those nights.
 
@@ -22,10 +22,10 @@ The columns "from" give the height in brightness steps from which 9 of 10 one-fr
 | Method | 80 mm: from | 80 mm: false alarms | 8-inch: from | 8-inch: false alarms |
 | --- | ---: | --- | ---: | --- |
 | Live, settings of those nights (K 12.9, 2 pixels, enhanced at 20) | 48 | 0 (see below) | 62 | 0 (see below) |
-| Live, the program's defaults (K 6, 8 pixels) | 38 | 29 in 1.0 min, all in 2 of 28 clips | 55 | 0 in 1.2 min |
-| Live, K 9, 2 pixels, enhanced | 35 | 38 in 1.0 min | 48 | 1 in 1.2 min |
-| Live, K 7, 2 pixels, enhanced | 28 | 395 in 1.0 min | 38 | 2 in 1.2 min |
-| Live, K 6, 2 pixels, enhanced | 25 | 1,523 in 1.0 min | 31 | 4 in 1.2 min |
+| Live, the program's defaults (K 6, 8 pixels) | 38 | 29 in 1.0 min, all in 2 of 28 clips | 54 | 0 in 2.1 min |
+| Live, K 9, 2 pixels, enhanced | 35 | 38 in 1.0 min | 48 | 1 in 2.1 min |
+| Live, K 7, 2 pixels, enhanced | 28 | 395 in 1.0 min | 38 | 3 in 2.1 min |
+| Live, K 6, 2 pixels, enhanced | 25 | 1,523 in 1.0 min | 31 | 13 in 2.1 min |
 | Shape, score above 10 | 18 | 1 in 2.1 min | 22 | 1 in 4.2 min |
 | Shape, score above 8 | 15 | 0 in 2.1 min | 17 | 3 in 4.2 min |
 
