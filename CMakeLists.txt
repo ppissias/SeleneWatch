@@ -672,8 +672,9 @@ selenewatch_compile_options(SeleneWatchCollabClientTests)
 add_test(NAME collab_client COMMAND SeleneWatchCollabClientTests -o -,tap)
 
 # Feature-95: how a group watch ends, and what the final report says.
-add_executable(SeleneWatchCollabEndTests tests/collab_watch_end_tests.cpp)
-target_link_libraries(SeleneWatchCollabEndTests PRIVATE selenewatch_ui Qt6::Test)
+add_executable(SeleneWatchCollabEndTests tests/collab_watch_end_tests.cpp tests/bad_line.h)
+target_include_directories(SeleneWatchCollabEndTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(SeleneWatchCollabEndTests PRIVATE selenewatch_ui Qt6::Network Qt6::Test)
 if(SELENEWATCH_GO)
     add_dependencies(SeleneWatchCollabEndTests SeleneWatchServer)
     target_compile_definitions(SeleneWatchCollabEndTests PRIVATE SELENEWATCH_SERVER_EXE="${SELENEWATCH_SERVER_EXE}")
@@ -692,7 +693,7 @@ endforeach()
 # minutes and much of the PC, so it is not a CTest suite.
 if(SELENEWATCH_GO)
     add_executable(SeleneWatchScenario
-        tests/watch_scenario_main.cpp
+        tests/watch_scenario_main.cpp tests/bad_line.h
         tests/watch_scenario_checks.h tests/watch_scenario_checks.cpp
         tests/watch_scenario_sky.h tests/watch_scenario_sky.cpp
         tests/watch_scenario_station.h tests/watch_scenario_station.cpp)

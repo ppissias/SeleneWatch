@@ -13,7 +13,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | Proposed. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 to 4 are done: a normal night with seven simulated stations and a real server, and a night on which much goes wrong, checked from the camera to the report. Six faults were found and fixed. Step 5 (real recordings) follows. |
-| Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. One question is open: what to do with a report that is made while the connection is lost. |
+| Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1420,7 +1420,7 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
 | What happens | What followed |
 | --- | --- |
 | Nothing passes on Patras's line for 15 s, with a flash in between | The clip is complete. The report arrives when the line works again, once, and joins the right event. |
-| Patras's connections are refused for 15 s, with a flash in between | The clip is complete. The report is **not** sent, also not later. Patras's own list says so and leads to the clip. |
+| Patras's connections are refused for 15 s, with a flash in between | The clip is complete. The report waits, and is sent once when the connection is back. It joins the right event. (Until Feature-98 kept such reports, it was not sent at all.) |
 | Crete is killed 1.8 s after a flash and started again | It observes again after 12 s. The others also confirm a flash that falls while Crete is away. Crete's report had been sent. Its earlier clips and its log can be read, and the copy it left is deleted. |
 | Corfu uses **Stop monitoring** while it waits for the frames of a check, and starts again 15 s later | The check is finished and its clip saved first. Both nightly pages have the group's section. |
 | The host removes Athens-B | Its report is written at once. Its next flash has a clip and reaches nobody. |
@@ -1433,7 +1433,7 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
    - *What happened:* `client_session.jsonl` had `local_report_sent` for it. The report page and My Station were right.
    - *Fix:* the line is now called `local_report_made`. As before, `local_report_acked` follows when the server has it. A notice, report or check that does not reach the group gets `local_message_not_sent` with the reason.
 
-**Decided by the maintainer on 23 December 2026, not yet built:** reports and results of checks that become ready while the connection is lost are kept, and sent when it returns. Early notices that are too old are still dropped. Until then the scenario accepts both outcomes for the second row, if every file agrees.
+**Decided by the maintainer on 23 December 2026, and built:** reports and results of checks that become ready while the connection is lost are kept, and sent when it returns ([Feature-98](#reports-and-results-wait-for-the-connection)). Early notices that are too old are still dropped. The scenario now demands the late report.
 
 **It notices real faults.** Three more protections were switched off, one at a time, in copies of the program, and the normal night was played with each:
 
@@ -1561,12 +1561,25 @@ Small decisions made while building:
 
 **Checked on 23 December 2026 (Release build):** all 45 suites, with the 83 window tests and the 56 cases of the end of a watch run separately; the group watch scenario with three stations (0 of 184 checks failed) and with seven (0 of 1,098), where highlights and history are compared with the drawn flashes and the logs; and the whole desktop test with its new step. Not checked: a real group with separate telescopes.
 
-**Open question for the maintainer.**
+### Reports and results wait for the connection
+
+*Agreed by the maintainer on 23 December 2026.*
 
 - *When:* the connection to the group is lost (**Reconnecting**), and at that moment a report or the result of a check becomes ready.
-- *What happens:* it is not sent, also not when the connection is back. It stays in this station's own report, and **Problems** now says `Not sent: not connected to the group`. Only a message that was already on its way is sent again. Feature-95 left it like this; Feature-98 did not change it.
+- *What happened:* it was not sent, also not when the connection was back. It stayed in this station's own report, so a short network failure could cost a confirmation.
 - *Reproduce:* join a group, stop the network for a minute, and let a flash be detected in that minute.
-- *Possible fix:* keep reports and check results, and send them when the connection is back. An early notice would still be dropped, because it helps only at once.
+- *Fix:* `CollabClient` keeps the message and sends it when the connection is back. This includes a message that was on its way when the connection was lost. An early notice is never kept, because it helps only at once.
+
+Small decisions made while building:
+
+- **My Station** says `Report waits for the connection`, or `Not seen, waiting for the connection` for a check. The history has one line for it. It is a problem only if the message is never sent.
+- **When the watch ends without a connection**, SeleneWatch waits for it within the same limit of a minute as for other work. **Finish Now** ends the wait. What was not sent is in the log with the reason, and under **My Reports That Did Not Reach the Group**.
+- **When the group has closed meanwhile**, or the host has removed the station, the message is told as not sent at once.
+- **Kept messages are in memory only.** If SeleneWatch is killed, they are not sent. The clips and the log are on the disk.
+
+**Checked on 23 December 2026 (Release build):** all 45 suites, with the 83 window tests and the 59 cases of the end of a watch run separately; the desktop test; and the group watch scenario on its three nights: "wrong" 0 of 1,022 checks failed, seven stations 0 of 1,134, three stations 0 of 202. In "wrong", a station's connection is cut for 15 s when its report becomes ready. A check result that waits is covered by a test with a real server, a partner and a connection that is cut.
+
+**Seen while reading the code, not changed:** after a lost connection, the station loads the state of the group. Partners' flashes that were reported in the meantime are then in the list and on the map, but no check is started for them. After a long interruption the frames are gone anyway. After one of a few seconds they could still be in memory.
 
 ---
 

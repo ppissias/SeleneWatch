@@ -204,6 +204,20 @@ void CollabStationActivity::recoveredClipFinished(const QString& eventId, bool s
     if (!work->sendingResult) settle(*work);
 }
 
+void CollabStationActivity::messageKept(const QString& kind, const QString& id)
+{
+    const bool check = kind == QStringLiteral("check");
+    Work* work = check ? openCheck(id) : openWork(id);
+    if (!work) return;
+    const QString waits = check ? work->result + QStringLiteral(", waiting for the connection")
+                                : QStringLiteral("Report waits for the connection");
+    if (work->task.step == waits) return; // The connection came back only for a moment.
+    addLine(check ? StationHistoryFilter::Checks : StationHistoryFilter::OwnFlashes,
+        check ? QStringLiteral("Result of ") + checkedFlash(id) : QStringLiteral("Report: ") + work->task.flash,
+        QStringLiteral("Waits for the connection"), check ? id : QString{});
+    step(*work, waits);
+}
+
 void CollabStationActivity::messageNotSent(const QString& kind, const QString& id, const QString& reason)
 {
     const QString result = notSent(reason);

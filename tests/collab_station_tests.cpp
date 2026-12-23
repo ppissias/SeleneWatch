@@ -90,6 +90,7 @@ private slots:
     void aCheckCanEndInOtherWays();
     void aFlashThatCannotBeChecked();
     void whatIsNotSentIsAProblem();
+    void whatWaitsForTheConnection();
     void theConnection();
     void theHighlights();
     void aFinishedRowStaysTenSeconds();
@@ -297,6 +298,32 @@ void CollabStationTests::whatIsNotSentIsAProblem()
     check.activity.messageNotSent("check", "14", "Host unreachable");
     QCOMPARE(check.step(), QString("Not seen, but not sent"));
     QCOMPARE(check.results(StationHistoryFilter::Checks), (QStringList{"Not seen", "Not sent: Host unreachable"}));
+}
+
+// Feature-98: what is ready without a connection is sent when it returns.
+void CollabStationTests::whatWaitsForTheConnection()
+{
+    Tab tab;
+    tab.activity.ownReportMade("a", kFlashMs, 7);
+    tab.activity.messageKept("report", "a");
+    QCOMPARE(tab.step(), QString("Report waits for the connection"));
+    tab.activity.ownClipFinished(7, kFlashMs, true);
+    QCOMPARE(tab.step(), QString("Report waits for the connection"));
+    tab.activity.messageKept("report", "a"); // The connection was back for a moment.
+    tab.activity.ownReportAccepted("a", "15");
+    QCOMPARE(tab.step(), QString("Reported as EV-15, clip saved"));
+    QCOMPARE(tab.results(StationHistoryFilter::OwnFlashes), (QStringList{"Waits for the connection", "Reported as EV-15"}));
+
+    Tab check;
+    check.activity.checkBegun(kOwner, "14", kPartner, kFlashMs);
+    check.activity.checkFinished(answer("checked_negative"), false);
+    check.activity.messageKept("check", "14");
+    QCOMPARE(check.step(), QString("Not seen, waiting for the connection"));
+    check.activity.checkAccepted("14");
+    QCOMPARE(check.step(), QString("Not seen"));
+    QVERIFY(check.finished());
+    QCOMPARE(check.results(StationHistoryFilter::Checks), (QStringList{"Not seen", "Waits for the connection"}));
+    QCOMPARE(check.results(StationHistoryFilter::Problems).size(), 0);
 }
 
 void CollabStationTests::theConnection()

@@ -287,8 +287,8 @@ private:
     [[nodiscard]] bool answeredByThisStation(const QString& eventId) const;
     [[nodiscard]] bool ownReportOnItsWay(qint64 captureMs) const;
     [[nodiscard]] bool sharesOwnFlashes() const;
-    [[nodiscard]] QString whyNotSent() const;
     void tellNotSent(const QString& kind, const QString& id, const QString& reason);
+    void tellKept(const QString& kind, const QString& id);
     [[nodiscard]] QString newObservationId(const QString& prefix);
     void sendOwnReport(const CollabReport& report, const QString& mode, uint64_t clipNumber);
     void cancelOwnNotices(uint64_t clipNumber, const QString& reason);

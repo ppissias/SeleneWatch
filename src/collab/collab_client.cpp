@@ -95,6 +95,7 @@ void CollabClient::setConnectionState(CollabConnectionState state, const QString
 {
     connState_ = state;
     emit connectionStateChanged(state, detail);
+    settleKeptMessages();
 }
 
 QNetworkRequest CollabClient::makeRequest(const QString& path, const QString& token, int timeoutMs) const
@@ -141,7 +142,8 @@ void CollabClient::disconnectSession(bool emitSignals)
     joinPollRunning_ = false;
     reconnectBackoffMs_ = 1000;
     localNoticesSent_ = localReportsSent_ = localChecksSent_ = 0;
-    unsentMessages_ = 0;
+    messagesOnTheirWay_ = 0;
+    keptMessages_.clear();
     if (emitSignals)
     {
         if (connState_ != CollabConnectionState::Offline)
@@ -507,13 +509,39 @@ void CollabClient::postCheck(const CollabCheck& check)
     postMessageWithRetry(buildCollabCheckJson(check), QStringLiteral("check"), 0);
 }
 
+// Kept messages are sent when the connection is back. After the group has closed,
+// or without this station in it, they never can be.
+void CollabClient::settleKeptMessages()
+{
+    if (connState_ == CollabConnectionState::Closed) giveUpKeptMessages(QStringLiteral("the group is closed"));
+    else if (connState_ == CollabConnectionState::Revoked)
+        giveUpKeptMessages(QStringLiteral("the host removed this station from the group"));
+    else if (isLive())
+        for (const KeptMessage& kept : std::exchange(keptMessages_, {})) postMessageWithRetry(kept.payload, kept.kind);
+}
+
+void CollabClient::giveUpKeptMessages(const QString& reason)
+{
+    for (const KeptMessage& kept : std::exchange(keptMessages_, {})) emit localMessageNotSent(kept.kind, kept.payload, reason);
+}
+
 void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QString& kindLabel, int attempt)
 {
+    // The server counts the same report or result once. A notice is of use only at once.
+    const bool repeatable = kindLabel == QStringLiteral("report") || kindLabel == QStringLiteral("check");
+    if (repeatable && !isLive())
+    {
+        if (attempt > 0) --messagesOnTheirWay_;
+        keptMessages_.append({payload, kindLabel});
+        settleKeptMessages();
+        if (!keptMessages_.isEmpty()) emit localMessageKept(kindLabel, payload);
+        return;
+    }
     const quint64 gen = sessionGen_;
-    if (attempt == 0) ++unsentMessages_;
+    if (attempt == 0) ++messagesOnTheirWay_;
     QNetworkReply* reply = nam_.post(makeRequest(QStringLiteral("/v1/messages"), bearerToken_, 10000),
         QJsonDocument(payload).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, gen, payload, kindLabel, attempt] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gen, payload, kindLabel, attempt, repeatable] {
         const QByteArray body = reply->readAll();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QString errText = extractErrorText(body, reply);
@@ -522,11 +550,10 @@ void CollabClient::postMessageWithRetry(const QJsonObject& payload, const QStrin
 
         const QJsonObject ack = serverAnswer(body, QLatin1String("ok"));
         const bool accepted = status == 200 && ack.value(QStringLiteral("ok")).toBool();
-        // The server counts the same report or result once. A notice is of use only at once.
-        const bool tryAgain = (kindLabel == QStringLiteral("report") || kindLabel == QStringLiteral("check"))
-            && attempt + 1 < kMaxSendAttempts
+        // Without a connection the next try keeps the message.
+        const bool tryAgain = repeatable && (attempt + 1 < kMaxSendAttempts || !isLive())
             && !accepted && status != 400 && status != 403 && status != 409 && status != 429;
-        if (!tryAgain) --unsentMessages_;
+        if (!tryAgain) --messagesOnTheirWay_;
         if (accepted)
         {
             if (kindLabel == QStringLiteral("notice")) ++localNoticesSent_;

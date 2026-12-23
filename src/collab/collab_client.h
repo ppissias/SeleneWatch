@@ -57,8 +57,9 @@ public:
     [[nodiscard]] int localNoticesSent() const { return localNoticesSent_; }
     [[nodiscard]] int localReportsSent() const { return localReportsSent_; }
     [[nodiscard]] int localChecksSent() const { return localChecksSent_; }
-    // Reports, checks and notices still on their way to the server, retries included.
-    [[nodiscard]] int unsentMessages() const { return unsentMessages_; }
+    // Reports, checks and notices that the server does not have yet, with those
+    // that wait for the connection.
+    [[nodiscard]] int unsentMessages() const { return messagesOnTheirWay_ + static_cast<int>(keptMessages_.size()); }
 
     // Host operations.
     void createGroup(const QString& baseUrl, const QString& groupName, const QString& closesUtc);
@@ -82,8 +83,11 @@ public:
     void postNotice(const QString& observationId, const QString& captureUtc,
         double exposureMs, double timeErrorMs, int ttlSec = 120);
     void postNoticeCancel(const QString& observationId, const QString& reason = QStringLiteral("solve_failed"));
+    // Without a connection a report or a check is kept, and sent when it returns.
     void postReport(const CollabReport& report);
     void postCheck(const CollabCheck& check);
+    // The watch ends, so nothing waits for the connection any more.
+    void giveUpKeptMessages(const QString& reason);
 
     // Loads the group's state again, for example before the final report. The
     // callback runs when the server has answered or the request has failed.
@@ -110,11 +114,19 @@ signals:
     void localReportAcknowledged(const QString& observationId, const QString& eventId,
         bool ambiguous, const QStringList& relatedEventIds);
     void localMessageAccepted(const QString& kind, const QJsonObject& payload, const QJsonObject& ack);
+    // A report or check that is ready while there is no connection.
+    void localMessageKept(const QString& kind, const QJsonObject& payload);
     // A notice, report or check that the group does not get, after every try.
     void localMessageNotSent(const QString& kind, const QJsonObject& payload, const QString& reason);
     void errorOccurred(const QString& message);
 
 private:
+    struct KeptMessage
+    {
+        QJsonObject payload;
+        QString kind;
+    };
+
     void setConnectionState(CollabConnectionState state, const QString& detail = {});
     [[nodiscard]] QNetworkRequest makeRequest(const QString& path, const QString& token = {}, int timeoutMs = 10000) const;
     void abortActiveReplies();
@@ -127,6 +139,7 @@ private:
     void groupHasClosed();
     void dropExpiredNotices();
     void postMessageWithRetry(const QJsonObject& payload, const QString& kindLabel, int attempt = 0);
+    void settleKeptMessages();
 
     QNetworkAccessManager nam_;
     CollabConnectionState connState_{CollabConnectionState::Offline};
@@ -154,7 +167,8 @@ private:
     int localNoticesSent_{0};
     int localReportsSent_{0};
     int localChecksSent_{0};
-    int unsentMessages_{0};
+    int messagesOnTheirWay_{0};
+    QList<KeptMessage> keptMessages_;
 
     QPointer<QNetworkReply> updatesReply_;
     QTimer joinPollTimer_;

@@ -390,8 +390,7 @@ void CollabDialog::onRecoveryCheckFinished(const CollabRecoveryOutcome& outcome)
     const CollabCheck check = checkMessage(outcome);
     clientLogger_.recordCheckResult(check);
     activity_.checkFinished(check, outcome.clipWanted);
-    if (observerClient_->isLive() && observerClient_->role() == CollabRole::Recover) observerClient_->postCheck(check);
-    else tellNotSent(QStringLiteral("check"), check.eventId, whyNotSent());
+    observerClient_->postCheck(check);
     appendBannerNote(QStringLiteral("Checked EV-%1: %2").arg(check.eventId, checkResultText(check)));
     if (outcome.clipWanted && !outcome.promotedClip) tellClipNotSaved(outcome.eventId, owner);
     if (clientWatch_.phase == WatchPhase::Finishing) syncRecoveryReadiness();
@@ -417,12 +416,6 @@ bool CollabDialog::sharesOwnFlashes() const
     return clientShareLiveCheck_ && clientShareLiveCheck_->isChecked() && observerClient_->role() != CollabRole::Follow;
 }
 
-QString CollabDialog::whyNotSent() const
-{
-    return observerClient_->connectionState() == CollabConnectionState::Closed
-        ? QStringLiteral("the group is closed") : QStringLiteral("not connected to the group");
-}
-
 // The log and My Station say the same.
 void CollabDialog::tellNotSent(const QString& kind, const QString& id, const QString& reason)
 {
@@ -432,6 +425,16 @@ void CollabDialog::tellNotSent(const QString& kind, const QString& id, const QSt
         {QStringLiteral("reason"), reason},
     });
     activity_.messageNotSent(kind, id, reason);
+    unansweredReports_.remove(id); // No check has to wait for it any more.
+}
+
+void CollabDialog::tellKept(const QString& kind, const QString& id)
+{
+    clientLogger_.appendRecord(QStringLiteral("local_message_waits_for_connection"), QJsonObject{
+        {QStringLiteral("kind"), kind},
+        {kind == QStringLiteral("check") ? QStringLiteral("event_id") : QStringLiteral("observation_id"), id},
+    });
+    activity_.messageKept(kind, id);
 }
 
 QString CollabDialog::newObservationId(const QString& prefix)
@@ -446,11 +449,6 @@ void CollabDialog::sendOwnReport(const CollabReport& report, const QString& mode
         report.latitudeDeg, report.longitudeDeg, report.peakSigma, clipNumber);
     const qint64 captureMs = utcMs(report.captureUtc).value_or(nowMs());
     activity_.ownReportMade(report.observationId, captureMs, clipNumber);
-    if (!observerClient_->isLive())
-    {
-        tellNotSent(QStringLiteral("report"), report.observationId, whyNotSent());
-        return;
-    }
     unansweredReports_.insert(report.observationId, captureMs);
     observerClient_->postReport(report);
 }

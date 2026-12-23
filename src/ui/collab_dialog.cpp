@@ -1057,10 +1057,15 @@ void CollabDialog::wireSignals()
                 });
             }
         });
+    // What a message is about: the event of a check, otherwise the own observation.
+    const auto subject = [](const QString& kind, const QJsonObject& payload) {
+        return payload.value(kind == QStringLiteral("check") ? QStringLiteral("event_id") : QStringLiteral("observation_id")).toString();
+    };
+    connect(observerClient_, &CollabClient::localMessageKept, this,
+        [this, subject](const QString& kind, const QJsonObject& payload) { tellKept(kind, subject(kind, payload)); });
     connect(observerClient_, &CollabClient::localMessageNotSent, this,
-        [this](const QString& kind, const QJsonObject& payload, const QString& reason) {
-            const QString id = kind == QStringLiteral("check") ? QStringLiteral("event_id") : QStringLiteral("observation_id");
-            tellNotSent(kind, payload.value(id).toString(), reason);
+        [this, subject](const QString& kind, const QJsonObject& payload, const QString& reason) {
+            tellNotSent(kind, subject(kind, payload), reason);
         });
     connect(observerClient_, &CollabClient::snapshotUpdated, this, [this] {
         syncClientEvents();

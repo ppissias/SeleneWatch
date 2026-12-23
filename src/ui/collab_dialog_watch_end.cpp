@@ -125,7 +125,10 @@ QStringList CollabDialog::clientPendingWork() const
         if (const QString work = recoveryBridge_.pendingClip(lastWatchClip_); !work.isEmpty()) pending.append(work);
     if (!checks_.isEmpty()) pending.append(QStringLiteral("checking a partner's flash"));
     if (!pendingRecoveredClips_.isEmpty()) pending.append(QStringLiteral("saving a recovered clip"));
-    if (observerClient_->unsentMessages() > 0) pending.append(QStringLiteral("sending this station's last reports"));
+    if (observerClient_->unsentMessages() > 0)
+        pending.append(observerClient_->connectionState() == CollabConnectionState::Reconnecting
+            ? QStringLiteral("waiting for the connection to send this station's last reports")
+            : QStringLiteral("sending this station's last reports"));
     return pending;
 }
 
@@ -197,6 +200,7 @@ QString CollabDialog::finishingText() const
 void CollabDialog::finishClientWatch(const QStringList& unfinished)
 {
     if (!observing()) return;
+    observerClient_->giveUpKeptMessages(QStringLiteral("the connection did not return before the watch ended"));
     syncClientEvents();
     CollabWatchRecord record;
     record.snapshot = observerClient_->snapshot();

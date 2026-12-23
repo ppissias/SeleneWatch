@@ -94,6 +94,8 @@ public:
     void checkAccepted(const QString& eventId);
     void recoveredClipFinished(const QString& eventId, bool saved);
 
+    // A report or the result of a check that is sent when the connection is back.
+    void messageKept(const QString& kind, const QString& id);
     // A message that the group does not get. The ID is that of the observation, or of the event of a check.
     void messageNotSent(const QString& kind, const QString& id, const QString& reason);
 

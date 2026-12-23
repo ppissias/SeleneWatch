@@ -111,7 +111,6 @@ QString inWords(Answer answer)
     case Answer::Silent: return "Says nothing";
     case Answer::CancelsNotice: return "Sends a notice and cancels it";
     case Answer::ReportsTooLate: return "Keeps it, too late for the group";
-    case Answer::ReportsOffline: return "Keeps it, and has no connection when its report is ready";
     case Answer::ReportsWithoutClip: return "Reports it, and is killed before the clip is complete";
     case Answer::KeepsAlone: return "Keeps it, no longer in the group";
     }
@@ -133,8 +132,6 @@ public:
     ScenarioResult run()
     {
         const auto exported = QJsonDocument::fromJson(readFile(folder_ + "/group_export.json")).object();
-        for (const auto& planned : plan_.flashes)
-            for (const auto& telescope : plan_.telescopes) settleOpenAnswer(planned, telescope, exported);
         keptUp();
         group(exported);
         for (const auto& telescope : plan_.telescopes) station(telescope);
@@ -169,21 +166,6 @@ private:
     {
         const auto* killed = plan_.trouble(PlannedTrouble::Kind::Killed, telescope.name);
         return killed && utc > killed->fromUtcMs - 1000 && utc < killed->toUtcMs;
-    }
-
-    // Did a report that was ready while the station had no connection follow later?
-    void settleOpenAnswer(const PlannedFlash& planned, const ScenarioTelescope& telescope, const QJsonObject& exported)
-    {
-        if (answer(planned, telescope) != Answer::ReportsOffline) return;
-        bool arrived = false;
-        for (const auto& event : exported["events"].toArray())
-            for (const auto& value : event.toObject()["reports"].toArray())
-            {
-                const auto report = value.toObject();
-                arrived |= report["nickname"].toString() == telescope.name
-                    && std::abs(utcMs(report["capture_utc"]) - planned.flash.utcMs) < kSameFlashMs;
-            }
-        settled_[planned.flash.id + '|' + telescope.name] = arrived ? Answer::Reports : Answer::ReportsTooLate;
     }
 
     void group(const QJsonObject& all)
@@ -597,7 +579,6 @@ private:
     // The plan was refused if this depended on chance.
     [[nodiscard]] Answer answer(const PlannedFlash& planned, const ScenarioTelescope& telescope) const
     {
-        if (const auto open = settled_.constFind(planned.flash.id + '|' + telescope.name); open != settled_.constEnd()) return *open;
         return plan_.answer(planned, telescope).value_or(Answer::Silent);
     }
 
@@ -606,7 +587,6 @@ private:
     const QStringList secrets_;
     ScenarioResult result_;
     QHash<QString, QString> eventIds_;
-    QHash<QString, Answer> settled_; // By flash and station.
 };
 
 } // namespace
@@ -628,7 +608,8 @@ std::optional<Answer> ScenarioPlan::answer(const PlannedFlash& planned, const Sc
             if (after > -5000 && left > -5000 && !(detected && after > 1000 && left > 2000 && left < 9000)) return std::nullopt;
             break;
         case PlannedTrouble::Kind::CutLine:
-            if (detected && after > 1000 && left > 2000) return Answer::ReportsOffline;
+            // The report is kept, and sent when the connection is back.
+            if (detected && after > 1000 && left > 2000) return Answer::Reports;
             // It tries again after 1, 2, 4 and then every 8 s.
             if (after > -5000 && left > -10000) return std::nullopt;
             break;

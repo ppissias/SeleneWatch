@@ -27,10 +27,6 @@ enum class Answer
     Silent,         // Its role or its missing coordinates do not let it check.
     CancelsNotice,  // It saw something that is not on the Moon.
     ReportsTooLate, // The group closed before its position was known.
-    // It was reconnecting when the report was ready. Whether the report should
-    // follow later is not decided (features.md, Feature-98), so both are right
-    // if every file agrees.
-    ReportsOffline,
     ReportsWithoutClip, // The program ended before the clip was complete.
     KeepsAlone,         // The host has removed it from the group.
 };

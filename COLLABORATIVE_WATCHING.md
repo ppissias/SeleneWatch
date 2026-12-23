@@ -121,6 +121,7 @@ A station that submitted an independent `report` for an event is excluded from t
 
 - **When Determine Lunar Coordinates is locked (recommended):** Once a brief flash episode finishes (~0.1–0.5 s), SeleneWatch unprojects the peak pixel using the locked `LunarView`, live cumulative stabilization drift, and onset-time libration, and sends a full solved `report` immediately — no prior `notice` needed.
 - **When unlocked (fallback):** SeleneWatch sends an early `notice` on candidate onset, waits for the clip's post-clip plate solve, and then sends either the solved `report` (reusing the same `observation_id`) or `notice_cancel` if the solve fails or the place is not on the Moon. Each moment of a clip has its own notice and report: triggers that follow each other within 0.5 s are one moment, and its strongest flash is reported. The clip is solved once, and the shift between its frames gives the place of every flash in it.
+- **When the connection is lost:** `CollabClient` keeps a `report` or `check` that becomes ready, and sends it when the connection returns. One that was on its way is tried again, up to 5 times while there is a connection, and is otherwise kept too. The server counts the same message once. Nothing is kept for later when the group has closed, the host has removed the station, or the watch ends. Kept messages are in memory only. A `notice` is never kept: it helps only at once.
 
 ### 5.2 Scratch Disk Holds (`CollabHoldStore`, `<output>/collab_cache/`)
 
@@ -195,7 +196,7 @@ No raw videos are ever copied into `collab/`. All reports are self-contained off
             group_report.html             offline group report + event dossiers + map
         test-runs/host-YYYYMMDD-HHMMSS/   Demo fleet host runs (marked SIMULATED; no videos)
         client/watch-YYYYMMDD-HHMMSS-<group>/  Always saved for client sessions
-            client_session.jsonl          local context + session events (no tokens); a report is `local_report_made`, then `local_report_acked` or `local_message_not_sent`
+            client_session.jsonl          local context + session events (no tokens); a report is `local_report_made`, then `local_report_acked` or `local_message_not_sent`, with `local_message_waits_for_connection` before it if there was no connection
             evidence_index.json           event -> local clip / FOV mapping
             my_evidence.csv               buckets + feedback summary columns
             client_report.html            4 evidence buckets + partner feedback section
@@ -238,6 +239,6 @@ A report that was written before everything had finished says what is missing. *
   - `collab` (`SeleneWatchCollabTests`): JSON codecs and Rule 4 self-check exclusion, live server host/client workflow, live test-node fleet + Moon map across all 3 UI themes, Option-A immediate flash report confirmation, end-to-end Host/Client logging + nightly report + partner feedback verification (zero leaked bearer tokens), and `diskHoldAndRecoveryCheckPipeline()` covering raw `hold.ser` round-trip, drifting faint Gaussian flash recovery, quiet `checked_negative`, 1-pixel cosmic-ray rejection, fixed-sensor hot-pixel rejection, notice merging/immediate cancel deletion, and unlocked refusal.
   - `collab_recover` (`SeleneWatchCollabRecoverTests`): which frames are kept for a partner's flash with five cameras, a slow or full disk and little memory, and what the search says about missing frames, uncertain spots, bright features and hot pixels (drawn frames).
   - `collab_station` (`SeleneWatchCollabStationTests`): what the **My Station** tab shows for every step of an own and a partner's flash, several flashes at once, dropped checks, messages that are not sent, a lost connection, the highlights and the filter.
-  - `collab_client` (`SeleneWatchCollabClientTests`): late, repeated and invalid answers of the server, and which messages are sent again.
+  - `collab_client` (`SeleneWatchCollabClientTests`): late, repeated and invalid answers of the server, which messages are sent again, and which are kept while the connection is lost.
   - `collab_end_*` (`SeleneWatchCollabEndTests`): every way in which a watch can end for an observer, a host and a host who also observes, with a real server; flashes, checks and clips that finish just before, during and after the wait; failed saves; what each check result means in the report; links in folders with an apostrophe; checks that wait for an own report or belong to another group or run (`collab_end_checks`); and, with the real window, **Stop monitoring** during a check and a test flash followed by a drawn flash in a recording (`collab_end_window`).
 - **Not yet tested:** A real multi-observer night with separate telescopes running over the internet.

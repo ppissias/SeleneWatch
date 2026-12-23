@@ -5,6 +5,7 @@
 #include "recording/nightly_report.h"
 #include "recording/ser_writer.h"
 #include "session/session.h"
+#include "tests/bad_line.h"
 #include "ui/collab_dialog.h"
 #include "ui/mainwindow.h"
 #include "ui/preview_widget.h"
@@ -336,6 +337,7 @@ private slots:
     void theObserversWatchEndsOnce_data();
     void theObserversWatchEndsOnce();
     void theLogSaysWhatWasNotSent();
+    void aReportWaitsForTheConnectionUntilTheWatchEnds();
     void aReportThatCannotBeSavedIsKept();
     void bothMonitoringRunsGetTheSection();
 };
@@ -368,6 +370,7 @@ private slots:
     void theFramesStayUntilTheClipIsSaved();
     void aRawColourCameraOnlyReports();
     void theTabShowsWhatIsDone();
+    void whatIsReadyWithoutAConnectionIsSentLater();
     void everyClipHasItsOwnNotice();
     void everyMomentOfAClipIsTold();
     void aFlashReportedAtOnceIsNotReportedAgain();
@@ -643,6 +646,33 @@ void ObserverWatchEndTests::theLogSaysWhatWasNotSent()
     QCOMPARE(log.count("\"local_message_not_sent\""), 1);
     QVERIFY(log.contains("the group is closed"));
     QVERIFY(!log.contains("local_report_acked"));
+}
+
+// The connection does not return before the watch is over.
+void ObserverWatchEndTests::aReportWaitsForTheConnectionUntilTheWatchEnds()
+{
+    RemoteGroup group;
+    QVERIFY(group.open());
+    BadLine line;
+    QVERIFY(line.open(group.server.localUrl()));
+    Station station;
+    CollabDialog& dialog = *station.dialog;
+    dialog.setFinishLimit(std::chrono::milliseconds{1500});
+    QVERIFY(station.join(group.host, line.url()));
+    QSignalSpy ready(&dialog, &CollabDialog::watchReportReady);
+    QSignalSpy finishing(&dialog, &CollabDialog::finishingChanged);
+    QVERIFY(line.setState(BadLine::State::Cut));
+    QTRY_COMPARE_WITH_TIMEOUT(dialog.observerClient()->connectionState(), CollabConnectionState::Reconnecting, 5000);
+    station.report(isoUtc(), 18.5, -24.0);
+
+    station.button("collabClientDisconnectBtn")->click();
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 5000);
+    QVERIFY(finishing.first().first().toString().contains(QStringLiteral("waiting for the connection to send")));
+    const QByteArray log = readFile(station.clientFile("client_session.jsonl"));
+    QCOMPARE(log.count("\"local_message_waits_for_connection\""), 1);
+    QCOMPARE(log.count("\"local_message_not_sent\""), 1);
+    QVERIFY(log.contains("the connection did not return before the watch ended"));
+    QVERIFY(readFile(station.clientFile("client_report.html")).contains("That Did Not Reach the Group"));
 }
 
 void ObserverWatchEndTests::theObserversWatchEndsOnce()
@@ -1106,6 +1136,49 @@ void PartnerCheckTests::theTabShowsWhatIsDone()
     QTRY_COMPARE_WITH_TIMEOUT(highlights->item(0)->text(), QStringLiteral("None yet"), 2000);
     QCOMPARE(highlights->count(), 1);
     QCOMPARE(shown("Checks").size() + shown("Clips").size(), 0);
+}
+
+// The line to the server is cut for a moment while a check and an own flash finish.
+void PartnerCheckTests::whatIsReadyWithoutAConnectionIsSentLater()
+{
+    RemoteGroup group;
+    QVERIFY(group.open());
+    BadLine line;
+    QVERIFY(line.open(group.server.localUrl()));
+    CollabClient partner;
+    QVERIFY(joinPartner(partner, group.host, group.server.localUrl()));
+    Station station;
+    CollabDialog& dialog = *station.dialog;
+    QVERIFY(station.join(group.host, line.url()));
+    dialog.setRecoveryReadiness(true, true);
+    partner.postReport(flashReport(QStringLiteral("p-1"), isoUtc(-3000), 10.0, -10.0));
+    QTRY_COMPARE_WITH_TIMEOUT(station.checks.size(), 1, 8000);
+
+    QVERIFY(line.setState(BadLine::State::Cut));
+    QTRY_COMPARE_WITH_TIMEOUT(dialog.observerClient()->connectionState(), CollabConnectionState::Reconnecting, 5000);
+    CollabRecoveryOutcome outcome;
+    outcome.checkId = station.checks.first().checkId;
+    outcome.eventId = station.checks.first().eventId;
+    outcome.result = QStringLiteral("checked_negative");
+    dialog.onRecoveryCheckFinished(outcome);
+    station.report(isoUtc(), 40.0, 30.0);
+    auto* tasks = dialog.findChild<QTableWidget*>(QStringLiteral("collabTasks"));
+    const auto step = [&](int row) { return row < tasks->rowCount() ? tasks->item(row, 1)->text() : QString{}; };
+    QTRY_COMPARE_WITH_TIMEOUT(step(0), QStringLiteral("Not seen, waiting for the connection"), 2000);
+    QTRY_COMPARE_WITH_TIMEOUT(step(1), QStringLiteral("Report waits for the connection"), 2000);
+    QCOMPARE(group.host.snapshot().events.size(), 1);
+
+    QVERIFY(line.setState(BadLine::State::Good));
+    QTRY_COMPARE_WITH_TIMEOUT(group.host.snapshot().events.size(), 2, 12000);
+    QTRY_COMPARE_WITH_TIMEOUT(group.host.snapshot().events.first().checks.size(), 1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(step(1).startsWith(QStringLiteral("Reported as EV-")), 3000);
+    QCOMPARE(step(0), QStringLiteral("Not seen"));
+    const QByteArray log = readFile(station.clientFile("client_session.jsonl"));
+    QCOMPARE(log.count("\"local_message_waits_for_connection\""), 2);
+    QCOMPARE(log.count("\"local_message_not_sent\""), 0);
+    QCOMPARE(log.count("\"local_report_acked\""), 1);
+    QCOMPARE(log.count("\"local_check_sent\""), 1);
+    partner.disconnectSession();
 }
 
 void PartnerCheckTests::aRawColourCameraOnlyReports()

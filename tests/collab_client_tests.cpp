@@ -135,6 +135,8 @@ private slots:
     void aMessageThatIsTooLateFindsAClosedGroup_data();
     void aMessageThatIsTooLateFindsAClosedGroup();
     void aLostAnswerToAPartnerIsSentAgain();
+    void whatIsReadyWithoutAConnectionIsKept_data();
+    void whatIsReadyWithoutAConnectionIsKept();
     void onlyCurrentNoticesAreShown();
     void aSlowApprovalJoinsOnce();
 
@@ -303,6 +305,85 @@ void CollabClientTests::aLostAnswerToAPartnerIsSentAgain()
     client.postNotice(QStringLiteral("old"), utc(-20000), 33.0, 50.0);
     QCOMPARE(notSent.count(), 3);
     QCOMPARE(notSent[2][1].toJsonObject()["observation_id"].toString(), QStringLiteral("old"));
+}
+
+void CollabClientTests::whatIsReadyWithoutAConnectionIsKept_data()
+{
+    QTest::addColumn<QString>("then");
+    for (const char* then : {"the connection returns", "the group has closed", "the station was removed", "the watch ends first"})
+        QTest::newRow(then) << QString::fromLatin1(then);
+}
+
+// Feature-98: a report or a check's result that becomes ready while the
+// connection is lost is sent once when it is back, or told as not sent.
+void CollabClientTests::whatIsReadyWithoutAConnectionIsKept()
+{
+    QFETCH(QString, then);
+    HeldServer server;
+    CollabClient client;
+    QVERIFY(connectTo(server, client));
+    QSignalSpy accepted(&client, &CollabClient::localMessageAccepted);
+    QSignalSpy kept(&client, &CollabClient::localMessageKept);
+    QSignalSpy notSent(&client, &CollabClient::localMessageNotSent);
+    CollabReport own;
+    own.captureUtc = utc();
+    own.observationId = QStringLiteral("on-its-way");
+    client.postReport(own);
+    QVERIFY(QTest::qWaitFor([&] { return server.waiting(kMessage) == 1; }, 3000));
+    QVERIFY(server.answer(kUpdates, 500, QJsonObject{{"error", "gone"}}));
+    QTRY_COMPARE_WITH_TIMEOUT(client.connectionState(), CollabConnectionState::Reconnecting, 3000);
+
+    own.observationId = QStringLiteral("own-1");
+    client.postReport(own);
+    CollabCheck check;
+    check.eventId = QStringLiteral("1001");
+    check.result = QStringLiteral("checked_negative");
+    client.postCheck(check);
+    QCOMPARE(kept.count(), 2);
+    // The one on its way fails too, and is kept instead of being tried in vain.
+    QVERIFY(server.answer(kMessage, 502, QJsonObject{{"error", "bad gateway"}}));
+    QTRY_COMPARE_WITH_TIMEOUT(kept.count(), 3, 3000);
+    QCOMPARE(server.waiting(kMessage), 0);
+    QCOMPARE(client.unsentMessages(), 3);
+
+    if (then == "the connection returns")
+    {
+        QVERIFY(server.answer(kSnapshot, 200, snapshot(5)));
+        for (int message = 0; message < 3; ++message) QVERIFY(server.answer(kMessage, 200, QJsonObject{{"ok", true}, {"event_id", "1001"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(accepted.count(), 3, 3000);
+        QCOMPARE(client.localReportsSent(), 2);
+        QCOMPARE(client.localChecksSent(), 1);
+        QCOMPARE(notSent.count(), 0);
+        QTest::qWait(200);
+        QCOMPARE(server.waiting(kMessage), 0);
+    }
+    else
+    {
+        QString reason = QStringLiteral("the group is closed");
+        if (then == "the group has closed")
+        {
+            QJsonObject ended = snapshot(6);
+            ended["group"] = QJsonObject{{"group_id", "g1"}, {"name", "Night"}, {"closed", true}};
+            QVERIFY(server.answer(kSnapshot, 200, ended));
+        }
+        else if (then == "the station was removed")
+        {
+            QVERIFY(server.answer(kSnapshot, 403, QJsonObject{{"error", "forbidden"}}));
+            reason = QStringLiteral("the host removed this station from the group");
+        }
+        else client.giveUpKeptMessages(reason = QStringLiteral("too late"));
+        QTRY_COMPARE_WITH_TIMEOUT(notSent.count(), 3, 3000);
+        for (const auto& message : notSent) QCOMPARE(message[2].toString(), reason);
+        QCOMPARE(accepted.count(), 0);
+        // What becomes ready after the end is not kept either.
+        if (then != "the watch ends first")
+        {
+            client.postReport(own);
+            QCOMPARE(notSent.count(), 4);
+            QCOMPARE(kept.count(), 3);
+        }
+    }
+    QCOMPARE(client.unsentMessages(), 0);
 }
 
 void CollabClientTests::onlyCurrentNoticesAreShown()
