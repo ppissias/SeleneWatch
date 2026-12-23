@@ -373,6 +373,8 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Suggest dropping `L3a`, and leaving `L8b` until a real recording shows the problem.** `H8b-timeout`, `H8c` and `L4a` are optional.
 - **How it was checked:** by reading the code; by repeating `C4`, `H8c`, `H8d-coloc` and the `M7a` invite in a copy of the server; by testing the `M3` threshold on the observer’s recordings; by a geometric model for `M1`; and by listing the modules in the built server for `M9`. Nothing was tested with a live camera, a mount or a running group.
 
+**Codex assessment, 23 December 2026.** The notes below respond to the reality check on all 64 issues. Priority changes are recommendations. The maintainer’s decisions still stand. I recommend investigating M1 before changing lunar coordinates and handling C1 and C6 together with [H14](#additional-recovery-finding-awaiting-triage), a separate recovery problem found after the table above was compiled.
+
 ### Maintainer triage decisions (22–23 December 2026)
 
 | Group | Decision | Scope |
@@ -399,6 +401,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Rough 3°–8° polar alignment offsets remain usable on open sky, while every View 2+ mid-arc, zenith/meridian margin, final-view adjustment drift, and live-slew watchdog check protects the telescope's actual solved sky position against physical obstructions.
 - **Review** — **Real gap in the route check.** `polar_alignment.cpp:187–196` checks the predicted endpoint and a meridian crossing. Only the reported track gets the intermediate clearance and adjustment checks (`polar_sequence.cpp:149–158,183–185`). One solve cannot establish the true rotation axis. A constant azimuth/altitude offset can give false clearance as the mount turns. Keep the driver checks, bound the uncertainty along the solved route and refuse a move if clearance cannot be established. Test an obstruction between two clear endpoints.
 - **Reality check** — **Needs particular conditions.** It needs an obstruction map that limits travel (the default for a saved map), a real offset of more than about 1° between the mount’s reported position and the sky, and an obstacle within that offset. A rough balcony alignment can meet all three. The observer approves and watches each turn. Worth fixing.
+- **Codex** — Keep High. An observer can approve a turn with both endpoints clear and still encounter a balcony obstruction between them. Include that case in the route tests.
 
 ##### H2. Unbounded sidereal-drift acceptance on `verifiedHome` (`goodHome_`) allows slewing far from mechanical pole home *(High)*
 - **Affected code:** `src/mounts/polar_turn.cpp:41-67`, `src/sky/polar_alignment.cpp:250-275`, `src/ui/horizon_dialog.cpp:630-637,860-885`, `src/ui/polar_sequence_dialog.cpp:150-153,323-336,355-363`.
@@ -408,6 +411,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Waiting a few minutes in the planner or checklist still succeeds smoothly without re-homing, while long waits or any intermediate park/slew/stop-tracking requires returning the mount to mechanical pole home and re-verifying before departure.
 - **Review** — **Real, with other safeguards.** `polar_turn.cpp:54–64` accepts a sidereal match of any age. `polar_alignment.cpp:290–292` still limits departure direction and travel, so a long wait does not guarantee a slew. Expire the original verification and invalidate it on observed interruptions in both dialogs. The proposed time limit needs mount validation. A driver coordinate alone cannot establish counterweight position.
 - **Reality check** — **Unlikely in practice.** The reading is accepted after any wait, but the danger is overstated. The telescope still points at the pole, View 1 is an absolute target, and the route is checked from the current hour angle (`polar_alignment.cpp:290–320`). Departure is refused if the RA turn exceeds 80° or leads away from the meridian, or if the driver predicts another pier side. A time limit is a reasonable extra, not an urgent safety fix.
+- **Codex** — Agree on lower urgency. Retain the expiry check as a precaution and test interrupted tracking separately from a long uninterrupted wait. The driver’s coordinates cannot prove mechanical home.
 
 #### 3B. Protecting live capture (evidence & stability)
 
@@ -419,6 +423,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Collaborative scratch holds stay strictly secondary to local evidence capture. Under high frame rates or slow disks, a scratch hold is skipped or truncated cleanly (and counted in hold status) while live Monitoring, `EventCapture`, and `EventWriter` continue without hitting `MemoryLimitError`.
 - **Review** — **Real risk of stopping capture.** The ring and jobs share buffers, so counting each reference as another allocation overstates the cost. The problem is that queued writes pin old frames after eviction (`collab_hold_store.cpp:203–226,589–604,651–654`). The budget refuses the next allocation before exceeding its limit (`memory_budget.cpp:17–24`). Bound all recovery references, including frames in use, and test a stalled scratch writer while a local clip closes. See C6 for the separate read path.
 - **Reality check** — **Needs particular conditions.** Losing the capture would be serious, but it needs the Recover role and either a very high data rate or a scratch disk that cannot keep up. At 1280 × 960, 8-bit and 30 fps, ten seconds is about 370 MB against the default 2 GiB ceiling, so ordinary use of such a camera should not reach it. 4K, or 16-bit at 60 fps, could. Worth fixing for those cameras; High fits better than Critical.
+- **Codex** — High is reasonable. Address this early with C6 and H14. Simply shrinking the ring can protect local capture while making every immediate recovery fail at some camera rates.
 
 ##### C2. `Session::onFrame()` (source thread) blocks on `CollabHoldStore::mutex_` held across synchronous disk syscalls *(Critical)*
 - **Affected code:** `src/recording/collab_hold_store.cpp:143-177,197,239-248,267,294`.
@@ -428,6 +433,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** `CollabHoldStore::onFrame()` contends only on a microsecond in-memory critical section; partner notices and cache cleanup never stall the camera acquisition thread or drop frames.
 - **Review** — **Confirmed on notice arrival.** The lock at `collab_hold_store.cpp:267` spans the call at 294, including directory and volume operations at 243–245. The frame callback needs the same lock at 197. Purging runs only on a cache directory change. Move I/O off the lock and recheck the directory and enabled state before accepting the hold. Frame loss depends on the camera buffer and stall duration.
 - **Reality check** — **Needs particular conditions.** The lock is held on every new notice, but the disk query is normally very short. A stall long enough to lose frames needs a sleeping or busy disk. The fix is simple and worth doing; Medium fits better than Critical.
+- **Codex** — I would keep High. Writing a local clip and a scratch hold to the same drive creates contention during ordinary observing. Simulate a slow volume query and verify that acquisition continues.
 
 ##### C3. Promoted recovery clips bypass `Mode::Monitoring` checks and Disk Reserve *(Critical)*
 - **Affected code:** `src/session/session.cpp:192-203,337-357`, `src/ui/collab_dialog.cpp:193-227`, `src/recording/collab_recovery_checker.cpp:391-430`, `src/recording/event_writer.cpp:698-710`.
@@ -437,6 +443,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Late recovery results after Stop or watch switch never pollute top-level `events/` or another watch's folder, and promoted recovery clips enforce the exact same Disk Reserve safety limit as triggered clips.
 - **Review** — **Confirmed, and the proposed lock alone leaves a race.** A synthetic recovery produced a clip with zero reserve, the struct default (`capture_settings.h:58`). `session.cpp:192–202` assigns the current run at completion. On Stop, `closeWatch` resets the writer root at 357 before the mode changes at 1105, outside `requestMutex_`. Carry the original run and settings and serialize acceptance and submission with watch closure. Test Stop, restart and low disk independently.
 - **Reality check** — **Needs particular conditions.** Two cases. (a) The check must finish in the moment around **Stop monitoring**: unlikely. (b) The missing disk reserve applies to every recovered clip, but matters only when the drive is already near the reserve, and each clip is only about four seconds long. Worth fixing; Medium fits better than Critical.
+- **Codex** — I would keep High. The risk extends beyond the instant of stopping. A queued result can arrive well into a new watch and take its run ID (`session.cpp:116–118,192–202`). Test a delayed result after restart as well as a nearly full disk.
 
 ##### C6. Reading a disk hold can exhaust memory during Monitoring *(Critical — added from follow-up review, 23 December 2026)*
 - **Affected code:** `src/recording/collab_hold_store.cpp:455–458,543–584`, `src/core/frame.h:52`, `src/recording/collab_recovery_checker.cpp:478–493`.
@@ -444,6 +451,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Proposed solution & verification (fix and check):** Select only the required time range from the sidecar (`hold_frames.txt`) first before reading pixels from `hold.ser`. Bound disk reads and promoted frames within the recovery memory allowance, catch `std::bad_alloc` inside the worker, and return `unable_to_check` if there is insufficient memory. Force the disk path with the above layout under a small ceiling and verify Monitoring and local recording continue, including on an allocation failure.
 - **Behaviour after fix:** Disk-hold recovery reads stay strictly within a bounded recovery allowance, never starve or terminate active Monitoring, and degrade cleanly to `unable_to_check` when memory is tight.
 - **Reality check** — **Needs particular conditions.** Reading from disk is common, because a solve that arrives more than ten seconds after the flash needs it. The amount matters only for large or fast cameras. At 1280 × 960, 8-bit and 30 fps a six-second hold is about 220 MB and the longest 15-second hold about 550 MB. A crash needs the whole PC to run out of memory, which is unlikely. Limit the time range read and catch the failure; High fits better than Critical.
+- **Codex** — High is reasonable. The budget violation occurs on every disk read, even when the PC has ample memory. Bound total read memory and handle allocation failure before it can terminate the application.
 
 ##### H11. An injected test flash can be shared as an ordinary observation *(High — added from follow-up review, 23 December 2026)*
 - **Affected code:** `src/ui/mainwindow.cpp:4725–4727,5239–5265,5505–5508,5580`, `src/session/session.cpp:1661,1726,1764–1769`, `src/recording/flash_photometry.cpp:326–334`, `src/recording/collab_recovery_checker.cpp:149–161,386–439`, `src/core/frame.h:134–137`.
@@ -451,6 +459,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Proposed solution & verification (fix and check):** Carry the test mark (`Frame::blip` / `containsTestSignal`) with the triggering observation through notices, both solve paths (immediate and post-clip), and prompted recovery checks. Keep marked evidence strictly local and exclude it from ordinary group results (while preserving deliberate simulator tests). Exercise locked and unlocked injection, then a clean flash in the same watch; only the clean observation should count.
 - **Behaviour after fix:** Clicking **Inject blip** on a live camera never broadcasts fake flashes to observing partners or promotes injected test spots as real recovery evidence.
 - **Reality check** — **Needs particular conditions.** **Inject blip** exists only with **Testing tools** switched on, which is off by default. An ordinary observer cannot do this. A tester connected to a real group can, and would send a false report. Worth fixing, at lower priority.
+- **Codex** — Keep High for evidence integrity. A sensitivity check on a live camera is a legitimate use of Testing tools. The marked spot passed the recovery probe. Verify that neither an independent report nor a supporting check can count it.
 
 ##### L8a. Raw Bayer colour streams waste RAM/disk holds even though recovery always returns `raw_bayer_unsupported` *(Low -> Real-world)*
 - **Affected code:** `src/recording/collab_recovery_checker.cpp:150-156`, `src/recording/collab_hold_store.cpp:191-237`.
@@ -460,6 +469,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Colour Bayer cameras waste zero RAM or SSD writes on unusable scratch holds while continuing to compare detections normally.
 - **Review** — **Confirmed for a locked raw Bayer stream.** `collab_dialog.cpp:198–220` checks role, monitoring and lock only. `collab_recovery_checker.cpp:153–158` refuses the frames after storage. Use the delivered pixel layout for readiness and hold admission. Keep RGB and ordinary reporting available.
 - **Reality check** — **Needs particular conditions.** It happens every time for a raw Bayer camera in the Recover role, and never for mono cameras. The cost is wasted memory and disk, with no wrong result. An easy fix.
+- **Codex** — Agree. Disable scratch retention for unsupported layouts before taking any frame references. Check that the same camera can still share ordinary reports.
 
 #### 3C. Flashes pre-solve, lunar solver & GUI responsiveness
 
@@ -471,6 +481,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Locked SkySolver pre-solves populate flash worksheets reliably with accurate SkySolver provenance, and promoted recovery clips carry their locked coordinates cleanly without ever emitting duplicate independent reports.
 - **Review** — **Partly confirmed.** `flash_photometry.cpp:191–206,305–312` forces local acceptance and attribution. But `collab_hold_store.cpp:43,76,485–489` already saves the path and overlays disk fields onto the in-memory solve, so missing confidence fields retain their values here. A disk round trip preserved confidence 0.72. The outbound risk is real when fallback runs. `PendingFlashSolve` carries a run ID but no origin (541–555). Exclude recoveries from independent reporting and cancellation regardless of solve success. Test with both live and disk frames.
 - **Reality check** — **Needs particular conditions.** It needs a lock from SkySolver with confidence below 0.35. Local solves already meet that limit, so their recovered clips keep the locked coordinates and send no second report. For SkySolver locks the wrong service name is written whenever the lock is accepted. How often SkySolver returns less than 0.35 was not measured. Worth fixing, because a false second report could wrongly confirm an event.
+- **Codex** — Keep High. Attribution is wrong even for a strong accepted SkySolver lock. A recovered clip must never generate an independent report, whatever caused fallback. Test that rule separately from confidence thresholds.
 
 ##### H5. `LunarFloatStacker::finalize()` omits 1280 px downscaling and 2×2 Bayer blur, and runs synchronously on the GUI thread *(High)*
 - **Affected code:** `src/display/lunar_atlas.cpp:367-372,552-555,722-793`, `src/display/local_lunar_solver.cpp:950-953`, `src/ui/mainwindow.cpp:5374`.
@@ -480,6 +491,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Clicking **Determine Lunar Coordinates** stays completely responsive on 4K/26MP cameras, uploads compact <= 1280 px JPEGs when SkySolver is chosen, and solves reliably on both mono and raw Bayer colour cameras.
 - **Review** — **Confirmed work on the GUI thread.** `mainwindow.cpp:5375` finalizes before queuing the worker at 5401. Compare `lunar_atlas.cpp:418–420` with 764–777. Share the Bayer and size preparation, retain native dimensions for projection and move encoding off the GUI thread for both solver modes. The pause duration and solve-rate impact need measurement.
 - **Reality check** — **Needs particular conditions.** The work does run in the window’s thread at every solve. At 1280 × 960 no reduction in size is needed, so the pause should be short. Large sensors and raw colour cameras are the real case. The length of the pause was not measured. Worth fixing.
+- **Codex** — Agree. Measure the longest GUI pause on both a small mono frame and a large Bayer frame. Check that a known landmark still maps to the same native pixel after resizing.
 
 ##### H6. `CollabMoonMapWidget::paintEvent()` blocks the GUI thread on `LocalLunarSolver::impl_->mutex` and runs 2× 8000-keypoint SIFT passes *(High)*
 - **Affected code:** `src/ui/mainwindow.cpp:3035`, `src/ui/collab_moon_map.cpp:200-240,274`, `src/display/local_lunar_solver.cpp:645-647,893,1788-1789`.
@@ -489,6 +501,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Opening the collaborative dialog or toggling map layers/themes never blocks the GUI thread, even during a 25-second undated lunar plate solve.
 - **Review** — **Real contention on a dirty map.** `collab_moon_map.cpp:222–247,307–309` skips clean repaints. A refresh can wait behind a solve and a cache miss builds features (`local_lunar_solver.cpp:644–647,893,1889–1890`). Render off the GUI thread and keep the last image until the new one arrives. Two fresh renders per paint and a 30-second stall are not established.
 - **Reality check** — **Needs particular conditions.** The map is redrawn only when first shown, or when the theme or shading changes. A long freeze needs that to coincide with a running solve. Opening the window during a solve is plausible. Worth fixing.
+- **Codex** — Agree. The useful test is opening the map during a solve with an empty render cache. Time the first paint separately from later repaints.
 
 ##### M3. `hasSatCrescent` fires on post-stretch `nat8 >= 242` (0.4%) and masks Pass 2c (Full Moon) / unsaturated Mono16 frames *(Medium)*
 - **Affected code:** `src/display/local_lunar_solver.cpp:824-863,1132,1214-1222`, `src/display/lunar_atlas.cpp:388,431`.
@@ -498,6 +511,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Full Moon and unsaturated 16-bit views retain all bright crater landmarks for matching while genuinely saturated earthshine crescents still benefit from glare/crescent masking.
 - **Review** — **Plausible loss of useful detail.** A stretched JPEG threshold cannot establish sensor clipping. The 99.8th percentile alone does not guarantee 0.4% above 242. The separate pre-stretch test also depends on contrast (`lunar_atlas.cpp:438–452,481–486`). Pass 2c does receive the masks (`local_lunar_solver.cpp:1222–1230`). Compare unsaturated full-disk and clipped crescent recordings before changing thresholds.
 - **Reality check** — **Needs particular conditions.** **Checked on 12 of the observer’s Moon recordings and clips, with a copy of the threshold test.** Seven had no clipped pixels, and in six of those the “saturated” test would still trigger (0.4% or more of pixels at 242 or above). So the wrong trigger is common. That it makes a solve fail is not shown, because earlier passes often succeed first. Compare solves with and without the mask before changing it.
+- **Codex** — The six false triggers among seven unclipped recordings strengthen the case for revisiting the mask. Compare solve success and position error on the same recordings with and without masking before changing the threshold.
 
 #### 3D. Watch Together server, LAN hosting & process lifecycle
 
@@ -509,6 +523,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Multiple sequential or concurrent groups on the same `server.sqlite` and server process are completely isolated; approving members, presence updates, rate limits, and revocations in one group never fail or interfere with another group.
 - **Review** — **Reproduced with two groups in one in-memory store.** Approving the second group’s first member failed with `UNIQUE constraint failed: members.station_id` even after closing the first group. Desktop hosting normally creates a fresh session database (`collab_dialog.cpp:1920–1927`), so the practical scope is a reused or shared store. Migrate existing databases and test presence, revocation and quota isolation for both S1 members.
 - **Reality check** — **Unlikely in practice.** Reproduced on the server, but the SeleneWatch window cannot cause it: every **Start Hosting** creates a new database. It needs someone to run `SeleneWatchServer.exe` by hand and keep one database for several groups. Not Critical for current use. Fix it before a permanent shared server is offered.
+- **Codex** — I would defer the schema migration until a shared or persistent multi-group server is needed. Retain the two-group reproduction for that work. The standard desktop workflow isolates sessions.
 
 ##### H8a. Server shutdown closes SQLite and audit file before `srv.Shutdown()` and exits `main()` early *(High)*
 - **Affected code:** `server/cmd/selenewatch-server/main.go:39,48-53,69-84`, `server/internal/store/store.go:304-319`, `server/internal/httpapi/server.go:315-345`.
@@ -518,6 +533,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Stopping the server drains in-flight requests cleanly, keeps SQLite and `server_audit.jsonl` 100% in sync, and exits cleanly with zero `500` errors.
 - **Review** — **Confirmed shutdown ordering defect.** `main.go:69–84` closes storage before draining HTTP and can return before the drain completes. `store.go:304–318` serializes close with store operations, so loss of an audit line mid-transaction is unproven. Wake long polls separately, wait for handlers to finish or cancel, then close storage once. Exercise shutdown with an export and an idle poll outstanding.
 - **Reality check** — **Happens in normal use.** The wrong order runs at every server stop, but the effect is small: observers still connected may see an error instead of a clean disconnect, just as the server goes away. Losing a report this way needs a request in progress at that moment. Low priority.
+- **Codex** — Agree on lower urgency. Verify a final export can finish during shutdown and that an idle long poll cannot hold shutdown open. A transient disconnect alone has little impact.
 
 ##### H8d-coloc. `computeEventTierLocked` ignores `site_group` on checks, misclassifying legitimate co-located checks as `faint_recovery` *(High)*
 - **Affected code:** `server/internal/store/store.go:651-705,1703-1727,1953-1964`, `src/collab/collab_types.cpp:344-365`.
@@ -527,6 +543,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Co-located checks never upgrade a single-site glint to `faint_recovery`, and server audit/export tiers match client UI tiers identically.
 - **Review** — **Reproduced.** One report and a supporting check from another station at the same site produced `faint_recovery` in the store. The client counts distinct normalized sites (`collab_types.cpp:124–147,191–198`). Use the authenticated site for checks, preserve it for historical reads and test same site, case variants and different sites through both update and snapshot paths.
 - **Reality check** — **Needs particular conditions.** Reproduced. It needs two stations at the same site, one reporting and one checking. SeleneWatch works out the verdict on screen itself and gets it right. Only the server’s log and export are wrong. Worth fixing, at lower priority.
+- **Codex** — Medium. Fix alongside reporting. The audit log and export can outlive the on-screen verdict, so compare all three for a co-located check and a genuine second site.
 
 ##### H8e. Unsynchronized `*math/rand.Rand` data race in `selenewatch-testnode` *(High)*
 - **Affected code:** `server/cmd/selenewatch-testnode/main.go:785,860-866`.
@@ -536,6 +553,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** `SeleneWatchTestNode.exe` runs race-free under concurrent random detections, scenario injections, and recovery checks.
 - **Review** — **Confirmed race in the simulator.** The random flash generator unlocks at `selenewatch-testnode/main.go:859` and draws flux at 864 while other goroutines can use the same generator. Draw flux with the other values before unlocking. This needs random detections enabled. A panic was not reproduced.
 - **Reality check** — **Test tools only.** Only in the simulator, and only with random detections switched on. It cannot affect an observing session. A one-line fix.
+- **Codex** — Agree. Keep the small simulator fix so concurrent manual and random flashes give reliable test runs.
 
 ##### H9b. Wildcard bind (`0.0.0.0:8787`) breaks LAN hosting immediately on Windows (`WSAEADDRNOTAVAIL`) *(High)*
 - **Affected code:** `src/collab/collab_process.cpp:166`, `server/cmd/selenewatch-server/main.go:66`, `src/ui/collab_dialog.cpp:544`.
@@ -545,6 +563,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Hosting on `0.0.0.0:8787` creates the group, launches local nodes/tunnels over loopback cleanly, and gives the host a copyable LAN URL for observers on the same network.
 - **Review** — **Reproduced on Windows at the socket level.** Connecting to `0.0.0.0` returned 10049 and `127.0.0.1` connected on the same port. `collab_process.cpp:173` trusts the listener address. Handle IPv6 wildcard `[::]` too. Keep separate addresses for local clients and the LAN address observers copy (`collab_dialog.cpp:1006,1303–1305`). Loopback is unusable on another observer’s PC.
 - **Reality check** — **Happens in normal use.** Anyone who follows the tooltip to host on a local network meets this, and hosting then fails. Tunnel and same-PC use are not affected. Fix early.
+- **Codex** — Fix early. Verify group creation on the host and joining from a second PC. A working loopback address solves only the first half of the LAN workflow.
 
 ##### H9c. No Windows Job Object: `cloudflared` and join-waiting `SeleneWatchTestNode.exe` orphan permanently on crash/kill (and stall UI on stop) *(High)*
 - **Affected code:** `src/collab/collab_process.cpp:32-47,176-223,255-369`, `server/cmd/selenewatch-testnode/main.go:798-806,868-909`.
@@ -554,6 +573,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Normal stop shuts down all test nodes and tunnels immediately without freezing the UI, and even a hard crash or Task Manager kill guarantees the Windows kernel terminates `SeleneWatchServer`, `cloudflared`, and all test nodes automatically.
 - **Review** — **Real lifecycle gap.** The test node waits for approval before starting its stdin reader (`main.go:195–205,798,872`). A lost server can leave it retrying. `collab_process.cpp:362–377` closes all input channels first, then waits serially, so the quoted total is conditional. Watch EOF before joining, supervise child lifetimes on Windows and avoid per-child waits on the GUI thread.
 - **Reality check** — **Happens in normal use.** The leftover processes need a crash or a forced close. The pause does not: `cloudflared` does not react to its input closing, and on Windows the polite stop does not reach a console program. Stopping a tunnel therefore probably freezes the window for about 2.3 s each time (1.5 s + 0.8 s waits, `collab_process.cpp:34–48`; read from the code, not timed). Worth fixing.
+- **Codex** — Worth fixing. Measure manual tunnel shutdown separately from crash cleanup. The waits in the code do not establish how long the window actually freezes.
 
 #### 3E. Collaborative recovery pipeline & diurnal libration
 
@@ -565,6 +585,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Every `hold.ser` file contains the complete chronological frame span advertised by `[h->startUtc, h->endUtc]`, so out-of-order overlapping notices never lose early frames.
 - **Review** — **Reproduced.** Two notices requested starts at −4 s and −5 s with both in RAM. The first stored frame remained at −4 s. An overlap changes the advertised start at `collab_hold_store.cpp:284`, but only a new hold seeds older frames at 315–322. Use a separate hold for missing earlier data and rank holds by actual frame coverage. Even a fresh hold can start late if the byte cap already evicted frames.
 - **Reality check** — **Unlikely in practice.** The start time is wrong, but the usual case is harmless. Two stations seeing the same flash differ by a fraction of a second, so only a few comparison frames are missing. Each hold starts two seconds before the search window. The flash itself is lost only if the later notice is for something more than two seconds earlier. Low priority.
+- **Codex** — Lower priority is reasonable. The lost second was reproducible. Even when it contains only controls, the stored coverage should describe the frames actually available.
 
 ##### H7c. Guard 3 ignores `controlSpanSec`, scores all frames of merged 15 s holds, and evaluates control frames in-sample *(High)*
 - **Affected code:** `src/recording/collab_recovery_checker.cpp:175-186,209-239,315-318,337-342`.
@@ -574,6 +595,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Control noise is measured consistently regardless of hold merging, dual flashes do not invalidate each other, and `inconclusive` triggers only on genuine elevated seeing/glare noise.
 - **Review** — **Reproduced.** Adding a second spot at +2.5 s, outside controls ending at +2.0 s, changed `supporting_signal` to `inconclusive` with `elevated_control_noise`. RAM is trimmed at `collab_hold_store.cpp:393`, while disk supplies the whole hold. The checker uses all off-target frames both to fit the background and to test it (`collab_recovery_checker.cpp:175–186,210–239,314–318`). Apply one time window to both sources and compare the same event alone and in a merged hold. Measure the effect of excluding each control from its own fit before recalibrating.
 - **Reality check** — **Unlikely in practice.** The comparison frames are scored only within about 20 px of the reported position. A second flash elsewhere on the Moon does not matter; it must be in almost the same place within 15 seconds. For ordinary noise, a full 15-second hold raises the calculated false-rejection chance to about 3%, not dramatically. Low priority.
+- **Codex** — I would retain Medium. The second spot must indeed be nearby, but the 3% estimate has not been validated against correlated lunar noise. Enforce the requested time range first and test threshold changes separately.
 
 ##### H7d. Guard 4 tests raw spatial intensity across all control frames, falsely rejecting real flashes on bright lunar features *(High)*
 - **Affected code:** `src/recording/collab_recovery_checker.cpp:350-384`.
@@ -583,6 +605,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Real flashes on bright lunar features pass Guard 4 cleanly while true fixed-sensor hot pixels (which stay bright on `(bestX, bestY)` even after the Moon has moved >= 2 px away) are reliably rejected.
 - **Review** — **Credible false rejection.** A two-pixel span anywhere in the sequence enables the raw ring test for every control (`collab_recovery_checker.cpp:350–378`). Most controls can still show the same bright feature at the peak pixel. Compare controls displaced relative to the peak and test a moving crater rim alongside a fixed hot pixel. Insufficient displacement alone cannot establish a defect.
 - **Reality check** — **Unlikely in practice.** The faint flash must fall on a small feature that stands out in single frames in at least half of the comparison frames, while the image also moves by 2 px. The night side is mostly smooth and dim, so this means a few bright spots such as Aristarchus. The result is wrong when it happens, so it is worth a test, but it is rare.
+- **Codex** — Agree on the limited scope. Test the same injected flash beside a bright feature with and without drift, alongside a fixed hot pixel, before changing the rejection rule.
 
 ##### H7e. Deferred recovery check lacks self-report re-check and group/session generation guard *(High)*
 - **Affected code:** `src/ui/collab_dialog.cpp:193-216,1203-1255`.
@@ -592,6 +615,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Simultaneous multi-site detections never spawn duplicate promoted clips or self-checks, and switching groups discards all stale in-flight checks cleanly.
 - **Review** — **Confirmed.** The duplicate check at `collab_dialog.cpp:1208–1229` precedes the timer. At 1257–1259 only readiness is checked and at 226 promotion precedes even the role check. Revalidate group, station, run and related reports at dispatch and completion. Include pending local solves and queued reports as required by protocol rules 2–3. A ready new group can reuse an event ID.
 - **Reality check** — **Happens in normal use.** **One of the most important items.** Two stations seeing the same flash is the purpose of the feature, and a partner’s report can easily arrive before the server has answered ours. In the Recover role this produces a duplicate clip and an unnecessary check. The group switch in the same item is rare. Fix early.
+- **Codex** — Fix early. A partner can report while our own result is pending. Recheck before starting work and before promotion. A duplicate clip requires the second search to pass, so it is a possible outcome of the race.
 
 ##### H7f. Playback UTC wire alignment late on post-clip solves/clips, undated Frame-0 56-year jump, and real SER playback tagged as `TEST DATA` *(High)*
 - **Affected code:** `src/ui/mainwindow.cpp:5576-5577,5590-5591,5857-5858`, `src/recording/collab_hold_store.cpp:566-569,740-742,755`.
@@ -601,6 +625,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Local SER/AVI playback testing matches notices and post-clip reports within milliseconds, undated recordings preserve monotonic timestamps across frame 0, and real recordings keep accurate non-test provenance.
 - **Review** — **Reproduced the disk errors.** An unmarked undated replay came back marked as test data with frame 0 in 2026 and frame 1 at 0.05 s from the Unix epoch. Completion time can differ from notice time (`mainwindow.cpp:5489,5591,5858`). Carry one playback wall time from onset and retain the original source clock separately. Zero is a valid relative timestamp (`ser_reader.cpp:380–394`). Restore source time at full precision and preserve actual test marks independently of replay (`collab_hold_store.cpp:566–569,740–758`). Test an undated first frame and a delayed solve of a real recording.
 - **Reality check** — **Needs particular conditions.** Only when playing back recordings, or for a camera without usable time stamps. Dated live frames are not affected. It matters because playback is how collaboration is tested, and a real recording can be labelled as test data. Worth fixing.
+- **Codex** — Keep in the recovery work. Dated live capture avoids this playback problem. Verify a delayed solve against the original notice time and compare the replayed frames’ source times and test flags before and after the disk round trip.
 
 ##### H12. Recovery reports substitute the sender’s uncertainty for the measured offset *(High — added from follow-up review, 23 December 2026)*
 - **Affected code:** `src/recording/collab_recovery_checker.cpp:109–112,161,207–208,310,324–335`, `src/ui/collab_dialog.cpp:231–241`, `src/collab/collab_types.cpp:497–502`.
@@ -608,6 +633,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Proposed solution & verification (fix and check):** Calculate actual lunar separation (`offset_km`) at the winning frame from its drift-corrected projection and fitted spot position (omitting `offset_km` when unavailable, e.g. on `checked_negative`/`unable_to_check`), and populate local exposure, actual checked coverage, valid/dropped frame counts, and `trials_tested` on the wire `check` message. Vary only the sender uncertainty for a centered and a displaced synthetic spot and verify the wire values and exported checks.
 - **Behaviour after fix:** Wire `check` messages and offline reports show the true measured lunar offset from the reported position along with full local search coverage, frame/drop counts, and trials tested.
 - **Reality check** — **Happens in normal use.** Every supporting check sends the wrong value for `offset_km`. It does not change the verdict, but the record states a measurement that was never made. Worth fixing.
+- **Codex** — Fix early. A centered spot produced different reported offsets when only the sender uncertainty changed. Keep the measured separation and the search uncertainty separate throughout the check and export.
 
 ##### M1. Missing diurnal-libration recomputation in `CollabRecoveryChecker` (and periodic overlay/FOV refresh) *(Medium)*
 - **Affected code:** `src/recording/collab_recovery_checker.cpp:130-165`, `src/ui/mainwindow.cpp:3067-3075,5460-5478`.
@@ -617,6 +643,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Recovery searches, live overlays, and FOV projections stay selenographically accurate across an entire all-night session.
 - **Review** — **Real inconsistency, variable impact.** Immediate reports refresh the ephemeris at `mainwindow.cpp:5564–5569`. Recovery and the field projector reuse the original view with translation only. Compare the projected pixel at the same source time across these paths, including dated replay. Preserve fitted or undated geometry when no reliable replacement exists. The size of the miss depends on the observation.
 - **Reality check** — **Needs particular conditions.** **Do not implement as written: the proposed fix can make positions worse.** The size quoted (30–60 km) is overstated, because stabilization already follows most of the movement. When the lock is on lunar terrain, the shift already contains the libration, and refreshing the view adds it a second time. A simple geometric model, not the program itself, gave these median errors after 4 hours: **about 2 km with today’s recovery method, about 14 km with the proposed refresh**. With a lock on the whole disk or the limb it is the other way round (about 14 km today, near zero refreshed). **This also raises a new question:** immediate reports and clip worksheets already refresh the view (`mainwindow.cpp:5564–5570`, `flash_photometry.cpp:262–273`), so their positions may drift by about 3–4 km per hour with a terrain lock. Decide by lock type, and test on a long recording first.
+- **Codex** — **Investigate before implementation.** I agree that a blanket refresh can count terrain motion twice. The stabilizer can track a surface feature or the disk centroid (`src/session/frame_stabilizer.h:13–22`). Use a long dated sequence with both lock methods and known landmarks near and far from the anchor. Compare recovery, overlay, immediate reports and worksheets at identical source times. The kilometre estimates come from a geometric model. The application’s actual errors still need measurement.
 
 ##### M4a. Scalar `activeNoticeObsId_` corrupts overlapping unlocked notices *(Medium)*
 - **Affected code:** `src/ui/collab_dialog.h:202`, `src/ui/collab_dialog.cpp:1933-2010`, `src/ui/mainwindow.cpp:5480-5604`.
@@ -626,6 +653,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Overlapping unlocked flashes maintain independent notice lifecycles without cancelling or orphaning each other's holds.
 - **Review** — **Confirmed when a second clip starts before the first solve returns.** `collab_dialog.cpp:2176,2235–2242` assigns and consumes a single ID. Two triggers merged into one clip are a different case. Carry the observation ID through the clip and solve, clear it on disconnect and test reversed completion order with one failed solve.
 - **Reality check** — **Needs particular conditions.** Only without locked lunar coordinates, when a second detection comes before the first solve ends (typically 5–30 s). On a night with many false triggers that is plausible. With locked coordinates it does not happen. Worth fixing.
+- **Codex** — Agree. False triggers can overlap during an unlocked solve. Completing the second solve first should still resolve the correct notice, even if the first solve fails.
 
 ##### M5a. Incomplete promoted-clip metadata, streaming cache-cap enforcement & `Session::watch_` race *(Medium)*
 - **Affected code:** `src/recording/collab_recovery_checker.cpp:391-438`, `src/recording/collab_hold_store.cpp:213-235,293-294,559-575,749-758`, `src/session/session.cpp:100-114,163,433,812-826,1020,1727`.
@@ -635,6 +663,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Promoted recovery clips produce accurate overviews and full evidence metadata, scratch cache caps/reserves stay enforced continuously, and `Session` state access is race-free.
 - **Review** — **Several real issues with different causes.** `event_writer.cpp:285–292` subtracts a frame interval from an unset trigger interval. Live intervals use a steady clock, so the quoted offset is not universal. Restore source times, drop counts and trigger metadata, and test ±0.5 px round trips. Check space during appends at `collab_hold_store.cpp:745–765`. `watch_` can race with a preview change (`session.cpp:163,1060`). The locked solve and atomic generation can form a mismatched pair at 101–112, which is a consistency issue. Capture them together.
 - **Reality check** — **Happens in normal use.** The missing trigger time affects every recovered clip, and its overview shows a meaningless “before the trigger” time. The disk-limit part needs a nearly full cache. The `watch_` race is theoretical. Fix the clip details first.
+- **Codex** — Fix the trigger and frame metadata first. Keep cache limits and consistent state snapshots in scope. Review the unlocked `watch_` read against preview changes even if the timing is difficult to reproduce.
 
 #### 3F. Client/Host offline reports & protocol polish
 
@@ -646,6 +675,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Events arriving while lunar coordinates are unlocked stay accurately labelled `"unknown"` instead of falsely `"no"`, and events arriving while locked populate Bucket 2 accurately.
 - **Review** — **Confirmed.** `mainwindow.cpp:3067–3074` returns positive dimensions even without a solve. The logger sets the one-time flag before checking the projection (`collab_session_log.cpp:535–550`). Keep coverage unknown without applicable geometry. A later lock can only establish past coverage if it belongs to the same field and reference.
 - **Reality check** — **Happens in normal use.** Any event that arrives before the coordinates are locked is marked “not in my field” for good, so it is missing from the list of events to inspect. Connecting first and locking later is a normal order. Fix early.
+- **Codex** — Fix early. Keep coverage unknown until a valid projection is available for that event’s field. A later lock after repointing cannot establish where an earlier flash fell.
 
 ##### H9f. `writeClientReport()` misclassifies negative/unable checks as confirming evidence, and `recordLocalClipSaved()` never binds promoted recovery clips *(High)*
 - **Affected code:** `src/collab/collab_session_log.cpp:375-391,415-473,866-869,931-954`.
@@ -655,6 +685,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Client reports categorize observer evidence accurately across all four buckets, preserve FOV hints when clips bind, and link every promoted recovery clip's `event.ser`, `flash-1.html`, and `00_overview.png` cleanly.
 - **Review** — **Real report classification and linkage errors.** `collab_session_log.cpp:941–955,1096–1104` counts any check as participation in a detection bucket, even an inability to check. This does not change `ev.tier()`. Show the actual result separately. Saved clips match the first outgoing report within 2.5 seconds at 422–436, so a recovery can even attach to the wrong report. Carry its event ID through the writer.
 - **Reality check** — **Happens in normal use.** **One of the most important items.** Every recovery check, even “not seen” or “unable to check”, is counted as the observer’s own evidence. The report can say “Confirmed with my evidence” when the station saw nothing. Fix early.
+- **Codex** — Fix early. A negative check is useful evidence of a search, but cannot corroborate a flash. Show negative, inconclusive and unavailable outcomes explicitly and link a promoted clip by event ID.
 
 ##### H9g. Finalized Host/Client reports overwritten with empty 0-event snapshots by late `fetchHostExport()` or post-stop clicks *(High)*
 - **Affected code:** `src/collab/collab_client.cpp:110-140,563-572`, `src/ui/collab_dialog.cpp:1780-1798,1831,1843,1926-1940,2376-2398`, `src/collab/collab_session_log.cpp:259-271,611-618,922-929`.
@@ -664,6 +695,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Finalized Host and Client reports are never clobbered by late callbacks or post-session button clicks, and **Generate / Open Report** reliably opens the completed session report after stopping or disconnecting.
 - **Review** — **Confirmed overwrite path.** `collab_client.cpp:594–597` calls back after disconnect. `collab_dialog.cpp:2377–2385` regenerates from the current snapshot even on failure. `closeSession()` retains the directory (`collab_session_log.cpp:261–273`), and the buttons remain enabled at 1844 and 1857. Bind export replies to the original session, open saved files after disconnect and compare their contents before and after a delayed reply. See H13 for an earlier point where results can go missing.
 - **Reality check** — **Happens in normal use.** **One of the most important items.** Case (b) needs no special timing: stop or disconnect, then click the report button, which stays enabled. The saved report is replaced by an empty one. Fix first.
+- **Codex** — Top priority alongside H13. Test reopening after disconnect and a late export callback independently. Both must leave the saved report, tables and watch summary intact.
 
 ##### H13. Opening an interim report can omit the rest of the night from the final report *(High — added from follow-up review, 23 December 2026)*
 - **Affected code:** `src/ui/collab_dialog.cpp:1920,1944,1998,2042,2331,2384–2389,2448–2461,2474–2489`.
@@ -671,6 +703,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Proposed solution & verification (fix and check):** Distinguish an interim live preview from finalization: keep live report generation re-writable, and always write the final report once from the last valid snapshot and evidence links right before clearing/closing the session on Stop/Disconnect (setting the finalized flag only then, so post-stop clicks open the finalized files unchanged per `H9g`). Generate after Event A, receive Event B, then Stop/Disconnect; confirm both events and their links appear in the final HTML and CSV, and verify reopening afterwards leaves the files unchanged.
 - **Behaviour after fix:** Checking a report mid-watch never prevents later events or clips from being written into the final end-of-session report.
 - **Reality check** — **Happens in normal use.** **One of the most important items.** Opening a report during the watch is natural, and everything after it is then missing from the final report unless the observer creates it again before stopping. Fix first, together with H9g.
+- **Codex** — Top priority alongside H9g. Generate a report after event A, receive B, then stop without clicking Generate again. Both events and their evidence links must survive finalization.
 
 ##### M7a. `buildCollabCheckJson()` drops `measuredUtc`/`<= 0` sigma; `403 group_closed` shown as `Revoked`; closed/expired group enforcement *(Medium)*
 - **Affected code:** `src/collab/collab_types.cpp:486-504`, `src/collab/collab_client.cpp:526-532`, `server/internal/store/store.go:793-824,946-1064`.
@@ -680,6 +713,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Check timestamps and residuals appear reliably in reports, closing a group shows `"Closed"` (not `"Revoked"`), and closed/expired groups stop admitting new members cleanly.
 - **Review** — **Reproduced both closed-group writes.** The store accepted a new invite and approved an existing pending join after closure. It already rejects new join requests and messages (`store.go:850–852,1271–1274`). Apply the same deadline and closed-state policy consistently. `collab_client.cpp:551–556` conflates closure with revocation. Distinguish an unmeasured score from a measured zero in the wire format. See H12.
 - **Reality check** — **Happens in normal use.** Mixed. (a) Every “not seen” or “unable to check” reply lacks its time: normal use. (b) “Revoked” instead of “Closed” needs a message sent just as the group closes: unlikely. (c) Invites after closing were reproduced on the server, but the window disables that button, and an unattended group staying open does little harm. Fix (a); the rest is optional.
+- **Codex** — Prioritize missing times and measured zero values. Keep the closed-group enforcement as a separate server correction. A disabled desktop button covers only one way of using the server.
 
 ##### M8a. `my_evidence.csv` mixes local checks into partner feedback counts and fails to exclude/mark superseded partner checks *(Medium)*
 - **Affected code:** `src/collab/collab_session_log.cpp:958-991`.
@@ -689,6 +723,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** `my_evidence.csv` and `client_report.html` report identical partner feedback numbers.
 - **Review** — **Confirmed inconsistency.** `collab_session_log.cpp:979–1000` excludes me from feedback text but counts effective checks for the entire event. The text includes checks superseded by reports. Derive counts and text from the same partner-only selection and mark superseded entries separately. Test one local negative and one partner check followed by a report.
 - **Reality check** — **Happens in normal use.** The counts differ whenever this station also sent a check. Only `my_evidence.csv` is affected. A small, easy fix.
+- **Codex** — Agree. Check the CSV against the HTML for a local check and a partner check later superseded by a report. Both outputs should count the same effective partner feedback.
 
 #### 3G. Release packaging & license compliance
 
@@ -700,6 +735,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Release binaries satisfy full third-party attribution requirements, targeted builds keep `SeleneWatchServer.exe` fresh, and release builds never silently drop the server binary.
 - **Review** — **Partly confirmed.** Windows `CGO_ENABLED=0 go list -deps` for the server found eight of the nine indirect modules listed above. `google/uuid` was absent. Compare notices with the actual release binary and module licenses. `CMakeLists.txt:254–285` uses optional `ALL` targets, so a desktop-only build can skip updates. `check_package.ps1:63–65` checks pairing only. Keep Go optional for development and explicitly check for hosting in releases that promise it.
 - **Reality check** — **Happens in normal use.** This concerns every release that includes the server. The current `SeleneWatchServer.exe` contains eight of the listed modules, without `google/uuid`, confirmed from the built file. Their notices are missing. Fix before the next release. The other two parts affect developers only.
+- **Codex** — Resolve before the next release. The built executable and the dependency listing agree on eight indirect modules for this build. Check the actual release binary again when packaging.
 
 ---
 
@@ -715,6 +751,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Closing or destroying `MainWindow` by any exit path finalizes reports and stops child processes safely while `Session` is still alive.
 - **Review** — **Real lifetime hazard, conditional crash.** `mainwindow.cpp:1142` resets the session before child teardown. An unfinished client report can still call the context provider at 3036–3054 through `collab_dialog.cpp:2426–2436,2483–2499`. Normal close already calls shutdown at 2344. Destroy the dialog and clear its pointer while the window state is valid. Test direct destruction and an earlier report write failure. Cancel the Flashes generation before joining the worker.
 - **Reality check** — **Unlikely in practice.** Closing the window normally already shuts this down first. A crash needs an unusual exit, or a report that failed to save during closing. Not Critical, but the fix is small and worth keeping.
+- **Codex** — I agree a normal close makes this less likely. Keep the small fix. A failed report write should never leave shutdown dependent on a window whose session has already been destroyed.
 
 ##### H10. Pressing Escape during the first 4 s of AVI export hides the viewer and leaves a headless process finishing uncancelled *(High — ~5-line fix)*
 - **Affected code:** `src/ui/clip_viewer_dialog.h:53-54`, `src/ui/clip_viewer_dialog.cpp:100-110,892-932`, `src/app/main.cpp:94-101`.
@@ -724,6 +761,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** The modal progress dialog appears immediately with a working **Cancel** button, Escape cancels cleanly, and no headless export can linger.
 - **Review** — **Credible UI bug, timing overstated.** Only `closeEvent` checks `exporting_` (`clip_viewer_dialog.cpp:100–109`). Escape can reject the viewer before progress becomes visible. The nested loop is explicitly quit by worker completion at 923–927, so hiding the viewer need not itself end the loop. Guard `reject()` during export and provide immediate cancellation. Test the standalone `--open-link` path as well as an embedded viewer.
 - **Reality check** — **Needs particular conditions.** Pressing Escape within the first four seconds is a natural way to change one’s mind. The export then continues out of sight and finishes the file. Nothing is damaged. An easy fix.
+- **Codex** — Agree. Verify Escape before and after the progress window appears. The user should always have a visible way to cancel until the worker has stopped.
 
 ##### H7b. `acquireFramesForCheck()` returns `live_ram` with `< 4` control frames instead of falling back to `collab_cache/` *(High — ~4-line fix)*
 - **Affected code:** `src/recording/collab_hold_store.cpp:387-410`, `src/recording/collab_recovery_checker.cpp:175-204`.
@@ -733,6 +771,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Checks near the RAM ring boundary fall back seamlessly to the saved disk hold.
 - **Review** — **Reproduced.** At 640 × 640 Mono8 and 20 fps, a 16 MiB ring returned 40 target frames without controls and `insufficient_frames`. Forcing the disk path returned 81 frames and `checked_negative`. The total and endpoint tests at `collab_hold_store.cpp:396–398` miss this distinction. The checker requires at least two targets and four controls at 189. Use the same window and counts for both sources. Verify actual disk coverage too, especially when an early check would finalize a merged hold still needed by another owner (437–442).
 - **Reality check** — **Unlikely in practice.** With the default 512 MiB buffer and one-second search window, this needs roughly 200 MB/s or more, or a report that arrives just as the ten seconds expire. The earlier reproduction used a 16 MiB buffer. At 1280 × 960 and 30 fps (about 37 MB/s) it is not expected. Low priority.
+- **Codex** — The original reproduction used a small ring, so lower priority is fair for this exact fallback bug. H14 covers a separate failure at the default 512 MiB limit where there is no disk hold to fall back to.
 
 ##### H8b-timeout. Missing per-request read deadline in `httpapi.readBody()` *(High — 2-line fix)*
 - **Affected code:** `server/internal/httpapi/server.go:70-74`.
@@ -742,6 +781,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Half-dead mobile/Wi-Fi requests time out cleanly in 10 s without leaking goroutines.
 - **Review** — **Real missing deadline.** `main.go:48–53` bounds header reads. `server.go:72–74` bounds body size, leaving a stalled body read without a time bound. Set a body deadline and verify normal long polls remain usable. A dropped connection can already return an error, so an hours-long stall is conditional.
 - **Reality check** — **Unlikely in practice.** The stated wait of hours is not realistic: Go’s default keep-alive normally drops a dead connection within minutes, and a waiting request does not block the others. In a group of 2–10 stations the observer would notice nothing. Optional.
+- **Codex** — Low urgency for small private groups. A bounded body read is still reasonable if it leaves normal long polling unaffected. No hours-long stall was measured.
 
 ##### H8c. Missing `role == "recover"` check on `check` messages in Go server *(High — 3-line fix)*
 - **Affected code:** `server/internal/store/store.go:1267-1269,1679-1746`.
@@ -751,6 +791,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Only stations approved for `recover` can submit `check` messages.
 - **Review** — **Reproduced at the store boundary.** A Compare member’s check was accepted. The desktop client already enforces Recover at `collab_client.cpp:513–516`, so ordinary desktop use will not trigger this. Enforce the role before inserting or publishing the check and exercise both roles.
 - **Reality check** — **Unlikely in practice.** Reproduced on the server, but neither SeleneWatch nor the test node sends a check from a Compare station. Only other software could. Optional.
+- **Codex** — I would keep the small server check. The desktop already enforces the role and the store probe accepted a Compare check. The server can enforce the same rule for all clients.
 
 ##### H9a. Out-of-order `fetchSnapshot(false)` cursor rewind & unchecked JSON parse errors *(High — ~8-line fix)*
 - **Affected code:** `src/collab/collab_client.cpp:615-626,715-735,878`.
@@ -760,6 +801,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Concurrent roster/event updates never lose events, and proxy HTML errors back off calmly without wiping live state.
 - **Review** — **Real ordering and parsing bugs.** `collab_client.cpp:645` replaces the whole state while 710–723 can process a newer batch. A rewind can replay updates. An invalid success body can clear the snapshot or trigger immediate retries. Validate the response shape before mutation, reject stale snapshots and ensure roster refreshes cannot skip live report notifications. Test both reply orders.
 - **Reality check** — **Unlikely in practice.** (a) The list of stations is reloaded only when someone joins or is removed, so a flash must arrive within that fraction of a second. (b) A failed gateway normally reports an error code, which is already handled. Rare, but an event could be missed on screen, so the small fix is acceptable.
+- **Codex** — Keep the fix despite the narrow timing. Exercise a roster refresh overtaken by a report and confirm the report produces exactly one notification. Invalid responses should preserve the last valid snapshot.
 
 ##### H9d. Single-quoted HTML `href='...'` with `toHtmlEscaped()` breaks file links on apostrophe paths *(High — ~4-line fix)*
 - **Affected code:** `src/collab/collab_session_log.cpp:33-60,765,781`, `src/recording/nightly_report.cpp:924,947,950-952,968,1077`.
@@ -769,6 +811,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Report links work reliably for all Windows paths including apostrophes, and HTML attributes are immune to single-quote breakout.
 - **Review** — **Reproduced with Qt 6.12.** The exact `FullyEncoded` and `toHtmlEscaped()` sequence at `collab_session_log.cpp:53–59` yielded `file:///C:/O'Brien/2026%20%231.html`. The apostrophe ends a single-quoted attribute. Use double-quoted attributes with HTML escaping here and at `nightly_report.cpp:947–970`. Fixed links without an apostrophe are unaffected.
 - **Reality check** — **Needs particular conditions.** It affects only observers whose folder path contains an apostrophe, but for them every such link fails. An easy fix.
+- **Codex** — Agree. The Qt probe reproduced this for an ordinary surname containing an apostrophe. Include such a folder in the report link tests.
 
 ##### M6. `onTunnelOutput()` matches `https://api.trycloudflare.com` on error logs and misses split pipe reads *(Medium — ~6-line fix)*
 - **Affected code:** `src/collab/collab_process.cpp:216-235`.
@@ -778,6 +821,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** Only valid tunnel URLs appear, split pipe reads parse reliably, and stopping the tunnel reverts the Host URL box immediately.
 - **Review** — **Confirmed.** `collab_process.cpp:233–243` searches a single read and accepts the API hostname. Buffer complete lines and match the issued tunnel URL. Manual stop disconnects the signal and clears only the internal URL at 224–230. Restore the displayed local address and status at `collab_dialog.cpp:1965–1971` too.
 - **Reality check** — **Happens in normal use.** The stopped tunnel’s address staying on screen happens at every manual stop. The wrong address needs a failed tunnel start, and the split line is rare. An easy fix.
+- **Codex** — Restore the displayed host address on every manual stop. Also test a split success line and an error containing the API hostname so neither leaves observers with an unusable address.
 
 ##### M10a. Clicking **Start Monitoring** while a limb measurement is active leaves `"Measuring the limb…"` stuck *(Medium — ~4-line fix)*
 - **Affected code:** `src/ui/mainwindow.cpp:4867-4873`, `src/ui/mainwindow_measure.cpp:328`.
@@ -787,23 +831,29 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Behaviour after fix:** The Seeing tab immediately reflects that measurement stopped (and shows any preserved prior width).
 - **Review** — **Confirmed for live camera reopen with unchanged layout.** `mainwindow.cpp:4960–4968,4867–4873` cancels the run. `mainwindow_measure.cpp:344,352` sets the progress text then ignores the old completion. Clear that text only for an active measurement and retain a completed reading.
 - **Reality check** — **Needs particular conditions.** It needs monitoring to start within the short limb measurement. Only a message is wrong; no measurement is lost. An easy fix.
+- **Codex** — Agree. Clear the progress message only when a running measurement is cancelled. Preserve any completed width that is still valid for the reopened camera.
 
 ##### Easy Low fixes (L3a, L4a, L6a, L7a, L8b)
 - **L3a (`store.go:322-324`):** Set `PRAGMA busy_timeout=5000` on SQLite *(1-line fix)* so opening `server.sqlite` in an external viewer mid-watch never triggers immediate `SQLITE_BUSY` 500s.
   - **Review** — **Situational.** WAL already permits ordinary readers (`store.go:323`). A competing writer can still cause a busy error. A bounded wait can help but five seconds under the shared store lock can delay every station. Test actual contention.
   - **Reality check** — **Unlikely in practice.** Each hosted session uses its own database, in memory or in its session folder. It needs another program to write to that file during the watch. **Suggest dropping it.**
+  - **Codex** — I would drop the proposed timeout unless real contention is observed. A normal viewer reading a WAL database does not justify delaying all stations behind a writer.
 - **L4a (`server/cmd/selenewatch-server/main.go:25,48-52`, `store.go:1080-1104`):** Clamp `pollTimeout` before setting `srv.WriteTimeout` and delete a revoked station's active notices in `RevokeMember` *(~5-line fix)*.
   - **Review** — **Both valid.** `httpapi.New` normalizes a nonpositive poll duration while `main.go:48–53` uses the raw flag. Use one effective value. `RevokeMember` at `store.go:1077–1104` leaves notices behind. Clear them in the transaction and refresh connected clients.
   - **Reality check** — **Unlikely in practice.** SeleneWatch always starts the server with a wait of 2–60 s, so the first part cannot happen from the window. A removed station’s notices expire within two minutes. Optional.
+  - **Codex** — Low priority. Handle timeout normalization with server configuration work and notice removal with revocation. Test both independently.
 - **L6a (`collab_client.cpp:47,50,122-149,368-417,778-805`):** Add in-flight guard to `pollPendingJoinStatus`/`refreshPendingJoins`, sweep expired `activeNotices` on a timer (so crashed senders' notices clear automatically), and reset sent-counters in `disconnectSession()` *(~10-line fix)*.
   - **Review** — **Confirmed.** Timer requests can overlap (`collab_client.cpp:383–420`). Clearing a session at 132–147 leaves send counters intact. Guard pending replies by session, reset the counters and expire displayed notices independently of scratch files.
   - **Reality check** — **Needs particular conditions.** Overlapping requests need a slow connection and are mostly harmless. Old notices stay on screen only if a station disappears before cancelling. Cosmetic.
+  - **Codex** — Mostly low priority. Two outstanding approval polls can each process approval (`collab_client.cpp:391–420`). Guard that path first, then address stale display state.
 - **L7a (`collab_dialog.cpp:1082,1661-1725`, `mainwindow.cpp:4832-4908`):** Diff pending/roster lists before rebuilding Host tab Approve/Revoke buttons every 1.5 s (so slow clicks aren't interrupted), and call `invalidateFlashesLunarSolve()` if live-camera reopen fails in `startStream()` *(~10-line fix)*.
   - **Review** — **Real but limited.** `collab_dialog.cpp:1700–1729` recreates buttons during refresh. Preserve unchanged rows. `mainwindow.cpp:4892–4906` can leave a stale lock visible if reopen fails and no new preview arrives to invalidate it.
   - **Reality check** — **Happens in normal use.** The buttons are rebuilt about every 1.5 s while hosting. A click held for 0.1 s has roughly a 7% chance of being lost, so a host will sometimes have to click **Approve** twice. The second part is rare. Fix the buttons.
+  - **Codex** — Keep the button fix. The 7% figure is a timing estimate. Test a press held across a refresh and confirm the intended station receives exactly one action.
 - **L8b (`collab_recovery_checker.cpp:274-278`):** Subtract local patch DC offset in `scoreFrame()` pre-screen before the `2.5σ` gate *(~5-line fix)* so brief thin-cloud dips don't filter out a real flash before `fitFlashSpot()`.
   - **Review** — **Plausible.** The center gate at `collab_recovery_checker.cpp:278` runs before the background-fitting step at 295. Test injected spots during brightness dips and compare false positives and runtime before changing this gate.
   - **Reality check** — **Unlikely in practice.** It needs a passing dip in brightness during the short flash, and a flash that is only just detectable. No example is known. **Suggest leaving it until a real recording shows it**, because it changes the detection limit.
+  - **Codex** — I would defer the threshold change until a real recording demonstrates a missed flash. Compare injected signals and false positives on the same variable-brightness sequence.
 
 #### 2B. Complex situational issues — Defer (only revisit if that setup is encountered)
 
@@ -815,6 +865,7 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Status:** Deferred until tested on a physical slow serial mount driver.
 - **Review** — **Conditional, defer as planned.** `polar_turn.cpp:115` limits the entire poll interval and clock discrepancy. `guider.cpp:646–699` includes dispatch, waits and driver calls. A 2.5-second read alone does not prove a timeout. Simulate delayed reads and delayed abort confirmation before relaxing any safety deadline.
 - **Reality check** — **Unlikely in practice.** No such mount has been reported. Deferring is right, and loosening a safety timeout without that hardware would be a risk.
+- **Codex** — Agree with deferral. Preserve the current safety deadlines until driver timings can be measured, including the time needed to confirm standstill after an abort.
 
 ##### M2. Shared single-slot `lunarAtlasPendingJob_` between Lunar Atlas and Flashes pre-solve *(Medium — Deferred, except 1-line shutdown fix in C5)*
 - **Affected code:** `src/ui/mainwindow_atlas.cpp:365-378,593-604`, `src/ui/mainwindow.cpp:1118-1129,1765-1780,5338-5440`.
@@ -823,6 +874,8 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **Proposed solution (if needed later):** Give Flashes and Lunar Atlas separate pending job slots or fire a cancellation callback on replacement. *(Note: the 1-line `++flashesSolveGen_` in `~MainWindow()` is included with C5 in Group 2A.)*
 - **Status:** Deferred (rare workflow).
 - **Review** — **Possible while queued.** Switching to Atlas can retain the Moon Flashes watch (`mainwindow.cpp:1779–1780`). Clear or replacement at `mainwindow_atlas.cpp:380,605` can discard a pending callback. The worker takes the job at 568–571, so this does not explain a job already executing. A cancellation callback would suffice if reproduced.
+- **Reality check** — **Unlikely in practice.** The worker normally takes the job at once, so another task must already be running. The result is only a message that stays on screen. Deferring is right.
+- **Codex** — Agree with deferral. Cancel active Flashes work at shutdown under C5. Revisit queue replacement only if workspace switching can reliably strand the pending solve.
 
 ---
 
@@ -835,45 +888,59 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 | **H8b-dos** | `server/cmd/selenewatch-server/main.go:48-53`, `server/internal/httpapi/server.go:108-127`, `server/internal/store/store.go:1110-1166,1420-1510` | Hostile attacker discovers an ephemeral tunnel URL and floods unauthenticated `POST /v1/groups`, 256 KB `notice_cancel` bodies, or `PUT /v1/presence` / `report` floods. | Disk/CPU exhaustion or `410` update-window eviction. | Private one-night friend groups on unindexed ephemeral URLs/LAN; adding `--admin-token` and multi-endpoint rate-limiting complexity is unnecessary (10 s body timeout is kept in Group 2A as `H8b-timeout`). |
 | ↳ Review | Exposure-dependent. | The server bounds individual bodies and notice rates. The proposed load scenario is outside the stated private-watch workflow. No evidence of exhaustion at normal group sizes. | | |
 | ↳ Reality check | Theoretical for private groups. Agree: do not implement. | | | |
+| ↳ Codex | H8b-dos | Keep deferred for the stated private-watch use. Reassess if hosting expands to a persistent public service. | | |
 | **H8d-spoof** | `server/internal/store/store.go:1703-1727`, `src/collab/collab_types.cpp:344-365` | A malicious participant crafts raw JSON injecting a forged `site_group` into a `check` payload to spoof a different location. | Could falsely upgrade a single-site glint to `+Recovery`. | Trusted private group; SeleneWatch never sends spoofed `site_group`s (and re-marshaling authoritative fields in Group 3D `H8d-coloc` largely mitigates it anyway). |
 | ↳ Review | Conditional. | The snapshot uses stored check JSON (`store.go:1953–1965`) and the client fills only missing fields from its roster. H8d-coloc can use the registered site consistently without a separate task. | | |
 | ↳ Reality check | Needs a dishonest participant. Agree. H8d-coloc covers the useful part. | | | |
+| ↳ Codex | H8d-spoof | Keep deferred. Using the registered site consistently for H8d-coloc also addresses the useful part of this concern. | | |
 | **M4b** | `src/ui/mainwindow.cpp:5480-5604`, `src/session/session.cpp:86-90` | A real flash triggers while locked, emits an immediate report after 0.4 s, and stabilization lock breaks during the exact 3 s quiet tail before clip close. | Post-clip solve runs and sends a second duplicate report for the same flash. | Narrow simultaneous failure window; rare in practice. |
 | ↳ Review | Possible duplicate, limited impact. | Immediate and later reports use different observation IDs (`collab_dialog.cpp:2188,2235–2238`). A second report from the same site cannot establish a second site. Cover this when testing M4a. | | |
 | ↳ Reality check | Rare, and a second report from the same site cannot confirm an event. Agree. | | | |
+| ↳ Codex | M4b | Keep deferred. Test loss of lock after an immediate report when covering M4a. Duplicate observations still come from one site. | | |
 | **M5b** | `src/recording/collab_hold_store.cpp:147-178,297-298,446-452` | Observer changes **Output folder** while a scratch hold is open; two SeleneWatch instances share the same default output folder simultaneously; or `acquireFramesForCheck()` hits the 1500 ms timeout during deletion. | Orphaned `collab_cache/hold-*` directory or cross-instance hold collision. | Unrealistic concurrent workspace operations during active Monitoring. |
 | ↳ Review | Real shared-directory behavior. | Purge treats every `hold-*` directory as stale (`collab_hold_store.cpp:165–176`). Two-window replay is documented, so use separate output roots for that test. The scope here is scratch data. | | |
 | ↳ Reality check | Rare. Temporary holds last at most two minutes and are never the original evidence. Agree. | | | |
+| ↳ Codex | M5b | Keep deferred for separate output roots. Two-window replay is realistic, so document separate output folders for that test while directory cleanup is shared. | | |
 | **M7b** | `server/internal/matcher/matcher.go:80-95`, `server/internal/store/store.go:1207-1210,1352`, `src/collab/collab_types.cpp:131-145,331-344` | Malformed report sends year `0001`/`2999` (`UnixNano()` wrap) or `time_error_ms = 1e308`; far-future notice timestamp; backward NTP step reorders `updates_log` inside a 15-min window; or a co-located station is revoked immediately after sending a supporting check. | Over-broad match, silent cursor gap instead of `410`, or revoked station losing `site_group` fallback. | SeleneWatch clients never send malformed dates or multi-hour uncertainties; combined NTP/revoke timing is vanishingly rare. |
 | ↳ Review | Mixed. | Age-based pruning and the oldest-cursor check can miss an internal gap after a clock reversal (`store.go:1206–1208,2196–2205`). No ordinary client input was found for the extreme date and error values. | | |
 | ↳ Reality check | No SeleneWatch client sends such values. Agree. | | | |
+| ↳ Codex | M7b | Keep deferred. Clock reversal and invalid third-party inputs are separate scenarios. Neither has a demonstrated ordinary observing failure here. | | |
 | **M8b** | `src/collab/collab_session_log.cpp:38-48,683-698,721-723,765-840,1183-1213` | A participant sets their nickname/site to start with `=`, `+`, `-`, `@` (Excel formula injection) or contain `%1`..`%9` (Qt chained `.arg()` shifting). | Formula evaluation in Excel or shifted HTML/CSV columns. | Trusted private astronomy watch groups do not use Excel payloads or `%1` format strings as callsigns. |
 | ↳ Review | Input-dependent. | CSV quoting at `collab_session_log.cpp:38–48` handles delimiters only. Spreadsheet interpretation depends on the viewer. Percent substitution requires a later chained `arg()` call. No routine failure established. | | |
 | ↳ Reality check | Needs an unusual nickname. Agree. | | | |
+| ↳ Codex | M8b | Keep deferred. Revisit spreadsheet interpretation if exports start including names supplied by untrusted participants. | | |
 | **M10b** | `src/ui/mainwindow.h:381-391`, `src/ui/mainwindow.cpp:2767-2777,4861-4875` | Observer without focal length configured changes camera binning (1×1 -> 2×2) while keeping the exact same output pixel ROI dimensions (or shifts a same-size ROI origin) between Preview and Monitoring. | Stale seeing width (px) or Measure area carries across Monitoring reopen. | Very niche combination of unset focal length + identical post-binning ROI dimensions. |
 | ↳ Review | Possible with unchanged layout and scale. | `mainwindow.cpp:2771–2775,4861–4865` omits ROI origin and binning from this comparison. Normal size or scale changes already invalidate the measurement. | | |
 | ↳ Reality check | Rare, and it affects a displayed measurement only. Agree. | | | |
+| ↳ Codex | M10b | Keep deferred. A same-size ROI move with unchanged scale is the specific case to revisit if an observer reports a stale measurement. | | |
 | **L1** | `src/sky/polar_alignment.cpp:227-235`, `src/sky/horizon.cpp:41-49,70-88` | Planned polar field lands within `~10⁻¹⁴°` below `88.9°` altitude (`sin(1.1°)/cos(alt) > 1.0`). | `asin` returns `NaN` azimuth padding, reporting unobstructed. | Theoretical `10⁻¹⁴°` IEEE-754 sliver; impossible in practice. |
 | ↳ Review | Not reproduced. | The next representable double below `90.0 - 1.1` kept the ratio within range in an MSVC probe. The boundary itself is rejected at `polar_alignment.cpp:235`. No actionable finding. | | |
 | ↳ Reality check | Cannot happen in practice. Agree. | | | |
+| ↳ Codex | L1 | No change recommended. The numerical probe did not reproduce an out-of-range value at the closest permitted altitude. | | |
 | **L2** | `src/ui/clip_viewer_dialog.cpp:924-928`, `src/timelapse/stack_processor.cpp:133` | Exporting a degenerate 1-pixel-wide raw Bayer SER throws an uncaught `cv::Exception` inside the AVI worker thread. | Calls `std::terminate()`. | No real camera or recording is 1 pixel wide. |
 | ↳ Review | Specific failure unverified. | The worker at `clip_viewer_dialog.cpp:923–926` has no exception handler. A call to `cv::demosaicing` alone does not establish that the stated width throws. No ordinary export failure demonstrated. | | |
 | ↳ Reality check | No camera produces such a recording. Agree. | | | |
+| ↳ Codex | L2 | No change on this evidence. The claimed exception for a one-pixel image remains unverified. | | |
 | **L3b** | `server/internal/store/store.go:639-649,1304` | `auditFile.Sync()` runs under global `s.mu` ignoring errors, and dedup retries / stale notices wake all long-pollers. | Minor lock contention / extra poll wakeups under heavy traffic. | Irrelevant at 2–10 station observing rates. |
 | ↳ Review | Real but impact unmeasured. | `store.go:639–648,1303` performs synchronous audit I/O and wakes listeners after a successful operation. Ignored sync errors concern audit durability separately from contention. | | |
 | ↳ Reality check | No noticeable effect with 2–10 stations. Agree. | | | |
+| ↳ Codex | L3b | Keep deferred. If missing audit entries are reported, investigate write errors independently of how often the server wakes clients. | | |
 | **L4b** | `server/internal/httpapi/server.go:100`, `server/internal/store/store.go:955-966` | Unauthenticated caller probes `ApproveJoin` (`404` vs `403` `join_id` oracle) or inspects raw `500` error text. | Minor metadata disclosure to an external attacker. | Private trusted watch groups; no adversarial probing. |
 | ↳ Review | Limited to the stated exposure. | `server.go:85–103` distinguishes errors and includes internal details on a 500. No failure in the ordinary approval workflow was established. | | |
 | ↳ Reality check | Needs an attacker. Agree. | | | |
+| ↳ Codex | L4b | Keep deferred for private groups. No ordinary host approval failure was demonstrated. | | |
 | **L5** | `server/cmd/selenewatch-testnode/main.go:318-344,695-757` | Local `SeleneWatchTestNode.exe` receives malformed HTTP 200 JSON over localhost or `410` snapshot failure spin / pending-solve retry drop. | Simulator spins or drops a synthetic deferred check. | Dev/demo simulator running over loopback only. |
 | ↳ Review | Confirmed in the simulator only. | `main.go:318–343` immediately repeats after a failed reload and ignores a batch parse error. This code does not run on the camera client. | | |
 | ↳ Reality check | Simulator only. Agree. | | | |
+| ↳ Codex | L5 | Keep deferred. A failed simulator snapshot reload does not affect the desktop camera pipeline. | | |
 | **L6b** | `src/collab/collab_process.cpp:299-301,447-487`, `src/collab/collab_client.cpp:838,877-879` | Signal re-entrancy UAF if a future slot calls `stopAll()`/`disconnectSession()` inside `nodeEvent`/`eventUpdated`; throwaway test-node invite/token visible in local CLI args / timeline. | Latent UAF only if new slots are wired that way; local process-list visibility of demo tokens. | Currently unreachable in SeleneWatch; test-node tokens are throwaway local demo values. |
 | ↳ Review | No current lifetime failure identified. | The connected handlers at `collab_dialog.cpp:1078,1274` do not synchronously tear down the sender. Test-node arguments at `collab_process.cpp:299–302` are a separate local visibility concern. | | |
 | ↳ Reality check | Not reachable in the current program. Agree. | | | |
+| ↳ Codex | L6b | Keep deferred. Revisit lifetime handling if a connected callback starts destroying the sender synchronously. | | |
 | **L7b** | `src/ui/mainwindow.cpp:5376,5432`, `src/display/local_lunar_solver.cpp:1295-1297,1677-1679` | User switches `Local -> SkySolver fallback` to `Local only` during the exact 2 s local solve window; or solves a `< 48 px` tall scaled narrow strip ROI in Pass 2d. | Stale captured mode runs one fallback, or Pass 2d distorts aspect on a tiny strip. | Extreme timing and geometry corner cases. |
 | ↳ Review | Mode change is possible. | `detection_panel.cpp:482–484` saves the new selection while `mainwindow.cpp:5434` uses the mode captured for the existing request. Clarify when the choice applies. The 48-pixel floor at `local_lunar_solver.cpp:1302` concerns very narrow images. | | |
 | ↳ Reality check | Rare timing, or a very narrow strip of the Moon. Agree. | | | |
+| ↳ Codex | L7b | Keep the geometry case deferred. For the mode switch, I recommend checking the selected mode again before starting an online fallback so an observer selecting Local only can prevent a pending upload. | | |
 
 ### Additional findings from the follow-up review
 
@@ -883,7 +950,24 @@ Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while 
 - **H11** (injected test flash shared/recovered as ordinary observation) → **Group 3B**
 - **H12** (recovery `offset_km` substituting sender uncertainty & missing coverage/trial fields) → **Group 3E**
 - **H13** (opening an interim report skipping final report generation on Stop/Disconnect) → **Group 3F**
-- **Reality check** — **Unlikely in practice.** The worker normally takes the job at once, so another task must already be running. The result is only a message that stays on screen. Deferring is right.
+
+### Additional recovery finding awaiting triage
+
+##### H14. Immediate reports can outlast the default recovery buffer *(High, proposed)*
+
+- **When it happens.** A partner with locked lunar coordinates sends an immediate report without an earlier notice. The receiving station monitors in Recover mode at 1920 × 1080 Mono16 and 60 fps. By the time the scheduled check starts, the flash has already left RAM. With no overlapping hold, the station returns `frames_expired_before_report` even if the report arrived promptly.
+- **Why.** The locked path skips the notice (`src/ui/mainwindow.cpp:5484–5493,5576–5583`). A notice normally starts the disk hold (`src/ui/collab_dialog.cpp:1184–1196`). The default check waits until 3 s after the reported time, allowing 1 s for the search, 1.5 s for controls and 0.5 s extra (`src/ui/collab_dialog.cpp:696,1247–1259`). The ring keeps at most 10 s and normally caps stored pixel bytes at 512 MiB (`src/recording/collab_hold_store.h:77–89`, `src/recording/collab_hold_store.cpp:200–210,386–434`). At this rate only 129 frames fit. H7b concerns selecting RAM when a better disk hold exists. Here there is no such hold.
+- **What was tested.** A C++ probe fed synthetic timestamps to `CollabHoldStore` and requested frames at +3 s with the default ring cap, a valid lock and no notice. It reused a single frame of the stated byte size to exercise retention and selection. These results measure coverage only. No camera, network, disk throughput or photometry was tested.
+
+| 1920 × 1080 layout | Rate | Retained frames | Earliest retained time relative to flash | Acquisition result |
+| --- | ---: | ---: | ---: | --- |
+| Mono8 | 30 fps | 258 | −5.57 s | RAM selected |
+| Mono16 | 30 fps | 129 | −1.27 s | RAM selected |
+| Mono8 | 60 fps | 258 | −1.28 s | RAM selected |
+| Mono16 | 60 fps | 129 | +0.87 s | Frames expired |
+
+- **Proposed fix.** On receipt of an eligible immediate report, preserve the available pre-event frames and collect the remainder of the requested window before evaluating it. Reuse an existing hold when possible. Enforce the memory and disk limits from C1 and C6, release the hold if H7e cancels the check, and report insufficient coverage explicitly if the station cannot retain the window.
+- **Acceptance check.** Repeat all four cases with a known flash and an immediate report arriving while the required history is available. Verify the flash and controls survive until evaluation, including at 60 fps Mono16. Repeat with constrained memory and disk space and verify that local capture continues and missing coverage never becomes a negative observation.
 
 ---
 
