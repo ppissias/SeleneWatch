@@ -260,6 +260,7 @@ void Session::openWatch(QString preparedFolder)
     processing_.reset();
     watchFrames_ = watchLimitedSearches_ = 0;
     watchSkippedShadows_ = 0;
+    lastCandidateTime_.reset();
     watchLimitedFits_ = watchUnsupportedFits_ = 0;
     watchFrameGaps_ = 0;
     watchHasFrameIndex_ = false;
@@ -1777,6 +1778,16 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
         auto detected = capture_.detectionCandidates();
         post([cb = notifications_.candidatesDetected, detected = std::move(detected), clip = capture_.clipsBegun()]() mutable {
             cb(std::move(detected), clip);
+        });
+    }
+    if (!capture_.detectionCandidates().empty()) lastCandidateTime_ = published->intervalTime();
+    if (monitoring && notifications_.patchesFollowed && lastCandidateTime_ && !capture_.detectionPatches().empty()
+        && published->intervalTime() - *lastCandidateTime_ <= std::chrono::milliseconds(500))
+    {
+        std::vector<uint32_t> tracks;
+        for (const PatchRecord& patch : capture_.detectionPatches()) tracks.push_back(patch.track);
+        post([cb = notifications_.patchesFollowed, tracks = std::move(tracks), frameIndex = published->frameIndex]() mutable {
+            cb(std::move(tracks), frameIndex);
         });
     }
     // Feature-26: auto-tune measures after the live detector learned from the frame.

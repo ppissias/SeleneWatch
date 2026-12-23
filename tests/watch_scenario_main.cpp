@@ -1,0 +1,364 @@
+#include "collab/collab_client.h"
+#include "collab/collab_process.h"
+#include "tests/watch_scenario_checks.h"
+#include "tests/watch_scenario_sky.h"
+#include "tests/watch_scenario_station.h"
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
+#include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QEventLoop>
+#include <QtCore/QFile>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QProcess>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QTimer>
+
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <vector>
+
+// Feature-97: plays a short group watch with several stations, each the real
+// program in a process of its own, against the real server.
+//
+//   SeleneWatchScenario three OUTPUT    the watch with three stations
+//   SeleneWatchScenario camera OUTPUT   measures from which brightness a
+//                                       flash is detected, or found when told
+//   SeleneWatchScenario check RUN       examines the files of a run again
+//
+// The result: 0 passed, 1 failed, 2 not valid (this PC was too busy, or a
+// station was not ready in time), 3 wrong use.
+
+namespace {
+
+qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
+QString iso(qint64 utcMs) { return QDateTime::fromMSecsSinceEpoch(utcMs, QTimeZone::UTC).toString("yyyy-MM-ddTHH:mm:ss.zzzZ"); }
+
+void print(const QString& text)
+{
+    std::fputs((QTime::currentTime().toString("HH:mm:ss ") + text + '\n').toUtf8().constData(), stdout);
+    std::fflush(stdout);
+}
+
+bool waitFor(const std::function<bool()>& done, int limitMs)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!done())
+    {
+        if (clock.elapsed() > limitMs) return false;
+        QEventLoop loop;
+        QTimer::singleShot(50, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+    return true;
+}
+
+// The runner's side of one station process.
+struct StationProcess
+{
+    ScenarioTelescope telescope;
+    QString folder;
+    std::unique_ptr<QProcess> process{std::make_unique<QProcess>()};
+    QMap<QString, bool> states;
+    QStringList problems;
+    QString reportPath;
+    bool finished{false};
+
+    bool start(const ScenarioTelescope& t, const QString& parent)
+    {
+        telescope = t;
+        folder = parent + '/' + t.name;
+        if (!QDir().mkpath(folder)) return false;
+        QFile file(folder + "/station.json");
+        if (!file.open(QIODevice::WriteOnly)) return false;
+        file.write(QJsonDocument(t.toJson()).toJson());
+        file.close();
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("QT_QPA_PLATFORM", "offscreen");
+        environment.insert("SELENEWATCH_SETTINGS_NAME", "WatchScenario");
+        process->setProcessEnvironment(environment);
+        process->setStandardErrorFile(folder + "/station.log");
+        QObject::connect(process.get(), &QProcess::readyReadStandardOutput, process.get(), [this] { read(); });
+        process->start(QCoreApplication::applicationFilePath(), {"--station", folder});
+        return process->waitForStarted(10000);
+    }
+    void send(const QJsonObject& command) { process->write(QJsonDocument(command).toJson(QJsonDocument::Compact) + '\n'); }
+    ~StationProcess()
+    {
+        if (process->state() == QProcess::NotRunning) return;
+        process->closeWriteChannel(); // Ends it.
+        if (!process->waitForFinished(3000)) process->kill();
+        process->waitForFinished(3000);
+    }
+
+private:
+    void read()
+    {
+        while (process->canReadLine())
+        {
+            const auto line = QJsonDocument::fromJson(process->readLine()).object();
+            const QString event = line["event"].toString(), text = line["text"].toString();
+            if (event.isEmpty()) continue;
+            if (line.contains("on")) states[event] = line["on"].toBool();
+            else states[event] = true;
+            if (event == "problem") problems.append(text);
+            if (event == "report") reportPath = text;
+            print(telescope.name + ": " + event + (line.contains("on") && !line["on"].toBool() ? " no longer" : "")
+                + (text.isEmpty() ? QString{} : " — " + text));
+        }
+    }
+};
+
+struct Group
+{
+    CollabServerProcess server;
+    CollabClient host;
+    QStringList invites;
+
+    bool open(const QString& folder)
+    {
+        server.setExecutableOverride(QStringLiteral(SELENEWATCH_SERVER_EXE));
+        if (!server.start("127.0.0.1:0", ":memory:", 25, folder + "/server_audit.jsonl")) return false;
+        if (!waitFor([this] { return !server.localUrl().isEmpty(); }, 10000)) return false;
+        host.createGroup(server.localUrl(), "TEST scenario", iso(nowMs() + 3600'000));
+        return waitFor([this] { return host.isLive(); }, 10000);
+    }
+    QString invite(const QString& name)
+    {
+        QString code;
+        bool answered = false;
+        host.createInvite(30, name, [&](bool ok, const CollabInviteResult& result, const QString&) {
+            answered = true;
+            if (ok) code = result.inviteCode;
+        });
+        waitFor([&] { return answered; }, 12000);
+        if (!code.isEmpty()) invites.append(code);
+        return code;
+    }
+    bool approveUntil(const std::function<bool()>& done, int limitMs)
+    {
+        QTimer ask;
+        QObject::connect(&ask, &QTimer::timeout, &host, [this] { host.refreshPendingJoins(); });
+        const auto approve = QObject::connect(&host, &CollabClient::pendingJoinsUpdated, &host, [this](const auto& joins) {
+            for (const auto& join : joins) host.approveJoin(join.joinId, true);
+        });
+        ask.start(500);
+        const bool ok = waitFor(done, limitMs);
+        QObject::disconnect(approve);
+        return ok;
+    }
+    QJsonObject exportAll()
+    {
+        QJsonObject result;
+        bool answered = false;
+        host.fetchHostExport([&](bool, const QJsonObject& json, const QString&) { result = json; answered = true; });
+        waitFor([&] { return answered; }, 15000);
+        return result;
+    }
+    ~Group()
+    {
+        host.disconnectSession();
+        server.stop();
+    }
+};
+
+struct Run
+{
+    explicit Run(QString where) : folder(std::move(where)) {}
+    const QString folder;
+    Group group;
+    std::vector<std::unique_ptr<StationProcess>> stations;
+
+    [[nodiscard]] bool all(const std::function<bool(StationProcess&)>& test)
+    {
+        return std::all_of(stations.begin(), stations.end(), [&](const auto& s) { return test(*s); });
+    }
+
+    // Every station joins, monitors and, if it should, locks its coordinates.
+    bool prepare(const QList<ScenarioTelescope>& telescopes)
+    {
+        if (!group.open(folder)) { print("The server did not start."); return false; }
+        for (const auto& telescope : telescopes)
+        {
+            stations.push_back(std::make_unique<StationProcess>());
+            if (!stations.back()->start(telescope, folder)) { print("A station did not start."); return false; }
+        }
+        if (!waitFor([&] { return all([](auto& s) { return s.states["ready"]; }); }, 40000)) return false;
+        for (auto& s : stations)
+            s->send({{"cmd", "join"}, {"url", group.server.localUrl()}, {"invite", group.invite(s->telescope.name)}});
+        if (!group.approveUntil([&] { return all([](auto& s) { return s.states["joined"]; }); }, 30000)) return false;
+        for (auto& s : stations) s->send({{"cmd", "monitor"}});
+        if (!waitFor([&] { return all([](auto& s) { return s.states["monitoring"]; }); }, 20000)) return false;
+        for (auto& s : stations) if (s->telescope.locksCoordinates) s->send({{"cmd", "lock"}});
+        return waitFor([&] { return all([](auto& s) { return !s.telescope.locksCoordinates || s.states["locked"]; }); }, 90000);
+    }
+    void show(const QList<ScenarioFlash>& flashes)
+    {
+        QJsonArray list;
+        for (const auto& flash : flashes) list.append(flash.toJson());
+        for (auto& s : stations) s->send({{"cmd", "flashes"}, {"flashes", list}});
+    }
+    // Ends the watch as a host does, and then every station.
+    bool end()
+    {
+        const QJsonObject everything = group.exportAll();
+        QFile file(folder + "/group_export.json");
+        if (file.open(QIODevice::WriteOnly)) file.write(QJsonDocument(everything).toJson());
+        group.host.closeGroup([](bool, const QString&) {});
+        const bool reports = waitFor([&] { return all([](auto& s) { return !s.reportPath.isEmpty(); }); }, 75000);
+        for (auto& s : stations) s->send({{"cmd", "finish"}});
+        const bool finished = waitFor([&] { return all([](auto& s) { return s.states["finished"] && s.process->state() == QProcess::NotRunning; }); }, 60000);
+        return reports && finished;
+    }
+};
+
+// Step 1. Does the drawn Moon lock to the right place, and from which
+// brightness is a flash detected, or found when a partner reports it? The
+// partner is the runner, who knows where the flashes are.
+int measureCamera(const QString& folder)
+{
+    const QList<ScenarioTelescope> telescopes{
+        {.name = "A", .site = "a", .moonRadiusPx = 420, .rotationDeg = 8, .centreX = 360, .centreY = 230, .seed = 11},
+        {.name = "B", .site = "b", .moonRadiusPx = 370, .rotationDeg = -20, .centreX = 330, .centreY = 260, .seed = 12},
+        {.name = "C", .site = "c", .moonRadiusPx = 300, .rotationDeg = 0, .centreX = 310, .centreY = 240, .seed = 13},
+    };
+    Run run(folder);
+    if (!run.prepare(telescopes)) { print("NOT VALID: the stations were not ready."); return 2; }
+
+    // The partner sees every flash.
+    CollabClient partner;
+    partner.requestJoin(run.group.server.localUrl(), run.group.invite("partner"), "Partner", "p", CollabRole::Compare, 200);
+    if (!run.group.approveUntil([&] { return partner.isLive(); }, 15000)) return 2;
+
+    const double strengths[] = {3, 5, 6.5, 8, 9, 11, 13, 15, 18, 6.5, 8, 9, 13, 15, 18, 6.5, 8, 9};
+    const std::pair<double, double> places[] = {{-20, 10}, {15, -12}, {-5, 25}, {25, 15}};
+    QList<ScenarioFlash> flashes;
+    const qint64 first = nowMs() + 18000;
+    for (const double strength : strengths)
+    {
+        const auto [lon, lat] = places[flashes.size() % std::size(places)];
+        flashes.append({QString("%1-s%2").arg(flashes.size() + 1).arg(strength), first + flashes.size() * 6500, lon, lat, strength, 3});
+    }
+    run.show(flashes);
+    for (const auto& flash : flashes)
+        QTimer::singleShot(static_cast<int>(flash.utcMs + 1500 - nowMs()), &partner, [&partner, flash] {
+            CollabReport report;
+            report.observationId = flash.id;
+            report.captureUtc = iso(flash.utcMs);
+            report.exposureMs = 33;
+            report.durationMs = 99;
+            report.frameCount = 3;
+            report.latitudeDeg = flash.latDeg;
+            report.longitudeDeg = flash.lonDeg;
+            report.positionErrorKm = 15;
+            report.peakSigma = 10;
+            partner.postReport(report);
+        });
+    waitFor([&] { return nowMs() > flashes.last().utcMs + 12000; }, 200000);
+    partner.disconnectSession();
+    if (!run.end()) print("The stations did not end properly.");
+    return 0;
+}
+
+// The runs are large. Only the last three are kept.
+void removeOldRuns(const QString& parent)
+{
+    static const QRegularExpression ours("^\\d{8}-\\d{6}$");
+    QStringList runs = QDir(parent).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name).filter(ours);
+    while (runs.size() > 3)
+        if (const QString old = parent + '/' + runs.takeFirst(); QFileInfo::exists(old + "/group_export.json"))
+            QDir(old).removeRecursively();
+}
+
+int judge(const ScenarioPlan& plan, const QString& folder, const QStringList& secrets, const QList<CheckedFact>& more = {})
+{
+    ScenarioResult result = checkScenario(plan, folder, secrets);
+    result.facts += more;
+    if (!result.savePage(plan, folder)) print("The result page could not be written.");
+    for (const auto& f : result.facts)
+        if (!f.ok) print(QString("FAILED  %1 · %2 · %3 — found: %4").arg(f.station.isEmpty() ? "group" : f.station,
+            f.flash.isEmpty() ? "whole watch" : "flash " + f.flash, f.what, f.found));
+    for (const QString& reason : result.notValid) print("NOT VALID  " + reason);
+    print(QString("%1 of %2 checks failed. %3/result.html").arg(result.failed()).arg(result.facts.size()).arg(folder));
+    return !result.notValid.isEmpty() ? 2 : result.failed() ? 1 : 0;
+}
+
+int play(const QList<ScenarioTelescope>& telescopes, const std::function<QList<PlannedFlash>(qint64 first)>& sky, const QString& folder)
+{
+    ScenarioPlan plan{telescopes, sky(nowMs())};
+    if (const QString problem = plan.problem(); !problem.isEmpty()) { print(problem); return 3; }
+    Run run(folder);
+    if (!run.prepare(telescopes)) { print("NOT VALID: the stations were not ready."); return 2; }
+
+    // The detectors need some seconds to learn the picture.
+    plan.flashes = sky(nowMs() + 20000);
+    QList<ScenarioFlash> flashes;
+    for (const auto& planned : plan.flashes) flashes.append(planned.flash);
+    run.show(flashes);
+    if (!plan.save(folder)) { print("The plan could not be saved."); return 3; }
+    // The last clip, its solve and the partners' answers.
+    waitFor([&] { return nowMs() > flashes.last().utcMs + 40000; }, 1000'000);
+
+    QList<CheckedFact> more;
+    more.append({run.end(), {}, {}, "Every station ends its watch with a report, and its process ends", "one did not"});
+    for (const auto& s : run.stations)
+    {
+        more.append({s->problems.isEmpty(), s->telescope.name, {}, "No window asked a question", s->problems.join("; ")});
+        more.append({s->process->exitStatus() == QProcess::NormalExit && s->process->exitCode() == 0, s->telescope.name, {},
+            "The program ended normally", QString("exit code %1").arg(s->process->exitCode())});
+    }
+    return judge(plan, folder, run.group.invites, more);
+}
+
+// Step 2. A bright flash that all three stations detect, and a faint one that
+// only Volos detects, whose position comes more than ten seconds later.
+int watchWithThreeStations(const QString& folder)
+{
+    const QList<ScenarioTelescope> telescopes{
+        {.name = "Patras-250", .site = "patras", .apertureMm = 250, .moonRadiusPx = 420, .rotationDeg = 8,
+            .centreX = 450, .centreY = 230, .noise = 1.3, .seed = 21},
+        {.name = "Volos-200", .site = "volos", .apertureMm = 200, .moonRadiusPx = 380, .rotationDeg = -20,
+            .centreX = 300, .centreY = 250, .noise = 1.5, .locksCoordinates = false, .postSeconds = 12, .seed = 22},
+        {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
+            .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .seed = 23},
+    };
+    return play(telescopes, [&](qint64 first) -> QList<PlannedFlash> {
+        // Places are counted from the middle of the visible side, so that the
+        // same telescopes have them in the field at every libration.
+        const LunarView middle = telescopes[0].trueView(first);
+        const auto at = [&](double lon, double lat) { return std::pair(middle.lon0Deg + lon, middle.lat0Deg + lat); };
+        const auto [lonA, latA] = at(-18, 15);
+        const auto [lonB, latB] = at(42, -3);
+        return {{{"2", first, lonA, latA, 100, 3}, "confirmed_multi_site"},
+            {{"4", first + 40000, lonB, latB, 36, 3}, "faint_recovery"}};
+    }, folder);
+}
+
+} // namespace
+
+int main(int argc, char* argv[])
+{
+    if (argc == 3 && QByteArrayView(argv[1]) == "--station") return runScenarioStation(argc, argv, QString::fromLocal8Bit(argv[2]));
+    QCoreApplication app(argc, argv);
+    const QStringList args = app.arguments();
+    if (args.size() != 3 || (args[1] != "camera" && args[1] != "three" && args[1] != "check"))
+    {
+        print("Usage: SeleneWatchScenario three|camera OUTPUT, or check RUN");
+        return 3;
+    }
+    if (args[1] == "check")
+    {
+        const auto plan = ScenarioPlan::load(args[2]);
+        if (!plan) { print("No run there."); return 3; }
+        return judge(*plan, QDir(args[2]).absolutePath(), {});
+    }
+    const QString folder = QDir(args[2]).absoluteFilePath(QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss"));
+    if (!QDir().mkpath(folder)) return 3;
+    print("Files: " + folder);
+    removeOldRuns(QDir(args[2]).absolutePath());
+    return args[1] == "camera" ? measureCamera(folder) : watchWithThreeStations(folder);
+}

@@ -1,0 +1,480 @@
+#include "tests/watch_scenario_checks.h"
+
+#include "recording/ser_reader.h"
+
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QDateTime>
+#include <QtCore/QDir>
+#include <QtCore/QDirIterator>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QHash>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QUrl>
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+constexpr double kFrameMs = 1000.0 / ScenarioCamera::kFps;
+// A time in a file may be one frame beside the drawn one.
+constexpr double kTimeToleranceMs = 100;
+constexpr double kSameFlashMs = 1500;
+
+QByteArray readFile(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
+double utcMs(const QJsonValue& value)
+{
+    return static_cast<double>(QDateTime::fromString(value.toString(), Qt::ISODateWithMs).toMSecsSinceEpoch());
+}
+
+QStringList files(const QString& folder, const QStringList& names)
+{
+    QStringList found;
+    for (QDirIterator it(folder, names, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) found.append(it.next());
+    found.sort();
+    return found;
+}
+
+// The rows of a CSV file, by the names in its first line.
+QList<QHash<QString, QString>> csvRows(const QString& path)
+{
+    QList<QStringList> lines;
+    for (const QByteArray& line : readFile(path).split('\n'))
+    {
+        if (line.trimmed().isEmpty()) continue;
+        QStringList cells{QString{}};
+        bool quoted = false;
+        for (const QChar c : QString::fromUtf8(line).trimmed())
+        {
+            if (c == '"') quoted = !quoted;
+            else if (c == ',' && !quoted) cells.append(QString{});
+            else cells.last().append(c);
+        }
+        lines.append(cells);
+    }
+    QList<QHash<QString, QString>> rows;
+    for (qsizetype i = 1; i < lines.size(); ++i)
+    {
+        QHash<QString, QString> row;
+        for (qsizetype c = 0; c < std::min(lines[0].size(), lines[i].size()); ++c) row[lines[0][c]] = lines[i][c];
+        rows.append(row);
+    }
+    return rows;
+}
+
+struct CameraFrame
+{
+    double utc;
+    QByteArray checksum;
+    QString flash;
+};
+
+std::vector<CameraFrame> cameraFrames(const QString& stationFolder)
+{
+    std::vector<CameraFrame> frames;
+    for (const auto& row : csvRows(stationFolder + "/camera_frames.csv"))
+        frames.push_back({row["utc_ms"].toDouble(), QByteArray::fromHex(row["sha1"].toLatin1()), row["flash"]});
+    return frames;
+}
+
+QString contribution(FlashVisibility seen)
+{
+    switch (seen)
+    {
+    case FlashVisibility::Detected: return "reported";
+    case FlashVisibility::FoundWhenTold: return "supporting_signal";
+    case FlashVisibility::NotVisible: return "checked_negative";
+    default: return "unable_to_check";
+    }
+}
+
+QString inWords(FlashVisibility seen)
+{
+    switch (seen)
+    {
+    case FlashVisibility::Detected: return "Detects and reports it";
+    case FlashVisibility::FoundWhenTold: return "Finds it when told";
+    case FlashVisibility::NotVisible: return "Does not see it, even when told";
+    case FlashVisibility::OutsideField: return "Says that the place is outside its field";
+    default: return "Not certain";
+    }
+}
+
+class Checker
+{
+public:
+    Checker(const ScenarioPlan& plan, const QString& folder, const QStringList& secrets)
+        : plan_(plan), folder_(folder), secrets_(secrets) {}
+
+    ScenarioResult run()
+    {
+        keptUp();
+        group();
+        for (const auto& telescope : plan_.telescopes) station(telescope);
+        privateData();
+        return result_;
+    }
+
+private:
+    void fact(bool ok, const QString& station, const QString& flash, const QString& what, const QString& found = {})
+    {
+        result_.facts.append({ok, station, flash, what, ok ? QString{} : found});
+    }
+
+    void keptUp()
+    {
+        for (const auto& telescope : plan_.telescopes)
+        {
+            const auto frames = cameraFrames(folder_ + '/' + telescope.name);
+            double longest = 0;
+            for (const auto& planned : plan_.flashes)
+                for (size_t i = 1; i < frames.size(); ++i)
+                    if (std::abs(frames[i].utc - planned.flash.utcMs) < 10000)
+                        longest = std::max(longest, frames[i].utc - frames[i - 1].utc);
+            if (frames.empty()) result_.notValid.append(telescope.name + ": no list of its camera's frames");
+            else if (longest > 4 * kFrameMs)
+                result_.notValid.append(QString("%1: %2 ms between two frames near a flash").arg(telescope.name).arg(longest));
+        }
+    }
+
+    void group()
+    {
+        const auto all = QJsonDocument::fromJson(readFile(folder_ + "/group_export.json")).object();
+        QHash<QString, QString> names;
+        for (const auto& value : all["roster"].toArray())
+        {
+            const auto member = value.toObject();
+            names[member["station_id"].toString()] = member["nickname"].toString();
+        }
+        const auto timeline = all["timeline"].toArray();
+        const auto events = all["events"].toArray();
+        fact(events.size() == plan_.flashes.size(), {}, {}, "One event for every flash and no other",
+            QString("%1 events").arg(events.size()));
+
+        for (const auto& planned : plan_.flashes)
+        {
+            const ScenarioFlash& flash = planned.flash;
+            QJsonObject event;
+            int matching = 0;
+            for (const auto& value : events)
+            {
+                const auto candidate = value.toObject();
+                const auto first = candidate["reports"].toArray().at(0).toObject();
+                if (std::abs(utcMs(first["capture_utc"]) - flash.utcMs) >= kSameFlashMs) continue;
+                event = candidate;
+                ++matching;
+            }
+            fact(matching == 1, {}, flash.id, "One event", QString("%1 events").arg(matching));
+            const QString id = event["event_id"].toString();
+            eventIds_[flash.id] = id;
+            QString tier;
+            for (const auto& value : timeline)
+                if (const auto entry = value.toObject(); entry["kind"].toString() == "event_tier_changed" && entry["event_id"].toString() == id)
+                    tier = entry["payload"].toObject()["tier"].toString();
+            fact(tier == planned.tier, {}, flash.id, "Its result is " + planned.tier, tier);
+            for (const auto& telescope : plan_.telescopes) messages(flash, telescope, id, timeline, names);
+        }
+        int notices = 0, planned = 0;
+        for (const auto& entry : timeline) notices += entry.toObject()["kind"].toString().startsWith("notice");
+        for (const auto& telescope : plan_.telescopes)
+            for (const auto& flash : plan_.flashes)
+                planned += !telescope.locksCoordinates && visibility(flash.flash, telescope) == FlashVisibility::Detected;
+        fact(notices == planned, {}, {}, "No notice that was not expected, and none cancelled or refused",
+            QString("%1 messages about notices, %2 expected").arg(notices).arg(planned));
+    }
+
+    // What one station sent about one flash, from the server's own record.
+    void messages(const ScenarioFlash& flash, const ScenarioTelescope& telescope, const QString& eventId,
+        const QJsonArray& timeline, const QHash<QString, QString>& names)
+    {
+        const FlashVisibility seen = visibility(flash, telescope);
+        QList<QJsonObject> notices, reports, checks;
+        double noticeAt = 0, reportAt = 0, checkAt = 0, firstReportAt = 0;
+        for (const auto& value : timeline)
+        {
+            const auto entry = value.toObject();
+            const auto payload = entry["payload"].toObject();
+            const QString kind = entry["kind"].toString();
+            const double at = utcMs(entry["server_utc"]);
+            if (kind == "report_received" && entry["event_id"].toString() == eventId && firstReportAt == 0) firstReportAt = at;
+            if (names.value(entry["station_id"].toString()) != telescope.name) continue;
+            if (kind == "notice_received" && std::abs(utcMs(payload["capture_utc"]) - flash.utcMs) < kSameFlashMs)
+            {
+                notices.append(payload);
+                noticeAt = at;
+            }
+            if (kind == "report_received" && entry["event_id"].toString() == eventId) { reports.append(payload); reportAt = at; }
+            if (kind == "check_received" && entry["event_id"].toString() == eventId) { checks.append(payload); checkAt = at; }
+        }
+        const auto say = [&](bool ok, const QString& what, const QString& found) { fact(ok, telescope.name, flash.id, what, found); };
+        const bool detects = seen == FlashVisibility::Detected;
+        say(reports.size() == (detects ? 1 : 0), detects ? "One report" : "No report", QString("%1 reports").arg(reports.size()));
+        say(checks.size() == (detects ? 0 : 1), detects ? "No check of its own flash" : "One check", QString("%1 checks").arg(checks.size()));
+        const bool noticed = detects && !telescope.locksCoordinates;
+        say(notices.size() == (noticed ? 1 : 0), noticed ? "One early notice" : "No notice", QString("%1 notices").arg(notices.size()));
+
+        if (noticed && !notices.isEmpty() && !reports.isEmpty())
+        {
+            say(noticeAt - flash.utcMs < 2000 && noticeAt < reportAt, "The notice comes within 2 s and before the report",
+                QString("%1 ms after the flash").arg(noticeAt - flash.utcMs));
+            say(notices[0]["observation_id"] == reports[0]["observation_id"], "The report answers the notice", "another observation");
+            if (telescope.postSeconds > 10)
+                say(reportAt - flash.utcMs > 10000, "The position comes more than 10 s after the flash, as planned",
+                    QString("%1 ms").arg(reportAt - flash.utcMs));
+        }
+        if (detects && !reports.isEmpty())
+        {
+            const auto& r = reports[0];
+            const double dt = utcMs(r["capture_utc"]) - flash.utcMs;
+            say(std::abs(dt) <= kTimeToleranceMs, "The time is right", QString("%1 ms off").arg(dt));
+            const double km = lunarDistanceKm(r["longitude_deg"].toDouble(), r["latitude_deg"].toDouble(), flash.lonDeg, flash.latDeg);
+            say(km <= r["position_error_km"].toDouble(), "The place is right within its stated error",
+                QString("%1 km off, stated %2 km").arg(km, 0, 'f', 1).arg(r["position_error_km"].toDouble(), 0, 'f', 1));
+            say(r["frame_count"].toInt() == flash.frames, "The number of frames with the flash is right",
+                QString("%1 frames, %2 ms; drawn on %3 frames").arg(r["frame_count"].toInt()).arg(r["duration_ms"].toDouble()).arg(flash.frames));
+        }
+        if (!detects && !checks.isEmpty())
+        {
+            const auto& c = checks[0];
+            const QString result = c["result"].toString();
+            say(result == contribution(seen), "The answer is " + contribution(seen), result + ' ' + c["reason"].toString());
+            say(checkAt - firstReportAt < 10000, "The answer comes within 10 s of the position",
+                QString("%1 ms").arg(checkAt - firstReportAt));
+            if (seen == FlashVisibility::OutsideField)
+                say(c["reason"].toString() == "outside_fov", "The reason is the field", c["reason"].toString());
+            else
+                say(utcMs(c["checked_start_utc"]) <= flash.utcMs && utcMs(c["checked_end_utc"]) >= flash.utcMs + flash.frames * kFrameMs,
+                    "The frames searched cover the flash", c["checked_start_utc"].toString() + " to " + c["checked_end_utc"].toString());
+            if (seen == FlashVisibility::FoundWhenTold)
+                say(utcMs(c["peak_utc"]) - flash.utcMs >= -kTimeToleranceMs
+                    && utcMs(c["peak_utc"]) - flash.utcMs <= flash.frames * kFrameMs + kTimeToleranceMs,
+                    "What it found is the flash", c["peak_utc"].toString());
+        }
+    }
+
+    void station(const ScenarioTelescope& telescope)
+    {
+        const QString home = folder_ + '/' + telescope.name;
+        const auto say = [&](bool ok, const QString& what, const QString& found) { fact(ok, telescope.name, {}, what, found); };
+        const auto frames = cameraFrames(home);
+        QHash<QByteArray, size_t> byChecksum;
+        for (size_t i = 0; i < frames.size(); ++i) byChecksum[frames[i].checksum] = i;
+
+        // The clips, each with the camera's own frames.
+        QHash<QString, QStringList> clipsOf;
+        const QStringList clips = files(home + "/output", {"*.ser"});
+        for (const QString& clip : clips)
+        {
+            SerReader reader;
+            std::string error;
+            const QString name = QDir(home + "/output").relativeFilePath(clip);
+            if (!reader.open(clip.toStdWString(), ScenarioCamera::kFps, error))
+            {
+                say(false, "Every clip can be opened", name + ": " + QString::fromStdString(error));
+                continue;
+            }
+            Frame frame;
+            frame.data.resize(reader.frameBytes());
+            int unknown = 0, outOfOrder = 0, wrongTime = 0;
+            size_t before = 0;
+            QHash<QString, int> flashFrames;
+            for (int i = 0; i < reader.frameCount(); ++i)
+            {
+                if (!reader.readFrame(i, frame, error)) { ++unknown; continue; }
+                const QByteArray checksum = QCryptographicHash::hash(
+                    QByteArrayView(reinterpret_cast<const char*>(frame.data.data()), static_cast<qsizetype>(frame.data.size())),
+                    QCryptographicHash::Sha1);
+                const auto found = byChecksum.constFind(checksum);
+                if (found == byChecksum.constEnd()) { ++unknown; continue; }
+                if (i > 0 && *found != before + 1) ++outOfOrder;
+                before = *found;
+                const double stored = static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    reader.frameTime(i).time_since_epoch()).count());
+                wrongTime += std::abs(stored - frames[*found].utc) > kTimeToleranceMs;
+                if (!frames[*found].flash.isEmpty()) ++flashFrames[frames[*found].flash];
+            }
+            say(reader.frameCount() > 0 && unknown == 0, "Every frame in a clip is a frame that the camera delivered",
+                QString("%1: %2 of %3 frames are not").arg(name).arg(unknown).arg(reader.frameCount()));
+            say(outOfOrder == 0, "The frames of a clip are complete and in order", QString("%1: %2 breaks").arg(name).arg(outOfOrder));
+            say(wrongTime == 0, "The frames keep their times", QString("%1: %2 frames").arg(name).arg(wrongTime));
+            say(flashFrames.size() == 1, "A clip shows one drawn flash", QString("%1 shows %2").arg(name).arg(flashFrames.size()));
+            for (auto it = flashFrames.cbegin(); it != flashFrames.cend(); ++it) clipsOf[it.key()].append(clip);
+            for (const auto& planned : plan_.flashes)
+                if (flashFrames.contains(planned.flash.id))
+                    fact(flashFrames[planned.flash.id] == planned.flash.frames, telescope.name, planned.flash.id,
+                        "The clip has the whole flash", QString("%1 frames").arg(flashFrames[planned.flash.id]));
+        }
+
+        // Its own report of the watch.
+        const QStringList tables = files(home + "/output/collab/client", {"my_evidence.csv"});
+        say(tables.size() == 1, "One report of the watch", QString("%1 found").arg(tables.size()));
+        const auto rows = tables.isEmpty() ? QList<QHash<QString, QString>>{} : csvRows(tables[0]);
+        say(rows.size() == plan_.flashes.size(), "Its list has every event of the group once", QString("%1 rows").arg(rows.size()));
+        for (const auto& planned : plan_.flashes)
+        {
+            const FlashVisibility seen = visibility(planned.flash, telescope);
+            const auto about = [&](bool ok, const QString& what, const QString& found) {
+                fact(ok, telescope.name, planned.flash.id, what, found);
+            };
+            const bool keeps = seen == FlashVisibility::Detected || seen == FlashVisibility::FoundWhenTold;
+            const QStringList saved = clipsOf.value(planned.flash.id);
+            about(saved.size() == (keeps ? 1 : 0), keeps ? "One clip" : "No clip", QString("%1 clips").arg(saved.size()));
+            QHash<QString, QString> row;
+            for (const auto& candidate : rows) if (candidate["event_id"] == eventIds_.value(planned.flash.id)) row = candidate;
+            about(row["tier"] == planned.tier, "Its list gives the group's result", row["tier"]);
+            about(row["my_contribution"] == contribution(seen), "Its list says what it did", row["my_contribution"]);
+            QHash<QString, int> partners;
+            for (const auto& other : plan_.telescopes)
+                if (other.name != telescope.name) ++partners[contribution(visibility(planned.flash, other))];
+            const QString counted = QStringList{row["other_reports"], row["supporting_checks"], row["negative_checks"],
+                row["inconclusive_checks"], row["unable_checks"]}.join('/');
+            const QString right = QString("%1/%2/%3/0/%4").arg(partners["reported"]).arg(partners["supporting_signal"])
+                .arg(partners["checked_negative"]).arg(partners["unable_to_check"]);
+            about(counted == right, "Its list counts the partners' answers (" + right + ')', counted);
+            about(keeps == !row["ser_path"].isEmpty()
+                    && (!keeps || (!saved.isEmpty() && QFileInfo(row["ser_path"]) == QFileInfo(saved[0]))),
+                keeps ? "Its list leads to the clip" : "Its list names no clip", row["ser_path"]);
+            about(!keeps || QFileInfo::exists(row["worksheet_path"]), "Its list leads to the flash's page", row["worksheet_path"]);
+        }
+
+        const QStringList pages = files(home + "/output", {"client_report.html", "report.html"});
+        say(pages.size() == 2, "The watch's page and the night's page", QString("%1 pages").arg(pages.size()));
+        for (const QString& page : pages)
+        {
+            static const QRegularExpression link("(?:href|src)=\"([^\"#]+)\"");
+            const QString html = QString::fromUtf8(readFile(page));
+            QStringList broken;
+            for (auto it = link.globalMatch(html); it.hasNext();)
+            {
+                const QString text = it.next().captured(1).replace("&#39;", "'").replace("&amp;", "&");
+                if (text.startsWith("http") || text.startsWith("data:") || text.startsWith("mailto:")) continue;
+                const QUrl url = QUrl::fromLocalFile(QFileInfo(page).absolutePath() + '/').resolved(QUrl(text));
+                if (!QFileInfo::exists(url.toLocalFile())) broken.append(text);
+            }
+            say(broken.isEmpty(), "Every link of " + QFileInfo(page).fileName() + " opens a file", broken.join(", "));
+        }
+        const QStringList copies = files(home + "/output/collab_cache", {"*"});
+        say(copies.isEmpty(), "No temporary copy is left", QString("%1 files").arg(copies.size()));
+    }
+
+    void privateData()
+    {
+        if (secrets_.isEmpty()) return;
+        QStringList leaks;
+        for (const QString& path : files(folder_, {"*.txt", "*.html", "*.csv", "*.json", "*.jsonl", "*.log", "*.ini"}))
+        {
+            const QByteArray text = readFile(path);
+            for (const QString& secret : secrets_)
+                if (text.contains(secret.toUtf8())) leaks.append(QDir(folder_).relativeFilePath(path));
+        }
+        fact(leaks.isEmpty(), {}, {}, "No invite code is in any file", leaks.join(", "));
+    }
+
+    const ScenarioPlan& plan_;
+    const QString folder_;
+    const QStringList secrets_;
+    ScenarioResult result_;
+    QHash<QString, QString> eventIds_;
+};
+
+} // namespace
+
+QString ScenarioPlan::problem() const
+{
+    for (const auto& planned : flashes)
+        for (const auto& telescope : telescopes)
+        {
+            const FlashVisibility seen = visibility(planned.flash, telescope);
+            // A station without locked coordinates cannot answer.
+            if (seen == FlashVisibility::Uncertain || (!telescope.locksCoordinates && seen != FlashVisibility::Detected))
+                return QString("What %1 does with flash %2 would depend on chance.").arg(telescope.name, planned.flash.id);
+        }
+    return {};
+}
+
+bool ScenarioPlan::save(const QString& folder) const
+{
+    QJsonArray t, f;
+    for (const auto& telescope : telescopes) t.append(telescope.toJson());
+    for (const auto& planned : flashes)
+    {
+        QJsonObject flash = planned.flash.toJson();
+        flash.insert("tier", planned.tier);
+        f.append(flash);
+    }
+    QFile file(folder + "/scenario.json");
+    return file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(QJsonObject{{"telescopes", t}, {"flashes", f}}).toJson()) > 0;
+}
+
+std::optional<ScenarioPlan> ScenarioPlan::load(const QString& folder)
+{
+    const auto json = QJsonDocument::fromJson(readFile(folder + "/scenario.json")).object();
+    ScenarioPlan plan;
+    for (const auto& telescope : json["telescopes"].toArray()) plan.telescopes.append(ScenarioTelescope::fromJson(telescope.toObject()));
+    for (const auto& flash : json["flashes"].toArray()) plan.flashes.append({ScenarioFlash::fromJson(flash.toObject()), flash.toObject()["tier"].toString()});
+    if (plan.telescopes.isEmpty() || plan.flashes.isEmpty()) return std::nullopt;
+    return plan;
+}
+
+ScenarioResult checkScenario(const ScenarioPlan& plan, const QString& folder, const QStringList& secrets)
+{
+    return Checker(plan, folder, secrets).run();
+}
+
+int ScenarioResult::failed() const
+{
+    return static_cast<int>(std::count_if(facts.begin(), facts.end(), [](const CheckedFact& f) { return !f.ok; }));
+}
+
+bool ScenarioResult::savePage(const ScenarioPlan& plan, const QString& folder) const
+{
+    const auto list = [&](const QString& station, const QString& flash) {
+        QString html;
+        int good = 0;
+        for (const auto& f : facts)
+        {
+            if (f.station != station || f.flash != flash) continue;
+            if (f.ok) ++good;
+            else html += "<li class='bad'>" + f.what.toHtmlEscaped() + " — found: " + f.found.toHtmlEscaped() + "</li>";
+        }
+        return QString("<span class='%1'>%2 right</span>").arg(html.isEmpty() ? "good" : "bad").arg(good)
+            + (html.isEmpty() ? QString{} : "<ul>" + html + "</ul>");
+    };
+    const auto links = [&](const QString& station) {
+        QString html;
+        for (const QString& page : files(folder + '/' + station + "/output", {"client_report.html", "report.html"}))
+            html += QString(" <a href=\"%1\">%2</a>").arg(QString::fromUtf8(QUrl::toPercentEncoding(QDir(folder).relativeFilePath(page), "/")),
+                page.endsWith("client_report.html") ? "watch" : "night");
+        return html;
+    };
+    QString html = "<!DOCTYPE html><meta charset='utf-8'><title>Watch together scenario (TEST)</title><style>"
+        "body{font:15px sans-serif;margin:24px;max-width:1400px}table{border-collapse:collapse}"
+        "td,th{border:1px solid #aaa;padding:8px;text-align:left;vertical-align:top}.good{color:#176b2c}.bad{color:#b00020}"
+        "ul{margin:4px 0;padding-left:18px}</style><h1>Watch together scenario (TEST, simulated sky)</h1>";
+    if (!notValid.isEmpty()) html += "<p class='bad'><b>Not valid:</b> " + notValid.join("; ").toHtmlEscaped() + "</p>";
+    html += QString("<p><b>%1 of %2 checks failed.</b></p><table><tr><th>Flash</th><th>Group</th>").arg(failed()).arg(facts.size());
+    for (const auto& t : plan.telescopes) html += "<th>" + t.name.toHtmlEscaped() + links(t.name) + "</th>";
+    html += "</tr>";
+    for (const auto& planned : plan.flashes)
+    {
+        html += QString("<tr><th>%1<br>%2</th><td>%3<br>%4</td>").arg(planned.flash.id.toHtmlEscaped(),
+            QDateTime::fromMSecsSinceEpoch(planned.flash.utcMs, QTimeZone::UTC).toString("HH:mm:ss.zzz 'UTC'"),
+            planned.tier, list({}, planned.flash.id));
+        for (const auto& t : plan.telescopes)
+            html += "<td>" + inWords(visibility(planned.flash, t)) + "<br>" + list(t.name, planned.flash.id) + "</td>";
+        html += "</tr>";
+    }
+    html += "<tr><th>Whole watch</th><td>" + list({}, {}) + "</td>";
+    for (const auto& t : plan.telescopes) html += "<td>" + list(t.name, {}) + "</td>";
+    html += "</tr></table>";
+    QFile file(folder + "/result.html");
+    return file.open(QIODevice::WriteOnly) && file.write(html.toUtf8()) > 0;
+}

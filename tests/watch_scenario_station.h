@@ -1,0 +1,18 @@
+#pragma once
+
+#include <QtCore/QString>
+
+// Feature-97: one station of a scenario, in a process of its own: the real
+// window with a simulated camera, its own settings and its own output folder.
+// It is told what to do by JSON lines on standard input, one command to a
+// line, and answers with JSON lines on standard output:
+//
+//   {"cmd":"join","url":…,"invite":…}   joins the group in the Recover role
+//   {"cmd":"monitor"}                   starts the camera and Monitoring
+//   {"cmd":"lock"}                      Determine Lunar Coordinates
+//   {"cmd":"flashes","flashes":[…]}     what will appear in the sky
+//   {"cmd":"finish"}                    stops Monitoring and ends the process
+//
+// The end of standard input ends the process too, so that no station is left
+// behind when the runner is stopped. folder holds station.json, the telescope.
+int runScenarioStation(int argc, char* argv[], const QString& folder);

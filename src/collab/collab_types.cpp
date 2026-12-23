@@ -147,46 +147,20 @@ QSet<QString> CollabEvent::distinctSupportingSites() const
     return sites;
 }
 
-int CollabEvent::effectivePositiveChecks() const
+int CollabEvent::effectiveChecks(const QString& result) const
 {
     QSet<QString> reportingStations;
     for (const auto& r : reports) reportingStations.insert(r.stationId);
     int n = 0;
     for (auto it = checks.cbegin(); it != checks.cend(); ++it)
-    {
-        if (reportingStations.contains(it.key())) continue;
-        if (it.value().result == QStringLiteral("supporting_signal")) ++n;
-    }
+        if (!reportingStations.contains(it.key()) && it.value().result == result) ++n;
     return n;
 }
 
-int CollabEvent::effectiveNegativeChecks() const
-{
-    QSet<QString> reportingStations;
-    for (const auto& r : reports) reportingStations.insert(r.stationId);
-    int n = 0;
-    for (auto it = checks.cbegin(); it != checks.cend(); ++it)
-    {
-        if (reportingStations.contains(it.key())) continue;
-        if (it.value().result == QStringLiteral("checked_negative")) ++n;
-    }
-    return n;
-}
-
-int CollabEvent::effectiveInconclusiveChecks() const
-{
-    QSet<QString> reportingStations;
-    for (const auto& r : reports) reportingStations.insert(r.stationId);
-    int n = 0;
-    for (auto it = checks.cbegin(); it != checks.cend(); ++it)
-    {
-        if (reportingStations.contains(it.key())) continue;
-        if (it.value().result == QStringLiteral("inconclusive")
-            || it.value().result == QStringLiteral("unable_to_check"))
-            ++n;
-    }
-    return n;
-}
+int CollabEvent::effectivePositiveChecks() const { return effectiveChecks(QStringLiteral("supporting_signal")); }
+int CollabEvent::effectiveNegativeChecks() const { return effectiveChecks(QStringLiteral("checked_negative")); }
+int CollabEvent::effectiveInconclusiveChecks() const { return effectiveChecks(QStringLiteral("inconclusive")); }
+int CollabEvent::effectiveUnableChecks() const { return effectiveChecks(QStringLiteral("unable_to_check")); }
 
 CollabEventTier CollabEvent::tier() const
 {

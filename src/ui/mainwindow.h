@@ -421,6 +421,7 @@ private:
     bool testPassed_ = false;
     void onCandidateStarted();
     void onFlashCandidatesDetected(const std::vector<DetectionSummary>& detected, uint64_t clip);
+    void onPatchesFollowed(const std::vector<uint32_t>& tracks, uint64_t frameIndex);
     void onFlashSolveFinished(const FlashSolveOutcome& outcome);
     // The time a flash has for the group: its own, or now for a replay and
     // for a frame without a known time.
@@ -435,6 +436,7 @@ private:
     void invalidateFlashesLunarSolve(const QString& reason, bool warnUser);
     void updateFlashesLunarCoordsUi();
     void updateFlashesLunarOverlay(bool force = false);
+    void waitForEndOfCollabEpisode();
     void flushImmediateCollabEpisode();
     void onPlaybackEnded();
     void onSourceFailed(const QString& message);
@@ -823,13 +825,13 @@ private:
         bool onsetUtcKnown{false};
         QString captureUtc; // As reported. In playback this is the PC's time at the onset.
         qint64 onsetSteadyMs{0};
-        qint64 lastFrameSteadyMs{0};
         int peakX{0};
         int peakY{0};
         double peakSigma{0.0};
         double cumDx{0.0};
         double cumDy{0.0};
-        int frameCount{0};
+        std::set<uint32_t> tracks;
+        std::set<uint64_t> frames; // On which the flash was seen.
         double exposureMs{33.0};
     };
     PendingCollabFlashEpisode flashesEpisode_;

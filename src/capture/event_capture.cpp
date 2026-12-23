@@ -1,7 +1,17 @@
 #include "capture/event_capture.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
+
+int framesFollowed(const std::vector<FramePatches>& patches, const ClipTrigger& trigger)
+{
+    const auto frames = !trigger.track ? 0 : std::count_if(patches.begin(), patches.end(), [&](const FramePatches& frame) {
+        return std::any_of(frame.patches.begin(), frame.patches.end(),
+            [&](const PatchRecord& patch) { return patch.track == trigger.track; });
+    });
+    return std::max(1, static_cast<int>(frames));
+}
 
 EventCapture::EventCapture(CaptureSettings capture, CandidateStarted onCandidate, ClipReady onClip,
     DetectionSettings settings, MemoryBudget budget)

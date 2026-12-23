@@ -646,7 +646,7 @@ void CollabMoonMapWidget::mouseMoveEvent(QMouseEvent* event)
                     "Event #%1 — %2\n"
                     "Position: %3 (±%4 km)\n"
                     "Reports: %5 (%6) · Max %7σ\n"
-                    "Checks: +%8 recovered, %9 negative, %10 inconclusive%11")
+                    "Checks: +%8 recovered, %9 negative, %10 inconclusive, %11 unable to check%12")
                     .arg(ev.eventId, ev.tierLabel(),
                         formatSelenographicCoord({ev.meanLatitudeDeg(), ev.meanLongitudeDeg()}))
                     .arg(ev.representativeErrorKm(), 0, 'f', 1)
@@ -656,6 +656,7 @@ void CollabMoonMapWidget::mouseMoveEvent(QMouseEvent* event)
                     .arg(ev.effectivePositiveChecks())
                     .arg(ev.effectiveNegativeChecks())
                     .arg(ev.effectiveInconclusiveChecks())
+                    .arg(ev.effectiveUnableChecks())
                     .arg(ev.ambiguous ? QStringLiteral("\nAmbiguous proximity link to: ") + ev.relatedEventIds.join(QStringLiteral(", ")) : QString());
                 QToolTip::showText(event->globalPosition().toPoint(), tip, this);
             }

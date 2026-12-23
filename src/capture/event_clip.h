@@ -85,6 +85,10 @@ struct FramePatches
     int omitted{0}; // More patches on that frame than were kept.
 };
 
+// The frames on which the detector followed the patch of this trigger, the
+// trigger's own included.
+[[nodiscard]] int framesFollowed(const std::vector<FramePatches>& patches, const ClipTrigger& trigger);
+
 // Frames kept around one or more candidates, oldest first.
 // The frames are shared with the ring and with any overlapping clip.
 struct EventClip

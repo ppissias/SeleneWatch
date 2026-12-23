@@ -275,6 +275,7 @@ struct PartnerResults
     int supporting{0};
     int negative{0};
     int inconclusive{0};
+    int unable{0}; // They did not look, for example outside their field.
 };
 
 PartnerResults partnerResults(const CollabEvent& ev, const QString& myStationId)
@@ -292,6 +293,7 @@ PartnerResults partnerResults(const CollabEvent& ev, const QString& myStationId)
         out.checks.append(c);
         if (c.result == QStringLiteral("supporting_signal")) ++out.supporting;
         else if (c.result == QStringLiteral("checked_negative")) ++out.negative;
+        else if (c.result == QStringLiteral("unable_to_check")) ++out.unable;
         else ++out.inconclusive;
     }
     return out;
@@ -1067,7 +1069,7 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
     for (const auto& report : byObsId_)
         if (report.eventId.isEmpty()) notReceived.append(report);
 
-    QByteArray csv = "event_id,bucket,tier,capture_utc,lat_deg,lon_deg,my_contribution,in_my_fov,predicted_x,predicted_y,other_reports,supporting_checks,negative_checks,inconclusive_checks,feedback_summary,clip_folder,worksheet_path,ser_path,continuous_ser_path\n";
+    QByteArray csv = "event_id,bucket,tier,capture_utc,lat_deg,lon_deg,my_contribution,in_my_fov,predicted_x,predicted_y,other_reports,supporting_checks,negative_checks,inconclusive_checks,unable_checks,feedback_summary,clip_folder,worksheet_path,ser_path,continuous_ser_path\n";
     const auto appendCsv = [&csv](const QString& bucket, const QString& tier, const CollabLocalEvidenceLink& l,
         const PartnerResults& partners) {
         QStringList feedback;
@@ -1086,6 +1088,7 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
             pixel ? QString::number(pixel->y(), 'f', 1) : QString(),
             QString::number(partners.reports.size()), QString::number(partners.supporting),
             QString::number(partners.negative), QString::number(partners.inconclusive),
+            QString::number(partners.unable),
             feedback.join(QStringLiteral("; ")),
             clipPaths(l, &CollabClipFiles::folder), clipPaths(l, &CollabClipFiles::worksheetPath),
             clipPaths(l, &CollabClipFiles::serPath), l.continuousSerPath,
@@ -1240,13 +1243,13 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
             const double myLat = myRep ? myRep->latitudeDeg : l.latDeg;
             const double myLon = myRep ? myRep->longitudeDeg : l.lonDeg;
             html += QStringLiteral("<div class='card'><h3>EV-%1 <span class='badge' style='background:%2'>%3</span></h3>"
-                "<p class='muted'>My observation: %4 · %5 · %6σ · Partner reports: %7 · Checks: +%8 supporting / -%9 negative / ?%10 inconclusive · %11</p>")
+                "<p class='muted'>My observation: %4 · %5 · %6σ · Partner reports: %7 · Checks: +%8 supporting / -%9 negative / ?%10 inconclusive / %11 unable to check · %12</p>")
                 .arg(htmlEsc(ev.eventId), tierBadgeColor(ev), htmlEsc(ev.tierLabel()),
                      htmlEsc(myRep ? myRep->captureUtc : l.captureUtc),
                      l.hasCoord ? htmlEsc(formatLatLon(myLat, myLon)) : QStringLiteral("—"))
                 .arg(myRep ? myRep->peakSigma : l.peakSigma, 0, 'f', 1)
                 .arg(partners.reports.size())
-                .arg(partners.supporting).arg(partners.negative).arg(partners.inconclusive)
+                .arg(partners.supporting).arg(partners.negative).arg(partners.inconclusive).arg(partners.unable)
                 .arg(evidenceLinksHtml(l));
 
             if (partners.reports.isEmpty() && partners.checks.isEmpty())

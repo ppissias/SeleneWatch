@@ -224,6 +224,9 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     notifications.candidatesDetected = [this](std::vector<DetectionSummary> detected, uint64_t clip) {
         onFlashCandidatesDetected(detected, clip);
     };
+    notifications.patchesFollowed = [this](const std::vector<uint32_t>& tracks, uint64_t frameIndex) {
+        onPatchesFollowed(tracks, frameIndex);
+    };
     notifications.flashSolveFinished = [this](const FlashSolveOutcome& outcome) {
         onFlashSolveFinished(outcome);
     };
@@ -5676,22 +5679,34 @@ void MainWindow::onFlashCandidatesDetected(const std::vector<DetectionSummary>& 
             flashesEpisode_.cumDx = cumDx;
             flashesEpisode_.cumDy = cumDy;
         }
-        flashesEpisode_.lastFrameSteadyMs = nowMs;
-        ++flashesEpisode_.frameCount;
+        if (s.track) flashesEpisode_.tracks.insert(s.track);
+        flashesEpisode_.frames.insert(s.frameIndex);
     }
-    if (flashesEpisode_.active && flashesEpisodeTimer_)
+    waitForEndOfCollabEpisode();
+}
+
+// A flash is a candidate only on its first frame. The frames after it count
+// for how long it lasted.
+void MainWindow::onPatchesFollowed(const std::vector<uint32_t>& tracks, uint64_t frameIndex)
+{
+    if (!flashesEpisode_.active || flashesEpisode_.frames.contains(frameIndex)
+        || std::none_of(tracks.begin(), tracks.end(), [this](uint32_t track) { return flashesEpisode_.tracks.contains(track); }))
+        return;
+    flashesEpisode_.frames.insert(frameIndex);
+    waitForEndOfCollabEpisode();
+}
+
+void MainWindow::waitForEndOfCollabEpisode()
+{
+    if (!flashesEpisode_.active || !flashesEpisodeTimer_) return;
+    const qint64 elapsed = QDateTime::currentMSecsSinceEpoch() - flashesEpisode_.onsetSteadyMs;
+    if (elapsed < 500)
     {
-        const qint64 elapsed = nowMs - flashesEpisode_.onsetSteadyMs;
-        if (elapsed >= 500)
-        {
-            flashesEpisodeTimer_->stop();
-            flushImmediateCollabEpisode();
-        }
-        else
-        {
-            flashesEpisodeTimer_->start(static_cast<int>(std::min<qint64>(350, 500 - elapsed)));
-        }
+        flashesEpisodeTimer_->start(static_cast<int>(std::min<qint64>(350, 500 - elapsed)));
+        return;
     }
+    flashesEpisodeTimer_->stop();
+    flushImmediateCollabEpisode();
 }
 
 void MainWindow::flushImmediateCollabEpisode()
@@ -5720,9 +5735,10 @@ void MainWindow::flushImmediateCollabEpisode()
     const auto coord = projView.unproject(ep.peakX, ep.peakY, deltaDx, deltaDy);
     if (!coord) return;
 
-    const double durationMs = std::max(ep.exposureMs, ep.frameCount * ep.exposureMs);
+    const int frameCount = static_cast<int>(ep.frames.size());
+    const double durationMs = frameCount * ep.exposureMs;
     const double errorKm = lunarPositionErrorKm(projView);
-    collabDialog_->notifyImmediateFlashReport(ep.captureUtc, ep.exposureMs, durationMs, ep.frameCount,
+    collabDialog_->notifyImmediateFlashReport(ep.captureUtc, ep.exposureMs, durationMs, frameCount,
         coord->latDeg, coord->lonDeg, errorKm, std::max(3.0, ep.peakSigma), ep.clip);
 }
 

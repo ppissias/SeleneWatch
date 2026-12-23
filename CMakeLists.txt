@@ -678,3 +678,18 @@ foreach(part IN LISTS COLLAB_END_PARTS)
     add_test(NAME collab_end_${part} COMMAND SeleneWatchCollabEndTests ${part} -o -,tap)
     set_tests_properties(collab_end_${part} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endforeach()
+
+# Feature-97: a whole group watch with several stations. Run by hand; it takes
+# minutes and much of the PC, so it is not a CTest suite.
+if(SELENEWATCH_GO)
+    add_executable(SeleneWatchScenario
+        tests/watch_scenario_main.cpp
+        tests/watch_scenario_checks.h tests/watch_scenario_checks.cpp
+        tests/watch_scenario_sky.h tests/watch_scenario_sky.cpp
+        tests/watch_scenario_station.h tests/watch_scenario_station.cpp)
+    target_include_directories(SeleneWatchScenario PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(SeleneWatchScenario PRIVATE selenewatch_ui Qt6::Network)
+    add_dependencies(SeleneWatchScenario SeleneWatchServer)
+    target_compile_definitions(SeleneWatchScenario PRIVATE SELENEWATCH_SERVER_EXE="${SELENEWATCH_SERVER_EXE}")
+    selenewatch_compile_options(SeleneWatchScenario)
+endif()

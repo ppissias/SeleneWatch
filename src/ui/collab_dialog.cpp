@@ -1500,7 +1500,8 @@ void CollabDialog::refreshEventDetail()
     {
         html += QStringLiteral("<p style='margin:6px 0 2px 0;'><b>Recovery Checks (%1 total, %2 effective):</b></p><ul>")
             .arg(ev.checks.size())
-            .arg(ev.effectivePositiveChecks() + ev.effectiveNegativeChecks() + ev.effectiveInconclusiveChecks());
+            .arg(ev.effectivePositiveChecks() + ev.effectiveNegativeChecks() + ev.effectiveInconclusiveChecks()
+                + ev.effectiveUnableChecks());
         for (auto it = ev.checks.cbegin(); it != ev.checks.cend(); ++it)
         {
             const CollabCheck& c = it.value();

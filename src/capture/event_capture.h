@@ -59,6 +59,8 @@ public:
     void setDetectorWarmupEnabled(bool enabled);
     [[nodiscard]] const DetectionSummary& detectionSummary() const;
     [[nodiscard]] const std::vector<DetectionSummary>& detectionCandidates() const;
+    // The passing patches of the last frame.
+    [[nodiscard]] const std::vector<PatchRecord>& detectionPatches() const { return detector_.framePatches(); }
     // Source thread, or after it is joined. Marks the latest retained frame
     // and extends collection by the configured tail; no pixels are copied.
     bool saveNow(std::chrono::system_clock::time_point requestedAt);

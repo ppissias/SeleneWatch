@@ -63,6 +63,9 @@ public:
         // Monitoring), delivered in frame order before ended().
         // While Monitoring, clip is the EventClip::number of the clip they are in.
         std::function<void(std::vector<DetectionSummary>, uint64_t clip)> candidatesDetected;
+        // The tracks of the patches on a frame while Monitoring, for the first
+        // half second after a candidate: how long a flash lasts.
+        std::function<void(std::vector<uint32_t> tracks, uint64_t frameIndex)> patchesFollowed;
         std::function<void()> modeChanged;
         std::function<void()> cameraSettingsChanged;
         std::function<void(bool)> manualSaveHandled;
@@ -344,6 +347,7 @@ private:
     // Source thread: per-monitoring-interval stream health and active detector config.
     uint64_t watchFrames_{0}, watchLimitedSearches_{0};
     uint64_t watchSkippedShadows_{0};
+    std::optional<std::chrono::nanoseconds> lastCandidateTime_; // On the interval clock.
     uint64_t watchLimitedFits_{0}, watchUnsupportedFits_{0};
     uint64_t watchFrameGaps_{0};
     bool watchHasFrameIndex_{false};

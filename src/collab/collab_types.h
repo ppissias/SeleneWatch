@@ -196,6 +196,9 @@ struct CollabEvent
     [[nodiscard]] int effectivePositiveChecks() const;
     [[nodiscard]] int effectiveNegativeChecks() const;
     [[nodiscard]] int effectiveInconclusiveChecks() const;
+    // The station did not look, for example because the place was outside its field.
+    [[nodiscard]] int effectiveUnableChecks() const;
+    [[nodiscard]] int effectiveChecks(const QString& result) const;
     // Classification tier used by the live lunar map, badges, and event list.
     [[nodiscard]] CollabEventTier tier() const;
     // Human-readable tier label (e.g., "Confirmed (3 sites)", "Single-site").

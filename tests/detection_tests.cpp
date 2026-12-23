@@ -118,6 +118,7 @@ private slots:
     void aClipTailDoesNotFreezeQuietBackgroundLearning();
     void repeatedFlashesRemainIndependentDuringSixMinutesOfActivity();
     void simultaneousCandidatesAreAllRetained();
+    void everyFrameOfAFlashIsCounted();
     void differencesAreCopiedBeforeLearning();
     void patchMergesAndSplitsDoNotDuplicateEvents();
     void aDroppedFrameBreaksPendingConfirmation();
@@ -1107,6 +1108,27 @@ void DetectionTest::simultaneousCandidatesAreAllRetained()
     QCOMPARE(saved.triggers[0].peakX,5); QCOMPARE(saved.triggers[1].peakX,40);
     QCOMPARE(saved.frames.size(),size_t{2});
     QCOMPARE(saved.peakDifference[25*64+40],30.0f);
+}
+
+// Feature-97. A flash triggers on its first frame. A second one beside it,
+// which lasts longer, does not add to its length.
+void DetectionTest::everyFrameOfAFlashIsCounted()
+{
+    EventClip saved;
+    EventCapture capture(CaptureSettings{},[]{},[&](EventClip clip){saved=std::move(clip);});
+    capture.onFrame(std::make_shared<const Frame>(flat(0)));
+    for (int i=1;i<=8;++i)
+    {
+        Frame f=flat(i);
+        if (i<=3) patch(f,5,5,3,20);
+        if (i<=5) patch(f,40,25,3,30);
+        capture.onFrame(std::make_shared<const Frame>(f));
+    }
+    capture.finishPartial();
+    QCOMPARE(saved.triggers.size(),size_t{2});
+    QCOMPARE(framesFollowed(saved.patches,saved.triggers[0]),3);
+    QCOMPARE(framesFollowed(saved.patches,saved.triggers[1]),5);
+    QCOMPARE(framesFollowed({},saved.triggers[0]),1); // Without a record, the trigger's own frame.
 }
 
 void DetectionTest::differencesAreCopiedBeforeLearning()

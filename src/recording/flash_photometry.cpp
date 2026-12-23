@@ -553,7 +553,7 @@ try
         FlashSolveOutcome& outcome = pendingSolveOut->outcome;
         if (clip.stream.liveExposureSeconds > 0) outcome.exposureMs = clip.stream.liveExposureSeconds * 1000.0;
         if (reference->timestampKnown) outcome.captureUtc = reference->triggerTime;
-        outcome.frameCount = std::max(1, static_cast<int>(reference->triggerFrameIndex - reference->onsetFrameIndex + 1));
+        outcome.frameCount = framesFollowed(clip.patches, *reference);
         outcome.durationMs = outcome.frameCount * outcome.exposureMs;
         outcome.peakSigma = std::max(3.0, reference->peakSigma);
         if (isReportable(*reference)) pendingSolveOut->flashPixel = QPoint(reference->peakX, reference->peakY);

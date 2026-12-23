@@ -471,6 +471,13 @@ void CollabReportTests::theReportSaysWhatThisStationDid()
         check.siteGroup = QStringLiteral("athens");
         event.checks.insert(watch.stationId, check);
     }
+    // A partner that looked without a clear result, and two that did not look.
+    for (const char* station : {"c", "d", "e"})
+    {
+        CollabCheck check = finishedCheck(event.eventId, station[0] == 'c' ? QStringLiteral("inconclusive") : QStringLiteral("unable_to_check"));
+        check.stationId = QLatin1String(station);
+        event.checks.insert(check.stationId, check);
+    }
     watch.snapshot.events.append(event);
     logger.syncEventsFromSnapshot(watch.snapshot, watch.stationId, [inField](const QString&, double, double) {
         return CollabFieldAnswer{true, inField, inField ? std::optional(QPointF(320, 240)) : std::nullopt};
@@ -481,6 +488,8 @@ void CollabReportTests::theReportSaysWhatThisStationDid()
     QCOMPARE(row.value("bucket"), bucket);
     QCOMPARE(row.value("my_contribution"), result);
     QCOMPARE(row.value("in_my_fov"), field);
+    QCOMPARE(row.value("inconclusive_checks"), QStringLiteral("1"));
+    QCOMPARE(row.value("unable_checks"), QStringLiteral("2"));
     QCOMPARE(logger.fieldText(event.eventId), inField ? QStringLiteral("In my field (320, 240)") : QStringLiteral("Outside my field"));
 }
 
