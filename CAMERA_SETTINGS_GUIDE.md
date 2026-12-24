@@ -2,7 +2,7 @@
 
 Practical camera, exposure, gain, offset, ROI, and histogram recommendations for SeleneWatch's four observing workflows—with a focus on **maximizing signal-to-noise ratio (SNR) for lunar impact flashes** on the Moon's earth-illuminated side (earthshine).
 
-For step-by-step operating instructions inside SeleneWatch, see the [User Manual](MANUAL.md).
+For step-by-step operating instructions inside SeleneWatch, see the [User Manual](MANUAL.md). For how SeleneWatch looks for a flash in the frames, see [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md).
 
 ---
 

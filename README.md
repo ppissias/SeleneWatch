@@ -12,7 +12,7 @@ It combines real-time event detection, UTC-timestamped lossless recordings (with
 
 It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER and AVI recordings.
 
-[Download releases](https://github.com/ppissias/SeleneWatch/releases) · [Website](https://startales.eu/SeleneWatch/) · [Video tutorials](#video-tutorials) · [User manual](MANUAL.md) · [Camera settings guide](CAMERA_SETTINGS_GUIDE.md)
+[Download releases](https://github.com/ppissias/SeleneWatch/releases) · [Website](https://startales.eu/SeleneWatch/) · [Video tutorials](#video-tutorials) · [User manual](MANUAL.md) · [How flashes are found](FLASH_DETECTION.md) · [Camera settings guide](CAMERA_SETTINGS_GUIDE.md)
 
 > **What SeleneWatch saves are candidates, not discoveries.** A clip shows that something changed in the frame. What it was is for you to judge, and a lunar impact flash is normally confirmed only when another observer recorded it too.
 
@@ -31,7 +31,7 @@ It works with ZWO, QHYCCD, Player One and ToupTek cameras, or with your own SER 
 
 ![SeleneWatch replaying a lunar recording in Shadows / crossings mode](docs/images/readme-main-window.png)
 
-*SeleneWatch monitoring a recorded lunar sample in **Shadows / crossings**, with the detection graph and histogram on the right.*
+*SeleneWatch playing a recorded lunar video in **Shadows / crossings** mode. At the top are the five modes, on the right the detection settings with their live graph.*
 
 ---
 
@@ -156,7 +156,7 @@ Zoom and draw a crop in the **After** preview to export a close-up at the size y
 
 ![Processing a lunar time-lapse in SeleneWatch](docs/images/manual-resharpen.png)
 
-*Processing a recorded-video test run on the Alpine Valley region in an earlier version of the window. The stack list is on the left, the synchronized **Before** and **After** views are in the centre at 146% zoom, and the processing controls are on the right.*
+*Processing a short test time-lapse made from a recorded video of the Alpine Valley region. On the left is the list of stacks, in the centre the same area **Before** and **After** sharpening at 100%, on the right the controls.*
 
 <a name="3-shadows-crossing-the-moon"></a>
 
@@ -194,35 +194,39 @@ A dark patch can also come from the edge of the stabilized view, from the Moon's
 
 ### 6. Impact flashes on the Moon's dark side
 
-Small meteoroids hit the Moon all the time. On the part of the Moon lit only faintly by the Earth (earthshine), a large enough impact shows as a flash lasting a few hundredths of a second. Watching for these **lunar impact flashes** is one of the ways amateurs contribute to the study of lunar transient phenomena.
+Small meteoroids hit the Moon all the time. On the part of the Moon lit only faintly by the Earth (earthshine), a large enough impact shows as a brief flash of light, from a few hundredths of a second up to about a second. Amateurs with a small telescope and a video camera can record these **lunar impact flashes**.
 
-SeleneWatch tests each pixel against its own noise, so a faint flash on the dark side is noticed, while the bright sunlit side and the glare beside it are left out. Trace the earthshine in **Measure → Area** to check its brightness. Try a marked test flash in Preview to see whether it would trigger. Guiding and the automatic end of the session work as for shadows.
-
-For smaller spots, try [Enhanced flash detection (experimental)](MANUAL.md#enhanced-flash-detection-experimental). It checks whether the light around a bright pixel looks like a compact flash. It starts off. It can add false triggers, so compare a recording with it off and on before using it at the telescope.
-
-For still fainter ones, SeleneWatch can [list possible faint flashes in the nightly report](MANUAL.md#possible-faint-flashes-experimental). It can also save a clip of each. They give no alarm, and need a second telescope to confirm them.
-
-The nightly report says what the frames show at each flash, as measured: how many frames in a row had light at that place, on which it was brightest, how sharp it was, how many pixels reached full scale, and whether another spot or the same sensor pixel fired too. Only a one-frame spot sharper than a point of light, or a streak, is called a sensor hit; a strong candidate is brightest on its first or second frame. Expand **triggers & measurements** to see each flash assessment beside its time and position; each card counts its flash triggers by assessment. Choose **High confidence**, **Review neighbouring light**, **Moving objects** or **Other events**. Each button counts events, then the flash triggers in them. Choose **All events** to see everything. When a light crosses the Moon, only detections that fit its path at the right time get the **moving track** label, and so do three or more flash triggers anywhere in the watch on one straight line at a steady speed. When the brightness checks disagree, the flash stays visible for review. A margin around the ignored glare keeps the shimmering horns of a crescent out, and the status line warns at Start when the PC clock is not checked. **Measure → Seeing** measures how wide a point of light is tonight, for the sharpness test. [The nightly report](MANUAL.md#the-nightly-report)
-
-Open **Flash evidence** to look for faint light before and after a hit. For new monochrome clips, compare the aligned background-removed tiles with a shared ±7σ stretch, the aligned lunar surface with a shared stretch, and below them the two three-frame averages and control frames. **High confidence** shows events where the same flash passes both brightness checks. Each card links straight to the worksheet’s **trigger**, **evidence**, **curve**, **position** and **summary** sections; every thumbnail and link opens in a new tab, so the report stays open at the same selection and place. All recordings are kept.
-
-Open a flash in the nightly report to see the marked trigger frame, its native-sample light curve, an automatic offline lunar plate solve on the stacked earthshine frame against bundled NASA LRO/LOLA maps (with optional on-click SkySolver online fallback), measured provenance and CSV exports for another station or external calibration. With stabilization locked in **Flashes** (in Preview or Monitoring, even without mount guiding), you can also click **Determine Lunar Coordinates** to pre-solve 120 stacked earthshine frames using **Local only** (offline NASA maps, with glare flattening, sunlit-crescent masking, column-striping suppression, and dark-limb fallback), **Local -> SkySolver fallback**, or **SkySolver only**, toggle **Overlay** to check the fitted limb and craters live, and populate flash worksheets right away. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
-
-Click **Watch together (experimental)…** in the **Flashes** panel (or **Session → Watch lunar flashes together (experimental)…**) to try the experimental collaborative watching feature: host or join a private multi-site watch group, share instant solved reports when **Determine Lunar Coordinates** is locked, keep temporary raw frames of partners' flashes and run 4-guard recovery checks in **Recover** mode, inspect confirmed multi-site hits on the bundled NASA lunar map, and generate offline Host and Client HTML/CSV/JSON reports (including partner feedback for every observation you submitted). You can also launch a 6-node local simulator fleet without real cameras. [Watch lunar flashes together (experimental)](MANUAL.md#watch-lunar-flashes-together-experimental) · [Protocol and handling guide](COLLABORATIVE_WATCHING.md)
-
-![Collaborative lunar flash watching window showing a simulated 6-node run on the live lunar map](docs/images/manual-collab-live.png)
-
-*Simulated test data: the **Watch Lunar Flashes Together (Experimental)** window running 6 local `SeleneWatchTestNode.exe` simulators alongside a local `Observer-1` station (no real impacts were recorded). One injected flash shows an emerald multi-site confirmation (`#1004`, 5 sites / 6 reports, 14.5σ max), two faint flashes show a cyan recovery confirmation (`#1002` and `#1003`, 1 reporting site with supporting checks from other sites), and a co-located glint (`#1001`, 1 site / 2 reports with 3 negative checks) stays amber. The **My Station** tab shows [what your own station is doing](MANUAL.md#my-station), the history of the watch and the highlights of the night.*
+SeleneWatch compares every pixel with its own usual noise, so it notices a small sudden light on the dark side. The bright sunlit side and its glare are left out. Each flash is saved as a clip that begins before it. With [Determine Lunar Coordinates](MANUAL.md#lunar-coordinates) it also gets its place on the Moon.
 
 <p align="center">
   <img src="docs/images/flash-nasa-2013.gif" alt="Animated preview of the 17 March 2013 Mare Imbrium lunar impact flash on NASA MSFC telescope footage" width="420">
 </p>
 
-*Sample data: animated clip preview (`04_event_preview.gif`) saved automatically by SeleneWatch for the 17 March 2013 Mare Imbrium lunar impact flash recorded by NASA's Marshall Space Flight Center (Meteoroid Environment Office) and published by NASA's Goddard Space Flight Center (`SVS 11806`, public domain).*
+*Sample data: a real impact, the flash of 17 March 2013 in Mare Imbrium. It was recorded by NASA's Marshall Space Flight Center (Meteoroid Environment Office) and published by NASA's Goddard Space Flight Center (`SVS 11806`, public domain). SeleneWatch played the recording, found the flash and made this animation.*
 
-![The 17 March 2013 Mare Imbrium lunar impact flash, detected by SeleneWatch on NASA MSFC's public-domain telescope recording](docs/images/flash-nasa-2013.png)
+**Three ways to find a flash.** The standard detection always runs. Two experimental checks go fainter, and you switch them on yourself: **Enhanced flash detection** for small flashes, and a list of **possible faint flashes** in the nightly report. [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md) explains all three with pictures, and says what was measured.
 
-*Sample data: the overview SeleneWatch saved for the same 17 March 2013 Mare Imbrium lunar impact flash (credit: NASA MSFC / NASA GSFC, `SVS 11806`, public domain). SeleneWatch detected the onset, tracked the flash across 12 frames (0.37 s, strongest rise 81.3 σ) in place, and built the crop strip showing the rise and cooling decay. The [user manual](MANUAL.md#5-impact-flashes-on-the-moons-dark-side) also shows a marked test-flash run.*
+![Determine Lunar Coordinates on a recorded earthlit Moon](docs/images/manual-flash-coordinates.png)
+
+*A real recording of the earthlit Moon in **Flashes** mode. SeleneWatch has found out which part of the Moon it sees: look at the crater names, the rings and the yellow edge of the Moon.*
+
+**The next morning,** the nightly report sorts the events and shows the frames around each flash. Every flash has [a page of its own](MANUAL.md#the-flash-page) with its light curve, its place on the Moon, and files for other observers. [Flashes in the nightly report](MANUAL.md#flashes-in-the-nightly-report)
+
+![A nightly report of a flash watch](docs/images/manual-flash-report.png)
+
+*Test data: the report of a short watch with three marked test flashes in a real recording. Look at the selection buttons, the list of events, and the frames below each picture.*
+
+#### Watch flashes together (experimental)
+
+A flash is confirmed only when another telescope at another place recorded it too. **Watch together** connects a private group of observers during the night. When one station reports a flash, the others see it on a map of the Moon within seconds. Their stations can also search their own frames at that place and time, and so find a flash that was too faint for them to detect alone. Your video and your exact position stay with you.
+
+![Collaborative lunar flash watching window showing a simulated 6-node run on the live lunar map](docs/images/manual-collab-live.png)
+
+*Simulated test data, not real impacts. The green flash was reported from five places. The two light blue ones were found by partners who searched their frames. The amber one was seen from one place only.*
+
+It was tested in software and with simulated stations, not yet with separate telescopes on a real night. You can try it alone with six simulated stations. [Watch lunar flashes together](MANUAL.md#watch-lunar-flashes-together-experimental) · [All rules in detail](COLLABORATIVE_WATCHING.md)
+
+#### Not every light is a flash
 
 <p align="center">
   <img src="docs/images/readme-satellite-crossing-1.gif" alt="Animated real-camera clip of a bright satellite streak crossing the dark side of the Moon during a Flashes watch" width="360">
@@ -230,7 +234,7 @@ Click **Watch together (experimental)…** in the **Flashes** panel (or **Sessio
   <img src="docs/images/readme-satellite-crossing-2.gif" alt="Animated real-camera clip of a satellite crossing the dark earthshine beside the sunlit crescent during a Flashes watch" width="360">
 </p>
 
-*Not every moving light on the dark side is a flash: two unexpected satellite crossings seen while watching for lunar impact flashes (real captures). Neither is an impact flash.*
+*Two satellites that crossed the dark side during flash watches (real captures). The report marks such lights as moving.*
 
 ---
 
@@ -276,7 +280,7 @@ From your phone's browser you can check what SeleneWatch is doing (Monitoring, P
 - **Unattended nights:** the session ends by itself at a time, after a duration, at dawn or when the Moon sets, and also when the camera, the guiding or the disk fails. You choose whether the mount then keeps tracking.
 - **Scheduled recording:** record over a time set in advance for a predicted event. [Recording controls](MANUAL.md#7-recording-every-frame)
 - **Lossless evidence:** every saved frame is kept exactly as the camera delivered it, with its time and index, and test signals are marked on every frame they touch.
-- **AVI copies for other programs:** the recording viewer exports a SER, or part of one, as an uncompressed AVI with a list of each frame's UTC time. [The recording viewer](MANUAL.md#the-nightly-report)
+- **AVI copies for other programs:** the recording viewer exports a SER, or part of one, as an uncompressed AVI with a list of each frame's UTC time. [The recording viewer](MANUAL.md#the-recording-viewer)
 - **Batch scan recordings** (**Results → Batch scan recordings…**): select folders and SER/AVI recordings in the desktop app, inspect formats and durations, choose **Flashes** or **Shadows / crossings** (with optional per-file `K` auto-tuning, short-recording fallback, stabilization, and lunar edge-artifact filtering), run scan-only sweeps or full clip exports, and review one batch HTML report with per-recording pages. [Batch scanning in the desktop app](MANUAL.md#batch-scanning-in-the-desktop-app)
 - **Command-line scanner (`SeleneWatchCli.exe`):** run the same single-file or recursive folder batch scans unattended from PowerShell or scripts, with `--scan-only`, `--auto-tune-k` (flagging unclear files as `needs_manual_k`), `--resume`, JSON/CSV/HTML summaries, and optional full evidence export. [Command-line scanner](MANUAL.md#annex-b-command-line-scanner-selenewatchcli)
 
@@ -309,6 +313,7 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 | [Lunar Atlas video](https://youtu.be/46wMeEYT3oE) | Observers | YouTube walkthrough of live lunar plate solving and the interactive Lunar Atlas |
 | [Video tutorial](https://youtu.be/CpH4f08rm_M) | Observers | YouTube walkthrough of sky monitoring, transits, lunar impact flashes, and time-lapses |
 | [User manual](MANUAL.md) | Observers | Setting up, observing workflows, the report and the files, troubleshooting |
+| [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md) | Observers | The three kinds of flash detection explained with pictures, and what was measured |
 | [Camera settings guide](CAMERA_SETTINGS_GUIDE.md) | Observers | Exposure, gain and histogram for each kind of observing |
 | [Collaborative watching guide](COLLABORATIVE_WATCHING.md) | Observers & developers | Experimental `/v1` protocol, matching rules, disk holds, 4-guard recovery checks, hosting, and session reports |
 | [Python client for Watch together](clients/python/README.md) | Developers | Joining a group watch from your own Python program: one file, with examples |

@@ -9,8 +9,8 @@
 #   with Go), the Qt DLLs and plugins (windeployqt plus platforms/qoffscreen.dll
 #   for headless CLI overview rendering), the Visual C++ runtime DLLs,
 #   ASICamera2.dll when built with the ZWO SDK, LICENSE.txt, README.md,
-#   MANUAL.md, CAMERA_SETTINGS_GUIDE.md, COLLABORATIVE_WATCHING.md,
-#   THIRD_PARTY_LICENSES.md, icons/selenewatch-256.png, docs/images/, and
+#   MANUAL.md, FLASH_DETECTION.md, CAMERA_SETTINGS_GUIDE.md,
+#   COLLABORATIVE_WATCHING.md, THIRD_PARTY_LICENSES.md, icons/selenewatch-256.png, docs/images/, and
 #   licenses/.
 # Tests, probes and QHY files are not installed: the observer installs QHY's
 # own runtime (THIRD_PARTY_LICENSES.md).
@@ -30,6 +30,7 @@ endif()
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt" COPYONLY)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${CMAKE_CURRENT_SOURCE_DIR}/MANUAL.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FLASH_DETECTION.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/CAMERA_SETTINGS_GUIDE.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/COLLABORATIVE_WATCHING.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_LICENSES.md"

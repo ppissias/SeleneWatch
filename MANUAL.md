@@ -11,7 +11,7 @@ SeleneWatch uses a camera on a telescope or a fixed lens pointed at the sky. Aft
 
 > **What SeleneWatch saves are candidates, not discoveries.** A clip shows that something changed in the frame. What it was is for you to judge. A lunar impact flash is normally confirmed only when another observer, at another telescope, recorded it too; SeleneWatch keeps the frames, times and settings needed to compare.
 
-For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
+**Other documents:** [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md) · [Camera settings guide](CAMERA_SETTINGS_GUIDE.md) · [Watch together in detail](COLLABORATIVE_WATCHING.md) · [Building from source](DEVELOPER.md)
 
 ---
 
@@ -31,11 +31,18 @@ For building SeleneWatch from source, see [DEVELOPER.md](DEVELOPER.md).
 3. [Time-lapses of the Moon and the planets](#3-time-lapses-of-the-moon-and-the-planets)
 4. [Shadows crossing the Moon](#4-shadows-crossing-the-moon)
 5. [Impact flashes on the Moon's dark side](#5-impact-flashes-on-the-moons-dark-side)
+   - [Lunar coordinates](#lunar-coordinates)
+   - [The flash page](#the-flash-page)
+   - [Possible faint flashes (experimental)](#possible-faint-flashes-experimental)
    - [Watch lunar flashes together (experimental)](#watch-lunar-flashes-together-experimental)
 6. [Feature lock and guiding](#6-feature-lock-and-guiding)
    - [6.1 How SeleneWatch tracks the Moon, Sun and planets](#61-how-selenewatch-tracks-the-moon-sun-and-planets)
 7. [Recording every frame](#7-recording-every-frame)
 8. [The report and the saved files](#8-the-report-and-the-saved-files)
+   - [The nightly report](#the-nightly-report)
+   - [Flashes in the nightly report](#flashes-in-the-nightly-report)
+   - [The recording viewer](#the-recording-viewer)
+   - [What is in the output folder](#what-is-in-the-output-folder)
 9. [Test signals](#9-test-signals)
 10. [Troubleshooting](#10-troubleshooting)
 11. [What has been tested](#11-what-has-been-tested)
@@ -71,7 +78,7 @@ To guide a mount (for the Moon and the planets), install the [ASCOM Platform](ht
 
 ![SeleneWatch's main window during a lunar replay in Shadows / crossings mode](docs/images/readme-main-window.png)
 
-*The main window monitoring a recorded lunar sample in **Shadows / crossings**. The mode and tools bar sits above the command bar and preview controls. The Detection panel shows the deepest fall in brightness, with the histogram below.*
+*The main window in Preview, playing a recorded lunar video in **Shadows / crossings** mode. At the top: the modes and the tools. Below them: the command bar and the view buttons. On the right: the detection settings, with a graph of the deepest fall in brightness. At the bottom: the status bar.*
 
 **The mode bar** at the very top switches between the five workspaces — **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse**, and **Lunar Atlas** — each with its own icon, colour accent, top-bar badge, and right-sidebar header banner (in **Red night vision**, icons and contrast replace non-red colours). Choosing a mode selects the matching watch, swaps the right sidebar to that mode's controls (**Detection**, **Time-lapse**, or **Lunar Atlas**), and updates the primary start action without resetting settings. Right beside them on the same bar, highlighted **Tools** buttons (**Camera settings**, **Guiding**, **Polar alignment**, **Display**) open or hide floating instrument windows (which can also be docked by dragging) and the polar alignment assistant without crowding the sidebar.
 
@@ -141,6 +148,8 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 
 ![The site and instrument dialog](docs/images/manual-site-instrument.png)
 
+*Example values, not a real site. **Image scale** is calculated from the focal length and the pixel size.*
+
 - **Observer and site:** a name, the site, and its position (latitude, longitude and height). The position is needed to end a session at dawn or when the Moon sets ([1.8](#18-ending-a-session-by-itself)).
 - **Instrument:** the telescope, its aperture and focal length, and a fallback camera pixel size. For a live camera, SeleneWatch trusts the binned pixel size reported by the camera SDK when available; it uses the Site pixel size for recordings, imported still images, and cameras that do not report pixel size. From focal length and pixel size it computes the image scale in arcseconds per pixel and gives speeds in degrees per second.
 - **Presets:** **Save as preset** keeps all of this under a name, such as *Home, 8-inch* and *Club field, refractor*; choosing it fills it back in.
@@ -158,6 +167,8 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
    - **RAW16** keeps every bit the camera delivers.
 
 ![The camera panel beside the Detection panel](docs/images/manual-camera-settings.png)
+
+*The camera's settings are on the left, in an earlier version of the window and with a simulated camera. The panel's controls depend on your camera.*
 
 #### Polar alignment assistant
 
@@ -346,7 +357,7 @@ What you set in the **Display** window (**Tools → Display** or **View → Disp
 
 ![Display stretch and the histogram](docs/images/manual-display-histogram.png)
 
-*The floating Display tool (**Tools → Display**) stretching a faint image on screen with Black / white levels while the histogram shows the camera's real values.*
+*The **Display** window (**Tools → Display**) with **Auto-stretch**, on a recorded lunar video. The stretch changes only what you see. The histogram at the lower right shows the camera's real values: nothing at zero, and nothing at the maximum.*
 
 - **Display:** **Linear** shows the full range; **Black / white levels** stretches between two values you set; **Auto-stretch** chooses them from the image. **Invert brightness** and **Show Bayer colour** are for viewing only ([Annex A](#annex-a-how-colour-cameras-are-handled)).
 - **The histogram** (**Histogram** on the preview bar, or **View → Histogram**) shows the camera's values before any stretch, with the share of pixels at zero and at the top of the range, where detail is lost. It starts at a compact height at the bottom of the right sidebar and remembers whatever height you resize it to for each mode.
@@ -379,7 +390,7 @@ The outline stays on the same camera pixels even if the Moon drifts. Press **Dra
 
 #### Seeing
 
-For the [nightly report](#the-nightly-report), choose how to estimate the width of a point of light. This starts **Off**. It affects the check for sensor hits. It never rejects a clip.
+For the [nightly report](#sharpness), choose how to estimate the width of a point of light. This starts **Off**. It affects the check for sensor hits. It never rejects a clip.
 
 - **Measure on the Moon's limb** works on mono frames. Before raising exposure for earthshine, frame a clean, unsaturated stretch of the lit edge against dark sky. Use **Draw limb box** (at least 72 × 24 px so five stretches fit) to isolate it or **Clear limb box** to search the whole frame. The green box is saved separately; if a saved box lies outside a smaller camera or crop, SeleneWatch warns instead of measuring there. Press **Measure on the limb**. Green circles show the edges used. SeleneWatch aims for 30 good frames and needs at least five. It shows the time, the median and the width at the sharper quarter of the frames. A measured limb width and Measure area carry over when you start Monitoring on the same camera layout, and a failed re-measurement keeps the previous valid width.
 - The width is in pixels, with an angular equivalent when the image scale is known. Focus and optics also broaden the edge. The dim earthlit limb can overstate the width. On the NASA recording of 17 March 2013 it gave 5.2 px while the flash itself was about 3.6 px wide.
@@ -509,7 +520,7 @@ Uncertain clips stay on disk, including those with missing frames or insufficien
 
 ![The mask over the horizon](docs/images/manual-sky-mask.png)
 
-*A mask drawn over the roofline. (The **Ends** setting has since moved above the image.)*
+*Test data: a synthetic sky with a mask (red) over the roofs and trees. The panel says **Mask: 1 of 16 shapes**. Nothing under the mask can trigger.*
 
 ### Sky controls
 
@@ -629,11 +640,11 @@ To export a processed run again with a different crop, quality or frame rate, ch
 
 ![Time-lapse mode on a recorded lunar video](docs/images/manual-timelapse.png)
 
-*Test run on a recorded lunar video (`Moon_171311.ser`, not a live time-lapse): Time-lapse mode with the **Time-lapse view** bar (**Live camera**, **Latest stack**, **Sequence loop**) above the preview, the dashed **Lunar anchor** box on the sunlit surface, the **Latest stacks** thumbnail strip below, and the Time-lapse controls and session progress on the right.*
+*A test run on a recorded lunar video. The dashed pink box is the **Lunar anchor**: every stack is aligned on it. Below are the stacks made so far. On the right are the settings and the progress. The short interval of 5 s is only for this test.*
 
 ![Processing a time-lapse](docs/images/manual-resharpen.png)
 
-*Processing a recorded-video test run on the Alpine Valley region in an earlier version of the window. The stack list is on the left, the synchronized **Before** and **After** views are in the centre at 146% zoom, and the processing controls are on the right.*
+*Processing a short test time-lapse made from a recorded video of the Alpine Valley region. On the left is the list of stacks with their sharpness. In the centre you compare the same area **Before** and **After** at 100%: the fine lines are clearer after sharpening. The controls on the right follow the order of the work.*
 
 ### Watching for transits during a Moon time-lapse
 
@@ -729,53 +740,133 @@ If alignment is lost, a frame is missing or the scene is too busy, standard dete
 
 ## 5. Impact flashes on the Moon's dark side
 
-Small meteoroids hit the Moon all the time. On the night side, lit only faintly by sunlight reflected from the Earth (earthshine), a large enough impact shows as a brief flash, from a few hundredths of a second to a second. Watching for these **lunar impact flashes** is one of the ways amateurs contribute to the study of lunar transient phenomena. A flash seen by one observer is a candidate; it is confirmed when another observer recorded it at the same moment.
+Small meteoroids hit the Moon all the time. The dark side of the Moon is lit only faintly, by sunlight that the Earth reflects (**earthshine**). There, a large enough impact shows as a brief flash, from a few hundredths of a second up to about a second. Amateurs with a small telescope and a video camera can record these **lunar impact flashes**. A flash seen by one observer is a candidate. It is confirmed when another observer recorded it at the same moment.
 
-Flashes are watched from a thin crescent, about 10% lit, up to half lit or more. How far past half depends on how well your telescope keeps the sunlit side's stray light out of the field, and on the sky: a well-baffled refractor on a transparent night can often reach 60%. A larger phase leaves less of the dark side to watch, but the Moon is farther from the Sun in the sky, so it is usually up longer after dark, and more nights each month are usable. How much you gain depends on your latitude and the season. [Camera settings guide](CAMERA_SETTINGS_GUIDE.md#13-recommended-camera-parameters-for-lunar-flashes)
+**When to watch.** From a thin crescent, about 10% lit, up to half lit or more. How far past half depends on how well your telescope keeps the stray light of the sunlit side out of the picture, and on the sky. A well-baffled refractor on a transparent night can often reach 60%. A larger phase leaves less of the dark side to watch, but the Moon is usually up longer after dark. The [camera settings guide](CAMERA_SETTINGS_GUIDE.md#13-recommended-camera-parameters-for-lunar-flashes) has the camera values.
 
 ### How it works
 
-SeleneWatch learns, pixel by pixel, the earthshine's brightness and its noise, over the last two seconds. A pixel that rises K times its own noise is marked, so the same K works on the quiet earthshine and on noisier areas. Marked pixels that touch form a patch; a patch of the right size and shape is a candidate. Because a flash can last a single frame, one frame is enough by default.
+SeleneWatch learns how bright every pixel of the earthshine normally is, and how much it goes up and down by itself (its **noise**). A pixel that rises K times its own noise is marked. Marked pixels that touch form a patch, and a patch of the right size and shape is a candidate. A flash can be on a single frame, so one frame is enough at the start.
 
-The sunlit side and its glare are left out (**Ignore brighter than**, 30% of the camera's range): no flash can be seen there, and its shimmer would only trigger falsely. The excluded area follows the Moon as it drifts. When the image shifts by part of a pixel, the enhanced flash check also excludes fits that would draw on the glare margin. Tick **Show mask** right beside **Ignore brighter than** (or choose **Preview overlay → Excluded mask**) to shade the ignored pixels in red hatch on screen so you can verify that the earthshine is clear and the sunlit glare is covered.
+![A test flash seen by the detector in four steps, and the brightness of its centre pixel over time](docs/images/flash-standard-check.png)
 
-On a thin crescent the edge of that area still shimmers: along the sunlit limb and at the two horns, seeing moves glare in and out of the watched pixels. The box beside the percentage, **+ px margin**, leaves out that many more pixels all round the ignored area. The margin follows the Moon too, and **Show mask** shades it. Shapes you draw yourself are not grown. On 13 December 2026, about half of one night's 161 triggers were at the two horns. The Flashes watch starts with 8 px: replayed on that night's clips, 8 px left out every trigger within 8 px of the glare and kept every one further away, at the cost of about 9% of the earthlit area. Wider margins left out nothing more that night. Check with **Show mask** that the margin covers the horns but leaves the earthshine you want to watch; lower it on a wide phase with little glare, and raise it if triggers keep appearing along the edge. Settings saved before the margin existed keep no margin until you set one.
+*A marked test flash in a real recording. Of all pixels, those far above their own noise are marked. Here 28 of them touch, so this is a candidate.*
+
+Two more checks can find fainter flashes. Both are experimental and start off:
+
+| Check | Finds | Result |
+| --- | --- | --- |
+| Standard detection | Flashes with several bright pixels | A clip at once |
+| [Enhanced flash detection](#enhanced-flash-detection-experimental) | Smaller flashes with at least one bright pixel | A clip at once |
+| [Possible faint flashes](#possible-faint-flashes-experimental) | Flashes too faint for both | A list in the nightly report, with clips if you want |
+
+[How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md) explains all three with pictures, what was measured, and what is not known yet.
 
 ### Step by step
 
-1. In Preview, frame the earthshine. Keep most of the bright sunlit crescent outside the frame, so its glare does not spread, and keep enough lunar detail nearby to lock on ([chapter 6](#6-feature-lock-and-guiding)).
-2. Under **Watching**, choose **Flashes (Moon, earthlit side)**. For the report's sharpness check, use [Measure → Seeing](#17-measure) on the lit edge before raising exposure for earthshine.
-3. Use **Auto-stretch** to see the earthshine. In **Measure → Area**, trace the dim terrain and adjust exposure and gain until its median is about 3–10% with no pixels at zero. The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) explains why.
-4. Choose K and **Minimum patch** in **Detection**. The graph shows the strongest pixel of each frame. One pixel beyond K is not a flash yet: its patch must also pass the size, shape and confirmation checks. **Would trigger** in Preview is the detector's decision.
-5. Lock on a feature (see [locking on earthshine with an overexposed sunlit limb](#61-how-selenewatch-tracks-the-moon-sun-and-planets)), and start guiding if you have a mount. Set when the session ends ([1.8](#18-ending-a-session-by-itself)), for example when the Moon sinks below 10°.
-6. Press **Start monitoring**. If you see a flash by eye that was not caught, press **Save now** to keep the frames from just before.
-7. When it ends, open the report ([chapter 8](#8-the-report-and-the-saved-files)).
+1. **Frame the earthshine** in Preview. Keep most of the bright crescent outside the picture, so that its glare does not spread. Keep enough lunar detail to lock on ([chapter 6](#6-feature-lock-and-guiding)).
+2. Choose the **Flashes** mode. **Watching** says **Flashes (Moon, earthlit side)**.
+3. **Set the camera.** Switch on **Auto-stretch** to see the earthshine. In **Measure → Area**, draw around the dim ground. Adjust exposure and gain until its median is about 3–10%, with no pixels at zero. The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) explains why. If you want the report to judge how sharp a flash is, use [Measure → Seeing](#17-measure) on the lit edge before you raise the exposure.
+4. **Hold the Moon still.** Lock on a feature (see [locking on earthshine](#61-how-selenewatch-tracks-the-moon-sun-and-planets)), and start guiding if you have a mount. Tick **Stabilize detection against drift/shake**.
+5. **Check the area.** Tick **Show mask** beside **Ignore brighter than**. The red area must cover the bright side and its glare, and leave the earthshine free. See [What is not watched](#what-is-not-watched).
+6. **Find the coordinates** (optional). Click **Determine Lunar Coordinates**, so that each flash gets its place on the Moon. See [Lunar coordinates](#lunar-coordinates).
+7. **Choose the sensitivity.** Start with K 6 and a **Minimum patch** of 8. The graph shows the strongest single pixel of each frame. It may cross K now and then: one pixel is not a flash yet. **Would trigger** in Preview tells you what the detector decides.
+8. **Set when the session ends** ([1.8](#18-ending-a-session-by-itself)), for example when the Moon sinks below 10°.
+9. Press **Start monitoring**. If you see a flash by eye that was not caught, press **Save now**: it keeps the frames from just before.
+10. When the watch ends, [open the report](#flashes-in-the-nightly-report).
 
-To check your settings by hand, turn on **View → Testing tools**, click on the earthshine, and add a **Bright flash** test signal ([chapter 9](#9-test-signals)). The readout says whether it would trigger. If the pixel you clicked is on the sunlit side or its glare, it also says the flashes watch does not test it. That is judged on the pixel's learned brightness, so a bright test flash never excludes its own pixel.
+**Try it first with a test flash.** Turn on **View → Testing tools**, click on the earthshine and add a **Bright flash** ([chapter 9](#9-test-signals)). The line below says whether it would trigger. It also says if the pixel you clicked lies in the area that is not watched.
 
-### Measuring a flash for another station
+![A marked test flash during Monitoring of a recorded earthshine](docs/images/manual-test-flash.png)
 
-In the nightly report, open the event with **Event details ↗**. Each flash trigger there shows the worksheet's main numbers and opens the worksheet with **Open worksheet**. Each localized automatic flash trigger has its own ID, marked trigger frame, light curve and CSV exports. Several triggers can describe one physical flash. A manual save has no detector position. The light curve includes every saved frame before and after the trigger; move over the plot to inspect individual frames. Orange points hit the maximum stored sample value inside the aperture.
+*Test data: **Testing tools** are on, and a test flash was just added at the small cross in the middle of a real recording. The graph on the right shows it as a peak far above K.*
 
-1. **Inspect the native SER** for drift, seeing, uneven lunar terrain and saturation. The circular aperture encloses the detected patch with a two-pixel margin and stays fixed at the trigger position. The surrounding annulus estimates local background using a sigma-clipped mean so an isolated hot pixel or bright crater rim does not distort it. Mono cameras have one series; raw Bayer and RGB recordings have separate red, green and blue sensor channels.
-2. **Check the measured summary.** SeleneWatch subtracts the mean pre-onset aperture flux to isolate the flash excess and reports the contiguous range of frames at least three standard deviations above that baseline around the trigger (without bridging dropped-frame gaps), the peak frame, peak and integrated excess ADU, both annulus-estimated noise and pre-onset temporal RMS, and any saturation, edge, gap, stabilization or test-data flags.
-3. **Lunar position plate solve (before-solve, offline + optional SkySolver fallback).** When **Stabilize detection against drift/shake** is locked on the Moon in **Flashes** (in either **Preview** or **Monitoring**, including with a manually drawn lock box and no active mount guiding), choose a **Solver** mode (**Local only** by default, **Local -> SkySolver fallback**, or **SkySolver only**) and click **Determine Lunar Coordinates** in the **Flashes** panel. SeleneWatch stacks 120 stabilized frames in the background without altering raw frames, matches them using your chosen solver, and keeps following drift and libration automatically. In **Local only** mode nothing leaves your computer; **Local -> SkySolver fallback** and **SkySolver only** send only the stretched stacked JPEG, at most 1280 pixels wide or high (never raw video frames) to `skysolver.app/api/v1/solve/moon`, starting with the glare-flattened earthshine view before trying CLAHE/natural. Tick or untick **Overlay** right beside the button to show or hide the fitted lunar limb, 15° grid, and major craters/maria over the live Flashes preview for visual confirmation (it tracks live drift and **Stabilized view** without altering the locked coordinates or raw frames). While locked, each flash worksheet (`flash-<n>.html`) and `event.txt` receives its coordinates right away without waiting for a separate post-clip solve. If stabilization breaks or you clear/replace the lock box, SeleneWatch warns, marks the coordinates **Lost**, and falls back to solving after each clip closes (you can click the button again once re-locked).
-   When you rely on post-clip solving, each flash page embeds an aligned, stretched stack of the clip's frames (both an enhanced earthshine CLAHE view and a glare-flattened fallback). On faint earthshine frames, the solver masks out any saturated sunlit crescent, suppresses vertical camera-column striping inside the solver copy only, flattens smooth glare, and can fall back to matching the curved dark limb and maria patterns even when focal length settings are missing or out of date. Nothing leaves your computer unless you press **Solve lunar position (SkySolver)**, which sends only that stretched stack from your browser directly to `skysolver.app/api/v1/solve/moon` as an optional online solve or re-check, projects the trigger pixel into selenographic latitude and longitude, checks the fitted scale against your configured optics pixel scale, and draws the fitted lunar limb and major named craters over the stacked image for visual confirmation. Drag a box on the stacked image first if you need to crop out a dark optical baffle or bright glare edge.
-4. **Export for follow-up.** **Download candidate CSV** and **Download light curve CSV** export the measured summary (including the optional lunar plate-solve result when run) and per-frame native counts for the selected channel, sharing the same candidate ID, along with camera settings, bit depth/alignment, timing provenance and clock check. Use those exports alongside `event.ser` for reference-star magnitude calibration, timing-offset correction and cross-station comparison.
+### The Flashes panel
+
+![The Flashes panel with its detection settings](docs/images/manual-flash-panel.png)
+
+*From top to bottom: the group watch, the lunar coordinates, the settings of the standard detection with its live graph, the enhanced detection, the list of possible faint flashes, and the advanced settings. The two experimental checks are switched on here. They start off.*
+
+[Flash controls](#flash-controls) lists what each one does.
+
+### What is not watched
+
+**The sunlit side and its glare** are left out: no flash can be seen there, and the flicker would trigger all the time. **Ignore brighter than** sets the limit, 30% of the camera's range at the start. The area follows the Moon as it drifts.
+
+![The area that is not watched, shaded in red](docs/images/manual-flash-mask.png)
+
+*A real recording with **Show mask** on. The red area covers the sunlit side, its glare and both ends of the crescent.*
+
+**The margin.** At the edge of that area, and most of all at the two ends (horns) of the crescent, moving air lets glare flicker into the watched ground. The box beside the percentage, **+ px margin**, leaves out some more pixels all round. It starts at 8.
+
+- Raise it if triggers keep appearing along the edge.
+- Lower it on a wide phase with little glare.
+
+*Measured on one night (13 December 2026):* about half of 161 triggers were at the two horns. A margin of 8 left out every one that was within 8 pixels of the glare, and kept all others. It cost about 9% of the earthlit area. Settings saved before the margin existed keep no margin until you set one.
+
+You can also draw your own shapes over a faulty spot of the sensor: see [Masking sensor defects](#masking-sensor-defects).
+
+### Lunar coordinates
+
+SeleneWatch can find out which part of the Moon the camera sees. Each flash then gets its latitude and longitude on the Moon. It compares your picture with maps from NASA's Lunar Reconnaissance Orbiter that come with the program.
+
+**Before or during the watch:**
+
+1. Tick **Stabilize detection against drift/shake** and wait until it is locked on the Moon. You do not need a mount.
+2. Click **Determine Lunar Coordinates**. SeleneWatch adds up 120 frames in the background, which makes the dim ground visible, and compares the result with the maps. You can keep watching.
+3. **Check the result by eye.** Tick **Overlay**. The names, the crater rings and the edge of the Moon must lie on what you see.
+
+![Lunar coordinates locked, with names, crater rings and grid over the earthlit Moon](docs/images/manual-flash-coordinates.png)
+
+*A real recording of the earthlit Moon after **Determine Lunar Coordinates**. The green line on the right says **Locked**, with the centre of the picture and the size of a pixel on the Moon. The rings and the yellow edge fit the picture.*
+
+The coordinates then follow the drift of the Moon by themselves. If the stabilization breaks, or you change the lock box, SeleneWatch says **Lost**. Click the button again when it has locked.
+
+**After a flash.** Without locked coordinates, SeleneWatch tries to find the place from the frames of each clip when the clip is complete. This takes a little longer, and [Watch together](#watch-lunar-flashes-together-experimental) works best with the coordinates locked in advance.
+
+**Solver** says who does the comparison:
+
+| Solver | What it does | What leaves your computer |
+| --- | --- | --- |
+| **Local only** (start) | Uses the maps in the program | Nothing |
+| **Local -> SkySolver fallback** | Asks the website skysolver.app if the local maps give no answer | One stretched picture, at most 1280 pixels wide or high |
+| **SkySolver only** | Always asks the website | The same picture |
+
+The saved video frames are never changed or sent.
+
+<a name="measuring-a-flash-for-another-station"></a>
+
+### The flash page
+
+Every flash trigger gets a page of its own with everything that was measured. You need it to judge the flash, to report it, or to compare it with another observer. In the nightly report, click **Event details ↗** and then **Open worksheet**.
+
+![The top of a flash page: the trigger frame and the light curve](docs/images/manual-flash-page-top.png)
+
+*The page of a marked test flash. The numbers at the top: how far it stands out from the noise, its extra light in camera units, and on how many frames it is clearly there. The light curve is flat, jumps for three frames, and is flat again.*
+
+1. **Trigger frame.** The green ring marks the flash. The brightness is measured inside a circle around it, and the ground just outside is subtracted. The circle stays at the same camera pixels.
+2. **Flash evidence** shows three frames before and three after. See [Flash evidence](#flashes-in-the-nightly-report).
+3. **Light curve.** One point for each saved frame. Move over the plot to read a value. The dashed line is 3 times the noise. Orange points reached the camera's largest value: there the flash was brighter than the camera can show. A mono camera has one curve, a colour camera one each for red, green and blue.
+4. **Lunar position.** The added-up frames with the names of craters, and the place of the flash. Check that the names fit. The page finds the place with the maps in the program. **Solve lunar position (SkySolver)** or **Re-solve online (SkySolver)** sends that one picture to skysolver.app, and only when you click it. You can first drag a box to leave out a dark or bright edge.
+5. **Measured summary.** Times, noise, camera settings, how the time was obtained, and warnings such as a missing frame or a test signal.
+
+![The lunar position on a flash page, with crater names on the added-up frames](docs/images/manual-flash-page-position.png)
+
+*The same page further down. The red mark is the test flash. The table below gives its place, the nearest named crater, and whether the size of the Moon fits your telescope.*
+
+**To share a flash,** send the page itself (it is one file), or click **Download candidate CSV** for the measured values and **Download light curve CSV** for each frame. With `event.ser` another observer can check everything. For a magnitude, compare the flash with stars of known brightness, recorded with the same settings.
+
+Always look at the original frames too (**Open in SeleneWatch**). Drift, a bright crater or a full pixel can disturb the numbers. One physical flash can have several triggers, each with its own page. A clip that you saved by hand has no page, because no place was detected.
 
 ### What it looks like
 
 ![The 17 March 2013 Mare Imbrium lunar impact flash, detected by SeleneWatch on NASA MSFC's public-domain telescope recording](docs/images/flash-nasa-2013.png)
 
-*Sample data: the 17 March 2013 Mare Imbrium lunar impact flash recorded by NASA's Marshall Space Flight Center (Meteoroid Environment Office) and published by NASA's Goddard Space Flight Center (`SVS 11806`, public domain), replayed through the flashes watch. The crop strip shows the quiet surface before, the flash onset, the peak frame, the cooling tail across 12 frames (0.37 s, strongest rise 81.3 σ), and the change overlay.*
+*Sample data: a real impact, the flash of 17 March 2013 in Mare Imbrium. It was recorded by NASA's Marshall Space Flight Center (Meteoroid Environment Office) and published by NASA's Goddard Space Flight Center (`SVS 11806`, public domain). SeleneWatch played the recording and found the flash. The strip shows the quiet ground before, the start, the brightest frame, and the fading over 12 frames (0.37 s, strongest rise 81.3 σ).*
 
 ![A test flash on the Moon's dark side, as SeleneWatch saved it](docs/images/flash-test.png)
 
-*Test data: a marked test flash added to the unlit part of the Moon, beyond the terminator, in a real recording, and the clip SeleneWatch saved, grouped as brief (K 12). No real impact was recorded here.*
-
-![Adding a test flash in Preview](docs/images/manual-test-flash.png)
-
-*Adding a test flash on the dark limb in Preview: the graph of the strongest rise passes K, and the readout says it would trigger.*
+*Test data: a marked test flash on the unlit part of the Moon in a real recording, and the clip SeleneWatch saved (K 12). No real impact was recorded here.*
 
 ### Masking sensor defects
 
@@ -806,7 +897,7 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Maximum box / patch** | How long and thin a patch may be | 4 times |
 | **Allow a one-frame trigger** | A flash on a single frame triggers | On |
 | **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for flashes (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the disk centroid or an automatic crater patch. Falls back cleanly to unstabilized detection if lock is lost | Off |
-| **Determine Lunar Coordinates** | Stacks 120 stabilized frames (in Preview or Monitoring, without needing active mount guiding) to solve and lock selenographic coordinates for flash worksheets and instant collaborative reports. The **Overlay** checkbox beside it draws the fitted limb, 15° grid, and major craters/maria over the Flashes preview for visual confirmation. The **Solver** menu beneath selects **Local only** (offline NASA maps, nothing leaves the computer), **Local -> SkySolver fallback**, or **SkySolver only** (stretched stacked JPEG only, never raw frames). Warns and falls back to post-clip solving if stabilization breaks | Waiting for lock (Overlay on, Local only) |
+| **Determine Lunar Coordinates**, **Overlay**, **Solver** | Finds out which part of the Moon the camera sees, so that each flash gets its place. **Overlay** shows the names and the edge of the Moon to check it. **Solver** chooses the maps in the program or the website skysolver.app. See [Lunar coordinates](#lunar-coordinates) | Waiting for lock, Overlay on, Local only |
 | **Reference time**, **Minimum noise** | How quickly the background is learned, and the smallest noise assumed | 2 s, 0.5 |
 | **Mask** | Camera pixels left out: sensor defects such as a flickering pixel cluster, a dust shadow or a reflection. See [Masking sensor defects](#masking-sensor-defects) | None |
 | **Preview overlay** | Shows on screen the pixels above K (**Sigma map**, blue to red at ≥ K), each pixel's frame-to-frame fluctuation (**Noise map**, deep blue = quiet/most sensitive to bright yellow = noisiest 5%/least sensitive, with an inline colour-bar legend), or — in **Flashes** when **Ignore brighter than** is enabled — the pixels excluded by that ceiling or by the drawn mask (**Excluded mask**) | None |
@@ -816,21 +907,35 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 
 ### Enhanced flash detection (experimental)
 
-In **Flashes**, tick **Enhanced flash detection (experimental)** to try it in Preview or Monitoring. You can also use it in **Results → Batch scan recordings…**. Start with **Minimum flash score** at 20. The Flashes watch and named profiles remember both settings. Batch scanning can test K with your chosen score and leaves the score alone.
+The standard detection wants a patch of several bright pixels. A small or faint flash may have only a few. This check looks at the light around each bright pixel and asks whether it has the shape of a small round spot. A flash with only five pixels above K can then trigger, even with a **Minimum patch** of eight.
 
-**Sensitivity K** still determines which pixels are bright enough to investigate. The standard test looks for a connected patch. The extra test checks whether the light around a bright pixel fits a small round spot. A flash with only five pixels above K can then trigger even if **Minimum patch** is eight. The maximum size, shape limit, mask, brightness ceiling and one- or two-frame confirmation still apply. The score measures the fit of several pixels together. A score of 20 does not require any one pixel to reach 20 sigma.
+**To use it,** tick **Enhanced flash detection (experimental)** in **Flashes**, or in **Results → Batch scan recordings…**. Leave **Minimum flash score** at 20. A lower score accepts more spots and more false ones. The score is measured on the whole spot. It is not the K of a pixel.
 
-Compare the same recording with the option off and on. In the nightly report, open the event with **Event details ↗** and look under **Triggers & evidence**. **Enhanced** means the spot passed only the extra test on the trigger frame. **Standard + enhanced** means both passed and produced one trigger. **Standard** means the ordinary test passed without a qualifying fit. The report gives the score and fitted width in pixels for a qualifying fit. Review the saved frames before drawing conclusions about an impact.
+**Try it on a recording first,** with the option off and then on. In the report, open **Event details ↗** and look under **Triggers & evidence**:
 
-The extra check works on monochrome and RGB frames. Raw Bayer frames use standard detection only. The detector considers at most 128 above-K samples for fits per frame, and skips the fits if the ordinary patch search is limited. The report flags affected frames. At high frame rates, check the detector time and dropped frames with your usual camera settings. A busy field and extra recordings can increase the load.
+| Label | Which check passed on the trigger frame |
+| --- | --- |
+| **Standard** | Only the standard detection |
+| **Enhanced** | Only the enhanced check |
+| **Standard + enhanced** | Both. It is one trigger |
+
+The mask, the brightness limit, the largest size, the shape limit and the one- or two-frame rule stay in force. The check works with mono and RGB pictures, not with raw colour (Bayer). It looks at no more than 128 bright pixels on a frame, and the report marks frames that were too busy. It needs some computing time: watch **Processing** and the dropped frames at high frame rates.
+
+[How it works and what was measured](FLASH_DETECTION.md#enhanced-flash-detection)
 
 ### Possible faint flashes (experimental)
 
-The live detection starts from single bright pixels. A faint flash may have none: its light is spread over many pixels, and each of them stands out only a little. This search adds up the light of the whole spot, so it can find fainter flashes.
+A faint flash may have no bright pixel at all: its light is spread over many pixels, and each of them stands out only a little. This search adds up the light of the whole spot, so it can find fainter flashes. [How it works and what was measured](FLASH_DETECTION.md#possible-faint-flashes)
 
-Tick **List possible faint flashes in the report (experimental)** before you start Monitoring. Then watch as usual. The live detection, its clips and Watch together stay exactly as they are. The search only takes notes: it gives no alarm and sends nothing to your group, and it saves no clip unless you ask for it ([below](#a-clip-of-each-find)).
+**To use it,** tick **List possible faint flashes in the report (experimental)** before you start Monitoring, and watch as usual. The live detection, its clips and Watch together stay exactly as they are. The search only takes notes. It gives no alarm and sends nothing to your group.
 
-After the session, open the nightly report and look for **Possible faint flashes**. Each entry has its time, its place in the picture, its score (how far the whole spot stands out from the noise), seven frames of the place side by side, and a small SER file with the raw frames around it. A flash that the live detection caught as well is also listed here; its clip is under **Events**.
+After the watch, look for **Possible faint flashes** in the nightly report.
+
+![The list of possible faint flashes with three test flashes](docs/images/manual-flash-faint-list.png)
+
+*Test data: one bright and two faint marked test flashes. Each entry shows seven frames of the same place. The two faint ones are on one frame only, the third picture. The live detection missed both. Below the list the report says how many frames were searched and what was left out.*
+
+Each entry has its time, its place in the picture, its score, and a small SER file with the raw frames around it. The **score** says how far the whole spot stands out from the noise. A flash that the live detection caught is listed as well, and its clip is under **Events**.
 
 The search leaves out what cannot be a flash:
 
@@ -840,6 +945,10 @@ The search leaves out what cannot be a flash:
 - **Flicker at bright edges.** Moving air makes the Moon's edge and bright craters flicker. A spot there must stand out more.
 
 Spots that come back at the same place are folded away at the end of the list.
+
+**Expect false finds.** One telescope alone cannot tell a faint flash from noise. A find becomes interesting when a second telescope saw light at the same second and at the same place on the Moon.
+
+The search needs a mono camera. It works beside the camera with low priority: if the computer is too busy, it skips frames, and the report says how many. If you have measured how wide a point of light is tonight ([Seeing](#seeing)), it looks for spots of that width. Otherwise it assumes 5.5 pixels.
 
 #### A clip of each find
 
@@ -855,26 +964,64 @@ After that, the finds still get their entry, their picture and their small file.
 
 The search decides 40 frames after the flash, so the flash must still be in memory then. If the report says that it was not, set a longer **Pre-event history**. At 8 frames a second, 40 frames take 5 seconds.
 
-**Expect false finds.** One telescope alone cannot tell a faint flash from noise. A find becomes interesting when a second telescope saw light at the same second and at the same place on the Moon.
-
-The search needs a mono camera and works beside the camera with low priority. If the computer is too busy, it skips frames, and the report says how many. If you have measured how wide a point of light is tonight ([Seeing](#seeing)), it looks for spots of that width. Otherwise it assumes 5.5 pixels.
-
 ### Watch lunar flashes together (experimental)
 
-A single-site flash on the Moon's dark side is only a candidate; a lunar impact flash is normally confirmed only when another telescope at a separate site recorded it at the same time and place. Click **Watch together (experimental)…** at the top of the **Flashes** panel (or choose **Session → Watch lunar flashes together (experimental)…**) to open the collaborative watching window.
+One telescope alone cannot prove a lunar impact flash. Two telescopes at different places can: if both have light at the same moment and at the same place on the Moon, it was not a satellite, a cosmic ray or noise in one camera. **Watch together** connects a small private group of observers during the night. Each telescope works on its own, and SeleneWatch compares what they find while you watch.
 
-This feature is experimental: it has been tested in software and with the local simulator fleet, not yet across separate telescopes on a real observing night.
+This also helps small telescopes. When one station sees a flash, the others search their own frames at exactly that place and time. They can find a flash there that was too faint for their own live detection.
 
-Nothing connects automatically: you start a local server or join a watch group only when you choose to. Exact GPS coordinates, camera serial numbers, invite codes, and bearer tokens are never shared, logged, or put into reports. Raw video frames and your local `events/` folder are never uploaded, copied, or altered.
+![Live Events and lunar map during a simulated 6-node collaborative watch](docs/images/manual-collab-live.png)
 
-For the full `/v1` protocol specification, matching rules, disk-hold limits, and JSON/CSV schemas, see [COLLABORATIVE_WATCHING.md](COLLABORATIVE_WATCHING.md).
+*Simulated test data, not real impacts: the **Live Events** tab. Look at the map: the green flash was reported from five places, the two light blue ones were found by partners who searched their frames, and the amber one was seen from one place only.*
+
+To open the window, click **Watch together (experimental)…** at the top of the **Flashes** panel, or choose **Session → Watch lunar flashes together (experimental)…**.
+
+**Experimental** means here: it was tested in software and with simulated stations on one PC, not yet with separate telescopes on a real night.
+
+**What the others see of you:** your nickname, a rough place name that you choose, your aperture, whether your station is watching, and your flash reports. **What stays with you:** your exact position, your camera's serial number, and all video. Nothing connects by itself: you host or join a group only when you choose to. Invite codes and access keys are never written into logs or reports.
 
 #### How it works
 
-- **Three observer roles:** **Follow** is read-only (live lunar map, roster, and event feed). **Compare** also sends your solved flash reports. **Recover** also saves temporary frames around partners' early notices and checks partners' reports for faint flashes you may have missed.
-- **Instant vs. delayed reporting:** While **Determine Lunar Coordinates** is locked in **Flashes**, SeleneWatch sends a full solved report as soon as the brief flash episode finishes (about 0.1–0.5 s) instead of waiting for the clip to close. When not locked (or if lock is lost), it sends an early notice first and follows with the post-clip solve (or cancels the notice if solving fails). A clip can hold a false trigger and a real flash after it, so every flash that comes more than half a second after the one before has its own notice and its own report. If several spots appear within half a second, the strongest is reported. A flash is reported only once. Test flashes never leave your PC ([chapter 9](#9-test-signals)).
-- **Recover mode holds and four checks:** **Recover** mode activates (`accepts_notices: true`) only while you are Monitoring **Moon Flashes** with **Determine Lunar Coordinates** locked (including on replayed or test recordings for local testing). While unlocked, no temporary holds or recovery checks run. When a partner announces or reports a flash, SeleneWatch at once saves the unmodified raw frames around it, about 3 s before and after, as a temporary copy in `<output>/collab_cache/` (capped by **Cache cap**, default **5.0 GiB**, respecting your **Disk reserve**). See [What happens to the frames](#what-happens-to-the-frames). Prompted checks search **Window ±** (default **1.00 s**, narrowing automatically to **±0.25 s** when both stations have calibrated timing) using shared PSF-matched spot fitting, a trials-corrected floor, quiet before/after control windows, and fixed-sensor-pixel drift rejection. The search also allows for both stations' position errors. When it finds a flash, the raw frames are saved as a clip in `events/`, marked `collab_origin:`. Recover does not work with raw colour cameras, because the search would mix the colours; they still detect and report flashes.
-- **Confirmation tiers on the lunar map:** Events show as **Confirmed (≥2 sites)** (emerald: independent reports from two or more separate site tags), **+Recovery** (cyan: one reporting site plus an effective supporting check from another site), **Co-located** (amber: multiple reports sharing only one site tag), **Checked negative** (blue: one site reported it, and another station looked and found nothing), or **Single-site** (blue: nobody else has a clear answer yet). Events that overlap ambiguously with another event carry a dashed amber link for human review. A station that already reported an event never counts as its own recovery check.
+One observer is the **host**. SeleneWatch on the host's PC runs a small server, and the others connect to it with an invite code. The host's own telescope joins like any other.
+
+**What happens when a flash appears:**
+
+1. **Station A detects a flash.** If its [lunar coordinates](#lunar-coordinates) are locked, it reports the time and the place on the Moon at once, usually within half a second. If not, it first sends an **early notice** with the time only. The place follows when the clip is saved and solved. If no place can be found, the notice is cancelled.
+2. **The other stations keep their frames.** A station in the **Recover** role saves its raw frames around that moment, about 3 s before and after, as a temporary copy.
+3. **They look for it.** Each station searches its own frames at the reported place. It also searches quiet frames in the same way, to know how strong a chance find would be. [How the search works](FLASH_DETECTION.md#the-check-for-a-partners-flash)
+4. **Everyone sees the result** on the map and in the list, within seconds.
+5. **What was found is kept.** A station that finds the flash saves its frames as a normal clip. If it finds nothing, the temporary copy is deleted.
+
+**Choose your role when you join:**
+
+| Role | What your station does |
+| --- | --- |
+| **Recover** (start) | Reports its own flashes, and searches its frames for the flashes of the others |
+| **Compare** | Reports its own flashes only |
+| **Follow** | Only looks on. You need no telescope |
+
+**When Recover is ready.** Your station must be Monitoring in **Flashes**, with **Determine Lunar Coordinates** locked, because it must know where to look. The **Client** and **My Station** tabs say if something is missing. Raw colour cameras cannot search for the flashes of others, because the search would mix the colours. They still report their own.
+
+**What the colours on the map mean:**
+
+| Shown as | Meaning |
+| --- | --- |
+| **Confirmed (≥2 sites)**, green | Two or more places reported it independently |
+| **+Recovery**, light blue | One place reported it, and another found it when it searched its frames |
+| **Co-located**, amber | Several reports, all from one place. They do not confirm each other: a satellite can glint for both |
+| **Checked negative**, blue | One place reported it. Another looked and found nothing |
+| **Single-site**, blue | Nobody else has a clear answer yet |
+
+A dashed amber line joins events that could belong together: look at these yourself. A station never confirms its own report.
+
+**Good to know:**
+
+- Every flash that comes more than half a second after the one before gets its own report. If several spots appear within half a second, the strongest is reported.
+- The search covers 1 second before and after the reported time (**Window ±**). It narrows to a quarter of a second when both stations have calibrated clocks. It also allows for the position errors of both stations.
+- The temporary copies are in `<output>/collab_cache/`. They use at most the **Cache cap** and respect your **Disk reserve**.
+- Test flashes never leave your PC ([chapter 9](#9-test-signals)).
+
+The exact rules, limits and file formats are in [COLLABORATIVE_WATCHING.md](COLLABORATIVE_WATCHING.md).
 
 #### Step by step
 
@@ -916,11 +1063,9 @@ A forwarded port sends everything as plain text, including invite codes, access 
 
 #### What it looks like
 
-All six pictures below come from a **simulated 6-node Test Lab run** (`Observer-1` joined locally alongside 6 `SeleneWatchTestNode.exe` processes; no real impact flashes were recorded). Four test flashes were injected: a co-located glint at one site (`#1001`, 10.3σ), a faint flash inside `Observer-1`'s locked FOV (`#1002`, 5.9σ), a flash that only Crete reported (`#1003`, 8.4σ), and a bright multi-site flash (`#1004`, 11.8σ) with an immediate report from `Observer-1`. `Observer-1` had no camera, so the answers of its own search are made up for the pictures.
+These pictures come from a **simulated 6-node Test Lab run** (`Observer-1` joined locally alongside 6 `SeleneWatchTestNode.exe` processes; no real impact flashes were recorded). Four test flashes were injected: a co-located glint at one site (`#1001`, 10.3σ), a faint flash inside `Observer-1`'s locked FOV (`#1002`, 5.9σ), a flash that only Crete reported (`#1003`, 8.4σ), and a bright multi-site flash (`#1004`, 11.8σ) with an immediate report from `Observer-1`. `Observer-1` had no camera, so the answers of its own search are made up for the pictures.
 
-![Live Events and lunar map during a simulated 6-node collaborative watch](docs/images/manual-collab-live.png)
-
-*Simulated test data (**Live Events**): the lunar map plots a confirmed multi-site event (`#1004`, emerald `✓ 5 sites`, 5 sites / 6 reports, 14.5σ max), two faint finds (`#1002`, cyan `+rec 3s`, 1 reporting site with 2 supporting checks and 1 negative; `#1003`, cyan `+rec 2s`, with 1 supporting and 2 negative), and an amber co-located glint (`#1001`, 1 site / 2 reports with 3 negative checks). **My field** says where each flash fell in `Observer-1`'s image: `#1002` at pixel (640, 480), and `#1001` outside it. The lower-right pane lists every station report for `#1004`. The line under the map says what this station is doing.*
+[The picture at the start](#watch-lunar-flashes-together-experimental) shows the **Live Events** tab of the same run: `#1004` is confirmed (5 sites, 6 reports, 14.5σ), `#1002` and `#1003` are faint finds, and `#1001` is the co-located glint. **My field** says where each flash fell in the picture of `Observer-1`: `#1002` at pixel (640, 480), and `#1001` outside it. The lower right shows every report of the selected flash. The line under the map says what this station is doing.
 
 ![My Station tab with highlights, present tasks and history](docs/images/manual-collab-station.png)
 
@@ -1078,7 +1223,7 @@ If you know when the photo was taken, enter it with **Capture UTC…**. The Atla
 
 ![Lunar Atlas identifying lunar craters and LOLA topography offline](docs/images/manual-lunar-atlas.png)
 
-*Recorded lunar video (`Moon_171311.ser`) solved offline in **Lunar Atlas**: foreshortened crater rings, named features, 15° lat/lon grid, Lunar North arrow, live cursor coordinates and elevation, and the floating **Aristoteles** inspector card showing its north-up NASA LRO shaded close-up, west-to-east LOLA elevation profile, local Sun/shadow geometry, and nearby features.*
+*A recorded lunar video, identified offline in **Lunar Atlas**. Craters have rings, other features have names, and the arrow at the upper left points to lunar north. A click on **Aristoteles** opened its card: a NASA close-up with north up, its size and depth, how high the Sun stands there, a height profile from west to east, and what lies nearby.*
 
 1. **Identify locally offline (or online via SkySolver).** As soon as the lunar view stops slewing and buffers at least 4 steady frames (about half a second), **Identify Moon** enables in the command bar and the **Lunar Atlas** panel so you can solve on demand. Choose **Solver** in the panel:
    - **Local (offline)** *(default)*: uses the capture UTC timestamp (and your site coordinates when entered in **Settings → Site and instrument…**) to render a shaded orthographic Moon from bundled public-domain NASA LRO/LOLA maps (`data/lunar_atlas/`) and matches your stacked frame locally with zero internet access and zero rate limits, falling back to albedo matching for Full Moon, small near-full disks, and clear earthshine. With a capture UTC, an albedo match is also scored against the shaded render of that time, so near-full close-ups beside the terminator, where craters still cast shadows, solve too. When a recording has no capture UTC (such as a legacy AVI without a timestamp sidecar), the solver tries the Sun at every phase and then fits the Sun's position and the libration to the image. Coordinates are labelled **estimated (no UTC)**, with the fitted libration shown, or `0°, 0°` when the image did not improve on it, and no Sun altitude is reported (both in Lunar Atlas and in `flash-<n>.html` / CSV exports). The same recording always gives the same fit. An undated solve takes longer, about 25 s for a crescent close-up on a desktop PC. The next undated recording of the session starts from the last fit, so further files from the same night take about 15–18 s.
@@ -1112,7 +1257,7 @@ For the Moon and the planets. Even with the mount tracking, the Moon drifts slow
 
 ![The feature lock and floating Guiding window on a lunar crater](docs/images/manual-guiding.png)
 
-*Feature lock on a lunar crater with the floating **Guiding** tool (**Tools → Guiding**): the dashed cyan box marks where it was locked, the solid green box tracks the crater, and the instrument panel shows match score, drift speed, and the live 2D drift bullseye plot inside the tolerance circle.*
+*Feature lock on a lunar crater in a recorded video, with the **Guiding** window (**Tools → Guiding**). The dashed box marks where it was locked, the green box follows the crater. The green dot in the round plot shows how far it has drifted. No mount is connected here.*
 
 ### Step by step
 
@@ -1201,7 +1346,7 @@ Every Moon or sky monitoring session gets a folder of its own as soon as Monitor
 
 ![The report of a night of sky watching](docs/images/sky-report.png)
 
-**Events and groups.** A long crossing is saved as several clips of at most 20 seconds; the report shows clips that belong together as one event: in the sky, a later clip joins an event when its triggers continue the event's straight line. On the Moon the rule is stricter, because shimmer at the limb and at the horns of a crescent fires in a few places that can line up: the event must already be a straight track by itself, and the light must reach the new clip at about the same speed. Sky and shadow reports show four groups based on these measurements. In a lunar flash watch, use the event buttons below the timeline.
+**Events and groups.** A long crossing is saved as several clips of at most 20 seconds; the report shows clips that belong together as one event: in the sky, a later clip joins an event when its triggers continue the event's straight line. On the Moon the rule is stricter, because shimmer at the limb and at the horns of a crescent fires in a few places that can line up: the event must already be a straight track by itself, and the light must reach the new clip at about the same speed. Sky and shadow reports show four groups based on these measurements. In a lunar flash watch, use the [event buttons](#choosing-events-in-a-flash-watch).
 
 | Group | What was measured | Usually |
 | --- | --- | --- |
@@ -1218,42 +1363,7 @@ At the top, sky and shadow reports say how many events of each group the session
 
 **What the detector followed.** A meteor triggers once: on the frames after, the detector sees the same light, touching where it was a frame before, and follows it without triggering again. SeleneWatch keeps what the detector saw on every frame of a clip, and the group comes from that: how many frames it followed the light, for how long, and whether it moved along a straight line, for example *1 trigger, followed on 21 frames over 0.669 s along a straight line from (584, 600) to (476, 674) at 196 px/s*. With **Stabilize detection** on, the positions are fixed to the Moon, so the Moon's drift on the sensor is not motion. A light on one frame drawn out into a line at least 10 px long and three times longer than wide adds *a streak 31 px long on one frame*: a measurement, not a meteor. The overview picture also measures each clip on its own; its result is reported beside the detector's, for example *the overview saw activity on 22 frames over 0.702 s, moving 137 px*, and does not change the group. Clips saved by a version from before 14 December 2026 have no record of what the detector followed; the report groups them from the overview's measurement, as before. Its picture is the row of crops around it (before, during, after, and the change), so its shape shows; click it for the whole overview. **▶ Play GIF** plays its animation on the card (brief events play by themselves when there are few). An event made of several clips lists them, each with its own files.
 
-**What the frames show at a flash (flash watch).** For each flash trigger, SeleneWatch measures the clip's own frames at that place on the sensor: how many frames in a row have light there, on which of them it was brightest, how much of the light is in its brightest pixel, how many pixels reach full scale, and whether the light is drawn out into a streak. It also counts the other spots on the same frame (patches within 20 px of each other count as one spot, because a large flash can split into several) and whether the same sensor pixel fired earlier in the session. The trigger's line under **triggers & measurements** says what was found, for example *one frame above the box threshold, both neighbours below or at it*. Each measured flash has its own assessment beside the trigger time. An event can contain several flashes with different assessments. A flash first seen on the frame where a clip reaches **Maximum after trigger** or its memory limit starts the next clip, so the frames after it are measured and it is listed once.
-
-- **moving track** means the flash was where a moving light was expected at that time. SeleneWatch fits a path through detections on at least three frames, using the triggers or the patches the detector followed. It checks each flash against the path, even if the light looked still for two frames in the small brightness box. A separate flash in the same **Moving** event keeps its own assessment. The label alone cannot tell you what crossed the Moon. The report also looks across the whole watch, in separate clips and among unrelated flashes of one clip, for three or more flash triggers on one straight line at a steady speed, each within 10 s of the next. Each of them gets this label, and its line under the triggers gives the measurements, for example *On one line across the watch: 5 triggers on one straight line from (549, 561) to (503, 562) at 11 px/s, 1.0 s apart, over 4.0 s; the detector saw nothing on the line in the recorded frames between them*. *Its own spot check* then gives the assessment the flash had on its own. A satellite that glints now and then can do this. Spots that look like sensor hits are left out of this search.
-- **strong candidate** means light at one place on two or more frames in a row, brightest on its first or second frame, with no other spot on the frame and no streak. Light that brightens for longer, which seeing can do, is reported as *brightening over 3 frames before its peak* and is not a strong candidate. While it is bright, its centre must stay within 1.5 px. It must also be clear of any measured moving track at that time. It must also be more than 8 px from glare brighter than **Ignore brighter than**: the shimmering horns of a crescent light up for a few frames too. These events are shown first. Check the whole event too. With too few positions to establish a track, a passing light can still earn this mark. A real impact flash can last only one frame, so an unclassified flash still deserves review.
-- **looks like a sensor hit** means there was light on a single frame with both neighbouring frames checked, in a shape a point of light from the sky cannot have: sharper than one ([Sharpness](#the-nightly-report)), or a streak. Another spot on the same frame, or a pixel that fired before, is reported but is not enough on its own. In **All events**, open the fold at the end to see events where every assessed flash has this warning. Events with neighbouring light to review or a crossing stay visible.
-- **unclassified** means there is too little evidence to classify the flash. For example, a single bright frame at the end of a recording has no following frame to check. A weak flash may also be real. Review the surrounding frames.
-- **repeats at one place**, beside any of these, means the same sensor pixel fired earlier in the session. A hot pixel does this, and so does one place on the Moon when the Moon stays still on the sensor. It does not change the flash's own assessment, but it keeps the flash out of **High confidence**.
-
-Each card counts its flash triggers by their own assessments, and then by what their worksheets found, for example *12 flash triggers: 1 strong candidate · 4 look like sensor hits · 7 unclassified; 2 repeat at one place* and *Flash worksheets: 1 high-confidence candidate · 5 review neighbouring light*.
-
-**Reading the brightness check.** The detector looks for a cluster of pixels that brighten. The report checks a 5 × 5 box around the brightest pixel against earlier frames. *Positive excess* adds up the increases. *Net* also subtracts any decreases. Both are in camera units (ADU). If the net light on the trigger frame falls at or below the listed threshold, the brightness check leaves the flash unclassified even if the next frame is bright. A measured track can still explain the detection. This check affects review only. The original frames and trigger stay in the clip. When you regenerate a report, SeleneWatch checks the saved positions and times for moving tracks, including tracks that span clips. A match takes priority over the saved spot assessment. Older clips may lack a spot assessment. Your original files stay unchanged.
-
-**Flash evidence.** Each flash card's **evidence** link opens this section of its worksheet in a new tab. Compare the three exposures on each side of the trigger. The ring marks the expected position. Each reading is the brightness of a spot 3 pixels wide at that position, in units of local noise (σ). The plot leaves out the bright trigger so that faint changes stay visible. A negative reading means the spot was below its usual background.
-
-The **Flash evidence** tiles are shown in two titled rows of 17 × 17 pixels, both aligned to the trigger frame:
-- **Aligned background removed · shared ±7σ stretch:** the median of the aligned control frames is removed, leaving noise and any brightness change. All seven tiles use the same ±7σ camera-count span, so the trigger and any other bright pixel clip to white at the same scale instead of the trigger having a darker background. The random background noise still differs from frame to frame.
-- **Aligned lunar surface · shared stretch:** the raw aligned pixels before removing the background, with one display range taken from the six quiet neighbour frames. The same lunar surface features look alike across the quiet frames; the flash may clip to white.
-
-Below them, **Compare with the background** keeps the mean before, mean after, typical control and highest control at the same aligned residual and shared ±7σ scale as the first row. The two averages follow the Moon and leave out the trigger. A rise and fade can occur by chance. Check the original video and look for another observer's recording before drawing conclusions.
-
-**Choosing events in a lunar flash watch.** The highlighted button shows the current selection. Each button counts events, then the flash triggers in that selection. An event is in every selection one of its flash triggers is in, so a crossing and a separate flash in the same event put it in two. **All events** counts it once. The selection, open details and place on the page are kept in the address, so a refresh or Back restores them. Every thumbnail and link opens the worksheet or file in a new tab, so the report stays open at the same view.
-
-| Button | Events shown |
-|---|---|
-| **All events** | Every event in the watch. This is the starting view. |
-| **High confidence** | A **strong candidate** also reaches +4σ in either immediate neighbour in the aligned check, at a sensor pixel that had not fired before. The clip must be complete and free of test signals. |
-| **Review neighbouring light** | An aligned reading reaches +2σ or more and needs inspection, including a strong candidate that **repeats at one place**. Check any sensor warning alongside the reading. |
-| **Moving objects** | The event shows a crossing, or a trigger has the **moving track** label: it fits the event's path or lies on a line of triggers across the watch. A light followed across many frames can have just one trigger. |
-| **Other events** | Events with a flash trigger outside those three selections, including flashes with too little evidence to assess. |
-| **Faint search** | Shown when there are any: events with a [possible faint flash](#a-clip-of-each-find). The button counts these finds, not triggers. |
-
-On the worksheet, **Mark the expected position** starts on. Turn it off to see the underlying pixels. **No clear neighbouring light** means both immediate neighbours fell below +2σ.
-
-These are review thresholds. A real flash can last just one frame. The filter keeps every file and works on whole events. Different hits within one event can have different labels. Older reports without the new measurements retain their original labels. **limited flash evidence** means the clip lacks suitable monochrome frames, background or alignment. When alignment fails, readings stay at the same sensor position and the averages are omitted.
-
-**Sharpness.** A point of light from the Moon can be no sharper than the night's seeing and the telescope allow, while a sensor hit can be a single pixel. Once SeleneWatch knows how wide a point of light is tonight, a one-frame spot that passes the brightness check and is sharper than that is marked as a possible sensor hit when both adjacent frames are available, and a sharper spot is never a strong candidate. The width comes from **Measure on the Moon's limb** or **Estimate from typical seeing** in [Measure → Seeing](#17-measure); it starts **Off** on launch until measured or selected. The limit allows for a width twice as wide as a point really is, and never goes below what the telescope's aperture allows, so a real flash is not called too sharp. Each flash clip's `event.txt` records the width, where it came from, and the limit used. Without a width, the limit is the telescope's own when the aperture, focal length and pixel size are entered, and otherwise a point of light at least 1 px wide, which puts at most 58% of its light in one pixel (a hot pixel puts 60% or more there); the flash's line then says *no seeing width*. In a simulated recording with neither, the injected flashes had 5 to 7% of their light in one pixel. The measurements are only for mono cameras; a colour camera's triggers say *not measured*.
+**In a flash watch** the report also judges each flash. See [Flashes in the nightly report](#flashes-in-the-nightly-report).
 
 **Finding an event and its evidence.** Before the cards, the **Findings index** lists every event in time order with its UTC time, group badge, strongest σ, pixels, triggers, clips and tags; click a row to jump to its card in the same tab. The cards sit side by side, as many as the window fits. Each card shows the whole overview (click it for the full picture in a new tab), **▶ Play GIF**, which plays the animated preview in its place, what was measured, the flash triggers counted by their assessments, the tags, one summary line, **Open in SeleneWatch**, **Open SER**, **Show in folder** and **Clip metadata**. A flash card adds the highest peak SNR of its worksheets.
 
@@ -1267,9 +1377,103 @@ These are review thresholds. A real flash can last just one frame. The filter ke
 
 An event of several clips shows its motion once, then each clip with its own sections. Every picture and link to a file opens in a new tab. The cards' pictures and previews are display copies written under `thumbs/`, and the event pages under `events/`, each time the report is made; the originals are unchanged and stay the linked files.
 
-**Opening the files.** **Open in SeleneWatch** opens a SER clip in SeleneWatch's own recording viewer (below). **Open SER** opens the clip in the program Windows uses for SER files, such as SER Player, and **Show in folder** opens Explorer with the file selected. A browser cannot hand a file on your disk to another program itself, so these links go through SeleneWatch: the browser asks once whether to open SeleneWatch, which opens the file or the viewer. For safety they open only video, image and text files inside a monitoring session's folder; the in-app viewer accepts only SER files. On a flash worksheet, the **← Nightly report** link opens the report in a new tab.
+**Opening the files.** **Open in SeleneWatch** opens a SER clip in SeleneWatch's own [recording viewer](#the-recording-viewer). **Open SER** opens the clip in the program Windows uses for SER files, such as SER Player, and **Show in folder** opens Explorer with the file selected. A browser cannot hand a file on your disk to another program itself, so these links go through SeleneWatch: the browser asks once whether to open SeleneWatch, which opens the file or the viewer. For safety they open only video, image and text files inside a monitoring session's folder; the in-app viewer accepts only SER files. On a flash worksheet, the **← Nightly report** link opens the report in a new tab.
 
-**The recording viewer.** **Open in SeleneWatch** opens the SER clip in a separate viewer window. The recording is only read; nothing in the clip folder changes.
+**Coverage, setup and guiding.** The report also shows the camera, optics, detector, timing and stream health configuration, when monitoring was running, the night's timeline, any guiding summary and drift plot, any watch time-lapse, and any candidate that could not be saved. Clicking a preview image, thumbnail or file link opens it in a new browser tab.
+
+### Flashes in the nightly report
+
+The report of a flash watch helps you go through the evening quickly: it measures each flash again in the saved frames, sorts the events, and shows the evidence. It never deletes anything. The labels are a help for your review, not a verdict.
+
+![The events of a flash watch: selection buttons, the findings index and event cards](docs/images/manual-flash-report.png)
+
+*Test data: a short watch of a real earthshine recording, with three marked test flashes. The buttons at the top choose what is shown. The table lists every event. Each card shows the whole picture with the flash marked, and below it the frames around the flash.*
+
+**A quick way through a night:**
+
+1. Click **High confidence**, then **Review neighbouring light**. Look at each card.
+2. For an interesting one, open **Event details ↗** and then **Open worksheet** ([The flash page](#the-flash-page)).
+3. Play the original frames with **Open in SeleneWatch**.
+4. Look through **Other events** too. A real flash can last just one frame, and then there is little evidence in one recording.
+5. Compare the time with another observer's.
+
+#### Choosing events in a flash watch
+
+| Button | Events shown |
+|---|---|
+| **All events** | Every event in the watch. This is the starting view. |
+| **High confidence** | A **strong candidate** that also has light on the frame before or after: at least 4 σ in the aligned check. The camera pixel must not have fired before, and the clip must be complete and free of test signals. |
+| **Review neighbouring light** | A frame before or after reaches 2 σ or more, so look closer. Also a strong candidate that **repeats at one place**. Check any sensor warning beside it. |
+| **Moving objects** | Something crossed the Moon, or a trigger has the **moving track** label. A light followed across many frames can have just one trigger. |
+| **Other events** | Events with a flash trigger outside those three selections, including flashes with too little evidence. |
+| **Faint search** | Shown when there are any: events with a [possible faint flash](#a-clip-of-each-find). The button counts these finds, not triggers. |
+
+Each button counts events first, then flash triggers. An event with a crossing and a separate flash is in both selections. **All events** counts it once. The page address keeps your selection and place, so refresh and Back bring them back. Links open in a new tab, so the report stays where it is.
+
+#### The label of a flash
+
+For each flash trigger, SeleneWatch measures the frames of the clip at that place: on how many frames in a row there is light, when it was brightest, how much of the light is in one pixel, how many pixels are full, and whether it is a streak. It also looks for other spots on the same frame, and whether the same camera pixel fired earlier in the watch. The trigger's line says what was found, for example *one frame above the box threshold, both neighbours below or at it*. Several flashes in one event each have their own label. Each card counts them, for example *12 flash triggers: 1 strong candidate · 4 look like sensor hits · 7 unclassified; 2 repeat at one place*.
+
+| Label | What was measured |
+| --- | --- |
+| **strong candidate** | Light at one place on two or more frames in a row, brightest on the first or second, with its centre steady within 1.5 px. No other spot on the frame, no streak, not on a moving track, and more than 8 px away from the glare |
+| **looks like a sensor hit** | Light on a single frame, with both neighbouring frames checked, and a shape that light from the sky cannot have: [too sharp](#sharpness), or a streak |
+| **moving track** | It lies where a moving light was at that time |
+| **unclassified** | Too little evidence. For example, the recording ends right after the flash, or the flash is weak or on one frame only. It may still be real |
+| **repeats at one place** (beside any of these) | The same camera pixel fired earlier in the watch. A hot pixel does this. So does one place on the Moon if the Moon stays still on the sensor. It keeps the flash out of **High confidence** |
+
+![The page of one event, with its triggers, their labels and their measurements](docs/images/manual-flash-event.png)
+
+*Test data: the page behind **Event details ↗**. For each trigger you see the frame before, the trigger frame, the frame after and the difference, then its label and measurements. The first trigger here is a spot on one frame that is in the original recording. SeleneWatch calls it **unclassified** and finds **no clear neighbouring light**. The test flash follows below it.*
+
+**More about strong candidates.** A light that gets brighter over three or more frames is not one, because moving air can do this. The report then says *brightening over 3 frames before its peak*. The ends of a crescent also light up for a few frames, so flashes close to the glare are not strong candidates either. A slowly passing light can still get this label if there are too few positions to see its track.
+
+**More about sensor hits.** Another spot on the same frame, or a pixel that fired before, is reported but is not enough for this label. In **All events**, events in which every checked flash looks like a sensor hit are folded away at the end. Events with neighbouring light or a crossing stay visible.
+
+**More about moving tracks.** SeleneWatch fits a path through at least three positions of a light and checks each flash against it. It also looks across the whole watch for three or more flash triggers on one straight line at a steady speed, each within 10 s of the next. A satellite that glints now and then can do this. The line under the trigger gives the numbers, for example *On one line across the watch: 5 triggers on one straight line from (549, 561) to (503, 562) at 11 px/s, 1.0 s apart, over 4.0 s*. *Its own spot check* then says which label the flash had alone. The label does not say what crossed the Moon.
+
+**The brightness check.** The report adds up the light in a box of 5 × 5 pixels around the brightest pixel and compares it with earlier frames. *Positive excess* counts only the pixels that got brighter. *Net* also subtracts those that got darker. Both are in camera units (ADU). If *net* on the trigger frame is not above the threshold in that line, the flash stays unclassified.
+
+#### Flash evidence
+
+A flash of one frame may have left a little light on the frames beside it, too faint to see. **Flash evidence** on the flash page looks for it.
+
+![Seven frames around a test flash, with their readings](docs/images/manual-flash-evidence.png)
+
+*A marked test flash of three frames. The ring marks the same place on the Moon on all seven frames. Before the flash the readings are near 0. On the trigger and the two frames after it they are above 70 σ, then the light is gone.*
+
+- **The number below each picture** is the brightness of a spot 3 pixels wide at that place, in units of the local noise (σ). Below 0 means a little darker than usual.
+- **The plot** leaves out the trigger, so that faint changes stay visible.
+- **Aligned background removed:** the normal look of the place is subtracted. What is left is noise, and the flash. All seven pictures use the same brightness scale.
+- **Aligned lunar surface:** the same places before anything is subtracted. Features of the Moon look alike on the quiet frames.
+- **Compare with the background:** the average of the three frames before and of the three after, and a typical and the strongest quiet frame of the clip. If your flash's neighbours look no better than the strongest quiet frame, they prove nothing.
+- **Mark the expected position** switches the ring on and off.
+
+**No clear neighbouring light** means that both frames beside the trigger are below 2 σ. **limited flash evidence** means that the clip does not have enough suitable mono frames, or could not be aligned. Without alignment, the readings stay at the same camera pixel and there are no averages. A small rise and fall can also happen by chance.
+
+#### Sharpness
+
+Light from the Moon passes through moving air and the telescope, so a point of light is always blurred over a few pixels. A particle that hits the sensor can light up a single pixel. So a spot on one frame that is sharper than tonight's blur is marked as a possible sensor hit, and it is never a strong candidate.
+
+- **Tell SeleneWatch how wide a point of light is tonight:** **Measure on the Moon's limb** or **Estimate from typical seeing** in [Measure → Seeing](#17-measure). It is **Off** each time the program starts.
+- **Without it,** the limit comes from your telescope, if you entered aperture, focal length and pixel size. The line then says *no seeing width*. Without these too, a point of light is taken to be at least 1 px wide. Then at most 58% of its light is in one pixel; a hot pixel has 60% or more there.
+- **The limit is careful:** it allows for a measured width that is twice too large, and never asks for more than the telescope can show. So a real flash is not called too sharp.
+- Only mono cameras are measured. With a colour camera the trigger says *not measured*.
+
+`event.txt` records the width, where it came from, and the limit.
+
+**At the end of a long clip.** A flash that starts on the very frame where a clip reaches **Maximum after trigger** or its memory limit begins the next clip. So the frames after it are measured too, and it is listed once.
+
+**Older watches.** When you make a report again, SeleneWatch looks for moving tracks in the saved positions, also across clips. A track replaces the saved label. Old clips may have no label. Your original files stay unchanged.
+
+### The recording viewer
+
+![The recording viewer, stopped on a frame with a test flash](docs/images/manual-recording-viewer.png)
+
+*Test data: the clip of a marked test flash, stopped on the frame with the flash, the small white spot near the middle. The two dots on the timeline mark the range for export. **White level** was lowered to show the dark side.*
+
+**Open in SeleneWatch** opens the SER clip in a separate viewer window. The recording is only read; nothing in the clip folder changes.
+
 - **Playback:** **▶ Play** / **⏸ Pause**, step one frame with **◀** and **▶**, and **Loop selected frames** to repeat the Start–End range while playing. Click or drag on the timeline bar to seek. The timeline's two handles drag the export range; **Start frame** and **End frame** show it as frame numbers counting from 1, and **Set start** / **Set end** move the nearer end to the frame shown.
 - **Zoom and pan:** use the mouse wheel to zoom and drag to move the picture, or click **Fit**, **100%**, **200%** or **400%**. At 100%, one recording pixel is one screen pixel.
 - **Stretch & brightness:** **Auto stretch black/white** picks levels from the first frame's 0.1–99.9% range; untick it to set **Black level** and **White level** yourself. **Stretch curve** chooses **Gamma** (with **Gamma**) or **Asinh (colour-preserving)** (with **Asinh stretch**). Higher asinh values lift faint detail smoothly without washing out colour.
@@ -1283,8 +1487,6 @@ An event of several clips shows its motion once, then each clip with its own sec
   | **Use Black and White levels** (recordings above 8 bits) | Off | AVI holds 8 bits. Off, the camera's full range is reduced to 8 bits. On, only the range between **Black level** and **White level** is, which keeps more steps in faint detail and clips everything outside it. Every frame is treated the same, so a flash keeps its brightness relative to the other frames. |
 
   An 8-bit mono recording keeps every pixel value. AVI has no time for each frame, only a frame rate, so a `*_export_times.csv` file beside it lists each frame's UTC time and marks gaps. Keep the SER: it is the original record. Files above about 1 GB use the OpenDML form of AVI, which some old programs cannot read; export a shorter range for those.
-
-**Coverage, setup and guiding.** The report also shows the camera, optics, detector, timing and stream health configuration, when monitoring was running, the night's timeline, any guiding summary and drift plot, any watch time-lapse, and any candidate that could not be saved. Clicking a preview image, thumbnail or file link opens it in a new browser tab.
 
 ### What is in the output folder
 
@@ -1389,9 +1591,9 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | **Watching the sky** | Automated tests with a synthetic sky and test signals, and **all-night use outdoors with a ZWO ASI120MM Mini**: meteors, aircraft, satellites and short flashes caught, a horizon mask, the exposure follower, and the report of the night |
 | **Time-lapses** | Automated tests of stacking, alignment, rotation, planets, FITS files, processing and export, recordings of the Moon and planets from 2010 to 2019, and **Moon time-lapses at the telescope** |
 | **Shadows crossing the Moon** | Automated tests; test shadows added to five recordings of the sunlit Moon (no false trigger at K 12); test ISS silhouettes at their real size and speed on two of them (caught 23 times out of 24 with one frame, the default since then; never with two); public-domain NASA lunar and solar ISS transit sequences replayed at K 12 (both saved as Moving crossings). **Waiting for a real crossing at the telescope** and a predicted transit recorded on schedule |
-| **Impact flashes** | Automated tests, test flashes added to real lunar recordings to measure the faintest caught, and NASA MSFC's public-domain 17 March 2013 Mare Imbrium lunar impact flash recording replayed through the flashes watch (detected across 12 frames, 81.3 σ). **Waiting for a calibrated night on the earthshine** |
+| **Impact flashes** | Automated tests, test flashes added to real lunar recordings to measure the faintest caught, and NASA MSFC's public-domain 17 March 2013 Mare Imbrium lunar impact flash recording replayed through the flashes watch (detected across 12 frames, 81.3 σ). Used on two real earthshine watches, with telescopes of 80 mm and 8 inches. [What was measured](FLASH_DETECTION.md#what-was-measured). **Waiting for a flash confirmed by two telescopes** |
 | **Watch lunar flashes together (experimental)** | Go server conformance tests (7 golden vectors, stale-notice quota isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export), local 6-node `SeleneWatchTestNode.exe` simulator fleet, live notice-burst simulation, C++ `collab_cache/` scratch disk-hold & 4-guard recovery check on synthetic drifting frames (raw SER round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and end-to-end Host/Client/nightly report generation with zero leaked bearer tokens. **Waiting for a real multi-site night at separate telescopes** |
-| **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (`Moon_171311.ser`, full-disk lunar captures) |
+| **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (a close-up of the Alps, full-disk lunar captures) |
 | **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, rough-start 8° checks, slow serial preflight, and supervised moves with a scripted mount and EQMOD Simulator. **Waiting for a physical mount** |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
@@ -1454,7 +1656,7 @@ If you prefer a graphical workflow over typing command-line flags, open **Result
 
 ![Batch scan recordings dialog listing folders and SER/AVI metadata](docs/images/manual-batch-scan.png)
 
-*Desktop **Batch scan recordings** dialog (**Recordings** tab, shown on sample lunar SER and AVI files): folders and recordings are inspected recursively with container format, bit depth, duration, resolution, and frame count, and individual folders or files can be unchecked before scanning.*
+*The **Recordings** tab with three sample recordings in two folders. Each line shows the format, the duration, the picture size and the number of frames. Untick what you do not want to scan.*
 
 ![Batch scan recordings Detection tab with Auto-tune K and lunar artifact filtering](docs/images/manual-batch-detection.png)
 
