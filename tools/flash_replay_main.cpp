@@ -96,16 +96,17 @@ struct Loaded
     bool noFlashTrigger{false};
 };
 
-// The live capture writes a worksheet only for a brightening trigger of a
-// watch without darkening (writeFlashPhotometry). event.txt's trigger record
-// says both: kind=automatic, and darkening=yes when darkening was on. Records
+// The live capture writes a worksheet for a brightening trigger of a watch
+// without darkening, and for a find of the faint search (writeFlashPhotometry).
+// event.txt's trigger record says which it is: kind=faint, or kind=automatic
+// with darkening=yes when darkening was on. Records
 // written before Feature-9 (14 November 2026) have no kind; every trigger was
 // then a brightening one.
 bool isFlashTrigger(const QString& record)
 {
     const QString line = " " + record;
     const QString kind = EventMetadata::field(line, "kind");
-    return (kind.isEmpty() || kind == "automatic") && EventMetadata::field(line, "darkening") != "yes";
+    return kind == "faint" || ((kind.isEmpty() || kind == "automatic") && EventMetadata::field(line, "darkening") != "yes");
 }
 
 // Reads one clip's event.txt and event.ser into the EventClip the live capture
@@ -236,7 +237,9 @@ bool loadClip(const QDir& watchRoot, const QString& name, Loaded& loaded, QStrin
         // wrote them, so writeFlashPhotometry skips shadow and wide triggers
         // exactly as the live capture did.
         const QString kind = f("kind");
-        trigger.kind = kind == "manual" ? TriggerKind::Manual : TriggerKind::Automatic;
+        trigger.kind = kind == "manual" ? TriggerKind::Manual : kind == "faint" ? TriggerKind::Faint : TriggerKind::Automatic;
+        trigger.faint.score = f("faint_score").toDouble();
+        trigger.faint.widthPixels = f("faint_width_px").toDouble();
         if (kind == "darkening") trigger.change = ChangeKind::Fall;
         else if (kind == "brightening") trigger.change = ChangeKind::LargeRise;
         else if (kind == "large_darkening") trigger.change = ChangeKind::LargeFall;

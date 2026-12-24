@@ -79,6 +79,9 @@ struct Event
     // facts of the lines across the watch that pass through it.
     QMap<QString, int> viewTriggers;
     QStringList lines;
+    // Feature-104: the possible faint flashes (their numbers in faint.txt)
+    // that its clips hold. They are no triggers.
+    QStringList faintIds;
     // The clip whose trigger was strongest, for the picture.
     size_t shown{0};
 };
@@ -91,6 +94,8 @@ struct Gallery
     std::vector<ClipSpan> spans;
     std::vector<ClipDescription> described;
     std::vector<Event> events;
+    // Feature-104: the event with the clip of each possible faint flash.
+    QMap<QString, size_t> faintEvents;
     QMap<ClipGroup, int> counts;
     QList<FilteredClip> filtered;
     int likely{0};

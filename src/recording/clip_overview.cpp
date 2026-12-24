@@ -468,12 +468,14 @@ void drawMark(QPainter& painter, const QRectF& patch, int number)
     }
 }
 
-// The boxes marked on the picture: each patch trigger's (Feature-46).
+// The boxes marked on the picture: each patch trigger's (Feature-46) and each
+// find's of the faint search.
 std::vector<QRect> marksOf(const OverviewRequest& request)
 {
     std::vector<QRect> marks;
     for (const TriggerPoint& trigger : request.triggers)
-        if ((trigger.change == TriggerPoint::Change::Rise || trigger.change == TriggerPoint::Change::Fall) && trigger.box.isValid())
+        if ((trigger.change == TriggerPoint::Change::Rise || trigger.change == TriggerPoint::Change::Fall
+                || trigger.change == TriggerPoint::Change::Faint) && trigger.box.isValid())
             marks.push_back(trigger.box);
     return marks;
 }
@@ -614,6 +616,8 @@ ClipOverview makeClipOverview(const std::vector<FramePtr>& frames, const Overvie
         // the detector can stay below K here.
         if (strongest != 0)
             result.activity += QString(", strongest %1 %2 σ").arg(strongest >= 0 ? "rise" : "fall").arg(std::abs(strongest), 0, 'f', 1);
+        else if (!request.triggers.empty() && request.triggers.front().change == TriggerPoint::Change::Faint)
+            result.activity += QString(", the frame of the flash; every pixel is below K");
         else
             result.activity += QString(", the detector's frame; below K for this picture, which learns from the clip alone");
         // Motion needs three frames: two can be seeing on neighbouring edges.

@@ -801,6 +801,7 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Minimum / Maximum patch** | Connected pixels above K for a standard trigger | 8 to 400 |
 | **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
 | **List possible faint flashes in the report (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection, and lists them in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | Off |
+| **Also save a clip of each (experimental)** | Beside that list, saves a clip of the whole picture for each find, at most 30 in one watch. Needs the box above | Off |
 | **Minimum flash score** | Appears when enhanced detection is on. Lower values accept more spots and may add false triggers | 20 |
 | **Maximum box / patch** | How long and thin a patch may be | 4 times |
 | **Allow a one-frame trigger** | A flash on a single frame triggers | On |
@@ -827,7 +828,7 @@ The extra check works on monochrome and RGB frames. Raw Bayer frames use standar
 
 The live detection starts from single bright pixels. A faint flash may have none: its light is spread over many pixels, and each of them stands out only a little. This search adds up the light of the whole spot, so it can find fainter flashes.
 
-Tick **List possible faint flashes in the report (experimental)** before you start Monitoring. Then watch as usual. The live detection, its clips and Watch together stay exactly as they are. The search only takes notes: it triggers no clip, gives no alarm and sends nothing to your group.
+Tick **List possible faint flashes in the report (experimental)** before you start Monitoring. Then watch as usual. The live detection, its clips and Watch together stay exactly as they are. The search only takes notes: it gives no alarm and sends nothing to your group, and it saves no clip unless you ask for it ([below](#a-clip-of-each-find)).
 
 After the session, open the nightly report and look for **Possible faint flashes**. Each entry has its time, its place in the picture, its score (how far the whole spot stands out from the noise), seven frames of the place side by side, and a small SER file with the raw frames around it. A flash that the live detection caught as well is also listed here; its clip is under **Events**.
 
@@ -839,6 +840,20 @@ The search leaves out what cannot be a flash:
 - **Flicker at bright edges.** Moving air makes the Moon's edge and bright craters flicker. A spot there must stand out more.
 
 Spots that come back at the same place are folded away at the end of the list.
+
+#### A clip of each find
+
+The small file shows only a square of 96 × 96 pixels around the spot. To see the whole picture, also tick **Also save a clip of each (experimental)** before you start Monitoring. It starts off. Each find then gets a normal clip, with the place on the Moon, the light curve and the frames around the flash, as for any other flash.
+
+- **In the report** it is an event with the badge **Faint search**, and a button of the same name shows only these. They are not counted as triggers. The list of possible faint flashes leads to the event, and the event back to the list.
+- **When the live detection caught the same flash**, there is no second clip. The list leads to the one that is there.
+- **When a spot comes back at the same place**, only the first one gets a clip.
+- **Your group** hears nothing of these clips.
+- **Disk:** a clip has the size of any other. With a camera of 1280 × 960 pixels at 30 frames a second that is about 300 MB. One watch saves at most 30 of them, and none once the **Disk reserve** is reached.
+
+After that, the finds still get their entry, their picture and their small file. The report gives the reason when a find has no clip.
+
+The search decides 40 frames after the flash, so the flash must still be in memory then. If the report says that it was not, set a longer **Pre-event history**. At 8 frames a second, 40 frames take 5 seconds.
 
 **Expect false finds.** One telescope alone cannot tell a faint flash from noise. A find becomes interesting when a second telescope saw light at the same second and at the same place on the Moon.
 
@@ -1232,6 +1247,7 @@ Below them, **Compare with the background** keeps the mean before, mean after, t
 | **Review neighbouring light** | An aligned reading reaches +2σ or more and needs inspection, including a strong candidate that **repeats at one place**. Check any sensor warning alongside the reading. |
 | **Moving objects** | The event shows a crossing, or a trigger has the **moving track** label: it fits the event's path or lies on a line of triggers across the watch. A light followed across many frames can have just one trigger. |
 | **Other events** | Events with a flash trigger outside those three selections, including flashes with too little evidence to assess. |
+| **Faint search** | Shown when there are any: events with a [possible faint flash](#a-clip-of-each-find). The button counts these finds, not triggers. |
 
 On the worksheet, **Mark the expected position** starts on. Turn it off to see the underlying pixels. **No clear neighbouring light** means both immediate neighbours fell below +2σ.
 
@@ -1287,7 +1303,7 @@ An event of several clips shows its motion once, then each clip with its own sec
             clips/<UTC>/             one clip: see below
             recordings/<UTC>/        recordings made while monitoring
             timelapse/               the slow sky watch's time-lapse
-            faint/                   possible faint flashes: faint.txt with all values, and a small raw SER and a picture for each (when used)
+            faint/                   possible faint flashes: faint.txt with all values and what became of each clip asked for, and a small raw SER and a picture for each (when used)
     collab/                          collaborative watching logs & offline reports (no videos copied)
         host/host-<UTC>/             Host runs (server.sqlite, server_audit.jsonl, host_session.jsonl, group_report.html, CSV/JSON)
         test-runs/host-<UTC>/        Test Lab demo fleet host runs (marked simulated; no videos)

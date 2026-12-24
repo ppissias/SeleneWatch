@@ -176,7 +176,7 @@ QString writeFrameComparisons(const QDir& folder, const EventClip& clip)
 {
     std::map<uint64_t, std::vector<const ClipTrigger*>> byFrame;
     for (const ClipTrigger& trigger : clip.triggers)
-        if (trigger.kind == TriggerKind::Automatic) byFrame[trigger.triggerFrameIndex].push_back(&trigger);
+        if (trigger.kind != TriggerKind::Manual) byFrame[trigger.triggerFrameIndex].push_back(&trigger);
     int saved = 0, missed = 0;
     for (const auto& [index, triggers] : byFrame)
     {

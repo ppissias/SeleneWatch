@@ -149,7 +149,7 @@ details.sec{border-top:1px solid var(--line);padding:9px 0;margin:0}details.sec>
 .coverage{position:relative;height:14px;background:var(--line);border-radius:3px;overflow:hidden}.coverage span{position:absolute;top:0;bottom:0;background:var(--accent)}
 .summary{font-size:1.1rem;color:var(--ink)}
 .badge{display:inline-block;border-radius:4px;padding:0 7px;margin-right:7px;font-size:.78rem;font-weight:700;color:#0b1218;vertical-align:1px}
-.badge.brief,.ruler a.brief{background:#ffd166}.badge.moving,.ruler a.moving,.badge.reject{background:#8fb3c4}.badge.wide,.ruler a.wide{background:#f78c6b}.badge.other,.ruler a.other{background:#c5b3e6}
+.badge.brief,.ruler a.brief{background:#ffd166}.badge.moving,.ruler a.moving,.badge.reject{background:#8fb3c4}.badge.wide,.ruler a.wide{background:#f78c6b}.badge.other,.ruler a.other{background:#c5b3e6}.badge.faint,.ruler a.faint{background:#9ed3a0}
 .groupBlock{margin:28px 0 8px;scroll-margin:15px}.groupTitle{font-size:1.2rem;margin:0 0 2px}.facts{margin:8px 0;font-size:.92rem}
 ol.clips{padding-left:20px;margin:6px 0}ol.clips>li{margin:10px 0;padding-top:8px;border-top:1px solid var(--line);font-size:.9rem}
 .guideChart svg{width:100%;height:auto;display:block}

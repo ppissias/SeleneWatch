@@ -61,7 +61,8 @@ struct PendingFlashSolve
     FlashSolveOutcome outcome; // What is known of the flashes before the solve.
 };
 
-// Writes one offline research worksheet per localized lunar flash trigger from native frames.
+// Writes one offline research worksheet per localized lunar flash trigger from native frames,
+// and one per find of the faint search (Feature-104), which is never part of the outcome.
 // When lockedSolve is supplied and valid for a stabilized trigger, stamps the drift- and
 // libration-adjusted LunarView directly and skips queued post-clip solving.
 // When pendingSolveOut is non-null, writes the worksheets immediately and populates

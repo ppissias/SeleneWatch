@@ -28,6 +28,15 @@ struct WatchTimelapse
     bool operator==(const WatchTimelapse&) const = default;
 };
 
+// Feature-100, Feature-104: the search for faint flashes beside the watch for
+// flashes, and a clip of the whole picture for each find.
+struct FaintSearchChoice
+{
+    bool on{false};
+    bool saveClips{false};
+    bool operator==(const FaintSearchChoice&) const = default;
+};
+
 // Design-1: what each watch keeps between launches, in the program's
 // QSettings. This file is the only place that knows the keys. Each watch has
 // its own detection settings, exposure follower, auto-tune longest exposure
@@ -61,9 +70,9 @@ void saveSkyExtras(Watch watch, const SkyExtras& extras);
 [[nodiscard]] WatchTimelapse savedWatchTimelapse();
 void saveWatchTimelapse(const WatchTimelapse& timelapse);
 
-// Feature-100: the search for faint flashes beside the watch for flashes. Off by default.
-[[nodiscard]] bool savedFaintSearch();
-void saveFaintSearch(bool on);
+// The search for faint flashes. Both are off by default.
+[[nodiscard]] FaintSearchChoice savedFaintSearch();
+void saveFaintSearch(const FaintSearchChoice& choice);
 
 // Auto-tune's longest exposure for a sky watch; a Moon watch always has its default.
 [[nodiscard]] double savedLongestExposureMs(Watch watch);

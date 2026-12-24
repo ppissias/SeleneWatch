@@ -60,6 +60,8 @@ struct Journal
     QStringList starts, changes, exceptions, pending;
     QMap<QString, int> outcomes;
     int automatic = 0, manual = 0;
+    // Feature-104: why the clip of a possible faint flash is not there, by the find's number.
+    QMap<QString, QString> faintNotSaved;
 };
 
 QString triggerKey(const QString& line)
@@ -79,6 +81,17 @@ Journal journal(QFile& file)
         details.append(artifactLabels(line));
         j.exceptions << details.join(" · ");
     };
+    // A find of the faint search is no trigger. Its own section says what became of it.
+    const auto count = [&](const QString& line, const QString& notSaved) {
+        const QString kind = field(line, "kind");
+        if (kind == "faint")
+        {
+            if (!notSaved.isEmpty()) j.faintNotSaved[field(line, "faint_id")] = notSaved;
+            return;
+        }
+        if (kind == "manual") ++j.manual; else ++j.automatic;
+        if (!notSaved.isEmpty()) addException(line, notSaved);
+    };
     QTextStream in(&file);
     while (!in.atEnd())
     {
@@ -86,21 +99,18 @@ Journal journal(QFile& file)
         const QString kind = line.section(' ', 1, 1);
         if (kind == "session_start") j.starts << line;
         else if (kind == "exposure_change" || kind.startsWith("recording_")) j.changes << line;
-        else if (kind == "candidate_pending" || kind == "manual_pending") j.pending << line;
+        else if (kind == "candidate_pending" || kind == "manual_pending" || kind == "faint_pending") j.pending << line;
         else if (line.contains(" not_saved=") || line.contains(" clip="))
         {
             ++j.outcomes[triggerKey(line)];
-            if (field(line, "kind") == "manual") ++j.manual; else ++j.automatic;
-            if (line.contains(" not_saved="))
-                addException(line, line.section(" not_saved=", 1));
+            count(line, line.section(" not_saved=", 1));
         }
     }
     for (const QString& line : j.pending)
     {
         auto& matches = j.outcomes[triggerKey(line)];
         if (matches > 0) { --matches; continue; }
-        if (field(line, "kind") == "manual") ++j.manual; else ++j.automatic;
-        addException(line, "outcome unknown");
+        count(line, "outcome unknown");
     }
     return j;
 }
@@ -473,7 +483,7 @@ void coverageStrip(QTextStream& out, const QStringList& lines)
     out << "</div><small>Green · Monitoring active &nbsp; / &nbsp; Grey · Between intervals</small>";
 }
 
-const std::vector<ClipGroup> kGroupOrder = {ClipGroup::Brief, ClipGroup::Wide, ClipGroup::Other, ClipGroup::Moving};
+const std::vector<ClipGroup> kGroupOrder = {ClipGroup::Brief, ClipGroup::Wide, ClipGroup::Other, ClipGroup::Moving, ClipGroup::Faint};
 
 // Feature-100: what the faint search listed. Spots that came back at one place
 // are the ground or the sensor, so they are folded away.
@@ -482,6 +492,10 @@ struct FaintFinds
     QStringList single, repeated;
     QString end;
     bool present{false};
+    // Feature-104: the most clips the search could save in this watch, empty
+    // without that option, and the reason for each find without one.
+    QString mostClips;
+    QMap<QString, QString> noClip;
 };
 
 FaintFinds readFaintFinds(const QDir& root)
@@ -496,6 +510,8 @@ FaintFinds readFaintFinds(const QDir& root)
         const QString line = QString::fromUtf8(file.readLine()).trimmed();
         if (line.startsWith('#')) continue;
         if (line.contains(" possible id=")) all << line;
+        else if (line.startsWith("most_clips: ")) finds.mostClips = line.section(' ', 1);
+        else if (line.contains(" clip id=") && field(line, "result") == "none") finds.noClip[field(line, "id")] = field(line, "reason");
         else if (line.contains(" end searched_frames=")) finds.end = line;
     }
     const auto samePlace = [](const QString& a, const QString& b) {
@@ -512,18 +528,42 @@ FaintFinds readFaintFinds(const QDir& root)
     return finds;
 }
 
-void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds)
+// Feature-104: the event with the find's clip, or why it has none.
+QString faintClipText(const QString& find, const FaintFinds& finds, const QMap<QString, size_t>& events, const Journal& journal)
+{
+    const QString id = field(find, "id");
+    if (const auto event = events.constFind(id); event != events.cend())
+        return QString("Clip of the whole picture: <a class='indexJump' href='#event-%1'>event %2</a>").arg(*event).arg(*event + 1);
+    if (finds.mostClips.isEmpty()) return {};
+    const QString reason = finds.noClip.value(id);
+    QString why;
+    if (const QString notSaved = journal.faintNotSaved.value(id); !notSaved.isEmpty()) why = notSaved;
+    else if (field(find, "same_place").toInt() > 0) why = "an earlier one was found at the same place";
+    else if (reason == "limit") why = "the watch already had " + finds.mostClips + " such clips";
+    else if (reason == "disk_reserve") why = "the disk reserve was reached";
+    else if (reason == "left_history") why = "the flash was no longer in memory when the search had decided. A longer Pre-event history keeps it";
+    else if (reason == "watch_ended") why = "Monitoring ended before the search had decided";
+    else why = "the reason is not recorded";
+    return "No clip of the whole picture: " + h(why) + ".";
+}
+
+void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds, const QMap<QString, size_t>& events, const Journal& journal)
 {
     constexpr qsizetype kMostShown = 40;
     out << "<section id='faint'><h2>Possible faint flashes</h2><p class='hint'>Spots with the shape of a point of light, from "
-           "a search that goes fainter than the live detection. The search triggers no clip and sends nothing. A flash that the live detection "
+           "a search that goes fainter than the live detection. "
+        << (finds.mostClips.isEmpty() ? QString("The search triggers no clip and sends nothing.")
+            : "The search saves a clip of the whole picture for each spot at a new place, at most " + h(finds.mostClips)
+                + " in a watch, and sends nothing.")
+        << " A flash that the live detection "
            "caught as well is also listed, and its clip is under <a href='#findings'>Events</a>. One telescope alone cannot tell a faint spot "
            "from noise: ask whether a second one saw light at the same second and place.</p>";
     const auto list = [&](const QStringList& lines) {
         for (const QString& line : lines.mid(0, kMostShown))
         {
             const QString png = field(line, "png"), ser = field(line, "ser");
-            out << "<div class='configCard'><h3>" << h(readableTime(line.section(' ', 0, 0))) << "</h3><p>Score " << h(field(line, "score"))
+            out << "<div class='configCard' id='faint-" << h(field(line, "id")) << "'><h3>" << h(readableTime(line.section(' ', 0, 0)))
+                << "</h3><p>Score " << h(field(line, "score"))
                 << " · " << h(field(line, "height_adu")) << " ADU above a background of " << h(field(line, "background_adu"))
                 << " · pixel (" << h(field(line, "x")) << ", " << h(field(line, "y")) << ")"
                 << (field(line, "frames_summed") == "3" ? " · seen only in the sum of three frames" : "")
@@ -531,6 +571,7 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
             if (!png.isEmpty())
                 out << "<img loading='lazy' style='max-width:100%' alt='The place on seven frames, from two before the flash to four after it' src='faint/"
                     << h(png) << "'>";
+            if (const QString clip = faintClipText(line, finds, events, journal); !clip.isEmpty()) out << "<p>" << clip << "</p>";
             if (!ser.isEmpty()) out << "<footer>" << link(root, "faint/" + ser, "Raw frames around it (SER)") << "</footer>";
             out << "</div>";
         }
@@ -632,10 +673,11 @@ void flashFilters(QTextStream& out, const std::vector<ReportCards::Event>& event
         int triggers = 0;
         for (const ReportCards::Event& ev : events)
             for (auto view = ev.viewTriggers.cbegin(); view != ev.viewTriggers.cend(); ++view)
-                if (key.isEmpty() || view.key() == key) triggers += view.value();
+                if (key.isEmpty() ? view.key() != "faint" : view.key() == key) triggers += view.value();
+        const bool finds = key == "faint";
         out << "<button type='button' value='" << key << "' aria-pressed='" << (key.isEmpty() ? "true" : "false")
             << "' title='" << h(hint) << "'>" << title << " <b>" << count << "</b> <small>" << triggers
-            << (triggers == 1 ? " trigger" : " triggers") << "</small></button>";
+            << (finds ? (triggers == 1 ? " find" : " finds") : triggers == 1 ? " trigger" : " triggers") << "</small></button>";
     };
     button({}, "All events", "Every event, counted once, and every flash trigger.");
     button("high", "High confidence", "A strong candidate with at least 4σ in a Moon-aligned neighbour, at a sensor pixel "
@@ -646,6 +688,9 @@ void flashFilters(QTextStream& out, const std::vector<ReportCards::Event>& event
         "line across the watch.");
     button("other", "Other events", "Events with a flash trigger outside the three selections above, including those "
         "with limited evidence.");
+    if (std::any_of(events.begin(), events.end(), [](const ReportCards::Event& ev) { return ev.flashViews.contains("faint"); }))
+        button("faint", "Faint search", "Events with a possible faint flash. They are not counted as triggers, and most of "
+            "them are noise until a second telescope confirms one.");
     out << "</div>";
 }
 } // namespace
@@ -828,6 +873,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
     metric(QString::number(clips.size()), "Clips");
     metric(QString::number(j.automatic), "Automatic triggers");
     if (j.manual) metric(QString::number(j.manual), "Manual saves");
+    if (!gallery.faintEvents.isEmpty()) metric(QString::number(gallery.faintEvents.size()), "Faint finds with a clip");
     if (!j.exceptions.isEmpty()) metric(QString::number(j.exceptions.size()), "Unsaved or unresolved triggers");
     if (hasFrames)
     {
@@ -1191,7 +1237,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
         out << "<p class='hint'>" << link(root, "guiding.txt", "Open full guiding log") << "</p></section>";
     }
 
-    if (faint.present) writeFaintFinds(out, root, faint);
+    if (faint.present) writeFaintFinds(out, root, faint, gallery.faintEvents, j);
 
     if (hasTimelapse)
     {

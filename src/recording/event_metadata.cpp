@@ -81,6 +81,7 @@ TriggerPoint pointOf(const QString& trigger)
     point.frameIndex = field(line, "trigger_frame_index").toULongLong();
     const QString kind = field(line, "kind");
     if (kind == "manual") point.change = TriggerPoint::Change::Manual;
+    else if (kind == "faint") point.change = TriggerPoint::Change::Faint;
     else if (kind == "darkening") point.change = TriggerPoint::Change::Fall;
     else if (kind == "brightening") point.change = TriggerPoint::Change::WideRise;
     else if (kind == "large_darkening") point.change = TriggerPoint::Change::WideFall;

@@ -616,6 +616,20 @@ void SkyExtrasTest::clipGroupsComeFromWhatWasMeasured()
     TriggerPoint manual = at(0, 0, 0, TriggerPoint::Change::Manual);
     QCOMPARE(describeClip({manual}).group, ClipGroup::Other);
     QVERIFY(describeClip({manual}).facts.contains("saved by hand"));
+
+    // Feature-104: found only by the faint search. Beside a live trigger the
+    // find changes nothing, wherever it is.
+    const TriggerPoint find = at(3, 400, 300, TriggerPoint::Change::Faint), second = at(5, 20, 30, TriggerPoint::Change::Faint);
+    d = describeClip({find}, ActivityRun{9, 0.3, 200});
+    QCOMPARE(d.group, ClipGroup::Faint);
+    QCOMPARE(groupTitle(d.group), QString("Faint search"));
+    QCOMPARE(d.facts, QString("a possible faint flash at (400, 300), found only by the faint search"));
+    QVERIFY(describeClip({manual, find, second}).facts.startsWith("2 possible faint flashes, at (400, 300), (20, 30)"));
+    std::vector<TriggerPoint> withFinds = transit;
+    withFinds.insert(withFinds.begin(), find);
+    withFinds.push_back(second);
+    QCOMPARE(describeClip(withFinds).group, ClipGroup::Moving);
+    QCOMPARE(describeClip(withFinds).facts, describeClip(transit).facts);
 }
 
 // Feature-46: a long crossing is saved as several clips, which the report
@@ -642,6 +656,15 @@ void SkyExtrasTest::consecutiveClipsOfOneCrossingAreOneEvent()
     const ClipDescription event = describeEvent(crossing, members);
     QCOMPARE(event.group, ClipGroup::Moving);
     QVERIFY2(event.facts.contains("over 1 min 4 s, along a straight line from (1276, 146)"), qPrintable(event.facts));
+
+    // Feature-104: a clip of the faint search between two of them is an event of its own.
+    std::vector<ClipSpan> between = clips;
+    between.insert(between.begin() + 2, ClipSpan{{at(40.2, 700, 900, TriggerPoint::Change::Faint)}, false, std::nullopt});
+    between[0].triggers.push_back(at(3, 30, 40, TriggerPoint::Change::Faint));
+    events = clipsIntoEvents(between);
+    QCOMPARE(events.size(), size_t{4});
+    QCOMPARE(events[0], (std::vector<size_t>{0, 1, 3, 4}));
+    QCOMPARE(events[1], (std::vector<size_t>{2}));
 
     // Activity cut at a clip's limit and taken up at once by the next clip
     // is one event, whatever its shape.

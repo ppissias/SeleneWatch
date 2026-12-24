@@ -251,6 +251,8 @@ try
     const auto isFlash = [](const ClipTrigger& t) {
         return t.kind == TriggerKind::Automatic && t.change == ChangeKind::Rise && !t.settings.darkening;
     };
+    // Feature-104: a find of the faint search has the same worksheet.
+    const auto hasSheet = [&isFlash](const ClipTrigger& t) { return isFlash(t) || t.kind == TriggerKind::Faint; };
     // A group is not told about a test flash, nor about the rest of a flash
     // that the clip before already holds.
     const auto isReportable = [](const ClipTrigger& t) { return !t.testFlash && !t.continuesPreviousClip; };
@@ -271,7 +273,7 @@ try
     int referenceRank = -1;
     for (const auto& t : clip.triggers)
     {
-        if (!isFlash(t)) continue;
+        if (!hasSheet(t)) continue;
         const auto found = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) {
             return f->frameIndex == t.triggerFrameIndex;
         });
@@ -295,7 +297,7 @@ try
     for (size_t i = 0; i < clip.triggers.size(); ++i)
     {
         const auto& t = clip.triggers[i];
-        if (!isFlash(t)) continue;
+        if (!hasSheet(t)) continue;
         const auto triggerFrame = std::find_if(clip.frames.begin(), clip.frames.end(), [&](const FramePtr& f) {
             return f->frameIndex == t.triggerFrameIndex;
         });
@@ -430,7 +432,10 @@ try
         // Leave a margin beyond the farthest corner of the native trigger box.
         const int dx = std::max(t.peakX - t.boxX, t.boxX + t.boxWidth - 1 - t.peakX);
         const int dy = std::max(t.peakY - t.boxY, t.boxY + t.boxHeight - 1 - t.peakY);
-        const int radius = t.boxWidth > 0 && t.boxHeight > 0
+        // A faint spot drowns in the noise of a wide aperture. This one holds
+        // about nine tenths of the light of a point of the find's width.
+        const int radius = t.kind == TriggerKind::Faint ? std::max(3, static_cast<int>(std::ceil(0.85 * t.faint.widthPixels)))
+                           : t.boxWidth > 0 && t.boxHeight > 0
                                ? std::max(3, static_cast<int>(std::ceil(std::hypot(dx, dy))) + 2)
                                : 3;
         const int inner = radius + std::max(2, radius / 2);
@@ -478,6 +483,8 @@ try
                          {"annulus_outer_px", outer},
                          {"edge", t.peakX < outer || t.peakY < outer || t.peakX + outer >= first.width ||
                                       t.peakY + outer >= first.height}};
+        if (t.kind == TriggerKind::Faint)
+            data["faint_score"] = t.faint.score;
         if (clip.site.latitudeDeg)
             data["site_latitude_deg"] = *clip.site.latitudeDeg;
         if (clip.site.longitudeDeg)

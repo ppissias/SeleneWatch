@@ -275,6 +275,7 @@ void Session::openWatch(QString preparedFolder)
     Watch watch;
     double timelapseSeconds = 0;
     std::optional<FaintSearchSettings> faintSearch;
+    bool faintClips = false;
     DetectionSettings initialDetection;
     QString pendingAutoTune;
     {
@@ -284,6 +285,7 @@ void Session::openWatch(QString preparedFolder)
         if (faintSearch_ && watch_ == Watch::MoonFlashes)
         {
             faintSearch.emplace();
+            faintClips = faintClips_;
             if (pointWidth_.known()) faintSearch->pointWidthPixels = pointWidth_.fwhmPixels;
             if (detectionSettings_.ignoreAboveShare > 0) faintSearch->ignoreAboveShare = detectionSettings_.ignoreAboveShare;
         }
@@ -314,9 +316,10 @@ void Session::openWatch(QString preparedFolder)
     // Feature-100: one search per watch folder, across its restarts.
     if (newFolder && faintSearch)
     {
-        faintWatch_.start(watchFolder_, *faintSearch, captureSettings_.diskReserveBytes);
-        writer_.logRecord(utcText(std::chrono::system_clock::now()) + QString(" faint_search_start min_score=%1 point_width_px=%2 folder=faint\n")
-            .arg(faintSearch->minScore, 0, 'g', 4).arg(faintSearch->pointWidthPixels, 0, 'f', 2), watchFolder_, "session.txt");
+        faintWatch_.start(watchFolder_, *faintSearch, captureSettings_.diskReserveBytes, faintClips);
+        writer_.logRecord(utcText(std::chrono::system_clock::now()) + QString(" faint_search_start min_score=%1 point_width_px=%2 folder=faint%3\n")
+            .arg(faintSearch->minScore, 0, 'g', 4).arg(faintSearch->pointWidthPixels, 0, 'f', 2)
+            .arg(faintClips ? QString(" most_clips=%1").arg(FaintFlashWatch::kMostClips) : QString()), watchFolder_, "session.txt");
     }
     recordingKnown_ = false;
 }
@@ -468,10 +471,11 @@ void Session::setWatchTimelapse(double intervalSeconds)
     watchTimelapseSeconds_ = std::max(0.0, intervalSeconds);
 }
 
-void Session::setFaintSearch(bool enabled)
+void Session::setFaintSearch(bool enabled, bool saveClips)
 {
     std::lock_guard lock(requestMutex_);
     faintSearch_ = enabled;
+    faintClips_ = saveClips;
 }
 
 void Session::setOutputRoot(const QString& outputRoot)
@@ -978,7 +982,7 @@ void Session::stop(std::string reason, bool resumeWatch)
     endRecording("the stream stopped");
     // Safety rule 8: no guiding without frames. Only pulses were sent, so nothing is undone.
     guider_.endGuiding("The stream stopped (" + reason + ").");
-    applyManualSave();
+    applySaveRequests();
     if (tuneWatch_.busy())
     {
         tuneWatch_.stopped("the stream stopped");
@@ -1126,7 +1130,7 @@ void Session::applyModeRequest()
     if (arming) openWatch(std::move(folder));
     if (recording_)
         endRecording(enable ? "monitoring started" : "monitoring stopped");
-    applyManualSave();
+    applySaveRequests();
     capture_.setMonitoring(enable);
     if (arming)
     {
@@ -1180,14 +1184,18 @@ bool Session::manualSavePending() const
     return manualRequest_.has_value();
 }
 
-void Session::applyManualSave()
+void Session::applySaveRequests()
 {
     std::optional<std::chrono::system_clock::time_point> request;
     { std::lock_guard<std::mutex> lock(requestMutex_); request=manualRequest_; manualRequest_.reset(); }
-    if (!request) return;
-    const bool saved=capture_.saveNow(*request);
-    if (notifications_.manualSaveHandled)
-        post([done=notifications_.manualSaveHandled,saved]{ done(saved); });
+    if (request)
+    {
+        const bool saved=capture_.saveNow(*request);
+        if (notifications_.manualSaveHandled)
+            post([done=notifications_.manualSaveHandled,saved]{ done(saved); });
+    }
+    for (const FaintFind& find : faintWatch_.takeClipRequests())
+        faintWatch_.clipAnswered(find.id, capture_.saveFaint(find));
 }
 
 bool Session::isRunning() const
@@ -1832,7 +1840,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
         }
         if (tuneWatch_.takeChanged(now)) post(notifications_.autoTuneChanged);
     }
-    applyManualSave();
+    applySaveRequests();
     // The guider keeps only the newest frame and does nothing when no lock is wanted.
     guider_.offer(published, mode_.load() == Mode::Monitoring);
 
@@ -1884,7 +1892,7 @@ void Session::clearProcessingWindow()
 void Session::onDiscontinuity()
 {
     clearProcessingWindow();
-    applyManualSave();
+    applySaveRequests();
     capture_.finishPartial("playback loop boundary");
     resetCapture();
     guider_.discontinuity();
@@ -1931,7 +1939,7 @@ void Session::onEnded()
         tl = timelapse_;
     }
     if (tl) tl->stop("source ended");
-    applyManualSave();
+    applySaveRequests();
     endRecording("the source ended");
     capture_.finishPartial("source ended");
     closeTransitWatch("source ended");
@@ -1956,7 +1964,7 @@ void Session::onFailed(const std::string& message)
         tl = timelapse_;
     }
     if (tl) tl->stop("source failure: " + message);
-    applyManualSave();
+    applySaveRequests();
     endRecording("source failure: " + message);
     capture_.finishPartial("source failure: " + message);
     closeTransitWatch("source failure: " + message);

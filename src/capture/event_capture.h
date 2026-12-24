@@ -25,6 +25,10 @@
 // history and overlaps the one just ended; in Sky mode it starts with the
 // next frame (Feature-11).
 //
+// The faint search decides about a flash a good second after it. Its clip
+// (Feature-104) starts with the ring's history like the others, and its
+// trigger lies on the flash's frame, some frames back.
+//
 // The Session calls onFrame, reset, and finishPartial: on the source thread
 // while the source runs, and on the window thread only while the source
 // thread is joined or has not started. The buffer queries take the ring lock
@@ -64,6 +68,10 @@ public:
     // Source thread, or after it is joined. Marks the latest retained frame
     // and extends collection by the configured tail; no pixels are copied.
     bool saveNow(std::chrono::system_clock::time_point requestedAt);
+    // Feature-104, source thread. A clip with the flash that the faint search
+    // found. A clip begun for it goes on for the configured tail from now. No
+    // pixels are copied and no candidate is announced.
+    [[nodiscard]] FaintClipAnswer saveFaint(const FaintFind& find);
     [[nodiscard]] DetectionView detectionView() const;
     // Feature-26: the live detector, copied by auto-tune's K rows so they all
     // start from the same learned background.
@@ -117,6 +125,24 @@ private:
     std::chrono::nanoseconds lastFlashTime_{};
     // Feature-75: the detector's patches on the frames still in the ring.
     std::deque<FramePatches> patchHistory_;
-    void rememberPatches(const Frame& frame);
+    // Feature-104: where the picture stood on each frame still in the ring.
+    struct FramePlace
+    {
+        uint64_t frameIndex;
+        StabilizationState state;
+        StabilizationMethod method;
+        double dx, dy, stepDx, stepDy;
+        int sensorDx, sensorDy;
+    };
+    std::deque<FramePlace> placeHistory_;
+    // Feature-104: the clips handed over whose last frame is still in the
+    // ring, each with its first trigger.
+    struct EndedClip
+    {
+        uint64_t firstFrame, lastFrame;
+        ClipTrigger trigger;
+    };
+    std::deque<EndedClip> endedClips_;
+    void rememberFrame(const Frame& frame);
     void addClipPatches(uint64_t frameIndex);
 };

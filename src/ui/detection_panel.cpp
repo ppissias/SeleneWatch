@@ -7,6 +7,7 @@
 #include "settings/detection_profiles.h"
 #include "display/preview_image.h"
 #include "ui/widgets/readout_label.h"
+#include "session/faint_flash_watch.h"
 #include "sky/sky_exposure.h"
 #include "detection/target_defaults.h"
 
@@ -802,10 +803,20 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     faintSearch_ = new QCheckBox("List possible faint flashes in the report (experimental)", essentialGrid);
     faintSearch_->setObjectName("faintSearch");
     faintSearch_->setToolTip("While Monitoring, also search the whole picture for spots too faint for the detection above, "
-        "and list them in the nightly report. They trigger no clip and are not sent to a group. Most of them will be noise. "
+        "and list them in the nightly report. They are not sent to a group. Most of them will be noise. "
         "For mono cameras. Set before Monitoring starts.");
     layout->addWidget(faintSearch_, 15, 0, 1, 2);
-    connect(faintSearch_, &QCheckBox::toggled, this, [this](bool on) { if (!updating_) emit faintSearchChanged(on); });
+    faintClips_ = new QCheckBox("Also save a clip of each (experimental)", essentialGrid);
+    faintClips_->setObjectName("faintClips");
+    faintClips_->setToolTip(QString("Also save a clip of the whole picture for each possible faint flash, at most %1 in one watch. "
+        "A clip can take several hundred MB. Set before Monitoring starts.").arg(FaintFlashWatch::kMostClips));
+    layout->addWidget(faintClips_, 16, 0, 1, 2);
+    for (QCheckBox* box : {faintSearch_, faintClips_})
+        connect(box, &QCheckBox::toggled, this, [this] {
+            updateFaintSearch();
+            if (!updating_) emit faintSearchChanged();
+        });
+    updateFaintSearch();
     flashScore_ = new QDoubleSpinBox(essentialGrid);
     flashScore_->setObjectName("minFlashScore");
     flashScore_->setRange(0.01, 1000000);
@@ -1268,22 +1279,31 @@ void DetectionPanel::setWatchTimelapseEditable(bool editable)
     timelapseInterval_->setEnabled(editable);
 }
 
-bool DetectionPanel::faintSearch() const
+FaintSearchChoice DetectionPanel::faintSearch() const
 {
-    return faintSearch_->isChecked();
+    return {faintSearch_->isChecked(), faintClips_->isChecked()};
 }
 
-void DetectionPanel::setFaintSearch(bool on)
+void DetectionPanel::setFaintSearch(const FaintSearchChoice& choice)
 {
     const bool updating = updating_;
     updating_ = true;
-    faintSearch_->setChecked(on);
+    faintSearch_->setChecked(choice.on);
+    faintClips_->setChecked(choice.saveClips);
     updating_ = updating;
 }
 
 void DetectionPanel::setFaintSearchEditable(bool editable)
 {
-    faintSearch_->setEnabled(editable);
+    faintSearchEditable_ = editable;
+    updateFaintSearch();
+}
+
+// The clips are of the search's finds, so they need the search.
+void DetectionPanel::updateFaintSearch()
+{
+    faintSearch_->setEnabled(faintSearchEditable_);
+    faintClips_->setEnabled(faintSearchEditable_ && faintSearch_->isChecked());
 }
 
 void DetectionPanel::showFollow(const QString& text)
@@ -1320,6 +1340,7 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     enhancedShadows_->setChecked(settings.enhancedShadows);
     enhancedFlashes_->setVisible(watch_ == Watch::MoonFlashes);
     faintSearch_->setVisible(watch_ == Watch::MoonFlashes);
+    faintClips_->setVisible(watch_ == Watch::MoonFlashes);
     enhancedFlashes_->setChecked(settings.enhancedFlashes);
     flashScore_->setValue(settings.minFlashScore);
     flashScoreLabel_->setVisible(settings.enhancedFlashes);

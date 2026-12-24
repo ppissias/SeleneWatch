@@ -1189,10 +1189,14 @@ void MainWindow::setupDetectionPanel()
     applyWatchTimelapse();
     // Feature-100: the faint search of the flashes watch.
     detectionPanel_->setFaintSearch(savedFaintSearch());
-    session_->setFaintSearch(detectionPanel_->faintSearch());
-    connect(detectionPanel_, &DetectionPanel::faintSearchChanged, this, [this](bool on) {
-        saveFaintSearch(on);
-        session_->setFaintSearch(on);
+    const auto applyFaintSearch = [this] {
+        const FaintSearchChoice choice = detectionPanel_->faintSearch();
+        session_->setFaintSearch(choice.on, choice.saveClips);
+    };
+    applyFaintSearch();
+    connect(detectionPanel_, &DetectionPanel::faintSearchChanged, this, [this, applyFaintSearch] {
+        saveFaintSearch(detectionPanel_->faintSearch());
+        applyFaintSearch();
     });
     connect(detectionPanel_, &DetectionPanel::meteorOnlyChanged, this,
         [this](bool on) { session_->setMeteorOnly(on); });
@@ -1306,6 +1310,7 @@ QString MainWindow::faintSearchReadout() const
     const FaintFlashWatch::Status status = session_->faintSearchStatus();
     if (!status.active) return {};
     QString text = QString("Faint search: %1 possible").arg(status.possible);
+    if (status.clips) text += QString(", %1 with a clip").arg(status.clips);
     if (status.skipped) text += QString(", %1 frames skipped").arg(status.skipped);
     if (!status.problem.isEmpty()) text += ". " + status.problem;
     return text;
@@ -6016,10 +6021,21 @@ void MainWindow::onClipWritten(const ClipWriteResult& result)
 {
     // The group watch counts clips by number: a clip of the monitoring run
     // before this one can still belong to it.
-    if (collabDialog_)
+    // A clip that only the faint search asked for stays out of it.
+    if (collabDialog_ && !result.faintOnly)
         collabDialog_->notifyLocalClipFinished(result.folder, collabCaptureUtc(result.captureUtc),
             result.clipNumber, result.collabEventId);
     if (result.runId && result.runId != session_->runId()) return;
+    if (result.faintOnly && result.folder.isEmpty())
+    {
+        // Feature-104: the find keeps its small recording and the report says
+        // why it has no clip. No evidence of the live detection is lost, so
+        // Monitoring goes on.
+        if (result.recordFailed) recordFailed_ = true;
+        showMessage("No clip for a possible faint flash: " + result.notSaved);
+        updateStatusLabel();
+        return;
+    }
     if (result.memoryLimited) { ++clipsLimited_; updateCandidateReadout(); }
     // Feature-47: what the status page counts. A clip folder is named by its
     // first trigger's UTC time.

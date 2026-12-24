@@ -74,6 +74,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test)
 - [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses)
 - [Feature-103 — The faintest flash you would catch now (closed, not built)](#feature-103--the-faintest-flash-you-would-catch-now)
+- [Feature-104 — A clip for each possible faint flash](#feature-104--a-clip-for-each-possible-faint-flash)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7273,3 +7274,75 @@ The detector is the program's own, not a formula, so all rules count: K, the pat
 - With the readout on and off, a replayed recording gives the same triggers and the same clips, and no clip is marked as a test.
 - An hour at the observer's frame rate and size loses no frame because of it.
 - At the telescope: the observer sets K once with and once without the readout and says whether it helped.
+
+## Feature-104 — A clip for each possible faint flash
+
+*Asked for by the maintainer on 24 December 2026: an option to save clips with the [search for faint flashes](features.md#feature-100--a-search-for-faint-flashes). Specification only. No code has been changed.*
+
+### What is saved today
+
+Each possible faint flash already has a line in `faint.txt`, a picture of seven frames, and a small SER with the unchanged samples: a square of 96 × 96 px around the place, about half a second before and a good second after (at 30 frames a second). That is enough to look at the spot itself. It is not enough for the rest:
+
+- the place on the Moon, which is worked out from the whole picture and is needed to compare with a second telescope
+- an event page with the light curve, the evidence and the viewer, as every other flash has
+- what else happened in the picture at that moment, for example a satellite, or several particle hits at once
+- a file that can be sent to others for their own check
+
+### The option
+
+**Also save a clip of each (experimental)**, under **List possible faint flashes in the report (experimental)**. Off by default, and only available when the search is on. The list, the pictures and the small SERs stay as they are.
+
+- **A normal clip.** The search decides about 1.3 s after the light is gone (40 frames at 30 a second). The flash is then still in the **Pre-event history** in memory, normally 5 s. The clip starts with that history and ends after the **Quiet tail**, as with **Save now**. No picture is copied for it.
+- **Its own kind.** The clip is marked as found by the faint search, with its place, score, height and width. In the report it is an event named **Faint search**, with a filter of its own. It is not counted as a trigger. The list of possible faint flashes and the event link to each other.
+- **The same page as other flashes:** light curve, frames around it, and the place on the Moon.
+- **No second clip.** When the live detection has already saved that moment, the find links to that clip.
+- **Not twice at the same place.** A spot that comes back is most likely flickering ground. The first one is saved before that is known; later ones get only the small SER.
+- **Nothing is sent.** No early notice, no report to a group and no entry under **My Evidence**. That stays as decided for Feature-100.
+
+### How much disk
+
+A clip takes about 300 MB with the maintainer's camera (1280 × 960, 8 bits, 30 frames a second, 8 s). Two finds in 19 minutes of film can mean anything from 1 to 23 in an hour, so about 0.3 to 7 GB an hour. For comparison, the live detection saved 111 clips, 33 GB, in the 2.6 hours of 16 December.
+
+A watch saves at most 30 such clips (about 9 GB), and none once the **Disk reserve** is reached. After that, finds are still listed with their small SERs, and the report says that the limit was met.
+
+### When there is no clip
+
+The find keeps its small SER, and the report gives the reason: the limit or the disk reserve, or the flash had already left the history. The last happens when the history is set very short, and with slow cameras: 40 frames take 5 s at 8 frames a second.
+
+### Feature-104 questions for the maintainer
+
+| Question | Recommendation |
+| --- | --- |
+| 1. At most 30 clips in a watch? | Yes, as a fixed number at first. The first whole night with the search on shows whether it fits. |
+| 2. Should the group see these clips? | No, as decided for Feature-100. The next step there is to compare the faint finds of two stations, and it can use the place on the Moon from this feature. |
+
+### Feature-104 acceptance
+
+- A recording with a drawn flash too faint for the live detection: with the option on, one whole-picture clip with the flash inside, marked as found by the faint search, with its page and its place on the Moon. With it off, everything is as today.
+- A flash that both searches find has one clip. Three finds at one place have one clip.
+- The live detection's triggers are the same with the option on and off. A bright flash while such a clip is open is reported to the group as usual, and the faint find is not.
+- The limit, the disk reserve, a short history and a slow camera each give the small SER and a reason.
+- At the telescope: a whole watch with the option on. How many clips, how much disk, and no frames lost because of it.
+
+### Feature-104 as built (24 December 2026)
+
+The maintainer decided: build it, off by default, and after the most clips the small recordings go on. Both recommendations above were followed.
+
+- **The box** stands under the search in the Flashes watch, starts off, needs the search, and cannot be changed while Monitoring.
+- **Who does what.** The search keeps its own thread and only asks. The thread of the camera makes the clip from the history, as for **Save now**, so nothing on the way of the frames waits for the search.
+- **What became of each request** is a line in `faint.txt`: a clip of its own, added to a clip that was open, already in a clip of the live detection, or none with the reason (limit, disk reserve, no longer in memory, Monitoring ended). The report shows it in words, with links in both directions.
+- **"The same flash"** means within half a second and 12 px of what the live detection caught.
+- **In the report** the event has the badge and the filter **Faint search**. It is counted as a find, never as a trigger, and never joins or parts other clips when they are grouped into events.
+- **The place on the Moon** is worked out as for other flashes. A real flash that a group may be waiting for goes first.
+- **A refused clip**, for example because of the disk reserve, is shown but does not end the watch.
+- **At a spot that comes back**, only the first find asks for a clip.
+
+### What was checked for Feature-104
+
+- **A real clip of 16 December with a drawn faint spot**, played through a whole watch: one clip of its own with event page, light curve and a solved place on the Moon. With the spot in the clip of the live trigger, there was one clip for both. The live trigger was the same with the option on and off (7 px, 55.7 σ). A spot too near the end of the recording got only the small file, with the reason.
+- **Tests** for each result and reason, the limit of 30 with the small files going on, unchanged live triggers, the filter, the links, the lunar solve that gives way when too many wait, and a clip refused for the disk reserve.
+- **The scenario `three`:** one station also saves clips for its faint finds, one of them open when a bright flash comes. The bright flash is reported as usual, and the group hears nothing of the faint ones.
+
+Not checked: a real faint flash. In the clips of the two nights the search listed two spots, both most likely flickering ground.
+
+Still open is the last acceptance point, a whole watch at the telescope. It is in the [field checks](features.md#field-validation).

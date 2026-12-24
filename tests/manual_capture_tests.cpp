@@ -884,6 +884,94 @@ private slots:
         QCOMPARE(clips[0].triggers[2].triggerFrameIndex,uint64_t{10});
         QCOMPARE(clips[0].frames.back()->frameIndex,uint64_t{20});
     }
+    // Feature-104: the faint search decides after the flash. Its clip starts with the
+    // history before the flash and goes on for the quiet tail from the decision.
+    void aFaintFindGetsAClipWithItsMoment()
+    {
+        std::vector<EventClip> clips; int automatic=0;
+        EventCapture capture({2,.3,5},[&]{++automatic;},[&](EventClip c){clips.push_back(std::move(c));});
+        FaintFind find{.id=7, .frameIndex=8, .timestamp=sample(8)->timestamp, .x=30, .y=20, .score=9, .heightAdu=6,
+            .backgroundAdu=110, .widthPixels=5.5};
+        QCOMPARE(capture.saveFaint(find).result,FaintClipAnswer::Result::Gone); // Nothing seen yet.
+        for (uint64_t i=0;i<=15;++i) capture.onFrame(sample(i));
+        const FaintClipAnswer own=capture.saveFaint(find);
+        QCOMPARE(own.result,FaintClipAnswer::Result::Own);
+        QCOMPARE(own.clipFrame,uint64_t{8}); QVERIFY(own.clipTime==sample(8)->timestamp);
+        // A second find in the open clip joins it. The same frame number of another lap does not.
+        find.id=8; find.frameIndex=12; find.timestamp=sample(12)->timestamp; find.x=50; find.y=1;
+        const FaintClipAnswer joined=capture.saveFaint(find);
+        QCOMPARE(joined.result,FaintClipAnswer::Result::Joined); QCOMPARE(joined.clipFrame,uint64_t{8});
+        FaintFind otherLap=find; otherLap.timestamp+=std::chrono::hours{1};
+        QCOMPARE(capture.saveFaint(otherLap).result,FaintClipAnswer::Result::Gone);
+        for (uint64_t i=16;i<=20;++i) capture.onFrame(sample(i));
+        QCOMPARE(clips.size(),size_t{1}); QCOMPARE(automatic,0);
+        const auto& c=clips[0];
+        QVERIFY(fromFaintSearchOnly(c));
+        QCOMPARE(c.frames.front()->frameIndex,uint64_t{0}); QCOMPARE(c.frames.back()->frameIndex,uint64_t{18});
+        QCOMPARE(c.framesBefore,8); QCOMPARE(c.framesAfter,10);
+        QCOMPARE(c.endReason,std::string("post-event interval complete"));
+        QCOMPARE(c.triggers.size(),size_t{2});
+        const ClipTrigger& first=c.triggers[0];
+        QCOMPARE(first.kind,TriggerKind::Faint); QCOMPARE(first.faint.id,7);
+        QCOMPARE(first.onsetFrameIndex,uint64_t{8}); QCOMPARE(first.triggerFrameIndex,uint64_t{8});
+        QVERIFY(first.triggerTime==sample(8)->timestamp && first.testFlash==false);
+        QCOMPARE(QPoint(first.peakX,first.peakY),QPoint(30,20));
+        QCOMPARE(QRect(first.boxX,first.boxY,first.boxWidth,first.boxHeight),QRect(27,17,7,7));
+        QCOMPARE(QRect(c.triggers[1].boxX,c.triggers[1].boxY,c.triggers[1].boxWidth,c.triggers[1].boxHeight),QRect(47,0,7,5));
+        QVERIFY(!c.peak.ready);
+        // The clip has ended, but its frames are still in the history: no second clip of them.
+        find.id=9; find.frameIndex=14; find.timestamp=sample(14)->timestamp;
+        const FaintClipAnswer held=capture.saveFaint(find);
+        QCOMPARE(held.result,FaintClipAnswer::Result::Held); QCOMPARE(held.clipFrame,uint64_t{8});
+        for (uint64_t i=21;i<=50;++i) capture.onFrame(sample(i));
+        QCOMPARE(capture.saveFaint(find).result,FaintClipAnswer::Result::Gone);
+        QCOMPARE(clips.size(),size_t{1});
+    }
+    void aFlashThatBothFindHasOneClip()
+    {
+        std::vector<EventClip> clips; int automatic=0;
+        EventCapture capture({1,.5,5},[&]{++automatic;},[&](EventClip c){clips.push_back(std::move(c));});
+        for (uint64_t i=0;i<=12;++i) capture.onFrame(i==10?flash(i):sample(i));
+        QCOMPARE(automatic,1);
+        FaintFind find{.id=1, .frameIndex=10, .timestamp=sample(10)->timestamp, .x=13, .y=11, .widthPixels=3};
+        const FaintClipAnswer answer=capture.saveFaint(find);
+        QCOMPARE(answer.result,FaintClipAnswer::Result::Held); QCOMPARE(answer.clipFrame,uint64_t{10});
+        // Another spot on the same frame is another find.
+        find.id=2; find.x=45; find.y=30;
+        QCOMPARE(capture.saveFaint(find).result,FaintClipAnswer::Result::Joined);
+        for (uint64_t i=13;i<=20;++i) capture.onFrame(sample(i));
+        QCOMPARE(clips.size(),size_t{1}); QCOMPARE(clips[0].triggers.size(),size_t{2});
+        QVERIFY(!fromFaintSearchOnly(clips[0]));
+        QCOMPARE(clips[0].triggers[1].faint.id,2);
+        QCOMPARE(clips[0].peak.frameIndex,uint64_t{10});
+        QCOMPARE(clips[0].frames.back()->frameIndex,uint64_t{15}); // The joined find does not make it longer.
+    }
+    void faintClipsLeaveTheLiveDetectionAlone()
+    {
+        const auto run=[](bool faint) {
+            std::vector<std::tuple<uint64_t,int,int,double,uint64_t>> triggers; int automatic=0;
+            EventCapture capture({1,.5,2},[&]{++automatic;},[&](EventClip c){
+                for (const ClipTrigger& t : c.triggers)
+                    if (t.kind==TriggerKind::Automatic) triggers.emplace_back(t.triggerFrameIndex,t.peakX,t.peakY,t.peakSigma,t.momentFrame);
+            });
+            for (uint64_t i=0;i<=80;++i)
+            {
+                capture.onFrame(i==14 || i==40 || i==62?flash(i):sample(i));
+                if (faint && (i==12 || i==60))
+                {
+                    const FaintClipAnswer answer=capture.saveFaint({.id=1, .frameIndex=i-4, .timestamp=sample(i-4)->timestamp,
+                        .x=45, .y=30, .widthPixels=5});
+                    if (answer.result!=FaintClipAnswer::Result::Own) return decltype(triggers){};
+                }
+            }
+            capture.finishPartial("stopped");
+            triggers.emplace_back(0,automatic,0,0,0);
+            return triggers;
+        };
+        const auto without=run(false);
+        QCOMPARE(without.size(),size_t{4});
+        QVERIFY(run(true)==without);
+    }
     void aManualTailContinuesAcrossAnExistingClipCap()
     {
         std::vector<EventClip> clips;

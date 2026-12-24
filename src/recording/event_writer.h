@@ -49,7 +49,7 @@ struct ClipWriteResult
     bool diskReserve{false};
     uint64_t freeBytes{0};
 
-    // The clip's group (Feature-46): brief, moving, wide or other, and what
+    // The clip's group (Feature-46): brief, moving, wide, other or faint, and what
     // was measured.
     QString group;
     QString groupFacts;
@@ -60,6 +60,7 @@ struct ClipWriteResult
     // EventClip::number and EventClip::collabEventId, also for a clip that was not saved.
     uint64_t clipNumber{0};
     QString collabEventId;
+    bool faintOnly{false}; // fromFaintSearchOnly() of the clip.
 };
 
 // A guide pulse, kept by the writer to mark candidates that fall inside a

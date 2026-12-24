@@ -29,6 +29,7 @@ enum class Answer
     ReportsTooLate, // The group closed before its position was known.
     ReportsWithoutClip, // The program ended before the clip was complete.
     KeepsAlone,         // The host has removed it from the group.
+    FaintSearchOnly,    // Too faint for the detection. Only its faint search saves a clip, and nobody hears of it.
 };
 
 // What goes wrong at one station, from one time to another.

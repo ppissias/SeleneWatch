@@ -49,6 +49,8 @@ struct ScenarioTelescope
     double postSeconds{3};
     QString role{"recover"}; // Or "compare".
     bool testingTools{false}; // Needed for Inject blip.
+    // Feature-104: also lists possible faint flashes and saves a clip of each.
+    bool faintClips{false};
     unsigned seed{1};
     double fps{25.0};
     double flashFwhmPx{3.0};
@@ -90,12 +92,16 @@ struct ScenarioFlash
     // centre and at besideDeg, clockwise from the right.
     double besideRadii{0};
     double besideDeg{0};
+    // As wide as a restless night makes a point of light; 0: as the telescope
+    // draws it. The faint search leaves out narrower spots.
+    double fwhmPx{0};
     // Not drawn: something that is really in the recording of one station, such
     // as a satellite. Its place and length are only roughly known.
     bool real{false};
 
     [[nodiscard]] QJsonObject toJson() const;
     [[nodiscard]] static ScenarioFlash fromJson(const QJsonObject& json);
+    [[nodiscard]] double widthIn(const ScenarioTelescope& telescope) const { return fwhmPx > 0 ? fwhmPx : telescope.flashFwhmPx; }
     [[nodiscard]] double strengthIn(const ScenarioTelescope& telescope) const;
     // The pixel, when the picture has drifted by dx and dy. It can be outside
     // the picture. Empty on the far side of the Moon.

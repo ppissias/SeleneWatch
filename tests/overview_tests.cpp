@@ -192,6 +192,16 @@ void OverviewTest::aFaintFlashKeepsItsPlaceBesideOtherActivity()
         qPrintable(overview.activity));
     // The moving point is still measured, as activity elsewhere in the clip.
     QVERIFY(overview.activeFrames >= 8);
+
+    // Feature-104: the same place, found by the faint search instead.
+    request.triggers.front().change = TriggerPoint::Change::Faint;
+    const ClipOverview found = makeClipOverview(frames, request);
+    QCOMPARE(found.mainFrameIndex, uint64_t{40});
+    for (const QPoint& centre : found.stripCentres) QCOMPARE(centre, QPoint(21, 21));
+    QCOMPARE(found.description.group, ClipGroup::Faint);
+    QVERIFY2(found.activity.contains("the frame of the flash") && !found.activity.contains("detector"), qPrintable(found.activity));
+    const double scale = static_cast<double>(found.image.width()) / frames.front()->width;
+    QVERIFY(markNear(found.image, QPoint(static_cast<int>(21.5 * scale), static_cast<int>(21.5 * scale)), 30));
 }
 
 void OverviewTest::aMovingPointLeavesItsWholePath()

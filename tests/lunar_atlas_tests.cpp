@@ -1936,6 +1936,8 @@ private slots:
             tp.boxY = 316;
             tp.boxWidth = 9;
             tp.boxHeight = 9;
+            // Feature-104: two of them only the faint search asked for.
+            if (c == 3 || c == 4) tp.kind = TriggerKind::Faint;
             clip.triggers.push_back(tp);
             writer.submit(std::move(clip));
         }
@@ -1971,6 +1973,13 @@ private slots:
                 qPrintable("Unexpected local_solve_status: '" + st + "' in " + htmlPath));
             if (st == "cancelled" || st == "skipped_queue_full")
                 ++sawNonSolvedExplicitStatus;
+            // When the queue is full, the clip without a flash to report gives way.
+            if (st == "skipped_queue_full")
+            {
+                QFile skipped(htmlPath);
+                QVERIFY(skipped.open(QIODevice::ReadOnly));
+                QVERIFY2(skipped.readAll().contains("\"faint_score\":"), qPrintable(htmlPath));
+            }
         }
         QVERIFY2(sawNonSolvedExplicitStatus >= 1,
             "Expected at least one burst/shutdown clip to record skipped_queue_full or cancelled");
@@ -2852,6 +2861,27 @@ private slots:
         const SolvedFlash outcome = pending.outcome.flashes.front();
         QVERIFY(outcome.solved);
         QCOMPARE(outcome.captureUtc, std::optional(tp.triggerTime));
+
+        // Feature-104: a find of the faint search gets the same page and place,
+        // and its aperture follows its own width. The group's outcome has none.
+        {
+            EventClip faintClip = clip;
+            ClipTrigger& find = faintClip.triggers.front();
+            find.kind = TriggerKind::Faint;
+            find.faint = {.id = 1, .frameIndex = 5, .timestamp = tp.triggerTime, .x = 180, .y = 140, .score = 9.4, .widthPixels = 5.5};
+            QTemporaryDir faintDir;
+            PendingFlashSolve faintPending;
+            QString faintNote;
+            QVERIFY(writeFlashPhotometry(QDir(faintDir.path()), faintClip, nullptr, &faintPending, nullptr, &locked, &faintNote)
+                .contains("1 candidate"));
+            QCOMPARE(faintNote, lockedNote);
+            QVERIFY(faintPending.htmlPaths.isEmpty() && faintPending.outcome.flashes.empty());
+            QFile page(QDir(faintDir.path()).filePath("flash-1.html"));
+            QVERIFY(page.open(QIODevice::ReadOnly));
+            const QByteArray faintHtml = page.readAll();
+            QVERIFY(faintHtml.contains("\"path\":\"local-locked\"") && faintHtml.contains("\"faint_score\":9.4"));
+            QVERIFY(faintHtml.contains("\"aperture_radius_px\":5"));
+        }
 
         // SkySolver's limits are lower than the local solver's, so its lock is
         // good with a confidence that a local one would not be. Without the

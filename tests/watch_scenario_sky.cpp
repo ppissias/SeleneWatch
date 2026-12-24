@@ -79,7 +79,7 @@ QJsonObject ScenarioTelescope::toJson() const
         {"moon_radius_px", moonRadiusPx}, {"rotation_deg", rotationDeg}, {"centre_x", centreX}, {"centre_y", centreY},
         {"noise", noise}, {"locks_coordinates", locksCoordinates}, {"post_seconds", postSeconds}, {"threshold", threshold},
         {"min_pixels", minPixels}, {"enhanced_flashes", enhancedFlashes}, {"role", role}, {"testing_tools", testingTools},
-        {"seed", static_cast<int>(seed)}, {"fps", fps}, {"flash_fwhm_px", flashFwhmPx}, {"recording", recording},
+        {"faint_clips", faintClips}, {"seed", static_cast<int>(seed)}, {"fps", fps}, {"flash_fwhm_px", flashFwhmPx}, {"recording", recording},
         {"arcsec_per_pixel", arcsecPerPixel}, {"lon0_deg", lon0Deg}, {"lat0_deg", lat0Deg}, {"known_within_km", knownWithinKm},
         {"lock_box", QJsonArray{lockBox.x(), lockBox.y(), lockBox.width(), lockBox.height()}}};
 }
@@ -104,6 +104,7 @@ ScenarioTelescope ScenarioTelescope::fromJson(const QJsonObject& json)
     t.enhancedFlashes = json["enhanced_flashes"].toBool();
     t.role = json["role"].toString("recover");
     t.testingTools = json["testing_tools"].toBool();
+    t.faintClips = json["faint_clips"].toBool();
     t.seed = static_cast<unsigned>(json["seed"].toInt());
     t.fps = json["fps"].toDouble(t.fps);
     t.flashFwhmPx = json["flash_fwhm_px"].toDouble(t.flashFwhmPx);
@@ -143,14 +144,15 @@ QJsonObject ScenarioFlash::toJson() const
 {
     return {{"id", id}, {"utc_ms", static_cast<double>(utcMs)}, {"lon_deg", lonDeg}, {"lat_deg", latDeg},
         {"strength", strength}, {"frames", frames}, {"hidden_at", QJsonArray::fromStringList(hiddenAt)},
-        {"beside_radii", besideRadii}, {"beside_deg", besideDeg}, {"real", real}};
+        {"beside_radii", besideRadii}, {"beside_deg", besideDeg}, {"fwhm_px", fwhmPx}, {"real", real}};
 }
 
 ScenarioFlash ScenarioFlash::fromJson(const QJsonObject& json)
 {
     return {json["id"].toString(), static_cast<qint64>(json["utc_ms"].toDouble()), json["lon_deg"].toDouble(),
         json["lat_deg"].toDouble(), json["strength"].toDouble(), json["frames"].toInt(),
-        json["hidden_at"].toVariant().toStringList(), json["beside_radii"].toDouble(), json["beside_deg"].toDouble(), json["real"].toBool()};
+        json["hidden_at"].toVariant().toStringList(), json["beside_radii"].toDouble(), json["beside_deg"].toDouble(), json["fwhm_px"].toDouble(),
+        json["real"].toBool()};
 }
 
 std::optional<QPointF> ScenarioFlash::pixelIn(const ScenarioTelescope& telescope, double dx, double dy) const
@@ -162,7 +164,7 @@ std::optional<QPointF> ScenarioFlash::pixelIn(const ScenarioTelescope& telescope
 
 double ScenarioFlash::strengthIn(const ScenarioTelescope& telescope) const
 {
-    const double light = telescope.apertureMm / 200.0, width = telescope.flashFwhmPx / 3.0;
+    const double light = telescope.apertureMm / 200.0, width = widthIn(telescope) / 3.0;
     return strength * light * light / (width * width);
 }
 
@@ -282,7 +284,7 @@ void ScenarioCamera::draw(std::span<uint8_t> pixels)
             spotX = static_cast<int>(std::lround(at->x()));
             spotY = static_cast<int>(std::lround(at->y()));
             if (spotX < 0 || spotY < 0 || spotX >= telescope_.width || spotY >= telescope_.height) continue;
-            const double sigma = kFlashFwhmPx / 2.3548;
+            const double sigma = flash.widthIn(telescope_) / 2.3548;
             const double peak = flash.strengthIn(telescope_) * telescope_.noise;
             for (int y = -kFlashRadius; y <= kFlashRadius; ++y)
                 for (int x = -kFlashRadius; x <= kFlashRadius; ++x)

@@ -121,6 +121,7 @@ QString inWords(Answer answer)
     case Answer::ReportsTooLate: return "Keeps it, too late for the group";
     case Answer::ReportsWithoutClip: return "Reports it, and is killed before the clip is complete";
     case Answer::KeepsAlone: return "Keeps it, no longer in the group";
+    case Answer::FaintSearchOnly: return "Only its faint search finds it, and nobody hears of it";
     }
     return {};
 }
@@ -335,7 +336,10 @@ private:
         // The clips, each with the camera's own frames.
         QHash<QString, QStringList> clipsOf;
         int testClips = 0;
-        const QStringList clips = files(home + "/output", {"*.ser"});
+        // The small recordings of the faint search are only a part of the picture.
+        QStringList clips = files(home + "/output", {"*.ser"}), small;
+        for (const QString& clip : clips) if (clip.contains("/faint/")) small.append(clip);
+        clips.removeIf([&](const QString& clip) { return small.contains(clip); });
         for (const QString& clip : clips)
         {
             SerReader reader;
@@ -406,9 +410,15 @@ private:
             const auto about = [&](bool ok, const QString& what, const QString& found) {
                 fact(ok, telescope.name, planned.flash.id, what, found);
             };
-            const bool keeps = keepsClip(wanted);
+            const bool keeps = keepsClip(wanted) || wanted == Answer::FaintSearchOnly;
             const QStringList saved = clipsOf.value(planned.flash.id);
             about(saved.size() == (keeps ? 1 : 0), keeps ? "One clip" : "No clip", QString("%1 clips").arg(saved.size()));
+            if (wanted == Answer::FaintSearchOnly && !saved.isEmpty())
+            {
+                const QString note = QString::fromUtf8(readFile(QFileInfo(saved[0]).absolutePath() + "/event.txt"));
+                about(note.contains(" kind=faint "), "The clip names the faint search", "no such trigger");
+                about(small.size() >= 1, "The small recording is there as well", "none");
+            }
             if (wanted == Answer::ReportsTooLate)
             {
                 QHash<QString, QString> late;
@@ -467,7 +477,17 @@ private:
             [&](const auto& f) { return beforeItsStart(f, telescope) && keepsClip(answer(f, telescope)); });
         const auto afterRemoval = std::count_if(plan_.flashes.begin(), plan_.flashes.end(),
             [&](const auto& f) { return answer(f, telescope) == Answer::KeepsAlone; });
-        myStation(telescope, static_cast<int>(clips.size() - earlier - afterRemoval));
+        // The group's window does not hear of a clip that only the faint search asked for.
+        const auto faintOnly = std::count_if(clips.begin(), clips.end(), [](const QString& clip) {
+            return readFile(QFileInfo(clip).absolutePath() + "/event.txt").contains("\ngroup: faint ");
+        });
+        const auto alone = std::count_if(plan_.flashes.begin(), plan_.flashes.end(), [&](const auto& f) {
+            return answer(f, telescope) == Answer::FaintSearchOnly && std::none_of(plan_.flashes.begin(), plan_.flashes.end(), [&](const auto& other) {
+                return answer(other, telescope) == Answer::Reports && std::abs(other.flash.utcMs - f.flash.utcMs) < 4000;
+            });
+        });
+        say(faintOnly == alone, QString("%1 clips that only the faint search asked for").arg(alone), QString("%1 clips").arg(faintOnly));
+        myStation(telescope, static_cast<int>(clips.size() - faintOnly - earlier - afterRemoval));
         // Also what a killed program wrote.
         QStringList unreadable;
         for (const QString& path : files(home + "/output", {"*.jsonl"}))
@@ -660,6 +680,7 @@ std::optional<Answer> ScenarioPlan::answer(const PlannedFlash& planned, const Sc
             return telescope.locksCoordinates ? std::nullopt : std::optional(Answer::CancelsNotice);
         return closing && !telescope.locksCoordinates ? Answer::ReportsTooLate : Answer::Reports;
     }
+    if (planned.tier.isEmpty() && telescope.faintClips && seen == FlashVisibility::FoundWhenTold) return Answer::FaintSearchOnly;
     if (planned.tier.isEmpty() || !telescope.locksCoordinates || telescope.role == "compare") return Answer::Silent;
     if (closing) return std::nullopt; // Its check may or may not be in time.
     switch (seen)

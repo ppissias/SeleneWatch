@@ -487,7 +487,9 @@ int play(const std::function<ScenarioPlan(qint64 first)>& night, bool withVisito
 }
 
 // Step 2. A bright flash that all three stations detect, and a faint one that
-// only Volos detects, whose position comes more than ten seconds later.
+// only Volos detects, whose position comes more than ten seconds later. Volos
+// also saves a clip for what its faint search finds (Feature-104): one is open
+// when the bright flash comes, and one stands alone. The group hears of neither.
 int watchWithThreeStations(const QString& folder)
 {
     const QList<ScenarioTelescope> telescopes{
@@ -496,7 +498,8 @@ int watchWithThreeStations(const QString& folder)
         {.name = "Patras-250", .site = "patras", .apertureMm = 250, .width = 1920, .height = 1088, .moonRadiusPx = 960,
             .rotationDeg = 8, .centreX = 1400, .centreY = 525, .noise = 1.3, .seed = 21},
         {.name = "Volos-200", .site = "volos", .apertureMm = 200, .moonRadiusPx = 380, .rotationDeg = -20,
-            .centreX = 300, .centreY = 250, .noise = 1.5, .locksCoordinates = false, .postSeconds = 12, .seed = 22},
+            .centreX = 300, .centreY = 250, .noise = 1.5, .locksCoordinates = false, .threshold = 14, .postSeconds = 12,
+            .faintClips = true, .seed = 22},
         {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
             .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .seed = 23},
     };
@@ -507,8 +510,18 @@ int watchWithThreeStations(const QString& folder)
         const auto at = [&](double lon, double lat) { return std::pair(middle.lon0Deg + lon, middle.lat0Deg + lat); };
         const auto [lonA, latA] = at(-18, 15);
         const auto [lonB, latB] = at(42, -3);
-        return {telescopes, {{{"2", first, lonA, latA, 100, 3}, "confirmed_multi_site"},
-            {{"4", first + 28000, lonB, latB, 36, 3}, "faint_recovery"}}};
+        const auto onlyAtVolos = [&](const char* id, qint64 utcMs, double lon, double lat) {
+            ScenarioFlash flash{QLatin1String(id), utcMs, middle.lon0Deg + lon, middle.lat0Deg + lat, 0, 3, {telescopes[0].name, telescopes[2].name}};
+            flash.fwhmPx = 5.5;
+            // Nine times the noise in this telescope. A spot this wide passes K
+            // on many pixels at once, so Volos's K is well above that.
+            flash.strength = 9 * 5.5 * 5.5 / 9;
+            return PlannedFlash{flash, {}};
+        };
+        return {telescopes, {onlyAtVolos("1 faint", first - 2500, 10, -20),
+            {{"2", first, lonA, latA, 100, 3}, "confirmed_multi_site"},
+            onlyAtVolos("3 faint", first + 15000, 20, 10),
+            {{"4", first + 36000, lonB, latB, 36, 3}, "faint_recovery"}}};
     }, false, folder);
 }
 

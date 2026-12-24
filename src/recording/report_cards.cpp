@@ -136,7 +136,10 @@ QString viewOf(const Clip& clip, qsizetype i, bool movingEvent)
     return movingEvent ? "moving" : "other";
 }
 
-// An event is in every view one of its flash triggers is in.
+bool isFaint(const QString& trigger) { return field(" " + trigger, "kind") == "faint"; }
+
+// An event is in every view one of its flash triggers is in, and in the faint
+// search's when it holds one of its finds (Feature-104).
 void setFlashViews(Event& event, const QList<Clip>& clips)
 {
     const bool moving = event.description.group == ClipGroup::Moving;
@@ -145,8 +148,10 @@ void setFlashViews(Event& event, const QList<Clip>& clips)
         const Clip& clip = clips[static_cast<qsizetype>(c)];
         for (qsizetype i = 0; i < clip.spotLabels.size(); ++i)
             if (const QString view = viewOf(clip, i, moving); !view.isEmpty()) ++event.viewTriggers[view];
+        if (const auto finds = std::count_if(clip.triggers.begin(), clip.triggers.end(), isFaint))
+            event.viewTriggers["faint"] += static_cast<int>(finds);
     }
-    for (const char* view : {"high", "review", "moving", "other"})
+    for (const char* view : {"high", "review", "moving", "other", "faint"})
         if (event.viewTriggers.value(view)) event.flashViews << view;
     if (event.flashViews.isEmpty()) event.flashViews << (moving ? "moving" : "other");
 }
@@ -187,6 +192,45 @@ QStringList verdictLines(const QList<Clip>& clips, const Event& event)
             sheets << QString::number(n) + " " + (n > 1 && tag.endsWith("candidate") ? tag + "s" : tag);
     if (!sheets.isEmpty()) lines << "Flash worksheets: " + sheets.join(" · ");
     return lines;
+}
+
+// The clip's triggers without the finds of the faint search.
+qsizetype triggersOf(const Clip& clip)
+{
+    return clip.triggers.size() - std::count_if(clip.triggers.begin(), clip.triggers.end(), isFaint);
+}
+
+// Feature-104: which event holds each possible faint flash. A clip saved for a
+// find has its number; a clip that had the moment already is named in
+// faint.txt by its first trigger.
+void linkFaintFinds(const QDir& root, Gallery& gallery)
+{
+    QMap<QString, qsizetype> clipOf;
+    for (qsizetype c = 0; c < gallery.clips.size(); ++c)
+        for (const QString& trigger : gallery.clips[c].triggers)
+            if (isFaint(trigger)) clipOf[field(" " + trigger, "faint_id")] = c;
+    QFile list(root.filePath("faint/faint.txt"));
+    if (list.open(QIODevice::ReadOnly | QIODevice::Text))
+        while (!list.atEnd())
+        {
+            const QString line = QString::fromUtf8(list.readLine()).trimmed();
+            if (!line.contains(" clip id=") || field(line, "result") != "held") continue;
+            for (qsizetype c = 0; c < gallery.clips.size(); ++c)
+            {
+                const QString first = " " + gallery.clips[c].triggers.value(0);
+                if (field(first, "trigger_frame_index") == field(line, "clip_frame") && field(first, "trigger_time") == field(line, "clip_time"))
+                    clipOf[field(line, "id")] = c;
+            }
+        }
+    for (auto find = clipOf.cbegin(); find != clipOf.cend(); ++find)
+        for (size_t e = 0; e < gallery.events.size(); ++e)
+        {
+            Event& event = gallery.events[e];
+            if (std::find(event.clips.begin(), event.clips.end(), static_cast<size_t>(find.value())) == event.clips.end()) continue;
+            gallery.faintEvents[find.key()] = e;
+            event.faintIds << find.key();
+            if (event.description.group != ClipGroup::Faint && !event.tags.contains("faint search")) event.tags << "faint search";
+        }
 }
 
 // Feature-92: lines of triggers across the watch. Each trigger on one takes
@@ -604,6 +648,8 @@ QString groupMeaning(ClipGroup group)
         return "The triggers advanced steadily along a straight line: usually an aircraft or a satellite; on the Moon or Sun, anything crossing it.";
     case ClipGroup::Wide:
         return "A large share of the frame brightened or darkened at once: lightning, headlights or a torch, a cloud, a fireball's flare.";
+    case ClipGroup::Faint:
+        return "Found only by the search for possible faint flashes. Most of them are noise until a second telescope confirms one.";
     case ClipGroup::Other:
         break;
     }
@@ -732,6 +778,7 @@ Gallery buildGallery(const QDir& root)
         event.tags.removeDuplicates();
         gallery.events.push_back(std::move(event));
     }
+    linkFaintFinds(root, gallery);
     for (const Event& event : gallery.events) ++gallery.counts[event.description.group];
 
     bool hasShadowsWatch = false, hasFlashWatch = false;
@@ -804,10 +851,11 @@ QString gifSource(const Assets& assets, const Clip& clip)
 constexpr auto kGifButton = "<button class='gifToggle' type='button' aria-pressed='false' "
                             "title='Play the animated preview in place of the overview'>▶ Play GIF</button>";
 
-QString factsHtml(const Gallery& gallery, const Event& event)
+// report: the report's page with the list of possible faint flashes; empty on that page itself.
+QString factsHtml(const Gallery& gallery, const Event& event, const QString& report = {})
 {
     QString out = "<p class='facts'>";
-    if (event.flashViews.isEmpty()) out += badge(event.description.group);
+    if (event.flashViews.isEmpty() || event.description.group == ClipGroup::Faint) out += badge(event.description.group);
     else if (event.flashViews.contains("moving")) out += "<span class='badge moving'>Moving object</span>";
     out += h(event.description.facts) + "</p>";
     for (const QString& line : event.lines) out += "<p class='facts'>Along one line across the watch: " + h(line) + "</p>";
@@ -816,6 +864,13 @@ QString factsHtml(const Gallery& gallery, const Event& event)
         QStringList escaped;
         for (const QString& line : verdicts) escaped << h(line);
         out += "<p class='verdicts'>" + escaped.join("<br>") + "</p>";
+    }
+    if (!event.faintIds.isEmpty())
+    {
+        QStringList links;
+        for (const QString& id : event.faintIds)
+            links << QString(report.isEmpty() ? "<a class='indexJump'" : "<a") + " href='" + h(report) + "#faint-" + h(id) + "'>" + h(id) + "</a>";
+        out += "<p class='facts'>In the list of possible faint flashes: " + links.join(", ") + "</p>";
     }
     return out;
 }
@@ -874,11 +929,20 @@ QString plural(qsizetype n, const QString& one, const QString& many) { return QS
 QString triggerSummary(const Assets& assets, const Clip& clip)
 {
     if (clip.triggers.isEmpty()) return {};
-    double strongest = 0;
-    for (const QString& t : clip.triggers) strongest = std::max(strongest, field(" " + t, "peak_sigma").toDouble());
-    QString text = plural(clip.triggers.size(), "trigger", "triggers") + " on "
-        + plural(triggersByFrame(clip).size(), "frame", "frames");
-    if (strongest > 0) text += " · strongest " + QString::number(strongest, 'f', 1) + " σ";
+    double strongest = 0, bestScore = 0;
+    QSet<QString> frames;
+    for (const QString& t : clip.triggers)
+    {
+        strongest = std::max(strongest, field(" " + t, "peak_sigma").toDouble());
+        bestScore = std::max(bestScore, field(" " + t, "faint_score").toDouble());
+        if (!isFaint(t)) frames.insert(field(" " + t, "trigger_frame_index"));
+    }
+    QStringList parts;
+    const qsizetype triggers = triggersOf(clip), finds = clip.triggers.size() - triggers;
+    if (triggers) parts << plural(triggers, "trigger", "triggers") + " on " + plural(frames.size(), "frame", "frames");
+    if (strongest > 0) parts << "strongest " + QString::number(strongest, 'f', 1) + " σ";
+    if (finds) parts << plural(finds, "find", "finds") + " of the faint search, score " + QString::number(bestScore, 'f', 1);
+    QString text = parts.join(" · ");
     const qsizetype sheets = clipSheetNames(QDir(QDir(assets.watchRoot).filePath(clip.path))).size();
     if (sheets) text += " · " + plural(sheets, "flash worksheet", "flash worksheets");
     return text;
@@ -905,6 +969,10 @@ QString triggerText(const Clip& clip, qsizetype i)
     out += h(field(line, "trigger_time"));
     if (const auto offset = field(line, "relative_s"); !offset.isEmpty()) out += h(" (+" + offset + " s)");
     if (field(line, "timing_estimated") == "yes") out += " (estimated)";
+    if (isFaint(clip.triggers[i]))
+        return out + " · found by the faint search · score " + h(field(line, "faint_score")) + " · " + h(field(line, "faint_height_adu"))
+            + " ADU above a background of " + h(field(line, "faint_background_adu")) + " · " + h(field(line, "faint_width_px"))
+            + " px wide at " + h(field(line, "peak")) + (field(line, "faint_frames_summed") == "3" ? " · seen only in the sum of three frames" : "");
     out += " · " + h(field(line, "kind"));
     if (const QString fall = field(line, "fall_adu"); !fall.isEmpty())
         out += " · fall " + QString::number(fall.toDouble(), 'f', 1) + " ADU";
@@ -1077,10 +1145,16 @@ void writeClipSections(QTextStream& out, const Assets& assets, const Clip& clip,
                 out << "<a href=\"" << h(assets.fileHref(comparison)) << "\" target=\"_blank\" rel=\"noopener\" title=\"Open frame "
                     << h(frame) << " full size\"><img loading='lazy' alt='Before, during and after frame " << h(frame)
                     << "' src=\"" << h(assets.fileHref(comparison)) << "\"></a>";
+            const auto finds = std::count_if(members.begin(), members.end(), [&](qsizetype i) { return isFaint(clip.triggers[i]); });
+            QStringList counts;
+            if (members.size() > finds) counts << plural(members.size() - finds, "trigger", "triggers");
+            if (finds) counts << plural(finds, "faint find", "faint finds");
             out << "<div class='fcap'>Frame " << h(frame.isEmpty() ? QStringLiteral("unknown") : frame) << " · "
-                << plural(members.size(), "trigger", "triggers") << "</div></div><div class='trigs'>";
+                << counts.join(", ") << "</div></div><div class='trigs'>";
             for (const qsizetype i : members)
-                out << "<div class='trig'><div class='tnum'>Trigger " << (i + 1) << "</div><div class='ttext'>"
+                out << "<div class='trig'><div class='tnum'>" << (isFaint(clip.triggers[i])
+                        ? "Faint find " + field(" " + clip.triggers[i], "faint_id") : "Trigger " + QString::number(i + 1))
+                    << "</div><div class='ttext'>"
                     << triggerText(clip, i) << "</div>" << worksheetPanel(assets, clip, i) << "</div>";
             out << "</div></div>";
         }
@@ -1179,7 +1253,7 @@ std::vector<GalleryBlock> galleryBlocks(const Gallery& gallery)
     std::vector<std::optional<ClipGroup>> groups;
     if (gallery.flashReport) groups.push_back(std::nullopt);
     else
-        for (ClipGroup group : {ClipGroup::Brief, ClipGroup::Wide, ClipGroup::Other, ClipGroup::Moving})
+        for (ClipGroup group : {ClipGroup::Brief, ClipGroup::Wide, ClipGroup::Other, ClipGroup::Moving, ClipGroup::Faint})
             if (gallery.counts.value(group)) groups.push_back(group);
     std::vector<GalleryBlock> blocks;
     for (const auto& group : groups)
@@ -1201,7 +1275,8 @@ std::vector<GalleryBlock> galleryBlocks(const Gallery& gallery)
     return blocks;
 }
 
-QString eventPageHtml(const Assets& assets, const Gallery& gallery, size_t e, const QString& nav, const QString& keys)
+QString eventPageHtml(const Assets& assets, const Gallery& gallery, size_t e, const QString& report, const QString& nav,
+    const QString& keys)
 {
     const Event& event = gallery.events[e];
     const Clip& first = clipAt(gallery, event.clips.front());
@@ -1213,7 +1288,7 @@ QString eventPageHtml(const Assets& assets, const Gallery& gallery, size_t e, co
         << "<title>" << h(titleOf(first)) << " · event</title><style>" << QString::fromUtf8(reportBaseCss)
         << QString::fromUtf8(reportNightlyCss) << "</style><main class='eventPage'>" << nav << "<div class='evhead'>"
         << overviewHtml(assets, shown, false) << gif << "<div class='info'><div class='row'><h1 class='evtitle'>"
-        << h(titleOf(first)) << "</h1>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(gallery, event) << tagsHtml(event)
+        << h(titleOf(first)) << "</h1>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(gallery, event, report) << tagsHtml(event)
         << "<p class='evline'>" << h(eventLine(assets, gallery, event)) << "</p>"
         << (event.clips.size() == 1 ? quickLinks(assets, first) : QString()) << "</div></div>";
     const QString motion = motionSection(gallery, event);
@@ -1259,9 +1334,9 @@ void writeFindingsIndex(QTextStream& out, const Assets& assets, const Gallery& g
         for (size_t c : event.clips)
         {
             const Clip& clip = clipAt(gallery, c);
+            triggers += triggersOf(clip);
             for (const QString& trigger : clip.triggers)
             {
-                ++triggers;
                 const QString line = " " + trigger;
                 strongest = std::max(strongest, field(line, "peak_sigma").toDouble());
                 pixels = std::max(pixels, field(line, "bright_pixel_count").toInt());
@@ -1363,7 +1438,7 @@ bool writeEventPages(const Assets& assets, const Gallery& gallery, QString& erro
             + (next.isEmpty() ? QString() : "if(e.key==='ArrowRight')location.href='" + next + "';") + "});";
         const QString name = pageFileName(order[k]);
         QSaveFile file(pages.filePath(name));
-        const QByteArray bytes = eventPageHtml(local, gallery, order[k], nav, keys).toUtf8();
+        const QByteArray bytes = eventPageHtml(local, gallery, order[k], back, nav, keys).toUtf8();
         if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
         {
             error = "Could not save " + QDir::toNativeSeparators(file.fileName()) + ": " + file.errorString();

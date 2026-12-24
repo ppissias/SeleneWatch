@@ -488,6 +488,7 @@ QString groupName(ClipGroup group)
     case ClipGroup::Brief: return "brief";
     case ClipGroup::Moving: return "moving";
     case ClipGroup::Wide: return "wide";
+    case ClipGroup::Faint: return "faint";
     case ClipGroup::Other: break;
     }
     return "other";
@@ -495,6 +496,7 @@ QString groupName(ClipGroup group)
 
 QString groupTitle(ClipGroup group)
 {
+    if (group == ClipGroup::Faint) return "Faint search";
     QString name = groupName(group);
     name[0] = name[0].toUpper();
     return name;
@@ -535,12 +537,13 @@ std::optional<SkyMotion> skyMotion(const std::vector<PatchPoint>& patches)
 ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const std::optional<ActivityRun>& run,
     std::optional<double> arcsecPerPixel, TrackRules rules, const std::optional<std::vector<PatchPoint>>& patchRecords)
 {
-    std::vector<const TriggerPoint*> automatic, patches;
+    std::vector<const TriggerPoint*> automatic, patches, finds;
     bool manual = false, wideRise = false, wideFall = false, allFalls = true;
     double share = 0, strongest = 0;
     for (const TriggerPoint& trigger : triggers)
     {
         if (trigger.change == TriggerPoint::Change::Manual) { manual = true; continue; }
+        if (trigger.change == TriggerPoint::Change::Faint) { finds.push_back(&trigger); continue; }
         automatic.push_back(&trigger);
         if (isWide(trigger))
         {
@@ -552,6 +555,13 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
         patches.push_back(&trigger);
         allFalls = allFalls && trigger.change == TriggerPoint::Change::Fall;
         strongest = std::max(strongest, trigger.sigma);
+    }
+    if (automatic.empty() && !finds.empty())
+    {
+        QStringList places;
+        for (const TriggerPoint* find : finds) places << pointText(find->peak);
+        return {ClipGroup::Faint, (finds.size() == 1 ? QString("a possible faint flash at ") : QString("%1 possible faint flashes, at ").arg(finds.size()))
+            + places.join(", ") + ", found only by the faint search"};
     }
     const QString strongestText = strongest > 0 ? QString(", strongest %1 σ").arg(strongest, 0, 'f', 1) : QString();
     const bool darkening = !patches.empty() && allFalls;
@@ -700,6 +710,8 @@ ClipDescription describeClip(const std::vector<TriggerPoint>& triggers, const st
 std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& clips)
 {
     std::vector<std::vector<size_t>> events;
+    // The event that the next clip may continue, and its triggers.
+    size_t last = 0;
     std::vector<TriggerPoint> current;
     const auto earliest = [](const std::vector<TriggerPoint>& triggers) {
         return std::min_element(triggers.begin(), triggers.end(),
@@ -709,16 +721,26 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
         return std::max_element(triggers.begin(), triggers.end(),
             [](const TriggerPoint& a, const TriggerPoint& b) { return a.time < b.time; })->time;
     };
-    for (size_t i = 0; i < clips.size(); ++i)
+    // The finds of the faint search do not decide which clips belong together,
+    // and a clip with nothing else stands between two others without parting them.
+    std::vector<ClipSpan> spans = clips;
+    for (ClipSpan& span : spans)
+        std::erase_if(span.triggers, [](const TriggerPoint& t) { return t.change == TriggerPoint::Change::Faint; });
+    for (size_t i = 0; i < spans.size(); ++i)
     {
-        const ClipSpan& clip = clips[i];
+        const ClipSpan& clip = spans[i];
+        if (clip.triggers.empty() && !clips[i].triggers.empty())
+        {
+            events.push_back({i});
+            continue;
+        }
         const TrackRules rules = clip.rules;
         const bool lunar = rules == TrackRules::Moon;
         bool join = false;
         if (!events.empty() && !clip.triggers.empty() && !current.empty())
         {
             const auto start = earliest(clip.triggers);
-            const ClipSpan& previous = clips[events.back().back()];
+            const ClipSpan& previous = spans[events[last].back()];
             const double sinceLast = secondsOf(start - latest(current));
             if (previous.cut && previous.end && std::abs(secondsOf(start - *previous.end)) <= kContinuationSeconds)
                 join = true;
@@ -768,11 +790,12 @@ std::vector<std::vector<size_t>> clipsIntoEvents(const std::vector<ClipSpan>& cl
         }
         if (join)
         {
-            events.back().push_back(i);
+            events[last].push_back(i);
             current.insert(current.end(), clip.triggers.begin(), clip.triggers.end());
         }
         else
         {
+            last = events.size();
             events.push_back({i});
             current = clip.triggers;
         }

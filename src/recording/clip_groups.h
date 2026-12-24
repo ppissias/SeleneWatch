@@ -9,7 +9,7 @@
 #include <optional>
 #include <vector>
 
-// Feature-46: what a clip shows, in one of four groups decided only by what
+// Feature-46: what a clip shows, in one of five groups decided only by what
 // was measured, never by what it might have been.
 //
 //  - Moving: three or more triggers, on three or more frames, advance
@@ -34,6 +34,9 @@
 //  - Wide: a large share of the frame brightened or darkened at once.
 //    Lightning, headlights or a torch, a cloud, a fireball's flare.
 //  - Other: the rest, described by what was measured.
+//  - Faint: only the faint search found something (Feature-104). Its finds are
+//    no triggers: they never make a track, join clips or change the group of
+//    a clip that the live detection triggered.
 //
 // A clip's group is written into event.txt and onto its overview when the
 // clip is saved. The nightly report groups each clip again from event.txt
@@ -46,7 +49,7 @@
 //
 // Times are the frames' source times. Positions are frame pixels.
 
-enum class ClipGroup { Brief, Moving, Wide, Other };
+enum class ClipGroup { Brief, Moving, Wide, Other, Faint };
 
 // Which rules make a track. Sky: Feature-46's, which link a satellite or an
 // aircraft across clips. Moon: also Feature-79's, because shimmer at the
@@ -58,7 +61,7 @@ enum class TrackRules { Sky, Moon };
 // One trigger, as event.txt records it.
 struct TriggerPoint
 {
-    enum class Change { Rise, Fall, WideRise, WideFall, Manual };
+    enum class Change { Rise, Fall, WideRise, WideFall, Manual, Faint };
     Change change{Change::Rise};
     std::chrono::system_clock::time_point time;
     uint64_t frameIndex{0};
@@ -140,7 +143,7 @@ struct ClipDescription
     }
 };
 
-// "brief", "moving", "wide" or "other".
+// "brief", "moving", "wide", "other" or "faint".
 [[nodiscard]] QString groupName(ClipGroup group);
 // "Brief", ...: the name as a heading.
 [[nodiscard]] QString groupTitle(ClipGroup group);

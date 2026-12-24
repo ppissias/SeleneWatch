@@ -1372,8 +1372,14 @@ void UiTest::theFaintSearchWritesItsListWhileMonitoring()
     QVERIFY(!faint->isVisibleTo(panel));
     chooseWatch(window, Watch::MoonFlashes);
     QVERIFY(faint->isVisibleTo(panel) && !faint->isChecked());
+    // Feature-104: a clip of each needs the search, and starts off too.
+    auto* clips = panel->findChild<QCheckBox*>("faintClips");
+    QVERIFY(clips && clips->isVisibleTo(panel) && !clips->isChecked() && !clips->isEnabled());
     faint->setChecked(true);
     QVERIFY(QSettings().value("moon/faintSearch").toBool());
+    QVERIFY(clips->isEnabled() && !clips->isChecked());
+    clips->setChecked(true);
+    QVERIFY(QSettings().value("moon/faintClips").toBool());
 
     window.findChild<QPushButton*>("startButton")->click();
     auto* monitoring = window.findChild<QPushButton*>("monitoringButton");
@@ -1381,16 +1387,17 @@ void UiTest::theFaintSearchWritesItsListWhileMonitoring()
     monitoring->click();
     auto* mode = window.findChild<QLabel*>("captureModeLabel");
     // Set before Monitoring starts.
-    QTRY_VERIFY_WITH_TIMEOUT(mode->text().contains("MONITORING") && !faint->isEnabled(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(mode->text().contains("MONITORING") && !faint->isEnabled() && !clips->isEnabled(), 5000);
     QTest::qWait(2500);
     monitoring->click();
-    QTRY_VERIFY_WITH_TIMEOUT(!mode->text().contains("MONITORING") && faint->isEnabled(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!mode->text().contains("MONITORING") && faint->isEnabled() && clips->isEnabled(), 5000);
     window.findChild<QPushButton*>("stopButton")->click();
 
     const QString watch = latestWatch(eventsFolder(directory.path(), Target::Moon));
     QVERIFY(text(watch + "/session.txt").contains(" faint_search_start"));
     const QString list = watch + "/faint/faint.txt";
     QTRY_VERIFY_WITH_TIMEOUT(text(list).contains(" end searched_frames="), 10000);
+    QVERIFY(text(list).contains("most_clips: "));
 }
 
 // The disk reserve stops clips, recordings and time-lapses before the drive

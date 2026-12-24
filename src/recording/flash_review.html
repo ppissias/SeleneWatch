@@ -253,9 +253,10 @@ let headline=data.trigger_utc?data.trigger_utc.replace("T"," ").replace(/Z$/," U
 if(data.trigger_relative_s) headline+=" · +"+data.trigger_relative_s+" s";
 if(data.trigger_timing_estimated) headline+=" (estimated)";
 text("headline",headline+(data.test_data?" · TEST DATA":""));
-text("identity","Candidate "+data.candidate_id+" · Clip "+data.clip+" · "+(data.site||"Site unrecorded"));
+text("identity",(data.faint_score!=null?"Found by the faint search, score "+fmt(data.faint_score,1)+". Most such finds are noise until a second telescope confirms one. · ":"")+
+    "Candidate "+data.candidate_id+" · Clip "+data.clip+" · "+(data.site||"Site unrecorded"));
 text("caption","Trigger frame "+data.trigger_frame+" at native pixel ("+data.x+", "+data.y+"), origin top left. Yellow marks the "+
-    data.aperture_radius_px+" px aperture; dashed cyan marks the "+data.annulus_inner_px+"–"+data.annulus_outer_px+" px background annulus. Detector onset frame "+data.onset_frame+".");
+    data.aperture_radius_px+" px aperture; dashed cyan marks the "+data.annulus_inner_px+"–"+data.annulus_outer_px+" px background annulus."+(data.faint_score!=null?"":" Detector onset frame "+data.onset_frame+"."));
 if(!byId("image").getAttribute("src").split(",")[1]) byId("image").hidden=true;
 
 // SeleneWatch works out the light curve and its headline numbers when it

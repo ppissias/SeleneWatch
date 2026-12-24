@@ -11,8 +11,37 @@
 #include <optional>
 #include <vector>
 
-// How a trigger entered the clip, through detection or the observer's Save now request.
-enum class TriggerKind { Automatic, Manual };
+// How a trigger entered the clip: through detection, the observer's Save now
+// request, or the faint search (Feature-104).
+enum class TriggerKind { Automatic, Manual, Faint };
+
+// Feature-104: a possible faint flash that asks for a whole clip, as the
+// search measured it. id is its number in the watch's faint.txt. The search
+// decides after the flash, so its frame lies some frames back.
+struct FaintFind
+{
+    int id{0};
+    uint64_t frameIndex{0};
+    std::chrono::system_clock::time_point timestamp{};
+    int x{0}, y{0};
+    double score{0};
+    int framesSummed{1};
+    double heightAdu{0}, backgroundAdu{0}, widthPixels{0};
+};
+
+// Feature-104: what became of that request.
+struct FaintClipAnswer
+{
+    // Own: a clip was begun for it. Joined: it was added to the clip open then.
+    // Held: another clip has the moment, because the live detection caught the
+    // same flash, or the clip had just ended. Gone: its frame is no longer in memory.
+    enum class Result { Own, Joined, Held, Gone };
+    Result result{Result::Gone};
+    // The first trigger of the clip that holds it, which names that clip.
+    uint64_t clipFrame{0};
+    std::chrono::system_clock::time_point clipTime{};
+    bool clipTimeKnown{true};
+};
 
 // One candidate inside a clip.
 struct ClipTrigger
@@ -70,6 +99,7 @@ struct ClipTrigger
     uint32_t track{0}; // Links a continuation to its patches even without the preceding frame.
     uint64_t momentFrame{0}; // FlashMoment::frame, for a real flash.
     int sensorDx{0}, sensorDy{0};
+    FaintFind faint; // Of a trigger of kind Faint. Its peak and box are the spot's place and width.
 };
 
 // A patch or large change in the clip that reached the release limit and
@@ -162,3 +192,7 @@ struct EventClip
     // Zero for a clip that did not come from the live detector.
     uint64_t number{0};
 };
+
+// Feature-104: only the faint search asked for this clip, neither the live
+// detection nor the observer. Such a clip says nothing to a group.
+[[nodiscard]] bool fromFaintSearchOnly(const EventClip& clip);

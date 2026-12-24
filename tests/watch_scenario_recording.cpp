@@ -90,7 +90,7 @@ QString makeRecording(const RealClip& clip, const ScenarioTelescope& telescope, 
             const auto at = flash.pixelIn(telescope);
             if (!at) return "Flash " + flash.id + " is on the far side of the Moon";
             changed = *frame;
-            drawFlash(changed, *at, flash.strengthIn(telescope) * telescope.noise, telescope.flashFwhmPx);
+            drawFlash(changed, *at, flash.strengthIn(telescope) * telescope.noise, flash.widthIn(telescope));
             frame = &changed;
             break;
         }

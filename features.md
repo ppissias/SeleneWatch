@@ -13,7 +13,6 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, off by default: Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
 | Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Proposal: a prompt, commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
-| Future enhancements | [Feature-104 — A clip for each possible faint flash](#feature-104--a-clip-for-each-possible-faint-flash) | Proposal: an option that saves a whole clip for each find of the faint search, not only a small square around it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1078,7 +1077,7 @@ On the 167 clips of two real watches (19 minutes), 2 possible finds were left, b
 
 - A whole night at the telescope with the search on: false finds per hour, skipped frames, and whether the live detection's time stays the same.
 - The candidates in Watch together (see above).
-- An option to save a whole clip for each find: [Feature-104](#feature-104--a-clip-for-each-possible-faint-flash).
+- The option to save a whole clip for each find is built: [Feature-104](implemented%20features.md#feature-104--a-clip-for-each-possible-faint-flash).
 
 ## Feature-101 — A Python client for group watches
 
@@ -1305,55 +1304,6 @@ An AI inside SeleneWatch, a chat window, commands that start or steer a watch, d
 - **Use these settings** fills in every value, and starts and saves nothing.
 - **With a real agent.** Given only the copied prompt, an agent answers these questions on the two sessions of 16 December: suggest a sharpening in at most three rounds, pick the three best candidates of the night with reasons, and explain the hour with the most triggers. The maintainer judges whether it was more useful than the agent alone. Any place where the agent had to write its own program is a gap in the commands and is listed.
 
-## Feature-104 — A clip for each possible faint flash
-
-*Asked for by the maintainer on 24 December 2026: an option to save clips with the [search for faint flashes](#feature-100--a-search-for-faint-flashes). Specification only. No code has been changed.*
-
-### What is saved today
-
-Each possible faint flash already has a line in `faint.txt`, a picture of seven frames, and a small SER with the unchanged samples: a square of 96 × 96 px around the place, about half a second before and a good second after (at 30 frames a second). That is enough to look at the spot itself. It is not enough for the rest:
-
-- the place on the Moon, which is worked out from the whole picture and is needed to compare with a second telescope
-- an event page with the light curve, the evidence and the viewer, as every other flash has
-- what else happened in the picture at that moment, for example a satellite, or several particle hits at once
-- a file that can be sent to others for their own check
-
-### The option
-
-**Also save a clip of each (experimental)**, under **List possible faint flashes in the report (experimental)**. Off by default, and only available when the search is on. The list, the pictures and the small SERs stay as they are.
-
-- **A normal clip.** The search decides about 1.3 s after the light is gone (40 frames at 30 a second). The flash is then still in the **Pre-event history** in memory, normally 5 s. The clip starts with that history and ends after the **Quiet tail**, as with **Save now**. No picture is copied for it.
-- **Its own kind.** The clip is marked as found by the faint search, with its place, score, height and width. In the report it is an event named **Faint search**, with a filter of its own. It is not counted as a trigger. The list of possible faint flashes and the event link to each other.
-- **The same page as other flashes:** light curve, frames around it, and the place on the Moon.
-- **No second clip.** When the live detection has already saved that moment, the find links to that clip.
-- **Not twice at the same place.** A spot that comes back is most likely flickering ground. The first one is saved before that is known; later ones get only the small SER.
-- **Nothing is sent.** No early notice, no report to a group and no entry under **My Evidence**. That stays as decided for Feature-100.
-
-### How much disk
-
-A clip takes about 300 MB with the maintainer's camera (1280 × 960, 8 bits, 30 frames a second, 8 s). Two finds in 19 minutes of film can mean anything from 1 to 23 in an hour, so about 0.3 to 7 GB an hour. For comparison, the live detection saved 111 clips, 33 GB, in the 2.6 hours of 16 December.
-
-A watch saves at most 30 such clips (about 9 GB), and none once the **Disk reserve** is reached. After that, finds are still listed with their small SERs, and the report says that the limit was met.
-
-### When there is no clip
-
-The find keeps its small SER, and the report gives the reason: the limit or the disk reserve, or the flash had already left the history. The last happens when the history is set very short, and with slow cameras: 40 frames take 5 s at 8 frames a second.
-
-### Feature-104 questions for the maintainer
-
-| Question | Recommendation |
-| --- | --- |
-| 1. At most 30 clips in a watch? | Yes, as a fixed number at first. The first whole night with the search on shows whether it fits. |
-| 2. Should the group see these clips? | No, as decided for Feature-100. The next step there is to compare the faint finds of two stations, and it can use the place on the Moon from this feature. |
-
-### Feature-104 acceptance
-
-- A recording with a drawn flash too faint for the live detection: with the option on, one whole-picture clip with the flash inside, marked as found by the faint search, with its page and its place on the Moon. With it off, everything is as today.
-- A flash that both searches find has one clip. Three finds at one place have one clip.
-- The live detection's triggers are the same with the option on and off. A bright flash while such a clip is open is reported to the group as usual, and the faint find is not.
-- The limit, the disk reserve, a short history and a slow camera each give the small SER and a reason.
-- At the telescope: a whole watch with the option on. How many clips, how much disk, and no frames lost because of it.
-
 ## Ideas not yet proposed
 
 Work that earlier features set aside. None is designed yet; each would become a numbered feature when the observer asks for it or the data shows the need.
@@ -1392,7 +1342,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Moon, earthshine | Feature-5 | Auto-stretch shows earthshine detail on a 16-bit recording. |
 | Moon, earthshine | Feature-8, Feature-50 | Check guiding drift against `guiding.txt` and the mount's actual movement. If the lock score decays, check whether the template refresh preserves the measured drift. |
 | Moon, any phase | Feature-10 | An hour on the Moon with each camera: frame rate, drops, detector cost, candidates and write rate. |
-| Moon, dark side lit by the Earth | Feature-100 | A whole Flashes watch with **List possible faint flashes in the report (experimental)** on: how many false finds in an hour, and how many frames were skipped (both are in the report). |
+| Moon, dark side lit by the Earth | Feature-100, Feature-104 | A whole Flashes watch with **List possible faint flashes in the report (experimental)** and **Also save a clip of each (experimental)** on: how many false finds in an hour, how many frames were skipped, how many clips were saved, and whether the camera lost frames (all are in the report). Also how much disk the clips took. |
 | Moon, sunlit | Feature-99 | The report of a Moon time-lapse from another night and telescope, best with the whole disk in the picture and the Moon low at one end: does the measured change fit the calculated one, and does the scale fit the optics? |
 | Moon, sunlit | Feature-85 | A whole **Shadows / crossings** watch with **Enhanced shadow detection** and **Filter out lunar edge artifacts** on: how many false triggers in an hour, and whether a predicted ISS or satellite crossing is found. |
 | Moon, sunlit | Feature-96 | A Moon time-lapse with **Align tiles in each burst** on and, if the disk allows, **Also save raw SER bursts**: rebuild it with one shift per frame and compare. Then decide whether tiles are on by default for the Moon. Try exclusion zones and points placed by hand on a creeping shadow. |

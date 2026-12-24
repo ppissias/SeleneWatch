@@ -132,6 +132,25 @@ QString detectorModelFields(const DetectionSettings& settings)
     return text;
 }
 
+// How the trigger's frame lay on the reference picture.
+QString stabilizationFields(const ClipTrigger& trigger)
+{
+    if (!trigger.settings.stabilizeDetection && !trigger.settings.compensateStarDrift
+        && trigger.stabilizationState == StabilizationState::Off)
+        return {};
+    return QString(" stabilization_state=%1 stabilization_method=%2 shift=(%3,%4) shift_step=(%5,%6)")
+        .arg(stabilizationStateName(trigger.stabilizationState), stabilizationMethodName(trigger.stabilizationMethod))
+        .arg(trigger.stabilizationDx, 0, 'f', 3).arg(trigger.stabilizationDy, 0, 'f', 3)
+        .arg(trigger.stabilizationStepDx, 0, 'f', 3).arg(trigger.stabilizationStepDy, 0, 'f', 3);
+}
+
+QString sensorOffsetField(const ClipTrigger& trigger)
+{
+    if (!trigger.sensorDx && !trigger.sensorDy && !trigger.settings.stabilizeDetection && !trigger.settings.compensateStarDrift)
+        return {};
+    return QString(" sensor_offset=(%1,%2)").arg(trigger.sensorDx).arg(trigger.sensorDy);
+}
+
 QString triggerFields(const ClipTrigger& trigger)
 {
     QString text = QString("onset_frame_index=%1 trigger_frame_index=%2")
@@ -144,6 +163,17 @@ QString triggerFields(const ClipTrigger& trigger)
             text += " requested_source_relative_s=" + sourceOffsetText(trigger.requestSourceTime);
         text += QString(" detection_sigma=%1 detection_min_pixels=%2 detection_max_pixels=%3 detection_one_frame=%4")
             .arg(trigger.settings.sigma,0,'g',17).arg(trigger.settings.minPixels).arg(trigger.settings.maxPixels).arg(trigger.settings.oneFrame?"yes":"no");
+    }
+    else if (trigger.kind == TriggerKind::Faint)
+    {
+        // Feature-104: the values of the find's line in faint/faint.txt.
+        const FaintFind& f = trigger.faint;
+        text += QString(" kind=faint faint_id=%1 faint_score=%2 faint_frames_summed=%3 faint_height_adu=%4 faint_background_adu=%5"
+                " faint_width_px=%6").arg(f.id, 3, 10, QChar('0')).arg(f.score, 0, 'f', 1).arg(f.framesSummed)
+            .arg(f.heightAdu, 0, 'f', 1).arg(f.backgroundAdu, 0, 'f', 1).arg(f.widthPixels, 0, 'f', 1);
+        text += QString(" peak=(%1,%2) box=(%3,%4,%5,%6)").arg(trigger.peakX).arg(trigger.peakY)
+            .arg(trigger.boxX).arg(trigger.boxY).arg(trigger.boxWidth).arg(trigger.boxHeight);
+        text += stabilizationFields(trigger) + sensorOffsetField(trigger);
     }
     else
     {
@@ -168,12 +198,7 @@ QString triggerFields(const ClipTrigger& trigger)
         }
         text += QString(" active_patches=%1 protected_pixels=%2 learning_frames=%3 longest_active_seconds=%4")
             .arg(trigger.activePatches).arg(trigger.protectedPixels).arg(trigger.learningFrames).arg(trigger.longestActiveSeconds,0,'g',17);
-        if (trigger.settings.stabilizeDetection || trigger.settings.compensateStarDrift
-            || trigger.stabilizationState != StabilizationState::Off)
-            text += QString(" stabilization_state=%1 stabilization_method=%2 shift=(%3,%4) shift_step=(%5,%6)")
-                .arg(stabilizationStateName(trigger.stabilizationState), stabilizationMethodName(trigger.stabilizationMethod))
-                .arg(trigger.stabilizationDx, 0, 'f', 3).arg(trigger.stabilizationDy, 0, 'f', 3)
-                .arg(trigger.stabilizationStepDx, 0, 'f', 3).arg(trigger.stabilizationStepDy, 0, 'f', 3);
+        text += stabilizationFields(trigger);
         if (trigger.settings.compensateStarDrift
             && (trigger.stabilizationState == StabilizationState::Locked || trigger.stabilizationState == StabilizationState::GraceHold))
             text += QString(" star_drift_px_s=%1").arg(trigger.starDriftSpeed, 0, 'f', 3);
@@ -195,8 +220,7 @@ QString triggerFields(const ClipTrigger& trigger)
             if (trigger.flash.unsupported) text += " flash_fit_unsupported=yes";
         }
         if (trigger.track) text += QString(" patch_track=%1").arg(trigger.track);
-        if (trigger.sensorDx || trigger.sensorDy || trigger.settings.stabilizeDetection || trigger.settings.compensateStarDrift)
-            text += QString(" sensor_offset=(%1,%2)").arg(trigger.sensorDx).arg(trigger.sensorDy);
+        text += sensorOffsetField(trigger);
         if (trigger.freshReference) text += " fresh_reference=yes";
         if (trigger.limbMotion) text += " limb_motion=yes";
         if (trigger.groundMotion) text += " ground_motion=yes";
@@ -227,13 +251,20 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
 {
     const ClipTrigger& first = clip.triggers.front();
     const auto isLarge = [](const ClipTrigger& t) {
-        return t.kind != TriggerKind::Manual && (t.change == ChangeKind::LargeRise || t.change == ChangeKind::LargeFall);
+        return t.kind == TriggerKind::Automatic && (t.change == ChangeKind::LargeRise || t.change == ChangeKind::LargeFall);
     };
+    // The strongest of the live detection. Without one, the best find of the faint search.
     const ClipTrigger* featured = &first;
     for (const ClipTrigger& trigger : clip.triggers)
     {
         if (trigger.kind == TriggerKind::Manual) continue;
-        if (featured->kind == TriggerKind::Manual) { featured = &trigger; continue; }
+        if (trigger.kind == TriggerKind::Faint)
+        {
+            if (featured->kind == TriggerKind::Manual
+                || (featured->kind == TriggerKind::Faint && trigger.faint.score > featured->faint.score)) featured = &trigger;
+            continue;
+        }
+        if (featured->kind != TriggerKind::Automatic) { featured = &trigger; continue; }
         if (isLarge(trigger))
         {
             if (!isLarge(*featured) || trigger.share > featured->share) featured = &trigger;
@@ -247,8 +278,8 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
 
     QStringList lines;
     const bool manual = featured->kind == TriggerKind::Manual;
-    const bool large = isLarge(*featured);
-    const QString kind = manual ? "Save now"
+    const bool large = isLarge(*featured), faint = featured->kind == TriggerKind::Faint;
+    const QString kind = manual ? "Save now" : faint ? "found by the faint search"
         : featured->change == ChangeKind::LargeRise ? "large brightening"
         : featured->change == ChangeKind::LargeFall ? "large darkening"
         : featured->change == ChangeKind::Fall ? "darkening" : "automatic trigger";
@@ -261,13 +292,22 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
         .arg(kind, targetLabel);
     if (featured->motionOnly) heading += " · enhanced shadow (motion)";
     if (first.fallbackTiming) heading += " · timing estimated";
-    if (clip.triggers.size() > 1) heading += QString(" · %1 triggers").arg(clip.triggers.size());
+    const auto finds = std::count_if(clip.triggers.begin(), clip.triggers.end(),
+        [](const ClipTrigger& t) { return t.kind == TriggerKind::Faint; });
+    if (const auto others = static_cast<std::ptrdiff_t>(clip.triggers.size()) - finds; others > 1)
+        heading += QString(" · %1 triggers").arg(others);
+    if (finds > (faint ? 1 : 0)) heading += QString(" · %1 of the faint search").arg(finds);
     if (first.continuesPreviousClip) heading += " · continues the previous clip";
     lines << heading;
     const QString frameSuffix = clip.triggers.size() > 1 && featured->triggerFrameIndex != first.triggerFrameIndex
         ? QString(" (frame %1)").arg(featured->triggerFrameIndex) : QString();
     if (manual)
         lines << QString("Requested at %1 · K %2").arg(captionTime(featured->requestedAt)).arg(featured->settings.sigma, 0, 'g', 4);
+    else if (faint)
+        lines << QString("Score %1 · %2 ADU above a background of %3 · %4 px wide at (%5, %6)%7")
+            .arg(featured->faint.score, 0, 'f', 1).arg(featured->faint.heightAdu, 0, 'f', 1)
+            .arg(featured->faint.backgroundAdu, 0, 'f', 1).arg(featured->faint.widthPixels, 0, 'f', 1)
+            .arg(featured->peakX).arg(featured->peakY).arg(frameSuffix);
     else if (large)
         lines << QString("%1% of the frame at K at once, median difference %2 ADU%3 · K %4")
             .arg(100 * featured->share, 0, 'f', 1).arg(featured->medianDifferenceAdu, 0, 'f', 1).arg(frameSuffix)
@@ -290,9 +330,10 @@ QStringList overviewCaption(const EventClip& clip, bool duringCorrection)
     for (size_t i = 1; i < clip.frames.size(); ++i)
         if (clip.frames[i]->frameIndex > clip.frames[i - 1]->frameIndex + 1)
             dropped += clip.frames[i]->frameIndex - clip.frames[i - 1]->frameIndex - 1;
-    lines << QString("Clip: %1 frames, %2 s, from %3 s before the trigger · ended: %4")
+    lines << QString("Clip: %1 frames, %2 s, from %3 s before the %4 · ended: %5")
         .arg(clip.frames.size()).arg(std::chrono::duration<double>(clip.frames.back()->intervalTime() - start).count(), 0, 'f', 2)
-        .arg(std::chrono::duration<double>(first.intervalTime - start).count(), 0, 'f', 2).arg(QString::fromStdString(clip.endReason));
+        .arg(std::chrono::duration<double>(first.intervalTime - start).count(), 0, 'f', 2)
+        .arg(first.kind == TriggerKind::Faint ? "flash" : "trigger", QString::fromStdString(clip.endReason));
     QStringList flags;
     if (duringCorrection) flags << "during mount correction";
     if (dropped) flags << QString("%1 dropped frames").arg(dropped);
@@ -497,7 +538,8 @@ TriggerPoint triggerPointOf(const ClipTrigger& trigger)
         point.change = TriggerPoint::Change::Manual;
         return point;
     }
-    switch (trigger.change)
+    if (trigger.kind == TriggerKind::Faint) point.change = TriggerPoint::Change::Faint;
+    else switch (trigger.change)
     {
     case ChangeKind::Rise: point.change = TriggerPoint::Change::Rise; break;
     case ChangeKind::Fall: point.change = TriggerPoint::Change::Fall; break;
@@ -636,13 +678,18 @@ void EventWriter::enqueueFlashSolve(PendingFlashSolve job)
             if (!localLunarSolver_)
                 localLunarSolver_ = std::make_shared<LocalLunarSolver>();
             // Keep at most 4 pending optional solve jobs so memory stays strictly bounded during bursts.
+            // Feature-104: a flash that a group may wait for goes before a clip without one.
             constexpr size_t kMaxPendingFlashSolves = 4;
+            const auto withoutFlash = [](const PendingFlashSolve& waiting) { return waiting.outcome.flashes.empty(); };
+            const auto firstWithout = [&] { return std::find_if(flashSolveQueue_.begin(), flashSolveQueue_.end(), withoutFlash); };
             while (flashSolveQueue_.size() >= kMaxPendingFlashSolves)
             {
-                evicted.push_back(std::move(flashSolveQueue_.front()));
-                flashSolveQueue_.pop_front();
+                auto leaves = firstWithout();
+                if (leaves == flashSolveQueue_.end()) leaves = flashSolveQueue_.begin();
+                evicted.push_back(std::move(*leaves));
+                flashSolveQueue_.erase(leaves);
             }
-            flashSolveQueue_.push_back(std::move(job));
+            flashSolveQueue_.insert(withoutFlash(job) ? flashSolveQueue_.end() : firstWithout(), std::move(job));
             if (!flashSolveThread_.joinable())
             {
                 flashSolveThread_ = std::jthread([this](std::stop_token st) { runFlashSolver(st); });
@@ -1123,6 +1170,7 @@ ClipWriteResult EventWriter::process(Job& job)
     result.clipNumber = job.clip.number;
     result.collabEventId = QString::fromStdString(job.clip.collabEventId);
     result.memoryLimited = job.clip.endReason == "clip memory allowance";
+    result.faintOnly = fromFaintSearchOnly(job.clip);
 
     if (job.sessionStart)
     {
@@ -1619,7 +1667,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         if (!baselinePreviewNote.isEmpty()) out << "baseline_preview: " << baselinePreviewNote << "\n";
         out << "peak_preview_frame_index: " << peak->frameIndex << "\n";
         if (!peakPreviewNote.isEmpty()) out << "peak_preview: " << peakPreviewNote << "\n";
-        out << "peak_preview_role: " << (clip.peak.ready ? "selected automatic passing patch" : "capture request frame; no measured passing peak") << "\n";
+        out << "peak_preview_role: " << (clip.peak.ready ? "selected automatic passing patch"
+            : peakTrigger->kind == TriggerKind::Faint ? "frame of the flash that the faint search found"
+            : "capture request frame; no measured passing peak") << "\n";
         if (clip.peak.ready)
         {
             out << "peak_sigma: " << QString::number(clip.peak.peakSigma, 'g', 17) << "\n";
@@ -1691,6 +1741,11 @@ OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const
         request.peakFrameIndex = clip.peak.frameIndex;
         request.peakPoint = QPoint(clip.peak.peakX, clip.peak.peakY);
     }
+    else if (first.kind == TriggerKind::Faint)
+    {
+        request.peakFrameIndex = first.triggerFrameIndex;
+        request.peakPoint = QPoint(first.peakX, first.peakY);
+    }
     request.referenceTime = first.triggerTime;
     request.arcsecPerPixel = clip.site.arcsecPerPixel();
     request.trackRules = clip.captureSettings.target == Target::Moon ? TrackRules::Moon : TrackRules::Sky;
@@ -1754,7 +1809,9 @@ bool EventWriter::appendCandidates(const Job& job, const ClipWriteResult& result
     for (const ClipTrigger& trigger : clip.triggers)
     {
         out << captureUtcText(trigger.triggerTime, trigger.timestampKnown) << " ";
-        if (pending) out << (trigger.kind==TriggerKind::Manual ? "manual_pending " : "candidate_pending ");
+        if (pending)
+            out << (trigger.kind == TriggerKind::Manual ? "manual_pending "
+                : trigger.kind == TriggerKind::Faint ? "faint_pending " : "candidate_pending ");
         out << triggerFields(trigger)
             << " mode=" << targetName(clip.captureSettings.target)
             << (trigger.timestampKnown && duringMountCorrection(trigger.triggerTime) ? " during_mount_correction=yes" : "")

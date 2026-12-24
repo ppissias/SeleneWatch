@@ -210,8 +210,9 @@ public:
     void setWatchTimelapse(double intervalSeconds);
     [[nodiscard]] SkyTimelapse::Status watchTimelapseStatus() const { return skyTimelapse_.status(); }
     // Feature-100: while watching for flashes, also search for fainter ones
-    // for the nightly report. Context thread; taken when a watch folder opens.
-    void setFaintSearch(bool enabled);
+    // for the nightly report. saveClips (Feature-104): with a clip of the whole
+    // picture for each. Context thread; taken when a watch folder opens.
+    void setFaintSearch(bool enabled, bool saveClips = false);
     [[nodiscard]] FaintFlashWatch::Status faintSearchStatus() const { return faintWatch_.status(); }
     // Feature-17. Context thread, while stopped only. Updates the single
     // output root used for events/<mode>/, recordings/, and timelapses/.
@@ -330,7 +331,8 @@ private:
     void onFailed(const std::string& message) override;
 
     void post(std::function<void()> call);
-    void applyManualSave();
+    // The observer's Save now, and the clips that the faint search asks for (Feature-104).
+    void applySaveRequests();
     void applyModeRequest();
     [[nodiscard]] bool canChangePreviewWatchLocked() const;
     bool applyPreviewWatch();
@@ -458,7 +460,7 @@ private:
     bool testingTools_{false};
     Watch watch_{Watch::MoonFlashes};
     double watchTimelapseSeconds_{0};
-    bool faintSearch_{false};
+    bool faintSearch_{false}, faintClips_{false};
     ObservingSite site_;
     std::string clockRecord_;
     PointWidth pointWidth_;
