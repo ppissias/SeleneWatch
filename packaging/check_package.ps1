@@ -44,7 +44,7 @@ try {
         'docs\images\manual-guiding.png',
         'docs\images\manual-output-folder.png', 'docs\images\manual-timelapse.png', 'docs\images\manual-resharpen.png',
         'docs\images\manual-site-instrument.png', 'docs\images\manual-darkening-transit.png',
-        'docs\images\manual-sky-streak.jpg', 'docs\images\manual-sky-flash.jpg',
+        'docs\images\manual-sky-streak.jpg',
         'docs\images\manual-lunar-atlas.png', 'docs\images\manual-batch-scan.png', 'docs\images\manual-batch-detection.png',
         'docs\images\manual-collab-live.png', 'docs\images\manual-collab-server.png',
         'docs\images\manual-collab-client.png', 'docs\images\manual-collab-testlab.png',
