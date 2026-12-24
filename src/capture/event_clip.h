@@ -51,9 +51,11 @@ struct ClipTrigger
     StabilizationMethod stabilizationMethod{StabilizationMethod::None};
     double stabilizationDx{0};
     double stabilizationDy{0};
+    double stabilizationStepDx{0}, stabilizationStepDy{0}; // Since the frame before, px.
     double starDriftSpeed{0}; // Measured sky drift in pixels per second.
     bool freshReference{false};
     bool limbMotion{false};
+    bool groundMotion{false};
     bool limbUnchecked{false};
     bool patchSearchLimited{false};
     bool timestampKnown{true};
@@ -62,6 +64,7 @@ struct ClipTrigger
     std::chrono::nanoseconds intervalTime{};
     FlashEvidence flash;
     bool motionOnly{}; // Three-frame shadow confirmation, with onset two source frames earlier.
+    double motionSpeed{0}; // Of that path, px per second.
     bool motionSkipped{};
     bool testFlash{false}; // hasTestFlash() of the trigger frame.
     uint32_t track{0}; // Links a continuation to its patches even without the preceding frame.

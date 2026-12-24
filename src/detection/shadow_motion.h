@@ -2,6 +2,8 @@
 
 #include "detection/detection_result.h"
 
+#include <optional>
+
 // Feature-76. One detector's bounded, supplemental search for moving dark
 // patches. Only the detector thread mutates it. Holds no images or reference.
 // The caller supplies consecutive locked frames and discards a limited frame.
@@ -19,7 +21,7 @@ public:
 
     BudgetVector<size_t> pixels;
     BudgetVector<float> strengths;
-    std::vector<DetectionSummary> confirmed;
+    std::vector<DetectionSummary> confirmed; // with the speed of their path
     int limbChecks{};
     bool limited{};
 
@@ -33,5 +35,6 @@ private:
     };
     std::vector<Patch> older_, previous_, current_;
     double interval_{}, previousInterval_{};
-    [[nodiscard]] bool matches(const Patch& end) const;
+    // The speed of the path that ends here, in px per second, if there is one.
+    [[nodiscard]] std::optional<double> pathSpeed(const Patch& end) const;
 };

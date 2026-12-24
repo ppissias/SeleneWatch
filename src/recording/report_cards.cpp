@@ -474,6 +474,11 @@ QString trigContext(const QString& line)
         if (!motionK.isEmpty() || !motionPx.isEmpty())
             pass += QString(" (K %1, %2 px)").arg(motionK, motionPx);
         parts << pass;
+        // The path is the trigger frame and the two before it.
+        const qulonglong frame = field(line, "trigger_frame_index").toULongLong();
+        if (const QString speed = field(line, "path_px_s"); !speed.isEmpty() && frame >= 2)
+            parts << QString("path over frames %1 → %2 → %3 at %4 px/s").arg(frame - 2).arg(frame - 1).arg(frame)
+                .arg(qRound(speed.toDouble()));
     }
     else if (shadow == "standard" || field(line, "enhanced_shadows") != "yes")
         parts << "standard pass";
@@ -485,8 +490,12 @@ QString trigContext(const QString& line)
         QString text = "stabilizer shift " + shift + " px";
         const QString state = field(line, "stabilization_state");
         if (!state.isEmpty()) text += " (" + state + ")";
+        if (const QString step = field(line, "shift_step"); !step.isEmpty())
+            text += ", moved " + step + " px since the frame before";
         parts << text;
     }
+    if (const QString offset = field(line, "sensor_offset"); !offset.isEmpty())
+        parts << "sensor offset " + offset + " px";
     parts << (field(line, "during_mount_correction") == "yes" ? "mount correction: yes" : "mount correction: no");
     return parts.join(" · ");
 }
@@ -565,6 +574,7 @@ QStringList artifactLabels(const QString& trigger)
     if (field(trigger, "flash_fit_unsupported") == "yes") tags << "Raw Bayer";
     if (field(trigger, "fresh_reference") == "yes") tags << "Newly exposed strip";
     if (field(trigger, "limb_motion") == "yes") tags << "Limb motion";
+    if (field(trigger, "ground_motion") == "yes") tags << "Moving ground";
     if (field(trigger, "limb_unchecked") == "yes") tags << "Limb unchecked";
     if (field(trigger, "patch_search_limited") == "yes") tags << "Limited patch search";
     return tags;

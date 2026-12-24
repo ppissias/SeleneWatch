@@ -122,8 +122,9 @@ struct DetectionSummary
     bool passed{false};
     bool triggered{false};
     bool firing{false};
-    bool freshReference{false}; // The peak lies in a recently exposed stabilized strip.
+    bool freshReference{false}; // The peak was in view too briefly to know its noise: a strip or edge of the stabilized view.
     bool limbMotion{false};     // The neighbouring limb explains the measured dimming.
+    bool groundMotion{false};   // A pixel or two of moving ground explains it (Feature-85).
     bool limbUnchecked{false}; // No previous image or the per-frame fit budget ran out.
     int limbChecks{0}; // Total limb fits attempted on this frame.
     bool patchSearchLimited{false}; // Some dense regions were omitted from compact search.
@@ -137,6 +138,9 @@ struct DetectionSummary
     StabilizationSource stabilizationSource{StabilizationSource::None};
     double stabilizationDx{0};
     double stabilizationDy{0};
+    // How far the ground moved since the frame before, in px. Zero without one.
+    double stabilizationStepDx{0};
+    double stabilizationStepDy{0};
     double stabilizationMs{0};
     double starDriftSpeed{0}; // Pixels per second of source time.
     int stabilizationLockX{0};
@@ -145,6 +149,7 @@ struct DetectionSummary
     int stabilizationLockHeight{0};
     FlashEvidence flash;
     bool motionOnly{}; // Triggered by three locked shadow patches. Pixel count uses K = 6.
+    double motionSpeed{0}; // Of that path, in px per second.
     bool motionSkipped{}; // Ready, but no usable alignment, continuity or search budget.
 };
 

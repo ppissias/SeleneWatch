@@ -557,6 +557,27 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
     out << "<p class='hint'>" << link(root, "faint/faint.txt", "All values (faint.txt)") << "</p></section>";
 }
 
+// Feature-85: says that the watch saved patches the lunar artifact filter
+// leaves out, how many there were, and where to turn that filter on. The
+// configuration is a line with a "lunar_artifacts=" field.
+QString keptArtifactsNote(const QString& configuration, const QList<Clip>& clips)
+{
+    if (field(configuration, "lunar_artifacts") != "keep") return {};
+    int triggers = 0, explained = 0;
+    for (const Clip& clip : clips)
+        for (const QString& trigger : clip.triggers)
+        {
+            const QString line = " " + trigger;
+            if (field(line, "kind") != "darkening") continue;
+            ++triggers;
+            if (field(line, "fresh_reference") == "yes" || field(line, "limb_motion") == "yes" || field(line, "ground_motion") == "yes")
+                ++explained;
+        }
+    return QString("<p class='hint' id='keptArtifacts'><b>Lunar edge artifacts were kept.</b> %1 of the %2 dark patches are labelled "
+        "<i>Newly exposed strip</i>, <i>Limb motion</i> or <i>Moving ground</i>. To leave such patches out, tick <b>Filter out "
+        "lunar edge artifacts</b> in the Detection panel.</p>").arg(explained).arg(triggers);
+}
+
 void flashFilters(QTextStream& out, const std::vector<ReportCards::Event>& events)
 {
     out << "<p class='hint'>An event can include a crossing and a separate flash. "
@@ -978,7 +999,9 @@ QString writeNightlyReport(const QString& folder, QString& error)
                 if (counts.value(group))
                     out << "<button class='kindFilter' value='" << groupName(group) << "'>" << groupTitle(group) << " <b>"
                         << counts.value(group) << "</b></button> ";
-            out << "</p><div class='tools'><label>Show <select id='filter'><option value=''>All events</option></select></label>";
+            out << "</p>" << keptArtifactsNote(!detectorConfigLine.isEmpty() ? detectorConfigLine
+                : clips.front().triggers.isEmpty() ? QString() : " " + clips.front().triggers.front(), clips);
+            out << "<div class='tools'><label>Show <select id='filter'><option value=''>All events</option></select></label>";
         }
         out << "<span id='count' aria-live='polite'></span></div>";
         ReportCards::Assets assets;

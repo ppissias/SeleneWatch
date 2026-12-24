@@ -168,7 +168,7 @@ The feature lock and mount guiding keep the Moon in place. Use **Measure** on th
 
 For a faint crossing, try [**Enhanced shadow detection (experimental)**](MANUAL.md#enhanced-shadow-detection-experimental). It looks for a shadow moving steadily across three aligned frames. The usual one-frame check stays available for fast crossings.
 
-The report labels dark patches in newly exposed frame strips and those that follow the Moon's moving edge. Each event's page (**Event details ↗** on its card) shows each trigger frame's comparison at full size beside its trigger, opening the originals in a new tab. **Filter out lunar edge artifacts** drops these candidates before clip capture in the desktop app and CLI. If SeleneWatch cannot check the edge motion for a candidate, it keeps the candidate and labels it **Limb unchecked**.
+A dark patch can also come from the edge of the stabilized view, from the Moon's moving edge, or from a crater's shadow that the seeing moves by a pixel. Each event's page (**Event details ↗** on its card) shows each trigger frame's comparison at full size beside its trigger, opening the originals in a new tab. **Filter out lunar edge artifacts**, on by default, drops these candidates before clip capture in the desktop app and CLI. With it off they are saved, and the report labels them. If SeleneWatch cannot check the edge motion for a candidate, it keeps the candidate and labels it **Limb unchecked**.
 
 <p align="center">
   <img src="docs/images/transit-iss-nasa-moon.gif" alt="Animated preview of the ISS crossing the Moon on a public-domain NASA sequence" width="384">

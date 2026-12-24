@@ -63,10 +63,15 @@ void ShadowMotion::consider(const DetectionSummary& patch, int referenceX, int r
         }
     }
     current_.push_back(end);
-    if (end.eligible && matches(end)) confirmed.push_back(patch);
+    if (!end.eligible) return;
+    if (const auto speed = pathSpeed(end))
+    {
+        confirmed.push_back(patch);
+        confirmed.back().motionSpeed = *speed;
+    }
 }
 
-bool ShadowMotion::matches(const Patch& end) const
+std::optional<double> ShadowMotion::pathSpeed(const Patch& end) const
 {
     // See docs/shadow-motion.md. All distances are native camera pixels.
     // Interpolate at the actual middle exposure time, even at uneven cadence.
@@ -86,8 +91,9 @@ bool ShadowMotion::matches(const Patch& end) const
             if (first < 12 || first > 400 || second < 0.4 * first || second > 2.5 * first) continue;
             if (ux * vx + uy * vy < minCosine * first * second) continue;
             if (std::max({start.area, mid.area, end.area}) > 4 * std::min({start.area, mid.area, end.area})) continue;
-            if (std::hypot(ux - fraction * (ux + vx), uy - fraction * (uy + vy)) <= 8) return true;
+            if (std::hypot(ux - fraction * (ux + vx), uy - fraction * (uy + vy)) <= 8)
+                return (first + second) / (previousInterval_ + interval_);
         }
     }
-    return false;
+    return std::nullopt;
 }

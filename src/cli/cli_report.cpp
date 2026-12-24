@@ -83,6 +83,7 @@ QJsonObject candidateToJson(const CliCandidateRecord& c)
         {QStringLiteral("share"), c.share},
         {QStringLiteral("fresh_reference"), c.freshReference},
         {QStringLiteral("limb_motion"), c.limbMotion},
+        {QStringLiteral("ground_motion"), c.groundMotion},
         {QStringLiteral("limb_unchecked"), c.limbUnchecked},
         {QStringLiteral("patch_search_limited"), c.patchSearchLimited},
     };
@@ -115,6 +116,7 @@ CliCandidateRecord candidateFromJson(const QJsonObject& obj)
     c.share = obj.value(QStringLiteral("share")).toDouble(0.0);
     c.freshReference = obj.value(QStringLiteral("fresh_reference")).toBool();
     c.limbMotion = obj.value(QStringLiteral("limb_motion")).toBool();
+    c.groundMotion = obj.value(QStringLiteral("ground_motion")).toBool();
     c.limbUnchecked = obj.value(QStringLiteral("limb_unchecked")).toBool();
     c.patchSearchLimited = obj.value(QStringLiteral("patch_search_limited")).toBool();
     return c;
@@ -315,7 +317,7 @@ QString buildCandidatesCsv(const CliBatchReport& report)
     QString text;
     QTextStream out(&text);
     out << "relative_path,recording_path,onset_frame_index,trigger_frame_index,time_utc,change_kind,"
-           "pixels,peak_sigma,noise_floor_adu,peak_x,peak_y,box_x,box_y,box_width,box_height,share,fresh_reference,limb_motion,relative_s,timing_estimated,limb_unchecked,patch_search_limited,flash_method,flash_score,flash_fwhm_px,shadow_method\n";
+           "pixels,peak_sigma,noise_floor_adu,peak_x,peak_y,box_x,box_y,box_width,box_height,share,fresh_reference,limb_motion,relative_s,timing_estimated,limb_unchecked,patch_search_limited,flash_method,flash_score,flash_fwhm_px,shadow_method,ground_motion\n";
     for (const CliRecordingResult& r : report.results)
     {
         for (const CliCandidateRecord& c : r.candidates)
@@ -347,6 +349,7 @@ QString buildCandidatesCsv(const CliBatchReport& report)
                 c.flashWidth ? QString::number(c.flashScore, 'g', 17) : QString(),
                 c.flashWidth ? QString::number(c.flashWidth) : QString(),
                 c.shadowMethod,
+                c.groundMotion ? "yes" : "no",
             };
             for (qsizetype i = 0; i < cols.size(); ++i)
             {
@@ -415,6 +418,7 @@ void writeCandidateRows(QTextStream& out, const CliRecordingResult& result)
         if (c.flashWidth) flags << QString("score %1, FWHM %2 px").arg(c.flashScore, 0, 'f', 2).arg(c.flashWidth);
         if (c.freshReference) flags << "Newly exposed strip";
         if (c.limbMotion) flags << "Limb motion";
+        if (c.groundMotion) flags << "Moving ground";
         if (c.limbUnchecked) flags << "Limb unchecked";
         if (c.patchSearchLimited) flags << "Limited patch search";
         out << "<tr><td class='mono'>" << h(c.relativePath) << "</td>"

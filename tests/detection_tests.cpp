@@ -142,6 +142,8 @@ private slots:
     void stabilizedDetectionWithActiveFeatureLockAndGuidePulse();
     void nonDiskStationarySceneUsesFeatureLockWithoutJumping();
     void lunarArtifactFilterKeepsOtherTriggersOnTheFrame();
+    void theViewsEdgeIsKnownOnlyAfterEnoughFrames();
+    void groundMovedByTheSeeingIsNotAShadow();
     void largeDarkeningExcludesRejectedLunarPixels();
     void lunarLimbMotionLeavesAnUnexplainedShadow();
     void unfilteredLargeDarkeningSkipsPatchesAndKeepsLimbLabels();
@@ -747,11 +749,13 @@ void DetectionTest::lunarArtifactFilterKeepsOtherTriggersOnTheFrame()
             EventCapture capture(captureSettings, [&] { ++candidates; },
                 [&](EventClip clip) { clips.push_back(std::move(clip)); }, settings);
             capture.setMonitoring(true);
-            for (uint64_t i = 0; i < 9; ++i)
+            // The strip that the recentring uncovers is judged from its fifth
+            // view on (Feature-85), and is still new then.
+            for (uint64_t i = 0; i < 20; ++i)
             {
                 auto frame = std::make_shared<Frame>(flat(i, 160));
-                if (i == 6) capture.recenterDetector(8, 0, *frame, shift);
-                if (i == 7)
+                if (i == 12) capture.recenterDetector(8, 0, *frame, shift);
+                if (i == 17)
                 {
                     patch(*frame, 2, 20, 3, -95);
                     if (interior) patch(*frame, 32, 20, 3, -70);
@@ -772,6 +776,179 @@ void DetectionTest::lunarArtifactFilterKeepsOtherTriggersOnTheFrame()
                 QVERIFY(!triggers.back().limbMotion);
             }
         }
+    }
+}
+
+// Feature-85, from 16 December 2026: the outermost rows and columns came into
+// view only now and then, their noise was never learned, and an ordinary change
+// of brightness there was 20 to 40 sigma.
+void DetectionTest::theViewsEdgeIsKnownOnlyAfterEnoughFrames()
+{
+    // Lit ground in an image that is shifted by one pixel until frame 60. Column
+    // 0 of the reference comes into view only with the shift gone.
+    const auto shiftOf = [](uint64_t i) {
+        FrameShift shift{ShiftMode::Integer, 0, 0, StabilizationState::Locked, StabilizationMethod::FeatureLock};
+        shift.dx = i < 60 ? -1 : 0;
+        return shift;
+    };
+    const auto scene = [&](uint64_t i) {
+        std::mt19937 random(static_cast<unsigned>(i));
+        std::normal_distribution<double> noise(0, 3);
+        Frame frame = flat(i, 150);
+        for (auto& pixel : frame.data) pixel = static_cast<uint8_t>(std::lround(150 + noise(random)));
+        return frame;
+    };
+    // A darker patch in the column that has just appeared: after two views its
+    // noise is not known, after fifteen it is, but not well.
+    constexpr uint64_t barelySeen = 62, seldomSeen = 75, wellSeen = 120;
+    for (const bool filter : {true, false})
+        for (const uint64_t when : {barelySeen, seldomSeen, wellSeen})
+        {
+            auto settings = defaultDetectionSettings(Watch::MoonShadows);
+            settings.stabilizeDetection = true;
+            settings.filterLunarArtifacts = filter;
+            settings.minPixels = 8;
+            FlashDetector detector(settings);
+            for (uint64_t i = 0; i <= when; ++i)
+            {
+                Frame frame = scene(i);
+                if (i == when) for (int y = 10; y < 30; ++y) frame.data[static_cast<size_t>(y) * frame.width] -= 90;
+                // A shadow just inside the edge is found all the time.
+                const bool inside = i == 58;
+                if (inside) patch(frame, 3, 20, 4, -90);
+                const bool triggered = detector.analyze(frame, {}, shiftOf(i));
+                const bool expected = inside || (i == when && (when == wellSeen || (when == seldomSeen && !filter)));
+                QVERIFY2(triggered == expected, qPrintable(QStringLiteral("frame %1 of %2").arg(i).arg(when)));
+                if (triggered)
+                {
+                    QCOMPARE(detector.candidates().size(), size_t{1});
+                    QCOMPARE(detector.candidates().front().freshReference, i == seldomSeen);
+                }
+                detector.updateReference(frame);
+            }
+        }
+
+    // What was away for long is learned again: in view for one frame in twenty,
+    // the column is never judged.
+    {
+        auto settings = defaultDetectionSettings(Watch::MoonShadows);
+        settings.stabilizeDetection = true;
+        settings.filterLunarArtifacts = false;
+        settings.minPixels = 8;
+        FlashDetector detector(settings);
+        for (uint64_t i = 0; i < 130; ++i)
+        {
+            Frame frame = scene(i);
+            const bool inView = i % 20 == 7;
+            if (inView && i > 60) for (int y = 10; y < 30; ++y) frame.data[static_cast<size_t>(y) * frame.width] -= 90;
+            FrameShift shift = shiftOf(0);
+            if (inView) shift.dx = 0;
+            QVERIFY2(!detector.analyze(frame, {}, shift), qPrintable(QString::number(i)));
+            detector.updateReference(frame);
+        }
+    }
+
+    // Watched without a break, the same column is as good as any other.
+    auto settings = defaultDetectionSettings(Watch::MoonShadows);
+    settings.stabilizeDetection = true;
+    settings.minPixels = 8;
+    FlashDetector detector(settings);
+    const FrameShift still{ShiftMode::Integer, 0, 0, StabilizationState::Locked, StabilizationMethod::FeatureLock};
+    for (uint64_t i = 0; i < 60; ++i)
+    {
+        const Frame frame = scene(i);
+        QVERIFY(!detector.analyze(frame, {}, still));
+        detector.updateReference(frame);
+    }
+    Frame frame = scene(60);
+    for (int y = 10; y < 30; ++y) frame.data[static_cast<size_t>(y) * frame.width] -= 90;
+    QVERIFY(detector.analyze(frame, {}, still));
+    QVERIFY(!detector.candidates().front().freshReference);
+}
+
+// Feature-85, from 16 December 2026: all 46 triggers on the ground were the edge
+// of a crater's shadow, moved by a pixel or two for one frame.
+void DetectionTest::groundMovedByTheSeeingIsNotAShadow()
+{
+    // A crater's shadow in lit ground, its edge at the given column.
+    const auto crater = [](uint64_t i, int edge) {
+        std::mt19937 random(static_cast<unsigned>(i));
+        std::normal_distribution<double> noise(0, 2);
+        Frame frame = flat(i);
+        for (int y = 0; y < frame.height; ++y)
+            for (int x = 0; x < frame.width; ++x)
+                frame.data[static_cast<size_t>(y) * frame.width + x] = static_cast<uint8_t>(
+                    std::lround((x < edge && y > 8 && y < 40 ? 40 : 160) + noise(random)));
+        return frame;
+    };
+    const FrameShift shift{ShiftMode::Integer, 0, 0, StabilizationState::Locked, StabilizationMethod::FeatureLock};
+    for (const bool filter : {true, false})
+    {
+        auto settings = defaultDetectionSettings(Watch::MoonShadows);
+        settings.stabilizeDetection = true;
+        settings.filterLunarArtifacts = filter;
+        FlashDetector learned(settings);
+        for (uint64_t i = 0; i < 40; ++i)
+        {
+            const Frame frame = crater(i, 24);
+            QVERIFY(!learned.analyze(frame, {}, shift));
+            learned.updateReference(frame);
+        }
+        // The shadow's edge moves over two columns of lit ground.
+        FlashDetector detector = learned;
+        QCOMPARE(detector.analyze(crater(40, 26), {}, shift), !filter);
+        if (!filter)
+        {
+            QCOMPARE(detector.candidates().size(), size_t{1});
+            QVERIFY(detector.candidates().front().groundMotion);
+            QCOMPARE(detector.candidates().front().boxWidth, 2);
+        }
+        // Something in front of the lit ground, no darker than the crater's
+        // shadow, and touching it.
+        for (const int x : {40, 24})
+        {
+            detector = learned;
+            Frame crossing = crater(40, 24);
+            patch(crossing, x, 18, 8, -110);
+            QVERIFY(detector.analyze(crossing, {}, shift));
+            QCOMPARE(detector.candidates().size(), size_t{1});
+            QVERIFY(!detector.candidates().front().groundMotion);
+            QCOMPARE(detector.candidates().front().boxX, x);
+        }
+    }
+
+    // Three such edges on one line pass for a path, but are none. The three-frame
+    // check never takes moved ground, whatever the filter.
+    auto settings = defaultDetectionSettings(Watch::MoonShadows);
+    settings.stabilizeDetection = settings.enhancedShadows = true;
+    settings.filterLunarArtifacts = false;
+    settings.sigma = 40;
+    for (const bool moved : {true, false})
+    {
+        FlashDetector detector(settings);
+        const auto pits = [&](uint64_t i, int which) {
+            Frame frame = flat(i, 150);
+            for (int k = 0; k < 3; ++k) patch(frame, 6 + 20 * k, 20, 6, -30);
+            // One pit's edge moves over a strip beside it, or a small shadow
+            // crosses the ground at the same place.
+            if (which >= 0)
+                for (int y = 20; y < 26; ++y)
+                    for (int x = 12; x < 14; ++x)
+                        frame.data[static_cast<size_t>(y + (moved ? 0 : 10)) * frame.width + x + 20 * which] = 120;
+            return std::make_shared<Frame>(std::move(frame));
+        };
+        bool triggered = false;
+        for (uint64_t i = 0; i < 23; ++i)
+        {
+            const auto frame = pits(i, i < 20 ? -1 : static_cast<int>(i) - 20);
+            triggered |= detector.analyze(frame, {}, shift);
+            detector.updateReference(*frame);
+        }
+        QCOMPARE(triggered, !moved);
+        if (moved) continue;
+        QVERIFY(detector.summary().motionOnly);
+        // 20 px per frame of 33 ms.
+        QVERIFY(std::abs(detector.summary().motionSpeed - 20 / 0.033) < 1);
     }
 }
 

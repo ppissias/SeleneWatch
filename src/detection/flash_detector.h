@@ -4,7 +4,10 @@
 #include "detection/detection_result.h"
 #include "detection/shadow_motion.h"
 
+#include <algorithm>
 #include <deque>
+#include <optional>
+#include <utility>
 #include <vector>
 
 // Feature-50: how a frame is sampled relative to the detector's reference
@@ -161,6 +164,21 @@ private:
     bool trackSamples_{false};
     BudgetVector<uint8_t> referenceAge_;
     [[nodiscard]] uint8_t referenceWarmupFrames() const;
+    // Feature-85, stabilized shadows: referenceAge_ counts up on every frame that
+    // teaches a pixel and down on every frame it is out of view. The outermost
+    // rows and columns come into view only now and then. Without the count, one
+    // sample passed for a reference without noise, and any ground was 20 sigma.
+    [[nodiscard]] bool countsViews(const FrameShift& shift) const
+    {
+        return settings_.darkening && settings_.stabilizeDetection && shift.mode != ShiftMode::Off
+            && shift.method != StabilizationMethod::StarField;
+    }
+    // Pixels with a lower count are "fresh": seen for less than about a second,
+    // or early on in fewer than half the frames learned so far.
+    [[nodiscard]] uint8_t matureAge() const
+    {
+        return static_cast<uint8_t>(std::min<size_t>(referenceWarmupFrames(), (learnedFrames_ + 1) / 2));
+    }
     DetectionMask maskBuiltFor_;
     int maskWidth_{0}, maskHeight_{0};
     size_t unmaskedPixels_{0};
@@ -188,6 +206,8 @@ private:
     // Never reuse a number while an earlier clip or its history can survive.
     uint32_t nextTrack_{1};
     int recenteredX_{0}, recenteredY_{0};
+    // The ground's position on the last frame that had one, including recentres.
+    std::optional<std::pair<double, double>> groundPosition_;
     std::vector<DetectionSummary> candidates_;
     size_t learnedFrames_{0};
     double learnedSeconds_{0};

@@ -157,7 +157,7 @@ QImage render(const Frame* before, const Frame& trigger, const Frame* after,
         if (i == 0 || i == 2 || i == 4)
             for (const ClipTrigger* item : triggers)
                 drawBox(painter, shown, source, triggerBox(*item, trigger),
-                    item->freshReference || item->limbMotion ? QColor(255, 195, 91) : QColor(89, 226, 151));
+                    item->freshReference || item->limbMotion || item->groundMotion ? QColor(255, 195, 91) : QColor(89, 226, 151));
         painter.setPen(QColor(204, 216, 226));
         painter.drawText(panel.x(), panel.bottom() + 16, i == 4
             ? QString("Red darker · blue brighter")

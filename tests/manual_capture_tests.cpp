@@ -1295,8 +1295,9 @@ private slots:
             metadata.write("mode: moon\ncomplete: yes\ncontains_test_signal: no\nframe_size: 640x480\n"
                 "trigger: trigger_time=2026-12-16T20:00:00.000Z trigger_frame_index=10 kind=darkening "
                 "bright_pixel_count=40 sigma=12 peak_sigma=31.5 peak=(320,240) box=(300,220,20,20) "
-                "shadow_method=motion motion_k=6 motion_min_pixels=6 enhanced_shadows=yes fresh_reference=yes "
-                "during_mount_correction=yes stabilization_state=grace_hold shift=(1.500,-2.500)\n");
+                "shadow_method=motion motion_k=6 motion_min_pixels=6 path_px_s=1395.4 enhanced_shadows=yes fresh_reference=yes "
+                "ground_motion=yes lunar_artifacts=keep during_mount_correction=yes stabilization_state=grace_hold "
+                "shift=(1.500,-2.500) shift_step=(0.250,-1.100) sensor_offset=(2,-3)\n");
         }
         error.clear();
         const QString shadowsHtml = readWithPages(writeNightlyReport(shadows, error));
@@ -1308,7 +1309,11 @@ private slots:
         QVERIFY(shadowsHtml.contains("guide pulse"));
         QVERIFY(shadowsHtml.contains("Enhanced shadows motion pass (K 6, 6 px)"));
         QVERIFY(shadowsHtml.contains("threshold 12 σ"));
-        QVERIFY(shadowsHtml.contains("stabilizer shift (1.500,-2.500) px (grace_hold)"));
+        QVERIFY(shadowsHtml.contains("path over frames 8 → 9 → 10 at 1395 px/s"));
+        QVERIFY(shadowsHtml.contains("Moving ground"));
+        QVERIFY(shadowsHtml.contains("Lunar edge artifacts were kept.</b> 1 of the 1 dark patches"));
+        QVERIFY(shadowsHtml.contains("stabilizer shift (1.500,-2.500) px (grace_hold), moved (0.250,-1.100) px since the frame before"));
+        QVERIFY(shadowsHtml.contains("sensor offset (2,-3) px"));
         QVERIFY(shadowsHtml.contains("mount correction: yes"));
         QVERIFY2(everyPageLinkOpensInNewTab(shadowsHtml, &badLink), qPrintable(badLink));
 

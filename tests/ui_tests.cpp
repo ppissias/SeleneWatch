@@ -1718,9 +1718,9 @@ void UiTest::darkeningIsForTheMoonOnly()
     stabilize->click();
     QVERIFY(!motion->isChecked() && !panel.settings().enhancedShadows);
     QVERIFY(lunarArtifacts->isVisibleTo(&panel));
-    QVERIFY(!lunarArtifacts->isChecked());
+    QVERIFY(lunarArtifacts->isChecked()); // Feature-85: on for a new setup.
     lunarArtifacts->click();
-    QVERIFY(panel.settings().filterLunarArtifacts);
+    QVERIFY(!panel.settings().filterLunarArtifacts);
 
     // Flashes: an older Moon setting with darkening on is the flashes' now, without it.
     panel.setWatch(Watch::MoonFlashes);

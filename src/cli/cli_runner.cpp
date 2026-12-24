@@ -330,6 +330,7 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
             c.share = s.share;
             c.freshReference = s.freshReference;
             c.limbMotion = s.limbMotion;
+            c.groundMotion = s.groundMotion;
             c.limbUnchecked = s.limbUnchecked;
             c.patchSearchLimited = s.patchSearchLimited;
             result.candidates.push_back(std::move(c));

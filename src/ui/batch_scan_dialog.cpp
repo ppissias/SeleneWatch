@@ -327,8 +327,8 @@ QWidget* BatchScanDialog::detectionPage()
     darkening_->setToolTip("A frame fires when this share of the pixels falls by K at once: a plane or bird filling "
         "the field. A cloud edge does the same. Set to 0 to use compact shadow patches only.");
     filter_ = option(form, "Filter out lunar edge artifacts");
-    filter_->setToolTip("Drop dark patches in newly exposed stabilized strips or explained by moving lunar limbs "
-        "before they are counted or saved. Leave this off to save and label them for review.");
+    filter_->setToolTip("Drop dark patches at the edge of the stabilized view, or that the moving lunar limb or ground "
+        "moved by the seeing explains, before they are counted or saved. Turn this off to save and label them for review.");
     connect(watch_, &QComboBox::currentIndexChanged, this, &BatchScanDialog::applyWatchDefaults);
     connect(tune_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
     connect(capK_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);

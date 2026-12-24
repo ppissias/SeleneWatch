@@ -35,6 +35,8 @@
 //   their own length between frames, so they never show twice in one place;
 //   a two-frame confirmation missed every test ISS crossing, and one frame
 //   added no false trigger at K 12 on the recordings measured.
+//   Feature-85: patches that the view's edge, the limb or moving ground
+//   explains are left out from the start.
 [[nodiscard]] inline DetectionSettings defaultDetectionSettings(Watch watch)
 {
     DetectionSettings settings = defaultDetectionSettings(watchTarget(watch));
@@ -54,6 +56,7 @@
         settings.darkening = true;
         settings.maxDarkPixels = 20000;
         settings.maxDarkBoxRatio = 10;
+        settings.filterLunarArtifacts = true;
     }
     if (watch == Watch::SkySlow)
     {

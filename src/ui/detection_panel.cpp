@@ -788,8 +788,8 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     layout->addWidget(mapScale_, 13, 0, 1, 2);
     filterLunarArtifacts_ = new QCheckBox("Filter out lunar edge artifacts", essentialGrid);
     filterLunarArtifacts_->setObjectName("filterLunarArtifacts");
-    filterLunarArtifacts_->setToolTip("Drop dark patches in newly exposed stabilized strips or explained by moving lunar limbs "
-        "before they can trigger a clip. Leave this off to save and label them for review.");
+    filterLunarArtifacts_->setToolTip("Drop dark patches at the edge of the stabilized view, or that the moving lunar limb or ground "
+        "moved by the seeing explains, before they can trigger a clip. Turn this off to save and label them for review.");
     layout->addWidget(filterLunarArtifacts_, 14, 0, 1, 2);
 
     enhancedShadows_ = new QCheckBox("Enhanced shadow detection (experimental)", essentialGrid);

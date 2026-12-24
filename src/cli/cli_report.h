@@ -40,6 +40,7 @@ struct CliCandidateRecord
     double share{0.0};
     bool freshReference{false};
     bool limbMotion{false};
+    bool groundMotion{false};
     bool limbUnchecked{false};
     bool patchSearchLimited{false};
 };

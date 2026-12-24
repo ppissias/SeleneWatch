@@ -578,6 +578,17 @@ void SkyExtrasTest::consecutiveClipsOfOneCrossingAreOneEvent()
     horns.insert(horns.end(), hornB.triggers.begin(), hornB.triggers.end());
     QVERIFY(describeClip(horns, {}, {}, moon).group != ClipGroup::Moving);
 
+    // Feature-85, 16 December 2026: three flickers of crater shadows that lie on
+    // one line, first at 562 and then at 1395 px/s, are not a track. A steady
+    // crossing on as few frames is one, and so is one seen in two parts at once.
+    const std::vector<TriggerPoint> flickers{at(0, 220, 324), at(1.136, 831, 134), at(1.203, 915, 93)};
+    QVERIFY(describeClip(flickers, {}, {}, moon).group != ClipGroup::Moving);
+    QCOMPARE(describeClip(flickers).group, ClipGroup::Moving);
+    const std::vector<TriggerPoint> satellite{at(0, 220, 324), at(0.067, 313, 283), at(0.134, 401, 243)};
+    QCOMPARE(describeClip(satellite, {}, {}, moon).group, ClipGroup::Moving);
+    const std::vector<TriggerPoint> parts{at(0, 220, 324), at(0.067, 308, 285), at(0.067, 318, 281), at(0.134, 401, 243)};
+    QCOMPARE(describeClip(parts, {}, {}, moon).group, ClipGroup::Moving);
+
     // The sky keeps Feature-46's rules, which link a satellite or an aircraft
     // across clips: the same clips join there as they always did.
     const auto sky = [](ClipSpan span) { span.rules = TrackRules::Sky; return span; };

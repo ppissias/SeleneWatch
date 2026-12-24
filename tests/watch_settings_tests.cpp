@@ -228,6 +228,17 @@ void WatchSettingsTest::theKeysEarlierVersionsWroteAreRead()
     QCOMPARE(savedDetectionSettings(Watch::MoonFlashes).ignoreMarginPixels, 12);
     QSettings().remove("detection");
     QCOMPARE(savedDetectionSettings(Watch::MoonFlashes).ignoreMarginPixels, 8);
+
+    // Feature-85: a new Shadows setup leaves lunar artifacts out. Settings saved
+    // before the choice existed, or with "keep", stay as they were.
+    QVERIFY(defaultDetectionSettings(Watch::MoonShadows).filterLunarArtifacts);
+    QSettings().remove("moonShadows/detection/filterLunarArtifacts");
+    QVERIFY(!savedDetectionSettings(Watch::MoonShadows).filterLunarArtifacts);
+    DetectionSettings shadows = savedDetectionSettings(Watch::MoonShadows);
+    saveDetectionSettings(Watch::MoonShadows, shadows);
+    QVERIFY(!savedDetectionSettings(Watch::MoonShadows).filterLunarArtifacts);
+    QSettings().remove("moonShadows/detection");
+    QVERIFY(savedDetectionSettings(Watch::MoonShadows).filterLunarArtifacts);
 }
 
 // A named profile stores the same fields as the watch's settings, and reads back as it was saved.

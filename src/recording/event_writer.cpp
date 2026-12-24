@@ -170,17 +170,19 @@ QString triggerFields(const ClipTrigger& trigger)
             .arg(trigger.activePatches).arg(trigger.protectedPixels).arg(trigger.learningFrames).arg(trigger.longestActiveSeconds,0,'g',17);
         if (trigger.settings.stabilizeDetection || trigger.settings.compensateStarDrift
             || trigger.stabilizationState != StabilizationState::Off)
-            text += QString(" stabilization_state=%1 stabilization_method=%2 shift=(%3,%4)")
+            text += QString(" stabilization_state=%1 stabilization_method=%2 shift=(%3,%4) shift_step=(%5,%6)")
                 .arg(stabilizationStateName(trigger.stabilizationState), stabilizationMethodName(trigger.stabilizationMethod))
-                .arg(trigger.stabilizationDx, 0, 'f', 3).arg(trigger.stabilizationDy, 0, 'f', 3);
+                .arg(trigger.stabilizationDx, 0, 'f', 3).arg(trigger.stabilizationDy, 0, 'f', 3)
+                .arg(trigger.stabilizationStepDx, 0, 'f', 3).arg(trigger.stabilizationStepDy, 0, 'f', 3);
         if (trigger.settings.compensateStarDrift
             && (trigger.stabilizationState == StabilizationState::Locked || trigger.stabilizationState == StabilizationState::GraceHold))
             text += QString(" star_drift_px_s=%1").arg(trigger.starDriftSpeed, 0, 'f', 3);
         if (trigger.settings.enhancedShadows)
         {
             if (trigger.motionOnly)
-                text += QString(" shadow_method=motion motion_k=%1 motion_min_pixels=%2")
-                    .arg(DetectionSettings::kMotionSigma).arg(DetectionSettings::kMotionMinPixels);
+                text += QString(" shadow_method=motion motion_k=%1 motion_min_pixels=%2 path_px_s=%3")
+                    .arg(DetectionSettings::kMotionSigma).arg(DetectionSettings::kMotionMinPixels)
+                    .arg(trigger.motionSpeed, 0, 'f', 1);
             else text += " shadow_method=standard";
             if (trigger.motionSkipped) text += " shadow_motion_skipped=yes";
         }
@@ -197,6 +199,7 @@ QString triggerFields(const ClipTrigger& trigger)
             text += QString(" sensor_offset=(%1,%2)").arg(trigger.sensorDx).arg(trigger.sensorDy);
         if (trigger.freshReference) text += " fresh_reference=yes";
         if (trigger.limbMotion) text += " limb_motion=yes";
+        if (trigger.groundMotion) text += " ground_motion=yes";
         if (trigger.limbUnchecked) text += " limb_unchecked=yes";
         if (trigger.patchSearchLimited) text += " patch_search_limited=yes";
     }

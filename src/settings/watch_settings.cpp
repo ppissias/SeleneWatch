@@ -152,6 +152,8 @@ DetectionSettings detectionFromFields(const QVariantMap& fields, Watch watch)
     // keeps the behaviour it was saved with; only new settings start at the
     // default margin.
     if (!fields.isEmpty() && !fields.contains("ignoreMarginPixels")) settings.ignoreMarginPixels = 0;
+    // Feature-85: the same for the lunar artifact filter, once off by default.
+    if (!fields.isEmpty() && !fields.contains("filterLunarArtifacts")) settings.filterLunarArtifacts = false;
     return settings.valid() ? settings : defaultDetectionSettings(watch);
 }
 

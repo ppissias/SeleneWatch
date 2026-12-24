@@ -124,6 +124,40 @@ On 13 December 2026 the Windows x64 Release build reproduced the two recovery co
 
 To check the saved evidence, a separate CLI test used the first 120 frames of Moon_171311. On a private copy, set a 6 × 6 square to zero at y = 436 and x = 450, 490 and 530 on frames 80, 81 and 82. Set the standard minimum to 80 pixels and use K = 12 with stabilization. Standard detection found nothing. With enhanced detection on, the CLI saved one clip with onset 80, confirmation 82 and `shadow_method=motion`. All 120 frames and their SER timestamps matched the injected input byte for byte. A longer copy with the same crossing on frames 140–142 gave one event at every K from 11 to 14 in a three-second auto-tune watch.
 
+### The night of 16 December 2026 (Feature-85)
+
+A crossings watch of 81.6 minutes ran inside a Moon time-lapse (1280 × 960, K = 11.9, minimum 8 pixels, Enhanced shadows on, lunar artifacts kept). It saved 49 clips with 186 triggers. None was a crossing. On 24 December 2026 every clip was replayed frame by frame.
+
+**What the triggers were.** 140 lay on the border of the stabilized view. Those pixels had been in view only a few times, so their noise was not known, and an ordinary change of brightness there counted as 20 to 40 times the noise. The other 46 lay on the edge of a crater's shadow. Seeing had moved the ground by a pixel or two for one frame, and bright ground was then in the shadow. No object was there.
+
+**What was changed.**
+
+- **Edge of the view.** With stabilization the detector counts for how many frames each pixel has been in view. A pixel is searched after five, is called new until it has about a second (or half of what has been learned so far), and is forgotten at the same pace when it leaves the view.
+- **Moved ground.** A patch counts only when at least a quarter of the smallest patch is darker than *all* the learned ground within three pixels, by the threshold of the check. An object in front of the Moon is darker than the ground around it. A shadow's edge that moved is not.
+- **Tracks in the report.** On the Moon, three or four dark patches on a line are a track only when they also keep one speed.
+
+**Replay of the 49 clips**, with the settings of that night:
+
+| | Triggers |
+|---|---:|
+| Recorded that night | 186 |
+| Replayed with the detector before the change | 65 |
+| After, artifacts kept and labelled | 4 |
+| After, artifacts filtered (the new default) | 0 |
+
+The replay starts anew with each clip, so it sees less than the night did. The 4 that stay are the ones that the standard check found on moved ground.
+
+**What it costs.** The 180 four-frame crossings from the start of this page, drawn into the same recordings:
+
+| | Standard | Standard plus motion |
+|---|---:|---:|
+| Before | 77 | 121 |
+| After | 77 | 116 |
+
+Five weak crossings of 121 are lost, all of them found only by the motion check: thin or faint ones close to darker ground. A first version of the test, stricter (all of the smallest patch, within two pixels), lost 13. The limits were chosen on these recordings, so other nights can give other numbers.
+
+**Real crossings.** The ISS in the 1080p recording triggers on the same frames as before, 583 to 594, and with the motion check alone on 586, 589 and 592. NASA's lunar and solar transits and the Heigan recording trigger on the same frames as before. On the 80 mm recording of 13 December 2026 (no crossing known), 8 triggers became 2. Copernicus and the 8-inch recording of 16 December have none.
+
 ### Next test
 
 Keep the tighter rule fixed. Test longer, independently recorded sessions with known guide corrections and real faint transits. Compare additional events per hour of eligible motion time, missed short crossings, time to first trigger and end-to-end frame losses. The later clips from the same two sessions share observing conditions. The injected silhouettes also follow straighter paths than some recorded transits. Both limit how far we can generalize from zero additional triggers.

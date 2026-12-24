@@ -40,6 +40,12 @@ constexpr double kMaxSpeedChange = 2;
 // track's length of a steady motion. An aircraft that halves its speed in
 // the frame strays by about 8 %; spots jumping between the horns by far more.
 constexpr double kMaxUnsteadyShare = 0.2;
+// Feature-85, on the Moon: three spots nearly always pass for a steady motion.
+// With fewer frames than this, each step from one frame to the next must also
+// fit the speed within this share. What enters or leaves over the limb shows
+// only in part, so half its box is allowed as well.
+constexpr size_t kFewTrackFrames = 5;
+constexpr double kMaxStepChange = 0.25;
 // Feature-75: a patch on one frame at least this long, and this many times
 // longer than wide, is reported as a streak.
 constexpr double kStreakPixels = 10;
@@ -133,6 +139,32 @@ struct Track
     double speed() const { return duration > 0 ? (along(to) - along(from)) / duration : 0; }
 };
 
+// Whether every step of a short track fits its speed, in px per second along
+// the line. Patches on one frame count as one place.
+bool stepsFitSpeed(const std::vector<TriggerPoint>& triggers, const std::vector<size_t>& points, const Track& track, double speed)
+{
+    struct Place { Clock::time_point time; double along{0}, size{0}; int patches{0}; };
+    std::vector<Place> places;
+    for (const size_t i : points)
+    {
+        if (places.empty() || places.back().time != triggers[i].time) places.push_back({triggers[i].time});
+        Place& place = places.back();
+        place.along += track.along(centreOf(triggers[i]));
+        place.size = std::max({place.size, double(triggers[i].box.width()), double(triggers[i].box.height())});
+        ++place.patches;
+    }
+    if (places.size() >= kFewTrackFrames) return true;
+    for (size_t k = 1; k < places.size(); ++k)
+    {
+        const Place &from = places[k - 1], &to = places[k];
+        const double expected = speed * secondsOf(to.time - from.time);
+        const double moved = to.along / to.patches - from.along / from.patches;
+        const double allowed = std::max(track.tolerance, kMaxStepChange * std::abs(expected)) + std::max(from.size, to.size) / 2;
+        if (std::abs(moved - expected) > allowed) return false;
+    }
+    return true;
+}
+
 // Checks whether time-sorted patch trigger indices lie along one straight line
 // and advance monotonically along it. On failure, sets worst to the index
 // inside points with the largest residual or backtrack.
@@ -204,7 +236,8 @@ std::optional<Track> fitStraightLine(const std::vector<TriggerPoint>& triggers,
         const double residual = track.along(centreOf(triggers[i])) - (ss / n + rate * (t - st / n));
         unsteady += residual * residual;
     }
-    const bool steady = std::sqrt(unsteady / n) <= std::max(track.tolerance, kMaxUnsteadyShare * length);
+    const bool steady = std::sqrt(unsteady / n) <= std::max(track.tolerance, kMaxUnsteadyShare * length)
+        && stepsFitSpeed(triggers, points, track, rate);
     // How far each trigger is off the line, or back from the furthest
     // point reached before it.
     double furthest = -std::numeric_limits<double>::max(), worstScore = -1, back = 0;

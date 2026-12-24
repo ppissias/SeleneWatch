@@ -782,8 +782,8 @@ void CliTests::shadowMotionSurvivesBatchResume()
     QCOMPARE(resumed.results.front().candidates.front().shadowMethod, QString("motion"));
     QFile csv(output.filePath("batch_candidates.csv"));
     QVERIFY(csv.open(QIODevice::ReadOnly));
-    QVERIFY(csv.readLine().trimmed().endsWith(",shadow_method"));
-    QVERIFY(csv.readLine().trimmed().endsWith(",motion"));
+    QVERIFY(csv.readLine().trimmed().endsWith(",shadow_method,ground_motion"));
+    QVERIFY(csv.readLine().trimmed().endsWith(",motion,no"));
     resumed.detection.enhancedShadows = false;
     QVERIFY(!loadCliBatchCheckpoint(output.path(), resumed, error));
 }

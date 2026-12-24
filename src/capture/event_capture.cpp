@@ -255,6 +255,7 @@ ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, const
     trigger.settings = measured.settings;
     trigger.flash = measured.flash;
     trigger.motionOnly = measured.motionOnly;
+    trigger.motionSpeed = measured.motionSpeed;
     trigger.motionSkipped = measured.motionSkipped;
     trigger.track = measured.track;
     trigger.momentFrame = momentFrame_.value_or(0);
@@ -272,9 +273,12 @@ ClipTrigger EventCapture::currentTrigger(const DetectionSummary& measured, const
     trigger.stabilizationMethod=measured.stabilizationMethod;
     trigger.stabilizationDx=measured.stabilizationDx;
     trigger.stabilizationDy=measured.stabilizationDy;
+    trigger.stabilizationStepDx=measured.stabilizationStepDx;
+    trigger.stabilizationStepDy=measured.stabilizationStepDy;
     trigger.starDriftSpeed=measured.starDriftSpeed;
     trigger.freshReference = measured.freshReference;
     trigger.limbMotion = measured.limbMotion;
+    trigger.groundMotion = measured.groundMotion;
     trigger.limbUnchecked = measured.limbUnchecked;
     trigger.patchSearchLimited = measured.patchSearchLimited;
     return trigger;

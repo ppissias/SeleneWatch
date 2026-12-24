@@ -343,6 +343,7 @@ void FlashDetector::reset(bool releaseBuffers)
     active_.clear(); candidates_.clear(); awaitingUpdate_ = false;
     framePatches_.clear(); framePatchesOmitted_ = 0;
     recenteredX_ = recenteredY_ = 0;
+    groundPosition_.reset();
     lastShift_ = {};
     history_.clear(); map_.reset();
     learnedFrames_ = 0;
@@ -401,6 +402,17 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     summary_.sensorDy = view.nativeDy + recenteredY_;
     summary_.stabilizationDx = shift.dx;
     summary_.stabilizationDy = shift.dy;
+    if (shift.mode == ShiftMode::Off) groundPosition_.reset();
+    else
+    {
+        const std::pair ground{shift.dx + recenteredX_, shift.dy + recenteredY_};
+        if (groundPosition_)
+        {
+            summary_.stabilizationStepDx = ground.first - groundPosition_->first;
+            summary_.stabilizationStepDy = ground.second - groundPosition_->second;
+        }
+        groundPosition_ = ground;
+    }
     summary_.stabilizationMs = shift.estimatorMs;
     summary_.starDriftSpeed = shift.driftSpeed;
     summary_.stabilizationLockX = shift.lockX;
@@ -436,9 +448,29 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
     const bool newLayout = width_ != frame.width || height_ != frame.height || format_ != frame.format
         || bits_ != frame.significantBits || alignment_ != frame.alignment || bayer_ != frame.bayer;
     trackSamples_ = starsAligned || !settings_.mask.empty() || (!newLayout && trackSamples_);
-    const uint8_t sampleWarmup = starsAligned ? starWarmup : static_cast<uint8_t>(kMinWarmupFrames);
+    const bool shadowViews = countsViews(shift);
+    // Decided again below, once this layout's learned frames are known.
+    uint8_t matureShadowAge = 0;
+    uint8_t sampleWarmup = starsAligned ? starWarmup : static_cast<uint8_t>(kMinWarmupFrames);
     const auto prepareReference = [&] {
-        if (!trackSamples_) return;
+        if (shadowViews)
+        {
+            matureShadowAge = matureAge();
+            sampleWarmup = std::min(sampleWarmup, matureShadowAge);
+        }
+        if (!trackSamples_)
+        {
+            if (!shadowViews || referenceAge_.size() == pixels) return;
+            // A reference that was learned without counting its views is taken as known.
+            referenceAge_.assign(pixels, firstFrame_ ? 0 : 255);
+            if (firstFrame_)
+                for (int ry = view.ryMin; ry < view.ryMax; ++ry)
+                {
+                    const auto row = referenceAge_.begin() + static_cast<size_t>(ry) * width_;
+                    std::fill(row + view.rxMin, row + view.rxMax, uint8_t{1});
+                }
+            return;
+        }
         float ceiling;
         syncMaskAndCeiling(ceiling);
         if (referenceAge_.size() != pixels) referenceAge_.assign(pixels, firstFrame_ || starsAligned ? 0 : 255);
@@ -470,7 +502,7 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 {
                     mean_[i] = view.sampleOne(rx, ry);
                     variance_[i] = 0;
-                    referenceAge_[i] = firstFrame_ && !starsAligned ? 255 : 1;
+                    referenceAge_[i] = firstFrame_ && !starsAligned && !shadowViews ? 255 : 1;
                     protected_[i] = kNotLearning;
                 }
                 else if (starsAligned && referenceAge_[i] >= starWarmup) ++eligibleStarPixels;
@@ -568,7 +600,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         ceiling_ = ceiling;
         buildGlare(ceiling);
         const auto isMasked = [&](size_t i) {
-            return (trackSamples_ && (protected_[i] != 0 || referenceAge_[i] < sampleWarmup))
+            return (trackSamples_ && protected_[i] != 0)
+                || ((trackSamples_ || shadowViews) && referenceAge_[i] < sampleWarmup)
                 || aboveCeiling(i, ceiling);
         };
 
@@ -711,6 +744,31 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
             ++limbChecks;
             patch.limbMotion = followsLunarLimb(*previousFrame, frame, patch);
         };
+        // Feature-85: seeing moves the ground by a pixel or two, and the bright
+        // ground beside a crater's shadow is then in the shadow for a frame. It
+        // is no darker than the reference is right beside it. Something in front
+        // of the Moon is, at least in part: a quarter of the smallest patch is
+        // enough, since a thin shadow on rough ground has darker ground close by.
+        // Measured in docs/shadow-motion.md. Looks at the patch in pending_.
+        const auto movedGround = [&](const BudgetVector<size_t>& threshold, double k, int smallestPatch) {
+            constexpr int kReach = 3;
+            const int needed = (smallestPatch + 3) / 4;
+            int darker = 0;
+            for (const size_t item : pending_)
+            {
+                const size_t pixel = threshold[item];
+                const int x = static_cast<int>(pixel % static_cast<size_t>(width_));
+                const int y = static_cast<int>(pixel / static_cast<size_t>(width_));
+                float darkest = mean_[pixel];
+                for (int dy = -kReach; dy <= kReach; dy += view.step)
+                    for (int dx = -kReach; dx <= kReach; dx += view.step)
+                        if (view.valid(x + dx, y + dy))
+                            darkest = std::min(darkest, mean_[static_cast<size_t>(y + dy) * width_ + (x + dx)]);
+                const double noise = std::sqrt(std::max(static_cast<double>(variance_[pixel]), floorVariance));
+                if (darkest - view.sampleOne(x, y) >= k * noise && ++darker == needed) return false;
+            }
+            return true;
+        };
         const auto searchPatches = [&](const BudgetVector<size_t>& threshold, const BudgetVector<float>& strength,
             ChangeKind change, int maxPixels, double maxBoxRatio, const std::vector<Patch>& previous, std::vector<Patch>& current, bool motion = false)
         {
@@ -797,7 +855,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 // Never let it change the standard patches, holds or limb budget.
                 if (motion)
                 {
-                    if (!passes || (!referenceAge_.empty() && referenceAge_[peakAt] < starWarmup)) continue;
+                    if (!passes || (!referenceAge_.empty() && referenceAge_[peakAt] < matureShadowAge)) continue;
+                    if (movedGround(threshold, DetectionSettings::kMotionSigma, DetectionSettings::kMotionMinPixels)) continue;
                     if (motion_.limbChecks == ShadowMotion::kLimbLimit)
                     {
                         motion_.limited = true;
@@ -809,13 +868,12 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 }
                 if (passes && change == ChangeKind::Fall)
                 {
-                    const bool agesAvailable = settings_.stabilizeDetection && !starsAligned
-                        && shift.mode != ShiftMode::Off && !referenceAge_.empty();
-                    measured.freshReference = agesAvailable && referenceAge_[peakAt] < starWarmup;
+                    measured.freshReference = shadowViews && referenceAge_[peakAt] < matureShadowAge;
                     if (settings_.filterLunarArtifacts)
                     {
-                        if (!measured.freshReference) checkLimb(measured);
-                        if (measured.freshReference || measured.limbMotion)
+                        if (!measured.freshReference) measured.groundMotion = movedGround(threshold, settings_.sigma, settings_.minPixels);
+                        if (!measured.freshReference && !measured.groundMotion) checkLimb(measured);
+                        if (measured.freshReference || measured.groundMotion || measured.limbMotion)
                         {
                             rejectedPixels += count;
                             for (const size_t index : pending_) visited_[index] = 2;
@@ -849,7 +907,11 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                     // label: defer the limb fit to triggered patches and cap checks per
                     // frame so a noisy frame cannot stall live acquisition.
                     if (!settings_.filterLunarArtifacts && change == ChangeKind::Fall && patch.measured.triggered)
+                    {
+                        if (!patch.measured.freshReference)
+                            patch.measured.groundMotion = movedGround(threshold, settings_.sigma, settings_.minPixels);
                         checkLimb(patch.measured);
+                    }
                     if (!patch.measured.track) patch.measured.track = nextTrack_++;
                     measured = patch.measured;
                     framePatches_.push_back({measured.track, measured.peakX, measured.peakY,
@@ -1033,6 +1095,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         candidate.sensorDy = summary_.sensorDy;
         candidate.stabilizationDx = summary_.stabilizationDx;
         candidate.stabilizationDy = summary_.stabilizationDy;
+        candidate.stabilizationStepDx = summary_.stabilizationStepDx;
+        candidate.stabilizationStepDy = summary_.stabilizationStepDy;
         candidate.stabilizationMs = summary_.stabilizationMs;
         candidate.starDriftSpeed = summary_.starDriftSpeed;
     };
@@ -1070,20 +1134,22 @@ void FlashDetector::updateReference(const Frame& frame)
         const bool starsAligned = lastShift_.method == StabilizationMethod::StarField
             && lastShift_.mode != ShiftMode::Off && !referenceAge_.empty();
         const uint8_t sampleWarmup = starsAligned ? referenceWarmupFrames() : static_cast<uint8_t>(kMinWarmupFrames);
-        const bool lunarStrips = settings_.darkening && settings_.stabilizeDetection && !trackSamples_
-            && lastShift_.mode != ShiftMode::Off && !referenceAge_.empty();
-        if (lunarStrips)
+        const bool shadowViews = countsViews(lastShift_) && !referenceAge_.empty();
+        const bool averagesNewPixels = trackSamples_ || shadowViews;
+        const uint8_t evenFrames = shadowViews ? std::max(sampleWarmup, referenceWarmupFrames()) : sampleWarmup;
+        if (shadowViews)
         {
-            // A strip that leaves the valid interpolation area needs a fresh
-            // run of samples on return. The old reference is marked by 255.
+            // What is out of view is slowly forgotten: after as many frames
+            // away as it was watched, a pixel is learned like a new one.
+            const auto forget = [](uint8_t age) { return static_cast<uint8_t>(age > 0 ? age - 1 : 0); };
             for (int ry = 0; ry < height_; ++ry)
             {
-                auto row = referenceAge_.begin() + static_cast<size_t>(ry) * width_;
+                const auto row = referenceAge_.begin() + static_cast<size_t>(ry) * width_;
                 const bool validRow = ry >= view.ryMin && ry < view.ryMax;
                 const int start = validRow ? view.rxMin : width_;
                 const int end = validRow ? view.rxMax : width_;
-                std::replace_if(row, row + start, [](uint8_t age) { return age != 255; }, uint8_t{0});
-                std::replace_if(row + end, row + width_, [](uint8_t age) { return age != 255; }, uint8_t{0});
+                std::transform(row, row + start, row, forget);
+                std::transform(row + end, row + width_, row + end, forget);
             }
         }
         for (int ry = view.ryMin; ry < view.ryMax; ++ry)
@@ -1094,11 +1160,10 @@ void FlashDetector::updateReference(const Frame& frame)
             {
                 const size_t i = rowOff + rx;
                 if (protected_[i] & (kProtectedPatch | kNotLearning)) continue;
-                if (lunarStrips && referenceAge_[i] < 255) ++referenceAge_[i];
                 float rate = alpha, remain = keep;
-                if (trackSamples_ && referenceAge_[i] < 255)
+                if (averagesNewPixels && referenceAge_[i] < 255)
                 {
-                    if (referenceAge_[i] < sampleWarmup)
+                    if (referenceAge_[i] < evenFrames)
                         rate = std::max(alpha, 1.0f / static_cast<float>(referenceAge_[i] + 1));
                     remain = 1.0f - rate;
                     ++referenceAge_[i];
