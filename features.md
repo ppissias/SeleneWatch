@@ -9,7 +9,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Moon pointing remains open. |
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 is done. Measure `M1` and `M3` before changing them. |
-| Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
+| Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Experimental guiding on alt-azimuth mounts: calibrate again every 30 minutes, solve each flash after its clip. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | [Built](#built-parts-a-b-and-c-23-december-2026), waiting for the observer's comparison and the starting values for sharpening. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | All five steps are done: a normal night with seven simulated stations and a real server, and a night on which much goes wrong, checked from the camera to the report. Six faults were found and fixed. Open: "wrong" ten times in a row with none "not valid" (nine of ten on 24 December). |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
@@ -303,38 +303,74 @@ The report's Guiding section reads "Lock coverage 0.0% (0 locked, 6782 lost)" fo
 
 ## Feature-71 — Guiding on alt-azimuth mounts
 
-*Initial draft proposed on 10 December 2026 (promoted from Feature-8 open decisions; work in progress).*
+*First drafted on 10 December 2026, from Feature-8's open decisions. Rewritten on 24 December 2026 as a reduced mode, agreed with the maintainer: guide with a calibration that is renewed regularly, and find the position of each flash after its clip is saved. Not started.*
 
-SeleneWatch currently refuses to calibrate or guide any ASCOM mount that reports `AlignmentMode == algAltAz` ([src/mounts/ascom_mount.cpp](src/mounts/ascom_mount.cpp#L309), [src/guiding/calibrator.cpp](src/guiding/calibrator.cpp#L30)). While live software stabilisation, Sky star-drift tracking, and Lunar time-lapse / Re-sharpen rotation alignment already cope with Alt-Az field rotation, long monitoring runs and time-lapses on tracking Alt-Az mounts (such as GoTo Dobsonians, fork mounts, or harmonic/dual-mode mounts in Alt-Az mode) still drift off-sensor without guiding corrections.
+SeleneWatch refuses to calibrate or guide a mount that reports `AlignmentMode == algAltAz` (`mountRefusal` in [calibrator.cpp](src/guiding/calibrator.cpp)). Detection, live stabilization and time-lapses already work on such a mount, but over a long watch the Moon can drift out of the picture.
 
-### Initial scope
+### Goal
 
-Keep a lunar feature or planetary disc centred on a tracking Alt-Az mount while preserving SeleneWatch's existing guiding safety rules (bounded corrections, automatic stop on lost lock or runaway, and no slews or unrequested tracking changes).
+Keep a lunar feature or a planet's disk in the picture on a tracking alt-azimuth mount, for hours, with the guiding, calibration and safety stops that exist today. Release it as **experimental** until somebody has used it on a real mount.
 
-### Key differences from equatorial guiding
+### What is different on an alt-azimuth mount
 
-1. **Mount command interface:**
-   - Support ASCOM Alt-Az mounts that implement `PulseGuide` (`CanPulseGuide = true`) first, where self-terminating pulses preserve the existing crash-safe motion model.
-   - Evaluate whether a bounded `MoveAxis` fallback is needed for Alt-Az drivers that report `CanPulseGuide = false`.
-2. **Changing axis orientation and scale (field rotation & altitude):**
-   - On an Alt-Az mount, the sky rotates continuously relative to the camera, and azimuth motion shrinks with `cos(altitude)` (becoming ill-conditioned near the zenith).
-   - Keep the 2D calibration matrix current during a session (for example by gently updating axis vectors from observed pulse results, rotating/scaling from mount telemetry, or re-calibrating when drift/error cues indicate axis skew) and stop cleanly near a configurable zenith exclusion limit.
-3. **Feature lock under field rotation:**
-   - Keep `LockTracker` locked as lunar detail slowly rotates on the sensor (e.g., gradual template refresh or small-angle rotation handling); planetary `DiskCentroid` tracking is already rotation-invariant.
-4. **Clear status & safety:**
-   - Replace the blanket `alt-azimuth` refusal with explicit Alt-Az status indicators (including field-rotation / zenith warnings) while keeping all existing pulse-rate, stale-frame, and give-up safety guards active.
+**The picture turns.** Guiding can hold one crater still, but the Moon turns around it. Calculated for 38° north with the Moon due south: 14° per hour at 30° altitude, 17° at 45°, 24° at 60° and 46° at 75°. Due east or west it hardly turns.
 
-### Open design questions
+**The calibration goes out of date, in a way that depends on the driver.** The [ASCOM PulseGuide FAQ](https://ascom-standards.org/newdocs/pulseguide-faq.html) says that pulses act along the equatorial directions whatever the mount's `AlignmentMode`. With such a driver, the pulses' direction in the picture turns with the sky. With a driver that moves the mount's own axes instead, the direction stays, and azimuth pulses move the picture less as the Moon climbs (with the cosine of the altitude). Calibrating again covers both, so the program does not need to know which kind it has.
 
-- Which Alt-Az mount(s) and ASCOM drivers should be targeted first (`PulseGuide` only vs. `MoveAxis` support)?
-- Preferred strategy for tracking changing axis angles/scales over a long run (online calibration adaptation from actual pulses vs. sky-geometry model using mount Alt/Az + site latitude vs. periodic quick recalibration)?
-- Minimum/maximum altitude guard (e.g., pausing or stopping guiding above ~75–80° altitude where azimuth rates spike)?
-- Any additional ideas from the maintainer to fold in before finalizing the specification.
+**Guiding tolerates an old calibration for a while.** Calculated for one correction at the default **Aggressiveness** of 85%, without drift, seeing or backlash:
 
-### Validation (initial outline)
+| Picture turned since the calibration | Error left after the correction |
+| ---: | ---: |
+| 0° | 15% |
+| 20° | 35% |
+| 30° | 50% |
+| 65° or more | corrections no longer help |
 
-- Extend `SimulatedMount` with an Alt-Az mode (field rotation + altitude-dependent azimuth rate) and add unit/integration tests covering calibration, multi-minute drift tracking under rotation, and zenith refusal.
-- Hardware check on a real tracking Alt-Az mount over ASCOM.
+With a new calibration every 30 minutes, the turn stays at about 8° at 45° altitude and 23° at 75°.
+
+### How it works
+
+1. **Start as today.** The observer locks on a feature, presses **Calibrate** and then **Start guiding**. The Guiding window says that the mount is alt-azimuth and that guiding on it is experimental.
+2. **Calibrate again every 30 minutes.** The program pauses guiding, calibrates (about a minute) and continues guiding towards the same place. The watch keeps running. Triggers during its pulses are marked as during a mount correction, as they are today.
+3. **When a new calibration fails,** for example because of a cloud, guiding continues with the old one and the program tries again after 5 minutes. A failed renewal does not count as lost guiding, so it does not end the session. The existing safety stops still apply to the guiding itself.
+4. **Each flash is solved after its clip is saved,** from the clip's own frames, as already happens when no coordinates are locked. **Determine Lunar Coordinates** is switched off while an alt-azimuth mount is connected, with a tooltip that gives the reason. The locked coordinates follow the picture's shift but not its turning: after an hour at 17° per hour, a flash 1,000 km from the locked feature would be placed about 290 km away from its true position.
+5. **Above 75° altitude guiding stops** with a clear message, because the azimuth axis has to move fast and the picture turns quickly there. This is a planned stop: the watch continues, and the mount keeps tracking. The limit is fixed and has no setting. At 38° north the Moon can reach about 80°.
+
+The log (`guiding.txt`) records that the mount is alt-azimuth, each renewed calibration with its values, each failed one with its reason, and the stop near the zenith.
+
+### What the observer gives up
+
+- **Watch together:** early notices still go out at once, and the position follows when the clip is solved, usually after 5 to 30 seconds. The station cannot check its own frames for a partner's flash, because **Recover** needs locked coordinates.
+- **About a minute in every 30** goes to calibrating. The picture moves by about 25 pixels along each axis and returns.
+- **Coordinates depend on each clip.** When a clip's frames are too faint for a match, its flash has no coordinates.
+
+### Left out, to keep it simple
+
+- **`MoveAxis`** for drivers without pulse guiding. The mount would keep moving if the program or the cable failed.
+- **Learning the directions from each correction, or calculating them from the sky.** Calibrating again does the same job with code that exists.
+- **Repeating the lunar solve during the watch.** It would bring back the partner checks. It can be added later if observers with alt-azimuth mounts join group watches.
+- **Settings** for the 30 minutes and the 75°.
+
+### Known limits and open points
+
+- **The driver decides whether it works at all.** It must accept guide pulses in alt-azimuth mode. A driver that reports `CanPulseGuide = false` is refused as today. One that accepts pulses but does not move the mount fails the calibration with the existing message.
+- **Play in azimuth is not measured.** The calibration measures backlash in declination only. Play in azimuth makes the measured azimuth speed too low, and the corrections too strong. Whether that matters needs a real mount.
+- **An alt-azimuth mount that is not connected to SeleneWatch is not recognised.** An observer who uses **Determine Lunar Coordinates** on one gets positions that grow wrong with time, today as well. Found in the code, not tested. Reproduce it with a recording that is slowly turned. Until it is solved, the manual should advise such observers not to lock the coordinates.
+- **No test mount is known yet.**
+
+### Validation
+
+- `SimulatedMount` gets an alt-azimuth mode with both kinds of driver: directions that turn with the sky, and azimuth pulses that weaken with altitude. The synthetic picture turns around the pointing.
+- Tests on the simulated mount:
+  - guiding for several simulated hours with renewed calibrations keeps the feature within **Give up at**, for both kinds of driver, with the Moon climbing and descending;
+  - the same run without renewed calibrations shows that they are needed;
+  - a failed renewal keeps the old calibration, tries again and does not end the session;
+  - guiding stops above 75°, and the watch and the tracking continue;
+  - the lock on a feature survives the turning.
+- A window test: **Determine Lunar Coordinates** is off with an alt-azimuth mount and available with an equatorial one.
+- A test that equatorial mounts are guided exactly as before.
+- Then a session on a real alt-azimuth mount. The word "experimental" stays until that has worked.
+- MANUAL, README and the Guiding window's texts change with the code.
 
 ---
 
