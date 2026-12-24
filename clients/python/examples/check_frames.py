@@ -4,8 +4,8 @@
 
 A flash that is too faint for your detector can still be in your frames, and once
 you know where and when to look, you can find it. This shows which frames to keep
-and when to search them. Replace my_camera and search with your own code. As it
-is, search always answers that this station cannot check.
+and when to search them. Replace my_camera and my_search with your own code. As it
+is, my_search always answers that this station cannot check.
 """
 
 import time
@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 import command_line
-from selenewatch_collab import Update, frames_ready_utc, parse_utc
+from selenewatch_collab import Station, Update, frames_ready_utc, parse_utc
 
 HALF_WINDOW = timedelta(seconds=1.0)  # Where to search, before and after the reported time.
 QUIET = timedelta(seconds=1.5)        # More frames on each side, to know how strong the noise is.
@@ -48,7 +48,7 @@ def my_camera():
         time.sleep(0.02)
 
 
-def search(flash: KeptFlash) -> dict:
+def my_search(flash: KeptFlash) -> dict:
     """What your frames show at the reported place and time.
 
     A real search compares the place with the quiet frames before and after. Say
@@ -61,7 +61,8 @@ def search(flash: KeptFlash) -> dict:
     return {"result": "unable_to_check", "reason": "no_search_in_this_example"}
 
 
-with command_line.join("Look for partners' flashes in your own frames.", role="recover") as station:
+def watch(station: Station, camera, search) -> None:
+    """Keep the frames of the partners' flashes and answer their reports, until the watch ends."""
     station.set_status("monitoring")
     recent: deque = deque()
     kept: dict = {}
@@ -71,7 +72,7 @@ with command_line.join("Look for partners' flashes in your own frames.", role="r
         flash.frames = [frame for frame in recent if flash.wants(frame)]
         return flash
 
-    for frame in my_camera():
+    for frame in camera:
         recent.append(frame)
         while recent[0].utc < frame.utc - IN_MEMORY:
             recent.popleft()
@@ -106,3 +107,8 @@ with command_line.join("Look for partners' flashes in your own frames.", role="r
         if station.state in ("closed", "removed"):
             print("The watch has ended:", station.state)
             break
+
+
+if __name__ == "__main__":
+    with command_line.join("Look for partners' flashes in your own frames.", role="recover") as joined:
+        watch(joined, my_camera(), my_search)

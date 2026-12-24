@@ -1455,6 +1455,13 @@ On the 167 clips of two real watches (19 minutes), 2 possible finds were left, b
 - *Reproduce:* start one server, open two groups, and approve one station in each.
 - *Fix:* the server refuses a second group with `409 group_exists` and says that another group needs a server with a new database. This also holds after the first group has closed, because its stations and reports are still in the database. The other way, to number the stations for each group, was left out: nobody needs two groups on one server.
 
+**A verdict had two names in the group report. Fixed on 24 December 2026.**
+
+- *When:* one station reported a flash, and another station looked and found nothing.
+- *What happened:* the report counted the flash as "Checked Negative" at the top, but its row said "Single-site". The window said "Single-site" too.
+- *Reproduce:* report a made-up flash while another station is monitoring with its Moon coordinates locked, and open the group report.
+- *Fix:* the row, the list in the window, the map and the observers' reports say "Checked negative". An inconclusive answer does not count as having looked in vain. The files for other programs (`events.csv`, `group_summary.json`) used the right word before.
+
 ### Not tested
 
 - In a real watch, with separate PCs and telescopes.
@@ -1472,7 +1479,7 @@ On the 167 clips of two real watches (19 minutes), 2 possible finds were left, b
 Played twice on 24 December 2026, on one PC. SeleneWatch windows with the simulated cameras of Feature-97 observed together with two Python stations, and one of the windows hosted the group with its Host tab. The Python stations were:
 
 - **Volos-Python** (`compare`), which reported the flashes that the plan gave it.
-- **Corfu-Python** (`recover`), the example `check_frames.py` with a simulated 60 mm telescope and a search in its own frames.
+- **Corfu-Python** (`recover`), the example `check_frames.py` with a simulated 60 mm telescope and a search in its own frames. The search is simple and belongs to the test, not to the client.
 
 | In the sky | What the group made of it |
 | --- | --- |
@@ -1482,7 +1489,7 @@ Played twice on 24 December 2026, on one PC. SeleneWatch windows with the simula
 | Nothing: Volos-Python announced a flash and took it back | No event |
 | Nothing: Volos-Python reported a glint | Everybody who could check answered that nothing was there |
 
-The first run had two windows, the second three. All times were within 0.12 s of the plan (0.16 s for flashes found on request), all places within 20 km. The reports of the windows name the Python stations like all others, no temporary copies were left, and the Python stations noticed the end of the watch. The scripts of these runs are not in the repository.
+The first run had two windows, the second three. All times were within 0.12 s of the plan (0.16 s for flashes found on request), all places within 20 km. The reports of the windows name the Python stations like all others, no temporary copies were left, and the Python stations noticed the end of the watch. The watch with three windows is now a repeatable test, `clients/python/tests/simulated_watch.py`, and the last part of `tests\regression_test.ps1`. Its first run there passed all 44 checks in 1.9 minutes.
 
 ## Ideas not yet proposed
 

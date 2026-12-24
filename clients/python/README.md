@@ -102,4 +102,6 @@ set SELENEWATCH_SERVER_EXE=C:\Program Files\SeleneWatch\SeleneWatchServer.exe
 python -m unittest discover -s tests
 ```
 
-They use the real server and the project's [shared examples](../../server/testdata/vectors/v1_conformance.json) of reports that belong together. In another language, start from [the protocol](../../docs/collab-protocol-v1.md) and [openapi.yaml](../../server/openapi.yaml).
+They use the real server and the project's [shared examples](../../server/testdata/vectors/v1_conformance.json) of reports that belong together. `tests/simulated_watch.py` plays a whole watch with SeleneWatch itself; it needs a [build of SeleneWatch](../../DEVELOPER.md#the-group-watch-scenario).
+
+In another language, start from [the protocol](../../docs/collab-protocol-v1.md) and [openapi.yaml](../../server/openapi.yaml).

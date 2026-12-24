@@ -443,16 +443,16 @@ The telescope records the sunlit crescent and the earthshine in the same frame, 
 
 ### Which tests to run, and when
 
-One command runs them all, one after the other, and ends with one table (about 16 minutes; measured on the maintainer's PC). Start it from the developer PowerShell:
+One command runs them all, one after the other, and ends with one table (about 18 minutes; measured on the maintainer's PC). Start it from the developer PowerShell:
 
 ```powershell
-tests\regression_test.ps1                     # build, ctest, the desktop test and four group watches
-tests\regression_test.ps1 -Only seven,wrong   # only these: build, tests, desktop, three, seven, wrong, real
+tests\regression_test.ps1                     # build, ctest, the desktop test and five group watches
+tests\regression_test.ps1 -Only seven,wrong   # only these: build, tests, desktop, three, seven, wrong, real, python
 ```
 
 - **Result:** `REGRESSION TEST PASSED` and exit code 0. 1: a part failed. 2: nothing failed, but the PC was too busy for a group watch, so that part is *not valid* and must run again. 3: not started, for example because SeleneWatch is running.
 - **A failed part** shows its first failed checks at once. Its whole log, the screenshots and `summary.txt` are in `out\regression\<time>\`; the pages of the group watches are named in the table.
-- **`real`** needs two recordings that are not in the repository (see [below](#the-group-watch-scenario)). Without them it says *not here*, which is no failure.
+- **`real`** needs two recordings that are not in the repository (see [below](#the-group-watch-scenario)), and **`python`** needs Python 3.10 or newer. Without them they say *not here*, which is no failure.
 - **Keep your hands off** the mouse and the keyboard while `desktop` runs, about a minute and a half.
 - **To add a test**, add it to one of the parts. A new part is one line in `$allParts` and one in the `switch`.
 
@@ -534,6 +534,12 @@ out\build\release\SeleneWatchScenario.exe check out\watch-scenario\<run>   # exa
 - **With the real Moon** (`real`): two clips of the maintainer's own watches, an 80 mm and an 8-inch telescope with the same camera, are in `test_data\group-watch\` on the maintainer's PC only, because they name the observer. The scenario makes a recording of 92 s from each: quiet frames forwards and backwards, the real event of the clip once at its planned time, and flashes drawn into copies. Two windows play them. The recordings (3.3 GB each) are deleted afterwards. The reports say TEST / PLAYBACK, use the PC's clock, and the Moon is solved for the date of the frames. For other clips, change the geometry, the quiet frames and the settings in `watchRealRecordings`. Times are compared within 0.7 s, because playback is not as exact as the simulated camera.
 - **My Station (Feature-98):** each station writes its highlights and history to `my_station.json` before its window closes. The checks compare them with the drawn flashes and with the session log.
 - **To add a check**, extend `tests/watch_scenario_checks.cpp`, and try it with `check` on a saved run.
+
+**With the Python client** (Feature-101): `clients/python/tests/simulated_watch.py` plays a group watch of three SeleneWatch windows, one of which hosts, and two Python stations, in about two minutes. It uses the simulated stations of this program (`--station`), and compares SeleneWatch's files with its own plan. Run it after changes to the protocol, the server or the Python client.
+
+```powershell
+python clients\python\tests\simulated_watch.py out\build\release out\python-watch
+```
 
 Run `ctest --test-dir out/build/release -R sky_extras --output-on-failure` for the synthetic retention cases and the optional [local Geminid replay](docs/sky-replay-20261214.md). The desktop E2E test opts in for the synthetic sky watch and checks that marked recordings survive.
 

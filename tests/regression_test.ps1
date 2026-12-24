@@ -4,7 +4,7 @@
 .DESCRIPTION
     Run it from the developer PowerShell, after significant changes and before a release:
 
-      tests\regression_test.ps1                    everything, about 15 minutes
+      tests\regression_test.ps1                    everything, about 18 minutes
       tests\regression_test.ps1 -Only seven,wrong  only these parts
 
     The parts, one after the other:
@@ -15,6 +15,7 @@
       seven    a normal night with seven stations
       wrong    a night on which much goes wrong
       real     two telescopes with recordings of the real Moon, when they are in test_data\group-watch
+      python   SeleneWatch and the Python client in one group, when Python 3.10 or newer is installed
 
     A failed part does not stop the others, except the build. "Not valid" says
     that the PC was too busy for a group watch, and nothing about SeleneWatch.
@@ -27,7 +28,7 @@ param([string[]]$Only = @())
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$allParts = 'build', 'tests', 'desktop', 'three', 'seven', 'wrong', 'real'
+$allParts = 'build', 'tests', 'desktop', 'three', 'seven', 'wrong', 'real', 'python'
 $parts = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 if (-not $parts) { $parts = $allParts }
 $unknown = @($parts | Where-Object { $allParts -notcontains $_ })
@@ -76,21 +77,26 @@ foreach ($part in $allParts | Where-Object { $parts -contains $_ }) {
                     (Join-Path $PSScriptRoot 'gui_e2e_test.ps1'), '-ScreenshotDir', (Join-Path $logs 'screenshots')) $log
                 $env:PSModulePath = $modules
             }
+            'python' {
+                if (Get-Command python -ErrorAction SilentlyContinue) {
+                    Invoke-Logged 'python' @((Join-Path $root 'clients\python\tests\simulated_watch.py'), $release, (Join-Path $root 'out\python-watch')) $log
+                } else { 4 }
+            }
             default { Invoke-Logged $scenario @($part, $nights) $log }
         }
     } catch {
         $code = 1
         Add-Content -Path $log -Value $_.ToString()
     }
-    $night = 'three', 'seven', 'wrong', 'real' -contains $part
+    $night = 'three', 'seven', 'wrong', 'real', 'python' -contains $part
     $result = if ($code -eq 0) { 'passed' } elseif ($night -and $code -eq 2) { 'not valid' }
-        elseif ($part -eq 'real' -and $code -eq 4) { 'not here' } else { 'FAILED' }
+        elseif ('real', 'python' -contains $part -and $code -eq 4) { 'not here' } else { 'FAILED' }
     $lines = @(if (Test-Path $log) { Get-Content $log -Encoding UTF8 })
     $detail = switch ($part) {
         'tests' { $lines | Where-Object { $_ -match 'tests passed' } | Select-Object -Last 1 }
         'desktop' { if ($lines -match 'Skipped real-recording') { 'without the real recording, which is not in test_data' } }
         default {
-            if ($code -eq 4) { 'the recordings are not in test_data\group-watch' }
+            if ($code -eq 4) { if ($part -eq 'real') { 'the recordings are not in test_data\group-watch' } else { 'Python is not installed' } }
             elseif ($night -and "$($lines | Where-Object { $_ -match 'checks failed' } | Select-Object -Last 1)" -match '(\d+ of \d+ checks failed)\. (.*)') {
                 $Matches[1]
                 $page = $Matches[2]
