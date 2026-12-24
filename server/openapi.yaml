@@ -363,6 +363,44 @@ components:
         ambiguous:
           type: boolean
 
+    MemberJoinedMessage:
+      type: object
+      additionalProperties: true
+      required: [type, station_id, nickname, site_group, role]
+      properties:
+        type:
+          const: member_joined
+        station_id:
+          type: string
+        nickname:
+          type: string
+        site_group:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        aperture_mm:
+          type: integer
+
+    MemberRevokedMessage:
+      type: object
+      additionalProperties: true
+      required: [type, station_id]
+      properties:
+        type:
+          const: member_revoked
+        station_id:
+          type: string
+
+    GroupClosedMessage:
+      type: object
+      additionalProperties: true
+      required: [type, group_id]
+      properties:
+        type:
+          const: group_closed
+        group_id:
+          type: string
+
     ClientMessage:
       oneOf:
         - $ref: '#/components/schemas/NoticeMessage'
@@ -423,6 +461,9 @@ components:
             - $ref: '#/components/schemas/ReportMessage'
             - $ref: '#/components/schemas/CheckMessage'
             - $ref: '#/components/schemas/EventLinkMessage'
+            - $ref: '#/components/schemas/MemberJoinedMessage'
+            - $ref: '#/components/schemas/MemberRevokedMessage'
+            - $ref: '#/components/schemas/GroupClosedMessage'
 
     RosterMember:
       type: object

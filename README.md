@@ -311,6 +311,7 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 | [User manual](MANUAL.md) | Observers | Setting up, observing workflows, the report and the files, troubleshooting |
 | [Camera settings guide](CAMERA_SETTINGS_GUIDE.md) | Observers | Exposure, gain and histogram for each kind of observing |
 | [Collaborative watching guide](COLLABORATIVE_WATCHING.md) | Observers & developers | Experimental `/v1` protocol, matching rules, disk holds, 4-guard recovery checks, hosting, and session reports |
+| [Python client for Watch together](clients/python/README.md) | Developers | Joining a group watch from your own Python program: one file, with examples |
 | [Developer guide](DEVELOPER.md) | Contributors | Building from source, tests, packaging |
 | [Project description](PROJECT_DESCRIPTION.md) | Reviewers | The design and the rules that keep saved data trustworthy |
 | [Third-party licenses](THIRD_PARTY_LICENSES.md) | Everyone | The libraries SeleneWatch uses and their licenses |

@@ -12,6 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | [Built](#built-parts-a-b-and-c-23-december-2026), waiting for the observer's comparison and the starting values for sharpening. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, off by default: Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
+| Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a server that holds two groups, and a first user. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1417,6 +1418,55 @@ On the 167 clips of two real watches (19 minutes), 2 possible finds were left, b
 
 - A whole night at the telescope with the search on: false finds per hour, skipped frames, and whether the live detection's time stays the same.
 - The candidates in Watch together (see above).
+
+## Feature-101 — A Python client for group watches
+
+*Asked for by the maintainer on 24 December 2026: a sample client, so that other people can add Watch together to their own programs. Built the same day.*
+
+### What it is
+
+[clients/python](clients/python/README.md) holds one file, `selenewatch_collab.py`, with four examples, a README and tests. It needs Python 3.10 or newer and no other package.
+
+### Why in this form
+
+- **One file without dependencies.** Astronomy programs come with their own versions of Python and of their packages. One file can be copied into any of them, and `pip install` works too.
+- **A client that does the difficult part, not only a script that shows the requests.** Staying connected, sending again, catching up after a failure and knowing which flashes to check are easy to get wrong, and a mistake there disturbs everybody in the group. The examples stay short because of it.
+- **The network runs in the background.** The same calls fit a window, a camera loop, a script and asyncio.
+- **Not generated from `openapi.yaml`.** A generated client knows the requests but not the rules of the protocol.
+- **It lives in this repository,** so that a change of the protocol and of the client go together, and the tests use the real server.
+
+### What it covers
+
+| Role | Covered |
+| --- | --- |
+| `follow` | Everything |
+| `compare` | Everything: early notices, cancellations and reports |
+| `recover` | The messages, which flashes to check, when to wait, and an example of which frames to keep. **Not the search in the frames.** The example answers `unable_to_check` until somebody adds a search |
+| Host | Only what tests and the example on one PC need. The host's program is SeleneWatch |
+
+### Found while building
+
+- **Three messages were missing in the published protocol:** `member_joined`, `member_revoked` and `group_closed`. They are in `docs/collab-protocol-v1.md` and `openapi.yaml` now. The server did not change.
+
+**A server cannot hold two groups. Open, not fixed.**
+
+- *When:* a second group is opened on a server that already has one with stations. SeleneWatch starts a new server with its own database for each group, so its observers do not meet this. It concerns people who run `SeleneWatchServer` by itself.
+- *What happens:* the host of the second group cannot let anybody in. The approval ends with `500 internal_error` (`UNIQUE constraint failed: members.station_id`).
+- *Reproduce:* start one server, open two groups, and approve one station in each.
+- *Cause:* every group numbers its stations from `S1`, but the table `members` wants numbers that are unique in the whole server.
+- *Proposed fix:* make the key of `members` the group and the station together, and name the group wherever the server looks up a station. Or decide that one server holds one group, and refuse the second one with a clear message.
+
+### Not tested
+
+- With SeleneWatch's own window in the same group, and in a real watch.
+- On Linux or a Mac, and with a Python other than 3.12.
+
+### Later, if wanted
+
+- Publish it on PyPI, so that `pip install selenewatch-collab` works without this repository.
+- A search for a faint spot in Python, so that a small telescope can take part as `recover` without its own search.
+
+**Checked on 24 December 2026:** 20 tests, four times in a row, with the real server and with one that gives wrong answers; the project's matching vectors sent through the client; all four examples; the README's code as it is written; `pip install` in an empty environment; and a watch in which three Python stations and the project's own test node (Go) exchanged a notice, a report and checks.
 
 ## Ideas not yet proposed
 

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "selenewatch-collab"
+description = "Join a SeleneWatch group watch for lunar impact flashes from Python"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "BSD-2-Clause" }
+dynamic = ["version"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/ppissias/SeleneWatch"
+
+[tool.setuptools]
+py-modules = ["selenewatch_collab"]
+
+[tool.setuptools.dynamic]
+version = { attr = "selenewatch_collab.__version__" }

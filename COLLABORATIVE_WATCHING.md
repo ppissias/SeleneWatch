@@ -61,6 +61,8 @@ Every authenticated request sends `Authorization: Bearer <token>`. Tokens are ne
 
 The complete normative specification lives in [docs/collab-protocol-v1.md](docs/collab-protocol-v1.md) and [server/openapi.yaml](server/openapi.yaml).
 
+**Taking part with another program:** [clients/python](clients/python/README.md) is a client in one Python file, with examples for the three roles and a group watch on one PC to try it with (Feature-101).
+
 ### 4.1 Endpoints
 
 | Endpoint | Auth | Purpose |
@@ -237,6 +239,7 @@ A report that was written before everything had finished says what is missing. *
 - **Local Test Lab (`SeleneWatchTestNode.exe`):** Launches real local simulator processes speaking HTTP `/v1` against your local `SeleneWatchServer.exe`, including a one-click **6-node demo fleet** across `follow`, `compare`, and `recover` roles (with realistic jitter, optional random background detections, network pause/resume, and coordinated bright/faint/dual/co-located flash injection). `SeleneWatchTestNode.exe` writes zero files itself; host logs from the demo fleet go to `collab/test-runs/` and are flagged as simulated.
 - **Automated suites:**
   - `collab_server` (`go test -count=1 ./...`): 7 golden conformance vectors, stale-notice rate-limit isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export, and test-node hold merging / span cap / cancel / overlap cleanup tests.
+  - `collab_python` (`clients/python/tests`): the Python client with a real server and with a server that gives wrong answers: joining, the matching vectors, lost connections, missed updates, and which flashes a station checks.
   - `collab` (`SeleneWatchCollabTests`): JSON codecs and Rule 4 self-check exclusion, live server host/client workflow, live test-node fleet + Moon map across all 3 UI themes, Option-A immediate flash report confirmation, end-to-end Host/Client logging + nightly report + partner feedback verification (zero leaked bearer tokens), and `diskHoldAndRecoveryCheckPipeline()` covering raw `hold.ser` round-trip, drifting faint Gaussian flash recovery, quiet `checked_negative`, 1-pixel cosmic-ray rejection, fixed-sensor hot-pixel rejection, notice merging/immediate cancel deletion, and unlocked refusal.
   - `collab_recover` (`SeleneWatchCollabRecoverTests`): which frames are kept for a partner's flash with five cameras, a slow or full disk and little memory, and what the search says about missing frames, uncertain spots, bright features and hot pixels (drawn frames).
   - `collab_station` (`SeleneWatchCollabStationTests`): what the **My Station** tab shows for every step of an own and a partner's flash, several flashes at once, dropped checks, messages that are not sent, a lost connection, the highlights and the filter.

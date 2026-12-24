@@ -2,7 +2,7 @@
 
 **Status:** **Experimental** (`v1-draft`, 21 December 2026) — provisional until validated in a live multi-observer pilot.
 **License:** BSD-2-Clause (same as SeleneWatch).
-**Companion files:** [COLLABORATIVE_WATCHING.md](../COLLABORATIVE_WATCHING.md) (full architecture & handling guide) · [server/openapi.yaml](../server/openapi.yaml) · [server/testdata/vectors/v1_conformance.json](../server/testdata/vectors/v1_conformance.json)
+**Companion files:** [COLLABORATIVE_WATCHING.md](../COLLABORATIVE_WATCHING.md) (full architecture & handling guide) · [server/openapi.yaml](../server/openapi.yaml) · [server/testdata/vectors/v1_conformance.json](../server/testdata/vectors/v1_conformance.json) · [clients/python](../clients/python/README.md) (a client in Python to start from)
 
 The key words **MUST**, **SHOULD**, and **MAY** in this document are to be interpreted as described in RFC 2119.
 
@@ -70,6 +70,9 @@ All timestamps **MUST** use RFC 3339 / ISO-8601 UTC with fractional seconds (e.g
   - `result`: `"supporting_signal"`, `"checked_negative"`, `"inconclusive"`, or `"unable_to_check"`.
   - Supporting/negative checks include `checked_start_utc`, `checked_end_utc`, `valid_frames`, `dropped_frames_in_window`, `exposure_ms`, `search_radius_km`, `trials_tested`, `peak_sigma`, `limit_sigma`, `control_max_sigma`, plus optional local ADU counts and `aperture_mm`. `exposure_ms` is the checking station's own. `search_radius_km` is the radius really searched. A measured sigma of `0` **MUST** be sent, because a missing value means "not measured". `supporting_signal` also includes `peak_utc` and `offset_km`, the measured distance on the Moon between the reported place and the spot found (never the sender's uncertainty). `inconclusive` and `unable_to_check` include `reason`. A check that searched no frames **MUST NOT** include search times.
 - **`event_link`** *(server-emitted update only)*: `{type: "event_link", event_id, related_event_ids, ambiguous}` — emitted whenever a later report retroactively links or flags an earlier event.
+- **`member_joined`**, **`member_revoked`**, **`group_closed`** *(server-emitted updates only)*: `{type: "member_joined", station_id, nickname, site_group, role, aperture_mm}`, `{type: "member_revoked", station_id}` and `{type: "group_closed", group_id}`: the host has let a station in, has removed one, or has ended the watch.
+
+Clients **MUST** ignore message types that they do not know, so that later versions can add some.
 
 ---
 
@@ -131,7 +134,7 @@ A `supporting_signal` **MUST** pass all four checks: PSF-matched `fitSpot` scori
 
 ## 6. Conformance Vectors
 
-Both `go test ./server/...` and SeleneWatch's C++ collaboration tests execute the 12 golden vectors in [server/testdata/vectors/v1_conformance.json](../server/testdata/vectors/v1_conformance.json) against [server/openapi.yaml](../server/openapi.yaml).
+Both `go test ./server/...` and SeleneWatch's C++ collaboration tests execute the 12 golden vectors in [server/testdata/vectors/v1_conformance.json](../server/testdata/vectors/v1_conformance.json) against [server/openapi.yaml](../server/openapi.yaml). The tests of the [Python client](../clients/python/README.md) send the matching vectors to a real server.
 
 ---
 

@@ -674,6 +674,14 @@ if(SELENEWATCH_GO)
     add_test(NAME collab_server
         COMMAND ${CMAKE_COMMAND} -E env CGO_ENABLED=0 "${SELENEWATCH_GO}" test -count=1 ./...
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/server")
+    # The Python client for other people's programs, with the real server (Feature-101).
+    find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME collab_python
+            COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1 "SELENEWATCH_SERVER_EXE=${SELENEWATCH_SERVER_EXE}"
+                "${Python3_EXECUTABLE}" -m unittest discover -s tests
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/clients/python")
+    endif()
     if(WIN32)
         # A notice for every Go module in the server, as the package check asks (Feature-95).
         add_test(NAME go_notices
