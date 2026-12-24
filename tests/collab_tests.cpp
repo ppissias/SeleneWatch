@@ -108,6 +108,19 @@ void CollabTests::jsonCodecsAndEventTiers()
     r1.peakSigma = 10.5;
     ev.reports.append(r1);
     QCOMPARE(ev.tier(), CollabEventTier::SingleSite);
+    QCOMPARE(ev.tierLabel(), QStringLiteral("Single-site"));
+
+    // The label says when another station looked in vain, but not when it could not tell.
+    CollabEvent looked = ev;
+    CollabCheck partner;
+    partner.stationId = QStringLiteral("st-2");
+    partner.siteGroup = QStringLiteral("patras");
+    partner.result = QStringLiteral("inconclusive");
+    looked.checks.insert(partner.stationId, partner);
+    QCOMPARE(looked.tierLabel(), QStringLiteral("Single-site"));
+    partner.result = QStringLiteral("checked_negative");
+    looked.checks.insert(partner.stationId, partner);
+    QCOMPARE(looked.tierLabel(), QStringLiteral("Checked negative"));
 
     // Self-check from the reporting station must NOT count toward effective checks (Rule 4).
     CollabCheck selfChk;

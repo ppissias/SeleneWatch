@@ -189,7 +189,8 @@ QString CollabEvent::tierLabel() const
     case CollabEventTier::CoLocatedOnly:
         return QStringLiteral("Co-located (%1 reports, 1 site)").arg(reports.size());
     case CollabEventTier::SingleSite:
-        return QStringLiteral("Single-site");
+        // The group report counts these separately, so its rows must say so too.
+        return effectiveNegativeChecks() > 0 ? QStringLiteral("Checked negative") : QStringLiteral("Single-site");
     }
     return QStringLiteral("Single-site");
 }

@@ -110,7 +110,8 @@ All timestamps use RFC 3339 / ISO-8601 UTC with milliseconds. Selenographic coor
 | **Confirmed (N sites)** | Two or more distinct `site_group`s submitted independent `report`s | Emerald — multi-site candidate confirmation |
 | **+Recovery** | One reporting site plus at least one effective other-site `supporting_signal` check | Cyan — faint sub-threshold corroboration |
 | **Co-located** | Multiple `report`s, all sharing one `site_group` (no other-site support) | Amber — could be a local glint or aircraft |
-| **Single-site** | One reporting station (or one site with only negative/inconclusive checks) | Blue — awaiting corroboration |
+| **Checked negative** | One reporting station, and at least one other station looked and found nothing | Blue on the map, grey in the reports |
+| **Single-site** | One reporting station, and nobody has looked with a clear result yet | Blue — awaiting corroboration |
 | **Ambiguous** *(flag)* | Proximity overlap with another separate event (`related_event_ids` non-empty) | Dashed amber link — requires human review |
 
 A station that submitted an independent `report` for an event is excluded from that event's effective `checks` tally (self-check exclusion).

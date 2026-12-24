@@ -203,7 +203,7 @@ struct CollabEvent
     [[nodiscard]] CollabEventTier tier() const;
     // Not confirmed by reports, but another station found the flash when it was told where to look.
     [[nodiscard]] bool isFaintFind() const;
-    // Human-readable tier label (e.g., "Confirmed (3 sites)", "Single-site").
+    // Human-readable tier label (e.g., "Confirmed (3 sites)", "Single-site", "Checked negative").
     [[nodiscard]] QString tierLabel() const;
 };
 
