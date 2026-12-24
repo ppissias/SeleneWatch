@@ -1,4 +1,6 @@
 #include "timelapse/video_exporter.h"
+
+#include "timelapse/timelapse_report.h"
 #include "recording/output_paths.h"
 #include "recording/ffmpeg_video.h"
 #include "recording/metadata_text.h"
@@ -373,6 +375,7 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
         if (decisions[i].kept)
         {
             keptPaths.push_back(entries[i].path);
+            res.keptFiles.push_back(QFileInfo(entries[i].path).fileName());
             keptQualities.push_back(entries[i].quality);
             if (tone.writeSer && dated && entries[i].dated != *dated)
             {
@@ -538,6 +541,31 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
     return res;
 }
 
+namespace {
+
+// A report that fails takes nothing away from the finished time-lapse.
+void addReport(TimelapseExportResult& result, const TimelapseReportRequest& request,
+    const std::function<void(int done, int total, const QString& stage)>& progress, const std::atomic<bool>* cancel)
+{
+    if (!result.ok || (cancel && cancel->load())) return;
+    TimelapseReportRequest full = request;
+    full.keptFiles = result.keptFiles;
+    full.dropped = result.stacksDropped;
+    full.shake = result.shake;
+    try
+    {
+        result.reportPath = writeTimelapseReport(full, result.reportProblem, [&](int done, int total) {
+            if (progress) progress(done, total, "Measuring the Moon for the report…");
+        }, cancel);
+    }
+    catch (const std::exception& ex)
+    {
+        result.reportProblem = QString::fromUtf8(ex.what()).trimmed();
+    }
+}
+
+} // namespace
+
 TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
     const QString& sourceFitsDir,
     const SharpeningSettings& sharpening,
@@ -597,6 +625,7 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
         res = exportTimelapseFromFits(fitsDir, outTargetDir, tone, overlapRect, [&](int d, int t) {
             if (progress) progress(d, t, "Encoding video…");
         }, cancel, stackOverrides, unsharpened, record ? &*record : nullptr);
+        addReport(res, {parentBase, outTargetDir, sharpening, tone, record}, progress, cancel);
         return res;
     }
 
@@ -820,5 +849,6 @@ TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
     res.shake = record.shake;
     res.cropShake = record.cropShake;
     if (res.ok && !tone.writeMp4 && !tone.writeGif && !tone.writeSer) res.stacksUsed = total;
+    addReport(res, {sessionDir, outTargetDir, sharpening, tone, record}, progress, cancel);
     return res;
 }

@@ -1406,11 +1406,17 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     openDirBtn_ = new QPushButton("Open output folder", this);
     openDirBtn_->setObjectName("resharpenOpenFolder");
     openDirBtn_->setEnabled(false);
+    openReportBtn_ = new QPushButton("Open report", this);
+    openReportBtn_->setObjectName("resharpenOpenReport");
+    openReportBtn_->setToolTip("Open the report of the processed Moon time-lapse in your browser: how the Moon's distance and size "
+                               "changed, calculated and measured, and the first and last picture to compare.");
+    openReportBtn_->setEnabled(false);
     auto* closeBtn = new QPushButton("Close", this);
     closeBtn->setObjectName("resharpenClose");
     btnRow->addWidget(applyBtn_);
     btnRow->addWidget(cancelBtn_);
     btnRow->addWidget(openDirBtn_);
+    btnRow->addWidget(openReportBtn_);
     btnRow->addStretch(1);
     btnRow->addWidget(closeBtn);
     root->addLayout(btnRow);
@@ -1814,6 +1820,9 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
         const QString target = lastOutputDir_.isEmpty() ? sessionDir_ : lastOutputDir_;
         if (!target.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(target));
     });
+    connect(openReportBtn_, &QPushButton::clicked, this, [this] {
+        if (const QString report = reportFile(); !report.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(report));
+    });
     connect(closeBtn, &QPushButton::clicked, this, [this] {
         cancelFlag_.store(true);
         accept();
@@ -2153,6 +2162,7 @@ void ResharpenDialog::openSession(const QString& sessionDir)
     lastOutputDir_ = sessionDir_;
     sessionLabel_->setText(QDir::toNativeSeparators(sessionDir_));
     openDirBtn_->setEnabled(QDir(sessionDir_).exists());
+    openReportBtn_->setEnabled(!reportFile().isEmpty());
     const QString obstacle = rawRebuildObstacle(sessionDir_);
     canRebuildRaw_ = obstacle.isEmpty();
     rebuildRawBtn_->setEnabled(canRebuildRaw_);
@@ -3702,6 +3712,13 @@ void ResharpenDialog::setWorkflow(TimelapsePreset preset, bool fromUser, bool de
         updatePreview();
 }
 
+QString ResharpenDialog::reportFile() const
+{
+    if (lastOutputDir_.isEmpty()) return {};
+    const QFileInfo report(QDir(lastOutputDir_).filePath("report.html"));
+    return report.isFile() ? report.absoluteFilePath() : QString();
+}
+
 void ResharpenDialog::rebuildFromRaw()
 {
     if (exportBusy_ || !canRebuildRaw_) return;
@@ -3823,12 +3840,15 @@ void ResharpenDialog::onApplyAll()
             setBusy(false);
             if (!outDir.isEmpty()) lastOutputDir_ = outDir;
             openDirBtn_->setEnabled(!lastOutputDir_.isEmpty());
+            openReportBtn_->setEnabled(!reportFile().isEmpty());
             if (res.ok)
             {
                 progressBar_->setValue(progressBar_->maximum());
                 const QString droppedNote = res.stacksDropped > 0
                     ? QString(" (%1 dropped)").arg(res.stacksDropped) : QString();
-                const QString aligned = alignmentSummary(res, currentTone().exportCrop.has_value());
+                QString aligned = alignmentSummary(res, currentTone().exportCrop.has_value());
+                if (!res.reportProblem.isEmpty())
+                    aligned += (aligned.isEmpty() ? "" : "\n") + QString("The report could not be written: %1").arg(res.reportProblem);
                 statusLabel_->setText(QString("Done: %1 stacks processed%2. Saved to %3.%4")
                     .arg(res.stacksUsed).arg(droppedNote, QDir::toNativeSeparators(lastOutputDir_),
                         aligned.isEmpty() ? QString() : "\n" + aligned));
@@ -3843,11 +3863,14 @@ void ResharpenDialog::onApplyAll()
                     box.setInformativeText(QString("Saved to:\n%1\n\nWould you like to open the output folder?")
                         .arg(QDir::toNativeSeparators(lastOutputDir_)));
                     QPushButton* openBtn = box.addButton("Open output folder", QMessageBox::AcceptRole);
+                    QPushButton* reportBtn = res.reportPath.isEmpty() ? nullptr : box.addButton("Open report", QMessageBox::ActionRole);
                     box.addButton("Not now", QMessageBox::RejectRole);
                     box.setDefaultButton(openBtn);
                     box.exec();
                     if (box.clickedButton() == openBtn)
                         QDesktopServices::openUrl(QUrl::fromLocalFile(lastOutputDir_));
+                    else if (reportBtn && box.clickedButton() == reportBtn)
+                        openReportBtn_->click();
                 }
             }
             else

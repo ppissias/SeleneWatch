@@ -212,14 +212,14 @@ int runDarkeningProbe(const QStringList& args)
             {
                 // Each detector counts its own candidates: the darkening one
                 // falls, the rising one (the control's only) rises.
-                const auto count = [&frame](FlashDetector& detector) {
+                const auto countCandidates = [&frame](FlashDetector& detector) {
                     detector.analyze(*frame);
                     const int found = static_cast<int>(detector.candidates().size());
                     detector.updateReference(*frame);
                     return found;
                 };
-                const int falls = count(*variant.detectors[k]);
-                const int rises = variant.risingDetectors.empty() ? 0 : count(*variant.risingDetectors[k]);
+                const int falls = countCandidates(*variant.detectors[k]);
+                const int rises = variant.risingDetectors.empty() ? 0 : countCandidates(*variant.risingDetectors[k]);
                 variant.candidates[k].push_back({rises, falls});
             }
         }

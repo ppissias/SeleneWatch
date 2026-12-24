@@ -7,6 +7,7 @@
 #include "sky/point_spread.h"
 #include "sky/sky_exposure.h"
 #include "session/session_end.h"
+#include "sky/moon_position.h"
 #include "sky/sky_schedule.h"
 
 #include <QtCore/QDir>
@@ -149,6 +150,8 @@ private slots:
     void theLimbAndStarsGiveTheWidthOfAPoint();
     void theSunsAltitudeMatchesPublishedValues();
     void theMoonsAltitudeMatchesJplHorizons();
+    void theMoonsDistanceAndSizeAgreeWithHorizons();
+    void whatChangedBetweenTwoMoonsHasItsCauses();
     void aSessionEndsAtTheFirstConditionMet();
     void theExposureFollowsTheSky();
     void theSkyLevelLeavesTheMaskOut();
@@ -221,7 +224,7 @@ void SkyExtrasTest::theMoonsAltitudeMatchesJplHorizons()
     for (const Published& p : published)
     {
         const double altitude = moonAltitudeDegrees(p.latitude, p.longitude, p.at);
-        QVERIFY2(std::abs(altitude - p.altitude) < 0.1,
+        QVERIFY2(std::abs(altitude - p.altitude) < 0.02,
             qPrintable(QString("%1 against %2").arg(altitude, 0, 'f', 3).arg(p.altitude, 0, 'f', 3)));
     }
     // Athens on 21 November 2026: up at 20:00 UTC, so it sets below 10 degrees later.
@@ -232,6 +235,104 @@ void SkyExtrasTest::theMoonsAltitudeMatchesJplHorizons()
     QVERIFY(moonAltitudeDegrees(37.98, 23.73, *sets - minutes{1}) > 10);
     const auto rises = nextMoonCrossing(37.98, 23.73, 10, from, Crossing::Rising);
     QVERIFY(rises && *rises > *sets);
+}
+
+// Feature-99, against JPL Horizons (DE441, airless) for three public
+// observatories: both hemispheres and the equator, rising, setting and below
+// the horizon, close to perigee (November 2016, January 2023, December 2026) and
+// to apogee (February 2024).
+void SkyExtrasTest::theMoonsDistanceAndSizeAgreeWithHorizons()
+{
+    struct Site { const char* name; double latitude, longitude, height; };
+    constexpr Site greenwich{"Greenwich", 51.4779, 0.0, 46}, siding{"Siding Spring", -31.2733, 149.0661, 1165},
+        quito{"Quito", -0.2, -78.5, 2800};
+    struct Published
+    {
+        Site site;
+        std::chrono::system_clock::time_point at;
+        double geocentricKm, azimuth, altitude, distanceKm, diameter, northAngle;
+    };
+    const Published published[] = {
+        {greenwich, utc(2016, 11, 14, 11, 0, 0), 356510.7, 348.5850, -25.4231, 359215.7, 1995.268, 344.4873},
+        {greenwich, utc(2024, 2, 25, 20, 0, 0), 406286.4, 96.4412, 11.3967, 404978.0, 1769.803, 21.8679},
+        {greenwich, utc(2024, 2, 25, 23, 30, 0), 406257.6, 145.7683, 37.7875, 402312.6, 1781.528, 21.9072},
+        {greenwich, utc(2026, 12, 24, 5, 0, 0), 356670.9, 275.1780, 30.5405, 353396.4, 2028.124, 0.7415},
+        {siding, utc(2016, 11, 14, 11, 0, 0), 356510.7, 48.3209, 29.2310, 353343.6, 2028.428, 344.7766},
+        {siding, utc(2024, 2, 25, 20, 0, 0), 406286.4, 284.5731, 11.5766, 404955.4, 1769.901, 21.8233},
+        {siding, utc(2026, 6, 14, 5, 0, 0), 357757.4, 309.3008, 8.1013, 356791.3, 2008.826, 350.7807},
+        {quito, utc(2023, 1, 21, 21, 0, 0), 356569.2, 240.0641, 32.9276, 353059.9, 2030.057, 346.8215},
+        {quito, utc(2026, 1, 1, 23, 0, 0), 360362.8, 60.6076, 14.8612, 358672.8, 1998.289, 356.1765},
+        {quito, utc(2026, 12, 24, 5, 0, 0), 356670.9, 11.0647, 61.6357, 351043.1, 2041.721, 1.0493},
+    };
+    const auto apart = [](double a, double b) { return std::abs(std::remainder(a - b, 360.0)); };
+    for (const Published& p : published)
+    {
+        const GeocentricMoon moon = geocentricMoon(p.at);
+        const TopocentricMoon seen = topocentricMoon(moon, p.site.latitude, p.site.longitude, p.site.height);
+        const MoonMoment moment = moonMoment(p.at, p.site.latitude, p.site.longitude, p.site.height);
+        const QByteArray facts = QString("%1: %2 km, %3 km, altitude %4, azimuth %5, %6 arcsec, north %7").arg(p.site.name)
+            .arg(moon.distanceKm, 0, 'f', 1).arg(seen.distanceKm, 0, 'f', 1).arg(seen.direction.altitude, 0, 'f', 4)
+            .arg(seen.direction.azimuth, 0, 'f', 4).arg(moment.diameterArcsec, 0, 'f', 3).arg(seen.northAngleDeg, 0, 'f', 3).toUtf8();
+        QVERIFY2(std::abs(moon.distanceKm - p.geocentricKm) < 15, facts);
+        QVERIFY2(std::abs(seen.distanceKm - p.distanceKm) < 15, facts);
+        // The part of the turning Earth alone is much better.
+        QVERIFY2(std::abs((seen.distanceKm - moon.distanceKm) - (p.distanceKm - p.geocentricKm)) < 1.5, facts);
+        QVERIFY2(std::abs(seen.direction.altitude - p.altitude) < 0.01, facts);
+        QVERIFY2(apart(seen.direction.azimuth, p.azimuth) < 0.03, facts);
+        QVERIFY2(std::abs(moment.diameterArcsec - p.diameter) < 0.1, facts);
+        QVERIFY2(apart(seen.northAngleDeg, p.northAngle) < 0.03, facts);
+        QCOMPARE(moment.distanceKm, seen.distanceKm);
+        QCOMPARE(moment.flatteningArcsec.has_value(), p.altitude > 0.3);
+    }
+    // Up at the Moon. Facing east while it rises, north lies up and to the left,
+    // and east on the sky lies further left, so up is on the other side of north.
+    // While it sets it is the reverse, and on the meridian north is up.
+    // The Moon comes to the same direction about 50 minutes later each day, so
+    // a search of 24 hours can miss it.
+    const auto lean = [&](double azimuthWanted) {
+        for (auto at = utc(2026, 12, 24, 0, 0, 0); at < utc(2026, 12, 25, 2, 0, 0); at += minutes{5})
+            if (const auto seen = topocentricMoon(geocentricMoon(at), 51.4779, 0); seen.direction.altitude > 0
+                && std::abs(seen.direction.azimuth - azimuthWanted) < 2)
+                return std::remainder(seen.zenithAngleDeg, 360.0);
+        return 999.0;
+    };
+    QVERIFY(lean(90) < -20 && lean(90) > -60);
+    QVERIFY(std::abs(lean(180)) < 3);
+    QVERIFY(lean(270) > 20 && lean(270) < 60);
+}
+
+// Feature-99: the change of the distance is that of the orbit and that of the
+// turning Earth, and the air flattens the disk.
+void SkyExtrasTest::whatChangedBetweenTwoMoonsHasItsCauses()
+{
+    // Rising at Greenwich, from Horizons.
+    const MoonMoment from = moonMoment(utc(2024, 2, 25, 20, 0, 0), 51.4779, 0, 46);
+    const MoonMoment to = moonMoment(utc(2024, 2, 25, 23, 30, 0), 51.4779, 0, 46);
+    const MoonChange change = moonChange(from, to);
+    QVERIFY2(std::abs(change.orbitKm - (406257.6 - 406286.4)) < 3, qPrintable(QString::number(change.orbitKm)));
+    QVERIFY2(std::abs(change.rotationKm - (402312.6 - 404978.0 - 406257.6 + 406286.4)) < 2, qPrintable(QString::number(change.rotationKm)));
+    QCOMPARE(change.distanceKm, change.orbitKm + change.rotationKm);
+    QVERIFY(std::abs(change.diameterArcsec - (1781.528 - 1769.803)) < 0.02);
+    QVERIFY(std::abs(change.diameterPercent - 0.6625) < 0.002);
+
+    // Bennett's refraction is a formula of its own, from the apparent altitude.
+    const auto lifted = [](double altitude) {
+        double apparent = altitude;
+        for (int i = 0; i < 20; ++i)
+            apparent = altitude + 1 / std::tan((apparent + 7.31 / (apparent + 4.4)) * 3.14159265358979 / 180) / 60;
+        return (apparent - altitude) * 3600;
+    };
+    for (const MoonMoment& moment : {from, to})
+    {
+        const double radius = moment.diameterArcsec / 7200, altitude = moment.direction.altitude;
+        const double expected = lifted(altitude - radius) - lifted(altitude + radius);
+        QVERIFY2(std::abs(*moment.flatteningArcsec - expected) < 0.03 * expected + 0.02,
+            qPrintable(QString("%1 against %2").arg(*moment.flatteningArcsec).arg(expected)));
+    }
+    QVERIFY(*change.flatteningArcsec < -8);
+    // No answer with the lower edge below the horizon.
+    const MoonMoment below = moonMoment(utc(2016, 11, 14, 11, 0, 0), 51.4779, 0);
+    QVERIFY(!below.flatteningArcsec && !moonChange(below, to).flatteningArcsec);
 }
 
 // Feature-32: the end of a session is the first ticked condition met.

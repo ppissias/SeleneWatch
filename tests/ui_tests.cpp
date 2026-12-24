@@ -6897,10 +6897,16 @@ void UiTest::resharpenAutoReferenceAtApply()
         QTRY_VERIFY_WITH_TIMEOUT(!dlg.isReferenceProbeRunning(), 5000);
     else
         QVERIFY(dlg.isReferenceProbeRunning()); // No events delivered since opening.
+    auto* openReport = dlg.findChild<QPushButton*>("resharpenOpenReport");
+    QVERIFY(openReport && !openReport->isEnabled()); // nothing processed yet
     apply->click();
     QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Done:"), 15000);
     const auto runs = session.entryList({"realigned_*"}, QDir::Dirs);
     QCOMPARE(runs.size(), 1);
+    // Feature-99: a Moon time-lapse gets a report, also without a date.
+    QVERIFY(QFileInfo::exists(session.filePath(runs.first() + "/report.html")));
+    QVERIFY(openReport->isEnabled());
+    QVERIFY(!status->text().contains("report could not be written"));
     FitsImage aligned;
     QString error;
     // Stack 2 is four pixels to the right of stack 3. A cloudy reference gives no correction.

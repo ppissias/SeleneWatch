@@ -73,6 +73,8 @@ private:
     void onApplyAll();
     // Feature-96: new stacks from the raw recordings, into a folder of their own.
     void rebuildFromRaw();
+    // Feature-99: report.html of the last processing run or of the opened folder.
+    [[nodiscard]] QString reportFile() const;
     void cancelPendingExport();
     void setBusy(bool busy);
     void syncPreviewView(PreviewWidget* target, bool fitToWindow, double zoom, QPointF pan);
@@ -359,6 +361,7 @@ private:
     QPushButton* applyBtn_{nullptr};
     QPushButton* cancelBtn_{nullptr};
     QPushButton* openDirBtn_{nullptr};
+    QPushButton* openReportBtn_{nullptr};
 
     uint64_t probeGeneration_{0};
     bool probeRunning_{false};

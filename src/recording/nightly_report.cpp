@@ -5,6 +5,7 @@
 #include "recording/clip_groups.h"
 #include "recording/clip_overview.h"
 #include "recording/metadata_text.h"
+#include "recording/moon_report.h"
 #include "recording/report_cards.h"
 
 #include <QtCore/QDateTime>
@@ -557,6 +558,44 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
     out << "<p class='hint'>" << link(root, "faint/faint.txt", "All values (faint.txt)") << "</p></section>";
 }
 
+// Feature-99: where the Moon was and how large it looked during a Moon watch.
+// boundaries: the monitoring starts and stops, in host UTC.
+void writeMoon(QTextStream& out, const QString& sessionStart, const QStringList& boundaries, const QList<Clip>& clips)
+{
+    out << "<section id='moon'><h2>The Moon during this watch</h2>";
+    const auto number = [&](const QString& key) -> std::optional<double> {
+        bool ok = false;
+        const double value = field(sessionStart, key).toDouble(&ok);
+        return ok ? std::optional(value) : std::nullopt;
+    };
+    const auto latitude = number("latitude_deg"), longitude = number("longitude_deg");
+    // A played recording has its own time, which only its clips carry. The
+    // host's clock says when it was played.
+    QList<QDateTime> times;
+    const auto note = [&times](const QString& text) {
+        if (const QDateTime at = QDateTime::fromString(text, Qt::ISODateWithMs); at.isValid()) times << at;
+    };
+    if (field(sessionStart, "playback").isEmpty())
+        for (const QString& line : boundaries) note(line.section(' ', 0, 0));
+    else
+        for (const Clip& clip : clips) note(timeOf(clip));
+    if (!latitude || !longitude)
+        out << "<p>Not calculated: the latitude and longitude of the site are not entered. They are under Settings → Site and instrument…</p>";
+    else if (times.isEmpty())
+        out << "<p>Not calculated: the recording has no capture time.</p>";
+    else
+    {
+        const auto [first, last] = std::minmax_element(times.cbegin(), times.cend());
+        const auto period = MoonReport::period(first->toStdSysMilliseconds(), last->toStdSysMilliseconds(),
+            *latitude, *longitude, number("height_m").value_or(0));
+        if (period.aboveHorizon())
+            MoonReport::write(out, period, number("image_scale_arcsec_per_pixel"), "from the entered focal length and pixel size");
+        else
+            out << "<p>At this site and time the Moon was below the horizon. If this was a watch of the Moon, check the site and the clock.</p>";
+    }
+    out << "</section>";
+}
+
 // Feature-85: says that the watch saved patches the lunar artifact filter
 // leaves out, how many there were, and where to turn that filter on. The
 // configuration is a line with a "lunar_artifacts=" field.
@@ -739,6 +778,9 @@ QString writeNightlyReport(const QString& folder, QString& error)
         targetName.compare("moon", Qt::CaseInsensitive) == 0
             ? (shadowsOnly ? "Moon (or Sun) shadows" : "Moon")
             : "Monitoring";
+    const bool moonWatch = betweenBursts || targetName.compare("moon", Qt::CaseInsensitive) == 0;
+    // The timeline as it is now: the report later adds made-up lines to it.
+    const QStringList moonTimes = boundaries.isEmpty() ? j.starts : boundaries;
     QSaveFile report(root.filePath("report.html"));
     if (!report.open(QIODevice::WriteOnly)) { error = report.errorString(); return {}; }
     QTextStream out(&report);
@@ -799,7 +841,9 @@ QString writeNightlyReport(const QString& folder, QString& error)
         if (sessionArcsecPerPx) rmsText += QString(" (%1″)").arg(rmsTotal * *sessionArcsecPerPx, 0, 'f', 2);
         metric(rmsText, "Guiding RMS");
     }
-    out << "</div><nav><a href='#setup'>Setup</a><a href='#coverage'>Coverage</a><a href='#findings'>Events</a>";
+    out << "</div><nav><a href='#setup'>Setup</a><a href='#coverage'>Coverage</a>";
+    if (moonWatch) out << "<a href='#moon'>The Moon</a>";
+    out << "<a href='#findings'>Events</a>";
     if (guiding.present) out << "<a href='#guiding'>Guiding</a>";
     if (faint.present) out << "<a href='#faint'>Faint flashes</a>";
     if (hasTimelapse) out << "<a href='#timelapse'>Time-lapse</a>";
@@ -919,7 +963,7 @@ QString writeNightlyReport(const QString& folder, QString& error)
         if (hasRealValue(sf("frame_time"))) kvRow(out, "Frame timestamps", sf("frame_time"));
         if (hasRealValue(sf("frame_index"))) kvRow(out, "Frame index", sf("frame_index"));
         if (sf("testing_tools") == "on") kvRow(out, "Testing tools", "On (test signals enabled)", "warn");
-        if (skippedShadows) kvRow(out, "Frames with shadow motion skipped", QString::number(skippedShadows), "warn");
+        if (skippedShadows) kvRow(out, "Motion check", QString("Skipped on %1 frame%2").arg(skippedShadows).arg(skippedShadows == 1 ? "" : "s"), "warn");
         if (hasFrames)
         {
             const double avgFps = seconds > 0.0 ? static_cast<double>(totalFrames) / seconds : 0.0;
@@ -982,7 +1026,9 @@ QString writeNightlyReport(const QString& folder, QString& error)
         out << "</div><div class='ends'><span>" << h(shortTime(timeOf(clips.first()), "dd MMM HH:mm:ss")) << " UTC</span><span>"
             << h(shortTime(timeOf(clips.last()), "dd MMM HH:mm:ss")) << " UTC</span></div>";
     }
-    out << "</section><section id='findings'><h2>Events</h2>";
+    out << "</section>";
+    if (moonWatch) writeMoon(out, firstStart, moonTimes, clips);
+    out << "<section id='findings'><h2>Events</h2>";
     if (clips.isEmpty()) out << "<p>No saved clips for this watch.</p>";
     else
     {

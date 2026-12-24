@@ -906,7 +906,7 @@ The maintainer answered all five review questions on 23 December 2026. The numbe
 - **Reference stack selection (open question).** Today **Process time-lapse** defaults to the sharpest clear kept stack (`bestStackIndex_`, stack #43 on `20261216-184356-436`) and lets the observer pick any stack manually. Decide whether to keep that default or add a gentle preference for a sharp stack near the middle of the kept run when sharpness is close, to halve worst-case shadow, libration and scale differences.
 - **Acceptance guide and late-session blur.** Treat the 20% fine-detail target on the first recording (`20261216-153828-565`) as a guide rather than a hard floor to over-tune toward. On `20261216-184356-436`, stack quality visibly drops past roughly halfway through the session (likely lower altitude and/or focus drift leaving later stacks blurrier); take that degradation into account when measuring shake, drift and acceptance.
 - **Original `stacks/` stay unsharpened and untouched.** Confirmed as a strict invariant: live capture writes only unsharpened stacks (`stacks/` with `sharpeningProfile = "none"` and no capture-time sharpening option), and **Process time-lapse** never modifies `stacks/`, always writing processed outputs to separate folders.
-- **Apparent lunar disc size change in reports (separate feature).** Promoted to [Feature-99](#feature-99--lunar-distance-apparent-size-and-atmospheric-flattening-in-reports).
+- **Apparent lunar disc size change in reports (separate feature).** Promoted to [Feature-99](implemented%20features.md#feature-99--lunar-distance-apparent-size-and-atmospheric-flattening-in-reports).
 
 **Starting values remain proposals.** The original plan was to enable burst tiles for the Moon after one successful real session and processing tiles after several comparisons. The review recommends starting both off. Check memory, cadence and coverage across the intended image sizes and rates before revisiting live use. Check processing on several runs including a short run and a small crop beside the terminator.
 
@@ -1678,74 +1678,6 @@ Frames stay in memory for 10 seconds, so this helps after a short interruption. 
 
 ---
 
-## Feature-99 — Lunar distance, apparent size and atmospheric flattening in reports
-
-*Proposed by the observer on 23 December 2026 after noticing that the Moon's apparent disc shrank by a few pixels across a two-hour lunar time-lapse (`20261216-184356-436`). Specification only. No code has been changed.*
-
-### Why it happens and why it is worth showing
-
-During a lunar observing session of one to several hours, the Moon's apparent size changes measurably for three real physical reasons:
-
-1. **Earth's rotation (topocentric distance).** As the Moon rises or sets, the observer on Earth's surface rotates up to several thousand kilometres closer to or further from the Moon.
-2. **Lunar orbital motion (geocentric distance).** The Moon slowly approaches perigee or recedes toward apogee along its elliptical orbit.
-3. **Differential atmospheric refraction.** As the Moon's altitude changes, Earth's atmosphere flattens the lunar disc along the vertical (altitude) axis more strongly near the horizon than high in the sky.
-
-For example, calculated offline for the observer's 1h 53m time-lapse on 16 December 2026 (`18:43:56Z → 20:37:11Z`, Glyfada `37.865° N, 23.755° E`, `1.289″/px`, altitude `35.2° → 16.0°`):
-
-| Effect | Physical change | Apparent change across the full lunar diameter |
-| --- | ---: | ---: |
-| Earth's rotation (topocentric distance) | `+1,928 km` further | `−7.04 px` (isotropic) |
-| Moon's orbit (geocentric distance) | `−416 km` closer | `+1.50 px` (isotropic) |
-| **Net true distance change** (`388,964 → 390,476 km`) | **`+1,511 km` further** | **`−5.53 px`** (`1429.5 → 1424.0 px` full disc) |
-| Differential atmospheric refraction (`35.2° → 16.0°`) | vertical squeeze `1.58″ → 6.47″` | **`−3.79 px`** extra (vertical axis only) |
-
-Showing what physically happened to the Moon during the observer's own night—and comparing the offline calculation against what the camera actually recorded—turns a subtle geometric drift into an engaging, educational observation result.
-
-### Part 1. Offline lunar geometry calculation (`src/sky/`)
-
-SeleneWatch already computes lunar direction, horizontal parallax, topocentric altitude (`moonDirection`) and Saemundsson atmospheric refraction (`refractionDegrees`) offline in `src/sky/sky_schedule.cpp`.
-
-- Add a pure, offline core function in `src/sky/` (no network, no new third-party dependencies) extending `moonDirection` with standard Meeus Ch. 47 geocentric distance terms (accurate to ~10 km, or < 0.05 px across the full Moon) and exact topocentric distance from site latitude, longitude, elevation (`site_height_m`) and capture UTC.
-- For a given site and start/end UTC, compute:
-  - Start and end Moon topocentric altitude and azimuth.
-  - Start and end geocentric and topocentric distance (km), with the net change split cleanly into **Earth's rotation** and **lunar orbit**.
-  - Start and end apparent angular diameter (arcseconds) and percentage change (horizontal / isotropic from distance, and vertical including differential Saemundsson refraction under standard atmosphere).
-  - Predicted change in **pixels** across the full lunar diameter (and across the frame) whenever image scale (`″/px`) is known.
-- When capture UTC or site coordinates are missing, omit the ephemeris calculation cleanly rather than guessing.
-
-### Part 2. Time-lapse offline HTML report (with predicted vs measured comparison and images)
-
-Today `src/timelapse/` writes `timelapse.txt` and `sharpening_profile.json`, but no HTML report.
-
-- Generate a self-contained offline `report.html` in processed lunar time-lapse folders (using the same dark/light style conventions as SeleneWatch's existing nightly reports), leaving original `stacks/` completely untouched.
-- Include:
-  - Session overview (capture window, stacks kept/dropped, exposure/gain, alignment and sharpening summary, links to MP4/GIF/SER).
-  - **The Moon during this time-lapse:** the offline ephemeris numbers above, plus **Measured from stacks** (isotropic scale change and directional stretch/flattening measured between early and late kept stacks) shown **side by side** with the prediction.
-  - Visual comparison images derived from start and end stacks (for example, side-by-side start vs end thumbnails or an offline toggle/blink comparison highlighting the measured size/flattening change and shadow progression).
-- Always label **Calculated (from site and UTC)** and **Measured (from images)** separately, so stale or missing optics metadata (focal length / pixel size) never corrupts the astronomical numbers.
-
-### Part 3. Moon flashes and Moon shadows nightly reports (`report.html`)
-
-- Add a compact **The Moon during this watch** section to Moon flashes and Moon shadows nightly reports whenever valid capture UTC and site coordinates exist in `session.txt` / clips.
-- Always show the offline ephemeris summary (altitude change, topocentric distance change split into Earth's rotation vs orbit, apparent angular diameter change, and vertical refraction flattening; plus predicted pixels when scale is known).
-- When a watch also has usable start and end lunar plate solves (or locked coordinate frames spanning enough time), optionally show the measured change and start/end preview thumbnails alongside the prediction.
-
-### Open decisions for the maintainer
-
-1. **Time-lapse report generation:** Write `report.html` automatically during **Process time-lapse** (with an **Open report** button) or also right after live time-lapse capture finishes?
-2. **Comparison visual style:** Side-by-side start vs end images with scale annotations, an interactive offline start/end blink toggle (like existing report cards), or both?
-3. **Image scale source:** When a lunar plate solve is available, prefer its measured scale over the site's entered focal length/pixel size (and warn if they disagree)?
-4. **Short watches:** Minimum duration (for example, 15–20 minutes) below which the report shows only a compact snapshot (distance and altitude) instead of a start-to-end change comparison.
-
-### Acceptance
-
-- Unit tests verify the offline distance, angular diameter and differential refraction calculations against independent ephemeris reference values (JPL Horizons / Astropy) for rising and setting Moons, both hemispheres, and perigee/apogee conditions (within ~20 km and 0.1 px).
-- Tested on `20261216-184356-436`: the generated time-lapse `report.html` opens offline, shows predicted vs measured shrinkage and vertical flattening with start/end comparison images, and never modifies `stacks/`.
-- Tested on Moon flashes and Moon shadows nightly reports for dated + site, undated, and missing-site sessions, with clean fallback and no unintended private-path leaks.
-- Works completely offline; `MANUAL.md` updated.
-
----
-
 ## Feature-100 — A search for faint flashes
 
 *Decided by the maintainer on 24 December 2026, after the [measurement of fainter live detection](docs/fainter-live-detection.md). Built the same day.*
@@ -1817,6 +1749,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Moon, earthshine | Feature-8, Feature-50 | Check guiding drift against `guiding.txt` and the mount's actual movement. If the lock score decays, check whether the template refresh preserves the measured drift. |
 | Moon, any phase | Feature-10 | An hour on the Moon with each camera: frame rate, drops, detector cost, candidates and write rate. |
 | Moon, dark side lit by the Earth | Feature-100 | A whole Flashes watch with **List possible faint flashes in the report (experimental)** on: how many false finds in an hour, and how many frames were skipped (both are in the report). |
+| Moon, sunlit | Feature-99 | The report of a Moon time-lapse from another night and telescope, best with the whole disk in the picture and the Moon low at one end: does the measured change fit the calculated one, and does the scale fit the optics? |
 | Moon, sunlit | Feature-85 | A whole **Shadows / crossings** watch with **Enhanced shadow detection** and **Filter out lunar edge artifacts** on: how many false triggers in an hour, and whether a predicted ISS or satellite crossing is found. |
 | Moon, any phase | Feature-40 | Guided lunar run with rough polar alignment and real Dec backlash: verify drift compensation, backlash take-up, and no false fruitless stops. |
 | Night sky | Feature-80 | Use **Only keep meteors** on independent nights with different lenses, frame rates and image scales. In each report, inspect **Filtered clips and reasons** and the kept previews of removed clips for faint continuations, edge crossings and simultaneous meteors. |

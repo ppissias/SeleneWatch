@@ -91,6 +91,7 @@ footer{border-top:1px solid var(--line);padding-top:10px;font-size:.86rem}[hidde
 .kv th{text-align:left;color:var(--muted);font-weight:500;padding:4px 10px 4px 0;vertical-align:top;white-space:nowrap}
 .kv td{color:var(--ink);padding:4px 0;overflow-wrap:anywhere}
 .kv tr+tr th,.kv tr+tr td{border-top:1px solid rgba(52,73,84,.55)}
+.figures{width:auto;max-width:100%}.figures td{text-align:right;padding-left:24px;font-variant-numeric:tabular-nums}.figures thead td{color:var(--muted)}
 .warn{color:#f78c6b;font-weight:600}
 .guideChart,.plotCard{background:#0c141d;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:16px 0 8px}
 )CSS";

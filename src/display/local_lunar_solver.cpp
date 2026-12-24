@@ -1,6 +1,8 @@
 #include <QtCore/QFile>
 #include "display/local_lunar_solver.h"
 
+#include "sky/moon_position.h"
+
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
@@ -25,9 +27,7 @@ namespace
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegToRad = kPi / 180.0;
 constexpr double kRadToDeg = 180.0 / kPi;
-constexpr double kMoonRadiusKm = 1737.4;
 constexpr double kMoonRadiusM = 1737400.0;
-constexpr double kEarthRadiusKm = 6378.137;
 constexpr double kNearsideLonMin = -105.0;
 constexpr double kNearsideLonMax = 105.0;
 constexpr float kSlopeQuantScale = 4096.0f; // CV_16SC1 fixed-point slope scale (range +/-8.0, 0.00024 precision)
@@ -207,132 +207,29 @@ LunarEphemeris computeLunarEphemeris(std::chrono::system_clock::time_point utc,
     std::optional<double> observerLatDeg,
     std::optional<double> observerLonDeg)
 {
-    int year = 2000, month = 1, day = 1, hour = 12, minute = 0;
-    double second = 0.0;
-    if (!timePointToUtcFields(utc, year, month, day, hour, minute, second))
-        timePointToUtcFields(std::chrono::system_clock::now(), year, month, day, hour, minute, second);
-
-    int y = year;
-    int m = month;
-    if (m <= 2)
-    {
-        y -= 1;
-        m += 12;
-    }
-    const int A = y / 100;
-    const int B = 2 - A + A / 4;
-    const double dayFrac = day + (hour + minute / 60.0 + second / 3600.0) / 24.0;
-    const double JD = std::floor(365.25 * (y + 4716)) + std::floor(30.6001 * (m + 1)) + dayFrac + B - 1524.5;
-    const double JDE = JD + 69.0 / 86400.0; // Approximate Delta-T for modern epochs
-    const double T = (JDE - 2451545.0) / 36525.0;
+    const GeocentricMoon moon = geocentricMoon(utc);
+    const double T = moon.centuries;
     const double T2 = T * T;
-    const double T3 = T2 * T;
-    const double T4 = T2 * T2;
+    const double M = norm360(357.5291092 + 35999.0502909 * T - 0.0001536 * T2 + T2 * T / 24490000.0);
+    const double F = moon.latitudeArgumentDeg;
+    const double lamGeo = moon.longitudeDeg;
+    const double betaGeo = moon.latitudeDeg;
 
-    // Meeus Chapter 47 fundamental arguments (degrees).
-    const double Lp = norm360(218.3164477 + 481267.88123421 * T - 0.0015786 * T2 + T3 / 538841.0 - T4 / 65194000.0);
-    const double D  = norm360(297.8501921 + 445267.1114034 * T - 0.0018819 * T2 + T3 / 545868.0 - T4 / 113065000.0);
-    const double M  = norm360(357.5291092 + 35999.0502909 * T - 0.0001536 * T2 + T3 / 24490000.0);
-    const double Mp = norm360(134.9633964 + 477198.8675055 * T + 0.0087414 * T2 + T3 / 69699.0 - T4 / 14712000.0);
-    const double F  = norm360(93.2720950  + 483202.0175233 * T - 0.0036539 * T2 - T3 / 3526000.0 + T4 / 863310000.0);
-    const double A1 = norm360(119.75 + 131.849 * T);
-    const double A2 = norm360(53.09 + 479264.290 * T);
-    const double A3 = norm360(313.45 + 481266.484 * T);
-    const double E  = 1.0 - 0.002516 * T - 0.0000074 * T2;
-    const double E2 = E * E;
-
-    struct LrTerm { int d, m, mp, f; double cl, cr; };
-    static constexpr LrTerm kLrTerms[] = {
-        {0,0,1,0, 6288774, -20905355}, {2,0,-1,0, 1274027, -3699111}, {2,0,0,0, 658314, -2955968},
-        {0,0,2,0, 213618, -569925},    {0,1,0,0, -185116, 48888},     {0,0,0,2, -114332, -3149},
-        {2,0,-2,0, 58793, 246158},     {2,-1,-1,0, 57066, -152138},   {2,0,1,0, 53322, -170733},
-        {2,-1,0,0, 45758, -204586},    {0,1,-1,0, -40923, -129620},   {1,0,0,0, -34720, 108743},
-        {0,1,1,0, -30383, 104755},     {2,0,0,-2, 15327, 10321},      {0,0,1,2, -12528, 0},
-        {0,0,1,-2, 10980, 79661},      {4,0,-1,0, 10675, -34782},     {0,0,3,0, 10034, -23210},
-        {4,0,-2,0, 8548, -21636},      {2,1,-1,0, -7888, 24208},      {2,1,0,0, -6766, 30824},
-        {1,0,-1,0, -5163, -8379},      {1,1,0,0, 4987, -16675},       {2,-1,1,0, 4036, -12831},
-        {2,0,2,0, 3994, -10445},       {4,0,0,0, 3861, -11650},       {2,0,-3,0, 3665, 14403},
-        {0,1,-2,0, -2689, -7003},      {2,0,-1,2, -2602, 0},          {2,-1,-2,0, 2390, 10056},
-    };
-    double sumL = 0.0;
-    double sumR = 0.0;
-    for (const auto& t : kLrTerms)
-    {
-        const double arg = (t.d * D + t.m * M + t.mp * Mp + t.f * F) * kDegToRad;
-        const double ef = (std::abs(t.m) == 1) ? E : (std::abs(t.m) == 2 ? E2 : 1.0);
-        sumL += t.cl * ef * std::sin(arg);
-        sumR += t.cr * ef * std::cos(arg);
-    }
-    sumL += 3958.0 * std::sin(A1 * kDegToRad) + 1962.0 * std::sin((Lp - F) * kDegToRad) + 318.0 * std::sin(A2 * kDegToRad);
-
-    struct BTerm { int d, m, mp, f; double cb; };
-    static constexpr BTerm kBTerms[] = {
-        {0,0,0,1, 5128122}, {0,0,1,1, 280602},  {0,0,1,-1, 277693}, {2,0,0,-1, 173237},
-        {2,0,-1,1, 55413},  {2,0,-1,-1, 46271}, {2,0,0,1, 32573},   {0,0,2,1, 17198},
-        {2,0,1,-1, 9266},   {0,0,2,-1, 8822},   {2,-1,0,-1, 8216},  {2,0,-2,-1, 4324},
-        {2,0,1,1, 4200},    {2,1,0,-1, -3359},  {2,-1,-1,1, 2463},  {2,-1,0,1, 2211},
-        {2,-1,-1,-1, 2065}, {0,1,-1,-1, -1870}, {4,0,-1,-1, 1828},  {0,1,0,1, -1794},
-    };
-    double sumB = 0.0;
-    for (const auto& t : kBTerms)
-    {
-        const double arg = (t.d * D + t.m * M + t.mp * Mp + t.f * F) * kDegToRad;
-        const double ef = (std::abs(t.m) == 1) ? E : (std::abs(t.m) == 2 ? E2 : 1.0);
-        sumB += t.cb * ef * std::sin(arg);
-    }
-    sumB += -2235.0 * std::sin(Lp * kDegToRad) + 382.0 * std::sin(A3 * kDegToRad)
-            + 175.0 * std::sin((A1 - F) * kDegToRad) + 175.0 * std::sin((A1 + F) * kDegToRad)
-            + 127.0 * std::sin((Lp - Mp) * kDegToRad) - 115.0 * std::sin((Lp + Mp) * kDegToRad);
-
-    const double lamGeo = norm360(Lp + sumL / 1.0e6);
-    const double betaGeo = sumB / 1.0e6;
-    double distKm = 385000.56 + sumR / 1000.0;
-
-    // Optional topocentric parallax shift when observer site coordinates are known.
+    // Seen from the site when it is known, else from the centre of the Earth.
+    double distKm = moon.distanceKm;
     double lamView = lamGeo;
     double betaView = betaGeo;
     if (observerLatDeg && observerLonDeg
         && std::isfinite(*observerLatDeg) && std::isfinite(*observerLonDeg))
     {
-        const double eps = (23.4392911 - 0.0130042 * T) * kDegToRad;
-        const double lRad = lamGeo * kDegToRad;
-        const double bRad = betaGeo * kDegToRad;
-        // Moon geocentric ecliptic -> equatorial vector (km).
-        const double xe = distKm * std::cos(bRad) * std::cos(lRad);
-        const double ye = distKm * std::cos(bRad) * std::sin(lRad);
-        const double ze = distKm * std::sin(bRad);
-        const double xEq = xe;
-        const double yEq = ye * std::cos(eps) - ze * std::sin(eps);
-        const double zEq = ye * std::sin(eps) + ze * std::cos(eps);
-
-        // Greenwich Mean Sidereal Time (Meeus Ch. 12) + observer East longitude.
-        const double TUt = (JD - 2451545.0) / 36525.0;
-        const double gmstDeg = norm360(280.46061837 + 360.98564736629 * (JD - 2451545.0)
-                                       + 0.000387933 * TUt * TUt - (TUt * TUt * TUt) / 38710000.0);
-        const double lst = (gmstDeg + *observerLonDeg) * kDegToRad;
-        const double phi = *observerLatDeg * kDegToRad;
-        const double ox = kEarthRadiusKm * std::cos(phi) * std::cos(lst);
-        const double oy = kEarthRadiusKm * std::cos(phi) * std::sin(lst);
-        const double oz = kEarthRadiusKm * std::sin(phi);
-
-        // Topocentric equatorial -> topocentric ecliptic vector.
-        const double txEq = xEq - ox;
-        const double tyEq = yEq - oy;
-        const double tzEq = zEq - oz;
-        const double txEc = txEq;
-        const double tyEc = tyEq * std::cos(eps) + tzEq * std::sin(eps);
-        const double tzEc = -tyEq * std::sin(eps) + tzEq * std::cos(eps);
-        const double tDist = std::sqrt(txEc * txEc + tyEc * tyEc + tzEc * tzEc);
-        if (tDist > 100000.0)
-        {
-            distKm = tDist;
-            lamView = norm360(std::atan2(tyEc, txEc) * kRadToDeg);
-            betaView = std::asin(std::clamp(tzEc / tDist, -1.0, 1.0)) * kRadToDeg;
-        }
+        const TopocentricMoon seen = topocentricMoon(moon, *observerLatDeg, *observerLonDeg);
+        distKm = seen.distanceKm;
+        lamView = seen.longitudeDeg;
+        betaView = seen.latitudeDeg;
     }
 
     // Meeus Chapter 53 optical libration (geocentric or topocentric).
-    const double Om = norm360(125.0445479 - 1934.1362891 * T + 0.0020754 * T2 + T3 / 467441.0 - T4 / 60616000.0);
+    const double Om = moon.nodeDeg;
     const double I = 1.54242 * kDegToRad;
     const double W = (lamView - Om) * kDegToRad;
     const double bR = betaView * kDegToRad;

@@ -23,8 +23,8 @@ struct Atmosphere
 // Apparent minus geometric altitude, degrees. For fields above the horizon.
 [[nodiscard]] double refractionDegrees(double altitude, Atmosphere air);
 
-// Approximate centres for a visibility chart, with the same site, time
-// and accuracy as the altitude functions below.
+// The centres of the Sun and the Moon, with the same site, time and accuracy as
+// the altitude functions below.
 [[nodiscard]] SkyDirection sunDirection(double latitudeDeg, double longitudeDeg,
     std::chrono::system_clock::time_point utc);
 [[nodiscard]] SkyDirection moonDirection(double latitudeDeg, double longitudeDeg,
@@ -37,8 +37,7 @@ struct Atmosphere
     std::chrono::system_clock::time_point utc);
 
 // The Moon's topocentric altitude in degrees (its parallax included, no
-// refraction). The Astronomical Almanac's low-precision lunar position;
-// within a few tenths of a degree, a few hundredths against JPL Horizons.
+// refraction), within a hundredth of a degree of JPL Horizons. See moon_position.h.
 [[nodiscard]] double moonAltitudeDegrees(double latitudeDeg, double longitudeDeg,
     std::chrono::system_clock::time_point utc);
 

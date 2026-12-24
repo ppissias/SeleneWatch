@@ -859,6 +859,9 @@ try {
         Invoke-UiaClick (Find-UiaElement -Root $moonDone -Name "Not now" -ControlType ([System.Windows.Automation.ControlType]::Button)) "Not now (tiles)"
         $tileRun = @(Get-ChildItem -Path $realSession -Directory -Filter "realigned_*")
         Assert-True ($tileRun.Count -eq 1) "Expected 1 realigned_* folder"
+        $moonReport = Get-Content (Join-Path $tileRun[0].FullName "report.html") -Raw
+        Assert-True ($moonReport -match "First and last picture" -and $moonReport -match "data:image/jpeg") "The report of the Moon time-lapse shows its first and last picture"
+        Assert-True ((Find-UiaElement -Root $moonDlg -IdSuffix "resharpenOpenReport").Current.IsEnabled) "Open report is enabled after processing"
         $record = Get-Content (Join-Path $tileRun[0].FullName "processing.json") -Raw | ConvertFrom-Json
         Assert-True ($record.alignment.mode -eq "tiles") "processing.json does not name tile alignment"
         Assert-True ($record.stacks.Count -eq $realFits.Count) "processing.json does not list every stack"

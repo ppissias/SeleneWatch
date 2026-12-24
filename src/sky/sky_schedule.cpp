@@ -1,5 +1,7 @@
 #include "sky/sky_schedule.h"
 
+#include "sky/moon_position.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -113,40 +115,7 @@ double moonAltitudeDegrees(double latitudeDeg, double longitudeDeg, std::chrono:
 
 SkyDirection moonDirection(double latitudeDeg, double longitudeDeg, std::chrono::system_clock::time_point utc)
 {
-    const double unixSeconds = std::chrono::duration<double>(utc.time_since_epoch()).count();
-    const double days = unixSeconds / 86400.0 + 2440587.5 - 2451545.0;
-    const double t = days / 36525.0;
-    const auto s = [](double angle) { return std::sin(radians(angle)); };
-    const auto c = [](double angle) { return std::cos(radians(angle)); };
-
-    // Ecliptic longitude and latitude and the horizontal parallax, degrees.
-    const double longitude = 218.32 + 481267.881 * t + 6.29 * s(135.0 + 477198.87 * t)
-        - 1.27 * s(259.3 - 413335.36 * t) + 0.66 * s(235.7 + 890534.22 * t) + 0.21 * s(269.9 + 954397.74 * t)
-        - 0.19 * s(357.5 + 35999.05 * t) - 0.11 * s(186.5 + 966404.03 * t);
-    const double latitude = 5.13 * s(93.3 + 483202.02 * t) + 0.28 * s(228.2 + 960400.89 * t)
-        - 0.28 * s(318.3 + 6003.15 * t) - 0.17 * s(217.6 - 407332.21 * t);
-    const double parallax = 0.9508 + 0.0518 * c(135.0 + 477198.87 * t) + 0.0095 * c(259.3 - 413335.36 * t)
-        + 0.0078 * c(235.7 + 890534.22 * t) + 0.0028 * c(269.9 + 954397.74 * t);
-
-    // To right ascension and declination.
-    const double obliquity = radians(23.439291 - 0.0130042 * t);
-    const double l = radians(longitude), b = radians(latitude);
-    const double x = std::cos(b) * std::cos(l);
-    const double y = std::cos(obliquity) * std::cos(b) * std::sin(l) - std::sin(obliquity) * std::sin(b);
-    const double z = std::sin(obliquity) * std::cos(b) * std::sin(l) + std::cos(obliquity) * std::sin(b);
-    const double rightAscension = std::atan2(y, x);
-    const double declination = std::asin(std::clamp(z, -1.0, 1.0));
-
-    // The hour angle from Greenwich mean sidereal time.
-    const double siderealDeg = 280.46061837 + 360.98564736629 * days + longitudeDeg;
-    const double hourAngle = radians(std::fmod(siderealDeg, 360.0)) - rightAscension;
-    const double site = radians(latitudeDeg);
-    const double sinAltitude = std::sin(site) * std::sin(declination)
-        + std::cos(site) * std::cos(declination) * std::cos(hourAngle);
-    const double geocentric = std::asin(std::clamp(sinAltitude, -1.0, 1.0));
-    // Seen from the surface the Moon stands lower by up to its parallax, about a degree.
-    return {azimuthDegrees(site, declination, hourAngle),
-        degrees(geocentric - std::asin(std::sin(radians(parallax)) * std::cos(geocentric)))};
+    return topocentricMoon(geocentricMoon(utc), latitudeDeg, longitudeDeg).direction;
 }
 
 std::optional<std::chrono::system_clock::time_point> nextSunCrossing(double latitudeDeg, double longitudeDeg,

@@ -113,9 +113,9 @@ private slots:
         const auto north = sys_days{2025y/November/21} + 16h;
         const auto south = sys_days{2025y/June/3} + 3h;
         QVERIFY(std::abs(sunDirection(37.98, 23.73, north).azimuth - 252.36469) < 0.1);
-        QVERIFY(std::abs(moonDirection(37.98, 23.73, north).azimuth - 237.68937) < 0.3);
+        QVERIFY(std::abs(moonDirection(37.98, 23.73, north).azimuth - 237.68937) < 0.03);
         QVERIFY(std::abs(sunDirection(-33, 151, south).azimuth - 341.89620) < 0.1);
-        QVERIFY(std::abs(moonDirection(-33, 151, south).azimuth - 75.97066) < 0.3);
+        QVERIFY(std::abs(moonDirection(-33, 151, south).azimuth - 75.97066) < 0.03);
         for (auto pole : {SkyDirection{0, 38}, SkyDirection{180, 33}})
         {
             const auto still = trialField(pole, pole.azimuth == 0 ? 38 : -33, 30, 12min);

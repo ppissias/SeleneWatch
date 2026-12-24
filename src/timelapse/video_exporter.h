@@ -51,6 +51,11 @@ struct TimelapseExportResult
     QStringList notAligned;
     ShakeMeasurement shake;
     ShakeMeasurement cropShake;
+    QStringList keptFiles; // the names of the stacks used, in time order
+    // Feature-99, time-lapses of the Moon: report.html, or why it could not be
+    // written, which leaves the result as good as it was.
+    QString reportPath;
+    QString reportProblem;
 };
 
 // Processing area shared by the preview, crop checks, and encoders. Pass an
@@ -138,6 +143,7 @@ struct RealignOptions
 // When rebuildVideoOnly is true (and realign.mode == Off), reads sourceFitsDir
 // (default <sessionDir>/sharpened) directly without re-running FITS sharpening and
 // writes the rebuilt video into a non-destructive video_<UTC>/ folder.
+// A time-lapse of the Moon also gets a report.html in that folder.
 [[nodiscard]] TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
     const QString& sourceFitsDir,
     const SharpeningSettings& sharpening,

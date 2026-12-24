@@ -63,12 +63,12 @@ add_library(selenewatch_core STATIC
     src/recording/firecapture_log.cpp src/recording/recording_reader.cpp src/recording/ser_reader.cpp src/recording/ser_writer.cpp
     src/recording/avi_reader.cpp src/recording/avi_writer.cpp src/recording/event_writer.cpp src/recording/clip_overview.cpp src/recording/frame_comparison.cpp
     src/recording/event_metadata.cpp src/recording/meteor_filter.cpp
-    src/recording/metadata_text.cpp src/recording/output_paths.cpp src/recording/batch_summary.cpp src/recording/nightly_report.cpp src/recording/report_cards.cpp src/recording/ffmpeg_video.cpp
+    src/recording/metadata_text.cpp src/recording/moon_report.cpp src/recording/output_paths.cpp src/recording/batch_summary.cpp src/recording/nightly_report.cpp src/recording/report_cards.cpp src/recording/ffmpeg_video.cpp
     src/recording/flash_photometry.cpp src/recording/flash_neighbours.cpp src/recording/flash_light_curve.cpp
     src/recording/frame_timing.cpp src/recording/recording_writer.cpp src/recording/clip_groups.cpp src/recording/report_links.cpp src/recording/spot_checks.cpp
     src/recording/collab_hold_store.h src/recording/collab_hold_store.cpp
     src/recording/collab_recovery_checker.h src/recording/collab_recovery_checker.cpp
-    src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp
+    src/sky/moon_position.cpp src/sky/sky_schedule.cpp src/sky/sky_exposure.cpp
     src/sky/plate_solve.cpp src/sky/horizon.cpp src/sky/polar_alignment.cpp src/sky/point_spread.cpp
     src/autotune/auto_tune.cpp src/autotune/auto_tune_watch.cpp
     src/mounts/simulated_mount.cpp src/mounts/ascom_mount.cpp src/mounts/polar_turn.cpp
@@ -77,7 +77,7 @@ add_library(selenewatch_core STATIC
     src/timelapse/timelapse_settings.cpp src/timelapse/fits_io.cpp src/timelapse/stack_image.cpp src/timelapse/tile_alignment.cpp src/timelapse/alignment_points.cpp src/timelapse/burst_tiles.cpp src/timelapse/stack_registration.cpp src/timelapse/raw_rebuild.cpp
     src/timelapse/processing_record.cpp
     src/timelapse/stack_processor.cpp
-    src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp
+    src/timelapse/moon_size.cpp src/timelapse/timelapse_report.cpp src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp
     src/timelapse/clip_gif.cpp src/timelapse/clip_avi.cpp
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
     src/settings/plate_solve_settings.cpp src/settings/site_settings.cpp
@@ -639,6 +639,13 @@ add_executable(SeleneWatchAlignmentTests tests/alignment_tests.cpp)
 target_link_libraries(SeleneWatchAlignmentTests PRIVATE selenewatch_core Qt6::Test opencv_world)
 selenewatch_compile_options(SeleneWatchAlignmentTests)
 add_test(NAME alignment COMMAND SeleneWatchAlignmentTests -o -,tap)
+
+# Feature-99: the Moon's distance and size in the reports, calculated and measured.
+add_executable(SeleneWatchMoonReportTests tests/moon_report_tests.cpp)
+target_link_libraries(SeleneWatchMoonReportTests PRIVATE selenewatch_core Qt6::Test opencv_world)
+selenewatch_compile_options(SeleneWatchMoonReportTests)
+add_test(NAME moon_report COMMAND SeleneWatchMoonReportTests -o -,tap)
+set_tests_properties(moon_report PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Feature-47: the status page, its server on a free port, and the QR code.
 add_executable(SeleneWatchRemoteTests tests/remote_tests.cpp)
