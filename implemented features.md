@@ -73,6 +73,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-99 — Lunar distance, apparent size and atmospheric flattening in reports](#feature-99--lunar-distance-apparent-size-and-atmospheric-flattening-in-reports)
 - [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test)
 - [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses)
+- [Feature-103 — The faintest flash you would catch now (closed, not built)](#feature-103--the-faintest-flash-you-would-catch-now)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7209,3 +7210,66 @@ Shake, measured apart from the program's own report: the middle value over the p
 - **Sharpening** starts at **Mild**, as before.
 - **The reference** stays the sharpest clear stack.
 - **Tiles in the burst and tile alignment** stay off until turned on. Whether they are on by default for the Moon is decided after the first real session with them, which is listed under [Field validation](features.md#field-validation).
+
+---
+
+## Feature-103 — The faintest flash you would catch now
+
+**Closed without being built, 24 December 2026.** The maintainer decided not to add it. **Sensitivity K** is set as before, with the live indicator and, when wanted, a [test flash](MANUAL.md#9-test-signals). The proposal follows unchanged.
+
+*Proposed on 24 December 2026, from the discussion of detection settings for [Feature-102](features.md#feature-102-decisions). Specification only. No code has been changed.*
+
+### What is missing today
+
+While you set **Sensitivity K**, Preview shows one side of the choice: whether something would trigger that is no flash. The other side, the real flashes that would be missed, is not shown. A quiet Preview looks the same whether the settings are just right or far too strict.
+
+The two watches of December 2026 show it. After the first minutes of 13 December, where K was raised from 11.4, both telescopes ran with K 12.9, at least 2 pixels and enhanced detection. Flashes drawn into the clips afterwards gave this ([measurement](docs/fainter-live-detection.md#results); the height from which 9 of 10 one-frame flashes were found, in brightness steps of 255; smaller is better):
+
+| Telescope | K 12.9 | K 9 | False alarms at K 9 |
+| --- | ---: | ---: | --- |
+| 80 mm, 13 December | 48 | 35 | 38 in 1.0 minute |
+| 8-inch, 16 December | 62 | 48 | 1 in 2.1 minutes |
+
+On the 80 mm the high K was right. On the 8-inch a lower K might have caught flashes about a quarter fainter for few false alarms. Two minutes of film are too short to be sure, but nothing in the window hinted at the question.
+
+Today it can only be tested by hand, with one [test flash](MANUAL.md#9-test-signals) after another.
+
+### What it shows
+
+Two values under K in the **Flashes** watch, in Preview and in Monitoring:
+
+- **Faintest flash caught: 48 ADU.** The height above the background from which 9 of 10 one-frame flashes would trigger now. After a change of settings it also shows the difference, for example *0.3 mag fainter than before*.
+- **Triggers since the last change: 3 in 40 s.** The false alarms that the same settings bring.
+
+Turning K moves both, and the observer finds the balance. **It only measures.** It never changes or suggests a setting: the desktop auto-tune that did so was retired because the suggested K added little ([Feature-73](#feature-73--measure-brightness-and-seeing-from-the-main-window)).
+
+### How it is measured
+
+- Every few seconds a thread of its own, at low priority, takes a copy of the live detector with everything it has learned, and a copy of the newest frame.
+- It draws one-frame flashes at random places into the copy and lets the copied detector judge them. The places are only where the detector really looks: not masked, and not above **Ignore brighter than** with its margin. With two-frame confirmation the flashes are on two frames.
+- It repeats this with other heights until it has the one from which 9 of 10 are found. Each picture gets only a few flashes, because the enhanced check looks at no more than 128 bright pixels in a frame.
+- The flashes are as wide as a point of light tonight, from [Seeing](MANUAL.md#17-measure) when it was measured. The width used is shown in the help text.
+- The live picture, the live detector and the clips are never touched, so nothing is marked as a test.
+
+The detector is the program's own, not a formula, so all rules count: K, the patch size, the shape, the enhanced check and the ceiling. The drawing is the one of the test flashes. In the two watches all live processing of a frame, the detector included, took about 7 ms. If one value needs 25 runs, which is an estimate, an update takes about 0.2 s of one processor core.
+
+### What it cannot say
+
+- Drawn flashes have the ideal shape. Real ones, through moving air, are found a little less well.
+- ADU are the camera's own steps. The value is good for comparing settings on one evening, not two telescopes. True magnitudes need a star of known brightness in the same field, which SeleneWatch does not measure today.
+- It covers the live detection only. The [search for faint flashes](features.md#feature-100--a-search-for-faint-flashes) does not depend on K and goes lower, but only writes a list.
+
+### Feature-103 questions for the maintainer
+
+| Question | Recommendation |
+| --- | --- |
+| 1. Should the value also be written down during Monitoring, at the start and every ten minutes, and appear in the nightly report? | Yes. Then the report says how sensitive the night was and when it got worse, for example in haze. It also helps when several telescopes are compared, and an agent can use it. |
+| 2. Also for **Shadows / crossings** and the sky? | Not now. First see whether it helps with flashes. |
+
+### Feature-103 acceptance
+
+- For the clips of 13 and 16 December, the value agrees with `SeleneWatchProbe flash-bench` for the same frames, settings and width, to one step of its list of heights.
+- A change of K, patch size or enhanced detection shows a new value within five seconds. While the detector is learning, the value is empty and never an old one.
+- With the readout on and off, a replayed recording gives the same triggers and the same clips, and no clip is marked as a test.
+- An hour at the observer's frame rate and size loses no frame because of it.
+- At the telescope: the observer sets K once with and once without the readout and says whether it helped.
