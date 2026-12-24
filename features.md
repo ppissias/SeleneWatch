@@ -12,6 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, off by default: Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
+| Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Proposal: a prompt, commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. [Four questions](#feature-102-questions-for-the-maintainer) for the maintainer. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1148,6 +1149,155 @@ Played twice on 24 December 2026, on one PC. SeleneWatch windows with the simula
 | Nothing: Volos-Python reported a glint | Everybody who could check answered that nothing was there |
 
 The first run had two windows, the second three. All times were within 0.12 s of the plan (0.16 s for flashes found on request), all places within 20 km. The reports of the windows name the Python stations like all others, no temporary copies were left, and the Python stations noticed the end of the watch. The watch with three windows is now a repeatable test, `clients/python/tests/simulated_watch.py`, and the last part of `tests\regression_test.ps1`. Its first run there passed all 44 checks in 1.9 minutes.
+
+## Feature-102 — Working with your own AI agent
+
+*Requested by the maintainer on 24 December 2026, after the same idea in SpacePixels (its features F38 and F61). Specification only. No code has been changed.*
+
+[The idea](#the-idea) · [The commands](#the-commands) · [The board](#the-board) · [Limits](#limits-of-the-agent) · [Same code](#same-code-as-the-program) · [Order of work](#feature-102-order-of-work) · [Open questions](#feature-102-questions-for-the-maintainer) · [Acceptance](#feature-102-acceptance)
+
+### The idea
+
+The observer asks their own AI agent a question about something SeleneWatch has recorded: how to sharpen a time-lapse, which clips of a night are worth sending, why there were so many triggers. **The agent proposes, SeleneWatch computes, the observer decides.**
+
+An agent alone can read a report, but it cannot easily open a SER of 300 MB, align its frames, or try a setting of **Process time-lapse**. The comparison for [Feature-96](implemented%20features.md#observers-comparison-and-closure-24-december-2026) showed this: it needed small programs written for that one evening, to run the time-lapse code, cut out the crops and build a page to judge them. This feature offers that work ready-made, in three parts:
+
+1. **A prompt** that tells the agent what the observer has open and where the commands and the manual are.
+2. **Commands** in `SeleneWatchCli` that give data and pictures and try settings.
+3. **A board** in SeleneWatch, where the agent shows its results and the observer answers by looking.
+
+SeleneWatch contains no AI, needs no account or key and sends nothing by itself. It works with any agent that can run programs on the observer's PC. There is no MCP server, as decided for SpacePixels: the command line and its description are enough.
+
+### Three examples
+
+| The observer asks | The agent | The observer |
+| --- | --- | --- |
+| "Help me sharpen this time-lapse." | Reads the stacks' quality and noise, tries four settings on the same crop of a sharp, an average and a blurred stack, leaves out those with halos or too much noise, and shows the rest | Picks one, writes "a bit softer", gets the next round, and presses **Use these settings** |
+| "Which of last night's clips are worth sending?" | Reads all events, looks at the frames of the most promising ones, and shows the best few with frames, light curve and reasons | Marks each one real, false or unsure |
+| "Why so many triggers after 19:00?" | Compares triggers in time with the lock, the guiding and the noise, and shows examples | Reads the answer in the agent's chat, and comments on the examples |
+
+### The prompt
+
+**Agent → Copy prompt for an agent…**, a new menu, opens a small window with the text. It can be read and changed before it is copied. The same text comes from `SeleneWatchCli context`. It holds:
+
+- the version, and the full paths of the command line and of the manual that belong to this copy, also for a development build
+- what is open: the last nightly report, the session in **Process time-lapse**, or a clip in the viewer. A menu entry in those windows starts with exactly that
+- a short summary: the kind of watch, its start and length, how many events of each kind, or how many stacks
+- that pictures and questions for the observer go on a board
+- a last line for the question
+
+It points to files and commands and does not copy their content. It gives the agent no rules: the agent's own settings decide what it may do without asking.
+
+### The commands
+
+All are part of `SeleneWatchCli`. Each new command prints one JSON document with `schemaVersion`, `command`, `software` and, when something failed, `problem`. `help <command>` explains one. Units are part of the field names, such as `durationSeconds` and `peakSigma`. A value that was not measured is `null` and never guessed.
+
+| Command | What it gives | Writes |
+| --- | --- | --- |
+| `context [FOLDER]` | The prompt, and the same facts as fields | Nothing |
+| `night FOLDER` | One watch: kind, start and end, settings and their changes, frames received and lost, seconds without a lock, guiding, triggers in each 10 minutes, and every event with its kind, time and strongest trigger. Also the possible faint flashes | Nothing |
+| `event FOLDER CLIP` | One event as in its card and its flash page: triggers with size, strength, sharpness and label, the light curve, the movement, the place on the Moon, and what speaks for and against a flash, as the report says it | Nothing |
+| `frames FOLDER CLIP [--trigger N] [--before 3] [--after 5] [--size 64] [--difference]` | Frames around a trigger as PNG: aligned, cut out around the place, all with one stretch, enlarged by whole numbers. `--difference` subtracts the background. With the time and the brightness at the place for every frame | Pictures in the agent folder |
+| `stacks SESSION [RESULT]` | One time-lapse: every stack with time, quality, noise and whether the filter keeps it, the reference, the area valid in all of them, and for a processed result its settings and its shake | Nothing |
+| `try SESSION SETTINGS… [--stacks 43,20,80] [--crop X,Y,W,H] [--animation]` | The chosen stacks processed with one to four settings, as PNG, with the noise and the overshoot at bright edges of each. `--animation` processes all kept stacks of the crop and measures its shake | Pictures and settings in the agent folder |
+| `board NAME` | Adds, changes or lists the panels of a board, with the observer's answers | The board file |
+| `scan`, `tune`, `inspect`, `profiles` | Exist today and stay as they are. A long search can be repeated with other settings | `scan` and `tune`: their own output folder. The others: nothing |
+
+- **Settings for `try`** are a file in the format of `sharpening_profile.json`, extended by the choices under **Re-align** as `processing.json` holds them. The agent can start from the settings of an earlier result. A setting out of range is refused with its name and its limits.
+- **The agent folder** is `agent` in the output folder, beside `events`, `recordings` and `timelapses`. Everything the commands write goes there, and nothing else needs it: the observer can delete it at any time.
+- **Exit codes** follow the existing ones, with one new code for "a watch is running".
+- **"For agents"** is a new section of the manual. For every command it says what it reads, what it writes and roughly how long it takes, and that SeleneWatch never goes online for any of them.
+
+### The board
+
+**Agent → Open board…** opens a window with the agent's panels. New panels appear while the agent works. A panel holds one to four **variants** and a note. A variant is one picture, or several in time order.
+
+- **Side by side or in the same place.** The space bar swaps the variants in one place. In the comparison for Feature-96 this was the easiest way to see a difference.
+- **Pictures in time order** can be stepped with the arrow keys or played at 5 to 30 a second. Shake can only be seen in motion. Nothing plays before the observer starts it.
+- **Zoom** in whole steps, the same place in all variants.
+- **Answers:** up to three marks chosen by the agent, one to three words each (without them: real, false, unsure), the variant preferred, and a comment.
+- **Open report** and **Open clip** when the panel belongs to an event.
+- **Use these settings** when a variant has settings. **Process time-lapse** opens on that session with the values filled in. Nothing is saved or started until the observer does it.
+- **The label "From your agent"** stands on every panel. The agent's words are an opinion and never look like a measurement of SeleneWatch.
+
+There are two files, as in SpacePixels, so that an agent that knows one program finds its way in the other. The agent writes `NAME.board.json` and only SeleneWatch writes `NAME.review.json`, so neither can overwrite the other. When the agent changes a panel after it was marked, the mark is shown as out of date. An example with invented contents:
+
+```json
+{
+  "version": 1,
+  "title": "Sharpening, 16 December",
+  "marks": ["good", "too hard", "too soft"],
+  "panels": [
+    { "id": "round-1", "title": "Crop 3, stack 43", "note": "B keeps the small craters without a halo at the rim.",
+      "session": "timelapses/20261216-184356-436",
+      "variants": [
+        { "label": "A", "pictures": ["round-1/A-0043.png"], "settings": "round-1/A.json" },
+        { "label": "B", "pictures": ["round-1/B-0043.png"], "settings": "round-1/B.json" } ] },
+    { "id": "clip-7", "title": "The best candidate", "note": "Two frames, a natural width, no movement.",
+      "event": { "session": "events/moon/SESSION FOLDER", "clip": "CLIP FOLDER", "trigger": 1 },
+      "variants": [ { "label": "Frames", "pictures": ["clip-7/1.png", "clip-7/2.png", "clip-7/3.png"] } ] }
+  ]
+}
+```
+
+A board shows only PNG and JPEG files inside its own folder, and shows all text as plain text.
+
+### Limits of the agent
+
+- **No observing.** There are no commands for the camera, the mount, a watch or **Watch together**.
+- **Evidence stays as it is.** No command changes a recording, a clip, a report, a stack, a result or a saved setting. The agent's opinion is never written into a report.
+- **A running watch comes first.** `scan`, `tune`, `try` and `frames` stop with a clear message while a watch, a recording or a time-lapse runs, because they need the processor and the disk. Today a second program cannot tell that a watch is running. SeleneWatch therefore holds a lock file in the output folder during that time. A lock left by a crash is recognised and ignored.
+- **No detection by AI, and no invented detail.** The agent takes no part in the live detection. All pictures come from SeleneWatch's own processing.
+
+**Privacy.** The files of a session hold private details. `candidates.txt`, `event.txt`, `recording.txt`, `timelapse.txt` and the flash pages have the observer's name, the exact position of the site and the camera's serial number. The nightly report and the FITS headers have the name and the site. A group watch also holds the names of partners.
+
+- The prompt and all new commands leave these out, also in the pictures' metadata.
+- The Moon's height and direction at a known time tell roughly where the observer was. The commands leave them out as well (see [question 1](#feature-102-questions-for-the-maintainer)).
+- An agent can open the files itself, and an agent that runs in the cloud sends what it reads to its provider. The window with the prompt says both in plain words. It also says that the paths can contain the user's Windows name.
+
+### Same code as the program
+
+The maintainer asked for this on 24 December 2026: the commands use exactly the code that the window uses. `SeleneWatch.exe` and `SeleneWatchCli.exe` are already built on the same library, `selenewatch_core`. A command reads its options, calls the function the window calls, and writes the answer.
+
+| Command | Uses | To be moved first |
+| --- | --- | --- |
+| `night`, `event` | `ReportCards::buildGallery`, which already collects and groups the events without writing the report, and `EventMetadata`, `describeEvent` and `flashCurve` | The totals of a watch, the guiding summary and the faint finds are worked out inside `nightly_report.cpp` while the page is written. They become plain data that both the report and `night` use |
+| `frames` | `openRecordingReader`, and `flash_neighbours`, which aligns the frames around a flash and gives them one stretch for the flash page | It cuts out squares of 17 × 17 px today. The size must become a choice, and it must work for every kind of trigger |
+| `stacks`, `try` | `resharpenTimelapseSession` and its steps: `realignStackToReference`, `applyLinearSharpening`, `computeBrightnessMatch`, `toneMapFitsToImage`, `measureShake` | The processing of one stack, today inside the loop over all of them |
+| `board` | A new `board` file reader in the core, for the window and the command | — |
+
+**A trial on a few stacks must equal the full run.** Which stacks are kept, the reference, and the area valid in all stacks depend on the whole session, and the brightness depends on them. `try` works these values out once for each alignment, keeps them in the agent folder, and then processes only the chosen stacks, as whole pictures. The crop is cut out at the end. The first trial of an alignment therefore takes about as long as **Process time-lapse** itself, 17 s for the 114 stacks of `20261216-184356-436`. Later ones only need the chosen stacks.
+
+### Feature-102 order of work
+
+Each step is useful alone and is tried on real sessions before the next one starts.
+
+1. **Prompt and data:** the **Agent** menu, `context`, `night`, `event`, `frames`, the lock file, and "For agents" in the manual.
+2. **The board:** the file, the window and `board`.
+3. **Time-lapse:** `stacks`, `try` and **Use these settings**.
+
+### Feature-102 questions for the maintainer
+
+| Question | Recommendation |
+| --- | --- |
+| 1. The Moon's height helps to explain bad seeing, but narrows down the site. Should the commands give it? | Only in three bands: below 20°, 20° to 45°, and above 45°. The exact value stays in the report. |
+| 2. SeleneWatch does not save the observer's own verdict on a clip today. Should a mark on the board appear in the nightly report? | Not in the first version. Marks stay with the board. A verdict in the nightly report is useful without an agent too, and would be a feature of its own. Marked clips could later serve as examples for improving the detection. |
+| 3. Should **Use these settings** also exist for detection settings? | No. They decide what a night catches. The agent can advise in words, and the observer sets them. |
+| 4. Which step first? | In the order above. The time-lapse trials need the board to be convenient. |
+
+### Not planned
+
+An AI inside SeleneWatch, a chat window, commands that start or steer a watch, automatic sending of clips to databases or partners, and an MCP server. Each would need its own decision.
+
+### Feature-102 acceptance
+
+- **Same results.** For the same settings, a stack from `try` equals the one from **Process time-lapse** in every pixel, for **Off**, **Whole image, multi-point** and **Tile alignment**, with and without sharpening. The numbers from `night` and `event` equal those in the report, for a Flashes, a Shadows and a Sky watch.
+- **Nothing changed.** After every new command, all files of the session have the same content and the same dates, and the saved settings are the same.
+- **Nothing private.** A session with an invented name, site, serial number and partner is read with every new command. None of these values appears in the output, the prompt, a picture or a board.
+- **A running watch.** The heavy commands refuse during a watch, a recording and a time-lapse, and run again after a normal end and after a crash. The lock file costs no frame.
+- **Board.** Panels appear while it is open. Marks survive a restart, a changed panel and a removed panel. A damaged file, a missing picture and a path outside the folder give a clear message.
+- **Use these settings** fills in every value, and starts and saves nothing.
+- **With a real agent.** Given only the copied prompt, an agent answers these questions on the two sessions of 16 December: suggest a sharpening in at most three rounds, pick the three best candidates of the night with reasons, and explain the hour with the most triggers. The maintainer judges whether it was more useful than the agent alone. Any place where the agent had to write its own program is a gap in the commands and is listed.
 
 ## Ideas not yet proposed
 
