@@ -25,7 +25,7 @@ Omit `--matched` for the [original benchmark](detector-baseline.md). Supply a po
 
 The [fit](../src/detection/flash_match.cpp) runs between analysis and reference update for one-frame Flashes. It reads Mono8, Mono16 or the detector's mean RGB intensity. Bayer data are unsupported. It skips learning and limited searches. It keeps at most the strongest 128 unprotected samples over the usual K threshold per frame, then checks local maxima. A 9 × 9 window must have fewer above-K pixels than the ordinary area minimum. Border, mask, protection, brightness ceiling and insufficient reference history can exclude a fit.
 
-Interpolate the learned reference onto native camera pixels. This avoids counting a hot pixel spread by alignment as several measurements. Weight by inverse pixel noise and project a constant, two slopes and two reference gradients out of the residual and each Gaussian template. Compare 2, 3 and 4 pixel full widths at half maximum (FWHM). A candidate needs a central residual of at least 3 noise units and four or more samples at 2.5 in the central 3 × 3, with support along both axes.
+Interpolate the learned reference onto native camera pixels. This avoids counting a hot pixel spread by alignment as several measurements. Weight by inverse pixel noise and project a constant, two slopes and two reference gradients out of the residual and each Gaussian template. Compare 2, 3 and 4 pixel full widths at half maximum (FWHM). A candidate needs a central residual of at least 3 noise units and four or more samples at 2.5 in the central 3 × 3, with support along both axes. [Changed on 24 December 2026](#the-shape-test-with-the-spot-in-the-fit).
 
 A positive spot must explain at least 60% of the remaining energy and improve the fit more than a single-pixel impulse. The score divides the normalized template response by the larger of one and the residual RMS estimated with 75 degrees of freedom. Overlapping fits within the larger FWHM keep the strongest. The score is empirical. It has no calibrated false-alarm probability. A flash entirely below K still has no seed. The [below-K experiment](faint-flashes.md) tested a separate search for these spots.
 
@@ -110,3 +110,22 @@ Windows x64 Release, same workstation and files with the switch off and on. Each
 The synthetic Mono8 recordings use a flat field of 36 ADU at 120 fps, K = 6, 8 pixels, reference 0.25 s, warm-up enabled, no alignment or ceiling. Use empty injection windows. For the busy inputs add 65 ADU to isolated pixels on a grid from frame 41 onward. Start at (10 + floor(frame/13) mod 13, 10 + frame mod 13). Use spacing 28 within x < 610, y < 460 on the 900-frame small field and spacing 50 within x < 1250, y < 930 on the 480-frame large field. The quiet input is the same small field without spikes.
 
 The busy 640 × 480 CLI Monitoring replay processed all 900 frames without a source-index gap, reported 859 fit-limited frames and produced no candidate. In one accelerated CLI Monitoring pass per setting, the large field averaged 200.13 fps off and 190.23 fps on. Both processed all 480 frames without an index gap or a candidate. The enhanced pass reached its fit limit on 439 frames. The fit limit bounds extra work while allowing a real standard detection elsewhere in the frame. It can cost enhanced coverage. At 120 fps the entire acquisition and recording pipeline has 8.33 ms per frame on average. The aligned drifting Moon already exceeded this at p95 with standard detection alone. Check throughput and reported drops on the actual camera. Accelerated playback cannot demonstrate sustained live acquisition or account for extra writer load when more events are accepted.
+
+## The shape test with the spot in the fit
+
+*24 December 2026, Feature-97.* The same fit answers a partner's report in Watch together. In a simulated group watch it answered "nothing found" to a flash that was plainly there, nine times the noise. The flash lay on a slope between bright and dark ground. The change of brightness across a slope looks much like a flash, so the terms for moved ground took most of its light, and the test for a spot then counted too few bright samples in what was left.
+
+The test now judges the ground's terms with the spot in the fit:
+
+- Five samples in the central 3 × 3 must stand out at 2.5, along both axes, and the centre at 3, with the spot's own light given back to it. At least two must stand out also without that.
+- The spot must explain at least three times as much as the ground's movement does. Otherwise what a moved crater leaves over could pass as a flash.
+
+| Partner check, drawn flashes on a drawn Moon | Before | After |
+|---|---:|---:|
+| 9 times the noise, lost | 6 of 1,200 | 0 |
+| 7 times the noise, lost | 64 of 1,200 | 0 |
+| 6 times the noise, lost | 143 of 1,200 | 4 |
+| No flash, normal tracking (0.08 to 0.5 pixels off), found | 0 of 2,000 each | 0 of 2,000 each |
+| No flash, tracking 0.8 pixels off, found | 1 of 2,000 | 5 of 2,000 |
+
+On the clips of two real watches there is little difference. Of 912 drawn flashes 880 were found before and 878 after, and in 1,824 checks where nothing was drawn 2 were found before and 4 after. The live detection, repeated with the plans and controls above, finds exactly the same drawn flashes at scores of 14 and 20. Extra peaks at 14 went from 22 to 18, and at 20 there are none, as before.

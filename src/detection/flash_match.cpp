@@ -16,6 +16,13 @@ constexpr int side = kFlashSpotSide;
 constexpr int count = kFlashSpotCount;
 constexpr int centre = count / 2;
 constexpr size_t maxFits = 128;
+// Limits of the shape test in fitFlashSpot, measured with drawn flashes and
+// with the ground alone, up to 0.8 pixels of leftover movement (Feature-97).
+constexpr double kStandsOut = 2.5;       // Noise units, for one pixel.
+constexpr double kCentreStandsOut = 3.0;
+constexpr int kSpotPixels = 5;           // Of the nine in the middle.
+constexpr int kPixelsBesideGround = 2;   // Also without the part that the ground could explain.
+constexpr double kSpotOverMovement = 3.0;
 using Samples = std::array<double, count>;
 
 double dot(const Samples& a, const Samples& b)
@@ -61,6 +68,7 @@ FlashFit fitFlashSpot(Samples data, const Samples& background, const Samples& we
         nuisance[4][i] = weight[i] * (background[bottom] - background[top]) * side / (bottom - top);
         data[i] *= weight[i];
     }
+    std::array<double, 5> ground{}; // How much of the data each term explains.
     for (size_t j = 0; j < nuisance.size(); ++j)
     {
         auto& term = nuisance[j];
@@ -68,22 +76,9 @@ FlashFit fitFlashSpot(Samples data, const Samples& background, const Samples& we
         const double norm = std::sqrt(dot(term, term));
         if (norm < 1e-9) term.fill(0);
         else for (double& value : term) value /= norm;
+        ground[j] = dot(data, term);
         projectOut(data, term);
     }
-
-    // Reject a lone spike and thin lines. Count distinct native pixels,
-    // including support off both axes, before accepting any interpolated peak.
-    int support = 0;
-    bool horizontal = false, vertical = false;
-    for (int y = -1; y <= 1; ++y)
-        for (int x = -1; x <= 1; ++x)
-        {
-            if (data[centre + y * side + x] < 2.5) continue;
-            ++support;
-            horizontal |= x != 0 && y == 0;
-            vertical |= y != 0 && x == 0;
-        }
-    if (support < 4 || !horizontal || !vertical || data[centre] < 3) return {};
 
     const double energy = dot(data, data);
     // Compare the improvement in chi-square with a single-pixel impulse
@@ -95,14 +90,47 @@ FlashFit fitFlashSpot(Samples data, const Samples& background, const Samples& we
     FlashFit best;
     for (int w = 2; w <= 4; ++w)
     {
-        Samples model = spots[w - 2];
-        for (int i = 0; i < count; ++i) model[i] *= weight[i];
+        Samples spot = spots[w - 2];
+        for (int i = 0; i < count; ++i) spot[i] *= weight[i];
+        Samples model = spot;
         for (const auto& term : nuisance) projectOut(model, term);
         const double norm2 = dot(model, model);
         if (norm2 < 1e-12) continue;
         const double response = dot(data, model) / std::sqrt(norm2);
         const double gain = response * response;
         if (response <= 0 || gain < 0.60 * (energy - expectedNoise) || gain <= impulseGain) continue;
+
+        // On a slope the ground's terms take a good part of a real flash, as if
+        // the ground had moved. So they are judged with the spot in the fit.
+        // The ground can move by a pixel, and what its terms then leave over
+        // can look like a spot: the spot must be the larger part.
+        const double height = response / std::sqrt(norm2);
+        double movement = 0;
+        for (size_t j = 3; j < nuisance.size(); ++j)
+        {
+            const double moved = ground[j] - height * dot(spot, nuisance[j]);
+            movement += moved * moved;
+        }
+        if (gain < kSpotOverMovement * movement) continue;
+
+        // Reject a lone spike and thin lines. Count distinct native pixels,
+        // including support off both axes, before accepting any interpolated peak.
+        const auto withSpot = [&](int i) { return data[i] + height * (spot[i] - model[i]); };
+        int support = 0, besideGround = 0;
+        bool horizontal = false, vertical = false;
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x)
+            {
+                const int i = centre + y * side + x;
+                if (data[i] >= kStandsOut) ++besideGround;
+                if (withSpot(i) < kStandsOut) continue;
+                ++support;
+                horizontal |= x != 0 && y == 0;
+                vertical |= y != 0 && x == 0;
+            }
+        if (support < kSpotPixels || besideGround < kPixelsBesideGround || !horizontal || !vertical
+            || withSpot(centre) < kCentreStandsOut) continue;
+
         // Interpolation, seeing and compression can make the detector's
         // per-pixel variance optimistic. Penalize excess local residuals.
         const double score = response / std::sqrt(std::max(1.0, (energy - gain) / kFlashSpotNoise));

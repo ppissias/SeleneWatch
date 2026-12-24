@@ -94,6 +94,8 @@ struct Scene
     double feature{0};    // A small bright feature of the Moon at the same place.
     double hotPixel{0};   // On the sensor, where the flash is at time 0.
     double driftPerSecond{0};
+    double wall{0};       // Half the height of a short, steep crater wall at the same place.
+    double shake{0};      // How far the picture is from where the stabilization has it, in pixels.
     double from{-3}, to{3};
     double holeFrom{0}, holeTo{0};
     int seed{42};
@@ -102,6 +104,7 @@ struct Scene
     {
         std::mt19937 random(seed);
         std::normal_distribution<double> noise(0.0, 2.0);
+        std::normal_distribution<double> jitter(0.0, 1.0);
         CollabKeptFrames kept;
         kept.ok = true;
         kept.lockedSolve = lockedSolve();
@@ -115,6 +118,8 @@ struct Scene
             const auto spot = [&](int x, int y) {
                 return std::exp(-0.5 * ((x - 80 - shift) * (x - 80 - shift) + (y - 80.0) * (y - 80.0)) / (1.27 * 1.27));
             };
+            const double wallX = 80 + shift + (shake > 0 ? shake * jitter(random) : 0.0);
+            const double wallY = 80 + (shake > 0 ? shake * jitter(random) : 0.0);
             double height = feature;
             if (std::abs(t) < 0.05) height += flash;
             if (std::abs(t - 2.0) < 0.02) height += quietSpot;
@@ -128,6 +133,7 @@ struct Scene
                 {
                     double value = 80 + noise(random) + height * spot(x, y);
                     if (x == 80 && y == 80) value += hotPixel;
+                    if (wall > 0) value += wall * std::erf((x - wallX) / 1.8) * std::exp(-0.5 * (y - wallY) * (y - wallY) / 16);
                     frame->data.push_back(static_cast<uint8_t>(std::clamp(std::lround(value), 0L, 255L)));
                 }
             kept.frames.push_back({*frame, frame->timestamp, shift, 0, StabilizationState::Locked});
@@ -176,6 +182,7 @@ private slots:
     void aSpotIsKeptWhenItMayBeAFlash_data();
     void aSpotIsKeptWhenItMayBeAFlash();
     void aFaintFlashIsFound();
+    void aFlashOnASteepWallIsFound();
     void aMovingMoonHasTheSameNoise();
     void missingFramesAreNotAnAnswer_data();
     void missingFramesAreNotAnAnswer();
@@ -466,6 +473,27 @@ void CollabRecoverTests::aFaintFlashIsFound()
     }
     qInfo("%d of %d faint flashes found, %d invented", found, trials, invented);
     QVERIFY(found >= trials * 8 / 10);
+    QCOMPARE(invented, 0);
+}
+
+// The change of brightness across a short crater wall has the shape of a flash.
+// The shape test used to give that part of the light to the ground, as if the
+// ground had moved, and some clear flashes were answered with "nothing found".
+void CollabRecoverTests::aFlashOnASteepWallIsFound()
+{
+    constexpr int trials = 20;
+    int found = 0, invented = 0;
+    for (int seed = 1; seed <= trials; ++seed)
+    {
+        // Seven times the noise on its brightest pixel.
+        const Scene scene{.flash = 14.0, .wall = 25.0, .shake = 0.1, .seed = seed};
+        found += evaluateCollabRecovery(Scene::request(), scene.kept()).result == QStringLiteral("supporting_signal");
+        // The wall alone, when the stabilization is a third of a pixel off.
+        const Scene quiet{.wall = 25.0, .shake = 0.3, .seed = seed};
+        invented += evaluateCollabRecovery(Scene::request(), quiet.kept()).result == QStringLiteral("supporting_signal");
+    }
+    qInfo("%d of %d flashes on a wall found, %d invented", found, trials, invented);
+    QVERIFY(found >= trials * 9 / 10);
     QCOMPARE(invented, 0);
 }
 
