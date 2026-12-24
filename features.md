@@ -1460,7 +1460,7 @@ On the 167 clips of two real watches (19 minutes), 2 possible finds were left, b
 - *When:* one station reported a flash, and another station looked and found nothing.
 - *What happened:* the report counted the flash as "Checked Negative" at the top, but its row said "Single-site". The window said "Single-site" too.
 - *Reproduce:* report a made-up flash while another station is monitoring with its Moon coordinates locked, and open the group report.
-- *Fix:* the row, the list in the window, the map and the observers' reports say "Checked negative". An inconclusive answer does not count as having looked in vain. The files for other programs (`events.csv`, `group_summary.json`) used the right word before.
+- *Fix:* the row, the list in the window, the map and the observers' reports say "Checked negative". An inconclusive answer does not count as having looked in vain. The field `tier` in the files for other programs was right before; `tier_label` in `evidence_index.json` has the new name too.
 
 ### Not tested
 
