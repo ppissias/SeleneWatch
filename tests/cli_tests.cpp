@@ -489,12 +489,10 @@ void CliTests::moon20261213Replay()
         return;
     }
 
-    // Known problem, 14 December 2026: triggers at the two horns lie on a
-    // straight line, so this shimmer is grouped Moving. Feature-92: the horn
-    // trigger that passed the spot test as strong brightens over two frames
-    // to its peak (509, 1244, 1690 ADU), and is strong no longer.
-    const bool hornIssue = QString(QTest::currentDataTag()) == "limb-horns-1619";
-    if (hornIssue) QEXPECT_FAIL("limb-horns-1619", "horn shimmer fits a straight line (Moving)", Continue);
+    // Triggers at the two horns lie on a straight line, but shimmer is no track:
+    // limb-horns-1619 was grouped Moving until Feature-85. Feature-92: its trigger
+    // that passed the spot test as strong brightens over two frames to its peak
+    // (509, 1244, 1690 ADU), and is strong no longer.
     QVERIFY2(moving.isEmpty(), qPrintable(moving.join("\n")));
     QCOMPARE(labels.count("strong"), 0);
 }
