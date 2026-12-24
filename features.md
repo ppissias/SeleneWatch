@@ -12,7 +12,9 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, off by default: Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
-| Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Proposal: a prompt, commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. [Four questions](#feature-102-questions-for-the-maintainer) for the maintainer. |
+| Future enhancements | [Feature-102 — Working with your own AI agent](#feature-102--working-with-your-own-ai-agent) | Proposal: a prompt, commands that give an agent data, frames and trial results, and a board where it shows them and the observer answers. The four questions [are decided](#feature-102-decisions). Work starts when the maintainer says so. |
+| Future enhancements | [Feature-103 — The faintest flash you would catch now](#feature-103--the-faintest-flash-you-would-catch-now) | Proposal: beside K, Preview shows how faint a flash the current settings would catch, together with the false triggers they bring. It only measures. |
+| Future enhancements | [Feature-104 — A clip for each possible faint flash](#feature-104--a-clip-for-each-possible-faint-flash) | Proposal: an option that saves a whole clip for each find of the faint search, not only a small square around it. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1077,6 +1079,7 @@ On the 167 clips of two real watches (19 minutes), 2 possible finds were left, b
 
 - A whole night at the telescope with the search on: false finds per hour, skipped frames, and whether the live detection's time stays the same.
 - The candidates in Watch together (see above).
+- An option to save a whole clip for each find: [Feature-104](#feature-104--a-clip-for-each-possible-faint-flash).
 
 ## Feature-101 — A Python client for group watches
 
@@ -1154,7 +1157,7 @@ The first run had two windows, the second three. All times were within 0.12 s of
 
 *Requested by the maintainer on 24 December 2026, after the same idea in SpacePixels (its features F38 and F61). Specification only. No code has been changed.*
 
-[The idea](#the-idea) · [The commands](#the-commands) · [The board](#the-board) · [Limits](#limits-of-the-agent) · [Same code](#same-code-as-the-program) · [Order of work](#feature-102-order-of-work) · [Open questions](#feature-102-questions-for-the-maintainer) · [Acceptance](#feature-102-acceptance)
+[The idea](#the-idea) · [The commands](#the-commands) · [The board](#the-board) · [Limits](#limits-of-the-agent) · [Same code](#same-code-as-the-program) · [Order of work](#feature-102-order-of-work) · [Decisions](#feature-102-decisions) · [Acceptance](#feature-102-acceptance)
 
 ### The idea
 
@@ -1195,7 +1198,7 @@ All are part of `SeleneWatchCli`. Each new command prints one JSON document with
 | Command | What it gives | Writes |
 | --- | --- | --- |
 | `context [FOLDER]` | The prompt, and the same facts as fields | Nothing |
-| `night FOLDER` | One watch: kind, start and end, settings and their changes, frames received and lost, seconds without a lock, guiding, triggers in each 10 minutes, and every event with its kind, time and strongest trigger. Also the possible faint flashes | Nothing |
+| `night FOLDER` | One watch: kind, start and end, settings and their changes, frames received and lost, seconds without a lock, guiding, the Moon's height and direction, triggers in each 10 minutes, and every event with its kind, time and strongest trigger. Also the possible faint flashes | Nothing |
 | `event FOLDER CLIP` | One event as in its card and its flash page: triggers with size, strength, sharpness and label, the light curve, the movement, the place on the Moon, and what speaks for and against a flash, as the report says it | Nothing |
 | `frames FOLDER CLIP [--trigger N] [--before 3] [--after 5] [--size 64] [--difference]` | Frames around a trigger as PNG: aligned, cut out around the place, all with one stretch, enlarged by whole numbers. `--difference` subtracts the background. With the time and the brightness at the place for every frame | Pictures in the agent folder |
 | `stacks SESSION [RESULT]` | One time-lapse: every stack with time, quality, noise and whether the filter keeps it, the reference, the area valid in all of them, and for a processed result its settings and its shake | Nothing |
@@ -1252,8 +1255,8 @@ A board shows only PNG and JPEG files inside its own folder, and shows all text 
 **Privacy.** The files of a session hold private details. `candidates.txt`, `event.txt`, `recording.txt`, `timelapse.txt` and the flash pages have the observer's name, the exact position of the site and the camera's serial number. The nightly report and the FITS headers have the name and the site. A group watch also holds the names of partners.
 
 - The prompt and all new commands leave these out, also in the pictures' metadata.
-- The Moon's height and direction at a known time tell roughly where the observer was. The commands leave them out as well (see [question 1](#feature-102-questions-for-the-maintainer)).
-- An agent can open the files itself, and an agent that runs in the cloud sends what it reads to its provider. The window with the prompt says both in plain words. It also says that the paths can contain the user's Windows name.
+- The Moon's exact height and direction are given, because they help to explain the seeing ([decision 1](#feature-102-decisions)). Together with the time they tell roughly where the observer was.
+- An agent can open the files itself, and an agent that runs in the cloud sends what it reads to its provider. The window with the prompt says all this in plain words. It also says that the paths can contain the user's Windows name.
 
 ### Same code as the program
 
@@ -1276,18 +1279,22 @@ Each step is useful alone and is tried on real sessions before the next one star
 2. **The board:** the file, the window and `board`.
 3. **Time-lapse:** `stacks`, `try` and **Use these settings**.
 
-### Feature-102 questions for the maintainer
+### Feature-102 decisions
 
-| Question | Recommendation |
+*Decided by the maintainer on 24 December 2026.*
+
+| Question | Decision |
 | --- | --- |
-| 1. The Moon's height helps to explain bad seeing, but narrows down the site. Should the commands give it? | Only in three bands: below 20°, 20° to 45°, and above 45°. The exact value stays in the report. |
-| 2. SeleneWatch does not save the observer's own verdict on a clip today. Should a mark on the board appear in the nightly report? | Not in the first version. Marks stay with the board. A verdict in the nightly report is useful without an agent too, and would be a feature of its own. Marked clips could later serve as examples for improving the detection. |
-| 3. Should **Use these settings** also exist for detection settings? | No. They decide what a night catches. The agent can advise in words, and the observer sets them. |
-| 4. Which step first? | In the order above. The time-lapse trials need the board to be convenient. |
+| 1. The Moon's height helps to explain bad seeing, but narrows down the site. Should the commands give it? | Yes, with all details: the exact height and direction. The proposal had been three rough bands. The observer's name, the coordinates and the serial number stay out, because no question needs them. |
+| 2. SeleneWatch does not save the observer's own verdict on a clip today. Should a mark on the board appear in the nightly report? | Not yet. The marks are only feedback to the agent. |
+| 3. Should the agent propose detection settings, with **Use these settings** as for a time-lapse? | No. The live indicator shows the noise and the seeing of the moment, and the agent only knows an earlier night. It explains in words, from what `night` and `event` give. |
+| 4. Which step first? | In the order above, but not yet. The maintainer says when. |
+
+**Where the agent helps with detection.** On 13 December, 82 of the 161 triggers came from the two horns of the crescent. The answer was the margin beside **Ignore brighter than**, not a higher K. Such a reason is found the next day from the whole night, and hardly at the telescope. The other question, which flashes the settings would miss, is a measurement and needs no agent: [Feature-103](#feature-103--the-faintest-flash-you-would-catch-now).
 
 ### Not planned
 
-An AI inside SeleneWatch, a chat window, commands that start or steer a watch, automatic sending of clips to databases or partners, and an MCP server. Each would need its own decision.
+An AI inside SeleneWatch, a chat window, commands that start or steer a watch, detection settings proposed by the agent, automatic sending of clips to databases or partners, and an MCP server. Each would need its own decision.
 
 ### Feature-102 acceptance
 
@@ -1298,6 +1305,114 @@ An AI inside SeleneWatch, a chat window, commands that start or steer a watch, a
 - **Board.** Panels appear while it is open. Marks survive a restart, a changed panel and a removed panel. A damaged file, a missing picture and a path outside the folder give a clear message.
 - **Use these settings** fills in every value, and starts and saves nothing.
 - **With a real agent.** Given only the copied prompt, an agent answers these questions on the two sessions of 16 December: suggest a sharpening in at most three rounds, pick the three best candidates of the night with reasons, and explain the hour with the most triggers. The maintainer judges whether it was more useful than the agent alone. Any place where the agent had to write its own program is a gap in the commands and is listed.
+
+## Feature-103 — The faintest flash you would catch now
+
+*Proposed on 24 December 2026, from the discussion of detection settings for [Feature-102](#feature-102-decisions). Specification only. No code has been changed.*
+
+### What is missing today
+
+While you set **Sensitivity K**, Preview shows one side of the choice: whether something would trigger that is no flash. The other side, the real flashes that would be missed, is not shown. A quiet Preview looks the same whether the settings are just right or far too strict.
+
+The two watches of December 2026 show it. After the first minutes of 13 December, where K was raised from 11.4, both telescopes ran with K 12.9, at least 2 pixels and enhanced detection. Flashes drawn into the clips afterwards gave this ([measurement](docs/fainter-live-detection.md#results); the height from which 9 of 10 one-frame flashes were found, in brightness steps of 255; smaller is better):
+
+| Telescope | K 12.9 | K 9 | False alarms at K 9 |
+| --- | ---: | ---: | --- |
+| 80 mm, 13 December | 48 | 35 | 38 in 1.0 minute |
+| 8-inch, 16 December | 62 | 48 | 1 in 2.1 minutes |
+
+On the 80 mm the high K was right. On the 8-inch a lower K might have caught flashes about a quarter fainter for few false alarms. Two minutes of film are too short to be sure, but nothing in the window hinted at the question.
+
+Today it can only be tested by hand, with one [test flash](MANUAL.md#9-test-signals) after another.
+
+### What it shows
+
+Two values under K in the **Flashes** watch, in Preview and in Monitoring:
+
+- **Faintest flash caught: 48 ADU.** The height above the background from which 9 of 10 one-frame flashes would trigger now. After a change of settings it also shows the difference, for example *0.3 mag fainter than before*.
+- **Triggers since the last change: 3 in 40 s.** The false alarms that the same settings bring.
+
+Turning K moves both, and the observer finds the balance. **It only measures.** It never changes or suggests a setting: the desktop auto-tune that did so was retired because the suggested K added little ([Feature-73](implemented%20features.md#feature-73--measure-brightness-and-seeing-from-the-main-window)).
+
+### How it is measured
+
+- Every few seconds a thread of its own, at low priority, takes a copy of the live detector with everything it has learned, and a copy of the newest frame.
+- It draws one-frame flashes at random places into the copy and lets the copied detector judge them. The places are only where the detector really looks: not masked, and not above **Ignore brighter than** with its margin. With two-frame confirmation the flashes are on two frames.
+- It repeats this with other heights until it has the one from which 9 of 10 are found. Each picture gets only a few flashes, because the enhanced check looks at no more than 128 bright pixels in a frame.
+- The flashes are as wide as a point of light tonight, from [Seeing](MANUAL.md#17-measure) when it was measured. The width used is shown in the help text.
+- The live picture, the live detector and the clips are never touched, so nothing is marked as a test.
+
+The detector is the program's own, not a formula, so all rules count: K, the patch size, the shape, the enhanced check and the ceiling. The drawing is the one of the test flashes. In the two watches all live processing of a frame, the detector included, took about 7 ms. If one value needs 25 runs, which is an estimate, an update takes about 0.2 s of one processor core.
+
+### What it cannot say
+
+- Drawn flashes have the ideal shape. Real ones, through moving air, are found a little less well.
+- ADU are the camera's own steps. The value is good for comparing settings on one evening, not two telescopes. True magnitudes need a star of known brightness in the same field, which SeleneWatch does not measure today.
+- It covers the live detection only. The [search for faint flashes](#feature-100--a-search-for-faint-flashes) does not depend on K and goes lower, but only writes a list.
+
+### Feature-103 questions for the maintainer
+
+| Question | Recommendation |
+| --- | --- |
+| 1. Should the value also be written down during Monitoring, at the start and every ten minutes, and appear in the nightly report? | Yes. Then the report says how sensitive the night was and when it got worse, for example in haze. It also helps when several telescopes are compared, and an agent can use it. |
+| 2. Also for **Shadows / crossings** and the sky? | Not now. First see whether it helps with flashes. |
+
+### Feature-103 acceptance
+
+- For the clips of 13 and 16 December, the value agrees with `SeleneWatchProbe flash-bench` for the same frames, settings and width, to one step of its list of heights.
+- A change of K, patch size or enhanced detection shows a new value within five seconds. While the detector is learning, the value is empty and never an old one.
+- With the readout on and off, a replayed recording gives the same triggers and the same clips, and no clip is marked as a test.
+- An hour at the observer's frame rate and size loses no frame because of it.
+- At the telescope: the observer sets K once with and once without the readout and says whether it helped.
+
+## Feature-104 — A clip for each possible faint flash
+
+*Asked for by the maintainer on 24 December 2026: an option to save clips with the [search for faint flashes](#feature-100--a-search-for-faint-flashes). Specification only. No code has been changed.*
+
+### What is saved today
+
+Each possible faint flash already has a line in `faint.txt`, a picture of seven frames, and a small SER with the unchanged samples: a square of 96 × 96 px around the place, about half a second before and a good second after (at 30 frames a second). That is enough to look at the spot itself. It is not enough for the rest:
+
+- the place on the Moon, which is worked out from the whole picture and is needed to compare with a second telescope
+- an event page with the light curve, the evidence and the viewer, as every other flash has
+- what else happened in the picture at that moment, for example a satellite, or several particle hits at once
+- a file that can be sent to others for their own check
+
+### The option
+
+**Also save a clip of each (experimental)**, under **List possible faint flashes in the report (experimental)**. Off by default, and only available when the search is on. The list, the pictures and the small SERs stay as they are.
+
+- **A normal clip.** The search decides about 1.3 s after the light is gone (40 frames at 30 a second). The flash is then still in the **Pre-event history** in memory, normally 5 s. The clip starts with that history and ends after the **Quiet tail**, as with **Save now**. No picture is copied for it.
+- **Its own kind.** The clip is marked as found by the faint search, with its place, score, height and width. In the report it is an event named **Faint search**, with a filter of its own. It is not counted as a trigger. The list of possible faint flashes and the event link to each other.
+- **The same page as other flashes:** light curve, frames around it, and the place on the Moon.
+- **No second clip.** When the live detection has already saved that moment, the find links to that clip.
+- **Not twice at the same place.** A spot that comes back is most likely flickering ground. The first one is saved before that is known; later ones get only the small SER.
+- **Nothing is sent.** No early notice, no report to a group and no entry under **My Evidence**. That stays as decided for Feature-100.
+
+### How much disk
+
+A clip takes about 300 MB with the maintainer's camera (1280 × 960, 8 bits, 30 frames a second, 8 s). Two finds in 19 minutes of film can mean anything from 1 to 23 in an hour, so about 0.3 to 7 GB an hour. For comparison, the live detection saved 111 clips, 33 GB, in the 2.6 hours of 16 December.
+
+A watch saves at most 30 such clips (about 9 GB), and none once the **Disk reserve** is reached. After that, finds are still listed with their small SERs, and the report says that the limit was met.
+
+### When there is no clip
+
+The find keeps its small SER, and the report gives the reason: the limit or the disk reserve, or the flash had already left the history. The last happens when the history is set very short, and with slow cameras: 40 frames take 5 s at 8 frames a second.
+
+### Feature-104 questions for the maintainer
+
+| Question | Recommendation |
+| --- | --- |
+| 1. At most 30 clips in a watch? | Yes, as a fixed number at first. The first whole night with the search on shows whether it fits. |
+| 2. Should the group see these clips? | No, as decided for Feature-100. The next step there is to compare the faint finds of two stations, and it can use the place on the Moon from this feature. |
+
+### Feature-104 acceptance
+
+- A recording with a drawn flash too faint for the live detection: with the option on, one whole-picture clip with the flash inside, marked as found by the faint search, with its page and its place on the Moon. With it off, everything is as today.
+- A flash that both searches find has one clip. Three finds at one place have one clip.
+- The live detection's triggers are the same with the option on and off. A bright flash while such a clip is open is reported to the group as usual, and the faint find is not.
+- The limit, the disk reserve, a short history and a slow camera each give the small SER and a reason.
+- At the telescope: a whole watch with the option on. How many clips, how much disk, and no frames lost because of it.
 
 ## Ideas not yet proposed
 
