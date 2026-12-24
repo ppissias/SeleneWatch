@@ -130,6 +130,7 @@ class CollabClientTests : public QObject
     Q_OBJECT
 private slots:
     void anOlderSnapshotHidesNothing();
+    void aRefreshWhileReconnectingDoesNotEndTheUpdates();
     void aNewerSnapshotDoesNotSwallowTheReport();
     void aWebPageInsteadOfAnAnswerLosesNothing();
     void aMessageThatIsTooLateFindsAClosedGroup_data();
@@ -176,6 +177,29 @@ void CollabClientTests::anOlderSnapshotHidesNothing()
     QTRY_COMPARE_WITH_TIMEOUT(client.snapshot().roster.size(), 1, 3000);
     QCOMPARE(client.snapshot().events.size(), 1);
     QCOMPARE(reports.count(), 1);
+}
+
+// A refresh was under way when the connection was lost, and is answered before
+// the next try. The updates must still come back.
+void CollabClientTests::aRefreshWhileReconnectingDoesNotEndTheUpdates()
+{
+    HeldServer server;
+    CollabClient client;
+    QVERIFY(connectTo(server, client));
+    QSignalSpy reports(&client, &CollabClient::remoteReportReceived);
+    bool refreshed = false;
+    client.refreshSnapshot([&refreshed] { refreshed = true; });
+    QVERIFY(QTest::qWaitFor([&] { return server.waiting(kSnapshot) == 1 && server.waiting(kUpdates) == 1; }, 3000));
+    QVERIFY(server.answer(kUpdates, 502, QJsonObject{{"error", "bad gateway"}}));
+    QTRY_COMPARE_WITH_TIMEOUT(client.connectionState(), CollabConnectionState::Reconnecting, 3000);
+    QVERIFY(server.answer(kSnapshot, 200, snapshot(5)));
+    QTRY_VERIFY_WITH_TIMEOUT(refreshed, 3000);
+    QCOMPARE(client.connectionState(), CollabConnectionState::Reconnecting);
+    // The next try, which starts the updates again.
+    QVERIFY(server.answer(kSnapshot, 200, snapshot(5)));
+    QVERIFY(server.answer(kUpdates, 200, updates({update(6, "S3", "1001", report("S3", "b"))}, 6)));
+    QTRY_COMPARE_WITH_TIMEOUT(reports.count(), 1, 3000);
+    QCOMPARE(client.connectionState(), CollabConnectionState::Live);
 }
 
 // The other order: the new list already contains a flash whose own update is

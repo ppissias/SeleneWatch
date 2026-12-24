@@ -710,7 +710,8 @@ void CollabClient::fetchSnapshot(bool startLoopAfter, std::function<void()> fini
             presenceTimer_.stop();
             setConnectionState(CollabConnectionState::Closed, QStringLiteral("Group closed"));
         }
-        else
+        // While reconnecting, only the next try brings the updates back.
+        else if (startLoopAfter || connState_ != CollabConnectionState::Reconnecting)
         {
             setConnectionState(CollabConnectionState::Live,
                 QStringLiteral("%1 · cursor #%2").arg(state_.group.name).arg(state_.cursor));
