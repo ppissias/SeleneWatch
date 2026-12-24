@@ -387,7 +387,7 @@ int measureCamera(const QString& folder)
     partner.requestJoin(run.group.server.localUrl(), run.group.invite("partner"), "Partner", "p", CollabRole::Compare, 200);
     if (!run.group.approveUntil([&] { return partner.isLive(); }, 15000)) return 2;
 
-    const double strengths[] = {2, 3, 5, 7, 8, 9, 11, 13, 15, 2, 7, 8, 9, 13, 18, 2, 7, 9};
+    const double strengths[] = {1, 2, 3, 5, 7, 8, 9, 11, 13, 15, 2, 7, 8, 9, 13, 18, 2, 7, 9};
     const std::pair<double, double> places[] = {{-20, 10}, {15, -12}, {-5, 25}, {25, 15}};
     QList<ScenarioFlash> flashes;
     const qint64 first = nowMs() + 18000;
@@ -525,7 +525,8 @@ int watchWithSevenStations(const QString& folder)
             .centreX = 300, .centreY = 250, .noise = 1.5, .locksCoordinates = false, .postSeconds = 12, .seed = 33},
         {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
             .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .seed = 34},
-        {.name = "Corfu-45", .site = "corfu", .apertureMm = 45, .moonRadiusPx = 260, .rotationDeg = 3,
+        // Even with a partner's notice it must not find the faint flashes.
+        {.name = "Corfu-30", .site = "corfu", .apertureMm = 30, .moonRadiusPx = 260, .rotationDeg = 3,
             .centreX = 320, .centreY = 240, .noise = 1.5, .seed = 35},
         // The same site, written as another observer might write it.
         {.name = "Athens-B", .site = "Athens ", .apertureMm = 200, .moonRadiusPx = 370, .rotationDeg = 12,
@@ -546,7 +547,7 @@ int watchWithSevenStations(const QString& folder)
         beside.besideRadii = 1.09;
         beside.besideDeg = -35;
         ScenarioPlan plan{telescopes, {
-            {flash("2", 0, -18, 15, 300), "confirmed_multi_site"},
+            {flash("2", 0, -18, 15, 700), "confirmed_multi_site"},
             {flash("3", 20, -30, -10, 36), "confirmed_multi_site"},
             {flash("4", 40, 42, -3, 36), "faint_recovery"},
             // At Volos the false one and the real one after it are in one clip.
@@ -556,7 +557,7 @@ int watchWithSevenStations(const QString& folder)
             // Both are in one clip of Volos, which tells the group about each.
             {flash("7a", 100, -25, 20, 36), "confirmed_multi_site"},
             {flash("7b", 102.5, 10, -25, 36), "confirmed_multi_site"},
-            {flash("9", 135, -5, 5, 300), "confirmed_multi_site"}}};
+            {flash("9", 135, -5, 5, 700), "confirmed_multi_site"}}};
         plan.blipStation = "Patras-250";
         plan.blipUtcMs = first + 120000;
         plan.closeUtcMs = first + 137000;

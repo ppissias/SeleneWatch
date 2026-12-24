@@ -176,7 +176,7 @@ FlashVisibility visibility(const ScenarioFlash& flash, const ScenarioTelescope& 
     if (at->x() < border || at->y() < border || at->x() > telescope.width - border || at->y() > telescope.height - border)
         return FlashVisibility::Uncertain;
     const double strength = flash.hiddenAt.contains(telescope.name) ? 0 : flash.strengthIn(telescope);
-    if (strength <= 2) return FlashVisibility::NotVisible;
+    if (strength <= 1) return FlashVisibility::NotVisible;
     if (strength >= 2.4 * telescope.threshold) return FlashVisibility::Detected;
     if (strength >= 8.5 && strength <= 0.95 * telescope.threshold) return FlashVisibility::FoundWhenTold;
     return FlashVisibility::Uncertain;

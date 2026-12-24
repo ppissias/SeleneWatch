@@ -128,4 +128,15 @@ The test now judges the ground's terms with the spot in the fit:
 | No flash, normal tracking (0.08 to 0.5 pixels off), found | 0 of 2,000 each | 0 of 2,000 each |
 | No flash, tracking 0.8 pixels off, found | 1 of 2,000 | 5 of 2,000 |
 
+Later the same day the check was repeated many more times with the smallest telescope of the simulated group (45 mm, a Moon 520 pixels wide), because it twice found a flash that the test had thought too weak for it:
+
+| Brightest pixel of the drawn flash | Found before | Found after |
+|---|---:|---:|
+| No flash, tracking 0.08 or 0.4 pixels off | 0 of 40,000 | 4 of 40,000 |
+| 1 times the noise | not measured | 4 of 10,000 |
+| 1.8 times the noise | 1 of 1,000 | 9 of 1,000 |
+| 2 times the noise | not measured | 280 of 10,000 |
+
+Without a flash the search now finds something once in 10,000 checks. The limit that the check states allows chance about once in 200.
+
 On the clips of two real watches there is little difference. Of 912 drawn flashes 880 were found before and 878 after, and in 1,824 checks where nothing was drawn 2 were found before and 4 after. The live detection, repeated with the plans and controls above, finds exactly the same drawn flashes at scores of 14 and 20. Extra peaks at 14 went from 22 to 18, and at 20 there are none, as before.
