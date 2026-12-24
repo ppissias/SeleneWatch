@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 remains, before the next release. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | [Built](#built-parts-a-b-and-c-23-december-2026), waiting for the observer's comparison and the starting values for sharpening. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
-| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | Steps 1 to 4 are done: a normal night with seven simulated stations and a real server, and a night on which much goes wrong, checked from the camera to the report. Six faults were found and fixed. Step 5 (real recordings) follows. |
+| Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | All five steps are done: a normal night with seven simulated stations and a real server, and a night on which much goes wrong, checked from the camera to the report. Six faults were found and fixed. Open: "wrong" ten times in a row with none "not valid" (nine of ten on 24 December). |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, off by default: Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
@@ -1258,7 +1258,7 @@ Noise fell in all three. The usable area is within a few pixels of today's. No s
 
 ## Feature-97 — A whole group watch as a regression test
 
-*Requested by the maintainer on 23 December 2026. All five steps are implemented; see [First results](#first-results-23-december-2026), [seven stations](#results-of-the-seven-stations-23-december-2026), [things go wrong](#results-when-things-go-wrong-23-december-2026) and [the real recordings](#results-with-the-real-recordings-23-december-2026). Open: ten nights in a row.*
+*Requested by the maintainer on 23 December 2026. All five steps are implemented; see [First results](#first-results-23-december-2026), [seven stations](#results-of-the-seven-stations-23-december-2026), [things go wrong](#results-when-things-go-wrong-23-december-2026) and [the real recordings](#results-with-the-real-recordings-23-december-2026). Of [ten nights in a row](#ten-nights-in-a-row-24-december-2026), "seven" passed all ten and "wrong" nine; one was not valid.*
 
 **In short.** One command plays a short observing night with seven stations. A real server runs, six stations run the real SeleneWatch window, and each has a simulated camera that looks at the same Moon through its own telescope. Flashes are drawn into the camera's frames at known times and places. Afterwards the test compares what was drawn with what every station detected, sent, searched, saved and wrote in its report.
 
@@ -1518,7 +1518,7 @@ The night now has a flash 5b, 2.5 s after the spot beside the Moon. Volos cancel
 | The cancellation of notices | Flash 5 at Volos: the notice beside the Moon was not cancelled, and My Station called it unfinished |
 | The wait at the end of the watch | Flash 9: its clip and page were missing from the stations' lists |
 
-With the three of the first results, all six of the acceptance list have been tried. Ten nights in a row have not been played yet: "wrong" passed four times in a row.
+With the three of the first results, all six of the acceptance list have been tried. The [ten nights in a row](#ten-nights-in-a-row-24-december-2026) followed on 24 December.
 
 **One command for all regression tests** (agreed with the maintainer and built on 23 December 2026). The scenario stays a test tool and is not distributed. `tests/regression_test.ps1` runs the build, the normal tests, the desktop GUI test and the four nights one after the other, with one table and one result; see [DEVELOPER.md](DEVELOPER.md#which-tests-to-run-and-when).
 
@@ -1570,9 +1570,24 @@ Both real false triggers stay events of one station. Nothing else was detected i
 - The spot test wants at least 4 of the 9 central pixels above 2.5 times the noise, as a protection against cosmic rays. It now decides most misses between 4 and 6 times the noise.
 - A station's own report of the watch leads to the clip's first flash page, `flash-1.html`, also for a second flash in that clip, which has the page `flash-2.html` beside it.
 
+### Ten nights in a row (24 December 2026)
+
+"seven" and "wrong" were played ten times each, in turn, in 69 minutes. No night was repeated.
+
+| Night | Passed | Failed | Not valid | Checks in each |
+| --- | ---: | ---: | ---: | ---: |
+| "seven" | 10 | 0 | 0 | 1,134 |
+| "wrong" | 9 | 0 | 1 | 1,022 |
+
+No program was left running after any night, and the free memory stayed between 5.8 and 6.1 GB.
+
+**The night that was not valid** (the fifth "wrong"). At the same instant, two of the six stations stood still for about 155 ms, which is longer than the test allows near a flash. Two checks failed with it, one for each of these stations: "The frames keep their times", for one frame of one clip. The simulated camera had noted the frame's time before the pause, and SeleneWatch gave the frame its time when it received it, 173 ms later. All frames were there and in order, and the frames after it had the right times. The cause of the pause is not known. Windows logged nothing in that minute.
+
+This is not a fault of the program: a camera that sends no time of its own can only be timed on arrival. But the first point of the acceptance is not met for "wrong": it asks for ten in a row with none "not valid".
+
 ### Acceptance
 
-- Scenarios 1 and 2 pass ten times in a row on the maintainer's PC, with no run "not valid" while the PC is otherwise idle.
+- Scenarios 1 and 2 pass ten times in a row on the maintainer's PC, with no run "not valid" while the PC is otherwise idle. (24 December 2026: met for "seven", not yet for "wrong".)
 - It notices real faults. With each of these switched off in turn, the run fails and the result page names the right flash and station: early notices, the frame copy, the clip after a find, the block on test flashes, the cancellation of notices, and the wait at the end of the watch.
 - It never touches the observer's settings or output, and can be stopped at any time without leaving a process behind.
 - [DEVELOPER.md](DEVELOPER.md) and [COLLABORATIVE_WATCHING.md](COLLABORATIVE_WATCHING.md) say how to run it and how to add a flash or a station.
