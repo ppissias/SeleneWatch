@@ -12,7 +12,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | [Built](#built-parts-a-b-and-c-23-december-2026), waiting for the observer's comparison and the starting values for sharpening. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, off by default: Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
-| Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a server that holds two groups, and a first user. |
+| Future enhancements | [Feature-101 — A Python client for group watches](#feature-101--a-python-client-for-group-watches) | Built: one Python file, with examples, for people who want to take part in Watch together with their own program. Open: a first user and a real watch. |
 | Future enhancements | [Ideas not yet proposed](#ideas-not-yet-proposed) | Suggestions awaiting data, hardware or a decision. |
 | Field validation | [Remaining field checks](#field-validation) | Observations and hardware checks still requested. |
 
@@ -1448,17 +1448,16 @@ On the 167 clips of two real watches (19 minutes), 2 possible finds were left, b
 
 - **Three messages were missing in the published protocol:** `member_joined`, `member_revoked` and `group_closed`. They are in `docs/collab-protocol-v1.md` and `openapi.yaml` now. The server did not change.
 
-**A server cannot hold two groups. Open, not fixed.**
+**A server could not hold two groups. Decided by the maintainer on 24 December 2026: one group per server.**
 
-- *When:* a second group is opened on a server that already has one with stations. SeleneWatch starts a new server with its own database for each group, so its observers do not meet this. It concerns people who run `SeleneWatchServer` by itself.
-- *What happens:* the host of the second group cannot let anybody in. The approval ends with `500 internal_error` (`UNIQUE constraint failed: members.station_id`).
+- *When:* a second group was opened on a server that already had one with stations. SeleneWatch starts a new server with its own database for each group, so its observers did not meet this. It concerned people who run `SeleneWatchServer` by itself.
+- *What happened:* the host of the second group could not let anybody in. The approval ended with `500 internal_error` (`UNIQUE constraint failed: members.station_id`), because every group numbers its stations from `S1`.
 - *Reproduce:* start one server, open two groups, and approve one station in each.
-- *Cause:* every group numbers its stations from `S1`, but the table `members` wants numbers that are unique in the whole server.
-- *Proposed fix:* make the key of `members` the group and the station together, and name the group wherever the server looks up a station. Or decide that one server holds one group, and refuse the second one with a clear message.
+- *Fix:* the server refuses a second group with `409 group_exists` and says that another group needs a server with a new database. This also holds after the first group has closed, because its stations and reports are still in the database. The other way, to number the stations for each group, was left out: nobody needs two groups on one server.
 
 ### Not tested
 
-- With SeleneWatch's own window in the same group, and in a real watch.
+- In a real watch, with separate PCs and telescopes.
 - On Linux or a Mac, and with a Python other than 3.12.
 
 ### Later, if wanted
@@ -1467,6 +1466,23 @@ On the 167 clips of two real watches (19 minutes), 2 possible finds were left, b
 - A search for a faint spot in Python, so that a small telescope can take part as `recover` without its own search.
 
 **Checked on 24 December 2026:** 20 tests, four times in a row, with the real server and with one that gives wrong answers; the project's matching vectors sent through the client; all four examples; the README's code as it is written; `pip install` in an empty environment; and a watch in which three Python stations and the project's own test node (Go) exchanged a notice, a report and checks.
+
+### A simulated watch with SeleneWatch
+
+Played twice on 24 December 2026, on one PC. SeleneWatch windows with the simulated cameras of Feature-97 observed together with two Python stations, and one of the windows hosted the group with its Host tab. The Python stations were:
+
+- **Volos-Python** (`compare`), which reported the flashes that the plan gave it.
+- **Corfu-Python** (`recover`), the example `check_frames.py` with a simulated 60 mm telescope and a search in its own frames.
+
+| In the sky | What the group made of it |
+| --- | --- |
+| A bright flash | Reported by two windows and Volos-Python: confirmed by 3 sites. Corfu-Python found it too |
+| A faint flash that only Volos-Python announced at once. Its report came 12 s later | The window with 100 mm and Corfu-Python found it in the frames that they had kept because of the notice. The 200 mm window, where a cloud hid it, answered that it saw nothing |
+| A flash that only one window detected | Corfu-Python found it. In the second run that window did not know its place on the Moon yet: it sent a notice at once and the report 14 s later |
+| Nothing: Volos-Python announced a flash and took it back | No event |
+| Nothing: Volos-Python reported a glint | Everybody who could check answered that nothing was there |
+
+The first run had two windows, the second three. All times were within 0.12 s of the plan (0.16 s for flashes found on request), all places within 20 km. The reports of the windows name the Python stations like all others, no temporary copies were left, and the Python stations noticed the end of the watch. The scripts of these runs are not in the repository.
 
 ## Ideas not yet proposed
 

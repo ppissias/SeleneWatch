@@ -593,6 +593,14 @@ paths:
                 $ref: '#/components/schemas/CreateGroupResponse'
         '400':
           description: Invalid group parameters
+        '409':
+          description: >
+            `group_exists`: a server holds one group, also after that group has
+            closed. Another group needs a server with a new database.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /groups/{id}/close:
     post:

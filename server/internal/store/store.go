@@ -30,6 +30,7 @@ var (
 	ErrCursorExpired = errors.New("cursor_expired")
 	ErrRateLimited   = errors.New("rate_limited")
 	ErrGroupClosed   = errors.New("group_closed")
+	ErrGroupExists   = errors.New("group_exists")
 )
 
 // Options tunes server limits (defaults match v1-draft).
@@ -734,6 +735,9 @@ func (s *Store) computeEventTierLocked(tx *sql.Tx, groupID, eventID string) stri
 	return "single_site"
 }
 
+// CreateGroup opens the one group of this server. Stations are numbered from S1
+// and the groups of a night are separate watches, so another group needs another
+// server, also after this one has closed.
 func (s *Store) CreateGroup(name, closesUTC string) (CreateGroupResult, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 80 {
@@ -750,6 +754,13 @@ func (s *Store) CreateGroup(name, closesUTC string) (CreateGroupResult, error) {
 		return CreateGroupResult{}, err
 	}
 	defer tx.Rollback()
+	var groups int
+	if err := tx.QueryRow(`SELECT COUNT(1) FROM groups`).Scan(&groups); err != nil {
+		return CreateGroupResult{}, err
+	}
+	if groups > 0 {
+		return CreateGroupResult{}, ErrGroupExists
+	}
 	gid := "grp-" + randomHex(4)
 	hostToken := "host_" + randomHex(18)
 	nowStr := formatUTC(s.opts.Now())

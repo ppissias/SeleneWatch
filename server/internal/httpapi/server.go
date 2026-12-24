@@ -96,6 +96,11 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusGone, map[string]string{"error": "cursor_expired"})
 	case errors.Is(err, store.ErrRateLimited):
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "notice_rate_limit"})
+	case errors.Is(err, store.ErrGroupExists):
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error":  "group_exists",
+			"detail": "this server already has its group; for another one, start a server with a new database",
+		})
 	case errors.Is(err, store.ErrGroupClosed):
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "group_closed"})
 	default:

@@ -481,6 +481,29 @@ func TestClosedGroupAdmitsNobody(t *testing.T) {
 	}
 }
 
+// One server holds one group, also after that group has closed.
+func TestOneGroupPerServer(t *testing.T) {
+	env := newTestEnv(t, 0)
+	another := func(when string) {
+		t.Helper()
+		code, body := env.do("POST", "/v1/groups", "", map[string]any{
+			"name":       "Another Night",
+			"closes_utc": env.clock.now.Add(4 * time.Hour).Format(time.RFC3339),
+		})
+		var answer map[string]string
+		_ = json.Unmarshal(body, &answer)
+		if code != 409 || answer["error"] != "group_exists" || answer["detail"] == "" {
+			t.Fatalf("a second group %s: status=%d body=%s", when, code, body)
+		}
+	}
+	another("while the first is open")
+	env.addStation("A", "site-athens", "recover", 200) // The first group goes on.
+	if code, body := env.do("POST", "/v1/groups/"+env.groupID+"/close", env.hostToken, nil); code != 200 {
+		t.Fatalf("close status=%d body=%s", code, body)
+	}
+	another("after the first has closed")
+}
+
 func TestGroupExportAndAuditLog(t *testing.T) {
 	clk := &testClock{now: time.Date(2026, 12, 22, 21, 0, 0, 0, time.UTC)}
 	auditPath := filepath.Join(t.TempDir(), "server_audit.jsonl")

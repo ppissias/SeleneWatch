@@ -252,6 +252,13 @@ class WithServer(unittest.TestCase):
         self.assertEqual([each.type for each in station.updates()][-2:], ["group_closed", "connection"])
         self.assertEqual(station.state, "closed")
 
+    def test_a_server_holds_one_group(self) -> None:
+        for state in ("open", "closed"):
+            with self.subTest(state), self.assertRaisesRegex(Refused, "new database") as refused:
+                Host.create_group(self.host.url, "Another", now() + timedelta(hours=1))
+            self.assertEqual((refused.exception.status, refused.exception.error), (409, "group_exists"))
+            self.host.close()
+
     def test_rejected_by_the_host(self) -> None:
         request = request_join(self.host.url, self.host.invite(), nickname="Nobody", site_group="x")
         self.host.answer_join(self.host.pending_joins()[0]["join_id"], approved=False)

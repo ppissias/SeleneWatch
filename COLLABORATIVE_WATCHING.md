@@ -68,7 +68,7 @@ The complete normative specification lives in [docs/collab-protocol-v1.md](docs/
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
 | `GET /v1/health` | None | Liveness probe (`{"ok":true,"version":"1.0.0-draft"}`). |
-| `POST /v1/groups` | None | Create a private watch group with closing UTC. |
+| `POST /v1/groups` | None | Create the private watch group of this server with closing UTC. A second one gets `409` (`group_exists`). |
 | `POST /v1/groups/{id}/close` | Host | Close the watch group cleanly. |
 | `POST /v1/groups/{id}/invites` | Host | Create one expiring single-use invite code. |
 | `POST /v1/joins` | None (invite in body) | Request to join; returns `verification_code` and `pending_token`. |
@@ -176,6 +176,7 @@ Replayed SER/AVI recordings are allowed in `Recover` mode for local two-window t
 - **Local Go server (`SeleneWatchServer.exe`):** Standalone pure-Go (`CGO_ENABLED=0`) executable with embedded SQLite (`modernc.org/sqlite`).
 - **One address of this PC:** The host chooses `127.0.0.1` (default: this PC, or a tunnel that runs on it) or another IPv4 address of the PC, and a port (default 8787). The server listens on that address only. When the address is gone or the port is in use, hosting does not start and says why. The Test Lab uses `127.0.0.1` with any free port.
 - **Observers outside the network:** The host sets up a VPN, a tunnel or a forwarded port outside SeleneWatch. The server speaks plain HTTP, so a forwarded port alone is not encrypted. See [Which address to use](MANUAL.md#which-address-to-use).
+- **One server, one group:** SeleneWatch starts a new server with a new database for each group. A server that already has a group refuses another one, also after the first has closed.
 - **Database default:** Persistent `server.sqlite` inside `<output>/collab/host/host-YYYYMMDD-HHMMSS/` (configurable to **In-memory (fast)**).
 - **Server audit log:** Append-only `-audit-log` JSONL file (`server_audit.jsonl`) recording group, join, approval, presence transitions, notice, report, link, tier, and check events without any bearer tokens or invite codes.
 - **Unpruned host export:** `GET /v1/groups/{id}/export` (host token required; `403` for stations) returns the full event summary, roster (no tokens), and unpruned chronological `audit_log` timeline even after cursor rotation.

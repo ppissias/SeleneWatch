@@ -31,7 +31,7 @@ A private observing group has one **host** (organiser) and any number of approve
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
 | `GET /v1/health` | None | Liveness check (`{"ok":true,"version":"1.0.0-draft"}`). |
-| `POST /v1/groups` | None (or server host key) | Create a private group with closing UTC; returns `group_id` and `host_token`. |
+| `POST /v1/groups` | None (or server host key) | Create the private group of this server with closing UTC; returns `group_id` and `host_token`. A server holds one group: a second one gets `409`, also after the first has closed. |
 | `POST /v1/groups/{id}/close` | Host | Close the group and reject further publishes. |
 | `POST /v1/groups/{id}/invites` | Host | Issue one expiring, single-use invitation code. |
 | `POST /v1/joins` | None (invite in body) | Submit invite, `nickname`, `site_group`, `role`, optional `aperture_mm`. Returns `join_id`, short `verification_code`, and `pending_token`. |
@@ -50,7 +50,7 @@ A private observing group has one **host** (organiser) and any number of approve
 - `400 Bad Request`: Malformed JSON or out-of-range fields.
 - `403 Forbidden`: Invalid/revoked token, wrong group, or `follow` station attempting to publish. The error `group_closed` means that the group has ended instead: every message after the host closed it, and every invite, join request or approval after that or after `closes_utc`. `closes_utc` does not end a running watch.
 - `404 Not Found`: Unknown group, invite, join, or `event_id`.
-- `409 Conflict`: Reused `observation_id` (or `(station_id, event_id)` for `check`) with a **different** payload.
+- `409 Conflict`: Reused `observation_id` (or `(station_id, event_id)` for `check`) with a **different** payload. The error `group_exists` means that this server already has its group.
 - `410 Gone`: Requested `after` cursor fell behind the server's retained update log; client **MUST** reload `GET /v1/snapshot`.
 - `429 Too Many Requests`: Per-station rate limit exceeded (clients drop rate-limited `notice` messages rather than head-of-line blocking solved `report`s).
 - `503 Service Unavailable`: Server shutting down or tunnel unavailable.

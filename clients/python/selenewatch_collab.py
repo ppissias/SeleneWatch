@@ -706,7 +706,11 @@ class Host:
 
     @classmethod
     def create_group(cls, url: str, name: str, closes_utc: datetime) -> Host:
-        """Open a group. After `closes_utc` nobody can join any more."""
+        """Open the group of this server. After `closes_utc` nobody can join any more.
+
+        A server holds one group. Raises Refused if it already has one, also a
+        closed one: start another server with a new database.
+        """
         answer = _request(_clean_url(url), "POST", "/v1/groups", "host_token",
                           body={"name": name, "closes_utc": _utc_text(closes_utc, "closes_utc")})
         return cls(url, answer["group_id"], answer["host_token"])
