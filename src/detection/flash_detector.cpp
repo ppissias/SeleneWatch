@@ -751,7 +751,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
         // enough, since a thin shadow on rough ground has darker ground close by.
         // Measured in docs/shadow-motion.md. Looks at the patch in pending_.
         const auto movedGround = [&](const BudgetVector<size_t>& threshold, double k, int smallestPatch) {
-            constexpr int kReach = 3;
+            // In a raw colour picture two steps, so that each colour is compared with itself.
+            const int reach = view.step == 1 ? 3 : 2 * view.step;
             const int needed = (smallestPatch + 3) / 4;
             int darker = 0;
             for (const size_t item : pending_)
@@ -760,8 +761,8 @@ bool FlashDetector::analyzeFrame(const Frame& frame, DetectionDisplayRequest dis
                 const int x = static_cast<int>(pixel % static_cast<size_t>(width_));
                 const int y = static_cast<int>(pixel / static_cast<size_t>(width_));
                 float darkest = mean_[pixel];
-                for (int dy = -kReach; dy <= kReach; dy += view.step)
-                    for (int dx = -kReach; dx <= kReach; dx += view.step)
+                for (int dy = -reach; dy <= reach; dy += view.step)
+                    for (int dx = -reach; dx <= reach; dx += view.step)
                         if (view.valid(x + dx, y + dy))
                             darkest = std::min(darkest, mean_[static_cast<size_t>(y + dy) * width_ + (x + dx)]);
                 const double noise = std::sqrt(std::max(static_cast<double>(variance_[pixel]), floorVariance));

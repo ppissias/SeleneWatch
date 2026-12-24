@@ -387,10 +387,12 @@ QString writeTimelapseReport(const TimelapseReportRequest& request, QString& err
     if (cancel && cancel->load()) return {};
     std::array<QTransform, 2> turnAndShift;
     std::array<QString, 2> ends{stacks.front().path, stacks.back().path};
+    std::array<std::chrono::system_clock::time_point, 2> endTimes{middleOf(first), middleOf(last)};
     if (size.measured())
     {
         turnAndShift = {size.samples.front().turnAndShift, size.samples.back().turnAndShift};
         ends = {stackDir.filePath(size.samples.front().file), stackDir.filePath(size.samples.back().file)};
+        endTimes = {size.samples.front().moon.utc, size.samples.back().moon.utc};
     }
     const Comparison pictures = stacks.size() < 2 ? Comparison{} : comparisonPictures(ends, turnAndShift, request.sharpening, request.tone);
 
@@ -439,11 +441,10 @@ QString writeTimelapseReport(const TimelapseReportRequest& request, QString& err
         const double kmPerPixel = size.measured() ? size.view.scaleKmPerPx / pictures.shown : 0;
         for (size_t i = 0; i < 2; ++i)
         {
-            const FitsMetadata& meta = i ? last : first;
             const QString name = i ? "Last" : "First";
             out << "<figure><div class='pic'><img alt='" << name << " picture' src='data:image/jpeg;base64," << pictures.jpeg[i].toBase64() << "'>"
                 << (size.measured() ? pictureMarks(pictures.size, kmPerPixel, (i ? size.samples.back() : size.samples.front()).up) : QString())
-                << "</div><figcaption>" << name << (dated ? " · " + utcDateTime(middleOf(meta)).toString("HH:mm:ss") + " UTC" : QString()) << "</figcaption></figure>";
+                << "</div><figcaption>" << name << (dated ? " · " + utcDateTime(endTimes[i]).toString("HH:mm:ss") + " UTC" : QString()) << "</figcaption></figure>";
         }
         out << "</div><p class='hint'>From the original stacks, with the sharpening and the brightness of the video. ";
         out << (size.measured() ? "The last picture is turned and shifted onto the first one but keeps its size. In <b>Blink</b>, what moves is the change of "

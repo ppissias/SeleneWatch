@@ -515,9 +515,10 @@ FaintFinds readFaintFinds(const QDir& root)
 void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds)
 {
     constexpr qsizetype kMostShown = 40;
-    out << "<section id='faint'><h2>Possible faint flashes</h2><p class='hint'>Spots too faint for the live detection, with the shape "
-           "of a point of light. They triggered no clip and were not sent to anyone. One telescope alone cannot tell such a spot from "
-           "noise: ask whether a second one saw light at the same second and place.</p>";
+    out << "<section id='faint'><h2>Possible faint flashes</h2><p class='hint'>Spots with the shape of a point of light, from "
+           "a search that goes fainter than the live detection. The search triggers no clip and sends nothing. A flash that the live detection "
+           "caught as well is also listed, and its clip is under <a href='#findings'>Events</a>. One telescope alone cannot tell a faint spot "
+           "from noise: ask whether a second one saw light at the same second and place.</p>";
     const auto list = [&](const QStringList& lines) {
         for (const QString& line : lines.mid(0, kMostShown))
         {

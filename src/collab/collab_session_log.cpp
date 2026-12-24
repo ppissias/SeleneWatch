@@ -14,9 +14,6 @@
 namespace
 {
 
-constexpr double kMoonRadiusKm = 1737.4;
-constexpr double kPi = 3.14159265358979323846;
-
 QString nowUtcIso()
 {
     return QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
@@ -65,17 +62,6 @@ QString fileLink(const QString& path, const QString& label)
     return QStringLiteral("<a href=\"%1\">%2</a>").arg(htmlEsc(fileHref(path)), htmlEsc(label));
 }
 
-double lunarDistKm(double lat1Deg, double lon1Deg, double lat2Deg, double lon2Deg)
-{
-    const double p1 = lat1Deg * kPi / 180.0;
-    const double p2 = lat2Deg * kPi / 180.0;
-    const double dp = (lat2Deg - lat1Deg) * kPi / 180.0;
-    const double dl = (lon2Deg - lon1Deg) * kPi / 180.0;
-    const double a = std::sin(dp * 0.5) * std::sin(dp * 0.5)
-        + std::cos(p1) * std::cos(p2) * std::sin(dl * 0.5) * std::sin(dl * 0.5);
-    return 2.0 * kMoonRadiusKm * std::atan2(std::sqrt(std::max(0.0, a)), std::sqrt(std::max(0.0, 1.0 - a)));
-}
-
 QString tierBadgeColor(const CollabEvent& ev)
 {
     if (ev.ambiguous) return QStringLiteral("#7c2d12;color:#fdba74;border-color:#fb923c");
@@ -119,15 +105,6 @@ int tierSortRank(const CollabEvent& ev)
     case CollabEventTier::SingleSite:         return ev.effectiveNegativeChecks() > 0 ? 5 : 4;
     }
     return 6;
-}
-
-QString formatLatLon(double latDeg, double lonDeg)
-{
-    return QStringLiteral("%1° %2, %3° %4")
-        .arg(std::abs(latDeg), 0, 'f', 2)
-        .arg(latDeg >= 0.0 ? QStringLiteral("N") : QStringLiteral("S"))
-        .arg(std::abs(lonDeg), 0, 'f', 2)
-        .arg(lonDeg >= 0.0 ? QStringLiteral("E") : QStringLiteral("W"));
 }
 
 QString reportCss()
@@ -193,7 +170,7 @@ EventStats computeEventStats(const CollabEvent& ev)
     if (minDt.isValid() && maxDt.isValid())
         st.spreadMs = static_cast<double>(minDt.msecsTo(maxDt));
     for (const auto& r : ev.reports)
-        st.scatterKm = std::max(st.scatterKm, lunarDistKm(st.meanLat, st.meanLon, r.latitudeDeg, r.longitudeDeg));
+        st.scatterKm = std::max(st.scatterKm, lunarGreatCircleKm(st.meanLat, st.meanLon, r.latitudeDeg, r.longitudeDeg));
     return st;
 }
 
@@ -893,7 +870,7 @@ QString CollabSessionLogger::writeHostReport(const CollabWatchRecord& watch, QSt
                 "<td class='mono'>%4</td><td>%5</td><td>%6 km</td><td>%7 / %8</td><td>%9 / %10</td><td>%11σ</td></tr>")
                 .arg(htmlEsc(ev.eventId), tierBadgeColor(ev), htmlEsc(ev.tierLabel()),
                      htmlEsc(st.earliestUtc),
-                     st.hasCoords ? htmlEsc(formatLatLon(st.meanLat, st.meanLon)) : QStringLiteral("—"))
+                     st.hasCoords ? htmlEsc(lunarPlaceText(st.meanLat, st.meanLon, 2)) : QStringLiteral("—"))
                 .arg(st.scatterKm, 0, 'f', 1)
                 .arg(ev.reports.size()).arg(ev.distinctReportingSites().size())
                 .arg(ev.effectivePositiveChecks()).arg(ev.effectiveNegativeChecks())
@@ -909,7 +886,7 @@ QString CollabSessionLogger::writeHostReport(const CollabWatchRecord& watch, QSt
                 .arg(htmlEsc(ev.eventId), tierBadgeColor(ev), htmlEsc(ev.tierLabel()));
             html += QStringLiteral("<p class='muted'>Earliest UTC: %1 · Spread: %2 ms · Mean: %3 · Scatter: %4 km%5</p>")
                 .arg(htmlEsc(st.earliestUtc)).arg(st.spreadMs, 0, 'f', 0)
-                .arg(st.hasCoords ? htmlEsc(formatLatLon(st.meanLat, st.meanLon)) : QStringLiteral("—"))
+                .arg(st.hasCoords ? htmlEsc(lunarPlaceText(st.meanLat, st.meanLon, 2)) : QStringLiteral("—"))
                 .arg(st.scatterKm, 0, 'f', 1)
                 .arg(ev.relatedEventIds.isEmpty() ? QString() : QStringLiteral(" · Linked: ") + htmlEsc(ev.relatedEventIds.join(QStringLiteral(", "))));
             html += QStringLiteral("<table><tr><th>Station</th><th>Site</th><th>Obs ID</th><th>Capture UTC</th><th>Basis</th><th>Coords</th><th>Dur / Frames</th><th>Peak σ</th></tr>");
@@ -921,7 +898,7 @@ QString CollabSessionLogger::writeHostReport(const CollabWatchRecord& watch, QSt
                     "<td>%6</td><td>%7</td><td>%8 ms / %9</td><td>%10σ</td></tr>")
                     .arg(htmlEsc(r.nickname), htmlEsc(r.stationId), htmlEsc(r.siteGroup),
                          htmlEsc(r.observationId), htmlEsc(r.captureUtc), htmlEsc(r.timeBasis),
-                         htmlEsc(formatLatLon(r.latitudeDeg, r.longitudeDeg)))
+                         htmlEsc(lunarPlaceText(r.latitudeDeg, r.longitudeDeg, 2)))
                     .arg(r.durationMs, 0, 'f', 0).arg(r.frameCount).arg(r.peakSigma, 0, 'f', 1);
             }
             html += QStringLiteral("</table>");
@@ -1182,7 +1159,7 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
                 "<td class='mono'>%4</td><td>%5</td><td>%6</td><td>%7</td><td>%8</td><td>%9</td></tr>")
                 .arg(htmlEsc(ev.eventId), tierBadgeColor(ev), htmlEsc(ev.tierLabel()),
                      htmlEsc(l.captureUtc),
-                     l.hasCoord ? htmlEsc(formatLatLon(l.latDeg, l.lonDeg)) : QStringLiteral("—"),
+                     l.hasCoord ? htmlEsc(lunarPlaceText(l.latDeg, l.lonDeg, 2)) : QStringLiteral("—"),
                      htmlEsc(myRoleText(l)), htmlEsc(fieldLabel(l)),
                      htmlEsc(stNames.join(QStringLiteral(", "))),
                      evidenceLinksHtml(l));
@@ -1214,7 +1191,7 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
             .arg(notReceived.size());
         for (const auto& l : notReceived)
             html += QStringLiteral("<tr><td class='mono'>%1</td><td>%2</td><td>%3σ</td><td>%4</td></tr>")
-                .arg(htmlEsc(l.captureUtc), l.hasCoord ? htmlEsc(formatLatLon(l.latDeg, l.lonDeg)) : QStringLiteral("—"))
+                .arg(htmlEsc(l.captureUtc), l.hasCoord ? htmlEsc(lunarPlaceText(l.latDeg, l.lonDeg, 2)) : QStringLiteral("—"))
                 .arg(l.peakSigma, 0, 'f', 1).arg(evidenceLinksHtml(l));
         html += QStringLiteral("</table></div>");
     }
@@ -1246,7 +1223,7 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
                 "<p class='muted'>My observation: %4 · %5 · %6σ · Partner reports: %7 · Checks: +%8 supporting / -%9 negative / ?%10 inconclusive / %11 unable to check · %12</p>")
                 .arg(htmlEsc(ev.eventId), tierBadgeColor(ev), htmlEsc(ev.tierLabel()),
                      htmlEsc(myRep ? myRep->captureUtc : l.captureUtc),
-                     l.hasCoord ? htmlEsc(formatLatLon(myLat, myLon)) : QStringLiteral("—"))
+                     l.hasCoord ? htmlEsc(lunarPlaceText(myLat, myLon, 2)) : QStringLiteral("—"))
                 .arg(myRep ? myRep->peakSigma : l.peakSigma, 0, 'f', 1)
                 .arg(partners.reports.size())
                 .arg(partners.supporting).arg(partners.negative).arg(partners.inconclusive).arg(partners.unable)
@@ -1265,14 +1242,14 @@ QString CollabSessionLogger::writeClientReport(const CollabWatchRecord& watch,
                     const QString dtStr = (myDt.isValid() && rDt.isValid())
                         ? QStringLiteral("%1 (%2 ms)").arg(r.captureUtc).arg(myDt.msecsTo(rDt))
                         : r.captureUtc;
-                    const double distKm = l.hasCoord ? lunarDistKm(myLat, myLon, r.latitudeDeg, r.longitudeDeg) : 0.0;
+                    const double distKm = l.hasCoord ? lunarGreatCircleKm(myLat, myLon, r.latitudeDeg, r.longitudeDeg) : 0.0;
                     const auto* mem = snap.findMember(r.stationId);
                     const QString apStr = (mem && mem->apertureMm > 0) ? QStringLiteral(" (%1 mm)").arg(mem->apertureMm) : QString();
                     html += QStringLiteral("<tr><td>%1%2</td><td>%3</td><td><b>Independent report</b></td><td class='mono'>%4</td><td>%5 km · %6 (%7)</td><td><b>%8σ</b></td></tr>")
                         .arg(htmlEsc(r.nickname), htmlEsc(apStr), htmlEsc(r.siteGroup),
                              htmlEsc(dtStr))
                         .arg(distKm, 0, 'f', 1)
-                        .arg(htmlEsc(formatLatLon(r.latitudeDeg, r.longitudeDeg)), htmlEsc(r.timeBasis))
+                        .arg(htmlEsc(lunarPlaceText(r.latitudeDeg, r.longitudeDeg, 2)), htmlEsc(r.timeBasis))
                         .arg(r.peakSigma, 0, 'f', 1);
                 }
                 for (const auto& c : partners.checks)

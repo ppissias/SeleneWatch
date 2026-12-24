@@ -274,7 +274,8 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
     const size_t place = static_cast<size_t>(row) * static_cast<size_t>(width_) + static_cast<size_t>(column);
     flash.light.clear();
     for (const Map& map : matched_) flash.light.push_back(map[place]);
-    if (!known && flash.verdict != FaintVerdict::TooSharp)
+    // Also for a spot that looked too sharp before: recent_ still has its frames.
+    if (flash.crops.empty() && flash.verdict != FaintVerdict::TooSharp)
     {
         const int fullWidth = frame->width, fullHeight = frame->height;
         flash.cropX = std::clamp(x - kCropSide / 2, 0, fullWidth - kCropSide);

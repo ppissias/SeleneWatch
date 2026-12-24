@@ -917,6 +917,44 @@ void DetectionTest::groundMovedByTheSeeingIsNotAShadow()
         }
     }
 
+    // A raw colour camera with a weak red channel. Each pixel is compared with
+    // the ground of its own colour beside it.
+    const auto mosaic = [&](uint64_t i, int edge) {
+        Frame frame = crater(i, edge);
+        frame.bayer = BayerPattern::RGGB;
+        std::mt19937 random(static_cast<unsigned>(i) + 7);
+        std::normal_distribution<double> noise(0, 2);
+        for (int y = 0; y < frame.height; ++y)
+            for (int x = 0; x < frame.width; ++x)
+            {
+                const double gain = x % 2 == 0 && y % 2 == 0 ? 0.5 : x % 2 == 1 && y % 2 == 1 ? 0.75 : 1.0;
+                frame.data[static_cast<size_t>(y) * frame.width + x] = static_cast<uint8_t>(
+                    std::lround((x < edge && y > 8 && y < 40 ? 100 : 160) * gain + noise(random)));
+            }
+        return frame;
+    };
+    for (uint64_t run = 0; run < 10; ++run)
+    {
+        auto colour = defaultDetectionSettings(Watch::MoonShadows);
+        colour.stabilizeDetection = true;
+        FlashDetector learned(colour);
+        for (uint64_t i = 0; i < 40; ++i)
+        {
+            const Frame frame = mosaic(run * 100 + i, 24);
+            (void)learned.analyze(frame, {}, shift);
+            learned.updateReference(frame);
+        }
+        for (const int moved : {1, 2, 3})
+        {
+            FlashDetector detector = learned;
+            QVERIFY2(!detector.analyze(mosaic(run * 100 + 40, 24 + moved), {}, shift), qPrintable(QString("run %1, %2 px").arg(run).arg(moved)));
+        }
+        FlashDetector detector = learned;
+        Frame crossing = mosaic(run * 100 + 40, 24);
+        patch(crossing, 40, 18, 8, -50);
+        QVERIFY(detector.analyze(crossing, {}, shift));
+    }
+
     // Three such edges on one line pass for a path, but are none. The three-frame
     // check never takes moved ground, whatever the filter.
     auto settings = defaultDetectionSettings(Watch::MoonShadows);

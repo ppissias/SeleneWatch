@@ -210,8 +210,8 @@ void FaintFlashWatch::begin(const Begin& job)
     written_ = 0;
     search_.emplace(job.settings);
     if (!ensureOutputFolder(folder_)) { stopSearching("Could not create " + folder_); return; }
-    const QString head = QString("# SeleneWatch faint search (Feature-100): possible flashes too faint for the live detection.\n"
-        "# None of them triggered a clip or was sent to anyone. Most are noise until a second telescope confirms one.\n"
+    const QString head = QString("# SeleneWatch faint search (Feature-100): possible flashes, also those too faint for the live detection.\n"
+        "# This search triggers no clip and sends nothing. Most finds are noise until a second telescope confirms one.\n"
         "software: SeleneWatch %1\nmin_score: %2\npoint_width_px: %3\n")
         .arg(QStringLiteral(SELENEWATCH_VERSION)).arg(job.settings.minScore, 0, 'g', 4).arg(job.settings.pointWidthPixels, 0, 'f', 2);
     if (!appendLine(QDir(folder_).filePath("faint.txt"), head)) stopSearching("Could not write faint.txt.");

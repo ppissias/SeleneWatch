@@ -21,6 +21,7 @@ class FaintFlashTests : public QObject
 private slots:
     void aFaintWideSpotIsFoundWhereItIs();
     void aFadingFlashIsOneFind();
+    void aFlashThatBeginsTooSharpStillHasItsFrames();
     void aSharpHitIsNotAFlash();
     void aTrackIsNotAFlash();
     void aSatelliteIsOneRow();
@@ -140,6 +141,21 @@ void FaintFlashTests::aFadingFlashIsOneFind()
     QCOMPARE(found.size(), size_t{1});
     QCOMPARE(found.front().verdict, FaintVerdict::Possible);
     QCOMPARE(found.front().frameIndex, uint64_t{1080});
+}
+
+// The weak first frame of a narrow flash can look too sharp. The next one shows
+// what it is, and then the frames from before it are still there.
+void FaintFlashTests::aFlashThatBeginsTooSharpStillHasItsFrames()
+{
+    FaintFlashSearch search;
+    const auto found = run(search, 160, [](int i, int x, int y) {
+        return i == 80 ? spot(x, y, 201, 143, 60, 1.4) : i == 81 ? spot(x, y, 201, 143, 40, 5.5) : 0.0;
+    });
+    QVERIFY2(found.size() == 1 && found.front().verdict == FaintVerdict::Possible, qPrintable(listed(found)));
+    const FaintFlash& flash = found.front();
+    QCOMPARE(flash.frameIndex, uint64_t{1081});
+    QVERIFY(flash.peakCrop >= 10 && flash.crops.size() >= flash.peakCrop + 35);
+    QCOMPARE(flash.crops[flash.peakCrop].frameIndex, uint64_t{1081});
 }
 
 void FaintFlashTests::aSharpHitIsNotAFlash()
@@ -290,6 +306,10 @@ void FaintFlashTests::theWatchWritesWhatItFindsAndTheReportShowsIt()
     const QString html = text(writeNightlyReport(folder, reportError));
     QVERIFY2(html.contains("<h2>Possible faint flashes</h2>"), qPrintable(reportError));
     QVERIFY(html.contains("faint/001.png") && html.contains("href='#faint'"));
+    // A bright flash is listed too, so neither file may say that it had no clip.
+    QVERIFY(html.contains("its clip is under <a href='#findings'>Events</a>"));
+    for (const QString& page : {html, log})
+        QVERIFY(!page.contains("triggered no clip") && !page.contains("triggered a clip") && !page.contains("not sent"));
     // The two at one place are folded away, after the one that stands alone.
     QVERIFY(html.contains("2 came back at the same place"));
     QVERIFY(html.indexOf("faint/001.png") < html.indexOf("came back at the same place"));

@@ -1,4 +1,5 @@
 #include "display/local_lunar_solver.h"
+#include "recording/metadata_text.h"
 #include "recording/moon_report.h"
 #include "recording/nightly_report.h"
 #include "timelapse/fits_io.h"
@@ -146,6 +147,7 @@ class MoonReportTest final : public QObject
 private slots:
     void theSizeIsMeasuredInThePictures();
     void aProcessedTimelapseGetsAReport();
+    void aPictureHasTheTimeOfItsOwnStack();
     void withoutSiteTimeOrMoonThereAreNoNumbers();
     void theNightlyReportTellsOfTheMoon();
 };
@@ -213,6 +215,35 @@ void MoonReportTest::aProcessedTimelapseGetsAReport()
     const auto measuredRow = [](const QString& page) { return page.section("<tr><th>Width (level)", 1).section("</tr>", 0, 0); };
     QVERIFY(!measuredRow(html).isEmpty());
     QCOMPARE(measuredRow(readText(second.reportPath)), measuredRow(html));
+}
+
+// Cloud over the last stack: the report shows the last one that could be
+// measured, and that picture has its own time.
+void MoonReportTest::aPictureHasTheTimeOfItsOwnStack()
+{
+    DrawnNight night;
+    QVERIFY(night.draw(DrawnNight::siteLines(600)));
+    const auto times = [&]() -> QStringList {
+        VideoToneSettings tone;
+        tone.writeMp4 = false;
+        QString folder;
+        const auto done = resharpenTimelapseSession(night.session, {}, {}, tone, false, folder);
+        QStringList out;
+        for (const QString& part : readText(done.reportPath).split("<figcaption>").mid(1)) out << part.section("</figcaption>", 0, 0);
+        return out;
+    };
+    const auto caption = [](const char* name, int stack) {
+        return name + QString::fromUtf8(" · ") + utcDateTime(DrawnNight::timeOf(stack)).toString("HH:mm:ss") + " UTC";
+    };
+    QCOMPARE(times(), QStringList({caption("First", 0), caption("Last", DrawnNight::kStacks - 1)}));
+
+    const QString last = night.stacks().back();
+    FitsImage cloud;
+    QString error;
+    QVERIFY(readFitsFloat(last, cloud, error));
+    for (size_t i = 0; i < cloud.pixels.size(); ++i) cloud.pixels[i] = 0.2f + 0.001f * static_cast<float>(i * 7919 % 13);
+    QVERIFY(QFile::remove(last) && writeFitsFloat(last, cloud, error));
+    QCOMPARE(times(), QStringList({caption("First", 0), caption("Last", DrawnNight::kStacks - 2)}));
 }
 
 void MoonReportTest::withoutSiteTimeOrMoonThereAreNoNumbers()

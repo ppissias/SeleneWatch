@@ -2779,8 +2779,8 @@ private slots:
 
         EventClip clip;
         clip.captureSettings.target = Target::Moon;
-        clip.site.latitudeDeg = 37.865;
-        clip.site.longitudeDeg = 23.755;
+        clip.site.latitudeDeg = 40.0;
+        clip.site.longitudeDeg = 20.0;
         clip.stream.liveExposureSeconds = 0.030;
         for (int i = 0; i < 10; ++i)
         {

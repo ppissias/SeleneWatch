@@ -133,7 +133,7 @@ A crossings watch of 81.6 minutes ran inside a Moon time-lapse (1280 × 960, K =
 **What was changed.**
 
 - **Edge of the view.** With stabilization the detector counts for how many frames each pixel has been in view. A pixel is searched after five, is called new until it has about a second (or half of what has been learned so far), and is forgotten at the same pace when it leaves the view.
-- **Moved ground.** A patch counts only when at least a quarter of the smallest patch is darker than *all* the learned ground within three pixels, by the threshold of the check. An object in front of the Moon is darker than the ground around it. A shadow's edge that moved is not.
+- **Moved ground.** A patch counts only when at least a quarter of the smallest patch is darker than *all* the learned ground within three pixels, by the threshold of the check. In a raw colour picture the pixels of the same colour within four pixels are compared. An object in front of the Moon is darker than the ground around it. A shadow's edge that moved is not.
 - **Tracks in the report.** On the Moon, three or four dark patches on a line are a track only when they also keep one speed.
 
 **Replay of the 49 clips**, with the settings of that night:

@@ -829,7 +829,7 @@ The live detection starts from single bright pixels. A faint flash may have none
 
 Tick **List possible faint flashes in the report (experimental)** before you start Monitoring. Then watch as usual. The live detection, its clips and Watch together stay exactly as they are. The search only takes notes: it triggers no clip, gives no alarm and sends nothing to your group.
 
-After the session, open the nightly report and look for **Possible faint flashes**. Each entry has its time, its place in the picture, its score (how far the whole spot stands out from the noise), seven frames of the place side by side, and a small SER file with the raw frames around it.
+After the session, open the nightly report and look for **Possible faint flashes**. Each entry has its time, its place in the picture, its score (how far the whole spot stands out from the noise), seven frames of the place side by side, and a small SER file with the raw frames around it. A flash that the live detection caught as well is also listed here; its clip is under **Events**.
 
 The search leaves out what cannot be a flash:
 
