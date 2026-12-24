@@ -359,6 +359,10 @@ if(WIN32)
 endif()
 set_target_properties(SeleneWatch PROPERTIES WIN32_EXECUTABLE TRUE)
 target_link_libraries(SeleneWatch PRIVATE selenewatch_ui)
+if(SELENEWATCH_GO)
+    # Started from the window, so never an old one beside a new SeleneWatch.
+    add_dependencies(SeleneWatch SeleneWatchServer SeleneWatchTestNode)
+endif()
 selenewatch_compile_options(SeleneWatch)
 
 # Feature-62: offline console CLI built on selenewatch_core (no Qt Widgets).
@@ -663,6 +667,14 @@ if(SELENEWATCH_GO)
     add_test(NAME collab_server
         COMMAND ${CMAKE_COMMAND} -E env CGO_ENABLED=0 "${SELENEWATCH_GO}" test -count=1 ./...
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/server")
+    if(WIN32)
+        # A notice for every Go module in the server, as the package check asks (Feature-95).
+        add_test(NAME go_notices
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                -File "${CMAKE_CURRENT_SOURCE_DIR}/packaging/check_go_notices.ps1"
+                -Go "${SELENEWATCH_GO}" -Server "${SELENEWATCH_SERVER_EXE}"
+                -Notices "${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/Go-and-sqlite-LICENSE.txt")
+    endif()
 endif()
 selenewatch_compile_options(SeleneWatchCollabTests)
 add_test(NAME collab COMMAND SeleneWatchCollabTests -o -,tap)

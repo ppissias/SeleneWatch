@@ -95,7 +95,8 @@ const std::vector<StartupTip>& allStartupTips()
             "During <b>Preview</b>, <b>Sensitivity K</b>, <b>Minimum patch</b>, and <b>Maximum patch</b> show live "
             "markers right on their tracks: a teal tick for the current frame and an amber triangle holding recent "
             "peaks (while <b>Maximum box / patch</b> and <b>Minimum noise</b> track the current frame). Watch them "
-            "beside the 10-second <b>Peak sigma</b> graph to place thresholds cleanly above seeing.",
+            "beside the 10-second graph of the strongest pixel to place thresholds cleanly above seeing. One pixel beyond "
+            "<b>K</b> is not an event yet: <b>Would trigger</b> is the detector's decision.",
             kSectionLunar
         },
         {

@@ -7,9 +7,8 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | Category | Feature | Remaining work |
 | --- | --- | --- |
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Moon pointing remains open. |
-| Known issues | [Feature-27 — Sensitivity trace and capture status](#feature-27--sensitivity-trace-and-capture-status) | Explain the peak trace and distinguish automatic clips from continuous recording. |
 | Known issues | [Feature-85 — Shadows and guiding reports](#feature-85--moon--sun-shadows-watch-frame-edge-artifacts-the-weak-motion-pass-and-two-report-fixes) | Address false shadow triggers, guiding statistics and report details. |
-| Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 remains, before the next release. Measure `M1` and `M3` before changing them. |
+| Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 is done. Measure `M1` and `M3` before changing them. |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Design guiding for alt-azimuth mounts and field rotation. |
 | Future enhancements | [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses) | [Built](#built-parts-a-b-and-c-23-december-2026), waiting for the observer's comparison and the starting values for sharpening. [12 consolidated review points](#consolidated-review-23-december-2026) and [four decisions, one question open](#feature-96-decisions-for-the-maintainer). |
 | Future enhancements | [Feature-97 — A whole group watch as a regression test](#feature-97--a-whole-group-watch-as-a-regression-test) | All five steps are done: a normal night with seven simulated stations and a real server, and a night on which much goes wrong, checked from the camera to the report. Six faults were found and fixed. Open: "wrong" ten times in a row with none "not valid" (nine of ten on 24 December). |
@@ -20,7 +19,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 
 <a id="feature-69--earthshine-guiding-stabilisation-and-glare-edge-protection-with-an-overexposed-sunlit-limb"></a>
 
-[Field review decisions](implemented%20features.md#tracker-review--21-december-2026) cover nightly review in Feature-27 and closure of Features 66, 69, 76 and 84. See also the [closed field checks](implemented%20features.md#field-checks-closed--21-december-2026) and [deferred Feature-66 items](implemented%20features.md#maintainer-feedback-and-updated-behavior) on incomplete writes, test marks and recursive directory links.
+[Field review decisions](implemented%20features.md#tracker-review--21-december-2026) cover nightly review in Feature-27 (its two last changes, [the sensitivity trace and the capture status](implemented%20features.md#feature-27--sensitivity-trace-and-capture-status), were built on 24 December 2026) and closure of Features 66, 69, 76 and 84. See also the [closed field checks](implemented%20features.md#field-checks-closed--21-december-2026) and [deferred Feature-66 items](implemented%20features.md#maintainer-feedback-and-updated-behavior) on incomplete writes, test marks and recursive directory links.
 
 ## Feature-78 — Polar alignment and pointing to the Moon
 
@@ -231,23 +230,6 @@ The overall approach is sound. Three solves around the mechanical RA axis suit a
 
 Suggested tests: noise and slip injection for items 1 to 3 in `polar_alignment_tests.cpp`, with tolerances based on the reported uncertainty. The current fixtures have no noise.
 
-## Feature-27 — Sensitivity trace and capture status
-
-**Two UI changes remain.** Nightly review is implemented and field follow-up closed on 21 December 2026. [Original proposal and nightly review](implemented%20features.md#feature-27--detector-tuning-capture-status-and-nightly-review)
-
-### 1. Explain what the sensitivity trace measures
-
-Correct the [slider help](src/ui/detection_panel.cpp) and trace label. The ten-second trace shows the strongest pixel change in noise units. A single pixel can cross K while the patch or confirmation checks reject it. Point observers to **Would trigger** for the detector's decision and a marked test flash to check recovery.
-
-### 2. Say what is being saved
-
-An observer can press **Record** in Preview and see “capture OFF” above a running recording readout. Name the two activities explicitly. For example, while a SER is being written in Preview, show **Automatic event clips off · Continuous recording on**. In Monitoring, show whether automatic clips are armed and whether a continuous recording is also running. Keep recording failures visible. [Mode banner](src/ui/mainwindow.cpp) · [Observing modes](MANUAL.md)
-
-### Acceptance
-
-- In Preview, use an isolated above-K pixel that fails the configured minimum patch size. The trace shows the peak and the detector reports no candidate. The quick start and in-app help explain both readings consistently.
-- Exercise Preview and Monitoring with continuous recording both on and off. In each combination the banner correctly names both activities, including after recording stops or fails.
-
 ## Feature-85 — Moon / Sun shadows watch: frame-edge artifacts, the weak motion pass and two report fixes
 
 *Proposed on 17 December 2026 after reviewing the 16 December 2026 time-lapse transit watch report (`captures/timelapses/20261216-184356-436/transits/`) and all 49 saved clips frame by frame. No code has been changed.*
@@ -299,7 +281,9 @@ The pass (`DetectionSettings::kMotionSigma = 6`, `kMotionMinPixels = 6`; `Shadow
 - **Moving group.** `fitStraightLine` in [clip_groups.cpp](src/recording/clip_groups.cpp) accepts the two "moving" events of three triggers each because the Moon's steady-motion allowance is 20% of the line length (`kMaxUnsteadyShare`) and the offset tolerance 5% (`kTrackTolerance`). For the Moon require at least four triggers (or at least 0.2 s across four frames) and check each consecutive pair's speed against the steady fit within a fixed allowance, for example 20–25% of the fitted speed. The border fix above alone removes the 19:21:18.898 chain (its first two triggers are border ones); the speed rule removes 19:18:54.921.
 - **Test:** a regression fixture of the 16 December interior clips and the two moving clips yields no moving event and no Enhanced shadows trigger after the change, while a synthetic steady crossing on four or more frames at the same speeds is still recovered.
 
-### 4. Report bug: Lock coverage reads 0.0% when guiding is locked
+### 4. Report bug: Lock coverage reads 0.0% when guiding is locked (fixed)
+
+*Fixed on 24 December 2026. The report now compares with the names that guiding writes, and so does the test, which had the same wrong names in its sample log. The same mistake hid the row **Lock losses**, which counted none on any night; it now counts each time the lock was lost and a search began.*
 
 The report's Guiding section reads "Lock coverage 0.0% (0 locked, 6782 lost)" for this night, while all 6,782 `guide_offset` lines in `guiding.txt` say `state="locked" … valid=yes`. `lockStateName()` in [lock_tracker.cpp](src/guiding/lock_tracker.cpp) writes "locked", [guider.cpp](src/guiding/guider.cpp) writes that into the log, and `parseOffset` in [nightly_report.cpp](src/recording/nightly_report.cpp) accepts only `state == "Locked"` (capital L). Every sample is therefore counted as lost, the lock-coverage line warns, and the RMS and peak-excursion rows (inside `if (guiding.validSamples > 0)`) are left out altogether.
 
@@ -827,6 +811,16 @@ The planned duration only stops new observers from joining (`M7a`). It does not 
 - **Test.** Build a package with and without Go, and with one notice removed.
 - **Code.** `packaging/licenses/Go-and-sqlite-LICENSE.txt`, `packaging/check_package.ps1:63–67`, `packaging/package.cmake:18–21`, `CMakeLists.txt:254–288`.
 
+#### What was built for fix 11
+
+*24 December 2026.*
+
+- **The notices.** `packaging/make_go_notices.ps1` writes `Go-and-sqlite-LICENSE.txt` from the license files of Go and of exactly the modules that the built server names, word for word. It now has ten sections: Go, SQLite's driver and the eight missing modules, with the code that two of them took from others (musl libc, go-netdb, nixpkgs, mmap-go). `THIRD_PARTY_LICENSES.md` lists them with their licenses, all MIT or BSD.
+- **The check.** `packaging/check_go_notices.ps1` compares the notices with the server. The new suite `go_notices` does it at every test run, so a changed `go.mod` is noticed at once, and the package check does it with the files in the package.
+- **A release without the server fails**, with a message that says what to set. `SELENEWATCH_PACKAGE_WITHOUT_SERVER` allows it on purpose.
+- **Building `SeleneWatch` alone** now also builds the server and the Test Lab's station program when Go is present.
+- **Tested** with a real package (accepted), a copy without the server (refused), the same copy with the option (accepted) and a copy with one notice changed (refused).
+
 ### Small fixes
 
 Real, but rare or with little effect. Do each one together with the essential fix that touches the same code.
@@ -907,7 +901,7 @@ Two notes for later. Use separate output folders when testing with two SeleneWat
 5. **Polar alignment:** fix 8 and `H2` are not implemented; see [the decision](#decision-on-fix-8-23-december-2026).
 6. **Responsive window:** fix 9, with `C5`, `H10` and `M10a`. *Done on 23 December 2026.*
 
-Fix 11 can be done at any time, but must be finished before the next release. Measure `M1` early, because it concerns positions that are already being reported.
+Fix 11 was done on 24 December 2026. Measure `M1` early, because it concerns positions that are already being reported.
 
 Each step gets automated tests for its cases, and an update of [MANUAL.md](MANUAL.md) where the observer sees a change. No review so far has used a live camera, a mount or a real group, so finish with a short supervised session: one host and two observers on different PCs, one of them in the Recover role.
 

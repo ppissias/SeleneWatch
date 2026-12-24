@@ -159,6 +159,7 @@ bool RecordingWriter::push(const FramePtr& frame)
         Job end;
         end.end = QString("disk too slow: %1 MB of frames waited to be written")
                       .arg(static_cast<double>(queuedBytes_) / 1e6, 0, 'f', 0).toStdString();
+        end.failed = true;
         queue_.push_back(std::move(end));
         ready_.notify_one();
         return false;
@@ -212,6 +213,7 @@ void RecordingWriter::endItself(uint64_t generation, const std::string& reason)
     accepting_ = false;
     Job end;
     end.end = reason;
+    end.failed = true;
     queue_.push_back(std::move(end));
 }
 
@@ -265,13 +267,14 @@ void RecordingWriter::run(std::stop_token stopToken)
     std::unique_ptr<Open> open;
 
     // Ends the recording being written: its trailer, its summary, its marker.
-    const auto finish = [&](const std::string& reason) {
+    const auto finish = [&](const std::string& reason, bool failed = false) {
         Status ended;
         if (open)
         {
             QString error;
             const bool serDone = !open->failed && open->ser && open->ser->frames() > 0 && open->ser->finish(error)
                 && open->serFile.flush();
+            failed = failed || !serDone;
             open->serFile.close();
             open->framesFile.close();
             bool atlasSaved = false;
@@ -316,6 +319,7 @@ void RecordingWriter::run(std::stop_token stopToken)
         {
             std::lock_guard lock(mutex_);
             ended.endReason = reason;
+            ended.failed = failed;
             if (open)
             {
                 ended.sessionMode = open->start.sessionMode;
@@ -376,7 +380,7 @@ void RecordingWriter::run(std::stop_token stopToken)
         }
         if (job.end)
         {
-            finish(*job.end);
+            finish(*job.end, job.failed);
             continue;
         }
         if (job.start)

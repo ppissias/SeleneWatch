@@ -83,6 +83,8 @@ public:
         std::string lunarAtlasSkipReason;
         // Why the last recording ended; empty while one runs.
         std::string endReason;
+        // The disk ended it: too slow, full, or an error while writing.
+        bool failed{false};
     };
 
     using Ended = std::function<void(const Status& status)>;
@@ -129,6 +131,7 @@ private:
         std::optional<Start> start;
         FramePtr frame;
         std::optional<std::string> end;
+        bool failed{false};
         std::optional<LunarAtlasRecordingSnapshot> lunarAtlas;
         std::optional<std::string> lunarAtlasSkipReason;
     };
@@ -136,7 +139,8 @@ private:
     struct Open;
 
     void run(std::stop_token stopToken);
-    // Writer thread. Stops taking frames with this reason; the end follows the queue.
+    // Writer thread. The disk ends the recording: it stops taking frames with
+    // this reason, and the end follows the queue.
     void endItself(uint64_t generation, const std::string& reason);
 
     Ended ended_;

@@ -169,6 +169,7 @@ private:
     void checkLegacyEventsNotice();
     void onRecordClicked();
     void onRecordingChanged();
+    [[nodiscard]] QString savingText(bool eventClips) const;
     // The recording's line under the capture mode, or none.
     [[nodiscard]] QString recordingReadout() const;
 
@@ -649,7 +650,7 @@ private:
     QLabel* candidatesLabel_{nullptr};
     QLabel* bufferLabel_{nullptr};
     QLabel* frameLabel_{nullptr};
-    QLabel* modeLabel_{nullptr};
+    ElidedLabel* modeLabel_{nullptr};
     QFrame* stabilizeSeparator_{nullptr};
     QLabel* stabilizeLabel_{nullptr};
     QTimer* bufferReadoutTimer_{nullptr};
@@ -671,7 +672,11 @@ private:
     bool playbackEnded_{false};
 
     // The session's record is broken. Shown until the stream is restarted.
+    // The session's log or list of candidates could not be written.
     bool recordFailed_{false};
+    // Why the disk ended the last continuous recording of this stream; empty
+    // when it did not.
+    QString continuousRecordingProblem_;
 
     ManualDialog* manualDialog_{nullptr};
     TipsDialog* tipsDialog_{nullptr};

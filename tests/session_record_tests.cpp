@@ -1,5 +1,6 @@
 #include "watch_folders.h"
 #include <future>
+#include "guiding/lock_tracker.h"
 #include "session/clock_check.h"
 #include "recording/metadata_text.h"
 #include <algorithm>
@@ -641,6 +642,7 @@ void SessionRecordTest::aSlowDiskStopsTheRecordingWithoutLosingFrames()
     writer.waitIdle();
     QCOMPARE(ended.size(), size_t{1});
     QVERIFY2(ended[0].endReason.starts_with("disk too slow"), ended[0].endReason.c_str());
+    QVERIFY(ended[0].failed);
     QCOMPARE(ended[0].frames, accepted);
     const QDir folder = recordingFolder(directory.path());
     QVERIFY(contents(folder.filePath("recording.txt")).endsWith("complete: yes\n"));
@@ -673,6 +675,7 @@ void SessionRecordTest::theDiskReserveStopsTheRecording()
     QVERIFY(stopped);
     writer.waitIdle();
     QVERIFY2(writer.status().endReason.starts_with("disk reserve: 1.0 GiB free"), writer.status().endReason.c_str());
+    QVERIFY(writer.status().failed);
 }
 
 // Done-when item 5: after a second the header holds the frames so far.
@@ -1482,16 +1485,20 @@ void SessionRecordTest::nightlyReportShowsSetupStreamHealthTimelapseAndMultiHour
         for (int s = 0; s < 25200; ++s)
         {
             const QString ts = QDateTime::fromMSecsSinceEpoch(baseMs + int64_t{s} * 1000, QTimeZone::utc()).toString(Qt::ISODateWithMs);
-            if (s == 10000) out << ts << " guide_state state=\"Lost\" frame=300000 reason=\"cloud\"\n";
+            // The names come from guiding itself, so the report cannot read others (Feature-85).
+            if (s == 10000)
+                out << ts << " guide_state state=\"" << lockStateName(LockState::Searching) << "\" frame=300000 reason=\"cloud\"\n";
+            if (s == 10060)
+                out << ts << " guide_state state=\"" << lockStateName(LockState::Locked) << "\" frame=301800 reason=\"\"\n";
             if (s >= 10000 && s < 10060)
             {
-                out << ts << " guide_offset state=\"Lost\" mode=guiding frame=" << (s * 30)
+                out << ts << " guide_offset state=\"" << lockStateName(LockState::Searching) << "\" mode=guiding frame=" << (s * 30)
                     << " region=10,10,64,64 binning=1 dx=+0.00 dy=+0.00 score=0.100 valid=no estimate=none samples=0\n";
                 continue;
             }
             const double dx = 1.5 * std::sin(s * 0.01);
             const double dy = -1.0 * std::cos(s * 0.007);
-            out << ts << " guide_offset state=\"Locked\" mode=guiding frame=" << (s * 30)
+            out << ts << " guide_offset state=\"" << lockStateName(LockState::Locked) << "\" mode=guiding frame=" << (s * 30)
                 << " region=10,10,64,64 binning=1 dx=" << QString::number(dx, 'f', 2)
                 << " dy=" << QString::number(dy, 'f', 2) << " score=0.950 valid=yes estimate_dx=0.00 estimate_dy=0.00 samples=10\n";
             if (s > 0 && s % 300 == 0)
@@ -1530,6 +1537,8 @@ void SessionRecordTest::nightlyReportShowsSetupStreamHealthTimelapseAndMultiHour
     QVERIFY(html.contains("ASCOM EQMod"));
     QVERIFY(html.contains("8.0 px (give up 30.0 px)"));
     QVERIFY(html.contains("25140 locked, 60 lost"));
+    QVERIFY(html.contains("RMS error (total)"));
+    QVERIFY(html.contains("Peak excursion"));
     QVERIFY(html.contains("83 (9960 ms total)"));
     QVERIFY(html.contains("Lock losses</th><td class='warn'>1</td>"));
     QVERIFY(html.contains("<div class='guideChart'><svg"));

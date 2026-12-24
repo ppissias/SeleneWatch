@@ -72,21 +72,27 @@ QString atKText(const DetectionSettings& settings)
     return settings.darkening ? "fell by K or more" : "at or above K";
 }
 
+// Feature-27: a continuous recording can run in Preview, so this names the clips only.
+QString eventClipsText(bool monitoring)
+{
+    return monitoring ? "event clips on" : "event clips off";
+}
+
 QString decisionText(const DetectionSummary& summary, bool monitoring)
 {
+    const QString clips = eventClipsText(monitoring);
     if (summary.change == ChangeKind::LargeRise || summary.change == ChangeKind::LargeFall)
         return QString("Large %1, %2% of the frame at K — %3")
             .arg(summary.change == ChangeKind::LargeRise ? "brightening" : "darkening")
-            .arg(100 * summary.share, 0, 'f', 1).arg(monitoring ? "capture ON" : "capture OFF");
-    if (summary.motionOnly)
-        return monitoring ? "Moving shadow · enhanced · capture ON" : "Moving shadow · enhanced · capture OFF";
+            .arg(100 * summary.share, 0, 'f', 1).arg(clips);
+    if (summary.motionOnly) return "Moving shadow · enhanced · " + clips;
     if (summary.firing && summary.change == ChangeKind::Fall)
-        return monitoring ? "Darkening candidate — capture ON" : "Would trigger on darkening — capture OFF";
+        return (monitoring ? "Darkening candidate — " : "Would trigger on darkening — ") + clips;
     if (summary.firing && summary.flash.width)
-        return QString("%1 · score %2 · capture %3")
+        return QString("%1 · score %2 · %3")
             .arg(summary.flash.enhancedOnly ? "Enhanced" : "Standard + enhanced")
-            .arg(summary.flash.score, 0, 'f', 1).arg(monitoring ? "ON" : "OFF");
-    if (summary.firing) return monitoring ? "Candidate — capture ON" : "Would trigger — capture OFF";
+            .arg(summary.flash.score, 0, 'f', 1).arg(clips);
+    if (summary.firing) return (monitoring ? "Candidate — " : "Would trigger — ") + clips;
     if (summary.passed) return "Passing patch (1 / 2 frames)";
     if (summary.patchSearchLimited) return "Too many pixels at K to measure individual patches";
     if (summary.motionSkipped) return "Shadow motion check skipped · standard detection only";
@@ -320,8 +326,8 @@ protected:
         painter.setPen(QPen(nightRed ? QColor("#cc3333") : QColor("#65d5bd"), 1));
         painter.drawPolyline(trace);
         painter.setPen(nightRed ? QColor("#d94a4a") : QColor("#c8cfda"));
-        painter.drawText(8, height() - 6, QString("%1, last 10 s of stream time (log scale)")
-            .arg(falls_ ? "Deepest fall in sigma" : "Peak sigma"));
+        painter.drawText(8, height() - 6, QString("Strongest pixel (sigma, %1), last 10 s, log scale")
+            .arg(falls_ ? "fall" : "rise"));
     }
 private:
     std::vector<DetectionHistoryPoint> points_;
@@ -1017,8 +1023,14 @@ void DetectionPanel::showWatchedChange()
           "terrain K 12 or more keeps seeing from triggering. Lower is more sensitive and gives more false triggers."
         : "Sensitivity K: a pixel fires when it rises K times its own noise above the learned background. Lower is more "
           "sensitive and gives more false triggers.");
-    sigmaSlider_->setToolTip(QString("Sensitivity K. The teal mark is the frame's %1 now, the amber mark the %2 of the "
-        "last seconds: a mark beyond K would trigger.").arg(falls ? "deepest fall" : "highest peak", falls ? "deepest" : "highest"));
+    // Feature-27: the marks and the graph show one pixel, not the detector's decision.
+    const QString onePixel = QString("One pixel beyond K is not an event yet: its patch must also pass the size, shape and "
+        "confirmation checks. <b>Would trigger</b> in the readout is the detector's decision. To check that a real %1 would "
+        "be found, add a marked test signal (<b>View &rarr; Testing tools</b>).").arg(falls ? "shadow" : "flash");
+    sigmaSlider_->setToolTip(QString("Sensitivity K. The teal mark is the strongest %1 of any pixel in this frame, in units "
+        "of that pixel's noise. The amber mark is the strongest of the last seconds. ").arg(falls ? "fall" : "rise") + onePixel);
+    history_->setToolTip(QString("The strongest %1 of any pixel in each frame of the last 10 seconds, in units of that pixel's "
+        "noise. The dashed line is K. ").arg(falls ? "fall" : "rise") + onePixel);
     minimum_->setToolTip(falls
         ? "The fewest connected darkened pixels that count as a shadow. Raise it to ignore noise and small seeing ripples."
         : watch_ == Watch::MoonFlashes
@@ -1840,9 +1852,9 @@ void DetectionPanel::updateDecision()
     else if (warmingUp_)
         state_->setText(monitoring_
             ? QString("Monitoring — adapting detector to the scene (%1 s remaining).").arg(summary.warmupRemainingSeconds, 0, 'f', 1)
-            : QString("Adapting detector to the scene (%1 s remaining). Capture OFF.").arg(summary.warmupRemainingSeconds, 0, 'f', 1));
+            : QString("Adapting detector to the scene (%1 s remaining). Event clips off.").arg(summary.warmupRemainingSeconds, 0, 'f', 1));
     else if (!summary.ready)
-        state_->setText(QString("Learning reference (%1 frame(s)). Capture %2.").arg(summary.learningFrames).arg(monitoring_?"ON":"OFF"));
+        state_->setText(QString("Learning reference (%1 frame(s)), %2.").arg(summary.learningFrames).arg(eventClipsText(monitoring_)));
     else
         state_->setText(stateText(summary, decisionText(summary, monitoring_)));
 }

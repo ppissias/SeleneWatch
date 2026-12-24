@@ -23,8 +23,11 @@ The Camera dock and Detection dock are visible together. Live readouts show:
 - peak sigma, K and percentage of the threshold, with the recent maximum;
 - selected patch pixels versus the size limits and bounding-box area per patch pixel versus the adjustable compactness limit;
 - noise floor in native ADU, peak position, and one-frame/two-frame persistence status;
-- the existing 10-second sigma history, sigma/noise maps, active patches and reference-learning diagnostics;
-- **Would trigger — capture OFF** in Preview, or **Candidate — capture ON** in Monitoring.
+- the strongest pixel of each frame over the last 10 seconds, with K as a dashed line. One pixel beyond K is not an event yet;
+- sigma and noise maps, active patches and reference-learning diagnostics;
+- the detector's decision: **Would trigger — event clips off** in Preview, or **Candidate — event clips on** in Monitoring.
+
+Event clips and a continuous recording (**Record**) are independent of each other. The mode badge says whether event clips are saved, and adds the recording while one runs or when one has failed. Its help names both.
 
 The panel names the rejection that applies to the displayed patch. Below K, the peak readout remains available and the patch measurements appear once pixels reach K. A dense frame with too many threshold pixels is reported as a whole frame. **Background and noise** holds the reference learning time and the minimum noise bound. Settings are copied to each trigger and to the clip's measured peak.
 

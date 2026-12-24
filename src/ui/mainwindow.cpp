@@ -3553,6 +3553,7 @@ void MainWindow::onRecordClicked()
 void MainWindow::onRecordingChanged()
 {
     const auto status = session_->recordingStatus();
+    continuousRecordingProblem_ = status.failed ? QString::fromStdString(status.endReason) : QString();
     if (!status.active && !status.endReason.empty())
     {
         lunarAtlasRecordingMovingSamples_ = 0;
@@ -3589,6 +3590,14 @@ void MainWindow::updateRecordButton()
           " border-radius:4px; padding:3px 10px; }"
           " QPushButton:hover { background:#c8352c; } QPushButton:pressed { background:#8f1e17; }"
         : QString());
+}
+
+// Feature-27: clips of events and a continuous recording are saved
+// independently, so the badge's help always names both.
+QString MainWindow::savingText(bool eventClips) const
+{
+    return QString("Automatic event clips %1 · Continuous recording %2.")
+        .arg(eventClips ? "on" : "off", session_->recordingStatus().active ? "on" : "off");
 }
 
 QString MainWindow::recordingReadout() const
@@ -4717,7 +4726,7 @@ void MainWindow::updateStatusLabel()
     }
     else if (recordFailed_)
     {
-        statusLabel_->setText("Status: Recording failed");
+        statusLabel_->setText("Status: Storage error");
     }
     else if (session_->isRunning())
     {
@@ -4740,6 +4749,7 @@ void MainWindow::updateStatusLabel()
     modeLabel_->setStyleSheet(modePillStyle(monitoring, timeLapsing, running));
     QString pill;
     QString tip;
+    QStringList shortPills;
     if (pendingMount_)
     {
         pill = "Waiting for mount to stop tracking";
@@ -4785,14 +4795,17 @@ void MainWindow::updateStatusLabel()
     }
     else if (monitoring)
     {
-        pill = recordFailed_ ? "MONITORING · Storage error" : "MONITORING";
-        tip = recordFailed_ ? "Recording failed. Check the reported storage error."
-                            : "Event capture ON. Stop monitoring to return to Preview and tune camera settings.";
+        pill = recordFailed_ ? "MONITORING · Storage error" : "MONITORING · Event clips on";
+        tip = savingText(true) + (recordFailed_
+            ? "\nThe session's log or list of candidates could not be written. Check the output drive."
+            : "\nStop monitoring to return to Preview and tune camera settings.");
+        if (!recordFailed_) shortPills << "MONITORING";
     }
     else
     {
-        pill = "PREVIEW";
-        tip = "Event capture OFF. Tune the camera and detector, then start monitoring. Previously queued clips can finish writing.";
+        pill = "PREVIEW · Event clips off";
+        tip = savingText(false) + "\nTune the camera and detector, then start monitoring. Clips from before can still finish writing.";
+        shortPills << "PREVIEW";
     }
     if (activeCamera() && session_->isRunning() && latestFrame_
         && latestFrame_->steadyTimestamp != std::chrono::steady_clock::time_point{})
@@ -4812,6 +4825,12 @@ void MainWindow::updateStatusLabel()
         pill += " · " + recording;
         tip += "\n" + recording;
     }
+    if (running && !continuousRecordingProblem_.isEmpty())
+    {
+        pill += " · Recording failed";
+        shortPills = {"Recording failed"};
+        tip += "\nThe continuous recording ended: " + continuousRecordingProblem_ + ".";
+    }
     if (const QString timelapse = watchTimelapseReadout(); !timelapse.isEmpty())
     {
         pill += " · " + timelapse;
@@ -4819,6 +4838,8 @@ void MainWindow::updateStatusLabel()
     }
     // In the tooltip only: a number that grows by noise should not draw the eye.
     if (const QString faint = faintSearchReadout(); !faint.isEmpty()) tip += "\n" + faint;
+    if (!shortPills.isEmpty() && session_->recordingStatus().active) shortPills.prepend(shortPills.first() + " · ● REC");
+    modeLabel_->setShortForms(shortPills);
     modeLabel_->setText(pill);
     modeLabel_->setToolTip(tip);
 }
@@ -5040,6 +5061,7 @@ void MainWindow::startStream(Session::Mode mode, bool preserveMeasurements)
 
     sourceFailed_ = false;
     recordFailed_ = false;
+    continuousRecordingProblem_.clear();
     playbackEnded_ = false;
     candidates_ = 0;
     manualCaptures_ = 0;

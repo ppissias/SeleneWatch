@@ -21,6 +21,22 @@ bool ElidedLabel::shortened() const
     return fontMetrics().horizontalAdvance(text()) > contentsRect().width();
 }
 
+void ElidedLabel::setShortForms(const QStringList& forms)
+{
+    if (forms == shortForms_) return;
+    shortForms_ = forms;
+    update();
+}
+
+QString ElidedLabel::shownText() const
+{
+    if (!shortened()) return text();
+    const int width = contentsRect().width();
+    for (const QString& form : shortForms_)
+        if (fontMetrics().horizontalAdvance(form) <= width) return form;
+    return fontMetrics().elidedText(text(), mode_, width);
+}
+
 // The whole text as the tool tip, but only while it is shortened and no
 // other tool tip was set.
 bool ElidedLabel::event(QEvent* event)
@@ -41,7 +57,5 @@ void ElidedLabel::paintEvent(QPaintEvent* event)
         return;
     }
     QPainter painter(this);
-    const QRect area = contentsRect();
-    style()->drawItemText(&painter, area, alignment(), palette(), isEnabled(),
-        fontMetrics().elidedText(text(), mode_, area.width()), foregroundRole());
+    style()->drawItemText(&painter, contentsRect(), alignment(), palette(), isEnabled(), shownText(), foregroundRole());
 }

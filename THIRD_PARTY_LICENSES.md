@@ -109,7 +109,7 @@ This document tracks all external libraries, frameworks, SDKs, and third-party c
 Made by the Release build's `package` target, from the command line or Visual Studio (see [DEVELOPER.md](DEVELOPER.md) in the source repository, *Building a release*):
 
 - **SeleneWatch:** `SeleneWatch.exe`, `SeleneWatchCli.exe`, and (when built with Go) `SeleneWatchServer.exe`, under BSD-2-Clause (`LICENSE.txt`).
-- **Go standard library 1.27.5 & `modernc.org/sqlite` v1.64.0 (BSD-3-Clause / SQLite Public Domain):** statically compiled into `SeleneWatchServer.exe` (`CGO_ENABLED=0`), with verbatim notices in `licenses/Go-and-sqlite-LICENSE.txt` (section 14 below).
+- **Go standard library 1.27.5, `modernc.org/sqlite` v1.64.0 and the eight modules it needs (BSD-3-Clause, MIT, SQLite public domain):** statically compiled into `SeleneWatchServer.exe` (`CGO_ENABLED=0`), with verbatim notices in `licenses/Go-and-sqlite-LICENSE.txt` (section 14 below).
 - **Qt 6.12.0, LGPLv3:** `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Network.dll`, and the plugins `platforms/qwindows.dll`, `platforms/qoffscreen.dll`, `styles/qmodernwindowsstyle.dll`, `imageformats/qgif.dll`, `qico.dll`, `qjpeg.dll`, `tls/qschannelbackend.dll`, unmodified from the Qt installation and dynamically linked, so a user can replace them with compatible builds.
   - License texts: `licenses/Qt-LICENSE.txt`, Qt's statement with the LGPLv3 and the GPLv3 it supplements.
   - The third-party code inside those DLLs (zlib, PCRE2, HarfBuzz, FreeType, libpng, libjpeg-turbo, double-conversion and others): `licenses/Qt-third-party-notices.txt`, generated from the Qt documentation by `packaging/make_qt_notices.ps1`.
@@ -206,5 +206,18 @@ When proposing or introducing any new third-party dependency into SeleneWatch:
 
 - **Component:** Compiled into the standalone Go executable `SeleneWatchServer.exe` (and local dev tool `SeleneWatchTestNode.exe`, not shipped in release packages) with `CGO_ENABLED=0`.
 - **Versions:** Go 1.27.5 (`windows/amd64`, [go.dev](https://go.dev/)) and `modernc.org/sqlite` v1.64.0 ([pkg.go.dev/modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite)), translating SQLite C sources dedicated to the public domain.
-- **License:** BSD-3-Clause (Go runtime/stdlib and `modernc.org/sqlite`) + Public Domain (SQLite). Compatible with BSD-2-Clause.
-- **Obligations:** Preserve copyright and BSD-3-Clause notices alongside binary distributions in `licenses/Go-and-sqlite-LICENSE.txt` (`packaging/licenses/Go-and-sqlite-LICENSE.txt`). All original SeleneWatch Go code under `server/` remains BSD-2-Clause.
+- **Modules that come with it** (from `go version -m SeleneWatchServer.exe`; `google/uuid` is in `go.mod` but not in the program):
+
+  | Module | Version | License |
+  | --- | --- | --- |
+  | [`github.com/dustin/go-humanize`](https://pkg.go.dev/github.com/dustin/go-humanize) | v1.1.0 | MIT |
+  | [`github.com/mattn/go-isatty`](https://pkg.go.dev/github.com/mattn/go-isatty) | v0.0.24 | MIT |
+  | [`github.com/ncruces/go-strftime`](https://pkg.go.dev/github.com/ncruces/go-strftime) | v1.1.0 | MIT |
+  | [`github.com/remyoudompheng/bigfft`](https://pkg.go.dev/github.com/remyoudompheng/bigfft) | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause |
+  | [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) | v0.49.0 | BSD-3-Clause |
+  | [`modernc.org/libc`](https://pkg.go.dev/modernc.org/libc) (with code from musl libc, go-netdb and nixpkgs, MIT, and Go) | v1.80.1 | BSD-3-Clause |
+  | [`modernc.org/mathutil`](https://pkg.go.dev/modernc.org/mathutil) | v1.7.1 | BSD-3-Clause |
+  | [`modernc.org/memory`](https://pkg.go.dev/modernc.org/memory) (with code from Go and mmap-go) | v1.12.1 | BSD-3-Clause |
+
+- **License:** BSD-3-Clause and MIT + Public Domain (SQLite). All compatible with BSD-2-Clause.
+- **Obligations:** Preserve the copyright and license notices alongside binary distributions in `licenses/Go-and-sqlite-LICENSE.txt` (`packaging/licenses/Go-and-sqlite-LICENSE.txt`). The file is written by `packaging/make_go_notices.ps1` from the license files of exactly the modules in the built server; the `go_notices` test and the package check fail when a module or version is missing in it. All original SeleneWatch Go code under `server/` remains BSD-2-Clause.

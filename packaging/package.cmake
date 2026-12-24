@@ -16,6 +16,9 @@
 # own runtime (THIRD_PARTY_LICENSES.md).
 
 install(TARGETS SeleneWatch SeleneWatchCli RUNTIME DESTINATION .)
+# A release without the server cannot host a group watch, so the package check
+# fails without it, unless this option asks for such a package.
+option(SELENEWATCH_PACKAGE_WITHOUT_SERVER "Allow packages without SeleneWatchServer.exe" OFF)
 if(SELENEWATCH_GO AND DEFINED SELENEWATCH_SERVER_EXE)
     install(PROGRAMS "${SELENEWATCH_SERVER_EXE}" DESTINATION .)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/Go-and-sqlite-LICENSE.txt" DESTINATION licenses)
@@ -168,4 +171,8 @@ set(CPACK_POST_BUILD_SCRIPTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/check_packag
 set(CPACK_SELENEWATCH_CHECK_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/packaging/check_package.ps1")
 set(CPACK_SELENEWATCH_DUMPBIN "${SELENEWATCH_DUMPBIN}")
 set(CPACK_SELENEWATCH_QT_PREFIX "${QT6_INSTALL_PREFIX}")
+if(SELENEWATCH_GO)
+    set(CPACK_SELENEWATCH_GO "${SELENEWATCH_GO}")
+endif()
+set(CPACK_SELENEWATCH_WITHOUT_SERVER "${SELENEWATCH_PACKAGE_WITHOUT_SERVER}")
 include(CPack)

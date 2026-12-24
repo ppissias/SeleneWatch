@@ -67,6 +67,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-91 — Time-lapse processing: adjustable automatic alignment points, After histogram and removal of automatic blur matching](#feature-91--time-lapse-processing-adjustable-automatic-alignment-points-after-histogram-and-removal-of-automatic-blur-matching)
 - [Feature-92 — Flash classification: sensor hits by shape, sharpness without a width, light-curve shape, one trigger per clip cut, per-trigger counts and lines across the watch](#feature-92--flash-classification-sensor-hits-by-shape-sharpness-without-a-width-light-curve-shape-one-trigger-per-clip-cut-per-trigger-counts-and-lines-across-the-watch)
 - [Feature-93 — Watch lunar flashes together](#feature-93--watch-lunar-flashes-together)
+- [Feature-27 — Sensitivity trace and capture status](#feature-27--sensitivity-trace-and-capture-status)
 - [Feature-94 — Export a SER recording to uncompressed AVI](#feature-94--export-a-ser-recording-to-uncompressed-avi)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
@@ -6265,3 +6266,31 @@ Implemented end-to-end across C++ (src/collab/, src/detection/flash_spot_fit.h, 
 - **Live GUI, local 6-node Test Lab & offline reports:** CollabDialog provides **Live Events** (bundled NASA nearside lunar map with real phase/earthshine and confirmation tiers), **Server (Host)**, **Client**, and **Test Lab** (SeleneWatchTestNode.exe 6-node demo fleet with scenario injectors and network pause/resume). Offline Host (collab/host/ or collab/test-runs/) and Client (collab/client/, including **Feedback Received on My Submitted Observations** and nightly eport.html summary link) HTML/CSV/JSON reports are generated automatically without copying videos or leaking bearer tokens.
 
 Checked by automated tests: Go collab_server conformance suite (golden vectors, quota isolation, TTL clamping, 410 Gone, revocation, audit export), C++ collab suite (JSON codecs, live server/host/client handshake, 6-node test fleet, session logging/reports with zero leaked tokens, raw SER scratch hold round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and live notice-burst & 7-node randomized simulation. **Waiting for a real multi-site night at separate telescopes** (tracked in eatures.md under Field validation).
+
+---
+
+## Feature-27 — Sensitivity trace and capture status
+
+*Moved here on 24 December 2026, when both changes were built.*
+
+**Two UI changes remain.** Nightly review is implemented and field follow-up closed on 21 December 2026. [Original proposal and nightly review](#feature-27--detector-tuning-capture-status-and-nightly-review)
+
+### 1. Explain what the sensitivity trace measures
+
+Correct the [slider help](src/ui/detection_panel.cpp) and trace label. The ten-second trace shows the strongest pixel change in noise units. A single pixel can cross K while the patch or confirmation checks reject it. Point observers to **Would trigger** for the detector's decision and a marked test flash to check recovery.
+
+### 2. Say what is being saved
+
+An observer can press **Record** in Preview and see “capture OFF” above a running recording readout. Name the two activities explicitly. For example, while a SER is being written in Preview, show **Automatic event clips off · Continuous recording on**. In Monitoring, show whether automatic clips are armed and whether a continuous recording is also running. Keep recording failures visible. [Mode banner](src/ui/mainwindow.cpp) · [Observing modes](MANUAL.md)
+
+### Acceptance
+
+- In Preview, use an isolated above-K pixel that fails the configured minimum patch size. The trace shows the peak and the detector reports no candidate. The quick start and in-app help explain both readings consistently.
+- Exercise Preview and Monitoring with continuous recording both on and off. In each combination the banner correctly names both activities, including after recording stops or fails.
+
+### As built (24 December 2026)
+
+- **The trace.** Its label is now `Strongest pixel (sigma, rise), last 10 s, log scale`, or `fall` in the shadows' watch. The help of the slider and of the trace says that both show one pixel, that one pixel beyond K is not an event yet, and that **Would trigger** is the detector's decision. It points to a marked test signal as the check. The tip about the slider marks and the two watch chapters of the manual say the same.
+- **What is being saved.** The mode badge says **Event clips off** in Preview and **Event clips on** in Monitoring, and adds the running recording as before. Its help always names both: `Automatic event clips off · Continuous recording on.` In a window too narrow for the whole badge it shows a short form (`PREVIEW`, `MONITORING · ● REC`, `Recording failed`) instead of a text that is cut off. The readout of the detection panel says `Would trigger — event clips off` instead of "capture OFF".
+- **Failures.** A continuous recording that the drive ends (too slow, below the reserve, or an error while writing) now shows as **Recording failed** in the badge until the next recording or start, with the reason in its help. Before, only the message line told it, for a few seconds. The status "Recording failed" was also used when the log of events could not be written; that is now **Storage error**.
+- **Checks.** `onePixelBeyondKIsShownButIsNoCandidate` gives the detector one pixel far above K with a minimum patch of 4: the trace shows it, the readout says `1 px, needs 4`, and there is no candidate. `theBadgeNamesEventClipsAndTheRecording` goes through Preview and Monitoring with a recording on and off, after a stop, and after a recording that the disk reserve ended.

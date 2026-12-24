@@ -182,6 +182,11 @@ struct GuidingSummary
     int usedBins{0};
 };
 
+// The names that guiding writes for its lock (lockStateName in guiding/, which
+// recording/ does not depend on). Every loss begins with a search.
+constexpr const char* kLockHeld = "locked";
+constexpr const char* kLockLost = "lock lost, searching";
+
 // Two-pass streaming read so even a 12-hour guiding.txt (~43,000 lines) uses
 // constant memory and emits at most kGuideChartBins SVG buckets.
 GuidingSummary inspectGuiding(const QString& filePath)
@@ -202,7 +207,7 @@ GuidingSummary inspectGuiding(const QString& filePath)
         bool okX = false, okY = false;
         dxOut = dxStr.toDouble(&okX);
         dyOut = dyStr.toDouble(&okY);
-        validOut = okX && okY && validStr == "yes" && state == "Locked";
+        validOut = okX && okY && validStr == "yes" && state == kLockHeld;
         return true;
     };
 
@@ -244,7 +249,7 @@ GuidingSummary inspectGuiding(const QString& filePath)
             }
             else if (kind == "guide_state")
             {
-                if (field(line, "state") == "Lost") ++g.lockLosses;
+                if (field(line, "state") == kLockLost) ++g.lockLosses;
             }
             else if (kind == "guide_offset")
             {

@@ -3,6 +3,8 @@
 # the same checks. Works in Windows PowerShell 5.1 and PowerShell 7.
 #   - the expected program, Qt, runtime and license files are there, and the
 #     Qt modules SeleneWatch does not use are not;
+#   - SeleneWatchServer.exe is there, with a notice for every Go module in it.
+#     -WithoutServer allows a package without it (built without Go);
 #   - every DLL a shipped binary imports is in the package or part of Windows;
 #   - the packaged SeleneWatch.exe starts with only its own folder and Windows
 #     on the path. Qt's offscreen platform plugin is added to a scratch copy
@@ -11,7 +13,9 @@
 param(
     [Parameter(Mandatory)][string]$Zip,
     [Parameter(Mandatory)][string]$Dumpbin,
-    [Parameter(Mandatory)][string]$QtPrefix
+    [Parameter(Mandatory)][string]$QtPrefix,
+    [string]$Go,
+    [switch]$WithoutServer
 )
 $ErrorActionPreference = 'Stop'
 $packageDirectory = [System.IO.Path]::GetFullPath((Split-Path $Zip -Parent))
@@ -62,6 +66,12 @@ try {
     }
     if ((Test-Path (Join-Path $app 'SeleneWatchServer.exe')) -ne (Test-Path (Join-Path $app 'licenses\Go-and-sqlite-LICENSE.txt'))) {
         throw "SeleneWatchServer.exe and its Go/SQLite license notice must ship together"
+    }
+    if (Test-Path (Join-Path $app 'SeleneWatchServer.exe')) {
+        & (Join-Path $PSScriptRoot 'check_go_notices.ps1') -Go $Go -Server (Join-Path $app 'SeleneWatchServer.exe') `
+            -Notices (Join-Path $app 'licenses\Go-and-sqlite-LICENSE.txt')
+    } elseif (-not $WithoutServer) {
+        throw "The package lacks SeleneWatchServer.exe, so Watch together cannot host. Set SELENEWATCH_GO_ROOT to a Go toolchain, or SELENEWATCH_PACKAGE_WITHOUT_SERVER to ON to package without it."
     }
 
     $system = Join-Path $env:SystemRoot 'System32'

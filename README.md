@@ -330,7 +330,7 @@ SeleneWatch is built with the following open-source libraries and components (li
 - **CFITSIO** by NASA/GSFC HEASARC ([heasarc.gsfc.nasa.gov/fitsio](https://heasarc.gsfc.nasa.gov/fitsio/)) — reading and writing linear 32-bit floating-point FITS stacks with astronomy metadata headers.
 - **FFmpeg** by the FFmpeg developers ([ffmpeg.org](https://ffmpeg.org)) — external LGPLv3 shared build (`win64-lgpl-shared`, with `libopenh264`) for encoding MP4, palette-optimized GIF time-lapses and compact event clip previews.
 - **QR Code generator library** by Project Nayuki ([nayuki.io](https://www.nayuki.io/page/qr-code-generator-library)) — generates the QR code for **Session → Status on your phone**, under the MIT License.
-- **Go standard library & `modernc.org/sqlite`** ([go.dev](https://go.dev/), [pkg.go.dev/modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite)) — pure-Go HTTP/JSON server and embedded SQLite database compiled into the standalone `SeleneWatchServer.exe` collaboration server, under BSD-3-Clause / SQLite Public Domain.
+- **Go standard library & `modernc.org/sqlite`** ([go.dev](https://go.dev/), [pkg.go.dev/modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite)) — pure-Go HTTP/JSON server and embedded SQLite database compiled into the standalone `SeleneWatchServer.exe` collaboration server together with the small Go modules they need, under BSD-3-Clause, MIT and SQLite Public Domain.
 
 #### Camera & Mount Software
 

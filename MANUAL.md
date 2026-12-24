@@ -80,7 +80,7 @@ To guide a mount (for the Moon and the planets), install the [ASCOM Platform](ht
 - **Start preview** and then **Stop**; once Preview is running, **Start monitoring** / **Stop monitoring** (or **Start time-lapse** / **Stop time-lapse** in **Time-lapse**, or **Identify Moon** in **Lunar Atlas**); **Save now**, which saves a clip by hand while monitoring; and **Record** with an optional number of frames ([chapter 7](#7-recording-every-frame)). Preview always comes first—even for recordings—so you can check framing, exposure, and anchor/lock boxes before starting a session.
 - **Detector learning period:** Whenever a stream starts (or after a watch change or detector reset), the detector adapts to the scene's background and noise for one **Reference time** (`2 s` by default for Moon and Fast sky, `10 s` for Slow sky, capped at `15 s`). During this countdown, **Peak σ** feedback and triggers pause with a clear *Adapting detector to the scene…* progress bar so startup spikes never distort the graph or fire false clips, while your sliders and profiles stay editable. Once Preview has adapted, pressing **Start monitoring** arms immediately.
 - **Ends** and **Change…**: when the session ends by itself ([1.8](#18-ending-a-session-by-itself)).
-- **The mode badge** on the right: **STOPPED**, **PREVIEW**, **MONITORING** or **TIME-LAPSE**.
+- **The mode badge** on the right: **STOPPED**, **PREVIEW**, **MONITORING** or **TIME-LAPSE**. It also says what is being saved. **Event clips off** in Preview and **Event clips on** in Monitoring are about the clips that SeleneWatch saves by itself. **● RECORDING** appears beside it while a recording of every frame runs, which is possible in both. If the drive is too slow or full, it says **Recording failed**, and its help says why.
 
 SeleneWatch is always in one of these modes:
 
@@ -661,7 +661,7 @@ Aircraft, the International Space Station and satellites pass in front of the su
 2. Under **Watching**, choose **Shadows / crossings (Moon, Sun, planets)**.
 3. In [Measure](#17-measure), select a bright sunlit area. Adjust gain and exposure to put the bright end at 60–80%, keeping the exposure at 10 ms or less. Start with K at 12 or higher on the sunlit Moon.
 4. Set when the session ends ([1.8](#18-ending-a-session-by-itself)), for example when the Moon sinks below 10°.
-5. Press **Start monitoring**. The readouts under K show the deepest fall and the largest shadow, and the graph plots the deepest fall against K. Each crossing is saved as a clip, with its path drawn in blue on its overview.
+5. Press **Start monitoring**. The readouts under K show the deepest fall and the largest shadow, and the graph plots the deepest fall against K. One pixel beyond K is not a shadow yet: its patch must also pass the size, shape and confirmation checks. **Would trigger on darkening** in Preview is the detector's decision. Each crossing is saved as a clip, with its path drawn in blue on its overview.
 
 **Large darkening**, off at first, triggers when a large share of the frame darkens at once, such as a very close aircraft or a bird filling the frame.
 
@@ -733,7 +733,7 @@ On a thin crescent the edge of that area still shimmers: along the sunlit limb a
 1. In Preview, frame the earthshine. Keep most of the bright sunlit crescent outside the frame, so its glare does not spread, and keep enough lunar detail nearby to lock on ([chapter 6](#6-feature-lock-and-guiding)).
 2. Under **Watching**, choose **Flashes (Moon, earthlit side)**. For the report's sharpness check, use [Measure → Seeing](#17-measure) on the lit edge before raising exposure for earthshine.
 3. Use **Auto-stretch** to see the earthshine. In **Measure → Area**, trace the dim terrain and adjust exposure and gain until its median is about 3–10% with no pixels at zero. The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) explains why.
-4. Choose K and **Minimum patch** in **Detection**. Check **Would trigger** in Preview.
+4. Choose K and **Minimum patch** in **Detection**. The graph shows the strongest pixel of each frame. One pixel beyond K is not a flash yet: its patch must also pass the size, shape and confirmation checks. **Would trigger** in Preview is the detector's decision.
 5. Lock on a feature (see [locking on earthshine with an overexposed sunlit limb](#61-how-selenewatch-tracks-the-moon-sun-and-planets)), and start guiding if you have a mount. Set when the session ends ([1.8](#18-ending-a-session-by-itself)), for example when the Moon sinks below 10°.
 6. Press **Start monitoring**. If you see a flash by eye that was not caught, press **Save now** to keep the frames from just before.
 7. When it ends, open the report ([chapter 8](#8-the-report-and-the-saved-files)).

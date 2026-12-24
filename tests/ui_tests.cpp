@@ -216,10 +216,12 @@ private slots:
         DetectionView view; view.summary.ready=true; view.summary.passed=true; view.summary.firing=true;
         panel.setView(view);
         auto* state=panel.findChild<QLabel*>("detectionState");
-        QVERIFY(state->text().contains("Would trigger — capture OFF"));
-        panel.setMonitoring(true); QVERIFY(state->text().contains("Candidate — capture ON"));
-        panel.setMonitoring(false); QVERIFY(state->text().contains("Would trigger — capture OFF"));
+        QVERIFY(state->text().contains("Would trigger — event clips off"));
+        panel.setMonitoring(true); QVERIFY(state->text().contains("Candidate — event clips on"));
+        panel.setMonitoring(false); QVERIFY(state->text().contains("Would trigger — event clips off"));
     }
+    void onePixelBeyondKIsShownButIsNoCandidate();
+    void theBadgeNamesEventClipsAndTheRecording();
     void aTestFlashDoesNotExcludeItsOwnPixel();
     void previewShowsWouldTriggerWithoutSaving();
     void dragLocksOnAFeatureAndClickStillSelects();
@@ -530,6 +532,104 @@ void UiTest::aTestFlashDoesNotExcludeItsOwnPixel()
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
 }
 
+// Feature-27: the graph and the marks show the strongest pixel. One pixel beyond
+// K fails the smallest patch, and the readout says so.
+void UiTest::onePixelBeyondKIsShownButIsNoCandidate()
+{
+    DetectionSettings settings;
+    settings.sigma = 6;
+    settings.minPixels = 4;
+    settings.oneFrame = true;
+    FlashDetector detector(settings);
+    detector.setWarmupEnabled(false);
+    std::mt19937 random(27);
+    std::normal_distribution<double> noise(60, 2);
+    const auto show = [&](uint64_t index, bool bright) {
+        Frame frame;
+        frame.width = 64;
+        frame.height = 48;
+        frame.format = PixelFormat::Mono8;
+        frame.significantBits = 8;
+        frame.frameIndex = index;
+        frame.timestamp = std::chrono::system_clock::time_point(std::chrono::milliseconds(1'790'000'000'000 + 33 * index));
+        frame.data.resize(64 * 48);
+        for (auto& value : frame.data) value = static_cast<uint8_t>(std::clamp(std::lround(noise(random)), 0L, 255L));
+        if (bright) frame.data[20 * 64 + 30] = 200;
+        detector.analyze(frame);
+        const DetectionView view = detector.view();
+        detector.updateReference(frame);
+        return view;
+    };
+    for (uint64_t i = 0; i < 90; ++i) show(i, false);
+    const DetectionView view = show(90, true);
+    QVERIFY(view.summary.ready && !view.history.empty());
+    QVERIFY2(view.history.back().peakSigma > 2 * settings.sigma, qPrintable(QString::number(view.history.back().peakSigma)));
+    QVERIFY(!view.summary.passed && !view.summary.firing);
+
+    DetectionPanel panel;
+    panel.setSettings(settings);
+    panel.setView(view);
+    const QString state = panel.findChild<QLabel*>("detectionState")->text();
+    QVERIFY2(state.contains("1 px, needs 4") && !state.contains("Would trigger"), qPrintable(state));
+    for (const char* name : {"peakHistory", "sigmaSlider"})
+    {
+        const QString help = panel.findChild<QWidget*>(name)->toolTip();
+        QVERIFY2(help.contains("One pixel beyond K is not an event yet") && help.contains("Would trigger"), qPrintable(help));
+    }
+}
+
+// Feature-27: event clips and a continuous recording are independent, and the
+// badge names both, also after a recording stopped or failed.
+void UiTest::theBadgeNamesEventClipsAndTheRecording()
+{
+    QTemporaryDir directory;
+    MainWindow window(nullptr, directory.path());
+    useSynthetic(window);
+    auto* badge = window.findChild<QLabel*>("captureModeLabel");
+    auto* record = window.findChild<QPushButton*>("recordButton");
+    auto* monitoring = window.findChild<QPushButton*>("monitoringButton");
+    auto* reserve = window.findChild<QDoubleSpinBox*>("diskReserveGiB");
+    reserve->setValue(0);
+    const auto shows = [&](const QString& mode, const QString& clips, const QString& recording) {
+        return badge->text().startsWith(mode + " · Event clips " + clips)
+            && badge->text().contains("RECORDING") == (recording == "on")
+            && badge->toolTip().contains(QString("Automatic event clips %1 · Continuous recording %2.").arg(clips, recording));
+    };
+    const auto told = [&] { return badge->text() + "\n" + badge->toolTip(); };
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(shows("PREVIEW", "off", "off"), qPrintable(told()), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(record->isEnabled(), 5000);
+    record->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(shows("PREVIEW", "off", "on"), qPrintable(told()), 5000);
+    record->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(shows("PREVIEW", "off", "off"), qPrintable(told()), 5000);
+    QVERIFY(!badge->text().contains("failed"));
+
+    monitoring->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(shows("MONITORING", "on", "off"), qPrintable(told()), 5000);
+    record->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(shows("MONITORING", "on", "on"), qPrintable(told()), 5000);
+    record->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(shows("MONITORING", "on", "off"), qPrintable(told()), 5000);
+    monitoring->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(shows("PREVIEW", "off", "off"), qPrintable(told()), 10000);
+
+    // A reserve that no drive has ends the next recording within about a second.
+    // The reserve is read when the stream starts.
+    window.findChild<QPushButton*>("stopButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
+    reserve->setValue(100000);
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(record->isEnabled(), 5000);
+    record->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(badge->text().contains("Recording failed"), qPrintable(told()), 10000);
+    QVERIFY2(shows("PREVIEW", "off", "off") && badge->toolTip().contains("The continuous recording ended: disk reserve"), qPrintable(told()));
+    reserve->setValue(0);
+    window.findChild<QPushButton*>("stopButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("startButton")->isEnabled(), 5000);
+    QVERIFY2(badge->text().startsWith("STOPPED"), qPrintable(badge->text()));
+}
+
 void UiTest::previewShowsWouldTriggerWithoutSaving()
 {
     QTemporaryDir dir;
@@ -607,6 +707,11 @@ void UiTest::statusMessagesHaveTheirOwnLine()
     QHelpEvent help(QEvent::ToolTip, QPoint(5, 5), label.mapToGlobal(QPoint(5, 5)));
     QVERIFY(QApplication::sendEvent(&label, &help));
     QTRY_COMPARE(QToolTip::text(), longText);
+    // A short form that fits is shown whole; none that fits leaves the cut text.
+    label.setShortForms({longText.left(longText.size() - 1), "Saved"});
+    QCOMPARE(label.shownText(), QString("Saved"));
+    label.setShortForms({longText.left(longText.size() - 1)});
+    QVERIFY(label.shownText().contains(QChar(0x2026)));
 }
 
 // Feature-8 Part A: a drag locks, the readout follows, a click still selects a
