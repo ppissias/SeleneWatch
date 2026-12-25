@@ -528,6 +528,13 @@ std::vector<PatchPoint> patchPointsOf(const EventClip& clip)
     return points;
 }
 
+bool videoLeftInRecording(const EventClip& clip)
+{
+    return !clip.captureSettings.recordingClipVideo && !clip.meteorOnly && !clip.stream.looped && !clip.frames.empty()
+        && std::all_of(clip.frames.begin(), clip.frames.end(),
+            [](const FramePtr& frame) { return frame->replayed && !frame->blip && !frame->syntheticFlash; });
+}
+
 TriggerPoint triggerPointOf(const ClipTrigger& trigger)
 {
     TriggerPoint point;
@@ -781,7 +788,8 @@ bool EventWriter::belowDiskReserve(const Job& job, ClipWriteResult& result) cons
         freeSpace = freeSpace_;
     }
     const auto free = freeSpace ? freeSpace(outputRoot_) : std::nullopt;
-    if (!free || *free >= reserve + job.payloadBytes) return false;
+    const uint64_t video = videoLeftInRecording(job.clip) ? 0 : job.payloadBytes;
+    if (!free || *free >= reserve + video) return false;
     result.notSaved = "disk reserve";
     result.diskReserve = true;
     result.freeBytes = *free;
@@ -1403,6 +1411,9 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         out << "min_noise_adu: " << QString::number(firstSettings.minNoiseAdu, 'g', 17) << "\n";
         out << "frames_before: " << clip.framesBefore << "\n";
         out << "frames_after: " << clip.framesAfter << "\n";
+        if (videoLeftInRecording(clip))
+            out << "video_not_saved: first_frame=" << clip.frames.front()->frameIndex << " last_frame=" << clip.frames.back()->frameIndex
+                << "; the frames are in the recording that was played, named by source\n";
         out << "capture_history_seconds: " << clip.captureSettings.historySeconds << "\n";
         out << "capture_post_seconds: " << clip.captureSettings.postSeconds << "\n";
         out << "capture_max_post_seconds: " << clip.captureSettings.maxPostSeconds << "\n";
@@ -1471,31 +1482,7 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         error = "the clip has no frames";
         return {};
     }
-    QFile evidence(dir.filePath("event.ser"));
-    if (!evidence.open(QIODevice::WriteOnly))
-    {
-        error = "could not open event.ser";
-        return {};
-    }
-    SerWriter ser(evidence);
-    const auto writeStarted = std::chrono::steady_clock::now();
-    if (!ser.start(*clip.frames.front(), clip.stream.camera, error, containsTestSignal(clip), clip.site.telescope, folderTime)) return {};
-    for (const FramePtr& frame : clip.frames)
-    {
-        if (!ser.append(*frame, error)) return {};
-    }
-    if (!ser.finish(error) || !evidence.flush())
-    {
-        if (error.isEmpty()) error = "could not flush event.ser";
-        return {};
-    }
-    const auto evidenceBytes = evidence.size();
-    evidence.close();
-    {
-        std::lock_guard lock(mutex_);
-        usage_.writtenBytes += static_cast<uint64_t>(evidenceBytes);
-        usage_.writeSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - writeStarted).count();
-    }
+    if (!videoLeftInRecording(clip) && !writeVideo(clip, dir, folderTime, error)) return {};
 
     // Feature-12: the overview needs every frame, so it is made before the
     // frames are released. A review aid must not cost the evidence: when it
@@ -1724,6 +1711,34 @@ QString EventWriter::writeClip(EventClip& clip, QString& error, QString& group, 
         return {};
     }
     return folder;
+}
+
+bool EventWriter::writeVideo(const EventClip& clip, const QDir& folder, std::chrono::system_clock::time_point undatedAnchor, QString& error)
+{
+    QFile evidence(folder.filePath("event.ser"));
+    if (!evidence.open(QIODevice::WriteOnly))
+    {
+        error = "could not open event.ser";
+        return false;
+    }
+    SerWriter ser(evidence);
+    const auto writeStarted = std::chrono::steady_clock::now();
+    if (!ser.start(*clip.frames.front(), clip.stream.camera, error, containsTestSignal(clip), clip.site.telescope, undatedAnchor)) return false;
+    for (const FramePtr& frame : clip.frames)
+    {
+        if (!ser.append(*frame, error)) return false;
+    }
+    if (!ser.finish(error) || !evidence.flush())
+    {
+        if (error.isEmpty()) error = "could not flush event.ser";
+        return false;
+    }
+    const auto evidenceBytes = evidence.size();
+    evidence.close();
+    std::lock_guard lock(mutex_);
+    usage_.writtenBytes += static_cast<uint64_t>(evidenceBytes);
+    usage_.writeSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - writeStarted).count();
+    return true;
 }
 
 OverviewRequest EventWriter::overviewRequest(const EventClip& clip) const

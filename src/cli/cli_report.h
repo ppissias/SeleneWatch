@@ -101,6 +101,8 @@ struct CliRecordingResult
     int candidateCount{0};
     int clipsSaved{0};
     int clipsNotSaved{0};
+    int faintCount{0};  // Feature-105: possible flashes of the faint search, not counted as candidates.
+    QString faintNote;  // Why the faint search ended early, if it did.
     QString watchFolder; // Relative to batch outputDir when kept.
     QString reportPath;  // Relative path to per-recording report.html when kept.
     QString error;
@@ -123,6 +125,8 @@ struct CliBatchReport
     double fallbackFps{30.0};
     bool keepEmpty{false};
     bool lunarSolveEnabled{true};
+    bool faintSearch{false};
+    double pointWidthPixels{0}; // 0: not given.
     bool autoTuneK{false};
     bool shortRecordingFallback{false};
     double autoTuneSeconds{20.0};

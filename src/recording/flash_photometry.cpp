@@ -500,12 +500,9 @@ try
             return isTestFrame(*f);
         });
         const bool hasSer = QFileInfo(folder.filePath("event.ser")).isFile();
-        const QString showTarget = hasSer ? QStringLiteral("event.ser")
-                                          : (QFileInfo(folder.filePath("event.txt")).isFile() ? QStringLiteral("event.txt")
-                                                                                              : QStringLiteral("event.ser"));
-        const QString openSerLink = reportOpenLinkHtml("event.ser", "open", "Open SER");
-        const QString viewSerLink = QFileInfo(folder.filePath("event.ser")).isFile()
-            ? reportViewLinkHtml("event.ser") : QString();
+        const QString showTarget = hasSer ? QStringLiteral("event.ser") : QStringLiteral("event.txt");
+        const QString openSerLink = hasSer ? reportOpenLinkHtml("event.ser", "open", "Open SER") : QString();
+        const QString viewSerLink = hasSer ? reportViewLinkHtml("event.ser") : QString();
         const QString showFolderLink = reportOpenLinkHtml(showTarget, "show", "Show in folder");
         const QString metadataLink = reportFileLinkHtml("event.txt", "Clip metadata");
         QString fileLinks = viewSerLink + openSerLink + showFolderLink + metadataLink;

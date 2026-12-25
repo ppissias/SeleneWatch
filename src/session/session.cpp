@@ -49,6 +49,7 @@ QString detectorConfigLine(const char* kind, const DetectionSettings& d, const C
     if (c)
         line += QString(" history_s=%1 post_s=%2 max_post_s=%3")
                     .arg(c->historySeconds, 0, 'g', 6).arg(c->postSeconds, 0, 'g', 6).arg(c->maxPostSeconds, 0, 'g', 6);
+    if (c && !c->recordingClipVideo) line += " recording_clip_video=no";
     return line + "\n";
 }
 
@@ -288,6 +289,7 @@ void Session::openWatch(QString preparedFolder)
             faintClips = faintClips_;
             if (pointWidth_.known()) faintSearch->pointWidthPixels = pointWidth_.fwhmPixels;
             if (detectionSettings_.ignoreAboveShare > 0) faintSearch->ignoreAboveShare = detectionSettings_.ignoreAboveShare;
+            faintSearch->mask = detectionSettings_.mask;
         }
         initialDetection = detectionSettings_;
         if (pendingAutoTuneTarget_ == captureSettings_.target && !pendingAutoTune_.isEmpty())

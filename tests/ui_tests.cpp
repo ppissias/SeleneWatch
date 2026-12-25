@@ -37,6 +37,7 @@
 #include "display/lunar_atlas.h"
 #include "recording/ser_reader.h"
 #include "recording/ser_writer.h"
+#include "settings/watch_settings.h"
 #include "sources/synthetic_scene.h"
 
 #include <QtCore/QElapsedTimer>
@@ -1414,9 +1415,13 @@ void UiTest::diskReserveStartsAtTenGiBAndIsRemembered()
         QCOMPARE(reserve->value(), 10.0);
         reserve->setValue(25);
         QCOMPARE(capture->captureSettings().diskReserveBytes, 25 * kGiB);
+        // Feature-106: clips of a recording have their video unless it is turned off, for each watch apart.
+        QVERIFY(capture->captureSettings().recordingClipVideo);
+        capture->findChild<QCheckBox*>("recordingClipVideo")->setChecked(false);
 
         chooseWatch(window, Watch::Sky);
         QCOMPARE(reserve->value(), 10.0);
+        QVERIFY(capture->captureSettings().recordingClipVideo);
         reserve->setValue(0);
         QCOMPARE(reserve->text(), QString("None"));
         QCOMPARE(capture->captureSettings().diskReserveBytes, uint64_t{0});
@@ -1427,6 +1432,7 @@ void UiTest::diskReserveStartsAtTenGiBAndIsRemembered()
     QCOMPARE(capture->captureSettings().diskReserveBytes, uint64_t{0});
     chooseWatch(window, Watch::MoonFlashes);
     QCOMPARE(capture->captureSettings().diskReserveBytes, 25 * kGiB);
+    QVERIFY(!capture->captureSettings().recordingClipVideo);
 }
 
 // The controls whose text is cut off: drawn narrower or lower than their
@@ -1680,7 +1686,22 @@ void UiTest::batchRerunsCandidatesWithReusedKAndFreshFolder()
     auto* saveClips = dialog->findChild<QCheckBox*>("batchSaveClips");
     QVERIFY(reuseK->isEnabled());
     reuseK->setChecked(true);
+    // Features 105 and 106: both belong to the evidence, so they wait for it.
+    auto* clipVideo = dialog->findChild<QCheckBox*>("batchClipVideo");
+    auto* faintSearch = dialog->findChild<QCheckBox*>("batchFaintSearch");
+    QVERIFY(clipVideo && clipVideo->isChecked() && !clipVideo->isEnabled());
+    QVERIFY(faintSearch && !faintSearch->isChecked() && !faintSearch->isEnabled());
     saveClips->setChecked(true);
+    QVERIFY(clipVideo->isEnabled() && faintSearch->isEnabled());
+    clipVideo->setChecked(false);
+    faintSearch->setChecked(true);
+    dialog->findChild<QDoubleSpinBox*>("batchPointWidth")->setValue(3.3);
+    // The mask that is drawn in the main window can be copied.
+    DetectionSettings drawn = savedDetectionSettings(Watch::MoonFlashes);
+    drawn.mask = DetectionMask({DetectionMask::rectangle(0, 0, 2, 2)});
+    saveDetectionSettings(Watch::MoonFlashes, drawn);
+    dialog->findChild<QPushButton*>("batchUseDrawnMask")->click();
+    QCOMPARE(dialog->findChild<QLineEdit*>("batchMask")->text(), QString::fromStdString(drawn.mask.text()));
     start->click();
     QTRY_VERIFY_WITH_TIMEOUT(dialog->findChild<QPushButton*>("batchOpenReport")->isEnabled(), 15000);
 
@@ -1693,6 +1714,10 @@ void UiTest::batchRerunsCandidatesWithReusedKAndFreshFolder()
     QCOMPARE(rows.at(0).toObject().value("input_path").toString(), flashFile);
     QCOMPARE(rows.at(0).toObject().value("reused_k").toBool(), true);
     QCOMPARE(rows.at(0).toObject().value("clips_saved").toInt(), 1);
+    QCOMPARE(pass2.value("detection").toObject().value("mask").toString(), QString::fromStdString(drawn.mask.text()));
+    QCOMPARE(pass2.value("faint_search_enabled").toBool(), true);
+    QCOMPARE(pass2.value("point_width_px").toDouble(), 3.3);
+    QCOMPARE(pass2.value("capture").toObject().value("recordingClipVideo").toBool(true), false);
 }
 
 void UiTest::darkeningIsForTheMoonOnly()
@@ -7458,8 +7483,24 @@ void UiTest::clipViewerPlaysStretchesCropsAndExportsGif()
     QVERIFY(QFileInfo::exists(tmp.filePath("event_export_times.csv")));
     QVERIFY(dlg.findChild<QLabel*>("clipViewerStatus")->text().contains("AVI saved"));
 
+    // Feature-107: the crop as an unprocessed SER, at the recording's own size.
+    auto* serSummary = dlg.findChild<QLabel*>("clipViewerSerSummary");
+    QVERIFY(serSummary && dlg.findChild<QPushButton*>("clipViewerExportSer")->isEnabled());
+    QVERIFY2(serSummary->text().startsWith("20 × 12 px from (8, 6), 3 frames"), qPrintable(serSummary->text()));
+    const QString partPath = tmp.filePath("event_part.ser");
+    QVERIFY2(dlg.exportSerToPath(partPath, exportError), qPrintable(exportError));
+    QVERIFY(dlg.findChild<QLabel*>("clipViewerStatus")->text().contains("SER saved"));
+    {
+        ClipViewerDialog part(partPath);
+        QVERIFY2(part.isValid(), qPrintable(part.errorText()));
+        QCOMPARE(part.frameCount(), 3);
+        QCOMPARE(part.findChild<PreviewWidget*>("clipViewerPreview")->image().size(), QSize(20, 12));
+    }
+    QVERIFY(!dlg.exportSerToPath(serPath, exportError));
+
     // Clear removes the crop and restores the whole-frame status.
     clearCrop->click();
+    QVERIFY2(serSummary->text().startsWith("96 × 64 px, 3 frames"), qPrintable(serSummary->text()));
     QVERIFY(!clearCrop->isEnabled());
     QVERIFY(cropStatus->text().startsWith("No crop"));
 }
@@ -7692,7 +7733,7 @@ void UiTest::escapeCancelsAnAviExport()
     QVERIFY(viewer.isValid());
     bool pressed = false;
     QTimer::singleShot(0, &viewer, [&] {
-        auto* progress = viewer.findChild<QProgressDialog*>("clipViewerAviProgress");
+        auto* progress = viewer.findChild<QProgressDialog*>("clipViewerExportProgress");
         if (!progress || !progress->isVisible()) return;
         QTest::keyClick(progress, Qt::Key_Escape);
         QTest::keyClick(&viewer, Qt::Key_Escape); // The viewer waits until the export has ended.

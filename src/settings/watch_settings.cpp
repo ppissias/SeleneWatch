@@ -198,6 +198,7 @@ CaptureSettings savedCaptureSettings(Watch watch)
     capture.memoryBytes = static_cast<size_t>(std::clamp(saved.value(key + "memoryMiB", 2048).toInt(), 16, 65536)) * 1024 * 1024;
     capture.diskReserveBytes = static_cast<uint64_t>(std::clamp(
         saved.value(key + "diskReserveGiB", static_cast<qulonglong>(capture.diskReserveBytes / kGiB)).toLongLong(), 0LL, 100000LL)) * kGiB;
+    capture.recordingClipVideo = saved.value(key + "recordingClipVideo", capture.recordingClipVideo).toBool();
     return capture.valid() ? capture : defaultCaptureSettings(watch);
 }
 
@@ -210,6 +211,7 @@ void saveCaptureSettings(Watch watch, const CaptureSettings& capture)
     saved.setValue(key + "maxPost", capture.maxPostSeconds);
     saved.setValue(key + "memoryMiB", static_cast<int>(capture.memoryBytes / (1024 * 1024)));
     saved.setValue(key + "diskReserveGiB", static_cast<qulonglong>(capture.diskReserveBytes / kGiB));
+    saved.setValue(key + "recordingClipVideo", capture.recordingClipVideo);
     saved.sync();
 }
 

@@ -217,6 +217,8 @@ QJsonObject recordingToJson(const CliRecordingResult& r)
         {QStringLiteral("candidate_count"), r.candidateCount},
         {QStringLiteral("clips_saved"), r.clipsSaved},
         {QStringLiteral("clips_not_saved"), r.clipsNotSaved},
+        {QStringLiteral("faint_count"), r.faintCount},
+        {QStringLiteral("faint_note"), r.faintNote},
         {QStringLiteral("watch_folder"), r.watchFolder},
         {QStringLiteral("report_path"), r.reportPath},
         {QStringLiteral("error"), r.error},
@@ -256,6 +258,8 @@ CliRecordingResult recordingFromJson(const QJsonObject& obj)
     r.candidateCount = obj.value(QStringLiteral("candidate_count")).toInt(0);
     r.clipsSaved = obj.value(QStringLiteral("clips_saved")).toInt(0);
     r.clipsNotSaved = obj.value(QStringLiteral("clips_not_saved")).toInt(0);
+    r.faintCount = obj.value(QStringLiteral("faint_count")).toInt(0);
+    r.faintNote = obj.value(QStringLiteral("faint_note")).toString();
     r.watchFolder = obj.value(QStringLiteral("watch_folder")).toString();
     r.reportPath = obj.value(QStringLiteral("report_path")).toString();
     r.error = obj.value(QStringLiteral("error")).toString();
@@ -271,7 +275,7 @@ QString buildSummaryCsv(const CliBatchReport& report)
     QTextStream out(&text);
     out << "relative_path,input_path,status,watch,scan_only,frames_total,frames_processed,duration_seconds,"
            "width,height,pixel_format,bits,used_k,auto_tuned,candidate_count,clips_saved,clips_not_saved,"
-           "watch_folder,report_path,auto_tune_note,error,elapsed_seconds,limited_frames,limited_flash_frames,unsupported_flash_frames,skipped_shadow_frames\n";
+           "watch_folder,report_path,auto_tune_note,error,elapsed_seconds,limited_frames,limited_flash_frames,unsupported_flash_frames,skipped_shadow_frames,possible_faint_flashes\n";
     for (const CliRecordingResult& r : report.results)
     {
         const QStringList cols{
@@ -301,6 +305,7 @@ QString buildSummaryCsv(const CliBatchReport& report)
             QString::number(r.limitedFlashFrames),
             QString::number(r.unsupportedFlashFrames),
             QString::number(r.skippedShadowFrames),
+            report.faintSearch ? QString::number(r.faintCount) : QString(),
         };
         for (qsizetype i = 0; i < cols.size(); ++i)
         {
@@ -451,6 +456,17 @@ QString recordingActionLinksHtml(const QString& inputPath, const QString& batchS
         + reportBatchOpenLinkHtml(inputPath, batchSummaryHref, QStringLiteral("show"), QStringLiteral("Show in folder"));
 }
 
+// Feature-105: the finds of the faint search, linked to their list in the evidence report.
+QString faintRowHtml(const CliBatchReport& report, const CliRecordingResult& result, const QString& base)
+{
+    if (!report.faintSearch || !result.framesProcessed) return {};
+    QString row = "<tr><th>Possible faint flashes</th><td>" + QString::number(result.faintCount);
+    if (!result.reportPath.isEmpty())
+        row += " &middot; <a href=\"" + reportUrlEncode(base + result.reportPath) + "#faint\" target=\"_blank\" rel=\"noopener\">Show the list</a>";
+    if (!result.faintNote.isEmpty()) row += "<br><span class='warn'>" + h(result.faintNote) + "</span>";
+    return row + "</td></tr>";
+}
+
 QString buildRecordingReportHtml(const CliBatchReport& report, const CliRecordingResult& result)
 {
     QString html;
@@ -472,7 +488,7 @@ QString buildRecordingReportHtml(const CliBatchReport& report, const CliRecordin
         << "<tr><th>Limited flash fits / unsupported frames</th><td>" << result.limitedFlashFrames << " / " << result.unsupportedFlashFrames << "</td></tr>"
         << "<tr><th>Frames with limited patch search</th><td>" << result.limitedFrames << "</td></tr>"
         << "<tr><th>K</th><td>" << (result.usedK > 0 ? QString::number(result.usedK, 'g', 6) : QStringLiteral("&mdash;")) << "</td></tr>"
-        << "<tr><th>Clips saved</th><td>" << result.clipsSaved << "</td></tr></table>"
+        << "<tr><th>Clips saved</th><td>" << result.clipsSaved << "</td></tr>" << faintRowHtml(report, result, "../") << "</table>"
         << reportBatchOpenLinksHint;
     if (!result.autoTuneNote.isEmpty()) out << "<p>" << h(result.autoTuneNote) << "</p>";
     if (!result.error.isEmpty()) out << "<p class='warn'>" << h(result.error) << "</p>";
@@ -498,6 +514,7 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
     int errorCount = 0;
     int totalCandidates = 0;
     int totalClips = 0;
+    int totalFaint = 0;
     double scannedSeconds = 0;
     for (const CliRecordingResult& r : report.results)
     {
@@ -511,6 +528,7 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
         if (r.candidateCount > 0) ++withCandidates;
         totalCandidates += r.candidateCount;
         totalClips += r.clipsSaved;
+        totalFaint += r.faintCount;
     }
 
     QString html;
@@ -521,7 +539,8 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
         << "<h1>Offline Batch Report</h1>"
         << "<p>Generated " << h(report.createdUtc) << " &middot; Watch: <b>" << h(QString::fromLatin1(watchName(report.watch)))
         << "</b> &middot; Mode: <b>" << (report.command == QStringLiteral("tune") ? "Auto-tune only"
-            : (report.scanOnly ? "Scan only (no clips written)" : "Full evidence export"))
+            : report.scanOnly ? "Scan only (no clips written)"
+            : report.capture.recordingClipVideo ? "Full evidence export" : "Full evidence export, without clip videos")
         << "</b></p></header>\n";
 
     if (report.interrupted)
@@ -535,6 +554,7 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
         << "<div>With candidates<strong>" << withCandidates << "</strong></div>"
         << "<div>Total candidates<strong>" << totalCandidates << "</strong></div>"
         << "<div>Clips saved<strong>" << totalClips << "</strong></div>"
+        << (report.faintSearch ? QString("<div>Possible faint flashes<strong>%1</strong></div>").arg(totalFaint) : QString())
         << "<div>Needs manual K<strong>" << manualKCount << "</strong></div>"
         << "<div>Errors<strong>" << errorCount << "</strong></div>"
         << "</div>\n";
@@ -556,6 +576,12 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
         out << "<tr><th>Ignore above</th><td>" << QString::number(report.detection.ignoreAboveShare * 100.0, 'f', 1) << "%"
             << (report.detection.ignoreAboveShare > 0 && report.detection.ignoreMarginPixels > 0
                 ? QString(" + %1 px margin").arg(report.detection.ignoreMarginPixels) : QString()) << "</td></tr>";
+    if (report.faintSearch)
+        out << "<tr><th>Faint search (experimental)</th><td>On</td></tr>";
+    if (report.pointWidthPixels > 0)
+        out << "<tr><th>Width of a point of light</th><td>" << report.pointWidthPixels << " px</td></tr>";
+    if (!report.detection.mask.empty())
+        out << "<tr><th>Mask</th><td>" << report.detection.mask.count() << (report.detection.mask.count() == 1 ? " shape" : " shapes") << "</td></tr>";
     if (report.watch == Watch::MoonShadows)
         out << "<tr><th>Lunar edge artifacts</th><td>" << (report.detection.filterLunarArtifacts ? "Discard" : "Keep and label")
             << "</td></tr><tr><th>Large darkening</th><td>" << report.detection.darkeningShare * 100 << "%</td></tr>";
@@ -649,6 +675,7 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
             << "<tr><th>Clips saved</th><td>" << r.clipsSaved << "</td></tr>";
         if (r.clipsNotSaved)
             out << "<tr><th>Clips not saved</th><td class='warn'>" << r.clipsNotSaved << "</td></tr>";
+        out << faintRowHtml(report, r, {});
         out << "</table>";
         if (!r.error.isEmpty()) out << "<p class='warn'>" << h(r.error) << "</p>";
         if (!r.autoTuneNote.isEmpty()) out << "<p>" << h(r.autoTuneNote) << "</p>";
@@ -723,6 +750,7 @@ QJsonObject batchSettingsToJson(const CliBatchReport& report)
         {QStringLiteral("maxPostSeconds"), report.capture.maxPostSeconds},
         {QStringLiteral("memoryMiB"), static_cast<qint64>(report.capture.memoryBytes / (1024 * 1024))},
         {QStringLiteral("diskReserveGiB"), static_cast<qint64>(report.capture.diskReserveBytes / (uint64_t{1024} * 1024 * 1024))},
+        {QStringLiteral("recordingClipVideo"), report.capture.recordingClipVideo},
     };
 
     QJsonObject autoTuneJson{
@@ -748,6 +776,8 @@ QJsonObject batchSettingsToJson(const CliBatchReport& report)
         {QStringLiteral("fallback_fps"), report.fallbackFps},
         {QStringLiteral("keep_empty"), report.keepEmpty},
         {QStringLiteral("lunar_solve_enabled"), report.lunarSolveEnabled},
+        {QStringLiteral("faint_search_enabled"), report.faintSearch},
+        {QStringLiteral("point_width_px"), report.pointWidthPixels},
         {QStringLiteral("detection"), detJson},
         {QStringLiteral("capture"), capJson},
         {QStringLiteral("auto_tune"), autoTuneJson},
@@ -764,6 +794,7 @@ QJsonObject batchReportToJson(const CliBatchReport& report)
     int skippedCount = 0;
     int totalCandidates = 0;
     int totalClipsSaved = 0;
+    int totalFaint = 0;
     QJsonArray recordings;
     for (const CliRecordingResult& r : report.results)
     {
@@ -773,6 +804,7 @@ QJsonObject batchReportToJson(const CliBatchReport& report)
         else if (r.status == QStringLiteral("skipped")) ++skippedCount;
         totalCandidates += r.candidateCount;
         totalClipsSaved += r.clipsSaved;
+        totalFaint += r.faintCount;
         recordings.append(recordingToJson(r));
     }
 
@@ -791,6 +823,7 @@ QJsonObject batchReportToJson(const CliBatchReport& report)
         {QStringLiteral("skipped"), skippedCount},
         {QStringLiteral("candidates"), totalCandidates},
         {QStringLiteral("clips_saved"), totalClipsSaved},
+        {QStringLiteral("faint_finds"), totalFaint},
     });
     json.insert(QStringLiteral("recordings"), recordings);
     return json;

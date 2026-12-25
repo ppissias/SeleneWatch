@@ -22,10 +22,18 @@
 #include <thread>
 
 class LocalLunarSolver;
+class QDir;
 
 // A trigger as the clip's group sees it (Feature-46): the fields event.txt
 // records, from which the nightly report groups the clip again.
 [[nodiscard]] TriggerPoint triggerPointOf(const ClipTrigger& trigger);
+
+// Feature-106: the clip gets no event.ser, because the observer does not want a
+// copy (CaptureSettings::recordingClipVideo) and every frame is in the recording
+// that was played, under its own number. Never true for a camera's clip, for a
+// looped recording or with a test flash injected. Only keep meteors needs the
+// video to check a clip, so its clips keep theirs.
+[[nodiscard]] bool videoLeftInRecording(const EventClip& clip);
 
 // What became of one clip handed to the writer.
 //
@@ -223,6 +231,9 @@ private:
 
     QString writeClip(EventClip& clip, QString& error, QString& group, QString& groupFacts,
         const LockedLunarSolve* lockedSolve = nullptr);
+    // Writer thread. Writes the clip's frames to event.ser. undatedAnchor times
+    // the frames of a recording without dates.
+    bool writeVideo(const EventClip& clip, const QDir& folder, std::chrono::system_clock::time_point undatedAnchor, QString& error);
     OverviewRequest overviewRequest(const EventClip& clip) const;
     // Writer thread. Saves the clip's overview (Feature-12) in its folder and
     // returns its metadata line, or why it was not written. Gives the clip's

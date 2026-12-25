@@ -167,7 +167,7 @@ const std::vector<StartupTip>& allStartupTips()
             "last nightly report</b>). It groups events by measurement (<b>brief</b>, <b>moving</b>, <b>wide</b>, "
             "<b>other</b>), merges multi-clip crossings, plays animated preview GIFs inline, opens the raw "
             "<code>event.ser</code> directly in your SER player or in SeleneWatch's viewer (stretch, zoom, crop, "
-            "animated GIF, and uncompressed AVI export), and has <b>Open in SeleneWatch</b> beside <b>Open SER</b>.",
+            "animated GIF, and unprocessed SER or uncompressed AVI export), and has <b>Open in SeleneWatch</b> beside <b>Open SER</b>.",
             kSectionReport
         },
         {

@@ -41,6 +41,9 @@ struct StreamInfo
     // How a recording is played: the whole file, or a loop and over which
     // frames. Empty for a live source.
     std::string playback;
+    // Played in a loop: the frames of later laps have numbers of their own, not
+    // those of the file.
+    bool looped{false};
     // Camera readbacks. Empty when unavailable; packing distinguishes sensor
     // ADC depth from the conservative delivered-word interpretation.
     std::string serial, sdkVersion, offset, binning, roi, sensorBits, sampleLayout;

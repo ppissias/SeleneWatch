@@ -361,7 +361,7 @@ What you set in the **Display** window (**Tools → Display** or **View → Disp
 
 - **Display:** **Linear** shows the full range; **Black / white levels** stretches between two values you set; **Auto-stretch** chooses them from the image. **Invert brightness** and **Show Bayer colour** are for viewing only ([Annex A](#annex-a-how-colour-cameras-are-handled)).
 - **The histogram** (**Histogram** on the preview bar, or **View → Histogram**) shows the camera's values before any stretch, with the share of pixels at zero and at the top of the range, where detail is lost. It starts at a compact height at the bottom of the right sidebar and remembers whatever height you resize it to for each mode.
-- **Capture & storage** (**Settings → Capture & storage…**) sets clip timing (**Pre-event history**, **Quiet tail**, **Maximum after trigger**), **RAM ceiling**, and **Disk reserve**, which take effect at the next Start.
+- **Capture & storage** (**Settings → Capture & storage…**) sets clip timing (**Pre-event history**, **Quiet tail**, **Maximum after trigger**), **RAM ceiling**, and **Disk reserve**, which take effect at the next Start. **Save the video of clips from recordings** (on) matters only when you play a recording: see [evidence without videos](#evidence-without-videos).
 
 The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) suggests exposure, gain and histogram levels for each kind of observing.
 
@@ -946,6 +946,12 @@ The search leaves out what cannot be a flash:
 
 Spots that come back at the same place are folded away at the end of the list.
 
+**In a batch scan,** the same box is in **Results → Batch scan recordings…**, on the **Detection** tab. It needs **Save clips and evidence**. Each recording's report has the list, and the batch report counts the finds.
+
+**Set the width of a point of light if you know it.** The search needs to know how sharp a real flash can be. Without a width it assumes 5.5 px. With a sharper picture it then leaves out real flashes as too sharp. For a watch, use [Measure → Seeing](#seeing). For a batch scan, enter **Width of a point of light**. In one minute of a simulated recording with flashes about 3.3 px wide, the search listed 32 of 59 flashes with the assumed width, and 56 with the right one.
+
+A [mask](#masking-sensor-defects) is left out of this search too.
+
 **Expect false finds.** One telescope alone cannot tell a faint flash from noise. A find becomes interesting when a second telescope saw light at the same second and at the same place on the Moon.
 
 The search needs a mono camera. It works beside the camera with low priority: if the computer is too busy, it skips frames, and the report says how many. If you have measured how wide a point of light is tonight ([Seeing](#seeing)), it looks for spots of that width. Otherwise it assumes 5.5 pixels.
@@ -1477,7 +1483,9 @@ Light from the Moon passes through moving air and the telescope, so a point of l
 - **Playback:** **▶ Play** / **⏸ Pause**, step one frame with **◀** and **▶**, and **Loop selected frames** to repeat the Start–End range while playing. Click or drag on the timeline bar to seek. The timeline's two handles drag the export range; **Start frame** and **End frame** show it as frame numbers counting from 1, and **Set start** / **Set end** move the nearer end to the frame shown.
 - **Zoom and pan:** use the mouse wheel to zoom and drag to move the picture, or click **Fit**, **100%**, **200%** or **400%**. At 100%, one recording pixel is one screen pixel.
 - **Stretch & brightness:** **Auto stretch black/white** picks levels from the first frame's 0.1–99.9% range; untick it to set **Black level** and **White level** yourself. **Stretch curve** chooses **Gamma** (with **Gamma**) or **Asinh (colour-preserving)** (with **Asinh stretch**). Higher asinh values lift faint detail smoothly without washing out colour.
-- **Animated GIF:** tick **Draw GIF crop** and drag a rectangle on the preview, or leave it uncropped. The crop keeps the rectangle's size on screen at the zoom at which you drew it (at 200%, a 40-pixel crop becomes 80 pixels wide); the readout shows the crop and GIF sizes and warns if you drew it below 100% or changed the zoom afterwards. **Clear** removes the crop. Choose **GIF frame rate** and click **Export GIF…**; the Save dialog suggests a `*_clip.gif` file beside the recording, and you choose the final path. The GIF uses the selected Start–End frames, the current stretch and the crop. An uncropped GIF is limited to 800 pixels wide.
+- **Crop for GIF and SER:** tick **Draw crop** and drag a rectangle on the preview, or leave it uncropped. **Clear** removes the crop.
+- **Animated GIF:** the GIF keeps the rectangle's size on screen at the zoom at which you drew it (at 200%, a 40-pixel crop becomes 80 pixels wide); the readout shows the crop and GIF sizes and warns if you drew it below 100% or changed the zoom afterwards. Choose **GIF frame rate** and click **Export GIF…**; the Save dialog suggests a `*_clip.gif` file beside the recording, and you choose the final path. The GIF uses the selected Start–End frames, the current stretch and the crop. An uncropped GIF is limited to 800 pixels wide.
+- **Unprocessed SER:** click **Export SER…** to copy the crop of the selected Start–End frames to a new, smaller SER file. It has the recording's own pixel values, at their own size, and the time of each frame. The stretch and the zoom are not used. The Save dialog suggests a `*_part.ser` file beside the recording. The line above the button says how large the area and the file will be. With a raw colour recording, the area grows to whole 2 × 2 cells of the camera's colour grid, so that the colours stay right. The copy says nothing about where it was cut from, so keep the original.
 - **Uncompressed AVI:** some programs, including several that look for lunar impact flashes, read AVI and not SER. Click **Export AVI…** to copy the selected Start–End frames to one AVI file at full size. The Save dialog suggests a `*_export.avi` file beside the recording. The crop, **Gamma** and **Asinh** are not used. The line above the button says what happens to the pixels, how many frames there are and about how large the file will be. You can cancel while it is being written.
 
   | Control | Starts at | What it does |
@@ -1531,7 +1539,7 @@ Light from the Moon passes through moving air and the telescope, so a point of l
 
 | File | What it is |
 | --- | --- |
-| `event.ser` | The frames as the camera delivered them, untouched, each with its time. This is the evidence. |
+| `event.ser` | The frames as the camera delivered them, untouched, each with its time. This is the evidence. Missing only when you chose [evidence without videos](#evidence-without-videos) for a recording. |
 | `event.txt` | Everything known about the clip: the camera and its settings, the site and instrument, the clock check, each trigger and its measurements (for a flash, what the frames show at its place and the mark that follows), the patches the detector passed on each frame and which of them it followed from one frame to the next (`patch:` lines), the mask, guiding, each frame's time and any gap, whether it holds a test signal, `collab_origin:` when promoted from a collaborative recovery check, and its group. |
 | `00_overview.png` | The overview picture: what changed and where, the frames around it, and what was measured. The row of crops follows the light the detector followed from the strongest trigger. For viewing only. |
 | `01_baseline.png`, `02_event_peak.png`, `03_diff_annotated.png` | The frame before, the strongest frame, and the difference. For viewing only. |
@@ -1662,20 +1670,34 @@ If you prefer a graphical workflow over typing command-line flags, open **Result
 
 *The **Detection** tab configured for **Shadows / crossings** with per-recording **Auto-tune K**, **K ceiling**, **Use configured K for recordings too short to auto-tune**, **Stabilize detection**, and **Filter out lunar edge artifacts**.*
 
+![The Detection tab for Flashes with the list of possible faint flashes switched on](docs/images/manual-batch-flashes.png)
+
+*The **Detection** tab for **Flashes**, with **List possible faint flashes in the report (experimental)** on and a **Width of a point of light** of 3.3 px.*
+
 | Tab | What you configure |
 | --- | --- |
 | **Recordings** | Choose a root folder and click **List recordings** to discover `.ser` and `.avi` files recursively (grouped by folder with format, bit depth, duration, resolution, and frame count), then uncheck any folders or files to skip. |
-| **Detection** | Choose **Flashes** or **Shadows / crossings**, adjust **Sensitivity K**, enable **Auto-tune K for each recording** (with tuning window, optional **K ceiling**, and short-recording fallback), patch size/shape limits, one- or two-frame confirmation, stabilization, background learning, and watch-specific filters (**Ignore background brighter than** for Flashes; **Large-darkening frame share** and **Filter out lunar edge artifacts** for Shadows / crossings). |
-| **Output** | Choose the batch output folder, tick **Resume an interrupted batch in this folder** when continuing a stopped run, toggle **Save clips and evidence** (leave off for a fast scan-only sweep with reports and counts only), toggle **Open report when finished**, and set clip timing, offline lunar plate solving on flash worksheets, RAM ceiling, disk reserve, and fallback FPS. |
+| **Detection** | Choose **Flashes** or **Shadows / crossings**, adjust **Sensitivity K**, enable **Auto-tune K for each recording** (with tuning window, optional **K ceiling**, and short-recording fallback), patch size/shape limits, one- or two-frame confirmation, stabilization, background learning, a **Mask**, and watch-specific filters (**Ignore background brighter than**, **List possible faint flashes in the report (experimental)** and **Width of a point of light** for Flashes; **Large-darkening frame share** and **Filter out lunar edge artifacts** for Shadows / crossings). |
+| **Output** | Choose the batch output folder, tick **Resume an interrupted batch in this folder** when continuing a stopped run, toggle **Save clips and evidence** (leave off for a fast scan-only sweep with reports and counts only), untick **Save the video of each clip (SER)** to save disk space, toggle **Open report when finished**, and set clip timing, offline lunar plate solving on flash worksheets, RAM ceiling, disk reserve, and fallback FPS. |
 
 Step by step:
 
 1. Open **Results → Batch scan recordings…**. In **Recordings**, choose a root directory and select **List recordings**. SeleneWatch searches subfolders and groups the files by folder. The list shows the container, pixel format, bit depth, duration, resolution and frame count. Unreadable files show the reader's error.
 2. Clear the check box beside any folder or file you want to skip. The selection starts with every readable file checked. You can scan recordings from several folders in one batch.
-3. In **Detection**, choose **Flashes** or **Shadows / crossings**. Start with that watch's standard settings or adjust sensitivity K, patch size and shape, one- or two-frame confirmation, stabilization, background learning and minimum noise. Flashes has a brightness ceiling. Shadows / crossings has the large-darkening share and the lunar edge-artifact filter. **Auto-tune K for each recording** measures K before scanning from the start. The tuning window starts at 15 seconds. Enable a K ceiling to let the tuner try more values. **Use configured K for recordings too short to auto-tune** lets a short recording use the sensitivity you entered. The background learning setting applies to those recordings too.
+3. In **Detection**, choose **Flashes** or **Shadows / crossings**. Start with that watch's standard settings or adjust sensitivity K, patch size and shape, one- or two-frame confirmation, stabilization, background learning and minimum noise. Flashes has a brightness ceiling. Shadows / crossings has the large-darkening share and the lunar edge-artifact filter. **Auto-tune K for each recording** measures K before scanning from the start. The tuning window starts at 15 seconds. Enable a K ceiling to let the tuner try more values. **Use configured K for recordings too short to auto-tune** lets a short recording use the sensitivity you entered. The background learning setting applies to those recordings too. **Mask** leaves out part of the picture, such as a clock written into it. Type the shapes, or play the recording in the main window, draw the mask there, and click **Use drawn mask**. The mask is the same for every selected recording.
 4. In **Output**, choose where the reports go. The default is a new batch folder under your SeleneWatch output folder. **Save clips and evidence** also writes lossless clips and individual evidence reports. With it off, the batch writes results and candidate counts only. You can set the fallback frame rate for files without time information, the RAM ceiling, and the clip timing and disk reserve for evidence. Flashes can also run the offline lunar solver on saved worksheets. If you change the fallback rate, list the recordings again to refresh their durations.
 5. Select **Start batch scan**. The window shows progress as each recording finishes. **Open batch report** shows the overall counts, settings, **Open in SeleneWatch** (for SER recordings), **Open SER** / **Open AVI** and **Show in folder** links for each source recording, and a link for every recording with a result. **Stop after this recording** finishes the current file and writes a partial report. To continue, list the same files, choose the original selections and settings, select the same output folder and check **Resume an interrupted batch in this folder**.
 6. After a batch finishes, the **Recordings** table shows each file's result in its **Status** column. Use **All**, **None**, **With candidates**, or **Needs manual K / errors** below the list to re-select a subset—for example, run a fast scan-only sweep first, click **With candidates**, enable **Reuse each recording's K from the last scan** (on **Detection**) and **Save clips and evidence** (on **Output**), and select **Start batch scan** again. When using the default output folder, SeleneWatch automatically opens a fresh timestamped batch folder so earlier results stay intact; if you chose a custom folder, click **New folder** beside **Browse…**.
+
+### Evidence without videos
+
+When a recording has many events, the clips can take more space than the recording itself. Untick **Save the video of each clip (SER)** (**Output** tab), or use `--no-clip-video`. For a recording you play in the main window, untick **Save the video of clips from recordings** in **Settings → Capture & storage…**.
+
+Each clip then keeps everything else: its report, pictures, light curves, measurements and place on the Moon. Only `event.ser` is not written. The event page and `event.txt` say which frames of which recording it was, for example *no video saved: frames 480 to 1379*, counting from 0.
+
+**Keep the recording.** It is then the only place that has the frames. If you need the video of one event later, scan the recording again with videos on.
+
+A camera's clips always keep their video, whatever you choose, because its frames are nowhere else. So do clips of a recording played in a loop, and clips with a test flash drawn into them. Fast sky's meteor filter also needs the video, so its clips keep it.
 
 ### Common commands
 
@@ -1740,6 +1762,9 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--stabilize` / `--no-stabilize` | Moon watches only: turn shift stabilization on or off. |
 | `--brightening-share`, `--release-seconds`, `--star-drift` | Sky watches only. |
 | `--mask <text-or-file>` | Any watch: camera pixels left out, as shapes of `x,y` corners separated by spaces, shapes separated by `;` (for example `40,20 46,20 46,26 40,26`). |
+| `--faint-search` | `flashes` in full mode only: also list [possible faint flashes](#possible-faint-flashes-experimental) in each recording's report. |
+| `--point-width <px>` | `flashes` in full mode only: how wide a point of light is in the recording, at half its height, 1 to 50. Used by `--faint-search` (which otherwise assumes 5.5) and by the check for sensor hits. |
+| `--no-clip-video` / `--clip-video` | Full mode: leave out, or save (default), the `.ser` video of each clip. See [Evidence without videos](#evidence-without-videos). |
 | `--auto-tune-k` | Run SeleneWatch's `K` auto-tune on each recording before scanning. |
 | `--filter-lunar-artifacts`, `--keep-lunar-artifacts` | Crossings only. Drop candidates that the edge of the view, the lunar limb or ground moved by the seeing explains, before counting or clip capture, or save and label them. Dropping them is the default. |
 | `--auto-tune-seconds <sec>` | Quiet span to measure after background learning (default: `20` s). |

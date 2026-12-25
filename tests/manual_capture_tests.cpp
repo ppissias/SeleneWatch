@@ -393,6 +393,12 @@ private slots:
             if (!note.contains("candidate")) return QJsonObject{};
             return worksheetFile("flash-1.html");
         };
+        // The worksheet leads to the video only when the clip has one.
+        worksheet();
+        QVERIFY(!read(dir.filePath("flash-1.html")).contains(">Open SER</a>"));
+        QFile video(dir.filePath("event.ser"));
+        QVERIFY(video.open(QIODevice::WriteOnly));
+        video.close();
         const auto data = worksheet();
         const QString htmlText = read(dir.filePath("flash-1.html"));
         QVERIFY(!htmlText.contains("<form"));

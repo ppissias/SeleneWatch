@@ -3,6 +3,7 @@
 
 #include "detection/target_defaults.h"
 #include "recording/metadata_text.h"
+#include "settings/watch_settings.h"
 #include "ui/widgets/control_help.h"
 
 #include <QtCore/QCoreApplication>
@@ -302,6 +303,11 @@ QWidget* BatchScanDialog::detectionPage()
     flashScore_ = number(form, "Minimum flash score", 0.01, 1000000);
     flashScore_->setToolTip("Lower scores admit more small spots and may add false triggers. K still applies.");
     connect(enhanced_, &QCheckBox::toggled, flashScore_, &QWidget::setEnabled);
+    faintSearch_ = option(form, "List possible faint flashes in the report (experimental)");
+    faintSearch_->setObjectName("batchFaintSearch");
+    faintSearch_->setToolTip("Also search the whole picture for spots too faint for the detection above, and list them in the "
+        "evidence report with small pictures. Most are noise until a second telescope confirms one. Needs a mono "
+        "recording and Save clips and evidence on the Output tab.");
     enhancedShadows_ = option(form, "Enhanced shadow detection (experimental)");
     stabilize_ = option(form, "Stabilize detection");
     linkShadowOption(enhancedShadows_, stabilize_);
@@ -329,6 +335,35 @@ QWidget* BatchScanDialog::detectionPage()
     filter_ = option(form, "Filter out lunar edge artifacts");
     filter_->setToolTip("Drop dark patches at the edge of the stabilized view, or that the moving lunar limb or ground "
         "moved by the seeing explains, before they are counted or saved. Turn this off to save and label them for review.");
+    pointWidth_ = number(form, "Width of a point of light", 0, 50);
+    pointWidth_->setObjectName("batchPointWidth");
+    pointWidth_->setDecimals(1);
+    pointWidth_->setSingleStep(0.1);
+    pointWidth_->setSuffix(" px");
+    pointWidth_->setSpecialValueText("Not known");
+    pointWidth_->setToolTip("How wide a flash or a star is in these recordings, at half its height. The search for faint flashes "
+        "leaves out spots that are much sharper, as sensor hits. Without a width it assumes 5.5 px, "
+        "and can leave out real flashes of a sharper picture. The evidence report uses it too.");
+    auto* maskRow = new QHBoxLayout;
+    mask_ = new QLineEdit;
+    mask_->setObjectName("batchMask");
+    mask_->setPlaceholderText("None");
+    mask_->setToolTip("Camera pixels left out, such as a clock written into the picture: shapes of x,y corners separated by "
+        "spaces, shapes separated by ; (for example 8,8 222,8 222,38 8,38). A text file with the shapes works too. "
+        "The mask is the same for every selected recording.");
+    auto* drawnMask = new QPushButton("Use drawn mask");
+    drawnMask->setObjectName("batchUseDrawnMask");
+    drawnMask->setAutoDefault(false);
+    drawnMask->setToolTip("Copy the mask that is set for this watch in the main window (Draw mask in the Detection panel). "
+        "Play the recording there first, so that the mask fits its picture.");
+    maskRow->addWidget(mask_, 1);
+    maskRow->addWidget(drawnMask);
+    form->addRow("Mask", maskRow);
+    connect(drawnMask, &QPushButton::clicked, this, [this] {
+        const DetectionMask drawn = savedDetectionSettings(watch_->currentIndex() == 0 ? Watch::MoonFlashes : Watch::MoonShadows).mask;
+        mask_->setText(QString::fromStdString(drawn.text()));
+        if (drawn.empty()) status_->setText("No mask is set for this watch in the main window.");
+    });
     connect(watch_, &QComboBox::currentIndexChanged, this, &BatchScanDialog::applyWatchDefaults);
     connect(tune_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
     connect(capK_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
@@ -375,6 +410,10 @@ QWidget* BatchScanDialog::outputPage(const QString& outputRoot)
     saveClips_->setObjectName("batchSaveClips");
     saveClips_->setToolTip("Also write a lossless clip and an evidence report for each candidate. Leave off for a "
         "scan-only batch with reports and candidate counts.");
+    clipVideo_ = option(form, "Save the video of each clip (SER)", true);
+    clipVideo_->setObjectName("batchClipVideo");
+    clipVideo_->setToolTip("Off: each clip keeps its report, pictures and measurements but no SER video, and names the frames of "
+        "the recording instead. Saves most of the disk space when a recording has many events. Keep the recording.");
     openReport_ = option(form, "Open report when finished", true);
     openReport_->setObjectName("batchOpenWhenFinished");
     openReport_->setToolTip("Open the batch report in your browser when the batch finishes.");
@@ -476,6 +515,8 @@ void BatchScanDialog::applyWatchDefaults()
     settingsForm_->setRowVisible(enhanced_, flashes);
     settingsForm_->setRowVisible(enhancedShadows_, !flashes);
     settingsForm_->setRowVisible(flashScore_, flashes);
+    settingsForm_->setRowVisible(faintSearch_, flashes);
+    settingsForm_->setRowVisible(pointWidth_, flashes);
     settingsForm_->setRowVisible(brightnessCeiling_, flashes);
     settingsForm_->setRowVisible(ceilingMargin_, flashes);
     settingsForm_->setRowVisible(darkening_, !flashes);
@@ -525,6 +566,9 @@ void BatchScanDialog::updateControls()
     reuseK_->setEnabled(canReuseK);
     for (auto* field : {history_, post_, maxPost_}) field->setEnabled(saveClips_->isChecked());
     reserve_->setEnabled(saveClips_->isChecked());
+    clipVideo_->setEnabled(saveClips_->isChecked());
+    faintSearch_->setEnabled(saveClips_->isChecked());
+    pointWidth_->setEnabled(saveClips_->isChecked());
     lunarSolve_->setEnabled(saveClips_->isChecked() && watch_->currentIndex() == 0);
 }
 
@@ -678,6 +722,7 @@ void BatchScanDialog::applyBatchSummary(const QString& summaryPath)
                 if (row.clipsSaved > 0)
                     parts << QString("%1 %2").arg(row.clipsSaved)
                         .arg(row.clipsSaved == 1 ? QStringLiteral("clip") : QStringLiteral("clips"));
+                if (row.faintCount > 0) parts << QString("%1 possible faint").arg(row.faintCount);
                 if (row.usedK > 0.0)
                     parts << QString("K=%1%2").arg(QString::number(row.usedK, 'g', 6),
                         row.reusedK ? QStringLiteral(" (reused)") : QString());
@@ -735,6 +780,7 @@ QStringList BatchScanDialog::detectionArguments() const
         "--fallback-fps", QString::number(fps_->value()), "--memory-mib", QString::number(memory_->value()),
         oneFrame_->isChecked() ? "--one-frame" : "--two-frame", stabilize_->isChecked() ? "--stabilize" : "--no-stabilize"};
     if (!warmup_->isChecked()) args << "--no-warmup";
+    if (const QString mask = mask_->text().trimmed(); !mask.isEmpty()) args << "--mask" << mask;
     if (flashes && enhanced_->isChecked())
         args << "--enhanced-flashes" << "--min-flash-score" << QString::number(flashScore_->value(), 'f', 2);
     if (flashes)
@@ -757,6 +803,9 @@ QStringList BatchScanDialog::detectionArguments() const
         args << "--history-seconds" << QString::number(history_->value()) << "--post-seconds" << QString::number(post_->value())
              << "--max-post-seconds" << QString::number(maxPost_->value()) << "--disk-reserve-gib" << QString::number(reserve_->value());
         if (!flashes || !lunarSolve_->isChecked()) args << "--no-lunar-solve";
+        if (!clipVideo_->isChecked()) args << "--no-clip-video";
+        if (flashes && faintSearch_->isChecked()) args << "--faint-search";
+        if (flashes && pointWidth_->value() > 0) args << "--point-width" << QString::number(std::max(1.0, pointWidth_->value()));
     }
     else args << "--scan-only";
     return args;

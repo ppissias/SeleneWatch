@@ -72,6 +72,8 @@ These rules protect the scientific value of what SeleneWatch records. Every feat
 
 **Feature-80 decision, 15 December 2026.** The observer may explicitly opt into automatic retention decisions for new Fast sky clips. Evidence rules 5 and 7 still require uninterrupted capture, a complete candidate journal and immutable clip contents. After the writer closes a complete clip and records its outcome, a separate worker can commit a review in `meteor.txt` and then remove only that clip's `event.ser` on a confident rejection. This is a whole-file retention decision. No pixels, frame times, gaps, trigger entries or existing metadata are rewritten. Keep previews and the decision for audit. Preserve uncertain cases, manual saves, test signals and continuous recordings. No offline replay removes evidence.
 
+**Feature-106 decision, 25 December 2026.** For a recording that is played or batch scanned, the observer may choose that clips are saved without `event.ser`. The recording already holds those frames unchanged, so it stays the original evidence, and the clip's `event.txt` names the recording and the first and last frame. This is never applied to a live camera, to a recording played in a loop, or to frames that a test signal changed: those clips always keep their frames. Clips have their video unless the observer turns it off. The detector's journal and every measurement stay the same, and nothing that was already saved is removed.
+
 ## 5. Time Model
 
 A candidate impact flash is only useful if its time can be compared with someone else's. Timing therefore needs a written meaning, not just a number.

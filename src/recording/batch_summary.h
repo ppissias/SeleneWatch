@@ -55,6 +55,7 @@ struct BatchSummaryRow
     bool reusedK{false};
     QString autoTuneNote;
     QString error;
+    int faintCount{0};
 };
 
 // Reads reusable K rows from a batch_summary.json or dialog-written K list.

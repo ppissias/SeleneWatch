@@ -381,6 +381,8 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
         session.setFlashSolveEnabled(!opts.noLunarSolve);
         if (sharedSolver) session.setLocalLunarSolver(sharedSolver);
         if (!autoTuneLogText.isEmpty()) session.logAutoTune(autoTuneLogText);
+        session.setFaintSearch(opts.faintSearch);
+        if (opts.pointWidthPixels) session.setPointWidth({*opts.pointWidthPixels, "typed", "given for the batch scan"});
     }
 
     auto source = std::make_unique<RecordingSource>(std::filesystem::path(rec.absolutePath.toStdWString()), reader);
@@ -409,12 +411,16 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
     {
         session.waitForFlashSolves();
         session.waitForWriterIdle();
+        const FaintFlashWatch::Status faint = session.faintSearchStatus();
+        result.faintCount = static_cast<int>(faint.possible);
+        result.faintNote = faint.problem;
     }
 
     const QString watchFolder = session.lastWatchFolder();
     if (!opts.scanOnly && !watchFolder.isEmpty())
     {
-        const bool emptyRun = result.candidateCount == 0 && result.clipsSaved == 0 && result.clipsNotSaved == 0;
+        const bool emptyRun = result.candidateCount == 0 && result.clipsSaved == 0 && result.clipsNotSaved == 0
+            && result.faintCount == 0;
         if (emptyRun && !opts.keepEmpty && sourceError.isEmpty() && writerErrors.isEmpty() && reportError.isEmpty())
         {
             QDir(watchFolder).removeRecursively();
@@ -705,6 +711,8 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     batch.keepEmpty = !opts.scanOnly && !isTuneCommand && opts.keepEmpty;
     batch.lunarSolveEnabled = !opts.scanOnly && !isTuneCommand && !opts.noLunarSolve
         && watchTarget(opts.watch) == Target::Moon;
+    batch.faintSearch = opts.faintSearch;
+    batch.pointWidthPixels = opts.pointWidthPixels.value_or(0);
     batch.autoTuneK = opts.autoTuneK;
     batch.shortRecordingFallback = opts.shortRecordingFallback;
     batch.autoTuneSeconds = opts.autoTuneSeconds;
@@ -858,6 +866,8 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
                 if (result.reusedK) progress << "  (reused K)";
                 else if (result.usedFallbackK) progress << "  (short recording, configured K)";
                 if (!opts.scanOnly) progress << "  clips=" << result.clipsSaved;
+                if (opts.faintSearch) progress << "  faint=" << result.faintCount;
+                if (!result.faintNote.isEmpty()) progress << "  (" << result.faintNote << ")";
                 progress << "  (" << QString::number(result.elapsedSeconds, 'f', 2) << " s)\n";
             }
         }
@@ -888,6 +898,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     int errorCount = 0;
     int totalCandidates = 0;
     int totalClips = 0;
+    int totalFaint = 0;
     for (const CliRecordingResult& r : batch.results)
     {
         if (r.status == QStringLiteral("ok")) ++okCount;
@@ -895,6 +906,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
         else if (r.status == QStringLiteral("error")) ++errorCount;
         totalCandidates += r.candidateCount;
         totalClips += r.clipsSaved;
+        totalFaint += r.faintCount;
     }
 
     if (opts.jsonStdout)
@@ -907,6 +919,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
             << okCount << " ok, "
             << totalCandidates << " candidate(s)";
         if (!isTuneCommand && !opts.scanOnly) out << ", " << totalClips << " clip(s) saved";
+        if (opts.faintSearch) out << ", " << totalFaint << " possible faint flash(es)";
         if (manualKCount > 0) out << ", " << manualKCount << " needs_manual_k";
         if (errorCount > 0) out << ", " << errorCount << " error(s)";
         out << ".\n";

@@ -1,5 +1,6 @@
 #include "ui/capture_storage_dialog.h"
 
+#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QFormLayout>
@@ -50,6 +51,13 @@ CaptureStorageDialog::CaptureStorageDialog(QWidget* parent)
     clipForm->addRow("Pre-event history", history_);
     clipForm->addRow("Quiet tail", post_);
     clipForm->addRow("Maximum after trigger", maxPost_);
+
+    recordingVideo_ = new QCheckBox("Save the video of clips from recordings", clipBox);
+    recordingVideo_->setObjectName("recordingClipVideo");
+    recordingVideo_->setChecked(true);
+    recordingVideo_->setToolTip("For playing back a recording. Off: each clip keeps its report, pictures and measurements but no "
+        "SER video, and names the frames of the recording instead, so keep the recording. The clips of a camera always have their video.");
+    clipForm->addRow(recordingVideo_);
     root->addWidget(clipBox);
 
     auto* storageBox = new QGroupBox("Memory & disk (next Start)", this);
@@ -105,6 +113,7 @@ CaptureStorageDialog::CaptureStorageDialog(QWidget* parent)
     connect(history_, &QDoubleSpinBox::valueChanged, this, [this] { if (!updating_) emit settingsChanged(); });
     connect(memory_, &QSpinBox::valueChanged, this, [this] { if (!updating_) emit settingsChanged(); });
     connect(reserve_, &QDoubleSpinBox::valueChanged, this, [this] { if (!updating_) emit settingsChanged(); });
+    connect(recordingVideo_, &QCheckBox::toggled, this, [this] { if (!updating_) emit settingsChanged(); });
 
     setCaptureSettings({});
 }
@@ -113,7 +122,7 @@ CaptureSettings CaptureStorageDialog::captureSettings() const
 {
     return {history_->value(), post_->value(), maxPost_->value(),
         static_cast<size_t>(memory_->value()) * 1024 * 1024,
-        target_, static_cast<uint64_t>(reserve_->value()) * 1024 * 1024 * 1024};
+        target_, static_cast<uint64_t>(reserve_->value()) * 1024 * 1024 * 1024, recordingVideo_->isChecked()};
 }
 
 int CaptureStorageDialog::syntheticFormat() const
@@ -130,6 +139,7 @@ void CaptureStorageDialog::setCaptureSettings(CaptureSettings value)
     post_->setValue(value.postSeconds);
     memory_->setValue(static_cast<int>(value.memoryBytes / (1024 * 1024)));
     reserve_->setValue(static_cast<double>(value.diskReserveBytes / (uint64_t{1024} * 1024 * 1024)));
+    recordingVideo_->setChecked(value.recordingClipVideo);
     target_ = value.target;
     updating_ = false;
 }
@@ -137,7 +147,8 @@ void CaptureStorageDialog::setCaptureSettings(CaptureSettings value)
 void CaptureStorageDialog::setRunning(bool running, bool recording)
 {
     for (auto* widget : {static_cast<QWidget*>(history_), static_cast<QWidget*>(post_),
-            static_cast<QWidget*>(maxPost_), static_cast<QWidget*>(memory_), static_cast<QWidget*>(reserve_)})
+            static_cast<QWidget*>(maxPost_), static_cast<QWidget*>(memory_), static_cast<QWidget*>(reserve_),
+            static_cast<QWidget*>(recordingVideo_)})
         widget->setEnabled(!running);
     format_->setEnabled(!running && !recording);
 }

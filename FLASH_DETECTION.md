@@ -113,7 +113,7 @@ In the report, **Enhanced** means that only this check found the flash. **Standa
 
 1. **Work on a smaller picture.** The search halves the picture in both directions, so it is fast enough to run beside the camera.
 2. **Learn what is normal,** as standard detection does. It needs 40 frames to start.
-3. **Add up the light around every place,** giving most weight to the middle of a spot. It uses the width of a star-like point tonight if you have [measured the seeing](MANUAL.md#seeing), and otherwise 5.5 pixels.
+3. **Add up the light around every place,** giving most weight to the middle of a spot. It uses the width of a star-like point tonight if you have [measured the seeing](MANUAL.md#seeing), and otherwise 5.5 pixels. If your picture is much sharper than that, set the width: otherwise real flashes are left out as too sharp.
 4. **Look at one frame, and at three frames together,** for flashes that last longer.
 5. **Keep what scores 8 or more.** Where the brightness changes steeply, such as the edge of the Moon, a spot must stand out more.
 6. **Wait for 40 frames, then judge.** By then the search knows whether the light went away, came back or moved.
@@ -131,7 +131,7 @@ A frame with more than 25 spots at once is not judged at all: that is a cloud or
 
 **Expect false finds.** The search goes so deep that noise sometimes looks like a flash. This is why it gives no alarm and sends nothing to your group. A find becomes interesting when a second telescope has light at the same moment and place.
 
-It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many.
+It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many. With a recording it never skips frames. The masked parts of the picture are not searched.
 
 ## What happens after a trigger
 

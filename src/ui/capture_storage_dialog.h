@@ -6,6 +6,7 @@
 
 #include <QtWidgets/QDialog>
 
+class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QFormLayout;
@@ -38,6 +39,7 @@ private:
     QDoubleSpinBox* history_{nullptr};
     QDoubleSpinBox* post_{nullptr};
     QDoubleSpinBox* maxPost_{nullptr};
+    QCheckBox* recordingVideo_{nullptr};
     QSpinBox* memory_{nullptr};
     QDoubleSpinBox* reserve_{nullptr};
     QFormLayout* storageForm_{nullptr};

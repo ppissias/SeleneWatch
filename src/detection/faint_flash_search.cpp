@@ -98,6 +98,20 @@ void FaintFlashSearch::restart()
     open_.clear();
 }
 
+void FaintFlashSearch::resize(const Frame& frame)
+{
+    width_ = frame.width / 2;
+    height_ = frame.height / 2;
+    masked_.assign(static_cast<size_t>(width_) * static_cast<size_t>(height_), 0);
+    if (settings_.mask.empty()) return;
+    std::vector<uint8_t> sensor(static_cast<size_t>(frame.width) * static_cast<size_t>(frame.height));
+    settings_.mask.fill(frame.width, frame.height, sensor.data());
+    for (int y = 0; y < 2 * height_; ++y)
+        for (int x = 0; x < 2 * width_; ++x)
+            if (sensor[static_cast<size_t>(y) * static_cast<size_t>(frame.width) + static_cast<size_t>(x)])
+                masked_[static_cast<size_t>(y / 2) * static_cast<size_t>(width_) + static_cast<size_t>(x / 2)] = 1;
+}
+
 void FaintFlashSearch::halve(const Frame& frame)
 {
     const int shift = frameBitShift(frame);
@@ -149,7 +163,7 @@ void FaintFlashSearch::prepare()
         for (int x = 0; x < width_; ++x)
         {
             const size_t i = static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x);
-            if (x < kBorder || y < kBorder || x >= width_ - kBorder || y >= height_ - kBorder) watched_[i] = 0;
+            if (x < kBorder || y < kBorder || x >= width_ - kBorder || y >= height_ - kBorder || masked_[i]) watched_[i] = 0;
             if (mean_[i] <= ceiling) continue;
             // Only the rim of a bright area needs to be grown.
             const bool inside = x > 0 && y > 0 && x + 1 < width_ && y + 1 < height_ && mean_[i - 1] > ceiling && mean_[i + 1] > ceiling
@@ -477,8 +491,7 @@ std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame)
     {
         decided = finish();
         restart();
-        width_ = frame->width / 2;
-        height_ = frame->height / 2;
+        resize(*frame);
     }
     halve(*frame);
     recent_.push_back(frame);

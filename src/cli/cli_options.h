@@ -39,6 +39,8 @@ struct CliOptions
     bool keepEmpty{false};
     bool resume{false};
     bool noLunarSolve{false};
+    bool faintSearch{false}; // Feature-105: list flashes too faint for the detector.
+    std::optional<double> pointWidthPixels; // Feature-105: width of a point of light in the recordings.
     bool noWarmup{false};
     double fallbackFps{30.0};
     bool quiet{false};
@@ -76,6 +78,7 @@ struct CliOptions
     std::optional<double> maxPostSeconds;
     std::optional<int> memoryMiB;
     std::optional<int> diskReserveGiB;
+    std::optional<bool> clipVideo; // Feature-106: event.ser in each clip folder.
 
     // Opt-in K auto-tuning controls (AutoTuneWatch + chooseK).
     bool autoTuneK{false};

@@ -3,6 +3,7 @@
 #include "timelapse/raw_rebuild.h"
 #include "timelapse/clip_avi.h"
 #include "timelapse/clip_gif.h"
+#include "timelapse/clip_ser.h"
 #include "timelapse/fits_io.h"
 #include "timelapse/sky_timelapse.h"
 #include "timelapse/stack_processor.h"
@@ -478,6 +479,9 @@ private slots:
     void aviExportReducesDepthTheSameForEveryFrame();
     void aviExportRangeGapsUndatedAndCancel();
     void aviExportOfARealRecordingIfGiven();
+    void serExportCopiesTheAreaUnchanged_data();
+    void serExportCopiesTheAreaUnchanged();
+    void serExportRefusesAndCancelsCleanly();
     void sharpeningTimesOnARealStackIfGiven();
 };
 
@@ -5667,6 +5671,136 @@ void TimelapseTests::aviExportRangeGapsUndatedAndCancel()
     const QString undated = QString::fromUtf8(fileBytes(result.timesPath));
     QVERIFY(undated.contains("capture UTC unknown"));
     QVERIFY2(undated.contains("\n2,2,,0.1000000,0.1000000,\n"), qPrintable(undated));
+}
+
+// Feature-107: the samples of the area and the frame times are the recording's own.
+void TimelapseTests::serExportCopiesTheAreaUnchanged_data()
+{
+    QTest::addColumn<int>("format");
+    QTest::addColumn<int>("bits");
+    QTest::addColumn<int>("alignment");
+    QTest::addColumn<int>("bayer");
+    QTest::addColumn<QRect>("area");
+    const auto row = [](const char* name, PixelFormat format, int bits, BitAlignment alignment, BayerPattern bayer, QRect area) {
+        QTest::newRow(name) << int(format) << bits << int(alignment) << int(bayer) << area;
+    };
+    row("mono 8", PixelFormat::Mono8, 8, BitAlignment::Low, BayerPattern::None, QRect(5, 3, 7, 6));
+    row("mono 12 high", PixelFormat::Mono16, 12, BitAlignment::High, BayerPattern::None, QRect(5, 3, 7, 6));
+    row("mono 12 low", PixelFormat::Mono16, 12, BitAlignment::Low, BayerPattern::None, QRect(5, 3, 7, 6));
+    row("rgb", PixelFormat::RGB888, 8, BitAlignment::Low, BayerPattern::None, QRect(5, 3, 7, 6));
+    // Grown to whole colour cells, so that the pattern in the header stays right.
+    row("raw colour", PixelFormat::Mono8, 8, BitAlignment::Low, BayerPattern::GRBG, QRect(4, 2, 8, 8));
+}
+
+void TimelapseTests::serExportCopiesTheAreaUnchanged()
+{
+    QFETCH(int, format);
+    QFETCH(int, bits);
+    QFETCH(int, alignment);
+    QFETCH(int, bayer);
+    QFETCH(QRect, area);
+    Frame layout;
+    layout.width = 24;
+    layout.height = 16;
+    layout.format = static_cast<PixelFormat>(format);
+    layout.significantBits = bits;
+    layout.alignment = static_cast<BitAlignment>(alignment);
+    layout.bayer = static_cast<BayerPattern>(bayer);
+    const auto fill = [&](Frame& f, int index) {
+        if (f.format != PixelFormat::Mono16)
+        {
+            for (size_t i = 0; i < f.data.size(); ++i) f.data[i] = static_cast<uint8_t>(i * 7 + static_cast<size_t>(index) * 31);
+            return;
+        }
+        for (size_t i = 0; i < f.data.size() / 2; ++i)
+        {
+            const auto code = static_cast<uint16_t>(((i * 131 + static_cast<size_t>(index) * 977) & 0xfff) << (alignment == int(BitAlignment::High) ? 4 : 0));
+            f.data[2 * i] = static_cast<uint8_t>(code & 0xff);
+            f.data[2 * i + 1] = static_cast<uint8_t>(code >> 8);
+        }
+    };
+    QTemporaryDir tmp;
+    const QString ser = tmp.filePath("clip.ser"), copy = tmp.filePath("clip_part.ser");
+    writeAviTestSer(ser, layout, 8, fill, 4);
+    const QByteArray before = fileBytes(ser);
+    ClipSerExportOptions options;
+    options.startFrame = 2;
+    options.endFrame = 5;
+    options.crop = QRect(5, 3, 7, 6);
+    ClipSerExportResult result;
+    QVERIFY2(exportSerClipSer(ser, copy, options, result), qPrintable(result.error));
+    QCOMPARE(result.area, area);
+    QCOMPARE(result.frames, 4);
+    QVERIFY(!result.nominalTimes);
+    QCOMPARE(fileBytes(ser), before);
+    QCOMPARE(static_cast<uint64_t>(QFileInfo(copy).size()), clipSerBytes(layout, area, 4));
+
+    SerReader source, part;
+    std::string error;
+    QVERIFY2(source.open(std::filesystem::path(ser.toStdWString()), 30.0, error), error.c_str());
+    QVERIFY2(part.open(std::filesystem::path(copy.toStdWString()), 30.0, error), error.c_str());
+    QCOMPARE(part.frameCount(), 4);
+    QVERIFY(part.hasFrameTimes() && part.hasAbsoluteTime());
+    QCOMPARE(part.instrument(), source.instrument());
+    Frame from, to;
+    from.data.resize(source.frameBytes());
+    to.data.resize(part.frameBytes());
+    const auto pixel = static_cast<size_t>(bytesPerPixel(layout.format));
+    for (int f = 0; f < 4; ++f)
+    {
+        QVERIFY2(source.readFrame(f + 2, from, error) && part.readFrame(f, to, error), error.c_str());
+        QCOMPARE(part.frameTime(f), source.frameTime(f + 2));
+        QCOMPARE(QSize(to.width, to.height), area.size());
+        QCOMPARE(to.significantBits, from.significantBits);
+        QCOMPARE(to.alignment, from.alignment);
+        QCOMPARE(to.bayer, from.bayer);
+        for (int y = 0; y < to.height; ++y)
+        {
+            const size_t row = static_cast<size_t>(to.width) * pixel;
+            const auto* expected = from.data.data() + (static_cast<size_t>(area.y() + y) * static_cast<size_t>(from.width) + static_cast<size_t>(area.x())) * pixel;
+            QVERIFY(std::equal(expected, expected + row, to.data.data() + static_cast<size_t>(y) * row));
+        }
+    }
+}
+
+void TimelapseTests::serExportRefusesAndCancelsCleanly()
+{
+    QTemporaryDir tmp;
+    const QString ser = tmp.filePath("clip.ser"), copy = tmp.filePath("clip_part.ser");
+    Frame layout;
+    layout.width = 24;
+    layout.height = 16;
+    layout.significantBits = 8;
+    const auto fill = [](Frame& f, int index) { std::fill(f.data.begin(), f.data.end(), static_cast<uint8_t>(index)); };
+    writeAviTestSer(ser, layout, 6, fill, -1, false);
+    const QByteArray before = fileBytes(ser);
+    ClipSerExportResult result;
+    // The whole recording without a crop. Its times stay relative to an unknown start.
+    QVERIFY2(exportSerClipSer(ser, copy, {}, result), qPrintable(result.error));
+    QCOMPARE(result.area, QRect(0, 0, 24, 16));
+    SerReader part;
+    std::string error;
+    QVERIFY2(part.open(std::filesystem::path(copy.toStdWString()), 30.0, error), error.c_str());
+    QVERIFY(part.hasFrameTimes() && !part.hasAbsoluteTime());
+    QCOMPARE(part.frameTime(5) - part.frameTime(0), std::chrono::system_clock::duration(std::chrono::milliseconds{500}));
+    part = SerReader(); // Closes the file.
+
+    const QByteArray kept = fileBytes(copy);
+    std::atomic<bool> cancel{false};
+    QVERIFY(!exportSerClipSer(ser, copy, {}, result, [&](int done, int) { if (done == 3) cancel = true; }, &cancel));
+    QVERIFY(result.cancelled);
+    QCOMPARE(fileBytes(copy), kept);
+    ClipSerExportOptions outside;
+    outside.endFrame = 6;
+    QVERIFY(!exportSerClipSer(ser, tmp.filePath("none.ser"), outside, result));
+    outside = {};
+    outside.crop = QRect(30, 30, 5, 5);
+    QVERIFY(!exportSerClipSer(ser, tmp.filePath("none.ser"), outside, result));
+    QVERIFY(!exportSerClipSer(ser, tmp.filePath("none.avi"), {}, result));
+    // Never over the recording itself, however its name is written.
+    QVERIFY(!exportSerClipSer(ser, tmp.path() + "/./CLIP.SER", {}, result));
+    QCOMPARE(fileBytes(ser), before);
+    QCOMPARE(QDir(tmp.path()).entryList(QDir::Files).size(), 2);
 }
 
 // Feature-94, opt-in: set SELENEWATCH_AVI_SER to a recording and

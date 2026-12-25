@@ -56,6 +56,10 @@ struct CaptureSettings
     // A clip is not written when it would leave less than this free on the
     // output drive. Zero has no reserve; the window's default is 10 GiB.
     uint64_t diskReserveBytes{0};
+    // Feature-106. Off: a clip from the playback of a recording has no video of
+    // its own, since the recording already holds the frames. A camera's clips
+    // always have theirs.
+    bool recordingClipVideo{true};
     [[nodiscard]] const char* invalidSetting(bool checkPostLimits = true) const
     {
         if (!std::isfinite(historySeconds) || historySeconds < 0 || historySeconds > 600)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/frame.h"
+#include "detection/detection_mask.h"
 
 #include <chrono>
 #include <cstdint>
@@ -44,12 +45,14 @@ struct FaintFlash
 };
 
 // The search's own settings. pointWidthPixels is how wide a point of light is
-// tonight; ignoreAboveShare is the detector's Ignore brighter than.
+// tonight; ignoreAboveShare is the detector's Ignore brighter than, and mask
+// its mask, in sensor pixels.
 struct FaintSearchSettings
 {
     double pointWidthPixels{5.5};
     double minScore{8};
     double ignoreAboveShare{0.15};
+    DetectionMask mask;
 };
 
 // Feature-100: looks in the whole picture for spots with the shape of a
@@ -114,6 +117,8 @@ private:
         double width{0}, height{0}, background{0};
     };
 
+    // Lays out the maps for the frame's size.
+    void resize(const Frame& frame);
     void halve(const Frame& frame);
     void learn(double rate);
     void prepare();
@@ -135,7 +140,7 @@ private:
     int disturbedInARow_{0};
     std::optional<std::chrono::nanoseconds> previousTime_;
     Map half_, mean_, variance_, inverseNoise_, steepness_, score_, work_;
-    std::vector<uint8_t> watched_;
+    std::vector<uint8_t> watched_, masked_;
     std::deque<Map> matched_;     // The last three frames' matched pictures.
     std::deque<FramePtr> recent_; // The last frames, shared, never copied.
     std::deque<Seen> seen_;       // Spots of the last seconds that are no particles.

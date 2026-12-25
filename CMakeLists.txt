@@ -78,7 +78,7 @@ add_library(selenewatch_core STATIC
     src/timelapse/processing_record.cpp
     src/timelapse/stack_processor.cpp
     src/timelapse/moon_size.cpp src/timelapse/timelapse_report.cpp src/timelapse/video_exporter.cpp src/timelapse/timelapse_session.cpp src/timelapse/sky_timelapse.cpp
-    src/timelapse/clip_gif.cpp src/timelapse/clip_avi.cpp
+    src/timelapse/clip_gif.cpp src/timelapse/clip_avi.cpp src/timelapse/clip_ser.cpp
     src/settings/detection_profiles.cpp src/settings/watch_settings.cpp
     src/settings/plate_solve_settings.cpp src/settings/site_settings.cpp
     src/session/processing_monitor.cpp src/session/polar_sequence.cpp

@@ -907,6 +907,10 @@ QStringList recordingFacts(const Assets& assets, const Clip& clip, bool withSpli
     QStringList facts{frames, span, clip.info.value("complete") == "yes" ? "complete" : "partial"};
     const QFileInfo ser(QDir(assets.watchRoot).filePath(clip.path + "/event.ser"));
     if (withSplit && ser.isFile()) facts << "SER " + humanSize(ser.size());
+    // Feature-106: the frames stayed in the recording that was played.
+    if (const QString left = clip.info.value("video_not_saved"); withSplit && !left.isEmpty())
+        facts << QString("no video saved: frames %1 to %2 of %3").arg(field(" " + left, "first_frame"),
+            field(" " + left, "last_frame").remove(';'), QFileInfo(clip.info.value("source")).fileName());
     return facts;
 }
 

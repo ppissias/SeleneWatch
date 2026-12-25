@@ -285,6 +285,14 @@ QString cliUsageText()
         "  --resume, --skip-existing  Reuse completed, unchanged recordings when settings\n"
         "                             match the batch checkpoint. Retry failed recordings.\n"
         "  --fallback-fps <fps>       Nominal FPS when a recording lacks timestamps/rate (default: 30).\n"
+        "  --no-clip-video            In full mode, save the evidence of each clip (report, pictures,\n"
+        "                             measurements) without a .ser copy of its frames. Keep the recording.\n"
+        "  --clip-video               Save the .ser of each clip (default; overrides --use-saved).\n"
+        "  --faint-search             Flashes, full mode: also list flashes too faint for the detector\n"
+        "                             (experimental).\n"
+        "  --point-width <px>         Flashes, full mode: how wide a point of light is in the recording (full\n"
+        "                             width at half height, 1-50). Used by --faint-search and the check for\n"
+        "                             sensor hits. Without it, --faint-search assumes 5.5 px.\n"
         "  --no-lunar-solve           Skip offline NASA lunar plate solving on flash worksheets.\n"
         "  --no-warmup                Disable the initial detector learning period (Feature-52).\n"
         "\n"
@@ -549,6 +557,16 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
             if (!rejectInline()) return false;
             out.resume = true;
         }
+        else if (flag == QStringLiteral("--clip-video") || flag == QStringLiteral("--no-clip-video"))
+        {
+            if (!rejectInline()) return false;
+            out.clipVideo = flag == QStringLiteral("--clip-video");
+        }
+        else if (flag == QStringLiteral("--faint-search"))
+        {
+            if (!rejectInline()) return false;
+            out.faintSearch = true;
+        }
         else if (flag == QStringLiteral("--no-lunar-solve"))
         {
             if (!rejectInline()) return false;
@@ -626,6 +644,17 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
         {
             if (!rejectInline()) return false;
             out.enhancedShadows = flag == "--enhanced-shadows";
+        }
+        else if (flag == "--point-width")
+        {
+            double v = 0;
+            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
+            if (v < 1 || v > 50)
+            {
+                error = "--point-width must be from 1 to 50 pixels.";
+                return false;
+            }
+            out.pointWidthPixels = v;
         }
         else if (flag == "--min-flash-score")
         {
@@ -902,6 +931,21 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
         error = QStringLiteral("--ignore-above is only valid for --watch flashes.");
         return false;
     }
+    if (opts.faintSearch && opts.watch != Watch::MoonFlashes)
+    {
+        error = QStringLiteral("--faint-search is only valid for --watch flashes.");
+        return false;
+    }
+    if (opts.pointWidthPixels && (opts.watch != Watch::MoonFlashes || opts.scanOnly || opts.command != CliCommand::Scan))
+    {
+        error = QStringLiteral("--point-width is for the evidence of flashes. Use it with 'scan --watch flashes' and without --scan-only.");
+        return false;
+    }
+    if (opts.faintSearch && (opts.scanOnly || opts.command != CliCommand::Scan))
+    {
+        error = QStringLiteral("--faint-search writes its list beside the evidence report. Use it with 'scan' and without --scan-only.");
+        return false;
+    }
     if (opts.ignoreMarginPixels && opts.watch != Watch::MoonFlashes)
     {
         error = QStringLiteral("--ignore-margin is only valid for --watch flashes.");
@@ -1008,6 +1052,7 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
     else if (opts.postSeconds && capture.maxPostSeconds < capture.postSeconds) capture.maxPostSeconds = capture.postSeconds;
     if (opts.memoryMiB) capture.memoryBytes = static_cast<size_t>(*opts.memoryMiB) * kMiB;
     if (opts.diskReserveGiB) capture.diskReserveBytes = static_cast<uint64_t>(*opts.diskReserveGiB) * kGiB;
+    if (opts.clipVideo) capture.recordingClipVideo = *opts.clipVideo;
     if (const char* problem = capture.invalidSetting())
     {
         error = QString("Invalid capture settings. %1.").arg(QString::fromLatin1(problem));

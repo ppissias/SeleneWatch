@@ -118,6 +118,7 @@ StreamInfo RecordingSource::describe() const
 
     if (loopSeconds_ > 0.0)
     {
+        info.looped = true;
         if (loopMode_ == LoopMode::ResetEachLap)
         {
             info.playback = std::format("loop over frames 0 to {} of {} (the first {:.3f} s); "

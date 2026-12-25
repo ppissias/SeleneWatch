@@ -24,6 +24,7 @@ class FaintFlashTests : public QObject
 
 private slots:
     void aFaintWideSpotIsFoundWhereItIs();
+    void aMaskedSpotIsLeftOut();
     void aFadingFlashIsOneFind();
     void aFlashThatBeginsTooSharpStillHasItsFrames();
     void aSharpHitIsNotAFlash();
@@ -212,6 +213,21 @@ void FaintFlashTests::aFaintWideSpotIsFoundWhereItIs()
         for (int x = 0; x < FaintFlashSearch::kCropSide; x += 5)
             QCOMPARE(flash.crops[flash.peakCrop].data[static_cast<size_t>(y * FaintFlashSearch::kCropSide + x)],
                 whole->data[static_cast<size_t>((flash.cropY + y) * kWidth + flash.cropX + x)]);
+}
+
+// Feature-105: as in the live detection, nothing under the mask is tested.
+void FaintFlashTests::aMaskedSpotIsLeftOut()
+{
+    const auto two = [](int i, int x, int y) {
+        return i == 80 ? spot(x, y, 201, 143, 15, 5.5) + spot(x, y, 350, 250, 15, 5.5) : 0.0;
+    };
+    FaintFlashSearch all;
+    QCOMPARE(possible(run(all, 140, two)).size(), size_t{2});
+    FaintSearchSettings settings;
+    settings.mask = DetectionMask({DetectionMask::rectangle(180, 125, 41, 41)});
+    FaintFlashSearch masked(settings);
+    const auto found = possible(run(masked, 140, two));
+    QVERIFY2(found.size() == 1 && std::abs(found.front().x - 350) <= 3 && std::abs(found.front().y - 250) <= 3, qPrintable(listed(found)));
 }
 
 void FaintFlashTests::aFadingFlashIsOneFind()

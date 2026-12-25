@@ -53,14 +53,14 @@ inline QString reportBatchOpenLinkHtml(const QString& localPath, const QString& 
 }
 
 constexpr auto reportOpenLinksHint =
-    "<p class='hint'><b>Open in SeleneWatch</b> plays a SER recording inside SeleneWatch with stretch, zoom, a GIF crop "
-    "and frame range, and exports an animated GIF. <b>Open SER</b> and <b>Show in folder</b> go through SeleneWatch, so "
+    "<p class='hint'><b>Open in SeleneWatch</b> plays a SER recording inside SeleneWatch with stretch, zoom, a crop "
+    "and frame range, and exports an animated GIF, an AVI or a part of the SER. <b>Open SER</b> and <b>Show in folder</b> go through SeleneWatch, so "
     "the file opens in its own program instead of being downloaded. The browser asks first. They work on the computer "
     "where SeleneWatch last ran.</p>";
 
 constexpr auto reportBatchOpenLinksHint =
-    "<p class='hint'><b>Open in SeleneWatch</b> plays a SER recording inside SeleneWatch with stretch, zoom, a GIF crop "
-    "and frame range, and exports an animated GIF. <b>Open SER / Open AVI</b> and <b>Show in folder</b> go through "
+    "<p class='hint'><b>Open in SeleneWatch</b> plays a SER recording inside SeleneWatch with stretch, zoom, a crop "
+    "and frame range, and exports an animated GIF, an AVI or a part of the SER. <b>Open SER / Open AVI</b> and <b>Show in folder</b> go through "
     "SeleneWatch, so the recording opens in its own program (such as SER Player) instead of being downloaded. The "
     "browser asks first. They work on the computer where SeleneWatch last ran.</p>";
 

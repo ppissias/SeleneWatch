@@ -191,6 +191,7 @@ bool readBatchSummaryRows(const QString& path, std::map<QString, BatchSummaryRow
             obj.value(QStringLiteral("reused_k")).toBool(false),
             obj.value(QStringLiteral("auto_tune_note")).toString(),
             obj.value(QStringLiteral("error")).toString(),
+            obj.value(QStringLiteral("faint_count")).toInt(0),
         };
     }
     return true;

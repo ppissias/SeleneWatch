@@ -2,10 +2,13 @@
 
 #include "core/frame.h"
 #include "timelapse/clip_avi.h"
+#include "timelapse/clip_ser.h"
 #include "timelapse/timelapse_settings.h"
 
 #include <QtWidgets/QDialog>
 
+#include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -26,10 +29,11 @@ class SerReader;
 // Feature-89: in-app SER recording viewer opened from reports. Plays a SER
 // file with frame stepping and a range timeline, applies black/white levels
 // with Gamma or colour-preserving Asinh stretch, supports wheel zoom and drag
-// panning through PreviewWidget, lets the observer draw a GIF crop at the
+// panning through PreviewWidget, lets the observer draw a crop at the
 // current zoom, and exports the selected frame range to an animated GIF.
-// Feature-94 adds the selected frames as an uncompressed AVI, written by a
-// worker thread while a modal progress dialog shows.
+// Feature-94 adds the selected frames as an uncompressed AVI, and Feature-107
+// the crop of the selected frames as an unprocessed SER. A worker thread writes
+// both while a modal progress dialog shows.
 // The SER file is only read; exports go to the path the observer chooses.
 class ClipViewerDialog final : public QDialog
 {
@@ -51,6 +55,8 @@ public:
     // Exports the current range as an AVI with its CSV of frame times, and
     // returns when it is finished or cancelled. The window stays alive.
     [[nodiscard]] bool exportAviToPath(const QString& outputPath, QString& error);
+    // The same for a SER with the crop of the current range, unprocessed.
+    [[nodiscard]] bool exportSerToPath(const QString& outputPath, QString& error);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -76,7 +82,14 @@ private:
     void clearCrop();
     void chooseGifOutput();
     void chooseAviOutput();
+    void chooseSerOutput();
     void updateAviSummary();
+    void updateSerSummary();
+    // Runs write(progress, cancel) on a worker thread and returns when it is
+    // done. The progress dialog's Cancel sets cancel. kind is "AVI" or "SER".
+    void runExport(const QString& kind,
+        const std::function<void(const std::function<void(int, int)>& progress, const std::atomic<bool>& cancel)>& write);
+    [[nodiscard]] ClipSerExportOptions serOptions() const;
     [[nodiscard]] ClipAviExportOptions aviOptions() const;
     [[nodiscard]] VideoToneSettings currentTone() const;
     [[nodiscard]] QString suggestedGifPath() const;
@@ -141,4 +154,6 @@ private:
     QCheckBox* aviLevels_{nullptr};
     QLabel* aviSummary_{nullptr};
     QPushButton* aviExportBtn_{nullptr};
+    QLabel* serSummary_{nullptr};
+    QPushButton* serExportBtn_{nullptr};
 };

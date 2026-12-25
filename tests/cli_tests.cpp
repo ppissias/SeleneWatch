@@ -3,6 +3,7 @@
 #include "cli/cli_runner.h"
 
 #include "detection/target_defaults.h"
+#include "recording/event_writer.h"
 #include "recording/ser_writer.h"
 #include "settings/detection_profiles.h"
 #include "settings/watch_settings.h"
@@ -304,6 +305,9 @@ private slots:
     void recursiveDiscoverySkipsOutputAndWatchFolders();
     void inspectSelectedRecordingsStopAndResumeWithReports();
     void scanOnlyAndFullModeFlashParity();
+    void evidenceWithoutVideosNamesTheFrames();
+    void onlyFramesOfTheRecordingAreLeftThere();
+    void faintSearchListsWhatTheDetectorMisses();
     void failedClipExportCanBeResumed();
     void crossingsDetectionAndObjectLimitsOnAvi();
     void autoTuneKQuietAndNeedsManualK();
@@ -1005,6 +1009,152 @@ void CliTests::scanOnlyAndFullModeFlashParity()
         QVERIFY(!rec.value("watch_folder").toString().isEmpty());
         QVERIFY(QFileInfo::exists(QDir(outQuietKeep).filePath(rec.value("report_path").toString())));
     }
+}
+
+// Feature-106: everything about a clip is saved but its frames, and the report
+// says where they are.
+void CliTests::evidenceWithoutVideosNamesTheFrames()
+{
+    QTemporaryDir temp;
+    const QString recording = temp.filePath("flash_event.ser");
+    const QString outputDir = temp.filePath("out");
+    QString error;
+    QVERIFY2(writeSyntheticSer(recording, 128, 96, 120, 30.0, 22, {SyntheticPatch{90, 91, 52, 40, 5, 160}}, error), qPrintable(error));
+    QFile before(recording);
+    QVERIFY(before.open(QIODevice::ReadOnly));
+    const QByteArray original = before.readAll();
+    before.close();
+
+    const QStringList args{"SeleneWatchCli", "scan", recording, "--k", "8", "--min-pixels", "8", "--no-lunar-solve",
+        "--history-seconds", "1", "--post-seconds", "0.5", "--max-post-seconds", "1", "--output", outputDir};
+    QString outText, errText;
+    QTextStream out(&outText), err(&errText);
+    QCOMPARE(runCli(args + QStringList{"--no-clip-video"}, out, err), CliExitCode::Ok);
+    const QJsonObject json = readJsonFile(QDir(outputDir).filePath("batch_summary.json"));
+    QCOMPARE(json.value("capture").toObject().value("recordingClipVideo").toBool(true), false);
+    const QJsonObject row = json.value("recordings").toArray().first().toObject();
+    QCOMPARE(row.value("clips_saved").toInt(), 1);
+
+    const QDir watch(QDir(outputDir).filePath(row.value("watch_folder").toString()));
+    const QStringList clips = QDir(watch.filePath("clips")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    QCOMPARE(clips.size(), 1);
+    const QDir clip(watch.filePath("clips/" + clips.front()));
+    QVERIFY(!clip.exists("event.ser"));
+    for (const char* name : {"event.txt", "00_overview.png", "02_event_peak.png", "flash-1.html"}) QVERIFY2(clip.exists(name), name);
+    const auto readText = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(f.readAll()) : QString();
+    };
+    const QString note = readText(clip.filePath("event.txt"));
+    QVERIFY2(note.contains("\nvideo_not_saved: first_frame=60 last_frame=1"), qPrintable(note));
+    QVERIFY(note.contains("complete: yes") && note.contains("flash_event.ser"));
+    QVERIFY(!readText(clip.filePath("flash-1.html")).contains(">Open SER</a>"));
+    const QString page = readText(watch.filePath("events/event-0001.html"));
+    QVERIFY2(page.contains("no video saved: frames 60 to 1") && page.contains(" of flash_event.ser"), qPrintable(page));
+    QVERIFY(readText(QDir(outputDir).filePath("batch_report.html")).contains("without clip videos"));
+
+    QFile after(recording);
+    QVERIFY(after.open(QIODevice::ReadOnly));
+    QCOMPARE(after.readAll(), original);
+    // Clips with and without video do not mix in one batch.
+    QCOMPARE(runCli(args + QStringList{"--resume"}, out, err), CliExitCode::Error);
+    QVERIFY2(errText.contains("capture differs"), qPrintable(errText));
+}
+
+// Feature-106: a video is left out only when each of its frames is in the recording.
+void CliTests::onlyFramesOfTheRecordingAreLeftThere()
+{
+    const auto clipOf = [](bool replayed) {
+        EventClip clip;
+        clip.captureSettings.recordingClipVideo = false;
+        for (int i = 0; i < 3; ++i)
+        {
+            auto frame = std::make_shared<Frame>();
+            frame->replayed = replayed;
+            clip.frames.push_back(std::move(frame));
+        }
+        return clip;
+    };
+    QVERIFY(videoLeftInRecording(clipOf(true)));
+    QVERIFY(!videoLeftInRecording(clipOf(false))); // A camera's frames are nowhere else.
+    EventClip wanted = clipOf(true);
+    wanted.captureSettings.recordingClipVideo = true;
+    QVERIFY(!videoLeftInRecording(wanted));
+    EventClip looped = clipOf(true);
+    looped.stream.looped = true;
+    QVERIFY(!videoLeftInRecording(looped));
+    EventClip meteors = clipOf(true);
+    meteors.meteorOnly = true;
+    QVERIFY(!videoLeftInRecording(meteors));
+    EventClip injected = clipOf(true);
+    auto changed = std::make_shared<Frame>(*injected.frames[1]);
+    changed->blip = BlipMark{};
+    injected.frames[1] = changed;
+    QVERIFY(!videoLeftInRecording(injected));
+}
+
+// Feature-105: a flash below the detector's reach is listed, one under the mask
+// is not, and neither is counted as a candidate.
+void CliTests::faintSearchListsWhatTheDetectorMisses()
+{
+    QTemporaryDir temp;
+    const QString recording = temp.filePath("faint.ser");
+    {
+        QFile file(recording);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        Frame frame;
+        frame.width = 320;
+        frame.height = 240;
+        frame.data.resize(320 * 240);
+        SerWriter writer(file);
+        QString error;
+        QVERIFY2(writer.start(frame, "TestCam", error, true), qPrintable(error));
+        const auto t0 = std::chrono::system_clock::time_point(std::chrono::seconds{1796200000});
+        for (int f = 0; f < 200; ++f)
+        {
+            frame.timestamp = t0 + std::chrono::milliseconds{33 * f};
+            for (int y = 0; y < 240; ++y)
+                for (int x = 0; x < 320; ++x)
+                {
+                    double light = 0;
+                    for (const QPoint at : {QPoint(100, 90), QPoint(220, 150)})
+                        if (f == 120) light += 7 * std::exp(-2.7726 * ((x - at.x()) * (x - at.x()) + (y - at.y()) * (y - at.y())) / 30.0);
+                    frame.data[static_cast<size_t>(y) * 320 + static_cast<size_t>(x)] = static_cast<uint8_t>(backgroundSample(x, y, f, 22) + std::lround(light));
+                }
+            QVERIFY2(writer.append(frame, error), qPrintable(error));
+        }
+        QVERIFY2(writer.finish(error), qPrintable(error));
+    }
+    const QStringList args{"SeleneWatchCli", "scan", recording, "--k", "9", "--no-lunar-solve", "--faint-search"};
+    QString outText, errText;
+    QTextStream out(&outText), err(&errText);
+    const QString outputDir = temp.filePath("out"), maskedDir = temp.filePath("masked");
+    QCOMPARE(runCli(args + QStringList{"--output", outputDir}, out, err), CliExitCode::Ok);
+    QCOMPARE(runCli(args + QStringList{"--mask", "80,70 120,70 120,110 80,110", "--output", maskedDir}, out, err), CliExitCode::Ok);
+    const auto rowOf = [](const QString& folder) {
+        return readJsonFile(QDir(folder).filePath("batch_summary.json")).value("recordings").toArray().first().toObject();
+    };
+    const QJsonObject row = rowOf(outputDir);
+    QCOMPARE(row.value("candidate_count").toInt(-1), 0);
+    QCOMPARE(row.value("faint_count").toInt(-1), 2);
+    QCOMPARE(rowOf(maskedDir).value("faint_count").toInt(-1), 1);
+    QVERIFY2(outText.contains("faint=2") && outText.contains("2 possible faint flash(es)"), qPrintable(outText));
+    // The list is kept although nothing triggered, and the batch report leads to it.
+    const QString report = row.value("report_path").toString();
+    QFile evidence(QDir(outputDir).filePath(report)), batch(QDir(outputDir).filePath("batch_report.html"));
+    QVERIFY(evidence.open(QIODevice::ReadOnly) && batch.open(QIODevice::ReadOnly));
+    QVERIFY(evidence.readAll().contains("id='faint'"));
+    QVERIFY(batch.readAll().contains(report.toUtf8() + "#faint\""));
+
+    // The spots are 5.5 px wide: the search takes them for sensor hits when a point of light is said to be far wider.
+    const QString wideDir = temp.filePath("wide");
+    QCOMPARE(runCli(args + QStringList{"--point-width", "16", "--output", wideDir}, out, err), CliExitCode::Ok);
+    QCOMPARE(readJsonFile(QDir(wideDir).filePath("batch_summary.json")).value("point_width_px").toDouble(), 16.0);
+    QCOMPARE(rowOf(wideDir).value("faint_count").toInt(-1), 0);
+
+    QCOMPARE(runCli(args + QStringList{"--scan-only"}, out, err), CliExitCode::Usage);
+    QCOMPARE(runCli(args + QStringList{"--watch", "crossings"}, out, err), CliExitCode::Usage);
+    QCOMPARE(runCli(args + QStringList{"--point-width", "0.2"}, out, err), CliExitCode::Usage);
 }
 
 void CliTests::failedClipExportCanBeResumed()

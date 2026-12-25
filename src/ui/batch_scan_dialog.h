@@ -66,7 +66,7 @@ private:
     bool stopRequested_{false};
 
     QTabWidget* tabs_{};
-    QLineEdit *root_{}, *output_{};
+    QLineEdit *root_{}, *output_{}, *mask_{};
     QTreeWidget* recordings_{};
     QLabel *selection_{}, *status_{};
     QPlainTextEdit* log_{};
@@ -76,8 +76,8 @@ private:
     QFormLayout* settingsForm_{};
     QComboBox* watch_{};
     QCheckBox *tune_{}, *capK_{}, *fallbackK_{}, *reuseK_{}, *oneFrame_{}, *enhanced_{}, *enhancedShadows_{}, *stabilize_{}, *filter_{}, *warmup_{},
-        *saveClips_{}, *resume_{}, *lunarSolve_{}, *openReport_{};
+        *faintSearch_{}, *saveClips_{}, *clipVideo_{}, *resume_{}, *lunarSolve_{}, *openReport_{};
     QSpinBox *minPixels_{}, *maxPixels_{}, *memory_{}, *reserve_{};
     QDoubleSpinBox *k_{}, *box_{}, *tuneSeconds_{}, *maxK_{}, *reference_{}, *minNoise_{},
-        *brightnessCeiling_{}, *ceilingMargin_{}, *flashScore_{}, *darkening_{}, *fps_{}, *history_{}, *post_{}, *maxPost_{};
+        *brightnessCeiling_{}, *ceilingMargin_{}, *flashScore_{}, *pointWidth_{}, *darkening_{}, *fps_{}, *history_{}, *post_{}, *maxPost_{};
 };

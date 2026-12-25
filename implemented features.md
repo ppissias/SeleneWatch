@@ -75,6 +75,9 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-96 — Tile alignment for steadier, sharper lunar time-lapses](#feature-96--tile-alignment-for-steadier-sharper-lunar-time-lapses)
 - [Feature-103 — The faintest flash you would catch now (closed, not built)](#feature-103--the-faintest-flash-you-would-catch-now)
 - [Feature-104 — A clip for each possible faint flash](#feature-104--a-clip-for-each-possible-faint-flash)
+- [Feature-105 — The faint search and a mask in batch scans](#feature-105--the-faint-search-and-a-mask-in-batch-scans)
+- [Feature-106 — Evidence without videos](#feature-106--evidence-without-videos)
+- [Feature-107 — A part of a recording as an unprocessed SER](#feature-107--a-part-of-a-recording-as-an-unprocessed-ser)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7346,3 +7349,74 @@ The maintainer decided: build it, off by default, and after the most clips the s
 Not checked: a real faint flash. In the clips of the two nights the search listed two spots, both most likely flickering ground.
 
 Still open is the last acceptance point, a whole watch at the telescope. It is in the [field checks](features.md#field-validation).
+
+## Feature-105 — The faint search and a mask in batch scans
+
+**Status: built, 25 December 2026.** Asked for by the maintainer, together with Feature-106 and Feature-107, to test a simulated recording with 1200 impact flashes.
+
+### What it does
+
+- **Batch scan recordings…** has **List possible faint flashes in the report (experimental)** for Flashes, and the command line has `--faint-search`. It needs **Save clips and evidence**, because the list belongs to the evidence report. The batch report and its CSV and JSON files count the finds and lead to each list.
+- **Mask** in the same window takes the shapes as text, or copies the mask drawn in the main window with **Use drawn mask**. The command line had `--mask` already. A simulated recording often has a clock written into the picture, which changes on every frame.
+- **Width of a point of light** (`--point-width`) tells the search and the check for sensor hits how sharp the recording is.
+- A batch saves no extra clip for a faint find. The list with its small raw SERs was judged enough.
+
+### Found on the way
+
+- **The faint search did not respect the mask,** also not in a live watch. Now nothing under the mask is searched.
+- **The assumed width of 5.5 px makes the search leave out real flashes of a sharp recording.** The flashes of the simulated recording are about 3.3 px wide. In its first minute, 23 of 59 flashes were left out as too sharp. This is why the width can be entered.
+
+### What was checked for Feature-105
+
+- **Tests:** a masked spot is not found while one beside it is; a recording whose flashes the detector misses gives a list of two, or one with a mask over the other; the batch report leads to the list; wrong combinations of options are refused; the window passes all three settings on.
+- **The first minute of the simulated recording** (59 flashes, clock masked): 32 flashes listed with the assumed width, 56 with 3.3 px, and one find that was no flash. The standard detection found 51.
+- **The whole recording** (20 minutes, 1200 flashes, width 3.3 px, clock masked): the search listed 1130 of the flashes and 2 spots that were none. The standard detection found 1060 and nothing false. The search found 83 flashes that the detection missed, 57 of them among the 117 with a drawn peak below 30 brightness steps. Together they found 1143. No frame was skipped.
+
+  | Drawn peak (brightness steps) | Flashes | Standard detection | Faint search |
+  | --- | --- | --- | --- |
+  | below 20 | 55 | 0 | 25 |
+  | 20 to 29 | 62 | 25 | 55 |
+  | 30 to 39 | 69 | 64 | 66 |
+  | 40 to 59 | 123 | 116 | 116 |
+  | 60 to 99 | 235 | 218 | 227 |
+  | 100 to 200 | 656 | 637 | 641 |
+
+- **In such a dense recording** the report's list is of little use by itself: 440 of the 1132 finds lay near an earlier one and count as *came back at the same place*. `faint.txt` has them all.
+
+Not checked: a real recording with a known faint flash.
+
+## Feature-106 — Evidence without videos
+
+**Status: built, 25 December 2026.** The maintainer asked for a mode that saves all the evidence of every impact but not its video, because 1200 SER files would be too much. With the default clip times they would need about 100 GB.
+
+### What it does
+
+- **Save the video of each clip (SER)** on the **Output** tab of the batch scan (`--no-clip-video` on the command line), and **Save the video of clips from recordings** in **Capture & storage** for a recording played in the main window. Both start on.
+- Off, a clip has its report, pictures, light curves, measurements and place on the Moon, and no `event.ser`. `event.txt` has `video_not_saved` with the first and last frame, and the event page names the frames and the recording. Links to the missing file are left out.
+- **When it does not apply.** A clip keeps its video when a camera made it, when the recording is played in a loop, when a test flash was drawn into it, and when the meteor filter has to look at it. In these cases the frames are not in a file somewhere else, or are needed.
+- The decision is recorded in [PROJECT_DESCRIPTION.md, Evidence Rules](PROJECT_DESCRIPTION.md#4-evidence-rules).
+- A batch continued with **Resume** must have the same choice, so one batch never mixes both kinds.
+
+The clip timing stays in seconds. A choice in frames was discussed and not wanted.
+
+### What was checked for Feature-106
+
+- **Tests:** a scan without videos leaves the pictures, the page and the worksheet, names the right frames, and does not change the recording; each case that must keep its video keeps it; the choice is remembered for each watch.
+- **The whole recording with 1200 flashes:** 119 clips with 1060 flash pages, each with a solved place on the Moon, in 2.0 GB and without a single `event.ser`. The scan took 43 minutes for 20 minutes of video, with the faint search on.
+
+## Feature-107 — A part of a recording as an unprocessed SER
+
+**Status: built, 25 December 2026.** The recording viewer exported only animated GIFs and AVIs. The maintainer asked for the same area as a SER, unprocessed, one clip at a time when it is wanted.
+
+### What it does
+
+- **Export SER…** in the recording viewer copies the **Start frame** to **End frame** range, and the drawn crop, to a new SER. The pixel values, bit depth, colour pattern, camera name, test mark and frame times are those of the recording. No stretch or zoom is applied.
+- **One crop for GIF and SER.** It has its own box now, with **Draw crop** (was **Draw GIF crop**) and **Clear**.
+- With a raw colour recording the area grows to whole 2 × 2 cells, so the colour pattern in the file stays right. The line above the button says so.
+- The file is complete or not there at all: a cancelled export leaves an earlier file as it was. The recording itself can never be chosen as the target.
+
+The viewer opens SER files only. After a scan of an AVI recording without videos, a part of that AVI cannot be cut out in the viewer yet.
+
+### What was checked for Feature-107
+
+- **Tests** compare every sample and time of the copy with the recording, for 8-bit, 12-bit in both alignments, RGB and raw colour, with a gap in time and without capture times; cancelling, wrong ranges and the recording as target; and the export from the window with a drawn crop.

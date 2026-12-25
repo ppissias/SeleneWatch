@@ -288,33 +288,39 @@ void ClipViewerDialog::buildUi()
     stretchForm->addRow("Asinh stretch", asinhRow_);
     controls->addWidget(stretchBox);
 
-    auto* gifBox = new QGroupBox("Animated GIF", panel);
-    auto* gifForm = new QFormLayout(gifBox);
-    gifForm->setContentsMargins(8, 8, 8, 8);
-    gifForm->setSpacing(5);
-    auto* cropRow = new QWidget(gifBox);
+    auto* cropBox = new QGroupBox("Crop for GIF and SER", panel);
+    auto* cropForm = new QVBoxLayout(cropBox);
+    cropForm->setContentsMargins(8, 8, 8, 8);
+    cropForm->setSpacing(5);
+    auto* cropRow = new QWidget(cropBox);
     auto* cropLay = new QHBoxLayout(cropRow);
     cropLay->setContentsMargins(0, 0, 0, 0);
     cropLay->setSpacing(6);
     drawCropBtn_ = new QToolButton(cropRow);
     drawCropBtn_->setObjectName("clipViewerDrawCrop");
-    drawCropBtn_->setText("Draw GIF crop");
+    drawCropBtn_->setText("Draw crop");
     drawCropBtn_->setCheckable(true);
-    drawCropBtn_->setToolTip("Click, then drag a rectangle on the preview. The GIF keeps the rectangle's size on screen at the zoom you draw it.");
+    drawCropBtn_->setToolTip("Click, then drag a rectangle on the preview. The GIF keeps the rectangle's size on screen at the zoom you draw it. The SER keeps the recording's own pixels.");
     clearCropBtn_ = new QToolButton(cropRow);
     clearCropBtn_->setObjectName("clipViewerClearCrop");
     clearCropBtn_->setText("Clear");
     clearCropBtn_->setEnabled(false);
-    clearCropBtn_->setToolTip("Clear the GIF crop and export the whole frame.");
+    clearCropBtn_->setToolTip("Clear the crop and export the whole frame.");
     cropLay->addWidget(drawCropBtn_);
     cropLay->addWidget(clearCropBtn_);
     cropLay->addStretch(1);
-    gifForm->addRow("Crop", cropRow);
-    cropStatus_ = new QLabel("No crop: the GIF uses the whole frame (up to 800 px wide).", gifBox);
+    cropForm->addWidget(cropRow);
+    cropStatus_ = new QLabel("No crop: the GIF uses the whole frame (up to 800 px wide).", cropBox);
     cropStatus_->setObjectName("clipViewerCropStatus");
     cropStatus_->setWordWrap(true);
     cropStatus_->setStyleSheet("color: #888888; font-size: 11px;");
-    gifForm->addRow(cropStatus_);
+    cropForm->addWidget(cropStatus_);
+    controls->addWidget(cropBox);
+
+    auto* gifBox = new QGroupBox("Animated GIF", panel);
+    auto* gifForm = new QFormLayout(gifBox);
+    gifForm->setContentsMargins(8, 8, 8, 8);
+    gifForm->setSpacing(5);
     gifFps_ = new QSpinBox(gifBox);
     gifFps_->setObjectName("clipViewerGifFps");
     gifFps_->setRange(1, 60);
@@ -331,6 +337,21 @@ void ClipViewerDialog::buildUi()
     gifHint->setStyleSheet("color: #888888; font-size: 11px;");
     gifForm->addRow(gifHint);
     controls->addWidget(gifBox);
+
+    auto* serBox = new QGroupBox("Unprocessed SER", panel);
+    auto* serForm = new QVBoxLayout(serBox);
+    serForm->setContentsMargins(8, 8, 8, 8);
+    serForm->setSpacing(5);
+    serSummary_ = new QLabel(serBox);
+    serSummary_->setObjectName("clipViewerSerSummary");
+    serSummary_->setWordWrap(true);
+    serSummary_->setStyleSheet("color: #888888; font-size: 11px;");
+    serForm->addWidget(serSummary_);
+    serExportBtn_ = new QPushButton("Export SER…", serBox);
+    serExportBtn_->setObjectName("clipViewerExportSer");
+    serExportBtn_->setToolTip("Copy the crop of the selected Start frame to End frame range to a new SER file, with the recording's own pixel values and frame times. Black and White levels, Gamma, Asinh and zoom do not change it.");
+    serForm->addWidget(serExportBtn_);
+    controls->addWidget(serBox);
 
     auto* aviBox = new QGroupBox("Uncompressed AVI", panel);
     auto* aviForm = new QFormLayout(aviBox);
@@ -430,6 +451,7 @@ void ClipViewerDialog::buildUi()
     for (QDoubleSpinBox* spin : {blackLevel_, whiteLevel_})
         connect(spin, &QDoubleSpinBox::valueChanged, this, &ClipViewerDialog::updateAviSummary);
     connect(aviExportBtn_, &QPushButton::clicked, this, &ClipViewerDialog::chooseAviOutput);
+    connect(serExportBtn_, &QPushButton::clicked, this, &ClipViewerDialog::chooseSerOutput);
 }
 
 void ClipViewerDialog::setControlsEnabled(bool enabled)
@@ -444,7 +466,8 @@ void ClipViewerDialog::setControlsEnabled(bool enabled)
              static_cast<QWidget*>(blackSlider_), static_cast<QWidget*>(whiteSlider_), static_cast<QWidget*>(stretchCurve_),
              static_cast<QWidget*>(gamma_), static_cast<QWidget*>(asinhStretch_), static_cast<QWidget*>(gammaSlider_),
              static_cast<QWidget*>(asinhSlider_), static_cast<QWidget*>(gifFps_), static_cast<QWidget*>(exportBtn_),
-             static_cast<QWidget*>(aviColour_), static_cast<QWidget*>(aviFormat_), static_cast<QWidget*>(aviLevels_), static_cast<QWidget*>(aviExportBtn_)})
+             static_cast<QWidget*>(aviColour_), static_cast<QWidget*>(aviFormat_), static_cast<QWidget*>(aviLevels_), static_cast<QWidget*>(aviExportBtn_),
+             static_cast<QWidget*>(serExportBtn_)})
         if (w) w->setEnabled(enabled);
     if (enabled)
     {
@@ -664,6 +687,7 @@ void ClipViewerDialog::updateZoomControls(double zoom, bool fitToWindow)
 
 void ClipViewerDialog::updateCropStatus()
 {
+    updateSerSummary();
     if (!cropStatus_ || !clearCropBtn_) return;
     clearCropBtn_->setEnabled(valid_ && exportCrop_.has_value());
     if (!valid_)
@@ -904,16 +928,36 @@ bool ClipViewerDialog::exportAviToPath(const QString& outputPath, QString& error
     }
     stopPlayback();
     const ClipAviExportOptions options = aviOptions();
+    ClipAviExportResult result;
+    runExport("AVI", [&, ser = serPath_](const auto& progress, const std::atomic<bool>& cancel) {
+        (void)exportSerClipAvi(ser, outputPath, options, result, progress, &cancel);
+    });
+    if (!result.ok)
+    {
+        error = result.error;
+        statusLabel_->setText("AVI export: " + error);
+        return false;
+    }
+    statusLabel_->setText(QString("AVI saved: %1 (%2 frames; pixels: %3). Frame times: %4%5")
+        .arg(QDir::toNativeSeparators(result.aviPath)).arg(result.plan.frames()).arg(result.plan.conversion)
+        .arg(QFileInfo(result.timesPath).fileName())
+        .arg(result.gaps > 0 ? QString(". %1 gaps in time are marked there.").arg(result.gaps) : QString()));
+    return true;
+}
+
+void ClipViewerDialog::runExport(const QString& kind,
+    const std::function<void(const std::function<void(int, int)>& progress, const std::atomic<bool>& cancel)>& write)
+{
     exporting_ = true;
-    statusLabel_->setText("Exporting AVI…");
+    const QString title = QString("Exporting %1…").arg(kind);
+    statusLabel_->setText(title);
 
     // The worker has its own reader; it shares only these two with the window.
     std::atomic<bool> cancel{false};
     std::atomic<int> done{0};
-    ClipAviExportResult result;
-    QProgressDialog progress("Exporting AVI…", "Cancel", 0, rangeLast_ - rangeFirst_ + 1, this);
-    progress.setObjectName("clipViewerAviProgress");
-    progress.setWindowTitle("Export uncompressed AVI");
+    QProgressDialog progress(title, "Cancel", 0, rangeLast_ - rangeFirst_ + 1, this);
+    progress.setObjectName("clipViewerExportProgress");
+    progress.setWindowTitle(QString("Export %1").arg(kind));
     progress.setWindowModality(Qt::WindowModal);
     progress.setAutoClose(false);
     progress.setAutoReset(false);
@@ -928,23 +972,80 @@ bool ClipViewerDialog::exportAviToPath(const QString& outputPath, QString& error
     progress.show(); // From the start, so that Escape cancels the export.
     QEventLoop loop;
     {
-        const std::jthread worker([&, ser = serPath_] {
-            (void)exportSerClipAvi(ser, outputPath, options, result, [&done](int frames, int) { done = frames; }, &cancel);
+        const std::jthread worker([&] {
+            write([&done](int frames, int) { done = frames; }, cancel);
             QMetaObject::invokeMethod(&loop, &QEventLoop::quit, Qt::QueuedConnection);
         });
         loop.exec();
     }
     poll.stop();
     exporting_ = false;
+}
+
+ClipSerExportOptions ClipViewerDialog::serOptions() const
+{
+    ClipSerExportOptions options;
+    options.startFrame = rangeFirst_;
+    options.endFrame = rangeLast_;
+    if (exportCrop_) options.crop = exportCrop_->region;
+    return options;
+}
+
+void ClipViewerDialog::updateSerSummary()
+{
+    if (!valid_ || !serSummary_) return;
+    const QRect area = clipSerArea(frame_, serOptions().crop);
+    const int frames = rangeLast_ - rangeFirst_ + 1;
+    const auto bytes = static_cast<double>(clipSerBytes(frame_, area, frames));
+    serSummary_->setText(QString("%1 × %2 px%3, %4 frames, about %5 MB. Same pixel values and frame times as the recording.%6")
+        .arg(area.width()).arg(area.height()).arg(exportCrop_ ? QString(" from (%1, %2)").arg(area.x()).arg(area.y()) : QString())
+        .arg(frames).arg(bytes / 1e6, 0, 'f', bytes < 1e7 ? 1 : 0)
+        .arg(exportCrop_ && area != exportCrop_->region ? " Grown to whole 2 × 2 colour cells of the camera." : ""));
+}
+
+void ClipViewerDialog::chooseSerOutput()
+{
+    if (!valid_ || exporting_) return;
+    stopPlayback();
+    const QFileInfo source(serPath_);
+    QString path = QFileDialog::getSaveFileName(this, "Export unprocessed SER",
+        source.dir().filePath(source.completeBaseName() + "_part.ser"), "SER recording (*.ser)");
+    if (path.isEmpty()) return;
+    // The Save dialog asked only about the name it returned.
+    if (!path.endsWith(QStringLiteral(".ser"), Qt::CaseInsensitive))
+    {
+        path += ".ser";
+        if (QFileInfo::exists(path)
+            && QMessageBox::question(this, "Export unprocessed SER",
+                   "Replace the existing " + QFileInfo(path).fileName() + "?") != QMessageBox::Yes)
+            return;
+    }
+    QString error;
+    if (!exportSerToPath(path, error)) statusLabel_->setText("SER export: " + error);
+}
+
+bool ClipViewerDialog::exportSerToPath(const QString& outputPath, QString& error)
+{
+    error.clear();
+    if (!valid_ || exporting_)
+    {
+        error = valid_ ? QStringLiteral("An export is already running.") : errorText_;
+        return false;
+    }
+    stopPlayback();
+    const ClipSerExportOptions options = serOptions();
+    ClipSerExportResult result;
+    runExport("SER", [&, ser = serPath_](const auto& progress, const std::atomic<bool>& cancel) {
+        (void)exportSerClipSer(ser, outputPath, options, result, progress, &cancel);
+    });
     if (!result.ok)
     {
         error = result.error;
-        statusLabel_->setText("AVI export: " + error);
+        statusLabel_->setText("SER export: " + error);
         return false;
     }
-    statusLabel_->setText(QString("AVI saved: %1 (%2 frames; pixels: %3). Frame times: %4%5")
-        .arg(QDir::toNativeSeparators(result.aviPath)).arg(result.plan.frames()).arg(result.plan.conversion)
-        .arg(QFileInfo(result.timesPath).fileName())
-        .arg(result.gaps > 0 ? QString(". %1 gaps in time are marked there.").arg(result.gaps) : QString()));
+    statusLabel_->setText(QString("SER saved: %1 (%2 frames, %3 × %4 px).%5")
+        .arg(QDir::toNativeSeparators(result.path)).arg(result.frames).arg(result.area.width()).arg(result.area.height())
+        .arg(result.nominalTimes ? " The recording has no frame times, so those of the copy are counted at 30 fps." : ""));
     return true;
 }
