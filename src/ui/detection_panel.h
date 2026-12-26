@@ -224,7 +224,12 @@ private:
     QWidget* timelapseRow_;
     QCheckBox* timelapse_;
     QSpinBox* timelapseInterval_;
-    // Feature-31: the flashes' ceiling, shown only for the flashes.
+    // Feature-112: the three checks of the flashes watch, shown only there:
+    // the text above K, and the controls of the other two.
+    QLabel* standardCheck_;
+    QWidget* enhancedCheck_;
+    QWidget* faintCheck_;
+    // Feature-31: what the three have in common, also the flashes' ceiling.
     QWidget* flashControls_;
     QDoubleSpinBox* ignoreAbove_;
     QSpinBox* ignoreMargin_; // Feature-79

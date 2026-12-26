@@ -8,6 +8,8 @@
 #include <QtCore/QTimer>
 #include <QtWidgets/QDialog>
 
+#include <vector>
+
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -74,6 +76,7 @@ private:
     QPushButton *start_{}, *stop_{}, *report_{},
         *selectAll_{}, *selectNone_{}, *selectCandidates_{}, *selectErrors_{};
     QFormLayout* settingsForm_{};
+    std::vector<QLabel*> flashTexts_; // What each check for flashes is for.
     QComboBox* watch_{};
     QCheckBox *tune_{}, *tunePatch_{}, *reuseK_{}, *oneFrame_{}, *enhanced_{}, *enhancedShadows_{}, *stabilize_{}, *filter_{}, *warmup_{},
         *faintSearch_{}, *saveClips_{}, *clipVideo_{}, *resume_{}, *lunarSolve_{}, *openReport_{};

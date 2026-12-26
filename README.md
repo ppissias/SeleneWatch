@@ -204,7 +204,7 @@ SeleneWatch compares every pixel with its own usual noise, so it notices a small
 
 *Sample data: a real impact, the flash of 17 March 2013 in Mare Imbrium. It was recorded by NASA's Marshall Space Flight Center (Meteoroid Environment Office) and published by NASA's Goddard Space Flight Center (`SVS 11806`, public domain). SeleneWatch played the recording, found the flash and made this animation.*
 
-**Three ways to find a flash.** The standard detection always runs. Two experimental checks go fainter, and you switch them on yourself: **Enhanced flash detection** for small flashes, and a list of **possible faint flashes** in the nightly report. [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md) explains all three with pictures, and says what was measured.
+**Three ways to find a flash.** The standard detection always runs and saves a clip at once. Beside it, the experimental **Faint search** adds up the light of whole spots and lists **possible faint flashes** in the nightly report. **Enhanced flash detection** is for small, sharp flashes; you switch it on yourself. A flash that several of them find is saved once. [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md) explains all three with pictures, and says what was measured.
 
 ![Determine Lunar Coordinates on a recorded earthlit Moon](docs/images/manual-flash-coordinates.png)
 

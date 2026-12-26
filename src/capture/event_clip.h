@@ -15,9 +15,9 @@
 // request, or the faint search (Feature-104).
 enum class TriggerKind { Automatic, Manual, Faint };
 
-// Feature-104: a possible faint flash that asks for a whole clip, as the
-// search measured it. id is its number in the watch's faint.txt. The search
-// decides after the flash, so its frame lies some frames back.
+// Feature-104: a possible faint flash as the search measured it, which asks
+// for a clip. id is its number in the watch's faint.txt. The search decides
+// after the flash, so its frame lies some frames back.
 struct FaintFind
 {
     int id{0};
@@ -27,6 +27,9 @@ struct FaintFind
     double score{0};
     int framesSummed{1};
     double heightAdu{0}, backgroundAdu{0}, widthPixels{0};
+    // Feature-112: false when the find may not begin a clip. It still asks
+    // whether one has its moment, so that a flash is recorded once.
+    bool mayBegin{true};
 };
 
 // Feature-104: what became of that request.
@@ -34,13 +37,15 @@ struct FaintClipAnswer
 {
     // Own: a clip was begun for it. Joined: it was added to the clip open then.
     // Held: another clip has the moment, because the live detection caught the
-    // same flash, or the clip had just ended. Gone: its frame is no longer in memory.
+    // same flash, or the clip had just ended. Gone: no clip has it, and its
+    // frame is no longer in memory or it may not begin one.
     enum class Result { Own, Joined, Held, Gone };
     Result result{Result::Gone};
     // The first trigger of the clip that holds it, which names that clip.
     uint64_t clipFrame{0};
     std::chrono::system_clock::time_point clipTime{};
     bool clipTimeKnown{true};
+    uint64_t clip{0}; // EventClip::number of that clip.
 };
 
 // One candidate inside a clip.
@@ -196,3 +201,5 @@ struct EventClip
 // Feature-104: only the faint search asked for this clip, neither the live
 // detection nor the observer. Such a clip says nothing to a group.
 [[nodiscard]] bool fromFaintSearchOnly(const EventClip& clip);
+// The answer that names a clip by its first trigger.
+[[nodiscard]] FaintClipAnswer faintClipAnswer(FaintClipAnswer::Result result, const ClipTrigger& first, uint64_t clip);

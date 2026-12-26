@@ -70,7 +70,7 @@ void saveSkyExtras(Watch watch, const SkyExtras& extras);
 [[nodiscard]] WatchTimelapse savedWatchTimelapse();
 void saveWatchTimelapse(const WatchTimelapse& timelapse);
 
-// The search for faint flashes. Both are off by default.
+// The search for faint flashes, on until the observer turns it off, and its clips, which are off.
 [[nodiscard]] FaintSearchChoice savedFaintSearch();
 void saveFaintSearch(const FaintSearchChoice& choice);
 

@@ -763,13 +763,15 @@ SeleneWatch learns how bright every pixel of the earthshine normally is, and how
 
 *A marked test flash in a real recording. Of all pixels, those far above their own noise are marked. Here 28 of them touch, so this is a candidate.*
 
-Two more checks can find fainter flashes. Both are experimental and start off:
+Two more checks look at the same frames. Both are experimental. The faint search is on from the start, the enhanced detection is off:
 
 | Check | Finds | Result |
 | --- | --- | --- |
-| Standard detection | Flashes with several bright pixels | A clip at once |
-| [Enhanced flash detection](#enhanced-flash-detection-experimental) | Smaller flashes with at least one bright pixel | A clip at once |
-| [Possible faint flashes](#possible-faint-flashes-experimental) | Flashes too faint for both | A list in the nightly report, with clips if you want |
+| Standard detection | Flashes with several bright pixels, also bright and long ones | A clip at once |
+| [Enhanced flash detection](#enhanced-flash-detection-experimental) | Small, sharp flashes with at least one bright pixel | A clip at once |
+| [Faint search](#possible-faint-flashes-experimental) | The faintest flashes, also those too faint for both. It does not use K | A list in the nightly report, with clips if you want |
+
+**One flash is recorded once,** also when all three find it.
 
 [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md) explains all three with pictures, what was measured, and what is not known yet.
 
@@ -796,7 +798,7 @@ Two more checks can find fainter flashes. Both are experimental and start off:
 
 ![The Flashes panel with its detection settings](docs/images/manual-flash-panel.png)
 
-*From top to bottom: the group watch, the lunar coordinates, the settings of the standard detection with its live graph and the measured noise level, the enhanced detection, the list of possible faint flashes, and the advanced settings. The two experimental checks are switched on here. They start off.*
+*From top to bottom: the group watch, the lunar coordinates, and the three checks, each with a short explanation: the standard detection with its live graph and the measured noise level, the enhanced detection and the faint search. Below them is what all three share. The enhanced detection and the stabilization are switched on here. They start off.*
 
 [Flash controls](#flash-controls) lists what each one does.
 
@@ -897,18 +899,18 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | --- | --- | --- |
 | **Watching** | **Flashes (Moon, earthlit side)** | — |
 | **Watch together (experimental)…** | Opens the collaborative lunar flash watching window to host or join a private watch group, view confirmed multi-site hits on a live lunar map, or run local test nodes ([Watch lunar flashes together (experimental)](#watch-lunar-flashes-together-experimental)) | Standby |
-| **Ignore brighter than** | Leaves out the sunlit side and its glare | 30% |
-| **+ px margin** (beside it) | Also leaves out this many pixels all round that area, up to 30 | 8 px |
 | **Sensitivity K** | How far above its own noise a pixel must rise. The bar below it is for fine adjustment, in steps of 0.1 | 6 |
 | **Measure noise level** | Measures how high the noise reaches and offers a K just above it. See [Setting K close to the noise](#setting-k-close-to-the-noise) | — |
 | **Minimum / Maximum patch** | Connected pixels above K for a standard trigger | 8 to 400 |
-| **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
-| **List possible faint flashes in the report (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection, and lists them in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | Off |
-| **Also save a clip of each (experimental)** | Beside that list, saves a clip of the whole picture for each find, at most 30 in one watch. Needs the box above | Off |
-| **Minimum flash score** | Appears when enhanced detection is on. Lower values accept more spots and may add false triggers | 20 |
 | **Maximum box / patch** | How long and thin a patch may be | 4 times |
 | **Allow a one-frame trigger** | A flash on a single frame triggers | On |
-| **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for flashes (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the disk centroid or an automatic crater patch. Falls back cleanly to unstabilized detection if lock is lost | Off |
+| **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for flashes (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the disk centroid or an automatic crater patch. Falls back cleanly to unstabilized detection if lock is lost. It serves the standard and the enhanced detection | Off |
+| **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
+| **Minimum flash score** | Appears when enhanced detection is on. Lower values accept more spots and may add false triggers | 20 |
+| **Faint search (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection, and lists them in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | On |
+| **Also save a clip of each (experimental)** | Beside that list, saves a clip of the whole picture for each find, at most 30 in one watch. Needs the box above | Off |
+| **Ignore brighter than** | For all three checks: leaves out the sunlit side and its glare. **Off** watches every brightness | 30% |
+| **+ px margin** (beside it) | Also leaves out this many pixels all round that area, up to 30. The faint search always leaves out at least 12 | 8 px |
 | **Determine Lunar Coordinates**, **Overlay**, **Solver** | Finds out which part of the Moon the camera sees, so that each flash gets its place. **Overlay** shows the names and the edge of the Moon to check it. **Solver** chooses the maps in the program or the website skysolver.app. See [Lunar coordinates](#lunar-coordinates) | Waiting for lock, Overlay on, Local only |
 | **Reference time**, **Minimum noise** | How quickly the background is learned, and the smallest noise assumed | 2 s, 0.5 |
 | **Mask** | Camera pixels left out: sensor defects such as a flickering pixel cluster, a dust shadow or a reflection. See [Masking sensor defects](#masking-sensor-defects) | None |
@@ -958,9 +960,9 @@ The mask, the brightness limit, the largest size, the shape limit and the one- o
 
 ### Possible faint flashes (experimental)
 
-A faint flash may have no bright pixel at all: its light is spread over many pixels, and each of them stands out only a little. This search adds up the light of the whole spot, so it can find fainter flashes. [How it works and what was measured](FLASH_DETECTION.md#possible-faint-flashes)
+A faint flash may have no bright pixel at all: its light is spread over many pixels, and each of them stands out only a little. This search adds up the light of the whole spot, so it can find fainter flashes. It finds bright and long ones as well. It does not use **Sensitivity K**. [How it works and what was measured](FLASH_DETECTION.md#possible-faint-flashes)
 
-**To use it,** tick **List possible faint flashes in the report (experimental)** before you start Monitoring, and watch as usual. The live detection, its clips and Watch together stay exactly as they are. The search only takes notes. It gives no alarm and sends nothing to your group.
+**It is on from the start.** Watch as usual: the live detection, its clips and Watch together stay exactly as they are. The search gives no alarm and sends nothing to your group. To switch it off, clear **Faint search (experimental)** in the **Flashes** panel before you start Monitoring.
 
 After the watch, look for **Possible faint flashes** in the nightly report.
 
@@ -968,7 +970,9 @@ After the watch, look for **Possible faint flashes** in the nightly report.
 
 *Test data: one bright and two faint marked test flashes. Each entry shows seven frames of the same place. The two faint ones are on one frame only, the third picture. The live detection missed both. Below the list the report says how many frames were searched and what was left out.*
 
-Each entry has its time, its place in the picture, its score, and a small SER file with the raw frames around it. The **score** says how far the whole spot stands out from the noise. A flash that the live detection caught is listed as well, and its clip is under **Events**.
+Each entry has its time, its place in the picture and its score. The **score** says how far the whole spot stands out from the noise.
+
+**One flash is recorded once.** A flash that the live detection caught is listed as well, and the entry leads to its clip under **Events**. When no clip has the flash, the entry has a small SER file with the raw frames around it.
 
 The search leaves out what cannot be a flash:
 
@@ -979,15 +983,15 @@ The search leaves out what cannot be a flash:
 
 Spots that come back at the same place are folded away at the end of the list.
 
-**In a batch scan,** the same box is in **Results → Batch scan recordings…**, on the **Detection** tab. It needs **Save clips and evidence**. Each recording's report has the list, and the batch report counts the finds.
+**In a batch scan,** the same box is in **Results → Batch scan recordings…**, on the **Detection** tab. It is on there too, and it needs **Save clips and evidence**. Each recording's report has the list, and the batch report counts the finds.
 
 **Set the width of a point of light if you know it.** The search needs to know how sharp a real flash can be. Without a width it assumes 5.5 px. With a sharper picture it then leaves out real flashes as too sharp. For a watch, use [Measure → Seeing](#seeing). For a batch scan, enter **Width of a point of light**. In one minute of a simulated recording with flashes about 3.3 px wide, the search listed 33 of 59 flashes with the assumed width, and 56 with the right one. When many spots are only a little too narrow, the report says so and suggests a width.
 
-A [mask](#masking-sensor-defects) is left out of this search too.
+A [mask](#masking-sensor-defects) and the ground above **Ignore brighter than** are left out of this search too.
 
 **Expect false finds.** One telescope alone cannot tell a faint flash from noise. A find becomes interesting when a second telescope saw light at the same second and at the same place on the Moon.
 
-The search needs a mono camera. It works beside the camera with low priority: if the computer is too busy, it skips frames, and the report says how many. If you have measured how wide a point of light is tonight ([Seeing](#seeing)), it looks for spots of that width. Otherwise it assumes 5.5 pixels.
+The search needs a mono camera. With a colour camera the report says that nothing was searched. It works beside the camera with low priority: if the computer is too busy, it skips frames, and the report says how many. If you have measured how wide a point of light is tonight ([Seeing](#seeing)), it looks for spots of that width. Otherwise it assumes 5.5 pixels.
 
 #### A clip of each find
 
@@ -999,7 +1003,7 @@ The small file shows only a square of 96 × 96 pixels around the spot. To see th
 - **Your group** hears nothing of these clips.
 - **Disk:** a clip has the size of any other. With a camera of 1280 × 960 pixels at 30 frames a second that is about 300 MB. One watch saves at most 30 of them, and none once the **Disk reserve** is reached.
 
-After that, the finds still get their entry, their picture and their small file. The report gives the reason when a find has no clip.
+A find without a clip still gets its entry, its picture and its small file. The report gives the reason when a find has no clip.
 
 The search decides 40 frames after the flash, so the flash must still be in memory then. If the report says that it was not, set a longer **Pre-event history**. At 8 frames a second, 40 frames take 5 seconds.
 
@@ -1703,14 +1707,14 @@ If you prefer a graphical workflow over typing command-line flags, open **Result
 
 *The **Detection** tab configured for **Shadows / crossings** with per-recording **Auto-tune K**, **Stabilize detection** and **Filter out lunar edge artifacts**.*
 
-![The Detection tab for Flashes with the list of possible faint flashes switched on](docs/images/manual-batch-flashes.png)
+![The Detection tab for Flashes with the three checks and what they share](docs/images/manual-batch-flashes.png)
 
-*The **Detection** tab for **Flashes**, with **Auto-tune K for each recording**, **Also choose the minimum patch** and **List possible faint flashes in the report (experimental)** on, and a **Width of a point of light** of 3.3 px.*
+*The **Detection** tab for **Flashes**, with the same three checks as in the panel. **Auto-tune K for each recording**, **Also choose the minimum patch** and **Faint search (experimental)** are on, and the **Width of a point of light** is 3.3 px.*
 
 | Tab | What you configure |
 | --- | --- |
 | **Recordings** | Choose a root folder and click **List recordings** to discover `.ser` and `.avi` files recursively (grouped by folder with format, bit depth, duration, resolution, and frame count), then uncheck any folders or files to skip. |
-| **Detection** | Choose **Flashes** or **Shadows / crossings**, adjust **Sensitivity K**, enable **Auto-tune K for each recording** (with its measuring time, and **Also choose the minimum patch** for Flashes), patch size/shape limits, one- or two-frame confirmation, stabilization, background learning, a **Mask**, and watch-specific filters (**Ignore background brighter than**, **List possible faint flashes in the report (experimental)** and **Width of a point of light** for Flashes; **Large-darkening frame share** and **Filter out lunar edge artifacts** for Shadows / crossings). |
+| **Detection** | Choose **Flashes** or **Shadows / crossings**, adjust **Sensitivity K**, enable **Auto-tune K for each recording** (with its measuring time, and **Also choose the minimum patch** for Flashes), patch size/shape limits, one- or two-frame confirmation, stabilization, background learning, a **Mask**, and watch-specific filters (**Enhanced flash detection (experimental)**, **Faint search (experimental)**, **Width of a point of light** and **Ignore background brighter than** for Flashes; **Large-darkening frame share** and **Filter out lunar edge artifacts** for Shadows / crossings). |
 | **Output** | Choose the batch output folder, tick **Resume an interrupted batch in this folder** when continuing a stopped run, toggle **Save clips and evidence** (leave off for a fast scan-only sweep with reports and counts only), untick **Save the video of each clip (SER)** to save disk space, toggle **Open report when finished**, and set clip timing, offline lunar plate solving on flash worksheets, RAM ceiling, disk reserve, and fallback FPS. |
 
 Step by step:

@@ -82,6 +82,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-109 — K close to the noise: a fine bar, the measured noise level and auto-tune](#feature-109--k-close-to-the-noise-a-fine-bar-the-measured-noise-level-and-auto-tune)
 - [Feature-110 — The width of a point of light from the earthlit limb](#feature-110--the-width-of-a-point-of-light-from-the-earthlit-limb)
 - [Feature-111 — The stabilization no longer jumps at a slanted edge](#feature-111--the-stabilization-no-longer-jumps-at-a-slanted-edge)
+- [Feature-112 — Three checks side by side, and one recording for each flash](#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7564,3 +7565,45 @@ Six real clips of 13 December were also compared with an independent match of th
 - **A new test** follows a drawn, slanted edge of the Moon over 6 pixels. The old code was off by up to 0.57 px, the new one by 0.24 px; the test allows 0.4.
 
 Not checked: a real mount guided with the new calculation.
+
+## Feature-112 — Three checks side by side, and one recording for each flash
+
+**Status: built, 26 December 2026.** After the comparison of the three searches (Feature-110) the maintainer asked whether the faint search should replace the other two. It was tested first with bright and long flashes, and it threw many of them away. So the three stay together.
+
+### What was decided
+
+- **Standard detection stays.** It finds what is bright or long, saves the clip and tells the group at once.
+- **Enhanced detection stays,** off at the start. It costs 0 to 1.5 ms for a frame of 1280 x 960 pixels, and less than 1 ms at 2560 x 1920.
+- **The faint search is on from the start.** Whoever had switched it off or on keeps that choice. **Also save a clip of each (experimental)** still starts off.
+- **All settings of the three are together, with an explanation for each.**
+- **One flash has one recording,** also when all three find it.
+
+### What changed
+
+- **The faint search and bright flashes.** A flash that is overexposed, long, or shaken by moving air is no longer taken for a satellite, for flickering ground or for an irregular spot. The four causes and the numbers are in [fainter-live-detection.md](docs/fainter-live-detection.md#bright-and-long-flashes-feature-112).
+- **The Flashes panel** shows **Standard detection** with K, the graph, the noise level, the minimum patch, the one-frame rule and the stabilization; then **Enhanced flash detection (experimental)** with its score; then **Faint search (experimental)**, before called **List possible faint flashes in the report (experimental)**, with **Also save a clip of each (experimental)**; then **For all three** with **Ignore brighter than**, which was in the advanced section. Two lines below each name say what it is for. The other watches look as before.
+- **The batch scan** has the same order and words on its **Detection** tab, and the faint search is on there too. On the command line it is still `--faint-search`.
+- **One recording.** The live detection and the faint search never made two clips of one flash. But each find also had a small SER file of its own, and without the option for clips the report did not say which clip had the flash. Now each find asks for the clip that has its moment, and the report leads there. The small file is written only when no clip has the frames: because none was begun, because the clip could not be saved, or because its video was left in the recording (Feature-106). Until that is known, the square around the find stays in memory. The picture of seven frames and the line in `faint.txt` are always written.
+- **Ignore brighter than** applies to the faint search as it stands, with its margin. Before, **Off** meant 15% there, and the margin was always 12 pixels. Now it is at least 12.
+- **A colour camera.** The faint search cannot use it. The report then says in one plain line that nothing was searched, instead of a warning.
+
+### Corrected statements
+
+[three-searches.md](docs/three-searches.md) and [FLASH_DETECTION.md](FLASH_DETECTION.md) had said that the faint search cannot save clips. It can since Feature-104, as an option.
+
+### What was measured
+
+- Bright and long flashes drawn into 20 real clips: the faint search listed 240 of 240, standard detection with K 6 found 180.
+- Four public recordings of real flashes: both find all four.
+- Faint flashes, the simulated recording, and all 167 clips of the two nights: the same results as before the change.
+- The same 167 clips with the brightness limit off: 6 possible flashes in 22.9 minutes, instead of 1 with 30%.
+
+### What was checked for Feature-112
+
+- **New tests:** bright and long flashes from faint to overexposed, a long flash in moving air, weak spots on one line beside a flash, and a satellite at three brightnesses. The four public recordings must list their flash, on a computer that has them. The square around a find becomes a file only when no clip has the frames. The panel has the three checks in their order, and only for **Flashes**.
+- **All 50 test suites and the desktop test** passed. The suite for the window found one mistake first: on a small laptop screen the row of **Ignore brighter than** was too wide for the panel. It now continues on the next line there.
+- **The group watches** with simulated and real telescopes ran with the faint search on in every station. In the watch of three, two flashes that only the faint search saw have one clip each and no second file.
+
+Not checked: a whole night, a live camera, and how many false finds the list then has.
+
+**One limit seen again in the group watches.** Their flashes are 3 pixels wide, and the stations had not measured a width. The faint search then takes even bright ones for sensor hits, as described under [Possible faint flashes](FLASH_DETECTION.md#possible-faint-flashes). Standard detection finds them.

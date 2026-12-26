@@ -661,6 +661,12 @@ void EventWriter::setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver)
     localLunarSolver_ = std::move(solver);
 }
 
+void EventWriter::setClipWritten(Finished written)
+{
+    std::lock_guard lock(mutex_);
+    clipWritten_ = std::move(written);
+}
+
 void EventWriter::setFlashSolveFinished(FlashSolveFinished finished)
 {
     std::lock_guard lock(flashSolveMutex_);
@@ -1158,11 +1164,14 @@ void EventWriter::writeQueuedJobs(std::stop_token stopToken)
 
         // A session_start line is reported only when it could not be written.
         const ClipWriteResult result = process(job);
+        Finished written;
         {
             std::lock_guard lock(mutex_);
             usage_.retainedBytes -= job.payloadBytes;
             if (job.payloadBytes) --usage_.outstandingClips;
+            written = clipWritten_;
         }
+        if (written && !job.sessionStart) written(result);
         if (job.payloadBytes) spaceAvailable_.notify_all();
         if (!job.sessionStart || result.recordFailed)
         {
@@ -1210,6 +1219,7 @@ ClipWriteResult EventWriter::process(Job& job)
             if (error.isEmpty())
             {
                 result.folder = folder;
+                result.hasFrames = !videoLeftInRecording(job.clip);
                 const auto& trigger = job.clip.triggers.front();
                 if (trigger.timestampKnown) result.captureUtc = trigger.triggerTime;
                 else result.relativeSeconds = sourceOffsetText(trigger.triggerTime);

@@ -45,13 +45,15 @@ struct FaintFlash
 };
 
 // The search's own settings. pointWidthPixels is how wide a point of light is
-// tonight; ignoreAboveShare is the detector's Ignore brighter than, and mask
-// its mask, in sensor pixels.
+// tonight; ignoreAboveShare and ignoreMarginPixels are the detector's Ignore
+// brighter than and its margin (at least 12 pixels here), and mask its mask,
+// in sensor pixels.
 struct FaintSearchSettings
 {
     double pointWidthPixels{5.5};
     double minScore{8};
-    double ignoreAboveShare{0.15};
+    double ignoreAboveShare{0}; // 0: off.
+    int ignoreMarginPixels{0};
     DetectionMask mask;
 };
 
@@ -116,12 +118,15 @@ private:
         FaintFlash flash;
         uint64_t first, last; // Counted by the search, not by the camera.
         uint64_t peak;
+        size_t peakLight{0};  // The brightest frame's place in flash.light.
+        int reach{0};         // Light this near belongs to the same flash.
     };
     // How the light around a place is spread on the last frames.
     struct Shape
     {
         FaintVerdict verdict{FaintVerdict::Possible};
         double width{0}, height{0}, background{0};
+        bool overexposed{false};
     };
 
     // Lays out the maps for the frame's size.
@@ -138,8 +143,9 @@ private:
     void scaleByFlicker(const Map& flicker, Map& scale);
     void collect(const FramePtr& frame);
     void see(const FramePtr& frame, int column, int row, double score, int summed);
-    [[nodiscard]] Shape shapeAt(int x, int y, int summed) const;
-    [[nodiscard]] bool onLine(const Seen& spot) const;
+    // summed frames, lit for some frames before them.
+    [[nodiscard]] Shape shapeAt(int x, int y, int summed, int lit) const;
+    [[nodiscard]] bool moves(const Open& spot) const;
     void addCrop(FaintFlash& flash, const Frame& frame) const;
     // The raw frames still show most of the light about a second later, or the
     // place flickers more than its surroundings before and after the flash.

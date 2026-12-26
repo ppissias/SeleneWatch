@@ -122,8 +122,9 @@ void WatchSettingsTest::eachWatchKeepsItsOwnSettings()
     saveLongestExposureMs(Watch::SkySlow, 1500);
     saveLongestExposureMs(Watch::MoonFlashes, 99);
     saveWatchTimelapse({true, 60});
-    QCOMPARE(savedFaintSearch(), FaintSearchChoice{});
-    saveFaintSearch({true, true});
+    // Feature-112: the faint search is on until it is turned off.
+    QCOMPARE(savedFaintSearch(), (FaintSearchChoice{true, false}));
+    saveFaintSearch({false, true});
     saveWatch(Watch::SkySlow);
 
     sigma = 7;
@@ -148,7 +149,7 @@ void WatchSettingsTest::eachWatchKeepsItsOwnSettings()
     QCOMPARE(savedLongestExposureMs(Watch::SkySlow), 1500.0);
     QCOMPARE(savedLongestExposureMs(Watch::MoonFlashes), defaultLongestExposureMs(Watch::MoonFlashes));
     QCOMPARE(savedWatchTimelapse(), (WatchTimelapse{true, 60}));
-    QCOMPARE(savedFaintSearch(), (FaintSearchChoice{true, true}));
+    QCOMPARE(savedFaintSearch(), (FaintSearchChoice{false, true}));
     QCOMPARE(savedWatch(), Watch::SkySlow);
     saveWatch(Watch::MoonShadows);
     QCOMPARE(savedWatch(), Watch::MoonShadows);

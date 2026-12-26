@@ -496,6 +496,8 @@ struct FaintFinds
     // without that option, and the reason for each find without one.
     QString mostClips;
     QMap<QString, QString> noClip;
+    // Feature-112: the small recording of each find that no clip has.
+    QMap<QString, QString> squares;
 };
 
 FaintFinds readFaintFinds(const QDir& root)
@@ -511,7 +513,11 @@ FaintFinds readFaintFinds(const QDir& root)
         if (line.startsWith('#')) continue;
         if (line.contains(" possible id=")) all << line;
         else if (line.startsWith("most_clips: ")) finds.mostClips = line.section(' ', 1);
-        else if (line.contains(" clip id=") && field(line, "result") == "none") finds.noClip[field(line, "id")] = field(line, "reason");
+        else if (line.contains(" clip id=") && field(line, "result") == "none")
+        {
+            finds.noClip[field(line, "id")] = field(line, "reason");
+            if (const QString ser = field(line, "ser"); !ser.isEmpty()) finds.squares[field(line, "id")] = ser;
+        }
         else if (line.contains(" end searched_frames=")) finds.end = line;
     }
     const auto samePlace = [](const QString& a, const QString& b) {
@@ -542,6 +548,7 @@ QString faintClipText(const QString& find, const FaintFinds& finds, const QMap<Q
     else if (reason == "limit") why = "the watch already had " + finds.mostClips + " such clips";
     else if (reason == "disk_reserve") why = "the disk reserve was reached";
     else if (reason == "left_history") why = "the flash was no longer in memory when the search had decided. A longer Pre-event history keeps it";
+    else if (reason == "clip_without_frames") why = "the clip could not be saved with its frames";
     else if (reason == "watch_ended") why = "Monitoring ended before the search had decided";
     else why = "the reason is not recorded";
     return "No clip of the whole picture: " + h(why) + ".";
@@ -550,18 +557,27 @@ QString faintClipText(const QString& find, const FaintFinds& finds, const QMap<Q
 void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds, const QMap<QString, size_t>& events, const Journal& journal)
 {
     constexpr qsizetype kMostShown = 40;
+    const QString problem = finds.end.section(" problem=\"", 1).section('"', 0, 0);
+    // The search is on for every camera, but not every camera suits it.
+    if (!problem.isEmpty() && field(finds.end, "searched_frames") == "0")
+    {
+        out << "<section id='faint'><h2>Possible faint flashes</h2><p class='hint'>Not searched. " << h(problem) << "</p></section>";
+        return;
+    }
     out << "<section id='faint'><h2>Possible faint flashes</h2><p class='hint'>Spots with the shape of a point of light, from "
            "a search that goes fainter than the live detection. "
         << (finds.mostClips.isEmpty() ? QString("The search triggers no clip and sends nothing.")
             : "The search saves a clip of the whole picture for each spot at a new place, at most " + h(finds.mostClips)
                 + " in a watch, and sends nothing.")
         << " A flash that the live detection "
-           "caught as well is also listed, and its clip is under <a href='#findings'>Events</a>. One telescope alone cannot tell a faint spot "
+           "caught as well is also listed, and its clip is under <a href='#findings'>Events</a>. Each flash is recorded once: a spot has "
+           "a small recording of its own only when no clip has its frames. One telescope alone cannot tell a faint spot "
            "from noise: ask whether a second one saw light at the same second and place.</p>";
     const auto list = [&](const QStringList& lines) {
         for (const QString& line : lines.mid(0, kMostShown))
         {
-            const QString png = field(line, "png"), ser = field(line, "ser");
+            // Earlier versions named the small recording in the find's own line.
+            const QString png = field(line, "png"), ser = finds.squares.value(field(line, "id"), field(line, "ser"));
             out << "<div class='configCard' id='faint-" << h(field(line, "id")) << "'><h3>" << h(readableTime(line.section(' ', 0, 0)))
                 << "</h3><p>Score " << h(field(line, "score"))
                 << " · " << h(field(line, "height_adu")) << " ADU above a background of " << h(field(line, "background_adu"))
@@ -593,7 +609,6 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
             << " skipped because the computer was busy, " << h(count("disturbed_frames")) << " too disturbed to judge.<br>Spots left out: too sharp for light "
                "through the telescope: " << h(count("sharp")) << "; irregular shape: " << h(count("irregular")) << "; moving in a line: "
             << h(count("satellites")) << "; stayed or flickered: " << h(count("lasting")) << ".</p>";
-        const QString problem = finds.end.section(" problem=\"", 1).section('"', 0, 0);
         if (!problem.isEmpty()) out << "<p class='warn'>The search stopped early: " << h(problem) << "</p>";
         const QString advice = finds.end.section(" advice=\"", 1).section('"', 0, 0);
         if (!advice.isEmpty()) out << "<p class='warn'>" << h(advice) << "</p>";

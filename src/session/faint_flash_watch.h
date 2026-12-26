@@ -19,16 +19,18 @@
 // While Monitoring, the session offers every frame. A worker of low priority
 // searches it (FaintFlashSearch) and writes into <watch folder>/faint/:
 // - faint.txt: one line for each possible flash, and the counts at the end;
-// - 001.ser, 002.ser, ...: the square around each one, the camera's samples
-//   unchanged, from half a second before to more than a second after;
-// - 001.png, ...: the same square on the frames around the flash, stretched.
+// - 001.png, ...: the square around it on the frames around the flash, stretched;
+// - 001.ser, ...: the same square, the camera's samples unchanged, from half a
+//   second before to more than a second after, for a find that no clip has.
 // The nightly report lists them. Nothing here warns anyone or reaches a group.
 //
-// Feature-104: when the observer wants it, each find at a new place also asks
-// for a clip of the whole picture. The capture has the frames, so the session
-// takes the requests on the source thread and brings the answers back. At most
-// kMostClips clips are begun in one watch. faint.txt says what became of each
-// request, and why a find has no clip.
+// Feature-104, Feature-112: a flash is recorded once. Each find asks which clip
+// has its moment, and when the observer wants it, one at a new place may begin
+// a clip of the whole picture. The capture has the frames, so the session takes
+// the requests on the source thread and brings the answers back. At most
+// kMostClips clips are begun in one watch. The square is kept in memory until
+// the clip is written, and becomes the find's recording if that fails.
+// faint.txt says what became of each request, and why a find has no clip.
 //
 // A camera's thread offers frames and never waits: at most kWaiting shared
 // frames wait. A frame that finds them all taken is skipped and counted. The
@@ -66,9 +68,13 @@ public:
     // Source thread. The finds that ask for a clip, each once, and what became of one.
     [[nodiscard]] std::vector<FaintFind> takeClipRequests();
     void clipAnswered(int id, const FaintClipAnswer& answer);
+    // Source thread: a clip of any kind goes to the writer. Later, on any
+    // thread, whether it was written with its frames.
+    void clipClosed(const EventClip& clip);
+    void clipWritten(uint64_t clip, bool withFrames);
     // Any thread. No more frames; the worker decides about the last spots and writes the counts.
     void finish(const QString& reason);
-    // Waits until everything offered is searched and written. Never on the source thread.
+    // Waits until everything offered so far is searched and written. Never on the source thread.
     void waitIdle();
     [[nodiscard]] Status status() const;
 
@@ -88,24 +94,50 @@ private:
     };
     struct Interrupted {};
     struct Answered { int id; FaintClipAnswer answer; };
+    // A clip that ended, the watch it is of, and the moments of its first and last frame.
+    struct Closed
+    {
+        QString folder;
+        FaintClipAnswer clip;
+        uint64_t firstFrame, lastFrame;
+        std::chrono::system_clock::time_point firstTime, lastTime;
+        std::optional<bool> withFrames;
+    };
+    struct Written { uint64_t clip; bool withFrames; };
     struct Finish { QString reason; };
-    using Item = std::variant<Begin, FramePtr, Interrupted, Answered, Finish>;
+    using Item = std::variant<Begin, FramePtr, Interrupted, Answered, Closed, Written, Finish>;
+    // A find whose square is not written yet.
+    struct Waiting
+    {
+        FaintFind find;
+        FaintFlash flash;
+        QString folder;
+        QString noClip; // Why it may not begin a clip.
+        bool room{true}; // On the disk, for the square.
+        uint64_t clip{0}; // The clip that has it, when answered.
+    };
 
     void run(std::stop_token stop);
     // Worker thread.
     void begin(const Begin& job);
     void search(const FramePtr& frame);
     void write(const std::vector<FaintFlash>& decided);
-    void askForClip(const FaintFind& find, bool room);
-    void writeAnswer(const Answered& answered);
-    void writeNoClip(int id, const QString& reason);
+    void answer(const Answered& answered);
+    void closed(const Closed& clip);
+    void written(const Written& result);
+    void inClip(Waiting& waiting, const FaintClipAnswer& answer);
+    void withoutClip(const Waiting& waiting, const QString& reason);
+    void forgetWritten();
     void end(const QString& reason);
     void stopSearching(const QString& problem);
 
     mutable std::mutex mutex_;
     std::condition_variable_any wake_;
     std::condition_variable idle_;
-    std::deque<Item> queue_;
+    void enqueue(Item item); // With mutex_ held.
+    struct Queued { uint64_t number; Item item; };
+    std::deque<Queued> queue_;
+    uint64_t queued_{0}, done_{0}; // The numbers of the last item queued and of the last one done.
     size_t framesWaiting_{0};
     bool busy_{false};
     bool searching_{false};
@@ -120,7 +152,8 @@ private:
     uint64_t diskReserveBytes_{0};
     int written_{0};
     bool saveClips_{false};
-    std::vector<int> unanswered_; // Finds that asked for a clip.
+    std::vector<Waiting> waiting_;
+    std::deque<Closed> closed_; // The last clips that ended.
 
     std::jthread thread_;
 };

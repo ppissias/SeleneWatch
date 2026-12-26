@@ -944,9 +944,18 @@ private slots:
         QCOMPARE(answer.result,FaintClipAnswer::Result::Held); QCOMPARE(answer.clipFrame,uint64_t{10});
         // Another spot on the same frame is another find.
         find.id=2; find.x=45; find.y=30;
+        // Feature-112: the open clip has its moment, also for a find that may not begin one.
+        find.mayBegin=false;
+        const FaintClipAnswer asked=capture.saveFaint(find);
+        QCOMPARE(asked.result,FaintClipAnswer::Result::Held); QCOMPARE(asked.clip,answer.clip);
+        find.mayBegin=true;
         QCOMPARE(capture.saveFaint(find).result,FaintClipAnswer::Result::Joined);
         for (uint64_t i=13;i<=20;++i) capture.onFrame(sample(i));
         QCOMPARE(clips.size(),size_t{1}); QCOMPARE(clips[0].triggers.size(),size_t{2});
+        QCOMPARE(answer.clip,clips[0].number);
+        find.mayBegin=false; find.frameIndex=18; find.timestamp=sample(18)->timestamp;
+        QCOMPARE(capture.saveFaint(find).result,FaintClipAnswer::Result::Gone);
+        QCOMPARE(clips.size(),size_t{1});
         QVERIFY(!fromFaintSearchOnly(clips[0]));
         QCOMPARE(clips[0].triggers[1].faint.id,2);
         QCOMPARE(clips[0].peak.frameIndex,uint64_t{10});

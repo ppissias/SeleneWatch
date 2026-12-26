@@ -40,18 +40,23 @@ A detector must find the first kind of light and leave out the others. No detect
 
 ![Three checks look at every frame: standard detection, enhanced flash detection and possible faint flashes](docs/images/flash-three-checks.png)
 
-*The first two save a clip at once. The third writes a list for you to read after the watch.*
+*The first two save a clip at once. The third writes a list for you to read after the watch. A flash that several checks find is saved once.*
 
 | | [Standard detection](#standard-detection) | [Enhanced flash detection](#enhanced-flash-detection) | [Possible faint flashes](#possible-faint-flashes) |
 | --- | --- | --- | --- |
-| **It finds** | Flashes with several bright pixels | Small flashes with at least one bright pixel | Faint flashes, also without any bright pixel |
+| **It finds** | Flashes with several bright pixels, also bright and long ones | Small, sharp flashes with at least one bright pixel | The faintest flashes, also without any bright pixel |
 | **It asks** | Do enough neighbouring pixels stand out? | Does the light around a bright pixel look like a small round spot? | Does the light of a whole spot, added up, stand out? |
 | **Result** | A candidate with a clip, at once | A candidate with a clip, at once | An entry in the nightly report, with a clip if you ask for one |
 | **Watch together** | Reported to your group | Reported to your group | Never sent |
-| **At the start** | On | Off (experimental) | Off (experimental) |
+| **Uses Sensitivity K** | Yes | Yes | No. It has a limit of its own |
+| **At the start** | Always on | Off (experimental) | On (experimental) |
 | **Cameras** | All | Mono and RGB, not raw colour (Bayer) | Mono only |
 
-**Which should you use?** Standard detection always runs. Turn on **List possible faint flashes** as well: in our tests it found the most and listed almost nothing false, and it changes nothing about the live detection. Leave **Enhanced flash detection** off, unless your pictures are very sharp. See [Which search finds what](#which-search-finds-what).
+**Which should you use?** Keep standard detection and the faint search, as they are at the start. The faint search found the most in our tests and listed almost nothing false. Standard detection saves the clip and tells your group at once. Add **Enhanced flash detection** if your pictures are very sharp: it costs almost no computing time. See [Which search finds what](#which-search-finds-what).
+
+**One flash, one recording.** Standard and enhanced detection are one trigger with one clip. When the faint search finds the same flash about a second later, SeleneWatch sees that a clip already has it, and the list in the report leads to that clip. Only a find that no clip has gets a recording of its own.
+
+All three leave out the same parts of the picture: your mask, and the ground above **Ignore brighter than**.
 
 ## Before the checks: what is left out
 
@@ -105,7 +110,7 @@ In the report, **Enhanced** means that only this check found the flash. **Standa
 
 ## Possible faint flashes
 
-*Experimental, starts off.* This search needs no bright pixel at all.
+*Experimental, starts on. In the panel: **Faint search (experimental)**.* This search needs no bright pixel at all, and it does not use K.
 
 ![A faint test flash: no pixel reaches the limit, but the light of the whole spot stands out](docs/images/flash-faint-check.png)
 
@@ -118,7 +123,7 @@ In the report, **Enhanced** means that only this check found the flash. **Standa
 3. **Add up the light around every place,** giving most weight to the middle of a spot. It uses the width of a star-like point tonight if you have [measured the seeing](MANUAL.md#seeing), and otherwise 5.5 pixels. The measurement also works on the dim, earthlit edge of the Moon. If your picture is much sharper than that, set the width: otherwise real flashes are left out as too sharp. The report tells you when it looks that way.
 4. **Look at one frame, and at three frames together,** for flashes that last longer.
 5. **Keep what scores 8 or more.** The score compares a spot with the flicker at its own place. In moving air the edge of the Moon and bright craters flicker, so a spot there must stand out more. The search learns this flicker during the watch, over about 300 frames. Until then it assumes some wherever the brightness changes steeply.
-6. **Wait for 40 frames, then judge.** By then the search knows whether the light went away, came back or moved.
+6. **Wait for 40 frames, then judge.** By then the search knows whether the light went away, came back or moved. A bright flash may take a second or two to fade, and it may be too bright for the camera at first: such a spot looks wider than a point of light, and the search allows for that.
 
 What cannot be a flash is left out and only counted:
 
@@ -126,14 +131,14 @@ What cannot be a flash is left out and only counted:
 | --- | --- |
 | Too sharp | Light through the telescope is blurred. This is a sensor hit |
 | Irregular | It does not have the shape of a point of light |
-| Moving | Three spots on one line are a satellite |
-| Lasting | It is still there after the wait, or it flickers |
+| Moving | Three spots on one line are a satellite, when the light left the place each time |
+| Lasting | It is still there after the wait, or the place flickered already before |
 
 A frame with more than 25 spots at once is not judged at all: that is a cloud or a knock on the telescope.
 
-**Expect false finds.** The search goes so deep that noise sometimes looks like a flash. This is why it gives no alarm and sends nothing to your group. A find becomes interesting when a second telescope has light at the same moment and place.
+**Expect false finds.** The search goes so deep that noise sometimes looks like a flash. This is why it gives no alarm and sends nothing to your group. It can save a clip of each find if you tick **Also save a clip of each (experimental)**. A find becomes interesting when a second telescope has light at the same moment and place.
 
-It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many. With a recording it never skips frames. The masked parts of the picture are not searched.
+It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many. With a recording it never skips frames. The mask and **Ignore brighter than** apply to it as to the other checks. It always leaves at least 12 pixels around the bright area.
 
 ## What happens after a trigger
 
@@ -175,7 +180,8 @@ A spot that is stronger than the quiet frames, but not clearly, is reported as *
 
 Nobody knows when the next flash comes, so SeleneWatch is tested with flashes drawn into copies of real recordings. This shows how faint a flash can be. It does not show how often a real night brings false finds.
 
-- **A real flash.** Standard detection finds the impact of 17 March 2013 in NASA's public recording, over 12 frames.
+- **Real flashes.** Standard detection with K 6 and the faint search both find the flash in each of four public recordings: NASA's of 17 March 2013, two of the NELIOTA project, and a possible impact of 1 February 2017 from Japan.
+- **Bright and long flashes.** Drawn into 20 real clips, from 16 steps high to overexposed and lasting 8 to 45 frames, the faint search listed all 240. Standard detection with K 6 found the 180 that were 40 steps high or more. [Details](docs/fainter-live-detection.md#bright-and-long-flashes-feature-112)
 - **Enhanced detection.** Of 304 flashes drawn into real recordings, standard detection found 121. With enhanced detection at a score of 20 it was 149. The same recordings without drawn flashes gave no extra triggers. The gain was largest for flashes two pixels wide: 32 of 58 instead of 13. [Details](docs/matched-flashes.md)
 - **Possible faint flashes.** Flashes were drawn into the clips of two real watches, with telescopes of 80 mm and 8 inches. The search listed 9 of 10 or more from a height of 16 brightness steps, out of the camera's 256. In a separate test, the live detection with the settings of those nights needed 48 and 62 steps for the same share. In 6.5 and 12.6 minutes without drawn flashes, the search listed one possible flash for each telescope. Both were most likely flicker of bright ground. One frame took about 6 ms. [Details](docs/fainter-live-detection.md)
 - **The check for a partner's flash.** It found 99% of drawn flashes whose brightest pixel was 6 times the noise, 89% at 5 times, about half at 4 times, and 9% at 3 times. In 3,340 searches without a flash it found none.
@@ -201,9 +207,9 @@ All three searches got the same frames: a simulated recording with 1200 flashes,
 
 - **The faint search is the most sensitive of the three, and the cleanest.** It adds up the light of the whole spot, and it knows what a sensor hit and a satellite look like.
 - **Standard detection stays necessary.** Only it saves a clip at once and tells your group.
-- **Enhanced detection helps with small, sharp flashes,** 2 or 3 pixels wide. On these nights a point of light was 6 to 7 pixels wide. It also does not go together with a low K, because then the noise alone fills the 128 pixels it can look at.
+- **Enhanced detection helps with small, sharp flashes,** 2 or 3 pixels wide, and costs almost nothing. On these nights a point of light was 6 to 7 pixels wide. It also does not go together with a low K, because then the noise alone fills the 128 pixels it can look at.
 
-**Where to go from here.** These are ideas, not plans: let the faint search start clips and tell the group; use the measured width of a point of light to mark sensor hits at once; leave out the tips of the crescent by themselves; give enhanced detection a K of its own, or remove it. [All numbers](docs/three-searches.md)
+**Where to go from here.** These are ideas, not plans: let the faint search tell the group; use the measured width of a point of light to mark sensor hits at once; leave out the tips of the crescent by themselves; give enhanced detection a K of its own. [All numbers](docs/three-searches.md)
 
 ### What the searches cost
 

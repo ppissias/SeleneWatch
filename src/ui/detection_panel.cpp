@@ -819,35 +819,35 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
         return label;
     };
     history_ = new PeakHistory(essentialGrid); history_->setObjectName("peakHistory");
-    layout->addWidget(named("Sensitivity K", sigma_, essentialGrid), 0, 0); layout->addWidget(sigma_, 0, 1);
-    layout->addWidget(sigmaSlider_, 1, 0, 1, 2);
-    layout->addLayout(fineRow, 2, 0, 1, 2);
-    layout->addWidget(sigmaReading_, 3, 0, 1, 2);
-    layout->addWidget(history_, 4, 0, 1, 2);
-    layout->addLayout(noiseRow, 5, 0, 1, 2);
-    layout->addWidget(noiseReading_, 6, 0, 1, 2);
-    layout->addWidget(named("Minimum patch", minimum_, essentialGrid), 7, 0); layout->addWidget(minimum_, 7, 1);
-    layout->addWidget(minSlider_, 8, 0, 1, 2);
+    layout->addWidget(named("Sensitivity K", sigma_, essentialGrid), 1, 0); layout->addWidget(sigma_, 1, 1);
+    layout->addWidget(sigmaSlider_, 2, 0, 1, 2);
+    layout->addLayout(fineRow, 3, 0, 1, 2);
+    layout->addWidget(sigmaReading_, 4, 0, 1, 2);
+    layout->addWidget(history_, 5, 0, 1, 2);
+    layout->addLayout(noiseRow, 6, 0, 1, 2);
+    layout->addWidget(noiseReading_, 7, 0, 1, 2);
+    layout->addWidget(named("Minimum patch", minimum_, essentialGrid), 8, 0); layout->addWidget(minimum_, 8, 1);
+    layout->addWidget(minSlider_, 9, 0, 1, 2);
     oneFrame_ = new QCheckBox("Allow a one-frame trigger", essentialGrid); oneFrame_->setObjectName("oneFrameTrigger");
-    layout->addWidget(oneFrame_, 9, 0, 1, 2);
+    layout->addWidget(oneFrame_, 10, 0, 1, 2);
     stabilize_ = new QCheckBox("Stabilize detection against drift/shake", essentialGrid);
     stabilize_->setObjectName("stabilizeDetection");
     stabilize_->setToolTip("Aligns each frame to sub-pixel precision inside the detector before checking for flashes or "
         "shadows (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the "
         "disk centroid or an automatic crater patch. Falls back cleanly to unstabilized detection if lock is lost. "
         "Adds ~1.5–2 ms/frame at 1280×960 (~7 ms/frame at 2128×2128).");
-    layout->addWidget(stabilize_, 10, 0, 1, 2);
+    layout->addWidget(stabilize_, 11, 0, 1, 2);
     compensateStarDrift_ = new QCheckBox("Compensate for star drift", essentialGrid);
     compensateStarDrift_->setObjectName("compensateStarDrift");
     compensateStarDrift_->setToolTip("Follow the common movement of several stars before looking for events. "
         "The horizon mask stays in place. If tracking is lost, ordinary sky detection resumes.");
-    layout->addWidget(compensateStarDrift_, 10, 0, 1, 2);
+    layout->addWidget(compensateStarDrift_, 11, 0, 1, 2);
     stabilizeStatus_ = new QLabel(essentialGrid);
     stabilizeStatus_->setObjectName("stabilizeStatus");
     stabilizeStatus_->setWordWrap(true);
     stabilizeStatus_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     stabilizeStatus_->hide();
-    layout->addWidget(stabilizeStatus_, 11, 0, 1, 2);
+    layout->addWidget(stabilizeStatus_, 12, 0, 1, 2);
 
     overlay_ = new QComboBox(essentialGrid);
     overlay_->setObjectName("detectionOverlay");
@@ -855,54 +855,125 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     overlay_->addItem("Sigma map", static_cast<int>(DetectionOverlay::Sigma));
     overlay_->addItem("Noise map", static_cast<int>(DetectionOverlay::Noise));
     overlay_->addItem("Excluded mask", static_cast<int>(DetectionOverlay::Mask));
-    layout->addWidget(named("Preview overlay", overlay_, essentialGrid), 14, 0);
-    layout->addWidget(overlay_, 14, 1);
+    layout->addWidget(named("Preview overlay", overlay_, essentialGrid), 17, 0);
+    layout->addWidget(overlay_, 17, 1);
     overlayLegend_ = new OverlayLegendBar(essentialGrid);
     overlayLegend_->setObjectName("detectionOverlayLegend");
-    layout->addWidget(overlayLegend_, 15, 0, 1, 2);
+    layout->addWidget(overlayLegend_, 18, 0, 1, 2);
     mapScale_ = new ReadoutLabel({noiseScaleText(9999.99), kOverlaySkipped,
         "Red hatch: brighter than 100% (100.0% excluded). Clear: watched (100.0%). Display only."}, essentialGrid);
     mapScale_->setText("Overlays affect the display only.");
-    layout->addWidget(mapScale_, 16, 0, 1, 2);
+    layout->addWidget(mapScale_, 19, 0, 1, 2);
     filterLunarArtifacts_ = new QCheckBox("Filter out lunar edge artifacts", essentialGrid);
     filterLunarArtifacts_->setObjectName("filterLunarArtifacts");
     filterLunarArtifacts_->setToolTip("Drop dark patches at the edge of the stabilized view, or that the moving lunar limb or ground "
         "moved by the seeing explains, before they can trigger a clip. Turn this off to save and label them for review.");
-    layout->addWidget(filterLunarArtifacts_, 17, 0, 1, 2);
+    layout->addWidget(filterLunarArtifacts_, 20, 0, 1, 2);
 
     enhancedShadows_ = new QCheckBox("Enhanced shadow detection (experimental)", essentialGrid);
-    layout->addWidget(enhancedShadows_, 12, 0, 1, 2);
-    enhancedFlashes_ = new QCheckBox("Enhanced flash detection (experimental)", essentialGrid);
+    layout->addWidget(enhancedShadows_, 16, 0, 1, 2);
+    // Feature-112: the three checks of the flashes watch, each with what it is
+    // for, and below them what they share.
+    const auto explained = [](const QString& title, const QString& text, QWidget* parent) {
+        auto* label = new QLabel(title.isEmpty() ? text : "<b>" + title + "</b><br>" + text, parent);
+        label->setWordWrap(true);
+        label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+        return label;
+    };
+    standardCheck_ = explained("Standard detection", "Always on. Finds flashes with several bright pixels, also bright and long "
+        "ones. It saves a clip and tells your group at once.", essentialGrid);
+    standardCheck_->setObjectName("standardCheckText");
+    layout->addWidget(standardCheck_, 0, 0, 1, 2);
+
+    enhancedCheck_ = new QWidget(essentialGrid);
+    enhancedCheck_->setObjectName("enhancedCheck");
+    auto* enhancedGrid = new QGridLayout(enhancedCheck_);
+    enhancedGrid->setContentsMargins(0, 8, 0, 0);
+    enhancedGrid->setColumnStretch(0, 1);
+    enhancedFlashes_ = new QCheckBox("Enhanced flash detection (experimental)", enhancedCheck_);
     enhancedFlashes_->setObjectName("enhancedFlashes");
     enhancedFlashes_->setToolTip("Also check small patches with a pixel above K for a round flash. "
-        "May add false triggers and processing time. Raw Bayer frames use standard detection only.");
-    layout->addWidget(enhancedFlashes_, 12, 0, 1, 2);
-    faintSearch_ = new QCheckBox("List possible faint flashes in the report (experimental)", essentialGrid);
+        "May add false triggers and a little processing time. Raw Bayer frames use standard detection only.");
+    enhancedGrid->addWidget(enhancedFlashes_, 0, 0, 1, 2);
+    enhancedGrid->addWidget(explained({}, "For small, sharp flashes: fewer bright pixels than Minimum patch, but the shape of a "
+        "point of light. Uses K and the stabilization too, and saves a clip at once.", enhancedCheck_), 1, 0, 1, 2);
+    flashScore_ = new QDoubleSpinBox(enhancedCheck_);
+    flashScore_->setObjectName("minFlashScore");
+    flashScore_->setRange(0.01, 1000000);
+    flashScore_->setValue(DetectionSettings{}.minFlashScore);
+    flashScore_->setToolTip("Minimum fit score for enhanced flashes. Lower scores accept fainter spots "
+        "and may add false triggers. K still applies to the brightest pixel.");
+    flashScoreLabel_ = named("Minimum flash score", flashScore_, enhancedCheck_);
+    enhancedGrid->addWidget(flashScoreLabel_, 2, 0);
+    enhancedGrid->addWidget(flashScore_, 2, 1);
+    layout->addWidget(enhancedCheck_, 13, 0, 1, 2);
+
+    faintCheck_ = new QWidget(essentialGrid);
+    faintCheck_->setObjectName("faintCheck");
+    auto* faintColumn = new QVBoxLayout(faintCheck_);
+    faintColumn->setContentsMargins(0, 8, 0, 0);
+    faintSearch_ = new QCheckBox("Faint search (experimental)", faintCheck_);
     faintSearch_->setObjectName("faintSearch");
-    faintSearch_->setToolTip("While Monitoring, also search the whole picture for spots too faint for the detection above, "
-        "and list them in the nightly report. They are not sent to a group. Most of them will be noise. "
+    faintSearch_->setToolTip("While Monitoring, searches the whole picture for spots with the shape of a point of light, also those "
+        "too faint for the detection above, and lists them in the nightly report. They are not sent to a group. "
         "For mono cameras. Set before Monitoring starts.");
-    layout->addWidget(faintSearch_, 18, 0, 1, 2);
-    faintClips_ = new QCheckBox("Also save a clip of each (experimental)", essentialGrid);
+    faintColumn->addWidget(faintSearch_);
+    faintColumn->addWidget(explained({}, "Finds the faintest flashes: it adds up the light of a whole spot and does not use K. It "
+        "decides about a second later and lists its finds in the report. It uses the width from Measure \u2192 Seeing, otherwise 5.5 px.",
+        faintCheck_));
+    faintClips_ = new QCheckBox("Also save a clip of each (experimental)", faintCheck_);
     faintClips_->setObjectName("faintClips");
-    faintClips_->setToolTip(QString("Also save a clip of the whole picture for each possible faint flash, at most %1 in one watch. "
-        "A clip can take several hundred MB. Set before Monitoring starts.").arg(FaintFlashWatch::kMostClips));
-    layout->addWidget(faintClips_, 19, 0, 1, 2);
+    faintClips_->setToolTip(QString("Also save a clip of the whole picture for each possible faint flash that has none yet, at most %1 "
+        "in one watch. A clip can take several hundred MB. Set before Monitoring starts.").arg(FaintFlashWatch::kMostClips));
+    faintColumn->addWidget(faintClips_);
+    layout->addWidget(faintCheck_, 14, 0, 1, 2);
+    for (QCheckBox* title : {enhancedFlashes_, faintSearch_})
+    {
+        QFont bold = title->font();
+        bold.setBold(true);
+        title->setFont(bold);
+    }
     for (QCheckBox* box : {faintSearch_, faintClips_})
         connect(box, &QCheckBox::toggled, this, [this] {
             updateFaintSearch();
             if (!updating_) emit faintSearchChanged();
         });
     updateFaintSearch();
-    flashScore_ = new QDoubleSpinBox(essentialGrid);
-    flashScore_->setObjectName("minFlashScore");
-    flashScore_->setRange(0.01, 1000000);
-    flashScore_->setValue(DetectionSettings{}.minFlashScore);
-    flashScore_->setToolTip("Minimum fit score for enhanced flashes. Lower scores accept fainter spots "
-        "and may add false triggers. K still applies to the brightest pixel.");
-    flashScoreLabel_ = named("Minimum flash score", flashScore_, essentialGrid);
-    layout->addWidget(flashScoreLabel_, 13, 0);
-    layout->addWidget(flashScore_, 13, 1);
+
+    // Feature-31: the flashes' ceiling. The sunlit side cannot show a flash.
+    flashControls_ = new QWidget(essentialGrid);
+    auto* flashForm = new QFormLayout(flashControls_);
+    flashForm->setContentsMargins(0, 8, 0, 0);
+    flashForm->setRowWrapPolicy(QFormLayout::WrapLongRows); // On a narrow panel.
+    flashForm->addRow(explained("For all three", "A flash that several checks find is saved once. None of them looks at the masked part "
+        "of the picture, or at ground that is too bright:", flashControls_));
+    auto* ignoreRow = new QHBoxLayout();
+    ignoreRow->setContentsMargins(0, 0, 0, 0);
+    ignoreRow->setSpacing(8);
+    ignoreAbove_ = new QDoubleSpinBox(flashControls_);
+    ignoreAbove_->setObjectName("detectionIgnoreAbove");
+    ignoreAbove_->setRange(0, 100); ignoreAbove_->setDecimals(0); ignoreAbove_->setSingleStep(5);
+    ignoreAbove_->setSuffix(" %"); ignoreAbove_->setSpecialValueText("Off");
+    ignoreAbove_->setToolTip("Pixels whose learned brightness is above this percentage of full scale are not tested: "
+        "the sunlit side and the glare by the terminator, where no flash can be seen and seeing only makes false "
+        "triggers. It follows the Moon's drift. Off tests every pixel.");
+    // Feature-79: grow the left-out area along the limb and the horns.
+    ignoreMargin_ = new QSpinBox(flashControls_);
+    ignoreMargin_->setObjectName("detectionIgnoreMargin");
+    ignoreMargin_->setRange(0, DetectionSettings::kMaxIgnoreMarginPixels);
+    ignoreMargin_->setPrefix("+ "); ignoreMargin_->setSuffix(" px"); ignoreMargin_->setSpecialValueText("No margin");
+    ignoreMargin_->setToolTip("Also leave out this many pixels around the area Ignore brighter than leaves out: "
+        "the glare edge along the sunlit limb and the horns, where seeing makes false triggers. "
+        "It follows the Moon. Drawn mask shapes are not grown. See it with Show mask.");
+    showExcludedMask_ = new QCheckBox("Show mask", flashControls_);
+    showExcludedMask_->setObjectName("detectionShowExcludedMask");
+    showExcludedMask_->setToolTip("Shades pixels excluded by Ignore brighter than in red hatch directly on the preview. "
+        "Clear pixels are actively watched. Available when Ignore brighter than is enabled. Display only.");
+    ignoreRow->addWidget(ignoreAbove_, 1);
+    ignoreRow->addWidget(ignoreMargin_, 1);
+    ignoreRow->addWidget(showExcludedMask_);
+    flashForm->addRow("Ignore brighter than", ignoreRow);
+    layout->addWidget(flashControls_, 15, 0, 1, 2);
 
     // Collapsible Advanced detection section (persists open/closed state).
     advancedSection_ = new CollapsibleSection("Advanced detection", "ui/sections/detectionAdvanced", false, content);
@@ -943,38 +1014,6 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     skyAdvForm->addRow("Learn a patch after", release_);
     advancedSection_->contentLayout()->addWidget(skyAdvanced_);
     skyAdvanced_->hide();
-
-    // Feature-31: the flashes' ceiling. The sunlit side cannot show a flash.
-    flashControls_ = new QWidget(advHost);
-    auto* flashForm = new QFormLayout(flashControls_);
-    flashForm->setContentsMargins(0, 0, 0, 0);
-    auto* ignoreRow = new QHBoxLayout();
-    ignoreRow->setContentsMargins(0, 0, 0, 0);
-    ignoreRow->setSpacing(8);
-    ignoreAbove_ = new QDoubleSpinBox(flashControls_);
-    ignoreAbove_->setObjectName("detectionIgnoreAbove");
-    ignoreAbove_->setRange(0, 100); ignoreAbove_->setDecimals(0); ignoreAbove_->setSingleStep(5);
-    ignoreAbove_->setSuffix(" %"); ignoreAbove_->setSpecialValueText("Off");
-    ignoreAbove_->setToolTip("Pixels whose learned brightness is above this percentage of full scale are not tested: "
-        "the sunlit side and the glare by the terminator, where no flash can be seen and seeing only makes false "
-        "triggers. It follows the Moon's drift. Off tests every pixel.");
-    // Feature-79: grow the left-out area along the limb and the horns.
-    ignoreMargin_ = new QSpinBox(flashControls_);
-    ignoreMargin_->setObjectName("detectionIgnoreMargin");
-    ignoreMargin_->setRange(0, DetectionSettings::kMaxIgnoreMarginPixels);
-    ignoreMargin_->setPrefix("+ "); ignoreMargin_->setSuffix(" px"); ignoreMargin_->setSpecialValueText("No margin");
-    ignoreMargin_->setToolTip("Also leave out this many pixels around the area Ignore brighter than leaves out: "
-        "the glare edge along the sunlit limb and the horns, where seeing makes false triggers. "
-        "It follows the Moon. Drawn mask shapes are not grown. See it with Show mask.");
-    showExcludedMask_ = new QCheckBox("Show mask", flashControls_);
-    showExcludedMask_->setObjectName("detectionShowExcludedMask");
-    showExcludedMask_->setToolTip("Shades pixels excluded by Ignore brighter than in red hatch directly on the preview. "
-        "Clear pixels are actively watched. Available when Ignore brighter than is enabled. Display only.");
-    ignoreRow->addWidget(ignoreAbove_, 1);
-    ignoreRow->addWidget(ignoreMargin_, 1);
-    ignoreRow->addWidget(showExcludedMask_);
-    flashForm->addRow("Ignore brighter than", ignoreRow);
-    advancedSection_->contentLayout()->addWidget(flashControls_);
 
     // Feature-31: the shadows' large darkening.
     darkControls_ = new QWidget(advHost);
@@ -1437,9 +1476,8 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     oneFrame_->setChecked(settings.oneFrame);
     enhancedShadows_->setVisible(watch_ == Watch::MoonShadows);
     enhancedShadows_->setChecked(settings.enhancedShadows);
-    enhancedFlashes_->setVisible(watch_ == Watch::MoonFlashes);
-    faintSearch_->setVisible(watch_ == Watch::MoonFlashes);
-    faintClips_->setVisible(watch_ == Watch::MoonFlashes);
+    for (QWidget* part : {static_cast<QWidget*>(standardCheck_), enhancedCheck_, faintCheck_})
+        part->setVisible(watch_ == Watch::MoonFlashes);
     enhancedFlashes_->setChecked(settings.enhancedFlashes);
     flashScore_->setValue(settings.minFlashScore);
     flashScoreLabel_->setVisible(settings.enhancedFlashes);

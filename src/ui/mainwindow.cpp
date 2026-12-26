@@ -1326,6 +1326,7 @@ QString MainWindow::faintSearchReadout() const
 {
     const FaintFlashWatch::Status status = session_->faintSearchStatus();
     if (!status.active) return {};
+    if (!status.searched && !status.problem.isEmpty()) return status.problem; // A colour camera.
     QString text = QString("Faint search: %1 possible").arg(status.possible);
     if (status.clips) text += QString(", %1 with a clip").arg(status.clips);
     if (status.skipped) text += QString(", %1 frames skipped").arg(status.skipped);

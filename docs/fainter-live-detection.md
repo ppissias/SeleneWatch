@@ -104,3 +104,40 @@ In the same clips without drawn flashes, 13 minutes in all, both versions listed
 One frame takes about as long as before.
 
 **What this does not show.** The false finds of a whole night. And in the first seconds the search still works with the assumed flicker, so a clip or a short recording gains less than a long watch.
+
+## Bright and long flashes (Feature-112)
+
+*Measured on 26 December 2026.*
+
+The search was made for faint, short flashes. Before it was switched on from the start, it was tested with bright and long ones. It threw many of them away, although it had seen them:
+
+| Drawn into 24 real clips | Listed before |
+| --- | ---: |
+| 16 and 40 steps high, up to 45 frames long | all |
+| 120 steps, 20 frames | 21 of 24 |
+| 120 steps, 45 frames | 15 of 24 |
+| Overexposed, 8 frames | 17 of 24 |
+| Overexposed, 20 or 45 frames | 0 of 48 |
+
+Four causes, and what changed:
+
+- **An overexposed spot is wider than a point of light,** so its shape did not fit. When the camera's range is full, two and three times the width are tried too.
+- **The flash itself looked like flickering ground.** The search asks whether a place was restless before. It now leaves out the frames on which the flash was lit. When the light lasts longer than 10 frames, only the frames before it count.
+- **A flash that shakes in moving air looked like a satellite,** because its spots lie on a short line. A line now counts only when it carried the light away from the place. A flash stays lit where it is.
+- **A long flash was compared with itself.** The background of a spot now comes from the frames before the flash.
+
+**After the change:**
+
+| | Before | Now |
+| --- | ---: | ---: |
+| Bright and long flashes, drawn into 20 real clips: 16, 40, 120 and 400 steps high, 8, 20 and 45 frames long | see above | 240 of 240 |
+| Faint and short flashes, drawn into 56 real clips: 80 mm | 240 of 244 | 240 of 244 |
+| The same: 8-inch | 490 of 526 | 490 of 526 |
+| Simulated recording, limit 40% | 1193 of 1200 | 1193 of 1200 |
+| All 167 clips of the two nights without drawn flashes, 22.9 minutes: possible flashes | 1 | 1 |
+
+**Four public recordings of real flashes** were searched with widths of 3.6, 5.5 and 7 px and without a brightness limit. All four flashes are listed with each width: NASA's of 17 March 2013, two of the NELIOTA project, and a possible impact of 1 February 2017 from Japan. Before, one of the NELIOTA flashes was never listed, and NASA's only with a width that was too large.
+
+**The brightness limit.** With **Ignore brighter than** switched off, this search quietly used 15%. Now off means off here too. In the 167 clips without drawn flashes it then listed 6 possible flashes instead of 1.
+
+**What this does not show.** The false finds of a whole night. And the four real flashes are bright: they say nothing about the faintest that can be found.

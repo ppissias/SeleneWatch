@@ -266,7 +266,7 @@ void saveWatchTimelapse(const WatchTimelapse& timelapse)
 FaintSearchChoice savedFaintSearch()
 {
     const QSettings saved;
-    return {saved.value(kFaintSearchKey, false).toBool(), saved.value(kFaintClipsKey, false).toBool()};
+    return {saved.value(kFaintSearchKey, true).toBool(), saved.value(kFaintClipsKey, false).toBool()};
 }
 
 void saveFaintSearch(const FaintSearchChoice& choice)

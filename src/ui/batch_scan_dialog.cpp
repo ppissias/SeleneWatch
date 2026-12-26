@@ -275,6 +275,21 @@ QWidget* BatchScanDialog::detectionPage()
     watch_->setToolTip("Flashes looks for pixels brightening on the Moon's dark side. Shadows / crossings looks for "
         "pixels darkening as a plane, bird or the ISS crosses the sunlit Moon. Changing it restores that watch's default settings.");
     form->addRow("Watch", watch_);
+    // Feature-112: the three checks for flashes, in the order and the words of the Detection panel.
+    const auto explained = [this, form](const QString& text) {
+        auto* label = new QLabel(text);
+        label->setWordWrap(true);
+        form->addRow(label);
+        flashTexts_.push_back(label);
+    };
+    const auto check = [form](const QString& label, bool on) {
+        QCheckBox* box = option(form, label, on);
+        QFont bold = box->font();
+        bold.setBold(true);
+        box->setFont(bold);
+        return box;
+    };
+    explained("<b>Standard detection</b><br>Always on. Finds flashes with several bright pixels, also bright and long ones.");
     k_ = number(form, "Sensitivity K", 0.01, 1000000);
     tune_ = option(form, "Auto-tune K for each recording");
     tune_->setObjectName("batchAutoTuneK");
@@ -296,17 +311,6 @@ QWidget* BatchScanDialog::detectionPage()
     maxPixels_ = integer(form, "Maximum patch pixels", 1, std::numeric_limits<int>::max());
     box_ = number(form, "Maximum box / patch ratio", 1, 1000000);
     oneFrame_ = option(form, "Trigger on one frame");
-    enhanced_ = option(form, "Enhanced flash detection (experimental)");
-    enhanced_->setToolTip("Also check small patches with a pixel above K for a round flash. "
-        "May add false triggers and processing time. Raw Bayer frames use standard detection only.");
-    flashScore_ = number(form, "Minimum flash score", 0.01, 1000000);
-    flashScore_->setToolTip("Lower scores admit more small spots and may add false triggers. K still applies.");
-    connect(enhanced_, &QCheckBox::toggled, flashScore_, &QWidget::setEnabled);
-    faintSearch_ = option(form, "List possible faint flashes in the report (experimental)");
-    faintSearch_->setObjectName("batchFaintSearch");
-    faintSearch_->setToolTip("Also search the whole picture for spots too faint for the detection above, and list them in the "
-        "evidence report with small pictures. Most are noise until a second telescope confirms one. Needs a mono "
-        "recording and Save clips and evidence on the Output tab.");
     enhancedShadows_ = option(form, "Enhanced shadow detection (experimental)");
     stabilize_ = option(form, "Stabilize detection");
     linkShadowOption(enhancedShadows_, stabilize_);
@@ -321,19 +325,21 @@ QWidget* BatchScanDialog::detectionPage()
     minNoise_ = number(form, "Minimum noise (ADU)", 0.001, 65535, 3);
     minNoise_->setToolTip("Safety floor for each pixel's estimated noise, in the camera's native ADU. Keep it below the "
         "camera's real noise. Raising it above that lowers sensitivity across the whole frame.");
-    brightnessCeiling_ = number(form, "Ignore background brighter than (%)", 0, 100);
-    brightnessCeiling_->setToolTip("Pixels whose learned brightness is above this percentage of full scale are not "
-        "tested: the sunlit side and the glare by the terminator, where no flash can be seen. Set to 0 to watch at "
-        "every brightness.");
-    ceilingMargin_ = number(form, "Margin around it (px)", 0, DetectionSettings::kMaxIgnoreMarginPixels, 0);
-    ceilingMargin_->setToolTip("Also leave out this many pixels around that area: the glare edge along the sunlit "
-        "limb and the horns. Drawn mask shapes are not grown.");
-    darkening_ = number(form, "Large-darkening frame share (%)", 0, 100);
-    darkening_->setToolTip("A frame fires when this share of the pixels falls by K at once: a plane or bird filling "
-        "the field. A cloud edge does the same. Set to 0 to use compact shadow patches only.");
-    filter_ = option(form, "Filter out lunar edge artifacts");
-    filter_->setToolTip("Drop dark patches at the edge of the stabilized view, or that the moving lunar limb or ground "
-        "moved by the seeing explains, before they are counted or saved. Turn this off to save and label them for review.");
+    enhanced_ = check("Enhanced flash detection (experimental)", false);
+    explained("For small, sharp flashes: fewer bright pixels than the minimum patch, but the shape of a point of light. "
+        "Uses K and the stabilization too.");
+    enhanced_->setToolTip("Also check small patches with a pixel above K for a round flash. "
+        "May add false triggers and processing time. Raw Bayer frames use standard detection only.");
+    flashScore_ = number(form, "Minimum flash score", 0.01, 1000000);
+    flashScore_->setToolTip("Lower scores admit more small spots and may add false triggers. K still applies.");
+    connect(enhanced_, &QCheckBox::toggled, flashScore_, &QWidget::setEnabled);
+    faintSearch_ = check("Faint search (experimental)", true);
+    explained("Finds the faintest flashes: it adds up the light of a whole spot and does not use K. It lists its finds in the "
+        "evidence report.");
+    faintSearch_->setObjectName("batchFaintSearch");
+    faintSearch_->setToolTip("Also search the whole picture for spots too faint for the detection above, and list them in the "
+        "evidence report with small pictures. Most are noise until a second telescope confirms one. Needs a mono "
+        "recording and Save clips and evidence on the Output tab.");
     pointWidth_ = number(form, "Width of a point of light", 0, 50);
     pointWidth_->setObjectName("batchPointWidth");
     pointWidth_->setDecimals(1);
@@ -343,6 +349,15 @@ QWidget* BatchScanDialog::detectionPage()
     pointWidth_->setToolTip("How wide a flash or a star is in these recordings, at half its height. The search for faint flashes "
         "leaves out spots that are much sharper, as sensor hits. Without a width it assumes 5.5 px, "
         "and can leave out real flashes of a sharper picture. The choice of the minimum patch and the evidence report use it too.");
+    explained("<b>For all three</b><br>A flash that several checks find is one event. None of them looks at the masked part of the picture, "
+        "or at ground that is too bright:");
+    brightnessCeiling_ = number(form, "Ignore background brighter than (%)", 0, 100);
+    brightnessCeiling_->setToolTip("Pixels whose learned brightness is above this percentage of full scale are not "
+        "tested: the sunlit side and the glare by the terminator, where no flash can be seen. Set to 0 to watch at "
+        "every brightness.");
+    ceilingMargin_ = number(form, "Margin around it (px)", 0, DetectionSettings::kMaxIgnoreMarginPixels, 0);
+    ceilingMargin_->setToolTip("Also leave out this many pixels around that area: the glare edge along the sunlit "
+        "limb and the horns. Drawn mask shapes are not grown.");
     auto* maskRow = new QHBoxLayout;
     mask_ = new QLineEdit;
     mask_->setObjectName("batchMask");
@@ -363,6 +378,12 @@ QWidget* BatchScanDialog::detectionPage()
         mask_->setText(QString::fromStdString(drawn.text()));
         if (drawn.empty()) status_->setText("No mask is set for this watch in the main window.");
     });
+    darkening_ = number(form, "Large-darkening frame share (%)", 0, 100);
+    darkening_->setToolTip("A frame fires when this share of the pixels falls by K at once: a plane or bird filling "
+        "the field. A cloud edge does the same. Set to 0 to use compact shadow patches only.");
+    filter_ = option(form, "Filter out lunar edge artifacts");
+    filter_->setToolTip("Drop dark patches at the edge of the stabilized view, or that the moving lunar limb or ground "
+        "moved by the seeing explains, before they are counted or saved. Turn this off to save and label them for review.");
     connect(watch_, &QComboBox::currentIndexChanged, this, &BatchScanDialog::applyWatchDefaults);
     connect(tune_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
     connect(tunePatch_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
@@ -511,6 +532,7 @@ void BatchScanDialog::applyWatchDefaults()
           "then be missed."
         : "Trigger on a single passing frame. Off requires two consecutive passing frames; a shadow seen on one frame "
           "only can then be missed.");
+    for (QLabel* text : flashTexts_) settingsForm_->setRowVisible(text, flashes);
     settingsForm_->setRowVisible(tunePatch_, flashes);
     settingsForm_->setRowVisible(enhanced_, flashes);
     settingsForm_->setRowVisible(enhancedShadows_, !flashes);

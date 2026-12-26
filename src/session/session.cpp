@@ -89,6 +89,7 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
                    std::lock_guard lock(requestMutex_);
                    if (watch_ == Watch::MoonFlashes) locked = lockedLunarSolve_;
                }
+               faintWatch_.clipClosed(clip);
                if (!transitFolder_.isEmpty()) ++transitWrites_;
                writer_.submit(std::move(clip), std::move(locked));
                if (!transitFolder_.isEmpty()) writer_.afterQueued([this] { --transitWrites_; });
@@ -129,6 +130,9 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
     // time (capped at 15 s) before scoring or triggering on any live/recorded stream.
     capture_.setDetectorWarmupEnabled(true);
     writer_.setFlashSolveFinished(notifications_.flashSolveFinished);
+    writer_.setClipWritten([this](const ClipWriteResult& result) {
+        if (result.clipNumber) faintWatch_.clipWritten(result.clipNumber, result.hasFrames);
+    });
     collabHolds_.configure(outputRoot_, collabCacheBudgetBytes_, captureSettings_.diskReserveBytes);
 }
 
@@ -288,7 +292,8 @@ void Session::openWatch(QString preparedFolder)
             faintSearch.emplace();
             faintClips = faintClips_;
             if (pointWidth_.known()) faintSearch->pointWidthPixels = pointWidth_.fwhmPixels;
-            if (detectionSettings_.ignoreAboveShare > 0) faintSearch->ignoreAboveShare = detectionSettings_.ignoreAboveShare;
+            faintSearch->ignoreAboveShare = detectionSettings_.ignoreAboveShare;
+            faintSearch->ignoreMarginPixels = detectionSettings_.ignoreMarginPixels;
             faintSearch->mask = detectionSettings_.mask;
         }
         initialDetection = detectionSettings_;
@@ -374,6 +379,8 @@ void Session::closeWatch(const QString& reason, bool resume)
     // earlier clip outcomes must reach the event writer before finalization.
     recorder_.afterQueued([this, folder, done = notifications_.reportReady] {
         faintWatch_.waitIdle(); // At most a few waiting frames.
+        // It then hears from the last clips whether they were written.
+        writer_.afterQueued([this] { faintWatch_.waitIdle(); });
         const QPointer<QObject> alive(&timeLapseCallbacks_);
         writer_.finishReport(folder, [this, alive, done](QString path, QString error) {
             if (!alive) return;

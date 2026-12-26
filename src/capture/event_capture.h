@@ -69,8 +69,9 @@ public:
     // and extends collection by the configured tail; no pixels are copied.
     bool saveNow(std::chrono::system_clock::time_point requestedAt);
     // Feature-104, source thread. A clip with the flash that the faint search
-    // found. A clip begun for it goes on for the configured tail from now. No
-    // pixels are copied and no candidate is announced.
+    // found: the one that has it already, or a new one if the find may begin
+    // one, which goes on for the configured tail from now. No pixels are
+    // copied and no candidate is announced.
     [[nodiscard]] FaintClipAnswer saveFaint(const FaintFind& find);
     [[nodiscard]] DetectionView detectionView() const;
     // Feature-26: the live detector, copied by auto-tune's K rows so they all
@@ -141,6 +142,7 @@ private:
     {
         uint64_t firstFrame, lastFrame;
         ClipTrigger trigger;
+        uint64_t number;
     };
     std::deque<EndedClip> endedClips_;
     void rememberFrame(const Frame& frame);

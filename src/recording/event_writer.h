@@ -69,6 +69,7 @@ struct ClipWriteResult
     uint64_t clipNumber{0};
     QString collabEventId;
     bool faintOnly{false}; // fromFaintSearchOnly() of the clip.
+    bool hasFrames{false}; // Saved with its SER, not only with pictures of a recording that has the frames.
 };
 
 // A guide pulse, kept by the writer to mark candidates that fall inside a
@@ -186,6 +187,8 @@ public:
     void setLocalLunarSolver(std::shared_ptr<LocalLunarSolver> solver);
     // Optional callback posted on context_ when a queued post-clip offline solve finishes.
     void setFlashSolveFinished(FlashSolveFinished finished);
+    // Called on the writer's thread as soon as a clip is written or given up, before Finished.
+    void setClipWritten(Finished written);
     [[nodiscard]] WriterUsage usage() const;
 
 private:
@@ -284,6 +287,7 @@ private:
     std::deque<PendingFlashSolve> flashSolveQueue_;
     std::shared_ptr<LocalLunarSolver> localLunarSolver_;
     FlashSolveFinished flashSolveFinished_;
+    Finished clipWritten_;
     std::atomic<uint64_t> flashSolveGen_{0};
     bool flashSolveActive_{false};
     uint64_t activeSolveClip_{0}; // The number of the clip being solved.

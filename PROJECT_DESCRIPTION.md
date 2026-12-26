@@ -161,7 +161,7 @@ The ASI SDK provides cumulative losses but no per-exposure frame ID. Published i
 | --- | --- | --- |
 | Source thread | Acquisition, the test signal, publication, ring push, detection, clip assembly (`EventCapture`) | Wait on disk, on the GUI, or on the mount |
 | Writer thread | All disk writes: finished clips, the candidate log, the guide log. Its own bounded queue | Touch the ring; block the thread that submits |
-| Faint search thread (Feature-100) | The search for faint flashes and its `faint/` folder, at low priority, behind a queue of four frames. It asks for clips (Feature-104); the source thread makes them | Hold up a camera: it skips frames and counts them |
+| Faint search thread (Feature-100) | The search for faint flashes and its `faint/` folder, at low priority, behind a queue of four frames. It asks which clip has a find, or for a new one (Feature-104); the source thread answers. It keeps the square around a find until that clip is written (Feature-112) | Hold up a camera: it skips frames and counts them |
 | GUI thread | Preview conversion, optional native sample histogram, controls, status | Sit on the frame path; the preview takes the latest frame and skips the rest |
 | Guide thread (Feature-8) | The lock template, shift measurements, the guiding decision, and the mount connection | Sit on the frame path; it takes the latest frame and skips the rest |
 

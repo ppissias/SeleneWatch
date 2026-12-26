@@ -14,6 +14,8 @@ constexpr int kSpotsPerFrame = 25;
 constexpr int kSamePlacePixels = 12;
 constexpr int kSameSpotPixels = 8;
 constexpr int kGapFrames = 4;
+constexpr int kLeastEarlier = 4; // Frames that give the background of a spot.
+constexpr float kStillLit = 6.0F; // The score from which a place counts as still lit after the brightest frame.
 constexpr int kBorder = 8; // Half-size pixels left out at the picture's edge.
 // How far moving air shifts a detail from frame to frame, in half-size
 // pixels, after the average over a spot. Measured on the two nights of
@@ -27,6 +29,7 @@ constexpr float kLongestStep = 5.0F; // Noise units one frame can teach the back
 constexpr double kFwhm = 2.3548;     // Of a Gaussian, in standard deviations.
 // Shares of a point's width: the widest spot still called too sharp, and the narrowest that is not.
 constexpr double kWidestSharp = 0.45, kNarrowestPoint = 0.7;
+constexpr double kOverexposed = 0.98; // Of full scale.
 
 float sampleAt(const Frame& frame, size_t i, int shift)
 {
@@ -163,7 +166,7 @@ void FaintFlashSearch::prepare()
     const float ceiling = settings_.ignoreAboveShare > 0 && !recent_.empty()
         ? static_cast<float>(settings_.ignoreAboveShare * frameMaxCode(*recent_.back())) : 1e30F;
     watched_.assign(size, 1);
-    constexpr int margin = 6;
+    const int margin = std::max(6, (settings_.ignoreMarginPixels + 1) / 2);
     for (int y = 0; y < height_; ++y)
         for (int x = 0; x < width_; ++x)
         {
@@ -292,7 +295,7 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
 {
     const int x = 2 * column + 1, y = 2 * row + 1;
     const auto near = std::find_if(open_.begin(), open_.end(), [&](const Open& o) {
-        return std::abs(o.flash.x - x) <= kSameSpotPixels && std::abs(o.flash.y - y) <= kSameSpotPixels && now_ - o.last <= kGapFrames;
+        return std::abs(o.flash.x - x) <= o.reach && std::abs(o.flash.y - y) <= o.reach && now_ - o.last <= kGapFrames;
     });
     // A sum of three frames still holds the light of a frame that is over.
     if (near != open_.end() && near->last == now_) return;
@@ -301,14 +304,23 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
         if (summed == 1 || near->flash.framesSummed == 3) near->last = now_;
         return;
     }
-    const Shape shape = shapeAt(x, y, summed);
+    // A flash that is already lit is compared with the frames before it.
+    const bool known = near != open_.end();
+    const int lit = known ? static_cast<int>(now_ - near->first) : 0;
+    if (known && static_cast<int>(recent_.size()) - summed - lit <= kLeastEarlier)
+    {
+        near->last = now_;
+        return;
+    }
+    const Shape shape = shapeAt(x, y, summed, lit);
     if (shape.verdict != FaintVerdict::TooSharp) seen_.push_back({now_, x, y});
 
-    const bool known = near != open_.end();
     Open spot = known ? std::move(*near) : Open{};
     if (!known) spot.first = now_;
     spot.last = now_;
     spot.peak = now_;
+    // An overexposed flash is wide, and a shaking picture moves its middle.
+    spot.reach = shape.overexposed ? std::max(kSameSpotPixels, static_cast<int>(std::lround(2 * shape.width))) : kSameSpotPixels;
     FaintFlash& flash = spot.flash;
     flash.verdict = shape.verdict;
     flash.frameIndex = frame->frameIndex;
@@ -324,6 +336,7 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
     const size_t place = static_cast<size_t>(row) * static_cast<size_t>(width_) + static_cast<size_t>(column);
     flash.light.clear();
     for (const Map& map : matched_) flash.light.push_back(map[place] * scale_[place]);
+    spot.peakLight = flash.light.size() - 1;
     // Also for a spot that looked too sharp before: recent_ still has its frames.
     if (flash.crops.empty() && flash.verdict != FaintVerdict::TooSharp)
     {
@@ -340,15 +353,16 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
 // Compares two explanations of the light around a place: a spot as wide as a
 // point of light, and one that is too narrow to have come through the
 // telescope. The background is the mean of earlier frames.
-FaintFlashSearch::Shape FaintFlashSearch::shapeAt(int x, int y, int summed) const
+FaintFlashSearch::Shape FaintFlashSearch::shapeAt(int x, int y, int summed, int lit) const
 {
     constexpr int reach = 12, side = 2 * reach + 1;
     Shape shape;
     const int count = static_cast<int>(recent_.size());
-    const int earlier = count - summed - 1; // One frame between, for a flash that began late in it.
+    const int earlier = count - summed - lit - 1; // One frame between, for a flash that began late in it.
     const Frame& last = *recent_.back();
-    if (earlier < 4 || x < reach || y < reach || x + reach >= last.width || y + reach >= last.height) return shape;
+    if (earlier < kLeastEarlier || x < reach || y < reach || x + reach >= last.width || y + reach >= last.height) return shape;
     const int shift = frameBitShift(last);
+    const double full = kOverexposed * frameMaxCode(last);
     std::array<double, side * side> d{};
     double background = 0, spread = 0;
     for (int v = 0; v < side; ++v)
@@ -362,7 +376,12 @@ FaintFlashSearch::Shape FaintFlashSearch::shapeAt(int x, int y, int summed) cons
                 sum += value;
                 squares += value * value;
             }
-            for (int k = count - summed; k < count; ++k) light += sampleAt(*recent_[static_cast<size_t>(k)], i, shift);
+            for (int k = count - summed; k < count; ++k)
+            {
+                const double value = sampleAt(*recent_[static_cast<size_t>(k)], i, shift);
+                light += value;
+                shape.overexposed = shape.overexposed || value >= full;
+            }
             const double mean = sum / earlier;
             d[static_cast<size_t>(v * side + u)] = light / summed - mean;
             background += mean;
@@ -407,6 +426,9 @@ FaintFlashSearch::Shape FaintFlashSearch::shapeAt(int x, int y, int summed) cons
     const double w = settings_.pointWidthPixels;
     Fit wide, narrow;
     for (const double width : {kNarrowestPoint * w, w, 1.5 * w}) fit(wide, width, 3, 1);
+    // The top of an overexposed flash is cut off, so it looks wider.
+    if (shape.overexposed)
+        for (const double width : {2 * w, 3 * w}) fit(wide, width, 3, 1);
     for (const double width : {1.0, 0.3 * w, kWidestSharp * w}) fit(narrow, width, 4, 0.5);
     shape.width = wide.width;
     shape.height = wide.height;
@@ -434,9 +456,16 @@ FaintFlashSearch::Shape FaintFlashSearch::shapeAt(int x, int y, int summed) cons
     return shape;
 }
 
-// Three spots on different frames that one steady motion explains.
-bool FaintFlashSearch::onLine(const Seen& spot) const
+// Three spots on different frames that one steady motion explains. It must have
+// carried the light away from its place: a flash that shakes with the picture
+// makes a short row too, and one that fades is still lit where it was.
+bool FaintFlashSearch::moves(const Open& open) const
 {
+    const FaintFlash& flash = open.flash;
+    const Seen spot{open.peak, flash.x, flash.y};
+    const double away = 2 * std::max(settings_.pointWidthPixels, flash.widthPixels);
+    int lit = 0;
+    for (size_t i = open.peakLight + 1; i < flash.light.size() && flash.light[i] >= kStillLit; ++i) ++lit;
     for (const Seen& other : seen_)
     {
         const double frames = static_cast<double>(other.frame) - static_cast<double>(spot.frame);
@@ -447,6 +476,10 @@ bool FaintFlashSearch::onLine(const Seen& spot) const
         {
             const double k = static_cast<double>(third.frame) - static_cast<double>(spot.frame);
             if (k == 0 || k == frames || std::abs(k) > kDecisionFrames) continue;
+            // Beside its neighbour in time, a satellite's streak can still reach the place one frame later.
+            const int still = std::min(std::abs(frames), std::abs(k)) <= 2 ? lit - 1 : lit;
+            const double length = speed * (std::max({0.0, frames, k}) - std::min({0.0, frames, k}));
+            if (still * speed > away || length <= away) continue;
             if (std::hypot(third.x - spot.x - k * vx, third.y - spot.y - k * vy) <= 6 + 0.25 * speed) return true;
         }
     }
@@ -472,7 +505,7 @@ void FaintFlashSearch::addCrop(FaintFlash& flash, const Frame& frame) const
 bool FaintFlashSearch::stays(const FaintFlash& flash)
 {
     constexpr size_t many = 8;       // Frames averaged for the light before and after.
-    constexpr size_t longest = 10;   // Frames after the brightest that may belong to a flash.
+    constexpr size_t longest = 10;   // Frames after the brightest that may belong to any flash.
     constexpr int away = 20, reach = 2;
     if (flash.peakCrop < many + 2 || flash.crops.size() < flash.peakCrop + kDecisionFrames / 2 + many) return false;
     // The light in a small square on each frame.
@@ -499,12 +532,12 @@ bool FaintFlashSearch::stays(const FaintFlash& flash)
     if (after - before > 0.4 * (here[flash.peakCrop] - before)) return true;
 
     // From frame to frame, so that a slow change of the sky does not count.
-    const auto flicker = [&](const std::vector<double>& light) {
+    const auto flicker = [&](const std::vector<double>& light, size_t firstLit, size_t lastLit) {
         double sum = 0;
         int count = 0;
         for (size_t k = 1; k < light.size(); ++k)
         {
-            if (k + 2 >= flash.peakCrop && k <= flash.peakCrop + longest) continue;
+            if (k >= firstLit && k <= lastLit) continue;
             sum += (light[k] - light[k - 1]) * (light[k] - light[k - 1]);
             ++count;
         }
@@ -513,10 +546,19 @@ bool FaintFlashSearch::stays(const FaintFlash& flash)
     std::vector<double> around;
     for (const auto& [dx, dy] : {std::pair{-away, -away}, {0, -away}, {away, -away}, {-away, 0}, {away, 0}, {-away, away}, {0, away}, {away, away}})
         if (x + dx >= reach && y + dy >= reach && x + dx < kCropSide - reach && y + dy < kCropSide - reach)
-            around.push_back(flicker(lightAt(x + dx, y + dy)));
+            around.push_back(flicker(lightAt(x + dx, y + dy), flash.peakCrop - 2, flash.peakCrop + longest));
     if (around.size() < 3) return false;
     std::nth_element(around.begin(), around.begin() + static_cast<std::ptrdiff_t>(around.size() / 2), around.end());
-    return flicker(here) > 1.6 * around[around.size() / 2];
+    const double usual = around[around.size() / 2];
+    // A bright flash fades for longer, and its last glow trembles with the
+    // air. Then only the frames before it tell whether the place flickers.
+    size_t firstLit = flash.peakCrop, lastLit = flash.peakCrop;
+    while (firstLit > many && here[firstLit - 1] - before > 2 * usual) --firstLit;
+    while (lastLit + 1 < here.size() && here[lastLit + 1] - before > 2 * usual) ++lastLit;
+    firstLit = std::min(firstLit, flash.peakCrop - 2);
+    // So few frames give only a rough value.
+    if (lastLit > flash.peakCrop + longest) return flicker(here, firstLit, here.size()) > 2.2 * usual;
+    return flicker(here, firstLit, flash.peakCrop + longest) > 1.6 * usual;
 }
 
 std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame)
@@ -574,7 +616,7 @@ std::vector<FaintFlash> FaintFlashSearch::decide(bool all)
     std::erase_if(open_, [&](Open& spot) {
         if (!all && now_ - spot.first < kDecisionFrames) return false;
         FaintFlash& flash = spot.flash;
-        if (flash.verdict != FaintVerdict::TooSharp && onLine({spot.peak, flash.x, flash.y})) flash.verdict = FaintVerdict::Moving;
+        if (flash.verdict != FaintVerdict::TooSharp && moves(spot)) flash.verdict = FaintVerdict::Moving;
         else if (stays(flash)) flash.verdict = FaintVerdict::Lasting;
         switch (flash.verdict)
         {

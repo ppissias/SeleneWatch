@@ -6,7 +6,8 @@ Measured on 26 December 2026 with standard detection, [enhanced detection](match
 
 - **The faint search found by far the most,** in the simulation and in real clips of two nights, and it listed almost nothing false.
 - **Standard detection** finds everything that is bright enough. With a [measured K](noise-level.md) it gets much closer to the faint search, at the price of more clips.
-- **Enhanced detection added almost nothing** here: 4 of 1200 flashes in the simulation and none in the real clips.
+- **Enhanced detection added almost nothing** here: 4 of 1200 flashes in the simulation and none in the real clips. It also costs almost nothing.
+- **Bright and long flashes** were a weak point of the faint search. That is [corrected](#bright-and-long-flashes).
 
 ## A simulated recording
 
@@ -59,6 +60,16 @@ With enhanced detection on, the two standard rows stay exactly the same. The fai
 | Faint search, 5.5 px | 1 | 0 |
 
 These clips were saved because something had triggered, so a quiet part of a night has fewer.
+
+## Bright and long flashes
+
+The flashes above last one to three frames. A bright impact can take a second or more to fade, and it can be too bright for the camera at first. The faint search threw many of those away, and all long ones that were overexposed: it took them for a satellite, or for flickering ground. Standard detection found every one of them from 40 steps up.
+
+Since [Feature-112](fainter-live-detection.md#bright-and-long-flashes-feature-112) the faint search lists them too. Of 240 flashes drawn into 20 real clips, 16 to 400 steps high and 8 to 45 frames long, it listed all. Standard detection with K 6 found 180: all but the 60 that were 16 steps high.
+
+**Real flashes.** Four public recordings show a flash that others reported. Standard detection with K 6 and the faint search both find all four. Before the correction the faint search missed one of them, and a second one when it was told the right width.
+
+The tables on this page did not change with the correction.
 
 ## Why enhanced detection adds so little
 
@@ -139,20 +150,22 @@ So all three together keep up with 30 frames a second with room to spare, and wi
 
 First conclusions from two nights and one simulation, not rules:
 
-1. **Turn on List possible faint flashes.** It finds the most, costs little and adds almost no false finds.
-2. **Keep standard detection for the clips and for your group.** The faint search decides a second later and sends nothing.
-3. **Leave enhanced detection off,** unless your pictures are very sharp, with a point of light of 2 or 3 pixels.
+1. **Use the faint search.** It finds the most, costs little and adds almost no false finds. Since Feature-112 it is on from the start.
+2. **Keep standard detection.** It saves the clip and tells your group at once. The faint search decides a second later and tells nobody. It can save clips too, with **Also save a clip of each (experimental)**, which starts off.
+3. **Enhanced detection is for very sharp pictures,** with a point of light of 2 or 3 pixels. It costs so little that it can stay.
+
+A flash that several searches find is saved once.
 
 **Ideas for later,** none of them decided:
 
-- Let the faint search start a clip and tell the group, as standard detection does. It is now the more sensitive and the cleaner of the two.
+- Let the faint search tell the group, and save a clip of each find from the start. It is now the more sensitive and the cleaner of the two.
 - Use the measured width of a point of light during the watch, so that sensor hits are marked at once.
 - Leave out the tips of the bright crescent by themselves. They gave three quarters of all triggers in the clips of 13 December.
-- Give enhanced detection a K of its own, or remove it if other nights show the same.
+- Give enhanced detection a K of its own.
 - Give the faint search a higher brightness limit than standard detection. Flashes on the ground between the two limits must be tested first.
 
 ## What this does not show
 
 - **A whole night.** All numbers without flashes come from minutes, not hours.
-- **Real flashes.** The drawn ones have the ideal shape.
+- **Real flashes,** apart from the four recordings. The drawn ones have the ideal shape.
 - **Other telescopes.** Both nights had soft pictures. With sharper ones enhanced detection may do better.

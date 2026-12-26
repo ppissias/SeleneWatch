@@ -31,12 +31,13 @@ bool caughtAsWell(const ClipTrigger& trigger, const FaintFind& find, std::chrono
         && find.y >= trigger.boxY - beside && find.y < trigger.boxY + trigger.boxHeight + beside;
 }
 
-FaintClipAnswer heldBy(const ClipTrigger& first)
-{
-    return {FaintClipAnswer::Result::Held, first.triggerFrameIndex, first.triggerTime, first.timestampKnown};
-}
-
 } // namespace
+
+// The clip's first trigger names it.
+FaintClipAnswer faintClipAnswer(FaintClipAnswer::Result result, const ClipTrigger& first, uint64_t clip)
+{
+    return {result, first.triggerFrameIndex, first.triggerTime, first.timestampKnown, clip};
+}
 
 EventCapture::EventCapture(CaptureSettings capture, CandidateStarted onCandidate, ClipReady onClip,
     DetectionSettings settings, MemoryBudget budget)
@@ -267,11 +268,15 @@ FaintClipAnswer EventCapture::saveFaint(const FaintFind& find)
     const auto at = std::find_if(frames.begin(), frames.end(), itsFrame);
     if (collecting_ && at != frames.end())
         for (const ClipTrigger& trigger : clip_.triggers)
-            if (caughtAsWell(trigger, find, (*at)->intervalTime())) return heldBy(clip_.triggers.front());
+            if (caughtAsWell(trigger, find, (*at)->intervalTime()))
+                return faintClipAnswer(FaintClipAnswer::Result::Held, clip_.triggers.front(), clip_.number);
     if (!collecting_ || at == frames.end())
         for (const EndedClip& ended : endedClips_)
-            if (find.frameIndex >= ended.firstFrame && find.frameIndex <= ended.lastFrame) return heldBy(ended.trigger);
+            if (find.frameIndex >= ended.firstFrame && find.frameIndex <= ended.lastFrame)
+                return faintClipAnswer(FaintClipAnswer::Result::Held, ended.trigger, ended.number);
     if (at == frames.end()) return {};
+    if (!find.mayBegin)
+        return collecting_ ? faintClipAnswer(FaintClipAnswer::Result::Held, clip_.triggers.front(), clip_.number) : FaintClipAnswer{};
 
     const Frame& frame = **at;
     ClipTrigger trigger;
@@ -311,8 +316,7 @@ FaintClipAnswer EventCapture::saveFaint(const FaintFind& find)
         beginClip(trigger);
         lastFiringTime_ = clip_.frames.back()->intervalTime();
     }
-    const ClipTrigger& first = clip_.triggers.front();
-    return {result, first.triggerFrameIndex, first.triggerTime, first.timestampKnown};
+    return faintClipAnswer(result, clip_.triggers.front(), clip_.number);
 }
 
 void EventCapture::beginClip(const ClipTrigger& trigger, bool withHistory)
@@ -410,7 +414,7 @@ void EventCapture::handOff(std::string reason)
     collecting_ = false; lastFiringTime_ = {}; momentFrame_.reset();
     clip_.endReason = std::move(reason);
     if (!clip_.frames.empty())
-        endedClips_.push_back({clip_.frames.front()->frameIndex, clip_.frames.back()->frameIndex, clip_.triggers.front()});
+        endedClips_.push_back({clip_.frames.front()->frameIndex, clip_.frames.back()->frameIndex, clip_.triggers.front(), clip_.number});
     EventClip finished = std::move(clip_); clip_ = {};
     if (onClip_) onClip_(std::move(finished));
     openClip_ = 0;

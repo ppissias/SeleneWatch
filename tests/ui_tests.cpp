@@ -1513,9 +1513,8 @@ void UiTest::theSlowSkyKeepsATimelapseWhileMonitoring()
     window.findChild<QPushButton*>("stopButton")->click();
 }
 
-// Feature-100: with the search for possible faint flashes ticked, Monitoring the
-// Moon's flashes writes the list beside the clips. It starts off, and only
-// that watch has it.
+// Feature-100: with the faint search ticked, Monitoring the Moon's flashes
+// writes the list beside the clips. It starts on, and only that watch has it.
 void UiTest::theFaintSearchWritesItsListWhileMonitoring()
 {
     QTemporaryDir directory;
@@ -1527,10 +1526,12 @@ void UiTest::theFaintSearchWritesItsListWhileMonitoring()
     chooseWatch(window, Watch::Sky);
     QVERIFY(!faint->isVisibleTo(panel));
     chooseWatch(window, Watch::MoonFlashes);
-    QVERIFY(faint->isVisibleTo(panel) && !faint->isChecked());
-    // Feature-104: a clip of each needs the search, and starts off too.
+    QVERIFY(faint->isVisibleTo(panel) && faint->isChecked());
+    // Feature-104: a clip of each needs the search, and starts off.
     auto* clips = panel->findChild<QCheckBox*>("faintClips");
-    QVERIFY(clips && clips->isVisibleTo(panel) && !clips->isChecked() && !clips->isEnabled());
+    QVERIFY(clips && clips->isVisibleTo(panel) && !clips->isChecked() && clips->isEnabled());
+    faint->setChecked(false);
+    QVERIFY(!clips->isEnabled() && !QSettings().value("moon/faintSearch", true).toBool());
     faint->setChecked(true);
     QVERIFY(QSettings().value("moon/faintSearch").toBool());
     QVERIFY(clips->isEnabled() && !clips->isChecked());
@@ -1845,11 +1846,10 @@ void UiTest::batchRerunsCandidatesWithReusedKAndFreshFolder()
     auto* clipVideo = dialog->findChild<QCheckBox*>("batchClipVideo");
     auto* faintSearch = dialog->findChild<QCheckBox*>("batchFaintSearch");
     QVERIFY(clipVideo && clipVideo->isChecked() && !clipVideo->isEnabled());
-    QVERIFY(faintSearch && !faintSearch->isChecked() && !faintSearch->isEnabled());
+    QVERIFY(faintSearch && faintSearch->isChecked() && !faintSearch->isEnabled());
     saveClips->setChecked(true);
     QVERIFY(clipVideo->isEnabled() && faintSearch->isEnabled());
     clipVideo->setChecked(false);
-    faintSearch->setChecked(true);
     dialog->findChild<QDoubleSpinBox*>("batchPointWidth")->setValue(3.3);
     // The mask that is drawn in the main window can be copied.
     DetectionSettings drawn = savedDetectionSettings(Watch::MoonFlashes);
@@ -1889,6 +1889,19 @@ void UiTest::darkeningIsForTheMoonOnly()
     auto* score = panel.findChild<QDoubleSpinBox*>("minFlashScore");
     QVERIFY(advToggle && share && ceiling && lunarArtifacts && enhanced && score);
     QVERIFY(!panel.findChild<QCheckBox*>("darkeningTrigger")); // No longer a choice of its own.
+    // Feature-112: the three checks and what they share are together, with the advanced section closed.
+    if (advToggle->isChecked()) advToggle->click();
+    panel.setWatch(Watch::MoonFlashes);
+    panel.setSettings(defaultDetectionSettings(Watch::MoonFlashes));
+    const auto top = [&](const char* name) {
+        auto* widget = panel.findChild<QWidget*>(name);
+        return widget && widget->isVisibleTo(&panel) ? widget->mapTo(&panel, QPoint()).y() : -1;
+    };
+    panel.resize(420, 1600);
+    panel.show();
+    const std::vector<int> order{top("standardCheckText"), top("detectionSigma"), top("detectionMinPixels"), top("stabilizeDetection"),
+        top("enhancedFlashes"), top("faintSearch"), top("faintClips"), top("detectionIgnoreAbove")};
+    QVERIFY(order.front() >= 0 && std::is_sorted(order.begin(), order.end(), std::less_equal<>()));
     if (!advToggle->isChecked()) advToggle->click();
 
     panel.setWatch(Watch::MoonShadows);
@@ -1898,6 +1911,7 @@ void UiTest::darkeningIsForTheMoonOnly()
     QCOMPARE(panel.settings().sigma, 12.0);
     QCOMPARE(panel.settings().ignoreAboveShare, 0.0);
     QVERIFY(!enhanced->isVisibleTo(&panel) && !score->isVisibleTo(&panel));
+    QVERIFY(!panel.findChild<QWidget*>("standardCheckText")->isVisibleTo(&panel) && !panel.findChild<QWidget*>("faintCheck")->isVisibleTo(&panel));
     QVERIFY(motion->isVisibleTo(&panel) && !motion->isChecked());
     motion->click();
     QVERIFY(stabilize->isChecked());

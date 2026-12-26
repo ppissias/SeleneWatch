@@ -390,6 +390,10 @@ private:
                         "The clip has the whole flash", QString("%1 frames").arg(flashFrames[planned.flash.id]));
         }
 
+        // Feature-112: a flash is recorded once.
+        if (telescope.faintClips)
+            say(small.isEmpty(), "No small recording beside the clips", QString("%1 found").arg(small.size()));
+
         const int wantedTestClips = plan_.blipStation == telescope.name ? 1 : 0;
         say(testClips == wantedTestClips, wantedTestClips ? "The test flash has a clip" : "No clip of a test flash",
             QString("%1 clips").arg(testClips));
@@ -417,7 +421,6 @@ private:
             {
                 const QString note = QString::fromUtf8(readFile(QFileInfo(saved[0]).absolutePath() + "/event.txt"));
                 about(note.contains(" kind=faint "), "The clip names the faint search", "no such trigger");
-                about(small.size() >= 1, "The small recording is there as well", "none");
             }
             if (wanted == Answer::ReportsTooLate)
             {
