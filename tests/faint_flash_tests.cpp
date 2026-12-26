@@ -31,6 +31,9 @@ private slots:
     void aTrackIsNotAFlash();
     void aSatelliteIsOneRow();
     void aFlickeringEdgeStaysQuiet();
+    void aSteadySlopeHidesNoFlash();
+    void aSpotOnFlickeringGroundScoresLower();
+    void aWidthThatIsTooLargeIsNoticed();
     void aNewStarIsNotAFlash();
     void aTwinklingStarIsNotAFlash();
     void aStreakAcrossACornerIsNotAFlash();
@@ -297,6 +300,55 @@ void FaintFlashTests::aFlickeringEdgeStaysQuiet()
     });
     QVERIFY2(possible(found).empty(), qPrintable(QString::number(possible(found).size())));
     QVERIFY(search.counts().searched > 300);
+}
+
+// Feature-108: a faint flash is found on steep ground that does not flicker. After ten
+// seconds a little of the assumed flicker is still left in the score.
+void FaintFlashTests::aSteadySlopeHidesNoFlash()
+{
+    const auto score = [](double steepness) {
+        FaintFlashSearch search;
+        const auto found = possible(run(search, 400, [&](int i, int x, int y) {
+            return steepness * std::sin(x / 4.0) + (i == 340 ? spot(x, y, 201, 143, 15, 5.5) : 0.0);
+        }));
+        return found.size() == 1 ? found.front().score : 0.0;
+    };
+    const double flat = score(0), steep = score(7);
+    QVERIFY2(flat > 8 && steep > 0.6 * flat, qPrintable(QString("flat %1, steep %2").arg(flat).arg(steep)));
+}
+
+// The same ground in moving air: there a spot must stand out more.
+void FaintFlashTests::aSpotOnFlickeringGroundScoresLower()
+{
+    const auto score = [](double shift) {
+        FaintFlashSearch search;
+        double best = 0;
+        for (const FaintFlash& f : run(search, 400, [&](int i, int x, int y) {
+                 const double air = shift * std::sin(i * 1.7 + y * 0.05);
+                 return 7 * std::sin((x + air) / 4.0) + (i == 340 ? spot(x, y, 201, 143, 40, 5.5) : 0.0);
+             }))
+            if (f.frameIndex == 1340 && std::abs(f.x - 201) <= 3 && std::abs(f.y - 143) <= 3) best = std::max(best, f.score);
+        return best;
+    };
+    const double calm = score(0), restless = score(1.5);
+    QVERIFY2(calm > 8 && restless < 0.8 * calm, qPrintable(QString("calm %1, restless %2").arg(calm).arg(restless)));
+}
+
+// Flashes 2.6 px wide while the search was told 5.5 px. Hits of a single pixel say nothing.
+void FaintFlashTests::aWidthThatIsTooLargeIsNoticed()
+{
+    const auto likelier = [](double width) {
+        FaintFlashSearch search;
+        run(search, 420, [width](int i, int x, int y) {
+            return i >= 60 && i % 25 == 0 ? spot(x, y, 60 + (i * 7) % 360, 60 + (i * 11) % 240, 80, width) : 0.0;
+        });
+        return search.likelierWidth();
+    };
+    const auto width = likelier(2.6);
+    QVERIFY(width.has_value());
+    QVERIFY2(*width > 2.6 && *width < 3.6, qPrintable(QString::number(*width)));
+    QVERIFY(!likelier(1.0));
+    QVERIFY(!likelier(5.5));
 }
 
 void FaintFlashTests::aNewStarIsNotAFlash()

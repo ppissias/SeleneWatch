@@ -413,7 +413,7 @@ void runDetectionPass(const DiscoveredRecording& rec, const std::shared_ptr<Reco
         session.waitForWriterIdle();
         const FaintFlashWatch::Status faint = session.faintSearchStatus();
         result.faintCount = static_cast<int>(faint.possible);
-        result.faintNote = faint.problem;
+        result.faintNote = QStringList{faint.problem, faint.advice}.join(' ').trimmed();
     }
 
     const QString watchFolder = session.lastWatchFolder();

@@ -19,8 +19,14 @@ constexpr int kBorder = 8; // Half-size pixels left out at the picture's edge.
 // pixels, after the average over a spot. Measured on the two nights of
 // December 2026 (docs/fainter-live-detection.md).
 constexpr float kAirShift = 0.5F;
+// The assumed flicker counts as much as this many measured frames, and the
+// measured one is an average over about the last kFlickerFrames.
+constexpr int kAssumedFrames = 40, kFlickerFrames = 300;
+constexpr float kLeastFlicker = 0.5F; // A variance: less was never measured on a real picture.
 constexpr float kLongestStep = 5.0F; // Noise units one frame can teach the background.
 constexpr double kFwhm = 2.3548;     // Of a Gaussian, in standard deviations.
+// Shares of a point's width: the widest spot still called too sharp, and the narrowest that is not.
+constexpr double kWidestSharp = 0.45, kNarrowestPoint = 0.7;
 
 float sampleAt(const Frame& frame, size_t i, int shift)
 {
@@ -144,8 +150,7 @@ void FaintFlashSearch::learn(double rate)
     }
 }
 
-// What changes slowly: the noise, the part of the picture that is watched,
-// and how much flicker moving air can cause at each place.
+// What changes slowly: the noise and the part of the picture that is watched.
 void FaintFlashSearch::prepare()
 {
     const size_t size = mean_.size();
@@ -173,8 +178,11 @@ void FaintFlashSearch::prepare()
                 for (int u = std::max(0, x - grow); u <= std::min(width_ - 1, x + grow); ++u)
                     watched_[static_cast<size_t>(v) * static_cast<size_t>(width_) + static_cast<size_t>(u)] = 0;
         }
+}
 
-    Map smooth, flicker(size, 0.0F);
+FaintFlashSearch::Map FaintFlashSearch::assumedFlicker()
+{
+    Map smooth, flicker(mean_.size(), 0.0F), steepness;
     blur(mean_, smooth, work_, width_, height_, 1.5);
     for (int y = 1; y + 1 < height_; ++y)
         for (int x = 1; x + 1 < width_; ++x)
@@ -186,8 +194,26 @@ void FaintFlashSearch::prepare()
         }
     const double sigma = 0.5 * settings_.pointWidthPixels / kFwhm;
     const float gain = static_cast<float>(2 * std::sqrt(std::numbers::pi) * sigma);
-    blur(flicker, steepness_, work_, width_, height_, sigma);
-    for (float& s : steepness_) s = 1.0F / std::sqrt(1.0F + gain * s * gain * s);
+    blur(flicker, steepness, work_, width_, height_, sigma);
+    for (float& s : steepness) s = 1.0F + gain * s * gain * s;
+    return steepness;
+}
+
+// A flash teaches the flicker very little: it counts for at most kLongestStep.
+void FaintFlashSearch::learnFlicker(const Map& matched, Map& flicker) const
+{
+    const float a = 1.0F / static_cast<float>(std::min(kFlickerFrames, kAssumedFrames + flickerFrames_));
+    for (size_t i = 0; i < matched.size(); ++i)
+        if (watched_[i])
+            flicker[i] += a * (std::min(matched[i] * matched[i], kLongestStep * kLongestStep * flicker[i]) - flicker[i]);
+}
+
+// A place counts at least as restless as its surroundings, so that no spot
+// passes only because its own flicker was measured a little too small.
+void FaintFlashSearch::scaleByFlicker(const Map& flicker, Map& scale)
+{
+    blur(flicker, scale, work_, width_, height_, 2.0);
+    for (size_t i = 0; i < scale.size(); ++i) scale[i] = 1.0F / std::sqrt(std::max({kLeastFlicker, scale[i], flicker[i]}));
 }
 
 void FaintFlashSearch::match()
@@ -202,7 +228,7 @@ void FaintFlashSearch::match()
     blur(difference, around, work_, width_, height_, 3 * sigma);
     for (size_t i = 0; i < difference.size(); ++i) difference[i] -= around[i];
     blur(difference, spot, work_, width_, height_, sigma);
-    for (size_t i = 0; i < spot.size(); ++i) spot[i] = watched_[i] ? spot[i] * gain * steepness_[i] : 0.0F;
+    for (size_t i = 0; i < spot.size(); ++i) spot[i] = watched_[i] ? spot[i] * gain : 0.0F;
     matched_.push_back(std::move(spot));
     if (matched_.size() > 3) matched_.pop_front();
 }
@@ -230,14 +256,24 @@ void FaintFlashSearch::collect(const FramePtr& frame)
                 if (highest) peaks.push_back({value, x, y, summed});
             }
     };
-    search(matched_.back(), 1);
+    if (flickerFrames_ % kPrepareEvery == 0)
+    {
+        scaleByFlicker(flicker_, scale_);
+        scaleByFlicker(flickerOfThree_, scaleOfThree_);
+    }
+    score_.resize(half_.size());
+    for (size_t i = 0; i < score_.size(); ++i) score_[i] = matched_.back()[i] * scale_[i];
+    search(score_, 1);
+    learnFlicker(matched_.back(), flicker_);
     if (matched_.size() == 3)
     {
-        score_.resize(half_.size());
         for (size_t i = 0; i < score_.size(); ++i)
             score_[i] = (matched_[0][i] + matched_[1][i] + matched_[2][i]) * std::numbers::inv_sqrt3_v<float>;
+        learnFlicker(score_, flickerOfThree_);
+        for (size_t i = 0; i < score_.size(); ++i) score_[i] *= scaleOfThree_[i];
         search(score_, 3);
     }
+    ++flickerFrames_;
     if (peaks.size() > kSpotsPerFrame)
     {
         ++counts_.disturbed;
@@ -287,7 +323,7 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
     flash.widthPixels = shape.width;
     const size_t place = static_cast<size_t>(row) * static_cast<size_t>(width_) + static_cast<size_t>(column);
     flash.light.clear();
-    for (const Map& map : matched_) flash.light.push_back(map[place]);
+    for (const Map& map : matched_) flash.light.push_back(map[place] * scale_[place]);
     // Also for a spot that looked too sharp before: recent_ still has its frames.
     if (flash.crops.empty() && flash.verdict != FaintVerdict::TooSharp)
     {
@@ -370,8 +406,8 @@ FaintFlashSearch::Shape FaintFlashSearch::shapeAt(int x, int y, int summed) cons
     };
     const double w = settings_.pointWidthPixels;
     Fit wide, narrow;
-    for (const double width : {0.7 * w, w, 1.5 * w}) fit(wide, width, 3, 1);
-    for (const double width : {1.0, 0.3 * w, 0.45 * w}) fit(narrow, width, 4, 0.5);
+    for (const double width : {kNarrowestPoint * w, w, 1.5 * w}) fit(wide, width, 3, 1);
+    for (const double width : {1.0, 0.3 * w, kWidestSharp * w}) fit(narrow, width, 4, 0.5);
     shape.width = wide.width;
     shape.height = wide.height;
     if (narrow.explained > wide.explained)
@@ -510,13 +546,18 @@ std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame)
     else
     {
         if (now_ == kLearningFrames + 1 || now_ % kPrepareEvery == 0) prepare();
+        if (now_ == kLearningFrames + 1)
+        {
+            flicker_ = flickerOfThree_ = assumedFlicker();
+            flickerFrames_ = 0;
+        }
         match();
         // The frames after a spot belong to it, also when nothing is found on them.
         for (Open& spot : open_)
         {
             if (!spot.flash.crops.empty()) addCrop(spot.flash, *frame);
             const size_t place = static_cast<size_t>(spot.flash.y / 2) * static_cast<size_t>(width_) + static_cast<size_t>(spot.flash.x / 2);
-            spot.flash.light.push_back(matched_.back()[place]);
+            spot.flash.light.push_back(matched_.back()[place] * scale_[place]);
         }
         collect(frame);
         if (now_ == 0) return decided; // collect() has started again.
@@ -537,7 +578,10 @@ std::vector<FaintFlash> FaintFlashSearch::decide(bool all)
         else if (stays(flash)) flash.verdict = FaintVerdict::Lasting;
         switch (flash.verdict)
         {
-        case FaintVerdict::TooSharp: ++counts_.sharp; break;
+        case FaintVerdict::TooSharp:
+            ++counts_.sharp;
+            if (flash.widthPixels > 0.99 * kWidestSharp * settings_.pointWidthPixels) ++counts_.nearlyWide;
+            break;
         case FaintVerdict::Irregular: ++counts_.irregular; break;
         case FaintVerdict::Lasting: ++counts_.lasting; break;
         case FaintVerdict::Moving:
@@ -563,4 +607,11 @@ std::vector<FaintFlash> FaintFlashSearch::decide(bool all)
 std::vector<FaintFlash> FaintFlashSearch::finish()
 {
     return decide(true);
+}
+
+std::optional<double> FaintFlashSearch::likelierWidth() const
+{
+    constexpr uint64_t kEnough = 10;
+    if (counts_.nearlyWide < kEnough || 2 * counts_.nearlyWide <= counts_.sharp) return std::nullopt;
+    return std::sqrt(kWidestSharp * kNarrowestPoint) * settings_.pointWidthPixels;
 }

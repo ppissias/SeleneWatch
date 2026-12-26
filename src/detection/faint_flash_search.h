@@ -64,7 +64,9 @@ struct FaintSearchSettings
 // noise. The difference in multiples of the noise is matched with a spot as
 // wide as a point of light, on one frame and in the sum of three. Where the
 // brightness changes steeply (the Moon's edge, a bright crater) moving air
-// makes flicker of the same shape, so a spot there must stand out more.
+// makes flicker of the same shape, so a spot there must stand out more: the
+// score is counted in multiples of the flicker measured at that place
+// (Feature-108). Before enough frames were seen, an assumed flicker stands in.
 //
 // A spot is decided about one second after it was seen, when the frames that
 // followed tell whether it moved or stayed. Nothing here triggers, writes or
@@ -88,7 +90,12 @@ public:
         uint64_t learning{0};  // Frames used only to learn the background.
         uint64_t disturbed{0}; // Frames with too many spots to judge: cloud, a slew, a jolt.
         uint64_t sharp{0}, irregular{0}, satellites{0}, lasting{0}, possible{0};
+        uint64_t nearlyWide{0}; // Of the sharp ones, those just too narrow for the width that is set.
     };
+    // Feature-108: how wide a point of light probably is when the width that is
+    // set looks too large. Sensor hits are much narrower than a point of light;
+    // when most sharp spots are only a little narrower, they are real light.
+    [[nodiscard]] std::optional<double> likelierWidth() const;
     [[nodiscard]] const Counts& counts() const { return counts_; }
 
     // Frames a decision waits for, and the raw frames kept around a spot.
@@ -123,6 +130,12 @@ private:
     void learn(double rate);
     void prepare();
     void match();
+    // The flicker that moving air is assumed to cause, as a variance of the matched picture.
+    [[nodiscard]] Map assumedFlicker();
+    // One frame's lesson about the matched picture's variance at each watched place.
+    void learnFlicker(const Map& matched, Map& flicker) const;
+    // From a variance to the factor that turns a matched picture into scores.
+    void scaleByFlicker(const Map& flicker, Map& scale);
     void collect(const FramePtr& frame);
     void see(const FramePtr& frame, int column, int row, double score, int summed);
     [[nodiscard]] Shape shapeAt(int x, int y, int summed) const;
@@ -139,7 +152,10 @@ private:
     uint64_t now_{0};          // Frames since the last restart.
     int disturbedInARow_{0};
     std::optional<std::chrono::nanoseconds> previousTime_;
-    Map half_, mean_, variance_, inverseNoise_, steepness_, score_, work_;
+    Map half_, mean_, variance_, inverseNoise_, score_, work_;
+    // Of the matched picture, on one frame and in the sum of three.
+    Map flicker_, flickerOfThree_, scale_, scaleOfThree_;
+    int flickerFrames_{0}; // How many frames the flicker was learned from.
     std::vector<uint8_t> watched_, masked_;
     std::deque<Map> matched_;     // The last three frames' matched pictures.
     std::deque<FramePtr> recent_; // The last frames, shared, never copied.

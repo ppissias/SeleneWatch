@@ -595,6 +595,8 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
             << h(count("satellites")) << "; stayed or flickered: " << h(count("lasting")) << ".</p>";
         const QString problem = finds.end.section(" problem=\"", 1).section('"', 0, 0);
         if (!problem.isEmpty()) out << "<p class='warn'>The search stopped early: " << h(problem) << "</p>";
+        const QString advice = finds.end.section(" advice=\"", 1).section('"', 0, 0);
+        if (!advice.isEmpty()) out << "<p class='warn'>" << h(advice) << "</p>";
     }
     else out << "<p class='warn'>The search did not end properly, so this list may be incomplete.</p>";
     out << "<p class='hint'>" << link(root, "faint/faint.txt", "All values (faint.txt)") << "</p></section>";

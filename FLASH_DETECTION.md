@@ -113,9 +113,9 @@ In the report, **Enhanced** means that only this check found the flash. **Standa
 
 1. **Work on a smaller picture.** The search halves the picture in both directions, so it is fast enough to run beside the camera.
 2. **Learn what is normal,** as standard detection does. It needs 40 frames to start.
-3. **Add up the light around every place,** giving most weight to the middle of a spot. It uses the width of a star-like point tonight if you have [measured the seeing](MANUAL.md#seeing), and otherwise 5.5 pixels. If your picture is much sharper than that, set the width: otherwise real flashes are left out as too sharp.
+3. **Add up the light around every place,** giving most weight to the middle of a spot. It uses the width of a star-like point tonight if you have [measured the seeing](MANUAL.md#seeing), and otherwise 5.5 pixels. If your picture is much sharper than that, set the width: otherwise real flashes are left out as too sharp. The report tells you when it looks that way.
 4. **Look at one frame, and at three frames together,** for flashes that last longer.
-5. **Keep what scores 8 or more.** Where the brightness changes steeply, such as the edge of the Moon, a spot must stand out more.
+5. **Keep what scores 8 or more.** The score compares a spot with the flicker at its own place. In moving air the edge of the Moon and bright craters flicker, so a spot there must stand out more. The search learns this flicker during the watch, over about 300 frames. Until then it assumes some wherever the brightness changes steeply.
 6. **Wait for 40 frames, then judge.** By then the search knows whether the light went away, came back or moved.
 
 What cannot be a flash is left out and only counted:

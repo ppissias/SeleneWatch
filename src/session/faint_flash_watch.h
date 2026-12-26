@@ -48,6 +48,8 @@ public:
         int clips{0}; // Begun for a find.
         // Why nothing more is searched or written, if so.
         QString problem;
+        // At the end: what the observer could set differently, if anything.
+        QString advice;
     };
 
     FaintFlashWatch();

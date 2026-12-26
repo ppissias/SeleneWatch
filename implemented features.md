@@ -78,6 +78,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-105 — The faint search and a mask in batch scans](#feature-105--the-faint-search-and-a-mask-in-batch-scans)
 - [Feature-106 — Evidence without videos](#feature-106--evidence-without-videos)
 - [Feature-107 — A part of a recording as an unprocessed SER](#feature-107--a-part-of-a-recording-as-an-unprocessed-ser)
+- [Feature-108 — The faint search learns the flicker at each place](#feature-108--the-faint-search-learns-the-flicker-at-each-place)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7420,3 +7421,28 @@ The viewer opens SER files only. After a scan of an AVI recording without videos
 ### What was checked for Feature-107
 
 - **Tests** compare every sample and time of the copy with the recording, for 8-bit, 12-bit in both alignments, RGB and raw colour, with a gap in time and without capture times; cancelling, wrong ranges and the recording as target; and the export from the window with a drawn crop.
+
+## Feature-108 — The faint search learns the flicker at each place
+
+**Status: built, 26 December 2026.** The maintainer asked why 57 of 1200 simulated flashes were found by no detection, and what can be done.
+
+### What was found
+
+- **Every one of the 1200 flashes is there to be found.** With its place and width known, the faintest has 10 times the noise when all its light is added up. The misses came from the program, not from the recording.
+- **The allowance for moving air was too large.** The search assumed a flicker from the steepness of the ground alone. Where the air was calm this took a quarter to a third of the score away.
+- **Ignore brighter than** left out most of the bright flashes that were missed. That is a setting, and it stays the observer's choice.
+- **A width that is set too large hides flashes.** With 5.5 px instead of 3.3 px, 477 of the 1200 were called too sharp.
+
+### What changed
+
+- The search learns the flicker of the matched picture at each place, over about 300 frames, separately for one frame and for the sum of three. The assumed flicker is only the start. A place counts at least as restless as its surroundings, a bright flash teaches it little, and places that are not watched teach it nothing.
+- The score to be listed is still 8.
+- **A hint about the width.** Sensor hits are much narrower than a point of light. When at least 10 spots, and more than half of those left out as too sharp, are only a little too narrow, the report and the batch report say so and suggest a width. In the clips of 13 and 16 December this was so for 14 of 241 sharp spots, so the hint stays away.
+
+### What was checked for Feature-108
+
+- **Drawn flashes on real clips** of both December nights, and the simulated recording: see [the measurement](docs/fainter-live-detection.md#learning-the-flicker-at-each-place-feature-108). Of flashes 13 brightness steps high, the 8-inch now gives 56 of 63 instead of 44, with no more false finds. Half of the clips were kept apart for this check.
+- **Tests:** a flash on steep but calm ground is found; the same spot on flickering ground scores lower; the flickering edge of the Moon stays quiet, as before; the hint comes for flashes that are too narrow, and not for single pixels or the right width.
+- **Speed:** about as before.
+
+Not checked: a whole night at the telescope.

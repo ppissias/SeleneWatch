@@ -75,3 +75,32 @@ So the built search is about as good as the script: 9 of 10 from a height of 16.
 One frame takes about 6 ms on the maintainer's PC, with six searches running at once. At 30 frames in a second there are 33 ms.
 
 **What this does not show.** The rules were made and adjusted on these same clips, so another night can bring more false finds. Two finds in 19 minutes can also mean anything from about 1 to 23 in an hour. The clips are not a random part of the night either: each was saved because something triggered. The drawn flashes have the ideal shape. A whole night with the search switched on is still needed.
+
+## Learning the flicker at each place (Feature-108)
+
+*Measured on 26 December 2026.*
+
+Moving air makes steep changes of brightness flicker, so a spot there must stand out more. Until now the search assumed how much, from the steepness alone. In a simulated recording this took a quarter to a third of the score away on ordinary ground that hardly flickered at all. Now the search measures the flicker at each place, over about 300 frames, and starts with the assumed one.
+
+**Drawn flashes on real clips,** 56 of the 80 mm and 55 of the 8-inch, the same flashes for both versions, score from 8, 5.5 px:
+
+| Height, in brightness steps | 80 mm: before | 80 mm: now | 8-inch: before | 8-inch: now |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 25 of 80 | 36 of 80 | 6 of 73 | 15 of 73 |
+| 10 | 42 of 66 | 51 of 66 | 30 of 74 | 40 of 74 |
+| 13 | 61 of 69 | 65 of 69 | 44 of 63 | 56 of 63 |
+| 16 | 78 of 79 | 78 of 79 | 57 of 58 | 58 of 58 |
+| 20 and more | 492 of 493 | 492 of 493 | 425 of 426 | 426 of 426 |
+
+In the same clips without drawn flashes, 13 minutes in all, both versions listed the same single possible flash. Half of the clips were used only for this check, after the change was made.
+
+**A simulated recording** of 20 minutes with 1200 one-frame flashes, 3.3 px, clock masked:
+
+| | Listed before | Listed now | No flash, now |
+| --- | ---: | ---: | ---: |
+| **Ignore brighter than** 30% | 1130 | 1166 | 0 |
+| Without that limit | 1151 | 1193 | 1 |
+
+One frame takes about as long as before.
+
+**What this does not show.** The false finds of a whole night. And in the first seconds the search still works with the assumed flicker, so a clip or a short recording gains less than a long watch.

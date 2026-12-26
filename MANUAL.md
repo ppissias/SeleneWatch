@@ -942,13 +942,13 @@ The search leaves out what cannot be a flash:
 - **Spots that are too sharp.** Air and telescope blur all light from the Moon. A cosmic ray hits only a few pixels.
 - **Spots that move in a line.** These are satellites.
 - **Light that stays** for most of a second or longer.
-- **Flicker at bright edges.** Moving air makes the Moon's edge and bright craters flicker. A spot there must stand out more.
+- **Flicker at bright edges.** Moving air makes the Moon's edge and bright craters flicker. The search learns how much each place flickers, and a spot must stand out from that.
 
 Spots that come back at the same place are folded away at the end of the list.
 
 **In a batch scan,** the same box is in **Results → Batch scan recordings…**, on the **Detection** tab. It needs **Save clips and evidence**. Each recording's report has the list, and the batch report counts the finds.
 
-**Set the width of a point of light if you know it.** The search needs to know how sharp a real flash can be. Without a width it assumes 5.5 px. With a sharper picture it then leaves out real flashes as too sharp. For a watch, use [Measure → Seeing](#seeing). For a batch scan, enter **Width of a point of light**. In one minute of a simulated recording with flashes about 3.3 px wide, the search listed 32 of 59 flashes with the assumed width, and 56 with the right one.
+**Set the width of a point of light if you know it.** The search needs to know how sharp a real flash can be. Without a width it assumes 5.5 px. With a sharper picture it then leaves out real flashes as too sharp. For a watch, use [Measure → Seeing](#seeing). For a batch scan, enter **Width of a point of light**. In one minute of a simulated recording with flashes about 3.3 px wide, the search listed 33 of 59 flashes with the assumed width, and 56 with the right one. When many spots are only a little too narrow, the report says so and suggests a width.
 
 A [mask](#masking-sensor-defects) is left out of this search too.
 

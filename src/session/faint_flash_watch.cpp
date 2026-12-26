@@ -338,6 +338,13 @@ void FaintFlashWatch::end(const QString& reason)
         // The watch is over: nobody takes these requests any more.
         for (const int id : std::exchange(unanswered_, {})) writeNoClip(id, "watch_ended");
         const FaintFlashSearch::Counts& c = search_->counts();
+        if (const auto width = search_->likelierWidth())
+        {
+            std::lock_guard lock(mutex_);
+            status_.advice = QString("%1 of the %2 spots left out as too sharp are only a little narrower than the %3 px the search "
+                "was told. Sensor hits are much narrower, so these may be real flashes. Search again with a width of a point of light of about %4 px.")
+                .arg(c.nearlyWide).arg(c.sharp).arg(settings_.pointWidthPixels, 0, 'f', 1).arg(*width, 0, 'f', 1);
+        }
         const Status now = status();
         QString line = QString("%1 end searched_frames=%2 learning_frames=%3 disturbed_frames=%4 skipped_frames=%5 possible=%6 sharp=%7"
                 " irregular=%8 satellites=%9")
@@ -346,6 +353,7 @@ void FaintFlashWatch::end(const QString& reason)
         line += QString(" lasting=%1").arg(c.lasting);
         if (saveClips_) line += QString(" clips=%1").arg(now.clips);
         if (!now.problem.isEmpty()) line += " problem=\"" + now.problem + "\"";
+        if (!now.advice.isEmpty()) line += " advice=\"" + now.advice + "\"";
         // reason= must stay last because a reason contains spaces.
         appendLine(QDir(folder_).filePath("faint.txt"), line + " reason=" + reason + "\n");
     }
