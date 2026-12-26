@@ -80,6 +80,8 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-107 — A part of a recording as an unprocessed SER](#feature-107--a-part-of-a-recording-as-an-unprocessed-ser)
 - [Feature-108 — The faint search learns the flicker at each place](#feature-108--the-faint-search-learns-the-flicker-at-each-place)
 - [Feature-109 — K close to the noise: a fine bar, the measured noise level and auto-tune](#feature-109--k-close-to-the-noise-a-fine-bar-the-measured-noise-level-and-auto-tune)
+- [Feature-110 — The width of a point of light from the earthlit limb](#feature-110--the-width-of-a-point-of-light-from-the-earthlit-limb)
+- [Feature-111 — The stabilization no longer jumps at a slanted edge](#feature-111--the-stabilization-no-longer-jumps-at-a-slanted-edge)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7487,3 +7489,78 @@ It tested a few values of K and took the first one without any trigger. A record
 - The pictures for the manual showed two controls on top of each other, which no test had noticed. A test now compares the places of all controls in the panel, for every watch.
 
 Not checked: a whole night at the telescope.
+
+## Feature-110 — The width of a point of light from the earthlit limb
+
+**Status: built, 26 December 2026.** The maintainer asked to extend **Measure on the limb** so that it finds the sharpness of the picture in the same way as the investigation of the two December nights had done. The three flash searches were compared in the same work.
+
+### Why the old tool found nothing
+
+It looks for the edge between the sunlit Moon and the sky on single frames. On a flash watch the exposure is long: the sunlit edge is overexposed or outside the picture, and the earthlit edge is too faint for one frame. On frames of both nights it gave a width on 0 of 126.
+
+### What it does
+
+- **Measure on the limb** tries the bright edge first, as before. After 10 frames without any width it changes to the earthlit edge by itself.
+- For that edge `measureEarthlitLimbWidth` averages 11 frames, finds a long arc of the Moon with only sky outside it, and fits all its stretches of 60 pixels with one shared width. Large frames are averaged in smaller groups, so that they stay below about 256 MiB.
+- It needs at least 5 widths, and a width from at least half of the groups. A recording of the sunlit Moon gave one wrong width in 9 groups, so a few widths are not trusted.
+- The result says **at most**, because the mountains at the edge add to the width. When nothing is found, the message gives the reason for both edges.
+- `autotune.txt` records `point_width source=earthlit_limb`.
+
+### What was measured
+
+| | Groups with a width | Width, middle | True width, from satellite trails |
+| --- | ---: | ---: | ---: |
+| 80 mm, 13 December, whole picture | 11 of 42 | 6.6 to 8.1 px | 6.2 px |
+| The same with a limb box | 42 of 42 | 7.6 px | 6.2 px |
+| 8-inch, 16 December, whole picture | 41 of 42 | about 9 px | about 7 px |
+
+A box around a short part of the edge, 250 pixels, gave a width in only 4 of 42 groups. One group takes 150 to 420 ms at 1280 x 960 pixels.
+
+**Is a width that is too large harmful?** The report calls a spot too sharp below half the width, which leaves room for this. The faint search was tried on 245 simulated flashes of 3.3 pixels with widths of 4.1 and 4.8 pixels, 1.25 and 1.45 times too large. It found all 245, as with the right width.
+
+### The three searches compared
+
+Standard detection, enhanced detection and the faint search got the same frames: the simulated recording with 1200 flashes, and 65 clips of the two nights with flashes drawn into them. All 167 clips of the nights were searched again with all three. Results, speed and first conclusions are in [three-searches.md](docs/three-searches.md) and in [FLASH_DETECTION.md](FLASH_DETECTION.md#which-search-finds-what). No setting was changed because of them. The ideas there are not decided.
+
+The counts of the faint search on the simulated recording, published with Feature-108, left out the last second of the video. They were corrected from 1166 to 1167, from 1193 to 1194 and from 1151 to 1152.
+
+### What was checked for Feature-110
+
+- **Tests:** a drawn earthlit edge beside an overexposed crescent gives the drawn width within 20%, for two widths; ground without sky and an empty picture give none; in the window the tool changes to the earthlit edge by itself and says **at most**.
+- **Real clips** of both nights, as in the table, with the measuring code alone. In the window, one clip of each night gave 7.6 px (with a box) and 8.5 px. A recording with a sharp enough bright edge was measured on that edge, as before. A recording that shows only the edge of the sunlit side was refused.
+
+Not checked: a live camera at the telescope.
+
+## Feature-111 — The stabilization no longer jumps at a slanted edge
+
+**Status: built, 26 December 2026.** Found by the seven-station night of the regression test: the smallest telescope, 30 mm, saved a clip in which no flash had been drawn.
+
+### What was wrong
+
+The drawn Moon had moved by 0.02 pixels on that frame, but the measured shift jumped by 2.2. The detector then compared a displaced picture, and two crater edges rose above K. It was not chance: the stabilizer alone, on the same drawn Moon, jumped at the same places with eight different noise patterns.
+
+`FeatureLock::find` took the best whole-pixel match and refined it with one parabola along the row and one along the column. When the patch holds a slanted edge, the scores form a slanted ridge, and the top of the ridge is not where these two parabolas have theirs. The error grows until the best match moves on to the next pixel, and then the shift jumps.
+
+### What changed
+
+The place between the pixels is now the top of the surface through the best match and its eight neighbours, with the term that couples both directions. If that surface has no clear top within one step, the two parabolas are used as before. Guiding with **Feature Lock** uses the same code.
+
+### What was measured
+
+| Drawn Moon, 3 minutes, three noise patterns | Typical error (rms) before | now | Jumps of more than 0.7 px before | now |
+| --- | ---: | ---: | ---: | ---: |
+| 30 mm | 0.51 px | 0.11 px | 67 to 71 | 0 |
+| 100 mm | 0.33 px | 0.10 px | 30 to 42 | 0 |
+| 200 mm | 0.30 px | 0.12 px | 18 to 24 | 0 |
+| 250 mm | 0.05 px | 0.04 px | 0 | 0 |
+
+Real clips, 28 of 13 December and 37 of 16 December, with the normal settings: 21 moments with a trigger instead of 28, and 13 as before. Drawn flashes were found as often as before: 56% instead of 57%, and 36% as before.
+
+Six real clips of 13 December were also compared with an independent match of the whole picture. The new shifts agree better with it on every clip: the error from one frame to the next is 7 to 42% smaller, and jumps of more than 0.7 px are 19 to 49% fewer. What remains is partly real, because moving air shifts one patch against the rest.
+
+### What was checked for Feature-111
+
+- **The replay of real clips** (`moon20261213Replay`) expects exact numbers of triggers. Two clips with the shimmering edge of the crescent changed: one from 4 to 6, the other from 6 to 3. The expected numbers were updated. As before, no trigger there is called moving or strong.
+- **A new test** follows a drawn, slanted edge of the Moon over 6 pixels. The old code was off by up to 0.57 px, the new one by 0.24 px; the test allows 0.4.
+
+Not checked: a real mount guided with the new calculation.

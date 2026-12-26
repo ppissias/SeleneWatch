@@ -13,6 +13,8 @@ You do not need it to observe. For the steps at the telescope, see [Impact flash
 - [What happens after a trigger](#what-happens-after-a-trigger)
 - [The check for a partner's flash](#the-check-for-a-partners-flash)
 - [What was measured](#what-was-measured)
+  - [Which search finds what](#which-search-finds-what)
+  - [What the searches cost](#what-the-searches-cost)
 - [What it cannot tell you](#what-it-cannot-tell-you)
 - [For developers](#for-developers)
 
@@ -49,7 +51,7 @@ A detector must find the first kind of light and leave out the others. No detect
 | **At the start** | On | Off (experimental) | Off (experimental) |
 | **Cameras** | All | Mono and RGB, not raw colour (Bayer) | Mono only |
 
-**Which should you use?** Start with standard detection alone, and learn what your camera and your sky do. **List possible faint flashes** changes nothing about the live detection, so it is a safe second step. **Enhanced flash detection** can add triggers: try it on a recording of your own first, with the option off and then on.
+**Which should you use?** Standard detection always runs. Turn on **List possible faint flashes** as well: in our tests it found the most and listed almost nothing false, and it changes nothing about the live detection. Leave **Enhanced flash detection** off, unless your pictures are very sharp. See [Which search finds what](#which-search-finds-what).
 
 ## Before the checks: what is left out
 
@@ -113,7 +115,7 @@ In the report, **Enhanced** means that only this check found the flash. **Standa
 
 1. **Work on a smaller picture.** The search halves the picture in both directions, so it is fast enough to run beside the camera.
 2. **Learn what is normal,** as standard detection does. It needs 40 frames to start.
-3. **Add up the light around every place,** giving most weight to the middle of a spot. It uses the width of a star-like point tonight if you have [measured the seeing](MANUAL.md#seeing), and otherwise 5.5 pixels. If your picture is much sharper than that, set the width: otherwise real flashes are left out as too sharp. The report tells you when it looks that way.
+3. **Add up the light around every place,** giving most weight to the middle of a spot. It uses the width of a star-like point tonight if you have [measured the seeing](MANUAL.md#seeing), and otherwise 5.5 pixels. The measurement also works on the dim, earthlit edge of the Moon. If your picture is much sharper than that, set the width: otherwise real flashes are left out as too sharp. The report tells you when it looks that way.
 4. **Look at one frame, and at three frames together,** for flashes that last longer.
 5. **Keep what scores 8 or more.** The score compares a spot with the flicker at its own place. In moving air the edge of the Moon and bright craters flicker, so a spot there must stand out more. The search learns this flicker during the watch, over about 300 frames. Until then it assumes some wherever the brightness changes steeply.
 6. **Wait for 40 frames, then judge.** By then the search knows whether the light went away, came back or moved.
@@ -178,6 +180,43 @@ Nobody knows when the next flash comes, so SeleneWatch is tested with flashes dr
 - **Possible faint flashes.** Flashes were drawn into the clips of two real watches, with telescopes of 80 mm and 8 inches. The search listed 9 of 10 or more from a height of 16 brightness steps, out of the camera's 256. In a separate test, the live detection with the settings of those nights needed 48 and 62 steps for the same share. In 6.5 and 12.6 minutes without drawn flashes, the search listed one possible flash for each telescope. Both were most likely flicker of bright ground. One frame took about 6 ms. [Details](docs/fainter-live-detection.md)
 - **The check for a partner's flash.** It found 99% of drawn flashes whose brightest pixel was 6 times the noise, 89% at 5 times, about half at 4 times, and 9% at 3 times. In 3,340 searches without a flash it found none.
 
+### Which search finds what
+
+All three searches got the same frames: a simulated recording with 1200 flashes, and clips of two real nights with flashes drawn into them. Standard detection had its normal settings (K 6, 8 pixels), then a [measured K](docs/noise-level.md).
+
+| | Simulation | 80 mm, 13 December | 8-inch, 16 December |
+| --- | ---: | ---: | ---: |
+| Flashes | 1200 | 355 | 528 |
+| Standard detection | 1104 | 56% | 36% |
+| Standard detection, measured K | 1118 | 85% | 65% |
+| Enhanced detection adds | 4 | 0 | 0 |
+| Faint search | 1193 | 97% | 96% |
+| **All three together** | **1194** | **97%** | **96%** |
+
+**How faint?** On the 8-inch, the faint search found 9 of 10 flashes from a height of 10 brightness steps. Standard detection needed 40, and about 20 with the measured K.
+
+**And false finds?** In the same clips without drawn flashes, 9 minutes in all, the faint search listed one spot. Standard detection had 34 moments with a trigger, and 239 with the measured K. On 13 December most of them came from the flickering tips of the bright crescent.
+
+**First conclusions,** from two nights and one simulation:
+
+- **The faint search is the most sensitive of the three, and the cleanest.** It adds up the light of the whole spot, and it knows what a sensor hit and a satellite look like.
+- **Standard detection stays necessary.** Only it saves a clip at once and tells your group.
+- **Enhanced detection helps with small, sharp flashes,** 2 or 3 pixels wide. On these nights a point of light was 6 to 7 pixels wide. It also does not go together with a low K, because then the noise alone fills the 128 pixels it can look at.
+
+**Where to go from here.** These are ideas, not plans: let the faint search start clips and tell the group; use the measured width of a point of light to mark sensor hits at once; leave out the tips of the crescent by themselves; give enhanced detection a K of its own, or remove it. [All numbers](docs/three-searches.md)
+
+### What the searches cost
+
+Measured on one laptop with 16 cores, with stabilization on:
+
+| For one frame | 1280 x 960 | 2560 x 1920 |
+| --- | ---: | ---: |
+| Stabilization and standard detection | 10 to 11 ms | 37 ms |
+| Enhanced detection, in addition | 0 to 1.5 ms | less than 1 ms |
+| Faint search, beside the others | 6 ms | 25 ms |
+
+Reading a quiet recording of 1280 x 960 pixels, the program managed 87 frames a second with standard detection, 85 with enhanced detection as well, and **67 with all three**. At 2560 x 1920 pixels the times allow about 27. The size of the picture matters far more than the choice of searches: a smaller camera area is the best way to gain speed.
+
 **Not known yet:** how many false finds the two experimental checks bring in a whole night, and how the group check works between separate telescopes on a real night.
 
 ## What it cannot tell you
@@ -197,6 +236,8 @@ An exact clock matters as much as the detection: other observers compare the tim
 | Noise level, for K and the minimum patch | `src/detection/noise_level.cpp`, `src/autotune/auto_tune_watch.cpp` | [noise-level.md](docs/noise-level.md) |
 | Enhanced detection | `src/detection/flash_match.cpp`, `flash_spot_fit.h` | [matched-flashes.md](docs/matched-flashes.md) |
 | Possible faint flashes | `src/detection/faint_flash_search.cpp`, `src/session/faint_flash_watch.h` | [fainter-live-detection.md](docs/fainter-live-detection.md), and the earlier experiment in [faint-flashes.md](docs/faint-flashes.md) |
+| Comparison of the three searches | | [three-searches.md](docs/three-searches.md) |
+| Width of a point of light, from the Moon's edge | `src/sky/point_spread.cpp` | |
 | Check for a partner's flash | `src/recording/collab_recovery_checker.cpp` | [COLLABORATIVE_WATCHING.md](COLLABORATIVE_WATCHING.md) |
 
 The methods come from the papers listed in the README under [Detecting changes in the image](README.md#detecting-changes-in-the-image).

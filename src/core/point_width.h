@@ -9,7 +9,7 @@
 struct PointWidth
 {
     double fwhmPixels{0};
-    // "typed", "limb" or "star".
+    // "typed", "limb", "earthlit limb" or "star".
     std::string source;
     // What it was taken from, as recorded: for example "2.5 arcsec at 1.10
     // arcsec per pixel", or the measurement's time and spread.

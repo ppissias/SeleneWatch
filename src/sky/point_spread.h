@@ -44,6 +44,17 @@ struct FrameWidth
 // region is in frame pixels; an empty region means the whole frame.
 [[nodiscard]] FrameWidth measureLimbWidth(const Frame& frame, const QRect& region = {});
 
+// Feature-110: the same width from the earthlit limb, which measureLimbWidth()
+// cannot use: it is too faint for one frame, or an overexposed crescent is in
+// the picture as well. The frames must follow each other closely, with the
+// mount tracking; they are averaged. The limb is a long arc with nothing but
+// sky outside it. Stretches of 60 px along it are fitted together with one
+// width, which must be certain to about 17%. The relief of the ground at the
+// limb adds to the width, so it is an upper limit.
+[[nodiscard]] FrameWidth measureEarthlitLimbWidth(const std::vector<FramePtr>& frames, const QRect& region = {});
+// Frames to average for it, about a third of a second at 30 frames a second.
+inline constexpr int kEarthlitFrames = 11;
+
 // The widths of several frames. Seeing changes from frame to frame, and a
 // flash may fall on a sharp one, so the night's width is the lower quartile.
 struct WidthSummary

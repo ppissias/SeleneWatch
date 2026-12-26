@@ -98,8 +98,8 @@ In the same clips without drawn flashes, 13 minutes in all, both versions listed
 
 | | Listed before | Listed now | No flash, now |
 | --- | ---: | ---: | ---: |
-| **Ignore brighter than** 30% | 1130 | 1166 | 0 |
-| Without that limit | 1151 | 1193 | 1 |
+| **Ignore brighter than** 30% | 1130 | 1167 | 0 |
+| Without that limit | 1152 | 1194 | 1 |
 
 One frame takes about as long as before.
 

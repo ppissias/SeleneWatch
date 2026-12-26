@@ -148,6 +148,7 @@ private slots:
     void meteorRetention_data();
     void meteorRetention();
     void theLimbAndStarsGiveTheWidthOfAPoint();
+    void theEarthlitLimbGivesTheWidthToo();
     void theSunsAltitudeMatchesPublishedValues();
     void theMoonsAltitudeMatchesJplHorizons();
     void theMoonsDistanceAndSizeAgreeWithHorizons();
@@ -781,6 +782,46 @@ FramePtr drawnFrame(int width, int height, const std::function<double(double, do
 }
 
 } // namespace
+
+// Feature-110: the dim, earthlit edge, too faint for one frame, beside an
+// overexposed crescent.
+void SkyExtrasTest::theEarthlitLimbGivesTheWidthToo()
+{
+    for (const double sigma : {1.3, 2.8})
+    {
+        // Ground 90 ADU over a sky of 120, noise 40. The sunlit part is far above full scale.
+        const auto moon = [sigma](double x, double y) {
+            const double r = std::hypot(x - 20, y - 150), edge = 0.5 * (1 + std::erf((260 - r) / (sigma * std::sqrt(2.0))));
+            return 120 + 90 * edge + (r < 260 && x < 90 ? 9000 : 0);
+        };
+        std::vector<FramePtr> frames;
+        for (uint32_t i = 0; i < kEarthlitFrames; ++i) frames.push_back(drawnFrame(400, 300, moon, 40, 110 + i));
+        QVERIFY(!measureLimbWidth(*frames.front()).fwhmPixels);
+        const FrameWidth width = measureEarthlitLimbWidth(frames);
+        QVERIFY2(width.fwhmPixels, qPrintable(width.problem));
+        QVERIFY2(std::abs(*width.fwhmPixels / (2.3548 * sigma) - 1) < 0.2,
+            qPrintable(QString("sigma %1: measured %2 px, drawn %3 px").arg(sigma).arg(*width.fwhmPixels).arg(2.3548 * sigma)));
+        for (const QPointF& place : width.places)
+            QVERIFY(std::abs(std::hypot(place.x() - 20, place.y() - 150) - 260) < 3 && place.x() > 90);
+    }
+
+    // Ground with craters and no sky has no limb, and neither has an empty picture.
+    const auto ground = [](double x, double y) {
+        double v = 400;
+        for (int k = 0; k < 12; ++k)
+            if (std::hypot(x - 37 * k + 10, y - 80 - 60 * (k % 4)) < 14 + 3 * (k % 5)) v = 250;
+        return v;
+    };
+    const auto even = [](double, double) { return 200.0; };
+    for (const std::function<double(double, double)>& picture : {std::function<double(double, double)>(ground), std::function<double(double, double)>(even)})
+    {
+        std::vector<FramePtr> frames;
+        for (uint32_t i = 0; i < kEarthlitFrames; ++i) frames.push_back(drawnFrame(400, 300, picture, 40, 210 + i));
+        const FrameWidth none = measureEarthlitLimbWidth(frames);
+        QVERIFY(!none.fwhmPixels && !none.problem.isEmpty());
+    }
+    QVERIFY(!measureEarthlitLimbWidth({}).fwhmPixels);
+}
 
 // Feature-79: the width of a point of light from the Moon's limb and from
 // stars, on frames whose blur is known.

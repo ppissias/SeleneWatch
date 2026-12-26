@@ -202,6 +202,7 @@ private slots:
     void measureSharpnessStartsOffAndChecksOptics();
     void theLimbIsMeasuredOnLiveFrames();
     void theLimbWidthIsAlsoShownInArcseconds();
+    void theEarthlitLimbIsMeasuredWhenTheBrightOneFails();
     void liveCameraPreservesMeasureAndLimbBoxValidation();
     void aDragDrawsOnlyWhatWasChosen();
     void sitePresetsSaveLoadAndDelete();
@@ -2284,8 +2285,8 @@ void UiTest::theLimbIsMeasuredOnLiveFrames()
     measure->click();
     QVERIFY(!measure->isEnabled());
     QTRY_VERIFY2_WITH_TIMEOUT(result->text().startsWith("Not measured on the whole frame ("), qPrintable(result->text()), 40000);
-    QVERIFY2(result->text().contains(" frames gave a width; 5 are needed). ")
-        && (result->text().contains("No edge of the Moon") || result->text().contains("clear stretches of the limb")),
+    QVERIFY2(result->text().contains(" groups of frames gave a width; ") && result->text().contains("The bright edge: ")
+        && result->text().contains("The earthlit edge: No edge of the Moon"),
         qPrintable(result->text()));
     QVERIFY(measure->isEnabled());
     // A failed measurement leaves the sharpness check Off.
@@ -2422,6 +2423,63 @@ void UiTest::theLimbWidthIsAlsoShownInArcseconds()
     window.applySite(site, false, "pool.ntp.org");
     QVERIFY(!window.currentPointWidth().known() && modeOff->isChecked() && result->text().isEmpty());
     if (auto* stop = window.findChild<QPushButton*>("stopButton"); stop->isEnabled()) stop->click();
+}
+
+// Feature-110: when the bright edge gives no width, the dim earthlit edge is
+// measured, and the result says that it is an upper limit.
+void UiTest::theEarthlitLimbIsMeasuredWhenTheBrightOneFails()
+{
+    QTemporaryDir dir;
+    QSettings().remove("autotune");
+    const QString recording = dir.filePath("earthlit.ser");
+    {
+        QFile file(recording);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        std::mt19937 random(110);
+        std::normal_distribution<double> noise(0, 2.5);
+        Frame frame;
+        frame.width = 320;
+        frame.height = 240;
+        frame.data.resize(320 * 240);
+        frame.timestamp = std::chrono::system_clock::time_point{} + std::chrono::seconds{1700000000};
+        QString error;
+        SerWriter writer(file);
+        for (int i = 0; i < 450; ++i)
+        {
+            for (int y = 0; y < 240; ++y)
+                for (int x = 0; x < 320; ++x)
+                {
+                    // Earthlit ground at 22 on a sky of 12, blurred by 2 px sigma, with an overexposed part.
+                    const double d = 190 - std::hypot(x - 10, y - 120);
+                    const double value = 12 + 10 * 0.5 * (1 + std::erf(d / (2 * std::sqrt(2.0)))) + (d > 0 && x < 50 ? 400 : 0);
+                    frame.data[static_cast<size_t>(y) * 320 + x] = static_cast<uint8_t>(std::clamp(std::round(value + noise(random)), 0.0, 255.0));
+                }
+            if (i == 0) QVERIFY2(writer.start(frame, "TEST: drawn earthlit limb", error), qPrintable(error));
+            QVERIFY2(writer.append(frame, error), qPrintable(error));
+            frame.timestamp += std::chrono::milliseconds{33};
+            ++frame.frameIndex;
+        }
+        QVERIFY2(writer.finish(error), qPrintable(error));
+    }
+    MainWindow window(nullptr, dir.filePath("out"));
+    window.selectRecording(recording);
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("fileLabel")->text().contains("450 frames, "), 4000);
+    chooseWatch(window, Watch::MoonFlashes);
+    window.findChild<QToolButton*>("previewMeasure")->click();
+    auto* panel = window.findChild<MeasurePanel*>();
+    panel->findChild<QTabWidget*>("measureTabs")->setCurrentIndex(1);
+    auto* measure = panel->findChild<QPushButton*>("measureLimb");
+    auto* result = panel->findChild<QLabel*>("measureLimbResult");
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(measure->isEnabled(), 5000);
+    measure->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(result->text().startsWith("Measured on the ") || result->text().startsWith("Not measured"),
+        qPrintable(result->text()), 40000);
+    const auto pixels = QRegularExpression("^Measured on the earthlit limb at .* at most ([0-9.]+) px wide").match(result->text());
+    QVERIFY2(pixels.hasMatch(), qPrintable(result->text()));
+    QVERIFY2(std::abs(pixels.captured(1).toDouble() - 4.7) < 0.9, qPrintable(result->text()));
+    QCOMPARE(QString::fromStdString(window.currentPointWidth().source), QString("earthlit limb"));
 }
 
 // Issues 2.1, 2.2 and 2.3: on a real live camera reopen, Preview limb width

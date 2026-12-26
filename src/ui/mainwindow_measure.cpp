@@ -254,8 +254,8 @@ void MainWindow::updateFlashWidth()
             const QString arcsecText = scale
                 ? QString("; about %1″ at %2″/px").arg(measuredWidth_->fwhmPixels * *scale, 0, 'f', 1).arg(*scale, 0, 'f', 2)
                 : QString();
-            state.activeSummary = QString("Active for nightly report: %1 px FWHM (measured on limb%2%3) — sharpness check ON.")
-                .arg(measuredWidth_->fwhmPixels, 0, 'f', 1).arg(atText, arcsecText);
+            state.activeSummary = QString("Active for nightly report: %1 px FWHM (measured on %4%2%3) — sharpness check ON.")
+                .arg(measuredWidth_->fwhmPixels, 0, 'f', 1).arg(atText, arcsecText, QString::fromStdString(measuredWidth_->source));
         }
         else
             state.activeSummary = "Active for nightly report: Not measured yet — click Measure on the limb above "
@@ -315,6 +315,16 @@ void MainWindow::updateLimbMarks()
     ui_->previewWidget->setLimbMarks(shown ? limbBox_ : std::nullopt, shown ? limbPlaces_ : std::vector<QPointF>{});
 }
 
+// The reason most frames gave.
+static QString commonest(const QStringList& problems)
+{
+    QString reason;
+    qsizetype most = 0;
+    for (const QString& problem : problems)
+        if (const qsizetype n = problems.count(problem); n > most) { most = n; reason = problem; }
+    return reason;
+}
+
 void MainWindow::startLimbMeasurement()
 {
     if (limbRun_ || !session_->isRunning() || !latestFrame_) return;
@@ -370,16 +380,38 @@ void MainWindow::stepLimbMeasurement(uint64_t generation)
         }
         else run.problems << width.problem;
     }
-    // About 30 frames with a width, or 60 tried, or 30 s.
-    if (run.widths.size() >= 30 || run.frames >= 60 || std::chrono::steady_clock::now() - run.started > 30s
-        || !session_->isRunning())
+    // The sunlit limb gives a width at once or not at all: then try the earthlit one.
+    if (!run.earthlit && run.widths.empty() && run.frames >= 10)
+    {
+        run.earthlit = true;
+        run.brightProblem = commonest(run.problems);
+        run.frames = 0;
+        run.problems.clear();
+        run.started = std::chrono::steady_clock::now();
+        limbResult_ = "The bright edge of the Moon gives no width. Measuring the earthlit edge on the live image…";
+        updateFlashWidth();
+    }
+    // About 30 frames with a width, or 60 tried, or 30 s. Of the earthlit limb 10 widths, or 20 tried.
+    const size_t wanted = run.earthlit ? 10 : 30;
+    if (run.widths.size() >= wanted || run.frames >= static_cast<int>(2 * wanted)
+        || std::chrono::steady_clock::now() - run.started > 30s || !session_->isRunning())
         return finishLimbMeasurement();
     if (latestFrame_ && run.lastFrame != latestFrame_->frameIndex)
     {
         run.lastFrame = latestFrame_->frameIndex;
-        run.job = std::async(std::launch::async, [frame = latestFrame_, box = run.box.value_or(QRect())] {
-            return measureLimbWidth(*frame, box);
-        });
+        const QRect box = run.box.value_or(QRect());
+        if (!run.earthlit)
+            run.job = std::async(std::launch::async, [frame = latestFrame_, box] { return measureLimbWidth(*frame, box); });
+        else
+        {
+            // Large frames: fewer at once, so that they stay below about 256 MiB.
+            constexpr size_t kMostBytes = size_t{256} * 1024 * 1024;
+            const size_t size = std::clamp<size_t>(kMostBytes / std::max<size_t>(latestFrame_->data.size(), 1), 3, kEarthlitFrames);
+            run.group.push_back(latestFrame_);
+            if (run.group.size() >= size)
+                run.job = std::async(std::launch::async,
+                    [frames = std::exchange(run.group, {}), box] { return measureEarthlitLimbWidth(frames, box); });
+        }
     }
     QTimer::singleShot(50, this, [this, generation] { stepLimbMeasurement(generation); });
 }
@@ -388,7 +420,9 @@ void MainWindow::finishLimbMeasurement()
 {
     const LimbRun run = std::move(*limbRun_);
     limbRun_.reset();
-    const auto summary = summarizeWidths(run.widths);
+    // An edge that only a few of the groups found is likely something else.
+    const bool enoughGroups = !run.earthlit || 2 * static_cast<int>(run.widths.size()) >= run.frames;
+    const auto summary = enoughGroups ? summarizeWidths(run.widths) : std::nullopt;
     const QString at = QDateTime::currentDateTimeUtc().toString("HH:mm");
     // Where it measured: the observer's box, or the whole frame.
     const QString where = run.box ? QString("in the box %1 × %2 at (%3, %4)").arg(run.box->width()).arg(run.box->height())
@@ -408,33 +442,36 @@ void MainWindow::finishLimbMeasurement()
                   .replace("per pixel.", resolved.pixelFromCamera ? "per pixel, with the pixel size the camera reports." : "per pixel.")
             : QString();
         measuredLimbAt_ = at;
-        measuredWidth_ = PointWidth{summary->lowerQuartile, "limb",
-            QString("limb at %1 UTC %6, lower quartile of %2 frames, median %3 px, upper quartile %4 px, %5 stretches of "
+        measuredWidth_ = PointWidth{summary->lowerQuartile, run.earthlit ? "earthlit limb" : "limb",
+            QString("%8 at %1 UTC %6, lower quartile of %2 frames, median %3 px, upper quartile %4 px, %5 stretches of "
                     "limb per frame%7").arg(at).arg(summary->frames).arg(summary->median, 0, 'f', 2)
                 .arg(summary->upperQuartile, 0, 'f', 2).arg(edges).arg(where)
                 .arg(scale ? QString(", about %1 arcsec at %2 arcsec per pixel").arg(summary->lowerQuartile * *scale, 0, 'f', 1)
-                                 .arg(*scale, 0, 'f', 2) : QString()).toStdString()};
+                                 .arg(*scale, 0, 'f', 2) : QString(),
+                    run.earthlit ? "earthlit limb (at most this wide)" : "limb").toStdString()};
         pointWidthMode_ = MeasurePanel::PointWidthMode::Limb;
-        limbResult_ = QString("Measured on the limb at %1 UTC, %5: a point of light is %2 px wide (the sharper quarter of %3 "
-                              "frames, median %4 px).%6 Green circles mark accepted edges.")
+        limbResult_ = QString(run.earthlit
+                ? "Measured on the earthlit limb at %1 UTC, %5: a point of light is at most %2 px wide (the sharper quarter of %3 "
+                  "groups of frames, median %4 px).%6 Green circles mark the edge that was used."
+                : "Measured on the limb at %1 UTC, %5: a point of light is %2 px wide (the sharper quarter of %3 "
+                  "frames, median %4 px).%6 Green circles mark accepted edges.")
             .arg(at).arg(summary->lowerQuartile, 0, 'f', 1).arg(summary->frames).arg(summary->median, 0, 'f', 1)
             .arg(where, seeing);
-        session_->logAutoTune(QString("%1 point_width source=limb fwhm_px=%2 median_px=%3 upper_quartile_px=%4 frames=%5 "
+        session_->logAutoTune(QString("%1 point_width source=%10 fwhm_px=%2 median_px=%3 upper_quartile_px=%4 frames=%5 "
                                       "tried=%6 stretches_per_frame=%7 region=%8%9\n").arg(utcText(std::chrono::system_clock::now()))
             .arg(summary->lowerQuartile, 0, 'f', 2).arg(summary->median, 0, 'f', 2).arg(summary->upperQuartile, 0, 'f', 2)
             .arg(summary->frames).arg(run.frames).arg(edges).arg(region)
             .arg(scale ? QString(" fwhm_arcsec=%1 arcsec_per_px=%2").arg(summary->lowerQuartile * *scale, 0, 'f', 2)
-                             .arg(*scale, 0, 'f', 3) : QString()));
+                             .arg(*scale, 0, 'f', 3) : QString(), run.earthlit ? "earthlit_limb" : "limb"));
     }
     else
     {
-        // The reason most frames gave.
-        QString reason = run.frames == 0 ? "no frames arrived" : "";
-        int most = 0;
-        for (const QString& problem : run.problems)
-            if (const auto n = static_cast<int>(run.problems.count(problem)); n > most) { most = n; reason = problem; }
-        limbResult_ = QString("Not measured %5 (%1 of %2 frames gave a width; %3 are needed). %4")
-            .arg(run.widths.size()).arg(run.frames).arg(kMinWidthFrames).arg(reason, where);
+        QString reason = run.frames == 0 ? "no frames arrived" : commonest(run.problems);
+        if (run.earthlit) reason = QString("The bright edge: %1 The earthlit edge: %2").arg(run.brightProblem, reason);
+        limbResult_ = QString("Not measured %5 (%1 of %2 %6 gave a width; %3 are needed). %4")
+            .arg(run.widths.size()).arg(run.frames)
+            .arg(enoughGroups ? kMinWidthFrames : std::max(kMinWidthFrames, (run.frames + 1) / 2))
+            .arg(reason, where, run.earthlit ? "groups of frames" : "frames");
         if (currentPointWidth().known()) limbResult_ += " Keeping the previous point width.";
     }
     showMessage(limbResult_, 8000);

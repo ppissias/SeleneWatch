@@ -553,6 +553,10 @@ private:
         std::chrono::steady_clock::time_point started;
         std::future<FrameWidth> job;
         std::optional<QRect> box; // Where it measures; none for the whole frame.
+        // Feature-110: on the earthlit limb several frames make one width.
+        bool earthlit{false};
+        QString brightProblem; // Why the bright limb gave no width.
+        std::vector<FramePtr> group;
     };
     std::optional<LimbRun> limbRun_;
     uint64_t limbGeneration_{0};

@@ -106,8 +106,9 @@ MeasurePanel::MeasurePanel(QWidget* parent) : QWidget(parent)
     measureLimb_ = new QPushButton("Measure on the limb", limbDetails);
     measureLimb_->setObjectName("measureLimb");
     measureLimb_->setToolTip("Measures how wide a point of light is tonight from the edge between the lit Moon and the "
-        "sky, on about 30 mono frames of the live image. Put the limb in view, below full scale. Changes nothing on the "
-        "camera or the mount; it also works while watching.");
+        "sky, on about 30 mono frames of the live image. Put the limb in view, below full scale. If the bright edge "
+        "gives no width, the dim earthlit edge is tried; that needs a mount that tracks. Changes nothing on the camera "
+        "or the mount; it also works while watching.");
     drawLimbBox_ = new QToolButton(limbDetails);
     drawLimbBox_->setObjectName("measureLimbBox");
     drawLimbBox_->setText("Draw limb box");

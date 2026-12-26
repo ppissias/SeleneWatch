@@ -117,6 +117,7 @@ Spin boxes, sliders and closed lists ignore the mouse wheel, so scrolling a pane
 - With a live camera, **~** marks an estimate based on the frames received. SeleneWatch cannot tell how fast the camera would have run with less processing. Check **SDK drops** too. Some cameras do not report them. A drop can also come from the connection.
 - Synthetic input and real-time playback have a target interval. **Behind** means processing takes longer than that interval and delivery is falling behind. **Fast playback** shows milliseconds per frame without a speed warning.
 - Hover over **Processing** for average time and the time within which 95% of recent frames finished. The breakdown separates alignment, detection, enhanced fits, time-lapse and other work. It excludes decoding, drawing the window and background writes. Limited searches mean the detector could only check part of the frame or some possible fits. The frame still arrived.
+- What each of the three flash searches costs was measured: see [What the searches cost](FLASH_DETECTION.md#what-the-searches-cost).
 
 If the load stays high, try a smaller capture area or a lower frame rate. In Flashes or Shadows, compare the same scene with enhanced detection off and on. SeleneWatch leaves the settings unchanged. The phone page shows the current load and warning. After Monitoring, the nightly report shows processing times, load for paced input, and when the near-limit warning appeared and ended.
 
@@ -392,10 +393,20 @@ The outline stays on the same camera pixels even if the Moon drifts. Press **Dra
 
 For the [nightly report](#sharpness), choose how to estimate the width of a point of light. This starts **Off**. It affects the check for sensor hits. It never rejects a clip.
 
-- **Measure on the Moon's limb** works on mono frames. Before raising exposure for earthshine, frame a clean, unsaturated stretch of the lit edge against dark sky. Use **Draw limb box** (at least 72 × 24 px so five stretches fit) to isolate it or **Clear limb box** to search the whole frame. The green box is saved separately; if a saved box lies outside a smaller camera or crop, SeleneWatch warns instead of measuring there. Press **Measure on the limb**. Green circles show the edges used. SeleneWatch aims for 30 good frames and needs at least five. It shows the time, the median and the width at the sharper quarter of the frames. A measured limb width and Measure area carry over when you start Monitoring on the same camera layout, and a failed re-measurement keeps the previous valid width.
-- The width is in pixels, with an angular equivalent when the image scale is known. Focus and optics also broaden the edge. The dim earthlit limb can overstate the width. On the NASA recording of 17 March 2013 it gave 5.2 px while the flash itself was about 3.6 px wide.
+- **Measure on the Moon's limb** works on mono frames. Before raising exposure for earthshine, frame a clean, unsaturated stretch of the lit edge against dark sky. Use **Draw limb box** (at least 72 × 24 px so five stretches fit) to isolate it or **Clear limb box** to search the whole frame. If the bright edge gives no width, because it is overexposed or not in the picture, SeleneWatch measures [the dim, earthlit edge](#the-earthlit-edge) instead. The green box is saved separately; if a saved box lies outside a smaller camera or crop, SeleneWatch warns instead of measuring there. Press **Measure on the limb**. Green circles show the edges used. SeleneWatch aims for 30 good frames and needs at least five. It shows the time, the median and the width at the sharper quarter of the frames. A measured limb width and Measure area carry over when you start Monitoring on the same camera layout, and a failed re-measurement keeps the previous valid width.
+- The width is in pixels, with an angular equivalent when the image scale is known. Focus and optics also broaden the edge. The dim earthlit limb overstates the width.
 - **Estimate from typical seeing** converts arcseconds to pixels. Check the focal length and effective pixel size, including camera binning. The camera supplies the pixel size when possible. For recordings and cameras without this information, use **Set up optics…**. This option needs both values.
 - **Off** leaves the report to use its fallback limits. Measure again after changing the source or image scale.
+
+##### The earthlit edge
+
+For a flash watch the exposure is long. The bright side is then overexposed, but the dark side shows a dim edge against the sky. SeleneWatch can measure there too:
+
+1. The mount must track, so that the Moon stands still for about a second. SeleneWatch averages 11 frames for each measurement.
+2. Press **Measure on the limb**. After ten frames without a width from the bright edge, it changes to the dim edge by itself. This takes up to half a minute.
+3. If it finds nothing, use **Draw limb box** around a long, clear part of the dim edge, away from the bright crescent.
+
+The result says **at most**, because mountains at the edge of the Moon blur it a little more. On two nights satellites crossed the picture and showed the true width: 6.2 px instead of the 7.6 px from the edge, and about 7 px instead of about 9 px. The search for possible faint flashes and the report allow for this. On the NASA recording of 17 March 2013 the edge gave 5.2 px, and the flash itself was about 3.6 px wide.
 
 With a width selected, compare **Minimum patch** with the estimated size of a faint flash at about 1.5 times K. Adjust K and **Minimum patch** in **Detection**. Check **Would trigger** in Preview and try a [marked test flash](#9-test-signals) with **View → Testing tools**. Turn testing tools off before observing.
 
