@@ -95,9 +95,12 @@ TuneAim tuneAim(TuneWorkflow workflow, double skyMaxExposureUs)
     switch (workflow)
     {
     case TuneWorkflow::MoonFlashes:
-        // Earthshine at 3-10 %; a flash lasts 15-100 ms, so a longer
-        // exposure adds background but no flash light.
-        return {0.03, 0.10, 0.06, 10'000, 40'000, false};
+        // Earthshine at 5-15 %: darker, the steps of 8 bits hide faint
+        // flashes; much brighter, the ground nears "Ignore brighter than" and
+        // is no longer watched (measured: CAMERA_SETTINGS_GUIDE.md, 1.2). A
+        // flash lasts 15-100 ms, so a longer exposure adds background but no
+        // flash light.
+        return {0.05, 0.15, 0.10, 10'000, 40'000, false};
     case TuneWorkflow::MoonTransits:
         // The brightest sunlit rims at 60-80 %; 10 ms keeps a 0.5 s ISS pass sharp.
         return {0.60, 0.80, 0.70, 0, 10'000, true};
@@ -788,15 +791,18 @@ CameraStep nextCameraStep(TuneWorkflow workflow, const TuneCamera& camera,
     if (!guess) guess = moveGain ? xNow - gainRange / 4 : xNow - std::log(4.0);
 
     // Never past a measurement: a guess beyond one halves the bracket; beyond
-    // the control's limit, it stops there.
-    double next = *guess;
+    // the control's limit, it stops there. Gain is set in whole units, so the
+    // guess is rounded first: one that rounds to a measured setting halves the
+    // bracket too.
+    const bool wholeUnits = moveGain && gainRange >= 20;
+    double next = wholeUnits ? std::round(*guess) : *guess;
     if (next <= below) next = belowMeasured ? (below + above) / 2 : below;
     else if (next >= above) next = aboveMeasured ? (below + above) / 2 : above;
     double value = moveGain ? next : std::exp(next);
     // A limit is set exactly, not as its logarithm's round trip.
     if (next >= xMax) value = moveGain ? camera.gain->maximum : longest;
     if (next <= xMin) value = moveGain ? camera.gain->minimum : lowest;
-    if (moveGain && gainRange >= 20) value = std::round(value);
+    if (wholeUnits) value = std::round(value);
     value = moveGain ? std::clamp(value, camera.gain->minimum, camera.gain->maximum) : std::clamp(value, lowest, longest);
 
     // A value already measured in this leg: the aim lies between two settings

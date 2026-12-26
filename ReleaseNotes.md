@@ -57,6 +57,7 @@ So far this has only been validated in simulations, not in a real field test wit
 ### Measure
 
 - **Area:** draw a box or a polygon and read the histogram of exactly that ground, with a guide band for each kind of watch.
+- **New advice for the Moon's dark side: 5–15% of full scale,** ideally about 10%, instead of 3–10%. In clips of two real nights made brighter by calculation, the faint search found as many flashes up to 12% with an 80 mm telescope and 20% with an 8-inch. Much brighter ground is left out by **Ignore brighter than**. [What was measured](CAMERA_SETTINGS_GUIDE.md#12-why-not-push-the-earthshine-histogram-to-4050-)
 - **Seeing:** measure on the Moon's limb how wide a point of light is tonight. If the bright edge is overexposed or outside the picture, SeleneWatch measures the dim, earthlit edge. Both work in Preview and while Monitoring. [Measure](MANUAL.md#17-measure)
 
 ### Batch scans and the command line

@@ -63,7 +63,7 @@ const std::vector<StartupTip>& allStartupTips()
             "Measure the dark side of the Moon",
             "Open <b>Measure</b> beside the preview drawing tools. On <b>Area</b>, press <b>Draw area</b> and "
             "trace the earthshine with clicks. Double-click to finish. Adjust exposure and gain until the median "
-            "is near 3–10% of full scale. Use <b>Seeing</b> on a clean, unsaturated lit limb before raising exposure.",
+            "is about 5–15% of full scale. Use <b>Seeing</b> on a clean, unsaturated lit limb before raising exposure.",
             kSectionMeasure
         },
         {
@@ -84,7 +84,7 @@ const std::vector<StartupTip>& allStartupTips()
         {
             "Earthshine exposure & sunlit ceiling",
             "For lunar impact flashes, open <b>View &rarr; Histogram</b> in <b>Preview</b> and expose so earthshine "
-            "sits around <code>3&ndash;10%</code> of full scale with <b>At 0</b> at <code>0.00%</code>. "
+            "sits around <code>5&ndash;15%</code> of full scale with <b>At 0</b> at <code>0.00%</code>. "
             "<b>Ignore brighter than</b> (<code>30%</code> default) automatically excludes the bright sunlit crescent "
             "and terminator glare while following lunar drift. Tick <b>Show mask</b> right beside it (or choose "
             "<b>Preview overlay &rarr; Excluded mask</b>) to see the ignored bright region shaded on the live preview.",

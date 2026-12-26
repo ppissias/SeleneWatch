@@ -380,14 +380,14 @@ Open **Measure** beside the drawing tools above the preview. It works on live fr
 
 | Watch | Line | Guide |
 | --- | --- | --- |
-| Flashes | Median of earthlit ground | 3–10% |
+| Flashes | Median of earthlit ground | 5–15% |
 | Shadows / crossings | 99.9th percentile of the sunlit area | 60–80%, with no saturation |
 | Sky, fast or slow | Median of clear sky | 8–30% |
 | Time-lapse or Lunar Atlas, live view | Median | Check the shares at zero and saturation |
 
-![Measure shows the histogram of a patch on a recorded crescent](docs/images/manual-measure-area.png)
+![Measure shows the histogram of a patch of earthlit ground](docs/images/manual-measure-area.png)
 
-*Sample data from a stretched lunar recording. The median of 10,500 pixels lies inside the green band, but 21% of the samples are at zero. Check both ends of the histogram even when the median looks right.*
+*A patch of earthlit ground in a real recording with 8 bits. The median of 83,600 pixels is 11.8% of full scale, inside the green band. No sample is at zero and none is saturated. Check both ends of the histogram even when the median looks right.*
 
 The outline stays on the same camera pixels even if the Moon drifts. Press **Draw area** again to replace it or **Clear** to remove it. A new source or frame size clears the selection. The area is independent of the detector mask, guiding lock and camera crop. If it contains no pixels, there is no reading.
 
@@ -781,7 +781,7 @@ Two more checks look at the same frames. Both are experimental. The faint search
 
 1. **Frame the earthshine** in Preview. Keep most of the bright crescent outside the picture, so that its glare does not spread. Keep enough lunar detail to lock on ([chapter 6](#6-feature-lock-and-guiding)).
 2. Choose the **Flashes** mode. **Watching** says **Flashes (Moon, earthlit side)**.
-3. **Set the camera.** Switch on **Auto-stretch** to see the earthshine. In **Measure → Area**, draw around the dim ground. Adjust exposure and gain until its median is about 3–10%, with no pixels at zero. The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) explains why. If you want the report to judge how sharp a flash is, use [Measure → Seeing](#17-measure) on the lit edge before you raise the exposure.
+3. **Set the camera.** Switch on **Auto-stretch** to see the earthshine. In **Measure → Area**, draw around the dim ground. Adjust exposure and gain until its median is about 5–15%, ideally near 10%, with no pixels at zero. Up to 20% is fine too, if the red area in step 5 leaves the earthshine free. Keep the exposure below about 50 ms. The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) explains why. If you want the report to judge how sharp a flash is, use [Measure → Seeing](#17-measure) on the lit edge before you raise the exposure.
 4. **Hold the Moon still.** Lock on a feature (see [locking on earthshine](#61-how-selenewatch-tracks-the-moon-sun-and-planets)), and start guiding if you have a mount. Leave **Stabilize detection against drift/shake** on.
 5. **Check the area.** Tick **Show mask** beside **Ignore brighter than**. The red area must cover the bright side and its glare, and leave the earthshine free. See [What is not watched](#what-is-not-watched).
 6. **Find the coordinates** (optional). Click **Determine Lunar Coordinates**, so that each flash gets its place on the Moon. See [Lunar coordinates](#lunar-coordinates).
@@ -1351,7 +1351,7 @@ SeleneWatch aligns images in three places: **Guiding**, **Live detection stabili
 
 **Drawing a guiding box on a planet vs. the Moon.** When guiding on Jupiter, Mars or Saturn, draw the lock box around the whole planet with dark sky around all four sides of the box. Both Guiding and Live detection stabilization recognize the isolated disk and track it by **Disk centroid**, while Time-lapse follows your **Planet** preset. When watching lunar craters or earthshine, draw the box on craters inside the lunar surface: both Guiding and Live detection stabilization use **Feature Lock** on your chosen crater.
 
-**Drawing a lock box on earthshine when the sunlit side is overexposed.** When exposing for faint earthshine (3–10% of full scale), the sunlit crescent is intentionally clipped to full white. To keep guiding and live detection stabilization steady:
+**Drawing a lock box on earthshine when the sunlit side is overexposed.** When exposing for faint earthshine (5–15% of full scale), the sunlit crescent is intentionally clipped to full white. To keep guiding and live detection stabilization steady:
 - **Best choice — a large box purely on the earthlit side (no saturated pixels):** Drag a box roughly **250–400 pixels** across spanning dark maria and brighter earthlit highlands, or a curved stretch of the **dark limb against dark sky**. SeleneWatch automatically bins boxes wider than 96 pixels down to ≤ 96×96 pixels, cutting pixel noise 3–4× so faint earthshine locks cleanly without glare bias.
 - **If you include part of the overexposed sunlit side:** Keep **less than half of the box saturated** (more than 50% clipped pixels is refused) and frame a clear 2D shape—a **crescent horn (cusp)**, a **jagged, cratered section of the terminator**, or the **whole crescent** in a wide field (which guiding tracks by **Disk centroid**). Avoid placing the lock box across a smooth, mostly straight stretch of overexposed limb, which lacks detail along the edge and can be refused or drift slowly along the limb.
 - **For stabilizing detection alone you need no box:** the automatic one is nearly the whole picture, and it held on the earthshine of both our test nights. A box that you draw for guiding is used instead. Draw it large, and let it include the edge of the Moon.

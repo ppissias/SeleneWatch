@@ -10,25 +10,27 @@ For step-by-step operating instructions inside SeleneWatch, see the [User Manual
 
 ### 1.1 The Golden Rule: Where Should Earthshine Sit on the Histogram?
 
-Place the **earthshine surface** at **3 % to 10 % of full scale** on the raw linear histogram (**View → Histogram**), while keeping off-limb dark sky slightly above zero (`1–2 %`, with **`At 0`** reading **`0.00%`**) and allowing the sunlit crescent to saturate:
+Place the **earthshine surface** at **5 % to 15 % of full scale** on the raw linear histogram (**View → Histogram**), ideally near **10 %**. Keep off-limb dark sky slightly above zero (`1–2 %`, with **`At 0`** reading **`0.00%`**) and let the sunlit crescent saturate. **Up to 20 % is fine too,** as long as **Show mask** leaves the earthlit ground free:
 
-| Stream Format (`View → Histogram` range) | Off-Limb Dark Sky | Earthshine Surface Target (`3 % – 10 %`) | Sunlit Crescent / Glare |
+| Stream Format (`View → Histogram` range) | Off-Limb Dark Sky | Earthshine Surface Target (`5 % – 15 %`) | Sunlit Crescent / Glare |
 | --- | --- | --- | --- |
-| **`RAW16`** live camera / 16-bit SER (`0–65535 ADU`) | `500 – 1500 ADU` (`~1–2 %`) | **`2000 – 6500 ADU`** | Saturates at `65535` (expected) |
-| **`12-bit low`** SER recording (`0–4095 ADU`) | `40 – 90 ADU` (`~1–2 %`) | **`120 – 410 ADU`** | Saturates at `4095` (expected) |
-| **`RAW8`** (`0–255 ADU`) | `3 – 6 ADU` (`~1–2 %`) | **`12 – 25 ADU`** *(5–10 %)* | Saturates at `255` (expected) |
+| **`RAW16`** live camera / 16-bit SER (`0–65535 ADU`) | `500 – 1500 ADU` (`~1–2 %`) | **`3300 – 9800 ADU`** | Saturates at `65535` (expected) |
+| **`12-bit low`** SER recording (`0–4095 ADU`) | `40 – 90 ADU` (`~1–2 %`) | **`200 – 610 ADU`** | Saturates at `4095` (expected) |
+| **`RAW8`** (`0–255 ADU`) | `3 – 6 ADU` (`~1–2 %`) | **`13 – 38 ADU`** | Saturates at `255` (expected) |
 
 ```text
 Counts
   ^
   |    [1] Dark sky      [2] Earthshine
-  |     (1-2% ADU)        (3-10% ADU)                     [3] Sunlit glare
-  |        ||                /---\         ~90% headroom      (saturated)
+  |     (1-2% ADU)        (5-15% ADU)                     [3] Sunlit glare
+  |        ||                /---\         ~85% headroom      (saturated)
   |        ||               /     \       for flashes            ||
   +--------++--------------+-------+-----------------------------++----> Native ADU
-  0       At 0            3%      10%                        max code
+  0       At 0            5%      15%                        max code
          (0.00%)                                              (100%)
 ```
+
+**The percentage includes the camera's own black level** (its **Offset**). On one of our test nights the darkest sky already read 4 %. So a reading of 3 % can mean that there is almost no light on the ground.
 
 *(Note: Tick **Log counts** in **Histogram** so the small dark-sky and earthshine humps stay tall and easy to read even when saturated sunlit pixels sit at `max code`, and toggle **Fit range** briefly if you want to zoom directly into the earthshine distribution.)*
 
@@ -47,8 +49,26 @@ Unlike deep-sky or planetary imaging of a steady target, a **lunar impact flash 
    - Meanwhile, excessive gain **throws away dynamic range (headroom)**:
      - Medium and bright flashes clip at `255` / `65535`, preventing accurate peak brightness and impactor energy photometry.
      - The saturated glare zone spilling from the sunlit crescent expands much farther across the dark earthshine limb, blinding a larger fraction of the Moon.
+3. **Why SeleneWatch itself stops watching ground that is too bright:**
+   - **Ignore brighter than** leaves out everything above 30 % of full scale, and **Margin around it** 8 more pixels all round. This keeps out the sunlit side and its glare. When the earthshine itself comes near 30 %, it is left out too, and a flash there is not found.
+   - **Show mask** shows this area in red. If the red area grows over the earthlit ground, lower the gain, or raise **Ignore brighter than**. A higher limit also watches more of the glare beside the crescent, so expect more false triggers there.
 
-> **Use Display Stretch for your eyes, not camera gain:** Keep raw earthshine at **3–10 %** on the histogram, and open **Tools → Display** to switch to **Auto-stretch** (or set **Black / white levels** around the earthshine ADU range). You get a bright, high-contrast live view on screen while the detector and saved `event.ser` keep 90 %+ linear headroom.
+**What we measured** (27 December 2026). We drew flashes that last one frame into eight clips from each of two real nights. Then we made the clips brighter by calculation, as more gain would, and ran the faint search on them:
+
+| Gain | 80 mm: ground at | Found of 285 | 8-inch: ground at | Found of 267 |
+| --- | ---: | ---: | ---: | ---: |
+| As recorded | 8 % | 280 | 12 % | 259 |
+| 1.5 times | 10 % | 280 | 16 % | 257 |
+| 2 times | 12 % | 280 | 20 % | 259 |
+| 3 times | 17 % | 268 | 28 % | 181 |
+| 4 times | 22 % | 241 | 37 % | 19 |
+
+- **More gain found nothing extra.** The losses at the bottom come only from **Ignore brighter than**: with the limit at 60 %, the last two rows found 280 and 280 on the 80 mm, and 261 and 263 on the 8-inch. The 80 mm loses some already at 17 %, because parts of its ground are much brighter than the median.
+- **Exposure, in a simulation:** from 16 to 66 ms about the same number of flashes was found. At 100 ms it was somewhat fewer, and at 200 ms about half.
+- **Where the light comes from, in the same simulation:** a telescope that collects twice the light found more flashes. Twice the background from glare found fewer. So a brighter picture is only better when the extra light comes from the Moon's dark side.
+- **Not measured:** a camera really set to other gains, 16-bit video and colour cameras. Both nights used a ZWO ASI120MM Mini with 8 bits and 30 to 33 ms. The drawn flashes have the ideal shape.
+
+> **Use Display Stretch for your eyes, not camera gain:** Keep raw earthshine at **5–15 %** on the histogram, and open **Tools → Display** to switch to **Auto-stretch** (or set **Black / white levels** around the earthshine ADU range). You get a bright, high-contrast live view on screen while the detector and saved `event.ser` keep about 85 % linear headroom.
 
 ---
 
@@ -57,9 +77,9 @@ Unlike deep-sky or planetary imaging of a steady target, a **lunar impact flash 
 | Parameter | Recommended Setting | Rationale |
 | --- | --- | --- |
 | **Exposure time** | **`16 ms` – `33 ms`** (`30` – `60 fps`) | Standard cadence used by professional lunar impact surveys (NELIOTA, MIDAS, NASA Marshall/ALPO). Matches typical `20–50 ms` flash peaks for maximum contrast while resolving multi-frame decay. |
-| **Gain** | **Sensor HCG / unity knee + modest boost** | Set gain to the sensor's High Conversion Gain (HCG) point where read noise drops to `~1–2 e⁻`, then adjust slightly until earthshine reaches **3–10 %** (`RAW16`) or **5–10 %** (`RAW8`). |
+| **Gain** | **Sensor HCG / unity knee + modest boost** | Set gain to the sensor's High Conversion Gain (HCG) point where read noise drops to `~1–2 e⁻`, then adjust slightly until earthshine reaches **5–15 %**. |
 | **Offset / Black level** | **Keep `At 0` at `0.00%`** | Raise camera **Offset** until the leftmost dark-sky edge clears `0 ADU` (`At 0 0.00%`). Clipped zero pixels break local noise estimation and can hide faint limb flashes. |
-| **Pixel format** | **`RAW16`** (preferred) or **`RAW8`** | Use **`RAW16`** whenever your USB 3 bus and SSD sustain `30+ fps`: it eliminates coarse 8-bit quantization steps on dim earthshine and resists glare saturation near the terminator. On USB 2 or **`RAW8`**, aim slightly higher (**6–10 %**, `15–25 ADU`) so `1 ADU` quantization steps stay smaller than pixel noise. |
+| **Pixel format** | **`RAW16`** (preferred) or **`RAW8`** | Use **`RAW16`** whenever your USB 3 bus and SSD sustain `30+ fps`: it eliminates coarse 8-bit quantization steps on dim earthshine and resists glare saturation near the terminator. With **`RAW8`**, aim for about **10 %** (`25 ADU`) or a little more, so that `1 ADU` quantization steps stay smaller than pixel noise. |
 | **ROI & USB Bandwidth** | **Tight ROI around earthshine; USB bandwidth tuned with 0 SDK drops** | Crop excess empty sky with **ROI** to hold `30–60 fps` comfortably without saturating USB/disk bandwidth; monitor **SDK drops** in the bottom status bar during Preview. |
 | **Lunar phase window** | **From about 10 % illumination to 50 % or more, depending on your telescope** *(waxing from ~2 days after New Moon to First Quarter or beyond; waning the same way before New Moon)* | Below about 10 % the Moon sets soon after dusk or rises shortly before dawn. The upper limit depends on how well your telescope keeps stray light from the sunlit side out of the field, and on how transparent the sky is. A well-baffled refractor can often go to 60 % or more on a transparent night. An open Newtonian, or a truss tube in a dome lit by the Moon, may have to stop around 40 %. A larger phase leaves less of the dark side to watch, but the Moon is farther from the Sun in the sky, so it is usually up longer after dark, and more nights each month are usable. How much you gain depends on your latitude and the season. |
 
@@ -75,28 +95,33 @@ The sunlit lunar surface is roughly **10,000× brighter** than earthshine. **Let
 2. **Avoid wasting sensor area on flat saturated white (`255` / `65535`):**
    - Saturated pixels have zero variance—they cannot detect flashes and cannot be used for guiding.
    - Because SeleneWatch estimates noise **per pixel**, the bright scattered-light gradient near the burned crescent automatically receives a higher local noise estimate `σ(x, y)` (preventing false triggers), while darker earthshine farther from the terminator keeps a low `σ(x, y)` and full sensitivity.
+   - The brightest part is left out completely: see **Ignore brighter than** in [1.2](#12-why-not-push-the-earthshine-histogram-to-4050-).
 3. **Where to place the Feature Lock box (`Tools → Guiding` or `Lock box` above the preview):**
-   - **Option A — Lock directly on earthshine:** If the sunlit side is completely outside the frame, drag a slightly larger lock box (`80 × 80` to `128 × 128 px`) around a prominent high-contrast earthshine feature (*Aristarchus*, *Copernicus*, *Grimaldi*, *Mare Crisium*, or a curved earthshine limb corner). SeleneWatch's normalized cross-correlation runs on native ADU and tracks earthshine features reliably even at 5 % histogram levels.
+   - **You need a box only for guiding.** **Stabilize detection against drift/shake** is on from the start in **Flashes** and follows the Moon by itself, with nearly the whole picture. A box that you draw is used for both.
+   - **Option A — Lock directly on earthshine:** If the sunlit side is completely outside the frame, drag a large lock box (`250` to `400 px` across) over dark maria and brighter highlands (for example around *Aristarchus*, *Copernicus*, *Grimaldi* or *Mare Crisium*), or over a curved stretch of the dark limb. [More about lock boxes](MANUAL.md#61-how-selenewatch-tracks-the-moon-sun-and-planets). SeleneWatch's normalized cross-correlation runs on native ADU and tracks earthshine features reliably even at 5 % histogram levels.
    - **Option B — Lock on an unsaturated terminator cusp:** If a corner of the terminator is in view, lock onto an **unsaturated** crater rim near the high-latitude cusp where shadow contrast is crisp in both X and Y—never onto a flat saturated white plateau.
 
 ---
 
 ### 1.5 30-Second Pre-Monitoring Checklist in SeleneWatch
 
-**Measure the patch you care about.** In Preview, open **Measure → Area** and press **Draw area**. Draw a box or click around the earthshine and double-click to finish. Adjust gain and exposure yourself while watching the median against the 3–10% band. Use **Measure → Seeing** on the lit limb before raising exposure. Check K with **Would trigger** and a marked test flash. [Using Measure](MANUAL.md#17-measure)
+**Measure the patch you care about.** In Preview, open **Measure → Area** and press **Draw area**. Draw a box or click around the earthshine and double-click to finish. Adjust gain and exposure yourself while watching the median against the 5–15% band. Use **Measure → Seeing** on the lit limb before raising exposure. Check K with **Would trigger** and a marked test flash. [Using Measure](MANUAL.md#17-measure)
 
 Before pressing **Start monitoring**:
 
 1. **Check `View → Histogram`:**
    - Confirm **`At 0`** reads **`0.00%`** (raise camera **Offset** if `> 0.00%`).
-   - Confirm the **earthshine hump** sits around **3–10 %** (`2000–6500 ADU` in `RAW16`, `12–25 ADU` in `RAW8`).
+   - Confirm the **earthshine hump** sits around **5–15 %** (`3300–9800 ADU` in `RAW16`, `13–38 ADU` in `RAW8`).
+   - Tick **Show mask** beside **Ignore brighter than**: the red area must cover the sunlit side and its glare, and leave the earthshine free.
 2. **Check local pixel noise & sensitivity (`View → Testing tools`):**
    - Turn on **View → Testing tools**, optionally zoom to **100%** or **200%**, and click a pixel in the middle of the earthshine on the preview.
    - Read **`noise X.XX ADU`** in the **Test flash** bar and **`Noise floor`** in **Detection**:
-     - On a `RAW8` stream, earthshine noise is typically **`1.5 – 4.0 ADU`** (well above the `0.5 ADU` minimum noise floor).
-     - On a `RAW16` stream (12-bit shifted high into 16-bit words), earthshine noise typically scales by ~16× into **`~25 – 150 ADU`**. *(In **Detection → Sensitivity K**, adjust `K` around `6.0–10.0 sigma`; also note **Minimum noise** defaults to `0.5 ADU` for 8-bit compatibility.)*
+     - On a `RAW8` stream, earthshine noise is typically **`1.5 – 4.0 ADU`** (well above the `0.5 ADU` minimum noise floor). If it is below about `1 ADU`, raise the gain: the steps of the 8 bits then hide faint flashes.
+     - On a `RAW16` stream (12-bit shifted high into 16-bit words), earthshine noise typically scales by ~16× into **`~25 – 150 ADU`**. *(**Minimum noise** starts at `0.5 ADU`, for 8-bit cameras.)*
    - Select **Kind: Bright flash** (`FWHM 3.0 px`, `Duration 2 frames`) and press **Inject blip** to confirm the weakest ADU flash you want to catch cleanly exceeds your **Sensitivity K** without false triggers from seeing.
    - Turn **View → Testing tools** **OFF** before starting your real patrol.
+   - **Sensitivity K** starts at 6. **Measure noise level** takes about 20 seconds and offers a K just above tonight's noise. It finds fainter flashes and saves more clips of other things. Measure again when you change exposure or gain. [Setting K close to the noise](MANUAL.md#setting-k-close-to-the-noise)
+   - The **Faint search** is on from the start and looks for flashes that are too faint for K. It has nothing to set. [Possible faint flashes](MANUAL.md#possible-faint-flashes-experimental)
 3. **Save your Detection Profile:**
    - Click **Save…** on the **Profile** row in **Detection** (e.g. `"Moon Earthshine RAW16"`) so you can restore your thresholds in one click on future nights.
 
@@ -134,7 +159,7 @@ Before pressing **Start monitoring**:
 
 | Workflow | Target Histogram Level | Typical Exposure & Rate | Gain & Format | Key Detection / Panel Settings |
 | --- | --- | --- | --- | --- |
-| **1. Lunar Impact Flashes** *(Earthshine)* | **3 % – 10 %** on earthshine (`At 0` = `0.00%`; sunlit side allowed to saturate) | **`16 – 33 ms`** (`30 – 60 fps`) | HCG / unity gain; **`RAW16`** preferred (or `RAW8` at 5–10 %) | **Mode:** `Flashes` · **K:** `6.0 – 10.0 σ` · **Patch:** `8 – 400 px` · **1-frame trigger:** `On` · **Tools → Display:** `Auto-stretch` |
+| **1. Lunar Impact Flashes** *(Earthshine)* | **5 % – 15 %** on earthshine (`At 0` = `0.00%`; sunlit side allowed to saturate) | **`16 – 33 ms`** (`30 – 60 fps`) | HCG / unity gain; **`RAW16`** preferred (or `RAW8` near 10 %) | **Mode:** `Flashes` · **K:** `6`, or what **Measure noise level** offers · **Patch:** `8 – 400 px` · **1-frame trigger:** `On` · **Ignore brighter than:** `30 %` · **Stabilize** and **Faint search:** `On` · **Tools → Display:** `Auto-stretch` |
 | **2. Lunar Transits & Shadows** *(Sunlit Moon)* | **60 % – 80 %** on brightest sunlit crater rims (`At max code` = `0.00%`) | **`1 – 10 ms`** (`60 – 200+ fps`) | Low gain (maximize dynamic range); `RAW8` or `RAW16` | **Mode:** `Shadows / crossings` · **K:** **`12.0 – 16.0 σ`** · **Maximum patch:** `20000 px` (or **Record** / **Schedule…**) |
 | **3. Lunar & Planetary Time-Lapses** | **65 % – 85 %** on brightest sunlit terrain or cloud belts (`At max code` = `0.00%`) | **`2 – 15 ms`** (`60 – 150+ fps`) | Low-to-moderate gain; `RAW8` or `RAW16` (mono or Bayer colour) | **Mode:** `Time-lapse` · `Moon` (`25 %` best, `150` cap) or `Planet` (`15 %` best, `200` cap, window `≤ 60–90 s`) |
 | **4. Wide-Field Sky Watch** *(Fixed Camera)* | **8 % – 30 %** unmasked sky median (`At 0` = `0.00%`) | Fast events: **`20 – 40 ms`** (`25 – 50 fps`); slow and faint: **`0.25 – 2 s`** | Moderate-to-high gain; **Follow the sky's brightness** optional | **Mode:** `Sky` · **K:** `6.0 – 14.0 σ` · **Max patch:** `3000 px` · **Box/patch:** `30 ×` · **Large brightening:** `2 %` · **Learn after:** `20 s` · **Mask** on horizon |

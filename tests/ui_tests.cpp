@@ -2240,7 +2240,7 @@ void UiTest::measureKeepsAnIndependentPolygon()
         emit preview->positionSelected(corner);
     emit preview->shapeClosed();
     QTRY_VERIFY2_WITH_TIMEOUT(stats->isVisible() && stats->text().contains("600 samples"), qPrintable(stats->text()), 3000);
-    QVERIFY(plot->isVisible() && stats->text().contains("3–10%"));
+    QVERIFY(plot->isVisible() && stats->text().contains("5–15%"));
     auto* wholeFrame = window.findChild<QDockWidget*>("histogramDock");
     wholeFrame->show();
     QTRY_VERIFY(window.findChild<HistogramPlot*>("histogramPlot")->isVisible());
@@ -2249,7 +2249,7 @@ void UiTest::measureKeepsAnIndependentPolygon()
     window.findChild<QToolButton*>("workspaceShadowsButton")->click();
     QTRY_VERIFY(stats->isVisible() && stats->text().contains("99.9th percentile") && stats->text().contains("60–80%"));
     window.findChild<QToolButton*>("workspaceFlashesButton")->click();
-    QTRY_VERIFY(stats->isVisible() && stats->text().contains("3–10%"));
+    QTRY_VERIFY(stats->isVisible() && stats->text().contains("5–15%"));
     preview->setZoom(2.0);
     auto* monitor = window.findChild<QPushButton*>("monitoringButton");
     monitor->click();
