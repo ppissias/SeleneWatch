@@ -23,7 +23,7 @@ Measured on 26 December 2026 with standard detection, [enhanced detection](match
 | Faint search | 54 | 61 | 192 | 234 | 656 | 1197 |
 | **All three together, K 6** | 54 | 61 | 192 | 235 | 656 | **1198** |
 
-No search had a find that was not a flash.
+With the measured K, standard detection triggered once where there was no flash. The other rows have no false find.
 
 The faint search is shown as it is since [Feature-114](fainter-live-detection.md#a-lower-limit-on-calm-ground-feature-114). Before, it listed 1193.
 
