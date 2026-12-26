@@ -1,6 +1,6 @@
 # SeleneWatch — Project Description and Architecture
 
-> **Status:** Working architecture, revised November 2026 through Feature-16 (ZWO, QHY, Player One and ToupTek camera adapters, continuous/scheduled recording, guiding, Sky mode and clip overviews implemented; live camera, mount and lunar/sky observing checks remain open). This document holds the goals, the rules every feature must respect, and the overall structure. Where a feature conflicts with a rule here, either the feature changes or the rule is revised on purpose and the reason is written down. [ZWO bench checks](docs/zwo-validation.md), [open features](features.md), [implemented feature history](implemented%20features.md)
+> **Status:** Working architecture, revised December 2026 through Feature-116 (ZWO, QHY, Player One and ToupTek camera adapters, continuous/scheduled recording, guiding, Sky mode and clip overviews implemented; live camera, mount and lunar/sky observing checks remain open). This document holds the goals, the rules every feature must respect, and the overall structure. Where a feature conflicts with a rule here, either the feature changes or the rule is revised on purpose and the reason is written down. [ZWO bench checks](docs/zwo-validation.md), [open features](features.md), [implemented feature history](implemented%20features.md)
 
 ## 1. Project Overview
 
@@ -253,7 +253,7 @@ All outputs live under a single configurable **Output folder** (**Settings → O
 | Desktop GUI | **Qt 6 Widgets** (+ **Qt 6 Network**) | LGPLv3, linked dynamically. Qt 6 is required; there is no Qt 5 path. `Qt6::Network` serves startup release checks, opt-in SkySolver, the local phone status page (`remote/`), and the opt-in collaboration client (`collab/`). |
 | Development environment | **Visual Studio 2026 + MSVC** | Built with `/W4 /permissive- /utf-8`. |
 | Build system | **CMake + Ninja** | Presets in `CMakePresets.json` / `CMakeUserPresets.json`. |
-| Testing | **Qt Test + CTest** (+ Go `go test`) | 40 CTest suites covering core, detection, sky/polar, time-lapse, Lunar Atlas, CLI, camera fakes, offscreen UI, and collaboration server/client conformance. |
+| Testing | **Qt Test + CTest** (+ Go `go test`) | 50 CTest suites covering core, detection, sky/polar, time-lapse, Lunar Atlas, CLI, camera fakes, offscreen UI, and collaboration server/client conformance. |
 | Image & video processing | **Plain C++ loops + OpenCV 4.14.0 + CFITSIO 4.7.0 + FFmpeg 9.0 (LGPL)** | Real-time detection and feature lock stay in plain C++ loops. OpenCV (Apache-2.0) powers time-lapse demosaicing, alignment, sharpening, and offline lunar plate solving; CFITSIO handles 32-bit float FITS stacks and stills; external LGPLv3 FFmpeg encodes MP4 and GIF outputs. |
 | Evidence files | **SER & uncompressed AVI, written and read by SeleneWatch** | Built-in SER v3 reader/writer and uncompressed AVI 1.0 / OpenDML 2.0 reader/writer (`AviReader`, `AviWriter`); PNG through Qt for overview/preview images. |
 | Recorded input | **SER and uncompressed AVI, both with SeleneWatch's own readers** | Uncompressed AVI is lossless and is what planetary capture programs write. A compressed AVI is refused with its codec shown. |
