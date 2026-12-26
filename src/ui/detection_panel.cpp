@@ -834,8 +834,9 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     stabilize_->setObjectName("stabilizeDetection");
     stabilize_->setToolTip("Aligns each frame to sub-pixel precision inside the detector before checking for flashes or "
         "shadows (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the "
-        "disk centroid or an automatic crater patch. Falls back cleanly to unstabilized detection if lock is lost. "
-        "Adds ~1.5–2 ms/frame at 1280×960 (~7 ms/frame at 2128×2128).");
+        "Moon in nearly the whole picture, and a planet by the middle of its disk. The faint search follows the Moon "
+        "in the same way. Falls back cleanly to unstabilized detection if lock is lost. "
+        "Adds about 2 ms for a frame of 1280×960, more for a larger one.");
     layout->addWidget(stabilize_, 11, 0, 1, 2);
     compensateStarDrift_ = new QCheckBox("Compensate for star drift", essentialGrid);
     compensateStarDrift_->setObjectName("compensateStarDrift");
@@ -935,8 +936,8 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     flashControls_ = new QWidget(essentialGrid);
     auto* flashForm = new QFormLayout(flashControls_);
     flashForm->setContentsMargins(0, 8, 0, 0);
-    flashForm->addRow(explained("For all three", "A flash that several checks find is saved once. None of them looks at the masked part "
-        "of the picture, or at ground that is too bright:", flashControls_));
+    flashForm->addRow(explained("For all three", "A flash that several checks find is saved once. All follow the Moon when Stabilize "
+        "detection is on. None of them looks at the masked part of the picture, or at ground that is too bright:", flashControls_));
     auto* ignoreRow = new QHBoxLayout();
     ignoreRow->setContentsMargins(0, 0, 0, 0);
     ignoreRow->setSpacing(8);
@@ -1792,7 +1793,7 @@ void DetectionPanel::setView(const DetectionView& view)
             : summary.stabilizationMethod == StabilizationMethod::FeatureLock
                 ? (summary.stabilizationSource == StabilizationSource::GuidingBox
                     ? "Feature Lock (using guiding box)"
-                    : "Feature Lock (auto crater patch)")
+                    : "Feature Lock (automatic box)")
                 : "auto";
         switch (summary.stabilizationState)
         {

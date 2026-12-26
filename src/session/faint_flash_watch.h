@@ -2,6 +2,7 @@
 
 #include "capture/event_clip.h"
 #include "detection/faint_flash_search.h"
+#include "detection/flash_detector.h"
 
 #include <QtCore/QString>
 
@@ -61,8 +62,9 @@ public:
 
     // Any thread. Ignored while one is active.
     void start(const QString& watchFolder, const FaintSearchSettings& settings, uint64_t diskReserveBytes);
-    // Source thread. Never waits for a camera's frame.
-    void offer(const FramePtr& frame);
+    // Source thread. Never waits for a camera's frame. shift is what the
+    // stabilization measured on this frame, so that the search follows the Moon.
+    void offer(const FramePtr& frame, const FrameShift& shift);
     // Source thread: the next frame does not follow the last one.
     void interrupted();
     // Source thread. The finds that ask for a clip, each once, and what became of one.
@@ -91,6 +93,12 @@ private:
         FaintSearchSettings settings;
         uint64_t diskReserveBytes;
     };
+    // A frame, and how far the Moon has moved in it since the watch began, in sensor pixels.
+    struct Offered
+    {
+        FramePtr frame;
+        double moonX, moonY;
+    };
     struct Interrupted {};
     struct Answered { int id; FaintClipAnswer answer; };
     // A clip that ended, the watch it is of, and the moments of its first and last frame.
@@ -104,7 +112,7 @@ private:
     };
     struct Written { uint64_t clip; bool withFrames; };
     struct Finish { QString reason; };
-    using Item = std::variant<Begin, FramePtr, Interrupted, Answered, Closed, Written, Finish>;
+    using Item = std::variant<Begin, Offered, Interrupted, Answered, Closed, Written, Finish>;
     // A find whose square is not written yet.
     struct Waiting
     {
@@ -119,7 +127,7 @@ private:
     void run(std::stop_token stop);
     // Worker thread.
     void begin(const Begin& job);
-    void search(const FramePtr& frame);
+    void search(const Offered& offered);
     void write(const std::vector<FaintFlash>& decided);
     void answer(const Answered& answered);
     void closed(const Closed& clip);
@@ -141,6 +149,8 @@ private:
     bool busy_{false};
     bool searching_{false};
     bool finishQueued_{false};
+    double moonX_{0}, moonY_{0};           // On the last frame offered.
+    double referenceX_{0}, referenceY_{0}; // Where the stabilization's reference was then.
     std::vector<FaintFind> clipRequests_;
     Status status_;
 

@@ -1794,11 +1794,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     blip_.apply(*frame);
     const FramePtr published = std::move(frame);
     updateRecording(published);
-    if (mode_.load() == Mode::Monitoring)
-    {
-        skyTimelapse_.offer(published);
-        faintWatch_.offer(published);
-    }
+    if (mode_.load() == Mode::Monitoring) skyTimelapse_.offer(published);
 
     DetectionSettings settings;
     DetectionDisplayRequest display;
@@ -1853,6 +1849,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     const bool stabilizeNow = !settling && (sky ? settings.compensateStarDrift : settings.stabilizeDetection);
     const FrameShift shift = stepStabilizer(*published, stabilizeNow,
         monitoring ? watchFolder_ : QString(), sky ? &settings.mask : nullptr);
+    if (monitoring && !settling) faintWatch_.offer(published, shift);
     if (monitoring && stabilizeNow)
     {
         if (shift.state == StabilizationState::Locked || shift.state == StabilizationState::GraceHold)

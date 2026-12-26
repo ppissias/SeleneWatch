@@ -19,6 +19,49 @@ std::string sanitizeReason(const std::string& raw)
     return out;
 }
 
+// A disk this large, and at least half as large as the picture, is the Moon or
+// the Sun. Its surface holds better than its middle: the edge of the lit part
+// moves with every small change of brightness. A planet turns, so its middle is the better hold.
+constexpr int kMoonDiameter = 600;
+
+// A Moon with dark sky around it.
+bool isWholeMoon(const Frame& frame)
+{
+    const auto disk = FeatureLock::isolatedDisk(frame, {0, 0, frame.width, frame.height});
+    return disk && std::max(disk->width, disk->height) >= std::max(kMoonDiameter, std::min(frame.width, frame.height) / 2);
+}
+
+// How far from the picture's border the wide region stays: the Moon may drift
+// half of it before the region is taken anew.
+int wideMargin(const Frame& frame)
+{
+    return std::max(40, std::max(frame.width, frame.height) / 20);
+}
+
+// Less than a chosen box or a small patch needs: a bright edge of the Moon
+// outweighs the rest of the picture, but the rest still fixes the place along it.
+constexpr double kWideStructureRatio = 0.03;
+
+// Nearly the whole picture. The Moon's edge, the terminator and all craters
+// together lock where a small patch of faint ground has too little detail.
+LockRegion wideRegion(const Frame& frame)
+{
+    const int margin = wideMargin(frame) / 2 * 2;
+    return {margin, margin, frame.width - 2 * margin, frame.height - 2 * margin};
+}
+
+std::optional<FeatureLock> takeWide(const Frame& frame)
+{
+    std::string refusal;
+    return FeatureLock::take(frame, wideRegion(frame), refusal, false, kWideStructureRatio);
+}
+
+bool isWide(const FeatureLock& lock, const Frame& frame)
+{
+    const LockRegion region = lock.region(), wide = wideRegion(frame);
+    return region.x == wide.x && region.y == wide.y && region.width > wide.width / 2 && region.height > wide.height / 2;
+}
+
 } // namespace
 
 void FrameStabilizer::reset()
@@ -80,12 +123,30 @@ bool FrameStabilizer::initFeatureLock(const Frame& frame, std::optional<LockRegi
         }
     }
 
+    std::vector<FeatureLock> found;
+    if (auto wide = takeWide(frame)) found.push_back(std::move(*wide));
+    for (FeatureLock& patch : takePatches(frame, 2 - found.size())) found.push_back(std::move(patch));
+    if (found.empty()) return false;
+    lock_ = std::move(found.front());
+    if (found.size() > 1) alternate_ = std::move(found.back());
+    anchorDx_ = 0.0;
+    anchorDy_ = 0.0;
+    method_ = StabilizationMethod::FeatureLock;
+    source_ = StabilizationSource::AutoPatch;
+    preferredApplied_ = false;
+    return true;
+}
+
+std::vector<FeatureLock> FrameStabilizer::takePatches(const Frame& frame, size_t most)
+{
+    std::vector<FeatureLock> found;
+    std::string refusal;
     const int side = std::clamp(std::min(frame.width, frame.height) / 4, 64, 128);
     const int box = (side / 2) * 2;
     int margin = std::clamp(std::min(frame.width, frame.height) / 8, 24, 96);
     if (frame.width < box + 2 * margin || frame.height < box + 2 * margin)
         margin = std::max(8, std::min(frame.width - box, frame.height - box) / 4);
-    if (frame.width < box + 2 * margin || frame.height < box + 2 * margin) return false;
+    if (frame.width < box + 2 * margin || frame.height < box + 2 * margin) return found;
 
     struct Candidate { LockRegion r; double variance; };
     std::vector<Candidate> candidates;
@@ -122,28 +183,14 @@ bool FrameStabilizer::initFeatureLock(const Frame& frame, std::optional<LockRegi
     std::sort(candidates.begin(), candidates.end(),
         [](const Candidate& a, const Candidate& b) { return a.variance > b.variance; });
 
-    for (auto it = candidates.begin(); it != candidates.end(); ++it)
+    for (const Candidate& candidate : candidates)
     {
-        const auto& region = it->r;
-        auto locked = FeatureLock::take(frame, region, refusal, false);
-        if (locked)
-        {
-            lock_ = std::move(locked);
-            for (++it; it != candidates.end(); ++it)
-            {
-                if (std::abs(it->r.x - region.x) < box && std::abs(it->r.y - region.y) < box) continue;
-                alternate_ = FeatureLock::take(frame, it->r, refusal, false);
-                if (alternate_) break;
-            }
-            anchorDx_ = 0.0;
-            anchorDy_ = 0.0;
-            method_ = StabilizationMethod::FeatureLock;
-            source_ = StabilizationSource::AutoPatch;
-            preferredApplied_ = false;
-            return true;
-        }
+        if (found.size() >= most) break;
+        if (!found.empty() && std::abs(candidate.r.x - found.front().region().x) < box
+            && std::abs(candidate.r.y - found.front().region().y) < box) continue;
+        if (auto patch = FeatureLock::take(frame, candidate.r, refusal, false)) found.push_back(std::move(*patch));
     }
-    return false;
+    return found;
 }
 
 bool FrameStabilizer::initEstimator(const Frame& frame, std::optional<LockRegion> preferredLockRegion)
@@ -153,12 +200,13 @@ bool FrameStabilizer::initEstimator(const Frame& frame, std::optional<LockRegion
     method_ = StabilizationMethod::None;
     source_ = StabilizationSource::None;
     const bool isolatedFrame = FeatureLock::isIsolatedDisk(frame);
+    const bool byMiddle = isolatedFrame && !isWholeMoon(frame);
     // Harmonised with FeatureLock: a guiding box drawn around an isolated
     // planet/disk uses DiskCentroid (rotation-invariant); a guiding box on
     // lunar terrain uses Feature Lock on the observer's chosen crater patch.
     if (preferredLockRegion)
     {
-        const bool boxAroundDisk = isolatedFrame && FeatureLock::isIsolatedDisk(frame, *preferredLockRegion);
+        const bool boxAroundDisk = byMiddle && FeatureLock::isIsolatedDisk(frame, *preferredLockRegion);
         if (boxAroundDisk && initDiskCentroid(frame))
         {
             preferredApplied_ = true;
@@ -172,12 +220,12 @@ bool FrameStabilizer::initEstimator(const Frame& frame, std::optional<LockRegion
             return true;
         }
     }
-    if (isolatedFrame && initDiskCentroid(frame))
+    if (byMiddle && initDiskCentroid(frame))
     {
         initialized_ = true;
         return true;
     }
-    if (initFeatureLock(frame, std::nullopt))
+    if (initFeatureLock(frame, std::nullopt) || (isolatedFrame && initDiskCentroid(frame)))
     {
         initialized_ = true;
         return true;
@@ -230,28 +278,33 @@ FrameStabilizer::Measurement FrameStabilizer::measure(
 bool FrameStabilizer::refreshFeatureLock(const Frame& frame, double currentDx, double currentDy)
 {
     if (method_ != StabilizationMethod::FeatureLock || !lock_) return false;
+    // Between the template's coarse pixels a match is a little wrong, always to the
+    // same side, and each new template would keep that for good. A second look
+    // with the pixels laid where the first one ended has them in place.
+    if (const LockMatch m = lock_->find(frame, currentDx - anchorDx_, currentDy - anchorDy_, 1); m.valid)
+    {
+        currentDx = anchorDx_ + m.dx;
+        currentDy = anchorDy_ + m.dy;
+    }
     const bool bayer = frame.bayer != BayerPattern::None && frame.format != PixelFormat::RGB888;
     const int shiftX = bayer ? 2 * static_cast<int>(std::lround((currentDx - anchorDx_) / 2.0))
                              : static_cast<int>(std::lround(currentDx - anchorDx_));
     const int shiftY = bayer ? 2 * static_cast<int>(std::lround((currentDy - anchorDy_) / 2.0))
                              : static_cast<int>(std::lround(currentDy - anchorDy_));
-    LockRegion next = lock_->region();
-    next.x += shiftX;
-    next.y += shiftY;
-    if (next.x < 16 || next.y < 16 || next.x + next.width > frame.width - 16 || next.y + next.height > frame.height - 16)
-        return false;
-    std::string refusal;
-    auto fresh = FeatureLock::take(frame, next, refusal, false);
+    // The wide region stays in the picture's middle and holds whatever is there now; a patch moves with the Moon.
+    const auto renewed = [&](const FeatureLock& old, int border) -> std::optional<FeatureLock> {
+        if (source_ == StabilizationSource::AutoPatch && isWide(old, frame)) return takeWide(frame);
+        LockRegion next = old.region();
+        next.x += shiftX;
+        next.y += shiftY;
+        if (next.x < border || next.y < border || next.x + next.width > frame.width - border || next.y + next.height > frame.height - border)
+            return std::nullopt;
+        std::string refusal;
+        return FeatureLock::take(frame, next, refusal, false);
+    };
+    auto fresh = renewed(*lock_, 16);
     if (!fresh) return false;
-    if (alternate_)
-    {
-        LockRegion other = alternate_->region();
-        other.x += shiftX;
-        other.y += shiftY;
-        if (other.x < 0 || other.y < 0 || other.x + other.width > frame.width || other.y + other.height > frame.height)
-            alternate_.reset();
-        else alternate_ = FeatureLock::take(frame, other, refusal, false);
-    }
+    if (alternate_) alternate_ = renewed(*alternate_, 0);
     lock_ = std::move(fresh);
     anchorDx_ = currentDx;
     anchorDy_ = currentDy;
@@ -260,7 +313,7 @@ bool FrameStabilizer::refreshFeatureLock(const Frame& frame, double currentDx, d
 
 void FrameStabilizer::adoptPreferredRegion(const Frame& frame, LockRegion region, StepResult& out)
 {
-    if (FeatureLock::isIsolatedDisk(frame) && FeatureLock::isIsolatedDisk(frame, region))
+    if (FeatureLock::isIsolatedDisk(frame) && FeatureLock::isIsolatedDisk(frame, region) && !isWholeMoon(frame))
     {
         preferredApplied_ = true;
         appliedPreferred_ = region;
@@ -423,6 +476,8 @@ FrameStabilizer::StepResult FrameStabilizer::step(
     }
 
     const int searchRadius = (state_ == StabilizationState::Locked) ? 16 : 32;
+    // The wide region is tried first on every frame; a patch only stands in for it.
+    if (source_ == StabilizationSource::AutoPatch && alternate_ && isWide(*alternate_, frame)) lock_.swap(alternate_);
     Measurement m = initialized_ ? measure(frame, lastDx_, lastDy_, searchRadius) : Measurement{};
     // A passing obstruction or low contrast in one patch need not interrupt
     // learning. Keep the same correlation and jump checks on the second patch.
@@ -471,8 +526,10 @@ FrameStabilizer::StepResult FrameStabilizer::step(
                 }
             }
 
+            const bool drifted = source_ == StabilizationSource::AutoPatch && lock_ && isWide(*lock_, frame)
+                && std::max(std::abs(lastDx_ - anchorDx_), std::abs(lastDy_ - anchorDy_)) >= wideMargin(frame) / 2.0;
             if (method_ == StabilizationMethod::FeatureLock
-                && (sinceRefreshSec_ >= templateRefreshSeconds
+                && (sinceRefreshSec_ >= templateRefreshSeconds || drifted
                     || (m.score >= 0.72 && m.score < 0.85 && sinceRefreshSec_ >= 5.0)))
             {
                 if (refreshFeatureLock(frame, lastDx_, lastDy_)) sinceRefreshSec_ = 0.0;

@@ -91,14 +91,16 @@ public:
     // (planets, full Moon/Sun) and allowDiskCentroid is true; otherwise takes a
     // binned Feature Lock template. Empty, with the reason in refusal, when the
     // region is outside the frame, too small, saturated, too flat, or has
-    // structure in one direction only.
+    // structure in one direction only (a structure ratio below minStructureRatio).
     [[nodiscard]] static std::optional<FeatureLock> take(const Frame& frame, LockRegion region, std::string& refusal,
-        bool allowDiskCentroid = true);
+        bool allowDiskCentroid = true, double minStructureRatio = kMinStructureRatio);
 
     // Shared isolated-disk check and clipped-limb centroid estimator, reused by
     // both FeatureLock guiding and FrameStabilizer (one implementation).
     [[nodiscard]] static bool isIsolatedDisk(const Frame& frame);
     [[nodiscard]] static bool isIsolatedDisk(const Frame& frame, LockRegion region);
+    // The box around its bright part: of a crescent Moon, nearly the whole disk's height.
+    [[nodiscard]] static std::optional<LockRegion> isolatedDisk(const Frame& frame, LockRegion region);
     [[nodiscard]] static DiskCentroidSample measureDiskCentroid(const Frame& frame, LockRegion searchBox);
 
     // Searches within radiusPixels of the expected offset. The match is valid

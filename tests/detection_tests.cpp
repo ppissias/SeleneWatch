@@ -129,6 +129,8 @@ private slots:
     void theIgnoredAreaGrowsByTheMargin();
     void stabilizedDetectionRecoversShiftedFlashesShadowsAndBayer();
     void frameStabilizerHandlesOcclusionCloudsAndRecenter();
+    void faintGroundIsHeldByNearlyTheWholePicture();
+    void aWholeMoonIsHeldByItsSurface();
     void automaticTrackingKeepsTheShortFlashSearchable();
     void enhancedFlashAdmissionAndCapture();
     void enhancedShadowAdmissionAndCapture();
@@ -2464,6 +2466,89 @@ void DetectionTest::stabilizedDetectionWithActiveFeatureLockAndGuidePulse()
     QVERIFY2(eventTxt.contains("stabilize_detection=yes"), qPrintable(eventTxt));
     QVERIFY2(eventTxt.contains("stabilization_state=locked"), qPrintable(eventTxt));
     QVERIFY2(eventTxt.contains("stabilization_method=feature_lock"), qPrintable(eventTxt));
+}
+
+namespace {
+
+// Feature-115: the Moon as a camera sees it, moved by (dx, dy). Its dark part has
+// only broad, faint shades, under noise; lit is how much the crescent shines.
+Frame faintMoon(uint64_t index, int width, int height, double centreX, double centreY, double radius, double lit, double dx, double dy)
+{
+    static const std::vector<float> grain = [] {
+        std::mt19937 rng(77);
+        std::normal_distribution<float> noise(0.0F, 3.0F);
+        std::vector<float> values(1'000'003);
+        for (float& value : values) value = noise(rng);
+        return values;
+    }();
+    Frame f;
+    f.width = width;
+    f.height = height;
+    f.frameIndex = index;
+    f.timestamp = std::chrono::system_clock::time_point{} + std::chrono::milliseconds{static_cast<int64_t>(index) * 33};
+    f.data.resize(static_cast<size_t>(width) * height);
+    size_t i = 0, g = static_cast<size_t>(index * 611'953 % grain.size());
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x, ++i)
+        {
+            const double u = (x - centreX - dx) / radius, v = (y - centreY - dy) / radius, r = std::hypot(u, v);
+            double light = 6;
+            if (r < 1.02)
+            {
+                const double shade = 20 + 3 * std::sin(7 * u + 2 * v) + 3 * std::cos(6 * v - 3 * u);
+                light += std::clamp((1.0 - r) * radius / 2 + 0.5, 0.0, 1.0) * (shade + lit * std::clamp(3 * (u - 0.45), 0.0, 1.0));
+            }
+            f.data[i] = static_cast<uint8_t>(std::clamp(std::lround(light + grain[g]), 0L, 255L));
+            if (++g == grain.size()) g = 0;
+        }
+    return f;
+}
+
+} // namespace
+
+// No small patch of this ground has enough detail, but the whole picture has.
+// The Moon drifts much further than the region's rim, so it is taken anew on the way.
+void DetectionTest::faintGroundIsHeldByNearlyTheWholePicture()
+{
+    FrameStabilizer stabilizer;
+    double recentredX = 0, recentredY = 0, worst = 0, beforeX = 0, beforeY = 0, step = 0;
+    for (uint64_t i = 0; i < 160; ++i)
+    {
+        const double dx = 0.9 * i, dy = -0.5 * i;
+        const auto r = stabilizer.step(faintMoon(i, 1280, 960, 300, 1500, 1100, 0, dx, dy), 1.0 / 30.0);
+        QCOMPARE(r.shift.state, StabilizationState::Locked);
+        QCOMPARE(r.shift.source, StabilizationSource::AutoPatch);
+        QVERIFY(!r.resetDetector);
+        QVERIFY2(r.shift.lockWidth > 960 && r.shift.lockHeight > 640, qPrintable(QString("the lock is %1 x %2").arg(r.shift.lockWidth).arg(r.shift.lockHeight)));
+        recentredX += r.recenterStepX;
+        recentredY += r.recenterStepY;
+        const double offX = recentredX + r.shift.dx - dx, offY = recentredY + r.shift.dy - dy;
+        worst = std::max(worst, std::hypot(offX, offY));
+        step = std::max(step, std::hypot(offX - beforeX, offY - beforeY));
+        beforeX = offX;
+        beforeY = offY;
+    }
+    QVERIFY2(step < 1.0 && worst < 1.5, qPrintable(QString("off by %1 px, a wrong step of %2").arg(worst).arg(step)));
+}
+
+// The bright disk's middle would move whenever the edge of its lit part does.
+void DetectionTest::aWholeMoonIsHeldByItsSurface()
+{
+    FrameStabilizer stabilizer;
+    double worst = 0;
+    for (uint64_t i = 0; i < 40; ++i)
+    {
+        const auto r = stabilizer.step(faintMoon(i, 960, 960, 480, 480, 420, 60 + 6.0 * (i % 3), 0, 0), 1.0 / 30.0);
+        QCOMPARE(r.shift.state, StabilizationState::Locked);
+        QCOMPARE(r.shift.method, StabilizationMethod::FeatureLock);
+        worst = std::max(worst, std::hypot(r.shift.dx, r.shift.dy));
+    }
+    QVERIFY2(worst < 0.4, qPrintable(QString("a Moon that stands still moved by %1 px").arg(worst)));
+
+    // A planet turns, and stays with its middle.
+    FrameStabilizer planet;
+    const auto r = planet.step(faintMoon(0, 960, 960, 480, 480, 150, 60, 0, 0), 1.0 / 30.0);
+    QCOMPARE(r.shift.method, StabilizationMethod::DiskCentroid);
 }
 
 void DetectionTest::nonDiskStationarySceneUsesFeatureLockWithoutJumping()

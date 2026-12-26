@@ -315,7 +315,7 @@ QWidget* BatchScanDialog::detectionPage()
     stabilize_ = option(form, "Stabilize detection");
     linkShadowOption(enhancedShadows_, stabilize_);
     stabilize_->setToolTip("Aligns each frame to sub-pixel precision inside the detector before looking for events, "
-        "following the Moon's disk or a crater patch. The recordings are not changed. Falls back to unstabilized "
+        "following the Moon in nearly the whole picture. The recordings are not changed. Falls back to unstabilized "
         "detection if the lock is lost.");
     warmup_ = option(form, "Learn the initial background", true);
     warmup_->setToolTip("Nothing triggers while the detector learns the background at the start of each recording "

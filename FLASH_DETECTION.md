@@ -68,7 +68,7 @@ All three leave out the same parts of the picture: your mask, and the ground abo
 
 *A real recording of the earthlit Moon, with **Show mask** on. The red area is not watched. Look at its edge: it covers the glare and both ends of the crescent, and leaves the earthlit ground free.*
 
-**Drift and shake.** With **Stabilize detection against drift/shake** on, SeleneWatch measures how far the Moon moved since the frames before, down to parts of a pixel, and compares each place on the Moon with itself. Without it, a crater that moves by one pixel looks like a change. The saved frames are never shifted.
+**Drift and shake.** With **Stabilize detection against drift/shake** on, SeleneWatch measures how far the Moon moved since the frames before, down to parts of a pixel, and compares each place on the Moon with itself. Without it, a crater that moves by one pixel looks like a change. It takes nearly the whole picture as its hold, with the edge of the Moon, so it also works on faint earthshine. All three checks use it. It starts switched off: we suggest that you switch it on for the Moon. The saved frames are never shifted.
 
 ## Standard detection
 
@@ -140,7 +140,9 @@ A frame with more than 25 spots at once is not judged at all: that is a cloud or
 
 It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many. With a recording it never skips frames. The mask, **Ignore brighter than** and **Margin around it** apply to it as to the other checks.
 
-**Stars.** A star close to the edge of the Moon twinkles, and a bright moment can look like a flash. The search does not know that the spot is outside the Moon. In our real clips this happened twice: see [Stars beside the Moon](docs/three-searches.md#stars-beside-the-moon).
+**Following the Moon.** With **Stabilize detection against drift/shake** on, the search compares each place on the Moon with itself while the Moon drifts through the picture. Without it, a drift of 1 pixel a frame gave false finds in our tests: 158 in 40 short runs, and none with it.
+
+**Stars.** A star close to the edge of the Moon twinkles, and a bright moment can look like a flash. The search does not know that the spot is outside the Moon. In our real clips this happened twice without stabilization, and not with it: see [Stars beside the Moon](docs/three-searches.md#stars-beside-the-moon).
 
 ## What happens after a trigger
 
@@ -185,7 +187,7 @@ Nobody knows when the next flash comes, so SeleneWatch is tested with flashes dr
 - **Real flashes.** Standard detection with K 6 and the faint search both find the flash in each of four public recordings: NASA's of 17 March 2013, two of the NELIOTA project, and a possible impact of 1 February 2017 from Japan.
 - **Bright and long flashes.** Drawn into 20 real clips, from 16 steps high to overexposed and lasting 8 to 45 frames, the faint search listed all 240. Standard detection with K 6 found the 180 that were 40 steps high or more. [Details](docs/fainter-live-detection.md#bright-and-long-flashes-feature-112)
 - **Enhanced detection.** Of 304 flashes drawn into real recordings, standard detection found 121. With enhanced detection at a score of 20 it was 149. The same recordings without drawn flashes gave no extra triggers. The gain was largest for flashes two pixels wide: 32 of 58 instead of 13. [Details](docs/matched-flashes.md)
-- **Possible faint flashes.** Flashes were drawn into the clips of two real watches, with telescopes of 80 mm and 8 inches. The search listed more than 9 of 10 from a height of 13 brightness steps, out of the camera's 256. In a separate test, the live detection with the settings of those nights needed 48 and 62 steps for the same share. In 6.5 and 12.6 minutes without drawn flashes, the search listed one possible flash for each telescope. Both were [faint stars](docs/three-searches.md#stars-beside-the-moon). One frame took about 6 ms. [Details](docs/fainter-live-detection.md)
+- **Possible faint flashes.** Flashes were drawn into the clips of two real watches, with telescopes of 80 mm and 8 inches. The search listed more than 9 of 10 from a height of 13 brightness steps, out of the camera's 256. In a separate test, the live detection with the settings of those nights needed 48 and 62 steps for the same share. In 6.5 and 12.6 minutes without drawn flashes, the search listed nothing with stabilization on, and one possible flash for each telescope with it off. Both were [faint stars](docs/three-searches.md#stars-beside-the-moon). One frame took about 6 ms. [Details](docs/fainter-live-detection.md)
 - **The check for a partner's flash.** It found 99% of drawn flashes whose brightest pixel was 6 times the noise, 89% at 5 times, about half at 4 times, and 9% at 3 times. In 3,340 searches without a flash it found none.
 
 ### Which search finds what
@@ -194,16 +196,16 @@ All three searches got the same frames: a simulated recording with 1200 flashes,
 
 | | Simulation | 80 mm, 13 December | 8-inch, 16 December |
 | --- | ---: | ---: | ---: |
-| Flashes | 1200 | 355 | 528 |
-| Standard detection | 1104 | 56% | 36% |
-| Standard detection, measured K | 1118 | 85% | 65% |
+| Flashes | 1200 | 355 | 526 |
+| Standard detection | 1104 | 56% | 51% |
+| Standard detection, measured K | 1118 | 84% | 85% |
 | Enhanced detection adds | 4 | 0 | 0 |
 | Faint search | 1197 | 99% | 98% |
 | **All three together** | **1198** | **99%** | **98%** |
 
-**How faint?** On the 8-inch, the faint search found 9 of 10 flashes from a height of 10 brightness steps. Standard detection needed 40, and about 20 with the measured K.
+**How faint?** On the 8-inch, the faint search found 9 of 10 flashes from a height of 10 brightness steps. Standard detection needed 25, and 16 with the measured K. The two real nights were searched with stabilization on, the simulation without.
 
-**And false finds?** In the same clips without drawn flashes, 9 minutes in all, the faint search listed one spot, and that was a [star at the edge of the Moon](docs/three-searches.md#stars-beside-the-moon). Standard detection had 34 moments with a trigger, and 239 with the measured K. On 13 December most of them came from the flickering tips of the bright crescent.
+**And false finds?** In the same clips without drawn flashes, 9 minutes in all, the faint search listed nothing. Standard detection had 36 moments with a trigger, and 129 with the measured K. Of these, 24 and 48 are the very moments for which the clips had been saved that night.
 
 **First conclusions,** from two nights and one simulation:
 
@@ -219,7 +221,7 @@ Measured on one laptop with 16 cores, with stabilization on:
 
 | For one frame | 1280 x 960 | 2560 x 1920 |
 | --- | ---: | ---: |
-| Stabilization and standard detection | 10 to 11 ms | 37 ms |
+| Stabilization and standard detection | 9 to 11 ms | 37 ms |
 | Enhanced detection, in addition | 0 to 1.5 ms | less than 1 ms |
 | Faint search, beside the others | 6 ms | 25 ms |
 

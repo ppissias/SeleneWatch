@@ -173,3 +173,27 @@ One frame takes as long as before.
 - **Weights for a fading flash** instead of the plain sum of three frames. It found 6 more of 893 drawn flashes. They had been drawn to fade in just this way.
 
 **What this does not show.** The false finds of a whole night. From the noise of the simulated recording, a limit of 7 lets about one noise spot through in three hours at 30 frames a second. That is an estimate, not a measurement.
+
+## The search follows the Moon (Feature-115)
+
+*Measured on 26 December 2026.*
+
+The search compared each place of the **camera** with itself. When the Moon drifts, a crater moves over the place, and a flash has to stand out from that too. A group test with a drawn, drifting Moon missed a flash for this reason.
+
+**What changed.** With **Stabilize detection against drift/shake** on, the search gets the same shift as the live detection. What it has learned, brightness, noise and flicker, now belongs to a place on the **Moon**. The frame itself is not shifted: the learned picture is read at the right place between its pixels and subtracted. The mask and the border stay with the camera. When the Moon moves far, new ground comes into view, and the search learns it for 40 frames before it looks there.
+
+| | Without following | Following |
+| --- | ---: | ---: |
+| Real clips made to drift by 0.03, 0.3 and 1 pixel a frame, 120 runs: false finds | 170 | 0 |
+| Drawn flashes found in them | 112 of 120 | 116 of 120 |
+| Drawn into 19 real clips, 80 mm, hardly drifting | 269 of 291 | 268 of 291 |
+| Drawn into 37 real clips, 8-inch, hardly drifting | 544 of 602 | 541 of 602 |
+| Bright and long flashes | 240 of 240 | 240 of 240 |
+| All 167 real clips without drawn flashes, 19.1 minutes | 2 stars | nothing |
+| Simulated recording, 1200 flashes | 1197, no false find | 1196, no false find |
+
+So it helps when the Moon drifts, and it neither helps nor harms much when the Moon stands still. The search takes as long as before, about 6 ms for one frame.
+
+**What was tried and left out:** smoothing the shift over a few frames gave no gain, and neither did a stricter rule for ground that is over the brightness limit only now and then. The margin of 8 pixels does that already.
+
+**What this does not show.** A whole night with a mount that drifts. The drift was made from real clips by moving the part of the picture that was used.

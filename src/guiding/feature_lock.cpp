@@ -111,13 +111,18 @@ bool FeatureLock::isIsolatedDisk(const Frame& frame)
 
 bool FeatureLock::isIsolatedDisk(const Frame& frame, LockRegion region)
 {
+    return isolatedDisk(frame, region).has_value();
+}
+
+std::optional<LockRegion> FeatureLock::isolatedDisk(const Frame& frame, LockRegion region)
+{
     const int x0 = std::clamp(region.x, 0, frame.width);
     const int y0 = std::clamp(region.y, 0, frame.height);
     const int x1 = std::clamp(region.x + region.width, x0, frame.width);
     const int y1 = std::clamp(region.y + region.height, y0, frame.height);
     const int rw = x1 - x0;
     const int rh = y1 - y0;
-    if (rw < 32 || rh < 32) return false;
+    if (rw < 32 || rh < 32) return std::nullopt;
 
     const int ring = std::min(4, std::min(rw, rh) / 8);
     std::vector<double> border;
@@ -135,16 +140,16 @@ bool FeatureLock::isIsolatedDisk(const Frame& frame, LockRegion region)
     for (int y = y0 + ring; y < y1 - ring; y += step)
         for (int x = x0 + ring; x < x1 - ring; x += step)
             interior.push_back(frameIntensity(frame, x, y));
-    if (border.empty() || interior.empty()) return false;
+    if (border.empty() || interior.empty()) return std::nullopt;
 
     const double bg = percentile(border, 0.50);
     const double borderP95 = percentile(border, 0.95);
     const double borderP99 = percentile(border, 0.99);
     const double bodyP995 = percentile(interior, 0.995);
     const double highest = frameMaxCode(frame);
-    if (bodyP995 - bg < std::max(12.0, 0.04 * highest)) return false;
+    if (bodyP995 - bg < std::max(12.0, 0.04 * highest)) return std::nullopt;
     const double thresh = bg + 0.25 * (bodyP995 - bg);
-    if (borderP95 > thresh || borderP99 > thresh) return false;
+    if (borderP95 > thresh || borderP99 > thresh) return std::nullopt;
 
     // A true isolated planet, Moon, or Sun disk is compact and reasonably round
     // (including Saturn's rings or a lunar crescent) rather than scattered streaks
@@ -170,16 +175,16 @@ bool FeatureLock::isIsolatedDisk(const Frame& frame, LockRegion region)
         }
         cols = std::max(cols, gx);
     }
-    if (bright == 0 || cols <= 0 || rows <= 0) return false;
+    if (bright == 0 || cols <= 0 || rows <= 0) return std::nullopt;
     const double share = static_cast<double>(bright) / static_cast<double>(cols * rows);
-    if (share < 0.004 || share > 0.78) return false;
+    if (share < 0.004 || share > 0.78) return std::nullopt;
 
     const int bw = maxGx - minGx + 1;
     const int bh = maxGy - minGy + 1;
     const double bboxFill = static_cast<double>(bright) / static_cast<double>(bw * bh);
     const double aspect = static_cast<double>(std::max(bw, bh)) / static_cast<double>(std::max(1, std::min(bw, bh)));
-    if (bboxFill < 0.22 || aspect > 3.2) return false;
-    return true;
+    if (bboxFill < 0.22 || aspect > 3.2) return std::nullopt;
+    return LockRegion{x0 + ring + minGx * step, y0 + ring + minGy * step, bw * step, bh * step};
 }
 
 DiskCentroidSample FeatureLock::measureDiskCentroid(const Frame& frame, LockRegion searchBox)
@@ -286,7 +291,7 @@ DiskCentroidSample FeatureLock::measureDiskCentroid(const Frame& frame, LockRegi
 }
 
 std::optional<FeatureLock> FeatureLock::take(const Frame& frame, LockRegion region, std::string& refusal,
-    bool allowDiskCentroid)
+    bool allowDiskCentroid, double minStructureRatio)
 {
     const int x0 = std::max(region.x, 0);
     const int y0 = std::max(region.y, 0);
@@ -422,11 +427,11 @@ std::optional<FeatureLock> FeatureLock::take(const Frame& frame, LockRegion regi
     const double strong = half + spread - noiseShare;
     const double weak = half - spread - noiseShare;
     quality.structureRatio = strong > 0 ? std::max(0.0, weak) / strong : 0.0;
-    if (quality.structureRatio < kMinStructureRatio)
+    if (quality.structureRatio < minStructureRatio)
     {
         refusal = std::format("Structure in one direction only (ratio {:.2f}, at least {:.2f} needed). A straight edge, "
             "limb or terminator fixes the position across it but not along it. Choose a region with detail in both directions.",
-            quality.structureRatio, kMinStructureRatio);
+            quality.structureRatio, minStructureRatio);
         return std::nullopt;
     }
 

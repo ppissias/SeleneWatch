@@ -63,6 +63,8 @@ struct ScenarioTelescope
     // The lock box the observer draws for the stabilization, in frame pixels.
     // Without one the program chooses its own patches.
     QRect lockBox{};
+    // The part of the picture that the observer masks, as DetectionMask::text().
+    QString mask{};
 
     [[nodiscard]] QJsonObject toJson() const;
     [[nodiscard]] static ScenarioTelescope fromJson(const QJsonObject& json);

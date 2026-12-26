@@ -110,13 +110,27 @@ void FaintFlashWatch::start(const QString& watchFolder, const FaintSearchSetting
     searching_ = true;
     finishQueued_ = false;
     clipRequests_.clear();
+    moonX_ = moonY_ = referenceX_ = referenceY_ = 0;
     enqueue(Begin{status_.folder, settings, diskReserveBytes});
 }
 
-void FaintFlashWatch::offer(const FramePtr& frame)
+void FaintFlashWatch::offer(const FramePtr& frame, const FrameShift& shift)
 {
     std::unique_lock lock(mutex_);
     if (!searching_ || !frame) return;
+    // A new reference is taken to lie where the Moon was seen last.
+    if (shift.referenceReset)
+    {
+        referenceX_ = moonX_;
+        referenceY_ = moonY_;
+    }
+    referenceX_ += shift.recenterX;
+    referenceY_ += shift.recenterY;
+    if (shift.state == StabilizationState::Locked || shift.state == StabilizationState::GraceHold)
+    {
+        moonX_ = referenceX_ + shift.dx;
+        moonY_ = referenceY_ + shift.dy;
+    }
     if (frame->replayed)
     {
         idle_.wait(lock, [this] { return framesWaiting_ < kWaiting || !searching_; });
@@ -128,7 +142,7 @@ void FaintFlashWatch::offer(const FramePtr& frame)
         return;
     }
     ++framesWaiting_;
-    enqueue(frame);
+    enqueue(Offered{frame, moonX_, moonY_});
 }
 
 void FaintFlashWatch::interrupted()
@@ -211,16 +225,16 @@ void FaintFlashWatch::run(std::stop_token stop)
             number = queue_.front().number;
             item = std::move(queue_.front().item);
             queue_.pop_front();
-            if (std::holds_alternative<FramePtr>(item)) --framesWaiting_;
+            if (std::holds_alternative<Offered>(item)) --framesWaiting_;
             busy_ = true;
         }
         try
         {
             if (const auto* job = std::get_if<Begin>(&item)) begin(*job);
-            else if (auto* frame = std::get_if<FramePtr>(&item))
+            else if (auto* offered = std::get_if<Offered>(&item))
             {
-                search(*frame);
-                frame->reset(); // Return the source buffer before signalling idle.
+                search(*offered);
+                offered->frame.reset(); // Return the source buffer before signalling idle.
             }
             else if (std::holds_alternative<Interrupted>(item))
             {
@@ -264,15 +278,15 @@ void FaintFlashWatch::begin(const Begin& job)
     if (!appendLine(QDir(folder_).filePath("faint.txt"), head)) stopSearching("Could not write faint.txt.");
 }
 
-void FaintFlashWatch::search(const FramePtr& frame)
+void FaintFlashWatch::search(const Offered& offered)
 {
     if (!search_) return;
-    if (!FaintFlashSearch::supports(*frame))
+    if (!FaintFlashSearch::supports(*offered.frame))
     {
         stopSearching("The faint search needs a mono camera and a picture of at least 192 x 192 pixels.");
         return;
     }
-    const std::vector<FaintFlash> decided = search_->add(frame);
+    const std::vector<FaintFlash> decided = search_->add(offered.frame, offered.moonX, offered.moonY);
     {
         std::lock_guard lock(mutex_);
         status_.searched = search_->counts().searched;
@@ -440,6 +454,6 @@ void FaintFlashWatch::stopSearching(const QString& problem)
     std::lock_guard lock(mutex_);
     searching_ = false;
     framesWaiting_ = 0;
-    std::erase_if(queue_, [](const Queued& queued) { return std::holds_alternative<FramePtr>(queued.item); });
+    std::erase_if(queue_, [](const Queued& queued) { return std::holds_alternative<Offered>(queued.item); });
     if (status_.problem.isEmpty()) status_.problem = problem;
 }

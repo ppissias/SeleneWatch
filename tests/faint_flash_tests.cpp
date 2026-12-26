@@ -40,6 +40,9 @@ private slots:
     void aSteadySlopeHidesNoFlash();
     void aSpotOnFlickeringGroundScoresLower();
     void steepGroundNeedsAHigherScore();
+    void theSearchFollowsADriftingMoon();
+    void theMaskStaysWithTheCamera();
+    void theWatchTellsTheSearchWhereTheMoonIs();
     void aWidthThatIsTooLargeIsNoticed();
     void aNewStarIsNotAFlash();
     void aTwinklingStarIsNotAFlash();
@@ -460,6 +463,96 @@ void FaintFlashTests::steepGroundNeedsAHigherScore()
 }
 
 // Flashes 2.6 px wide while the search was told 5.5 px. Hits of a single pixel say nothing.
+// Feature-115: steep ground that goes with the Moon, here a row of bright and dark craters.
+double craters(double x, double y)
+{
+    double light = 0;
+    for (int k = 0; k < 24; ++k)
+        light += (k % 3 ? 26 : -16) * std::exp(-0.03 * (std::pow(x - 60 - 97 * (k % 6), 2) + std::pow(y - 30 - 85 * (k / 6), 2)));
+    return light;
+}
+
+void FaintFlashTests::theSearchFollowsADriftingMoon()
+{
+    // 0.18 pixels a frame: 45 in all, so that the maps move twice.
+    const auto moonX = [](int i) { return -0.18 * i; };
+    const auto moonY = [](int i) { return 0.07 * i; };
+    const Light light = [&](int i, int x, int y) {
+        const double mx = x - moonX(i), my = y - moonY(i);
+        return craters(mx, my) + (i == 90 ? spot(mx, my, 240, 160, 18, 5.5) : 0.0) + (i == 190 ? spot(mx, my, 330, 220, 18, 5.5) : 0.0);
+    };
+    const auto search = [&](bool told) {
+        FaintFlashSearch faint;
+        std::vector<FaintFlash> all;
+        for (int i = 0; i < 250; ++i)
+            for (FaintFlash& flash : faint.add(picture(i, light), told ? moonX(i) + 5 : 0, told ? moonY(i) - 3 : 0)) all.push_back(std::move(flash));
+        for (FaintFlash& flash : faint.finish()) all.push_back(std::move(flash));
+        return all;
+    };
+    const std::vector<FaintFlash> all = search(true), found = possible(all);
+    QVERIFY2(found.size() == 2, qPrintable(listed(all)));
+    // The places are those of the frame, where the light is in the recording.
+    QCOMPARE(found[0].frameIndex, uint64_t{1090});
+    QVERIFY2(std::abs(found[0].x - (240 + moonX(90))) <= 3 && std::abs(found[0].y - (160 + moonY(90))) <= 3, qPrintable(listed(found)));
+    QCOMPARE(found[1].frameIndex, uint64_t{1190});
+    QVERIFY2(std::abs(found[1].x - (330 + moonX(190))) <= 3 && std::abs(found[1].y - (220 + moonY(190))) <= 3, qPrintable(listed(found)));
+    // Without being told, the moving craters look like light that comes and goes.
+    const std::vector<FaintFlash> still = search(false);
+    QVERIFY2(still.size() > all.size(), qPrintable(listed(still)));
+}
+
+void FaintFlashTests::theMaskStaysWithTheCamera()
+{
+    FaintSearchSettings settings;
+    settings.mask = DetectionMask::fromText("150,110 250,110 250,180 150,180");
+    FaintFlashSearch faint(settings);
+    std::vector<FaintFlash> all;
+    // The first flash is on ground that was under the mask and has left it, the second on ground that has come under it.
+    const Light light = [](int i, int x, int y) {
+        return (i == 150 ? spot(x, y, 265, 150, 25, 5.5) : 0.0) + (i == 200 ? spot(x, y, 160, 150, 25, 5.5) : 0.0);
+    };
+    for (int i = 0; i < 260; ++i)
+        for (FaintFlash& flash : faint.add(picture(i, light), 0.2 * i, 0)) all.push_back(std::move(flash));
+    for (FaintFlash& flash : faint.finish()) all.push_back(std::move(flash));
+    QVERIFY2(all.size() == 1 && all[0].verdict == FaintVerdict::Possible && all[0].frameIndex == 1150, qPrintable(listed(all)));
+}
+
+// The stabilization moves its reference and takes a new one; the Moon goes on evenly.
+void FaintFlashTests::theWatchTellsTheSearchWhereTheMoonIs()
+{
+    QTemporaryDir temp;
+    const QString folder = temp.filePath("moon/session-example");
+    QVERIFY(QDir().mkpath(folder));
+    FaintFlashWatch watch;
+    watch.start(folder, {}, 0);
+    const auto moonX = [](int i) { return 0.15 * i; };
+    const Light light = [&](int i, int x, int y) {
+        return craters(x - moonX(i), y) + (i == 200 ? spot(x, y, 240, 160, 18, 5.5) : 0.0);
+    };
+    double reference = 0;
+    for (int i = 0; i < 260; ++i)
+    {
+        FrameShift shift;
+        shift.mode = ShiftMode::Subpixel;
+        shift.state = StabilizationState::Locked;
+        if (i == 80) reference += shift.recenterX = 11;
+        if (i == 130)
+        {
+            shift.referenceReset = true;
+            reference = moonX(i);
+        }
+        shift.dx = moonX(i) - reference;
+        // For a moment nothing holds; the Moon is taken to be where it was.
+        if (i == 129) shift = {.state = StabilizationState::LostFallback};
+        watch.offer(picture(i, light), shift);
+        watch.waitIdle();
+    }
+    watch.finish("stopped");
+    watch.waitIdle();
+    const QString log = text(folder + "/faint/faint.txt");
+    QVERIFY2(log.count(" possible id=") == 1 && log.contains(" frame=1200 ") && log.contains(" disturbed_frames=0 "), qPrintable(log));
+}
+
 void FaintFlashTests::aWidthThatIsTooLargeIsNoticed()
 {
     const auto likelier = [](double width) {
@@ -552,7 +645,7 @@ void FaintFlashTests::theWatchWritesWhatItFindsAndTheReportShowsIt()
     };
     for (int i = 0; i < 300; ++i)
     {
-        watch.offer(picture(i, light));
+        watch.offer(picture(i, light), {});
         watch.waitIdle();
     }
     QCOMPARE(watch.status().possible, uint64_t{3});
@@ -613,7 +706,7 @@ void FaintFlashTests::eachFindAsksForAClipOnceAndTheListSaysWhatBecameOfIt()
     using Result = FaintClipAnswer::Result;
     for (int i = 0; i < 300; ++i)
     {
-        watch.offer(picture(i, light));
+        watch.offer(picture(i, light), {});
         watch.waitIdle();
         for (const FaintFind& find : watch.takeClipRequests())
         {
@@ -670,7 +763,7 @@ void FaintFlashTests::theSquareIsWrittenOnlyWhenNoClipHasIt()
     uint64_t asked = 0;
     for (int i = 0; i < 200; ++i)
     {
-        watch.offer(picture(i, light));
+        watch.offer(picture(i, light), {});
         watch.waitIdle();
         for (const FaintFind& find : watch.takeClipRequests())
         {
@@ -719,7 +812,7 @@ void FaintFlashTests::afterTheMostClipsTheSmallRecordingsGoOn()
     int asked = 0;
     for (int i = 0; i < 64 + 16 * finds + 50; ++i)
     {
-        watch.offer(picture(i, light));
+        watch.offer(picture(i, light), {});
         watch.waitIdle();
         for (const FaintFind& find : watch.takeClipRequests())
         {
@@ -741,7 +834,7 @@ void FaintFlashTests::afterTheMostClipsTheSmallRecordingsGoOn()
     QTemporaryDir full;
     watch.start(full.path(), {}, uint64_t{1} << 60);
     for (int i = 0; i < 125; ++i) watch.offer(std::make_shared<Frame>(*picture(i, [](int n, int x, int y) {
-        return n == 80 ? spot(x, y, 201, 143, 18, 5.5) : 0.0; }))), watch.waitIdle();
+        return n == 80 ? spot(x, y, 201, 143, 18, 5.5) : 0.0; })), {}), watch.waitIdle();
     for (const FaintFind& find : watch.takeClipRequests()) QVERIFY(!find.mayBegin);
     watch.finish("stopped");
     watch.waitIdle();
@@ -954,7 +1047,7 @@ void FaintFlashTests::aBusyComputerSkipsFramesAndCountsThem()
     FaintFlashWatch watch;
     watch.start(temp.path(), {}, 0);
     const FramePtr frame = picture(0, {});
-    for (int i = 0; i < 2000; ++i) watch.offer(frame); // Faster than any search.
+    for (int i = 0; i < 2000; ++i) watch.offer(frame, {}); // Faster than any search.
     watch.finish("stopped");
     watch.waitIdle();
     const QString log = text(temp.filePath("faint/faint.txt"));
@@ -966,7 +1059,7 @@ void FaintFlashTests::aBusyComputerSkipsFramesAndCountsThem()
     auto replayed = std::make_shared<Frame>(*frame);
     replayed->replayed = true;
     watch.start(second.path(), {}, 0);
-    for (int i = 0; i < 100; ++i) watch.offer(replayed);
+    for (int i = 0; i < 100; ++i) watch.offer(replayed, {});
     watch.finish("ended");
     watch.waitIdle();
     QCOMPARE(watch.status().skipped, uint64_t{0});
@@ -980,7 +1073,7 @@ void FaintFlashTests::aColourCameraIsRefusedInWords()
     watch.start(temp.path(), {}, 0);
     auto frame = std::make_shared<Frame>(*picture(0, {}));
     frame->bayer = BayerPattern::RGGB;
-    watch.offer(frame);
+    watch.offer(frame, {});
     watch.waitIdle();
     QVERIFY(watch.status().problem.contains("mono camera"));
     watch.finish("stopped");

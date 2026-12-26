@@ -5669,7 +5669,7 @@ void UiTest::stabilizeDetectionCheckboxIsForMoonOnlyAndShowsStatus()
 
     view.summary.stabilizationSource = StabilizationSource::AutoPatch;
     panel.setView(view);
-    QVERIFY2(status->text().contains("Feature Lock (auto crater patch)"), qPrintable(status->text()));
+    QVERIFY2(status->text().contains("Feature Lock (automatic box)"), qPrintable(status->text()));
 
     view.summary.stabilizationState = StabilizationState::LostFallback;
     panel.setView(view);

@@ -85,6 +85,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-112 — Three checks side by side, and one recording for each flash](#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash)
 - [Feature-113 — The faint search always saves clips, and one margin for all three checks](#feature-113--the-faint-search-always-saves-clips-and-one-margin-for-all-three-checks)
 - [Feature-114 — The faint search goes lower on calm ground](#feature-114--the-faint-search-goes-lower-on-calm-ground)
+- [Feature-115 — The stabilization uses nearly the whole picture, and the faint search follows the Moon](#feature-115--the-stabilization-uses-nearly-the-whole-picture-and-the-faint-search-follows-the-moon)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7681,3 +7682,63 @@ The tables are in [fainter-live-detection.md](docs/fainter-live-detection.md#a-l
 - All 50 test suites, the desktop test, and the group watches: seven stations (0 of 1146 checks failed), the night on which much goes wrong (0 of 1035), real recordings (0 of 215) and the Python client (0 of 44). New tests in `faint_flashes`: a spot with a score between 7 and 8 is listed on calm ground and not at an edge, and a satellite is recognized by spots that are too weak to be listed.
 - **The group watch with three stations failed 2 of 242 checks,** and it fails in the same way with the version before this feature, which had passed it earlier the same day. One faint flash was not listed. The drawn Moon of the test drifts, and the search does not follow it, so the flash has a score of 6 to 9.5 there instead of 17, depending on the moment and on the day.
 - **Not checked:** a whole real night.
+
+## Feature-115 — The stabilization uses nearly the whole picture, and the faint search follows the Moon
+
+**Status: built, 26 December 2026.** The maintainer noticed that the stabilized picture stands much stiller with a much larger lock box that includes the disc of the Moon, and suggested to improve the stabilization, perhaps with several points.
+
+### What was wrong
+
+- **The automatic box was one small patch,** 128 pixels wide, with the most detail. On the faint earthshine of the 8-inch no patch had enough detail, so **Stabilize detection against drift/shake** never held on any frame of those clips. With the 80 mm it held, but it left more movement (1.0 px) than there had been without it (0.8 px), because moving air shifts one patch against the rest.
+- **A whole Moon in the picture was followed by the middle of its light.** That middle moves with every small change of brightness: 0.63 px in the simulated recording, whose Moon stands still.
+- **The faint search did not follow the Moon at all.** On a drifting Moon it lost flashes and listed false ones. The group watch with three stations had failed for that reason (Feature-114).
+
+### What was decided
+
+- **Nearly the whole picture is the first choice,** one small patch stands in for it. A lock box that the observer draws for guiding is used as before.
+- **Planets are still followed by the middle of their disk,** because they turn. A bright disk counts as the Moon from 600 pixels and half the shorter side of the picture on.
+- **No several points.** They were tried, see below.
+- **No new control.** The panel now says **Feature Lock (automatic box)**. **Stabilize detection** still starts switched off; the documents advise to switch it on for the Moon.
+
+### What changed
+
+- **`FrameStabilizer`:** `takeWide` locks on the picture without a rim of 1/20 of its longer side, at least 40 pixels. It accepts less detail across the main direction than a drawn box needs (0.03 instead of 0.1), because the bright edge of the Moon outweighs everything else. The wide region is tried first on every frame. It stays in the middle of the picture and is taken anew when the Moon has moved by half the rim, or after a minute as before.
+- **A second look when a box is taken anew.** Between the coarse pixels of the box a match is a little wrong, always to the same side. Each new box kept that error, and over a drift of 160 pixels it had grown to 2.8. A second match, with the pixels laid where the first one ended, takes it away. Doing this on every frame took twice the time and was slightly worse on the 8-inch, so it is done only then.
+- **`FeatureLock::isolatedDisk`** gives the box around the bright part, which `isIsolatedDisk` had worked out and thrown away. `take` has a parameter for the least structure ratio.
+- **`FaintFlashSearch::add`** takes the place of the Moon. What was learned lies on the ground, and the learned picture is read between its pixels. It is moved when the Moon has gone more than 12 pixels. Each place has its own age, so new ground is learned from the beginning. Places, crops, mask and border stay those of the camera's frame.
+- **`FaintFlashWatch::offer`** takes the shift that `Session` has measured for the frame, and joins it to one path over new reference pictures and lost locks. Without stabilization the shift is zero and the search works as before.
+
+### What was measured
+
+Movement that is left, typical (rms), against a slow and thorough comparison of whole pictures:
+
+| | No stabilization | Before | Now |
+| --- | ---: | ---: | ---: |
+| 80 mm, 7 clips | 0.80 px | 0.98 px, 54 jumps of more than 1 px, 33 frames without a hold | 0.54 px, none, none |
+| 8-inch, 14 clips | 2.16 px | never held | 0.66 px, held on every frame |
+| Time for a frame of 1280 x 960 | | 0.7 ms, or 4 ms where it did not hold | 0.8 to 1 ms |
+
+The comparison itself is good to 0.14 and 0.20 px.
+
+- **Standard detection,** 65 clips with drawn flashes: on the 8-inch 51% instead of 36%, and 85% instead of 65% with the measured K. On the 80 mm 56% as before and 84% instead of 85%. In the same clips without drawn flashes: 20 moments with a trigger instead of 21, and 16 instead of 13; with the measured K 94 instead of 220, and 35 instead of 19. On the 8-inch 15 of the 16 and 33 of the 35 are the moments for which the clips had been saved that night.
+- **Faint search on a drifting Moon,** real clips moved by 0.03 to 1 pixel a frame, 120 runs: no false find instead of 170, and 116 of 120 drawn flashes instead of 112.
+- **Faint search on a Moon that hardly moves:** 268 of 291 and 541 of 602 drawn flashes, without following 269 and 544. The 167 clips without drawn flashes: nothing, without following the two known stars.
+- **The simulated recording:** 1196 of 1200 with stabilization and 1197 without, and no false find. With the old way of following a whole Moon it would have been 725 false finds.
+- **Bright and long flashes:** 240 of 240.
+
+The tables are in [three-searches.md](docs/three-searches.md#a-steadier-picture) and [fainter-live-detection.md](docs/fainter-live-detection.md#the-search-follows-the-moon-feature-115).
+
+### What was tried and left out
+
+- **Several points:** the picture divided into fields, each measured by itself and weighted by its detail. On pictures with known motion 0.24 px instead of 0.18 px for the large box with the 80 mm, and 0.64 instead of 0.52 px with the 8-inch, at twice the time or more. Faint fields have too little detail of their own.
+- **A fine adjustment over all pixels** after the large box: 0.14 and 0.43 px. A small gain for one more method.
+- **Smoothing the shift** for the faint search: no gain.
+- **Leaving out ground that is over the brightness limit only now and then:** with the margin of 8 pixels it changed nothing.
+
+### What was checked for Feature-115
+
+- All 50 test suites, the desktop test, and the group watches: three stations (0 of 248 checks failed; it had failed 2 of 242 before this feature), seven stations (0 of 1146), the night on which much goes wrong (0 of 1035), real recordings (0 of 215, three times in a row) and the Python client (0 of 44).
+- **New tests.** `detection`: a faint, drawn Moon that drifts by 160 pixels is held to within 1.5 px, and a whole Moon is held by its surface while a planet is held by its middle. `faint_flashes`: the search follows a drifting Moon, the mask stays with the camera, and the watch passes on the right place over a new reference and a lost lock.
+- **The replay of real clips** (`moon20261213Replay`) expects exact numbers of triggers. The second satellite is now seen on 21 frames instead of 14, all on one line. The three clips with the flickering edge of the crescent have 0, 1 and 2 triggers instead of 3, 6 and 3.
+- **The group watch with real recordings failed at first,** through its test recordings. The last frame before the 8-inch's satellite shows the satellite already, and it was played again and again as quiet sky. It is now shown once. At the border of the 80 mm's picture the glare of the crescent's tip triggers now and then, with the old stabilization as with the new one, so that station now has a mask there. The 8-inch reports the strongest spot of the satellite's track, and which one that is was left to chance; the part that the other telescope sees too is now masked.
+- **Not checked:** a whole real night, a real mount that drifts for hours, and the time on a large picture. A lunar eclipse or a cloud over half of a real picture was not tried either.

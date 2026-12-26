@@ -409,18 +409,18 @@ void CliTests::moon20261213Replay_data()
     QTest::addColumn<QPoint>("flashPeak");         // (-1, -1): no single flash to check
     // Two satellites crossing the earthshine: Moving at their measured speed.
     QTest::newRow("crossing-1634") << "20261213-163439-934" << "12.9" << "0.15" << 1 << 523.0 << QPoint(-1, -1);
-    QTest::newRow("crossing-1647") << "20261213-164715-452" << "12.9" << "0.15" << 14 << 619.0 << QPoint(-1, -1);
+    QTest::newRow("crossing-1647") << "20261213-164715-452" << "12.9" << "0.15" << 21 << 619.0 << QPoint(-1, -1);
     // A one-frame 107-sigma point on the dark side, guide pulses in the clip.
     QTest::newRow("dark-flash-1704") << "20261213-170418-097" << "12.9" << "0.15" << 1 << 0.0 << QPoint(704, 30);
     // Dark-side backgrounds whose weak live triggers do not recur: stay quiet.
     QTest::newRow("background-1624") << "20261213-162403-924" << "12.2" << "0.2" << 0 << 0.0 << QPoint(-1, -1);
     QTest::newRow("background-1712") << "20261213-171211-010" << "12.9" << "0.15" << 0 << 0.0 << QPoint(-1, -1);
     // Shimmer at the crescent's edge and horns: never Moving, never strong. How
-    // often it triggers depends on the stabilization (Feature-111).
+    // often it triggers depends on the stabilization (Feature-111, Feature-115).
     QTest::newRow("limb-quiet-1620") << "20261213-162046-472" << "11.4" << "0.2" << 0 << 0.0 << QPoint(-1, -1);
-    QTest::newRow("limb-1618") << "20261213-161820-195" << "9.6" << "0.2" << 3 << 0.0 << QPoint(-1, -1);
-    QTest::newRow("limb-1619") << "20261213-161919-029" << "9.6" << "0.2" << 6 << 0.0 << QPoint(-1, -1);
-    QTest::newRow("limb-horns-1619") << "20261213-161908-366" << "9.6" << "0.2" << 3 << 0.0 << QPoint(-1, -1);
+    QTest::newRow("limb-1618") << "20261213-161820-195" << "9.6" << "0.2" << 0 << 0.0 << QPoint(-1, -1);
+    QTest::newRow("limb-1619") << "20261213-161919-029" << "9.6" << "0.2" << 1 << 0.0 << QPoint(-1, -1);
+    QTest::newRow("limb-horns-1619") << "20261213-161908-366" << "9.6" << "0.2" << 2 << 0.0 << QPoint(-1, -1);
 }
 
 void CliTests::moon20261213Replay()

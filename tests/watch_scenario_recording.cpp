@@ -20,12 +20,16 @@ int thereAndBack(int step, int end)
     return place <= end ? place : 2 * end - place;
 }
 
+// What triggered may already show faintly on the last frames before the trigger,
+// so these are shown only once, just before it.
+constexpr int kNotQuiet = 10;
+
 // The clip's frame that is shown as frame number of the recording. Counted from
 // the trigger, so that the frames just before it are in their real order.
 int clipFrame(const RealClip& clip, int number, int triggerNumber)
 {
     const int after = number - triggerNumber;
-    if (after < 0) return clip.trigger - 1 - thereAndBack(-after - 1, clip.trigger - 1);
+    if (after < 0) return -after <= clip.trigger ? clip.trigger + after : thereAndBack(-after - clip.trigger, clip.trigger - kNotQuiet);
     if (clip.trigger + after <= clip.quietTo) return clip.trigger + after;
     return clip.quietTo - thereAndBack(clip.trigger + after - clip.quietTo, clip.quietTo - clip.quietFrom);
 }
@@ -54,7 +58,7 @@ QString makeRecording(const RealClip& clip, const ScenarioTelescope& telescope, 
     std::string error;
     if (!reader.open(clip.file.toStdWString(), telescope.fps, error)) return QString::fromStdString(error);
     const int lastFrame = reader.frameCount() - 1;
-    if (clip.trigger < 2 || clip.quietFrom <= clip.trigger || clip.quietTo <= clip.quietFrom || clip.quietTo > lastFrame || !reader.hasAbsoluteTime())
+    if (clip.trigger <= kNotQuiet || clip.quietFrom <= clip.trigger || clip.quietTo <= clip.quietFrom || clip.quietTo > lastFrame || !reader.hasAbsoluteTime())
         return "This is not the clip that the scenario was written for: " + clip.file;
     const auto interval = (reader.frameTime(lastFrame) - reader.frameTime(0)) / lastFrame;
     const auto numberAt = [&](double ms) { return static_cast<int>(std::lround(ms / duration<double, std::milli>(interval).count())); };

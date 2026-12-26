@@ -70,6 +70,11 @@ struct FaintSearchSettings
 // score is counted in multiples of the flicker measured at that place
 // (Feature-108). Before enough frames were seen, an assumed flicker stands in.
 //
+// Feature-115: the maps keep to the ground, not to the sensor. Told where the
+// Moon is in each frame, the search reads the frame moved by whole half-size
+// pixels and compares it with the mean moved by the rest, so the frame's own
+// noise is never smoothed. Places are still those of the frame.
+//
 // A spot is decided about one second after it was seen, when the frames that
 // followed tell whether it moved or stayed. Nothing here triggers, writes or
 // changes a frame. One thread at a time; mono frames only.
@@ -81,8 +86,10 @@ public:
     [[nodiscard]] static bool supports(const Frame& frame);
     // Forgets the picture, for example after the camera was changed. Counts and places stay.
     void restart();
-    // The spots that were decided with this frame, oldest first.
-    std::vector<FaintFlash> add(const FramePtr& frame);
+    // The spots that were decided with this frame, oldest first. sceneX and
+    // sceneY say how far the scene has moved in sensor pixels, right and down,
+    // from any fixed place. They must go on evenly when the stabilization takes a new reference.
+    std::vector<FaintFlash> add(const FramePtr& frame, double sceneX = 0, double sceneY = 0);
     // Decides about the spots still waiting.
     std::vector<FaintFlash> finish();
 
@@ -119,6 +126,7 @@ private:
         FaintFlash flash;
         uint64_t first, last; // Counted by the search, not by the camera.
         uint64_t peak;
+        int column{0}, row{0}; // On the maps.
         size_t peakLight{0};  // The brightest frame's place in flash.light.
         int reach{0};         // Light this near belongs to the same flash.
     };
@@ -132,7 +140,12 @@ private:
 
     // Lays out the maps for the frame's size.
     void resize(const Frame& frame);
+    // Finds how the maps lie on a frame. True when it had to move them because the scene has gone too far.
+    bool follow(double sceneX, double sceneY);
+    void moveMaps(int columns, int rows);
+    // The frame in half size as it lies on the maps, and its difference from the mean.
     void halve(const Frame& frame);
+    void subtractMean();
     void learn(double rate);
     void prepare();
     void match();
@@ -146,6 +159,8 @@ private:
     [[nodiscard]] float leastScore(const Map& scale, size_t place) const;
     void collect(const FramePtr& frame);
     void see(const FramePtr& frame, int column, int row, double score, int summed);
+    // Whether the frame shows a place of the maps, away from its border and the mask.
+    [[nodiscard]] bool inView(int column, int row) const;
     // The spot still waiting that light at this place belongs to.
     [[nodiscard]] std::vector<Open>::iterator openAt(int x, int y);
     // summed frames, lit for some frames before them.
@@ -163,7 +178,12 @@ private:
     uint64_t now_{0};          // Frames since the last restart.
     int disturbedInARow_{0};
     std::optional<std::chrono::nanoseconds> previousTime_;
+    double originX_{0}, originY_{0}; // Where the scene was when the maps lay evenly on the frame, in half-size pixels.
+    int atX_{0}, atY_{0};            // The maps' first place on this frame, in half-size pixels,
+    double restX_{0}, restY_{0};     // and what whole pixels leave over.
     Map half_, mean_, variance_, inverseNoise_, score_, work_;
+    Map difference_; // The frame less the mean.
+    std::vector<uint8_t> age_; // Frames each place was learned from, up to kLearningFrames.
     // Of the matched picture, on one frame and in the sum of three.
     Map flicker_, flickerOfThree_, scale_, scaleOfThree_;
     Map steepness_; // The assumed flicker of the picture as it is now.

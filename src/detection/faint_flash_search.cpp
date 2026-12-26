@@ -17,6 +17,7 @@ constexpr int kGapFrames = 4;
 constexpr int kLeastEarlier = 4; // Frames that give the background of a spot.
 constexpr float kStillLit = 6.0F; // The score from which a place counts as still lit after the brightest frame.
 constexpr int kBorder = 8; // Half-size pixels left out at the picture's edge.
+constexpr int kRoam = 6;   // Half-size pixels the scene may move before the maps are moved.
 // How far moving air shifts a detail from frame to frame, in half-size
 // pixels, after the average over a spot. Measured on the two nights of
 // December 2026 (docs/fainter-live-detection.md).
@@ -82,6 +83,44 @@ void blur(const std::vector<float>& in, std::vector<float>& out, std::vector<flo
         }
 }
 
+// The map read between its pixels, by up to half a pixel, with a cubic that keeps small craters sharp.
+void readBetween(const std::vector<float>& in, std::vector<float>& out, std::vector<float>& work, int width, int height, double dx, double dy)
+{
+    constexpr int reach = 2;
+    const auto weights = [](double t) {
+        std::array<float, 2 * reach + 1> w{};
+        for (int k = -reach; k <= reach; ++k)
+        {
+            const double r = std::abs(k - t);
+            w[static_cast<size_t>(k + reach)] = static_cast<float>(r < 1 ? (1.5 * r - 2.5) * r * r + 1 : r < 2 ? ((2.5 - 0.5 * r) * r - 4) * r + 2 : 0);
+        }
+        return w;
+    };
+    const auto wx = weights(dx), wy = weights(dy);
+    const auto rowAt = [width](auto& map, int y) { return map.data() + static_cast<size_t>(y) * static_cast<size_t>(width); };
+    work.assign(in.size(), 0.0F);
+    out.assign(in.size(), 0.0F);
+    for (int y = 0; y < height; ++y)
+    {
+        const float* from = rowAt(in, y);
+        float* to = rowAt(work, y);
+        for (int k = -reach; k <= reach; ++k)
+        {
+            const float w = wx[static_cast<size_t>(k + reach)];
+            for (int x = reach; x < width - reach; ++x) to[x] += w * from[x + k];
+        }
+        for (const int x : {0, 1, width - 2, width - 1}) to[x] = from[x];
+    }
+    for (int y = 0; y < height; ++y)
+        for (int k = -reach; k <= reach; ++k)
+        {
+            const float w = wy[static_cast<size_t>(k + reach)];
+            const float* from = rowAt(work, std::clamp(y + k, 0, height - 1));
+            float* to = rowAt(out, y);
+            for (int x = 0; x < width; ++x) to[x] += w * from[x];
+        }
+}
+
 } // namespace
 
 const char* faintVerdictName(FaintVerdict verdict)
@@ -133,6 +172,59 @@ void FaintFlashSearch::resize(const Frame& frame)
                 masked_[static_cast<size_t>(y / 2) * static_cast<size_t>(width_) + static_cast<size_t>(x / 2)] = 1;
 }
 
+bool FaintFlashSearch::follow(double sceneX, double sceneY)
+{
+    if (now_ == 0)
+    {
+        originX_ = 0.5 * sceneX;
+        originY_ = 0.5 * sceneY;
+    }
+    restX_ = 0.5 * sceneX - originX_;
+    restY_ = 0.5 * sceneY - originY_;
+    const bool move = std::max(std::abs(restX_), std::abs(restY_)) > kRoam;
+    if (move)
+    {
+        const double columns = std::round(restX_), rows = std::round(restY_);
+        if (std::abs(columns) < width_ && std::abs(rows) < height_) moveMaps(static_cast<int>(columns), static_cast<int>(rows));
+        else restart();
+        originX_ += columns;
+        originY_ += rows;
+        restX_ -= columns;
+        restY_ -= rows;
+    }
+    atX_ = static_cast<int>(std::lround(restX_));
+    atY_ = static_cast<int>(std::lround(restY_));
+    restX_ -= atX_;
+    restY_ -= atY_;
+    return move;
+}
+
+// Places that come into view start with what was at the border, and learn from the beginning.
+void FaintFlashSearch::moveMaps(int columns, int rows)
+{
+    const auto move = [&](auto& map) {
+        if (map.size() != half_.size()) return;
+        const auto before = map;
+        for (int y = 0; y < height_; ++y)
+            for (int x = 0; x < width_; ++x)
+                map[static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x)]
+                    = before[static_cast<size_t>(std::clamp(y - rows, 0, height_ - 1)) * static_cast<size_t>(width_)
+                        + static_cast<size_t>(std::clamp(x - columns, 0, width_ - 1))];
+    };
+    for (Map* map : {&mean_, &variance_, &inverseNoise_, &flicker_, &flickerOfThree_, &scale_, &scaleOfThree_, &steepness_}) move(*map);
+    for (Map& map : matched_) move(map);
+    move(age_);
+    for (int y = 0; y < height_; ++y)
+        for (int x = 0; x < width_; ++x)
+            if (x < columns || y < rows || x >= width_ + columns || y >= height_ + rows)
+                age_[static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x)] = 0;
+    for (Open& spot : open_)
+    {
+        spot.column += columns;
+        spot.row += rows;
+    }
+}
+
 void FaintFlashSearch::halve(const Frame& frame)
 {
     const int shift = frameBitShift(frame);
@@ -140,29 +232,56 @@ void FaintFlashSearch::halve(const Frame& frame)
     half_.resize(static_cast<size_t>(width_) * static_cast<size_t>(height_));
     for (int y = 0; y < height_; ++y)
     {
-        const size_t top = 2 * static_cast<size_t>(y) * stride;
+        const size_t top = 2 * static_cast<size_t>(std::clamp(y + atY_, 0, height_ - 1)) * stride;
         float* row = half_.data() + static_cast<size_t>(y) * static_cast<size_t>(width_);
         for (int x = 0; x < width_; ++x)
         {
-            const size_t i = top + 2 * static_cast<size_t>(x);
+            const size_t i = top + 2 * static_cast<size_t>(std::clamp(x + atX_, 0, width_ - 1));
             row[x] = 0.25F * (sampleAt(frame, i, shift) + sampleAt(frame, i + 1, shift)
                 + sampleAt(frame, i + stride, shift) + sampleAt(frame, i + stride + 1, shift));
         }
     }
 }
 
+void FaintFlashSearch::subtractMean()
+{
+    difference_ = half_;
+    if (mean_.size() != half_.size()) return;
+    const bool between = std::max(std::abs(restX_), std::abs(restY_)) > 0.01;
+    if (between) readBetween(mean_, score_, work_, width_, height_, -restX_, -restY_);
+    const Map& expected = between ? score_ : mean_;
+    for (size_t i = 0; i < half_.size(); ++i) difference_[i] -= expected[i];
+}
+
 // A flash teaches the background very little: one frame counts for at most
 // kLongestStep. A picture that has changed for good is still learned.
 void FaintFlashSearch::learn(double rate)
 {
-    const float a = static_cast<float>(rate);
-    for (size_t i = 0; i < half_.size(); ++i)
-    {
-        const float limit = kLongestStep * std::sqrt(variance_[i]) + 1.0F;
-        const float r = std::clamp(half_[i] - mean_[i], -limit, limit);
-        mean_[i] += a * r;
-        variance_[i] += a * (r * r - variance_[i]);
-    }
+    for (int y = std::max(0, -atY_); y < std::min(height_, height_ - atY_); ++y)
+        for (int x = std::max(0, -atX_); x < std::min(width_, width_ - atX_); ++x)
+        {
+            const size_t i = static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x);
+            if (age_[i] == 0)
+            {
+                mean_[i] = half_[i];
+                variance_[i] = 0;
+                age_[i] = 1;
+                continue;
+            }
+            const bool young = age_[i] < kLearningFrames;
+            const float a = young ? 1.0F / static_cast<float>(++age_[i]) : static_cast<float>(rate);
+            const float limit = kLongestStep * std::sqrt(variance_[i]) + 1.0F;
+            const float r = std::clamp(difference_[i], -limit, limit);
+            mean_[i] += a * r;
+            variance_[i] += a * (r * r - variance_[i]);
+        }
+}
+
+bool FaintFlashSearch::inView(int column, int row) const
+{
+    const int x = column + atX_, y = row + atY_;
+    return x >= kBorder && y >= kBorder && x < width_ - kBorder && y < height_ - kBorder
+        && !masked_[static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x)];
 }
 
 // What changes slowly: the noise and the part of the picture that is watched.
@@ -183,7 +302,7 @@ void FaintFlashSearch::prepare()
         for (int x = 0; x < width_; ++x)
         {
             const size_t i = static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x);
-            if (x < kBorder || y < kBorder || x >= width_ - kBorder || y >= height_ - kBorder || masked_[i]) watched_[i] = 0;
+            if (x < kBorder || y < kBorder || x >= width_ - kBorder || y >= height_ - kBorder || !inView(x, y) || age_[i] < kLearningFrames) watched_[i] = 0;
             if (mean_[i] <= ceiling) continue;
             // Only the rim of a bright area needs to be grown.
             const bool inside = x > 0 && y > 0 && x + 1 < width_ && y + 1 < height_ && mean_[i - 1] > ceiling && mean_[i + 1] > ceiling
@@ -241,7 +360,7 @@ void FaintFlashSearch::match()
 {
     Map difference(half_.size());
     for (size_t i = 0; i < half_.size(); ++i)
-        difference[i] = watched_[i] ? std::clamp((half_[i] - mean_[i]) * inverseNoise_[i], -4.0F, 40.0F) : 0.0F;
+        difference[i] = watched_[i] ? std::clamp(difference_[i] * inverseNoise_[i], -4.0F, 40.0F) : 0.0F;
     const double sigma = 0.5 * settings_.pointWidthPixels / kFwhm;
     const float gain = static_cast<float>(2 * std::sqrt(std::numbers::pi) * sigma);
     // Slow changes of brightness, such as thin cloud, are wider than a spot.
@@ -277,7 +396,7 @@ void FaintFlashSearch::collect(const FramePtr& frame)
                 for (int v = y - r; highest && v <= y + r; ++v)
                     for (int u = x - r; highest && u <= x + r; ++u)
                         highest = map[static_cast<size_t>(v) * static_cast<size_t>(width_) + static_cast<size_t>(u)] <= value;
-                if (highest) (listed ? peaks : traces).push_back({value, x, y, summed});
+                if (highest && inView(x, y)) (listed ? peaks : traces).push_back({value, x, y, summed});
             }
     };
     if (flickerFrames_ % kPrepareEvery == 0)
@@ -313,7 +432,7 @@ void FaintFlashSearch::collect(const FramePtr& frame)
     if (traces.size() > kSpotsPerFrame) return;
     for (const Peak& trace : traces)
     {
-        const int x = 2 * trace.column + 1, y = 2 * trace.row + 1;
+        const int x = 2 * (trace.column + atX_) + 1, y = 2 * (trace.row + atY_) + 1;
         if (openAt(x, y) == open_.end() && shapeAt(x, y, 1, 0).verdict != FaintVerdict::TooSharp) seen_.push_back({now_, x, y, trace.score});
     }
 }
@@ -328,7 +447,7 @@ std::vector<FaintFlashSearch::Open>::iterator FaintFlashSearch::openAt(int x, in
 // The strongest spots come first, so a weaker one beside them belongs to them.
 void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double score, int summed)
 {
-    const int x = 2 * column + 1, y = 2 * row + 1;
+    const int x = 2 * (column + atX_) + 1, y = 2 * (row + atY_) + 1;
     const auto near = openAt(x, y);
     // A sum of three frames still holds the light of a frame that is over.
     if (near != open_.end() && near->last == now_) return;
@@ -352,6 +471,8 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
     if (!known) spot.first = now_;
     spot.last = now_;
     spot.peak = now_;
+    spot.column = column;
+    spot.row = row;
     // An overexposed flash is wide, and a shaking picture moves its middle.
     spot.reach = shape.overexposed ? std::max(kSameSpotPixels, static_cast<int>(std::lround(2 * shape.width))) : kSameSpotPixels;
     FaintFlash& flash = spot.flash;
@@ -595,7 +716,7 @@ bool FaintFlashSearch::stays(const FaintFlash& flash)
     return flicker(here, firstLit, flash.peakCrop + longest) > 1.6 * usual;
 }
 
-std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame)
+std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame, double sceneX, double sceneY)
 {
     if (!frame || !supports(*frame)) return {};
     std::vector<FaintFlash> decided;
@@ -605,7 +726,9 @@ std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame)
         restart();
         resize(*frame);
     }
+    const bool moved = follow(sceneX, sceneY);
     halve(*frame);
+    subtractMean();
     recent_.push_back(frame);
     if (recent_.size() > kFramesBefore) recent_.pop_front();
     const auto time = frame->intervalTime();
@@ -615,13 +738,14 @@ std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame)
     if (now_ == 1)
     {
         mean_ = half_;
-        variance_.assign(half_.size(), 4.0F);
+        variance_.assign(half_.size(), 0.0F);
+        age_.assign(half_.size(), 0);
     }
     const bool learning = now_ <= kLearningFrames;
     if (learning) ++counts_.learning;
     else
     {
-        if (now_ == kLearningFrames + 1 || now_ % kPrepareEvery == 0) prepare();
+        if (now_ == kLearningFrames + 1 || now_ % kPrepareEvery == 0 || moved) prepare();
         if (now_ == kLearningFrames + 1)
         {
             flicker_ = flickerOfThree_ = assumedFlicker();
@@ -632,13 +756,14 @@ std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame)
         for (Open& spot : open_)
         {
             if (!spot.flash.crops.empty()) addCrop(spot.flash, *frame);
-            const size_t place = static_cast<size_t>(spot.flash.y / 2) * static_cast<size_t>(width_) + static_cast<size_t>(spot.flash.x / 2);
-            spot.flash.light.push_back(matched_.back()[place] * scale_[place]);
+            const bool onMap = spot.column >= 0 && spot.row >= 0 && spot.column < width_ && spot.row < height_;
+            const size_t place = onMap ? static_cast<size_t>(spot.row) * static_cast<size_t>(width_) + static_cast<size_t>(spot.column) : 0;
+            spot.flash.light.push_back(onMap ? matched_.back()[place] * scale_[place] : 0.0F);
         }
         collect(frame);
         if (now_ == 0) return decided; // collect() has started again.
     }
-    learn(learning ? 1.0 / static_cast<double>(now_) : std::clamp(seconds / kLearningSeconds, 0.002, 0.2));
+    learn(std::clamp(seconds / kLearningSeconds, 0.002, 0.2));
     std::vector<FaintFlash> more = decide(false);
     std::move(more.begin(), more.end(), std::back_inserter(decided));
     return decided;

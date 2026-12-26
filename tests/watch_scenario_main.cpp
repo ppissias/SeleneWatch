@@ -631,15 +631,20 @@ int watchRealRecordings(const QString& folder)
     // the first 120 frames of each clip; in the 8-inch the crater Crüger is
     // 3 km from where this puts it. The detection settings are those of the two
     // sessions, and the 8-inch has the lock box that was drawn on its night:
-    // without one the stabilization does not hold on this earthshine.
+    // without one the stabilization did not hold on this earthshine before Feature-115.
+    // In the 80 mm the glare of the crescent's tip flickers at the top and the
+    // right border and triggers now and then, so its observer masks these two places. In the 8-inch the satellite's track is
+    // masked as far as the 80 mm sees it too: the strongest spot decides which
+    // place is reported, and they are nearly equal.
     QList<ScenarioTelescope> telescopes{
         {.name = "Real-80mm", .site = "athens", .apertureMm = 80, .width = 1280, .height = 960, .moonRadiusPx = 695.7, .rotationDeg = -129.92,
             .centreX = 620.4, .centreY = 433, .noise = 2.4, .threshold = 12.9, .minPixels = 2, .enhancedFlashes = true, .fps = 29.914, .flashFwhmPx = 3,
-            .arcsecPerPixel = 1.26, .lon0Deg = -4.03, .lat0Deg = 1.21},
+            .arcsecPerPixel = 1.26, .lon0Deg = -4.03, .lat0Deg = 1.21,
+            .mask = "60,0,80,12;1264,690,16,60"},
         {.name = "Real-8inch", .site = "patras", .apertureMm = 200, .width = 1280, .height = 960, .moonRadiusPx = 1692.1, .rotationDeg = 78.41,
             .centreX = 698.4, .centreY = -817, .noise = 3.5, .threshold = 12.9, .minPixels = 2, .enhancedFlashes = true, .fps = 29.914, .flashFwhmPx = 4.5,
             .arcsecPerPixel = 0.545, .lon0Deg = -7.31, .lat0Deg = -2.92, .knownWithinKm = 3,
-            .lockBox = {77, 442, 1170, 481}},
+            .lockBox = {77, 442, 1170, 481}, .mask = "470,0,170,450"},
     };
     for (auto& t : telescopes) t.recording = folder + '/' + t.name + "/recording.ser";
     const auto night = [&](qint64 start) {

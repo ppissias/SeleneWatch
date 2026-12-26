@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 // Feature-50: source-thread sub-pixel shift estimator and three-tier failure
 // state machine for stabilized detection.
@@ -17,8 +18,9 @@
 //   1. The observer's active Feature Lock region (when provided), reusing
 //      FeatureLock::find at full frame rate.
 //   2. Otherwise automatic: clipped-limb DiskCentroid for isolated bright disks
-//      surrounded by dark sky (planets, full Moon/Sun), or an auto-picked
-//      FeatureLock crater patch for extended surfaces.
+//      surrounded by dark sky that is too small to be the Moon (planets), or a
+//      FeatureLock of nearly the whole picture (Feature-115). The picture's
+//      most detailed small patch stands in when that does not lock.
 //
 // Failure handling:
 //   - Transient loss (<= graceSeconds) or implausible single-frame jump
@@ -88,6 +90,8 @@ private:
     bool initEstimator(const Frame& frame, std::optional<LockRegion> preferredLockRegion);
     bool initDiskCentroid(const Frame& frame);
     bool initFeatureLock(const Frame& frame, std::optional<LockRegion> preferredLockRegion);
+    // Small patches with detail, the best one first, none overlapping the first.
+    [[nodiscard]] static std::vector<FeatureLock> takePatches(const Frame& frame, size_t most);
     Measurement measure(const Frame& frame, double expectedDx, double expectedDy, int searchRadiusPx) const;
     Measurement measureDiskCentroid(const Frame& frame) const;
     bool refreshFeatureLock(const Frame& frame, double currentDx, double currentDy);
@@ -110,7 +114,7 @@ private:
 
     // FeatureLock anchor
     std::optional<FeatureLock> lock_;
-    // Non-overlapping automatic patch from the very same reference frame.
+    // Automatic patch from the very same reference frame, for when lock_ fails.
     // Shares the anchor, so swapping patches never changes detector coordinates.
     std::optional<FeatureLock> alternate_;
     double anchorDx_{0}, anchorDy_{0};

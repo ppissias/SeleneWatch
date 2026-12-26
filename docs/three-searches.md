@@ -6,6 +6,7 @@ Measured on 26 December 2026 with standard detection, [enhanced detection](match
 
 - **The faint search found by far the most,** in the simulation and in real clips of two nights, and it listed almost nothing false.
 - **Standard detection** finds everything that is bright enough. With a [measured K](noise-level.md) it gets much closer to the faint search, at the price of more clips.
+- **Turn on Stabilize detection.** Since [Feature-115](#a-steadier-picture) it holds on faint earthshine too, and all three searches follow the Moon with it.
 - **Enhanced detection added almost nothing** here: 4 of 1200 flashes in the simulation and none in the real clips. It also costs almost nothing.
 - **Bright and long flashes** were a weak point of the faint search. That is [corrected](#bright-and-long-flashes).
 
@@ -41,36 +42,38 @@ The faint search is shown as it is since [Feature-114](fainter-live-detection.md
 
 The same flashes were drawn into 65 clips of two nights and given to all searches: 5.5, 7 or 8.5 pixels wide, half on one frame and half fading over three, at least 60 pixels from the border of the picture. Only flashes on ground below the 30% limit count. Stabilization was on.
 
+The tables were measured again after [Feature-115](#a-steadier-picture).
+
 **80 mm, 13 December**, 355 flashes
 
 | Height in steps | 8 | 10 | 13 | 16 | 20 | 25 | 32 | 40 | 60 | All |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| K 12.9, 2 px, enhanced (used that night) | 0% | 0% | 0% | 0% | 0% | 3% | 38% | 100% | 100% | 31% |
-| Standard, K 6, 8 px | 0% | 0% | 2% | 15% | 74% | 97% | 100% | 100% | 100% | 56% |
-| Standard, measured K 3.5, 7 px | 9% | 43% | 96% | 100% | 100% | 100% | 100% | 100% | 100% | 85% |
+| K 12.9, 2 px, enhanced (used that night) | 0% | 0% | 0% | 0% | 0% | 0% | 21% | 94% | 100% | 28% |
+| Standard, K 6, 8 px | 0% | 0% | 0% | 11% | 72% | 100% | 100% | 100% | 100% | 56% |
+| Standard, measured K 3.5, 7 px | 9% | 38% | 92% | 100% | 100% | 100% | 100% | 100% | 100% | 84% |
 | Faint search | 97% | 100% | 98% | 100% | 100% | 100% | 100% | 100% | 100% | 99% |
 
-**8-inch, 16 December**, 528 flashes
+**8-inch, 16 December**, 526 flashes
 
 | Height in steps | 8 | 10 | 13 | 16 | 20 | 25 | 32 | 40 | 60 | All |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| K 12.9, 2 px, enhanced (used that night) | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 98% | 18% |
-| Standard, K 6, 8 px | 0% | 0% | 0% | 0% | 0% | 13% | 87% | 100% | 100% | 36% |
-| Standard, measured K 3.6, 6 px | 0% | 0% | 10% | 48% | 98% | 100% | 100% | 100% | 100% | 65% |
-| Faint search | 88% | 98% | 100% | 100% | 100% | 98% | 98% | 100% | 100% | 98% |
+| K 12.9, 2 px, enhanced (used that night) | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 67% | 100% | 24% |
+| Standard, K 6, 8 px | 0% | 0% | 0% | 2% | 38% | 98% | 100% | 100% | 100% | 51% |
+| Standard, measured K 3.6, 6 px | 2% | 39% | 87% | 100% | 100% | 100% | 100% | 100% | 100% | 85% |
+| Faint search | 79% | 98% | 100% | 100% | 100% | 98% | 98% | 100% | 100% | 98% |
 
-With enhanced detection on, the two standard rows stay exactly the same. The faint search was set to 7 pixels. With its normal 5.5 it found 99% and 98%.
+With enhanced detection on, the two standard rows stay exactly the same. The faint search was set to 7 pixels. With its normal 5.5 it found 99% and 97%.
 
 **In the same clips without drawn flashes**
 
 | | 80 mm, 3.9 minutes | 8-inch, 5.0 minutes |
 | --- | ---: | ---: |
-| K 12.9, 2 px, enhanced | 29 moments with a trigger | 33 |
-| Standard, K 6, 8 px | 21 | 13 |
-| Standard, measured K | 220 | 19 |
-| Faint search, 5.5 px | 1 | 0 |
+| K 12.9, 2 px, enhanced | 30 moments with a trigger | 37 |
+| Standard, K 6, 8 px | 20 | 16 |
+| Standard, measured K | 94 | 35 |
+| Faint search, 5.5 px | 0 | 0 |
 
-These clips were saved because something had triggered, so a quiet part of a night has fewer.
+These clips were saved because something had triggered, so a quiet part of a night has fewer. With the 8-inch nearly all of these moments, 15 of 16 and 33 of 35, are the very ones for which the clip was saved that night.
 
 ## Bright and long flashes
 
@@ -100,7 +103,7 @@ All 167 clips were searched with all three searches: K 3.5 with 7 px and K 3.6 w
 | Too sharp for light through the telescope, or irregular | 41 | 72 |
 | Looked at one by one: sensor hits, satellites, the flickering edge of the sunlit side, the border of the picture | 8 | 9 |
 
-This search was made just before a [correction of the stabilization](#a-correction-found-on-the-way). With it, 13 December has somewhat fewer triggers.
+This search was made before the two changes of the stabilization, [the correction](#a-correction-found-on-the-way) and [the larger box](#a-steadier-picture). With them, 13 December has fewer triggers.
 
 **Sharpness decides.** Satellites show how wide a point of light really was: 6.2 pixels across their trail with the 80 mm, about 7 with the 8-inch. Five bright spots of one frame, which had looked the most promising before, were about 1.5 to 2.3 pixels wide. Light from the Moon cannot be so much sharper than the rest of the picture. They were most likely sensor hits.
 
@@ -108,7 +111,7 @@ The clips are only the few seconds around each trigger of those nights. What did
 
 ## Stars beside the Moon
 
-In the tables above, the faint search has one find that was not a drawn flash. It lies at the dark edge of the Moon. A second look at it, and at the next best spots below the limit of 8, showed what they are: **faint stars.** Since Feature-114 the limit is 7 on calm ground, and in all 167 clips the search lists two of these stars by itself.
+In all 167 clips of the two nights, searched **without** stabilization, the faint search lists two spots that nobody has drawn. They lie at the dark edge of the Moon. A second look at them, and at the next best spots below the limit, showed what they are: **faint stars.** With **Stabilize detection** on, the search lists neither of them: it then follows the Moon, and the stars do not stay in place.
 
 ![Three stars reach the dark edge of the Moon and disappear behind it](images/stars-at-the-edge.png)
 
@@ -122,7 +125,7 @@ Standard detection with the measured K also triggered on the first star several 
 
 ## The margin around the bright area
 
-The faint search used to leave out at least 12 pixels around the bright area, whatever was set. Since [Feature-113](../implemented%20features.md#feature-113--the-faint-search-always-saves-clips-and-one-margin-for-all-three-checks) it takes the same **Margin around it** as the other two. All 167 clips without drawn flashes, limit 30%, 5.5 px:
+The faint search used to leave out at least 12 pixels around the bright area, whatever was set. Since [Feature-113](../implemented%20features.md#feature-113--the-faint-search-always-saves-clips-and-one-margin-for-all-three-checks) it takes the same **Margin around it** as the other two. All 167 clips without drawn flashes, limit 30%, 5.5 px, measured before Feature-115 and without stabilization:
 
 | Margin | 12 px | 8 px (at the start) | 4 px | none |
 | --- | ---: | ---: | ---: | ---: |
@@ -132,7 +135,7 @@ The two finds with 12 and 8 pixels are two of the stars above.
 
 ## A higher brightness limit
 
-Every third clip of 13 December, 2.5 minutes, moments with a trigger or a find:
+Every third clip of 13 December, 2.5 minutes, moments with a trigger or a find, measured before Feature-115:
 
 | **Ignore brighter than** | 15% | 30% | 40% | 60% |
 | --- | ---: | ---: | ---: | ---: |
@@ -155,7 +158,32 @@ It follows a patch of the picture, and it worked out the place between two pixel
 | 200 mm | 0.30 px | 0.12 px | 18 to 24 | 0 |
 | 250 mm | 0.05 px | 0.04 px | 0 | 0 |
 
-In the clips of 13 December without drawn flashes, standard detection with K 6 had 21 moments with a trigger instead of 28. The 8-inch clips of 16 December did not change. All tables on this page are with the correction, except the one of all clips and the times below. The simulated recording was searched without stabilization.
+In the clips of 13 December without drawn flashes, standard detection with K 6 had 21 moments with a trigger instead of 28. The 8-inch clips of 16 December did not change. All tables on this page are with the correction, except the one of all clips. The simulated recording was searched without stabilization.
+
+## A steadier picture
+
+The maintainer saw that the picture stands much stiller with a large lock box that includes the edge of the Moon. That is right, and since [Feature-115](../implemented%20features.md#feature-115--the-stabilization-uses-nearly-the-whole-picture-and-the-faint-search-follows-the-moon) the automatic stabilization takes nearly the whole picture, not one small patch.
+
+Movement that is left after the stabilization, on real clips, measured against a slow and thorough comparison of the whole pictures:
+
+| | No stabilization | Small patch, before | Nearly the whole picture |
+| --- | ---: | ---: | ---: |
+| 80 mm, 7 clips: typical (rms) | 0.8 px | 1.0 px | 0.5 px |
+| Jumps of more than 1 px | | 54 | 0 |
+| Frames without a hold | | 33 | 0 |
+| 8-inch, 14 clips: typical (rms) | 2.2 px | never held | 0.7 px |
+
+On the 8-inch the moving air stays: jumps of more than 1 pixel from one frame to the next were 424 instead of 488, in 3360 frames.
+
+**What it brings:**
+
+- **Standard detection on the 8-inch** found 51% of the drawn flashes instead of 36%, and 85% instead of 65% with the measured K. On this faint earthshine the small patch had never held.
+- **On the 80 mm** it found as many as before, and with the measured K there were 94 moments with a trigger instead of 220.
+- **The faint search follows the Moon too.** Before, it did not use the stabilization at all. In real clips made to drift by 0.03 to 1 pixel a frame, it had 170 false finds in 120 runs without following, and none with it. It found 116 of 120 drawn flashes instead of 112.
+
+**When the Moon stands still, the faint search gains nothing:** 268 and 541 drawn flashes with stabilization, 269 and 544 without. It is the drift that it needs help with.
+
+**Several points instead of one box.** This was tried: the picture divided into fields, each measured by itself and weighted by its detail. In a first test on pictures with known motion the error was 0.24 instead of 0.18 px with the 80 mm, and 0.64 instead of 0.52 px with the 8-inch, and it took at least twice as long. Faint fields have too little detail of their own. One large box uses the detail of all of them at once.
 
 ## What the searches cost
 
@@ -163,14 +191,14 @@ Mean time for one frame on one laptop (AMD Ryzen 9 9955HX, 16 cores), stabilizat
 
 | | 1280 x 960 | 2560 x 1920 |
 | --- | ---: | ---: |
-| Stabilization | 0.7 to 4.5 ms | 0.7 ms |
+| Stabilization, since Feature-115 | 0.8 ms | not measured |
 | Standard detection | 7 to 10 ms | 36 ms |
 | Enhanced detection, in addition | 0 to 1.5 ms | less than 1 ms |
 | Faint search, on its own thread | 6 ms | 25 ms |
 
-The large picture was put together from four copies of a small one, so its stabilization time is only a rough guide.
+The large picture was put together from four copies of a small one.
 
-**Frames a second.** The whole program, reading a quiet recording of 1280 x 960 pixels from the disk:
+**Frames a second.** The whole program, reading a quiet recording of 1280 x 960 pixels from the disk, measured before Feature-115:
 
 | | Frames a second |
 | --- | ---: |
@@ -185,7 +213,7 @@ So all three together keep up with 30 frames a second with room to spare, and wi
 
 First conclusions from two nights and one simulation, not rules:
 
-1. **Use the faint search.** It finds the most, costs little and adds almost no false finds. Since Feature-112 it is on from the start.
+1. **Use the faint search, with Stabilize detection on.** It finds the most, costs little and adds almost no false finds. Since Feature-112 it is on from the start. The stabilization is not: switch it on yourself.
 2. **Keep standard detection.** It saves the clip and tells your group at once. The faint search decides a second later. It saves clips too, but tells nobody.
 3. **Enhanced detection is for very sharp pictures,** with a point of light of 2 or 3 pixels. It costs so little that it can stay.
 

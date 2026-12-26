@@ -81,7 +81,7 @@ QJsonObject ScenarioTelescope::toJson() const
         {"min_pixels", minPixels}, {"enhanced_flashes", enhancedFlashes}, {"role", role}, {"testing_tools", testingTools},
         {"seed", static_cast<int>(seed)}, {"fps", fps}, {"flash_fwhm_px", flashFwhmPx}, {"recording", recording},
         {"arcsec_per_pixel", arcsecPerPixel}, {"lon0_deg", lon0Deg}, {"lat0_deg", lat0Deg}, {"known_within_km", knownWithinKm},
-        {"lock_box", QJsonArray{lockBox.x(), lockBox.y(), lockBox.width(), lockBox.height()}}};
+        {"lock_box", QJsonArray{lockBox.x(), lockBox.y(), lockBox.width(), lockBox.height()}}, {"mask", mask}};
 }
 
 ScenarioTelescope ScenarioTelescope::fromJson(const QJsonObject& json)
@@ -114,6 +114,7 @@ ScenarioTelescope ScenarioTelescope::fromJson(const QJsonObject& json)
     t.knownWithinKm = json["known_within_km"].toDouble();
     const QJsonArray box = json["lock_box"].toArray();
     t.lockBox = QRect(box[0].toInt(), box[1].toInt(), box[2].toInt(), box[3].toInt());
+    t.mask = json["mask"].toString();
     return t;
 }
 
