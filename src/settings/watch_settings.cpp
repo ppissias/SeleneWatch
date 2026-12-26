@@ -41,7 +41,6 @@ QString followKey(Watch watch) { return watchGroup(followerOwner(watch)) + "foll
 QString longestExposureKey(Watch watch) { return watchGroup(watch) + "autotune/longestExposureMs"; }
 const QString kTimelapseKey = QStringLiteral("skySlow/timelapse/");
 const QString kFaintSearchKey = QStringLiteral("moon/faintSearch");
-const QString kFaintClipsKey = QStringLiteral("moon/faintClips");
 
 } // namespace
 
@@ -263,17 +262,14 @@ void saveWatchTimelapse(const WatchTimelapse& timelapse)
     saved.setValue(kTimelapseKey + "intervalSeconds", timelapse.intervalSeconds);
 }
 
-FaintSearchChoice savedFaintSearch()
+bool savedFaintSearch()
 {
-    const QSettings saved;
-    return {saved.value(kFaintSearchKey, true).toBool(), saved.value(kFaintClipsKey, false).toBool()};
+    return QSettings().value(kFaintSearchKey, true).toBool();
 }
 
-void saveFaintSearch(const FaintSearchChoice& choice)
+void saveFaintSearch(bool on)
 {
-    QSettings saved;
-    saved.setValue(kFaintSearchKey, choice.on);
-    saved.setValue(kFaintClipsKey, choice.saveClips);
+    QSettings().setValue(kFaintSearchKey, on);
 }
 
 double savedLongestExposureMs(Watch watch)

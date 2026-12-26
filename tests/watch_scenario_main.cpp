@@ -487,9 +487,9 @@ int play(const std::function<ScenarioPlan(qint64 first)>& night, bool withVisito
 }
 
 // Step 2. A bright flash that all three stations detect, and a faint one that
-// only Volos detects, whose position comes more than ten seconds later. Volos
-// also saves a clip for what its faint search finds (Feature-104): one is open
-// when the bright flash comes, and one stands alone. The group hears of neither.
+// only Volos detects, whose position comes more than ten seconds later. Every
+// station saves a clip for what its faint search finds. At Volos one is open when
+// the bright flash comes, and one stands alone. The group hears of neither.
 int watchWithThreeStations(const QString& folder)
 {
     const QList<ScenarioTelescope> telescopes{
@@ -499,7 +499,7 @@ int watchWithThreeStations(const QString& folder)
             .rotationDeg = 8, .centreX = 1400, .centreY = 525, .noise = 1.3, .seed = 21},
         {.name = "Volos-200", .site = "volos", .apertureMm = 200, .moonRadiusPx = 380, .rotationDeg = -20,
             .centreX = 300, .centreY = 250, .noise = 1.5, .locksCoordinates = false, .threshold = 14, .postSeconds = 12,
-            .faintClips = true, .seed = 22},
+            .seed = 22},
         {.name = "Crete-100", .site = "crete", .apertureMm = 100, .moonRadiusPx = 300, .rotationDeg = 0,
             .centreX = 310, .centreY = 240, .noise = 1.5, .threshold = 10, .seed = 23},
     };

@@ -302,7 +302,9 @@ void MoonReportTest::theNightlyReportTellsOfTheMoon()
     // Too short for a change; no place; the Moon not up; another target.
     const QString brief = report(atGreenwich, "2024-02-25T20:06:00.000Z");
     QVERIFY(brief.contains("too short for a change") && !brief.contains(">Change<"));
-    const QString placeless = report("latitude_deg=not entered longitude_deg=not entered", later);
+    const QString placeless = report("latitude_deg=not entered longitude_deg=not entered aperture_mm=not entered "
+        "focal_length_mm=not entered pixel_size_um=not entered", later);
+    QVERIFY(placeless.contains("Camera &amp; optics") && !placeless.contains(">not mm") && !placeless.contains("f=not") && !placeless.contains("not µm"));
     QVERIFY(placeless.contains("Not calculated: the latitude and longitude") && !placeless.contains("Distance from the site"));
     const QString south = report("latitude_deg=-31.27330 longitude_deg=149.06610", later);
     QVERIFY(south.contains("Distance from the site")); // it set during the watch

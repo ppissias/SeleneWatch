@@ -49,8 +49,6 @@ struct ScenarioTelescope
     double postSeconds{3};
     QString role{"recover"}; // Or "compare".
     bool testingTools{false}; // Needed for Inject blip.
-    // Feature-104: also lists possible faint flashes and saves a clip of each.
-    bool faintClips{false};
     unsigned seed{1};
     double fps{25.0};
     double flashFwhmPx{3.0};

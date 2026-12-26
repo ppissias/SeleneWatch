@@ -1527,16 +1527,10 @@ void UiTest::theFaintSearchWritesItsListWhileMonitoring()
     QVERIFY(!faint->isVisibleTo(panel));
     chooseWatch(window, Watch::MoonFlashes);
     QVERIFY(faint->isVisibleTo(panel) && faint->isChecked());
-    // Feature-104: a clip of each needs the search, and starts off.
-    auto* clips = panel->findChild<QCheckBox*>("faintClips");
-    QVERIFY(clips && clips->isVisibleTo(panel) && !clips->isChecked() && clips->isEnabled());
     faint->setChecked(false);
-    QVERIFY(!clips->isEnabled() && !QSettings().value("moon/faintSearch", true).toBool());
+    QVERIFY(!QSettings().value("moon/faintSearch", true).toBool());
     faint->setChecked(true);
     QVERIFY(QSettings().value("moon/faintSearch").toBool());
-    QVERIFY(clips->isEnabled() && !clips->isChecked());
-    clips->setChecked(true);
-    QVERIFY(QSettings().value("moon/faintClips").toBool());
 
     window.findChild<QPushButton*>("startButton")->click();
     auto* monitoring = window.findChild<QPushButton*>("monitoringButton");
@@ -1544,10 +1538,10 @@ void UiTest::theFaintSearchWritesItsListWhileMonitoring()
     monitoring->click();
     auto* mode = window.findChild<QLabel*>("captureModeLabel");
     // Set before Monitoring starts.
-    QTRY_VERIFY_WITH_TIMEOUT(mode->text().contains("MONITORING") && !faint->isEnabled() && !clips->isEnabled(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(mode->text().contains("MONITORING") && !faint->isEnabled(), 5000);
     QTest::qWait(2500);
     monitoring->click();
-    QTRY_VERIFY_WITH_TIMEOUT(!mode->text().contains("MONITORING") && faint->isEnabled() && clips->isEnabled(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!mode->text().contains("MONITORING") && faint->isEnabled(), 5000);
     window.findChild<QPushButton*>("stopButton")->click();
 
     const QString watch = latestWatch(eventsFolder(directory.path(), Target::Moon));
@@ -1900,7 +1894,7 @@ void UiTest::darkeningIsForTheMoonOnly()
     panel.resize(420, 1600);
     panel.show();
     const std::vector<int> order{top("standardCheckText"), top("detectionSigma"), top("detectionMinPixels"), top("stabilizeDetection"),
-        top("enhancedFlashes"), top("faintSearch"), top("faintClips"), top("detectionIgnoreAbove")};
+        top("enhancedFlashes"), top("faintSearch"), top("detectionIgnoreAbove"), top("detectionIgnoreMargin")};
     QVERIFY(order.front() >= 0 && std::is_sorted(order.begin(), order.end(), std::less_equal<>()));
     if (!advToggle->isChecked()) advToggle->click();
 

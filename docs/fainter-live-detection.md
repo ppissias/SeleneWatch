@@ -138,6 +138,6 @@ Four causes, and what changed:
 
 **Four public recordings of real flashes** were searched with widths of 3.6, 5.5 and 7 px and without a brightness limit. All four flashes are listed with each width: NASA's of 17 March 2013, two of the NELIOTA project, and a possible impact of 1 February 2017 from Japan. Before, one of the NELIOTA flashes was never listed, and NASA's only with a width that was too large.
 
-**The brightness limit.** With **Ignore brighter than** switched off, this search quietly used 15%. Now off means off here too. In the 167 clips without drawn flashes it then listed 6 possible flashes instead of 1.
+**The brightness limit.** With **Ignore brighter than** switched off, this search quietly used 15%. Now off means off here too. In the 167 clips without drawn flashes it then listed 6 possible flashes instead of 1. That one was later seen to be a [star at the edge of the Moon](three-searches.md#stars-beside-the-moon).
 
 **What this does not show.** The false finds of a whole night. And the four real flashes are bright: they say nothing about the faintest that can be found.

@@ -914,18 +914,14 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     faintColumn->setContentsMargins(0, 8, 0, 0);
     faintSearch_ = new QCheckBox("Faint search (experimental)", faintCheck_);
     faintSearch_->setObjectName("faintSearch");
-    faintSearch_->setToolTip("While Monitoring, searches the whole picture for spots with the shape of a point of light, also those "
-        "too faint for the detection above, and lists them in the nightly report. They are not sent to a group. "
-        "For mono cameras. Set before Monitoring starts.");
+    faintSearch_->setToolTip(QString("While Monitoring, searches the whole picture for spots with the shape of a point of light, also those "
+        "too faint for the detection above. It lists them in the nightly report and saves a clip of each at a new place, "
+        "at most %1 in one watch, with the times and the disk reserve of Capture & storage. They are not sent to a group. "
+        "For mono cameras. Set before Monitoring starts.").arg(FaintFlashWatch::kMostClips));
     faintColumn->addWidget(faintSearch_);
     faintColumn->addWidget(explained({}, "Finds the faintest flashes: it adds up the light of a whole spot and does not use K. It "
-        "decides about a second later and lists its finds in the report. It uses the width from Measure \u2192 Seeing, otherwise 5.5 px.",
+        "decides about a second later, saves a clip and lists its finds in the report. It uses the width from Measure \u2192 Seeing, otherwise 5.5 px.",
         faintCheck_));
-    faintClips_ = new QCheckBox("Also save a clip of each (experimental)", faintCheck_);
-    faintClips_->setObjectName("faintClips");
-    faintClips_->setToolTip(QString("Also save a clip of the whole picture for each possible faint flash that has none yet, at most %1 "
-        "in one watch. A clip can take several hundred MB. Set before Monitoring starts.").arg(FaintFlashWatch::kMostClips));
-    faintColumn->addWidget(faintClips_);
     layout->addWidget(faintCheck_, 14, 0, 1, 2);
     for (QCheckBox* title : {enhancedFlashes_, faintSearch_})
     {
@@ -933,18 +929,12 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
         bold.setBold(true);
         title->setFont(bold);
     }
-    for (QCheckBox* box : {faintSearch_, faintClips_})
-        connect(box, &QCheckBox::toggled, this, [this] {
-            updateFaintSearch();
-            if (!updating_) emit faintSearchChanged();
-        });
-    updateFaintSearch();
+    connect(faintSearch_, &QCheckBox::toggled, this, [this] { if (!updating_) emit faintSearchChanged(); });
 
     // Feature-31: the flashes' ceiling. The sunlit side cannot show a flash.
     flashControls_ = new QWidget(essentialGrid);
     auto* flashForm = new QFormLayout(flashControls_);
     flashForm->setContentsMargins(0, 8, 0, 0);
-    flashForm->setRowWrapPolicy(QFormLayout::WrapLongRows); // On a narrow panel.
     flashForm->addRow(explained("For all three", "A flash that several checks find is saved once. None of them looks at the masked part "
         "of the picture, or at ground that is too bright:", flashControls_));
     auto* ignoreRow = new QHBoxLayout();
@@ -961,7 +951,7 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     ignoreMargin_ = new QSpinBox(flashControls_);
     ignoreMargin_->setObjectName("detectionIgnoreMargin");
     ignoreMargin_->setRange(0, DetectionSettings::kMaxIgnoreMarginPixels);
-    ignoreMargin_->setPrefix("+ "); ignoreMargin_->setSuffix(" px"); ignoreMargin_->setSpecialValueText("No margin");
+    ignoreMargin_->setSuffix(" px"); ignoreMargin_->setSpecialValueText("No margin");
     ignoreMargin_->setToolTip("Also leave out this many pixels around the area Ignore brighter than leaves out: "
         "the glare edge along the sunlit limb and the horns, where seeing makes false triggers. "
         "It follows the Moon. Drawn mask shapes are not grown. See it with Show mask.");
@@ -970,9 +960,9 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     showExcludedMask_->setToolTip("Shades pixels excluded by Ignore brighter than in red hatch directly on the preview. "
         "Clear pixels are actively watched. Available when Ignore brighter than is enabled. Display only.");
     ignoreRow->addWidget(ignoreAbove_, 1);
-    ignoreRow->addWidget(ignoreMargin_, 1);
     ignoreRow->addWidget(showExcludedMask_);
     flashForm->addRow("Ignore brighter than", ignoreRow);
+    flashForm->addRow("Margin around it", ignoreMargin_);
     layout->addWidget(flashControls_, 15, 0, 1, 2);
 
     // Collapsible Advanced detection section (persists open/closed state).
@@ -1417,31 +1407,19 @@ void DetectionPanel::setWatchTimelapseEditable(bool editable)
     timelapseInterval_->setEnabled(editable);
 }
 
-FaintSearchChoice DetectionPanel::faintSearch() const
-{
-    return {faintSearch_->isChecked(), faintClips_->isChecked()};
-}
+bool DetectionPanel::faintSearch() const { return faintSearch_->isChecked(); }
 
-void DetectionPanel::setFaintSearch(const FaintSearchChoice& choice)
+void DetectionPanel::setFaintSearch(bool on)
 {
     const bool updating = updating_;
     updating_ = true;
-    faintSearch_->setChecked(choice.on);
-    faintClips_->setChecked(choice.saveClips);
+    faintSearch_->setChecked(on);
     updating_ = updating;
 }
 
 void DetectionPanel::setFaintSearchEditable(bool editable)
 {
-    faintSearchEditable_ = editable;
-    updateFaintSearch();
-}
-
-// The clips are of the search's finds, so they need the search.
-void DetectionPanel::updateFaintSearch()
-{
-    faintSearch_->setEnabled(faintSearchEditable_);
-    faintClips_->setEnabled(faintSearchEditable_ && faintSearch_->isChecked());
+    faintSearch_->setEnabled(editable);
 }
 
 void DetectionPanel::showFollow(const QString& text)

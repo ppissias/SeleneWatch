@@ -83,6 +83,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-110 — The width of a point of light from the earthlit limb](#feature-110--the-width-of-a-point-of-light-from-the-earthlit-limb)
 - [Feature-111 — The stabilization no longer jumps at a slanted edge](#feature-111--the-stabilization-no-longer-jumps-at-a-slanted-edge)
 - [Feature-112 — Three checks side by side, and one recording for each flash](#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash)
+- [Feature-113 — The faint search always saves clips, and one margin for all three checks](#feature-113--the-faint-search-always-saves-clips-and-one-margin-for-all-three-checks)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7607,3 +7608,37 @@ Not checked: a real mount guided with the new calculation.
 Not checked: a whole night, a live camera, and how many false finds the list then has.
 
 **One limit seen again in the group watches.** Their flashes are 3 pixels wide, and the stations had not measured a width. The faint search then takes even bright ones for sensor hits, as described under [Possible faint flashes](FLASH_DETECTION.md#possible-faint-flashes). Standard detection finds them.
+
+## Feature-113 — The faint search always saves clips, and one margin for all three checks
+
+**Status: built, 26 December 2026.** The maintainer asked for it after reading what Feature-112 had left as options: clips should be saved whenever the faint search is on, by the settings that are there already, and the area that is not watched should be set in one place, visibly.
+
+### What was decided
+
+- **With the faint search on, clips are saved.** There is no second box for it any more. **Also save a clip of each (experimental)** is gone from the **Flashes** panel, and its saved setting is no longer read.
+- **The clip follows the settings of all clips:** **Pre-event history**, **Quiet tail**, **Maximum after trigger** and the **Disk reserve**, in **Settings → Capture & storage…**.
+- **Ignore brighter than and its margin apply to all three checks exactly as they are set.** **Off** switches the limit off for all three.
+- **Kept from Feature-104:** at most 30 such clips in one watch, and only the first find at one place gets a clip. A find without a clip has its entry, its picture and the small file. The group hears nothing of these finds.
+
+### What changed
+
+- **The panel.** The margin had stood beside **Ignore brighter than** as *+ 8 px*, without a name. It now has its own row, **Margin around it**, from **No margin** to 30 pixels.
+- **The faint search and the margin.** It had always left out at least 12 pixels, whatever was set. Now it takes the margin as it is set, 8 pixels at the start. It works on pictures of half the size, so an odd number is rounded up to the next even one.
+- **The batch scan and the command line.** `--faint-search` saves a clip of each find at a new place, like the live watch. When the videos of the clips are not saved (Feature-106), the evidence is written without the video, and the small file is kept.
+- **The records.** `faint.txt` names the limit, the margin and the largest number of clips at its head. `session.txt` has `most_clips=30` in the line `faint_search_start`. The reason `off` for a find without a clip no longer exists.
+- **One clip in a group watch as well.** A partner reports a flash, and this station searches its own frames at that place and time (Feature-93). When its faint search had found the same flash, there were two clips of it. Now the clip of the search serves the event of the group too: the watch's list and the group's page lead to it, and `session.txt` has a line `group_check … saved_in_clip_of_faint_search=…` with the strength that the check measured. When the group's clip comes first, as it can with a slow camera, the find leads to that one. The same flash means the same place within 12 pixels and the same moment within half a second.
+- **A fault in the report,** found on the way: when no telescope was entered, **Setup & configuration** showed *not mm · f=not mm* and *not µm*. These lines are now left out, also for watches that were saved before.
+
+### What was measured
+
+- **The margin.** All 167 clips of the two nights without drawn flashes, limit 30%: 1 possible flash with 12 pixels, 1 with 8, 2 with 4, and 4 without a margin.
+- **That one find is a star.** It stands at the dark edge of the Moon. Three more spots, below the limit of 8, belong to two other stars. The Moon covered all three stars, one of them during a clip. The numbers of false finds in Feature-108, Feature-110 and Feature-112 count this star as one. See [Stars beside the Moon](docs/three-searches.md#stars-beside-the-moon).
+- **The seven flashes of the simulated recording that the faint search does not list:** five are the faintest of all, 10 or 11 steps high, with scores below 8. Two are 1 and 2 pixels inside the edge of the Moon, where the moving air flickers. See [three-searches.md](docs/three-searches.md#a-simulated-recording).
+- **The simulated recording with 1200 flashes was searched again with Ignore brighter than switched off,** because it has no sunlit side: standard detection 1104, with the measured K 1118, with enhanced detection 1108, faint search 1193, all three together 1194, and no find that is not a flash. These are the numbers that the limit of 40% had given.
+
+### What was checked for Feature-113
+
+- All 50 test suites, the desktop test, and the group watches: three stations (0 of 248 checks failed), seven stations (0 of 1146), the night on which much goes wrong (0 of 1035), real recordings (0 of 215) and the Python client (0 of 44).
+- The two clips of one flash were found by the troubled night. A new test in `faint_flashes` covers both orders: the group asks while the clip of the search is open, when it is already on the disk, and before the search has decided. In the group watches that ran after the change, the faint search did not happen to find a flash that the group asked about, so there only the test covers it.
+- The pictures of the **Flashes** panel and of **Batch scan recordings** in the manual were taken again.
+- **Not checked:** a real night, and a real group watch in which a partner reports a flash that the faint search has found.

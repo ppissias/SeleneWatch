@@ -334,11 +334,11 @@ QWidget* BatchScanDialog::detectionPage()
     flashScore_->setToolTip("Lower scores admit more small spots and may add false triggers. K still applies.");
     connect(enhanced_, &QCheckBox::toggled, flashScore_, &QWidget::setEnabled);
     faintSearch_ = check("Faint search (experimental)", true);
-    explained("Finds the faintest flashes: it adds up the light of a whole spot and does not use K. It lists its finds in the "
-        "evidence report.");
+    explained("Finds the faintest flashes: it adds up the light of a whole spot and does not use K. It saves a clip "
+        "of each and lists its finds in the evidence report.");
     faintSearch_->setObjectName("batchFaintSearch");
     faintSearch_->setToolTip("Also search the whole picture for spots too faint for the detection above, and list them in the "
-        "evidence report with small pictures. Most are noise until a second telescope confirms one. Needs a mono "
+        "evidence report with small pictures. A find at a new place gets a clip, as on the Output tab. Most are noise until a second telescope confirms one. Needs a mono "
         "recording and Save clips and evidence on the Output tab.");
     pointWidth_ = number(form, "Width of a point of light", 0, 50);
     pointWidth_->setObjectName("batchPointWidth");

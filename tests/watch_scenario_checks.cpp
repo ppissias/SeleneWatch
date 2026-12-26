@@ -132,6 +132,27 @@ bool keepsClip(Answer answer)
         || answer == Answer::ReportsTooLate || answer == Answer::KeepsAlone;
 }
 
+// The time of a clip's first trigger, which names its folder.
+QDateTime clipTime(const QString& clip)
+{
+    QDateTime time = QDateTime::fromString(QFileInfo(clip).absoluteDir().dirName().left(19), "yyyyMMdd-HHmmss-zzz");
+    time.setTimeZone(QTimeZone::UTC);
+    return time;
+}
+
+// Only the faint search asked for this clip.
+bool onlyFaintSearch(const QString& clip)
+{
+    return readFile(QFileInfo(clip).absolutePath() + "/event.txt").contains("\ngroup: faint ");
+}
+
+// The drawn flashes are 3 px wide. The faint search expects 5.5 px and takes
+// most of them for sensor hits, but not all: that depends on the noise.
+bool faintSearchMayFind(const PlannedFlash& planned, const ScenarioTelescope& telescope)
+{
+    return visibility(planned.flash, telescope) == FlashVisibility::FoundWhenTold;
+}
+
 class Checker
 {
 public:
@@ -383,7 +404,12 @@ private:
             say(outOfOrder == 0, "The frames of a clip are complete and in order", QString("%1: %2 breaks").arg(name).arg(outOfOrder));
             say(wrongTime == 0, "The frames keep their times", QString("%1: %2 frames").arg(name).arg(wrongTime));
             say(!flashFrames.isEmpty(), "Every clip shows a drawn flash", name);
-            for (auto it = flashFrames.cbegin(); it != flashFrames.cend(); ++it) clipsOf[it.key()].append(clip);
+            // A clip that the faint search began for one flash can also show the one just before it.
+            const bool forOne = onlyFaintSearch(clip);
+            const qint64 begun = clipTime(clip).toMSecsSinceEpoch();
+            for (const auto& planned : plan_.flashes)
+                if (flashFrames.contains(planned.flash.id) && (!forOne || std::abs(planned.flash.utcMs - begun) < 1000))
+                    clipsOf[planned.flash.id].append(clip);
             for (const auto& planned : plan_.flashes)
                 if (flashFrames.contains(planned.flash.id))
                     fact(flashFrames[planned.flash.id] == planned.flash.frames, telescope.name, planned.flash.id,
@@ -391,8 +417,7 @@ private:
         }
 
         // Feature-112: a flash is recorded once.
-        if (telescope.faintClips)
-            say(small.isEmpty(), "No small recording beside the clips", QString("%1 found").arg(small.size()));
+        say(small.isEmpty(), "No small recording beside the clips", QString("%1 found").arg(small.size()));
 
         const int wantedTestClips = plan_.blipStation == telescope.name ? 1 : 0;
         say(testClips == wantedTestClips, wantedTestClips ? "The test flash has a clip" : "No clip of a test flash",
@@ -416,7 +441,9 @@ private:
             };
             const bool keeps = keepsClip(wanted) || wanted == Answer::FaintSearchOnly;
             const QStringList saved = clipsOf.value(planned.flash.id);
-            about(saved.size() == (keeps ? 1 : 0), keeps ? "One clip" : "No clip", QString("%1 clips").arg(saved.size()));
+            const bool byChance = !keeps && faintSearchMayFind(planned, telescope) && saved.size() == 1 && onlyFaintSearch(saved[0]);
+            about(saved.size() == (keeps ? 1 : 0) || byChance, keeps ? "One clip" : "No clip, or only one of its faint search",
+                QString("%1 clips").arg(saved.size()));
             if (wanted == Answer::FaintSearchOnly && !saved.isEmpty())
             {
                 const QString note = QString::fromUtf8(readFile(QFileInfo(saved[0]).absolutePath() + "/event.txt"));
@@ -480,17 +507,24 @@ private:
             [&](const auto& f) { return beforeItsStart(f, telescope) && keepsClip(answer(f, telescope)); });
         const auto afterRemoval = std::count_if(plan_.flashes.begin(), plan_.flashes.end(),
             [&](const auto& f) { return answer(f, telescope) == Answer::KeepsAlone; });
-        // The group's window does not hear of a clip that only the faint search asked for.
-        const auto faintOnly = std::count_if(clips.begin(), clips.end(), [](const QString& clip) {
-            return readFile(QFileInfo(clip).absolutePath() + "/event.txt").contains("\ngroup: faint ");
+        // The group's window does not hear of a clip that only the faint search
+        // asked for, unless the group asked about that flash (Feature-113).
+        QByteArray records;
+        for (const QString& record : files(home + "/output", {"session.txt"})) records += readFile(record);
+        const auto unheard = std::count_if(clips.begin(), clips.end(), [&](const QString& clip) {
+            return onlyFaintSearch(clip) && !records.contains(" saved_in_clip_of_faint_search="
+                + clipTime(clip).toString("yyyy-MM-ddTHH:mm:ss.zzzZ").toLatin1());
         });
         const auto alone = std::count_if(plan_.flashes.begin(), plan_.flashes.end(), [&](const auto& f) {
             return answer(f, telescope) == Answer::FaintSearchOnly && std::none_of(plan_.flashes.begin(), plan_.flashes.end(), [&](const auto& other) {
                 return answer(other, telescope) == Answer::Reports && std::abs(other.flash.utcMs - f.flash.utcMs) < 4000;
             });
         });
-        say(faintOnly == alone, QString("%1 clips that only the faint search asked for").arg(alone), QString("%1 clips").arg(faintOnly));
-        myStation(telescope, static_cast<int>(clips.size() - faintOnly - earlier - afterRemoval));
+        const auto byChance = std::count_if(plan_.flashes.begin(), plan_.flashes.end(),
+            [&](const auto& f) { return answer(f, telescope) == Answer::Silent && faintSearchMayFind(f, telescope); });
+        say(unheard >= alone && unheard <= alone + byChance, QString("%1 clips that only the faint search asked for, and at most %2 more")
+            .arg(alone).arg(byChance), QString("%1 clips").arg(unheard));
+        myStation(telescope, static_cast<int>(clips.size() - unheard - earlier - afterRemoval));
         // Also what a killed program wrote.
         QStringList unreadable;
         for (const QString& path : files(home + "/output", {"*.jsonl"}))
@@ -683,7 +717,8 @@ std::optional<Answer> ScenarioPlan::answer(const PlannedFlash& planned, const Sc
             return telescope.locksCoordinates ? std::nullopt : std::optional(Answer::CancelsNotice);
         return closing && !telescope.locksCoordinates ? Answer::ReportsTooLate : Answer::Reports;
     }
-    if (planned.tier.isEmpty() && telescope.faintClips && seen == FlashVisibility::FoundWhenTold) return Answer::FaintSearchOnly;
+    // The faint search takes what is much narrower than its 5.5 px for a sensor hit.
+    if (planned.tier.isEmpty() && seen == FlashVisibility::FoundWhenTold && planned.flash.widthIn(telescope) > 4) return Answer::FaintSearchOnly;
     if (planned.tier.isEmpty() || !telescope.locksCoordinates || telescope.role == "compare") return Answer::Silent;
     if (closing) return std::nullopt; // Its check may or may not be in time.
     switch (seen)

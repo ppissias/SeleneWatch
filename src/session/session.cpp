@@ -131,7 +131,7 @@ Session::Session(QObject* context, QString outputRoot, Notifications notificatio
     capture_.setDetectorWarmupEnabled(true);
     writer_.setFlashSolveFinished(notifications_.flashSolveFinished);
     writer_.setClipWritten([this](const ClipWriteResult& result) {
-        if (result.clipNumber) faintWatch_.clipWritten(result.clipNumber, result.hasFrames);
+        clipWritten(result);
     });
     collabHolds_.configure(outputRoot_, collabCacheBudgetBytes_, captureSettings_.diskReserveBytes);
 }
@@ -198,8 +198,82 @@ bool Session::promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLuna
     // report, so the clip comes before the report or is refused.
     std::lock_guard lock(lastWatchMutex_);
     if (activeWatchFolder_.isEmpty()) return false;
+    if (useFaintClip(clip)) return true;
+    if (!clip.triggers.empty())
+    {
+        // Far above the numbers of the station's own clips.
+        constexpr uint64_t firstNumber = uint64_t{1} << 63;
+        const ClipTrigger& found = clip.triggers.front();
+        std::lock_guard placeLock(requestMutex_);
+        const uint64_t number = firstNumber + groupClips_.size();
+        groupClips_.push_back({{activeWatchFolder_, found.triggerTime, found.peakX, found.peakY},
+            faintClipAnswer(FaintClipAnswer::Result::Held, found, number), QString::fromStdString(clip.collabEventId)});
+        faintWatch_.clipClosed(clip, number);
+    }
     writer_.submit(std::move(clip), std::move(lockedSolve));
     return true;
+}
+
+bool Session::FlashPlace::sameAs(const FlashPlace& other) const
+{
+    constexpr int beside = 12;
+    return watch == other.watch && std::chrono::abs(time - other.time) <= kFlashMomentGap && std::abs(x - other.x) <= beside && std::abs(y - other.y) <= beside;
+}
+
+bool Session::useFaintClip(const EventClip& recovered)
+{
+    if (recovered.triggers.empty()) return false;
+    const ClipTrigger& found = recovered.triggers.front();
+    const FlashPlace flash{activeWatchFolder_, found.triggerTime, found.peakX, found.peakY};
+    std::lock_guard lock(requestMutex_);
+    const auto clip = std::find_if(faintClips_.begin(), faintClips_.end(), [&](const FaintClip& c) { return c.flash.sameAs(flash); });
+    // One that could not be saved serves nobody.
+    if (clip == faintClips_.end() || (clip->written && clip->written->folder.isEmpty())) return false;
+    writer_.logRecord(QString("%1 group_check %2 peak_sigma=%3 saved_in_clip_of_faint_search=%4\n")
+        .arg(utcText(std::chrono::system_clock::now()), QString::fromStdString(recovered.collabOrigin))
+        .arg(found.peakSigma, 0, 'f', 1).arg(utcText(clip->clip.clipTime)), activeWatchFolder_, "session.txt");
+    clip->groupEvents.append(QString::fromStdString(recovered.collabEventId));
+    if (clip->written)
+    {
+        ClipWriteResult result = *clip->written;
+        result.collabEventId = clip->groupEvents.takeLast();
+        if (auto finished = notifications_.groupClipFinished) post([finished, result] { finished(result); });
+    }
+    return true;
+}
+
+FaintClipAnswer Session::clipOfGroup(const FaintFind& find)
+{
+    std::lock_guard lock(requestMutex_);
+    for (const GroupClip& clip : groupClips_)
+        if (!clip.lost && clip.flash.sameAs({watchFolder_, find.timestamp, find.x, find.y})) return clip.clip;
+    return {};
+}
+
+// Writer thread.
+void Session::clipWritten(const ClipWriteResult& written)
+{
+    std::lock_guard lock(requestMutex_);
+    if (written.clipNumber == 0)
+    {
+        for (GroupClip& clip : groupClips_)
+            if (!written.collabEventId.isEmpty() && clip.event == written.collabEventId)
+            {
+                clip.lost = written.folder.isEmpty();
+                faintWatch_.clipWritten(clip.clip.clip, written.hasFrames);
+            }
+        return;
+    }
+    faintWatch_.clipWritten(written.clipNumber, written.hasFrames);
+    const auto clip = std::find_if(faintClips_.begin(), faintClips_.end(), [&](const FaintClip& c) { return c.clip.clip == written.clipNumber; });
+    if (clip == faintClips_.end()) return;
+    clip->written = written;
+    for (const QString& event : std::exchange(clip->groupEvents, {}))
+    {
+        ClipWriteResult result = written;
+        result.collabEventId = event;
+        if (auto finished = notifications_.groupClipFinished) post([finished, result] { finished(result); });
+    }
 }
 
 CollabHoldStoreStatus Session::collabHoldStatus() const
@@ -280,7 +354,6 @@ void Session::openWatch(QString preparedFolder)
     Watch watch;
     double timelapseSeconds = 0;
     std::optional<FaintSearchSettings> faintSearch;
-    bool faintClips = false;
     DetectionSettings initialDetection;
     QString pendingAutoTune;
     {
@@ -290,7 +363,6 @@ void Session::openWatch(QString preparedFolder)
         if (faintSearch_ && watch_ == Watch::MoonFlashes)
         {
             faintSearch.emplace();
-            faintClips = faintClips_;
             if (pointWidth_.known()) faintSearch->pointWidthPixels = pointWidth_.fwhmPixels;
             faintSearch->ignoreAboveShare = detectionSettings_.ignoreAboveShare;
             faintSearch->ignoreMarginPixels = detectionSettings_.ignoreMarginPixels;
@@ -323,10 +395,10 @@ void Session::openWatch(QString preparedFolder)
     // Feature-100: one search per watch folder, across its restarts.
     if (newFolder && faintSearch)
     {
-        faintWatch_.start(watchFolder_, *faintSearch, captureSettings_.diskReserveBytes, faintClips);
-        writer_.logRecord(utcText(std::chrono::system_clock::now()) + QString(" faint_search_start min_score=%1 point_width_px=%2 folder=faint%3\n")
+        faintWatch_.start(watchFolder_, *faintSearch, captureSettings_.diskReserveBytes);
+        writer_.logRecord(utcText(std::chrono::system_clock::now()) + QString(" faint_search_start min_score=%1 point_width_px=%2 folder=faint most_clips=%3\n")
             .arg(faintSearch->minScore, 0, 'g', 4).arg(faintSearch->pointWidthPixels, 0, 'f', 2)
-            .arg(faintClips ? QString(" most_clips=%1").arg(FaintFlashWatch::kMostClips) : QString()), watchFolder_, "session.txt");
+            .arg(FaintFlashWatch::kMostClips), watchFolder_, "session.txt");
     }
     recordingKnown_ = false;
 }
@@ -480,11 +552,10 @@ void Session::setWatchTimelapse(double intervalSeconds)
     watchTimelapseSeconds_ = std::max(0.0, intervalSeconds);
 }
 
-void Session::setFaintSearch(bool enabled, bool saveClips)
+void Session::setFaintSearch(bool enabled)
 {
     std::lock_guard lock(requestMutex_);
     faintSearch_ = enabled;
-    faintClips_ = saveClips;
 }
 
 void Session::setOutputRoot(const QString& outputRoot)
@@ -1204,7 +1275,16 @@ void Session::applySaveRequests()
             post([done=notifications_.manualSaveHandled,saved]{ done(saved); });
     }
     for (const FaintFind& find : faintWatch_.takeClipRequests())
-        faintWatch_.clipAnswered(find.id, capture_.saveFaint(find));
+    {
+        FaintClipAnswer answer = clipOfGroup(find);
+        if (answer.result == FaintClipAnswer::Result::Gone) answer = capture_.saveFaint(find);
+        if (answer.result == FaintClipAnswer::Result::Own || answer.result == FaintClipAnswer::Result::Joined)
+        {
+            std::lock_guard lock(requestMutex_);
+            faintClips_.push_back({{watchFolder_, find.timestamp, find.x, find.y}, answer, {}, {}});
+        }
+        faintWatch_.clipAnswered(find.id, answer);
+    }
 }
 
 bool Session::isRunning() const

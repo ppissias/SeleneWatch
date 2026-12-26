@@ -11,7 +11,7 @@ Measured on 26 December 2026 with standard detection, [enhanced detection](match
 
 ## A simulated recording
 
-20 minutes at 60 frames a second, 960 x 960 pixels, 1200 flashes of one frame, about 3 pixels wide, with noise and moving air. The whole disc is evenly lit, as by earthshine; there is no sunlit side. **Ignore brighter than** was 40%, so that the whole disc was searched. The clock in the corner was masked. The faint search was set to a width of 3.3 pixels.
+20 minutes at 60 frames a second, 960 x 960 pixels, 1200 flashes of one frame, about 3 pixels wide, with noise and moving air. The whole disc is evenly lit, as by earthshine; there is no sunlit side. **Ignore brighter than** was **Off**, so the whole disc was searched. The clock in the corner was masked. The faint search was set to a width of 3.3 pixels.
 
 | Height of the flash, of 256 steps | 10-19 | 20-29 | 30-59 | 60-99 | 100-200 | All |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -24,7 +24,10 @@ Measured on 26 December 2026 with standard detection, [enhanced detection](match
 
 No search had a find that was not a flash.
 
-**The brightness limit.** With the normal 30%, the brightest ground and 8 pixels around it are not searched, 2% of the disc. All three together then find 1170.
+**Why seven are missing.** All three together list 1194, the faint search alone 1193. The seven flashes that the faint search does not list:
+
+- **Five are too faint.** They are only 10 or 11 steps high, the faintest in the recording. The search gave them scores of 5.0 to 7.9, and a find needs 8. Of the 17 flashes this faint, it listed 12.
+- **Two are at the very edge of the Moon,** 1 and 2 pixels inside. The simulated moving air makes the edge flicker there all the time, so a spot must stand out more. They were bright enough elsewhere, 29 and 61 steps. Standard detection found the brighter one, and with the measured K also the other.
 
 ## Flashes drawn into real clips
 
@@ -95,6 +98,30 @@ This search was made just before a [correction of the stabilization](#a-correcti
 
 The clips are only the few seconds around each trigger of those nights. What did not trigger was not saved, so this says nothing about the rest of the time.
 
+## Stars beside the Moon
+
+In the tables above, the faint search has one find that was not a drawn flash. It lies at the dark edge of the Moon. A second look at it, and at the next best spots below the limit of 8, showed what they are: **faint stars.**
+
+![Three stars reach the dark edge of the Moon and disappear behind it](images/stars-at-the-edge.png)
+
+*Real recordings of two nights. Each picture is the mean of 80 frames, slightly smoothed, enlarged and brightened. The earthlit Moon is grey, the sky is black.*
+
+On a single frame such a star is hidden in the noise. When it twinkles, it stands out for one or a few frames, just like a faint flash. The Moon moves in front of the stars, so each of them came closer to the edge from clip to clip and was gone afterwards. The second one disappeared during a clip: its light stops from one frame to the next.
+
+**How to recognize one.** The place is at the edge of the Moon or outside, and the spot comes back at the same place. The sum of many frames shows it as a steady point. The search looks at the sky beside the Moon too, and it does not know where the Moon ends.
+
+Standard detection with the measured K also triggered on the first star several times.
+
+## The margin around the bright area
+
+The faint search used to leave out at least 12 pixels around the bright area, whatever was set. Since [Feature-113](../implemented%20features.md#feature-113--the-faint-search-always-saves-clips-and-one-margin-for-all-three-checks) it takes the same **Margin around it** as the other two. All 167 clips without drawn flashes, limit 30%, 5.5 px:
+
+| Margin | 12 px | 8 px (at the start) | 4 px | none |
+| --- | ---: | ---: | ---: | ---: |
+| Possible flashes listed | 1 | 1 | 2 | 4 |
+
+The one find with 12 and 8 pixels is the first star above.
+
 ## A higher brightness limit
 
 Every third clip of 13 December, 2.5 minutes, moments with a trigger or a find:
@@ -151,14 +178,15 @@ So all three together keep up with 30 frames a second with room to spare, and wi
 First conclusions from two nights and one simulation, not rules:
 
 1. **Use the faint search.** It finds the most, costs little and adds almost no false finds. Since Feature-112 it is on from the start.
-2. **Keep standard detection.** It saves the clip and tells your group at once. The faint search decides a second later and tells nobody. It can save clips too, with **Also save a clip of each (experimental)**, which starts off.
+2. **Keep standard detection.** It saves the clip and tells your group at once. The faint search decides a second later. It saves clips too, but tells nobody.
 3. **Enhanced detection is for very sharp pictures,** with a point of light of 2 or 3 pixels. It costs so little that it can stay.
 
 A flash that several searches find is saved once.
 
 **Ideas for later,** none of them decided:
 
-- Let the faint search tell the group, and save a clip of each find from the start. It is now the more sensitive and the cleaner of the two.
+- Let the faint search tell the group. It is now the more sensitive and the cleaner of the two.
+- Recognize a star beside the Moon: a spot outside the edge, or one that the sum of many frames shows all the time.
 - Use the measured width of a point of light during the watch, so that sensor hits are marked at once.
 - Leave out the tips of the bright crescent by themselves. They gave three quarters of all triggers in the clips of 13 December.
 - Give enhanced detection a K of its own.

@@ -769,7 +769,7 @@ Two more checks look at the same frames. Both are experimental. The faint search
 | --- | --- | --- |
 | Standard detection | Flashes with several bright pixels, also bright and long ones | A clip at once |
 | [Enhanced flash detection](#enhanced-flash-detection-experimental) | Small, sharp flashes with at least one bright pixel | A clip at once |
-| [Faint search](#possible-faint-flashes-experimental) | The faintest flashes, also those too faint for both. It does not use K | A list in the nightly report, with clips if you want |
+| [Faint search](#possible-faint-flashes-experimental) | The faintest flashes, also those too faint for both. It does not use K | A clip about a second later, and a list in the nightly report |
 
 **One flash is recorded once,** also when all three find it.
 
@@ -804,7 +804,7 @@ Two more checks look at the same frames. Both are experimental. The faint search
 
 ### What is not watched
 
-**The sunlit side and its glare** are left out: no flash can be seen there, and the flicker would trigger all the time. **Ignore brighter than** sets the limit, 30% of the camera's range at the start. The area follows the Moon as it drifts.
+**The sunlit side and its glare** are left out: no flash can be seen there, and the flicker would trigger all the time. **Ignore brighter than** sets the limit, 30% of the camera's range at the start. **Margin around it** also leaves out some pixels all round, 8 at the start, because the bright edge flickers. Both count for all three checks. To watch every brightness, turn **Ignore brighter than** down to **Off**. The area follows the Moon as it drifts.
 
 ![The area that is not watched, shaded in red](docs/images/manual-flash-mask.png)
 
@@ -907,10 +907,9 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for flashes (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the disk centroid or an automatic crater patch. Falls back cleanly to unstabilized detection if lock is lost. It serves the standard and the enhanced detection | Off |
 | **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
 | **Minimum flash score** | Appears when enhanced detection is on. Lower values accept more spots and may add false triggers | 20 |
-| **Faint search (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection, and lists them in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | On |
-| **Also save a clip of each (experimental)** | Beside that list, saves a clip of the whole picture for each find, at most 30 in one watch. Needs the box above | Off |
+| **Faint search (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection. It saves a clip of each find at a new place, at most 30 in one watch, and lists all finds in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | On |
 | **Ignore brighter than** | For all three checks: leaves out the sunlit side and its glare. **Off** watches every brightness | 30% |
-| **+ px margin** (beside it) | Also leaves out this many pixels all round that area, up to 30. The faint search always leaves out at least 12 | 8 px |
+| **Margin around it** | For all three checks: also leaves out this many pixels all round that area, up to 30. **No margin** leaves out only the area itself | 8 px |
 | **Determine Lunar Coordinates**, **Overlay**, **Solver** | Finds out which part of the Moon the camera sees, so that each flash gets its place. **Overlay** shows the names and the edge of the Moon to check it. **Solver** chooses the maps in the program or the website skysolver.app. See [Lunar coordinates](#lunar-coordinates) | Waiting for lock, Overlay on, Local only |
 | **Reference time**, **Minimum noise** | How quickly the background is learned, and the smallest noise assumed | 2 s, 0.5 |
 | **Mask** | Camera pixels left out: sensor defects such as a flickering pixel cluster, a dust shadow or a reflection. See [Masking sensor defects](#masking-sensor-defects) | None |
@@ -964,7 +963,7 @@ A faint flash may have no bright pixel at all: its light is spread over many pix
 
 **It is on from the start.** Watch as usual: the live detection, its clips and Watch together stay exactly as they are. The search gives no alarm and sends nothing to your group. To switch it off, clear **Faint search (experimental)** in the **Flashes** panel before you start Monitoring.
 
-After the watch, look for **Possible faint flashes** in the nightly report.
+Each find at a new place gets [a clip](#a-clip-of-each-find). After the watch, look for **Possible faint flashes** in the nightly report.
 
 ![The list of possible faint flashes with three test flashes](docs/images/manual-flash-faint-list.png)
 
@@ -987,23 +986,23 @@ Spots that come back at the same place are folded away at the end of the list.
 
 **Set the width of a point of light if you know it.** The search needs to know how sharp a real flash can be. Without a width it assumes 5.5 px. With a sharper picture it then leaves out real flashes as too sharp. For a watch, use [Measure → Seeing](#seeing). For a batch scan, enter **Width of a point of light**. In one minute of a simulated recording with flashes about 3.3 px wide, the search listed 33 of 59 flashes with the assumed width, and 56 with the right one. When many spots are only a little too narrow, the report says so and suggests a width.
 
-A [mask](#masking-sensor-defects) and the ground above **Ignore brighter than** are left out of this search too.
+A [mask](#masking-sensor-defects), the ground above **Ignore brighter than** and the **Margin around it** are left out of this search too.
 
-**Expect false finds.** One telescope alone cannot tell a faint flash from noise. A find becomes interesting when a second telescope saw light at the same second and at the same place on the Moon.
+**Expect false finds.** One telescope alone cannot tell a faint flash from noise. **A star close to the edge of the Moon** can also look like a flash when it twinkles. Look at the place on the Moon in the report: is it at the edge or outside? Then play the clip: does the spot come back? [An example](docs/three-searches.md#stars-beside-the-moon). A find becomes interesting when a second telescope saw light at the same second and at the same place on the Moon.
 
 The search needs a mono camera. With a colour camera the report says that nothing was searched. It works beside the camera with low priority: if the computer is too busy, it skips frames, and the report says how many. If you have measured how wide a point of light is tonight ([Seeing](#seeing)), it looks for spots of that width. Otherwise it assumes 5.5 pixels.
 
 #### A clip of each find
 
-The small file shows only a square of 96 × 96 pixels around the spot. To see the whole picture, also tick **Also save a clip of each (experimental)** before you start Monitoring. It starts off. Each find then gets a normal clip, with the place on the Moon, the light curve and the frames around the flash, as for any other flash.
+Each find gets a normal clip of the whole picture, with the place on the Moon, the light curve and the frames around the flash, as for any other flash. The clip is as long as you set it in **Settings → Capture & storage…**: **Pre-event history**, **Quiet tail** and **Maximum after trigger**.
 
 - **In the report** it is an event with the badge **Faint search**, and a button of the same name shows only these. They are not counted as triggers. The list of possible faint flashes leads to the event, and the event back to the list.
 - **When the live detection caught the same flash**, there is no second clip. The list leads to the one that is there.
 - **When a spot comes back at the same place**, only the first one gets a clip.
-- **Your group** hears nothing of these clips.
+- **Your group** hears nothing of these clips. When a partner reports a flash that your faint search has found as well, your station answers as usual, and the flash still has one clip.
 - **Disk:** a clip has the size of any other. With a camera of 1280 × 960 pixels at 30 frames a second that is about 300 MB. One watch saves at most 30 of them, and none once the **Disk reserve** is reached.
 
-A find without a clip still gets its entry, its picture and its small file. The report gives the reason when a find has no clip.
+A find without a clip still gets its entry, its picture and a small file with a square of 96 × 96 pixels around the spot. The report gives the reason when a find has no clip.
 
 The search decides 40 frames after the flash, so the flash must still be in memory then. If the report says that it was not, set a longer **Pre-event history**. At 8 frames a second, 40 frames take 5 seconds.
 

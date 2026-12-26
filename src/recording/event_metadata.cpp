@@ -13,6 +13,8 @@ QString field(const QString& line, const QString& key)
     if (pos < 0) return {};
     const auto start = pos + token.size();
     if (line.mid(start, 1) == "\"") return line.mid(start + 1).section('"', 0, 0);
+    // The site values are written without quotes, also when there is none.
+    if (line.mid(start).startsWith("not entered")) return "not entered";
     return line.mid(start).section(' ', 0, 0);
 }
 

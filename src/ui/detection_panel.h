@@ -88,8 +88,8 @@ public:
     void setWatchTimelapse(const WatchTimelapse& timelapse);
     void setWatchTimelapseEditable(bool editable);
     // Feature-100: the search for faint flashes, with the flashes watch only.
-    [[nodiscard]] FaintSearchChoice faintSearch() const;
-    void setFaintSearch(const FaintSearchChoice& choice);
+    [[nodiscard]] bool faintSearch() const;
+    void setFaintSearch(bool on);
     void setFaintSearchEditable(bool editable);
     // Feature-109: the noise measurement as far as it is, or its result. The
     // window starts it and passes it on; an empty status clears it.
@@ -184,9 +184,6 @@ private:
     QCheckBox* oneFrame_;
     QCheckBox* enhancedFlashes_;
     QCheckBox* faintSearch_;
-    QCheckBox* faintClips_;
-    bool faintSearchEditable_{true};
-    void updateFaintSearch();
     QCheckBox* enhancedShadows_;
     QLabel* flashScoreLabel_;
     QDoubleSpinBox* flashScore_;

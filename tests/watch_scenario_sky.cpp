@@ -79,7 +79,7 @@ QJsonObject ScenarioTelescope::toJson() const
         {"moon_radius_px", moonRadiusPx}, {"rotation_deg", rotationDeg}, {"centre_x", centreX}, {"centre_y", centreY},
         {"noise", noise}, {"locks_coordinates", locksCoordinates}, {"post_seconds", postSeconds}, {"threshold", threshold},
         {"min_pixels", minPixels}, {"enhanced_flashes", enhancedFlashes}, {"role", role}, {"testing_tools", testingTools},
-        {"faint_clips", faintClips}, {"seed", static_cast<int>(seed)}, {"fps", fps}, {"flash_fwhm_px", flashFwhmPx}, {"recording", recording},
+        {"seed", static_cast<int>(seed)}, {"fps", fps}, {"flash_fwhm_px", flashFwhmPx}, {"recording", recording},
         {"arcsec_per_pixel", arcsecPerPixel}, {"lon0_deg", lon0Deg}, {"lat0_deg", lat0Deg}, {"known_within_km", knownWithinKm},
         {"lock_box", QJsonArray{lockBox.x(), lockBox.y(), lockBox.width(), lockBox.height()}}};
 }
@@ -104,7 +104,6 @@ ScenarioTelescope ScenarioTelescope::fromJson(const QJsonObject& json)
     t.enhancedFlashes = json["enhanced_flashes"].toBool();
     t.role = json["role"].toString("recover");
     t.testingTools = json["testing_tools"].toBool();
-    t.faintClips = json["faint_clips"].toBool();
     t.seed = static_cast<unsigned>(json["seed"].toInt());
     t.fps = json["fps"].toDouble(t.fps);
     t.flashFwhmPx = json["flash_fwhm_px"].toDouble(t.flashFwhmPx);

@@ -75,6 +75,9 @@ public:
         std::function<void(const FlashSolveOutcome&)> flashSolveFinished;
         // Posted on context_ when a collaborative recovery check finishes.
         std::function<void(const CollabRecoveryOutcome&)> collabCheckFinished;
+        // Feature-113: the clip of the faint search that also serves the group
+        // event named in collabEventId. Its folder is empty when it was not saved.
+        std::function<void(const ClipWriteResult&)> groupClipFinished;
         // The guider has a new status. Read it with guider().status().
         std::function<void()> lockChanged;
         // A continuous recording started or ended. Read recordingStatus().
@@ -169,6 +172,8 @@ public:
     // False when recovery is off, so no outcome will follow.
     bool requestCollabRecoveryCheck(CollabRecoveryRequest req);
     // False when monitoring has ended, so that the clip has no watch to go to.
+    // A flash is recorded once (Feature-113): when the faint search has asked for
+    // a clip of it, that clip serves the event and this one is not written.
     bool promoteCollabRecoveryClip(EventClip clip, std::optional<LockedLunarSolve> lockedSolve);
     [[nodiscard]] CollabHoldStoreStatus collabHoldStatus() const;
     // Feature-95: the number of the last flash clip begun, and what is still
@@ -210,9 +215,9 @@ public:
     void setWatchTimelapse(double intervalSeconds);
     [[nodiscard]] SkyTimelapse::Status watchTimelapseStatus() const { return skyTimelapse_.status(); }
     // Feature-100: while watching for flashes, also search for fainter ones
-    // for the nightly report. saveClips (Feature-104): with a clip of the whole
-    // picture for each. Context thread; taken when a watch folder opens.
-    void setFaintSearch(bool enabled, bool saveClips = false);
+    // for the nightly report, and save a clip of each that has none (Feature-104).
+    // Context thread; taken when a watch folder opens.
+    void setFaintSearch(bool enabled);
     [[nodiscard]] FaintFlashWatch::Status faintSearchStatus() const { return faintWatch_.status(); }
     // Feature-17. Context thread, while stopped only. Updates the single
     // output root used for events/<mode>/, recordings/, and timelapses/.
@@ -333,6 +338,11 @@ private:
     void post(std::function<void()> call);
     // The observer's Save now, and the clips that the faint search asks for (Feature-104).
     void applySaveRequests();
+    // True when a clip of the faint search has this flash, and now serves the event.
+    bool useFaintClip(const EventClip& recovered);
+    // The other way round: Held when a clip saved for the group has this find.
+    FaintClipAnswer clipOfGroup(const FaintFind& find);
+    void clipWritten(const ClipWriteResult& result);
     void applyModeRequest();
     [[nodiscard]] bool canChangePreviewWatchLocked() const;
     bool applyPreviewWatch();
@@ -460,7 +470,33 @@ private:
     bool testingTools_{false};
     Watch watch_{Watch::MoonFlashes};
     double watchTimelapseSeconds_{0};
-    bool faintSearch_{false}, faintClips_{false};
+    bool faintSearch_{false};
+    // Feature-113, under requestMutex_: the clips that the faint search asked
+    // for, with the group events that each one serves, and those that were saved
+    // for an event of the group.
+    struct FlashPlace
+    {
+        QString watch; // Its folder. A recording can be played twice.
+        std::chrono::system_clock::time_point time;
+        int x, y;
+        [[nodiscard]] bool sameAs(const FlashPlace& other) const;
+    };
+    struct FaintClip
+    {
+        FlashPlace flash;
+        FaintClipAnswer clip;
+        std::optional<ClipWriteResult> written;
+        QStringList groupEvents;
+    };
+    struct GroupClip
+    {
+        FlashPlace flash;
+        FaintClipAnswer clip; // Its number is for the faint search only. The clip itself has none.
+        QString event;
+        bool lost{false}; // It could not be saved.
+    };
+    std::vector<FaintClip> faintClips_;
+    std::vector<GroupClip> groupClips_;
     ObservingSite site_;
     std::string clockRecord_;
     PointWidth pointWidth_;

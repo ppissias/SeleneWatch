@@ -166,7 +166,7 @@ void FaintFlashSearch::prepare()
     const float ceiling = settings_.ignoreAboveShare > 0 && !recent_.empty()
         ? static_cast<float>(settings_.ignoreAboveShare * frameMaxCode(*recent_.back())) : 1e30F;
     watched_.assign(size, 1);
-    const int margin = std::max(6, (settings_.ignoreMarginPixels + 1) / 2);
+    const int margin = (settings_.ignoreMarginPixels + 1) / 2;
     for (int y = 0; y < height_; ++y)
         for (int x = 0; x < width_; ++x)
         {

@@ -40,13 +40,13 @@ A detector must find the first kind of light and leave out the others. No detect
 
 ![Three checks look at every frame: standard detection, enhanced flash detection and possible faint flashes](docs/images/flash-three-checks.png)
 
-*The first two save a clip at once. The third writes a list for you to read after the watch. A flash that several checks find is saved once.*
+*The first two save a clip at once. The third saves one about a second later, and writes a list for you to read after the watch. A flash that several checks find is saved once.*
 
 | | [Standard detection](#standard-detection) | [Enhanced flash detection](#enhanced-flash-detection) | [Possible faint flashes](#possible-faint-flashes) |
 | --- | --- | --- | --- |
 | **It finds** | Flashes with several bright pixels, also bright and long ones | Small, sharp flashes with at least one bright pixel | The faintest flashes, also without any bright pixel |
 | **It asks** | Do enough neighbouring pixels stand out? | Does the light around a bright pixel look like a small round spot? | Does the light of a whole spot, added up, stand out? |
-| **Result** | A candidate with a clip, at once | A candidate with a clip, at once | An entry in the nightly report, with a clip if you ask for one |
+| **Result** | A candidate with a clip, at once | A candidate with a clip, at once | A clip about a second later, and an entry in the nightly report |
 | **Watch together** | Reported to your group | Reported to your group | Never sent |
 | **Uses Sensitivity K** | Yes | Yes | No. It has a limit of its own |
 | **At the start** | Always on | Off (experimental) | On (experimental) |
@@ -56,11 +56,11 @@ A detector must find the first kind of light and leave out the others. No detect
 
 **One flash, one recording.** Standard and enhanced detection are one trigger with one clip. When the faint search finds the same flash about a second later, SeleneWatch sees that a clip already has it, and the list in the report leads to that clip. Only a find that no clip has gets a recording of its own.
 
-All three leave out the same parts of the picture: your mask, and the ground above **Ignore brighter than**.
+All three leave out the same parts of the picture: your mask, and the ground above **Ignore brighter than** with the margin around it.
 
 ## Before the checks: what is left out
 
-**The sunlit side.** No flash can be seen there, and its flicker would trigger all night. SeleneWatch leaves out every place whose normal brightness is above **Ignore brighter than** (30% of the camera's range), and a margin of 8 pixels around it. This area follows the Moon as it drifts. A flash cannot switch off its own place, because the *learned* brightness counts, not the brightness of the flash.
+**The sunlit side.** No flash can be seen there, and its flicker would trigger all night. SeleneWatch leaves out every place whose normal brightness is above **Ignore brighter than** (30% of the camera's range), and a margin around it (**Margin around it**, 8 pixels). You can change both, and **Off** watches every brightness. This area follows the Moon as it drifts. A flash cannot switch off its own place, because the *learned* brightness counts, not the brightness of the flash.
 
 **Your mask.** You can draw shapes over a faulty spot of the sensor. They stay on the same camera pixels.
 
@@ -136,9 +136,11 @@ What cannot be a flash is left out and only counted:
 
 A frame with more than 25 spots at once is not judged at all: that is a cloud or a knock on the telescope.
 
-**Expect false finds.** The search goes so deep that noise sometimes looks like a flash. This is why it gives no alarm and sends nothing to your group. It can save a clip of each find if you tick **Also save a clip of each (experimental)**. A find becomes interesting when a second telescope has light at the same moment and place.
+**Expect false finds.** The search goes so deep that noise sometimes looks like a flash. This is why it gives no alarm and sends nothing to your group. It saves a clip of each find at a new place, at most 30 in one watch. A find becomes interesting when a second telescope has light at the same moment and place.
 
-It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many. With a recording it never skips frames. The mask and **Ignore brighter than** apply to it as to the other checks. It always leaves at least 12 pixels around the bright area.
+It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many. With a recording it never skips frames. The mask, **Ignore brighter than** and **Margin around it** apply to it as to the other checks.
+
+**Stars.** A star close to the edge of the Moon twinkles, and a bright moment can look like a flash. The search does not know that the spot is outside the Moon. In our real clips this happened once: see [Stars beside the Moon](docs/three-searches.md#stars-beside-the-moon).
 
 ## What happens after a trigger
 
@@ -201,12 +203,12 @@ All three searches got the same frames: a simulated recording with 1200 flashes,
 
 **How faint?** On the 8-inch, the faint search found 9 of 10 flashes from a height of 10 brightness steps. Standard detection needed 40, and about 20 with the measured K.
 
-**And false finds?** In the same clips without drawn flashes, 9 minutes in all, the faint search listed one spot. Standard detection had 34 moments with a trigger, and 239 with the measured K. On 13 December most of them came from the flickering tips of the bright crescent.
+**And false finds?** In the same clips without drawn flashes, 9 minutes in all, the faint search listed one spot, and that was a [star at the edge of the Moon](docs/three-searches.md#stars-beside-the-moon). Standard detection had 34 moments with a trigger, and 239 with the measured K. On 13 December most of them came from the flickering tips of the bright crescent.
 
 **First conclusions,** from two nights and one simulation:
 
 - **The faint search is the most sensitive of the three, and the cleanest.** It adds up the light of the whole spot, and it knows what a sensor hit and a satellite look like.
-- **Standard detection stays necessary.** Only it saves a clip at once and tells your group.
+- **Standard detection stays necessary.** Only it tells your group, and it saves the clip at once.
 - **Enhanced detection helps with small, sharp flashes,** 2 or 3 pixels wide, and costs almost nothing. On these nights a point of light was 6 to 7 pixels wide. It also does not go together with a low K, because then the noise alone fills the 128 pixels it can look at.
 
 **Where to go from here.** These are ideas, not plans: let the faint search tell the group; use the measured width of a point of light to mark sensor hits at once; leave out the tips of the crescent by themselves; give enhanced detection a K of its own. [All numbers](docs/three-searches.md)

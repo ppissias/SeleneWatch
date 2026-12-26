@@ -233,6 +233,10 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
     notifications.collabCheckFinished = [this](const CollabRecoveryOutcome& outcome) {
         if (collabDialog_) collabDialog_->onRecoveryCheckFinished(outcome);
     };
+    notifications.groupClipFinished = [this](const ClipWriteResult& result) {
+        if (collabDialog_)
+            collabDialog_->notifyLocalClipFinished(result.folder, collabCaptureUtc(result.captureUtc), 0, result.collabEventId);
+    };
     notifications.modeChanged = [this] {
         updateControls();
         updateStatusLabel();
@@ -1205,10 +1209,7 @@ void MainWindow::setupDetectionPanel()
     applyWatchTimelapse();
     // Feature-100: the faint search of the flashes watch.
     detectionPanel_->setFaintSearch(savedFaintSearch());
-    const auto applyFaintSearch = [this] {
-        const FaintSearchChoice choice = detectionPanel_->faintSearch();
-        session_->setFaintSearch(choice.on, choice.saveClips);
-    };
+    const auto applyFaintSearch = [this] { session_->setFaintSearch(detectionPanel_->faintSearch()); };
     applyFaintSearch();
     connect(detectionPanel_, &DetectionPanel::faintSearchChanged, this, [this, applyFaintSearch] {
         saveFaintSearch(detectionPanel_->faintSearch());

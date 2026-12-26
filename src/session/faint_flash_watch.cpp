@@ -100,7 +100,7 @@ FaintFlashWatch::~FaintFlashWatch()
     for (const Waiting& waiting : waiting_) withoutClip(waiting, "clip_without_frames");
 }
 
-void FaintFlashWatch::start(const QString& watchFolder, const FaintSearchSettings& settings, uint64_t diskReserveBytes, bool saveClips)
+void FaintFlashWatch::start(const QString& watchFolder, const FaintSearchSettings& settings, uint64_t diskReserveBytes)
 {
     std::lock_guard lock(mutex_);
     if (status_.active) return;
@@ -110,7 +110,7 @@ void FaintFlashWatch::start(const QString& watchFolder, const FaintSearchSetting
     searching_ = true;
     finishQueued_ = false;
     clipRequests_.clear();
-    enqueue(Begin{status_.folder, settings, diskReserveBytes, saveClips});
+    enqueue(Begin{status_.folder, settings, diskReserveBytes});
 }
 
 void FaintFlashWatch::offer(const FramePtr& frame)
@@ -150,14 +150,14 @@ void FaintFlashWatch::clipAnswered(int id, const FaintClipAnswer& answer)
     enqueue(Answered{id, answer});
 }
 
-void FaintFlashWatch::clipClosed(const EventClip& clip)
+void FaintFlashWatch::clipClosed(const EventClip& clip, uint64_t number)
 {
     if (clip.frames.empty() || clip.triggers.empty()) return;
     std::lock_guard lock(mutex_);
     if (!status_.active) return;
     const Frame& first = *clip.frames.front();
     const Frame& last = *clip.frames.back();
-    enqueue(Closed{status_.folder, faintClipAnswer(FaintClipAnswer::Result::Held, clip.triggers.front(), clip.number),
+    enqueue(Closed{status_.folder, faintClipAnswer(FaintClipAnswer::Result::Held, clip.triggers.front(), number ? number : clip.number),
         first.frameIndex, last.frameIndex, first.timestamp, last.timestamp, {}});
 }
 
@@ -254,15 +254,13 @@ void FaintFlashWatch::begin(const Begin& job)
     diskReserveBytes_ = job.diskReserveBytes;
     settings_ = job.settings;
     written_ = 0;
-    saveClips_ = job.saveClips;
     search_.emplace(job.settings);
     if (!ensureOutputFolder(folder_)) { stopSearching("Could not create " + folder_); return; }
-    QString head = QString("# SeleneWatch faint search (Feature-100): possible flashes, also those too faint for the live detection.\n"
-        "# This search %1 and sends nothing. Most finds are noise until a second telescope confirms one.\n"
-        "software: SeleneWatch %2\nmin_score: %3\npoint_width_px: %4\n")
-        .arg(saveClips_ ? "saves a clip of the whole picture for each find at a new place" : "triggers no clip",
-            QStringLiteral(SELENEWATCH_VERSION)).arg(job.settings.minScore, 0, 'g', 4).arg(job.settings.pointWidthPixels, 0, 'f', 2);
-    if (saveClips_) head += QString("most_clips: %1\n").arg(kMostClips);
+    const QString head = QString("# SeleneWatch faint search (Feature-100): possible flashes, also those too faint for the live detection.\n"
+        "# This search saves a clip of the whole picture for each find at a new place and sends nothing. Most finds are noise until a second telescope confirms one.\n"
+        "software: SeleneWatch %1\nmin_score: %2\npoint_width_px: %3\nignore_above: %4\nignore_margin_px: %5\nmost_clips: %6\n")
+        .arg(QStringLiteral(SELENEWATCH_VERSION)).arg(job.settings.minScore, 0, 'g', 4).arg(job.settings.pointWidthPixels, 0, 'f', 2)
+        .arg(job.settings.ignoreAboveShare, 0, 'g', 4).arg(job.settings.ignoreMarginPixels).arg(kMostClips);
     if (!appendLine(QDir(folder_).filePath("faint.txt"), head)) stopSearching("Could not write faint.txt.");
 }
 
@@ -316,9 +314,8 @@ void FaintFlashWatch::write(const std::vector<FaintFlash>& decided)
         Waiting waiting{{id, flash.frameIndex, flash.timestamp, flash.x, flash.y, flash.score, flash.framesSummed,
             flash.heightAdu, flash.backgroundAdu, flash.widthPixels}, flash, folder_, {}, keep};
         const auto begun = std::count_if(waiting_.begin(), waiting_.end(), [](const Waiting& w) { return w.find.mayBegin && !w.clip; });
-        if (!saveClips_) waiting.noClip = "off";
         // What comes back at one place is most likely the ground.
-        else if (flash.samePlace > 0) waiting.noClip = "same_place";
+        if (flash.samePlace > 0) waiting.noClip = "same_place";
         else if (!room) waiting.noClip = "disk_reserve";
         else if (status().clips + static_cast<int>(begun) >= kMostClips) waiting.noClip = "limit";
         waiting.find.mayBegin = waiting.noClip.isEmpty();
@@ -427,7 +424,7 @@ void FaintFlashWatch::end(const QString& reason)
             .arg(utcText(std::chrono::system_clock::now())).arg(c.searched).arg(c.learning).arg(c.disturbed).arg(now.skipped)
             .arg(c.possible).arg(c.sharp).arg(c.irregular).arg(c.satellites);
         line += QString(" lasting=%1").arg(c.lasting);
-        if (saveClips_) line += QString(" clips=%1").arg(now.clips);
+        line += QString(" clips=%1").arg(now.clips);
         if (!now.problem.isEmpty()) line += " problem=\"" + now.problem + "\"";
         if (!now.advice.isEmpty()) line += " advice=\"" + now.advice + "\"";
         // reason= must stay last because a reason contains spaces.

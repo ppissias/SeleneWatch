@@ -46,8 +46,7 @@ struct FaintFlash
 
 // The search's own settings. pointWidthPixels is how wide a point of light is
 // tonight; ignoreAboveShare and ignoreMarginPixels are the detector's Ignore
-// brighter than and its margin (at least 12 pixels here), and mask its mask,
-// in sensor pixels.
+// brighter than and its margin, and mask its mask, in sensor pixels.
 struct FaintSearchSettings
 {
     double pointWidthPixels{5.5};

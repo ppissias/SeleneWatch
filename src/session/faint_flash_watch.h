@@ -25,11 +25,11 @@
 // The nightly report lists them. Nothing here warns anyone or reaches a group.
 //
 // Feature-104, Feature-112: a flash is recorded once. Each find asks which clip
-// has its moment, and when the observer wants it, one at a new place may begin
-// a clip of the whole picture. The capture has the frames, so the session takes
-// the requests on the source thread and brings the answers back. At most
-// kMostClips clips are begun in one watch. The square is kept in memory until
-// the clip is written, and becomes the find's recording if that fails.
+// has its moment, and one at a new place may begin a clip of the whole picture.
+// The capture has the frames, so the session takes the requests on the source
+// thread and brings the answers back. At most kMostClips clips are begun in one
+// watch. The square is kept in memory until the clip is written, and becomes the
+// find's recording if that fails.
 // faint.txt says what became of each request, and why a find has no clip.
 //
 // A camera's thread offers frames and never waits: at most kWaiting shared
@@ -60,7 +60,7 @@ public:
     FaintFlashWatch& operator=(const FaintFlashWatch&) = delete;
 
     // Any thread. Ignored while one is active.
-    void start(const QString& watchFolder, const FaintSearchSettings& settings, uint64_t diskReserveBytes, bool saveClips = false);
+    void start(const QString& watchFolder, const FaintSearchSettings& settings, uint64_t diskReserveBytes);
     // Source thread. Never waits for a camera's frame.
     void offer(const FramePtr& frame);
     // Source thread: the next frame does not follow the last one.
@@ -68,9 +68,9 @@ public:
     // Source thread. The finds that ask for a clip, each once, and what became of one.
     [[nodiscard]] std::vector<FaintFind> takeClipRequests();
     void clipAnswered(int id, const FaintClipAnswer& answer);
-    // Source thread: a clip of any kind goes to the writer. Later, on any
-    // thread, whether it was written with its frames.
-    void clipClosed(const EventClip& clip);
+    // Any thread: a clip of any kind goes to the writer, and later, whether it
+    // was written with its frames. number stands for a clip that has none of its own.
+    void clipClosed(const EventClip& clip, uint64_t number = 0);
     void clipWritten(uint64_t clip, bool withFrames);
     // Any thread. No more frames; the worker decides about the last spots and writes the counts.
     void finish(const QString& reason);
@@ -90,7 +90,6 @@ private:
         QString folder;
         FaintSearchSettings settings;
         uint64_t diskReserveBytes;
-        bool saveClips;
     };
     struct Interrupted {};
     struct Answered { int id; FaintClipAnswer answer; };
@@ -151,7 +150,6 @@ private:
     QString folder_;
     uint64_t diskReserveBytes_{0};
     int written_{0};
-    bool saveClips_{false};
     std::vector<Waiting> waiting_;
     std::deque<Closed> closed_; // The last clips that ended.
 
