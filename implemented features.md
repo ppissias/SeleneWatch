@@ -86,6 +86,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-113 — The faint search always saves clips, and one margin for all three checks](#feature-113--the-faint-search-always-saves-clips-and-one-margin-for-all-three-checks)
 - [Feature-114 — The faint search goes lower on calm ground](#feature-114--the-faint-search-goes-lower-on-calm-ground)
 - [Feature-115 — The stabilization uses nearly the whole picture, and the faint search follows the Moon](#feature-115--the-stabilization-uses-nearly-the-whole-picture-and-the-faint-search-follows-the-moon)
+- [Feature-116 — Stabilization on from the start, polar alignment switched off, and missing credits](#feature-116--stabilization-on-from-the-start-polar-alignment-switched-off-and-missing-credits)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7742,3 +7743,46 @@ The tables are in [three-searches.md](docs/three-searches.md#a-steadier-picture)
 - **The replay of real clips** (`moon20261213Replay`) expects exact numbers of triggers. The second satellite is now seen on 21 frames instead of 14, all on one line. The three clips with the flickering edge of the crescent have 0, 1 and 2 triggers instead of 3, 6 and 3.
 - **The group watch with real recordings failed at first,** through its test recordings. The last frame before the 8-inch's satellite shows the satellite already, and it was played again and again as quiet sky. It is now shown once. At the border of the 80 mm's picture the glare of the crescent's tip triggers now and then, with the old stabilization as with the new one, so that station now has a mask there. The 8-inch reports the strongest spot of the satellite's track, and which one that is was left to chance; the part that the other telescope sees too is now masked.
 - **Not checked:** a whole real night, a real mount that drifts for hours, and the time on a large picture. A lunar eclipse or a cloud over half of a real picture was not tried either.
+
+## Feature-116 — Stabilization on from the start, polar alignment switched off, and missing credits
+
+**Status: built, 27 December 2026.** Asked for by the maintainer before release 2026.12-04: "please turn on stabilization by default for the Flashes watch", "disable the polar alignment feature (write still under test in the tooltip)", and "check for any missing references from the new algorithms for the detection of flashes we use and in general".
+
+### What was decided
+
+- **Stabilize detection against drift/shake is on from the start in Flashes.** It had started off since Feature-50, because it did not hold on faint earthshine. Since Feature-115 it does. In **Shadows / crossings** it still starts off, and in the sky watches it does not exist.
+- **Saved settings and profiles stay as they were,** as with the margin (Feature-79), the filter for lunar edge artifacts (Feature-85) and the faint search (Feature-112). The program cannot tell an old "off" that nobody chose from one that was chosen. The manual and the release notes ask users of an earlier version to tick the box once.
+- **The polar alignment assistant is switched off again,** as in 2026.12-03, until somebody has tried it on a real mount.
+
+### What changed
+
+- `defaultDetectionSettings(Watch::MoonFlashes)` sets `stabilizeDetection`. The window, the batch scan and the command line all start from it. **For the command line this is a change of behaviour:** `scan --watch flashes` without `--stabilize` or `--no-stabilize` is now stabilized. Commands that name one of the two do what they did.
+- `kPolarAlignmentEnabled` in `mainwindow.h` is false. The button in **Tools** and the action in **Session** are disabled, and their tooltip says: *The polar alignment assistant is still under test and is switched off in this release.*
+- **Eleven references were missing** in the README and in **Help → Acknowledgements**, and a twelfth only in the program's window. Each was looked up, and compared with what the code does:
+
+| Reference | Used for |
+| --- | --- |
+| Turin (1960), matched filters | The faint search |
+| Stetson (1987), DAOPHOT | A spot of light against a single bright pixel: enhanced detection, the check for a partner's flash, the faint search |
+| Gumbel (1958), statistics of extremes | **Measure noise level** and auto-tune |
+| Reichenbach, Park and Narayanswamy (1991), slanted edge | **Measure on the Moon's limb** |
+| Harris and Stephens (1988), detail in two directions | The lock box of guiding and stabilization |
+| Keys (1981), cubic interpolation | The faint search following the Moon |
+| Kabsch (1976), best rotation | Aligning stacks |
+| Kalal, Mikolajczyk and Matas (2010), matching there and back | Tile alignment |
+| Westerweel and Scarano (2005), a point against its neighbours | Tile alignment |
+| Kåsa (1976), fitting a circle | The offline lunar solver |
+| Lieske and others (1977), precession | Polar alignment |
+| Sæmundsson (1986), refraction (missing only in the window) | The Moon's height and the flattening of its disk in the reports |
+
+- Also added: the plate solvers **ASTAP** and **Watney**, which were named only in `THIRD_PARTY_LICENSES.md`, OpenCV's point matching for the tile alignment, and **DeepSeek** and **GitHub Copilot**, which are credited in commits but were not in the list of AI assistants.
+
+### What was checked for Feature-116
+
+- **All 50 test suites,** the desktop test, and the group watches: three stations (0 of 248 checks failed), seven stations (0 of 1146), the night on which much goes wrong (0 of 1035), real recordings (0 of 215) and the Python client (0 of 44).
+- **The simulated recording with 1200 flashes,** four separate minutes of it with 60 flashes each, standard detection with K 6: 216 of 240 flashes with the new default, 210 with `--no-stabilize`, and nothing false either way.
+- **New and changed tests.** `watch_settings`: the box is on for new Flashes settings and off for Shadows, and a saved "off" stays off. `plate_solve`: the polar alignment button cannot be clicked, says why, and looks switched off. `ui`: the new references are in the window.
+- **Found while checking.** The buttons under **Tools** had no style for "switched off", so **Polar alignment** looked like the working buttons beside it. It is grey now in all three themes. The desktop test and the group watches ran before this last change of the style, the 50 suites after it.
+- **One test waited too briefly.** `lostGuidingEndsTheSession` failed once in a full run. The line it waits for is written after the clip of the test picture's moving marker, and beside other tests that took 6.4 seconds instead of the 5 allowed. It now waits up to 20.
+- **The references:** each DOI was looked up, and Lieske and others by its catalogue entry.
+- **Not checked:** the stabilization over a whole real night, and the installer.

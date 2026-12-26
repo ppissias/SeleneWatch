@@ -5,6 +5,7 @@
 #include "ui/mainwindow.h"
 #include "ui/preview_widget.h"
 #include "ui/cameras/camera_panel.h"
+#include "ui/widgets/theme.h"
 #include "fake_zwo_api.h"
 
 #include <QtCore/QFile>
@@ -468,12 +469,21 @@ private slots:
         if (!kPolarAlignmentEnabled)
         {
             auto* action = window.findChild<QAction*>("polarAlignmentAction");
-            QVERIFY(action && !action->isEnabled() && action->toolTip().contains("under development"));
-            QVERIFY(!button->isEnabled() && button->toolTip().contains("under development"));
+            QVERIFY(action && !action->isEnabled() && action->toolTip().contains("still under test"));
+            QVERIFY(!button->isEnabled() && button->toolTip().contains("still under test"));
+            // It must also look switched off, unlike the tool beside it.
+            const auto fill = [](QToolButton* b) { return b->grab().toImage().pixelColor(5, b->height() / 2); };
+            const UiTheme before = currentUiTheme();
+            for (const UiTheme theme : {UiTheme::System, UiTheme::NightRed, UiTheme::Dark})
+            {
+                applyUiTheme(theme);
+                QVERIFY(fill(button) != fill(window.findChild<QToolButton*>("toolDisplayButton")));
+            }
+            applyUiTheme(before);
             const QPoint centre = button->rect().center();
             QHelpEvent help(QEvent::ToolTip, centre, button->mapToGlobal(centre));
             QApplication::sendEvent(button, &help);
-            QVERIFY2(QToolTip::text().contains("under development"), qPrintable(QToolTip::text()));
+            QVERIFY2(QToolTip::text().contains("still under test"), qPrintable(QToolTip::text()));
             QToolTip::hideText();
             button->click();
             action->trigger();

@@ -68,7 +68,7 @@ All three leave out the same parts of the picture: your mask, and the ground abo
 
 *A real recording of the earthlit Moon, with **Show mask** on. The red area is not watched. Look at its edge: it covers the glare and both ends of the crescent, and leaves the earthlit ground free.*
 
-**Drift and shake.** With **Stabilize detection against drift/shake** on, SeleneWatch measures how far the Moon moved since the frames before, down to parts of a pixel, and compares each place on the Moon with itself. Without it, a crater that moves by one pixel looks like a change. It takes nearly the whole picture as its hold, with the edge of the Moon, so it also works on faint earthshine. All three checks use it. It starts switched off: we suggest that you switch it on for the Moon. The saved frames are never shifted.
+**Drift and shake.** With **Stabilize detection against drift/shake** on, SeleneWatch measures how far the Moon moved since the frames before, down to parts of a pixel, and compares each place on the Moon with itself. Without it, a crater that moves by one pixel looks like a change. It takes nearly the whole picture as its hold, with the edge of the Moon, so it also works on faint earthshine. All three checks use it. It is on from the start; settings saved with an earlier version keep what you had. The saved frames are never shifted.
 
 ## Standard detection
 

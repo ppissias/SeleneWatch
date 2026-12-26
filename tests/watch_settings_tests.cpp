@@ -284,8 +284,12 @@ void WatchSettingsTest::invalidValuesReadAsTheWatchsDefaults()
     QSettings().setValue("detection/darkening", true);
     QVERIFY(!savedDetectionSettings(Watch::MoonFlashes).darkening);
     QVERIFY(savedDetectionSettings(Watch::MoonShadows).darkening);
-    // Feature-50: stabilization is off by default and always off on fixed-camera Sky watches.
-    QVERIFY(!defaultDetectionSettings(Watch::MoonFlashes).stabilizeDetection);
+    // Feature-116: stabilization starts on for flashes and off for shadows; an earlier
+    // choice stays. Feature-50: it is always off on fixed-camera Sky watches.
+    QVERIFY(defaultDetectionSettings(Watch::MoonFlashes).stabilizeDetection);
+    QVERIFY(savedDetectionSettings(Watch::MoonFlashes).stabilizeDetection);
+    QSettings().setValue("detection/stabilizeDetection", false);
+    QVERIFY(!savedDetectionSettings(Watch::MoonFlashes).stabilizeDetection);
     QVERIFY(!defaultDetectionSettings(Watch::MoonShadows).stabilizeDetection);
     QSettings().setValue("sky/detection/stabilizeDetection", true);
     QSettings().setValue("skySlow/detection/stabilizeDetection", true);

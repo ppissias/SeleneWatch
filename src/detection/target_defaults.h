@@ -26,7 +26,8 @@
 // Feature-31: the starting settings of each watch.
 // - Flashes on the earthlit side: the Moon's settings, sensitive, with the
 //   sunlit side and its glare (above 30 % of full scale) left out, with a
-//   margin of 8 px around it (Feature-79).
+//   margin of 8 px around it (Feature-79). Following the Moon
+//   (stabilization) is on (Feature-116).
 // - Shadows on the sunlit side: the reverse aim, no false triggers from
 //   seeing on bright terrain. K 12 (12-16 in CAMERA_SETTINGS_GUIDE.md), a
 //   shadow must cover 20 pixels, and darkening is on with
@@ -47,6 +48,7 @@
         // trigger within 8 px of the glare and kept every one further away,
         // at about 9 % of the earthlit area. Wider gained nothing more.
         settings.ignoreMarginPixels = 8;
+        settings.stabilizeDetection = true;
     }
     if (watch == Watch::MoonShadows)
     {

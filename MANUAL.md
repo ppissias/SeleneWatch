@@ -80,7 +80,7 @@ To guide a mount (for the Moon and the planets), install the [ASCOM Platform](ht
 
 *The main window in Preview, playing a recorded lunar video in **Shadows / crossings** mode. At the top: the modes and the tools. Below them: the command bar and the view buttons. On the right: the detection settings, with a graph of the deepest fall in brightness. At the bottom: the status bar.*
 
-**The mode bar** at the very top switches between the five workspaces — **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse**, and **Lunar Atlas** — each with its own icon, colour accent, top-bar badge, and right-sidebar header banner (in **Red night vision**, icons and contrast replace non-red colours). Choosing a mode selects the matching watch, swaps the right sidebar to that mode's controls (**Detection**, **Time-lapse**, or **Lunar Atlas**), and updates the primary start action without resetting settings. Right beside them on the same bar, highlighted **Tools** buttons (**Camera settings**, **Guiding**, **Polar alignment**, **Display**) open or hide floating instrument windows (which can also be docked by dragging) and the polar alignment assistant without crowding the sidebar.
+**The mode bar** at the very top switches between the five workspaces — **Flashes**, **Shadows / crossings**, **Sky**, **Time-lapse**, and **Lunar Atlas** — each with its own icon, colour accent, top-bar badge, and right-sidebar header banner (in **Red night vision**, icons and contrast replace non-red colours). Choosing a mode selects the matching watch, swaps the right sidebar to that mode's controls (**Detection**, **Time-lapse**, or **Lunar Atlas**), and updates the primary start action without resetting settings. Right beside them on the same bar, highlighted **Tools** buttons (**Camera settings**, **Guiding**, **Polar alignment**, **Display**) open or hide floating instrument windows (which can also be docked by dragging) without crowding the sidebar. **Polar alignment** is [switched off in this release](#polar-alignment-assistant).
 
 **The command bar** below it holds what you use most:
 - **Source**: a camera, a recording, or the synthetic test scenes (with testing tools on). **Connect at startup** opens the same camera next time.
@@ -101,7 +101,7 @@ SeleneWatch is always in one of these modes:
 
 **The panels.** The right sidebar holds the active mode's panel (**Detection**, **Time-lapse**, or **Lunar Atlas**) plus the optional **Histogram** below it. **Camera**, **Guiding**, and **Display** open as floating tool windows from the top **Tools** buttons (or the **View** menu) and can be dragged to dock if you prefer. Clip timing (**Pre-event history**, **Quiet tail**, **Maximum after trigger**), **RAM ceiling**, and **Disk reserve** live under **Settings → Capture & storage…**. The **View** menu also chooses the theme (**Dark**, **Red night vision** or **System**) and resets the layout. SeleneWatch remembers the window's layout, size and theme.
 
-**The menus.** **Session** holds actions for the run in progress: **Polar alignment…**, **Schedule a recording…**, **Status on your phone…**, and **Watch lunar flashes together (experimental)…**. **Results** opens reports and the output folder, opens a finished time-lapse for processing, and batch-scans saved recordings. **Settings** holds persistent choices for the site and instrument, plate solving, output folder, capture and storage, and camera support.
+**The menus.** **Session** holds actions for the run in progress: **Polar alignment…** ([switched off in this release](#polar-alignment-assistant)), **Schedule a recording…**, **Status on your phone…**, and **Watch lunar flashes together (experimental)…**. **Results** opens reports and the output folder, opens a finished time-lapse for processing, and batch-scans saved recordings. **Settings** holds persistent choices for the site and instrument, plate solving, output folder, capture and storage, and camera support.
 
 **Help on every control.** Point at a control for its explanation, or click the small **ⓘ** beside it. **Help → User Manual** (`F1`) opens this manual.
 
@@ -173,7 +173,9 @@ If the load stays high, try a smaller capture area or a lower frame rate. In Fla
 
 #### Polar alignment assistant
 
-Click **Polar alignment** in the top **Tools** bar or choose **Session → Polar alignment…**. The **Polar alignment assistant** helps you point your mount's polar axis at the celestial pole. SeleneWatch measures how far off the axis is and guides your adjustments with the altitude and azimuth knobs.
+**Still under test, and switched off in this release.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** cannot be clicked, and their tooltip says why. The assistant works with a scripted mount and the EQMOD Simulator, but nobody has tried it on a real mount yet. This section describes it as it is built.
+
+The **Polar alignment assistant** helps you point your mount's polar axis at the celestial pole. SeleneWatch measures how far off the axis is and guides your adjustments with the altitude and azimuth knobs.
 
 **How it works.** SeleneWatch plate-solves star fields at three positions of the right ascension (RA) axis. It does not time star drift, and the pole itself may be hidden behind a wall. Click **How it works** to see the same five steps as pictures. **Back** and **Next** move between them, and **Play** animates them in turn.
 
@@ -325,7 +327,7 @@ After the last view the window **Polar alignment · Adjust the knobs** opens. Th
 
 #### Plate solve a star field
 
-Click **ⓘ** beside a setting in **Configure plate solving…** or **Polar alignment** for guidance. You can also point at the control to see the same explanation.
+Click **ⓘ** beside a setting in **Configure plate solving…** for guidance. You can also point at the control to see the same explanation.
 
 Identify where the camera points by matching stars in one Preview frame with a catalogue on your computer. This works on a star field, including one in a recording. For a close-up of the Moon use Lunar Atlas. This test sends no commands to the mount.
 
@@ -780,7 +782,7 @@ Two more checks look at the same frames. Both are experimental. The faint search
 1. **Frame the earthshine** in Preview. Keep most of the bright crescent outside the picture, so that its glare does not spread. Keep enough lunar detail to lock on ([chapter 6](#6-feature-lock-and-guiding)).
 2. Choose the **Flashes** mode. **Watching** says **Flashes (Moon, earthlit side)**.
 3. **Set the camera.** Switch on **Auto-stretch** to see the earthshine. In **Measure → Area**, draw around the dim ground. Adjust exposure and gain until its median is about 3–10%, with no pixels at zero. The [camera settings guide](CAMERA_SETTINGS_GUIDE.md) explains why. If you want the report to judge how sharp a flash is, use [Measure → Seeing](#17-measure) on the lit edge before you raise the exposure.
-4. **Hold the Moon still.** Lock on a feature (see [locking on earthshine](#61-how-selenewatch-tracks-the-moon-sun-and-planets)), and start guiding if you have a mount. Tick **Stabilize detection against drift/shake**.
+4. **Hold the Moon still.** Lock on a feature (see [locking on earthshine](#61-how-selenewatch-tracks-the-moon-sun-and-planets)), and start guiding if you have a mount. Leave **Stabilize detection against drift/shake** on.
 5. **Check the area.** Tick **Show mask** beside **Ignore brighter than**. The red area must cover the bright side and its glare, and leave the earthshine free. See [What is not watched](#what-is-not-watched).
 6. **Find the coordinates** (optional). Click **Determine Lunar Coordinates**, so that each flash gets its place on the Moon. See [Lunar coordinates](#lunar-coordinates).
 7. **Choose the sensitivity.** Start with K 6 and a **Minimum patch** of 8. The graph shows the strongest single pixel of each frame. It may cross K now and then: one pixel is not a flash yet. **Would trigger** in Preview tells you what the detector decides.
@@ -798,7 +800,7 @@ Two more checks look at the same frames. Both are experimental. The faint search
 
 ![The Flashes panel with its detection settings](docs/images/manual-flash-panel.png)
 
-*From top to bottom: the group watch, the lunar coordinates, and the three checks, each with a short explanation: the standard detection with its live graph and the measured noise level, the enhanced detection and the faint search. Below them is what all three share. The enhanced detection and the stabilization are switched on here. They start off.*
+*From top to bottom: the group watch, the lunar coordinates, and the three checks, each with a short explanation: the standard detection with its live graph and the measured noise level, the enhanced detection and the faint search. Below them is what all three share. The enhanced detection is switched on here; it starts off.*
 
 [Flash controls](#flash-controls) lists what each one does.
 
@@ -825,7 +827,7 @@ SeleneWatch can find out which part of the Moon the camera sees. Each flash then
 
 **Before or during the watch:**
 
-1. Tick **Stabilize detection against drift/shake** and wait until it is locked on the Moon. You do not need a mount.
+1. **Stabilize detection against drift/shake** must be on, as it is from the start. Wait until it is locked on the Moon. You do not need a mount.
 2. Click **Determine Lunar Coordinates**. SeleneWatch adds up 120 frames in the background, which makes the dim ground visible, and compares the result with the maps. You can keep watching.
 3. **Check the result by eye.** Tick **Overlay**. The names, the crater rings and the edge of the Moon must lie on what you see.
 
@@ -904,7 +906,7 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Minimum / Maximum patch** | Connected pixels above K for a standard trigger | 8 to 400 |
 | **Maximum box / patch** | How long and thin a patch may be | 4 times |
 | **Allow a one-frame trigger** | A flash on a single frame triggers | On |
-| **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for flashes (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise follows the Moon in nearly the whole picture. Falls back cleanly to unstabilized detection if lock is lost. It serves all three checks: the faint search follows the Moon too | Off |
+| **Stabilize detection against drift/shake** | Aligns each frame to sub-pixel precision inside the detector before checking for flashes (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise follows the Moon in nearly the whole picture. Falls back cleanly to unstabilized detection if lock is lost. It serves all three checks: the faint search follows the Moon too. See [Following the Moon](#following-the-moon) | On |
 | **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
 | **Minimum flash score** | Appears when enhanced detection is on. Lower values accept more spots and may add false triggers | 20 |
 | **Faint search (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection. It saves a clip of each find at a new place, at most 30 in one watch, and lists all finds in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | On |
@@ -917,6 +919,15 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Profile** | Saves and loads named detection settings | — |
 | **Pre-event history / Quiet tail / Maximum after trigger** (Settings → Capture & storage…) | How much of the clip is kept before and after | 5 s, 3 s, 10 s |
 | **RAM ceiling / Disk reserve** (Settings → Capture & storage…) | Memory for frames, and free disk space always left | 2048 MiB, 10 GiB |
+
+### Following the Moon
+
+**Stabilize detection against drift/shake** compares each place on the Moon with itself, while the Moon drifts or shakes in the picture. All three checks use it. In our tests, a drifting Moon without it cost flashes and brought many false finds. [What was measured](docs/three-searches.md#a-steadier-picture)
+
+- **It is on from the start** in **Flashes**, in the window, in batch scans and on the command line. In **Shadows / crossings** it starts off.
+- **Did you use an earlier version?** Your saved settings and profiles stay as they were. If the box is empty, tick it once: SeleneWatch remembers it.
+- **It never changes the saved frames.** It adds about 2 ms for a frame of 1280×960. If **Processing** shows that your computer cannot keep up, switch it off.
+- **When it loses the Moon,** the detection goes on without it.
 
 ### Setting K close to the noise
 
@@ -984,7 +995,7 @@ Spots that come back at the same place are folded away at the end of the list.
 
 **In a batch scan,** the same box is in **Results → Batch scan recordings…**, on the **Detection** tab. It is on there too, and it needs **Save clips and evidence**. Each recording's report has the list, and the batch report counts the finds.
 
-**Switch on Stabilize detection against drift/shake** when you watch the Moon. The search then follows the Moon as it drifts through the picture. Without it, a drifting Moon costs flashes and brings many false finds. In a batch scan the box is called **Stabilize detection**.
+**Leave Stabilize detection against drift/shake on.** The search then [follows the Moon](#following-the-moon) as it drifts through the picture. In a batch scan the box is called **Stabilize detection**.
 
 **Set the width of a point of light if you know it.** The search needs to know how sharp a real flash can be. Without a width it assumes 5.5 px. With a sharper picture it then leaves out real flashes as too sharp. For a watch, use [Measure → Seeing](#seeing). For a batch scan, enter **Width of a point of light**. In one minute of a simulated recording with flashes about 3.3 px wide, the search listed 33 of 59 flashes with the assumed width, and 56 with the right one. When many spots are only a little too narrow, the report says so and suggests a width.
 
@@ -1097,7 +1108,7 @@ A forwarded port sends everything as plain text, including invite codes, access 
 **To join as an observer:**
 1. Open the **Client** tab, paste the **Server URL** and your single-use **Invite code**, enter a **Nickname** and a coarse **Site tag** (such as a city name, never exact GPS coordinates). Two telescopes at one place use the **same** site tag and different nicknames, because they do not confirm each other. Then pick your role (**Recover**, **Compare**, or **Follow**), and enter your **Aperture**.
 2. Click **Join Group** and share the verification code with the host until approved.
-3. In **Flashes**, enable stabilization, lock **Determine Lunar Coordinates**, and start Monitoring so **Recover** mode and instant solved reports are active.
+3. In **Flashes**, leave stabilization on, lock **Determine Lunar Coordinates**, and start Monitoring so **Recover** mode and instant solved reports are active.
 4. In **Live Events**, the **My field** column shows whether each flash fell inside your image, and at which pixel (x, y). It says **Unknown** until the lunar coordinates are locked. When you lock them, earlier flashes are filled in too, as long as stabilization has held since then.
 5. Click **Disconnect** when you want to leave the watch. Monitoring continues.
 
@@ -1335,7 +1346,7 @@ SeleneWatch aligns images in three places: **Guiding**, **Live detection stabili
 | Task | How it tracks | Automatic or chosen by you? |
 | --- | --- | --- |
 | **Guiding** (mount corrections) | **Disk centroid** if your lock box encloses an isolated bright disk with dark sky borders; **Feature Lock** if your lock box lies on lunar terrain | Automatic from the box you draw |
-| **Live detection stabilization** (optional, off by default) | **Feature Lock** using your guiding box if it sits on lunar terrain, or [nearly the whole picture](#the-automatic-box-of-the-stabilization) if no lock box is set; **Disk centroid** on an isolated bright disk too small to be the Moon, less than 600 pixels across (even if you drew a guiding box around the planet) | Automatic from the frame and guiding box |
+| **Live detection stabilization** (on from the start in **Flashes**, off in **Shadows / crossings**) | **Feature Lock** using your guiding box if it sits on lunar terrain, or [nearly the whole picture](#the-automatic-box-of-the-stabilization) if no lock box is set; **Disk centroid** on an isolated bright disk too small to be the Moon, less than 600 pixels across (even if you drew a guiding box around the planet) | Automatic from the frame and guiding box |
 | **Time-lapse stacking** (burst alignment and video) | **Moon** aligns stacks by shift and rotation. **Planet** centres each stack on the disk. **Fixed camera** skips alignment. | Chosen by you (**Target preset** in Time-lapse) |
 
 **Drawing a guiding box on a planet vs. the Moon.** When guiding on Jupiter, Mars or Saturn, draw the lock box around the whole planet with dark sky around all four sides of the box. Both Guiding and Live detection stabilization recognize the isolated disk and track it by **Disk centroid**, while Time-lapse follows your **Planet** preset. When watching lunar craters or earthshine, draw the box on craters inside the lunar surface: both Guiding and Live detection stabilization use **Feature Lock** on your chosen crater.
@@ -1651,7 +1662,7 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | **Impact flashes** | Automated tests, test flashes added to real lunar recordings to measure the faintest caught, and NASA MSFC's public-domain 17 March 2013 Mare Imbrium lunar impact flash recording replayed through the flashes watch (detected across 12 frames, 81.3 σ). Used on two real earthshine watches, with telescopes of 80 mm and 8 inches. [What was measured](FLASH_DETECTION.md#what-was-measured). **Waiting for a flash confirmed by two telescopes** |
 | **Watch lunar flashes together (experimental)** | Go server conformance tests (7 golden vectors, stale-notice quota isolation, TTL clamping, `410 Gone` cursor expiry, revocation, unpruned audit export), local 6-node `SeleneWatchTestNode.exe` simulator fleet, live notice-burst simulation, C++ `collab_cache/` scratch disk-hold & 4-guard recovery check on synthetic drifting frames (raw SER round-trip, faint Gaussian recovery, quiet negative, 1-px cosmic-ray and hot-pixel rejection), and end-to-end Host/Client/nightly report generation with zero leaked bearer tokens. **Waiting for a real multi-site night at separate telescopes** |
 | **Lunar Atlas** | Automated tests of offline NASA LRO/LOLA plate solving, libration/ephemeris projection, phase-correlation live drift tracking, LOLA elevation profiles, camera-framing/guiding-lock integration, and packaged `--check-lunar-maps` verification; tested on real lunar recordings (a close-up of the Alps, full-disk lunar captures) |
-| **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, rough-start 8° checks, slow serial preflight, and supervised moves with a scripted mount and EQMOD Simulator. **Waiting for a physical mount** |
+| **Polar alignment** | Automated tests of visibility planning, refraction, five-view checks, knob feedback, live preflight/checklists, rough-start 8° checks, slow serial preflight, and supervised moves with a scripted mount and EQMOD Simulator. **Switched off in this release: waiting for a physical mount** |
 | **Guiding** | Automated tests with a simulated mount, drift followed on lunar recordings, and the ASCOM simulator. **Waiting for a whole night of guiding under the Moon** |
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
 | **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |
@@ -1808,7 +1819,7 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--ignore-above <0..1>` | `flashes` only: ignore pixels whose background is brighter than this share of full scale (`0` turns the ceiling off). |
 | `--ignore-margin <px>` | `flashes` only: also ignore this many pixels all round that area, 0 to 30 (default 8; `0` adds no margin). |
 | `--darkening-share <0..1>` | `crossings` only: share of pixels falling at once to trigger a large darkening (`0` is off). |
-| `--stabilize` / `--no-stabilize` | Moon watches only: turn shift stabilization on or off. |
+| `--stabilize` / `--no-stabilize` | Moon watches only: turn shift stabilization on or off. It starts on for `flashes` and off for `crossings`. |
 | `--brightening-share`, `--release-seconds`, `--star-drift` | Sky watches only. |
 | `--mask <text-or-file>` | Any watch: camera pixels left out, as shapes of `x,y` corners separated by spaces, shapes separated by `;` (for example `40,20 46,20 46,26 40,26`). |
 | `--faint-search` | `flashes` in full mode only: also list [possible faint flashes](#possible-faint-flashes-experimental) in each recording's report. |

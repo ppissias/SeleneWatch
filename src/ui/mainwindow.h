@@ -87,11 +87,12 @@ class ToupTekApi;
 class QDockWidget;
 namespace Ui { class MainWindowClass; }
 
-// The polar alignment assistant is enabled. Set false to hide its Tools
-// button and Session → Polar alignment… action for a release.
-inline constexpr bool kPolarAlignmentEnabled = true;
+// The polar alignment assistant is switched off in releases until it has been
+// tested on a real mount. Set true to let its Tools button and Session →
+// Polar alignment… open it.
+inline constexpr bool kPolarAlignmentEnabled = false;
 inline constexpr const char* kPolarAlignmentDisabledTip =
-    "Polar alignment assistant is under development and is disabled in this release.";
+    "The polar alignment assistant is still under test and is switched off in this release.";
 
 // The window: source selection, preview, controls, and status.
 //

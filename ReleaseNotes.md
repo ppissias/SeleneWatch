@@ -4,35 +4,87 @@ The newest release comes first. Each release is tagged `vYYYY.MM-NN` and publish
 
 ---
 
-## 2026.12-04 (22 December 2026)
+## 2026.12-04 (27 December 2026)
 
-This release re-enables the **polar alignment assistant** with rough-alignment and horizon fixes, replaces desktop Auto-tune with the live **Measure** (Area and Seeing) tool, adds **Determine Lunar Coordinates** pre-solving with a live overlay and 3-way solver selector in **Flashes**, introduces **Watch lunar flashes together (experimental)** for multi-site lunar flash coordination, and adds **uncompressed AVI export** to the in-app SER recording viewer.
+This release is mostly about **lunar impact flashes**. A new **faint search** finds flashes that no single pixel shows clearly, SeleneWatch can **measure the noise** and offer a K just above it, and the **stabilization** holds the Moon much better and is on from the start. **Watch together** (experimental) connects observers at different places during the night. Lunar **time-lapses** become steadier and sharper with **tile alignment**. The **polar alignment assistant** is still under test and stays switched off.
 
-### Polar alignment assistant
+### If you used an earlier version
 
-- **Re-enabled in Tools and Session.** **Tools → Polar alignment** and **Session → Polar alignment…** are active again for planning obstructed sky views, running supervised per-slew alignment on ASCOM equatorial mounts, and guiding altitude/azimuth knob adjustments. [Polar alignment assistant](MANUAL.md#polar-alignment-assistant)
-- **Rough-start, home handoff, horizon, and slow-driver fixes.** Live runs now tolerate up to an 8° gap between mount-reported and camera-solved coordinates (keeping the 1° settlement check against the mount's own commanded destination), hint View 2+ solves from the solved sky rather than an unsynced mount, offer an opt-in **Search blind on retry** checkbox after a failed live solve, preserve the planner's verified pole-home reading across waiting time via sidereal-drift tracking, pad horizon azimuth and altitude clearances independently, and allow slow serial ASCOM preflight reads. **Tested** with a scripted mount and EQMOD Simulator; **waiting for a physical mount**.
-
-### Measure (Area and Seeing)
-
-- **Preview area histogram and limb seeing (Feature-73).** Replaces the desktop camera/K Auto-tune wizard with the live **Measure** tool above the preview (working in Preview and Monitoring without touching camera settings or K):
-  - **Area:** drag a rectangle or draw a polygon up to 32 corners to inspect a separate pre-stretch histogram (median, middle 90%, zero and saturation shares) against each watch's guide band.
-  - **Seeing:** **Measure on the Moon's limb** (with a saved **Draw limb box** of at least 72 × 24 px, warning without deleting saved coordinates when a box lies outside a smaller crop) or **Estimate from typical seeing** sets tonight's point-light width for the flash sharpness check. A completed limb width and Measure area carry across the live Preview → Monitoring switch on the same camera layout, and a failed re-measurement keeps the previous valid width. [Measure](MANUAL.md#17-measure)
+- **Tick Stabilize detection against drift/shake once** in **Flashes**. It is on for new settings, but your saved settings and profiles stay as they were. [Following the Moon](MANUAL.md#following-the-moon)
+- **The Auto-tune window is gone.** Two tools replace it: **Measure** above the preview for exposure and sharpness, and **Measure noise level** in the detection panel for K.
+- **Command line:** a scan for flashes is now stabilized unless you add `--no-stabilize`. `--auto-tune-max-k`, `--short-recording-fallback` and the exit code `3` no longer exist; remove them from your scripts. [How auto-tune chooses K](MANUAL.md#how-auto-tune-chooses-k)
 
 ### Lunar impact flashes
 
-- **Determine Lunar Coordinates (pre-solve) & live overlay.** In **Flashes** (Preview or Monitoring) with **Stabilize detection against drift/shake** locked (even with a manually drawn lock box and no active mount guiding), click **Determine Lunar Coordinates** to stack 120 stabilized frames off the frame path and lock selenographic coordinates for flash worksheets and instant collaborative reports. Tick **Overlay** beside the button to show or hide the fitted lunar limb, 15° grid, and major landmarks live over the Flashes preview. Choose the **Solver** underneath: **Local only** (default; offline NASA LRO/LOLA maps, zero network traffic), **Local -> SkySolver fallback**, or **SkySolver only** (sends only the stretched stacked JPEG, never raw frames). If stabilization breaks, SeleneWatch warns and falls back to post-clip solving. [Measuring a flash for another station](MANUAL.md#measuring-a-flash-for-another-station)
-- **Dark-side earthshine solver improvements.** The offline lunar solver now masks saturated sunlit crescents, suppresses vertical camera-column striping on the solver copy only, flattens smooth glare, and can fall back to matching the curved dark limb and maria patterns when optics scale is missing or mismatched.
+- **Faint search (experimental), on from the start.** It adds up the light of a whole spot, so it finds flashes too faint for the standard detection. It saves a clip of each find at a new place, at most 30 in one watch, and lists all finds under **Possible faint flashes** in the nightly report. It leaves out particle hits, satellites, light that stays, and flicker at bright edges. It needs a mono camera, gives no alarm and tells your group nothing. [Possible faint flashes](MANUAL.md#possible-faint-flashes-experimental)
+- **A stabilization that holds.** It now takes nearly the whole picture as its hold, with the edge of the Moon, not one small patch. It therefore works on faint earthshine too, and the faint search follows the Moon with it. In clips of two real nights 0.54 pixels of movement were left with an 80 mm telescope, instead of 0.80 without it, and 0.66 instead of 2.16 with an 8-inch. It is **on from the start** in **Flashes**. [Following the Moon](MANUAL.md#following-the-moon)
+- **Measure noise level** takes about 20 seconds in Preview, shows on the K bars how high the noise reaches, and offers a K just above it with a suitable **Minimum patch**. A second bar sets K in steps of 0.1. [Setting K close to the noise](MANUAL.md#setting-k-close-to-the-noise)
+- **Feature Lock no longer jumps** when the box holds a slanted edge. Guiding uses the same code.
+- **Three checks side by side.** The standard detection, the enhanced detection and the faint search are together in the panel, each with a short explanation. **Ignore brighter than** and its margin count for all three. A flash that several of them find is saved once.
+- **Determine Lunar Coordinates** finds out during the watch which part of the Moon the camera sees, so that each flash gets its latitude and longitude. **Overlay** draws names, grid and the Moon's edge over the preview. The maps in the program do the work; the website skysolver.app is asked only if you choose it. [Lunar coordinates](MANUAL.md#lunar-coordinates)
+- **How it all works,** with pictures and with what was measured, is in the new document [How SeleneWatch finds lunar impact flashes](FLASH_DETECTION.md).
 
-### Watch lunar flashes together (experimental, Feature-93)
+**What the checks found in our tests:**
 
-- **Opt-in multi-site flash coordination.** Open **Watch together (experimental)…** in the **Flashes** panel or **Session → Watch lunar flashes together (experimental)…** to host a private watch group using the bundled pure-Go `SeleneWatchServer.exe` (with persistent SQLite or in-memory storage, single-use invites, and out-of-band verification codes, on an address of your PC that you choose) or join an existing group in **Follow**, **Compare**, or **Recover** mode. Nothing connects automatically, and raw video frames, exact GPS coordinates, camera serials, invite codes, and bearer tokens are never uploaded or logged. [Watch lunar flashes together (experimental)](MANUAL.md#watch-lunar-flashes-together-experimental) · [Protocol and handling guide](COLLABORATIVE_WATCHING.md)
-- **Live lunar map, disk holds & 4-guard recovery.** Events appear on the bundled NASA nearside lunar map with multi-site **Confirmed (≥2 sites)**, **+Recovery**, **Co-located**, and **Single-site** tiers. While Monitoring **Flashes** with **Determine Lunar Coordinates** locked, **Compare**/**Recover** stations send instant solved reports, and **Recover** stations spill overlapping raw notice holds into `<output>/collab_cache/` (respecting **Cache cap**, default 5.0 GiB, and **Disk reserve**, auto-cleaned on stop or exit) and run 4-guard recovery checks (shared PSF-matched spot fit, trials-corrected floor, quiet control windows, and fixed-sensor-pixel drift rejection), promoting qualifying raw clips into `events/` marked `collab_origin:`.
-- **Offline reports & local 6-node Test Lab.** Both Host and Client tabs generate offline HTML/CSV/JSON reports (including **Feedback Received on My Submitted Observations** and a nightly `report.html` summary link when a Flashes watch is active) without copying videos. The **Test Lab** tab launches a 6-node local `SeleneWatchTestNode.exe` simulator fleet to exercise the protocol without real cameras. **Experimental: waiting for a real multi-site night at separate telescopes.**
+| | Standard, K 6 | Standard, measured K | Faint search |
+| --- | ---: | ---: | ---: |
+| Simulated recording, 1200 flashes | 1104 | 1118 | 1197 |
+| 355 flashes drawn into real clips, 80 mm telescope | 56% | 84% | 99% |
+| 526 flashes drawn into real clips, 8-inch telescope | 51% | 85% | 97% |
 
-### Recording viewer — uncompressed AVI export (Feature-94)
+The simulated recording was searched without stabilization. With it, the faint search finds 1196 of the 1200, and in four separate minutes the standard detection found 216 instead of 210 of 240 flashes. The faint search listed nothing false in the simulation. In 19 minutes of real clips without drawn flashes it listed nothing with the stabilization on. These clips are parts of two nights, not whole nights: expect false finds. [All results](docs/three-searches.md)
 
-- **Export AVI…** in **Open in SeleneWatch** copies the selected Start–End frame range at full resolution to one uncompressed AVI file (plain AVI 1.0 up to 1 GB, continuing in OpenDML parts above 1 GB) alongside a `*_export_times.csv` file of per-frame UTC times and gaps, without altering the source SER. 8-bit mono, RGB, and raw mosaics copy pixel-for-pixel; deeper bit depths map uniformly across all frames (full range by default, or **Use Black and White levels**); raw colour offers **Colour** or **Raw mosaic (grey)**; grey offers **24-bit (most players)** (default for Windows Media Player compatibility) or **8-bit grey (smaller)**. *Tested* on real 8-bit SERs up to 2.5 GB verified frame-for-frame identical and played in Windows Media Player; **waiting for checks in ALFI / LunarScan and a real colour camera recording**. [The recording viewer](MANUAL.md#the-nightly-report)
+### Watch lunar flashes together (experimental)
+
+- **Observers at different places, in one private group.** When one station reports a flash, the others see it on a map of the Moon within seconds. Their stations can search their own frames at that place and time, and so find a flash that was too faint for them to detect alone. This also helps small telescopes. One observer hosts the group with the server that comes with SeleneWatch; nothing connects by itself. Your video, your exact position and your camera's serial number stay on your computer. [Watch lunar flashes together](MANUAL.md#watch-lunar-flashes-together-experimental)
+- **My Station** shows what your station is doing, what it has done, and the highlights of the night. Reports made while the connection is lost are sent when it returns.
+- **A report at the end** for the host and for each observer. The **Test Lab** tab lets you try everything with simulated stations.
+- **For developers:** the [protocol](docs/collab-protocol-v1.md) with example exchanges, and a [Python client](clients/python/README.md) in one file, so that other programs can take part.
+
+### Time-lapses of the Moon
+
+- **Tile alignment (Moon)** in **Process time-lapse** matches many small squares of ground and bends each part of a stack onto the reference. The air moves each part of the Moon differently, and one shift for the whole picture leaves its parts shaking. On a two-hour session the shake fell from 0.45 to 0.17 pixels. You can add and remove alignment points by hand and draw several exclusion zones. [Improving it afterwards](MANUAL.md#improving-it-afterwards)
+- **Align tiles in each burst** does the same inside each burst while you capture, for sharper stacks. In three recordings it kept 30 to 37% more fine detail. Stacking takes longer. Off until you turn it on.
+- **Rebuild stacks from raw SER…** makes the stacks again from a session with saved raw bursts.
+- **A report for each Moon time-lapse:** how high and how far the Moon was, how its size changed, calculated and measured in the pictures, and the first and last picture to compare.
+
+### Shadows crossing the Moon
+
+- **Filter out lunar edge artifacts** now also leaves out ground that the seeing moves, and it is on from the start. Settings saved earlier stay as they were. [Shadows controls](MANUAL.md#shadows-controls)
+
+### Measure
+
+- **Area:** draw a box or a polygon and read the histogram of exactly that ground, with a guide band for each kind of watch.
+- **Seeing:** measure on the Moon's limb how wide a point of light is tonight. If the bright edge is overexposed or outside the picture, SeleneWatch measures the dim, earthlit edge. Both work in Preview and while Monitoring. [Measure](MANUAL.md#17-measure)
+
+### Batch scans and the command line
+
+- **Auto-tune K for each recording** measures the noise of each recording and scans with a K just above it. Recordings with many flashes work too, and no recording is left out any more.
+- **Faint search**, a **Mask** and the **Width of a point of light** can be set for a batch.
+- **Save the video of each clip (SER)** can be switched off for a scan. Each event then keeps its report, pictures and measurements, and names the frames in the original recording. [Evidence without videos](MANUAL.md#evidence-without-videos)
+
+### The recording viewer
+
+- **Export SER…** copies a part of a recording, and an area if you draw one, with its pixel values and frame times unchanged.
+- **Export AVI…** writes an uncompressed AVI for other programs, with a table of the frame times beside it. *Not yet checked in ALFI and LunarScan, nor with a real colour recording.*
+
+### Polar alignment assistant: still under test
+
+The **Polar alignment** button and **Session → Polar alignment…** stay switched off, as in 2026.12-03, and their tooltip says so. The assistant works with a scripted mount and the EQMOD Simulator, but nobody has tried it on a real mount yet. Plate solving of a star field ([test it here](MANUAL.md#plate-solve-a-star-field)) works as before.
+
+### Credits
+
+**Help → Acknowledgements** and the [README](README.md#scientific-references--algorithms) now name eleven more scientific papers and books whose methods SeleneWatch uses, the plate solvers ASTAP and Watney, and two more AI assistants.
+
+### What was tested
+
+All 50 automated test suites pass (27 December 2026). The desktop end-to-end test passes too. It works through the program's windows with a drawn Moon, a drawn sky, a time-lapse that is processed and rebuilt, and a real recording of the Moon.
+
+- **Watch together:** five whole group watches ran on one computer without a failed check: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make 2688 checks.
+- **Flash detection:** measured with the simulated recording and with 65 real clips of two nights, as in the table above. 167 real clips without drawn flashes were searched for false finds.
+- **Stabilization:** measured on 21 real clips of the same two nights.
+
+**Still waiting for a real test:** a whole night with the faint search at the telescope, a group watch with separate telescopes, a mount that tracks for hours, Player One cameras, and a real impact flash that a second telescope confirms.
 
 ---
 

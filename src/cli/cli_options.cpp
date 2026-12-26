@@ -317,7 +317,7 @@ QString cliUsageText()
         "  --ignore-above <0..1>      Flashes only: ignore background brighter than this share.\n"
         "  --ignore-margin <px>       Flashes only: also ignore this many pixels around it (0-30, default 8).\n"
         "  --darkening-share <0..1>   Crossings only: large-darkening frame share (0 = off).\n"
-        "  --stabilize / --no-stabilize     Moon only: enable/disable shift stabilization.\n"
+        "  --stabilize / --no-stabilize     Moon only: enable/disable shift stabilization (starts on for flashes).\n"
         "  --filter-lunar-artifacts / --keep-lunar-artifacts\n"
         "                             Crossings only: discard (default), or save and label patches explained by\n"
         "                             the view's edge, the lunar limb or ground moved by the seeing.\n"

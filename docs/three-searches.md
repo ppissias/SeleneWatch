@@ -6,7 +6,7 @@ Measured on 26 December 2026 with standard detection, [enhanced detection](match
 
 - **The faint search found by far the most,** in the simulation and in real clips of two nights, and it listed almost nothing false.
 - **Standard detection** finds everything that is bright enough. With a [measured K](noise-level.md) it gets much closer to the faint search, at the price of more clips.
-- **Turn on Stabilize detection.** Since [Feature-115](#a-steadier-picture) it holds on faint earthshine too, and all three searches follow the Moon with it.
+- **Leave Stabilize detection on.** Since [Feature-115](#a-steadier-picture) it holds on faint earthshine too, and all three searches follow the Moon with it.
 - **Enhanced detection added almost nothing** here: 4 of 1200 flashes in the simulation and none in the real clips. It also costs almost nothing.
 - **Bright and long flashes** were a weak point of the faint search. That is [corrected](#bright-and-long-flashes).
 
@@ -158,7 +158,7 @@ It follows a patch of the picture, and it worked out the place between two pixel
 | 200 mm | 0.30 px | 0.12 px | 18 to 24 | 0 |
 | 250 mm | 0.05 px | 0.04 px | 0 | 0 |
 
-In the clips of 13 December without drawn flashes, standard detection with K 6 had 21 moments with a trigger instead of 28. The 8-inch clips of 16 December did not change. All tables on this page are with the correction, except the one of all clips. The simulated recording was searched without stabilization.
+In the clips of 13 December without drawn flashes, standard detection with K 6 had 21 moments with a trigger instead of 28. The 8-inch clips of 16 December did not change. All tables on this page are with the correction, except the one of all clips. The simulated recording was searched without stabilization. With it, the faint search finds 1196 of the 1200 flashes. In four separate minutes of that recording, standard detection with K 6 found 216 of 240 flashes with stabilization and 210 without, and nothing false either way.
 
 ## A steadier picture
 
@@ -213,7 +213,7 @@ So all three together keep up with 30 frames a second with room to spare, and wi
 
 First conclusions from two nights and one simulation, not rules:
 
-1. **Use the faint search, with Stabilize detection on.** It finds the most, costs little and adds almost no false finds. Since Feature-112 it is on from the start. The stabilization is not: switch it on yourself.
+1. **Use the faint search, with Stabilize detection on.** It finds the most, costs little and adds almost no false finds. Both are on from the start, the search since Feature-112 and the stabilization since Feature-116.
 2. **Keep standard detection.** It saves the clip and tells your group at once. The faint search decides a second later. It saves clips too, but tells nobody.
 3. **Enhanced detection is for very sharp pictures,** with a point of light of 2 or 3 pixels. It costs so little that it can stay.
 

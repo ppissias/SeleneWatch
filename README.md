@@ -240,9 +240,7 @@ It was tested in software and with simulated stations, not yet with separate tel
 
 ## Surface-feature and planetary guiding
 
-Click **Polar alignment** in the top **Tools** bar or choose **Session → Polar alignment…** to open the [polar alignment assistant](MANUAL.md#polar-alignment-assistant). It helps you point your mount's axis at the celestial pole: SeleneWatch plate-solves star fields at three right ascension positions, finds where the axis points and guides your knob adjustments. **How it works** shows the steps as pictures. A readiness list shows the camera, plate solver, mount, home position, observing site and planned views with green, red or grey lights. On **Obstructions (walls, roofs, trees)** you mark the balcony, roof or trees that block your view, and the chart and table show whether each planned view is in open sky; **Recommended views** chooses the views, direction and turn size together, and every image is taken in open sky, while the telescope may pass behind an obstruction on its way. **Find another plan** offers alternatives, and **Widest clear turn** under **Adjust views** explains what limits a wider turn.
-
-With an ASCOM equatorial mount connected in Guiding, [automatic polar alignment](MANUAL.md#automatic-polar-alignment-with-your-ascom-mount) slews through the three views from pole home and solves each one. A coloured banner shows each stage: slewing, taking an image, plate solving, measuring. You confirm pole home against a picture, check the remaining readings and approve every slew, and **STOP** requests an abort. Then you [adjust the knobs](MANUAL.md#adjust-the-knobs) while fresh solves show the polar error shrinking until it is within your goal. It has been tested with a scripted mount and EQMOD Simulator, not yet on a physical mount.
+**Polar alignment assistant: still under test.** The **Polar alignment** button in the top **Tools** bar and **Session → Polar alignment…** are switched off in this release, because the assistant has not been tried on a real mount yet. It will solve star fields at three positions of the mount, find where the mount's axis points, and guide you while you turn the knobs. The manual [describes it](MANUAL.md#polar-alignment-assistant).
 
 In **Settings → Configure plate solving…**, choose ASTAP or Watney and optionally let the other solver try if the first fails. [Test a star field](MANUAL.md#plate-solve-a-star-field) in Preview to check where the camera points. SeleneWatch can try different exposures and restore the original one. Click **ⓘ** in either window for help.
 
@@ -298,7 +296,7 @@ Install your camera maker's driver first. ZWO's library comes with SeleneWatch; 
 
 - **In use:** the sky watch, all night with a ZWO ASI120MM Mini, catching meteors, aircraft and satellites; Moon time-lapses at the telescope; tested on hardware with ZWO ASI (ASI120MM Mini), QHYCCD (QHY5L-II colour), and ToupTek cameras.
 - **Tested in software:** every feature, with automated tests, recordings from 2010 to 2019, public-domain NASA sequences (lunar and solar ISS transits at K 12, and NASA MSFC's 17 March 2013 lunar impact flash recording), and test signals added to real lunar recordings.
-- **Waiting for real tests:** Player One cameras on hardware; a physical mount for polar alignment and a whole night of mount guiding under the Moon; an impact flash or a shadow caught at the telescope; a predicted ISS transit recorded on schedule; exported AVIs checked in ALFI / LunarScan and with a real colour camera recording; a real multi-site collaborative lunar flash watch at separate telescopes.
+- **Waiting for real tests:** Player One cameras on hardware; the polar alignment assistant on a physical mount (switched off until then); a whole night of mount guiding under the Moon; an impact flash or a shadow caught at the telescope; a predicted ISS transit recorded on schedule; exported AVIs checked in ALFI / LunarScan and with a real colour camera recording; a real multi-site collaborative lunar flash watch at separate telescopes.
 
 The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested, feature by feature.
 
@@ -332,7 +330,7 @@ The [user manual](MANUAL.md#11-what-has-been-tested) lists what has been tested,
 SeleneWatch is built with the following open-source libraries and components (license details in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)):
 
 - **Qt 6** by The Qt Company and contributors ([qt.io](https://www.qt.io)) — desktop interface, images, networking and threads, dynamically linked under the GNU LGPL v3.
-- **OpenCV** by the OpenCV team ([opencv.org](https://opencv.org)) — edge-aware debayering, phase-correlation burst alignment and live Lunar Atlas drift tracking, rigid Euclidean/ECC lunar alignment, SIFT/FLANN/RANSAC/CLAHE orthographic feature matching in the offline local lunar plate solver, Lanczos resampling, bilateral pre-denoise, linear unsharp masking, and morphological/distance-transform region masking, under the Apache License 2.0.
+- **OpenCV** by the OpenCV team ([opencv.org](https://opencv.org)) — edge-aware debayering, phase-correlation burst alignment and live Lunar Atlas drift tracking, rigid Euclidean/ECC lunar alignment, SIFT/FLANN/RANSAC/CLAHE orthographic feature matching in the offline local lunar plate solver, pyramidal Lucas–Kanade point matching for tile alignment, Lanczos resampling, bilateral pre-denoise, linear unsharp masking, and morphological/distance-transform region masking, under the Apache License 2.0.
 - **CFITSIO** by NASA/GSFC HEASARC ([heasarc.gsfc.nasa.gov/fitsio](https://heasarc.gsfc.nasa.gov/fitsio/)) — reading and writing linear 32-bit floating-point FITS stacks with astronomy metadata headers.
 - **FFmpeg** by the FFmpeg developers ([ffmpeg.org](https://ffmpeg.org)) — external LGPLv3 shared build (`win64-lgpl-shared`, with `libopenh264`) for encoding MP4, palette-optimized GIF time-lapses and compact event clip previews.
 - **QR Code generator library** by Project Nayuki ([nayuki.io](https://www.nayuki.io/page/qr-code-generator-library)) — generates the QR code for **Session → Status on your phone**, under the MIT License.
@@ -341,6 +339,7 @@ SeleneWatch is built with the following open-source libraries and components (li
 #### Camera & Mount Software
 
 - Camera SDKs for **ZWO**, **QHYCCD**, **Player One** and **ToupTek** cameras, and the **[ASCOM Platform](https://ascom-standards.org/)** for mount guiding. SeleneWatch ships ZWO's library; the others are installed separately by the observer.
+- **[ASTAP](https://www.hnsky.org/astap.htm)** by Han Kleijn and **[Watney Astrometry](https://github.com/Jusas/WatneyAstrometry)** by Jussi Saarivirta — star-field plate solvers. Both are separate programs that the observer installs; SeleneWatch starts the one chosen in **Settings → Configure plate solving…**.
 
 #### External Online Services
 
@@ -358,6 +357,8 @@ The development of SeleneWatch has been supported by these AI coding assistants:
 - <img src="docs/images/logos/openai.png" alt="OpenAI logo" width="20" height="20" /> **Codex** by OpenAI ([Codex](https://openai.com/codex/))
 - <img src="docs/images/logos/gemini.png" alt="Gemini logo" width="20" height="20" /> **Gemini** by Google ([Gemini](https://gemini.google.com/))
 - <img src="docs/images/logos/grok.png" alt="Grok logo" width="72" height="20" /> **Grok** by xAI ([Grok](https://x.ai/grok))
+- **DeepSeek** by DeepSeek ([DeepSeek](https://www.deepseek.com/))
+- **GitHub Copilot** by GitHub ([Copilot](https://github.com/features/copilot))
 
 Logos are trademarks of their respective owners.
 
@@ -370,11 +371,17 @@ References for established methods, standards and interfaces implemented directl
 - **Wren, Azarbayejani, Darrell & Pentland (1997)** — *Pfinder: Real-Time Tracking of the Human Body*, [IEEE TPAMI 19(7), 780–785](https://doi.org/10.1109/34.598236). Per-pixel running Gaussian background model in `FlashDetector` and `clip_overview`, with an exponential time constant in seconds and firing-pixel hold-out.
 - **Hampel (1974)** — *The Influence Curve and Its Role in Robust Estimation*, [JASA 69(346), 383–393](https://doi.org/10.1080/01621459.1974.10482962). Robust MAD × 1.4826 scale estimator for the sampled noise floor in `FlashDetector` and `clip_overview`, structured-scene noise in `FeatureLock`, outlier rejection in the lunar-limb fit (`lunar_limb`), residual, wavelet (the finest layer's, or each layer's with the earlier shared threshold) and dual-region sky noise scales in `stack_processor`, and sigma-clipped sky-annulus photometry in `flash_photometry`.
 - **Welford (1962)** — *Note on a Method for Calculating Corrected Sums of Squares and Products*, [Technometrics 4(3), 419–420](https://doi.org/10.1080/00401706.1962.10490022). One-pass running mean and variance in `FrameTimingMeter` and `auto_tune`.
+- **Turin (1960)** — *An Introduction to Matched Filters*, [IRE Trans. Inf. Theory 6(3), 311–329](https://doi.org/10.1109/TIT.1960.1057571). The faint search (`FaintFlashSearch`): the difference from the learned picture, in multiples of its noise, is matched with a spot as wide as a point of light, on one frame and in the sum of three.
+- **Stetson (1987)** — *DAOPHOT: A Computer Program for Crowded-Field Stellar Photometry*, [PASP 99, 191–222](https://doi.org/10.1086/131977). Telling a point of light from a particle hit by fitting both a Gaussian spot and something narrower: in the enhanced flash detection and the recovery checks of **Watch together** (`fitFlashSpot`), and for the faint search's too sharp spots.
+- **Gumbel (1958)** — *Statistics of Extremes*, [Columbia University Press](https://doi.org/10.7312/gumb92958). The law for the largest of many chance values, with which **Measure noise level** and auto-tune work out how high the noise reaches about once a minute (`noise_level`).
+- **Reichenbach, Park & Narayanswamy (1991)** — *Characterizing Digital Image Acquisition Devices*, [Optical Engineering 30(2), 170–177](https://doi.org/10.1117/12.55783). The slanted-edge method: an edge that crosses the pixels at an angle shows the blur more finely than one pixel. **Measure on the Moon's limb** uses it on the sunlit and the earthlit limb (`point_spread`).
 
 #### Keeping the field (feature lock & guiding)
 
 - **Lewis (1995)** — *Fast Normalized Cross-Correlation*, Vision Interface 1995 ([author's expanded version](https://www.scribblethink.org/Work/nvisionInterface/nip.html)). Direct zero-mean normalised cross-correlation with parabolic sub-pixel peak fitting in `FeatureLock`.
 - **Immerkær (1996)** — *Fast Noise Variance Estimation*, [CVIU 64(2), 300–302](https://doi.org/10.1006/cviu.1996.0060). The 3×3 second-difference operator (factor 6), paired with Hampel's MAD × 1.4826 scale, in `FeatureLock::pixelNoise`.
+- **Harris & Stephens (1988)** — *A Combined Corner and Edge Detector*, [Alvey Vision Conference, 23.1–23.6](https://doi.org/10.5244/C.2.23). The two eigenvalues of the summed gradient products tell detail in both directions from a straight edge. `FeatureLock` refuses a box whose detail runs in one direction only.
+- **Keys (1981)** — *Cubic Convolution Interpolation for Digital Image Processing*, [IEEE Trans. Acoust., Speech, Signal Process. 29(6), 1153–1160](https://doi.org/10.1109/TASSP.1981.1163711). Reading the learned picture between its pixels while the faint search follows the drifting Moon (`FaintFlashSearch`).
 
 #### Time-lapse brightness levelling, sharpening & tone-mapping
 
@@ -388,6 +395,9 @@ References for established methods, standards and interfaces implemented directl
 - **Levenberg (1944)** — *A Method for the Solution of Certain Non-Linear Problems in Least Squares*, [Q. Appl. Math. 2(2), 164–168](https://doi.org/10.1090/qam/10666), & **Marquardt (1963)** — *An Algorithm for Least-Squares Estimation of Nonlinear Parameters*, [J. SIAM 11(2), 431–441](https://doi.org/10.1137/0111030). The damped least-squares fit of a blurred step to brightness profiles across the lunar limb: **Measure on limb** in **Process time-lapse** (`measureLimbPsf` in `stack_processor`).
 - **Donoho (1995)** — *De-Noising by Soft-Thresholding*, [IEEE Trans. Inf. Theory 41(3), 613–627](https://doi.org/10.1109/18.382009). Per-layer soft-threshold wavelet noise shrinkage (paired with Hampel's MAD × 1.4826 noise-floor scale) in `stack_processor`.
 - **Lupton, Blanton, Fekete, Hogg, O'Mullane, Szalay & Wherry (2004)** — *Preparing Red-Green-Blue Images from CCD Data*, [PASP 116(816), 133–137](https://doi.org/10.1086/382245). Colour-preserving luminance-ratio `asinh` stretch with hue-preserving highlight scaling implemented directly in `stack_processor` (`applyStretchCurve`) for global and dual-region planet/moon video tone-mapping.
+- **Kabsch (1976)** — *A Solution for the Best Rotation to Relate Two Sets of Vectors*, [Acta Cryst. A 32(5), 922–923](https://doi.org/10.1107/S0567739476001873). The best shift and rotation between two sets of points, in its form for a plane, when stacks are aligned (`stack_processor`, `tile_alignment`).
+- **Kalal, Mikolajczyk & Matas (2010)** — *Forward-Backward Error: Automatic Detection of Tracking Failures*, [ICPR 2010, 2756–2759](https://doi.org/10.1109/ICPR.2010.675). Tile alignment matches each point to the picture and back, and drops a point that does not return to its place (`tile_alignment`).
+- **Westerweel & Scarano (2005)** — *Universal Outlier Detection for PIV Data*, [Experiments in Fluids 39(6), 1096–1100](https://doi.org/10.1007/s00348-005-0016-6). Tile alignment drops a point whose movement is far from the median of its neighbours, measured by their own scatter (`tile_alignment`).
 
 #### Sun, Moon positions & offline lunar shading
 
@@ -396,6 +406,8 @@ References for established methods, standards and interfaces implemented directl
 - **Lommel (1887)** — *Die Photometrie der diffusen Zurückwerfung*, Sitzungsber. K. Bayer. Akad. Wiss. 17, 95–132, & **Seeliger (1887)** — *Zur Theorie der Beleuchtung der grossen Planeten, insbesondere des Saturn*, Abh. K. Bayer. Akad. Wiss. 16(2), 405–516. Lommel–Seeliger lunar reflectance law (μ₀ / (μ₀ + μ)) blended with Lambertian shading over LOLA DEM slopes and LROC WAC albedo in `LocalLunarSolver` to synthesize phase- and libration-matched lunar reference templates and shaded feature close-ups.
 - **Snyder (1987)** — *Map Projections—A Working Manual*, [USGS Professional Paper 1395](https://doi.org/10.3133/pp1395). Forward and inverse spherical orthographic projection formulas used in `LunarView` and `LocalLunarSolver` to project selenographic coordinates onto the camera frame.
 - **The Astronomical Almanac** (USNO / HMNAO), *Low-Precision Formulae for Geocentric Coordinates of the Moon* — adapted from **Van Flandern & Pulkkinen (1979)**, [ApJS 41, 391–411](https://doi.org/10.1086/190623). Geocentric lunar series with topocentric parallax correction in `moonAltitudeDegrees`.
+- **Kåsa (1976)** — *A Circle Fitting Procedure and Its Error Analysis*, [IEEE Trans. Instrum. Meas. IM-25(1), 8–14](https://doi.org/10.1109/TIM.1976.6312298). The circle through the points of the Moon's limb in `LocalLunarSolver`.
+- **Lieske, Lederle, Fricke & Morando (1977)** — *Expressions for the Precession Quantities Based upon the IAU (1976) System of Astronomical Constants*, [A&A 58, 1–16](https://ui.adsabs.harvard.edu/abs/1977A%26A....58....1L). Star positions of J2000 brought to the date of the observation, in `polar_alignment`.
 - **Reda & Andreas (2004)** — [Solar Energy 76(5), 577–589](https://doi.org/10.1016/j.solener.2003.12.003), and **NASA JPL Horizons** ([ssd.jpl.nasa.gov/horizons](https://ssd.jpl.nasa.gov/horizons/)). Published reference values used only in the automated altitude tests (neither algorithm/service is invoked at run time).
 
 #### Formats, protocols & interfaces

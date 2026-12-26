@@ -3167,6 +3167,13 @@ void UiTest::theReleaseIsShown()
         && refsText.contains("Dey, Blanc-Féraud") && refsText.contains("Starck & Murtagh (1998)")
         && refsText.contains("Levenberg (1944)") && refsText.contains("Marquardt (1963)")
         && refsText.contains("measureLimbPsf"));
+    // Feature-116: the methods of the newer flash checks, the stabilization and the tile alignment.
+    for (const char* name : {"Turin (1960)", "Stetson (1987)", "Gumbel (1958)", "Reichenbach, Park & Narayanswamy (1991)",
+             "Harris & Stephens (1988)", "Keys (1981)", "Kabsch (1976)", "Kalal, Mikolajczyk & Matas (2010)",
+             "Westerweel & Scarano (2005)", "Kåsa (1976)", "Lieske, Lederle, Fricke & Morando (1977)", "Sæmundsson (1986)"})
+        QVERIFY2(refsText.contains(QString::fromUtf8(name)), name);
+    QVERIFY(softwareText.contains("ASTAP") && softwareText.contains("Watney Astrometry")
+        && softwareText.contains("DeepSeek") && softwareText.contains("GitHub Copilot"));
     QVERIFY(!refsText.contains("Evangelidis") && !refsText.contains("Kuglin")
         && !refsText.contains("without the paper's integral-image"));
     QVERIFY(softwareText.contains("libjpeg-turbo") && softwareText.contains("FITS stills in Lunar Atlas"));
@@ -3400,6 +3407,7 @@ void UiTest::livePanelInjectionEvidenceAndSavedSettings()
     QTemporaryDir output;
     QVERIFY(output.isValid());
     DetectionSettings chosen{7.5, 9, 500, true, 5.25, 3.5, 0.75};
+    chosen.stabilizeDetection = true; // Feature-116: as the Flashes watch starts.
     {
         MainWindow window(nullptr, output.path());
         window.show();
@@ -5198,8 +5206,9 @@ void UiTest::lostGuidingEndsTheSession()
     window.simulatedPointing()->setTracking(false);
     QTRY_VERIFY_WITH_TIMEOUT(!stop->isEnabled(), 5000);
     const QString watch = latestWatch(eventsFolder(directory.path(), Target::Moon));
+    // The line follows the clip of the test image's moving marker, which the writer finishes first.
     QTRY_VERIFY_WITH_TIMEOUT(text(watch + "/session.txt").contains(
-        " mount_at_end action=keep_tracking result=\"kept tracking, as chosen\""), 5000);
+        " mount_at_end action=keep_tracking result=\"kept tracking, as chosen\""), 20000);
     QVERIFY2(text(watch + "/session.txt").contains("reason=session end: guiding stopped:"), qPrintable(text(watch + "/session.txt")));
 }
 
@@ -5732,6 +5741,8 @@ void UiTest::stabilizeDetectionCheckboxIsForMoonOnlyAndShowsStatus()
     auto* stabViewBtn = window.findChild<QToolButton*>("previewStabilizedView");
     auto* winBox = window.findChild<QCheckBox*>("stabilizeDetection");
     QVERIFY(stabBar && stabViewBtn && winBox);
+    QVERIFY(winBox->isChecked()); // Feature-116: a new Flashes watch starts with it.
+    winBox->setChecked(false);
     QVERIFY(stabBar->isHidden());
     QVERIFY(!stabViewBtn->isHidden());
     QVERIFY(!stabViewBtn->isEnabled());
