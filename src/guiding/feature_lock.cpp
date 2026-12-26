@@ -84,6 +84,24 @@ double vertex(double before, double peak, double after)
     return std::clamp(0.5 * (before - after) / curvature, -0.5, 0.5);
 }
 
+// The top of the surface through a peak and its eight neighbours, in steps
+// from the peak. On a slanted edge the scores form a slanted ridge; its top is
+// not where a row and a column through the peak have theirs.
+template <typename Score>
+std::pair<double, double> surfacePeak(const Score& at)
+{
+    const double gx = (at(1, 0) - at(-1, 0)) / 2, gy = (at(0, 1) - at(0, -1)) / 2;
+    const double xx = at(1, 0) - 2 * at(0, 0) + at(-1, 0), yy = at(0, 1) - 2 * at(0, 0) + at(0, -1);
+    const double xy = (at(1, 1) - at(1, -1) - at(-1, 1) + at(-1, -1)) / 4;
+    const double bend = xx * yy - xy * xy;
+    if (xx < 0 && yy < 0 && bend > 0)
+    {
+        const double x = (xy * gy - yy * gx) / bend, y = (xy * gx - xx * gy) / bend;
+        if (std::abs(x) <= 1 && std::abs(y) <= 1) return {x, y};
+    }
+    return {vertex(at(-1, 0), at(0, 0), at(1, 0)), vertex(at(0, -1), at(0, 0), at(0, 1))};
+}
+
 } // namespace
 
 bool FeatureLock::isIsolatedDisk(const Frame& frame)
@@ -550,8 +568,8 @@ LockMatch FeatureLock::find(const Frame& frame, double expectedDx, double expect
     const bool onEdge = bk == 0 || bk == width - 1 || bl == 0 || bl == height - 1;
     if (!onEdge)
     {
-        subX = vertex(scores[best - 1], match.score, scores[best + 1]);
-        subY = vertex(scores[best - width], match.score, scores[best + width]);
+        const auto at = [&](int x, int y) { return scores[static_cast<size_t>(best + y * width + x)]; };
+        std::tie(subX, subY) = surfacePeak(at);
     }
     match.dx = baseDx + (kMin + bk + subX) * b;
     match.dy = baseDy + (lMin + bl + subY) * b;

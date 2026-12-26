@@ -415,11 +415,12 @@ void CliTests::moon20261213Replay_data()
     // Dark-side backgrounds whose weak live triggers do not recur: stay quiet.
     QTest::newRow("background-1624") << "20261213-162403-924" << "12.2" << "0.2" << 0 << 0.0 << QPoint(-1, -1);
     QTest::newRow("background-1712") << "20261213-171211-010" << "12.9" << "0.15" << 0 << 0.0 << QPoint(-1, -1);
-    // Shimmer at the crescent's edge and horns: never Moving, never strong.
+    // Shimmer at the crescent's edge and horns: never Moving, never strong. How
+    // often it triggers depends on the stabilization (Feature-111).
     QTest::newRow("limb-quiet-1620") << "20261213-162046-472" << "11.4" << "0.2" << 0 << 0.0 << QPoint(-1, -1);
     QTest::newRow("limb-1618") << "20261213-161820-195" << "9.6" << "0.2" << 3 << 0.0 << QPoint(-1, -1);
-    QTest::newRow("limb-1619") << "20261213-161919-029" << "9.6" << "0.2" << 4 << 0.0 << QPoint(-1, -1);
-    QTest::newRow("limb-horns-1619") << "20261213-161908-366" << "9.6" << "0.2" << 6 << 0.0 << QPoint(-1, -1);
+    QTest::newRow("limb-1619") << "20261213-161919-029" << "9.6" << "0.2" << 6 << 0.0 << QPoint(-1, -1);
+    QTest::newRow("limb-horns-1619") << "20261213-161908-366" << "9.6" << "0.2" << 3 << 0.0 << QPoint(-1, -1);
 }
 
 void CliTests::moon20261213Replay()

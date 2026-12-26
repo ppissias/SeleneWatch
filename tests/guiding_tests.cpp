@@ -15,6 +15,7 @@
 #include <QtTest/QTest>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -216,6 +217,45 @@ private slots:
         }
         qInfo("contrast %.1f, structure %.2f, noise %.2f ADU; worst error %.3f px",
             lock->quality().contrast, lock->quality().structureRatio, lock->quality().noiseAdu, worst);
+    }
+
+    // Feature-111: the edge of the Moon at a slant, with some craters beside it.
+    // Most of the light changes across the edge, so the place along it is the
+    // hard part. It must not jump while the picture drifts slowly.
+    void followsASlantedLimbWithoutJumps()
+    {
+        const auto limb = [](double shift, uint32_t seed) {
+            auto frame = std::make_shared<Frame>();
+            frame->width = 240;
+            frame->height = 180;
+            frame->data.resize(240 * 180);
+            for (int y = 0; y < 180; ++y)
+                for (int x = 0; x < 240; ++x)
+                {
+                    const double px = x - shift, py = y - 0.6 * shift;
+                    const double inside = (150 - px + 1.3 * (py - 90)) / std::hypot(1.0, 1.3);
+                    double ground = 40;
+                    for (const auto [cx, cy, height] : {std::array{96.0, 70.0, 27.0}, {118.0, 112.0, -24.0}, {84.0, 122.0, 21.0}, {128.0, 90.0, 18.0}})
+                        ground += height * std::exp(-((px - cx) * (px - cx) + (py - cy) * (py - cy)) / 50);
+                    const double value = 12 + (ground - 12) * 0.5 * (1 + std::erf(inside / 1.8)) + 1.5 * noise(x, y, seed);
+                    frame->data[static_cast<size_t>(y) * 240 + x] = static_cast<uint8_t>(std::clamp(std::round(value), 0.0, 255.0));
+                }
+            return frame;
+        };
+        std::string refusal;
+        const auto lock = FeatureLock::take(*limb(0, 1), {64, 34, 120, 120}, refusal);
+        QVERIFY2(lock, refusal.c_str());
+        QCOMPARE(lock->binning(), 2);
+        double worst = 0;
+        for (int i = 1; i <= 60; ++i)
+        {
+            const double shift = 0.1 * i;
+            const LockMatch match = lock->find(*limb(shift, static_cast<uint32_t>(i) + 1), shift, 0.6 * shift, LockTracker::kTrackRadius);
+            QVERIFY2(match.valid, match.reason.c_str());
+            worst = std::max(worst, std::hypot(match.dx - shift, match.dy - 0.6 * shift));
+        }
+        qInfo("structure %.2f; worst error %.2f px", lock->quality().structureRatio, worst);
+        QVERIFY2(worst < 0.4, qPrintable(QString("off by %1 px").arg(worst)));
     }
 
     void binsLargeRegionsAndBayerMosaics()
