@@ -84,6 +84,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-111 — The stabilization no longer jumps at a slanted edge](#feature-111--the-stabilization-no-longer-jumps-at-a-slanted-edge)
 - [Feature-112 — Three checks side by side, and one recording for each flash](#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash)
 - [Feature-113 — The faint search always saves clips, and one margin for all three checks](#feature-113--the-faint-search-always-saves-clips-and-one-margin-for-all-three-checks)
+- [Feature-114 — The faint search goes lower on calm ground](#feature-114--the-faint-search-goes-lower-on-calm-ground)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7642,3 +7643,41 @@ Not checked: a whole night, a live camera, and how many false finds the list the
 - The two clips of one flash were found by the troubled night. A new test in `faint_flashes` covers both orders: the group asks while the clip of the search is open, when it is already on the disk, and before the search has decided. In the group watches that ran after the change, the faint search did not happen to find a flash that the group asked about, so there only the test covers it.
 - The pictures of the **Flashes** panel and of **Batch scan recordings** in the manual were taken again.
 - **Not checked:** a real night, and a real group watch in which a partner reports a flash that the faint search has found.
+
+## Feature-114 — The faint search goes lower on calm ground
+
+**Status: built, 26 December 2026.** The maintainer asked whether the last seven flashes of the simulated recording can be found too, "without introducing a flood of false positives", and otherwise to leave the search as it is.
+
+### What was decided
+
+- **A score of 7 instead of 8, but only on calm ground.** The best spot in the simulated recording that was no flash had 6.7. In the real clips a limit of 7 everywhere brought new false finds at the tip of the bright crescent.
+- **No new control.** The limit is the search's own, as before. K does not change it.
+- **For the simulated recording there is no brightness limit.** It has no sunlit side. The maintainer had said so before.
+
+### What changed
+
+- `FaintSearchSettings::minScore` is 7. `FaintFlashSearch::leastScore` raises it by up to 8/7 with the flicker measured at the place, and on steep ground from the start. Steep means that the assumed flicker is at least 4 times the noise: the edge of the Moon has 11 to 13, the ground inside the disc at most about 3. The score itself keeps its meaning.
+- **Weak spots as traces of motion.** Spots on one frame with a score from 6 are remembered and never listed. `moves()` counts a spot when it has at least 85% of the find's score, or a score of 8 or more, as before. This recognizes a satellite whose other spots are too weak to be listed.
+- **The least flicker** the search believes in is 0.65 instead of 0.5, as a variance.
+- `min_score` in `faint.txt` and in the line `faint_search_start` of `session.txt` is now 7.
+
+### What was measured
+
+- **The simulated recording:** 1197 of 1200 flashes instead of 1193, and still no find that is not a flash. All three searches together have 1198, with the measured K 1199. Of the three that the search does not list, one is too faint for its place (10 steps high beside a sharp, dark groove that flickers nearly twice as much as ordinary ground, score 5.1), and two are at the very edge of the Moon.
+- **Flashes drawn into real clips:** 269 instead of 263 of 291 with the 80 mm, 544 instead of 513 of 602 with the 8-inch. In the comparison of the three searches the faint search now has 99% and 98%, instead of 97% and 96%.
+- **All 167 real clips without drawn flashes, 19.1 minutes:** two finds, both stars at the edge of the Moon. Before, it was one of them.
+- **Bright and long flashes** as in Feature-112: all 240. Two other simulated recordings, with 73 and 75 finds: no difference.
+- **The time for a frame** did not change.
+
+The tables are in [fainter-live-detection.md](docs/fainter-live-detection.md#a-lower-limit-on-calm-ground-feature-114) and [three-searches.md](docs/three-searches.md).
+
+### What was tried and left out
+
+- **Taking away the shift of the moving air** at each place. Less noise in the simulated recording, no gain in the real clips, about half as much computing time again.
+- **Weights for a fading flash** instead of the plain sum of three frames: 6 more of 893 drawn flashes, which had been drawn to fade in just this way.
+- **A limit of 7 everywhere,** and a limit of 7.5. The first lists the flicker at the tip of the crescent. The second finds fewer flashes than the rule that was built.
+### What was checked for Feature-114
+
+- All 50 test suites, the desktop test, and the group watches: seven stations (0 of 1146 checks failed), the night on which much goes wrong (0 of 1035), real recordings (0 of 215) and the Python client (0 of 44). New tests in `faint_flashes`: a spot with a score between 7 and 8 is listed on calm ground and not at an edge, and a satellite is recognized by spots that are too weak to be listed.
+- **The group watch with three stations failed 2 of 242 checks,** and it fails in the same way with the version before this feature, which had passed it earlier the same day. One faint flash was not listed. The drawn Moon of the test drifts, and the search does not follow it, so the flash has a score of 6 to 9.5 there instead of 17, depending on the moment and on the day.
+- **Not checked:** a whole real night.

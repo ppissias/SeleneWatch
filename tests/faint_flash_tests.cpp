@@ -31,6 +31,7 @@ private slots:
     void aSharpHitIsNotAFlash();
     void aTrackIsNotAFlash();
     void aSatelliteIsOneRow();
+    void aSatelliteThatIsMostlyTooFaintStillMoves();
     void aBrightAndLongFlashIsFound();
     void aLongFlashInMovingAirIsFound();
     void weakSpotsOnALineTakeNoFlashAway();
@@ -38,6 +39,7 @@ private slots:
     void aFlickeringEdgeStaysQuiet();
     void aSteadySlopeHidesNoFlash();
     void aSpotOnFlickeringGroundScoresLower();
+    void steepGroundNeedsAHigherScore();
     void aWidthThatIsTooLargeIsNoticed();
     void aNewStarIsNotAFlash();
     void aTwinklingStarIsNotAFlash();
@@ -300,6 +302,25 @@ void FaintFlashTests::aSatelliteIsOneRow()
     }
 }
 
+// Feature-114: only one of its spots is strong enough to be listed. The weaker ones still show the motion.
+void FaintFlashTests::aSatelliteThatIsMostlyTooFaintStillMoves()
+{
+    const auto counts = [](double strong, double weak) {
+        FaintSearchSettings settings;
+        settings.minScore = 12;
+        FaintFlashSearch search(settings);
+        run(search, 200, [=](int i, int x, int y) {
+            const double height = i == 90 ? strong : i >= 80 && i <= 100 && i % 5 == 0 ? weak : 0;
+            return height > 0 ? spot(x, y, 60 + 11.0 * (i - 80), 300 - 7.0 * (i - 80), height, 5.5) : 0.0;
+        });
+        return search.counts();
+    };
+    const auto alone = counts(15, 0), weak = counts(0, 9.5), both = counts(15, 9.5);
+    QVERIFY2(alone.possible == 1 && alone.satellites == 0, qPrintable(QString("alone %1, %2").arg(alone.possible).arg(alone.satellites)));
+    QVERIFY2(weak.possible == 0 && weak.satellites == 0, qPrintable(QString("weak %1, %2").arg(weak.possible).arg(weak.satellites)));
+    QVERIFY2(both.possible == 0 && both.satellites == 1, qPrintable(QString("both %1, %2").arg(both.possible).arg(both.satellites)));
+}
+
 // Feature-112: a flash that fades for a second or more, also one that is overexposed at first.
 void FaintFlashTests::aBrightAndLongFlashIsFound()
 {
@@ -416,6 +437,26 @@ void FaintFlashTests::aSpotOnFlickeringGroundScoresLower()
     };
     const double calm = score(0), restless = score(1.5);
     QVERIFY2(calm > 8 && restless < 0.8 * calm, qPrintable(QString("calm %1, restless %2").arg(calm).arg(restless)));
+}
+
+// Feature-114: a spot with a score between 7 and 8 is listed on calm ground, and not at the Moon's edge.
+void FaintFlashTests::steepGroundNeedsAHigherScore()
+{
+    const auto score = [](double edge, double height, double minScore) {
+        FaintSearchSettings settings;
+        settings.minScore = minScore;
+        FaintFlashSearch search(settings);
+        double best = 0;
+        for (const FaintFlash& f : possible(run(search, 460, [=](int i, int x, int y) {
+                 return edge / (1 + std::exp((x - 206) / 1.5)) + (i == 400 ? spot(x, y, 201, 143, height, 5.5) : 0.0);
+             })))
+            if (f.frameIndex == 1400 && std::abs(f.x - 201) <= 3 && std::abs(f.y - 143) <= 3) best = std::max(best, f.score);
+        return best;
+    };
+    const double normal = FaintSearchSettings{}.minScore;
+    const double calm = score(0, 5, normal), edge = score(60, 17.5, 6), edgeNormally = score(60, 17.5, normal);
+    QVERIFY2(calm > 7 && calm < 8, qPrintable(QString::number(calm)));
+    QVERIFY2(edge > 7 && edge < 8 && edgeNormally == 0, qPrintable(QString("%1, %2").arg(edge).arg(edgeNormally)));
 }
 
 // Flashes 2.6 px wide while the search was told 5.5 px. Hits of a single pixel say nothing.

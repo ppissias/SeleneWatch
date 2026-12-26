@@ -122,7 +122,7 @@ In the report, **Enhanced** means that only this check found the flash. **Standa
 2. **Learn what is normal,** as standard detection does. It needs 40 frames to start.
 3. **Add up the light around every place,** giving most weight to the middle of a spot. It uses the width of a star-like point tonight if you have [measured the seeing](MANUAL.md#seeing), and otherwise 5.5 pixels. The measurement also works on the dim, earthlit edge of the Moon. If your picture is much sharper than that, set the width: otherwise real flashes are left out as too sharp. The report tells you when it looks that way.
 4. **Look at one frame, and at three frames together,** for flashes that last longer.
-5. **Keep what scores 8 or more.** The score compares a spot with the flicker at its own place. In moving air the edge of the Moon and bright craters flicker, so a spot there must stand out more. The search learns this flicker during the watch, over about 300 frames. Until then it assumes some wherever the brightness changes steeply.
+5. **Keep what scores 7 or more.** The score compares a spot with the flicker at its own place. In moving air the edge of the Moon and bright craters flicker, so a spot there must stand out more. The search learns this flicker during the watch, over about 300 frames. Until then it assumes some wherever the brightness changes steeply. Where the ground flickers, and at the edge of the Moon, a spot needs a score of up to 8.
 6. **Wait for 40 frames, then judge.** By then the search knows whether the light went away, came back or moved. A bright flash may take a second or two to fade, and it may be too bright for the camera at first: such a spot looks wider than a point of light, and the search allows for that.
 
 What cannot be a flash is left out and only counted:
@@ -131,7 +131,7 @@ What cannot be a flash is left out and only counted:
 | --- | --- |
 | Too sharp | Light through the telescope is blurred. This is a sensor hit |
 | Irregular | It does not have the shape of a point of light |
-| Moving | Three spots on one line are a satellite, when the light left the place each time |
+| Moving | Three spots on one line are a satellite, when the light left the place each time. Spots a little too weak to be listed count here too, if they are nearly as strong as the find |
 | Lasting | It is still there after the wait, or the place flickered already before |
 
 A frame with more than 25 spots at once is not judged at all: that is a cloud or a knock on the telescope.
@@ -140,7 +140,7 @@ A frame with more than 25 spots at once is not judged at all: that is a cloud or
 
 It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many. With a recording it never skips frames. The mask, **Ignore brighter than** and **Margin around it** apply to it as to the other checks.
 
-**Stars.** A star close to the edge of the Moon twinkles, and a bright moment can look like a flash. The search does not know that the spot is outside the Moon. In our real clips this happened once: see [Stars beside the Moon](docs/three-searches.md#stars-beside-the-moon).
+**Stars.** A star close to the edge of the Moon twinkles, and a bright moment can look like a flash. The search does not know that the spot is outside the Moon. In our real clips this happened twice: see [Stars beside the Moon](docs/three-searches.md#stars-beside-the-moon).
 
 ## What happens after a trigger
 
@@ -185,7 +185,7 @@ Nobody knows when the next flash comes, so SeleneWatch is tested with flashes dr
 - **Real flashes.** Standard detection with K 6 and the faint search both find the flash in each of four public recordings: NASA's of 17 March 2013, two of the NELIOTA project, and a possible impact of 1 February 2017 from Japan.
 - **Bright and long flashes.** Drawn into 20 real clips, from 16 steps high to overexposed and lasting 8 to 45 frames, the faint search listed all 240. Standard detection with K 6 found the 180 that were 40 steps high or more. [Details](docs/fainter-live-detection.md#bright-and-long-flashes-feature-112)
 - **Enhanced detection.** Of 304 flashes drawn into real recordings, standard detection found 121. With enhanced detection at a score of 20 it was 149. The same recordings without drawn flashes gave no extra triggers. The gain was largest for flashes two pixels wide: 32 of 58 instead of 13. [Details](docs/matched-flashes.md)
-- **Possible faint flashes.** Flashes were drawn into the clips of two real watches, with telescopes of 80 mm and 8 inches. The search listed 9 of 10 or more from a height of 16 brightness steps, out of the camera's 256. In a separate test, the live detection with the settings of those nights needed 48 and 62 steps for the same share. In 6.5 and 12.6 minutes without drawn flashes, the search listed one possible flash for each telescope. Both were most likely flicker of bright ground. One frame took about 6 ms. [Details](docs/fainter-live-detection.md)
+- **Possible faint flashes.** Flashes were drawn into the clips of two real watches, with telescopes of 80 mm and 8 inches. The search listed more than 9 of 10 from a height of 13 brightness steps, out of the camera's 256. In a separate test, the live detection with the settings of those nights needed 48 and 62 steps for the same share. In 6.5 and 12.6 minutes without drawn flashes, the search listed one possible flash for each telescope. Both were [faint stars](docs/three-searches.md#stars-beside-the-moon). One frame took about 6 ms. [Details](docs/fainter-live-detection.md)
 - **The check for a partner's flash.** It found 99% of drawn flashes whose brightest pixel was 6 times the noise, 89% at 5 times, about half at 4 times, and 9% at 3 times. In 3,340 searches without a flash it found none.
 
 ### Which search finds what
@@ -198,8 +198,8 @@ All three searches got the same frames: a simulated recording with 1200 flashes,
 | Standard detection | 1104 | 56% | 36% |
 | Standard detection, measured K | 1118 | 85% | 65% |
 | Enhanced detection adds | 4 | 0 | 0 |
-| Faint search | 1193 | 97% | 96% |
-| **All three together** | **1194** | **97%** | **96%** |
+| Faint search | 1197 | 99% | 98% |
+| **All three together** | **1198** | **99%** | **98%** |
 
 **How faint?** On the 8-inch, the faint search found 9 of 10 flashes from a height of 10 brightness steps. Standard detection needed 40, and about 20 with the measured K.
 

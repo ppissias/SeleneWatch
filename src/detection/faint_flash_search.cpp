@@ -24,7 +24,19 @@ constexpr float kAirShift = 0.5F;
 // The assumed flicker counts as much as this many measured frames, and the
 // measured one is an average over about the last kFlickerFrames.
 constexpr int kAssumedFrames = 40, kFlickerFrames = 300;
-constexpr float kLeastFlicker = 0.5F; // A variance: less was never measured on a real picture.
+constexpr float kLeastFlicker = 0.65F; // A variance: less was never measured on a real picture.
+// Ground that flickers more than plain noise, and steep ground such as the
+// Moon's edge, needs up to this share more than FaintSearchSettings::minScore.
+constexpr float kRestlessShare = 8.0F / 7;
+// The flicker expected from the steepness alone, in multiples of the noise,
+// from which ground counts as steep: the Moon's edge has 11 to 13, the ground
+// inside the disc at most about 3 (docs/fainter-live-detection.md).
+constexpr float kSteepGround = 4.0F;
+// Spots too weak to be listed can still show that a find moves, from this score on. A satellite
+// shines about evenly, so only spots with this share of the find's own score count, and those
+// from kClearTrace on always: noise and compressed video have many weak spots, three of them soon on a line.
+constexpr float kTraceScore = 6.0F;
+constexpr double kTraceShare = 0.85, kClearTrace = 8;
 constexpr float kLongestStep = 5.0F; // Noise units one frame can teach the background.
 constexpr double kFwhm = 2.3548;     // Of a Gaussian, in standard deviations.
 // Shares of a point's width: the widest spot still called too sharp, and the narrowest that is not.
@@ -211,6 +223,12 @@ void FaintFlashSearch::learnFlicker(const Map& matched, Map& flicker) const
             flicker[i] += a * (std::min(matched[i] * matched[i], kLongestStep * kLongestStep * flicker[i]) - flicker[i]);
 }
 
+float FaintFlashSearch::leastScore(const Map& scale, size_t place) const
+{
+    const float restless = std::max(1.0F / scale[place], std::sqrt(steepness_[place]) / kSteepGround);
+    return static_cast<float>(settings_.minScore) * std::clamp(restless, 1.0F, kRestlessShare);
+}
+
 // A place counts at least as restless as its surroundings, so that no spot
 // passes only because its own flicker was measured a little too small.
 void FaintFlashSearch::scaleByFlicker(const Map& flicker, Map& scale)
@@ -243,30 +261,34 @@ void FaintFlashSearch::collect(const FramePtr& frame)
         float score;
         int column, row, summed;
     };
-    std::vector<Peak> peaks;
-    const float least = static_cast<float>(settings_.minScore);
-    const auto search = [&](const Map& map, int summed) {
+    std::vector<Peak> peaks, traces;
+    const float least = std::min(kTraceScore, static_cast<float>(settings_.minScore));
+    const auto search = [&](const Map& map, const Map& scale, int summed) {
         constexpr int r = 3;
         for (int y = kBorder; y < height_ - kBorder; ++y)
             for (int x = kBorder; x < width_ - kBorder; ++x)
             {
-                const float value = map[static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x)];
+                const size_t place = static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x);
+                const float value = map[place];
                 if (value < least) continue;
+                const bool listed = value >= leastScore(scale, place);
+                if (!listed && summed > 1) continue;
                 bool highest = true;
                 for (int v = y - r; highest && v <= y + r; ++v)
                     for (int u = x - r; highest && u <= x + r; ++u)
                         highest = map[static_cast<size_t>(v) * static_cast<size_t>(width_) + static_cast<size_t>(u)] <= value;
-                if (highest) peaks.push_back({value, x, y, summed});
+                if (highest) (listed ? peaks : traces).push_back({value, x, y, summed});
             }
     };
     if (flickerFrames_ % kPrepareEvery == 0)
     {
+        steepness_ = assumedFlicker();
         scaleByFlicker(flicker_, scale_);
         scaleByFlicker(flickerOfThree_, scaleOfThree_);
     }
     score_.resize(half_.size());
     for (size_t i = 0; i < score_.size(); ++i) score_[i] = matched_.back()[i] * scale_[i];
-    search(score_, 1);
+    search(score_, scale_, 1);
     learnFlicker(matched_.back(), flicker_);
     if (matched_.size() == 3)
     {
@@ -274,7 +296,7 @@ void FaintFlashSearch::collect(const FramePtr& frame)
             score_[i] = (matched_[0][i] + matched_[1][i] + matched_[2][i]) * std::numbers::inv_sqrt3_v<float>;
         learnFlicker(score_, flickerOfThree_);
         for (size_t i = 0; i < score_.size(); ++i) score_[i] *= scaleOfThree_[i];
-        search(score_, 3);
+        search(score_, scaleOfThree_, 3);
     }
     ++flickerFrames_;
     if (peaks.size() > kSpotsPerFrame)
@@ -288,15 +310,26 @@ void FaintFlashSearch::collect(const FramePtr& frame)
     ++counts_.searched;
     std::sort(peaks.begin(), peaks.end(), [](const Peak& a, const Peak& b) { return a.score > b.score; });
     for (const Peak& peak : peaks) see(frame, peak.column, peak.row, peak.score, peak.summed);
+    if (traces.size() > kSpotsPerFrame) return;
+    for (const Peak& trace : traces)
+    {
+        const int x = 2 * trace.column + 1, y = 2 * trace.row + 1;
+        if (openAt(x, y) == open_.end() && shapeAt(x, y, 1, 0).verdict != FaintVerdict::TooSharp) seen_.push_back({now_, x, y, trace.score});
+    }
+}
+
+std::vector<FaintFlashSearch::Open>::iterator FaintFlashSearch::openAt(int x, int y)
+{
+    return std::find_if(open_.begin(), open_.end(), [&](const Open& o) {
+        return std::abs(o.flash.x - x) <= o.reach && std::abs(o.flash.y - y) <= o.reach && now_ - o.last <= kGapFrames;
+    });
 }
 
 // The strongest spots come first, so a weaker one beside them belongs to them.
 void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double score, int summed)
 {
     const int x = 2 * column + 1, y = 2 * row + 1;
-    const auto near = std::find_if(open_.begin(), open_.end(), [&](const Open& o) {
-        return std::abs(o.flash.x - x) <= o.reach && std::abs(o.flash.y - y) <= o.reach && now_ - o.last <= kGapFrames;
-    });
+    const auto near = openAt(x, y);
     // A sum of three frames still holds the light of a frame that is over.
     if (near != open_.end() && near->last == now_) return;
     if (near != open_.end() && (summed == 3 || score <= near->flash.score))
@@ -313,7 +346,7 @@ void FaintFlashSearch::see(const FramePtr& frame, int column, int row, double sc
         return;
     }
     const Shape shape = shapeAt(x, y, summed, lit);
-    if (shape.verdict != FaintVerdict::TooSharp) seen_.push_back({now_, x, y});
+    if (shape.verdict != FaintVerdict::TooSharp) seen_.push_back({now_, x, y, score});
 
     Open spot = known ? std::move(*near) : Open{};
     if (!known) spot.first = now_;
@@ -462,20 +495,21 @@ FaintFlashSearch::Shape FaintFlashSearch::shapeAt(int x, int y, int summed, int 
 bool FaintFlashSearch::moves(const Open& open) const
 {
     const FaintFlash& flash = open.flash;
-    const Seen spot{open.peak, flash.x, flash.y};
+    const Seen spot{open.peak, flash.x, flash.y, flash.score};
+    const double least = std::min(kClearTrace, kTraceShare * spot.score);
     const double away = 2 * std::max(settings_.pointWidthPixels, flash.widthPixels);
     int lit = 0;
     for (size_t i = open.peakLight + 1; i < flash.light.size() && flash.light[i] >= kStillLit; ++i) ++lit;
     for (const Seen& other : seen_)
     {
         const double frames = static_cast<double>(other.frame) - static_cast<double>(spot.frame);
-        if (frames == 0 || std::abs(frames) > 15) continue;
+        if (other.score < least || frames == 0 || std::abs(frames) > 15) continue;
         const double vx = (other.x - spot.x) / frames, vy = (other.y - spot.y) / frames, speed = std::hypot(vx, vy);
         if (speed < 2) continue;
         for (const Seen& third : seen_)
         {
             const double k = static_cast<double>(third.frame) - static_cast<double>(spot.frame);
-            if (k == 0 || k == frames || std::abs(k) > kDecisionFrames) continue;
+            if (third.score < least || k == 0 || k == frames || std::abs(k) > kDecisionFrames) continue;
             // Beside its neighbour in time, a satellite's streak can still reach the place one frame later.
             const int still = std::min(std::abs(frames), std::abs(k)) <= 2 ? lit - 1 : lit;
             const double length = speed * (std::max({0.0, frames, k}) - std::min({0.0, frames, k}));

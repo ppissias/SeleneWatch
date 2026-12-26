@@ -1063,7 +1063,7 @@ In Watch together, a station that is told about a flash finds it in its own fram
 
 ### How it works
 
-- `FaintFlashSearch` (detection) works on pictures of half the size. It learns each place's brightness and noise, and looks for spots as wide as a point of light, on one frame and in the sum of three. A spot needs a score of 8.
+- `FaintFlashSearch` (detection) works on pictures of half the size. It learns each place's brightness and noise, and looks for spots as wide as a point of light, on one frame and in the sum of three. A spot needs a score of 8. *Since Feature-114 a score of 7 is enough on calm ground.*
 - About a second later it decides. Too sharp (a particle), irregular (a track), moving in a line (a satellite) and lasting or flickering (a star, bright ground) are counted but not listed.
 - `FaintFlashWatch` (session) runs it on a thread of its own at low priority. A camera never waits for it: when four frames are waiting, the next is skipped and counted. A recording does wait, so all its frames are searched.
 - Each find gets a line in `faint/faint.txt`, a small SER of the raw frames around it, and a picture of seven frames. At most 200 finds of a watch get files.
@@ -1342,7 +1342,7 @@ What each implemented feature still needs outside the tests. Grouped by the kind
 | Moon, earthshine | Feature-5 | Auto-stretch shows earthshine detail on a 16-bit recording. |
 | Moon, earthshine | Feature-8, Feature-50 | Check guiding drift against `guiding.txt` and the mount's actual movement. If the lock score decays, check whether the template refresh preserves the measured drift. |
 | Moon, any phase | Feature-10 | An hour on the Moon with each camera: frame rate, drops, detector cost, candidates and write rate. |
-| Moon, dark side lit by the Earth | Feature-100, Feature-104, Feature-112, Feature-113 | A whole Flashes watch with **Faint search (experimental)** on: how many false finds in an hour, how many frames were skipped, how many clips were saved, and whether the camera lost frames (all are in the report). Also how much disk the clips took. |
+| Moon, dark side lit by the Earth | Feature-100, Feature-104, Feature-112, Feature-113, Feature-114 | A whole Flashes watch with **Faint search (experimental)** on: how many false finds in an hour, how many frames were skipped, how many clips were saved, and whether the camera lost frames (all are in the report). Also how much disk the clips took. |
 | Moon, sunlit | Feature-99 | The report of a Moon time-lapse from another night and telescope, best with the whole disk in the picture and the Moon low at one end: does the measured change fit the calculated one, and does the scale fit the optics? |
 | Moon, sunlit | Feature-85 | A whole **Shadows / crossings** watch with **Enhanced shadow detection** and **Filter out lunar edge artifacts** on: how many false triggers in an hour, and whether a predicted ISS or satellite crossing is found. |
 | Moon, sunlit | Feature-96 | A Moon time-lapse with **Align tiles in each burst** on and, if the disk allows, **Also save raw SER bursts**: rebuild it with one shift per frame and compare. Then decide whether tiles are on by default for the Moon. Try exclusion zones and points placed by hand on a creeping shadow. |

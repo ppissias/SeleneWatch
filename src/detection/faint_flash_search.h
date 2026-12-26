@@ -50,7 +50,8 @@ struct FaintFlash
 struct FaintSearchSettings
 {
     double pointWidthPixels{5.5};
-    double minScore{8};
+    // On calm ground. Ground that flickers and the Moon's edge need up to 8/7 of it (Feature-114).
+    double minScore{7};
     double ignoreAboveShare{0}; // 0: off.
     int ignoreMarginPixels{0};
     DetectionMask mask;
@@ -111,6 +112,7 @@ private:
     {
         uint64_t frame;
         int x, y;
+        double score;
     };
     struct Open
     {
@@ -140,8 +142,12 @@ private:
     void learnFlicker(const Map& matched, Map& flicker) const;
     // From a variance to the factor that turns a matched picture into scores.
     void scaleByFlicker(const Map& flicker, Map& scale);
+    // The score a spot needs at a place of the half-size picture.
+    [[nodiscard]] float leastScore(const Map& scale, size_t place) const;
     void collect(const FramePtr& frame);
     void see(const FramePtr& frame, int column, int row, double score, int summed);
+    // The spot still waiting that light at this place belongs to.
+    [[nodiscard]] std::vector<Open>::iterator openAt(int x, int y);
     // summed frames, lit for some frames before them.
     [[nodiscard]] Shape shapeAt(int x, int y, int summed, int lit) const;
     [[nodiscard]] bool moves(const Open& spot) const;
@@ -160,6 +166,7 @@ private:
     Map half_, mean_, variance_, inverseNoise_, score_, work_;
     // Of the matched picture, on one frame and in the sum of three.
     Map flicker_, flickerOfThree_, scale_, scaleOfThree_;
+    Map steepness_; // The assumed flicker of the picture as it is now.
     int flickerFrames_{0}; // How many frames the flicker was learned from.
     std::vector<uint8_t> watched_, masked_;
     std::deque<Map> matched_;     // The last three frames' matched pictures.

@@ -141,3 +141,35 @@ Four causes, and what changed:
 **The brightness limit.** With **Ignore brighter than** switched off, this search quietly used 15%. Now off means off here too. In the 167 clips without drawn flashes it then listed 6 possible flashes instead of 1. That one was later seen to be a [star at the edge of the Moon](three-searches.md#stars-beside-the-moon).
 
 **What this does not show.** The false finds of a whole night. And the four real flashes are bright: they say nothing about the faintest that can be found.
+
+## A lower limit on calm ground (Feature-114)
+
+*Measured on 26 December 2026.*
+
+A find needed a score of 8 everywhere. In the simulated recording the best spot that was no flash had 6.7, so there was room. But simply taking 7 brought new false finds in the real clips: sunlit points at the very tip of the bright crescent, which flicker in the moving air, and a satellite whose other spots were too weak to give it away.
+
+**What changed:**
+
+- **On calm ground a score of 7 is enough.** Where the ground flickers more than plain noise, the limit rises to 8 with the flicker. At the edge of the Moon it is 8 from the start. The search knows the edge by its steepness: in the simulation it is 11 to 13 times the noise there, and at most about 3 inside the disc.
+- **Weak spots show that something moves.** Spots from a score of 6 are remembered, but never listed. Two of them on one line with a find make it a satellite, when they are at least 85% as strong as the find. From a score of 8 on, a spot always counts, as before. Without the 85%, weak blotches of a compressed video took away one of the four public flashes.
+- **The least flicker** that the search believes in went from 0.5 to 0.65 (as a variance). A place that is measured too calm would give a noise spot too high a score.
+
+| | Before | Now |
+| --- | ---: | ---: |
+| Simulated recording, 1200 flashes, no brightness limit | 1193 | 1197 |
+| No flash in it | 0 | 0 |
+| Drawn into 19 real clips, 80 mm | 263 of 291 | 269 of 291 |
+| Drawn into 37 real clips, 8-inch | 513 of 602 | 544 of 602 |
+| Of these, 8 to 13 steps high, both telescopes | 141 of 251 | 178 of 251 |
+| Bright and long flashes (as in Feature-112) | 240 of 240 | 240 of 240 |
+| The four public flashes | 4 | 4 |
+| All 167 real clips without drawn flashes, 19.1 minutes | 1 star | 2 stars |
+
+One frame takes as long as before.
+
+**What was tried and left out:**
+
+- **Taking away the shift of the moving air** at each place before the search. It lowered the noise of the simulated recording, but it found nothing more in the real clips, and it took about half as much time again.
+- **Weights for a fading flash** instead of the plain sum of three frames. It found 6 more of 893 drawn flashes. They had been drawn to fade in just this way.
+
+**What this does not show.** The false finds of a whole night. From the noise of the simulated recording, a limit of 7 lets about one noise spot through in three hours at 30 frames a second. That is an estimate, not a measurement.

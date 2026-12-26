@@ -19,15 +19,23 @@ Measured on 26 December 2026 with standard detection, [enhanced detection](match
 | Standard, K 6, 8 px | 0 | 25 | 188 | 235 | 656 | 1104 |
 | Standard, measured K 7.8, 4 px | 0 | 36 | 191 | 235 | 656 | 1118 |
 | Standard + enhanced, K 6 | 0 | 26 | 191 | 235 | 656 | 1108 |
-| Faint search | 50 | 61 | 192 | 234 | 656 | 1193 |
-| **All three together, K 6** | 50 | 61 | 192 | 235 | 656 | **1194** |
+| Faint search | 54 | 61 | 192 | 234 | 656 | 1197 |
+| **All three together, K 6** | 54 | 61 | 192 | 235 | 656 | **1198** |
 
 No search had a find that was not a flash.
 
-**Why seven are missing.** All three together list 1194, the faint search alone 1193. The seven flashes that the faint search does not list:
+The faint search is shown as it is since [Feature-114](fainter-live-detection.md#a-lower-limit-on-calm-ground-feature-114). Before, it listed 1193.
 
-- **Five are too faint.** They are only 10 or 11 steps high, the faintest in the recording. The search gave them scores of 5.0 to 7.9, and a find needs 8. Of the 17 flashes this faint, it listed 12.
-- **Two are at the very edge of the Moon,** 1 and 2 pixels inside. The simulated moving air makes the edge flicker there all the time, so a spot must stand out more. They were bright enough elsewhere, 29 and 61 steps. Standard detection found the brighter one, and with the measured K also the other.
+**Why three are missing.** All three together list 1198, the faint search alone 1197. The three flashes that the faint search does not list:
+
+- **One is too faint for its place.** It is only 10 steps high, and it lies beside a sharp, dark groove. In the moving air this place flickers nearly twice as much as ordinary ground. Its score was 5.1, and a find needs 7. The other 16 flashes with 10 or 11 steps are all listed.
+- **Two are at the very edge of the Moon.** The simulated moving air makes the edge flicker there all the time, so a spot must stand out more. They were bright enough elsewhere, 29 and 61 steps. Standard detection found the brighter one, and with the measured K also the other.
+
+**Why the limit is not lower still.** The best spot that was no flash had a score of 6.7. These are the spots from each score on that are no flash, in the 20 minutes:
+
+| Score from | 5 | 5.5 | 6 | 6.5 | 7 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No flash | 4844 | 654 | 69 | 8 | 0 |
 
 ## Flashes drawn into real clips
 
@@ -40,7 +48,7 @@ The same flashes were drawn into 65 clips of two nights and given to all searche
 | K 12.9, 2 px, enhanced (used that night) | 0% | 0% | 0% | 0% | 0% | 3% | 38% | 100% | 100% | 31% |
 | Standard, K 6, 8 px | 0% | 0% | 2% | 15% | 74% | 97% | 100% | 100% | 100% | 56% |
 | Standard, measured K 3.5, 7 px | 9% | 43% | 96% | 100% | 100% | 100% | 100% | 100% | 100% | 85% |
-| Faint search | 79% | 95% | 98% | 100% | 100% | 100% | 100% | 100% | 100% | 97% |
+| Faint search | 97% | 100% | 98% | 100% | 100% | 100% | 100% | 100% | 100% | 99% |
 
 **8-inch, 16 December**, 528 flashes
 
@@ -49,9 +57,9 @@ The same flashes were drawn into 65 clips of two nights and given to all searche
 | K 12.9, 2 px, enhanced (used that night) | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 98% | 18% |
 | Standard, K 6, 8 px | 0% | 0% | 0% | 0% | 0% | 13% | 87% | 100% | 100% | 36% |
 | Standard, measured K 3.6, 6 px | 0% | 0% | 10% | 48% | 98% | 100% | 100% | 100% | 100% | 65% |
-| Faint search | 70% | 90% | 100% | 100% | 100% | 98% | 98% | 100% | 100% | 96% |
+| Faint search | 88% | 98% | 100% | 100% | 100% | 98% | 98% | 100% | 100% | 98% |
 
-With enhanced detection on, the two standard rows stay exactly the same. The faint search was set to 7 pixels. With its normal 5.5 it found 97% and 95%.
+With enhanced detection on, the two standard rows stay exactly the same. The faint search was set to 7 pixels. With its normal 5.5 it found 99% and 98%.
 
 **In the same clips without drawn flashes**
 
@@ -72,7 +80,7 @@ Since [Feature-112](fainter-live-detection.md#bright-and-long-flashes-feature-11
 
 **Real flashes.** Four public recordings show a flash that others reported. Standard detection with K 6 and the faint search both find all four. Before the correction the faint search missed one of them, and a second one when it was told the right width.
 
-The tables on this page did not change with the correction.
+The tables on this page did not change with that correction.
 
 ## Why enhanced detection adds so little
 
@@ -100,7 +108,7 @@ The clips are only the few seconds around each trigger of those nights. What did
 
 ## Stars beside the Moon
 
-In the tables above, the faint search has one find that was not a drawn flash. It lies at the dark edge of the Moon. A second look at it, and at the next best spots below the limit of 8, showed what they are: **faint stars.**
+In the tables above, the faint search has one find that was not a drawn flash. It lies at the dark edge of the Moon. A second look at it, and at the next best spots below the limit of 8, showed what they are: **faint stars.** Since Feature-114 the limit is 7 on calm ground, and in all 167 clips the search lists two of these stars by itself.
 
 ![Three stars reach the dark edge of the Moon and disappear behind it](images/stars-at-the-edge.png)
 
@@ -118,9 +126,9 @@ The faint search used to leave out at least 12 pixels around the bright area, wh
 
 | Margin | 12 px | 8 px (at the start) | 4 px | none |
 | --- | ---: | ---: | ---: | ---: |
-| Possible flashes listed | 1 | 1 | 2 | 4 |
+| Possible flashes listed | 2 | 2 | 3 | 5 |
 
-The one find with 12 and 8 pixels is the first star above.
+The two finds with 12 and 8 pixels are two of the stars above.
 
 ## A higher brightness limit
 
