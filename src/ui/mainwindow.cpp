@@ -3167,6 +3167,26 @@ void MainWindow::offerCollabReport(const QString& path, bool hostReport)
 
 void MainWindow::openCollabDialog()
 {
+    // In a group, or with the window open, the observer has read the warning
+    // already, and a partner's flash may be waiting.
+    if (collabDialog_ && (collabDialog_->isVisible() || collabDialog_->isActiveSession()))
+    {
+        showCollabDialog();
+        return;
+    }
+    auto* warning = new QMessageBox(QMessageBox::Warning, "Watch together is experimental",
+        "Watch together is experimental.", QMessageBox::Cancel, this);
+    warning->setObjectName("watchTogetherExperimental");
+    warning->setAttribute(Qt::WA_DeleteOnClose);
+    warning->setInformativeText("So far it has only been validated in simulations, "
+                                "not in a real field test with many observers.");
+    warning->setDefaultButton(warning->addButton("Continue", QMessageBox::AcceptRole));
+    connect(warning, &QDialog::accepted, this, &MainWindow::showCollabDialog);
+    warning->open();
+}
+
+void MainWindow::showCollabDialog()
+{
     if (!collabDialog_)
     {
         collabDialog_ = new CollabDialog(lunarAtlasLocalSolver_, effectiveObservingSite(), this, session_->outputRoot());

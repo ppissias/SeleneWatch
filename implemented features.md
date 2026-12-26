@@ -87,6 +87,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-114 — The faint search goes lower on calm ground](#feature-114--the-faint-search-goes-lower-on-calm-ground)
 - [Feature-115 — The stabilization uses nearly the whole picture, and the faint search follows the Moon](#feature-115--the-stabilization-uses-nearly-the-whole-picture-and-the-faint-search-follows-the-moon)
 - [Feature-116 — Stabilization on from the start, polar alignment switched off, and missing credits](#feature-116--stabilization-on-from-the-start-polar-alignment-switched-off-and-missing-credits)
+- [Feature-117 — A warning before Watch together opens](#feature-117--a-warning-before-watch-together-opens)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7786,3 +7787,28 @@ The tables are in [three-searches.md](docs/three-searches.md#a-steadier-picture)
 - **One test waited too briefly.** `lostGuidingEndsTheSession` failed once in a full run. The line it waits for is written after the clip of the test picture's moving marker, and beside other tests that took 6.4 seconds instead of the 5 allowed. It now waits up to 20.
 - **The references:** each DOI was looked up, and Lieske and others by its catalogue entry.
 - **Not checked:** the stabilization over a whole real night, and the installer.
+
+## Feature-117 — A warning before Watch together opens
+
+**Status: built, 27 December 2026.** Asked for by the maintainer before release 2026.12-04: "add a warning in the "watch together" button, that would show when clicked, that this is experimental and has only been validated so far in simulators and not in a real field test with many observers".
+
+### What it does
+
+- A click on **Watch together (experimental)…**, or on **Session → Watch lunar flashes together (experimental)…**, first shows: *Watch together is experimental. So far it has only been validated in simulations, not in a real field test with many observers.* **Continue** opens the window, **Cancel** does not.
+- **It comes each time the window is opened anew.** There is no "do not show again".
+- **It does not come in a group,** nor while the window is open already. The button then brings the window to the front at once, because a partner's flash may be waiting.
+- The menu entry opens the same window, so it warns too.
+- The manual and the release notes say the same.
+
+### How it is built
+
+`MainWindow::openCollabDialog` asks, and `showCollabDialog` creates and shows the window as before. The message does not stop the program: a camera, a watch and a clip go on behind it.
+
+### What was checked for Feature-117
+
+- **All 50 test suites,** and the desktop test, which now goes through the warning and takes a picture of it.
+- **New and changed tests.** `ui`: the button shows the warning, **Cancel** opens nothing, **Continue** opens the window, an open window only comes to the front, and after closing it the warning comes again. `collab_end_host`: in a group the window comes back without the warning. All tests that open the window go through the warning like an observer.
+- **Group watches:** three stations (0 of 248 checks failed), seven stations (0 of 1147), the night on which much goes wrong (0 of 1035), real recordings (0 of 215) and the Python client (0 of 44), after the two findings below.
+- **Two findings in the group watch test itself,** neither caused by the warning:
+  - *A flash time up to 945 ms off* in the watch with three stations. The simulated camera with the largest picture (1920 x 1088) needed almost the whole time between two frames, fell behind, and drew the flash too late. SeleneWatch had reported the time of the frame correctly. One program that could skip the warning was just as late with it as without it. The camera now draws faster, and a flash drawn more than 100 ms too late makes the run "not valid" instead of failed.
+  - *A small recording beside a clip* on the night on which much goes wrong, in one of three runs. A find of the faint search at the place of an earlier one keeps only its small recording. When a partner's check then saves a clip of the same flash, both are there. Nothing is lost, and removing evidence afterwards would be worse, so this stays, and the test knows it.

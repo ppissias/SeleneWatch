@@ -164,6 +164,7 @@ private:
     void onSiteAndInstrument();
     void onCameraSupport();
     void openCollabDialog();
+    void showCollabDialog();
     void onScheduleRecording();
     void onOutputFolder();
     bool ensureOutputFolderReady(const QString& actionName);

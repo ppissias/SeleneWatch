@@ -36,6 +36,8 @@ The simulated recording was searched without stabilization. With it, the faint s
 
 ### Watch lunar flashes together (experimental)
 
+So far this has only been validated in simulations, not in a real field test with many observers. SeleneWatch says so each time you open the window.
+
 - **Observers at different places, in one private group.** When one station reports a flash, the others see it on a map of the Moon within seconds. Their stations can search their own frames at that place and time, and so find a flash that was too faint for them to detect alone. This also helps small telescopes. One observer hosts the group with the server that comes with SeleneWatch; nothing connects by itself. Your video, your exact position and your camera's serial number stay on your computer. [Watch lunar flashes together](MANUAL.md#watch-lunar-flashes-together-experimental)
 - **My Station** shows what your station is doing, what it has done, and the highlights of the night. Reports made while the connection is lost are sent when it returns.
 - **A report at the end** for the host and for each observer. The **Test Lab** tab lets you try everything with simulated stations.
@@ -80,7 +82,7 @@ The **Polar alignment** button and **Session → Polar alignment…** stay switc
 
 All 50 automated test suites pass (27 December 2026). The desktop end-to-end test passes too. It works through the program's windows with a drawn Moon, a drawn sky, a time-lapse that is processed and rebuilt, and a real recording of the Moon.
 
-- **Watch together:** five whole group watches ran on one computer without a failed check: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make 2688 checks.
+- **Watch together:** five whole group watches ran on one computer without a failed check: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make about 2,700 checks.
 - **Flash detection:** measured with the simulated recording and with 65 real clips of two nights, as in the table above. 167 real clips without drawn flashes were searched for false finds.
 - **Stabilization:** measured on 21 real clips of the same two nights.
 

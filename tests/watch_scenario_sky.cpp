@@ -296,19 +296,24 @@ void ScenarioCamera::draw(std::span<uint8_t> pixels)
             break;
         }
     }
+    // Simple loops over whole rows, which the compiler turns into fast code:
+    // the largest picture must be ready in much less than one frame's time.
+    std::vector<float> values(static_cast<size_t>(telescope_.width));
     for (int y = 0; y < telescope_.height; ++y)
     {
         const float* row = &moon_[static_cast<size_t>(y + iy) * moonWidth_ + ix];
         const float* below = row + moonWidth_;
         const float* noise = &noise_[noiseStart + static_cast<size_t>(y) * telescope_.width];
         uint8_t* out = &pixels[static_cast<size_t>(y) * telescope_.width];
-        for (int x = 0; x < telescope_.width; ++x)
-        {
-            float value = row[x] * w00 + row[x + 1] * w10 + below[x] * w01 + below[x + 1] * w11 + noise[x];
-            if (!spot.empty() && std::abs(x - spotX) <= kFlashRadius && std::abs(y - spotY) <= kFlashRadius)
-                value += spot[static_cast<size_t>((y - spotY + kFlashRadius) * (2 * kFlashRadius + 1) + x - spotX + kFlashRadius)];
-            out[x] = static_cast<uint8_t>(std::clamp(value + 0.5f, 0.0f, 255.0f));
-        }
+        float* value = values.data();
+        const int width = telescope_.width;
+        for (int x = 0; x < width; ++x)
+            value[x] = row[x] * w00 + row[x + 1] * w10 + below[x] * w01 + below[x + 1] * w11 + noise[x];
+        if (!spot.empty() && std::abs(y - spotY) <= kFlashRadius)
+            for (int x = std::max(0, spotX - kFlashRadius); x <= std::min(width - 1, spotX + kFlashRadius); ++x)
+                value[x] += spot[static_cast<size_t>((y - spotY + kFlashRadius) * (2 * kFlashRadius + 1) + x - spotX + kFlashRadius)];
+        for (int x = 0; x < width; ++x)
+            out[x] = static_cast<uint8_t>(static_cast<int>(std::min(std::max(value[x] + 0.5f, 0.0f), 255.0f)));
     }
     const QByteArray checksum = QCryptographicHash::hash(
         QByteArrayView(reinterpret_cast<const char*>(pixels.data()), static_cast<qsizetype>(pixels.size())), QCryptographicHash::Sha1);

@@ -885,6 +885,9 @@ try {
     Write-Host "`n[+] Watch together: join the demo group, bright + faint flash, My Station highlights and history..."
     Invoke-UiaClick (Find-UiaElement -Root $mainWin -IdSuffix "workspaceFlashesButton" -TimeoutMs 5000) "Flashes mode"
     Invoke-UiaClick (Find-UiaElement -Root $mainWin -IdSuffix "watchTogetherButton" -TimeoutMs 5000) "Open Watch together"
+    $experimental = Find-TopWindow -ProcessId $proc.Id -TitleContains "Watch together is experimental" -OwnerWindow $mainWin
+    Save-WindowScreenshot $experimental (Join-Path $ScreenshotDir "06a_watch_together_warning.png")
+    Invoke-UiaClick (Find-UiaElement -Root $experimental -Name "Continue" -TimeoutMs 5000) "Continue past the warning"
     $collabWin = Find-TopWindow -ProcessId $proc.Id -TitleContains "Watch Lunar Flashes Together" -OwnerWindow $mainWin
     function Get-Collab([string]$Id, [int]$TimeoutMs = 5000) { return Find-UiaElement -Root $collabWin -IdSuffix $Id -TimeoutMs $TimeoutMs }
     # The rows of a list or table that begin with a text, in the order shown.

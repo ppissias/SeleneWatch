@@ -77,6 +77,7 @@ QList<QHash<QString, QString>> csvRows(const QString& path)
 struct CameraFrame
 {
     double utc;
+    double lateMs; // Behind the plan, because this PC could not draw it in time.
     QByteArray checksum;
     QString flash;
 };
@@ -90,7 +91,7 @@ std::vector<CameraFrame> cameraFrames(const QString& stationFolder)
 {
     std::vector<CameraFrame> frames;
     for (const auto& row : csvRows(stationFolder + "/camera_frames.csv"))
-        frames.push_back({row["utc_ms"].toDouble(), QByteArray::fromHex(row["sha1"].toLatin1()), row["flash"]});
+        frames.push_back({row["utc_ms"].toDouble(), row["late_ms"].toDouble(), QByteArray::fromHex(row["sha1"].toLatin1()), row["flash"]});
     return frames;
 }
 
@@ -180,7 +181,9 @@ private:
         for (const auto& telescope : plan_.telescopes)
         {
             const auto frames = cameraFrames(folder_ + '/' + telescope.name);
-            double longest = 0;
+            double longest = 0, latest = 0;
+            for (const auto& frame : frames)
+                if (!frame.flash.isEmpty()) latest = std::max(latest, frame.lateMs);
             for (const auto& planned : plan_.flashes)
                 for (size_t i = 1; i < frames.size(); ++i)
                     if (std::abs(frames[i].utc - planned.flash.utcMs) < 10000 && !wasEnded(telescope, frames[i].utc))
@@ -188,6 +191,8 @@ private:
             if (frames.empty()) result_.notValid.append(telescope.name + ": no list of its camera's frames");
             else if (longest > 4 * kFrameMs)
                 result_.notValid.append(QString("%1: %2 ms between two frames near a flash").arg(telescope.name).arg(longest));
+            else if (latest > kTimeToleranceMs)
+                result_.notValid.append(QString("%1: its camera drew a flash %2 ms too late").arg(telescope.name).arg(latest));
         }
     }
 
@@ -416,7 +421,13 @@ private:
                         "The clip has the whole flash", QString("%1 frames").arg(flashFrames[planned.flash.id]));
         }
 
-        // Feature-112: a flash is recorded once.
+        // Feature-112: a flash is recorded once. A find where an earlier one was
+        // gets no clip of its own, so its small recording is there already when
+        // a partner's check saves a clip of the same flash after that.
+        small.removeIf([](const QString& file) {
+            const QFileInfo info(file);
+            return readFile(info.absolutePath() + "/faint.txt").contains((" ser=" + info.fileName() + " reason=same_place").toUtf8());
+        });
         say(small.isEmpty(), "No small recording beside the clips", QString("%1 found").arg(small.size()));
 
         const int wantedTestClips = plan_.blipStation == telescope.name ? 1 : 0;

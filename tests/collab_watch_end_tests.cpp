@@ -6,6 +6,7 @@
 #include "recording/ser_writer.h"
 #include "session/session.h"
 #include "tests/bad_line.h"
+#include "tests/watch_together_opening.h"
 #include "ui/collab_dialog.h"
 #include "ui/mainwindow.h"
 #include "ui/preview_widget.h"
@@ -1375,7 +1376,7 @@ struct ObservingWindow
         window->selectRecording(recording);
         if (!QTest::qWaitFor([&] { return child<QLabel>("fileLabel")->text().contains(QStringLiteral(" frames, ")); }, 5000)) return false;
         if (!group.open() || !joinPartner(partner, group.host, group.server.localUrl())) return false;
-        child<QAction>("collabAction")->trigger();
+        openWatchTogether(*window);
         dialog = window->findChild<CollabDialog*>();
         dialog->findChild<QLineEdit*>(QStringLiteral("collabClientUrl"))->setText(group.server.localUrl());
         dialog->findChild<QLineEdit*>(QStringLiteral("collabClientInvite"))->setText(inviteFor(group.host, QStringLiteral("local")));
@@ -1680,7 +1681,7 @@ void HostWatchEndTests::closingTheProgramFinishesTheWatch()
     {
         MainWindow window(nullptr, dir.path());
         window.show();
-        window.findChild<QAction*>(QStringLiteral("collabAction"))->trigger();
+        openWatchTogether(window);
         auto* dialog = window.findChild<CollabDialog*>();
         QVERIFY(dialog);
         dialog->serverProcess()->setExecutableOverride(QStringLiteral(SELENEWATCH_SERVER_EXE));
@@ -1688,6 +1689,13 @@ void HostWatchEndTests::closingTheProgramFinishesTheWatch()
         dialog->findChild<QPushButton*>(QStringLiteral("collabHostStartBtn"))->click();
         QTRY_VERIFY_WITH_TIMEOUT(dialog->hostClient()->isLive(), 10000);
         QVERIFY(joinPartner(partner, *dialog->hostClient(), dialog->serverProcess()->localUrl()));
+
+        // Feature-117: in a group the window comes back at once, without the warning.
+        dialog->close();
+        QVERIFY(!dialog->isVisible());
+        window.findChild<QAction*>(QStringLiteral("collabAction"))->trigger();
+        QVERIFY(dialog->isVisible());
+        QVERIFY(!window.findChild<QMessageBox*>(QStringLiteral("watchTogetherExperimental")));
 
         window.close();
         QVERIFY(window.isVisible());

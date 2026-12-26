@@ -1029,9 +1029,9 @@ This also helps small telescopes. When one station sees a flash, the others sear
 
 *Simulated test data, not real impacts: the **Live Events** tab. Look at the map: the green flash was reported from five places, the two light blue ones were found by partners who searched their frames, and the amber one was seen from one place only.*
 
-To open the window, click **Watch together (experimental)…** at the top of the **Flashes** panel, or choose **Session → Watch lunar flashes together (experimental)…**.
+To open the window, click **Watch together (experimental)…** at the top of the **Flashes** panel, or choose **Session → Watch lunar flashes together (experimental)…**. A warning first reminds you that this is experimental: click **Continue** to open the window. While you are in a group, the window opens at once, without the warning.
 
-**Experimental** means here: it was tested in software and with simulated stations on one PC, not yet with separate telescopes on a real night.
+**Experimental** means here: it was tested in software and with simulated stations on one PC, not yet with separate telescopes on a real night, nor with many observers.
 
 **What the others see of you:** your nickname, a rough place name that you choose, your aperture, whether your station is watching, and your flash reports. **What stays with you:** your exact position, your camera's serial number, and all video. Nothing connects by itself: you host or join a group only when you choose to. Invite codes and access keys are never written into logs or reports.
 

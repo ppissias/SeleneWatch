@@ -4,6 +4,7 @@
 #include "settings/site_settings.h"
 #include "settings/watch_settings.h"
 #include "tests/watch_scenario_sky.h"
+#include "tests/watch_together_opening.h"
 #include "ui/collab_dialog.h"
 #include "ui/mainwindow.h"
 #include "ui/preview_widget.h"
@@ -113,7 +114,7 @@ private:
 
     void openDialog()
     {
-        if (!dialog_) child<QAction>("collabAction")->trigger();
+        if (!dialog_) openWatchTogether(*window_);
         dialog_ = window_->findChild<CollabDialog*>();
     }
 

@@ -148,6 +148,7 @@ void useSynthetic(MainWindow& window)
 
 #include "recording/output_paths.h"
 #include "ui/resharpen_dialog.h"
+#include "ui/collab_dialog.h"
 #include "ui/histogram_plot.h"
 #include "ui/widgets/stack_quality_plot.h"
 #include "ui/clip_viewer_dialog.h"
@@ -175,6 +176,7 @@ private slots:
     void controlsPreserveValidSizeLimits();
     void detectionPanelExplainsPatchRejections();
     void detectionControlsDoNotCoverEachOther();
+    void watchTogetherWarnsThatItIsExperimental();
     void theFineBarMovesKInSmallSteps();
     void theMeasuredNoiseOffersKAndTheMinimumPatch();
     void theNoiseLevelIsMeasuredInPreview();
@@ -3095,6 +3097,37 @@ void UiTest::siteAndRecordingControls()
     const QString moonLog = latestWatch(eventsFolder(chosen, Target::Moon)) + "/candidates.txt";
     QTRY_VERIFY_WITH_TIMEOUT(text(moonLog).contains(" recording_start name=" + made.front() + " "), 3000);
     QVERIFY(text(moonLog).contains("folder=\"" + QDir::toNativeSeparators(QDir::cleanPath((latestWatch(eventsFolder(chosen, Target::Moon)) + "/recordings"))) + "\""));
+}
+
+// Feature-117: the button warns before the window opens, each time it is opened anew.
+void UiTest::watchTogetherWarnsThatItIsExperimental()
+{
+    QTemporaryDir directory;
+    MainWindow window(nullptr, directory.path());
+    window.show();
+    auto* button = window.findChild<QPushButton*>("watchTogetherButton");
+    const auto warning = [&] { return window.findChild<QMessageBox*>("watchTogetherExperimental"); };
+    const auto dialog = [&] { return window.findChild<CollabDialog*>(); };
+
+    button->click();
+    QVERIFY(warning() && warning()->isVisible() && !dialog());
+    QVERIFY(warning()->text().contains("experimental"));
+    QVERIFY(warning()->informativeText().contains("simulations")
+        && warning()->informativeText().contains("not in a real field test with many observers"));
+    warning()->button(QMessageBox::Cancel)->click();
+    QTRY_VERIFY(!warning());
+    QVERIFY(!dialog());
+
+    button->click();
+    warning()->defaultButton()->click();
+    QVERIFY(dialog() && dialog()->isVisible());
+    QTRY_VERIFY(!warning());
+    button->click(); // Already open: it only comes to the front.
+    QVERIFY(!warning() && dialog()->isVisible());
+
+    dialog()->close();
+    button->click();
+    QVERIFY(warning() && !dialog()->isVisible());
 }
 
 // The release (year.month-number) is in the title and the About text, with
