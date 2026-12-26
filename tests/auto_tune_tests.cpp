@@ -3,6 +3,7 @@
 #include "autotune/auto_tune_watch.h"
 #include "session/blip_injector.h"
 #include "detection/flash_detector.h"
+#include "detection/noise_level.h"
 
 #include <QtCore/QFile>
 #include <QtCore/QtEndian>
@@ -82,7 +83,6 @@ struct Replay
             blip.apply(*made);
             live.analyze(made, {}, context.detectorShift);
             live.updateReference(*made);
-            context.publishedFrame = made;
             if (const auto flash = watch.onFrame(*made, live, live.candidates(), context)) QVERIFY(blip.request(*flash));
             watch.takeChanged(steady_clock::now()); // As the session does: publishes state changes.
             if (watch.status().state == TuneWatchStatus::State::Finished || watch.status().state == TuneWatchStatus::State::Cancelled)
@@ -91,14 +91,25 @@ struct Replay
     }
 };
 
-TuneWatchRequest sensitivity(const DetectionSettings& settings, std::vector<double> kValues, double seconds)
+TuneWatchRequest noiseRequest(const DetectionSettings& settings, double seconds)
 {
     TuneWatchRequest request;
-    request.kind = TuneWatchRequest::Kind::Sensitivity;
+    request.kind = TuneWatchRequest::Kind::Noise;
     request.seconds = seconds;
     request.settings = settings;
-    request.kValues = std::move(kValues);
+    request.offline = true;
     return request;
+}
+
+// How high the noise reaches for a patch size, after a measurement over plain noise and what draw adds.
+double noiseReach(const DetectionSettings& settings, int pixels, const std::function<double(uint64_t index, int x, int y)>& draw = {})
+{
+    Replay replay(settings);
+    replay.run(90);
+    replay.watch.start(noiseRequest(settings, 20));
+    replay.run(700, draw);
+    const auto suggested = suggestSigma(replay.watch.status().noiseLevels, pixels);
+    return suggested ? suggested->noiseSigma : 0;
 }
 
 // A camera whose raw level is its black level plus a slope times the
@@ -313,13 +324,14 @@ private slots:
     void theRefinedGainHasTheFaintestThreshold();
     void aShotNoiseLimitedSceneKeepsItsHeadroom();
     void theDarkMeasurementGivesTheBlackLevel();
-    void kValuesAreTestedAroundTheCurrentOne();
-    void eachKRowCountsWhatThatKAloneWould();
-    void aSkippedSearchIsNeverAQuietK();
-    void excludingAnEventLeavesOthersCounted();
+    void theNoiseLevelIsPassedAboutOnceAMinute();
+    void flashesDoNotRaiseTheNoiseLevel();
+    void theNoiseLevelDoesNotDependOnTheKThatIsSet();
+    void theSuggestedPatchSuitsTheFaintestFlash();
+    void noiseThatCannotBeMeasuredGivesNoLevel();
     void cancellationBeforeAFrameAndRapidRestart();
     void theWatchWaitsForTheDetectorAndStopsOnAChange();
-    void lunarRowsUseTheLiveShiftAndRejectAnInterruptedWatch();
+    void theNoiseUsesTheLiveShiftAndRejectsAnInterruptedWatch();
     void aLoopEndsTheWatchWithItsCoverage();
     void aTestFlashIsCaughtOrMissed();
     void seeingWidthAndFaintFlashFootprint();
@@ -1007,129 +1019,138 @@ void AutoTuneTest::theDarkMeasurementGivesTheBlackLevel()
         QVERIFY2(std::abs(c.black - 0.03) < 0.0005, qPrintable(QString("gain %1: %2").arg(c.gain).arg(c.black)));
 }
 
-void AutoTuneTest::kValuesAreTestedAroundTheCurrentOne()
+// The meaning of the number: a detector with K at the noise level triggers on
+// noise about once a minute, and with the suggested K not at all.
+void AutoTuneTest::theNoiseLevelIsPassedAboutOnceAMinute()
 {
-    QCOMPARE(kValuesToTest(6, 4), (std::vector<double>{6, 7, 5, 8}));
-    QCOMPARE(kValuesToTest(5.5, 4), (std::vector<double>{5.5, 6.5, 7.5}));
-    QCOMPARE(kValuesToTest(4, 3), (std::vector<double>{4, 5, 6}));
-    QCOMPARE(kValuesToTest(8, 1), (std::vector<double>{8}));
-}
+    DetectionSettings settings = quickSettings();
+    settings.minPixels = 4;
+    settings.maxPixels = 100;
+    const double level = noiseReach(settings, 4);
+    QVERIFY2(level > 2 && level < 5, qPrintable(QString::number(level)));
 
-// Two bright cores joined by a faint bridge: at K 5 they form one patch too
-// large to pass; at K 8 they are two patches that pass. Each row must count
-// what a detector at that K alone, started from the same background, counts.
-void AutoTuneTest::eachKRowCountsWhatThatKAloneWould()
-{
-    const DetectionSettings settings = quickSettings();
-    Replay replay(settings);
-    replay.run(90); // Learning.
-    QVERIFY(replay.live.summary().ready);
-    FlashDetector aloneAt5 = replay.live, aloneAt8 = replay.live;
-    for (auto [detector, k] : {std::pair{&aloneAt5, 5.0}, std::pair{&aloneAt8, 8.0}})
-    {
-        DetectionSettings s = settings;
-        s.sigma = k;
-        detector->setSettings(s);
-        detector->rearm();
-    }
-    replay.watch.start(sensitivity(settings, {5, 8}, 1.0));
-    // One flash: repeated ones in one place would raise the learned noise there.
-    const auto joined = [](uint64_t index, int x, int y) {
-        if (index != 100) return 0.0;
-        if (y < 39 || y > 41) return 0.0;
-        if ((x >= 39 && x <= 41) || (x >= 47 && x <= 49)) return 30.0;
-        return x >= 42 && x <= 46 ? 12.0 : 0.0;
-    };
-    // The watch starts at once: the copies are taken now, as aloneAt5 and aloneAt8 were.
-    std::mt19937 twin = replay.random;
-    replay.run(40, joined);
-    const TuneWatchStatus status = replay.watch.status();
-    QCOMPARE(status.state, TuneWatchStatus::State::Finished);
-    QCOMPARE(status.rows.size(), size_t{2});
-
-    // The same frames through the stand-alone detectors.
-    uint64_t at5 = 0, at8 = 0;
-    for (uint64_t i = 90; i < 90 + 40; ++i)
-    {
-        const auto made = frame(i, twin, [&](int x, int y) { return joined(i, x, y); });
-        if (i == 90) continue; // The watch's rows start with the frame after the copy.
-        for (auto [detector, count] : {std::pair{&aloneAt5, &at5}, std::pair{&aloneAt8, &at8}})
-        {
-            detector->analyze(*made);
-            *count += detector->candidates().size();
-            detector->updateReference(*made);
-        }
-        if (i - 91 + 1 >= status.rows[0].frames) break;
-    }
-    const auto& row5 = status.rows[0].k == 5 ? status.rows[0] : status.rows[1];
-    const auto& row8 = status.rows[0].k == 8 ? status.rows[0] : status.rows[1];
-    QCOMPARE(row5.events, at5);
-    QCOMPARE(row8.events, at8);
-    QVERIFY2(row8.events > 0, "the separated cores trigger at K 8");
-    QCOMPARE(row5.events, uint64_t{0});
-    // The suggestion never has events.
-    const auto groups = groupEvents(status.rows);
-    const KChoice choice = chooseK(status.rows, groups, std::vector<bool>(groups.size(), false), 1.0);
-    QVERIFY(choice.k);
-    QCOMPARE(*choice.k, 5.0);
-}
-
-void AutoTuneTest::aSkippedSearchIsNeverAQuietK()
-{
-    const DetectionSettings settings = quickSettings();
     Replay replay(settings);
     replay.run(90);
-    replay.watch.start(sensitivity(settings, {5, 8}, 1.0));
-    // On one frame, more than 4096 pixels (36 %) rise far above K: too many
-    // to search into patches at either K. On the Moon nothing else fires, so
-    // both rows count no events, and neither may be called quiet.
-    replay.run(40, [](uint64_t index, int x, int) { return index == 100 && x < 46 ? 80.0 : 0.0; });
-    TuneWatchStatus status = replay.watch.status();
-    QCOMPARE(status.state, TuneWatchStatus::State::Finished);
-    for (const KRowResult& row : status.rows)
+    FlashDetector atLevel = replay.live, above = replay.live;
+    int noiseTriggers = 0, triggersAbove = 0;
+    for (auto [detector, k] : {std::pair{&atLevel, level}, std::pair{&above, suggestSigma({{4, level}}, 4)->sigma}})
     {
-        QVERIFY(row.limitedFrames > 0);
-        QCOMPARE(row.events, uint64_t{0});
+        settings.sigma = k;
+        detector->setSettings(settings);
+        detector->rearm();
     }
-    auto groups = groupEvents(status.rows);
-    const KChoice none = chooseK(status.rows, groups, std::vector<bool>(groups.size(), false), 1.0);
-    QVERIFY(!none.k);
-    QVERIFY(none.reason.find("skipped patch search") != std::string::npos);
-    // Without the dense frame, the same watch has a quiet K.
-    replay.watch.start(sensitivity(settings, {5, 8}, 1.0));
-    replay.run(40);
-    status = replay.watch.status();
-    groups = groupEvents(status.rows);
-    QVERIFY(chooseK(status.rows, groups, std::vector<bool>(groups.size(), false), 1.0).k);
+    constexpr int kMinutes = 6;
+    for (int i = 0; i < kMinutes * 60 * 30; ++i, ++replay.index)
+    {
+        const auto made = frame(replay.index, replay.random);
+        for (auto [detector, count] : {std::pair{&atLevel, &noiseTriggers}, std::pair{&above, &triggersAbove}})
+        {
+            detector->analyze(*made);
+            *count += static_cast<int>(detector->candidates().size());
+            detector->updateReference(*made);
+        }
+    }
+    const QByteArray found = QString("K %1: %2 triggers in %3 minutes, at the suggested K: %4").arg(level).arg(noiseTriggers)
+        .arg(kMinutes).arg(triggersAbove).toUtf8();
+    QVERIFY2(noiseTriggers >= 1 && noiseTriggers <= 4 * kMinutes, found);
+    QVERIFY2(triggersAbove == 0, found);
 }
-void AutoTuneTest::excludingAnEventLeavesOthersCounted()
+
+void AutoTuneTest::flashesDoNotRaiseTheNoiseLevel()
 {
-    // One row with a plane and, in the same frame, a separate noise patch.
-    KRowResult row;
-    row.k = 6;
-    row.frames = 450;
-    row.seconds = 15;
-    row.events = 2;
-    row.kept = {{100, {}, ChangeKind::Rise, 10, 10, 30, 6, 120, 20}, {100, {}, ChangeKind::Rise, 90, 70, 3, 3, 9, 7}};
-    KRowResult higher = row;
-    higher.k = 8;
-    higher.events = 1;
-    higher.kept = {{100, {}, ChangeKind::Rise, 12, 10, 26, 6, 100, 20}};
-    const std::vector<KRowResult> rows{row, higher};
-    const auto groups = groupEvents(rows);
-    QCOMPARE(groups.size(), size_t{2});
-    // The plane is one listed event found at both K values.
-    QCOMPARE(groups[0].members.size() + groups[1].members.size(), size_t{3});
-    const size_t plane = groups[0].members.size() == 2 ? 0 : 1;
-    std::vector<bool> excluded(groups.size(), false);
-    excluded[plane] = true;
-    QCOMPARE(remainingEvents(rows, 0, groups, excluded), uint64_t{1});
-    QCOMPARE(remainingEvents(rows, 1, groups, excluded), uint64_t{0});
-    const KChoice choice = chooseK(rows, groups, excluded, 15);
-    QVERIFY(choice.k);
-    QCOMPARE(*choice.k, 8.0);
-    // Without the exclusion, both K values had events.
-    QVERIFY(!chooseK(rows, groups, std::vector<bool>(groups.size(), false), 15).k);
+    const DetectionSettings settings = quickSettings();
+    // A bright flash in a new place on every sixth frame.
+    const auto flashes = [](uint64_t index, int x, int y) {
+        if (index % 6 != 0) return 0.0;
+        const int cx = 10 + static_cast<int>(index * 7 % 108), cy = 10 + static_cast<int>(index * 11 % 76);
+        return 120 * std::exp(-((x - cx) * (x - cx) + (y - cy) * (y - cy)) / 4.0);
+    };
+    for (const int pixels : {4, 6, 8})
+    {
+        const double quiet = noiseReach(settings, pixels), busy = noiseReach(settings, pixels, flashes);
+        QVERIFY2(quiet > 1.5 && std::abs(busy - quiet) < 0.4, qPrintable(QString("%1 px: %2 and %3").arg(pixels).arg(quiet).arg(busy)));
+    }
+}
+
+void AutoTuneTest::theNoiseLevelDoesNotDependOnTheKThatIsSet()
+{
+    DetectionSettings settings = quickSettings();
+    settings.sigma = 3;
+    const double low = noiseReach(settings, 4);
+    settings.sigma = 20;
+    const double high = noiseReach(settings, 4);
+    QVERIFY2(low > 2 && std::abs(low - high) < 0.1, qPrintable(QString("%1 and %2").arg(low).arg(high)));
+
+    // So K may move during a measurement, and no other setting may.
+    Replay replay(settings);
+    replay.run(90);
+    replay.watch.start(noiseRequest(settings, 4));
+    replay.run(30);
+    replay.context.settings.sigma = 5;
+    replay.run(120);
+    QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Finished);
+    QVERIFY(!replay.watch.status().noiseLevels.empty());
+    replay.context.settings = settings;
+    replay.watch.start(noiseRequest(settings, 4));
+    replay.run(30);
+    replay.context.settings.minNoiseAdu = 3;
+    replay.run(1);
+    QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Cancelled);
+}
+
+void AutoTuneTest::theSuggestedPatchSuitsTheFaintestFlash()
+{
+    // As measured on a real night: from 7 px on, K stops at its lowest value, and more pixels only cost.
+    const std::vector<NoiseLevel> night{{4, 3.3}, {5, 2.9}, {6, 2.7}, {7, 2.3}, {8, 1.8}};
+    const auto usual = suggestSigmaAndPatch(night, 0);
+    QVERIFY(usual);
+    QCOMPARE(*usual, (NoiseSuggestion{3.5, 7, 2.3}));
+    // Noise that hardly falls with the size: the smallest patch, and for a wide point of light a larger one.
+    const std::vector<NoiseLevel> shimmer{{4, 6.6}, {5, 6.3}, {6, 6.0}, {7, 5.8}, {8, 5.6}};
+    QCOMPARE(suggestSigmaAndPatch(shimmer, 3.3)->minPixels, 4);
+    QCOMPARE(suggestSigmaAndPatch(shimmer, 12)->minPixels, 8);
+    // K alone, for the patch that is set, rounded up in the steps of the control.
+    QCOMPARE(suggestSigma(shimmer, 8)->sigma, 6.6);
+    QCOMPARE(suggestSigma({{20, 4.83}}, 20)->sigma, 5.9);
+    QVERIFY(!suggestSigma(shimmer, 20));
+    QVERIFY(!suggestSigmaAndPatch({}, 3));
+}
+
+void AutoTuneTest::noiseThatCannotBeMeasuredGivesNoLevel()
+{
+    DetectionSettings settings = quickSettings();
+    Replay replay(settings);
+    replay.run(90);
+    // Three seconds hold 90 frames: the measurement goes on to 100.
+    replay.watch.start(noiseRequest(settings, 3));
+    replay.run(95);
+    QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Measuring);
+    replay.run(20);
+    QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Finished);
+    QCOMPARE(replay.watch.status().noiseLevels.size(), size_t{5}); // 4 to 8 px, with the 8 px that are set.
+
+    // A recording that ends too early.
+    replay.watch.start(noiseRequest(settings, 3));
+    replay.run(40);
+    replay.watch.sourceInterrupted("the recording ended");
+    QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Finished);
+    QVERIFY(replay.watch.status().noiseLevels.empty());
+    QVERIFY2(replay.watch.status().note.find("at least 100 are needed") != std::string::npos, replay.watch.status().note.c_str());
+
+    // No room, and nothing to test.
+    replay.context.spareBytes = 1000;
+    replay.watch.start(noiseRequest(settings, 3));
+    replay.run(5);
+    QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Cancelled);
+    QVERIFY(replay.watch.status().note.find("RAM ceiling") != std::string::npos);
+    settings.mask = DetectionMask::fromText("0,0 128,0 128,96 0,96");
+    QVERIFY(!settings.mask.empty());
+    Replay masked(settings);
+    masked.run(90);
+    masked.watch.start(noiseRequest(settings, 3));
+    masked.run(5);
+    QCOMPARE(masked.watch.status().state, TuneWatchStatus::State::Cancelled);
+    QVERIFY2(masked.watch.status().note.find("nothing to measure") != std::string::npos, masked.watch.status().note.c_str());
 }
 
 void AutoTuneTest::cancellationBeforeAFrameAndRapidRestart()
@@ -1137,7 +1158,7 @@ void AutoTuneTest::cancellationBeforeAFrameAndRapidRestart()
     const auto settings = quickSettings();
     Replay replay(settings);
     auto& watch = replay.watch;
-    const auto request = sensitivity(settings, {6}, 1.0);
+    const auto request = noiseRequest(settings, 1.0);
     const auto first = watch.start(request);
     watch.cancel("before first frame");
     QVERIFY(!watch.busy());
@@ -1165,7 +1186,7 @@ void AutoTuneTest::theWatchWaitsForTheDetectorAndStopsOnAChange()
 {
     const DetectionSettings settings = quickSettings();
     Replay replay(settings);
-    replay.watch.start(sensitivity(settings, {6, 7}, 1.0));
+    replay.watch.start(noiseRequest(settings, 1.0));
     replay.run(5);
     QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Waiting);
     replay.watch.takeChanged(steady_clock::now() + seconds{1});
@@ -1185,14 +1206,14 @@ void AutoTuneTest::theWatchWaitsForTheDetectorAndStopsOnAChange()
     QVERIFY(replay.watch.status().note.find("detection settings changed") != std::string::npos);
     // Monitoring starting cancels it too.
     replay.context.settings = settings;
-    replay.watch.start(sensitivity(settings, {6}, 1.0));
+    replay.watch.start(noiseRequest(settings, 1.0));
     replay.context.preview = false;
     replay.run(1);
     QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Cancelled);
     QVERIFY(replay.watch.status().note.find("Monitoring") != std::string::npos);
 }
 
-void AutoTuneTest::lunarRowsUseTheLiveShiftAndRejectAnInterruptedWatch()
+void AutoTuneTest::theNoiseUsesTheLiveShiftAndRejectsAnInterruptedWatch()
 {
     DetectionSettings settings = quickSettings();
     settings.darkening = true;
@@ -1205,22 +1226,22 @@ void AutoTuneTest::lunarRowsUseTheLiveShiftAndRejectAnInterruptedWatch()
     };
     replay.context.detectorShift = {ShiftMode::Integer, 0, 0, StabilizationState::Locked, StabilizationMethod::FeatureLock};
     replay.run(90, scene(0));
-    replay.watch.start(sensitivity(settings, {6}, 1.0));
+    replay.watch.start(noiseRequest(settings, 4));
     replay.run(3, scene(0));
+    // The ground moves and the measurement follows it: the bright square stays out of the noise.
     replay.context.detectorShift.dx = 4;
-    replay.run(24, scene(4));
-    replay.watch.takeChanged(steady_clock::now() + seconds{1});
-    const TuneWatchStatus beforeReset = replay.watch.status();
-    QCOMPARE(beforeReset.state, TuneWatchStatus::State::Measuring);
-    QCOMPARE(beforeReset.rows.size(), size_t{1});
-    QCOMPARE(beforeReset.rows.front().events, uint64_t{0});
-    QVERIFY(beforeReset.rows.front().seconds >= 0.8);
+    replay.run(140, scene(4));
+    QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Finished);
+    const auto level = suggestSigma(replay.watch.status().noiseLevels, 8);
+    QVERIFY(level);
+    QVERIFY2(level->noiseSigma < 4, qPrintable(QString::number(level->noiseSigma)));
+
+    replay.watch.start(noiseRequest(settings, 4));
+    replay.run(30, scene(4));
     replay.context.detectorShift.referenceReset = true;
     replay.run(1, scene(4));
-    const TuneWatchStatus interrupted = replay.watch.status();
-    QCOMPARE(interrupted.state, TuneWatchStatus::State::Cancelled);
-    QVERIFY(!interrupted.rows.front().stopped.empty());
-    QVERIFY(!chooseK(interrupted.rows, {}, {}, 1.0).k);
+    QCOMPARE(replay.watch.status().state, TuneWatchStatus::State::Cancelled);
+    QVERIFY(replay.watch.status().noiseLevels.empty());
 }
 
 void AutoTuneTest::aLoopEndsTheWatchWithItsCoverage()
@@ -1228,17 +1249,16 @@ void AutoTuneTest::aLoopEndsTheWatchWithItsCoverage()
     const DetectionSettings settings = quickSettings();
     Replay replay(settings);
     replay.run(90);
-    replay.watch.start(sensitivity(settings, {6}, 10.0));
-    replay.run(30);
+    replay.watch.start(noiseRequest(settings, 10.0));
+    replay.run(130);
     // The recording starts again from its first frame.
     replay.index = 0;
     replay.run(1);
     const TuneWatchStatus status = replay.watch.status();
     QCOMPARE(status.state, TuneWatchStatus::State::Finished);
     QVERIFY(status.note.find("Ended early") != std::string::npos);
-    QVERIFY(status.seconds < 2);
-    const auto groups = groupEvents(status.rows);
-    QVERIFY(!chooseK(status.rows, groups, std::vector<bool>(groups.size(), false), 10.0).k);
+    QVERIFY(status.seconds < 5);
+    QVERIFY(!status.noiseLevels.empty()); // What was measured counts.
 }
 
 void AutoTuneTest::aTestFlashIsCaughtOrMissed()

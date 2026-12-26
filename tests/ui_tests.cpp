@@ -174,6 +174,10 @@ private slots:
     void init() { QSettings saved; saved.clear(); saved.sync(); }
     void controlsPreserveValidSizeLimits();
     void detectionPanelExplainsPatchRejections();
+    void detectionControlsDoNotCoverEachOther();
+    void theFineBarMovesKInSmallSteps();
+    void theMeasuredNoiseOffersKAndTheMinimumPatch();
+    void theNoiseLevelIsMeasuredInPreview();
     void readoutsKeepTheControlsBelowInPlace();
     void eachTargetKeepsItsOwnSettings();
     void watchesCanChangeInPreviewAndTransitControlsFollowTheMoon();
@@ -1183,6 +1187,156 @@ void UiTest::detectionPanelExplainsPatchRejections()
     panel.setView(view);
     QVERIFY(label->text().contains("Too many pixels at K"));
     QVERIFY(panel.findChild<QLabel*>("patchReading")->text().contains("across the frame"));
+}
+
+// The controls stand in numbered rows, and two of them could get the same number.
+void UiTest::detectionControlsDoNotCoverEachOther()
+{
+    DetectionPanel panel;
+    panel.resize(480, 1400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    for (const Watch watch : {Watch::MoonFlashes, Watch::MoonShadows, Watch::Sky, Watch::SkySlow})
+    {
+        panel.setWatch(watch);
+        DetectionSettings settings = defaultDetectionSettings(watch);
+        settings.enhancedFlashes = watch == Watch::MoonFlashes;
+        settings.stabilizeDetection = settings.enhancedShadows = watch == Watch::MoonShadows;
+        panel.setSettings(settings);
+        TuneWatchStatus status;
+        status.state = TuneWatchStatus::State::Finished;
+        status.noiseLevels = {{4, 3.3}, {settings.minPixels, 2.5}};
+        panel.setNoiseMeasurement(status);
+        QCoreApplication::sendPostedEvents();
+        QCoreApplication::processEvents();
+        const auto* grid = panel.findChild<QDoubleSpinBox*>("detectionSigma")->parentWidget();
+        QList<QWidget*> shown;
+        for (auto* control : grid->findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+            if (control->isVisible()) shown.append(control);
+        QVERIFY(shown.size() > 10);
+        for (qsizetype i = 0; i < shown.size(); ++i)
+            for (qsizetype j = i + 1; j < shown.size(); ++j)
+                QVERIFY2(!shown[i]->geometry().intersects(shown[j]->geometry()),
+                    qPrintable(QString("watch %1: %2 (%3) and %4 (%5)").arg(static_cast<int>(watch))
+                        .arg(shown[i]->objectName(), shown[i]->accessibleName(), shown[j]->objectName(), shown[j]->accessibleName())));
+    }
+}
+
+// Feature-109: a short, even range around K below the usual bar.
+void UiTest::theFineBarMovesKInSmallSteps()
+{
+    DetectionPanel panel;
+    auto* sigma = panel.findChild<QDoubleSpinBox*>("detectionSigma");
+    auto* fine = panel.findChild<QSlider*>("sigmaFineSlider");
+    sigma->setValue(6);
+    QCOMPARE(fine->value(), 500);
+    // One arrow key is 0.1, and K inside the range moves the bar and not the range.
+    fine->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+    QCOMPARE(sigma->value(), 6.1);
+    sigma->setValue(5);
+    QCOMPARE(fine->value(), 250);
+    fine->setValue(300);
+    QCOMPARE(sigma->value(), 5.2);
+    // Beyond the range it follows, also to the smallest K.
+    sigma->setValue(12.9);
+    QCOMPARE(fine->value(), 500);
+    fine->triggerAction(QAbstractSlider::SliderSingleStepSub);
+    QCOMPARE(sigma->value(), 12.8);
+    sigma->setValue(sigma->minimum());
+    QCOMPARE(fine->value(), 0);
+    // Held at an end the range waits for the mouse button.
+    sigma->setValue(6);
+    fine->setSliderDown(true);
+    fine->setValue(1000);
+    QVERIFY(fine->value() == 1000 && sigma->value() > 7);
+    const double k = sigma->value();
+    fine->setSliderDown(false);
+    QCOMPARE(sigma->value(), k);
+    QCOMPARE(fine->value(), 500);
+}
+
+void UiTest::theMeasuredNoiseOffersKAndTheMinimumPatch()
+{
+    DetectionPanel panel;
+    auto* measure = panel.findChild<QPushButton*>("measureNoise");
+    auto* use = panel.findChild<QPushButton*>("useNoiseSettings");
+    auto* reading = panel.findChild<QLabel*>("noiseReading");
+    QVERIFY(!measure->isEnabled() && use->isHidden());
+    panel.setNoiseMeasurable(true);
+    QVERIFY(measure->isEnabled());
+
+    QSignalSpy requested(&panel, &DetectionPanel::noiseMeasurementRequested);
+    QSignalSpy cancelled(&panel, &DetectionPanel::noiseMeasurementCancelled);
+    QSignalSpy used(&panel, &DetectionPanel::noiseSettingsUsed);
+    measure->click();
+    QCOMPARE(requested.count(), 1);
+    TuneWatchStatus status;
+    status.state = TuneWatchStatus::State::Measuring;
+    status.progress = 0.4;
+    panel.setNoiseMeasurement(status);
+    QVERIFY2(measure->text().contains("40%"), qPrintable(measure->text()));
+    measure->click();
+    QCOMPARE(cancelled.count(), 1);
+    QCOMPARE(requested.count(), 1);
+
+    status.state = TuneWatchStatus::State::Finished;
+    status.noiseLevels = {{4, 3.3}, {5, 2.9}, {6, 2.7}, {7, 2.3}, {8, 1.8}};
+    panel.setNoiseMeasurement(status);
+    QVERIFY(!use->isHidden() && use->isEnabled());
+    QCOMPARE(use->text(), QString("Use K 3.5, 7 px"));
+    QVERIFY2(reading->text().contains("reaches about K 2.3 with patches of 7 px"), qPrintable(reading->text()));
+    // The offer stays while K and the patch change, and is done when they are the offered ones.
+    panel.findChild<QDoubleSpinBox*>("detectionSigma")->setValue(9);
+    QVERIFY(!use->isHidden());
+    use->click();
+    QCOMPARE(used.count(), 1);
+    QCOMPARE(panel.settings().sigma, 3.5);
+    QCOMPARE(panel.settings().minPixels, 7);
+    QVERIFY(!use->isEnabled());
+    // Any other setting makes it a measurement of something else.
+    panel.findChild<QDoubleSpinBox*>("detectionIgnoreAbove")->setValue(50);
+    QVERIFY(use->isHidden());
+
+    // A shadow keeps its minimum patch.
+    panel.setWatch(Watch::MoonShadows);
+    panel.setSettings(defaultDetectionSettings(Watch::MoonShadows));
+    status.noiseLevels.push_back({20, 4.8});
+    panel.setNoiseMeasurement(status);
+    QCOMPARE(use->text(), QString("Use K 5.8"));
+    use->click();
+    QCOMPARE(panel.settings().minPixels, 20);
+    QCOMPARE(panel.settings().sigma, 5.8);
+}
+
+// The whole way: a live picture, its noise, and K just above it.
+void UiTest::theNoiseLevelIsMeasuredInPreview()
+{
+    QTemporaryDir directory;
+    MainWindow window(nullptr, directory.path());
+    useSynthetic(window);
+    auto* measure = window.findChild<QPushButton*>("measureNoise");
+    auto* use = window.findChild<QPushButton*>("useNoiseSettings");
+    QVERIFY(!measure->isEnabled());
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(measure->isEnabled(), 5000);
+    measure->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(measure->text().contains("Measuring"), qPrintable(measure->text()), 20000);
+    // Stopped by hand, and measured again.
+    measure->click();
+    QTRY_COMPARE_WITH_TIMEOUT(measure->text(), QString("Measure noise level"), 5000);
+    QVERIFY(use->isHidden());
+    measure->click();
+    QTRY_VERIFY2_WITH_TIMEOUT(!use->isHidden(), qPrintable(window.findChild<QLabel*>("noiseReading")->text()), 60000);
+    use->click();
+    const DetectionSettings chosen = window.findChild<DetectionPanel*>()->settings();
+    QVERIFY2(chosen.sigma >= 3.5 && chosen.sigma < 12 && chosen.minPixels >= 4 && chosen.minPixels <= 8,
+        qPrintable(QString("K %1, %2 px").arg(chosen.sigma).arg(chosen.minPixels)));
+    // The next camera setting or stream has other noise.
+    window.findChild<QPushButton*>("stopButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!measure->isEnabled(), 5000);
+    window.findChild<QPushButton*>("startButton")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(measure->isEnabled(), 5000);
+    QVERIFY(use->isHidden());
 }
 
 // Feature-11: Moon and Sky keep their own detection and capture settings.

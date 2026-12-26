@@ -1834,7 +1834,7 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     {
         const bool adapting = settling || capture_.detectionSummary().warmingUp;
         const AutoTuneWatch::Context context{settings, mode_.load() == Mode::Preview, adapting, tuneSpareBytes_.load(),
-            shift, published};
+            shift};
         if (const auto testFlash = tuneWatch_.onFrame(*published, capture_.detector(), capture_.detectionCandidates(), context))
         {
             if (recording_) tuneWatch_.cancel("A recording is running: the test flash would be written into it.");

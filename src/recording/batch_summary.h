@@ -35,12 +35,14 @@ void writeBatchFileIdentity(QJsonObject& json, const BatchFileIdentity& identity
 // falling back to input_path or fallbackPath when canonical_key is absent.
 [[nodiscard]] BatchFileIdentity readBatchFileIdentity(const QJsonObject& json, const QString& fallbackPath = {});
 
-// One recording's measured K and file identity for reuse (--k-from).
+// The K one recording was scanned with, the minimum patch that was measured
+// with it (0: none was) and the file's identity, for reuse (--k-from).
 struct BatchKRow
 {
     QString inputPath;
     BatchFileIdentity identity;
     double usedK{0.0};
+    int tunedMinPixels{0};
 };
 
 // Summary fields of one recording row from batch_summary.json.
@@ -52,6 +54,7 @@ struct BatchSummaryRow
     int candidateCount{0};
     int clipsSaved{0};
     double usedK{0.0};
+    int tunedMinPixels{0};
     bool reusedK{false};
     QString autoTuneNote;
     QString error;
@@ -67,9 +70,9 @@ struct BatchSummaryRow
 // Atomically writes reusable K rows to path as { "recordings": [ ... ] }.
 [[nodiscard]] bool writeBatchKRows(const QString& path, const std::vector<BatchKRow>& rows, QString& error);
 
-// Returns a matching reused K for identity if present and its recorded file
+// Returns the matching row for identity if present and its recorded file
 // size and modification timestamp (when supplied) still match.
-[[nodiscard]] std::optional<double> matchBatchKRow(const std::map<QString, BatchKRow>& rows,
+[[nodiscard]] std::optional<BatchKRow> matchBatchKRow(const std::map<QString, BatchKRow>& rows,
     const BatchFileIdentity& identity);
 
 // Reads all recording summary rows from batch_summary.json keyed by canonical_key.

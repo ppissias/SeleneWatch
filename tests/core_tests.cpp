@@ -2832,17 +2832,18 @@ void SessionTest::continuousLoopPreservesDetectorHistoryAndAutoTune()
                 && latestView->summary.learningFrames > 15;
         })(), 10000);
 
-        // Auto-Tune Sensitivity watch spans multiple laps (2.5 s over a 1.0 s file) without interrupting.
+        // A noise measurement spans multiple laps (2.5 s and 100 frames over a 1.0 s file) without interrupting.
         TuneWatchRequest req;
-        req.kind = TuneWatchRequest::Kind::Sensitivity;
+        req.kind = TuneWatchRequest::Kind::Noise;
+        req.offline = true;
         req.seconds = 2.5;
         req.settings = det;
-        req.kValues = {6.0};
         QVERIFY(session.startAutoTune(req) != 0);
         QTRY_COMPARE_WITH_TIMEOUT(session.autoTuneStatus().state, TuneWatchStatus::State::Finished, 15000);
         const TuneWatchStatus tune = session.autoTuneStatus();
         QVERIFY2(tune.seconds >= 2.4, qPrintable(QString("tune seconds=%1 note=%2").arg(tune.seconds).arg(QString::fromStdString(tune.note))));
         QVERIFY2(tune.note.find("Ended early") == std::string::npos, tune.note.c_str());
+        QVERIFY(!tune.noiseLevels.empty());
 
         // Switch to Monitoring and trigger a manual clip that spans >1.5 s (>1 lap);
         // it must complete normally instead of being truncated at a playback loop boundary.

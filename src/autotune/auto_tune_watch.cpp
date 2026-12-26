@@ -8,19 +8,16 @@
 
 namespace {
 
-// The median noise the detector uses for the area's pixels, in native ADU.
-double areaNoise(const FlashDetector& detector, const TuneArea& area, const Frame& frame)
+// Whether the mask and the brightness limit leave the detector any pixel to test.
+bool testsAnyPixel(const FlashDetector& detector, const Frame& frame)
 {
-    std::vector<double> noise;
+    bool any = false;
     sampleGrid(frame.width, frame.height, 4096, [&](int x, int y) {
-        const size_t i = static_cast<size_t>(y) * frame.width + x;
-        if (!area.wholeFrame() && !area.inside[i]) return false;
-        const double n = detector.pixelNoise(i);
-        if (n <= 0) return false;
-        noise.push_back(n);
-        return true;
+        const bool tested = detector.pixelNoise(static_cast<size_t>(y) * frame.width + x) > 0;
+        any = any || tested;
+        return tested;
     });
-    return upperMedian(noise);
+    return any;
 }
 
 } // namespace
@@ -72,7 +69,9 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
             pending_.reset();
             working_ = published_;
             activeId_ = working_.id;
-            rows_.clear();
+            noiseDetector_.reset();
+            meter_.reset();
+            nextNoiseFrame_ = {};
             levels_.clear(); atZero_.clear(); atMax_.clear();
             noise_ = {};
             started_ = {};
@@ -108,7 +107,10 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
         finish(TuneWatchStatus::State::Cancelled, "Monitoring started: auto-tune measures only in Preview.");
         return std::nullopt;
     }
-    if (context.settings != request_->settings)
+    DetectionSettings settings = context.settings;
+    // The noise is measured at a K of its own, so the observer may move K meanwhile.
+    if (request_->kind == TuneWatchRequest::Kind::Noise) settings.sigma = request_->settings.sigma;
+    if (settings != request_->settings)
     {
         finish(TuneWatchStatus::State::Cancelled,
             "The detection settings changed during the measurement, so its results would not match them.");
@@ -128,7 +130,6 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
         && request_->kind != TuneWatchRequest::Kind::Brightness)
     {
         const std::string reason = "Stabilization reset the detector reference during the measurement. Watch again.";
-        for (Row& row : rows_) row.result.stopped = reason;
         finish(TuneWatchStatus::State::Cancelled, reason);
         return std::nullopt;
     }
@@ -142,7 +143,7 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
         }
         if (request_->kind != TuneWatchRequest::Kind::Brightness)
         {
-            // The copies start from the live detector's background, so it
+            // The copy starts from the live detector's background, so it
             // must have learned for a few of its time constants first.
             const DetectionSummary& summary = live.summary();
             const double needed = std::min(10.0, 3 * request_->settings.referenceTimeConstantSeconds);
@@ -164,10 +165,10 @@ std::optional<BlipSettings> AutoTuneWatch::onFrame(const Frame& frame, const Fla
             flashAsked_ = frame.intervalTime();
             return request_->flash;
         }
-        // Brightness is measured from this frame; the K rows from the next.
-        if (request_->kind == TuneWatchRequest::Kind::Sensitivity) return std::nullopt;
+        // Brightness is measured from this frame; the noise from the next.
+        if (request_->kind == TuneWatchRequest::Kind::Noise) return std::nullopt;
     }
-    measure(frame, live, liveCandidates, context);
+    measure(frame, liveCandidates, context);
     return std::nullopt;
 }
 
@@ -175,78 +176,44 @@ void AutoTuneWatch::begin(const Frame& frame, const FlashDetector& live, const C
 {
     working_.state = TuneWatchStatus::State::Measuring;
     working_.note.clear();
-    working_.format = frame.format;
-    working_.significantBits = frame.significantBits;
     changed_ = true;
-    if (request_->kind != TuneWatchRequest::Kind::Sensitivity) return;
+    if (request_->kind != TuneWatchRequest::Kind::Noise) return;
 
-    const TuneArea& area = request_->area;
-    if (!area.wholeFrame() && std::none_of(area.inside.begin(), area.inside.end(), [](uint8_t v) { return v != 0; }))
+    if (!testsAnyPixel(live, frame))
     {
-        finish(TuneWatchStatus::State::Cancelled, "The mask covers the whole frame: there is nothing to watch.");
+        finish(TuneWatchStatus::State::Cancelled, "There is nothing to measure: the mask and the brightness limit leave out every pixel.");
         return;
     }
-    working_.areaNoiseAdu = areaNoise(live, area, frame);
-    const size_t wanted = request_->kValues.size();
     const size_t pixels = static_cast<size_t>(frame.width) * frame.height;
-    const size_t perRow = std::max<size_t>(1, FlashDetector::workingBytes(pixels, request_->settings));
-    // The live detector already takes its time; the copies share what is left
-    // of seven tenths of a frame. Offline replay skips the frame-time cap.
-    size_t byTime = wanted;
-    const double processing = live.summary().processingMs;
-    if (!request_->offline && processing > 0 && interval_ > 0)
-        byTime = static_cast<size_t>(std::max(0.0, std::floor(0.7 * interval_ * 1000 / processing) - 1));
-    const size_t byMemory = context.spareBytes / perRow;
-    const size_t count = std::min({wanted, byTime, byMemory});
-    std::string limit = byMemory < std::min(wanted, byTime) ? "the RAM ceiling's processing reserve" : "the time each frame leaves";
-    for (size_t i = 0; i < count; ++i)
-    {
+    bool room = context.spareBytes >= FlashDetector::workingBytes(pixels, request_->settings) + NoiseLevelMeter::workingBytes(pixels);
+    if (room)
         try
         {
-            auto copy = std::make_unique<FlashDetector>(live);
+            noiseDetector_ = std::make_unique<FlashDetector>(live);
             DetectionSettings settings = request_->settings;
-            settings.sigma = request_->kValues[i];
-            copy->setSettings(settings);
-            copy->rearm();
-            Row row;
-            row.detector = std::move(copy);
-            row.result.k = settings.sigma;
-            rows_.push_back(std::move(row));
+            settings.sigma = NoiseLevelMeter::kMeasuringSigma;
+            settings.enhancedFlashes = false;
+            settings.enhancedShadows = false;
+            noiseDetector_->setSettings(settings);
+            noiseDetector_->rearm();
+            meter_.emplace(request_->settings);
         }
-        catch (const MemoryLimitError&)
-        {
-            limit = "the RAM ceiling";
-            break;
-        }
-    }
-    if (rows_.empty())
-    {
-        working_.liveOnly = true;
-        Row row;
-        row.result.k = request_->settings.sigma;
-        rows_.push_back(std::move(row));
-        working_.note = std::format("Only the current K was measured: {} leaves no room for more detectors. "
-            "Use Try K for another value.", limit);
-    }
-    else if (rows_.size() < wanted)
-        working_.note = std::format("{} of {} K values were compared: {} leaves no room for more.", rows_.size(), wanted, limit);
+        catch (const MemoryLimitError&) { room = false; }
+    if (!room) finish(TuneWatchStatus::State::Cancelled, "The RAM ceiling leaves no room for this measurement. Raise it and measure again.");
 }
 
-void AutoTuneWatch::record(KRowResult& result, const FlashDetector& detector,
-    const std::vector<DetectionSummary>& candidates)
+void AutoTuneWatch::measureNoise(const Frame& frame, const FrameShift& shift)
 {
-    if (detector.summary().patchSearchLimited || detector.summary().flash.limited || detector.summary().motionSkipped)
-        ++result.limitedFrames;
-    for (const DetectionSummary& c : candidates)
-    {
-        ++result.events;
-        if (result.kept.size() < KRowResult::kMaxKept)
-            result.kept.push_back({c.frameIndex, c.time, c.change, c.boxX, c.boxY, c.boxWidth, c.boxHeight, c.brightPixels, c.peakSigma});
-    }
+    if (shift.recenterX || shift.recenterY) noiseDetector_->recenterReference(shift.recenterX, shift.recenterY, frame, shift);
+    if (!request_->offline && frame.intervalTime() < nextNoiseFrame_) return;
+    const auto begun = std::chrono::steady_clock::now();
+    noiseDetector_->analyze(frame, {}, shift);
+    meter_->add(*noiseDetector_, frame);
+    noiseDetector_->updateReference(frame);
+    nextNoiseFrame_ = frame.intervalTime() + 2 * (std::chrono::steady_clock::now() - begun);
 }
 
-void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const std::vector<DetectionSummary>& liveCandidates,
-    const Context& context)
+void AutoTuneWatch::measure(const Frame& frame, const std::vector<DetectionSummary>& liveCandidates, const Context& context)
 {
     const FrameShift shift = context.detectorShift;
     const TuneWatchRequest& request = *request_;
@@ -267,41 +234,17 @@ void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const
             noise_.add(frame, request.area);
         }
         break;
-    case TuneWatchRequest::Kind::Sensitivity:
-        for (Row& row : rows_)
+    case TuneWatchRequest::Kind::Noise:
+        try { measureNoise(frame, shift); }
+        catch (const MemoryLimitError&)
         {
-            if (!row.result.stopped.empty()) continue;
-            if (!row.detector)
-                record(row.result, live, liveCandidates);
-            else
-            {
-                try
-                {
-                    if (shift.recenterX || shift.recenterY)
-                        row.detector->recenterReference(shift.recenterX, shift.recenterY, frame, shift);
-                    if (context.publishedFrame) row.detector->analyze(context.publishedFrame, {}, shift);
-                    else row.detector->analyze(frame, {}, shift);
-                    record(row.result, *row.detector, row.detector->candidates());
-                    row.detector->updateReference(frame);
-                }
-                catch (const MemoryLimitError&)
-                {
-                    row.result.stopped = "Stopped: the RAM ceiling was reached.";
-                    row.detector.reset();
-                    continue;
-                }
-            }
-            ++row.result.frames;
-            row.result.seconds = working_.seconds;
+            finish(TuneWatchStatus::State::Cancelled, "The RAM ceiling was reached during the measurement.");
+            return;
         }
-        // The area's brightness too, on every fifth frame.
-        if (working_.frames % 5 == 1)
-            if (const auto sample = measureBrightness(frame, request.area, request.brightest))
-            {
-                levels_.push_back(sample->level);
-                atZero_.push_back(sample->atZero);
-                atMax_.push_back(sample->atMax);
-            }
+        working_.frames = static_cast<uint64_t>(meter_->frames());
+        working_.progress = std::min(working_.progress, meter_->frames() / static_cast<double>(NoiseLevelMeter::kLeastFrames));
+        // A slow stream needs longer to deliver enough frames.
+        if (meter_->frames() < NoiseLevelMeter::kLeastFrames) return;
         break;
     case TuneWatchRequest::Kind::FlashCheck:
     {
@@ -341,15 +284,7 @@ void AutoTuneWatch::measure(const Frame& frame, const FlashDetector& live, const
     }
     }
 
-    if (working_.seconds >= request.seconds)
-    {
-        if (request.kind == TuneWatchRequest::Kind::Sensitivity)
-            working_.areaNoiseAdu = areaNoise(live, request.area, frame);
-        finish(TuneWatchStatus::State::Finished, working_.note);
-    }
-    else if (request.kind == TuneWatchRequest::Kind::Sensitivity && std::all_of(rows_.begin(), rows_.end(),
-        [](const Row& row) { return !row.result.stopped.empty(); }))
-        finish(TuneWatchStatus::State::Finished, "Every K row stopped early: the RAM ceiling was reached.");
+    if (working_.seconds >= request.seconds) finish(TuneWatchStatus::State::Finished, working_.note);
 }
 
 void AutoTuneWatch::finish(TuneWatchStatus::State state, const std::string& note)
@@ -359,10 +294,15 @@ void AutoTuneWatch::finish(TuneWatchStatus::State state, const std::string& note
     if (!levels_.empty())
         working_.brightness = BrightnessSample{upperMedian(levels_), upperMedian(atZero_), upperMedian(atMax_), levels_.size(),
             noise_.median().value_or(0)};
-
-    working_.rows.clear();
-    for (const Row& row : rows_) working_.rows.push_back(row.result);
-    rows_.clear();
+    if (meter_ && state == TuneWatchStatus::State::Finished)
+    {
+        working_.noiseLevels = meter_->levels(interval_ > 0 ? 1 / interval_ : 30);
+        if (working_.noiseLevels.empty())
+            working_.note += std::format("{}Only {} frames could be measured; at least {} are needed.",
+                working_.note.empty() ? "" : " ", meter_->frames(), NoiseLevelMeter::kLeastFrames);
+    }
+    noiseDetector_.reset();
+    meter_.reset();
     request_.reset();
     injecting_ = false;
     changed_ = true;
@@ -380,8 +320,6 @@ bool AutoTuneWatch::currentRequestLocked() const
 
 void AutoTuneWatch::publish()
 {
-    working_.rows.clear();
-    for (const Row& row : rows_) working_.rows.push_back(row.result);
     std::lock_guard lock(mutex_);
     if (currentRequestLocked()) published_ = working_;
 }
@@ -402,6 +340,8 @@ void AutoTuneWatch::sourceInterrupted(const std::string& reason)
     if (working_.state == TuneWatchStatus::State::Measuring && request_->kind != TuneWatchRequest::Kind::FlashCheck)
         finish(TuneWatchStatus::State::Finished, std::format("Ended early: {}. It covered {:.1f} s of the {:.0f} s asked for.",
             reason, working_.seconds, request_->seconds));
+    else if (working_.state == TuneWatchStatus::State::Waiting)
+        finish(TuneWatchStatus::State::Cancelled, "Stopped while the detector was still learning the background: " + reason + ".");
     else finish(TuneWatchStatus::State::Cancelled, "Stopped: " + reason + ".");
 }
 

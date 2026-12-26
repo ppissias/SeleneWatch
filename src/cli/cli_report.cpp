@@ -54,7 +54,7 @@ bool writeTextAtomic(const QString& path, const QByteArray& bytes, QString& erro
     return true;
 }
 
-constexpr int kCheckpointVersion = 1;
+constexpr int kCheckpointVersion = 2;
 
 QJsonObject candidateToJson(const CliCandidateRecord& c)
 {
@@ -122,43 +122,35 @@ CliCandidateRecord candidateFromJson(const QJsonObject& obj)
     return c;
 }
 
-QJsonObject tuneRowToJson(const CliTuneRowRecord& row)
+QJsonArray noiseLevelsToJson(const std::vector<NoiseLevel>& levels)
 {
-    return QJsonObject{
-        {QStringLiteral("k"), row.k},
-        {QStringLiteral("frames"), static_cast<qint64>(row.frames)},
-        {QStringLiteral("seconds"), row.seconds},
-        {QStringLiteral("limited_frames"), static_cast<qint64>(row.limitedFrames)},
-        {QStringLiteral("events"), static_cast<qint64>(row.events)},
-        {QStringLiteral("stopped"), row.stopped},
-    };
+    QJsonArray json;
+    for (const NoiseLevel& level : levels)
+        json.append(QJsonObject{{QStringLiteral("pixels"), level.pixels}, {QStringLiteral("k"), level.sigma}});
+    return json;
 }
 
-CliTuneRowRecord tuneRowFromJson(const QJsonObject& obj)
+std::vector<NoiseLevel> noiseLevelsFromJson(const QJsonArray& json)
 {
-    CliTuneRowRecord row;
-    row.k = obj.value(QStringLiteral("k")).toDouble(0.0);
-    row.frames = static_cast<uint64_t>(obj.value(QStringLiteral("frames")).toInteger(0));
-    row.seconds = obj.value(QStringLiteral("seconds")).toDouble(0.0);
-    row.limitedFrames = static_cast<uint64_t>(obj.value(QStringLiteral("limited_frames")).toInteger(0));
-    row.events = static_cast<uint64_t>(obj.value(QStringLiteral("events")).toInteger(0));
-    row.stopped = obj.value(QStringLiteral("stopped")).toString();
-    return row;
+    std::vector<NoiseLevel> levels;
+    for (const QJsonValue& level : json)
+        levels.push_back({level[QStringLiteral("pixels")].toInt(), level[QStringLiteral("k")].toDouble()});
+    return levels;
 }
 
-QJsonArray tuneRowsToJson(const std::vector<CliTuneRowRecord>& rows)
+// The noise level for each patch size, with the K that stays just above it.
+QString noiseLevelsHtml(const std::vector<NoiseLevel>& levels, int usedMinPixels)
 {
-    QJsonArray tuneRows;
-    for (const auto& row : rows) tuneRows.append(tuneRowToJson(row));
-    return tuneRows;
-}
-
-std::vector<CliTuneRowRecord> tuneRowsFromJson(const QJsonArray& rows)
-{
-    std::vector<CliTuneRowRecord> result;
-    for (const QJsonValue& row : rows)
-        if (row.isObject()) result.push_back(tuneRowFromJson(row.toObject()));
-    return result;
+    QString html;
+    QTextStream out(&html);
+    out << "<div class='tableScroll'><table class='data'><thead><tr><th>Patch (px)</th><th>Noise reaches K</th>"
+        << "<th>K just above it</th></tr></thead><tbody>";
+    for (const NoiseLevel& level : levels)
+        out << "<tr><td>" << level.pixels << (level.pixels == usedMinPixels ? " (used)" : "") << "</td><td>"
+            << QString::number(level.sigma, 'f', 1) << "</td><td>"
+            << QString::number(suggestSigma(levels, level.pixels)->sigma, 'f', 1) << "</td></tr>";
+    out << "</tbody></table></div>";
+    return html;
 }
 
 QJsonObject calibrationToJson(const CliSharedCalibration& calibration)
@@ -166,10 +158,14 @@ QJsonObject calibrationToJson(const CliSharedCalibration& calibration)
     QJsonObject json{
         {QStringLiteral("reference_path"), calibration.referencePath},
         {QStringLiteral("note"), calibration.measurement.note},
-        {QStringLiteral("tune_rows"), tuneRowsToJson(calibration.measurement.rows)},
+        {QStringLiteral("noise_levels"), noiseLevelsToJson(calibration.measurement.levels)},
     };
-    if (calibration.measurement.recommendedK)
-        json.insert(QStringLiteral("chosen_k"), *calibration.measurement.recommendedK);
+    if (const auto& chosen = calibration.measurement.suggestion)
+    {
+        json.insert(QStringLiteral("chosen_k"), chosen->sigma);
+        json.insert(QStringLiteral("chosen_min_pixels"), chosen->minPixels);
+        json.insert(QStringLiteral("noise_k"), chosen->noiseSigma);
+    }
     writeBatchFileIdentity(json, calibration.identity);
     return json;
 }
@@ -179,10 +175,11 @@ CliSharedCalibration calibrationFromJson(const QJsonObject& json)
     CliSharedCalibration calibration;
     calibration.referencePath = json.value(QStringLiteral("reference_path")).toString();
     calibration.identity = readBatchFileIdentity(json);
-    const QJsonValue chosenK = json.value(QStringLiteral("chosen_k"));
-    if (!chosenK.isUndefined()) calibration.measurement.recommendedK = chosenK.toDouble();
+    if (json.contains(QStringLiteral("chosen_k")))
+        calibration.measurement.suggestion = NoiseSuggestion{json.value(QStringLiteral("chosen_k")).toDouble(),
+            json.value(QStringLiteral("chosen_min_pixels")).toInt(), json.value(QStringLiteral("noise_k")).toDouble()};
     calibration.measurement.note = json.value(QStringLiteral("note")).toString();
-    calibration.measurement.rows = tuneRowsFromJson(json.value(QStringLiteral("tune_rows")).toArray());
+    calibration.measurement.levels = noiseLevelsFromJson(json.value(QStringLiteral("noise_levels")).toArray());
     return calibration;
 }
 
@@ -209,11 +206,13 @@ QJsonObject recordingToJson(const CliRecordingResult& r)
         {QStringLiteral("pixel_format"), r.pixelFormat},
         {QStringLiteral("significant_bits"), r.significantBits},
         {QStringLiteral("used_k"), r.usedK},
+        {QStringLiteral("used_min_pixels"), r.usedMinPixels},
+        {QStringLiteral("tuned_min_pixels"), r.tunedMinPixels},
         {QStringLiteral("auto_tuned"), r.autoTuned},
         {QStringLiteral("used_fallback_k"), r.usedFallbackK},
         {QStringLiteral("reused_k"), r.reusedK},
         {QStringLiteral("auto_tune_note"), r.autoTuneNote},
-        {QStringLiteral("tune_rows"), tuneRowsToJson(r.tuneRows)},
+        {QStringLiteral("noise_levels"), noiseLevelsToJson(r.noiseLevels)},
         {QStringLiteral("candidate_count"), r.candidateCount},
         {QStringLiteral("clips_saved"), r.clipsSaved},
         {QStringLiteral("clips_not_saved"), r.clipsNotSaved},
@@ -250,11 +249,13 @@ CliRecordingResult recordingFromJson(const QJsonObject& obj)
     r.pixelFormat = obj.value(QStringLiteral("pixel_format")).toString();
     r.significantBits = obj.value(QStringLiteral("significant_bits")).toInt(0);
     r.usedK = obj.value(QStringLiteral("used_k")).toDouble(0.0);
+    r.usedMinPixels = obj.value(QStringLiteral("used_min_pixels")).toInt(0);
+    r.tunedMinPixels = obj.value(QStringLiteral("tuned_min_pixels")).toInt(0);
     r.autoTuned = obj.value(QStringLiteral("auto_tuned")).toBool(false);
     r.usedFallbackK = obj.value(QStringLiteral("used_fallback_k")).toBool(false);
     r.reusedK = obj.value(QStringLiteral("reused_k")).toBool(false);
     r.autoTuneNote = obj.value(QStringLiteral("auto_tune_note")).toString();
-    r.tuneRows = tuneRowsFromJson(obj.value(QStringLiteral("tune_rows")).toArray());
+    r.noiseLevels = noiseLevelsFromJson(obj.value(QStringLiteral("noise_levels")).toArray());
     r.candidateCount = obj.value(QStringLiteral("candidate_count")).toInt(0);
     r.clipsSaved = obj.value(QStringLiteral("clips_saved")).toInt(0);
     r.clipsNotSaved = obj.value(QStringLiteral("clips_not_saved")).toInt(0);
@@ -275,9 +276,11 @@ QString buildSummaryCsv(const CliBatchReport& report)
     QTextStream out(&text);
     out << "relative_path,input_path,status,watch,scan_only,frames_total,frames_processed,duration_seconds,"
            "width,height,pixel_format,bits,used_k,auto_tuned,candidate_count,clips_saved,clips_not_saved,"
-           "watch_folder,report_path,auto_tune_note,error,elapsed_seconds,limited_frames,limited_flash_frames,unsupported_flash_frames,skipped_shadow_frames,possible_faint_flashes\n";
+           "watch_folder,report_path,auto_tune_note,error,elapsed_seconds,limited_frames,limited_flash_frames,unsupported_flash_frames,skipped_shadow_frames,possible_faint_flashes,"
+           "used_min_pixels,noise_k\n";
     for (const CliRecordingResult& r : report.results)
     {
+        const auto noise = suggestSigma(r.noiseLevels, r.usedMinPixels);
         const QStringList cols{
             r.relativePath,
             r.inputPath,
@@ -306,6 +309,8 @@ QString buildSummaryCsv(const CliBatchReport& report)
             QString::number(r.unsupportedFlashFrames),
             QString::number(r.skippedShadowFrames),
             report.faintSearch ? QString::number(r.faintCount) : QString(),
+            r.usedMinPixels > 0 ? QString::number(r.usedMinPixels) : QString(),
+            noise ? QString::number(noise->noiseSigma, 'f', 2) : QString(),
         };
         for (qsizetype i = 0; i < cols.size(); ++i)
         {
@@ -371,11 +376,24 @@ QString statusBadgeHtml(const QString& status)
 {
     if (status == QStringLiteral("ok"))
         return QStringLiteral("<span class='pill ok'>ok</span>");
-    if (status == QStringLiteral("needs_manual_k"))
-        return QStringLiteral("<span class='pill manual'>needs manual K</span>");
     if (status == QStringLiteral("skipped"))
         return QStringLiteral("<span class='pill skipped'>skipped</span>");
     return QStringLiteral("<span class='pill err'>error</span>");
+}
+
+QString usedKText(const CliRecordingResult& result)
+{
+    if (result.usedK <= 0) return QStringLiteral("&mdash;");
+    return QString::number(result.usedK, 'g', 6) + (result.reusedK ? QStringLiteral(" (reused)")
+        : result.usedFallbackK ? QStringLiteral(" (as set; the noise could not be measured)")
+        : result.autoTuned ? QStringLiteral(" (auto)") : QString());
+}
+
+QString usedPatchText(const CliRecordingResult& result)
+{
+    if (result.usedMinPixels <= 0) return QStringLiteral("&mdash;");
+    return QString("%1 px%2").arg(result.usedMinPixels)
+        .arg(result.tunedMinPixels <= 0 ? "" : result.reusedK ? " (reused)" : " (auto)");
 }
 
 constexpr auto batchCss = R"CSS(
@@ -384,7 +402,7 @@ table.data th,table.data td{padding:8px 10px;text-align:left;border-bottom:1px s
 table.data th{background:#14202b;color:var(--muted);font-weight:600;white-space:nowrap}
 table.data td.num,table.data th.num{text-align:right;font-variant-numeric:tabular-nums}
 .pill{display:inline-block;padding:2px 8px;border-radius:4px;font-size:.78rem;font-weight:700;color:#0b1218;white-space:nowrap}
-.pill.ok{background:#86e0c4}.pill.manual{background:#ffd166}.pill.err{background:#f78c6b}.pill.skipped{background:#8fb3c4}
+.pill.ok{background:#86e0c4}.pill.err{background:#f78c6b}.pill.skipped{background:#8fb3c4}
 .mono{font-family:Consolas,ui-monospace,monospace;font-size:.82rem}details.tuneDetails{margin-top:4px;font-size:.82rem;color:var(--muted)}
 .recLinks{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0;font-size:.84rem}
 .recording{border-top:1px solid var(--line);padding:22px 0 26px}
@@ -487,21 +505,15 @@ QString buildRecordingReportHtml(const CliBatchReport& report, const CliRecordin
         << "<tr><th>Shadow motion skipped (frames)</th><td>" << result.skippedShadowFrames << "</td></tr>"
         << "<tr><th>Limited flash fits / unsupported frames</th><td>" << result.limitedFlashFrames << " / " << result.unsupportedFlashFrames << "</td></tr>"
         << "<tr><th>Frames with limited patch search</th><td>" << result.limitedFrames << "</td></tr>"
-        << "<tr><th>K</th><td>" << (result.usedK > 0 ? QString::number(result.usedK, 'g', 6) : QStringLiteral("&mdash;")) << "</td></tr>"
+        << "<tr><th>K</th><td>" << usedKText(result) << "</td></tr>"
+        << "<tr><th>Minimum patch</th><td>" << usedPatchText(result) << "</td></tr>"
         << "<tr><th>Clips saved</th><td>" << result.clipsSaved << "</td></tr>" << faintRowHtml(report, result, "../") << "</table>"
         << reportBatchOpenLinksHint;
     if (!result.autoTuneNote.isEmpty()) out << "<p>" << h(result.autoTuneNote) << "</p>";
     if (!result.error.isEmpty()) out << "<p class='warn'>" << h(result.error) << "</p>";
     out << "</section>";
-    if (!result.tuneRows.empty())
-    {
-        out << "<section><h2>Auto-tune</h2><div class='tableScroll'><table class='data'><thead><tr>"
-            << "<th>K</th><th>Events</th><th>Frames</th><th>Span (s)</th><th>Skipped searches</th><th>Note</th></tr></thead><tbody>";
-        for (const auto& row : result.tuneRows)
-            out << "<tr><td>" << row.k << "</td><td>" << row.events << "</td><td>" << row.frames << "</td><td>"
-                << QString::number(row.seconds, 'f', 1) << "</td><td>" << row.limitedFrames << "</td><td>" << h(row.stopped) << "</td></tr>";
-        out << "</tbody></table></div></section>";
-    }
+    if (!result.noiseLevels.empty())
+        out << "<section><h2>Noise level</h2>" << noiseLevelsHtml(result.noiseLevels, result.usedMinPixels) << "</section>";
     out << "<footer>" << h(report.software) << "</footer></main><script>" << reportOpenLinksJs << "</script></body></html>\n";
     return html;
 }
@@ -510,7 +522,6 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
 {
     int okCount = 0;
     int withCandidates = 0;
-    int manualKCount = 0;
     int errorCount = 0;
     int totalCandidates = 0;
     int totalClips = 0;
@@ -523,7 +534,6 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
             ++okCount;
             if (r.framesProcessed) scannedSeconds += r.durationSeconds;
         }
-        else if (r.status == QStringLiteral("needs_manual_k")) ++manualKCount;
         else if (r.status == QStringLiteral("error")) ++errorCount;
         if (r.candidateCount > 0) ++withCandidates;
         totalCandidates += r.candidateCount;
@@ -555,7 +565,6 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
         << "<div>Total candidates<strong>" << totalCandidates << "</strong></div>"
         << "<div>Clips saved<strong>" << totalClips << "</strong></div>"
         << (report.faintSearch ? QString("<div>Possible faint flashes<strong>%1</strong></div>").arg(totalFaint) : QString())
-        << "<div>Needs manual K<strong>" << manualKCount << "</strong></div>"
         << "<div>Errors<strong>" << errorCount << "</strong></div>"
         << "</div>\n";
 
@@ -590,15 +599,9 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
     if (watchTarget(report.watch) == Target::Sky)
         out << "<tr><th>Star drift</th><td>" << (report.detection.compensateStarDrift ? "On" : "Off") << "</td></tr>";
     out << "</table></div><div class='configCard'><h3>Auto-tune &amp; Output</h3><table class='kv'>"
-        << "<tr><th>Auto-tune K</th><td>" << (report.autoTuneK ? "On" : "Off") << "</td></tr>";
+        << "<tr><th>Auto-tune</th><td>" << (!report.autoTuneK ? "Off" : report.autoTunePatch ? "K and minimum patch" : "K") << "</td></tr>";
     if (report.autoTuneK)
-    {
-        out << "<tr><th>Tune span</th><td>" << QString::number(report.autoTuneSeconds, 'g', 6) << " s</td></tr>"
-            << "<tr><th>Max K cap</th><td>"
-            << (report.autoTuneMaxK ? QString::number(*report.autoTuneMaxK, 'g', 6) : QStringLiteral("single 4-value round"))
-            << "</td></tr>";
-        if (report.shortRecordingFallback) out << "<tr><th>Short recordings</th><td>Use configured K</td></tr>";
-    }
+        out << "<tr><th>Tune span</th><td>" << QString::number(report.autoTuneSeconds, 'g', 6) << " s</td></tr>";
     if (report.kFromCount > 0)
         out << "<tr><th>Prior K map</th><td>Reused up to " << report.kFromCount << " recording(s)</td></tr>";
     out << "<tr><th>Files</th><td>"
@@ -608,33 +611,6 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
         << "</td></tr>"
         << "<tr><th>Software</th><td>" << h(report.software) << "</td></tr>"
         << "</table></div></div></section>\n";
-
-    if (manualKCount > 0)
-    {
-        out << "<section><h2>Recordings Needing Manual K</h2>"
-            << "<p class='hint'>Auto-tune could not find a quiet K for these recordings. Review the tested K counts below and re-run with an explicit <span class='mono'>--k</span> value or open the file in SeleneWatch.</p>"
-            << "<table class='data'><thead><tr><th>Recording</th><th>Reason</th><th>Tested K rows</th></tr></thead><tbody>\n";
-        for (const CliRecordingResult& r : report.results)
-        {
-            if (r.status != QStringLiteral("needs_manual_k")) continue;
-            out << "<tr><td class='mono'>" << reportFileLinkHtml(recordingPage(r), r.relativePath)
-                << "<div class='recLinks'>" << recordingActionLinksHtml(r.inputPath, QStringLiteral("batch_summary.json")) << "</div></td>"
-                << "<td>" << h(r.autoTuneNote) << "</td><td class='mono'>";
-            for (size_t i = 0; i < r.tuneRows.size(); ++i)
-            {
-                const CliTuneRowRecord& row = r.tuneRows[i];
-                if (i > 0) out << "<br>";
-                out << "K=" << QString::number(row.k, 'g', 6)
-                    << ": events=" << row.events
-                    << ", frames=" << row.frames
-                    << ", span=" << QString::number(row.seconds, 'f', 1) << "s";
-                if (row.limitedFrames > 0) out << ", limited=" << row.limitedFrames;
-                if (!row.stopped.isEmpty()) out << " (" << h(row.stopped) << ")";
-            }
-            out << "</td></tr>\n";
-        }
-        out << "</tbody></table></section>\n";
-    }
 
     // Feature-86: one top-level report. Each recording is a section with its
     // status and measurements, its auto-tune rows, and — when clips exist —
@@ -646,11 +622,6 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
     {
         const QString idPrefix = QStringLiteral("recording-%1-event-").arg(recIndex);
         const QString groupPrefix = QStringLiteral("recording-%1-group-").arg(recIndex);
-        const QString kText = r.usedK > 0.0
-            ? QString::number(r.usedK, 'g', 6) + (r.reusedK ? QStringLiteral(" (reused)")
-                : r.usedFallbackK ? QStringLiteral(" (short file fallback)")
-                : r.autoTuned ? QStringLiteral(" (auto)") : QString())
-            : QStringLiteral("&mdash;");
         out << "<section class='recording' id='recording-" << recIndex << "'>"
             << "<div class='row'><h3>" << reportFileLinkHtml(recordingPage(r), r.relativePath) << " "
             << statusBadgeHtml(r.status) << "</h3></div>"
@@ -670,7 +641,8 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
             out << "<tr><th>Limited flash fits / unsupported frames</th><td>" << r.limitedFlashFrames << " / " << r.unsupportedFlashFrames << "</td></tr>";
         if (r.limitedFrames)
             out << "<tr><th>Frames with limited patch search</th><td>" << r.limitedFrames << "</td></tr>";
-        out << "<tr><th>K</th><td>" << kText << "</td></tr>"
+        out << "<tr><th>K</th><td>" << usedKText(r) << "</td></tr>"
+            << "<tr><th>Minimum patch</th><td>" << usedPatchText(r) << "</td></tr>"
             << "<tr><th>Candidates</th><td>" << r.candidateCount << "</td></tr>"
             << "<tr><th>Clips saved</th><td>" << r.clipsSaved << "</td></tr>";
         if (r.clipsNotSaved)
@@ -679,16 +651,9 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
         out << "</table>";
         if (!r.error.isEmpty()) out << "<p class='warn'>" << h(r.error) << "</p>";
         if (!r.autoTuneNote.isEmpty()) out << "<p>" << h(r.autoTuneNote) << "</p>";
-        if (!r.tuneRows.empty())
-        {
-            out << "<details class='tuneDetails'><summary>Auto-tune rows (" << r.tuneRows.size() << ")</summary>"
-                << "<div class='tableScroll'><table class='data'><thead><tr>"
-                << "<th>K</th><th>Events</th><th>Frames</th><th>Span (s)</th><th>Skipped searches</th><th>Note</th></tr></thead><tbody>";
-            for (const auto& row : r.tuneRows)
-                out << "<tr><td>" << row.k << "</td><td>" << row.events << "</td><td>" << row.frames << "</td><td>"
-                    << QString::number(row.seconds, 'f', 1) << "</td><td>" << row.limitedFrames << "</td><td>" << h(row.stopped) << "</td></tr>";
-            out << "</tbody></table></div></details>";
-        }
+        if (!r.noiseLevels.empty())
+            out << "<details class='tuneDetails'><summary>Noise level by patch size</summary>"
+                << noiseLevelsHtml(r.noiseLevels, r.usedMinPixels) << "</details>";
         QString watchRel = r.watchFolder;
         if (watchRel.isEmpty() && !r.reportPath.isEmpty())
             watchRel = outputDir.relativeFilePath(QFileInfo(outputDir.filePath(r.reportPath)).absolutePath());
@@ -755,14 +720,11 @@ QJsonObject batchSettingsToJson(const CliBatchReport& report)
 
     QJsonObject autoTuneJson{
         {QStringLiteral("enabled"), report.autoTuneK},
+        {QStringLiteral("patch"), report.autoTunePatch},
         {QStringLiteral("seconds"), report.autoTuneSeconds},
         {QStringLiteral("once"), report.tuneOnce},
         {QStringLiteral("reference_key"), report.tuneFromKey},
     };
-    if (report.autoTuneMaxK)
-        autoTuneJson.insert(QStringLiteral("max_k"), *report.autoTuneMaxK);
-    if (report.shortRecordingFallback)
-        autoTuneJson.insert(QStringLiteral("short_recording_fallback"), true);
     if (!report.kFromHash.isEmpty())
         autoTuneJson.insert(QStringLiteral("k_from_hash"), report.kFromHash);
 
@@ -789,7 +751,6 @@ QJsonObject batchSettingsToJson(const CliBatchReport& report)
 QJsonObject batchReportToJson(const CliBatchReport& report)
 {
     int okCount = 0;
-    int manualKCount = 0;
     int errorCount = 0;
     int skippedCount = 0;
     int totalCandidates = 0;
@@ -799,7 +760,6 @@ QJsonObject batchReportToJson(const CliBatchReport& report)
     for (const CliRecordingResult& r : report.results)
     {
         if (r.status == QStringLiteral("ok")) ++okCount;
-        else if (r.status == QStringLiteral("needs_manual_k")) ++manualKCount;
         else if (r.status == QStringLiteral("error")) ++errorCount;
         else if (r.status == QStringLiteral("skipped")) ++skippedCount;
         totalCandidates += r.candidateCount;
@@ -818,7 +778,6 @@ QJsonObject batchReportToJson(const CliBatchReport& report)
     json.insert(QStringLiteral("summary"), QJsonObject{
         {QStringLiteral("recordings"), static_cast<int>(report.results.size())},
         {QStringLiteral("ok"), okCount},
-        {QStringLiteral("needs_manual_k"), manualKCount},
         {QStringLiteral("errors"), errorCount},
         {QStringLiteral("skipped"), skippedCount},
         {QStringLiteral("candidates"), totalCandidates},
@@ -860,10 +819,10 @@ bool loadCliBatchCheckpoint(const QString& outputDir, CliBatchReport& report, QS
     if (saved.contains(QStringLiteral("shared_calibration")))
     {
         CliSharedCalibration calibration = calibrationFromJson(saved.value(QStringLiteral("shared_calibration")).toObject());
-        const auto k = calibration.measurement.recommendedK;
+        const auto& chosen = calibration.measurement.suggestion;
         if ((!report.tuneOnce && report.tuneFromKey.isEmpty())
             || (!report.tuneFromKey.isEmpty() && report.tuneFromKey != calibration.identity.canonicalKey)
-            || (k && (*k <= 0 || (report.autoTuneMaxK && *k > *report.autoTuneMaxK))))
+            || (chosen && (chosen->sigma <= 0 || chosen->minPixels < 1)))
         {
             error = QString("Existing %1 has an invalid shared calibration. Use a new --output directory.").arg(path);
             return false;

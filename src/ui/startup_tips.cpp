@@ -356,7 +356,7 @@ const std::vector<StartupTip>& allStartupTips()
             "<code>SeleneWatchCli.exe</code> ships beside <code>SeleneWatch.exe</code> for scripting single files "
             "or recursive folders without opening the window (<code>scan</code>, <code>tune</code>, <code>inspect</code>, "
             "<code>profiles</code>). Use <code>--scan-only</code> for a quick sweep, <code>--auto-tune-k</code> to "
-            "flag clips that need manual <b>K</b>, and <code>--resume</code> to continue interrupted batches.",
+            "give each recording a <b>K</b> just above its noise, and <code>--resume</code> to continue interrupted batches.",
             kSectionCli
         },
         {

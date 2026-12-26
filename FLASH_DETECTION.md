@@ -73,7 +73,7 @@ This check always runs in a flash watch.
 
 1. **Learn what is normal.** For every pixel, SeleneWatch keeps an average brightness and the size of its usual ups and downs: its **noise**. New frames count more than old ones. **Reference time** (2 seconds) says how fast old frames lose their weight.
 2. **Compare.** On each new frame it asks how far a pixel rose above its average, in units of its own noise. A rise of 6 means six times the usual ups and downs. This is written as 6 σ (*sigma*). Because every pixel has its own noise, the same limit fits quiet and noisy areas.
-3. **Mark.** Pixels that rose by **Sensitivity K** or more are marked. K starts at 6.
+3. **Mark.** Pixels that rose by **Sensitivity K** or more are marked. K starts at 6. **Measure noise level** shows how low it can go tonight: see [How close to the noise can K go?](docs/noise-level.md)
 4. **Join.** Marked pixels that touch, also at the corners, form a **patch**.
 5. **Judge the patch.** It must have 8 to 400 pixels (**Minimum patch**, **Maximum patch**), and must not be long and thin (**Maximum box / patch**, 4).
 6. **Confirm.** One frame is enough while **Allow a one-frame trigger** is on. If you turn it off, the patch must be there on two frames in a row. Many real flashes would then be missed.
@@ -194,6 +194,7 @@ An exact clock matters as much as the detection: other observers compare the tim
 | --- | --- | --- |
 | Standard detection | `src/detection/flash_detector.cpp` | [detector-baseline.md](docs/detector-baseline.md) |
 | Starting values | `src/detection/target_defaults.h` | |
+| Noise level, for K and the minimum patch | `src/detection/noise_level.cpp`, `src/autotune/auto_tune_watch.cpp` | [noise-level.md](docs/noise-level.md) |
 | Enhanced detection | `src/detection/flash_match.cpp`, `flash_spot_fit.h` | [matched-flashes.md](docs/matched-flashes.md) |
 | Possible faint flashes | `src/detection/faint_flash_search.cpp`, `src/session/faint_flash_watch.h` | [fainter-live-detection.md](docs/fainter-live-detection.md), and the earlier experiment in [faint-flashes.md](docs/faint-flashes.md) |
 | Check for a partner's flash | `src/recording/collab_recovery_checker.cpp` | [COLLABORATIVE_WATCHING.md](COLLABORATIVE_WATCHING.md) |

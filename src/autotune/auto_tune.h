@@ -12,7 +12,7 @@
 // Feature-26: auto-tune's measurements and suggestions. No widgets and no
 // threads: plain functions over frames and numbers, so they can be tested on
 // synthetic and recorded frames. The desktop uses the read-only area histogram
-// and brightness guides. Batch K tuning runs separately.
+// and brightness guides. How high the noise reaches is in detection/noise_level.h.
 
 // What the observer is watching for. Each has its own aim (CAMERA_SETTINGS_GUIDE.md).
 enum class TuneWorkflow { MoonFlashes, MoonTransits, Sky };
@@ -246,50 +246,6 @@ struct GainRefinement
 // Rounds of refining after which the best so far is chosen.
 constexpr int kMaxRefineRounds = 8;
 
-// What one K would have done during a watch.
-struct TuneEvent
-{
-    uint64_t frameIndex{0};
-    std::chrono::system_clock::time_point time{};
-    ChangeKind change{ChangeKind::Rise};
-    int x{0}, y{0}, width{0}, height{0};
-    int pixels{0};
-    double peakSigma{0};
-};
-// Aggregate event count and sample candidates recorded for one K detector
-// configuration during an Auto-tune watch.
-struct KRowResult
-{
-    double k{0};
-    uint64_t frames{0};
-    double seconds{0};
-    // Frames whose patch search was skipped because too many pixels were at
-    // K: a quiet count there means nothing.
-    uint64_t limitedFrames{0};
-    uint64_t events{0};              // Every candidate, also past the kept list.
-    std::vector<TuneEvent> kept;     // The first kMaxKept candidates.
-    static constexpr size_t kMaxKept = 200;
-    std::string stopped;             // Why the row stopped early, if it did.
-};
-
-// The K values a watch compares, the most wanted first: the current K, then
-// one above, one below and two above, never below kMinimumK, at most count.
-constexpr double kMinimumK = 5.0;
-[[nodiscard]] std::vector<double> kValuesToTest(double centre, int count);
-
-// One listed event: the candidates of different K rows at the same place and
-// time (frames at most one apart, boxes touching, the same kind).
-struct TuneEventGroup
-{
-    TuneEvent first;
-    std::vector<std::pair<size_t, size_t>> members; // (row, kept index)
-};
-[[nodiscard]] std::vector<TuneEventGroup> groupEvents(const std::vector<KRowResult>& rows);
-
-// A row's candidates left after the excluded groups (the observer's real events).
-[[nodiscard]] uint64_t remainingEvents(const std::vector<KRowResult>& rows, size_t row,
-    const std::vector<TuneEventGroup>& groups, const std::vector<bool>& excluded);
-
 // Point-source width and faint-flash footprint for Moon flashes.
 //
 // A real flash is a point source, as wide as a star: its FWHM in pixels from
@@ -301,16 +257,3 @@ struct TuneEventGroup
 // width fwhmPixels peaking at 1.5 x K (area = pi * ln(1.5) / (4 * ln(2)) * FWHM^2,
 // about 0.46 * FWHM^2). Returns 0 when fwhmPixels is not positive.
 [[nodiscard]] int faintFlashFootprintPixels(double fwhmPixels);
-
-// Shortest measured span that can qualify a tune row.
-[[nodiscard]] constexpr double minimumTuneCoverage(double watchSeconds) { return 0.8 * watchSeconds; }
-
-// The lowest K whose row covered the watch, had no limited frames, and has
-// no remaining events. None, with the reason, otherwise.
-struct KChoice
-{
-    std::optional<double> k;
-    std::string reason;
-};
-[[nodiscard]] KChoice chooseK(const std::vector<KRowResult>& rows, const std::vector<TuneEventGroup>& groups,
-    const std::vector<bool>& excluded, double watchSeconds);

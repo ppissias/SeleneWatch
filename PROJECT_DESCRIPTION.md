@@ -308,7 +308,7 @@ SeleneWatch/
 │   ├── timelapse/   # Lunar and planetary time-lapses, sky time-lapse, viewer GIF/AVI export
 │   ├── guiding/     # Feature lock, guider, calibration
 │   ├── mounts/      # One adapter per mount family, and the simulated mount
-│   ├── autotune/    # Area/brightness statistics and CLI/batch K tuning
+│   ├── autotune/    # Area/brightness statistics; noise level for K, live and batch
 │   ├── sky/         # Sun and Moon times, exposure follower, plate solving, polar alignment, limb PSF
 │   ├── cameras/     # One adapter per camera family, each optional at build time
 │   ├── sources/     # Synthetic and recording sources

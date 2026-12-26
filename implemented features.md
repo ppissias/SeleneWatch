@@ -79,6 +79,7 @@ Features 5, 8 to 10, 12 to 14, 16 to 18, 22 to 26 and 28 to 32 were moved here o
 - [Feature-106 — Evidence without videos](#feature-106--evidence-without-videos)
 - [Feature-107 — A part of a recording as an unprocessed SER](#feature-107--a-part-of-a-recording-as-an-unprocessed-ser)
 - [Feature-108 — The faint search learns the flicker at each place](#feature-108--the-faint-search-learns-the-flicker-at-each-place)
+- [Feature-109 — K close to the noise: a fine bar, the measured noise level and auto-tune](#feature-109--k-close-to-the-noise-a-fine-bar-the-measured-noise-level-and-auto-tune)
 
 ## Feature-2 — Preview and synthetic source (Stage 2)
 
@@ -7444,5 +7445,45 @@ The viewer opens SER files only. After a scan of an AVI recording without videos
 - **Drawn flashes on real clips** of both December nights, and the simulated recording: see [the measurement](docs/fainter-live-detection.md#learning-the-flicker-at-each-place-feature-108). Of flashes 13 brightness steps high, the 8-inch now gives 56 of 63 instead of 44, with no more false finds. Half of the clips were kept apart for this check.
 - **Tests:** a flash on steep but calm ground is found; the same spot on flickering ground scores lower; the flickering edge of the Moon stays quiet, as before; the hint comes for flashes that are too narrow, and not for single pixels or the right width.
 - **Speed:** about as before.
+
+Not checked: a whole night at the telescope.
+
+## Feature-109 — K close to the noise: a fine bar, the measured noise level and auto-tune
+
+**Status: built, 26 December 2026.** The maintainer asked for a second bar below the K bar for fine adjustment, and for a way to go "close to the noise level but not too close, ignoring peaks (triggers)", in auto-tune and as an offer in the window, if possible with a patch size.
+
+### Why the old auto-tune was replaced
+
+It tested a few values of K and took the first one without any trigger. A recording with flashes has triggers at every useful K, so it ended far too high (K 43 on the simulated recording with 1200 flashes) or gave up, marked the recording `needs_manual_k` and did not scan it.
+
+### What it does
+
+- **A fine bar below the K bar.** It covers 2 to each side of K, in steps of 0.1 with the arrow keys, with the K of both ends beside it. The range follows K when K leaves it or is put at its end, never while the bar is being dragged.
+- **Measure noise level**, in Preview, for about 20 seconds. Both bars then show how high the noise reaches, as a shaded part. **Use K …** sets the K just above it, for **Flashes** together with the minimum patch (4 to 8 pixels) that suits the faintest flash. The other watches keep their minimum patch, because it depends on what is looked for. A line in `autotune.txt` records what was used.
+- The result is cleared when the camera settings, the source, the watch or any detection setting other than K and the minimum patch change.
+- **Auto-tune in batch scans** uses the same measurement, with **Also choose the minimum patch** (`--auto-tune-patch`) for flashes. When the noise cannot be measured, the recording is scanned with the K that is set, and the report says so. Every recording is scanned now.
+- Reports, JSON and CSV carry the noise level and the minimum patch that was used.
+
+### How it measures
+
+`NoiseLevelMeter` notes on every frame, for each patch size, the highest K at which a compact patch still holds together. The quartiles of these values give the K that even noise passes about once a minute (Gumbel's law). Frames above it hold an event; they are left out and the K is worked out again. The offer is 1.0 higher, at least 3.5. It runs on a copy of the detector at K 6, so the K that is set does not matter. [What was measured](docs/noise-level.md)
+
+### Removed
+
+`--auto-tune-max-k`, `--short-recording-fallback`, the result `needs_manual_k`, exit code 3, and the settings **Allow further rounds up to a K ceiling** and **Use configured K for recordings too short to auto-tune**. They were in releases up to 2026.12-03. A `batch_summary.json` of an earlier version still gives its K to `--k-from`, but an unfinished batch of an earlier version cannot be resumed.
+
+### Decisions
+
+- **The normal settings stay** (K 6, 8 pixels). The measured ones find fainter flashes and save more clips. That is a choice for each night.
+- **1.0 above the noise, not 0.4.** The first version used 0.4. On the quiet time of the clips of 13 December, that let the noise trigger almost 4 times a minute with 5 pixels; with 1.0 it was 0.25.
+- **Ignore brighter than** is not changed by the measurement. It decides how much of the Moon is watched, not how faint a flash may be.
+
+### What was checked for Feature-109
+
+- **Drawn flashes on real clips of two nights:** 9 of 10 found from a height of about 20 brightness steps, where the normal settings need 32 to 40. In the same clips without drawn flashes, 3 minutes for each night, there were 74 triggers instead of 8 on 13 December, most of them in three clips, and 17 instead of 10 on 16 December.
+- **The simulated recording:** 215 instead of 213 of 240 flashes, no other triggers.
+- **Recordings of the sunlit Moon:** K 9.8 to 13.1, no trigger from noise.
+- **Tests:** a detector at the measured level triggers on even noise about once a minute, and with the offered K not at all; flashes on every sixth frame change the level by less than 0.4; the result does not depend on the K that is set; too few frames, no memory or a mask over everything give a reason instead of a number; the bar, the offer, and the whole way in Preview.
+- The pictures for the manual showed two controls on top of each other, which no test had noticed. A test now compares the places of all controls in the panel, for every watch.
 
 Not checked: a whole night at the telescope.

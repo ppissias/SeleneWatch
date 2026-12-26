@@ -97,7 +97,8 @@ bool readBatchKRows(const QString& path, std::map<QString, BatchKRow>& rowsOut,
         const QString inputPath = row.value(QStringLiteral("input_path")).toString();
         const BatchFileIdentity identity = readBatchFileIdentity(row, inputPath);
         if (identity.canonicalKey.isEmpty()) continue;
-        rowsOut[identity.canonicalKey] = BatchKRow{inputPath, identity, usedK};
+        rowsOut[identity.canonicalKey] = BatchKRow{inputPath, identity, usedK,
+            row.value(QStringLiteral("tuned_min_pixels")).toInt(0)};
     }
     return true;
 }
@@ -117,6 +118,7 @@ bool writeBatchKRows(const QString& path, const std::vector<BatchKRow>& rows, QS
             {QStringLiteral("input_path"), entry.inputPath},
             {QStringLiteral("status"), QStringLiteral("ok")},
             {QStringLiteral("used_k"), entry.usedK},
+            {QStringLiteral("tuned_min_pixels"), entry.tunedMinPixels},
         };
         writeBatchFileIdentity(obj, entry.identity);
         array.append(obj);
@@ -144,7 +146,7 @@ bool writeBatchKRows(const QString& path, const std::vector<BatchKRow>& rows, QS
     return true;
 }
 
-std::optional<double> matchBatchKRow(const std::map<QString, BatchKRow>& rows, const BatchFileIdentity& identity)
+std::optional<BatchKRow> matchBatchKRow(const std::map<QString, BatchKRow>& rows, const BatchFileIdentity& identity)
 {
     const auto it = rows.find(identity.canonicalKey);
     if (it == rows.end()) return std::nullopt;
@@ -152,7 +154,7 @@ std::optional<double> matchBatchKRow(const std::map<QString, BatchKRow>& rows, c
     if (entry.identity.sizeBytes >= 0
         && (entry.identity.sizeBytes != identity.sizeBytes || entry.identity.modifiedUtcMs != identity.modifiedUtcMs))
         return std::nullopt;
-    return entry.usedK;
+    return entry;
 }
 
 bool readBatchSummaryRows(const QString& path, std::map<QString, BatchSummaryRow>& rowsOut, QString& error)
@@ -188,6 +190,7 @@ bool readBatchSummaryRows(const QString& path, std::map<QString, BatchSummaryRow
             obj.value(QStringLiteral("candidate_count")).toInt(0),
             obj.value(QStringLiteral("clips_saved")).toInt(0),
             obj.value(QStringLiteral("used_k")).toDouble(0.0),
+            obj.value(QStringLiteral("tuned_min_pixels")).toInt(0),
             obj.value(QStringLiteral("reused_k")).toBool(false),
             obj.value(QStringLiteral("auto_tune_note")).toString(),
             obj.value(QStringLiteral("error")).toString(),

@@ -244,9 +244,11 @@ MainWindow::MainWindow(QWidget *parent, QString outputRoot,std::shared_ptr<ZwoAp
         if (!camera) return;
         camera->showSourceReadback(true);
         syncEffectiveSite();
+        detectionPanel_->setNoiseMeasurement({}); // It belonged to the old camera settings.
         if (plateSolve_) plateSolve_->readback(session_->streamInfo().liveExposureSeconds);
         showMessage("Camera controls read back. Preview is settling and relearning.",4000);
     };
+    notifications.autoTuneChanged = [this] { detectionPanel_->setNoiseMeasurement(session_->autoTuneStatus()); };
     notifications.manualSaveHandled = [this](bool saved) {
         if (saved) { ++manualCaptures_; updateCandidateReadout(); }
         updateControls();
@@ -1168,6 +1170,20 @@ void MainWindow::setupDetectionPanel()
                 !session_->isRunning() || session_->canChangePreviewWatch(),
                 detectionPanel_->settings().stabilizeDetection);
     });
+    // Feature-109: the noise level, for K and the minimum patch.
+    connect(detectionPanel_, &DetectionPanel::noiseMeasurementRequested, this, [this] {
+        TuneWatchRequest request;
+        request.kind = TuneWatchRequest::Kind::Noise;
+        request.seconds = 20;
+        request.settings = detectionPanel_->settings();
+        (void)session_->startAutoTune(std::move(request));
+    });
+    connect(detectionPanel_, &DetectionPanel::noiseMeasurementCancelled, this,
+        [this] { session_->cancelAutoTune("The measurement was stopped."); });
+    connect(detectionPanel_, &DetectionPanel::noiseSettingsUsed, this, [this](const NoiseSuggestion& used) {
+        session_->logAutoTune(QString("%1 noise_level used_k=%2 min_pixels=%3 noise_k=%4\n").arg(utcText(std::chrono::system_clock::now()))
+            .arg(used.sigma, 0, 'f', 1).arg(used.minPixels).arg(used.noiseSigma, 0, 'f', 2));
+    });
     connect(detectionPanel_, &DetectionPanel::watchRequested, this, &MainWindow::onWatchRequested);
     connect(detectionPanel_, &DetectionPanel::watchTogetherRequested, this, &MainWindow::openCollabDialog);
     connect(detectionPanel_, &DetectionPanel::determineLunarCoordsRequested, this, &MainWindow::onDetermineLunarCoordsClicked);
@@ -1266,6 +1282,7 @@ void MainWindow::onWatchRequested(Watch watch)
     saveWatch(watch_);
     detectionPanel_->setWatch(watch_);
     detectionPanel_->setSettings(detection);
+    detectionPanel_->setNoiseMeasurement({});
     if (captureChanges) captureStorageDialog_->setCaptureSettings(capture);
     if (!running)
     {
@@ -4427,6 +4444,7 @@ void MainWindow::updateControls()
         detectionPanel_->setTargetEditable(watchEditable);
         detectionPanel_->setWatchTimelapseEditable(!monitoring);
         detectionPanel_->setFaintSearchEditable(!monitoring);
+        detectionPanel_->setNoiseMeasurable(running && !pending && session_->mode() == Session::Mode::Preview && !session_->sourceFinished());
         const bool tlTransits = timeLapsing && timelapsePanel_ && timelapsePanel_->settings().watchTransits;
         QString detail;
         if (tlTransits)
@@ -5035,6 +5053,7 @@ void MainWindow::startStream(Session::Mode mode, bool preserveMeasurements)
     histogramPanel_->clear();
     lastHistogramTime_ = {};
     detectionPanel_->setView({});
+    detectionPanel_->setNoiseMeasurement({});
     session_->setCaptureSettings(captureStorageDialog_->captureSettings());
     session_->setWatch(watch_);
     session_->setDetectionSettings(detectionPanel_->settings());

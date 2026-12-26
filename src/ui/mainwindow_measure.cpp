@@ -211,6 +211,7 @@ void MainWindow::updateFlashWidth()
         pointWidthMode_ = MeasurePanel::PointWidthMode::Off;
 
     const PointWidth active = currentPointWidth();
+    detectionPanel_->setPointWidth(active.fwhmPixels);
     session_->setPointWidth(active);
 
     MeasurePanel::SharpnessState state;

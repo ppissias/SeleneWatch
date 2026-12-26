@@ -51,46 +51,14 @@ QString formatAutoTuneLog(const QString& inputPath, const CliTuneMeasurement& ou
     QString text;
     QTextStream s(&text);
     s << utcText(std::chrono::system_clock::now())
-      << " cli_auto_tune_k source=\"" << QDir::toNativeSeparators(inputPath) << "\"";
-    if (outcome.recommendedK)
-        s << " chosen_k=" << QString::number(*outcome.recommendedK, 'g', 6);
-    else
-        s << " chosen_k=none";
+      << " cli_noise_level source=\"" << QDir::toNativeSeparators(inputPath) << "\"";
+    if (outcome.suggestion)
+        s << " chosen_k=" << QString::number(outcome.suggestion->sigma, 'g', 6) << " min_pixels=" << outcome.suggestion->minPixels;
+    else s << " chosen_k=none";
+    for (const NoiseLevel& level : outcome.levels)
+        s << " noise_k_" << level.pixels << "px=" << QString::number(level.sigma, 'f', 2);
     s << " note=\"" << outcome.note << "\"\n";
-    for (const CliTuneRowRecord& row : outcome.rows)
-    {
-        s << utcText(std::chrono::system_clock::now())
-          << " cli_auto_tune_row k=" << QString::number(row.k, 'g', 6)
-          << " frames=" << row.frames
-          << " seconds=" << QString::number(row.seconds, 'f', 3)
-          << " events=" << row.events
-          << " limited_frames=" << row.limitedFrames;
-        if (!row.stopped.isEmpty()) s << " stopped=\"" << row.stopped << "\"";
-        s << "\n";
-    }
     return text;
-}
-
-void mergeTuneRows(std::vector<CliTuneRowRecord>& dest, const std::vector<KRowResult>& rows)
-{
-    for (const KRowResult& row : rows)
-    {
-        CliTuneRowRecord rec;
-        rec.k = row.k;
-        rec.frames = row.frames;
-        rec.seconds = row.seconds;
-        rec.limitedFrames = row.limitedFrames;
-        rec.events = row.events;
-        rec.stopped = QString::fromStdString(row.stopped);
-        auto it = std::find_if(dest.begin(), dest.end(), [&](const CliTuneRowRecord& existing) {
-            return std::abs(existing.k - rec.k) < 1e-9;
-        });
-        if (it == dest.end()) dest.push_back(std::move(rec));
-        else *it = std::move(rec);
-    }
-    std::sort(dest.begin(), dest.end(), [](const CliTuneRowRecord& a, const CliTuneRowRecord& b) {
-        return a.k < b.k;
-    });
 }
 
 bool inspectRecordingHeader(const QString& path, double fallbackFps,
@@ -124,147 +92,63 @@ bool inspectRecordingHeader(const QString& path, double fallbackFps,
     return true;
 }
 
-CliTuneMeasurement runAutoTuneK(const QString& path, const std::shared_ptr<RecordingReader>& reader,
-    int width, int height, Watch watch, const DetectionSettings& baseDetection,
-    const CaptureSettings& capture, const CliOptions& opts)
+// Plays the recording once through a Preview session, which measures its noise (Feature-109).
+CliTuneMeasurement measureNoise(const QString& path, const std::shared_ptr<RecordingReader>& reader,
+    const DetectionSettings& detection, const CaptureSettings& capture, const CliOptions& opts)
 {
     CliTuneMeasurement outcome;
-
-    auto runRound = [&](const std::vector<double>& kValues, TuneWatchStatus& statusOut, QString& roundError) -> bool {
-        DetectionSettings roundDetection = baseDetection;
-        roundDetection.sigma = kValues.front();
-
-        QObject context;
-        QEventLoop loop;
-        bool finished = false;
-        QString failedError;
-        Session* sessionPtr = nullptr;
-
-        Session::Notifications notify;
-        notify.autoTuneChanged = [&] {
-            if (!sessionPtr || finished) return;
-            const TuneWatchStatus st = sessionPtr->autoTuneStatus();
-            if (st.state == TuneWatchStatus::State::Finished || st.state == TuneWatchStatus::State::Cancelled)
-            {
-                finished = true;
-                loop.quit();
-            }
-        };
-        notify.ended = [&] {
-            finished = true;
-            loop.quit();
-        };
-        notify.failed = [&](const QString& msg) {
-            failedError = msg;
-            finished = true;
-            loop.quit();
-        };
-
-        Session session(&context, QDir::tempPath(), std::move(notify));
-        sessionPtr = &session;
-        session.setWatch(watch);
-        session.setCaptureSettings(capture);
-        session.setDetectionSettings(roundDetection);
-        session.setDetectorWarmupEnabled(!opts.noWarmup);
-        session.setClockCheck(false, {});
-
-        auto source = std::make_unique<RecordingSource>(std::filesystem::path(path.toStdWString()), reader);
-        source->setNominalFps(opts.fallbackFps);
-        source->setSpeed(RecordingSource::Speed::Fast);
-        session.setSource(std::move(source));
-
-        TuneWatchRequest req;
-        req.kind = TuneWatchRequest::Kind::Sensitivity;
-        req.seconds = opts.autoTuneSeconds;
-        req.settings = roundDetection;
-        req.kValues = kValues;
-        req.offline = true;
-        if (watchTarget(watch) == Target::Sky)
-            req.area = skyArea(roundDetection.mask, width, height);
-
-        QString startErr;
-        if (!session.start(startErr, Session::Mode::Preview, req))
-        {
-            roundError = startErr;
-            return false;
-        }
-        if (!finished) loop.exec();
-        session.stop("auto-tune finished");
-
-        if (!failedError.isEmpty())
-        {
-            roundError = failedError;
-            return false;
-        }
-        statusOut = session.autoTuneStatus();
-        return true;
+    QObject context;
+    QEventLoop loop;
+    bool finished = false;
+    Session* running = nullptr;
+    const auto finish = [&] {
+        finished = true;
+        loop.quit();
     };
 
-    const double centre = opts.autoTuneMaxK ? std::min(baseDetection.sigma, *opts.autoTuneMaxK) : baseDetection.sigma;
-    std::vector<double> currentKs = kValuesToTest(centre, 4);
-    if (opts.autoTuneMaxK)
-        std::erase_if(currentKs, [&](double k) { return k > *opts.autoTuneMaxK; });
-    for (int round = 0; round < 32; ++round)
-    {
-        TuneWatchStatus status;
-        QString roundError;
-        if (!runRound(currentKs, status, roundError))
-        {
-            outcome.error = roundError;
-            return outcome;
-        }
-        mergeTuneRows(outcome.rows, status.rows);
+    Session::Notifications notify;
+    notify.autoTuneChanged = [&] {
+        if (!running || finished) return;
+        const TuneWatchStatus::State state = running->autoTuneStatus().state;
+        if (state == TuneWatchStatus::State::Finished || state == TuneWatchStatus::State::Cancelled) finish();
+    };
+    notify.ended = finish;
+    notify.failed = [&](const QString& message) {
+        outcome.error = message;
+        finish();
+    };
+    Session session(&context, QDir::tempPath(), std::move(notify));
+    running = &session;
+    session.setWatch(opts.watch);
+    session.setCaptureSettings(capture);
+    session.setDetectionSettings(detection);
+    session.setDetectorWarmupEnabled(!opts.noWarmup);
+    session.setClockCheck(false, {});
 
-        const auto groups = groupEvents(status.rows);
-        const std::vector<bool> excluded(groups.size(), false);
-        const KChoice choice = chooseK(status.rows, groups, excluded, opts.autoTuneSeconds);
-        if (choice.k)
-        {
-            outcome.recommendedK = *choice.k;
-            outcome.note = QString("Auto-tuned K=%1 (quiet over %2 s)")
-                               .arg(*choice.k, 0, 'g', 6)
-                               .arg(opts.autoTuneSeconds, 0, 'f', 1);
-            return outcome;
-        }
+    auto source = std::make_unique<RecordingSource>(std::filesystem::path(path.toStdWString()), reader);
+    source->setNominalFps(opts.fallbackFps);
+    source->setSpeed(RecordingSource::Speed::Fast);
+    session.setSource(std::move(source));
 
-        // Only step upward if --auto-tune-max-k was explicitly set and at least one
-        // row actually covered the required watch span cleanly (so stepping higher
-        // has a chance of finding a quiet threshold).
-        const bool anyEligible = std::any_of(status.rows.begin(), status.rows.end(), [&](const KRowResult& r) {
-            return r.frames > 0 && r.seconds >= minimumTuneCoverage(opts.autoTuneSeconds) && r.limitedFrames == 0 && r.stopped.empty();
-        });
-        if (!opts.autoTuneMaxK || !anyEligible)
-        {
-            QString reason = QString::fromStdString(choice.reason);
-            if (!status.note.empty())
-                reason += QString(" (%1)").arg(QString::fromStdString(status.note));
-            outcome.note = reason;
-            return outcome;
-        }
+    TuneWatchRequest request;
+    request.kind = TuneWatchRequest::Kind::Noise;
+    request.seconds = opts.autoTuneSeconds;
+    request.settings = detection;
+    request.offline = true;
+    if (!session.start(outcome.error, Session::Mode::Preview, request)) return outcome;
+    if (!finished) loop.exec();
+    session.stop("auto-tune finished");
+    if (!outcome.error.isEmpty()) return outcome;
 
-        double highestTested = currentKs.front();
-        for (const KRowResult& r : status.rows) highestTested = std::max(highestTested, r.k);
-        const double maxCap = *opts.autoTuneMaxK;
-        if (highestTested >= maxCap)
-        {
-            outcome.note = QString("No quiet K found up to --auto-tune-max-k %1. %2")
-                               .arg(maxCap, 0, 'g', 6)
-                               .arg(QString::fromStdString(choice.reason));
-            return outcome;
-        }
-
-        std::vector<double> nextKs;
-        double last = highestTested;
-        while (nextKs.size() < 4 && last < maxCap)
-        {
-            const double nextInteger = std::floor(last) + 1.0;
-            last = nextInteger > last ? std::min(nextInteger, maxCap) : maxCap;
-            nextKs.push_back(last);
-        }
-        currentKs = std::move(nextKs);
-    }
-
-    outcome.note = QStringLiteral("Auto-tune reached its round limit without finding a quiet K.");
+    const TuneWatchStatus status = session.autoTuneStatus();
+    outcome.levels = status.noiseLevels;
+    outcome.suggestion = opts.autoTunePatch ? suggestSigmaAndPatch(status.noiseLevels, opts.pointWidthPixels.value_or(0))
+        : suggestSigma(status.noiseLevels, detection.minPixels);
+    outcome.note = outcome.suggestion
+        ? QString("The noise reaches about K %2 with patches of %1 px, measured on %3 frames (%4 s).")
+              .arg(outcome.suggestion->minPixels).arg(outcome.suggestion->noiseSigma, 0, 'f', 1)
+              .arg(status.frames).arg(status.seconds, 0, 'f', 1)
+        : QString("The noise could not be measured. %1").arg(QString::fromStdString(status.note));
     return outcome;
 }
 
@@ -472,7 +356,6 @@ int runProfilesCommand(const CliOptions& opts, QTextStream& out)
     return CliExitCode::Ok;
 }
 
-// Cached per-recording K value and file identity loaded from --k-from.
 CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFileIdentity& identity,
     const CliOptions& opts, const QString& outputDir, const std::shared_ptr<LocalLunarSolver>& solver,
     const std::map<QString, BatchKRow>& priorKs, CliBatchReport& batch)
@@ -493,30 +376,25 @@ CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFil
 
     DetectionSettings effectiveDetection = batch.detection;
     QString autoTuneLogText;
-    const double minimumSpan = minimumTuneCoverage(opts.autoTuneSeconds);
-    if (const auto reusedK = matchBatchKRow(priorKs, identity))
+    if (const auto reused = matchBatchKRow(priorKs, identity))
     {
-        effectiveDetection.sigma = *reusedK;
+        effectiveDetection.sigma = reused->usedK;
         result.reusedK = true;
-        result.autoTuneNote = QString("Reused K=%1 from previous batch").arg(QString::number(*reusedK, 'g', 6));
+        result.autoTuneNote = QString("Reused K=%1 from previous batch").arg(QString::number(reused->usedK, 'g', 6));
+        if (opts.autoTunePatch && reused->tunedMinPixels > 0)
+        {
+            effectiveDetection.minPixels = result.tunedMinPixels = reused->tunedMinPixels;
+            result.autoTuneNote += QString(", with a minimum patch of %1 px").arg(reused->tunedMinPixels);
+        }
         autoTuneLogText = utcText(std::chrono::system_clock::now())
-            + " cli_reused_k k=" + QString::number(*reusedK, 'g', 6) + "\n";
-    }
-    else if (opts.shortRecordingFallback && result.durationSeconds < minimumSpan)
-    {
-        result.usedFallbackK = true;
-        result.autoTuneNote = QString("Used configured K=%1. The %2 s recording is shorter than the %3 s minimum tuning span.")
-            .arg(QString::number(effectiveDetection.sigma, 'g', 6))
-            .arg(QString::number(result.durationSeconds, 'f', 2), QString::number(minimumSpan, 'f', 2));
-        autoTuneLogText = utcText(std::chrono::system_clock::now()) + " cli_short_recording_fallback note=\"" + result.autoTuneNote + "\"\n";
+            + QString(" cli_reused_k k=%1 min_pixels=%2\n").arg(QString::number(reused->usedK, 'g', 6)).arg(effectiveDetection.minPixels);
     }
     else if (opts.autoTuneK)
     {
         CliTuneMeasurement localMeasurement;
         if (!batch.sharedCalibration)
         {
-            localMeasurement = runAutoTuneK(rec.absolutePath, reader, result.width, result.height,
-                opts.watch, batch.detection, batch.capture, opts);
+            localMeasurement = measureNoise(rec.absolutePath, reader, batch.detection, batch.capture, opts);
             if (cliFileIdentity(rec.absolutePath) != identity)
                 localMeasurement.error = QStringLiteral("The recording changed during calibration. Retry when it is complete.");
             if (opts.tuneOnce && localMeasurement.error.isEmpty())
@@ -524,28 +402,35 @@ CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFil
         }
         const auto& measurement = batch.sharedCalibration ? batch.sharedCalibration->measurement : localMeasurement;
         const QString tunePath = batch.sharedCalibration ? batch.sharedCalibration->referencePath : rec.absolutePath;
-        result.autoTuned = true;
-        result.tuneRows = measurement.rows;
+        result.noiseLevels = measurement.levels;
         result.autoTuneNote = measurement.note;
-        if (!measurement.error.isEmpty())
+        if (tunePath != rec.absolutePath) result.autoTuneNote.prepend(QString("Measured on %1. ").arg(QFileInfo(tunePath).fileName()));
+        const QString problem = !measurement.error.isEmpty() ? measurement.error
+            : opts.command == CliCommand::Tune && !measurement.suggestion ? measurement.note : QString();
+        if (!problem.isEmpty())
         {
             result.status = QStringLiteral("error");
-            result.error = measurement.error;
+            result.error = problem;
             return result;
         }
-        if (!measurement.recommendedK)
+        if (measurement.suggestion)
         {
-            result.status = QStringLiteral("needs_manual_k");
-            if (tunePath != rec.absolutePath)
-                result.autoTuneNote = QString("Reference recording (%1) needed manual K: %2")
-                                          .arg(QFileInfo(tunePath).fileName(), measurement.note);
-            return result;
+            result.autoTuned = true;
+            effectiveDetection.sigma = measurement.suggestion->sigma;
+            effectiveDetection.minPixels = measurement.suggestion->minPixels;
+            if (opts.autoTunePatch) result.tunedMinPixels = measurement.suggestion->minPixels;
         }
-        effectiveDetection.sigma = *measurement.recommendedK;
+        else
+        {
+            // Scanning with the K that was set beats not scanning at all.
+            result.usedFallbackK = true;
+            result.autoTuneNote += QString(" Scanned with K=%1 as set.").arg(QString::number(effectiveDetection.sigma, 'g', 6));
+        }
         autoTuneLogText = formatAutoTuneLog(tunePath, measurement);
     }
 
     result.usedK = effectiveDetection.sigma;
+    result.usedMinPixels = effectiveDetection.minPixels;
     if (opts.command == CliCommand::Tune)
         result.status = QStringLiteral("ok");
     else
@@ -560,17 +445,11 @@ CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFil
     return result;
 }
 
-void printTuneRows(QTextStream& progress, const std::vector<CliTuneRowRecord>& rows)
+void printNoiseLevels(QTextStream& progress, const std::vector<NoiseLevel>& levels)
 {
-    for (const CliTuneRowRecord& row : rows)
-    {
-        progress << "    K=" << QString::number(row.k, 'g', 6)
-                 << "  events=" << row.events
-                 << "  frames=" << row.frames
-                 << "  span=" << QString::number(row.seconds, 'f', 1) << "s";
-        if (row.limitedFrames > 0) progress << "  limited=" << row.limitedFrames;
-        progress << "\n";
-    }
+    for (const NoiseLevel& level : levels)
+        progress << "    patch " << level.pixels << " px  noise reaches K " << QString::number(level.sigma, 'f', 1)
+                 << "  K just above it " << QString::number(suggestSigma(levels, level.pixels)->sigma, 'f', 1) << "\n";
 }
 
 } // namespace
@@ -714,9 +593,8 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     batch.faintSearch = opts.faintSearch;
     batch.pointWidthPixels = opts.pointWidthPixels.value_or(0);
     batch.autoTuneK = opts.autoTuneK;
-    batch.shortRecordingFallback = opts.shortRecordingFallback;
+    batch.autoTunePatch = opts.autoTunePatch;
     batch.autoTuneSeconds = opts.autoTuneSeconds;
-    batch.autoTuneMaxK = opts.autoTuneMaxK;
     batch.tuneOnce = opts.tuneOnce;
     batch.kFromHash = priorKHash;
     batch.kFromCount = priorKs.size();
@@ -738,7 +616,7 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
         return CliExitCode::Error;
     }
 
-    if (!referencePath.isEmpty() && (!batch.sharedCalibration || !batch.sharedCalibration->measurement.recommendedK))
+    if (!referencePath.isEmpty() && !batch.sharedCalibration)
     {
         CliRecordingResult refMeta;
         std::shared_ptr<RecordingReader> reader;
@@ -751,46 +629,20 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
         }
 
         const QString fileName = QFileInfo(referencePath).fileName();
-        if (!batch.sharedCalibration)
+        if (!opts.quiet) progress << "Measuring the noise of the reference recording: " << fileName << "...\n";
+        auto measurement = measureNoise(referencePath, reader, batch.detection, batch.capture, opts);
+        if (cliFileIdentity(referencePath) != referenceIdentity)
+            measurement.error = QStringLiteral("The reference recording changed during calibration.");
+        if (!measurement.error.isEmpty() || !measurement.suggestion)
         {
-            if (!opts.quiet) progress << "Auto-tuning K from reference recording: " << fileName << "...\n";
-            auto measurement = runAutoTuneK(referencePath, reader, refMeta.width, refMeta.height,
-                opts.watch, batch.detection, batch.capture, opts);
-            if (cliFileIdentity(referencePath) != referenceIdentity)
-                measurement.error = QStringLiteral("The reference recording changed during calibration.");
-            if (!measurement.error.isEmpty())
-            {
-                err << "Error: Auto-tune failed on --tune-from recording: " << measurement.error << "\n";
-                return CliExitCode::Error;
-            }
-            batch.sharedCalibration = CliSharedCalibration{referencePath, referenceIdentity, std::move(measurement)};
-        }
-
-        const auto& measurement = batch.sharedCalibration->measurement;
-        if (!measurement.recommendedK)
-        {
-            err << "Needs manual K: --tune-from recording '" << fileName << "': " << measurement.note << "\n";
-            refMeta.inputPath = referencePath;
-            refMeta.relativePath = fileName;
-            refMeta.identity = referenceIdentity;
-            refMeta.status = QStringLiteral("needs_manual_k");
-            refMeta.watch = QString::fromLatin1(watchName(opts.watch));
-            refMeta.scanOnly = opts.scanOnly;
-            refMeta.autoTuned = true;
-            refMeta.autoTuneNote = measurement.note;
-            refMeta.tuneRows = measurement.rows;
-            batch.results.push_back(std::move(refMeta));
-            if (!outputDir.isEmpty() && !writeCliBatchOutputs(outputDir, batch, outputError))
-            {
-                err << "Error: " << outputError << "\n";
-                return CliExitCode::Error;
-            }
-            if (opts.jsonStdout)
-                out << QString::fromUtf8(QJsonDocument(batchReportToJson(batch)).toJson(QJsonDocument::Indented));
-            return CliExitCode::NeedsManualK;
+            err << "Error: Auto-tune failed on --tune-from recording '" << fileName << "': "
+                << (measurement.error.isEmpty() ? measurement.note : measurement.error) << "\n";
+            return CliExitCode::Error;
         }
         if (!opts.quiet)
-            progress << "Reference K=" << QString::number(*measurement.recommendedK, 'g', 6) << " (" << measurement.note << ")\n";
+            progress << "Reference K=" << QString::number(measurement.suggestion->sigma, 'g', 6) << ", minimum patch "
+                     << measurement.suggestion->minPixels << " px (" << measurement.note << ")\n";
+        batch.sharedCalibration = CliSharedCalibration{referencePath, referenceIdentity, std::move(measurement)};
     }
 
     // Share one LocalLunarSolver across the batch so NASA reference maps load at most once.
@@ -847,24 +699,21 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
             progress << "[" << (i + 1) << "/" << total << "] ";
             if (result.status == QStringLiteral("error"))
                 progress << "ERROR: " << rec.relativePath << " — " << result.error << "\n";
-            else if (result.status == QStringLiteral("needs_manual_k"))
-            {
-                progress << "NEEDS MANUAL K: " << rec.relativePath << " — " << result.autoTuneNote << "\n";
-                printTuneRows(progress, result.tuneRows);
-            }
             else if (isTuneCommand)
             {
                 progress << "OK: " << rec.relativePath
-                         << " — recommended K=" << QString::number(result.usedK, 'g', 6) << "\n";
-                printTuneRows(progress, result.tuneRows);
+                         << " — recommended K=" << QString::number(result.usedK, 'g', 6)
+                         << ", minimum patch " << result.usedMinPixels << " px. " << result.autoTuneNote << "\n";
+                printNoiseLevels(progress, result.noiseLevels);
             }
             else
             {
                 progress << "OK: " << rec.relativePath << "  frames=" << result.framesProcessed
                          << "  K=" << QString::number(result.usedK, 'g', 6)
+                         << "  patch=" << result.usedMinPixels
                          << "  candidates=" << result.candidateCount;
                 if (result.reusedK) progress << "  (reused K)";
-                else if (result.usedFallbackK) progress << "  (short recording, configured K)";
+                else if (result.usedFallbackK) progress << "  (noise not measured, K as set)";
                 if (!opts.scanOnly) progress << "  clips=" << result.clipsSaved;
                 if (opts.faintSearch) progress << "  faint=" << result.faintCount;
                 if (!result.faintNote.isEmpty()) progress << "  (" << result.faintNote << ")";
@@ -894,7 +743,6 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     }
 
     int okCount = 0;
-    int manualKCount = 0;
     int errorCount = 0;
     int totalCandidates = 0;
     int totalClips = 0;
@@ -902,7 +750,6 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
     for (const CliRecordingResult& r : batch.results)
     {
         if (r.status == QStringLiteral("ok")) ++okCount;
-        else if (r.status == QStringLiteral("needs_manual_k")) ++manualKCount;
         else if (r.status == QStringLiteral("error")) ++errorCount;
         totalCandidates += r.candidateCount;
         totalClips += r.clipsSaved;
@@ -920,7 +767,6 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
             << totalCandidates << " candidate(s)";
         if (!isTuneCommand && !opts.scanOnly) out << ", " << totalClips << " clip(s) saved";
         if (opts.faintSearch) out << ", " << totalFaint << " possible faint flash(es)";
-        if (manualKCount > 0) out << ", " << manualKCount << " needs_manual_k";
         if (errorCount > 0) out << ", " << errorCount << " error(s)";
         out << ".\n";
         if (!outputDir.isEmpty())
@@ -929,6 +775,5 @@ int runCli(const QStringList& args, QTextStream& out, QTextStream& err)
 
     if (batch.interrupted) return CliExitCode::Stopped;
     if (errorCount > 0) return CliExitCode::Error;
-    if (manualKCount > 0) return CliExitCode::NeedsManualK;
     return CliExitCode::Ok;
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "detection/noise_level.h"
 #include "cli/cli_options.h"
 
 #include <QtCore/QJsonObject>
@@ -45,24 +46,14 @@ struct CliCandidateRecord
     bool patchSearchLimited{false};
 };
 
-// One K row measured during CLI auto-tuning (from AutoTuneWatch / KRowResult).
-struct CliTuneRowRecord
-{
-    double k{0.0};
-    uint64_t frames{0};
-    double seconds{0.0};
-    uint64_t limitedFrames{0};
-    uint64_t events{0};
-    QString stopped;
-};
-
-// Measured rows and outcome of one offline sensitivity test.
+// One measurement of a recording's noise (Feature-109). Without a suggestion
+// the note says why the noise could not be measured.
 struct CliTuneMeasurement
 {
-    std::optional<double> recommendedK;
+    std::optional<NoiseSuggestion> suggestion;
+    std::vector<NoiseLevel> levels;
     QString note;
     QString error;
-    std::vector<CliTuneRowRecord> rows;
 };
 
 // Batch-wide calibration saved with the input facts used to measure it.
@@ -79,7 +70,7 @@ struct CliRecordingResult
     QString inputPath;
     QString relativePath;
     CliFileIdentity identity;
-    QString status; // "ok", "needs_manual_k", "error", "skipped"
+    QString status; // "ok", "error", "skipped"
     QString watch;
     bool scanOnly{false};
     int framesTotal{0};
@@ -93,11 +84,13 @@ struct CliRecordingResult
     QString pixelFormat;
     int significantBits{0};
     double usedK{0.0};
-    bool autoTuned{false};
-    bool usedFallbackK{false};
+    int usedMinPixels{0};
+    int tunedMinPixels{0};     // The same when it was measured, otherwise 0.
+    bool autoTuned{false};     // K came from the noise level.
+    bool usedFallbackK{false}; // The noise could not be measured.
     bool reusedK{false};
     QString autoTuneNote;
-    std::vector<CliTuneRowRecord> tuneRows;
+    std::vector<NoiseLevel> noiseLevels;
     int candidateCount{0};
     int clipsSaved{0};
     int clipsNotSaved{0};
@@ -128,9 +121,8 @@ struct CliBatchReport
     bool faintSearch{false};
     double pointWidthPixels{0}; // 0: not given.
     bool autoTuneK{false};
-    bool shortRecordingFallback{false};
+    bool autoTunePatch{false};
     double autoTuneSeconds{20.0};
-    std::optional<double> autoTuneMaxK;
     bool tuneOnce{false};
     bool interrupted{false};
     size_t selectedRecordings{0};

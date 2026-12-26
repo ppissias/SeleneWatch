@@ -1,5 +1,6 @@
 #pragma once
 
+#include "autotune/auto_tune_watch.h"
 #include "core/capture_settings.h"
 #include "detection/detection_result.h"
 #include "display/lunar_atlas.h"
@@ -8,6 +9,8 @@
 #include <QtCore/QRect>
 #include <QtGui/QImage>
 #include <QtWidgets/QWidget>
+
+#include <optional>
 
 class QCheckBox;
 class QComboBox;
@@ -88,6 +91,13 @@ public:
     [[nodiscard]] FaintSearchChoice faintSearch() const;
     void setFaintSearch(const FaintSearchChoice& choice);
     void setFaintSearchEditable(bool editable);
+    // Feature-109: the noise measurement as far as it is, or its result. The
+    // window starts it and passes it on; an empty status clears it.
+    void setNoiseMeasurement(const TuneWatchStatus& status);
+    // Tonight's width of a point of light in pixels, 0 when it is not known.
+    void setPointWidth(double pixels);
+    // Whether a measurement can start now: a stream runs in Preview.
+    void setNoiseMeasurable(bool possible);
     [[nodiscard]] bool showLunarCoordsOverlay() const;
     [[nodiscard]] LunarAtlasSolverMode lunarCoordsSolverMode() const;
     void setLunarCoordsSolverMode(LunarAtlasSolverMode mode);
@@ -104,6 +114,10 @@ signals:
     void watchTimelapseChanged();
     void faintSearchChanged();
     void settingsChanged();
+    // Feature-109.
+    void noiseMeasurementRequested();
+    void noiseMeasurementCancelled();
+    void noiseSettingsUsed(const NoiseSuggestion& used);
     void displayChanged();
     // The observer chose another watch in the choice box.
     void watchRequested(Watch watch);
@@ -119,6 +133,10 @@ private:
     void showWatchedChange();
     void updateExcludedMaskAvailability();
     void controlsChanged(bool maximumChanged = false);
+    void settingsEdited();
+    void showFineRange();
+    void showNoise();
+    [[nodiscard]] std::optional<NoiseSuggestion> noiseSuggestion() const;
     void updateDecision();
     void showMask();
     void onSaveProfileClicked();
@@ -141,6 +159,17 @@ private:
     QLabel* timeLapseBanner_;
     QWidget* content_;
     MeterSlider* sigmaSlider_;
+    // Feature-109: the fine bar, and the noise level measured for the settings below.
+    MeterSlider* sigmaFine_;
+    QLabel* fineLower_;
+    QLabel* fineUpper_;
+    QPushButton* measureNoise_;
+    QPushButton* useNoise_;
+    QLabel* noiseReading_;
+    TuneWatchStatus noise_;
+    DetectionSettings noiseSettings_;
+    double pointWidth_{0};
+    bool noiseMeasurable_{false}, measuringNoise_{false};
     MeterSlider* minSlider_;
     MeterSlider* maxSlider_;
     MeterSlider* compactnessSlider_;

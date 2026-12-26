@@ -267,7 +267,7 @@ QString cliUsageText()
         "\n"
         "Commands:\n"
         "  scan      Run detection on one or more .ser/.avi recordings or folders.\n"
-        "  tune      Run K auto-tune only and print the tested K rows and recommendation.\n"
+        "  tune      Only measure the noise level, and print the K that stays just above it.\n"
         "  inspect   List recording metadata as JSON without running detection.\n"
         "  profiles  List named detection profiles saved in the SeleneWatch GUI.\n"
         "\n"
@@ -292,7 +292,8 @@ QString cliUsageText()
         "                             (experimental).\n"
         "  --point-width <px>         Flashes, full mode: how wide a point of light is in the recording (full\n"
         "                             width at half height, 1-50). Used by --faint-search and the check for\n"
-        "                             sensor hits. Without it, --faint-search assumes 5.5 px.\n"
+        "                             sensor hits, and by --auto-tune-patch in every mode. Without it, both\n"
+        "                             assume 5.5 px.\n"
         "  --no-lunar-solve           Skip offline NASA lunar plate solving on flash worksheets.\n"
         "  --no-warmup                Disable the initial detector learning period (Feature-52).\n"
         "\n"
@@ -302,7 +303,8 @@ QString cliUsageText()
         "  --config <file.json>       Start from a JSON config file.\n"
         "\n"
         "Detection & Object Overrides:\n"
-        "  --k, --sigma <value>       Threshold K in noise units (also centre K for --auto-tune-k).\n"
+        "  --k, --sigma <value>       Threshold K in noise units. With --auto-tune-k, only for a recording\n"
+        "                             whose noise cannot be measured.\n"
         "  --min-pixels <n>           Minimum connected patch area in pixels.\n"
         "  --max-pixels <n>           Maximum patch area (dark patch max for crossings).\n"
         "  --max-box-ratio <r>        Maximum bounding-box / pixel-count ratio.\n"
@@ -324,16 +326,15 @@ QString cliUsageText()
         "  --star-drift / --no-star-drift   Sky only: enable/disable star-drift compensation.\n"
         "  --mask <text-or-file>            Camera-fixed mask text or path to mask file (any watch).\n"
         "\n"
-        "Auto-Tune K Options:\n"
-        "  --auto-tune-k              Estimate quiet K per recording using AutoTuneWatch + chooseK.\n"
-        "                             Recordings with no quiet K are marked needs_manual_k.\n"
+        "Auto-Tune Options:\n"
+        "  --auto-tune-k              Measure each recording's noise level and scan it with a K just above it.\n"
+        "                             Flashes and other events in the recording do not raise K.\n"
+        "  --auto-tune-patch          Flashes: also choose --min-pixels (4-8) for the faintest flash.\n"
         "  --auto-tune-seconds <sec>  Measurement span after background learning (default: 20).\n"
-        "  --short-recording-fallback  Use configured K if the whole clip is too short to auto-tune.\n"
-        "  --auto-tune-max-k <value>  Cap all K tests and allow further rounds up to this K.\n"
-        "  --tune-once                Auto-tune on the first recording and reuse K for the batch.\n"
-        "  --tune-from <file>         Auto-tune on a reference recording and reuse K for the batch.\n"
-        "  --k-from <file.json>       Reuse each unchanged recording's measured K from a prior\n"
-        "                             batch_summary.json, skipping auto-tune for those files.\n"
+        "  --tune-once                Measure the first recording and use its values for the batch.\n"
+        "  --tune-from <file>         Measure a reference recording and use its values for the batch.\n"
+        "  --k-from <file.json>       Reuse each unchanged recording's measured values from a prior\n"
+        "                             batch_summary.json, without measuring those files again.\n"
         "\n"
         "Clip & Output Controls:\n"
         "  --history-seconds <sec>    Pre-trigger ring history (seconds).\n"
@@ -348,7 +349,6 @@ QString cliUsageText()
         "  0  Completed cleanly (all recordings ok or skipped).\n"
         "  1  One or more recordings failed to open/process, or output write failed.\n"
         "  2  Invalid command-line arguments.\n"
-        "  3  Completed without errors, but one or more recordings need a manual K setting.\n"
         "  4  Stopped between recordings. Completed results were saved.\n");
 }
 
@@ -749,10 +749,11 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
             if (!rejectInline()) return false;
             out.autoTuneK = true;
         }
-        else if (flag == QStringLiteral("--short-recording-fallback"))
+        else if (flag == QStringLiteral("--auto-tune-patch"))
         {
             if (!rejectInline()) return false;
-            out.shortRecordingFallback = true;
+            out.autoTunePatch = true;
+            out.autoTuneK = true;
         }
         else if (flag == QStringLiteral("--auto-tune-seconds"))
         {
@@ -762,17 +763,6 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
                 error = QStringLiteral("--auto-tune-seconds must be positive");
                 return false;
             }
-        }
-        else if (flag == QStringLiteral("--auto-tune-max-k"))
-        {
-            double v = 0;
-            if (!takeValue(val) || !parseDoubleArg(flag, val, v, error)) return false;
-            if (v <= 0.0)
-            {
-                error = QStringLiteral("--auto-tune-max-k must be positive");
-                return false;
-            }
-            out.autoTuneMaxK = v;
         }
         else if (flag == QStringLiteral("--tune-once"))
         {
@@ -880,11 +870,6 @@ bool parseCliArguments(const QStringList& args, CliOptions& out, QString& error)
         error = QStringLiteral("Use either --tune-once or --tune-from, not both.");
         return false;
     }
-    if (out.shortRecordingFallback && (out.command != CliCommand::Scan || !out.autoTuneK || out.tuneOnce || !out.tuneFromPath.isEmpty()))
-    {
-        error = QStringLiteral("--short-recording-fallback requires per-recording --auto-tune-k with 'scan'.");
-        return false;
-    }
     return true;
 }
 
@@ -936,9 +921,16 @@ bool resolveCliSettings(const CliOptions& opts, DetectionSettings& detection, Ca
         error = QStringLiteral("--faint-search is only valid for --watch flashes.");
         return false;
     }
-    if (opts.pointWidthPixels && (opts.watch != Watch::MoonFlashes || opts.scanOnly || opts.command != CliCommand::Scan))
+    if (opts.autoTunePatch && opts.watch != Watch::MoonFlashes)
     {
-        error = QStringLiteral("--point-width is for the evidence of flashes. Use it with 'scan --watch flashes' and without --scan-only.");
+        error = QStringLiteral("--auto-tune-patch is only valid for --watch flashes.");
+        return false;
+    }
+    if (opts.pointWidthPixels && !opts.autoTunePatch
+        && (opts.watch != Watch::MoonFlashes || opts.scanOnly || opts.command != CliCommand::Scan))
+    {
+        error = QStringLiteral("--point-width is for the evidence of flashes and for --auto-tune-patch. Use it with 'scan --watch flashes' "
+            "and without --scan-only, or with --auto-tune-patch.");
         return false;
     }
     if (opts.faintSearch && (opts.scanOnly || opts.command != CliCommand::Scan))

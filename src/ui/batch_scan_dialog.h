@@ -35,7 +35,7 @@ private:
     // At most one child runs at a time. Stop requests are honored between files.
     enum class Job { Idle, Inspect, Scan };
     // Quick selection presets for re-running all or part of the recording list.
-    enum class SelectionPreset { All, None, WithCandidates, NeedsAttention };
+    enum class SelectionPreset { All, None, WithCandidates, Errors };
 
     QWidget* recordingPage();
     QWidget* detectionPage();
@@ -72,12 +72,12 @@ private:
     QPlainTextEdit* log_{};
     QProgressBar* progress_{};
     QPushButton *start_{}, *stop_{}, *report_{},
-        *selectAll_{}, *selectNone_{}, *selectCandidates_{}, *selectAttention_{};
+        *selectAll_{}, *selectNone_{}, *selectCandidates_{}, *selectErrors_{};
     QFormLayout* settingsForm_{};
     QComboBox* watch_{};
-    QCheckBox *tune_{}, *capK_{}, *fallbackK_{}, *reuseK_{}, *oneFrame_{}, *enhanced_{}, *enhancedShadows_{}, *stabilize_{}, *filter_{}, *warmup_{},
+    QCheckBox *tune_{}, *tunePatch_{}, *reuseK_{}, *oneFrame_{}, *enhanced_{}, *enhancedShadows_{}, *stabilize_{}, *filter_{}, *warmup_{},
         *faintSearch_{}, *saveClips_{}, *clipVideo_{}, *resume_{}, *lunarSolve_{}, *openReport_{};
     QSpinBox *minPixels_{}, *maxPixels_{}, *memory_{}, *reserve_{};
-    QDoubleSpinBox *k_{}, *box_{}, *tuneSeconds_{}, *maxK_{}, *reference_{}, *minNoise_{},
+    QDoubleSpinBox *k_{}, *box_{}, *tuneSeconds_{}, *reference_{}, *minNoise_{},
         *brightnessCeiling_{}, *ceilingMargin_{}, *flashScore_{}, *pointWidth_{}, *darkening_{}, *fps_{}, *history_{}, *post_{}, *maxPost_{};
 };

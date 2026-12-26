@@ -3,6 +3,7 @@
 #include "autotune/auto_tune.h"
 #include "core/blip.h"
 #include "detection/flash_detector.h"
+#include "detection/noise_level.h"
 
 #include <atomic>
 #include <chrono>
@@ -18,7 +19,7 @@ struct TuneWatchRequest
     enum class Kind
     {
         Brightness,   // The camera step: the area's brightness.
-        Sensitivity,  // The K step: what each K would have triggered.
+        Noise,        // How high the noise reaches, for K and the minimum patch (Feature-109).
         FlashCheck    // Whether the live detector finds a marked test flash.
     };
     Kind kind{Kind::Brightness};
@@ -27,13 +28,10 @@ struct TuneWatchRequest
     bool brightest{false};
     // The detection settings the watch is bound to: a change cancels it.
     DetectionSettings settings;
-    // Sensitivity: the K values to compare, the most wanted first.
-    std::vector<double> kValues;
     // FlashCheck: the flash the session injects once the stream has settled.
     BlipSettings flash;
-    // Feature-62: offline replay has no live camera frame deadline, so compare
-    // every requested row that fits in the RAM ceiling instead of throttling
-    // by the recording's real-time frame interval.
+    // Feature-62: offline replay has no live camera frame deadline, so the
+    // noise is measured on every frame, however long that takes.
     bool offline{false};
 };
 
@@ -45,21 +43,15 @@ struct TuneWatchStatus
     uint64_t id{0};
     TuneWatchRequest::Kind kind{TuneWatchRequest::Kind::Brightness};
     double requestedSeconds{0};
-    // Why it waits, why it stopped, or why fewer K values were compared.
+    // Why it waits, or why it stopped.
     std::string note;
     double progress{0};
     uint64_t frames{0};
     double seconds{0};
     // The median over the measured frames; none without samples.
     std::optional<BrightnessSample> brightness;
-    // Sensitivity: the median per-pixel noise in the area, as the detector
-    // uses it, and the samples' format.
-    double areaNoiseAdu{0};
-    PixelFormat format{PixelFormat::Mono8};
-    int significantBits{8};
-    std::vector<KRowResult> rows;
-    // Only the live detector ran (no room for copies): one row, at the current K.
-    bool liveOnly{false};
+    // Noise, once finished: empty when too few frames were measured.
+    std::vector<NoiseLevel> noiseLevels;
     // FlashCheck.
     std::optional<bool> recovered;
     std::string checkText;
@@ -71,12 +63,10 @@ struct TuneWatchStatus
 // feeds it each frame in Preview, after the live detector has analysed and
 // learned from that frame. It never changes a frame or a setting:
 // - Brightness measures the area's brightness on every frame.
-// - Sensitivity runs complete copies of the live detector, one per K value,
-//   all starting from the same learned background (a copy, re-armed), and
-//   counts the candidates each would have produced. How many copies run
-//   depends on the frame time left over and on the processing reserve of the
-//   RAM ceiling; with no room, the live detector's own candidates are counted
-//   at the current K.
+// - Noise runs a copy of the live detector, starting from the background it
+//   has learned, and measures on it how high the noise reaches
+//   (NoiseLevelMeter). Live it leaves out frames when it would take more than
+//   half of the time. It needs room in the processing reserve of the RAM ceiling.
 // - FlashCheck asks the session to inject one marked test flash, and watches
 //   whether the live detector finds it at its place and time.
 // It waits for the camera to settle and the detector to learn before it
@@ -98,10 +88,9 @@ public:
         DetectionSettings settings;
         bool preview{true};
         bool settling{false};
-        // Bytes of the processing reserve that the copies may use.
+        // Bytes of the processing reserve that the noise measurement may use.
         size_t spareBytes{0};
         FrameShift detectorShift; // Match the live detector's reference coordinates and recentering.
-        FramePtr publishedFrame; // Shared immutable input for candidate checks in the comparison copies.
     };
     // Source thread, after the live detector learned from frame. Returns a
     // flash for the session to inject (FlashCheck), once.
@@ -119,18 +108,13 @@ public:
     [[nodiscard]] bool injecting() const { return injecting_; }
 
 private:
-    struct Row
-    {
-        std::unique_ptr<FlashDetector> detector;
-        KRowResult result;
-    };
     void begin(const Frame& frame, const FlashDetector& live, const Context& context);
-    void measure(const Frame& frame, const FlashDetector& live, const std::vector<DetectionSummary>& liveCandidates,
+    void measure(const Frame& frame, const std::vector<DetectionSummary>& liveCandidates,
         const Context& context);
     void finish(TuneWatchStatus::State state, const std::string& note);
     [[nodiscard]] bool currentRequestLocked() const;
     void publish();
-    static void record(KRowResult& result, const FlashDetector& detector, const std::vector<DetectionSummary>& candidates);
+    void measureNoise(const Frame& frame, const FrameShift& shift);
 
     mutable std::mutex mutex_;
     std::optional<TuneWatchRequest> pending_;
@@ -143,7 +127,6 @@ private:
     // Source thread only.
     std::optional<TuneWatchRequest> request_;
     TuneWatchStatus working_;
-    std::vector<Row> rows_;
     std::vector<double> levels_, atZero_, atMax_;
     // Feature-34: Brightness also measures the area's temporal noise.
     TemporalNoise noise_;
@@ -154,6 +137,10 @@ private:
     double interval_{0};
     bool changed_{false};
     std::chrono::steady_clock::time_point lastNotice_{};
+    // Noise.
+    std::unique_ptr<FlashDetector> noiseDetector_;
+    std::optional<NoiseLevelMeter> meter_;
+    std::chrono::nanoseconds nextNoiseFrame_{};
     // FlashCheck.
     bool injecting_{false};
     std::optional<uint64_t> flashFirst_, flashLast_;

@@ -289,7 +289,7 @@ QJsonObject readJsonFile(const QString& path)
 
 // Automated tests for Feature-62 (SeleneWatchCli): argument parsing, read-only
 // settings resolution, recursive discovery safety, scan-only vs full parity,
-// crossings AVI detection, K auto-tuning (quiet and needs_manual_k), and resume.
+// crossings AVI detection, K measured from the noise, and resume.
 class CliTests : public QObject
 {
     Q_OBJECT
@@ -310,7 +310,7 @@ private slots:
     void faintSearchListsWhatTheDetectorMisses();
     void failedClipExportCanBeResumed();
     void crossingsDetectionAndObjectLimitsOnAvi();
-    void autoTuneKQuietAndNeedsManualK();
+    void autoTuneStaysJustAboveTheNoise();
     void flash170201Replay_data();
     void flash170201Replay();
     void moon20261213Replay_data();
@@ -339,9 +339,9 @@ void CliTests::flash170201Replay_data()
     QTest::addColumn<QString>("fileName");
     QTest::addColumn<int>("frameCount");
     QTest::addColumn<qint64>("flashIndex");
-    QTest::addColumn<bool>("useFallbackK");
+    QTest::addColumn<bool>("tooShortToMeasure");
     QTest::newRow("padded-auto-tune") << QStringLiteral("Flash170201_replay_20s.ser") << 1060 << qint64{1010} << false;
-    QTest::newRow("original-short-fallback") << QStringLiteral("Flash170201.ser") << 100 << qint64{50} << true;
+    QTest::newRow("original-too-short") << QStringLiteral("Flash170201.ser") << 100 << qint64{50} << true;
 }
 
 void CliTests::flash170201Replay()
@@ -349,7 +349,7 @@ void CliTests::flash170201Replay()
     QFETCH(QString, fileName);
     QFETCH(int, frameCount);
     QFETCH(qint64, flashIndex);
-    QFETCH(bool, useFallbackK);
+    QFETCH(bool, tooShortToMeasure);
     const QDir fixtures(QStringLiteral(SELENEWATCH_SOURCE_DIR "/test_data"));
     const auto recording = fixtures.filePath(fileName);
     if (!QFileInfo::exists(recording))
@@ -358,10 +358,10 @@ void CliTests::flash170201Replay()
     QTemporaryDir output;
     QVERIFY(output.isValid());
     QStringList args{"SeleneWatchCli", "scan", recording, "--watch", "flashes", "--stabilize", "--one-frame",
-        "--k", useFallbackK ? "5" : "6", "--min-pixels", "8", "--max-pixels", "400", "--ignore-above", "0",
+        "--k", tooShortToMeasure ? "5" : "6", "--min-pixels", "8", "--max-pixels", "400", "--ignore-above", "0",
         "--fallback-fps", "49.26", "--auto-tune-k", "--auto-tune-seconds", "12", "--no-lunar-solve",
         "--disk-reserve-gib", "0", "--output", output.path()};
-    if (useFallbackK) args << "--short-recording-fallback" << "--no-warmup";
+    if (tooShortToMeasure) args << "--no-warmup";
     QString progress, errors;
     QTextStream out(&progress), err(&errors);
     const int status = runCli(args, out, err);
@@ -374,13 +374,15 @@ void CliTests::flash170201Replay()
     QCOMPARE(results.size(), 1);
     const auto result = results.at(0).toObject();
     QCOMPARE(result.value("frames_processed").toInt(), frameCount);
-    QCOMPARE(result.value("auto_tuned").toBool(), !useFallbackK);
-    QCOMPARE(result.value("used_fallback_k").toBool(), useFallbackK);
-    QCOMPARE(result.value("used_k").toDouble(), 5.0);
+    QCOMPARE(result.value("auto_tuned").toBool(), !tooShortToMeasure);
+    QCOMPARE(result.value("used_fallback_k").toBool(), tooShortToMeasure);
+    // Too short, K stays as set. Otherwise the noise is so low that K goes as far down as auto-tune lets it.
+    QCOMPARE(result.value("used_k").toDouble(), tooShortToMeasure ? 5.0 : 3.5);
     const auto candidates = result.value("candidates").toArray();
     QCOMPARE(candidates.size(), 2);
     QCOMPARE(candidates.at(0).toObject().value("trigger_frame_index").toInteger(), flashIndex);
-    QCOMPARE(candidates.at(1).toObject().value("trigger_frame_index").toInteger(), flashIndex + 1);
+    // The second bright patch beside the flash passes a frame earlier with the lower K.
+    QCOMPARE(candidates.at(1).toObject().value("trigger_frame_index").toInteger(), tooShortToMeasure ? flashIndex + 1 : flashIndex);
     QCOMPARE(result.value("clips_saved").toInt(), 1);
     const QFileInfo evidenceReport(resultDir.filePath(result.value("report_path").toString()));
     QVERIFY(evidenceReport.isFile());
@@ -389,7 +391,7 @@ void CliTests::flash170201Replay()
     QCOMPARE(clipFolders.size(), 1);
     QFile metadata(clips.filePath(clipFolders.at(0) + "/event.txt"));
     QVERIFY(metadata.open(QIODevice::ReadOnly));
-    QCOMPARE(metadata.readAll().contains(" test_source"), !useFallbackK);
+    QCOMPARE(metadata.readAll().contains(" test_source"), !tooShortToMeasure);
 }
 
 // Real clips from the Moon watch of 13 December 2026 (ZWO ASI120MM Mini,
@@ -566,7 +568,7 @@ void CliTests::inspectSelectedRecordingsStopAndResumeWithReports()
 
     const auto fallbackOutput = root.filePath("short recording batch");
     const QStringList shortCommand{"SeleneWatchCli", "scan", root.filePath("first night/moon.ser"), "--scan-only",
-        "--auto-tune-k", "--auto-tune-seconds", "15", "--k", "7", "--short-recording-fallback", "--output", fallbackOutput};
+        "--auto-tune-k", "--auto-tune-seconds", "15", "--k", "7", "--output", fallbackOutput};
     QCOMPARE(runCli(shortCommand, out, err), CliExitCode::Ok);
     const auto fallback = readJsonFile(QDir(fallbackOutput).filePath("batch_summary.json"));
     const auto shortResult = fallback.value("recordings").toArray().at(0).toObject();
@@ -574,7 +576,7 @@ void CliTests::inspectSelectedRecordingsStopAndResumeWithReports()
     QVERIFY(!shortResult.value("auto_tuned").toBool());
     QCOMPARE(shortResult.value("used_k").toDouble(), 7.0);
     QCOMPARE(shortResult.value("frames_processed").toInt(), 20);
-    QVERIFY(fallback.value("auto_tune").toObject().value("short_recording_fallback").toBool());
+    QVERIFY(shortResult.value("auto_tune_note").toString().contains("still learning the background"));
 }
 
 void CliTests::cleanupTestCase()
@@ -598,7 +600,7 @@ void CliTests::parseArgumentsAndWatchValidation()
         "SeleneWatchCli", "scan", "a.ser", "b.avi", "-r", "--watch=crossings",
         "--k", "14.5", "--min-pixels=25", "--max-pixels", "15000", "--max-box-ratio", "8.5",
         "--two-frame", "--scan-only", "--auto-tune-k", "--auto-tune-seconds", "15",
-        "--auto-tune-max-k", "22", "--no-warmup", "--no-lunar-solve", "--filter-lunar-artifacts", "--output", "out"
+        "--no-warmup", "--no-lunar-solve", "--filter-lunar-artifacts", "--output", "out"
     }, opts, error));
     QCOMPARE(opts.command, CliCommand::Scan);
     QCOMPARE(opts.inputs.size(), 2);
@@ -607,7 +609,7 @@ void CliTests::parseArgumentsAndWatchValidation()
     QVERIFY(opts.scanOnly);
     QVERIFY(opts.autoTuneK);
     QCOMPARE(opts.autoTuneSeconds, 15.0);
-    QCOMPARE(opts.autoTuneMaxK.value_or(0.0), 22.0);
+    QVERIFY(!opts.autoTunePatch);
     QVERIFY(opts.noWarmup);
     QVERIFY(opts.noLunarSolve);
 
@@ -1240,135 +1242,83 @@ void CliTests::crossingsDetectionAndObjectLimitsOnAvi()
     }
 }
 
-void CliTests::autoTuneKQuietAndNeedsManualK()
+void CliTests::autoTuneStaysJustAboveTheNoise()
 {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
+    QString error, outText, errText;
+    QTextStream out(&outText), err(&errText);
+    // Learning takes 3 s with --ref-time 1.0, which leaves 5 s of these 8 s for the measurement.
+    const QString quiet = temp.filePath("quiet.ser"), flashing = temp.filePath("flashing.ser");
+    QVERIFY2(writeSyntheticSer(quiet, 96, 72, 240, 30.0, 22, {}, error), qPrintable(error));
+    std::vector<SyntheticPatch> flashes;
+    for (int f = 100; f < 230; f += 15) flashes.push_back({f, f, 30 + f % 20, 25, 4, 200});
+    QVERIFY2(writeSyntheticSer(flashing, 96, 72, 240, 30.0, 22, flashes, error), qPrintable(error));
+    const auto run = [&](const QString& name, const QStringList& arguments) {
+        outText.clear();
+        errText.clear();
+        const QString folder = temp.filePath(name);
+        const int code = runCli(QStringList{"SeleneWatchCli"} + arguments + QStringList{"--ref-time", "1.0",
+            "--auto-tune-seconds", "3.0", "--output", folder}, out, err);
+        return std::pair{code, readJsonFile(QDir(folder).filePath("batch_summary.json"))};
+    };
+    const auto only = [](const QJsonObject& batch) { return batch.value("recordings").toArray().first().toObject(); };
 
-    // 1. Quiet recording (240 frames = 8 s at 30 fps; with --ref-time 1.0 learning
-    // takes 3 s, leaving 5 s to cover a 3 s auto-tune watch cleanly).
-    const QString quietSer = temp.filePath(QStringLiteral("quiet_tune.ser"));
-    QString serErr;
-    QVERIFY2(writeSyntheticSer(quietSer, 96, 72, 240, 30.0, 22, {}, serErr), qPrintable(serErr));
+    const auto [quietCode, quietBatch] = run("quiet", {"scan", quiet, "--scan-only", "--auto-tune-k"});
+    QCOMPARE(quietCode, CliExitCode::Ok);
+    const QJsonObject quietResult = only(quietBatch);
+    QCOMPARE(quietResult.value("auto_tuned").toBool(), true);
+    QCOMPARE(quietResult.value("used_min_pixels").toInt(), 8);
+    QCOMPARE(quietResult.value("candidate_count").toInt(), 0);
+    QCOMPARE(quietResult.value("noise_levels").toArray().size(), 5);
+    const double k = quietResult.value("used_k").toDouble();
+    QVERIFY2(k >= 3.5 && k < 6, qPrintable(QString::number(k)));
 
-    const QString outQuiet = temp.filePath(QStringLiteral("out_autotune_ok"));
-    {
-        QString outText, errText;
-        QTextStream out(&outText), err(&errText);
-        const int rc = runCli({
-            "SeleneWatchCli", "scan", quietSer, "--watch", "flashes", "--scan-only",
-            "--ref-time", "1.0", "--auto-tune-k", "--auto-tune-seconds", "3.0",
-            "--output", outQuiet
-        }, out, err);
-        QCOMPARE(rc, CliExitCode::Ok);
-        const QJsonObject rec = readJsonFile(QDir(outQuiet).filePath("batch_summary.json"))
-            .value("recordings").toArray().first().toObject();
-        QCOMPARE(rec.value("status").toString(), QStringLiteral("ok"));
-        QCOMPARE(rec.value("auto_tuned").toBool(), true);
-        QVERIFY(rec.value("used_k").toDouble() >= 5.0);
-        QVERIFY(!rec.value("tune_rows").toArray().isEmpty());
-    }
+    // Flashes all through the measurement leave K where it is, and the scan finds every one of them.
+    const auto [flashCode, flashBatch] = run("flashing", {"scan", flashing, "--scan-only", "--auto-tune-k"});
+    QCOMPARE(flashCode, CliExitCode::Ok);
+    const QJsonObject flashResult = only(flashBatch);
+    QCOMPARE(flashResult.value("status").toString(), QStringLiteral("ok"));
+    QVERIFY(std::abs(flashResult.value("used_k").toDouble() - k) <= 0.3);
+    QCOMPARE(flashResult.value("candidate_count").toInt(), static_cast<int>(flashes.size()));
 
-    // 2. Recording with strong recurring spikes throughout the tune window so
-    // every K in the single 4-value round triggers -> must be marked needs_manual_k (exit code 3).
-    std::vector<SyntheticPatch> noisySpikes;
-    for (int f = 100; f < 230; f += 15)
-        noisySpikes.push_back(SyntheticPatch{f, f, 30 + (f % 20), 25, 4, 200});
-    const QString noisySer = temp.filePath(QStringLiteral("noisy_tune.ser"));
-    QVERIFY2(writeSyntheticSer(noisySer, 96, 72, 240, 30.0, 22, noisySpikes, serErr), qPrintable(serErr));
+    // With the minimum patch, which is a choice for flashes only.
+    const auto [patchCode, patchBatch] = run("patch", {"scan", flashing, "--scan-only", "--auto-tune-patch"});
+    QCOMPARE(patchCode, CliExitCode::Ok);
+    const QJsonObject patchResult = only(patchBatch);
+    const int patch = patchResult.value("used_min_pixels").toInt();
+    QVERIFY2(patch >= 4 && patch < 8, qPrintable(QString::number(patch)));
+    QCOMPARE(patchResult.value("tuned_min_pixels").toInt(), patch);
+    QCOMPARE(run("crossings", {"scan", quiet, "--watch", "crossings", "--auto-tune-patch"}).first, CliExitCode::Usage);
 
-    const QString outManual = temp.filePath(QStringLiteral("out_autotune_manual"));
-    {
-        QString outText, errText;
-        QTextStream out(&outText), err(&errText);
-        const int rc = runCli({
-            "SeleneWatchCli", "scan", noisySer, "--watch", "flashes", "--scan-only",
-            "--ref-time", "1.0", "--auto-tune-k", "--auto-tune-seconds", "3.0",
-            "--short-recording-fallback", "--output", outManual
-        }, out, err);
-        QCOMPARE(rc, CliExitCode::NeedsManualK);
-        const QJsonObject json = readJsonFile(QDir(outManual).filePath("batch_summary.json"));
-        QCOMPARE(json.value("summary").toObject().value("needs_manual_k").toInt(), 1);
-        const QJsonObject rec = json.value("recordings").toArray().first().toObject();
-        QCOMPARE(rec.value("status").toString(), QStringLiteral("needs_manual_k"));
-        QVERIFY(!rec.value("used_fallback_k").toBool());
-        QVERIFY(!rec.value("auto_tune_note").toString().isEmpty());
-        QVERIFY(!rec.value("tune_rows").toArray().isEmpty());
+    // A later batch takes over both.
+    const auto [reuseCode, reuseBatch] = run("reuse", {"scan", flashing, "--scan-only", "--auto-tune-patch", "--k", "20",
+        "--k-from", QDir(temp.filePath("patch")).filePath("batch_summary.json")});
+    QCOMPARE(reuseCode, CliExitCode::Ok);
+    QCOMPARE(only(reuseBatch).value("reused_k").toBool(), true);
+    QCOMPARE(only(reuseBatch).value("used_k"), patchResult.value("used_k"));
+    QCOMPARE(only(reuseBatch).value("used_min_pixels").toInt(), patch);
 
-        QFile html(QDir(outManual).filePath("batch_report.html"));
-        QVERIFY(html.open(QIODevice::ReadOnly));
-        QVERIFY(QString::fromUtf8(html.readAll()).contains("Recordings Needing Manual K"));
-    }
+    // The noise alone, without a scan.
+    QCOMPARE(run("tune", {"tune", quiet}).first, CliExitCode::Ok);
+    QVERIFY2(outText.contains("recommended K="), qPrintable(outText));
 
-    // 3. `tune` subcommand directly on the quiet recording.
-    {
-        QString outText, errText;
-        QTextStream out(&outText), err(&errText);
-        const int rc = runCli({
-            "SeleneWatchCli", "tune", quietSer, "--watch", "flashes",
-            "--ref-time", "1.0", "--auto-tune-seconds", "3.0"
-        }, out, err);
-        QCOMPARE(rc, CliExitCode::Ok);
-        QVERIFY2(outText.contains("recommended K="), qPrintable(outText));
-    }
+    // One recording measured for another.
+    const QString flash = temp.filePath("flash.ser");
+    QVERIFY2(writeSyntheticSer(flash, 96, 72, 120, 30.0, 22, {SyntheticPatch{90, 91, 40, 30, 5, 160}}, error), qPrintable(error));
+    const auto [fromCode, fromBatch] = run("from", {"scan", flash, "--scan-only", "--tune-from", quiet, "--json"});
+    QCOMPARE(fromCode, CliExitCode::Ok);
+    QCOMPARE(only(fromBatch).value("used_k").toDouble(), k);
+    const QJsonDocument parsed = QJsonDocument::fromJson(outText.toUtf8());
+    QVERIFY2(parsed.isObject(), qPrintable(outText));
+    QVERIFY(parsed.object().value("summary").toObject().value("candidates").toInt() >= 1);
 
-    // 4. --tune-from calibrates K on quiet_tune.ser and applies it to a flash clip with --json output.
-    const QString flashSer = temp.filePath(QStringLiteral("flash_after_tune.ser"));
-    QVERIFY2(writeSyntheticSer(flashSer, 96, 72, 120, 30.0, 22, {SyntheticPatch{90, 91, 40, 30, 5, 160}}, serErr),
-        qPrintable(serErr));
-    const QString outTuneFrom = temp.filePath(QStringLiteral("out_tune_from"));
-    {
-        QString outText, errText;
-        QTextStream out(&outText), err(&errText);
-        const int rc = runCli({
-            "SeleneWatchCli", "scan", flashSer, "--watch", "flashes", "--scan-only",
-            "--ref-time", "1.0", "--tune-from", quietSer, "--auto-tune-seconds", "3.0",
-            "--json", "--output", outTuneFrom
-        }, out, err);
-        QCOMPARE(rc, CliExitCode::Ok);
-        const QJsonDocument parsed = QJsonDocument::fromJson(outText.toUtf8());
-        QVERIFY2(parsed.isObject(), qPrintable(outText));
-        QVERIFY(parsed.object().value("summary").toObject().value("candidates").toInt() >= 1);
-    }
-
-    // 5. --auto-tune-max-k steps upward past moderate spikes that trigger at K=5..8.
-    std::vector<SyntheticPatch> moderateSpikes;
-    for (int f = 110; f < 220; f += 25)
-        moderateSpikes.push_back(SyntheticPatch{f, f, 30, 25, 4, 15});
-    const QString modSer = temp.filePath(QStringLiteral("moderate_tune.ser"));
-    QVERIFY2(writeSyntheticSer(modSer, 96, 72, 240, 30.0, 22, moderateSpikes, serErr), qPrintable(serErr));
-    const QString outStepUp = temp.filePath(QStringLiteral("out_autotune_stepup"));
-    {
-        QString outText, errText;
-        QTextStream out(&outText), err(&errText);
-        const int rc = runCli({
-            "SeleneWatchCli", "scan", modSer, "--watch", "flashes", "--scan-only",
-            "--ref-time", "1.0", "--k", "6", "--auto-tune-k", "--auto-tune-seconds", "3.0",
-            "--auto-tune-max-k", "16", "--output", outStepUp
-        }, out, err);
-        QCOMPARE(rc, CliExitCode::Ok);
-        const QJsonObject rec = readJsonFile(QDir(outStepUp).filePath("batch_summary.json"))
-            .value("recordings").toArray().first().toObject();
-        QCOMPARE(rec.value("status").toString(), QStringLiteral("ok"));
-        QVERIFY(rec.value("used_k").toDouble() >= 9.0);
-        QVERIFY(rec.value("used_k").toDouble() <= 16.0);
-    }
-
-    // When the cap is below the request, even the first round stays under it.
-    const QString capped = temp.filePath("out_capped");
-    {
-        QString outText, errText;
-        QTextStream out(&outText), err(&errText);
-        QCOMPARE(runCli({"SeleneWatchCli", "tune", quietSer, "--ref-time", "1.0", "--k", "8",
-            "--auto-tune-seconds", "3.0", "--auto-tune-max-k", "6", "--output", capped},
-            out, err), CliExitCode::Ok);
-        const auto rec = readJsonFile(QDir(capped).filePath("batch_summary.json"))
-            .value("recordings").toArray().first().toObject();
-        auto rows = rec.value("tune_rows").toArray();
-        QVERIFY(!rows.isEmpty());
-        QVERIFY(rec.value("used_k").toDouble() <= 6.0);
-        for (const auto& row : rows) QVERIFY(row.toObject().value("k").toDouble() <= 6.0);
-    }
+    // Too short to measure: `tune` and --tune-from say so.
+    const QString shortFile = temp.filePath("short.ser");
+    QVERIFY2(writeSyntheticSer(shortFile, 96, 72, 120, 30.0, 22, {}, error), qPrintable(error));
+    QCOMPARE(run("tune short", {"tune", shortFile}).first, CliExitCode::Error);
+    QCOMPARE(run("from short", {"scan", flash, "--tune-from", shortFile}).first, CliExitCode::Error);
+    QVERIFY2(errText.contains("at least 100 are needed"), qPrintable(errText));
 }
 
 void CliTests::recursiveBatchResumeAndCorruptFileResilience()
@@ -1510,7 +1460,7 @@ void CliTests::resumeReusesTuneOnceCalibration()
     QCOMPARE(runCli(args, out, err), CliExitCode::Ok);
     const auto calibration = readJsonFile(summary).value("shared_calibration").toObject();
     QVERIFY(calibration.value("chosen_k").toDouble() > 0);
-    QVERIFY(!calibration.value("tune_rows").toArray().isEmpty());
+    QVERIFY(!calibration.value("noise_levels").toArray().isEmpty());
 
     QCOMPARE(runCli(args + QStringList{noisy, "--resume"}, out, err), CliExitCode::Ok);
     const auto resumed = readJsonFile(summary);
@@ -1519,7 +1469,7 @@ void CliTests::resumeReusesTuneOnceCalibration()
     QCOMPARE(results.size(), 2);
     const auto noisyResult = results.last().toObject();
     QCOMPARE(noisyResult.value("used_k"), calibration.value("chosen_k"));
-    QCOMPARE(noisyResult.value("tune_rows"), calibration.value("tune_rows"));
+    QCOMPARE(noisyResult.value("noise_levels"), calibration.value("noise_levels"));
     QVERIFY(noisyResult.value("candidate_count").toInt() > 0);
 
     QVERIFY2(writeSyntheticSer(quiet, 96, 72, 241, 30.0, 22, {}, error), qPrintable(error));
@@ -1617,13 +1567,15 @@ void CliTests::batchSummarySharedRowsPreserveStatusAndIdentityRules()
     // 1. Dialog-written batch-k-from.json round-trips cleanly and checks size/mtime.
     const QString dialogJson = temp.filePath("batch-k-from.json");
     QString err;
-    QVERIFY2(writeBatchKRows(dialogJson, {BatchKRow{recPath, id, 8.25}}, err), qPrintable(err));
+    QVERIFY2(writeBatchKRows(dialogJson, {BatchKRow{recPath, id, 8.25, 5}}, err), qPrintable(err));
 
     std::map<QString, BatchKRow> loaded;
     QString sha;
     QVERIFY2(readBatchKRows(dialogJson, loaded, &sha, err, false), qPrintable(err));
     QVERIFY(!sha.isEmpty());
-    QCOMPARE(matchBatchKRow(loaded, id).value_or(0.0), 8.25);
+    QVERIFY(matchBatchKRow(loaded, id));
+    QCOMPARE(matchBatchKRow(loaded, id)->usedK, 8.25);
+    QCOMPARE(matchBatchKRow(loaded, id)->tunedMinPixels, 5);
 
     BatchFileIdentity changedSize = id;
     changedSize.sizeBytes += 1;
@@ -1655,7 +1607,8 @@ void CliTests::batchSummarySharedRowsPreserveStatusAndIdentityRules()
     std::map<QString, BatchKRow> cliLegacy;
     QVERIFY2(readBatchKRows(legacyJson, cliLegacy, nullptr, err, /*allowMissingStatus=*/true), qPrintable(err));
     QCOMPARE(cliLegacy.size(), size_t{1});
-    QCOMPARE(matchBatchKRow(cliLegacy, id).value_or(0.0), 6.75); // sizeBytes==-1 legacy row still matches by key.
+    QVERIFY(matchBatchKRow(cliLegacy, id));
+    QCOMPARE(matchBatchKRow(cliLegacy, id)->usedK, 6.75); // sizeBytes==-1 legacy row still matches by key.
 
     std::map<QString, BatchKRow> strictLegacy;
     QVERIFY2(readBatchKRows(legacyJson, strictLegacy, nullptr, err, /*allowMissingStatus=*/false), qPrintable(err));

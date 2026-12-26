@@ -785,7 +785,7 @@ Two more checks can find fainter flashes. Both are experimental and start off:
 
 ![The Flashes panel with its detection settings](docs/images/manual-flash-panel.png)
 
-*From top to bottom: the group watch, the lunar coordinates, the settings of the standard detection with its live graph, the enhanced detection, the list of possible faint flashes, and the advanced settings. The two experimental checks are switched on here. They start off.*
+*From top to bottom: the group watch, the lunar coordinates, the settings of the standard detection with its live graph and the measured noise level, the enhanced detection, the list of possible faint flashes, and the advanced settings. The two experimental checks are switched on here. They start off.*
 
 [Flash controls](#flash-controls) lists what each one does.
 
@@ -888,7 +888,8 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Watch together (experimental)…** | Opens the collaborative lunar flash watching window to host or join a private watch group, view confirmed multi-site hits on a live lunar map, or run local test nodes ([Watch lunar flashes together (experimental)](#watch-lunar-flashes-together-experimental)) | Standby |
 | **Ignore brighter than** | Leaves out the sunlit side and its glare | 30% |
 | **+ px margin** (beside it) | Also leaves out this many pixels all round that area, up to 30 | 8 px |
-| **Sensitivity K** | How far above its own noise a pixel must rise | 6 |
+| **Sensitivity K** | How far above its own noise a pixel must rise. The bar below it is for fine adjustment, in steps of 0.1 | 6 |
+| **Measure noise level** | Measures how high the noise reaches and offers a K just above it. See [Setting K close to the noise](#setting-k-close-to-the-noise) | — |
 | **Minimum / Maximum patch** | Connected pixels above K for a standard trigger | 8 to 400 |
 | **Enhanced flash detection (experimental)** | Also check small spots that fall short of the minimum patch size | Off |
 | **List possible faint flashes in the report (experimental)** | While Monitoring, also searches the whole picture for flashes too faint for the detection, and lists them in the nightly report. See [Possible faint flashes](#possible-faint-flashes-experimental) | Off |
@@ -904,6 +905,27 @@ The mask stays on the same sensor pixels as the Moon drifts. With **Stabilize de
 | **Profile** | Saves and loads named detection settings | — |
 | **Pre-event history / Quiet tail / Maximum after trigger** (Settings → Capture & storage…) | How much of the clip is kept before and after | 5 s, 3 s, 10 s |
 | **RAM ceiling / Disk reserve** (Settings → Capture & storage…) | Memory for frames, and free disk space always left | 2048 MiB, 10 GiB |
+
+### Setting K close to the noise
+
+A low K finds fainter flashes. When K is too low, the noise itself triggers. The best place is just above the noise, and SeleneWatch can measure where that is.
+
+1. Start the preview with the exposure and gain you will use, and wait until the detector has learned the background.
+2. Click **Measure noise level**. It takes about 20 seconds. Click it again to stop.
+3. Read the line below the button, for example *The noise reaches about K 2.7 with patches of 6 px.* The shaded part of both K bars shows the same level.
+4. Click **Use K …** to take the K and the minimum patch it offers. The K is about 1 above the noise, and never below 3.5. Or move K yourself with the lower bar.
+
+**A flash or a satellite during the measurement does not matter.** The measurement looks at what most frames have in common, not at the highest peak.
+
+**The minimum patch.** Noise rarely makes several neighbouring pixels bright at once, so a larger patch allows a lower K. But a faint flash covers only a few pixels. In **Flashes**, SeleneWatch offers the pair that finds the faintest flash. It uses the width of a point of light from [Measure](#17-measure) when you have measured it, and otherwise 5.5 px. In the other watches it offers K only, because the minimum patch there depends on what you look for.
+
+**Why not closer?** Moving air makes short bursts that 20 seconds may not show. On one of two real nights, a K only 0.4 above the noise would have triggered on such bursts several times a minute. With 1.0 that became rare. [What was measured](docs/noise-level.md)
+
+**Expect more clips than with K 6.** A K this low also sees more birds, satellites, cloud edges and flickering bright ground. If too many clips are saved, raise K a little with the lower bar.
+
+**Measure again** when you change the exposure or the gain, and when the seeing or the height of the Moon has changed.
+
+The button works in Preview, not while Monitoring.
 
 ### Enhanced flash detection (experimental)
 
@@ -1508,7 +1530,7 @@ Light from the Moon passes through moving air and the telescope, so a point of l
             session.txt              monitoring intervals, detector settings and stream health
             candidates.txt           every candidate, saved or not, and every setting change
             guiding.txt              the lock and every guide correction (when used)
-            autotune.txt             Limb width measured in Preview (when used)
+            autotune.txt             Limb width and noise level measured in Preview (when used)
             collab_summary.json      optional Collaborative Watch sidecar linking client_report.html
             clips/<UTC>/             one clip: see below
             recordings/<UTC>/        recordings made while monitoring
@@ -1607,7 +1629,7 @@ Every frame a test signal touches is marked as test data, and so is every clip t
 | **Cameras** | ZWO ASI120MM Mini on the bench (8 and 16 bit, half-hour runs) and outdoors; QHYCCD 5L-II colour and ToupTek cameras tested on hardware. Player One with automated tests and its library found on Windows; **waiting for a real camera** |
 | **Measure** | Automated tests with known pixel values, a recorded crescent and simulated lunar edges |
 | **Reading recordings & AVI export** | 352 AVI and SER files from 2010 to 2019 read, with FireCapture's times; uncompressed AVI export (**Export AVI…**) tested across mono, raw mosaic, Bayer colour, 10–16-bit reductions, OpenDML > 1 GB, and real 8-bit SERs up to 2.5 GB verified frame-for-frame identical and played in Windows Media Player. **Waiting for checks in ALFI / LunarScan and a real colour camera recording** |
-| **Batch scanning & CLI (`SeleneWatchCli`)** | Automated tests for desktop **Results → Batch scan recordings…** (selective folder/file inspection, batch execution, and per-recording reports) and CLI single files, recursive folders, watch-folder exclusion, `--scan-only` vs full clip parity, crossings on AVI, `K` auto-tuning (`ok`, `needs_manual_k`, `--short-recording-fallback`, `--auto-tune-max-k`), lunar edge-artifact filtering, profiles/config overrides, and `--resume`; verified on public-domain NASA ISS transit and lunar impact flash sequences, real planetary folders, and packaged Release smoke checks |
+| **Batch scanning & CLI (`SeleneWatchCli`)** | Automated tests for desktop **Results → Batch scan recordings…** (selective folder/file inspection, batch execution, and per-recording reports) and CLI single files, recursive folders, watch-folder exclusion, `--scan-only` vs full clip parity, crossings on AVI, `K` just above the measured noise (quiet recordings, recordings full of flashes, and recordings too short to measure), lunar edge-artifact filtering, profiles/config overrides, and `--resume`; verified on public-domain NASA ISS transit and lunar impact flash sequences, real planetary folders, and packaged Release smoke checks |
 | **The window** | Automated tests of the window offscreen, and tests on the real Windows desktop |
 
 The design, the measurements and the history of each feature are recorded in [implemented features.md](implemented%20features.md) and [docs/](docs/).
@@ -1668,26 +1690,26 @@ If you prefer a graphical workflow over typing command-line flags, open **Result
 
 ![Batch scan recordings Detection tab with Auto-tune K and lunar artifact filtering](docs/images/manual-batch-detection.png)
 
-*The **Detection** tab configured for **Shadows / crossings** with per-recording **Auto-tune K**, **K ceiling**, **Use configured K for recordings too short to auto-tune**, **Stabilize detection**, and **Filter out lunar edge artifacts**.*
+*The **Detection** tab configured for **Shadows / crossings** with per-recording **Auto-tune K**, **Stabilize detection** and **Filter out lunar edge artifacts**.*
 
 ![The Detection tab for Flashes with the list of possible faint flashes switched on](docs/images/manual-batch-flashes.png)
 
-*The **Detection** tab for **Flashes**, with **List possible faint flashes in the report (experimental)** on and a **Width of a point of light** of 3.3 px.*
+*The **Detection** tab for **Flashes**, with **Auto-tune K for each recording**, **Also choose the minimum patch** and **List possible faint flashes in the report (experimental)** on, and a **Width of a point of light** of 3.3 px.*
 
 | Tab | What you configure |
 | --- | --- |
 | **Recordings** | Choose a root folder and click **List recordings** to discover `.ser` and `.avi` files recursively (grouped by folder with format, bit depth, duration, resolution, and frame count), then uncheck any folders or files to skip. |
-| **Detection** | Choose **Flashes** or **Shadows / crossings**, adjust **Sensitivity K**, enable **Auto-tune K for each recording** (with tuning window, optional **K ceiling**, and short-recording fallback), patch size/shape limits, one- or two-frame confirmation, stabilization, background learning, a **Mask**, and watch-specific filters (**Ignore background brighter than**, **List possible faint flashes in the report (experimental)** and **Width of a point of light** for Flashes; **Large-darkening frame share** and **Filter out lunar edge artifacts** for Shadows / crossings). |
+| **Detection** | Choose **Flashes** or **Shadows / crossings**, adjust **Sensitivity K**, enable **Auto-tune K for each recording** (with its measuring time, and **Also choose the minimum patch** for Flashes), patch size/shape limits, one- or two-frame confirmation, stabilization, background learning, a **Mask**, and watch-specific filters (**Ignore background brighter than**, **List possible faint flashes in the report (experimental)** and **Width of a point of light** for Flashes; **Large-darkening frame share** and **Filter out lunar edge artifacts** for Shadows / crossings). |
 | **Output** | Choose the batch output folder, tick **Resume an interrupted batch in this folder** when continuing a stopped run, toggle **Save clips and evidence** (leave off for a fast scan-only sweep with reports and counts only), untick **Save the video of each clip (SER)** to save disk space, toggle **Open report when finished**, and set clip timing, offline lunar plate solving on flash worksheets, RAM ceiling, disk reserve, and fallback FPS. |
 
 Step by step:
 
 1. Open **Results → Batch scan recordings…**. In **Recordings**, choose a root directory and select **List recordings**. SeleneWatch searches subfolders and groups the files by folder. The list shows the container, pixel format, bit depth, duration, resolution and frame count. Unreadable files show the reader's error.
 2. Clear the check box beside any folder or file you want to skip. The selection starts with every readable file checked. You can scan recordings from several folders in one batch.
-3. In **Detection**, choose **Flashes** or **Shadows / crossings**. Start with that watch's standard settings or adjust sensitivity K, patch size and shape, one- or two-frame confirmation, stabilization, background learning and minimum noise. Flashes has a brightness ceiling. Shadows / crossings has the large-darkening share and the lunar edge-artifact filter. **Auto-tune K for each recording** measures K before scanning from the start. The tuning window starts at 15 seconds. Enable a K ceiling to let the tuner try more values. **Use configured K for recordings too short to auto-tune** lets a short recording use the sensitivity you entered. The background learning setting applies to those recordings too. **Mask** leaves out part of the picture, such as a clock written into it. Type the shapes, or play the recording in the main window, draw the mask there, and click **Use drawn mask**. The mask is the same for every selected recording.
+3. In **Detection**, choose **Flashes** or **Shadows / crossings**. Start with that watch's standard settings or adjust sensitivity K, patch size and shape, one- or two-frame confirmation, stabilization, background learning and minimum noise. Flashes has a brightness ceiling. Shadows / crossings has the large-darkening share and the lunar edge-artifact filter. **Auto-tune K for each recording** measures the noise of each recording first and scans with a K just above it. See [How auto-tune chooses K](#how-auto-tune-chooses-k). For Flashes, **Also choose the minimum patch** lets it choose that too. **Mask** leaves out part of the picture, such as a clock written into it. Type the shapes, or play the recording in the main window, draw the mask there, and click **Use drawn mask**. The mask is the same for every selected recording.
 4. In **Output**, choose where the reports go. The default is a new batch folder under your SeleneWatch output folder. **Save clips and evidence** also writes lossless clips and individual evidence reports. With it off, the batch writes results and candidate counts only. You can set the fallback frame rate for files without time information, the RAM ceiling, and the clip timing and disk reserve for evidence. Flashes can also run the offline lunar solver on saved worksheets. If you change the fallback rate, list the recordings again to refresh their durations.
 5. Select **Start batch scan**. The window shows progress as each recording finishes. **Open batch report** shows the overall counts, settings, **Open in SeleneWatch** (for SER recordings), **Open SER** / **Open AVI** and **Show in folder** links for each source recording, and a link for every recording with a result. **Stop after this recording** finishes the current file and writes a partial report. To continue, list the same files, choose the original selections and settings, select the same output folder and check **Resume an interrupted batch in this folder**.
-6. After a batch finishes, the **Recordings** table shows each file's result in its **Status** column. Use **All**, **None**, **With candidates**, or **Needs manual K / errors** below the list to re-select a subset—for example, run a fast scan-only sweep first, click **With candidates**, enable **Reuse each recording's K from the last scan** (on **Detection**) and **Save clips and evidence** (on **Output**), and select **Start batch scan** again. When using the default output folder, SeleneWatch automatically opens a fresh timestamped batch folder so earlier results stay intact; if you chose a custom folder, click **New folder** beside **Browse…**.
+6. After a batch finishes, the **Recordings** table shows each file's result in its **Status** column. Use **All**, **None**, **With candidates**, or **Errors** below the list to re-select a subset—for example, run a fast scan-only sweep first, click **With candidates**, enable **Reuse each recording's K from the last scan** (on **Detection**) and **Save clips and evidence** (on **Output**), and select **Start batch scan** again. When using the default output folder, SeleneWatch automatically opens a fresh timestamped batch folder so earlier results stay intact; if you chose a custom folder, click **New folder** beside **Browse…**.
 
 ### Evidence without videos
 
@@ -1705,13 +1727,13 @@ A camera's clips always keep their video, whatever you choose, because its frame
 # 1. Fast scan-only sweep over a folder tree (no clips written yet)
 SeleneWatchCli.exe scan D:\Captures\Moon --recursive --watch crossings --scan-only --output .\out\sweep
 
-# 2. Scan with K auto-tuning; recordings with no quiet K are flagged needs_manual_k
+# 2. Measure the noise of each recording and scan with a K just above it
 SeleneWatchCli.exe scan D:\Captures\Moon --recursive --watch flashes --auto-tune-k --scan-only --output .\out\flashes
 
 # 3. Re-run a promising recording in full mode to save lossless SER clips, overviews and report.html
 SeleneWatchCli.exe scan D:\Captures\Moon\night1.ser --watch flashes --k 7 --min-pixels 6 --output .\out\night1
 
-# 4. Run K auto-tune alone on a recording and print the tested K counts
+# 4. Measure the noise of a recording and print the K it recommends
 SeleneWatchCli.exe tune D:\Captures\Moon\night1.ser --watch flashes
 
 # 5. List named detection profiles saved in the GUI
@@ -1748,7 +1770,7 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--keep-empty` | In full mode, keep empty per-recording watch folders even when zero candidates were found. |
 | `--resume`, `--skip-existing` | Keep completed results from `<output>\batch_summary.json` and retry failed or changed recordings. Use the same scanner version, watch, mode and effective settings. |
 | `--stop-file <path>` | Finish the current recording and write the batch so far when this file appears. Remove the stop file before resuming. |
-| `--k <value>` (or `--sigma`) | Threshold `K` in noise units (also sets the centre `K` when `--auto-tune-k` is used). |
+| `--k <value>` (or `--sigma`) | Threshold `K` in noise units. With `--auto-tune-k` it is used only for recordings whose noise cannot be measured. |
 | `--min-pixels <n>`, `--max-pixels <n>`, `--max-box-ratio <r>` | Object size and shape limits (`--max-pixels` and `--max-box-ratio` apply to dark patches when `--watch crossings` is selected). |
 | `--one-frame` / `--two-frame` | Require one passing frame or two consecutive passing frames to trigger. |
 | `--enhanced-shadows` / `--no-enhanced-shadows` | Enable or disable [enhanced shadow detection](#enhanced-shadow-detection-experimental) in crossings. Enabling it turns on stabilization. Omit `--no-stabilize` when enabling it. |
@@ -1763,29 +1785,38 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--brightening-share`, `--release-seconds`, `--star-drift` | Sky watches only. |
 | `--mask <text-or-file>` | Any watch: camera pixels left out, as shapes of `x,y` corners separated by spaces, shapes separated by `;` (for example `40,20 46,20 46,26 40,26`). |
 | `--faint-search` | `flashes` in full mode only: also list [possible faint flashes](#possible-faint-flashes-experimental) in each recording's report. |
-| `--point-width <px>` | `flashes` in full mode only: how wide a point of light is in the recording, at half its height, 1 to 50. Used by `--faint-search` (which otherwise assumes 5.5) and by the check for sensor hits. |
+| `--point-width <px>` | `flashes` only, in full mode or with `--auto-tune-patch`: how wide a point of light is in the recording, at half its height, 1 to 50. Used by `--faint-search` and `--auto-tune-patch` (which otherwise assume 5.5) and by the check for sensor hits. |
 | `--no-clip-video` / `--clip-video` | Full mode: leave out, or save (default), the `.ser` video of each clip. See [Evidence without videos](#evidence-without-videos). |
-| `--auto-tune-k` | Run SeleneWatch's `K` auto-tune on each recording before scanning. |
+| `--auto-tune-k` | Measure the noise of each recording first, and scan with a `K` just above it. See [How auto-tune chooses K](#how-auto-tune-chooses-k). |
+| `--auto-tune-patch` | `flashes` only: also choose the minimum patch, for the faintest flash. It turns on `--auto-tune-k`. `--point-width` makes the choice fit your telescope. |
 | `--filter-lunar-artifacts`, `--keep-lunar-artifacts` | Crossings only. Drop candidates that the edge of the view, the lunar limb or ground moved by the seeing explains, before counting or clip capture, or save and label them. Dropping them is the default. |
-| `--auto-tune-seconds <sec>` | Quiet span to measure after background learning (default: `20` s). |
-| `--short-recording-fallback` | With per-file `--auto-tune-k`, use the configured `--k` if the entire recording is shorter than 80% of the requested tuning window. The report labels the fallback. Background learning follows the scan settings. |
-| `--auto-tune-max-k <value>` | Cap every tested `K`, including those in the first round. This also lets auto-tune test higher values up to the cap if the first round finds no quiet value. Without this flag, auto-tune runs one round. |
-| `--tune-once`, `--tune-from <file>` | Tune `K` once (on the first recording or on a known-quiet reference recording) and apply that `K` to the batch. |
-| `--k-from <file.json>` | Reuse each unchanged recording's measured `K` from a previous `batch_summary.json`, skipping auto-tune for those files. Recordings not listed in the file or changed on disk use the current command's `--auto-tune-k` or `--k`. |
+| `--auto-tune-seconds <sec>` | How long to measure after background learning (default: `20` s), and at least 100 frames. |
+| `--tune-once`, `--tune-from <file>` | Tune `K` once (on the first recording, or on the recording you name) and use that `K` for the whole batch. |
+| `--k-from <file.json>` | Reuse each unchanged recording's `K` (and the minimum patch that `--auto-tune-patch` chose) from a previous `batch_summary.json`, skipping auto-tune for those files. Recordings not listed in the file or changed on disk use the current command's `--auto-tune-k` or `--k`. |
 | `--history-seconds`, `--post-seconds`, `--max-post-seconds`, `--memory-mib`, `--disk-reserve-gib` | Clip duration and safety limits for full mode. |
 | `--fallback-fps <fps>` | Nominal frame rate when a file stores neither timestamps nor a frame rate (default: `30`). |
 | `--no-lunar-solve` | Skip offline NASA lunar plate solving on flash worksheets in full mode. |
 | `-q`, `--quiet`, `--json` | Reduce console progress or print `batch_summary.json` directly to `stdout`. |
 
-### Auto-tune `K` and `needs_manual_k`
+### How auto-tune chooses K
 
-With stabilization enabled, the K comparisons use the same shifts as detection. If the detector reference resets during the measurement, run the tune again. After choosing K, the CLI starts its detection pass from the beginning of the recording.
+Auto-tune looks for a K just above the noise, as **Measure noise level** does in the window ([Setting K close to the noise](#setting-k-close-to-the-noise)):
+
+1. It plays the start of the recording and learns the background, with the same stabilization, mask and brightness limit as the scan.
+2. For 20 seconds it notes on every frame how high the noise reaches, for patches of 4 to 8 pixels and for your minimum patch.
+3. From most of the frames it works out how high the noise reaches. Flashes, satellites and birds hardly change this, so a recording with many events works too.
+4. It adds 1.0 for safety, because moving air makes short bursts. The result is never below K 3.5.
+5. The scan then starts from the beginning of the recording.
+
+**When the noise cannot be measured,** for example because fewer than 100 frames are left after learning, SeleneWatch scans the recording with the `K` you set. The report says so. The `tune` command and `--tune-from` report an error instead, because there the measurement is all you asked for.
+
+A learning period longer than the recording leaves nothing to scan. Use `--no-warmup` for short clips when you want to check their first frames.
+
+**Changed since version 2026.12-03.** Earlier versions tried a few values of K and took the first one without any trigger. A recording with many flashes then got a K far too high, or was not scanned at all and marked `needs_manual_k`. That result, its exit code `3`, `--auto-tune-max-k` and `--short-recording-fallback` no longer exist. Remove them from your scripts.
+
+### Frames with limited patch search
 
 **Limited patch search** means that too many pixels changed to check every small patch. SeleneWatch still checks quieter areas where possible. It ignores partial shapes that touch an omitted patch. The batch report counts these frames under **Frames with limited patch search** (`limited_frames` in JSON and CSV). Check that count even when there were no candidates. A quiet result on those frames can miss events in the busiest areas.
-
-When `--auto-tune-k` cannot find a quiet `K` (for example, every tested `K` triggered, too many pixels exceeded `K`, or the recording was shorter than the requested `--auto-tune-seconds` span), `SeleneWatchCli` does **not** guess a value. It marks that recording `needs_manual_k`, lists the tested `K` counts and reason in the batch report, skips detection for that file, and moves on to the rest of the batch. You can then inspect the tested counts and re-run that file with `--k <value>` or open it in the main window.
-
-The optional `--short-recording-fallback` uses the K you selected when the file is too short to supply the minimum measurement even before background learning. A recording long enough in principle can still need manual K if background learning takes too much of its length or all tested values fire. On clips shorter than the learning period, a fixed-K scan can spend the entire clip learning. Use `--no-warmup` deliberately for short test clips when you want to inspect their early frames.
 
 ### Batch outputs and exit codes
 
@@ -1793,13 +1824,13 @@ The optional `--short-recording-fallback` uses the K you selected when the file 
 
 In `--output`, the scanner replaces `batch_summary.json` after each recording. It writes the HTML and CSV reports at the end of the batch. Run with `--resume` to continue an interrupted batch or rebuild missing batch reports, even when all recordings are complete. Resume checks each input's path, size and modification time. It keeps the original `--tune-once` or `--tune-from` calibration. If the calibration recording changes or the checkpoint comes from an older CLI without this resume information, use a new output directory.
 
-- `batch_report.html` is the top-level report for the batch. It gives overall counts, footage scanned, effective settings, a **Recordings Needing Manual K** table, then one section per recording with its result, measurements, auto-tune rows, direct **Open in SeleneWatch** (for SER), **Open SER** / **Open AVI** and **Show in folder** links (opening in the viewer, SER Player or Explorer through SeleneWatch), and, when one was saved, **Open evidence report**. In full mode the recording's event cards are on this page, as in the nightly report, each with **Event details ↗** to its event page; in scan-only mode its candidate rows are shown there. Every link to a file opens in a new tab.
-- `recording-reports/*.html` is a compact recording-details page linked from the batch report in a new tab: the recording's result, format, file details, direct source links and auto-tune rows. Findings and candidates stay on `batch_report.html`.
+- `batch_report.html` is the top-level report for the batch. It gives overall counts, footage scanned, effective settings, then one section per recording with its result, measurements, measured noise, direct **Open in SeleneWatch** (for SER), **Open SER** / **Open AVI** and **Show in folder** links (opening in the viewer, SER Player or Explorer through SeleneWatch), and, when one was saved, **Open evidence report**. In full mode the recording's event cards are on this page, as in the nightly report, each with **Event details ↗** to its event page; in scan-only mode its candidate rows are shown there. Every link to a file opens in a new tab.
+- `recording-reports/*.html` is a compact recording-details page linked from the batch report in a new tab: the recording's result, format, file details, direct source links and measured noise. Findings and candidates stay on `batch_report.html`.
 - In full mode each recording's watch folder also holds `events/`, one page per event, and `thumbs/`, the display copies for its cards and pages (both derived; the originals stay in `clips/`).
 - `batch-inputs.json` records the selected files when you start a batch in the desktop app (and `batch-k-from.json` records reused `K` values when enabled). Keep them with the JSON checkpoint to resume from the window.
-- `batch_summary.csv` — one row per recording (status, frames, span, `K`, candidate count, clips saved, report link, notes/errors).
+- `batch_summary.csv` — one row per recording (status, frames, span, `K`, candidate count, clips saved, report link, notes/errors, minimum patch, noise level).
 - `batch_candidates.csv` — one row per detected candidate (recording, onset/trigger frame index, UTC time, rise/fall kind, pixels, peak sigma, coordinates and bounding box).
-- `batch_summary.json` — machine-readable record with software version, effective settings, auto-tune rows, and all candidates.
+- `batch_summary.json` — machine-readable record with software version, effective settings, measured noise levels, and all candidates.
 
 Exit codes for scripts:
 
@@ -1808,5 +1839,4 @@ Exit codes for scripts:
 | `0` | Completed cleanly (every recording `ok` or resumed). |
 | `1` | A recording could not be read or processed, a clip was refused by the disk reserve or failed to save, a report could not be written, or the batch could not resume. A failed export keeps the candidates and any clips already saved. |
 | `2` | Invalid command-line arguments or incompatible watch options. |
-| `3` | Completed without file errors, but one or more recordings were marked `needs_manual_k`. |
 | `4` | Stopped between recordings and saved the batch so far. |

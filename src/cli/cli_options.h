@@ -80,14 +80,13 @@ struct CliOptions
     std::optional<int> diskReserveGiB;
     std::optional<bool> clipVideo; // Feature-106: event.ser in each clip folder.
 
-    // Opt-in K auto-tuning controls (AutoTuneWatch + chooseK).
+    // Opt-in: K, and for flashes the minimum patch, from each recording's noise level (Feature-109).
     bool autoTuneK{false};
-    bool shortRecordingFallback{false};
+    bool autoTunePatch{false};
     double autoTuneSeconds{20.0};
-    std::optional<double> autoTuneMaxK;
     bool tuneOnce{false};
     QString tuneFromPath;
-    QString kFromPath; // Optional previous batch_summary.json supplying per-recording K values.
+    QString kFromPath; // Optional previous batch_summary.json supplying each recording's measured settings.
 };
 
 // File facts recorded with a result so a replacement at the same path is scanned again.

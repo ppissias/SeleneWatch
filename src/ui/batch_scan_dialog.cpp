@@ -228,10 +228,10 @@ QWidget* BatchScanDialog::recordingPage()
     selectCandidates_ = new QPushButton("With candidates");
     selectCandidates_->setObjectName("batchSelectCandidates");
     selectCandidates_->setToolTip("Select only recordings that had at least one candidate in the last scan.");
-    selectAttention_ = new QPushButton("Needs manual K / errors");
-    selectAttention_->setObjectName("batchSelectAttention");
-    selectAttention_->setToolTip("Select only recordings that needed manual K or failed in the last scan.");
-    for (auto* button : {selectAll_, selectNone_, selectCandidates_, selectAttention_})
+    selectErrors_ = new QPushButton("Errors");
+    selectErrors_->setObjectName("batchSelectErrors");
+    selectErrors_->setToolTip("Select only recordings that failed in the last scan.");
+    for (auto* button : {selectAll_, selectNone_, selectCandidates_, selectErrors_})
     {
         button->setAutoDefault(false);
         selectionRow->addWidget(button);
@@ -244,7 +244,7 @@ QWidget* BatchScanDialog::recordingPage()
     connect(selectAll_, &QPushButton::clicked, this, [this] { selectPreset(SelectionPreset::All); });
     connect(selectNone_, &QPushButton::clicked, this, [this] { selectPreset(SelectionPreset::None); });
     connect(selectCandidates_, &QPushButton::clicked, this, [this] { selectPreset(SelectionPreset::WithCandidates); });
-    connect(selectAttention_, &QPushButton::clicked, this, [this] { selectPreset(SelectionPreset::NeedsAttention); });
+    connect(selectErrors_, &QPushButton::clicked, this, [this] { selectPreset(SelectionPreset::Errors); });
 
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getExistingDirectory(this, "Choose recording root directory", pathText(root_));
@@ -277,22 +277,21 @@ QWidget* BatchScanDialog::detectionPage()
     form->addRow("Watch", watch_);
     k_ = number(form, "Sensitivity K", 0.01, 1000000);
     tune_ = option(form, "Auto-tune K for each recording");
-    tune_->setToolTip("Use the sensitivity as the centre of the tuning search. After tuning, the scan starts from the first frame.");
+    tune_->setObjectName("batchAutoTuneK");
+    tune_->setToolTip("Measure how high the noise of each recording reaches, and scan it with a K just above that. Flashes, "
+        "satellites and planes in the recording do not raise it. The sensitivity above is used only when the noise cannot be "
+        "measured, for example in a very short recording.");
+    tunePatch_ = option(form, "Also choose the minimum patch", true);
+    tunePatch_->setObjectName("batchAutoTunePatch");
+    tunePatch_->setToolTip("Choose the minimum patch (4 to 8 px) with which the faintest flash can trigger, for the noise measured "
+        "and the width of a point of light set below. Off keeps the minimum patch you set.");
     tuneSeconds_ = number(form, "Tuning window (s)", 0.1, 3600, 1);
-    tuneSeconds_->setValue(15);
-    tuneSeconds_->setToolTip("How long a quiet span auto-tune measures after background learning. A recording too "
-        "short for it is marked Needs manual K, unless the option below applies.");
-    capK_ = option(form, "Allow further rounds up to a K ceiling");
-    capK_->setToolTip("Off: auto-tune runs one round. On: no tested K exceeds the ceiling, and "
-        "when the first round finds no quiet K, further rounds test higher values up to it.");
-    maxK_ = number(form, "K ceiling", 0.01, 1000000);
-    maxK_->setToolTip("The highest K auto-tune may test or choose.");
-    maxK_->setValue(20);
-    fallbackK_ = option(form, "Use configured K for recordings too short to auto-tune");
-    fallbackK_->setToolTip("Applies when the whole file is shorter than 80% of the tuning window. Background learning stays as set below.");
+    tuneSeconds_->setValue(20);
+    tuneSeconds_->setToolTip("How long the noise is measured after background learning. A shorter recording is measured to its "
+        "end; 100 frames are needed.");
     reuseK_ = option(form, "Reuse each recording's K from the last scan");
     reuseK_->setObjectName("batchReuseLastK");
-    reuseK_->setToolTip("Skip auto-tuning recordings that already received a K in an earlier scan of this watch. Other selected recordings still use the settings above.");
+    reuseK_->setToolTip("Scan recordings with the K, and the measured minimum patch, of an earlier scan of this watch, without measuring them again. Other selected recordings still use the settings above.");
     minPixels_ = integer(form, "Minimum patch pixels", 1, std::numeric_limits<int>::max());
     maxPixels_ = integer(form, "Maximum patch pixels", 1, std::numeric_limits<int>::max());
     box_ = number(form, "Maximum box / patch ratio", 1, 1000000);
@@ -343,7 +342,7 @@ QWidget* BatchScanDialog::detectionPage()
     pointWidth_->setSpecialValueText("Not known");
     pointWidth_->setToolTip("How wide a flash or a star is in these recordings, at half its height. The search for faint flashes "
         "leaves out spots that are much sharper, as sensor hits. Without a width it assumes 5.5 px, "
-        "and can leave out real flashes of a sharper picture. The evidence report uses it too.");
+        "and can leave out real flashes of a sharper picture. The choice of the minimum patch and the evidence report use it too.");
     auto* maskRow = new QHBoxLayout;
     mask_ = new QLineEdit;
     mask_->setObjectName("batchMask");
@@ -366,7 +365,7 @@ QWidget* BatchScanDialog::detectionPage()
     });
     connect(watch_, &QComboBox::currentIndexChanged, this, &BatchScanDialog::applyWatchDefaults);
     connect(tune_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
-    connect(capK_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
+    connect(tunePatch_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
     connect(reuseK_, &QCheckBox::toggled, this, &BatchScanDialog::updateControls);
     return scroll;
 }
@@ -490,10 +489,10 @@ void BatchScanDialog::applyWatchDefaults()
     };
     explain(k_, flashes
         ? "Sensitivity K: a pixel fires when it rises K times its own noise above the learned background. Lower is more "
-          "sensitive and gives more false triggers. With auto-tune, the centre of the tuning search."
+          "sensitive and gives more false triggers. Auto-tune replaces it with a K measured on each recording."
         : "Sensitivity K: a pixel fires when it falls K times its own noise below the learned background. On sunlit "
           "terrain K 12 or more keeps seeing from triggering. Lower is more sensitive and gives more false triggers. "
-          "With auto-tune, the centre of the tuning search.");
+          "Auto-tune replaces it with a K measured on each recording.");
     explain(minPixels_, flashes
         ? "The fewest connected firing pixels that count as an event. Raise it to ignore single hot pixels and noise."
         : "The fewest connected darkened pixels that count as a shadow. Raise it to ignore noise and small seeing ripples.");
@@ -512,6 +511,7 @@ void BatchScanDialog::applyWatchDefaults()
           "then be missed."
         : "Trigger on a single passing frame. Off requires two consecutive passing frames; a shadow seen on one frame "
           "only can then be missed.");
+    settingsForm_->setRowVisible(tunePatch_, flashes);
     settingsForm_->setRowVisible(enhanced_, flashes);
     settingsForm_->setRowVisible(enhancedShadows_, !flashes);
     settingsForm_->setRowVisible(flashScore_, flashes);
@@ -529,7 +529,7 @@ void BatchScanDialog::updateControls()
     const bool idle = job_ == Job::Idle;
     int readableCount = 0;
     int candidateCount = 0;
-    int attentionCount = 0;
+    int errorCount = 0;
     for (int i = 0; i < recordings_->topLevelItemCount(); ++i)
     {
         const auto* folder = recordings_->topLevelItem(i);
@@ -540,8 +540,7 @@ void BatchScanDialog::updateControls()
             ++readableCount;
             if (item->data(0, kCandidatesRole).toInt() > 0) ++candidateCount;
             const QString lastStatus = item->data(0, kStatusRole).toString();
-            if (lastStatus == QStringLiteral("needs_manual_k") || lastStatus == QStringLiteral("error"))
-                ++attentionCount;
+            if (lastStatus == QStringLiteral("error")) ++errorCount;
         }
     }
     const auto count = selectedRecordings().size();
@@ -550,13 +549,11 @@ void BatchScanDialog::updateControls()
     selectAll_->setEnabled(idle && readableCount > 0);
     selectNone_->setEnabled(idle && readableCount > 0);
     selectCandidates_->setEnabled(idle && candidateCount > 0);
-    selectAttention_->setEnabled(idle && attentionCount > 0);
+    selectErrors_->setEnabled(idle && errorCount > 0);
     start_->setEnabled(idle && !inspectedRoot_.isEmpty() && pathText(root_) == inspectedRoot_ && count > 0);
     stop_->setEnabled(job_ == Job::Scan && !stopRequested_);
     tuneSeconds_->setEnabled(tune_->isChecked());
-    capK_->setEnabled(tune_->isChecked());
-    fallbackK_->setEnabled(tune_->isChecked());
-    maxK_->setEnabled(tune_->isChecked() && capK_->isChecked());
+    tunePatch_->setEnabled(tune_->isChecked());
     const bool canReuseK = !measuredKs_.isEmpty() && measuredKWatch_ == watch_->currentIndex();
     if (!canReuseK && reuseK_->isChecked())
     {
@@ -568,7 +565,7 @@ void BatchScanDialog::updateControls()
     reserve_->setEnabled(saveClips_->isChecked());
     clipVideo_->setEnabled(saveClips_->isChecked());
     faintSearch_->setEnabled(saveClips_->isChecked());
-    pointWidth_->setEnabled(saveClips_->isChecked());
+    pointWidth_->setEnabled(saveClips_->isChecked() || (tune_->isChecked() && tunePatch_->isChecked()));
     lunarSolve_->setEnabled(saveClips_->isChecked() && watch_->currentIndex() == 0);
 }
 
@@ -670,12 +667,9 @@ void BatchScanDialog::selectPreset(SelectionPreset preset)
             case SelectionPreset::WithCandidates:
                 check = item->data(0, kCandidatesRole).toInt() > 0;
                 break;
-            case SelectionPreset::NeedsAttention:
-            {
-                const QString lastStatus = item->data(0, kStatusRole).toString();
-                check = lastStatus == QStringLiteral("needs_manual_k") || lastStatus == QStringLiteral("error");
+            case SelectionPreset::Errors:
+                check = item->data(0, kStatusRole).toString() == QStringLiteral("error");
                 break;
-            }
             }
             item->setCheckState(0, check ? Qt::Checked : Qt::Unchecked);
         }
@@ -726,6 +720,7 @@ void BatchScanDialog::applyBatchSummary(const QString& summaryPath)
                 if (row.usedK > 0.0)
                     parts << QString("K=%1%2").arg(QString::number(row.usedK, 'g', 6),
                         row.reusedK ? QStringLiteral(" (reused)") : QString());
+                if (row.tunedMinPixels > 0) parts << QString("patch %1 px").arg(row.tunedMinPixels);
                 statusText = parts.join(QStringLiteral(" · "));
                 tip = row.autoTuneNote.isEmpty() ? statusText : row.autoTuneNote;
                 if (row.usedK > 0.0)
@@ -734,13 +729,9 @@ void BatchScanDialog::applyBatchSummary(const QString& summaryPath)
                         row.inputPath.isEmpty() ? path : row.inputPath,
                         row.identity,
                         row.usedK,
+                        row.tunedMinPixels,
                     });
                 }
-            }
-            else if (row.status == QStringLiteral("needs_manual_k"))
-            {
-                statusText = QStringLiteral("Needs manual K");
-                tip = row.autoTuneNote;
             }
             else
             {
@@ -795,8 +786,7 @@ QStringList BatchScanDialog::detectionArguments() const
     if (tune_->isChecked())
     {
         args << "--auto-tune-k" << "--auto-tune-seconds" << QString::number(tuneSeconds_->value());
-        if (capK_->isChecked()) args << "--auto-tune-max-k" << QString::number(maxK_->value());
-        if (fallbackK_->isChecked()) args << "--short-recording-fallback";
+        if (flashes && tunePatch_->isChecked()) args << "--auto-tune-patch";
     }
     if (saveClips_->isChecked())
     {
@@ -805,9 +795,10 @@ QStringList BatchScanDialog::detectionArguments() const
         if (!flashes || !lunarSolve_->isChecked()) args << "--no-lunar-solve";
         if (!clipVideo_->isChecked()) args << "--no-clip-video";
         if (flashes && faintSearch_->isChecked()) args << "--faint-search";
-        if (flashes && pointWidth_->value() > 0) args << "--point-width" << QString::number(std::max(1.0, pointWidth_->value()));
     }
     else args << "--scan-only";
+    if (flashes && pointWidth_->value() > 0 && pointWidth_->isEnabled())
+        args << "--point-width" << QString::number(std::max(1.0, pointWidth_->value()));
     return args;
 }
 

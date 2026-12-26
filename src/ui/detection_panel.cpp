@@ -205,27 +205,54 @@ DetectionSummary widestFallSummary()
 }
 }
 
+// The fine bar reaches this far to each side of K. One of its steps is 0.1.
+constexpr double kFineReach = 2;
+constexpr int kFineStep = static_cast<int>(1000 * 0.1 / (2 * kFineReach));
+
 // Logarithmic travel keeps small thresholds easy to place while a spin box
-// provides exact values. Green marks now; amber holds the recent maximum.
+// provides exact values. Green marks now; amber holds the recent maximum. The
+// shaded part is where the noise reaches (Feature-109). The fine bar has even
+// travel over a short range that can move.
 class MeterSlider : public QSlider
 {
 public:
-    MeterSlider(double lower, double upper, QWidget* parent)
-        : QSlider(Qt::Horizontal, parent), lower_(lower), upper_(upper)
+    enum class Travel { Logarithmic, Even };
+    MeterSlider(double lower, double upper, QWidget* parent, Travel travel = Travel::Logarithmic)
+        : QSlider(Qt::Horizontal, parent), lower_(lower), upper_(upper), travel_(travel)
     {
         setRange(0, 1000);
         setMinimumHeight(30);
     }
+    void setBounds(double lower, double upper)
+    {
+        lower_ = lower;
+        upper_ = upper;
+        showMarks();
+    }
+    double lower() const { return lower_; }
+    double upper() const { return upper_; }
     int position(double value) const
     {
-        return static_cast<int>(std::round(1000 * std::log(std::clamp(value, lower_, upper_) / lower_)
-            / std::log(upper_ / lower_)));
+        value = std::clamp(value, lower_, upper_);
+        const double share = travel_ == Travel::Even ? (value - lower_) / (upper_ - lower_)
+            : std::log(value / lower_) / std::log(upper_ / lower_);
+        return static_cast<int>(std::round(1000 * share));
     }
-    double number(int position) const { return lower_ * std::pow(upper_ / lower_, position / 1000.0); }
+    double number(int position) const
+    {
+        const double share = position / 1000.0;
+        return travel_ == Travel::Even ? lower_ + (upper_ - lower_) * share : lower_ * std::pow(upper_ / lower_, share);
+    }
     void markers(double now, double high = 0)
     {
-        now_ = now > 0 ? position(now) : -1;
-        high_ = high > 0 ? position(high) : -1;
+        nowValue_ = now;
+        highValue_ = high;
+        showMarks();
+    }
+    // Zero shades nothing.
+    void setNoise(double level)
+    {
+        noise_ = level;
         update();
     }
 protected:
@@ -235,6 +262,17 @@ protected:
         QPainter painter(this);
         const auto x = [this](int value) { return 8 + value * (width() - 16) / 1000; };
         const bool nightRed = currentUiTheme() == UiTheme::NightRed;
+        if (noise_ > lower_)
+        {
+            const QColor shade = nightRed ? QColor(160, 40, 40) : QColor(125, 135, 150);
+            const QRect reach(QPoint(8, height() / 2 - 7), QPoint(x(position(noise_)), height() / 2 + 7));
+            painter.fillRect(reach, QColor(shade.red(), shade.green(), shade.blue(), 90));
+            if (noise_ < upper_)
+            {
+                painter.setPen(QPen(shade, 2));
+                painter.drawLine(reach.right(), reach.top(), reach.right(), reach.bottom());
+            }
+        }
         if (now_ >= 0)
         {
             painter.setPen(QPen(nightRed ? QColor("#e04444") : QColor("#008b83"), 2));
@@ -249,7 +287,20 @@ protected:
         }
     }
 private:
+    // A value outside a short range has no mark on it.
+    void showMarks()
+    {
+        const auto mark = [this](double value) {
+            const bool outside = travel_ == Travel::Even && (value < lower_ || value > upper_);
+            return value > 0 && !outside ? position(value) : -1;
+        };
+        now_ = mark(nowValue_);
+        high_ = mark(highValue_);
+        update();
+    }
     double lower_, upper_;
+    Travel travel_;
+    double nowValue_{0}, highValue_{0}, noise_{0};
     int now_{-1}, high_{-1};
 };
 
@@ -710,6 +761,29 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     maximum_ = new QSpinBox(content); maximum_->setObjectName("detectionMaxPixels");
     for (auto* spin : {minimum_, maximum_}) { spin->setRange(1, 1'000'000); spin->setSuffix(" px"); }
     sigmaSlider_ = new MeterSlider(0.1, 1000, essentialGrid); sigmaSlider_->setObjectName("sigmaSlider");
+    // Feature-109: the fine bar, with the K at its ends beside it.
+    sigmaFine_ = new MeterSlider(4, 8, essentialGrid, MeterSlider::Travel::Even);
+    sigmaFine_->setObjectName("sigmaFineSlider");
+    sigmaFine_->setSingleStep(kFineStep);
+    sigmaFine_->setPageStep(5 * kFineStep);
+    fineLower_ = new QLabel(essentialGrid);
+    fineUpper_ = new QLabel(essentialGrid);
+    auto* fineRow = new QHBoxLayout;
+    fineRow->addWidget(fineLower_);
+    fineRow->addWidget(sigmaFine_, 1);
+    fineRow->addWidget(fineUpper_);
+    measureNoise_ = new QPushButton("Measure noise level", essentialGrid);
+    measureNoise_->setObjectName("measureNoise");
+    useNoise_ = new QPushButton(essentialGrid);
+    useNoise_->setObjectName("useNoiseSettings");
+    useNoise_->setToolTip("Sets these values. K then stays just above the noise that was measured.");
+    auto* noiseRow = new QHBoxLayout;
+    noiseRow->addWidget(measureNoise_);
+    noiseRow->addWidget(useNoise_);
+    noiseRow->addStretch(1);
+    noiseReading_ = new QLabel(essentialGrid);
+    noiseReading_->setObjectName("noiseReading");
+    noiseReading_->setWordWrap(true);
     minSlider_ = new MeterSlider(1, 1'000'000, essentialGrid); minSlider_->setObjectName("minimumSlider");
     minSlider_->setToolTip("Minimum patch. The marks show the current and recent largest patch.");
     maxSlider_ = new MeterSlider(1, 1'000'000, content); maxSlider_->setObjectName("maximumSlider");
@@ -747,30 +821,33 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     history_ = new PeakHistory(essentialGrid); history_->setObjectName("peakHistory");
     layout->addWidget(named("Sensitivity K", sigma_, essentialGrid), 0, 0); layout->addWidget(sigma_, 0, 1);
     layout->addWidget(sigmaSlider_, 1, 0, 1, 2);
-    layout->addWidget(sigmaReading_, 2, 0, 1, 2);
-    layout->addWidget(history_, 3, 0, 1, 2);
-    layout->addWidget(named("Minimum patch", minimum_, essentialGrid), 4, 0); layout->addWidget(minimum_, 4, 1);
-    layout->addWidget(minSlider_, 5, 0, 1, 2);
+    layout->addLayout(fineRow, 2, 0, 1, 2);
+    layout->addWidget(sigmaReading_, 3, 0, 1, 2);
+    layout->addWidget(history_, 4, 0, 1, 2);
+    layout->addLayout(noiseRow, 5, 0, 1, 2);
+    layout->addWidget(noiseReading_, 6, 0, 1, 2);
+    layout->addWidget(named("Minimum patch", minimum_, essentialGrid), 7, 0); layout->addWidget(minimum_, 7, 1);
+    layout->addWidget(minSlider_, 8, 0, 1, 2);
     oneFrame_ = new QCheckBox("Allow a one-frame trigger", essentialGrid); oneFrame_->setObjectName("oneFrameTrigger");
-    layout->addWidget(oneFrame_, 6, 0, 1, 2);
+    layout->addWidget(oneFrame_, 9, 0, 1, 2);
     stabilize_ = new QCheckBox("Stabilize detection against drift/shake", essentialGrid);
     stabilize_->setObjectName("stabilizeDetection");
     stabilize_->setToolTip("Aligns each frame to sub-pixel precision inside the detector before checking for flashes or "
         "shadows (raw saved SER frames stay untouched). Uses your active Feature Lock box if set, otherwise tracks the "
         "disk centroid or an automatic crater patch. Falls back cleanly to unstabilized detection if lock is lost. "
         "Adds ~1.5–2 ms/frame at 1280×960 (~7 ms/frame at 2128×2128).");
-    layout->addWidget(stabilize_, 7, 0, 1, 2);
+    layout->addWidget(stabilize_, 10, 0, 1, 2);
     compensateStarDrift_ = new QCheckBox("Compensate for star drift", essentialGrid);
     compensateStarDrift_->setObjectName("compensateStarDrift");
     compensateStarDrift_->setToolTip("Follow the common movement of several stars before looking for events. "
         "The horizon mask stays in place. If tracking is lost, ordinary sky detection resumes.");
-    layout->addWidget(compensateStarDrift_, 7, 0, 1, 2);
+    layout->addWidget(compensateStarDrift_, 10, 0, 1, 2);
     stabilizeStatus_ = new QLabel(essentialGrid);
     stabilizeStatus_->setObjectName("stabilizeStatus");
     stabilizeStatus_->setWordWrap(true);
     stabilizeStatus_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     stabilizeStatus_->hide();
-    layout->addWidget(stabilizeStatus_, 8, 0, 1, 2);
+    layout->addWidget(stabilizeStatus_, 11, 0, 1, 2);
 
     overlay_ = new QComboBox(essentialGrid);
     overlay_->setObjectName("detectionOverlay");
@@ -778,39 +855,39 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     overlay_->addItem("Sigma map", static_cast<int>(DetectionOverlay::Sigma));
     overlay_->addItem("Noise map", static_cast<int>(DetectionOverlay::Noise));
     overlay_->addItem("Excluded mask", static_cast<int>(DetectionOverlay::Mask));
-    layout->addWidget(named("Preview overlay", overlay_, essentialGrid), 11, 0);
-    layout->addWidget(overlay_, 11, 1);
+    layout->addWidget(named("Preview overlay", overlay_, essentialGrid), 14, 0);
+    layout->addWidget(overlay_, 14, 1);
     overlayLegend_ = new OverlayLegendBar(essentialGrid);
     overlayLegend_->setObjectName("detectionOverlayLegend");
-    layout->addWidget(overlayLegend_, 12, 0, 1, 2);
+    layout->addWidget(overlayLegend_, 15, 0, 1, 2);
     mapScale_ = new ReadoutLabel({noiseScaleText(9999.99), kOverlaySkipped,
         "Red hatch: brighter than 100% (100.0% excluded). Clear: watched (100.0%). Display only."}, essentialGrid);
     mapScale_->setText("Overlays affect the display only.");
-    layout->addWidget(mapScale_, 13, 0, 1, 2);
+    layout->addWidget(mapScale_, 16, 0, 1, 2);
     filterLunarArtifacts_ = new QCheckBox("Filter out lunar edge artifacts", essentialGrid);
     filterLunarArtifacts_->setObjectName("filterLunarArtifacts");
     filterLunarArtifacts_->setToolTip("Drop dark patches at the edge of the stabilized view, or that the moving lunar limb or ground "
         "moved by the seeing explains, before they can trigger a clip. Turn this off to save and label them for review.");
-    layout->addWidget(filterLunarArtifacts_, 14, 0, 1, 2);
+    layout->addWidget(filterLunarArtifacts_, 17, 0, 1, 2);
 
     enhancedShadows_ = new QCheckBox("Enhanced shadow detection (experimental)", essentialGrid);
-    layout->addWidget(enhancedShadows_, 9, 0, 1, 2);
+    layout->addWidget(enhancedShadows_, 12, 0, 1, 2);
     enhancedFlashes_ = new QCheckBox("Enhanced flash detection (experimental)", essentialGrid);
     enhancedFlashes_->setObjectName("enhancedFlashes");
     enhancedFlashes_->setToolTip("Also check small patches with a pixel above K for a round flash. "
         "May add false triggers and processing time. Raw Bayer frames use standard detection only.");
-    layout->addWidget(enhancedFlashes_, 9, 0, 1, 2);
+    layout->addWidget(enhancedFlashes_, 12, 0, 1, 2);
     faintSearch_ = new QCheckBox("List possible faint flashes in the report (experimental)", essentialGrid);
     faintSearch_->setObjectName("faintSearch");
     faintSearch_->setToolTip("While Monitoring, also search the whole picture for spots too faint for the detection above, "
         "and list them in the nightly report. They are not sent to a group. Most of them will be noise. "
         "For mono cameras. Set before Monitoring starts.");
-    layout->addWidget(faintSearch_, 15, 0, 1, 2);
+    layout->addWidget(faintSearch_, 18, 0, 1, 2);
     faintClips_ = new QCheckBox("Also save a clip of each (experimental)", essentialGrid);
     faintClips_->setObjectName("faintClips");
     faintClips_->setToolTip(QString("Also save a clip of the whole picture for each possible faint flash, at most %1 in one watch. "
         "A clip can take several hundred MB. Set before Monitoring starts.").arg(FaintFlashWatch::kMostClips));
-    layout->addWidget(faintClips_, 16, 0, 1, 2);
+    layout->addWidget(faintClips_, 19, 0, 1, 2);
     for (QCheckBox* box : {faintSearch_, faintClips_})
         connect(box, &QCheckBox::toggled, this, [this] {
             updateFaintSearch();
@@ -824,8 +901,8 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     flashScore_->setToolTip("Minimum fit score for enhanced flashes. Lower scores accept fainter spots "
         "and may add false triggers. K still applies to the brightest pixel.");
     flashScoreLabel_ = named("Minimum flash score", flashScore_, essentialGrid);
-    layout->addWidget(flashScoreLabel_, 10, 0);
-    layout->addWidget(flashScore_, 10, 1);
+    layout->addWidget(flashScoreLabel_, 13, 0);
+    layout->addWidget(flashScore_, 13, 1);
 
     // Collapsible Advanced detection section (persists open/closed state).
     advancedSection_ = new CollapsibleSection("Advanced detection", "ui/sections/detectionAdvanced", false, content);
@@ -975,6 +1052,22 @@ DetectionPanel::DetectionPanel(QWidget* parent) : QWidget(parent)
     connect(stabilize_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(filterLunarArtifacts_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
     connect(compensateStarDrift_, &QCheckBox::toggled, this, [this] { controlsChanged(); });
+    connect(sigmaFine_, &QSlider::valueChanged, this, [this](int p) { if (!updating_) sigma_->setValue(sigmaFine_->number(p)); });
+    connect(sigmaFine_, &QSlider::sliderReleased, this, [this] { showFineRange(); });
+    connect(measureNoise_, &QPushButton::clicked, this, [this] {
+        if (measuringNoise_) emit noiseMeasurementCancelled();
+        else emit noiseMeasurementRequested();
+    });
+    connect(useNoise_, &QPushButton::clicked, this, [this] {
+        const auto suggested = noiseSuggestion();
+        if (!suggested) return;
+        DetectionSettings changed = settings();
+        changed.sigma = suggested->sigma;
+        changed.minPixels = suggested->minPixels;
+        setSettings(changed);
+        settingsEdited();
+        emit noiseSettingsUsed(*suggested);
+    });
     connect(sigmaSlider_, &QSlider::valueChanged, this, [this](int p) { if (!updating_) sigma_->setValue(sigmaSlider_->number(p)); });
     connect(minSlider_, &QSlider::valueChanged, this, [this](int p) { if (!updating_) minimum_->setValue(static_cast<int>(std::round(minSlider_->number(p)))); });
     connect(maxSlider_, &QSlider::valueChanged, this, [this](int p) { if (!updating_) maximum_->setValue(static_cast<int>(std::round(maxSlider_->number(p)))); });
@@ -1040,6 +1133,12 @@ void DetectionPanel::showWatchedChange()
         "be found, add a marked test signal (<b>View &rarr; Testing tools</b>).").arg(falls ? "shadow" : "flash");
     sigmaSlider_->setToolTip(QString("Sensitivity K. The teal mark is the strongest %1 of any pixel in this frame, in units "
         "of that pixel's noise. The amber mark is the strongest of the last seconds. ").arg(falls ? "fall" : "rise") + onePixel);
+    sigmaFine_->setToolTip("Fine adjustment of K in steps of 0.1, over a short range around it. The numbers are the K at its ends. "
+        "The shaded part is where the noise reaches, once you have measured it. Keep K about 1 above that.");
+    measureNoise_->setToolTip(QString("Measures for about 20 seconds how high the noise reaches, in Preview. Single %1 in that time do not "
+        "change the result. Then it offers a K just above the noise%2. Measure again when the exposure, the gain or the seeing changes.")
+        .arg(falls ? "shadows" : watchTarget(watch_) == Target::Sky ? "meteors or aircraft" : "flashes or satellites",
+            watch_ == Watch::MoonFlashes ? " and the minimum patch for the faintest flash" : ""));
     history_->setToolTip(QString("The strongest %1 of any pixel in each frame of the last 10 seconds, in units of that pixel's "
         "noise. The dashed line is K. ").arg(falls ? "fall" : "rise") + onePixel);
     minimum_->setToolTip(falls
@@ -1358,6 +1457,7 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     referenceTime_->setValue(settings.referenceTimeConstantSeconds);
     minimumNoise_->setValue(settings.minNoiseAdu);
     sigmaSlider_->setValue(sigmaSlider_->position(sigma_->value()));
+    showFineRange();
     minSlider_->setValue(minSlider_->position(minimum_->value()));
     maxSlider_->setValue(maxSlider_->position(maximum_->value()));
     compactnessSlider_->setValue(compactnessSlider_->position(compactness_->value()));
@@ -1365,6 +1465,7 @@ void DetectionPanel::setSettings(const DetectionSettings& given)
     noiseSlider_->setValue(noiseSlider_->position(minimumNoise_->value()));
     updating_ = false;
     updateExcludedMaskAvailability();
+    showNoise();
 }
 
 void DetectionPanel::controlsChanged(bool maximumChanged)
@@ -1379,6 +1480,12 @@ void DetectionPanel::controlsChanged(bool maximumChanged)
         else maximum_->setValue(minimum_->value());
     }
     setSettings(settings());
+    settingsEdited();
+}
+
+// The observer changed something: the settings are no longer those of the chosen profile.
+void DetectionPanel::settingsEdited()
+{
     if (profileCombo_->currentIndex() != 0)
     {
         const QSignalBlocker blocked(profileCombo_);
@@ -1528,6 +1635,78 @@ DetectionOverlay DetectionPanel::overlay() const
 }
 QImage DetectionPanel::overlayImage() const { return overlayImage_; }
 
+// The range stays where it is while K moves inside it, and follows when K
+// leaves it or was put at its end.
+void DetectionPanel::showFineRange()
+{
+    const double k = sigma_->value(), margin = kFineReach / 10;
+    if (!sigmaFine_->isSliderDown() && (k < sigmaFine_->lower() + margin || k > sigmaFine_->upper() - margin))
+    {
+        const double lower = std::max(sigma_->minimum(), k - kFineReach);
+        sigmaFine_->setBounds(lower, lower + 2 * kFineReach);
+    }
+    fineLower_->setText(QString::number(sigmaFine_->lower(), 'f', 1));
+    fineUpper_->setText(QString::number(sigmaFine_->upper(), 'f', 1));
+    const QSignalBlocker blocked(sigmaFine_);
+    sigmaFine_->setValue(sigmaFine_->position(k));
+}
+
+std::optional<NoiseSuggestion> DetectionPanel::noiseSuggestion() const
+{
+    return watch_ == Watch::MoonFlashes ? suggestSigmaAndPatch(noise_.noiseLevels, pointWidth_)
+        : suggestSigma(noise_.noiseLevels, minimum_->value());
+}
+
+void DetectionPanel::setNoiseMeasurement(const TuneWatchStatus& status)
+{
+    noise_ = status;
+    noiseSettings_ = settings();
+    showNoise();
+}
+
+void DetectionPanel::setPointWidth(double pixels)
+{
+    pointWidth_ = pixels;
+    showNoise();
+}
+
+void DetectionPanel::setNoiseMeasurable(bool possible)
+{
+    noiseMeasurable_ = possible;
+    showNoise();
+}
+
+void DetectionPanel::showNoise()
+{
+    // A result holds for any K and minimum patch, but not for other changes of the settings.
+    DetectionSettings now = settings();
+    now.sigma = noiseSettings_.sigma;
+    now.minPixels = noiseSettings_.minPixels;
+    if (!noise_.noiseLevels.empty() && now != noiseSettings_) noise_ = {};
+
+    using State = TuneWatchStatus::State;
+    measuringNoise_ = noise_.state == State::Waiting || noise_.state == State::Measuring;
+    measureNoise_->setText(noise_.state == State::Measuring ? QString("Measuring… %1% (stop)").arg(std::lround(100 * noise_.progress))
+        : measuringNoise_ ? QString("Waiting… (stop)") : QString("Measure noise level"));
+    measureNoise_->setEnabled(measuringNoise_ || noiseMeasurable_);
+
+    const auto atPatch = suggestSigma(noise_.noiseLevels, minimum_->value());
+    for (auto* slider : {sigmaSlider_, sigmaFine_}) slider->setNoise(atPatch ? atPatch->noiseSigma : 0);
+    const auto suggested = noiseSuggestion();
+    useNoise_->setVisible(suggested.has_value());
+    if (suggested)
+    {
+        const QString k = QString::number(suggested->sigma, 'f', 1);
+        useNoise_->setText(watch_ == Watch::MoonFlashes ? QString("Use K %1, %2 px").arg(k).arg(suggested->minPixels) : QString("Use K %1").arg(k));
+        useNoise_->setEnabled(suggested->sigma != sigma_->value() || suggested->minPixels != minimum_->value());
+        noiseReading_->setText(QString("The noise reaches about K %2 with patches of %1 px. %3")
+            .arg(suggested->minPixels).arg(suggested->noiseSigma, 0, 'f', 1).arg(QString::fromStdString(noise_.note)).trimmed());
+    }
+    else noiseReading_->setText(noise_.noiseLevels.empty() ? QString::fromStdString(noise_.note)
+        : QString("The noise was not measured for this minimum patch. Measure again."));
+    noiseReading_->setVisible(!noiseReading_->text().isEmpty());
+}
+
 void DetectionPanel::setView(const DetectionView& view)
 {
     const auto& summary = view.summary;
@@ -1541,7 +1720,7 @@ void DetectionPanel::setView(const DetectionView& view)
     for (const auto& point : view.history) { high = std::max(high, point.peakSigma); big = std::max(big, point.brightPixels); }
     const int patchPixels = hasPatch ? summary.brightPixels : 0;
     const double compactness = hasPatch ? boxArea(summary) / patchPixels : 0;
-    sigmaSlider_->markers(measuring ? summary.peakSigma : 0, measuring ? high : 0);
+    for (auto* slider : {sigmaSlider_, sigmaFine_}) slider->markers(measuring ? summary.peakSigma : 0, measuring ? high : 0);
     minSlider_->markers(patchPixels, measuring ? big : 0);
     maxSlider_->markers(patchPixels, measuring ? big : 0);
     compactnessSlider_->markers(compactness);
