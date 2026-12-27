@@ -121,14 +121,15 @@ Plate solving of a star field ([test it here](MANUAL.md#plate-solve-a-star-field
 
 ### What was tested
 
-All 52 automated test suites pass (27 December 2026). The desktop end-to-end test passes too. It works through the program's windows with a drawn Moon, a drawn sky, a time-lapse that is processed and rebuilt, and a real recording of the Moon.
+All 54 automated test suites pass (27 December 2026). The desktop end-to-end test passes too. It works through the program's windows with a drawn Moon, a drawn sky, a time-lapse that is processed and rebuilt, and a real recording of the Moon.
 
-- **Watch together:** five whole group watches passed on one computer: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make about 2,700 checks, and in the last round all of them passed at the first try. In an earlier round two watches had to be repeated: once the computer paused for a third of a second near a flash, and twice a recording was played more than a second late; the one time it was measured, the disk was slow at that moment.
-- **Guiding:** measured earlier the same day; the guiding code has not changed since. Ten minutes with the simulated mount and with the ASCOM telescope simulator, with the automatic box. Guiding never stopped.
+- **Watch together:** five whole group watches passed on one computer: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make about 2,700 checks, and in the last two rounds all of them passed at the first try. In an earlier round two watches had to be repeated: once the computer paused for a third of a second near a flash, and twice a recording was played more than a second late; the one time it was measured, the disk was slow at that moment.
+- **Guiding:** ten minutes with the simulated mount and with the ASCOM telescope simulator, with the automatic box. Guiding never stopped. In 31 calibrations with the simulated mount, the automatic box was up to 5.5° and 6% off; guiding held the Moon with such a calibration too.
+- **Practising a polar alignment:** six whole alignments with ASTAP and the ASCOM telescope simulator, in both hemispheres and up to 3° off. Each error was found within 1′ and corrected with the knobs. Only automated tests have done this so far, and the EQMOD simulator has not been tried with it.
 - **Flash detection:** measured with the simulated recording and with 65 real clips of two nights, as in the table above. 167 real clips without drawn flashes were searched for false finds.
 - **Stabilization:** measured on 21 real clips of the same two nights.
 
-**Still waiting for a real test:** a whole night with the faint search at the telescope, a group watch with separate telescopes, a mount that tracks for hours, Player One cameras, and a real impact flash that a second telescope confirms.
+**Still waiting for a real test:** a whole night with the faint search at the telescope, a group watch with separate telescopes, a mount that tracks for hours, a polar alignment of a real mount, Player One cameras, and a real impact flash that a second telescope confirms.
 
 ---
 
