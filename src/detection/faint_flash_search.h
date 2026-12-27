@@ -86,6 +86,9 @@ public:
     [[nodiscard]] static bool supports(const Frame& frame);
     // Forgets the picture, for example after the camera was changed. Counts and places stay.
     void restart();
+    // The detector's mask, Ignore brighter than and its margin have changed. They count
+    // from the next frame on. What was found before stays.
+    void leaveOut(const DetectionMask& mask, double ignoreAboveShare, int ignoreMarginPixels);
     // The spots that were decided with this frame, oldest first. sceneX and
     // sceneY say how far the scene has moved in sensor pixels, right and down,
     // from any fixed place. They must go on evenly when the stabilization takes a new reference.
@@ -140,13 +143,19 @@ private:
 
     // Lays out the maps for the frame's size.
     void resize(const Frame& frame);
+    void markMasked();
     // Finds how the maps lie on a frame. True when it had to move them because the scene has gone too far.
     bool follow(double sceneX, double sceneY);
     void moveMaps(int columns, int rows);
+    // The mask stays with the camera, so it lies elsewhere on the maps when the scene moves.
+    [[nodiscard]] bool maskedOnMap(int column, int row) const;
     // The frame in half size as it lies on the maps, and its difference from the mean.
     void halve(const Frame& frame);
     void subtractMean();
     void learn(double rate);
+    // Under the mask is an obstacle, not the ground. The maps go on there as the ground
+    // beside it does, so that its edge disturbs nothing.
+    void fillHidden();
     void prepare();
     void match();
     // The flicker that moving air is assumed to cause, as a variance of the matched picture.
@@ -175,6 +184,8 @@ private:
     FaintSearchSettings settings_;
     Counts counts_;
     int width_{0}, height_{0}; // Of the half-size picture.
+    int sensorWidth_{0}, sensorHeight_{0};
+    bool leftOutChanged_{false};
     uint64_t now_{0};          // Frames since the last restart.
     int disturbedInARow_{0};
     std::optional<std::chrono::nanoseconds> previousTime_;

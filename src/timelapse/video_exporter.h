@@ -143,7 +143,7 @@ struct RealignOptions
 // When rebuildVideoOnly is true (and realign.mode == Off), reads sourceFitsDir
 // (default <sessionDir>/sharpened) directly without re-running FITS sharpening and
 // writes the rebuilt video into a non-destructive video_<UTC>/ folder.
-// A time-lapse of the Moon also gets a report.html in that folder.
+// A time-lapse of the Moon also gets a report.html in that folder, when it has a video.
 [[nodiscard]] TimelapseExportResult resharpenTimelapseSession(const QString& sessionDir,
     const QString& sourceFitsDir,
     const SharpeningSettings& sharpening,

@@ -93,7 +93,7 @@ Clients **MUST** ignore message types that they do not know, so that later versi
    - A new report joins an existing event only if it agrees with **every** independent report already in that event (strict all-members clique).
    - If multiple events qualify, pick the smallest mean normalized distance $\text{mean}(\Delta t / 0.5\text{ s} + d_{\text{km}} / 15\text{ km})$, breaking ties by lowest `event_id`.
    - **Rule 2 (`event_link` updates):** Whenever a report matches multiple events or partially agrees with an existing event without joining it, mark all linked events `ambiguous: true`, record symmetric `related_event_ids`, and append an `event_link` update for **every previously created event** whose link set changed—inside the same write transaction.
-4. **Immediate revocation:** `DELETE /v1/groups/{id}/members/{station}` marks the station revoked and immediately closes any open long-poll for that station with `403`.
+4. **Immediate revocation:** `DELETE /v1/groups/{id}/members/{station}` marks the station revoked and immediately closes any open long-poll for that station with `403`. The station leaves `roster`. Its reports and checks stay in their events with the station's `nickname` and `site_group`: the server **MUST** add both to every check in `/v1/snapshot` and in the export, from its own record of the station. A client that cannot tell the site of a check would count it as one from another site.
 5. **Cursor retention:** The update log retains a bounded window (e.g., last 500 updates or 10 min; configurable for testing). Any `GET /v1/updates?after=N` where `N + 1 < oldest_retained_cursor` **MUST** return `410 Gone`.
 
 ---

@@ -260,19 +260,22 @@ void Session::clipWritten(const ClipWriteResult& written)
             if (!written.collabEventId.isEmpty() && clip.event == written.collabEventId)
             {
                 clip.lost = written.folder.isEmpty();
-                faintWatch_.clipWritten(clip.clip.clip, written.hasFrames);
+                faintWatch_.clipWritten(clip.clip.clip, !clip.lost);
             }
         return;
     }
-    faintWatch_.clipWritten(written.clipNumber, written.hasFrames);
-    const auto clip = std::find_if(faintClips_.begin(), faintClips_.end(), [&](const FaintClip& c) { return c.clip.clip == written.clipNumber; });
-    if (clip == faintClips_.end()) return;
-    clip->written = written;
-    for (const QString& event : std::exchange(clip->groupEvents, {}))
+    faintWatch_.clipWritten(written.clipNumber, !written.folder.isEmpty());
+    // Several finds can share a clip, and each may serve events of the group.
+    for (FaintClip& clip : faintClips_)
     {
-        ClipWriteResult result = written;
-        result.collabEventId = event;
-        if (auto finished = notifications_.groupClipFinished) post([finished, result] { finished(result); });
+        if (clip.clip.clip != written.clipNumber) continue;
+        clip.written = written;
+        for (const QString& event : std::exchange(clip.groupEvents, {}))
+        {
+            ClipWriteResult result = written;
+            result.collabEventId = event;
+            if (auto finished = notifications_.groupClipFinished) post([finished, result] { finished(result); });
+        }
     }
 }
 
@@ -354,12 +357,14 @@ void Session::openWatch(QString preparedFolder)
     Watch watch;
     double timelapseSeconds = 0;
     std::optional<FaintSearchSettings> faintSearch;
+    bool looped = false;
     DetectionSettings initialDetection;
     QString pendingAutoTune;
     {
         std::lock_guard lock(requestMutex_);
         watch = watch_;
         timelapseSeconds = watchTimelapseSeconds_;
+        looped = streamInfo_.looped;
         if (faintSearch_ && watch_ == Watch::MoonFlashes)
         {
             faintSearch.emplace();
@@ -395,7 +400,7 @@ void Session::openWatch(QString preparedFolder)
     // Feature-100: one search per watch folder, across its restarts.
     if (newFolder && faintSearch)
     {
-        faintWatch_.start(watchFolder_, *faintSearch, captureSettings_.diskReserveBytes);
+        faintWatch_.start(watchFolder_, *faintSearch, captureSettings_.diskReserveBytes, !captureSettings_.recordingClipVideo && !looped);
         writer_.logRecord(utcText(std::chrono::system_clock::now()) + QString(" faint_search_start min_score=%1 point_width_px=%2 folder=faint most_clips=%3\n")
             .arg(faintSearch->minScore, 0, 'g', 4).arg(faintSearch->pointWidthPixels, 0, 'f', 2)
             .arg(FaintFlashWatch::kMostClips), watchFolder_, "session.txt");
@@ -1850,7 +1855,11 @@ void Session::onFrame(std::shared_ptr<Frame> frame)
     const bool stabilizeNow = !settling && (sky ? settings.compensateStarDrift : settings.stabilizeDetection);
     const FrameShift shift = stepStabilizer(*published, stabilizeNow,
         monitoring ? watchFolder_ : QString(), sky ? &settings.mask : nullptr);
-    if (monitoring && !settling) faintWatch_.offer(published, shift);
+    if (monitoring)
+    {
+        faintWatch_.leaveOut(settings);
+        if (!settling) faintWatch_.offer(published, shift);
+    }
     if (monitoring && stabilizeNow)
     {
         if (shift.state == StabilizationState::Locked || shift.state == StabilizationState::GraceHold)

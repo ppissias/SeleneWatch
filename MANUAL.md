@@ -487,7 +487,7 @@ If you use an AI agent that can run commands on your computer, such as Claude Co
 - **During a watch the agent can only look.** Every change is refused while a watch, a recording or a time-lapse runs. While a group watch is open, trials are refused too.
 - **The mount gets only guide pulses.** The agent may calibrate and start guiding. It cannot turn the telescope or switch tracking on or off.
 - **Only the agent's guiding goes on at a start.** Guiding that you turned on yourself is off after every start, for safety, as always. **Stop guiding** always wins, and guiding that stopped by itself is not turned on again. If the lock does not hold within a minute after the start, guiding stays off and the window says so.
-- **What the agent sees:** the live picture, the settings, and in the trials what triggered. Its answers hold no name, no position of your site and no serial number. If your agent runs in the cloud, it sends the pictures to its provider.
+- **What the agent sees:** the live picture, the settings, and in the trials what triggered. Its answers hold no name, no position of your site and no serial number. The files that a trial saves do hold them, as after every watch, and the copied text asks the agent not to repeat or send them. If your agent runs in the cloud, it sends the pictures to its provider.
 - **Only programs of your own Windows user can get in,** and only with the code in the copied text. The code is new each time. Nothing goes through the network.
 
 **The trial.** The agent can start a trial of 20 seconds to 5 minutes. It is a real watch with your settings, but it is saved under `agent/trials` and not among your watches. It ends by itself. In **Flashes** it can draw a few test flashes of known brightness, marked as test data, to see which of them the settings catch. A real flash during a trial is saved like in a watch. In **Time-lapse** a trial takes one burst and shows the stack.
@@ -667,7 +667,7 @@ For sunsets, moving clouds, or landscapes, choose **Fixed camera** under **Targe
 - **4. Dual-region (planet & moons / earthshine):** expanded by default in **Planet** mode and collapsed out of the way in **Moon** and **Fixed camera** (one click to open for crescent earthshine or eclipses). Choose **Auto bright target (planet & rings)** to wrap the brightest object automatically on every stack, or **Manual ellipse** / **Manual box** to drag your own shape (when **Re-align** is active, re-alignment runs first and manual zones are drawn on the re-aligned **After** pane). Tick **Sharpen target region only** here to keep sharpening strictly on the target. Outside the feathered boundary (**Margin** and **Feather**), the sky floor is matched automatically (`median + 3σ`) so both zones blend without a visible seam while **Outer asinh (moons)**, **Outer gain**, optional **Outer black offset**, and noise-scaled **Outer sky denoise** lift faint moons (such as Titan, Rhea, Dione, Tethys, and Enceladus) without blowing out the planet disc. Tick **Show mask boundary overlay** to preview the cyan inner and amber outer boundaries (display only, never exported).
 - **5. Export (MP4 / GIF / SER)** lets you choose **Crop to valid overlap**, **Frame rate**, and the output formats. **SER** writes one lossless frame per kept stack with its UTC timestamp. Tick **Stretch SER (match MP4)** to apply the video stretch instead of saving linear 16-bit mono or RGB. Click **Process time-lapse** to save the processed stacks and selected exports in a new timestamped folder inside the session. The source stacks stay in their original folder.
 
-**The report of a Moon time-lapse.** Each processing run of a Moon time-lapse also writes `report.html` into its folder. Click **Open report** when the run ends, or later with that folder open. It holds the video, the settings, and what the Moon did during the time-lapse:
+**The report of a Moon time-lapse.** Each processing run that makes an MP4, GIF or SER of a Moon time-lapse also writes `report.html` into its folder. Click **Open report** when the run ends, or later with that folder open. It holds the video, the settings, and what the Moon did during the time-lapse:
 
 - **Calculated**, from your site and the time alone: how high the Moon stood, how far away it was, and how large its disk looked at the start and at the end. The distance changes for two reasons, which are listed separately: the turning Earth carries you towards the Moon or away from it, and the Moon moves on its orbit. Near the horizon, the air also presses the disk flat.
 - **Measured in the pictures**: the same change, found by following many places on the lit ground through up to 60 stacks. It works when only a part of the Moon is in the picture. The two results stand side by side, with a chart.
@@ -1025,7 +1025,7 @@ Each find at a new place gets [a clip](#a-clip-of-each-find). After the watch, l
 
 Each entry has its time, its place in the picture and its score. The **score** says how far the whole spot stands out from the noise.
 
-**One flash is recorded once.** A flash that the live detection caught is listed as well, and the entry leads to its clip under **Events**. When no clip has the flash, the entry has a small SER file with the raw frames around it.
+**One flash is recorded once.** A flash that the live detection caught is listed as well, and the entry leads to its clip under **Events**. When no clip has the flash, the entry has a small SER file with the raw frames around it. If you leave out the [videos of clips from recordings](#evidence-without-videos), there is no small file either, and the entry names the frame in the recording.
 
 The search leaves out what cannot be a flash:
 
@@ -1042,7 +1042,7 @@ Spots that come back at the same place are folded away at the end of the list.
 
 **Set the width of a point of light if you know it.** The search needs to know how sharp a real flash can be. Without a width it assumes 5.5 px. With a sharper picture it then leaves out real flashes as too sharp. For a watch, use [Measure → Seeing](#seeing). For a batch scan, enter **Width of a point of light**. In one minute of a simulated recording with flashes about 3.3 px wide, the search listed 33 of 59 flashes with the assumed width, and 56 with the right one. When many spots are only a little too narrow, the report says so and suggests a width.
 
-A [mask](#masking-sensor-defects), the ground above **Ignore brighter than** and the **Margin around it** are left out of this search too.
+A [mask](#masking-sensor-defects), the ground above **Ignore brighter than** and the **Margin around it** are left out of this search too. When you change them during a watch, the change counts from the next frame. Ground that drifts out from behind a mask is searched after 40 frames, which the search needs to learn it.
 
 **Expect false finds.** One telescope alone cannot tell a faint flash from noise. **A star close to the edge of the Moon** can also look like a flash when it twinkles. Look at the place on the Moon in the report: is it at the edge or outside? Then play the clip: does the spot come back? [An example](docs/three-searches.md#stars-beside-the-moon). A find becomes interesting when a second telescope saw light at the same second and at the same place on the Moon.
 
@@ -1913,7 +1913,7 @@ For a JSON config, use numbers for numeric fields and `true` or `false` for swit
 | `--auto-tune-patch` | `flashes` only: also choose the minimum patch, for the faintest flash. It turns on `--auto-tune-k`. `--point-width` makes the choice fit your telescope. |
 | `--filter-lunar-artifacts`, `--keep-lunar-artifacts` | Crossings only. Drop candidates that the edge of the view, the lunar limb or ground moved by the seeing explains, before counting or clip capture, or save and label them. Dropping them is the default. |
 | `--auto-tune-seconds <sec>` | How long to measure after background learning (default: `20` s), and at least 100 frames. |
-| `--tune-once`, `--tune-from <file>` | Tune `K` once (on the first recording, or on the recording you name) and use that `K` for the whole batch. |
+| `--tune-once`, `--tune-from <file>` | Tune `K` once and use it for the whole batch: on the first recording that is long enough to measure, or on the recording you name. A recording that comes before it and is too short is scanned with the `K` that is set. |
 | `--k-from <file.json>` | Reuse each unchanged recording's `K` (and the minimum patch that `--auto-tune-patch` chose) from a previous `batch_summary.json`, skipping auto-tune for those files. Recordings not listed in the file or changed on disk use the current command's `--auto-tune-k` or `--k`. |
 | `--history-seconds`, `--post-seconds`, `--max-post-seconds`, `--memory-mib`, `--disk-reserve-gib` | Clip duration and safety limits for full mode. |
 | `--fallback-fps <fps>` | Nominal frame rate when a file stores neither timestamps nor a frame rate (default: `30`). |

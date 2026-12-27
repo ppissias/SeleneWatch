@@ -145,6 +145,12 @@ using FramePtr = std::shared_ptr<const Frame>;
     return frame.syntheticFlash || frame.blip.has_value();
 }
 
+// The recording that is played holds this frame unchanged (Feature-106).
+[[nodiscard]] inline bool isInRecording(const FrameInfo& frame)
+{
+    return frame.replayed && !hasTestFlash(frame);
+}
+
 [[nodiscard]] inline bool isTestFrame(const Frame& frame)
 {
     return frame.testSource || hasTestFlash(frame);

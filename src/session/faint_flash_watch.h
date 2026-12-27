@@ -30,7 +30,8 @@
 // The capture has the frames, so the session takes the requests on the source
 // thread and brings the answers back. At most kMostClips clips are begun in one
 // watch. The square is kept in memory until the clip is written, and becomes the
-// find's recording if that fails.
+// find's recording if that fails. Without videos of clips from a recording
+// (Feature-106) no square is written either: the recording has the frames.
 // faint.txt says what became of each request, and why a find has no clip.
 //
 // A camera's thread offers frames and never waits: at most kWaiting shared
@@ -60,8 +61,12 @@ public:
     FaintFlashWatch(const FaintFlashWatch&) = delete;
     FaintFlashWatch& operator=(const FaintFlashWatch&) = delete;
 
-    // Any thread. Ignored while one is active.
-    void start(const QString& watchFolder, const FaintSearchSettings& settings, uint64_t diskReserveBytes);
+    // Any thread. Ignored while one is active. withoutVideos: frames that are in the
+    // recording that is played are not saved again.
+    void start(const QString& watchFolder, const FaintSearchSettings& settings, uint64_t diskReserveBytes, bool withoutVideos = false);
+    // Source thread, before a frame: the detector's mask, Ignore brighter than and
+    // its margin, which count from this frame on.
+    void leaveOut(const DetectionSettings& settings);
     // Source thread. Never waits for a camera's frame. shift is what the
     // stabilization measured on this frame, so that the search follows the Moon.
     void offer(const FramePtr& frame, const FrameShift& shift);
@@ -71,9 +76,9 @@ public:
     [[nodiscard]] std::vector<FaintFind> takeClipRequests();
     void clipAnswered(int id, const FaintClipAnswer& answer);
     // Any thread: a clip of any kind goes to the writer, and later, whether it
-    // was written with its frames. number stands for a clip that has none of its own.
+    // was saved. number stands for a clip that has none of its own.
     void clipClosed(const EventClip& clip, uint64_t number = 0);
-    void clipWritten(uint64_t clip, bool withFrames);
+    void clipWritten(uint64_t clip, bool saved);
     // Any thread. No more frames; the worker decides about the last spots and writes the counts.
     void finish(const QString& reason);
     // Waits until everything offered so far is searched and written. Never on the source thread.
@@ -92,6 +97,7 @@ private:
         QString folder;
         FaintSearchSettings settings;
         uint64_t diskReserveBytes;
+        bool withoutVideos;
     };
     // A frame, and how far the Moon has moved in it since the watch began, in sensor pixels.
     struct Offered
@@ -100,6 +106,7 @@ private:
         double moonX, moonY;
     };
     struct Interrupted {};
+    struct LeftOut { FaintSearchSettings settings; };
     struct Answered { int id; FaintClipAnswer answer; };
     // A clip that ended, the watch it is of, and the moments of its first and last frame.
     struct Closed
@@ -108,11 +115,11 @@ private:
         FaintClipAnswer clip;
         uint64_t firstFrame, lastFrame;
         std::chrono::system_clock::time_point firstTime, lastTime;
-        std::optional<bool> withFrames;
+        std::optional<bool> saved;
     };
-    struct Written { uint64_t clip; bool withFrames; };
+    struct Written { uint64_t clip; bool saved; };
     struct Finish { QString reason; };
-    using Item = std::variant<Begin, Offered, Interrupted, Answered, Closed, Written, Finish>;
+    using Item = std::variant<Begin, Offered, Interrupted, LeftOut, Answered, Closed, Written, Finish>;
     // A find whose square is not written yet.
     struct Waiting
     {
@@ -121,6 +128,7 @@ private:
         QString folder;
         QString noClip; // Why it may not begin a clip.
         bool room{true}; // On the disk, for the square.
+        bool inRecording{false}; // The square is not written: its frames are there, and no videos are wanted.
         uint64_t clip{0}; // The clip that has it, when answered.
     };
 
@@ -149,6 +157,7 @@ private:
     bool busy_{false};
     bool searching_{false};
     bool finishQueued_{false};
+    FaintSearchSettings asked_;            // With what is left out now.
     double moonX_{0}, moonY_{0};           // On the last frame offered.
     double referenceX_{0}, referenceY_{0}; // Where the stabilization's reference was then.
     std::vector<FaintFind> clipRequests_;
@@ -157,8 +166,10 @@ private:
     // Worker thread only.
     std::optional<FaintFlashSearch> search_;
     FaintSearchSettings settings_;
+    bool leftOutChanged_{false}; // The next frame searched is the first with it.
     QString folder_;
     uint64_t diskReserveBytes_{0};
+    bool withoutVideos_{false};
     int written_{0};
     std::vector<Waiting> waiting_;
     std::deque<Closed> closed_; // The last clips that ended.

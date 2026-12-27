@@ -672,6 +672,26 @@ func siteKey(siteGroup string) string {
 	return strings.ToLower(strings.TrimSpace(siteGroup))
 }
 
+// stationName is what a station is called and where it stands, as the server knows it.
+type stationName struct{ nickname, siteGroup string }
+
+// checkWithStation adds the station's name and site to its check, as an update has
+// them beside the check. A client cannot look up a station that the host has removed,
+// and a check without a site would count as one from another site.
+func checkWithStation(payload string, station stationName) json.RawMessage {
+	check := make(map[string]json.RawMessage)
+	if json.Unmarshal([]byte(payload), &check) != nil {
+		return json.RawMessage(payload)
+	}
+	check["nickname"], _ = json.Marshal(station.nickname)
+	check["site_group"], _ = json.Marshal(station.siteGroup)
+	whole, err := json.Marshal(check)
+	if err != nil {
+		return json.RawMessage(payload)
+	}
+	return whole
+}
+
 func (s *Store) computeEventTierLocked(tx *sql.Tx, groupID, eventID string) string {
 	var amb int
 	_ = tx.QueryRow(`SELECT ambiguous FROM events WHERE group_id = ? AND event_id = ?`, groupID, eventID).Scan(&amb)
@@ -1908,11 +1928,12 @@ func (s *Store) GetSnapshot(token string) (Snapshot, error) {
 	}
 
 	now := s.opts.Now()
-	nickByStation := make(map[string]string)
+	// Also the removed stations, which are not in the roster: what they reported stays.
+	members := make(map[string]stationName)
 	snap.Roster = make([]RosterMember, 0)
 	mRows, err := tx.Query(
-		`SELECT station_id, nickname, site_group, role, aperture_mm, status, accepts_notices, last_seen_utc
-		 FROM members WHERE group_id = ? AND revoked = 0 ORDER BY station_id ASC`,
+		`SELECT station_id, nickname, site_group, role, aperture_mm, status, accepts_notices, last_seen_utc, revoked
+		 FROM members WHERE group_id = ? ORDER BY station_id ASC`,
 		auth.GroupID,
 	)
 	if err != nil {
@@ -1920,10 +1941,14 @@ func (s *Store) GetSnapshot(token string) (Snapshot, error) {
 	}
 	for mRows.Next() {
 		var m RosterMember
-		var accepts int
-		if err := mRows.Scan(&m.StationID, &m.Nickname, &m.SiteGroup, &m.Role, &m.ApertureMm, &m.Status, &accepts, &m.LastSeenUTC); err != nil {
+		var accepts, revoked int
+		if err := mRows.Scan(&m.StationID, &m.Nickname, &m.SiteGroup, &m.Role, &m.ApertureMm, &m.Status, &accepts, &m.LastSeenUTC, &revoked); err != nil {
 			mRows.Close()
 			return Snapshot{}, err
+		}
+		members[m.StationID] = stationName{m.Nickname, m.SiteGroup}
+		if revoked != 0 {
+			continue
 		}
 		m.AcceptsNotices = accepts != 0
 		m.ReportCount = repCounts[m.StationID]
@@ -1931,7 +1956,6 @@ func (s *Store) GetSnapshot(token string) (Snapshot, error) {
 		if seen, err := parseUTC(m.LastSeenUTC); err == nil {
 			m.Online = now.Sub(seen) <= s.opts.PresenceExpiry
 		}
-		nickByStation[m.StationID] = m.Nickname
 		snap.Roster = append(snap.Roster, m)
 	}
 	mRows.Close()
@@ -1953,7 +1977,7 @@ func (s *Store) GetSnapshot(token string) (Snapshot, error) {
 			nRows.Close()
 			return Snapshot{}, err
 		}
-		n.Nickname = nickByStation[n.StationID]
+		n.Nickname = members[n.StationID].nickname
 		snap.ActiveNotices = append(snap.ActiveNotices, n)
 	}
 	nRows.Close()
@@ -2002,7 +2026,7 @@ func (s *Store) GetSnapshot(token string) (Snapshot, error) {
 			rRows.Close()
 			return Snapshot{}, err
 		}
-		rv.Nickname = nickByStation[rv.StationID]
+		rv.Nickname = members[rv.StationID].nickname
 		if ev, ok := evByID[eid]; ok {
 			ev.Reports = append(ev.Reports, rv)
 		}
@@ -2020,7 +2044,7 @@ func (s *Store) GetSnapshot(token string) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 		if ev, ok := evByID[eid]; ok {
-			ev.Checks[sid] = json.RawMessage(payload)
+			ev.Checks[sid] = checkWithStation(payload, members[sid])
 		}
 	}
 	cRows.Close()
@@ -2099,7 +2123,7 @@ func (s *Store) ExportGroup(groupID, hostToken string) (GroupExport, error) {
 		rows.Close()
 	}
 
-	nickByStation := make(map[string]string)
+	members := make(map[string]stationName)
 	mRows, err := tx.Query(
 		`SELECT station_id, nickname, site_group, role, aperture_mm, status, accepts_notices, last_seen_utc, revoked
 		 FROM members WHERE group_id = ? ORDER BY station_id ASC`, groupID)
@@ -2121,7 +2145,7 @@ func (s *Store) ExportGroup(groupID, hostToken string) (GroupExport, error) {
 		if seen, err := parseUTC(em.LastSeenUTC); err == nil {
 			em.Online = !em.Revoked && now.Sub(seen) <= s.opts.PresenceExpiry
 		}
-		nickByStation[em.StationID] = em.Nickname
+		members[em.StationID] = stationName{em.Nickname, em.SiteGroup}
 		exp.Roster = append(exp.Roster, em)
 	}
 	mRows.Close()
@@ -2166,7 +2190,7 @@ func (s *Store) ExportGroup(groupID, hostToken string) (GroupExport, error) {
 			rRows.Close()
 			return GroupExport{}, err
 		}
-		rv.Nickname = nickByStation[rv.StationID]
+		rv.Nickname = members[rv.StationID].nickname
 		if ev, ok := evByID[eid]; ok {
 			ev.Reports = append(ev.Reports, rv)
 		}
@@ -2184,7 +2208,7 @@ func (s *Store) ExportGroup(groupID, hostToken string) (GroupExport, error) {
 			return GroupExport{}, err
 		}
 		if ev, ok := evByID[eid]; ok {
-			ev.Checks[sid] = json.RawMessage(payload)
+			ev.Checks[sid] = checkWithStation(payload, members[sid])
 		}
 	}
 	cRows.Close()

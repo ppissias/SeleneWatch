@@ -138,7 +138,7 @@ A frame with more than 25 spots at once is not judged at all: that is a cloud or
 
 **Expect false finds.** The search goes so deep that noise sometimes looks like a flash. This is why it gives no alarm and sends nothing to your group. It saves a clip of each find at a new place, at most 30 in one watch. A find becomes interesting when a second telescope has light at the same moment and place.
 
-It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many. With a recording it never skips frames. The mask, **Ignore brighter than** and **Margin around it** apply to it as to the other checks.
+It runs with low priority. If the computer is busy, it skips frames rather than disturb the camera, and the report says how many. With a recording it never skips frames. The mask, **Ignore brighter than** and **Margin around it** apply to it as to the other checks, also when you change them during the watch.
 
 **Following the Moon.** With **Stabilize detection against drift/shake** on, the search compares each place on the Moon with itself while the Moon drifts through the picture. Without it, a drift of 1 pixel a frame gave false finds in our tests: 158 in 40 short runs, and none with it.
 

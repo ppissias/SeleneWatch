@@ -46,6 +46,8 @@ struct Assets
     // under reportName.
     QString reportPath;
     QString reportName{QStringLiteral("Report")};
+    // The report with the list of possible faint flashes, when reportPath has none.
+    QString faintListPath;
 
     [[nodiscard]] QString fileHref(const QString& watchRelative) const;
     [[nodiscard]] QString thumbHref(const QString& clipName, const QString& stem) const;

@@ -1147,7 +1147,28 @@ void CliTests::faintSearchListsWhatTheDetectorMisses()
     QFile evidence(QDir(outputDir).filePath(report)), batch(QDir(outputDir).filePath("batch_report.html"));
     QVERIFY(evidence.open(QIODevice::ReadOnly) && batch.open(QIODevice::ReadOnly));
     QVERIFY(evidence.readAll().contains("id='faint'"));
-    QVERIFY(batch.readAll().contains(report.toUtf8() + "#faint\""));
+    const QString batchPage = QString::fromUtf8(batch.readAll());
+    QVERIFY(batchPage.contains(report + "#faint\""));
+    // Every find that a card or an event page names leads to its entry in the recording's own report.
+    const QDir watch(QDir(outputDir).filePath(row.value("watch_folder").toString()));
+    QStringList pages{QDir(outputDir).filePath("batch_report.html"), watch.filePath("report.html")};
+    for (const QString& name : QDir(watch.filePath("events")).entryList({"event-*.html"}, QDir::Files)) pages << watch.filePath("events/" + name);
+    QVERIFY(pages.size() > 2);
+    static const QRegularExpression faintLink("href='([^'#]*)#(faint-[0-9]+)'");
+    for (const QString& page : pages)
+    {
+        QFile file(page);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        int links = 0;
+        for (const auto& match : faintLink.globalMatch(QString::fromUtf8(file.readAll())))
+        {
+            QFile target(match.captured(1).isEmpty() ? page : QFileInfo(page).absoluteDir().filePath(match.captured(1)));
+            QVERIFY2(target.open(QIODevice::ReadOnly), qPrintable(page + " leads to " + match.captured(1)));
+            QVERIFY2(target.readAll().contains(("id='" + match.captured(2) + "'").toUtf8()), qPrintable(page + ": " + match.captured(0)));
+            ++links;
+        }
+        QVERIFY2(links >= 2, qPrintable(page));
+    }
 
     // The spots are 5.5 px wide: the search takes them for sensor hits when a point of light is said to be far wider.
     const QString wideDir = temp.filePath("wide");
@@ -1299,6 +1320,17 @@ void CliTests::autoTuneStaysJustAboveTheNoise()
     QCOMPARE(only(reuseBatch).value("reused_k").toBool(), true);
     QCOMPARE(only(reuseBatch).value("used_k"), patchResult.value("used_k"));
     QCOMPARE(only(reuseBatch).value("used_min_pixels").toInt(), patch);
+    // The two belong together, also without the option that measured them, as the batch window asks for it.
+    const QString patchSummary = QDir(temp.filePath("patch")).filePath("batch_summary.json");
+    const auto [pairCode, pairBatch] = run("pair", {"scan", flashing, "--scan-only", "--min-pixels", "8", "--k-from", patchSummary});
+    QCOMPARE(pairCode, CliExitCode::Ok);
+    QCOMPARE(only(pairBatch).value("used_k"), patchResult.value("used_k"));
+    QCOMPARE(only(pairBatch).value("used_min_pixels").toInt(), patch);
+    QCOMPARE(only(pairBatch).value("candidate_count"), patchResult.value("candidate_count"));
+    // A patch that the limits of this scan do not allow is told, not scanned.
+    const auto [smallCode, smallBatch] = run("small", {"scan", flashing, "--scan-only", "--min-pixels", "2", "--max-pixels", "3", "--k-from", patchSummary});
+    QCOMPARE(smallCode, CliExitCode::Error);
+    QVERIFY2(only(smallBatch).value("error").toString().contains("larger than --max-pixels 3"), qPrintable(outText + errText));
 
     // The noise alone, without a scan.
     QCOMPARE(run("tune", {"tune", quiet}).first, CliExitCode::Ok);
@@ -1320,6 +1352,20 @@ void CliTests::autoTuneStaysJustAboveTheNoise()
     QCOMPARE(run("tune short", {"tune", shortFile}).first, CliExitCode::Error);
     QCOMPARE(run("from short", {"scan", flash, "--tune-from", shortFile}).first, CliExitCode::Error);
     QVERIFY2(errText.contains("at least 100 are needed"), qPrintable(errText));
+
+    // --tune-once takes the first recording that can be measured, also when the batch is resumed before it came.
+    QCOMPARE(run("once", {"scan", shortFile, "--scan-only", "--tune-once"}).first, CliExitCode::Ok);
+    const auto [onceCode, onceBatch] = run("once", {"scan", shortFile, quiet, flashing, "--scan-only", "--tune-once", "--resume"});
+    QVERIFY2(onceCode == CliExitCode::Ok, qPrintable(errText));
+    QHash<QString, QJsonObject> once;
+    for (const QJsonValue& row : onceBatch.value("recordings").toArray())
+        once[QFileInfo(row["input_path"].toString()).baseName()] = row.toObject();
+    QCOMPARE(once.size(), 3);
+    QCOMPARE(once["short"].value("used_k").toDouble(), 6.0);
+    QVERIFY(!once["short"].value("auto_tuned").toBool());
+    const double shared = onceBatch.value("shared_calibration").toObject().value("chosen_k").toDouble();
+    QVERIFY(shared >= 3.5 && shared < 6);
+    for (const char* name : {"quiet", "flashing"}) QCOMPARE(once[name].value("used_k").toDouble(), shared);
 }
 
 void CliTests::recursiveBatchResumeAndCorruptFileResilience()

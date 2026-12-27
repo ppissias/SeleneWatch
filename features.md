@@ -8,7 +8,7 @@ Open work after the maintainer's field review on 21 December 2026. The [implemen
 | --- | --- | --- |
 | Active development | [Feature-78 — Polar alignment and pointing to the Moon](#feature-78--polar-alignment-and-pointing-to-the-moon) | Validate the polar alignment assistant on hardware. Until then it is switched off in releases ([Feature-116](implemented%20features.md#feature-116--stabilization-on-from-the-start-polar-alignment-switched-off-and-missing-credits)). Moon pointing remains open. |
 | Known issues | [Feature-95 — Code review (22 December 2026)](#feature-95--code-review-22-december-2026) | Eleven essential fixes and 13 small ones, all agreed. Fixes 1 to 7, 9 and 10 are done, with all small ones except `H2` and `H8c`, which are left out. Fix 8 is not implemented; the limitation is accepted. Fix 11 is done. Measure `M1` and `M3` before changing them. |
-| Known issues | [Feature-123 — Code review (27 December 2026)](#feature-123--code-review-27-december-2026) | Eighteen real-use findings from reviewing Features 96–122 and surrounding capture, detection, Watch together, AI agent and time-lapse code. Awaiting the maintainer's decisions before implementation. |
+| Known issues | [Feature-123 — Code review (27 December 2026)](#feature-123--code-review-27-december-2026) | Twenty findings from reviewing Features 96–122 and the code around them. Built: 1, 3, 6, 8, 9, 10, 12, 18, 19, 20 and the privacy sentence of 16. Fixes 2, 5a, 7, 11, 13 to 15, 17 and the rest of 16 come after 2026.12-04. [What was decided](#third-review-and-decisions-27-december-2026) |
 | Future enhancements | [Feature-71 — Guiding on alt-azimuth mounts](#feature-71--guiding-on-alt-azimuth-mounts) | Keep the Moon in the picture on alt-azimuth mounts with small, checked GoTos of at most 2 arc-minutes. Waiting for a tester; the first step measures how precisely such a mount moves. |
 | Future enhancements | [Feature-98 — What this station is doing](#feature-98--what-this-station-is-doing) | Built: a live list of this station's tasks, a history with a filter, and the highlights of the night, in Watch together. Reports made while the connection is lost are sent when it returns. |
 | Future enhancements | [Feature-100 — A search for faint flashes](#feature-100--a-search-for-faint-flashes) | Built, and on by default since [Feature-112](implemented%20features.md#feature-112--three-checks-side-by-side-and-one-recording-for-each-flash): Monitoring also searches the whole picture for flashes too faint for the detection and lists them in the nightly report. Open: a whole night at the telescope, and candidates in Watch together. |
@@ -1344,6 +1344,52 @@ Rows 1–18 summarize the original claims. See the comment below each problem fo
 | [Fix 18](#fix-18--processing-time-lapse-stacks-without-video-export-measures-dropped-cloudy-stacks-in-the-report) | Time-lapse & reports | Running **Process time-lapse** with MP4, GIF and SER unchecked passes empty `keptFiles` to `writeTimelapseReport()`, measuring and comparing dropped cloudy stacks. |
 | [Fix 19](#fix-19--one-flash-counts-twice-at-the-same-place-in-an-agent-trial) | Agent trials | A single flash seen by two searches looks like repeated activity and can lead the agent to mask good ground. |
 | [Fix 20](#fix-20--an-agent-trial-reports-zero-lost-frames-when-the-count-is-unknown) | Agent trials | A camera without a loss counter appears to have delivered every frame. |
+
+### Third review and decisions (27 December 2026)
+
+*By Claude (Anthropic). Every finding was compared with the code of `d700c36`. Fixes 4, 5, 7 and 9 were also measured with synthetic pictures, without a camera, a mount or a real recording. Almost all findings are right; several matter less than described.*
+
+| Fix | What the check showed | Decision |
+| --- | --- | --- |
+| 1, 3, 8, 10, 12, 19, 20 | As described and corrected in the second review. | **Built** |
+| 9 | The first part is right. The second causes no false finds; it hides real flashes beside a masked obstacle (below). | **Built** |
+| 16 | Right for real cameras and mounts, except the exposures over 400 ms, which are unusual for flashes. | Privacy sentence **built**, the rest after 2026.12-04 |
+| 6 | Right, and no frames are lost: they are in the recording. | **Built**, the other way round: without videos there are no small recordings either |
+| 18 | Right. Only the report is wrong, the stacks are fine. | **Built**, in the simpler way: no report without a video |
+| 2 | Right. Raising **RAM ceiling** is a way around it, and the message says so. | After 2026.12-04 |
+| 5 | Colour cameras: evenly coloured planets are fine (at worst 0.12 px), a strong red spot made jumps of 1.1 px, and a planet like Mars was lost in 2 of 9 tries. The retry on every frame costs 0.4 to 1.1 ms. | Colour part after 2026.12-04, the rest not now |
+| 7 | 240 runs with bright, jumping and overexposed spots never read outside the square. | One line as a safeguard, after 2026.12-04 |
+| 11 | Needs five quick failures while the long poll stays healthy. Simplest: keep a report until the group ends. | After 2026.12-04 |
+| 13, 14, 15, 17 | Right, and small. | After 2026.12-04 |
+| 4 | One fit takes 0.35 to 0.72 s, so the window waits less than a second, and only if a watch is started during the measurement. | Not now |
+
+**What was built**
+
+- **Fix 1.** The panel no longer sends a change while it switches to a Sky watch.
+- **Fix 3.** A K from an earlier batch always brings its minimum patch. If the patch does not fit `--max-pixels`, the recording is reported as an error. `--tune-once` uses the first recording that can be measured, and a resumed batch goes on looking for one.
+- **Fix 6, one rule for all three checks (decision of the maintainer).** The clip of a faint find already used the same **Pre-event history** and **Quiet tail** as every other clip. Now the choice to leave out the videos of clips from a recording also holds for every faint find, with or without a clip. The report names the frame in the recording. With a camera, in a loop and for a test flash the small recording stays, because the frames are nowhere else. A small recording of an undated source no longer carries the year 1970; it is marked as undated and has the time of writing, like every other SER.
+- **Fix 8.** Every find that shares a clip learns what became of it.
+- **Fix 9.** The mask, **Ignore brighter than** and its margin reach the faint search with the frame from which they count, and `faint.txt` says so (`left_out_changed`). The sum of three frames starts again there.
+- **Fix 9, ground beside a masked obstacle.** Not learning under the mask was not enough: the obstacle's edge also disturbed the expected brightness and flicker of the ground beside it. The maps now go on under the mask as the ground beside it does. Two-frame flashes were drawn 6, 12, 20 and 32 px beside the mask, where the Moon comes out:
+
+| Obstacle under the mask, drift per frame | Missed before | Missed now |
+| --- | --- | --- |
+| Dark, 0.02 px | 6, 12 | none |
+| Dark, 0.05 px | 6, 12 | none |
+| Dark, 0.2 px | all four | 6, 12 |
+| Dark, the Moon stands still | 6 | none |
+| Dark with bright gaps (branches), 0.05 px | 6, 12, 20 | none |
+| Bright, 0.05 px | not measured | none |
+
+  At 0.2 px per frame the ground 8 px beside the mask came out only 40 frames ago, which is how long the search needs to learn it. Nothing false was listed in any of these runs of 900 frames.
+- **Fix 10.** Links to faint finds lead to the recording's own report. The numbers of the finds after the 40 strongest are listed there, so that their links work too. The batch report still writes the event pages, with the way back to itself.
+- **Fix 12.** The server adds the station's name and site to every check in the snapshot and in the export, from its own record, also for a station that was removed. [Protocol, section 4](docs/collab-protocol-v1.md#4-server-normative-behaviour)
+- **Fix 16, privacy.** The copied text for a setup asks the agent not to repeat or send the name, place and serial number in the files of a trial.
+- **Fix 18 (decision of the maintainer).** **Process time-lapse** writes a report only together with an MP4, GIF or SER.
+- **Fix 19.** Finds at one place count as one when they lie within 15 frames.
+- **Fix 20.** Without a count from the camera, a trial says nothing about lost frames. Found and fixed by reading the code; no camera without a count was at hand.
+
+**Checked** on the finished code: all 52 test suites, the desktop end-to-end test, and the five group watches with 2,688 checks, all at the first try. New tests cover fixes 1, 3, 6, 8, 9, 10, 12, 18 and 19 and the privacy sentence. No real camera, mount or remote station was used.
 
 ---
 

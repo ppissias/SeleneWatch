@@ -1,4 +1,5 @@
 #include "detection/faint_flash_search.h"
+#include "detection/target_defaults.h"
 #include "recording/nightly_report.h"
 #include "recording/recording_reader.h"
 #include "recording/event_writer.h"
@@ -7,9 +8,11 @@
 #include "session/session.h"
 #include "watch_folders.h"
 
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QtEndian>
 #include <QtTest/QtTest>
 
 #include <atomic>
@@ -42,6 +45,8 @@ private slots:
     void steepGroundNeedsAHigherScore();
     void theSearchFollowsADriftingMoon();
     void theMaskStaysWithTheCamera();
+    void groundBesideAMaskedObstacleIsWatched();
+    void aMaskDrawnDuringTheWatchCounts();
     void theWatchTellsTheSearchWhereTheMoonIs();
     void aWidthThatIsTooLargeIsNoticed();
     void aNewStarIsNotAFlash();
@@ -51,8 +56,10 @@ private slots:
     void theSamePlaceIsCounted();
     void sixteenBitSamplesGiveTheSame();
     void theWatchWritesWhatItFindsAndTheReportShowsIt();
+    void theReportNamesTheWeakerFindsToo();
     void eachFindAsksForAClipOnceAndTheListSaysWhatBecameOfIt();
     void theSquareIsWrittenOnlyWhenNoClipHasIt();
+    void withoutVideosNoFindGetsARecording();
     void afterTheMostClipsTheSmallRecordingsGoOn();
     void aWatchSavesAClipOfTheWholePictureForEachFind();
     void aClipThatIsNotSavedIsNoLostTrigger();
@@ -517,6 +524,65 @@ void FaintFlashTests::theMaskStaysWithTheCamera()
     QVERIFY2(all.size() == 1 && all[0].verdict == FaintVerdict::Possible && all[0].frameIndex == 1150, qPrintable(listed(all)));
 }
 
+// The Moon drifts out from behind a tree or a tube edge that is masked. The search
+// must not take the obstacle for the ground: flashes near it were missed, and a
+// bright one must not look like flashes.
+void FaintFlashTests::groundBesideAMaskedObstacleIsWatched()
+{
+    for (const double obstacle : {-20.0, 60.0})
+    {
+        FaintSearchSettings settings;
+        settings.mask = DetectionMask::fromText("150,100 250,100 250,260 150,260");
+        FaintFlashSearch faint(settings);
+        std::vector<FaintFlash> all;
+        const auto moonX = [](int i) { return 0.05 * i; };
+        const Light light = [&](int i, int x, int y) {
+            if (x >= 152 && x < 248 && y >= 102 && y < 258) return obstacle;
+            return craters(x - moonX(i), y) + (i == 300 ? spot(x, y, 257, 180, 18, 5.5) : 0.0) + (i == 360 ? spot(x, y, 263, 140, 18, 5.5) : 0.0);
+        };
+        for (int i = 0; i < 420; ++i)
+            for (FaintFlash& flash : faint.add(picture(i, light), moonX(i), 0)) all.push_back(std::move(flash));
+        for (FaintFlash& flash : faint.finish()) all.push_back(std::move(flash));
+        const auto found = possible(all);
+        QVERIFY2(found.size() == 2 && found[0].frameIndex == 1300 && found[1].frameIndex == 1360, qPrintable(QString::number(obstacle) + ": " + listed(all)));
+    }
+}
+
+// All three checks leave out the same, from the same frame on.
+void FaintFlashTests::aMaskDrawnDuringTheWatchCounts()
+{
+    QTemporaryDir temp;
+    FaintFlashWatch watch;
+    watch.start(temp.path(), {}, 0);
+    DetectionSettings settings;
+    settings.ignoreAboveShare = 0;
+    settings.ignoreMarginPixels = 0;
+    // One place under the later mask, one that the later ceiling leaves out, and one on open ground.
+    const Light light = [](int i, int x, int y) {
+        const bool now = i == 80 || i == 200;
+        return (x > 330 ? 60.0 : 0.0) + (now ? spot(x, y, 201, 143, 25, 5.5) + spot(x, y, 400, 250, 25, 5.5) + spot(x, y, 100, 250, 25, 5.5) : 0.0);
+    };
+    for (int i = 0; i < 260; ++i)
+    {
+        if (i == 150)
+        {
+            settings.mask = DetectionMask::fromText("180,120 220,120 220,170 180,170");
+            settings.ignoreAboveShare = 0.25;
+            settings.ignoreMarginPixels = 6;
+        }
+        watch.leaveOut(settings);
+        watch.offer(picture(i, light), {});
+        watch.waitIdle();
+    }
+    watch.finish("stopped");
+    watch.waitIdle();
+    const QString log = text(temp.filePath("faint/faint.txt"));
+    QVERIFY2(log.count(" possible id=") == 4 && log.count(" frame=1080 ") == 3, qPrintable(log));
+    QVERIFY2(log.contains(" frame=1200 x=101 ") || log.contains(" frame=1200 x=99 ") || log.contains(" frame=1200 x=100 "), qPrintable(log));
+    QCOMPARE(log.count(" left_out_changed "), 1);
+    QVERIFY2(log.contains(" left_out_changed first_frame=1150 ignore_above=0.25 ignore_margin_px=6 mask_shapes=1\n"), qPrintable(log));
+}
+
 // The stabilization moves its reference and takes a new one; the Moon goes on evenly.
 void FaintFlashTests::theWatchTellsTheSearchWhereTheMoonIs()
 {
@@ -690,6 +756,26 @@ void FaintFlashTests::theWatchWritesWhatItFindsAndTheReportShowsIt()
     QVERIFY(!without.isEmpty() && !without.contains("aint flash") && !without.contains("'faint'") && !without.contains("Faint search"));
 }
 
+// An event names its finds. The list shows the strongest 40, and the others have their number there.
+void FaintFlashTests::theReportNamesTheWeakerFindsToo()
+{
+    QTemporaryDir temp;
+    const QString folder = temp.filePath("moon/session-example");
+    QVERIFY(QDir().mkpath(folder + "/faint"));
+    QFile list(folder + "/faint/faint.txt"), journal(folder + "/candidates.txt");
+    QVERIFY(list.open(QIODevice::WriteOnly) && journal.open(QIODevice::WriteOnly));
+    journal.write("2026-12-13T17:00:00.000Z session_start camera=\"Test\"\n");
+    journal.close();
+    for (int i = 1; i <= 43; ++i)
+        list.write(QString("2026-12-13T17:00:02.640Z possible id=%1 frame=%2 x=%3 y=143 score=%4 same_place=0\n")
+            .arg(i, 3, 10, QChar('0')).arg(1000 + i).arg(40 * i).arg(50 - i).toLatin1());
+    list.close();
+    QString error;
+    const QString html = text(writeNightlyReport(folder, error));
+    QVERIFY2(html.contains("<p>3 weaker ones are in "), qPrintable(error));
+    for (int i = 1; i <= 43; ++i) QCOMPARE(html.count(QString("id='faint-%1'").arg(i, 3, 10, QChar('0'))), 1);
+}
+
 // Feature-104: the search asks, the session answers. Three finds at one place are one request.
 void FaintFlashTests::eachFindAsksForAClipOnceAndTheListSaysWhatBecameOfIt()
 {
@@ -791,10 +877,62 @@ void FaintFlashTests::theSquareIsWrittenOnlyWhenNoClipHasIt()
     watch.waitIdle();
     QVERIFY(square(4));
     const QString log = text(temp.filePath("faint/faint.txt"));
-    QVERIFY2(log.contains(" clip id=001 result=held clip_frame=1050 ") && log.contains(" clip id=002 result=none ser=002.ser reason=clip_without_frames\n")
+    QVERIFY2(log.contains(" clip id=001 result=held clip_frame=1050 ") && log.contains(" clip id=002 result=none ser=002.ser reason=clip_not_saved\n")
             && log.contains(" clip id=003 result=none ser=003.ser reason=left_history\n") && log.contains(" clip id=004 result=held clip_frame=1180 "),
         qPrintable(log));
     for (int id = 1; id <= 4; ++id) QVERIFY(QFile::exists(temp.filePath(QString("faint/%1.png").arg(id, 3, 10, QChar('0')))));
+}
+
+// Feature-106: the choice to leave the videos in the recording holds for a find without a
+// clip too. A camera's frames, and those with a drawn flash, are nowhere else.
+void FaintFlashTests::withoutVideosNoFindGetsARecording()
+{
+    const Light light = [](int i, int x, int y) { return i == 80 ? spot(x, y, 201, 143, 20, 5.5) : 0.0; };
+    enum class From { Recording, Camera, TestFlash };
+    for (const From from : {From::Recording, From::Camera, From::TestFlash})
+    {
+        QTemporaryDir temp;
+        const QString folder = temp.filePath("moon/session-example");
+        QVERIFY(QDir().mkpath(folder));
+        QFile journal(folder + "/candidates.txt");
+        QVERIFY(journal.open(QIODevice::WriteOnly) && journal.write("2026-12-13T17:00:00.000Z session_start camera=\"Test\"\n") > 0);
+        journal.close();
+        FaintFlashWatch watch;
+        watch.start(folder, {}, 0, true);
+        for (int i = 0; i < 140; ++i)
+        {
+            auto frame = std::make_shared<Frame>(*picture(i, light));
+            frame->replayed = from != From::Camera;
+            // A recording without capture times counts from its start.
+            frame->timestampKnown = false;
+            frame->timestamp = std::chrono::system_clock::time_point{std::chrono::milliseconds(33 * i)};
+            if (from == From::TestFlash && i == 80) frame->blip = BlipMark{};
+            watch.offer(frame, {});
+            watch.waitIdle();
+            for (const FaintFind& find : watch.takeClipRequests()) watch.clipAnswered(find.id, {});
+        }
+        watch.finish("stopped");
+        watch.waitIdle();
+        const bool recorded = from != From::Recording;
+        const QString log = text(folder + "/faint/faint.txt");
+        QVERIFY2(log.contains(recorded ? " clip id=001 result=none ser=001.ser reason=left_history\n"
+            : " clip id=001 result=none video_not_saved=yes reason=left_history\n"), qPrintable(log));
+        QVERIFY(QFile::exists(folder + "/faint/001.png"));
+        QCOMPARE(QFile::exists(folder + "/faint/001.ser"), recorded);
+        QString error;
+        const QString html = text(writeNightlyReport(folder, error));
+        QCOMPARE(html.contains("the flash is on frame 1080 of the recording"), !recorded);
+        if (!recorded) continue;
+        // The file is marked as undated, and other programs do not read 1970 in it.
+        std::string problem;
+        const auto small = openRecordingReader((folder + "/faint/001.ser").toStdWString(), 30, problem);
+        QVERIFY2(small && !small->hasAbsoluteTime(), problem.c_str());
+        QFile file(folder + "/faint/001.ser");
+        QVERIFY(file.open(QIODevice::ReadOnly) && file.seek(170));
+        const QByteArray ticks = file.read(8);
+        const auto seconds = (qFromLittleEndian<qint64>(ticks.constData()) - 621355968000000000LL) / 10000000;
+        QVERIFY(std::abs(seconds - QDateTime::currentSecsSinceEpoch()) < 600);
+    }
 }
 
 void FaintFlashTests::afterTheMostClipsTheSmallRecordingsGoOn()
@@ -973,7 +1111,7 @@ void FaintFlashTests::theClipOfTheSearchServesTheGroupAsWell()
             reached = i;
             for (int upTo = allowed; upTo < i; upTo = allowed) allowed.wait(upTo);
         }
-        return i == 80 ? spot(x, y, 201, 143, 15, 5.5) + spot(x, y, 350, 250, 15, 5.5) : 0.0;
+        return i == 80 ? spot(x, y, 201, 143, 15, 5.5) + spot(x, y, 350, 250, 15, 5.5) + spot(x, y, 100, 250, 15, 5.5) : 0.0;
     };
     QTemporaryDir temp;
     QObject context;
@@ -1008,37 +1146,49 @@ void FaintFlashTests::theClipOfTheSearchServesTheGroupAsWell()
     // The first flash while its clip is open.
     QTRY_COMPARE_WITH_TIMEOUT(reached, 135, 30000);
     QVERIFY(session.promoteCollabRecoveryClip(recovered(81, 203, 141, "6"), {}));
+    // Another flash in the same clip.
+    QVERIFY(session.promoteCollabRecoveryClip(recovered(80, 101, 249, "10"), {}));
     QCoreApplication::processEvents();
     QVERIFY(clips.empty() && forGroup.empty());
+    // What the observer leaves out from now on, the faint search leaves out too.
+    DetectionSettings masked = defaultDetectionSettings(Watch::MoonFlashes);
+    masked.mask = DetectionMask::fromText("10,10 50,10 50,50 10,50");
+    session.setDetectionSettings(masked);
     goOnTo(135);
-    QTRY_VERIFY_WITH_TIMEOUT(clips.size() == 1 && forGroup.size() == 1, 30000);
+    QTRY_VERIFY_WITH_TIMEOUT(clips.size() == 1 && forGroup.size() == 2, 30000);
     QVERIFY(clips[0].faintOnly && !clips[0].folder.isEmpty() && clips[0].collabEventId.isEmpty());
-    QCOMPARE(forGroup[0].collabEventId, QString("6"));
-    QCOMPARE(forGroup[0].folder, clips[0].folder);
+    QCOMPARE((QSet<QString>{forGroup[0].collabEventId, forGroup[1].collabEventId}), (QSet<QString>{"6", "10"}));
+    for (const ClipWriteResult& served : forGroup) QCOMPARE(served.folder, clips[0].folder);
+    forGroup.erase(forGroup.begin());
 
     // The same flash when its clip is on the disk already.
     QVERIFY(session.promoteCollabRecoveryClip(recovered(80, 201, 143, "7"), {}));
     QTRY_COMPARE_WITH_TIMEOUT(forGroup.size(), size_t{2}, 5000);
     QCOMPARE(forGroup[1].collabEventId, QString("7"));
     QCOMPARE(forGroup[1].folder, clips[0].folder);
+    QVERIFY(session.promoteCollabRecoveryClip(recovered(80, 100, 250, "11"), {}));
+    QTRY_COMPARE_WITH_TIMEOUT(forGroup.size(), size_t{3}, 5000);
+    QCOMPARE(forGroup[2].collabEventId, QString("11"));
     // Another place and another time are other flashes.
     QVERIFY(session.promoteCollabRecoveryClip(recovered(80, 300, 143, "8"), {}));
     QVERIFY(session.promoteCollabRecoveryClip(recovered(120, 201, 143, "9"), {}));
     QTRY_COMPARE_WITH_TIMEOUT(clips.size(), size_t{3}, 5000);
     QCOMPARE(clips[1].collabEventId, QString("8"));
     QCOMPARE(clips[2].collabEventId, QString("9"));
-    QCOMPARE(forGroup.size(), size_t{2});
+    QCOMPARE(forGroup.size(), size_t{3});
     goOnTo(195);
     QTRY_VERIFY_WITH_TIMEOUT(ended, 30000);
     session.stop();
     QTRY_VERIFY_WITH_TIMEOUT(reported, 30000);
     const QString record = text(watch + "/session.txt");
-    QCOMPARE(record.count(" saved_in_clip_of_faint_search=2026-12-13T17:00:02.640Z\n"), 2);
+    QCOMPARE(record.count(" saved_in_clip_of_faint_search=2026-12-13T17:00:02.640Z\n"), 4);
     QVERIFY2(record.contains(" group_check recovery event_id=6 peak_sigma="), qPrintable(record));
     const QString list = text(watch + "/faint/faint.txt");
-    QVERIFY2(list.count(" possible id=") == 2 && list.count(" result=own ") == 1 && list.count(" result=held ") == 1, qPrintable(list));
+    QVERIFY2(list.count(" possible id=") == 3 && list.count(" result=own ") == 1 && list.count(" result=joined ") == 1
+        && list.count(" result=held ") == 1, qPrintable(list));
+    QVERIFY2(list.contains(" left_out_changed first_frame=1135 ") && list.contains(" mask_shapes=1\n"), qPrintable(list));
     QVERIFY(list.contains(" clips=1 "));
-    QCOMPARE(text(watch + "/report.html").count("Clip of the whole picture: <a class='indexJump'"), 2);
+    QCOMPARE(text(watch + "/report.html").count("Clip of the whole picture: <a class='indexJump'"), 3);
 }
 
 void FaintFlashTests::aBusyComputerSkipsFramesAndCountsThem()

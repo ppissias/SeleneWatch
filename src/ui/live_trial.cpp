@@ -18,14 +18,24 @@ namespace {
 constexpr int kMostTriggers = 60;
 // Triggers this close are at the same place.
 constexpr double kSamePlace = 6;
+// One flash triggers the standard detection on its first frame, and the faint
+// search names its brightest one.
+constexpr uint64_t kSameMoment = 15;
 // A test flash is found where a trigger or a find lies this near to its centre.
 constexpr double kAtFlash = 8;
 
 struct Found
 {
     QPoint place;
+    uint64_t frame{0};
     QString check;
     bool test{false};
+};
+
+struct Place
+{
+    QPoint at;
+    std::vector<uint64_t> moments; // The first frame of each.
 };
 
 double apart(QPoint a, QPoint b) { return std::hypot(a.x() - b.x(), a.y() - b.y()); }
@@ -56,7 +66,7 @@ QJsonObject readTrial(const QString& folder, const std::vector<TrialFlash>& flas
         const QString check = method.isEmpty() ? QString("standard") : method;
         const bool atFlash = test && std::any_of(flashes.begin(), flashes.end(),
             [&](const TrialFlash& f) { return apart(f.place, place) <= kAtFlash; });
-        found.push_back({place, check, atFlash});
+        found.push_back({place, EventMetadata::field(line, "trigger_frame_index").toULongLong(), check, atFlash});
         if (triggers.size() >= kMostTriggers) return false;
         QJsonObject row{{"time", time}, {"x", place.x()}, {"y", place.y()},
             {"pixels", EventMetadata::field(line, "bright_pixel_count").toInt()},
@@ -112,7 +122,7 @@ QJsonObject readTrial(const QString& folder, const std::vector<TrialFlash>& flas
             const QPoint place(EventMetadata::field(line, "x").toInt(), EventMetadata::field(line, "y").toInt());
             const bool atFlash = line.contains("contains_test_signal=yes") && std::any_of(flashes.begin(), flashes.end(),
                 [&](const TrialFlash& f) { return apart(f.place, place) <= kAtFlash; });
-            found.push_back({place, "faint search", atFlash});
+            found.push_back({place, EventMetadata::field(line, "frame").toULongLong(), "faint search", atFlash});
             if (faint.size() >= kMostTriggers) continue;
             QJsonObject row{{"time", line.section(' ', 0, 0)}, {"x", place.x()}, {"y", place.y()},
                 {"score", shortened(EventMetadata::field(line, "score"))}, {"widthPixels", shortened(EventMetadata::field(line, "width_px"))}};
@@ -121,20 +131,23 @@ QJsonObject readTrial(const QString& folder, const std::vector<TrialFlash>& flas
         }
     }
 
-    // Places that fired more than once. The test flashes each have a place of their own.
-    std::vector<std::pair<QPoint, int>> places;
+    // Places that fired at more than one moment. A flash that two checks see is one.
+    // The test flashes each have a place of their own.
+    std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.frame < b.frame; });
+    std::vector<Place> places;
     int real = 0;
     for (const Found& one : found)
     {
         if (one.test) continue;
         if (one.check != "faint search") ++real;
-        const auto same = std::find_if(places.begin(), places.end(), [&](const auto& p) { return apart(p.first, one.place) <= kSamePlace; });
-        if (same == places.end()) places.push_back({one.place, 1});
-        else ++same->second;
+        const auto same = std::find_if(places.begin(), places.end(), [&](const Place& p) { return apart(p.at, one.place) <= kSamePlace; });
+        if (same == places.end()) places.push_back({one.place, {one.frame}});
+        else if (one.frame - same->moments.back() > kSameMoment) same->moments.push_back(one.frame);
     }
     QJsonArray repeated;
-    for (const auto& [place, count] : places)
-        if (count > 1) repeated << QJsonObject{{"x", place.x()}, {"y", place.y()}, {"times", count}};
+    for (const Place& place : places)
+        if (place.moments.size() > 1)
+            repeated << QJsonObject{{"x", place.at.x()}, {"y", place.at.y()}, {"times", static_cast<int>(place.moments.size())}};
 
     QJsonObject result{{"folder", folder}, {"clips", clips}, {"triggers", triggers}, {"triggersNotFromTestFlashes", real},
         {"placesWithMoreThanOne", repeated}, {"faintFinds", faint}};

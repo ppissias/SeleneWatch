@@ -1324,11 +1324,7 @@ void DetectionPanel::setWatch(Watch watch)
     filterLunarArtifacts_->setVisible(watch == Watch::MoonShadows);
     stabilize_->setVisible(!isSky);
     compensateStarDrift_->setVisible(isSky);
-    if (isSky)
-    {
-        stabilize_->setChecked(false);
-        stabilizeStatus_->hide();
-    }
+    if (isSky) stabilizeStatus_->hide();
     drawMask_->setChecked(false);
     // Feature-45: until the window sets the watch's own settings, the
     // controls show these ones' limits for the change this watch looks for.

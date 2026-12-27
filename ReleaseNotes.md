@@ -104,6 +104,7 @@ So far this has only been validated in simulations, not in a real field test wit
 
 - **Lock coverage in the nightly report.** The report said that guiding had held the Moon 0% of the time, even when it had held it all night, and it never counted a lost lock. Both numbers are now right.
 - **Burnt-out ground in RAW16.** Cameras with 12 bits burn out slightly below the highest value of a 16-bit file. **Measure** showed 0% burnt out there, and a lock box could be set on ground without any detail.
+- **Switching to a Sky watch in Preview.** With stabilization on, the Moon watch's settings stayed at work while the window showed those of the Sky watch.
 - **What is being saved.** The badge at the top right now names the event clips and the recording of every frame separately, and says so when a recording has failed.
 
 ### Polar alignment assistant: still under test
@@ -118,8 +119,8 @@ The **Polar alignment** button and **Session → Polar alignment…** stay switc
 
 All 52 automated test suites pass (27 December 2026). The desktop end-to-end test passes too. It works through the program's windows with a drawn Moon, a drawn sky, a time-lapse that is processed and rebuilt, and a real recording of the Moon.
 
-- **Watch together:** five whole group watches passed on one computer: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make about 2,700 checks. Two of them had to be repeated: once the computer paused for a third of a second near a flash, and twice a recording was played more than a second late; the one time it was measured, the disk was slow at that moment.
-- **Guiding:** ten minutes with the simulated mount and with the ASCOM telescope simulator, with the automatic box. Guiding never stopped.
+- **Watch together:** five whole group watches passed on one computer: three stations, seven stations, a night on which much goes wrong, real recordings, and the Python client. Together they make about 2,700 checks, and in the last round all of them passed at the first try. In an earlier round two watches had to be repeated: once the computer paused for a third of a second near a flash, and twice a recording was played more than a second late; the one time it was measured, the disk was slow at that moment.
+- **Guiding:** measured earlier the same day; the guiding code has not changed since. Ten minutes with the simulated mount and with the ASCOM telescope simulator, with the automatic box. Guiding never stopped.
 - **Flash detection:** measured with the simulated recording and with 65 real clips of two nights, as in the table above. 167 real clips without drawn flashes were searched for false finds.
 - **Stabilization:** measured on 21 real clips of the same two nights.
 

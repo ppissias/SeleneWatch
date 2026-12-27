@@ -498,6 +498,8 @@ struct FaintFinds
     QMap<QString, QString> noClip;
     // Feature-112: the small recording of each find that no clip has.
     QMap<QString, QString> squares;
+    // Feature-106: the finds without a clip whose frames are only in the recording.
+    QSet<QString> inRecording;
 };
 
 FaintFinds readFaintFinds(const QDir& root)
@@ -517,6 +519,7 @@ FaintFinds readFaintFinds(const QDir& root)
         {
             finds.noClip[field(line, "id")] = field(line, "reason");
             if (const QString ser = field(line, "ser"); !ser.isEmpty()) finds.squares[field(line, "id")] = ser;
+            if (field(line, "video_not_saved") == "yes") finds.inRecording << field(line, "id");
         }
         else if (line.contains(" end searched_frames=")) finds.end = line;
     }
@@ -548,10 +551,11 @@ QString faintClipText(const QString& find, const FaintFinds& finds, const QMap<Q
     else if (reason == "limit") why = "the watch already had " + finds.mostClips + " such clips";
     else if (reason == "disk_reserve") why = "the disk reserve was reached";
     else if (reason == "left_history") why = "the flash was no longer in memory when the search had decided. A longer Pre-event history keeps it";
-    else if (reason == "clip_without_frames") why = "the clip could not be saved with its frames";
+    else if (reason == "clip_not_saved" || reason == "clip_without_frames") why = "the clip could not be saved";
     else if (reason == "watch_ended") why = "Monitoring ended before the search had decided";
     else why = "the reason is not recorded";
-    return "No clip of the whole picture: " + h(why) + ".";
+    return "No clip of the whole picture: " + h(why) + "."
+        + (finds.inRecording.contains(id) ? " No video was wanted: the flash is on frame " + h(field(find, "frame")) + " of the recording." : QString());
 }
 
 void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds, const QMap<QString, size_t>& events, const Journal& journal)
@@ -571,7 +575,7 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
                 + " in a watch, and sends nothing.")
         << " A flash that the live detection "
            "caught as well is also listed, and its clip is under <a href='#findings'>Events</a>. Each flash is recorded once: a spot has "
-           "a small recording of its own only when no clip has its frames. One telescope alone cannot tell a faint spot "
+           "a small recording of its own only when it has no clip. One telescope alone cannot tell a faint spot "
            "from noise: ask whether a second one saw light at the same second and place.</p>";
     const auto list = [&](const QStringList& lines) {
         for (const QString& line : lines.mid(0, kMostShown))
@@ -591,7 +595,12 @@ void writeFaintFinds(QTextStream& out, const QDir& root, const FaintFinds& finds
             if (!ser.isEmpty()) out << "<footer>" << link(root, "faint/" + ser, "Raw frames around it (SER)") << "</footer>";
             out << "</div>";
         }
-        if (lines.size() > kMostShown) out << "<p>" << lines.size() - kMostShown << " weaker ones are in faint.txt.</p>";
+        if (lines.size() <= kMostShown) return;
+        // Their events lead to these numbers.
+        QStringList weaker;
+        for (const QString& line : lines.mid(kMostShown))
+            weaker << "<span id='faint-" + h(field(line, "id")) + "'>" + h(field(line, "id")) + "</span>";
+        out << "<p>" << weaker.size() << " weaker ones are in " << link(root, "faint/faint.txt", "faint.txt") << ": " << weaker.join(", ") << "</p>";
     };
     if (finds.single.isEmpty()) out << "<p>None at a place of its own.</p>";
     list(finds.single);

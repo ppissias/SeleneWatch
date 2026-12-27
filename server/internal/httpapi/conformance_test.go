@@ -798,3 +798,66 @@ func TestOneSiteStaysOneSite(t *testing.T) {
 		t.Fatalf("two instruments at one site: %v", tiers())
 	}
 }
+
+// A removed station leaves the roster. What it reported and checked keeps its name
+// and its site: without the site, a client takes the check for one from a second site.
+func TestRemovedStationKeepsItsSite(t *testing.T) {
+	env := newTestEnv(t, 0)
+	first := env.addStation("Athens-A", "Athens", "recover", 200)
+	second := env.addStation("Athens-B", "Athens", "recover", 100)
+	at := env.clock.now.Format(time.RFC3339Nano)
+	report := func(token, id string, latitude float64) string {
+		code, body := env.do("POST", "/v1/messages", token, map[string]any{
+			"type": "report", "observation_id": id, "capture_utc": at, "time_basis": "host_arrival_estimated",
+			"exposure_ms": 33, "duration_ms": 66, "frame_count": 2, "time_error_ms": 50,
+			"latitude_deg": latitude, "longitude_deg": -20.0, "position_error_km": 8.0, "peak_sigma": 11.2,
+		})
+		var ack store.PostMessageAck
+		_ = json.Unmarshal(body, &ack)
+		if code != 200 || ack.EventID == "" {
+			t.Fatalf("report failed: %d %s", code, body)
+		}
+		return ack.EventID
+	}
+	event := report(first, "a1", 12)
+	report(second, "b1", -40) // Another flash, seen by the station that will be removed.
+	if code, body := env.do("POST", "/v1/messages", second, map[string]any{
+		"type": "check", "event_id": event, "result": "supporting_signal", "peak_sigma": 11.0, "limit_sigma": 4.3,
+	}); code != 200 {
+		t.Fatalf("check failed: %d %s", code, body)
+	}
+	look := func(path, token, part string) {
+		_, raw := env.do("GET", path, token, nil)
+		var seen struct {
+			Roster []store.RosterMember `json:"roster"`
+			Events []store.EventSummary `json:"events"`
+		}
+		if err := json.Unmarshal(raw, &seen); err != nil || len(seen.Events) != 2 {
+			t.Fatalf("%s: %v %.300s", part, err, raw)
+		}
+		var check struct {
+			Result    string  `json:"result"`
+			PeakSigma float64 `json:"peak_sigma"`
+			Nickname  string  `json:"nickname"`
+			SiteGroup string  `json:"site_group"`
+		}
+		_ = json.Unmarshal(seen.Events[0].Checks[env.stationID["Athens-B"]], &check)
+		if check.Result != "supporting_signal" || check.PeakSigma != 11 || check.Nickname != "Athens-B" || check.SiteGroup != "Athens" {
+			t.Fatalf("%s: the check lost its station: %+v", part, check)
+		}
+		if got := seen.Events[1].Reports[0]; got.Nickname != "Athens-B" || got.SiteGroup != "Athens" {
+			t.Fatalf("%s: the report lost its station: %+v", part, got)
+		}
+		for _, member := range seen.Roster {
+			if part == "removed" && member.Nickname == "Athens-B" {
+				t.Fatalf("a removed station is still in the roster")
+			}
+		}
+	}
+	look("/v1/snapshot", first, "before")
+	if code, body := env.do("DELETE", "/v1/groups/"+env.groupID+"/members/"+env.stationID["Athens-B"], env.hostToken, nil); code != 200 {
+		t.Fatalf("remove failed: %d %s", code, body)
+	}
+	look("/v1/snapshot", first, "removed")
+	look("/v1/groups/"+env.groupID+"/export", env.hostToken, "export")
+}

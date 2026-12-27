@@ -185,6 +185,12 @@ void MoonReportTest::aProcessedTimelapseGetsAReport()
     const QString before = readText(stack);
     VideoToneSettings tone;
     tone.writeMp4 = false;
+    // The report describes the video. Without one there is none.
+    QString processed;
+    const auto withoutVideo = resharpenTimelapseSession(night.session, {}, {}, tone, false, processed);
+    QVERIFY(withoutVideo.ok && withoutVideo.reportPath.isEmpty() && withoutVideo.reportProblem.isEmpty());
+    QVERIFY(QFileInfo::exists(processed) && !QFileInfo::exists(processed + "/report.html"));
+    tone.writeSer = true;
     QString folder;
     const auto done = resharpenTimelapseSession(night.session, {}, sharpeningForPreset(SharpeningPreset::Mild), tone, false, folder);
     QVERIFY2(done.ok, qPrintable(done.error));
@@ -226,6 +232,7 @@ void MoonReportTest::aPictureHasTheTimeOfItsOwnStack()
     const auto times = [&]() -> QStringList {
         VideoToneSettings tone;
         tone.writeMp4 = false;
+        tone.writeSer = true;
         QString folder;
         const auto done = resharpenTimelapseSession(night.session, {}, {}, tone, false, folder);
         QStringList out;
@@ -250,6 +257,7 @@ void MoonReportTest::withoutSiteTimeOrMoonThereAreNoNumbers()
 {
     VideoToneSettings tone;
     tone.writeMp4 = false;
+    tone.writeSer = true;
     const auto report = [&](DrawnNight& night) {
         QString folder;
         const auto done = resharpenTimelapseSession(night.session, {}, {}, tone, false, folder);

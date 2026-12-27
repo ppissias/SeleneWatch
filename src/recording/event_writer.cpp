@@ -531,8 +531,7 @@ std::vector<PatchPoint> patchPointsOf(const EventClip& clip)
 bool videoLeftInRecording(const EventClip& clip)
 {
     return !clip.captureSettings.recordingClipVideo && !clip.meteorOnly && !clip.stream.looped && !clip.frames.empty()
-        && std::all_of(clip.frames.begin(), clip.frames.end(),
-            [](const FramePtr& frame) { return frame->replayed && !frame->blip && !frame->syntheticFlash; });
+        && std::all_of(clip.frames.begin(), clip.frames.end(), [](const FramePtr& frame) { return isInRecording(*frame); });
 }
 
 TriggerPoint triggerPointOf(const ClipTrigger& trigger)
@@ -1219,7 +1218,6 @@ ClipWriteResult EventWriter::process(Job& job)
             if (error.isEmpty())
             {
                 result.folder = folder;
-                result.hasFrames = !videoLeftInRecording(job.clip);
                 const auto& trigger = job.clip.triggers.front();
                 if (trigger.timestampKnown) result.captureUtc = trigger.triggerTime;
                 else result.relativeSeconds = sourceOffsetText(trigger.triggerTime);

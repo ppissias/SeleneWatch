@@ -543,11 +543,13 @@ TimelapseExportResult exportTimelapseFromFits(const QString& fitsDir,
 
 namespace {
 
-// A report that fails takes nothing away from the finished time-lapse.
+// The report describes a video, so a run without one gets none. A report that
+// fails takes nothing away from the finished time-lapse.
 void addReport(TimelapseExportResult& result, const TimelapseReportRequest& request,
     const std::function<void(int done, int total, const QString& stage)>& progress, const std::atomic<bool>* cancel)
 {
     if (!result.ok || (cancel && cancel->load())) return;
+    if (!request.tone.writeMp4 && !request.tone.writeGif && !request.tone.writeSer) return;
     TimelapseReportRequest full = request;
     full.keptFiles = result.keptFiles;
     full.dropped = result.stacksDropped;

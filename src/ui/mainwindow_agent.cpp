@@ -101,6 +101,9 @@ bool MainWindow::beginMonitoring()
 
 namespace {
 
+// What an agent must keep to itself, in both texts.
+constexpr auto kPrivateFacts = "hold my name, my exact place and the serial number of my camera: do not repeat them and do not send them anywhere.";
+
 QString nativePath(const QString& path) { return QDir::toNativeSeparators(QDir::cleanPath(path)); }
 
 QString commandLine() { return nativePath(QCoreApplication::applicationDirPath() + "/SeleneWatchCli.exe"); }
@@ -159,11 +162,10 @@ QString LiveAgent::questionPrompt() const
         "- Command line: \"%5\" --help. It searches recordings again with other settings (scan), measures their noise (tune) and lists "
         "what they are (inspect). It writes into a folder of its own.\n"
         "\n"
-        "Please only read these files and do not change them. event.txt, candidates.txt and the reports hold my name, my exact place and "
-        "the serial number of my camera: do not repeat them and do not send them anywhere.\n"
+        "Please only read these files and do not change them. event.txt, candidates.txt and the reports %6\n"
         "\n"
         "My question: ")
-        .arg(SELENEWATCH_VERSION, nativePath(findPackagedManualPath()), nativePath(output), lastWatch(output), commandLine());
+        .arg(SELENEWATCH_VERSION, nativePath(findPackagedManualPath()), nativePath(output), lastWatch(output), commandLine(), kPrivateFacts);
 }
 
 QString LiveAgent::setupPrompt() const
@@ -226,6 +228,7 @@ QString LiveAgent::setupPrompt() const
             "has no lock yet. If you must choose a box yourself, make it large and include the Moon's edge.\n"
             "- I start the real watch myself. There is no command for it. Guiding that you turned on goes on when I start, so leave it on if it holds well.";
     text += "\n"
+            "- event.txt, candidates.txt, timelapse.txt and the reports that a trial saves " + QString(kPrivateFacts) + "\n"
             "- You cannot focus or move the telescope. Tell me when that is needed, and wait for me.\n"
             "- I can use the window at the same time. status shows what is set now.\n"
             "- At the end, tell me in a few plain sentences what you chose and why, what the last trial showed, and what you are not sure about.\n";

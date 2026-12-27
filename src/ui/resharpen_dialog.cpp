@@ -1419,7 +1419,7 @@ ResharpenDialog::ResharpenDialog(QString timelapsesRoot, const QString& initialS
     openReportBtn_ = new QPushButton("Open report", this);
     openReportBtn_->setObjectName("resharpenOpenReport");
     openReportBtn_->setToolTip("Open the report of the processed Moon time-lapse in your browser: how the Moon's distance and size "
-                               "changed, calculated and measured, and the first and last picture to compare.");
+                               "changed, calculated and measured, and the first and last picture to compare. It is written together with an MP4, GIF or SER.");
     openReportBtn_->setEnabled(false);
     auto* closeBtn = new QPushButton("Close", this);
     closeBtn->setObjectName("resharpenClose");

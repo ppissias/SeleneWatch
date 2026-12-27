@@ -382,7 +382,8 @@ CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFil
         effectiveDetection.sigma = reused->usedK;
         result.reusedK = true;
         result.autoTuneNote = QString("Reused K=%1 from previous batch").arg(QString::number(reused->usedK, 'g', 6));
-        if (opts.autoTunePatch && reused->tunedMinPixels > 0)
+        // The K was measured for this patch, so they are taken over together.
+        if (reused->tunedMinPixels > 0)
         {
             effectiveDetection.minPixels = result.tunedMinPixels = reused->tunedMinPixels;
             result.autoTuneNote += QString(", with a minimum patch of %1 px").arg(reused->tunedMinPixels);
@@ -398,7 +399,8 @@ CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFil
             localMeasurement = measureNoise(rec.absolutePath, reader, batch.detection, batch.capture, opts);
             if (cliFileIdentity(rec.absolutePath) != identity)
                 localMeasurement.error = QStringLiteral("The recording changed during calibration. Retry when it is complete.");
-            if (opts.tuneOnce && localMeasurement.error.isEmpty())
+            // A recording too short to measure must not decide for the others.
+            if (opts.tuneOnce && localMeasurement.error.isEmpty() && localMeasurement.suggestion)
                 batch.sharedCalibration = CliSharedCalibration{rec.absolutePath, identity, std::move(localMeasurement)};
         }
         const auto& measurement = batch.sharedCalibration ? batch.sharedCalibration->measurement : localMeasurement;
@@ -432,6 +434,13 @@ CliRecordingResult processRecording(const DiscoveredRecording& rec, const CliFil
 
     result.usedK = effectiveDetection.sigma;
     result.usedMinPixels = effectiveDetection.minPixels;
+    if (!effectiveDetection.valid())
+    {
+        result.status = QStringLiteral("error");
+        result.error = QString("The measured minimum patch of %1 px is larger than --max-pixels %2.")
+            .arg(effectiveDetection.minPixels).arg(effectiveDetection.patchMaxPixels());
+        return result;
+    }
     if (opts.command == CliCommand::Tune)
         result.status = QStringLiteral("ok");
     else

@@ -851,8 +851,8 @@ QString gifSource(const Assets& assets, const Clip& clip)
 constexpr auto kGifButton = "<button class='gifToggle' type='button' aria-pressed='false' "
                             "title='Play the animated preview in place of the overview'>▶ Play GIF</button>";
 
-// report: the report's page with the list of possible faint flashes; empty on that page itself.
-QString factsHtml(const Gallery& gallery, const Event& event, const QString& report = {})
+// faintList: the page with the list of possible faint flashes; empty on that page itself.
+QString factsHtml(const Gallery& gallery, const Event& event, const QString& faintList)
 {
     QString out = "<p class='facts'>";
     if (event.flashViews.isEmpty() || event.description.group == ClipGroup::Faint) out += badge(event.description.group);
@@ -869,7 +869,8 @@ QString factsHtml(const Gallery& gallery, const Event& event, const QString& rep
     {
         QStringList links;
         for (const QString& id : event.faintIds)
-            links << QString(report.isEmpty() ? "<a class='indexJump'" : "<a") + " href='" + h(report) + "#faint-" + h(id) + "'>" + h(id) + "</a>";
+            links << QString(faintList.isEmpty() ? "<a class='indexJump'" : "<a target='_blank' rel='noopener'") + " href='" + h(faintList)
+                + "#faint-" + h(id) + "'>" + h(id) + "</a>";
         out += "<p class='facts'>In the list of possible faint flashes: " + links.join(", ") + "</p>";
     }
     return out;
@@ -1279,7 +1280,7 @@ std::vector<GalleryBlock> galleryBlocks(const Gallery& gallery)
     return blocks;
 }
 
-QString eventPageHtml(const Assets& assets, const Gallery& gallery, size_t e, const QString& report, const QString& nav,
+QString eventPageHtml(const Assets& assets, const Gallery& gallery, size_t e, const QString& faintList, const QString& nav,
     const QString& keys)
 {
     const Event& event = gallery.events[e];
@@ -1292,7 +1293,7 @@ QString eventPageHtml(const Assets& assets, const Gallery& gallery, size_t e, co
         << "<title>" << h(titleOf(first)) << " · event</title><style>" << QString::fromUtf8(reportBaseCss)
         << QString::fromUtf8(reportNightlyCss) << "</style><main class='eventPage'>" << nav << "<div class='evhead'>"
         << overviewHtml(assets, shown, false) << gif << "<div class='info'><div class='row'><h1 class='evtitle'>"
-        << h(titleOf(first)) << "</h1>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(gallery, event, report) << tagsHtml(event)
+        << h(titleOf(first)) << "</h1>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(gallery, event, faintList) << tagsHtml(event)
         << "<p class='evline'>" << h(eventLine(assets, gallery, event)) << "</p>"
         << (event.clips.size() == 1 ? quickLinks(assets, first) : QString()) << "</div></div>";
     const QString motion = motionSection(gallery, event);
@@ -1368,10 +1369,12 @@ void writeEventCard(QTextStream& out, const Assets& assets, const Gallery& galle
     const Clip& shown = clipAt(gallery, event.shown);
     ensureClipThumbnails(assets, shown);
     const QString gif = gifSource(assets, shown);
+    const QString faintList = assets.faintListPath.isEmpty() ? QString()
+        : url(QFileInfo(assets.reportPath).absoluteDir().relativeFilePath(assets.faintListPath));
     out << "<article id='" << idPrefix << e << "' data-tags=\"" << h(event.tags.join('|')) << "\"";
     if (!event.flashViews.isEmpty()) out << " data-views='" << event.flashViews.join(' ') << "'";
     out << ">" << overviewHtml(assets, shown, true) << gif << "<div class='info'><div class='row'><h3>" << h(titleOf(first))
-        << "</h3>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(gallery, event) << tagsHtml(event)
+        << "</h3>" << (gif.isEmpty() ? "" : kGifButton) << "</div>" << factsHtml(gallery, event, faintList) << tagsHtml(event)
         << "<p class='evline'>" << h(eventLine(assets, gallery, event)) << "</p><div class='cardActions'>";
     if (!assets.reportPath.isEmpty())
     {
@@ -1428,6 +1431,7 @@ bool writeEventPages(const Assets& assets, const Gallery& gallery, QString& erro
         order.insert(order.end(), block.folded.begin(), block.folded.end());
     }
     const QString back = url(pages.relativeFilePath(assets.reportPath));
+    const QString faintList = assets.faintListPath.isEmpty() ? back : url(pages.relativeFilePath(assets.faintListPath));
     QSet<QString> written;
     for (size_t k = 0; k < order.size(); ++k)
     {
@@ -1442,7 +1446,7 @@ bool writeEventPages(const Assets& assets, const Gallery& gallery, QString& erro
             + (next.isEmpty() ? QString() : "if(e.key==='ArrowRight')location.href='" + next + "';") + "});";
         const QString name = pageFileName(order[k]);
         QSaveFile file(pages.filePath(name));
-        const QByteArray bytes = eventPageHtml(local, gallery, order[k], back, nav, keys).toUtf8();
+        const QByteArray bytes = eventPageHtml(local, gallery, order[k], faintList, nav, keys).toUtf8();
         if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
         {
             error = "Could not save " + QDir::toNativeSeparators(file.fileName()) + ": " + file.errorString();

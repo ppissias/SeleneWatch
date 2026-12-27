@@ -1940,6 +1940,20 @@ void UiTest::darkeningIsForTheMoonOnly()
     QVERIFY(order.front() >= 0 && std::is_sorted(order.begin(), order.end(), std::less_equal<>()));
     if (!advToggle->isChecked()) advToggle->click();
 
+    // The window sends every change to the running camera. Switching must not send the settings of the watch that is left.
+    {
+        DetectionSettings mine = defaultDetectionSettings(Watch::MoonFlashes);
+        mine.sigma = 7.5;
+        mine.stabilizeDetection = true;
+        const QSignalSpy changed(&panel, &DetectionPanel::settingsChanged);
+        for (const Watch next : {Watch::Sky, Watch::MoonShadows, Watch::MoonFlashes, Watch::SkySlow, Watch::MoonFlashes})
+        {
+            panel.setSettings(mine);
+            panel.setWatch(next);
+            QCOMPARE(changed.count(), 0);
+        }
+    }
+
     panel.setWatch(Watch::MoonShadows);
     panel.setSettings(defaultDetectionSettings(Watch::MoonShadows));
     QVERIFY(share->isVisibleTo(&panel) && !ceiling->isVisibleTo(&panel));

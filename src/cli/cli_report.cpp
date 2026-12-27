@@ -667,6 +667,7 @@ QString buildBatchReportHtml(const CliBatchReport& report, const QDir& outputDir
             assets.thumbsHref = watchRel + "/thumbs/";
             assets.reportPath = outputDir.absoluteFilePath(QStringLiteral("batch_report.html"));
             assets.reportName = QStringLiteral("Batch report");
+            assets.faintListPath = QDir(assets.watchRoot).filePath("report.html");
             gallery = ReportCards::buildGallery(QDir(assets.watchRoot));
         }
         if (!gallery.events.empty())
@@ -850,7 +851,10 @@ bool loadCliBatchCheckpoint(const QString& outputDir, CliBatchReport& report, QS
             report.results.push_back(std::move(rec));
     }
 
-    if ((report.tuneOnce || !report.tuneFromKey.isEmpty()) && !report.results.empty() && !report.sharedCalibration)
+    // With --tune-once, none of the recordings so far may have been long enough to measure.
+    const bool calibrated = !report.tuneFromKey.isEmpty() ? !report.results.empty()
+        : report.tuneOnce && std::any_of(report.results.begin(), report.results.end(), [](const CliRecordingResult& r) { return r.autoTuned; });
+    if (calibrated && !report.sharedCalibration)
     {
         error = QString("Existing %1 has no shared calibration. Use a new --output directory.").arg(path);
         return false;

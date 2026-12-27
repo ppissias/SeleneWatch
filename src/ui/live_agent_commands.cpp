@@ -719,7 +719,8 @@ struct LiveAgent::Trial
     Poll working;
     QElapsedTimer clock, lockClock;
     double learned{0}, watched{0}, withoutLock{0}, withoutStabilization{0}, highestLoad{0};
-    uint64_t firstFrame{0}, firstLost{0}, received{0}, lost{0};
+    uint64_t firstFrame{0}, received{0};
+    std::optional<uint64_t> firstLost, lost; // Not every camera counts them.
     bool hadLock{false}, ended{false};
     TimelapseStatus lapse;
     std::optional<TimelapseFinishResult> lapseResult;
@@ -959,7 +960,7 @@ LiveAgent::Poll LiveAgent::trial(QStringList args)
         const auto stop = [&] {
             trial->watched = trial->stage == Stage::Watching ? trial->clock.elapsed() / 1000.0 : 0;
             trial->received = session.acquiredFrames();
-            trial->lost = session.droppedFrames().value_or(0);
+            trial->lost = session.droppedFrames();
             trial->pulses = session.guider().status().guide.pulses;
             if (session.mode() == Session::Mode::Monitoring) (void)session.requestMonitoring(false);
             session.setTrialFolder({});
@@ -980,7 +981,7 @@ LiveAgent::Poll LiveAgent::trial(QStringList args)
             if (monitoring && !session.modeChangePending() && window_.latestFrame_)
             {
                 trial->folder = session.activeWatchFolder();
-                trial->firstLost = session.droppedFrames().value_or(0);
+                trial->firstLost = session.droppedFrames();
                 trial->enter(Stage::Learning);
             }
             else if (trial->clock.elapsed() > 30000) throw Refusal{"The trial did not start. The window says: " + window_.lastMessage_};
@@ -1089,7 +1090,8 @@ LiveAgent::Poll LiveAgent::trial(QStringList args)
             if (trial->watched > 0)
                 out["triggersPerMinute"] = liveRound(60 * out["triggersNotFromTestFlashes"].toDouble() / trial->watched, 1);
             out["framesReceived"] = double(trial->received - std::min(trial->received, trial->firstFrame));
-            if (window_.activeCamera()) out["framesLost"] = double(trial->lost - std::min(trial->lost, trial->firstLost));
+            // Without a first reading, no frame had come yet, and the camera counts from there.
+            if (window_.activeCamera() && trial->lost) out["framesLost"] = double(*trial->lost - std::min(*trial->lost, trial->firstLost.value_or(0)));
             out["highestLoadPercent"] = liveRound(trial->highestLoad, 0);
             if (trial->guiding && !keepsGuiding) out["guiding"] = "It stopped by itself and is off now: " + trial->guiding->stopped;
             else if (keepsGuiding) out["guiding"] = QJsonObject{{"pulses", trial->pulses},

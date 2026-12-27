@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace {
 
@@ -162,14 +163,39 @@ void FaintFlashSearch::resize(const Frame& frame)
 {
     width_ = frame.width / 2;
     height_ = frame.height / 2;
+    sensorWidth_ = frame.width;
+    sensorHeight_ = frame.height;
+    markMasked();
+}
+
+void FaintFlashSearch::markMasked()
+{
     masked_.assign(static_cast<size_t>(width_) * static_cast<size_t>(height_), 0);
     if (settings_.mask.empty()) return;
-    std::vector<uint8_t> sensor(static_cast<size_t>(frame.width) * static_cast<size_t>(frame.height));
-    settings_.mask.fill(frame.width, frame.height, sensor.data());
+    std::vector<uint8_t> sensor(static_cast<size_t>(sensorWidth_) * static_cast<size_t>(sensorHeight_));
+    settings_.mask.fill(sensorWidth_, sensorHeight_, sensor.data());
     for (int y = 0; y < 2 * height_; ++y)
         for (int x = 0; x < 2 * width_; ++x)
-            if (sensor[static_cast<size_t>(y) * static_cast<size_t>(frame.width) + static_cast<size_t>(x)])
+            if (sensor[static_cast<size_t>(y) * static_cast<size_t>(sensorWidth_) + static_cast<size_t>(x)])
                 masked_[static_cast<size_t>(y / 2) * static_cast<size_t>(width_) + static_cast<size_t>(x / 2)] = 1;
+}
+
+void FaintFlashSearch::leaveOut(const DetectionMask& mask, double ignoreAboveShare, int ignoreMarginPixels)
+{
+    settings_.mask = mask;
+    settings_.ignoreAboveShare = ignoreAboveShare;
+    settings_.ignoreMarginPixels = ignoreMarginPixels;
+    if (width_ > 0) markMasked();
+    // The sum of three frames would still hold light from a place that is left out now.
+    matched_.clear();
+    leftOutChanged_ = true;
+}
+
+bool FaintFlashSearch::maskedOnMap(int column, int row) const
+{
+    const int x = column + atX_, y = row + atY_;
+    return x >= 0 && y >= 0 && x < width_ && y < height_
+        && masked_[static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x)];
 }
 
 bool FaintFlashSearch::follow(double sceneX, double sceneY)
@@ -251,16 +277,28 @@ void FaintFlashSearch::subtractMean()
     if (between) readBetween(mean_, score_, work_, width_, height_, -restX_, -restY_);
     const Map& expected = between ? score_ : mean_;
     for (size_t i = 0; i < half_.size(); ++i) difference_[i] -= expected[i];
+    if (settings_.mask.empty()) return;
+    // What is under the mask says nothing about the ground beside it.
+    for (int y = 0; y < height_; ++y)
+        for (int x = 0; x < width_; ++x)
+            if (maskedOnMap(x, y)) difference_[static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x)] = 0;
 }
 
 // A flash teaches the background very little: one frame counts for at most
-// kLongestStep. A picture that has changed for good is still learned.
+// kLongestStep. A picture that has changed for good is still learned. Ground under
+// the mask cannot be seen: it is forgotten in as many frames as it was learned, and
+// learned again when it comes out.
 void FaintFlashSearch::learn(double rate)
 {
     for (int y = std::max(0, -atY_); y < std::min(height_, height_ - atY_); ++y)
         for (int x = std::max(0, -atX_); x < std::min(width_, width_ - atX_); ++x)
         {
             const size_t i = static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x);
+            if (maskedOnMap(x, y))
+            {
+                if (age_[i] > 0) --age_[i];
+                continue;
+            }
             if (age_[i] == 0)
             {
                 mean_[i] = half_[i];
@@ -277,16 +315,44 @@ void FaintFlashSearch::learn(double rate)
         }
 }
 
+void FaintFlashSearch::fillHidden()
+{
+    if (settings_.mask.empty()) return;
+    constexpr double reach = 2.0;       // Half-size pixels.
+    constexpr float fromAfar = 0.001F;  // Deep under the mask, the average of the whole picture.
+    const size_t size = half_.size();
+    Map known(size), weight, ground(size), smooth;
+    double count = 0;
+    for (int y = 0; y < height_; ++y)
+        for (int x = 0; x < width_; ++x)
+        {
+            const size_t i = static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x);
+            known[i] = age_[i] == 0 && maskedOnMap(x, y) ? 0.0F : 1.0F;
+            count += known[i];
+        }
+    if (count == 0 || count == static_cast<double>(size)) return;
+    blur(known, weight, work_, width_, height_, reach);
+    for (Map* map : {&mean_, &variance_})
+    {
+        double sum = 0;
+        for (size_t i = 0; i < size; ++i) sum += ground[i] = known[i] * (*map)[i];
+        const float average = static_cast<float>(sum / count);
+        blur(ground, smooth, work_, width_, height_, reach);
+        for (size_t i = 0; i < size; ++i)
+            if (known[i] == 0) (*map)[i] = (smooth[i] + fromAfar * average) / (weight[i] + fromAfar);
+    }
+}
+
 bool FaintFlashSearch::inView(int column, int row) const
 {
     const int x = column + atX_, y = row + atY_;
-    return x >= kBorder && y >= kBorder && x < width_ - kBorder && y < height_ - kBorder
-        && !masked_[static_cast<size_t>(y) * static_cast<size_t>(width_) + static_cast<size_t>(x)];
+    return x >= kBorder && y >= kBorder && x < width_ - kBorder && y < height_ - kBorder && !maskedOnMap(column, row);
 }
 
 // What changes slowly: the noise and the part of the picture that is watched.
 void FaintFlashSearch::prepare()
 {
+    fillHidden();
     const size_t size = mean_.size();
     Map noise(size);
     for (size_t i = 0; i < size; ++i) noise[i] = std::max(0.25F, variance_[i]);
@@ -402,6 +468,10 @@ void FaintFlashSearch::collect(const FramePtr& frame)
     if (flickerFrames_ % kPrepareEvery == 0)
     {
         steepness_ = assumedFlicker();
+        // Ground that comes out from under the mask begins with the flicker assumed for it.
+        if (!settings_.mask.empty())
+            for (size_t i = 0; i < age_.size(); ++i)
+                if (age_[i] < kLearningFrames) flicker_[i] = flickerOfThree_[i] = steepness_[i];
         scaleByFlicker(flicker_, scale_);
         scaleByFlicker(flickerOfThree_, scaleOfThree_);
     }
@@ -740,12 +810,13 @@ std::vector<FaintFlash> FaintFlashSearch::add(const FramePtr& frame, double scen
         mean_ = half_;
         variance_.assign(half_.size(), 0.0F);
         age_.assign(half_.size(), 0);
+        fillHidden();
     }
     const bool learning = now_ <= kLearningFrames;
     if (learning) ++counts_.learning;
     else
     {
-        if (now_ == kLearningFrames + 1 || now_ % kPrepareEvery == 0 || moved) prepare();
+        if (now_ == kLearningFrames + 1 || now_ % kPrepareEvery == 0 || moved || std::exchange(leftOutChanged_, false)) prepare();
         if (now_ == kLearningFrames + 1)
         {
             flicker_ = flickerOfThree_ = assumedFlicker();

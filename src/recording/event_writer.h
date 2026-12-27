@@ -69,7 +69,6 @@ struct ClipWriteResult
     uint64_t clipNumber{0};
     QString collabEventId;
     bool faintOnly{false}; // fromFaintSearchOnly() of the clip.
-    bool hasFrames{false}; // Saved with its SER, not only with pictures of a recording that has the frames.
 };
 
 // A guide pulse, kept by the writer to mark candidates that fall inside a

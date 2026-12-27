@@ -131,6 +131,7 @@ private slots:
     void triesOneBurstOfATimelapse();
     void questionPromptNamesTheLastWatch();
     void aTrialCountsAFlashWhoseClipWasNotSaved();
+    void aFlashThatTwoChecksSeeIsOne();
     void holdsAWindowForAnAgent();
 };
 
@@ -409,6 +410,7 @@ void AgentUiTest::triesOneBurstOfATimelapse()
     night.letIn();
     if (QTest::currentTestFailed()) return;
     QVERIFY(night.prompt.contains("time-lapse of the Moon"));
+    QVERIFY(night.prompt.contains("the serial number of my camera: do not repeat them"));
     QVERIFY(night.good("preview")["ok"].toBool());
     QVERIFY(night.good("camera --roi 320,240,640,480")["ok"].toBool());
     QVERIFY(night.good("camera --aim 0,0,640,480")["reached"].toBool());
@@ -444,6 +446,35 @@ void AgentUiTest::aTrialCountsAFlashWhoseClipWasNotSaved()
     QCOMPARE(first["clipNotSaved"].toString(), QString("writer busy"));
     QVERIFY(first["testFlash"].toBool());
     QVERIFY(!first.contains("picture"));
+}
+
+// An agent may mask a place that triggers again and again, so one flash there must not count twice.
+void AgentUiTest::aFlashThatTwoChecksSeeIsOne()
+{
+    QTemporaryDir folder;
+    QVERIFY(QDir(folder.path()).mkpath("faint"));
+    QFile journal(folder.filePath("candidates.txt")), faint(folder.filePath("faint/faint.txt"));
+    QVERIFY(journal.open(QIODevice::WriteOnly) && faint.open(QIODevice::WriteOnly));
+    const auto trigger = [&](int frame, const char* place) {
+        journal.write(QString("2026-12-27T07:18:03.100Z trigger_frame_index=%1 bright_pixel_count=9 peak_sigma=7.1 peak=(%2) kind=automatic "
+            "record_id=r%1 not_saved=writer busy\n").arg(frame).arg(place).toLatin1());
+    };
+    const auto find = [&](int id, int frame, int x, int y) {
+        faint.write(QString("2026-12-27T07:18:03.100Z possible id=%1 frame=%2 x=%3 y=%4 score=9.0 width_px=5.0\n").arg(id).arg(frame).arg(x).arg(y).toLatin1());
+    };
+    trigger(940, "100,90");
+    find(1, 941, 101, 91);  // The same flash.
+    trigger(500, "300,200");
+    find(2, 540, 301, 200); // A second one there, more than a second later.
+    journal.close();
+    faint.close();
+    const QJsonObject trial = readTrial(folder.path(), {});
+    QCOMPARE(trial["triggersNotFromTestFlashes"].toInt(), 2);
+    QCOMPARE(trial["faintFinds"].toArray().size(), 2);
+    const QJsonArray places = trial["placesWithMoreThanOne"].toArray();
+    QCOMPARE(places.size(), 1);
+    QCOMPARE(places[0]["x"].toInt(), 300);
+    QCOMPARE(places[0]["times"].toInt(), 2);
 }
 
 void AgentUiTest::questionPromptNamesTheLastWatch()
